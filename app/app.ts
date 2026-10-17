@@ -1062,6 +1062,14 @@ function setupIpc(localSettings: LocalSettingsManager, scrSettings: ScrSettingsM
     .on('reportPlayer', (gameId, request) => {
       TypedIpcSender.from(mainWindow?.webContents).send('activeGameReportPlayer', gameId, request)
     })
+    .on('requestUserStats', (gameId, name, matchmakingType) => {
+      TypedIpcSender.from(mainWindow?.webContents).send(
+        'activeGameRequestUserStats',
+        gameId,
+        name,
+        matchmakingType,
+      )
+    })
 
   app.on('will-quit', () => activeGameManager.quitWatchOnlyGamesOnAppExit())
 
@@ -1091,6 +1099,9 @@ function setupIpc(localSettings: LocalSettingsManager, scrSettings: ScrSettingsM
   )
   ipcMain.handle('activeGameReportResult', (event, gameId, result) =>
     activeGameManager.reportResult(gameId, result),
+  )
+  ipcMain.handle('activeGameUserStats', (event, gameId, result) =>
+    activeGameManager.userStatsResult(gameId, result),
   )
   if (isDev) {
     // Dev-only handlers: a release game build doesn't implement the underlying commands anyway,
