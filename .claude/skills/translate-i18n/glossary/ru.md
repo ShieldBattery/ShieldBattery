@@ -140,3 +140,5 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
 
 - **Account emails (`--ns email`) and recovery forms:** login name→**логин** (the settings label; shorter than «имя для входа» and it declines), display name→**отображаемое имя**, username→**имя пользователя**. Вы is lowercase mid-sentence, as in the app. No ё. The sign-off "gl hf gogogo" stays as it is.
 - **Battle.net launch (`settings.game.starcraft.*BattleNet*`):** PC bang→**компьютерный клуб** (the Russian-speaking equivalent; "PC bang" is a Korean term), the Battle.net app→**приложение Battle.net** (matches «приложение Discord»).
+- **Map browser (`maps.*`):** delist→**убрать из каталога** (Убрана из каталога), fork (map)→**форк** (Версии и форки), map family→**группа версий**, staff→**администрация**, the Your maps tab→**«Мои карты»** (quoted when referenced in a sentence), Melee lens→Стычка (in-file game type), UMS kept, tileset→Тайлсет, related map→родственная карта. Relative times from `narrowDuration` render as «−3 дн.», so labels that precede one take a colon («Добавлена: {{time}}», «Последняя игра:»).
+
