@@ -1,6 +1,7 @@
 import { SetRequired } from 'type-fest'
 import { SbChannelId } from '../../../common/chat'
 import { SbLobbyId } from '../../../common/lobbies/sb-lobby-id'
+import { SbMapId } from '../../../common/maps'
 import { MatchmakingBanReason } from '../../../common/matchmaking'
 import {
   LeagueBanNotification,
@@ -40,6 +41,8 @@ export type NotificationData =
   | GamePointsRefundedNotificationData
   | MatchmakingBanNotificationData
   | LobbyInviteNotificationData
+  | MapFileDelistedNotificationData
+  | MapPublishApprovedNotificationData
 
 export interface FriendRequestNotificationData extends BaseNotificationData {
   type: NotificationType.FriendRequest
@@ -167,6 +170,25 @@ export interface LobbyInviteNotificationData extends BaseNotificationData {
 
 type LobbyInviteSearchNotificationData = MakeSearchable<LobbyInviteNotificationData>
 
+export interface MapFileDelistedNotificationData extends BaseNotificationData {
+  type: NotificationType.MapFileDelisted
+  mapId: SbMapId
+  familyId: string
+  mapName: string
+  note?: string
+}
+
+type MapFileDelistedSearchNotificationData = MakeSearchable<MapFileDelistedNotificationData>
+
+export interface MapPublishApprovedNotificationData extends BaseNotificationData {
+  type: NotificationType.MapPublishApproved
+  mapId: SbMapId
+  familyId: string
+  mapName: string
+}
+
+type MapPublishApprovedSearchNotificationData = MakeSearchable<MapPublishApprovedNotificationData>
+
 /**
  * Notification data type that can be used to retrieve notifications by.
  */
@@ -187,6 +209,8 @@ export type SearchNotificationData =
   | GamePointsRefundedSearchNotificationData
   | MatchmakingBanSearchNotificationData
   | LobbyInviteSearchNotificationData
+  | MapFileDelistedSearchNotificationData
+  | MapPublishApprovedSearchNotificationData
   | Record<string, never>
 
 export interface Notification {

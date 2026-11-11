@@ -19,6 +19,10 @@ import {
 import { LeagueStartNotificationUi } from '../leagues/league-start-notification-ui'
 import { LobbyInviteNotificationUi } from '../lobbies/lobby-invite-notification-ui'
 import { logger } from '../logging/logger'
+import {
+  MapFileDelistedNotificationUi,
+  MapPublishApprovedNotificationUi,
+} from '../maps/map-publish-notification-ui'
 import { MatchmakingBanNotificationUi } from '../matchmaking/matchmaking-ban-notification-ui'
 import { PolicyUpdateNotificationUi } from '../policies/policy-update-notification-ui'
 import { RulesUpdateNotificationUi } from '../rules/rules-update-notification-ui'
@@ -53,6 +57,8 @@ export function notificationHasUi(notification: SbNotification) {
     case NotificationType.MatchmakingBan:
     case NotificationType.LobbyInvite:
     case NotificationType.BattleNetLaunchFailed:
+    case NotificationType.MapFileDelisted:
+    case NotificationType.MapPublishApproved:
       return true
     case NotificationType.PartyInvite:
       return false
@@ -186,6 +192,24 @@ export function NotificationUi({ notification, showDivider, ref }: NotificationU
     case NotificationType.ChannelDeleted:
       return (
         <ChannelDeletedNotificationUi
+          ref={ref}
+          showDivider={showDivider}
+          read={notification.read}
+          notification={notification}
+        />
+      )
+    case NotificationType.MapFileDelisted:
+      return (
+        <MapFileDelistedNotificationUi
+          ref={ref}
+          showDivider={showDivider}
+          read={notification.read}
+          notification={notification}
+        />
+      )
+    case NotificationType.MapPublishApproved:
+      return (
+        <MapPublishApprovedNotificationUi
           ref={ref}
           showDivider={showDivider}
           read={notification.read}
