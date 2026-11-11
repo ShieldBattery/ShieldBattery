@@ -42,7 +42,9 @@ pub use panels::{
     panel_header_with_close, pulsing_dots, stat_row, status_dot, tag, tag_exact, tag_height,
     tag_sized, text_cell,
 };
-pub use swatch::{PLAYER_SWATCH, paint_player_swatch, paint_player_swatch_in};
+pub use swatch::{
+    PLAYER_SWATCH, paint_player_swatch, paint_player_swatch_in, paint_player_swatch_with,
+};
 pub use tooltip::{hint_card, tooltip, tooltip_above};
 
 use egui::{
