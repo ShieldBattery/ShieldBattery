@@ -45,6 +45,7 @@ import { findInstallPath } from './find-install-path'
 import { RegionLatencyManager } from './game-server-regions/region-latency-manager'
 import { GameServerRegionList } from './game-server-regions/region-list'
 import { ActiveGameManager } from './game/active-game-manager'
+import { findBattleNetExe } from './game/battle-net-launch'
 import { checkStarcraftPath } from './game/check-starcraft-path'
 import createGameServer, { GameServer } from './game/game-server'
 import { GameWindowMinimizer } from './game/game-window-minimizer'
@@ -895,6 +896,21 @@ function setupIpc(localSettings: LocalSettingsManager, scrSettings: ScrSettingsM
       title: 'Select StarCraft folder',
       defaultPath,
       properties: ['openDirectory'],
+    })
+
+    return { canceled, filePaths }
+  })
+
+  ipcMain.handle('settingsFindBattleNetPath', async () => {
+    return findBattleNetExe()
+  })
+
+  ipcMain.handle('settingsBrowseForBattleNet', async (event, defaultPath) => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow!, {
+      title: 'Select Battle.net.exe',
+      defaultPath,
+      properties: ['openFile'],
+      filters: [{ name: 'Battle.net', extensions: ['exe'] }],
     })
 
     return { canceled, filePaths }

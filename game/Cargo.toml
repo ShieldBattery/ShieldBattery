@@ -181,7 +181,7 @@ thiserror = "2"
 
 # -- Local helper crates --
 [workspace]
-members = ["overlay-ui"]
+members = ["battlenet-launch-catcher", "overlay-ui"]
 
 # egui is shared between the game DLL and the host-compilable overlay-ui crate via this one
 # declaration, so the two can never drift on version/features — they must tessellate identically for

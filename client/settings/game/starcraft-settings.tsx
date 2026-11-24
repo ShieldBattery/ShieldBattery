@@ -1,5 +1,5 @@
 import { useAtom } from 'jotai'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { DEV_INDICATOR } from '../../../common/flags'
@@ -7,7 +7,7 @@ import { TypedIpcRenderer } from '../../../common/ipc'
 import { useForm, useFormCallbacks } from '../../forms/form-hook'
 import { MaterialIcon } from '../../icons/material/material-icon'
 import logger from '../../logging/logger'
-import { FilledButton } from '../../material/button'
+import { FilledButton, TextButton } from '../../material/button'
 import { CheckBox } from '../../material/check-box'
 import { Tooltip } from '../../material/tooltip'
 import { useStableCallback } from '../../react/state-hooks'
@@ -84,11 +84,116 @@ const InfoIcon = styled.span`
   color: var(--theme-on-surface-variant);
 `
 
+const BattleNetPathSection = styled.div`
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding-left: 40px;
+`
+
+const ButtonRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+`
+
 interface StarcraftSettingsModel {
   starcraftPath: string
   launch32Bit?: boolean
   keepReplaysAlongsideGames?: boolean
+  launchThroughBattleNet?: boolean
   disableHd?: boolean
+}
+
+/**
+ * Shows which Battle.net app games launch through, and lets the user pick it themselves when it
+ * isn't where Battle.net normally installs itself.
+ */
+function BattleNetPathSettings() {
+  const { t } = useTranslation()
+  const dispatch = useAppDispatch()
+  const chosenPath = useAppSelector(s => s.settings.local.battleNetPath)
+  // `null` while the lookup hasn't finished, `undefined` when it found nothing
+  const [foundPath, setFoundPath] = useState<string | undefined | null>(null)
+
+  useEffect(() => {
+    if (chosenPath) {
+      return () => {}
+    }
+    let canceled = false
+    Promise.resolve(ipcRenderer.invoke('settingsFindBattleNetPath'))
+      .then(found => {
+        if (!canceled) {
+          setFoundPath(found)
+        }
+      })
+      .catch(err => {
+        logger.error(`Failed to look for Battle.net: ${err?.stack ?? err}`)
+        if (!canceled) {
+          setFoundPath(undefined)
+        }
+      })
+    return () => {
+      canceled = true
+    }
+  }, [chosenPath])
+
+  const setChosenPath = (battleNetPath: string | undefined) => {
+    dispatch(mergeLocalSettings({ battleNetPath }, { onSuccess: () => {}, onError: () => {} }))
+  }
+
+  const onBrowseClick = () => {
+    Promise.resolve()
+      .then(async () => {
+        const selection = await ipcRenderer.invoke(
+          'settingsBrowseForBattleNet',
+          chosenPath ?? foundPath ?? undefined,
+        )
+        const selectedPath = selection?.filePaths[0]
+        if (!selection || selection.canceled || !selectedPath) return
+        setChosenPath(selectedPath)
+      })
+      .catch(err => {
+        logger.error(`Failed to browse for Battle.net: ${err?.stack ?? err}`)
+      })
+  }
+
+  const shownPath = chosenPath ?? foundPath
+  return (
+    <BattleNetPathSection>
+      {shownPath ? (
+        <CurrentPath>
+          <BodyLarge>
+            {t('settings.game.starcraft.battleNetPathLabel', 'Battle.net app:')}
+          </BodyLarge>
+          <CurrentPathValueContainer>
+            <CurrentPathValue>{shownPath}</CurrentPathValue>
+          </CurrentPathValueContainer>
+        </CurrentPath>
+      ) : null}
+      {foundPath === undefined && !chosenPath ? (
+        <DetectionFailure>
+          {t(
+            'settings.game.starcraft.battleNetNotFound',
+            "The Battle.net app wasn't found. Choose Battle.net.exe to launch games through it.",
+          )}
+        </DetectionFailure>
+      ) : null}
+      <ButtonRow>
+        <FilledButton
+          label={t('settings.game.starcraft.chooseBattleNet', 'Choose Battle.net.exe')}
+          onClick={onBrowseClick}
+        />
+        {chosenPath ? (
+          <TextButton
+            label={t('settings.game.starcraft.findBattleNet', 'Find automatically')}
+            onClick={() => setChosenPath(undefined)}
+          />
+        ) : null}
+      </ButtonRow>
+    </BattleNetPathSection>
+  )
 }
 
 export function StarcraftSettings() {
@@ -105,6 +210,7 @@ export function StarcraftSettings() {
         starcraftPath: localSettings.starcraftPath,
         launch32Bit: localSettings.launch32Bit,
         keepReplaysAlongsideGames: localSettings.keepReplaysAlongsideGames,
+        launchThroughBattleNet: localSettings.launchThroughBattleNet,
         disableHd: localSettings.disableHd,
       },
       {},
@@ -118,6 +224,7 @@ export function StarcraftSettings() {
             starcraftPath: model.starcraftPath,
             launch32Bit: model.launch32Bit || false,
             keepReplaysAlongsideGames: model.keepReplaysAlongsideGames || false,
+            launchThroughBattleNet: model.launchThroughBattleNet || false,
             disableHd: model.disableHd || false,
           },
           {
@@ -246,6 +353,31 @@ export function StarcraftSettings() {
               </InfoIcon>
             </Tooltip>
           </CheckBoxWithInfo>
+
+          <CheckBoxWithInfo>
+            <CheckBox
+              {...bindCheckable('launchThroughBattleNet')}
+              label={t(
+                'settings.game.starcraft.launchThroughBattleNet.label',
+                'Launch games through Battle.net (for PC bang HD)',
+              )}
+              inputProps={{ tabIndex: 0 }}
+            />
+            <Tooltip
+              text={t(
+                'settings.game.starcraft.launchThroughBattleNet.description',
+                'Each game starts by having the Battle.net app launch StarCraft, so the game ' +
+                  'signs in to Battle.net and gets licenses like the HD graphics a PC bang ' +
+                  'provides. Battle.net has to be installed and signed in, and other copies of ' +
+                  'StarCraft have to be closed. Launches take a few seconds longer.',
+              )}
+              position='right'>
+              <InfoIcon>
+                <MaterialIcon icon='info' size={18} />
+              </InfoIcon>
+            </Tooltip>
+          </CheckBoxWithInfo>
+          {localSettings.launchThroughBattleNet ? <BattleNetPathSettings /> : null}
 
           <AdvancedOverline>Advanced</AdvancedOverline>
 

@@ -433,6 +433,12 @@ interface IpcInvokeables {
   settingsBrowseForStarcraft: (
     defaultPath: string,
   ) => Promise<{ canceled: boolean; filePaths: string[] }>
+  /** Looks for the Battle.net app's executable where it installs itself, ignoring the setting. */
+  settingsFindBattleNetPath: () => Promise<string | undefined>
+  /** Opens a file picker for the Battle.net app's executable. */
+  settingsBrowseForBattleNet: (
+    defaultPath: string | undefined,
+  ) => Promise<{ canceled: boolean; filePaths: string[] }>
   /** Opens a generic folder-picker dialog. */
   settingsBrowseForFolder: (options: {
     title?: string

@@ -44,6 +44,7 @@ import { gameLogBaseName } from '../log-paths'
 import log from '../logger'
 import { applyLaunchOverridesToSettings, startsInSd } from '../scr-launch-overrides'
 import { LocalSettingsManager, ScrSettingsManager } from '../settings'
+import { noteStarCraftExited, prepareBattleNetLaunch } from './battle-net-launch'
 import { checkStarcraftPath } from './check-starcraft-path'
 import { isCrashExitCode, shouldRelaunchAfterExit } from './crash-exit-code'
 import { holdHighPerformanceGpu } from './gpu-preference'
@@ -344,6 +345,7 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
             this.handleGameExitWaitError(gameId, err as Error)
           } finally {
             releaseGpuPreference()
+            noteStarCraftExited()
           }
         },
         err => this.handleGameLaunchError(gameId, err),
@@ -1312,11 +1314,18 @@ async function doLaunch(
   // Dev builds can hand SC:R extra arguments, e.g. `--renderer=legacy` to test the legacy DX9
   // renderer on a machine that wouldn't pick it on its own.
   const devScrArgs = (isDev && process.env.SB_SCR_EXTRA_ARGS) || ''
+  // `-uid s1` makes SC:R sign in online with the launch token Battle.net leaves in the registry.
+  // That token is single-use and lasts only seconds, so this runs after every slow launch step.
+  const battleNetTokenArg =
+    settings.launchThroughBattleNet &&
+    (await prepareBattleNetLaunch(gameDirectory, settings.battleNetPath))
+      ? '-uid s1'
+      : ''
   // NOTE(tec27): SC:R uses -launch as an argument to skip bnet launcher.
   const args =
     `"${appPath}" ${gameId} ${serverPort} "${userDataPath}" ` +
     `-launch ${legacyCursorSizingArg} ${logNameArg} ${rallyPointPortArg} ${launchAttemptArg} ` +
-    devScrArgs
+    `${battleNetTokenArg} ${devScrArgs}`
 
   // NOTE(tec27): We dynamically import this so that it doesn't crash the process on startup if
   // an antivirus decides to delete the native module

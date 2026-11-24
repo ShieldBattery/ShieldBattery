@@ -1,0 +1,173 @@
+import { DEFAULT_VALUE, HKCR, HKLM, WindowsRegistry } from '@shieldbattery/windows-registry'
+import { execFile } from 'node:child_process'
+import { promises as fsPromises } from 'node:fs'
+import path from 'node:path'
+import log from '../logger'
+
+/**
+ * How a run of `battlenet-launch-catcher.exe` ended, which is its exit code. See
+ * `game/battlenet-launch-catcher/src/main.rs`.
+ */
+enum CatchOutcome {
+  Caught = 0,
+  Usage = 1,
+  StarCraftRunning = 2,
+  TimedOut = 3,
+  BattleNetFailed = 4,
+  SetupFailed = 5,
+}
+
+/**
+ * How long Battle.net gets to launch StarCraft. A running, signed-in Battle.net launches it within
+ * about a second; one that isn't running yet has to start up first.
+ */
+const CATCH_TIMEOUT_MS = 30_000
+/** Extra time after the catch timeout before the catcher process is killed as hung. */
+const CATCHER_KILL_GRACE_MS = 10_000
+/**
+ * How long Battle.net may keep treating StarCraft as running after its process exits. Battle.net
+ * notices exits on a poll (seen taking up to about 7 seconds), and silently refuses to launch the
+ * game until it has.
+ */
+const BATTLE_NET_SEES_EXIT_MS = 8_000
+
+const UNINSTALL_KEYS = [
+  'SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Battle.net',
+  'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Battle.net',
+]
+/** The handler for `battlenet://` links, which Battle.net registers as `"<exe>" --uri="%1"`. */
+const PROTOCOL_COMMAND_KEY = 'battlenet\\shell\\open\\command'
+
+let lastStarCraftExit = 0
+
+/** Records that a StarCraft process this app launched has exited. */
+export function noteStarCraftExited(now = Date.now()) {
+  lastStarCraftExit = now
+}
+
+/**
+ * How long to wait from `now` before Battle.net will have noticed a StarCraft that exited at
+ * `lastExit` (0 for none) is no longer running.
+ */
+export function delayUntilBattleNetSeesExit(now: number, lastExit: number): number {
+  return lastExit > 0 ? Math.max(0, lastExit + BATTLE_NET_SEES_EXIT_MS - now) : 0
+}
+
+/** Returns the executable path at the start of a shell command line, quoted or not. */
+export function executableFromCommand(command: string): string | undefined {
+  const trimmed = command.trim()
+  const match = trimmed.startsWith('"') ? /^"([^"]+)"/.exec(trimmed) : /^(\S+)/.exec(trimmed)
+  return match?.[1]
+}
+
+/**
+ * Looks for the Battle.net app's executable: where its uninstall entry says it's installed, then
+ * the program registered for `battlenet://` links, then the default install folder.
+ */
+export async function findBattleNetExe(): Promise<string | undefined> {
+  const candidates: string[] = []
+  const registry = new WindowsRegistry()
+  try {
+    for (const key of UNINSTALL_KEYS) {
+      try {
+        const location = await registry.read(HKLM, key, 'InstallLocation')
+        if (typeof location === 'string' && location) {
+          candidates.push(path.join(location, 'Battle.net.exe'))
+        }
+      } catch {
+        // No uninstall entry at this key
+      }
+    }
+    try {
+      const command = await registry.read(HKCR, PROTOCOL_COMMAND_KEY, DEFAULT_VALUE)
+      const exe = typeof command === 'string' ? executableFromCommand(command) : undefined
+      if (exe) {
+        candidates.push(exe)
+      }
+    } catch {
+      // No handler registered for battlenet:// links
+    }
+  } finally {
+    registry.close()
+  }
+  candidates.push(
+    path.join(
+      process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)',
+      'Battle.net',
+      'Battle.net.exe',
+    ),
+  )
+
+  for (const candidate of candidates) {
+    try {
+      await fsPromises.access(candidate)
+      return candidate
+    } catch {
+      // Not installed here
+    }
+  }
+  return undefined
+}
+
+function runCatcher(
+  catcherPath: string,
+  battleNetPath: string,
+): Promise<{ code: number | undefined; output: string }> {
+  return new Promise(resolve => {
+    execFile(
+      catcherPath,
+      [battleNetPath, String(CATCH_TIMEOUT_MS)],
+      { windowsHide: true, timeout: CATCH_TIMEOUT_MS + CATCHER_KILL_GRACE_MS },
+      (err, stdout) => {
+        const output = stdout.trim()
+        if (!err) {
+          resolve({ code: CatchOutcome.Caught, output })
+        } else {
+          // A non-zero exit has a numeric code; a failure to start or a kill has a string one.
+          const code = typeof err.code === 'number' ? err.code : undefined
+          resolve({ code, output: output || err.message })
+        }
+      },
+    )
+  })
+}
+
+/**
+ * Has Battle.net launch StarCraft and stops that copy of the game before it signs in, so that the
+ * copy launched next with `-uid s1` signs in online with the launch token Battle.net left for it.
+ * That online session is what grants licenses tied to it, such as a PC bang's HD license.
+ *
+ * Resolves whether the launch token is ready. When it isn't, the game should launch as usual.
+ *
+ * @param gameDirectory the folder holding the game DLLs and `battlenet-launch-catcher.exe`
+ * @param battleNetPath the user's chosen Battle.net.exe, or undefined to look for it
+ */
+export async function prepareBattleNetLaunch(
+  gameDirectory: string,
+  battleNetPath: string | undefined,
+): Promise<boolean> {
+  const battleNet = battleNetPath || (await findBattleNetExe())
+  if (!battleNet) {
+    log.warning('Battle.net.exe was not found, so the game is launching without Battle.net')
+    return false
+  }
+
+  const delay = delayUntilBattleNetSeesExit(Date.now(), lastStarCraftExit)
+  if (delay > 0) {
+    log.verbose(`Waiting ${delay}ms for Battle.net to notice the last game exited`)
+    await new Promise(resolve => setTimeout(resolve, delay))
+  }
+
+  const catcherPath = path.join(gameDirectory, 'battlenet-launch-catcher.exe')
+  log.verbose(`Asking Battle.net (${battleNet}) to launch StarCraft`)
+  const { code, output } = await runCatcher(catcherPath, battleNet)
+  if (code === CatchOutcome.Caught) {
+    log.info(`Battle.net launch caught, launching with its token: ${output}`)
+    return true
+  }
+  log.warning(
+    `Battle.net launch not caught (${code === undefined ? 'no exit code' : (CatchOutcome[code] ?? code)}), ` +
+      `so the game is launching without Battle.net: ${output}`,
+  )
+  return false
+}

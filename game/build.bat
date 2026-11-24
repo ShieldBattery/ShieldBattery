@@ -75,6 +75,23 @@ echo %copysrc% -^> %copytgt%
 copy "%copysrc%" "%copytgt%" /y
 if errorlevel 1 goto exit
 
+@rem the app runs battlenet-launch-catcher.exe itself, so it only needs the app's own (64-bit)
+@rem architecture
+if [%is64%]==[1] (
+    cargo build -p battlenet-launch-catcher %target% %cargoflags%
+    if errorlevel 1 goto exit
+    if [%cargoflags%]==[--release] (
+        set catchersrc=%scriptroot%\target\x86_64-pc-windows-msvc\release\battlenet-launch-catcher.exe
+    ) else (
+        set catchersrc=%scriptroot%\target\x86_64-pc-windows-msvc\debug\battlenet-launch-catcher.exe
+    )
+)
+if [%is64%]==[1] (
+    echo %catchersrc% -^> %scriptroot%\dist\battlenet-launch-catcher.exe
+    copy "%catchersrc%" "%scriptroot%\dist\battlenet-launch-catcher.exe" /y
+    if errorlevel 1 goto exit
+)
+
 @rem the license notices for everything the DLL includes ship next to it. Only release builds
 @rem generate them, so debug builds don't need cargo-about installed
 if [%cargoflags%]==[--release] call :notices

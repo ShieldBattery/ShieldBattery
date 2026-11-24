@@ -28,7 +28,7 @@ import { pickValidScrSettings } from './game/in-game-settings'
 import log from './logger'
 import { applyLaunchOverrides, dropLaunchOverriddenSettings } from './scr-launch-overrides'
 
-const VERSION = 33
+const VERSION = 34
 const SCR_VERSION = 6
 
 /**
@@ -466,6 +466,11 @@ export class LocalSettingsManager extends SettingsManager<LocalSettings> {
       newSettings.preferHighPerformanceGpu = DEFAULT_LOCAL_SETTINGS.preferHighPerformanceGpu
     }
 
+    if (!settings.version || settings.version < 34) {
+      log.verbose('Found settings version 33, migrating to version 34')
+      newSettings.launchThroughBattleNet = DEFAULT_LOCAL_SETTINGS.launchThroughBattleNet
+    }
+
     newSettings.version = VERSION
     return newSettings
   }
@@ -804,6 +809,9 @@ export class ScrSettingsManager extends SettingsManager<ScrSettings> {
          * directly, it just won't pick it regardless of setting).
          */
         forcedCarbot: true,
+        // A game started through Battle.net is signed in online, and SC:R then posts Battle.net
+        // friend presence changes (including the player's own) into the game's chat.
+        FriendsPresenceNotificationsEnabled: false,
       },
       { alwaysStartSd },
     )

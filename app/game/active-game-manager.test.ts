@@ -28,7 +28,10 @@ vi.mock('electron', () => ({
 }))
 vi.mock('electron-is-dev', () => ({ default: false }))
 vi.mock('@shieldbattery/windows-registry', () => ({
+  DEFAULT_VALUE: '',
+  HKCR: 'HKCR',
   HKCU: 'HKCU',
+  HKLM: 'HKLM',
   REG_SZ: 'REG_SZ',
   WindowsRegistry: class {},
 }))

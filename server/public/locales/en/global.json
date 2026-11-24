@@ -3237,12 +3237,16 @@
         "unitSpeech": "Unit speech"
       },
       "starcraft": {
+        "battleNetNotFound": "The Battle.net app wasn't found. Choose Battle.net.exe to launch games through it.",
+        "battleNetPathLabel": "Battle.net app:",
         "browseManually": "Browse manually",
+        "chooseBattleNet": "Choose Battle.net.exe",
         "currentPathLabel": "Current game path:",
         "detectionFailed": "Detecting your installation path failed. Please ensure you have StarCraft: Remastered installed and try again, or set the path manually.",
         "detectPath": "Detect installation",
         "devOnlySettings": "Dev-only settings",
         "disableHd": "Don't load HD graphics (Crashes if switching to HD in game)",
+        "findBattleNet": "Find automatically",
         "instructions": {
           "advanced": "If detection fails, you can set the path manually. Click the button below and select the directory that contains your StarCraft: Remastered installation.",
           "description": "ShieldBattery requires a valid, up-to-date installation of StarCraft: Remastered. Click the button below to automatically detect the installation folder."
@@ -3252,6 +3256,10 @@
           "label": "Allow replays to run alongside other games"
         },
         "launch32Bit": "Launch the 32-bit game client (not recommended)",
+        "launchThroughBattleNet": {
+          "description": "Each game starts by having the Battle.net app launch StarCraft, so the game signs in to Battle.net and gets licenses like the HD graphics a PC bang provides. Battle.net has to be installed and signed in, and other copies of StarCraft have to be closed. Launches take a few seconds longer.",
+          "label": "Launch games through Battle.net (for PC bang HD)"
+        },
         "pathInvalid": "This path does not point to a valid StarCraft: Remastered installation. Please ensure your installation is up to date or try a different path.",
         "pathValid": "This game path appears to be a valid installation.",
         "title": "StarCraft"

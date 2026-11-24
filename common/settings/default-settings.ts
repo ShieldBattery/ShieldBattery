@@ -63,6 +63,8 @@ export const DEFAULT_LOCAL_SETTINGS: ReadonlyDeep<
   alwaysStartSd: false,
   framePacing: FramePacing.Off,
   launch32Bit: false,
+  launchThroughBattleNet: false,
+  battleNetPath: undefined,
   keepReplaysAlongsideGames: false,
   replayLibraryFolders: undefined,
 }
