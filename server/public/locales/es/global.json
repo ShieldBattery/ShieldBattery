@@ -3228,12 +3228,16 @@
         "unitSpeech": "Discurso de la unidad"
       },
       "starcraft": {
+        "battleNetNotFound": "No se encontró la app de Battle.net. Elige Battle.net.exe para iniciar partidas a través de ella.",
+        "battleNetPathLabel": "App de Battle.net:",
         "browseManually": "Navegar manualmente",
+        "chooseBattleNet": "Elegir Battle.net.exe",
         "currentPathLabel": "Ruta de juego actual:",
         "detectionFailed": "Error al detectar la ruta de instalación. Asegúrate de tener instalado StarCraft: Remastered e inténtalo de nuevo, o configura la ruta manualmente.",
         "detectPath": "Detectar instalación",
         "devOnlySettings": "Configuración solo para desarrolladores",
         "disableHd": "No cargar gráficos HD (se bloquea si se cambia a HD en el juego)",
+        "findBattleNet": "Buscar automáticamente",
         "instructions": {
           "advanced": "Si la detección falla, puede configurar la ruta manualmente. Haz clic en el botón a continuación y selecciona el directorio que contiene tu instalación de StarCraft: Remastered.",
           "description": "ShieldBattery requiere una instalación válida y actualizada de StarCraft: Remastered. Haga clic en el botón a continuación para detectar automáticamente la carpeta de instalación."
@@ -3243,6 +3247,10 @@
           "label": "Permitir replays junto a otras partidas"
         },
         "launch32Bit": "Iniciar el cliente del juego de 32 bits (no recomendado)",
+        "launchThroughBattleNet": {
+          "description": "Cada partida empieza con la app de Battle.net iniciando StarCraft, así el juego inicia sesión en Battle.net y obtiene licencias como los gráficos HD que ofrece un cibercafé. Battle.net tiene que estar instalado y con la sesión iniciada, y las demás copias de StarCraft tienen que estar cerradas. Las partidas tardan unos segundos más en iniciarse.",
+          "label": "Iniciar partidas a través de Battle.net (para HD en cibercafés)"
+        },
         "pathInvalid": "Esta ruta no apunta a una instalación válida de StarCraft: Remastered. Asegúrese de que su instalación esté actualizada o pruebe con una ruta diferente.",
         "pathValid": "Esta ruta del juego parece ser una instalación válida.",
         "title": "StarCraft"

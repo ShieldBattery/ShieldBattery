@@ -3130,12 +3130,16 @@
         "unitSpeech": "유닛 대사"
       },
       "starcraft": {
+        "battleNetNotFound": "Battle.net 앱을 찾지 못했습니다. Battle.net을 통해 게임을 실행하려면 Battle.net.exe를 선택하세요.",
+        "battleNetPathLabel": "Battle.net 앱:",
         "browseManually": "수동으로 찾기",
+        "chooseBattleNet": "Battle.net.exe 선택",
         "currentPathLabel": "현재 게임 경로:",
         "detectionFailed": "설치 경로를 자동으로 찾지 못했습니다. StarCraft: Remastered가 설치되어 있는지 확인한 후 다시 시도하거나, 경로를 수동으로 설정해 주세요.",
         "detectPath": "설치 경로 찾기",
         "devOnlySettings": "개발자 전용 설정",
         "disableHd": "HD 그래픽 로드 안 함 (게임 중 HD로 전환 시 크래시 발생)",
+        "findBattleNet": "자동으로 찾기",
         "instructions": {
           "advanced": "자동 감지에 실패한 경우 수동으로 경로를 설정할 수 있습니다. 아래 버튼을 클릭하고 StarCraft: Remastered가 설치된 디렉터리를 선택하세요.",
           "description": "ShieldBattery를 사용하려면 최신 버전의 StarCraft: Remastered가 올바르게 설치되어 있어야 합니다. 아래 버튼을 클릭하면 설치 폴더를 자동으로 감지합니다."
@@ -3145,6 +3149,10 @@
           "label": "다른 게임과 동시에 리플레이 실행 허용"
         },
         "launch32Bit": "32비트 게임 클라이언트로 실행(권장하지 않음)",
+        "launchThroughBattleNet": {
+          "description": "게임을 시작할 때마다 Battle.net 앱이 스타크래프트를 실행하므로, 게임이 Battle.net에 로그인해 PC방에서 제공하는 HD 그래픽 같은 라이선스를 받습니다. Battle.net이 설치되어 로그인된 상태여야 하며, 다른 스타크래프트는 모두 종료되어 있어야 합니다. 실행이 몇 초 더 걸립니다.",
+          "label": "Battle.net을 통해 게임 실행 (PC방 HD용)"
+        },
         "pathInvalid": "이 경로에는 올바른 StarCraft: Remastered 설치 파일이 없습니다. 설치가 최신 버전인지 확인하거나 다른 경로를 시도해 주세요.",
         "pathValid": "이 게임 경로는 올바른 설치로 보입니다.",
         "title": "StarCraft"

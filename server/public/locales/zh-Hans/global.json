@@ -3130,12 +3130,16 @@
         "unitSpeech": "单位台词"
       },
       "starcraft": {
+        "battleNetNotFound": "未找到 Battle.net 客户端。请选择 Battle.net.exe，以通过它启动游戏。",
+        "battleNetPathLabel": "Battle.net 客户端：",
         "browseManually": "手动浏览",
+        "chooseBattleNet": "选择 Battle.net.exe",
         "currentPathLabel": "当前游戏路径：",
         "detectionFailed": "检测游戏路径失败。请确认你已安装《星际争霸：重制版》，然后重试，或手动设置路径。",
         "detectPath": "检测安装目录",
         "devOnlySettings": "开发者选项",
         "disableHd": "不加载高清画质（游戏中切换到高清会导致崩溃）",
+        "findBattleNet": "自动查找",
         "instructions": {
           "advanced": "如果自动检测失败，您可以手动设置路径。请点击下方按钮，选择包含《星际争霸：重制版》安装文件的目录。",
           "description": "ShieldBattery 需要一个有效且为最新版本的《星际争霸：重制版》安装。请点击下方按钮以自动检测安装目录。"
@@ -3145,6 +3149,10 @@
           "label": "允许录像与其他游戏同时运行"
         },
         "launch32Bit": "启动 32 位游戏客户端（不推荐）",
+        "launchThroughBattleNet": {
+          "description": "每局游戏都会先由 Battle.net 客户端启动星际争霸，这样游戏会登录 Battle.net，并获得网吧提供的高清版图像等授权。需要安装并登录 Battle.net，并关闭其他正在运行的星际争霸。启动会多花几秒钟。",
+          "label": "通过 Battle.net 启动游戏（用于网吧高清版）"
+        },
         "pathInvalid": "此路径不是有效的《星际争霸：重制版》安装目录。请确保您的安装是最新的，或尝试选择其他路径。",
         "pathValid": "该游戏路径似乎是一个有效的安装目录。",
         "title": "星际争霸"
