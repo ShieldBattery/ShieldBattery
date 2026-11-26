@@ -59,6 +59,11 @@ pub fn init_from_env() {
     let _ = DONE_PATH.set(PathBuf::from(path));
 }
 
+/// Whether this process is playing a replay as a soak run.
+pub fn armed() -> bool {
+    DONE_PATH.get().is_some() && game_thread::is_replay()
+}
+
 /// Runs one logic step through `step`, unpaced when armed, and ends the process once the replay
 /// has stopped advancing.
 pub unsafe fn run_game_logic_step(bw: &'static BwScr, step: impl FnOnce() -> usize) -> usize {
