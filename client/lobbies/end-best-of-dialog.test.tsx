@@ -6,7 +6,11 @@ import { Provider as ReduxProvider } from 'react-redux'
 import { beforeAll, describe, expect, test, vi } from 'vitest'
 import { GameType } from '../../common/games/game-type'
 import { Lobby } from '../../common/lobbies'
-import { LobbyBestOfGameJson, LobbyBestOfJson } from '../../common/lobbies/lobby-best-of'
+import {
+  LobbyBestOfGameJson,
+  LobbyBestOfJson,
+  LobbyBestOfSides,
+} from '../../common/lobbies/lobby-best-of'
 import { makeSbLobbyId } from '../../common/lobbies/sb-lobby-id'
 import { createHuman } from '../../common/lobbies/slot'
 import { MapInfo } from '../../common/maps'
@@ -59,8 +63,12 @@ function makeLobby(): Lobby {
   }
 }
 
+/** Who played the games of these tests' series. */
+const PLAYERS: LobbyBestOfSides = [[ALICE], [BOB]]
+
 const won = (winner: 0 | 1, gameId: string): LobbyBestOfGameJson => ({
   gameId,
+  players: PLAYERS,
   status: 'won',
   winner,
 })
@@ -103,7 +111,7 @@ describe('LobbyEndBestOfDialog', () => {
     sideNames: ['Nexus', null],
     games,
   })
-  const pending: LobbyBestOfGameJson = { gameId: 'pending', status: 'pending' }
+  const pending: LobbyBestOfGameJson = { gameId: 'pending', players: PLAYERS, status: 'pending' }
 
   test('says a series with no set length goes to the side ahead', () => {
     const games = [won(0, 'a'), won(1, 'b'), won(0, 'c')]
