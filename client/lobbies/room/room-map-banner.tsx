@@ -222,11 +222,6 @@ const HostToolButton = styled(TextButton)`
   color: var(--theme-on-surface-variant);
 `
 
-const ShuffleCount = styled.span`
-  ${labelMedium};
-  color: var(--theme-on-surface-variant);
-`
-
 const TimelineSection = styled.div`
   margin-top: auto;
 
@@ -1237,7 +1232,6 @@ export function RoomMapBanner({
   const series = useAppSelector(s => s.lobby.series)
   const playingGameId = useAppSelector(s => s.lobby.runState?.gameId)
   const bestOfs = useAppSelector(s => s.lobby.bestOfs)
-  const shuffleCount = useAppSelector(s => s.lobby.shuffleCount)
   const lifecycle = useLobbyLifecycle()
 
   const runningBestOf = getRunningBestOf(bestOfs)
@@ -1418,15 +1412,6 @@ export function RoomMapBanner({
                 />
               ) : null}
               {shuffleTool}
-              {canShuffle && shuffleCount > 0 ? (
-                <ShuffleCount>
-                  {t('lobbies.room.banner.shuffleCount', {
-                    defaultValue: 'Shuffled {{count}} times',
-                    defaultValue_one: 'Shuffled {{count}} time',
-                    count: shuffleCount,
-                  })}
-                </ShuffleCount>
-              ) : null}
               {runningBestOf ? (
                 <>
                   <HostToolButton
