@@ -8,7 +8,6 @@ import {
   getBestOfSideName,
   getRunningBestOf,
   isBestOfAddedResult,
-  LobbyBestOfAddedResultJson,
   LobbyBestOfJson,
   LobbyBestOfLaunchedGameJson,
 } from '../../../common/lobbies/lobby-best-of'
@@ -102,6 +101,19 @@ export function getBestOfSideResult(
   }
 }
 
+/**
+ * Which side of a best-of series' score is ahead, for setting its number above the other's, or
+ * `undefined` while the two are level. Reads the same whether the series is still running or over.
+ */
+export function getBestOfLeadingSide(
+  score: readonly [number, number],
+): BestOfSideIndex | undefined {
+  if (score[0] === score[1]) {
+    return undefined
+  }
+  return score[0] > score[1] ? 0 : 1
+}
+
 /** The two players of a game played one against one, and who won it. */
 export interface OneAgainstOneResult {
   winner: SbUserId
@@ -160,133 +172,56 @@ export function getOneAgainstOneResult(
 
 /** One row of the lobby's full list of games, with a key unique within the list. */
 export type SessionGamesEntry =
-  /** Begins a run of games that belong to a best-of series. */
+  /** A best-of series, standing for all of its games (and any results the host added to it). */
   | { kind: 'bestOf'; key: string; bestOf: LobbyBestOfJson }
-  | ({ kind: 'game'; key: string } & NumberedSeriesGame)
-  /** A result the host added to a best-of series by hand, with no game behind it. */
-  | {
-      kind: 'addedResult'
-      key: string
-      bestOf: LobbyBestOfJson
-      result: LobbyBestOfAddedResultJson
-      /** Counted the way the series counts its games. */
-      gameNumber: number
-    }
+  /** A game played outside any best-of series, numbered by its place among the lobby's games. */
+  | { kind: 'game'; key: string; game: LobbySeriesGameJson; gameNumber: number }
 
 /**
- * Lays out the lobby's finished games in the order they were played, with each best-of series'
- * games headed by the series. Games within a series are numbered the way the series counts them,
- * and the rest by their place among the lobby's games.
+ * Lays out the lobby's finished games in the order they were played, with each best-of series
+ * listed once in place of all of its games, where its first finished game was played.
  *
- * A series' games are usually played one after another, but a correction can reopen a series after
- * the lobby has played games outside it, and the games it plays then join it again. Each unbroken
- * run of a series' games is headed by the series, so one can be headed more than once.
+ * A correction can reopen a series after the lobby has played games outside it, and the games it
+ * plays then join it again, but those still belong to the one entry of the series.
  *
- * The results the host added to a series by hand are listed among its games in the order the
- * series holds them: one added before a finished game of the series comes just before that game,
- * and those after its last finished game close the run that game ends.
- *
- * The running series is headed even before it has a finished game, at the end of the list, since
- * that's where its games will go, and lists the results added to it there. A series that ended
- * without any finished game has no place in the list, so it is left out.
+ * The running series is listed even before it has a finished game, at the end of the list, since
+ * that's where its games will go. A series that ended without any finished game has no place in the
+ * list, so it is left out.
  */
 export function groupSessionGames(
   series: ReadonlyArray<LobbySeriesGameJson>,
   bestOfs: ReadonlyArray<LobbyBestOfJson>,
 ): SessionGamesEntry[] {
-  const byGameId = new Map<
-    string,
-    { bestOf: LobbyBestOfJson; index: number; bestOfGame: LobbyBestOfLaunchedGameJson }
-  >()
+  const bestOfByGameId = new Map<string, LobbyBestOfJson>()
   for (const bestOf of bestOfs) {
-    bestOf.games.forEach((bestOfGame, index) => {
+    for (const bestOfGame of bestOf.games) {
       if (!isBestOfAddedResult(bestOfGame)) {
-        byGameId.set(bestOfGame.gameId, { bestOf, index, bestOfGame })
+        bestOfByGameId.set(bestOfGame.gameId, bestOf)
       }
-    })
-  }
-  // Where each series' last finished game is among the lobby's games, which is the run that lists
-  // the results added after it.
-  const lastSeriesIndex = new Map<string, number>()
-  series.forEach((game, seriesIndex) => {
-    const owner = byGameId.get(game.gameId)
-    if (owner) {
-      lastSeriesIndex.set(owner.bestOf.id, seriesIndex)
     }
-  })
+  }
 
   const entries: SessionGamesEntry[] = []
-  const runCounts = new Map<string, number>()
-  // How far into each series' entries the list has gotten.
-  const listedUpTo = new Map<string, number>()
-
-  const head = (bestOf: LobbyBestOfJson) => {
-    const run = (runCounts.get(bestOf.id) ?? 0) + 1
-    runCounts.set(bestOf.id, run)
-    entries.push({
-      kind: 'bestOf',
-      key: run === 1 ? `best-of-${bestOf.id}` : `best-of-${bestOf.id}-${run}`,
-      bestOf,
-    })
-  }
-  const listAddedResults = (bestOf: LobbyBestOfJson, end: number) => {
-    const start = listedUpTo.get(bestOf.id) ?? 0
-    for (let index = start; index < end; index++) {
-      const entry = bestOf.games[index]
-      if (isBestOfAddedResult(entry)) {
-        entries.push({
-          kind: 'addedResult',
-          key: `added-${bestOf.id}-${entry.resultId}`,
-          bestOf,
-          result: entry,
-          gameNumber: getBestOfGameNumber(bestOf, index),
-        })
-      }
-    }
-    listedUpTo.set(bestOf.id, Math.max(start, end))
-  }
-  const endRun = (bestOf: LobbyBestOfJson, lastIndexOfRun: number) => {
-    if (lastSeriesIndex.get(bestOf.id) === lastIndexOfRun) {
-      listAddedResults(bestOf, bestOf.games.length)
+  const listed = new Set<string>()
+  const list = (bestOf: LobbyBestOfJson) => {
+    if (!listed.has(bestOf.id)) {
+      listed.add(bestOf.id)
+      entries.push({ kind: 'bestOf', key: `best-of-${bestOf.id}`, bestOf })
     }
   }
 
-  let run: { bestOf: LobbyBestOfJson; lastIndex: number } | undefined
   series.forEach((game, seriesIndex) => {
-    const owner = byGameId.get(game.gameId)
-    if (run && owner?.bestOf !== run.bestOf) {
-      endRun(run.bestOf, run.lastIndex)
-      run = undefined
-    }
-
-    if (!owner) {
+    const bestOf = bestOfByGameId.get(game.gameId)
+    if (bestOf) {
+      list(bestOf)
+    } else {
       entries.push({ kind: 'game', key: game.gameId, game, gameNumber: seriesIndex + 1 })
-      return
     }
-
-    if (!run) {
-      head(owner.bestOf)
-    }
-    listAddedResults(owner.bestOf, owner.index)
-    entries.push({
-      kind: 'game',
-      key: game.gameId,
-      game,
-      gameNumber: getBestOfGameNumber(owner.bestOf, owner.index),
-      bestOf: owner.bestOf,
-      bestOfGame: owner.bestOfGame,
-    })
-    listedUpTo.set(owner.bestOf.id, Math.max(listedUpTo.get(owner.bestOf.id) ?? 0, owner.index + 1))
-    run = { bestOf: owner.bestOf, lastIndex: seriesIndex }
   })
-  if (run) {
-    endRun(run.bestOf, run.lastIndex)
-  }
 
   const running = getRunningBestOf(bestOfs)
-  if (running && !runCounts.has(running.id)) {
-    head(running)
-    listAddedResults(running, running.games.length)
+  if (running) {
+    list(running)
   }
 
   return entries

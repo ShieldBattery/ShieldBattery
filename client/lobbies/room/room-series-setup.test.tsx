@@ -527,7 +527,7 @@ describe('RoomSeriesSetup', () => {
       renderPage({ bestOfs: [CORRECTABLE] })
 
       expect(screen.getByTestId('series-results').textContent).toContain('Results')
-      expect(screen.getByTestId('series-results-score').textContent).toBe('2 – 1')
+      expect(screen.getByTestId('series-results-score').getAttribute('aria-label')).toBe('2 – 1')
       expect(screen.queryByTestId('series-results-outcome')).toBeNull()
 
       expect(screen.getByTestId('series-results-game-g1').textContent).toContain('Game 1')

@@ -1,27 +1,14 @@
 import { useTranslation } from 'react-i18next'
-import styled from 'styled-components'
-import { ReconciledResult } from '../../../common/games/results'
+import styled, { css } from 'styled-components'
 import { getPlayerSlots } from '../../../common/lobbies'
-import {
-  BestOfSideIndex,
-  getBestOfScore,
-  getBestOfSideName,
-  getBestOfWinsNeeded,
-  LobbyBestOfJson,
-} from '../../../common/lobbies/lobby-best-of'
 import { getWinsByUser } from '../../../common/lobbies/lobby-series'
 import { SlotType } from '../../../common/lobbies/slot'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import { ConnectedAvatar } from '../../avatars/avatar'
-import { PlayerResultMarker } from '../../games/result-chip'
-import { MaterialIcon } from '../../icons/material/material-icon'
-import { EllipsizedText } from '../../material/ellipsized-text'
 import { useAppSelector } from '../../redux-hooks'
 import { bodyMedium, labelMedium, labelSmall, singleLine } from '../../styles/typography'
 import { ConnectedUsername } from '../../users/connected-username'
 import { LobbyUserMenu } from '../lobby-menu-items'
-import { getBestOfSideResult } from './best-of-display'
-import { bestOfFormatLabel, useBestOfSideLabel } from './best-of-parts'
 
 const ScoreboardRoot = styled.div`
   display: flex;
@@ -61,12 +48,6 @@ const ScoreboardRank = styled.div`
   color: var(--theme-on-surface-variant);
 `
 
-const ScoreboardSideName = styled(EllipsizedText)`
-  ${bodyMedium};
-  flex-grow: 1;
-  min-width: 0;
-`
-
 const ScoreboardAvatar = styled(ConnectedAvatar)`
   width: 24px;
   height: 24px;
@@ -80,35 +61,21 @@ const ScoreboardName = styled.div`
   min-width: 0;
 `
 
-const ScoreboardWins = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-`
-
-const ScoreboardTrophyIcon = styled(MaterialIcon)`
+/** A player's wins, set above the rest's for those who lead the standings. */
+const ScoreboardWins = styled.span<{ $leading: boolean }>`
+  ${labelMedium};
   flex-shrink: 0;
-  color: var(--theme-amber);
+  font-variant-numeric: tabular-nums;
+  ${props =>
+    props.$leading
+      ? css`
+          color: var(--theme-on-surface);
+          font-weight: 700;
+        `
+      : css`
+          color: var(--theme-on-surface-variant);
+        `}
 `
-
-const ScoreboardWinsValue = styled.span<{ $leading: boolean }>`
-  ${labelMedium};
-  color: ${props => (props.$leading ? 'var(--theme-amber)' : 'inherit')};
-`
-
-/** A series side's wins, in the normal text colour whoever is ahead. */
-const StandingsWinsValue = styled.span`
-  ${labelMedium};
-`
-
-/**
- * A series side's result chip, or nothing while the side has no result. Both sides of a series
- * always have a result or lack one together, so their rows stay aligned with each other.
- */
-export function BestOfSideResultMarker({ result }: { result: ReconciledResult | undefined }) {
-  return result !== undefined ? <PlayerResultMarker result={result} /> : null
-}
 
 /**
  * The lobby's running standings: every player who has won a game in this lobby, plus everyone
@@ -168,81 +135,10 @@ export function LobbyScoreboard() {
             <ScoreboardName>
               <ConnectedUsername userId={row.userId} UserMenu={LobbyUserMenu} />
             </ScoreboardName>
-            <ScoreboardWins>
-              {leading ? <ScoreboardTrophyIcon icon='trophy' size={14} filled /> : null}
-              <ScoreboardWinsValue $leading={leading}>{row.wins}</ScoreboardWinsValue>
-            </ScoreboardWins>
+            <ScoreboardWins $leading={leading}>{row.wins}</ScoreboardWins>
           </ScoreboardRow>
         )
       })}
-    </ScoreboardRoot>
-  )
-}
-
-/**
- * One side's row in a best-of series' standings: who plays for it and how many games it has won,
- * with a result chip once the series is won or drawn.
- */
-function BestOfStandingsRow({
-  bestOf,
-  sideIndex,
-  wins,
-}: {
-  bestOf: LobbyBestOfJson
-  sideIndex: BestOfSideIndex
-  wins: number
-}) {
-  const sideLabel = useBestOfSideLabel(
-    bestOf.sides[sideIndex],
-    getBestOfSideName(bestOf, sideIndex),
-  )
-
-  return (
-    <ScoreboardRow>
-      <BestOfSideResultMarker result={getBestOfSideResult(bestOf, sideIndex)} />
-      <ScoreboardSideName text={sideLabel} />
-      <ScoreboardWins>
-        <StandingsWinsValue>{wins}</StandingsWinsValue>
-      </ScoreboardWins>
-    </ScoreboardRow>
-  )
-}
-
-/**
- * A running best-of series' standings: its two sides and the games each has won. A series of an odd
- * number of games always goes to the first side to a majority, so it is headed by how many wins
- * that takes. One of an even number, which can also end level, one played to its full length and
- * one with no set length are headed by their format instead.
- */
-export function BestOfStandings({ bestOf }: { bestOf: LobbyBestOfJson }) {
-  const { t } = useTranslation()
-  const score = getBestOfScore(bestOf)
-  const { length } = bestOf
-  const header =
-    length !== undefined && !bestOf.playAll && length % 2 === 1
-      ? t('lobbies.room.scoreboard.firstTo', {
-          defaultValue: 'First to {{winsNeeded}}',
-          winsNeeded: getBestOfWinsNeeded(length),
-        })
-      : bestOfFormatLabel(bestOf, t)
-
-  return (
-    <ScoreboardRoot
-      role='region'
-      aria-label={t('lobbies.room.series.standings', 'Standings')}
-      tabIndex={0}>
-      <ScoreboardHeader>
-        <ScoreboardHeaderLabel>{header}</ScoreboardHeaderLabel>
-        <ScoreboardHeaderLabel>{t('lobbies.room.scoreboard.wins', 'Wins')}</ScoreboardHeaderLabel>
-      </ScoreboardHeader>
-      {([0, 1] as const).map(sideIndex => (
-        <BestOfStandingsRow
-          key={sideIndex}
-          bestOf={bestOf}
-          sideIndex={sideIndex}
-          wins={score[sideIndex]}
-        />
-      ))}
     </ScoreboardRoot>
   )
 }

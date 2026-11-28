@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import i18next from 'i18next'
 import { initReactI18next } from 'react-i18next'
 import { Provider as ReduxProvider } from 'react-redux'
@@ -134,5 +134,17 @@ describe('GameSummaryCard headline', () => {
   test('keeps naming the winning team by the lobby for a game outside a series', () => {
     renderCard([])
     expect(screen.getByTitle('Game 1: Team 1 won (02:05)')).toBeTruthy()
+  })
+})
+
+describe('GameSummaryCard roster', () => {
+  test('marks the winning team with a win chip and the others with a loss chip', () => {
+    renderCard([])
+    fireEvent.click(screen.getByRole('button', { expanded: false }))
+
+    const chipOf = (team: string) =>
+      screen.getByText(team).parentElement?.querySelector('[role=img]')?.getAttribute('aria-label')
+    expect(chipOf('Team 1')).toBe('Win')
+    expect(chipOf('Team 2')).toBe('Loss')
   })
 })

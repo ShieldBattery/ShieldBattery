@@ -9,6 +9,7 @@ import { SbMapId } from '../../../common/maps'
 import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
 import {
   getBestOfCandidates,
+  getBestOfLeadingSide,
   getBestOfSeriesGames,
   getBestOfStartBlocker,
   getDisplayedBestOf,
@@ -81,8 +82,6 @@ function describeEntry(entry: SessionGamesEntry): string {
       return `bestOf ${entry.bestOf.id}`
     case 'game':
       return `${entry.game.gameId}:${entry.gameNumber}`
-    case 'addedResult':
-      return `+${entry.result.resultId}:${entry.gameNumber}`
     default:
       return entry satisfies never
   }
@@ -132,129 +131,66 @@ describe('client/lobbies/room/best-of-display', () => {
     ])
   })
 
+  test('getBestOfLeadingSide names the side ahead, and nobody while level', () => {
+    expect(getBestOfLeadingSide([2, 1])).toBe(0)
+    expect(getBestOfLeadingSide([0, 3])).toBe(1)
+    expect(getBestOfLeadingSide([0, 0])).toBeUndefined()
+    expect(getBestOfLeadingSide([2, 2])).toBeUndefined()
+  })
+
   describe('groupSessionGames', () => {
-    test('heads each run of series games and numbers them within it', () => {
+    test('lists each series once in place of its games, numbering the rest by their place', () => {
       const series = ['g1', 'g2', 'g3', 'g4', 'g5', 'g6'].map(seriesGame)
       const entries = groupSessionGames(series, [
         ENDED,
         { ...RUNNING, outcome: { kind: 'unfinished' } },
       ])
 
-      expect(entries.map(describeEntry)).toEqual([
-        'g1:1',
-        'bestOf 1',
-        'g2:1',
-        'bestOf 2',
-        'g3:1',
-        'g4:2',
-        'g5:2',
-        'g6:6',
-      ])
+      expect(entries.map(describeEntry)).toEqual(['g1:1', 'bestOf 1', 'bestOf 2', 'g6:6'])
     })
 
-    test('lists added results where the series holds them among its games', () => {
+    test('lists a series where its first game was played, with no entry for added results', () => {
       const withAdded: LobbyBestOfJson = {
         ...RUNNING,
         games: [
           { resultId: 'a', status: 'won', winner: 1 },
           { gameId: 'g3', players: PLAYERS, status: 'won', winner: 0 },
           { resultId: 'b', status: 'won', winner: 0 },
-          { resultId: 'c', status: 'won', winner: 1 },
           { gameId: 'g4', players: PLAYERS, status: 'won', winner: 1 },
-          { resultId: 'd', status: 'won', winner: 0 },
         ],
         outcome: { kind: 'won', winner: 1 },
       }
       const entries = groupSessionGames(['g1', 'g3', 'g4', 'g5'].map(seriesGame), [withAdded])
 
-      expect(entries.map(describeEntry)).toEqual([
-        'g1:1',
-        'bestOf 2',
-        '+a:1',
-        'g3:2',
-        '+b:3',
-        '+c:4',
-        'g4:5',
-        '+d:6',
-        'g5:4',
-      ])
+      expect(entries.map(describeEntry)).toEqual(['g1:1', 'bestOf 2', 'g5:4'])
     })
 
-    test('lists the added results of the running series under its header before any game', () => {
-      const running: LobbyBestOfJson = {
-        ...RUNNING,
-        games: [
-          { resultId: 'a', status: 'won', winner: 0 },
-          { resultId: 'b', status: 'won', winner: 1 },
-        ],
-      }
-      const entries = groupSessionGames(['g1'].map(seriesGame), [running])
-
-      expect(entries.map(describeEntry)).toEqual(['g1:1', 'bestOf 2', '+a:1', '+b:2'])
-    })
-
-    test('lists the added results after a pending game where the series holds them', () => {
-      const running: LobbyBestOfJson = {
-        ...RUNNING,
-        games: [
-          { gameId: 'g3', players: PLAYERS, status: 'won', winner: 0 },
-          { gameId: 'g4', players: PLAYERS, status: 'pending' },
-          { resultId: 'a', status: 'won', winner: 1 },
-        ],
-      }
-      const entries = groupSessionGames(['g3'].map(seriesGame), [running])
-
-      expect(entries.map(describeEntry)).toEqual(['bestOf 2', 'g3:1', '+a:2'])
-    })
-
-    test('heads a series again when it resumes after games outside it, with unique keys', () => {
+    test('lists a series once when it resumes after games outside it, with unique keys', () => {
       // The series ended after g3, the lobby played g4 outside it, then a correction reopened it
-      // and g5 joined it. A result added between g3 and g5 is listed just before g5, and the one
-      // added after g5 closes the series' last run.
+      // and g5 joined it.
       const reopened: LobbyBestOfJson = {
         ...RUNNING,
         games: [
           { gameId: 'g3', players: PLAYERS, status: 'won', winner: 0 },
           { resultId: 'a', status: 'won', winner: 1 },
           { gameId: 'g5', players: PLAYERS, status: 'won', winner: 0 },
-          { resultId: 'b', status: 'won', winner: 0 },
         ],
       }
       const entries = groupSessionGames(['g3', 'g4', 'g5'].map(seriesGame), [reopened])
 
-      expect(entries.map(describeEntry)).toEqual([
-        'bestOf 2',
-        'g3:1',
-        'g4:2',
-        'bestOf 2',
-        '+a:2',
-        'g5:3',
-        '+b:4',
-      ])
+      expect(entries.map(describeEntry)).toEqual(['bestOf 2', 'g4:2'])
       const keys = entries.map(entry => entry.key)
       expect(new Set(keys).size).toBe(keys.length)
     })
 
-    test('results after the last finished game close its run, even with games after it', () => {
-      // Reopened after the lobby played g4 outside it, and ended again by an added win.
-      const reopened: LobbyBestOfJson = {
+    test('lists the running series at the end before it has a finished game', () => {
+      const running: LobbyBestOfJson = {
         ...RUNNING,
-        games: [
-          { gameId: 'g3', players: PLAYERS, status: 'won', winner: 0 },
-          { resultId: 'a', status: 'won', winner: 0 },
-        ],
-        outcome: { kind: 'won', winner: 0 },
+        games: [{ resultId: 'a', status: 'won', winner: 0 }],
       }
-      const entries = groupSessionGames(['g3', 'g4'].map(seriesGame), [reopened])
-
-      expect(entries.map(describeEntry)).toEqual(['bestOf 2', 'g3:1', '+a:2', 'g4:2'])
-    })
-
-    test('heads the running series at the end before it has a finished game', () => {
-      const running: LobbyBestOfJson = { ...RUNNING, games: [] }
       const entries = groupSessionGames(['g1'].map(seriesGame), [running])
 
-      expect(entries.map(entry => entry.kind)).toEqual(['game', 'bestOf'])
+      expect(entries.map(describeEntry)).toEqual(['g1:1', 'bestOf 2'])
     })
 
     test('leaves out a series that ended without a finished game', () => {

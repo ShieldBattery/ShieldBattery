@@ -35,6 +35,7 @@ import { SbUserId } from '../../../common/users/sb-user-id'
 import { ConnectedAvatar } from '../../avatars/avatar'
 import { openDialog } from '../../dialogs/action-creators'
 import { DialogType } from '../../dialogs/dialog-type'
+import { PlayerResultMarker } from '../../games/result-chip'
 import { MaterialIcon } from '../../icons/material/material-icon'
 import { LoadErrorRow } from '../../lists/load-error-row'
 import logger from '../../logging/logger'
@@ -60,6 +61,7 @@ import { BestOfCandidate, getBestOfCandidates } from './best-of-display'
 import { BestOfLogoSlot } from './best-of-logo-slot'
 import { bestOfLabel, useBestOfSideLabel } from './best-of-parts'
 import { useAnchoredMenu } from './room-parts'
+import { SeriesScore } from './series-score'
 import {
   batchDisplayNameLookups,
   bestOfFormatHint,
@@ -297,13 +299,10 @@ const ResultsOutcome = styled.span`
   flex-shrink: 0;
 `
 
-const ResultsScore = styled.span`
+const ResultsScore = styled(SeriesScore)`
   ${labelLarge};
   flex-shrink: 0;
   margin-left: auto;
-
-  color: var(--theme-on-surface);
-  font-variant-numeric: tabular-nums;
 `
 
 const ResultRows = styled.div`
@@ -368,9 +367,9 @@ const AddedResultWinner = styled.div`
   gap: 8px;
 `
 
-const AddedResultTrophy = styled(MaterialIcon)`
-  flex-shrink: 0;
-  color: var(--theme-amber);
+/** A result chip spaced by the gap of the row it sits in, rather than its own margin. */
+const AddedResultMarker = styled(PlayerResultMarker)`
+  margin-right: 0;
 `
 
 const AddedResultSide = styled(EllipsizedText)`
@@ -1367,9 +1366,9 @@ function BestOfResultsSection({
   const side1Label = useBestOfSideLabel(bestOf.sides[0], getBestOfSideName(bestOf, 0))
   const side2Label = useBestOfSideLabel(bestOf.sides[1], getBestOfSideName(bestOf, 1))
   const sideLabels: [string, string] = [side1Label, side2Label]
-  const [score1, score2] = getBestOfScore(bestOf)
+  const score = getBestOfScore(bestOf)
   // The server takes no more wins once the score adds up to the longest series there can be.
-  const isFull = score1 + score2 >= BEST_OF_MAX_LENGTH
+  const isFull = score[0] + score[1] >= BEST_OF_MAX_LENGTH
 
   const title = isEditing
     ? t('lobbies.seriesSetup.resultsSection', 'Results')
@@ -1401,13 +1400,7 @@ function BestOfResultsSection({
         {outcomeNote ? (
           <ResultsOutcome data-testid='series-results-outcome'>{outcomeNote}</ResultsOutcome>
         ) : null}
-        <ResultsScore data-testid='series-results-score'>
-          {t('lobbies.room.bestOf.score', {
-            defaultValue: '{{score1}} – {{score2}}',
-            score1,
-            score2,
-          })}
-        </ResultsScore>
+        <ResultsScore score={score} testId='series-results-score' />
       </ResultsHeader>
       <ResultRows>
         {bestOf.games.map((entry, index) =>
@@ -1576,7 +1569,7 @@ function AddedResultRow({
         <ResultNote>{t('lobbies.room.bestOf.addedByHost', 'Added by host')}</ResultNote>
       </ResultMain>
       <AddedResultWinner>
-        <AddedResultTrophy icon='trophy' size={18} filled />
+        <AddedResultMarker result='win' />
         <AddedResultSide text={sideLabels[result.winner]} />
         <Tooltip text={t('lobbies.seriesSetup.removeResult', 'Remove this result')} tabIndex={-1}>
           <RemoveButton
