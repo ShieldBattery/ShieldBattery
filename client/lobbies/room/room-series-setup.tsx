@@ -443,8 +443,8 @@ export interface RoomSeriesSetupProps {
  *   series: it opens with the caster overlay the host's last series had, which the server remembers
  *   per account, the display names the host last gave each person on a side, and sides made from
  *   the current seats, with everything else at its defaults.
- * - A form that edits the running series: its format, title, sides, names and caster overlay, with
- *   its results by its format, where the host can correct them. A correction there that ends the
+ * - A form that edits the running series: its format, title, sides, names and caster overlay,
+ *   followed by its results, where the host can correct them. A correction there that ends the
  *   series closes the page, since the series it edits is over and the server takes no changes to
  *   a series that has ended.
  *
@@ -1001,9 +1001,6 @@ function SeriesSetupForm({
           </SeriesRow>
         </Section>
 
-        {/* A running series' results sit by its format, which decides what they add up to. */}
-        {resultsSection}
-
         <Section>
           <SectionHeader>{t('lobbies.seriesSetup.playersSection', 'Players')}</SectionHeader>
           <SectionHint>
@@ -1127,6 +1124,10 @@ function SeriesSetupForm({
             )}
           </SectionHint>
         </Section>
+
+        {/* A running series' results come last: they're corrected far less often than the rest of
+            the page is edited, and they grow with every game played. */}
+        {resultsSection}
       </Form>
     </SetupPage>
   )
