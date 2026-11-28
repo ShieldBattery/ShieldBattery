@@ -562,6 +562,8 @@ pub enum SeriesFormat {
     /// series, so it can be over before the last is played; a `play_all` series plays every one of
     /// them whatever the score. An even `length` can end level.
     BestOf { length: u32, play_all: bool },
+    /// A series with no set length, which runs until whoever runs it ends it.
+    OpenEnded,
 }
 
 /// Where a series stood when one of its games started: everything the overlay says about it, none
@@ -695,6 +697,11 @@ impl SeriesView {
                 length,
                 one = "{{count}} game · Game {{game}}",
                 other = "{{count}} games · Game {{game}}",
+                game = self.game_number
+            ),
+            SeriesFormat::OpenEnded => tr!(
+                "observer.seriesGame",
+                "Game {{game}}",
                 game = self.game_number
             ),
         }
@@ -2142,6 +2149,35 @@ mod tests {
         assert_eq!(progress(2, false, 2), "Best of 2 · Game 2");
         assert_eq!(progress(5, true, 3), "5 games · Game 3");
         assert_eq!(progress(1, true, 1), "1 game · Game 1");
+    }
+
+    #[test]
+    fn an_open_ended_series_line_says_only_the_game_after_its_title() {
+        let series = SeriesView {
+            format: SeriesFormat::OpenEnded,
+            game_number: 3,
+            title: Some("Grand Final".to_string()),
+            ..longest_series()
+        };
+        assert_eq!(series.progress(), "Game 3");
+        let line = |series: &SeriesView| {
+            crate::observer::test_support::settled_at(SMALL_SCREEN, |ctx| {
+                let line = SeriesLine::lay_out(ctx, series, f32::INFINITY, TabAnchor::Bar);
+                Some((
+                    line.title.is_some(),
+                    line.progress
+                        .as_ref()
+                        .map(|progress| progress.job.text.to_lowercase()),
+                ))
+            })
+            .expect("the line is laid out")
+        };
+        assert_eq!(line(&series), (true, Some("game 3".to_string())));
+        let untitled = SeriesView {
+            title: None,
+            ..series
+        };
+        assert_eq!(line(&untitled), (false, Some("game 3".to_string())));
     }
 
     #[test]

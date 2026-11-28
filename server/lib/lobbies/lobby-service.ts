@@ -44,6 +44,7 @@ import {
   BestOfSideIndex,
   checkBestOfRoster,
   findBestOfGameWinner,
+  getBestOfEndedOutcome,
   getBestOfOutcomeAfterChange,
   getBestOfScore,
   getBestOfSideName,
@@ -143,8 +144,12 @@ export class LobbyServiceError extends CodedError<LobbyServiceErrorCode> {}
 export interface StartBestOfParams {
   client: ClientSocketsGroup
   lobbyId?: SbLobbyId
-  length: number
-  /** Plays the series to its full length rather than ending it once a side has a majority. */
+  /** `null` for a series with no set length, which runs until the host ends it. */
+  length: number | null
+  /**
+   * Plays the series to its full length rather than ending it once a side has a majority. Refused
+   * for a series with no set length.
+   */
   playAll?: boolean
   title?: string
   sides: Readonly<LobbyBestOfSides>
@@ -166,10 +171,15 @@ export interface StartBestOfParams {
 export interface UpdateBestOfParams {
   client: ClientSocketsGroup
   lobbyId?: SbLobbyId
-  /** The new length; one equal to the series' own is no change. */
-  length?: number
+  /**
+   * The new length, with `null` taking the series' set length away; one equal to the series' own
+   * is no change. Taking the length away without giving `playAll` also stops the series being
+   * played to its full length.
+   */
+  length?: number | null
   /**
    * Whether the series is played to its full length; one equal to the series' own is no change.
+   * Refused when the series has no set length after the change.
    */
   playAll?: boolean
   /** The new title; `null` or an empty title clears it. */
@@ -334,6 +344,23 @@ function toSeriesTeams(lobby: Lobby): LobbySeriesTeamJson[] {
     }
   }
   return teams
+}
+
+/**
+ * Throws unless a best-of series can be played with this format: a valid length (see
+ * `isValidBestOfLength`), or `null` for no set length, which can't be played to its full length.
+ */
+function validateBestOfFormat(length: number | null, playAll: boolean): void {
+  if (length === null) {
+    if (playAll) {
+      throw new LobbyServiceError(
+        LobbyServiceErrorCode.InvalidBestOf,
+        'a best-of with no set length cannot be played to its full length',
+      )
+    }
+  } else if (!isValidBestOfLength(length)) {
+    throw new LobbyServiceError(LobbyServiceErrorCode.InvalidBestOf, 'invalid best-of length')
+  }
 }
 
 /**
@@ -3334,8 +3361,9 @@ export class LobbyService {
   }
 
   /**
-   * Starts a best-of series of `length` games between the two sides the host picked, and returns
-   * it. Every game the lobby launches from now until the series ends counts towards it.
+   * Starts a best-of series of `length` games (or with no set length) between the two sides the
+   * host picked, and returns it. Every game the lobby launches from now until the series ends
+   * counts towards it.
    *
    * The series before it, if any, can no longer be corrected, so its games still waiting for their
    * results stop counting (a correction can decide a series while one of its games is pending).
@@ -3399,9 +3427,7 @@ export class LobbyService {
         'a best-of is already running',
       )
     }
-    if (!isValidBestOfLength(length)) {
-      throw new LobbyServiceError(LobbyServiceErrorCode.InvalidBestOf, 'invalid best-of length')
-    }
+    validateBestOfFormat(length, !!playAll)
     const validTitle = validatedBestOfTitle(title)
     const members = new Set(getLobbyMemberIds(lobby))
     const validSides = validatedBestOfSides(sides, userId => members.has(userId))
@@ -3420,7 +3446,7 @@ export class LobbyService {
       // A live lobby's list of series only ever grows, so numbering them by position never repeats
       id: String((this.bestOfs.get(lobby.id)?.length ?? 0) + 1),
       ...(validTitle !== undefined ? { title: validTitle } : {}),
-      length,
+      ...(length !== null ? { length } : {}),
       ...(playAll ? { playAll: true } : {}),
       sides: validSides,
       ...(validSideNames ? { sideNames: validSideNames } : {}),
@@ -3476,12 +3502,12 @@ export class LobbyService {
     const lobby = this.getLobbyForClient(client, lobbyId)
     const running = this._ensureBestOfEditable(lobby, client)
 
-    if (length !== undefined && !isValidBestOfLength(length)) {
-      throw new LobbyServiceError(LobbyServiceErrorCode.InvalidBestOf, 'invalid best-of length')
-    }
-    const newLength = length ?? running.length
-    const newPlayAll = playAll ?? !!running.playAll
-    const formatChanged = newLength !== running.length || newPlayAll !== !!running.playAll
+    const newLength = length === undefined ? (running.length ?? null) : length
+    // Taking a series' length away also stops it being played to its full length, unless the
+    // change asks for both, which is refused
+    const newPlayAll = playAll ?? (newLength !== null && !!running.playAll)
+    validateBestOfFormat(newLength, newPlayAll)
+    const formatChanged = newLength !== (running.length ?? null) || newPlayAll !== !!running.playAll
 
     if (
       !formatChanged &&
@@ -3518,6 +3544,7 @@ export class LobbyService {
 
     const {
       title: _title,
+      length: _length,
       playAll: _playAll,
       sideNames: _sideNames,
       displayNames: _displayNames,
@@ -3527,7 +3554,7 @@ export class LobbyService {
     const updated: LobbyBestOfJson = {
       ...rest,
       ...(newTitle !== undefined ? { title: newTitle } : {}),
-      length: newLength,
+      ...(newLength !== null ? { length: newLength } : {}),
       ...(newPlayAll ? { playAll: true } : {}),
       sides: newSides,
       ...(newSideNames ? { sideNames: newSideNames } : {}),
@@ -3567,7 +3594,8 @@ export class LobbyService {
 
   /**
    * Ends a lobby's running best-of series before its results decide it. Its games whose results
-   * haven't settled are no longer counted.
+   * haven't settled are no longer counted, and the rest give it its outcome (see
+   * `getBestOfEndedOutcome`).
    */
   endBestOf({ client, lobbyId }: { client: ClientSocketsGroup; lobbyId?: SbLobbyId }): void {
     const lobby = this.getLobbyForClient(client, lobbyId)
@@ -3580,7 +3608,11 @@ export class LobbyService {
       this.bestOfLaunchSides.delete(game.gameId)
       return { gameId: game.gameId, status: 'notCounted' }
     })
-    this._replaceRunningBestOf(lobby, { ...running, games, outcome: { kind: 'unfinished' } })
+    this._replaceRunningBestOf(lobby, {
+      ...running,
+      games,
+      outcome: getBestOfEndedOutcome({ ...running, games }),
+    })
   }
 
   /**

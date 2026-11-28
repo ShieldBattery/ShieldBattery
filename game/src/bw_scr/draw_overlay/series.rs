@@ -195,17 +195,12 @@ fn resolve(bw: &BwVars, setup: &GameSetupInfo) -> Option<Option<Resolved>> {
         .collect();
     let display_names = DisplayNames::resolve(&series.display_names, &slots);
     info!("Display names for the observer panels: {display_names:?}");
-    let format = match series.format {
-        SeriesOverlayFormat::BestOf { length, play_all } => {
-            SeriesFormat::BestOf { length, play_all }
-        }
-        SeriesOverlayFormat::Unknown => {
-            warn!("The game's series is in a format this build doesn't know; not showing it");
-            return Some(Some(Resolved {
-                display_names,
-                series: None,
-            }));
-        }
+    let Some(format) = series_format(series.format) else {
+        warn!("The game's series is in a format this build doesn't know; not showing it");
+        return Some(Some(Resolved {
+            display_names,
+            series: None,
+        }));
     };
     let sides = resolve_sides(&series.sides, &slots);
     let lines = caster_lines(&series.lines);
@@ -243,6 +238,17 @@ fn resolve(bw: &BwVars, setup: &GameSetupInfo) -> Option<Option<Resolved>> {
 }
 
 /// What the panels call `side`: the name its host gave it, where it says anything once trimmed.
+/// The overlay's wording of a series format, or `None` for one this build cannot word.
+fn series_format(format: SeriesOverlayFormat) -> Option<SeriesFormat> {
+    match format {
+        SeriesOverlayFormat::BestOf { length, play_all } => {
+            Some(SeriesFormat::BestOf { length, play_all })
+        }
+        SeriesOverlayFormat::OpenEnded => Some(SeriesFormat::OpenEnded),
+        SeriesOverlayFormat::Unknown => None,
+    }
+}
+
 fn side_name(side: &SeriesOverlaySide) -> Option<String> {
     let name = side.caption.as_deref()?.trim();
     (!name.is_empty()).then(|| name.to_string())
@@ -385,6 +391,25 @@ mod tests {
             game_team,
             user: None,
         }
+    }
+
+    #[test]
+    fn every_format_the_game_can_word_is_resolved_and_the_rest_are_not() {
+        assert_eq!(
+            series_format(SeriesOverlayFormat::BestOf {
+                length: 5,
+                play_all: true
+            }),
+            Some(SeriesFormat::BestOf {
+                length: 5,
+                play_all: true
+            })
+        );
+        assert_eq!(
+            series_format(SeriesOverlayFormat::OpenEnded),
+            Some(SeriesFormat::OpenEnded)
+        );
+        assert_eq!(series_format(SeriesOverlayFormat::Unknown), None);
     }
 
     #[test]

@@ -404,7 +404,7 @@ const lobbyHandlers = {
       time: Date.now(),
       bestOfId: bestOf.id,
       ...(bestOf.title !== undefined ? { title: bestOf.title } : {}),
-      length: bestOf.length,
+      ...(bestOf.length !== undefined ? { length: bestOf.length } : {}),
       ...(bestOf.playAll ? { playAll: true } : {}),
       sides: bestOf.sides,
     })

@@ -47,6 +47,7 @@ import { IsolatedReduxProvider } from './isolated-redux'
 import {
   mockAddBestOfResult,
   MockBestOfChange,
+  mockEndBestOf,
   mockRemoveBestOfResult,
   mockSetBestOfGameResult,
   mockUpdateBestOfFormat,
@@ -109,6 +110,7 @@ type ScenarioId =
   | 'bestOfNamedLong'
   | 'bestOfDrawn'
   | 'bestOfPlayAll'
+  | 'bestOfOpenEnded'
   | 'bestOfCorrected'
 type ViewpointId = 'host' | 'member' | 'benched'
 
@@ -131,6 +133,7 @@ const SCENARIOS: ReadonlyArray<{ id: ScenarioId; label: string }> = [
   { id: 'bestOfNamedLong', label: 'Series · named 4v4, long names' },
   { id: 'bestOfDrawn', label: 'Series · Bo4 drawn 2–2' },
   { id: 'bestOfPlayAll', label: 'Series · 5 games, all played, at 2–1' },
+  { id: 'bestOfOpenEnded', label: 'Series · open-ended at 4–3' },
   { id: 'bestOfCorrected', label: 'Series · game set by host + added win' },
 ]
 
@@ -495,7 +498,8 @@ function playBestOf(
     end,
   }: {
     title?: string
-    length: number
+    /** Absent for a series with no set length. */
+    length?: number
     playAll?: boolean
     sides?: LobbyBestOfSides
     sideNames?: LobbyBestOfSideNames
@@ -507,7 +511,7 @@ function playBestOf(
   let bestOf: LobbyBestOfJson = {
     id: 'mock-best-of',
     ...(title ? { title } : {}),
-    length,
+    ...(length !== undefined ? { length } : {}),
     ...(playAll ? { playAll: true } : {}),
     sides,
     ...(sideNames ? { sideNames } : {}),
@@ -586,13 +590,7 @@ function playBestOf(
   })
 
   if (end === 'unfinished') {
-    bestOf = {
-      ...bestOf,
-      games: bestOf.games.map(g =>
-        g.status === 'pending' ? { gameId: g.gameId, status: 'notCounted' } : g,
-      ),
-      outcome: { kind: 'unfinished' },
-    }
+    bestOf = mockEndBestOf(bestOf)
     dispatch({ type: '@lobbies/updateBestOfEnded', payload: { type: 'bestOfEnded', bestOf } })
   }
   return bestOf
@@ -710,6 +708,7 @@ function seedScenario(dispatch: LobbyTestDispatch, scenario: ScenarioId) {
     scenario === 'bestOfUnnamedNobodySeated' ||
     scenario === 'bestOfDrawn' ||
     scenario === 'bestOfPlayAll' ||
+    scenario === 'bestOfOpenEnded' ||
     scenario === 'bestOfCorrected'
   ) {
     dispatch({
@@ -757,6 +756,12 @@ function seedScenario(dispatch: LobbyTestDispatch, scenario: ScenarioId) {
       })
     } else if (scenario === 'bestOfPlayAll') {
       playBestOf(dispatch, { length: 5, playAll: true, games: [0, 1, 0] })
+    } else if (scenario === 'bestOfOpenEnded') {
+      playBestOf(dispatch, {
+        title: 'Practice block',
+        sideNames: NAMED_SIDES,
+        games: [0, 1, 0, 0, 'noWinner', 1, 1, 0],
+      })
     } else if (scenario === 'bestOfCorrected') {
       // The second game's results named the wrong side, and the first side forfeited a game
       // played elsewhere before the series moved to this lobby.
@@ -1092,7 +1097,7 @@ function LobbyRoomTestInner() {
               const started: LobbyBestOfJson = {
                 id: `mock-started-best-of-${bestOfs.length + 1}`,
                 ...(request.title ? { title: request.title } : {}),
-                length: request.length,
+                ...(request.length !== null ? { length: request.length } : {}),
                 ...(request.playAll ? { playAll: true } : {}),
                 sides: request.sides,
                 games: [],
@@ -1144,16 +1149,7 @@ function LobbyRoomTestInner() {
               if (runningBestOf) {
                 dispatch({
                   type: '@lobbies/updateBestOfEnded',
-                  payload: {
-                    type: 'bestOfEnded',
-                    bestOf: {
-                      ...runningBestOf,
-                      games: runningBestOf.games.map(g =>
-                        g.status === 'pending' ? { gameId: g.gameId, status: 'notCounted' } : g,
-                      ),
-                      outcome: { kind: 'unfinished' },
-                    },
-                  },
+                  payload: { type: 'bestOfEnded', bestOf: mockEndBestOf(runningBestOf) },
                 })
               }
             }}

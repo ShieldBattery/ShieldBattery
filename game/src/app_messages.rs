@@ -599,6 +599,8 @@ pub enum SeriesOverlayFormat {
         #[serde(default, rename = "playAll")]
         play_all: bool,
     },
+    /// No set length: the series runs until whoever runs it ends it.
+    OpenEnded,
     /// A format added on the server after this build, which still has to deserialize so the game
     /// can load. The overlay shows nothing of a series it cannot word.
     #[serde(other)]
@@ -1206,6 +1208,27 @@ mod tests {
                 play_all: true
             }
         );
+    }
+
+    #[test]
+    fn game_setup_carries_an_open_ended_series() {
+        let setup = game_setup(serde_json::json!({
+            "seriesOverlay": {
+                "title": "Showmatch",
+                "format": { "kind": "openEnded" },
+                "gameNumber": 3,
+                "sides": [
+                    { "score": 2, "players": [10] },
+                    { "score": 0, "players": [20] },
+                ],
+            },
+        }))
+        .expect("valid setup");
+        let series = setup.series_overlay.expect("the series is carried");
+        assert_eq!(series.format, SeriesOverlayFormat::OpenEnded);
+        assert_eq!(series.title.as_deref(), Some("Showmatch"));
+        assert_eq!(series.game_number, 3);
+        assert_eq!(series.sides[0].score, 2);
     }
 
     #[test]

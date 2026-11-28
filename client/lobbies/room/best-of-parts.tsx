@@ -46,21 +46,25 @@ export function useLobbyBestOf(bestOfId: string): LobbyBestOfJson | undefined {
 
 /**
  * Words a best-of series' format the way the room writes it everywhere: "Best of 3" for a series
- * that ends once a side has a majority, or "4 games" for one played to its full length.
+ * that ends once a side has a majority, "4 games" for one played to its full length, or
+ * "Open-ended" for one with no set length.
  */
 export function bestOfFormatLabel(
-  bestOf: Pick<LobbyBestOfJson, 'length' | 'playAll'>,
+  { length, playAll }: Pick<LobbyBestOfJson, 'length' | 'playAll'>,
   t: TFunction,
 ): string {
-  return bestOf.playAll
+  if (length === undefined) {
+    return t('lobbies.room.bestOf.formatOpenEnded', 'Open-ended')
+  }
+  return playAll
     ? t('lobbies.room.bestOf.formatPlayAll', {
         defaultValue_one: '{{count}} game',
         defaultValue_other: '{{count}} games',
-        count: bestOf.length,
+        count: length,
       })
     : t('lobbies.room.bestOf.formatBestOf', {
         defaultValue: 'Best of {{length}}',
-        length: bestOf.length,
+        length,
       })
 }
 

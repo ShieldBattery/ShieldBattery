@@ -137,8 +137,9 @@ export function batchDisplayNameLookups(userIds: ReadonlyArray<SbUserId>): SbUse
 
 /** What the host entered on the series page. */
 export interface SeriesSetupValues {
-  /** A valid length (see `isValidBestOfLength`). */
-  length: number
+  /** A valid length (see `isValidBestOfLength`), or `null` for no set length. */
+  length: number | null
+  /** Ignored when there is no set length, which can't be played to its full length. */
   playAll: boolean
   title: string
   sides: LobbyBestOfSides
@@ -196,7 +197,7 @@ export function buildStartBestOfParams(
   const line2 = values.line2.trim()
   return {
     length: values.length,
-    ...(values.playAll ? { playAll: true } : {}),
+    ...(values.length !== null && values.playAll ? { playAll: true } : {}),
     ...(title ? { title } : {}),
     sides: values.sides,
     ...(sideNames[0] || sideNames[1] ? { sideNames } : {}),
@@ -229,8 +230,12 @@ export function buildUpdateBestOfParams(
   const line2 = values.line2.trim()
 
   const changes: UpdateBestOfParams = {
-    ...(values.length !== editing.length ? { length: values.length } : {}),
-    ...(values.playAll !== !!editing.playAll ? { playAll: values.playAll } : {}),
+    ...(values.length !== (editing.length ?? null) ? { length: values.length } : {}),
+    // Taking the length away stops the series being played to its full length on its own, so
+    // whether it is only goes along with a length
+    ...(values.length !== null && values.playAll !== !!editing.playAll
+      ? { playAll: values.playAll }
+      : {}),
     ...(title !== (editing.title ?? '') ? { title: title || null } : {}),
     ...(!sameSides(values.sides, editing.sides) ? { sides: values.sides } : {}),
     // Both names go whenever either changed, since the server replaces them together.
@@ -286,7 +291,7 @@ export function bestOfTextProblemMessage(
  * Returns how saving a change to a running series' length or to whether it is played to its full
  * length would decide the series at once, given its current results, or `undefined` when the
  * change leaves it running (or doesn't touch its format). Such a save ends the series, so the page
- * asks the host first.
+ * asks the host first. Taking the length away never ends a series.
  */
 export function getFormatChangeOutcome(
   running: Pick<LobbyBestOfJson, 'length' | 'playAll' | 'games' | 'outcome'>,
@@ -295,9 +300,10 @@ export function getFormatChangeOutcome(
   if (running.outcome || (changes.length === undefined && changes.playAll === undefined)) {
     return undefined
   }
-  const playAll = changes.playAll ?? !!running.playAll
+  const length = changes.length === undefined ? running.length : (changes.length ?? undefined)
+  const playAll = length !== undefined && (changes.playAll ?? !!running.playAll)
   return getBestOfDecidedOutcome({
-    length: changes.length ?? running.length,
+    ...(length !== undefined ? { length } : {}),
     ...(playAll ? { playAll: true } : {}),
     games: running.games,
   })
@@ -311,6 +317,12 @@ export function bestOfFormatHint(
   { length, playAll }: Pick<LobbyBestOfJson, 'length' | 'playAll'>,
   t: TFunction,
 ): string {
+  if (length === undefined) {
+    return t(
+      'lobbies.seriesSetup.formatHintOpenEnded',
+      'Runs until you end it. The side that is ahead then takes the series.',
+    )
+  }
   if (playAll) {
     return t('lobbies.seriesSetup.formatHintPlayAll', {
       defaultValue_one: '{{count}} game is played. The side that wins it takes the series.',

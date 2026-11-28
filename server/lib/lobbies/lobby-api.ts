@@ -318,8 +318,8 @@ const bestOfDisplayNamesSchema = Joi.array()
 /** A text line of a best-of series' caster overlay. */
 const bestOfOverlayLineSchema = bestOfTextSchema(BEST_OF_OVERLAY_LINE_MAX_LENGTH)
 
-/** A best-of series' length, odd or even. */
-const bestOfLengthSchema = Joi.number().integer().min(1).max(BEST_OF_MAX_LENGTH)
+/** A best-of series' length, odd or even, or `null` for no set length. */
+const bestOfLengthSchema = Joi.number().integer().min(1).max(BEST_OF_MAX_LENGTH).allow(null)
 
 /** Which of a best-of series' two sides something is for. */
 const bestOfSideIndexSchema = Joi.number().valid(0, 1)

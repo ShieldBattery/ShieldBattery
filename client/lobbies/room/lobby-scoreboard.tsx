@@ -194,17 +194,18 @@ function BestOfStandingsRow({
 /**
  * A running best-of series' standings: its two sides and the games each has won. A series of an odd
  * number of games always goes to the first side to a majority, so it is headed by how many wins
- * that takes. One of an even number, which can also end level, and one played to its full length
- * are headed by their format instead.
+ * that takes. One of an even number, which can also end level, one played to its full length and
+ * one with no set length are headed by their format instead.
  */
 export function BestOfStandings({ bestOf }: { bestOf: LobbyBestOfJson }) {
   const { t } = useTranslation()
   const score = getBestOfScore(bestOf)
+  const { length } = bestOf
   const header =
-    !bestOf.playAll && bestOf.length % 2 === 1
+    length !== undefined && !bestOf.playAll && length % 2 === 1
       ? t('lobbies.room.scoreboard.firstTo', {
           defaultValue: 'First to {{winsNeeded}}',
-          winsNeeded: getBestOfWinsNeeded(bestOf.length),
+          winsNeeded: getBestOfWinsNeeded(length),
         })
       : bestOfFormatLabel(bestOf, t)
 

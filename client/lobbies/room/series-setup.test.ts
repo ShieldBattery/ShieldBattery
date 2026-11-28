@@ -12,7 +12,7 @@ import {
 import { LobbyServiceErrorCode } from '../../../common/lobbies/lobby-network'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import { FetchError } from '../../network/fetch-errors'
-import { bestOfFormatLabel } from './best-of-parts'
+import { bestOfFormatLabel, bestOfLabel } from './best-of-parts'
 import {
   batchDisplayNameLookups,
   bestOfFormatHint,
@@ -155,6 +155,12 @@ describe('series format', () => {
     expect(bestOfFormatLabel({ length: 1, playAll: true }, t)).toBe('1 game')
   })
 
+  test('is worded as open-ended for a series with no set length', () => {
+    expect(bestOfFormatLabel({}, t)).toBe('Open-ended')
+    expect(bestOfLabel({ title: 'Practice' }, t)).toBe('Practice · Open-ended')
+    expect(bestOfLabel({}, t)).toBe('Series · Open-ended')
+  })
+
   test('the summary names the format the host picked', () => {
     expect(
       formatSeriesSetupSummary(t, {
@@ -163,6 +169,14 @@ describe('series format', () => {
         title: '',
       }),
     ).toBe('6 games · a vs b')
+    expect(
+      formatSeriesSetupSummary(t, {
+        format: {},
+        sideLabels: ['a', 'b'],
+        score: [4, 3],
+        title: 'Practice',
+      }),
+    ).toBe('Open-ended · a 4–3 b · Practice')
   })
 
   test('the hint says what it takes to win, and when an even series is drawn', () => {
@@ -175,6 +189,9 @@ describe('series format', () => {
     )
     expect(bestOfFormatHint({ length: 1, playAll: true }, t)).toBe(
       '1 game is played. The side that wins it takes the series.',
+    )
+    expect(bestOfFormatHint({}, t)).toBe(
+      'Runs until you end it. The side that is ahead then takes the series.',
     )
   })
 })
@@ -225,6 +242,24 @@ describe('getFormatChangeOutcome', () => {
       getFormatChangeOutcome({ ...running, outcome: { kind: 'unfinished' } }, { length: 3 }),
     ).toBeUndefined()
   })
+
+  test('is nothing for taking the length away, whatever the score', () => {
+    expect(getFormatChangeOutcome(running, { length: null })).toBeUndefined()
+    expect(getFormatChangeOutcome({ ...running, length: 3 }, { length: null })).toBeUndefined()
+    expect(
+      getFormatChangeOutcome({ ...running, playAll: true }, { length: null, playAll: false }),
+    ).toBeUndefined()
+  })
+
+  test('is how giving a series with no set length a length ends it', () => {
+    const { length: _, ...openEnded } = running
+    expect(getFormatChangeOutcome(openEnded, { length: 3 })).toEqual({ kind: 'won', winner: 0 })
+    expect(getFormatChangeOutcome(openEnded, { length: 5 })).toBeUndefined()
+    expect(getFormatChangeOutcome(openEnded, { length: 3, playAll: true })).toEqual({
+      kind: 'won',
+      winner: 0,
+    })
+  })
 })
 
 describe('buildStartBestOfParams', () => {
@@ -235,6 +270,17 @@ describe('buildStartBestOfParams', () => {
       sides: SIDES,
     })
     expect(buildStartBestOfParams(values({ length: 4 }), NONE)).not.toHaveProperty('playAll')
+  })
+
+  test('sends no set length as null, never played to its full length', () => {
+    expect(buildStartBestOfParams(values({ length: null }), NONE)).toEqual({
+      length: null,
+      sides: SIDES,
+    })
+    expect(buildStartBestOfParams(values({ length: null, playAll: true }), NONE)).toEqual({
+      length: null,
+      sides: SIDES,
+    })
   })
 
   test('trims the title and the lines, and leaves out the ones that are empty', () => {
@@ -320,6 +366,31 @@ describe('buildUpdateBestOfParams', () => {
     expect(
       buildUpdateBestOfParams({ ...editing, playAll: true }, { ...unchanged, playAll: true }),
     ).toBeUndefined()
+  })
+
+  test('sends taking the length away as null, leaving play-all to the server', () => {
+    expect(buildUpdateBestOfParams(editing, { ...unchanged, length: null })).toEqual({
+      length: null,
+    })
+    expect(
+      buildUpdateBestOfParams(
+        { ...editing, playAll: true },
+        { ...unchanged, length: null, playAll: true },
+      ),
+    ).toEqual({ length: null })
+  })
+
+  test('sends a length given to a series with no set length, and nothing for none', () => {
+    const { length: _, ...openEnded } = editing
+    expect(buildUpdateBestOfParams(openEnded, { ...unchanged, length: null })).toBeUndefined()
+    expect(
+      buildUpdateBestOfParams(openEnded, { ...unchanged, length: null, playAll: true }),
+    ).toBeUndefined()
+    expect(buildUpdateBestOfParams(openEnded, { ...unchanged, length: 5 })).toEqual({ length: 5 })
+    expect(buildUpdateBestOfParams(openEnded, { ...unchanged, length: 5, playAll: true })).toEqual({
+      length: 5,
+      playAll: true,
+    })
   })
 
   test('sends only the title when only the title changed', () => {

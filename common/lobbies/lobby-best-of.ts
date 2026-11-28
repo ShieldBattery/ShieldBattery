@@ -122,11 +122,20 @@ export function isBestOfAddedResult(
 
 /** How a best-of series that is over ended. */
 export type LobbyBestOfOutcome =
-  /** Its results gave one side more wins than the other once they decided it. */
+  /**
+   * One side had more wins than the other: once its results decided it, or, for a series with no
+   * set length, once the host ended it.
+   */
   | { kind: 'won'; winner: BestOfSideIndex }
-  /** Its results decided it with both sides on the same number of wins. */
+  /**
+   * Both sides had the same number of wins, at least one each: once its results decided it, or,
+   * for a series with no set length, once the host ended it.
+   */
   | { kind: 'drawn' }
-  /** The host ended it before its results decided it. */
+  /**
+   * The host ended it before its results decided it, or ended a series with no set length before
+   * either side had a win.
+   */
   | { kind: 'unfinished' }
 
 /** A logo a host uploaded for the caster overlay of their best-of series. */
@@ -150,18 +159,23 @@ export interface LobbyBestOfOverlayJson {
 }
 
 /**
- * A best-of series the host of a lobby started: a set number of games between two sides the host
- * picked, which ends once its results decide it (see `getBestOfDecidedOutcome`).
+ * A best-of series the host of a lobby started between two sides the host picked: either a set
+ * number of games, which ends once its results decide it (see `getBestOfDecidedOutcome`), or one
+ * with no set length, which runs until the host ends it (see `getBestOfEndedOutcome`).
  */
 export interface LobbyBestOfJson {
   /** Unique within its lobby. */
   id: string
   title?: string
-  /** From 1 to `BEST_OF_MAX_LENGTH`, odd or even. */
-  length: number
+  /**
+   * From 1 to `BEST_OF_MAX_LENGTH`, odd or even. Absent when the series has no set length: its
+   * results never decide it, and it runs until the host ends it.
+   */
+  length?: number
   /**
    * Set when the series is played to its full length, ending only once `length` games have counted
-   * whatever the score. Absent when it ends as soon as a side has won a majority of `length`.
+   * whatever the score. Absent when it ends as soon as a side has won a majority of `length`, and
+   * always absent when the series has no set length.
    */
   playAll?: true
   /**
@@ -198,7 +212,8 @@ export interface LobbyBestOfJson {
 /** Where a best-of series stands as one of its games launches, for showing it alongside the game. */
 export interface BestOfLaunchInfo {
   title?: string
-  length: number
+  /** Absent when the series has no set length (see `LobbyBestOfJson.length`). */
+  length?: number
   /** Set when the series is played to its full length (see `LobbyBestOfJson.playAll`). */
   playAll?: true
   /** 1-based: wins counted so far (by either side, hand-added ones included) + 1. */
@@ -365,16 +380,20 @@ export type BestOfDecidedOutcome = Extract<LobbyBestOfOutcome, { kind: 'won' | '
  * series is won by the side with more wins, and drawn when both have the same number.
  *
  * Corrections can give a series more counted games than its length; it is still decided the same
- * way.
+ * way. A series with no set length is never decided by its results.
  */
 export function getBestOfDecidedOutcome(
   bestOf: Pick<LobbyBestOfJson, 'length' | 'playAll' | 'games'>,
 ): BestOfDecidedOutcome | undefined {
+  const { length } = bestOf
+  if (length === undefined) {
+    return undefined
+  }
   const [a, b] = getBestOfScore(bestOf)
   const counted = a + b
   const decided = bestOf.playAll
-    ? counted >= bestOf.length
-    : Math.max(a, b) >= getBestOfWinsNeeded(bestOf.length) || counted >= bestOf.length
+    ? counted >= length
+    : Math.max(a, b) >= getBestOfWinsNeeded(length) || counted >= length
   if (!decided) {
     return undefined
   }
@@ -382,14 +401,40 @@ export function getBestOfDecidedOutcome(
 }
 
 /**
+ * Returns the outcome a best-of series gets when the host ends it. A series with a set length ends
+ * unfinished. One with no set length is settled by its score: won by the side with more wins, drawn
+ * when both have the same number of them and at least one was counted, and unfinished when none
+ * was. Games still waiting for their results count for nobody, so they don't affect it.
+ */
+export function getBestOfEndedOutcome(
+  bestOf: Pick<LobbyBestOfJson, 'length' | 'games'>,
+): LobbyBestOfOutcome {
+  if (bestOf.length !== undefined) {
+    return { kind: 'unfinished' }
+  }
+  const [a, b] = getBestOfScore(bestOf)
+  if (a + b === 0) {
+    return { kind: 'unfinished' }
+  }
+  return a === b ? { kind: 'drawn' } : { kind: 'won', winner: a > b ? 0 : 1 }
+}
+
+/**
  * Returns the outcome a best-of series has after a change to its results or format, given the
- * changed series and the outcome it had before. Its results decide it when they can; otherwise a
- * series the host ended early stays ended, and one that was won or drawn runs again.
+ * changed series and the outcome it had before.
+ *
+ * A series with a set length is decided by its results when they can decide it; otherwise a series
+ * the host ended early stays ended, and one that was won or drawn runs again. A series with no set
+ * length that the host had ended stays ended, with the outcome its changed results give it (see
+ * `getBestOfEndedOutcome`), and one that was running keeps running.
  */
 export function getBestOfOutcomeAfterChange(
   changed: Pick<LobbyBestOfJson, 'length' | 'playAll' | 'games'>,
   previousOutcome: LobbyBestOfOutcome | undefined,
 ): LobbyBestOfOutcome | undefined {
+  if (changed.length === undefined) {
+    return previousOutcome ? getBestOfEndedOutcome(changed) : undefined
+  }
   return (
     getBestOfDecidedOutcome(changed) ??
     (previousOutcome?.kind === 'unfinished' ? previousOutcome : undefined)
@@ -525,7 +570,7 @@ export function toBestOfLaunchInfo(bestOf: LobbyBestOfJson, lobby: Lobby): BestO
 
   return {
     ...(bestOf.title !== undefined ? { title: bestOf.title } : {}),
-    length: bestOf.length,
+    ...(bestOf.length !== undefined ? { length: bestOf.length } : {}),
     ...(bestOf.playAll ? { playAll: true } : {}),
     gameNumber: getBestOfGameNumber(bestOf, bestOf.games.length),
     sides: [toSide(0), toSide(1)],

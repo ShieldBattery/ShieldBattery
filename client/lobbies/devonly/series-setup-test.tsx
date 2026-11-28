@@ -41,6 +41,7 @@ import { IsolatedReduxProvider } from './isolated-redux'
 import {
   mockAddBestOfResult,
   MockBestOfChange,
+  mockEndBestOf,
   mockRemoveBestOfResult,
   mockSetBestOfGameResult,
   mockUpdateBestOfFormat,
@@ -103,6 +104,7 @@ type ScenarioId =
   | 'rememberedFailed'
   | 'rememberedNames'
   | 'runningNamed'
+  | 'runningOpenEnded'
   | 'eightOnASide'
   | 'namesFailed'
   | 'resultsPending'
@@ -123,6 +125,7 @@ const SCENARIOS: ReadonlyArray<{ id: ScenarioId; label: string }> = [
   { id: 'rememberedFailed', label: 'Remembered · failed to load' },
   { id: 'rememberedNames', label: 'New series · remembered display names' },
   { id: 'runningNamed', label: 'Running · named sides + display names' },
+  { id: 'runningOpenEnded', label: 'Running · open-ended at 3–2' },
   { id: 'eightOnASide', label: 'Running · eight on a side, long names' },
   { id: 'namesFailed', label: 'Remembered display names · failed to load' },
   { id: 'resultsPending', label: 'Results · game waiting for results' },
@@ -219,6 +222,24 @@ const RUNNING_NAMED_BEST_OF: LobbyBestOfJson = {
     { userId: RIVAL_1, name: 'tec27' },
   ],
 }
+
+/** A series with no set length at 3–2, its last game still waiting for its results. */
+const RUNNING_OPEN_ENDED_BEST_OF: LobbyBestOfJson = (() => {
+  const { length: _, ...named } = RUNNING_NAMED_BEST_OF
+  return {
+    ...named,
+    id: 'mock-running-open-ended-best-of',
+    title: 'Practice block',
+    games: [
+      { gameId: 'mock-game-1', status: 'won', winner: 0 },
+      { gameId: 'mock-game-2', status: 'won', winner: 1 },
+      { gameId: 'mock-game-3', status: 'won', winner: 0 },
+      { gameId: 'mock-game-4', status: 'won', winner: 1 },
+      { gameId: 'mock-game-5', status: 'won', winner: 0 },
+      { gameId: 'mock-game-6', status: 'pending' },
+    ],
+  }
+})()
 
 /** A full side of eight, with names as long as they can be. */
 const EIGHT_ON_A_SIDE_BEST_OF: LobbyBestOfJson = {
@@ -340,6 +361,8 @@ function scenarioBestOfs(scenario: ScenarioId): LobbyBestOfJson[] {
       return [RUNNING_BEST_OF]
     case 'runningNamed':
       return [RUNNING_NAMED_BEST_OF]
+    case 'runningOpenEnded':
+      return [RUNNING_OPEN_ENDED_BEST_OF]
     case 'eightOnASide':
       return [EIGHT_ON_A_SIDE_BEST_OF]
     case 'resultsPending':
@@ -657,7 +680,7 @@ function SeriesSetupTestInner() {
             const started: LobbyBestOfJson = {
               id: `mock-started-best-of-${openCount}`,
               ...(request.title ? { title: request.title } : {}),
-              length: request.length,
+              ...(request.length !== null ? { length: request.length } : {}),
               ...(request.playAll ? { playAll: true } : {}),
               sides: request.sides,
               games: [],
@@ -707,10 +730,7 @@ function SeriesSetupTestInner() {
           if (runningBestOf) {
             dispatch({
               type: '@lobbies/updateBestOfEnded',
-              payload: {
-                type: 'bestOfEnded',
-                bestOf: { ...runningBestOf, outcome: { kind: 'unfinished' } },
-              },
+              payload: { type: 'bestOfEnded', bestOf: mockEndBestOf(runningBestOf) },
             })
           }
         }}

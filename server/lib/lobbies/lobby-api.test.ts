@@ -724,6 +724,21 @@ describe('lobbies/lobby-api/LobbyApi best-of starts and saves', () => {
     ])
   })
 
+  test('starts and changes one with no set length, which a start has to say', async () => {
+    const { length: _, ...noLength } = series
+    const start = await post('start-best-of', form('series', { ...series, length: null }))
+    const missing = await post('start-best-of', form('series', noLength))
+    const update = await post('update-best-of', form('changes', { clientId: 'c', length: null }))
+
+    expect([start.statusCode, missing.statusCode, update.statusCode]).toEqual([204, 400, 204])
+    expect(overlayService.startBestOf.mock.calls).toEqual([
+      [expect.objectContaining({ length: null }), { kind: 'keep' }],
+    ])
+    expect(overlayService.updateBestOf.mock.calls).toEqual([
+      [expect.objectContaining({ length: null, playAll: undefined }), { kind: 'keep' }],
+    ])
+  })
+
   test('refuses a length or play-all setting that is no length or setting', async () => {
     const responses = [
       await post('start-best-of', form('series', { ...series, length: 0 })),

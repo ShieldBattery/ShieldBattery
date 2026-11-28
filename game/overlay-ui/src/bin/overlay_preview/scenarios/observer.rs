@@ -400,6 +400,9 @@ pub struct Knobs {
     pub series_length: u32,
     /// Whether the series plays all its games whatever the score.
     pub series_play_all: bool,
+    /// Whether the series has no set length, which leaves `series_length` and `series_play_all`
+    /// unread.
+    pub series_open_ended: bool,
     /// Which game of the series this is, counting from one.
     pub series_game: u32,
     /// Each side's score going into this game: the side listed first, then the other.
@@ -574,6 +577,7 @@ impl Default for Knobs {
             series_title: "Grand Final".to_string(),
             series_length: 3,
             series_play_all: false,
+            series_open_ended: false,
             series_game: 2,
             series_scores: [1, 0],
             series_line1: String::new(),
@@ -743,9 +747,13 @@ pub fn build_view(
         is_replay,
         series: knobs.series.then(|| SeriesView {
             title: (!knobs.series_title.is_empty()).then(|| knobs.series_title.clone()),
-            format: SeriesFormat::BestOf {
-                length: knobs.series_length,
-                play_all: knobs.series_play_all,
+            format: if knobs.series_open_ended {
+                SeriesFormat::OpenEnded
+            } else {
+                SeriesFormat::BestOf {
+                    length: knobs.series_length,
+                    play_all: knobs.series_play_all,
+                }
             },
             game_number: knobs.series_game,
             scores: knobs.series_scores,
@@ -2285,6 +2293,8 @@ pub enum Series {
     PlayAll,
     /// A titled best of two going into its second game, one side a game up.
     Even,
+    /// A titled series with no set length going into its third game, level at one game each.
+    OpenEnded,
     /// The running best of three with no title, which leaves the tab under the plate only what the
     /// casters set.
     Untitled,
@@ -2300,6 +2310,7 @@ impl Series {
             Series::Untitled => "series-untitled",
             Series::PlayAll => "series-play-all",
             Series::Even => "series-even",
+            Series::OpenEnded => "series-open-ended",
         }
     }
 }
@@ -2671,7 +2682,7 @@ impl Preset {
         })
     }
 
-    pub const ALL: [Preset; 66] = [
+    pub const ALL: [Preset; 68] = [
         Preset::game(2, 1, Screen::Minimal),
         Preset::game(2, 1, Screen::Standard),
         Preset::game(2, 1, Screen::Analyst),
@@ -2751,11 +2762,14 @@ impl Preset {
         Preset::series(2, 1, Series::Running, Top::CompactWithoutSeries),
         // A series with nothing for the tab under its plate, which hangs none.
         Preset::series(2, 1, Series::Untitled, Top::Compact),
-        // A play-all series and an even best-of, each on the bar and on its plate.
+        // A play-all series, an even best-of and an open-ended series, each on the bar and on its
+        // plate.
         Preset::series(2, 1, Series::PlayAll, Top::Bar),
         Preset::series(2, 1, Series::PlayAll, Top::Compact),
         Preset::series(2, 1, Series::Even, Top::Bar),
         Preset::series(2, 1, Series::Even, Top::Compact),
+        Preset::series(2, 1, Series::OpenEnded, Top::Bar),
+        Preset::series(2, 1, Series::OpenEnded, Top::Compact),
     ];
 
     /// What a render of this preset is filed under: the shape of its game, then its screen.
@@ -2879,6 +2893,12 @@ impl Preset {
                 knobs.observer.series_length = 2;
                 knobs.observer.series_game = 2;
                 knobs.observer.series_scores = [1, 0];
+            }
+            Series::OpenEnded => {
+                knobs.observer.series = true;
+                knobs.observer.series_open_ended = true;
+                knobs.observer.series_game = 3;
+                knobs.observer.series_scores = [1, 1];
             }
             Series::Stretched => {
                 knobs.observer.series = true;
@@ -3064,12 +3084,18 @@ pub fn knobs_ui(k: &mut Knobs, state: &State, ui: &mut egui::Ui) -> bool {
                 .changed();
         });
         changed |= ui
-            .add(egui::Slider::new(&mut k.series_length, 1..=99).text("games"))
+            .checkbox(&mut k.series_open_ended, "open-ended")
+            .on_hover_text("The series has no set length: it runs until its host ends it.")
             .changed();
-        changed |= ui
-            .checkbox(&mut k.series_play_all, "play all games")
-            .on_hover_text("Every game is played whatever the score, rather than a best of.")
-            .changed();
+        ui.add_enabled_ui(!k.series_open_ended, |ui| {
+            changed |= ui
+                .add(egui::Slider::new(&mut k.series_length, 1..=99).text("games"))
+                .changed();
+            changed |= ui
+                .checkbox(&mut k.series_play_all, "play all games")
+                .on_hover_text("Every game is played whatever the score, rather than a best of.")
+                .changed();
+        });
         changed |= ui
             .add(egui::Slider::new(&mut k.series_game, 1..=99).text("game number"))
             .changed();
