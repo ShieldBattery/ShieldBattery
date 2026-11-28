@@ -184,9 +184,11 @@ export type SessionGamesEntry =
  * A correction can reopen a series after the lobby has played games outside it, and the games it
  * plays then join it again, but those still belong to the one entry of the series.
  *
- * The running series is listed even before it has a finished game, at the end of the list, since
- * that's where its games will go. A series that ended without any finished game has no place in the
- * list, so it is left out.
+ * Every series gets an entry, including one with no finished game of its own (one that ended with
+ * nothing played, or whose results were all added by the host, and the running one before its first
+ * game). Nothing dates such a series against the games outside any series, so it goes by its order
+ * among the series, which are held in the order they started: immediately before the entry of the
+ * next series that has one, or at the end of the list when no later series does.
  */
 export function groupSessionGames(
   series: ReadonlyArray<LobbySeriesGameJson>,
@@ -203,25 +205,34 @@ export function groupSessionGames(
 
   const entries: SessionGamesEntry[] = []
   const listed = new Set<string>()
-  const list = (bestOf: LobbyBestOfJson) => {
-    if (!listed.has(bestOf.id)) {
-      listed.add(bestOf.id)
-      entries.push({ kind: 'bestOf', key: `best-of-${bestOf.id}`, bestOf })
-    }
-  }
+  const entryKey = (bestOf: LobbyBestOfJson) => `best-of-${bestOf.id}`
 
   series.forEach((game, seriesIndex) => {
     const bestOf = bestOfByGameId.get(game.gameId)
-    if (bestOf) {
-      list(bestOf)
-    } else {
+    if (!bestOf) {
       entries.push({ kind: 'game', key: game.gameId, game, gameNumber: seriesIndex + 1 })
+    } else if (!listed.has(bestOf.id)) {
+      listed.add(bestOf.id)
+      entries.push({ kind: 'bestOf', key: entryKey(bestOf), bestOf })
     }
   })
 
-  const running = getRunningBestOf(bestOfs)
-  if (running) {
-    list(running)
+  // Place the series that have no finished game, latest first so each lands before the entry of the
+  // series after it.
+  let nextKey: string | undefined
+  for (let i = bestOfs.length - 1; i >= 0; i--) {
+    const bestOf = bestOfs[i]
+    if (!listed.has(bestOf.id)) {
+      listed.add(bestOf.id)
+      const entry: SessionGamesEntry = { kind: 'bestOf', key: entryKey(bestOf), bestOf }
+      const nextIndex = nextKey === undefined ? -1 : entries.findIndex(e => e.key === nextKey)
+      if (nextIndex >= 0) {
+        entries.splice(nextIndex, 0, entry)
+      } else {
+        entries.push(entry)
+      }
+    }
+    nextKey = entryKey(bestOf)
   }
 
   return entries

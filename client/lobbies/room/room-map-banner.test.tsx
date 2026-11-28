@@ -197,6 +197,23 @@ describe('RoomMapBanner games list', () => {
     await waitFor(() => expect(screen.queryByTestId('series-best-of-row')).toBeNull())
   })
 
+  test('lists a series that ended with nothing played, and opens its results', () => {
+    const onOpenSeriesResults = vi.fn()
+    const empty: LobbyBestOfJson = {
+      ...DUEL_SERIES,
+      games: [],
+      outcome: { kind: 'unfinished' },
+    }
+    renderBanner(makeStore([], [empty]), onOpenSeriesResults)
+    openAllGames()
+
+    const row = screen.getByTestId('series-best-of-row')
+    expect(row.textContent).toContain('Series · Best of 3 · Ended early')
+    expect(row.querySelector('[role=img]')?.getAttribute('aria-label')).toBe('0 – 0')
+    fireEvent.click(row)
+    expect(onOpenSeriesResults).toHaveBeenCalledWith('duel')
+  })
+
   test('marks the sides of a decided series on its row, and draws its pips', () => {
     const decided: LobbyBestOfJson = { ...DUEL_SERIES, outcome: { kind: 'won', winner: 1 } }
     renderBanner(makeStore([...DUEL_GAMES, finishedGame('g3', [[ALICE], [BOB]], [BOB])], [decided]))

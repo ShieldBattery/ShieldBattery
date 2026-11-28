@@ -26,6 +26,7 @@ import {
   SettingsChangeMessage,
 } from './lobby-message-records'
 import lobbyReducerImport, { CurrentLobbyState, isInLobby } from './lobby-reducer'
+import { groupSessionGames } from './room/best-of-display'
 
 // `immerKeyedReducer` accepts any action with a string `type`. These tests only ever feed it lobby
 // actions, so narrow the parameter to those, both for the extra checking and so that action objects
@@ -1323,6 +1324,49 @@ describe('client/lobbies/lobby-reducer', () => {
         length: 3,
         sides: BEST_OF.sides,
       })
+    })
+
+    test('a series ended with nothing played and the series after it both stay listed', () => {
+      const emptyEnded: LobbyBestOfJson = { ...BEST_OF, outcome: { kind: 'unfinished' } }
+      const second: LobbyBestOfJson = { ...BEST_OF, id: '2' }
+      const dispatch = (state: CurrentLobbyState, action: LobbyActions) =>
+        lobbyReducer(state, action)
+
+      let state = lobbyReducer(undefined, initAction())
+      state = dispatch(state, {
+        type: '@lobbies/updateBestOfStarted',
+        payload: { type: 'bestOfStarted', bestOf: BEST_OF },
+      })
+      state = dispatch(state, {
+        type: '@lobbies/updateBestOfEnded',
+        payload: { type: 'bestOfEnded', bestOf: emptyEnded },
+      })
+      state = dispatch(state, {
+        type: '@lobbies/updateBestOfStarted',
+        payload: { type: 'bestOfStarted', bestOf: second },
+      })
+      state = dispatch(state, {
+        type: '@lobbies/updateGameStarted',
+        payload: { runState: { gameId: 'game-1', inGameUsers: [], elapsedMs: 0 } },
+      })
+      state = dispatch(state, {
+        type: '@lobbies/updateRegroup',
+        payload: { type: 'regroup', game: { ...SERIES_GAME, gameId: 'game-1' } },
+      })
+      const played: LobbyBestOfJson = {
+        ...second,
+        games: [{ gameId: 'game-1', players: PLAYERS, status: 'won', winner: 0 }],
+      }
+      state = dispatch(state, {
+        type: '@lobbies/updateBestOfUpdated',
+        payload: { type: 'bestOfUpdated', bestOf: played },
+      })
+
+      expect(state.bestOfs).toEqual([emptyEnded, played])
+      expect(groupSessionGames(state.series, state.bestOfs).map(e => e.key)).toEqual([
+        'best-of-1',
+        'best-of-2',
+      ])
     })
 
     test('an updated series replaces the one with its id and says nothing', () => {
