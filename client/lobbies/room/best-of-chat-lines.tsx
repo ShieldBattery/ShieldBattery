@@ -1,4 +1,3 @@
-import * as React from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import { getBestOfSideName } from '../../../common/lobbies/lobby-best-of'
 import { TransInterpolation } from '../../i18n/i18next'
@@ -13,26 +12,22 @@ import { bestOfFormatLabel, useLobbyBestOf } from './best-of-parts'
 import { SystemSide } from './chat-usernames'
 
 /**
- * Names the two sides of the series a chat line is about: by the names the sides have now, so the
- * line follows a rename, and otherwise by the members the line captured.
+ * Names one side of the series a chat line is about: by the name the side has now, so the line
+ * follows a rename, and otherwise by the members the line captured.
  */
-function useChatLineSides(
-  bestOfId: string,
-  sides: BestOfStartedMessage['sides'],
-): [side1: React.ReactElement, side2: React.ReactElement] {
+function ChatLineSide({
+  bestOfId,
+  sides,
+  side,
+}: {
+  bestOfId: string
+  sides: BestOfStartedMessage['sides']
+  side: 0 | 1
+}) {
   const bestOf = useLobbyBestOf(bestOfId)
-  return [
-    <SystemSide
-      key={0}
-      members={sides[0]}
-      name={bestOf ? getBestOfSideName(bestOf, 0) : undefined}
-    />,
-    <SystemSide
-      key={1}
-      members={sides[1]}
-      name={bestOf ? getBestOfSideName(bestOf, 1) : undefined}
-    />,
-  ]
+  return (
+    <SystemSide members={sides[side]} name={bestOf ? getBestOfSideName(bestOf, side) : undefined} />
+  )
 }
 
 /** Announces a best-of series the host started, naming its format and who plays it. */
@@ -44,17 +39,20 @@ export function BestOfStartedLine({
   sides,
 }: Omit<BestOfStartedMessage, 'id' | 'type' | 'time'>) {
   const { t } = useTranslation()
-  const [side1, side2] = useChatLineSides(bestOfId, sides)
   const seriesFormat = bestOfFormatLabel({ length, playAll }, t)
 
   return title ? (
     <Trans t={t} i18nKey='lobbies.room.chat.bestOfStartedTitledLine'>
       Series started: <SystemImportant>{{ title } as TransInterpolation}</SystemImportant> ·{' '}
-      {{ seriesFormat } as TransInterpolation} · {side1} vs {side2}
+      {{ seriesFormat } as TransInterpolation} ·{' '}
+      <ChatLineSide bestOfId={bestOfId} sides={sides} side={0} /> vs{' '}
+      <ChatLineSide bestOfId={bestOfId} sides={sides} side={1} />
     </Trans>
   ) : (
     <Trans t={t} i18nKey='lobbies.room.chat.bestOfStartedLine'>
-      Series started: {{ seriesFormat } as TransInterpolation} · {side1} vs {side2}
+      Series started: {{ seriesFormat } as TransInterpolation} ·{' '}
+      <ChatLineSide bestOfId={bestOfId} sides={sides} side={0} /> vs{' '}
+      <ChatLineSide bestOfId={bestOfId} sides={sides} side={1} />
     </Trans>
   )
 }
@@ -70,7 +68,6 @@ export function BestOfEndedLine({
   outcome,
 }: Omit<BestOfEndedMessage, 'id' | 'type' | 'time'>) {
   const { t } = useTranslation()
-  const [side1, side2] = useChatLineSides(bestOfId, sides)
 
   if (outcome.kind === 'unfinished') {
     return t('lobbies.room.chat.bestOfEndedEarly', {
@@ -87,12 +84,12 @@ export function BestOfEndedLine({
     })
   }
 
-  const winner = outcome.winner === 0 ? side1 : side2
   const winnerScore = score[outcome.winner]
   const loserScore = score[outcome.winner === 0 ? 1 : 0]
   return (
     <Trans t={t} i18nKey='lobbies.room.chat.bestOfWonLine'>
-      {winner} won the series {{ winnerScore }}–{{ loserScore }}
+      <ChatLineSide bestOfId={bestOfId} sides={sides} side={outcome.winner} /> won the series{' '}
+      {{ winnerScore }}–{{ loserScore }}
     </Trans>
   )
 }
@@ -104,7 +101,6 @@ export function BestOfCorrectedLine({
   correction,
 }: Omit<BestOfCorrectedMessage, 'id' | 'type' | 'time'>) {
   const { t } = useTranslation()
-  const [side1, side2] = useChatLineSides(bestOfId, sides)
 
   switch (correction.kind) {
     case 'gameResult': {
@@ -115,26 +111,26 @@ export function BestOfCorrectedLine({
           gameNumber,
         })
       }
-      const side = result.winner === 0 ? side1 : side2
       return (
         <Trans t={t} i18nKey='lobbies.room.chat.bestOfGameWinnerSetLine'>
-          Game {{ gameNumber }} now counts as a win for {side}
+          Game {{ gameNumber }} now counts as a win for{' '}
+          <ChatLineSide bestOfId={bestOfId} sides={sides} side={result.winner} />
         </Trans>
       )
     }
     case 'resultAdded': {
-      const side = correction.winner === 0 ? side1 : side2
       return (
         <Trans t={t} i18nKey='lobbies.room.chat.bestOfResultAddedLine'>
-          A win was added for {side}
+          A win was added for{' '}
+          <ChatLineSide bestOfId={bestOfId} sides={sides} side={correction.winner} />
         </Trans>
       )
     }
     case 'resultRemoved': {
-      const side = correction.winner === 0 ? side1 : side2
       return (
         <Trans t={t} i18nKey='lobbies.room.chat.bestOfResultRemovedLine'>
-          An added win for {side} was removed
+          An added win for{' '}
+          <ChatLineSide bestOfId={bestOfId} sides={sides} side={correction.winner} /> was removed
         </Trans>
       )
     }
