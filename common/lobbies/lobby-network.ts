@@ -81,7 +81,7 @@ export enum LobbyServiceErrorCode {
    */
   BestOfLogoUnsupportedSvg = 'BestOfLogoUnsupportedSvg',
   /**
-   * A correction named a game or hand-added result that isn't one of the lobby's latest best-of
+   * A correction named a game or hand-added result that isn't one of the lobby's running best-of
    * series.
    */
   BestOfResultNotFound = 'BestOfResultNotFound',
@@ -121,8 +121,6 @@ export enum LobbyServiceErrorCode {
   LobbyFull = 'LobbyFull',
   MapNotDownloaded = 'MapNotDownloaded',
   NoActiveClient = 'NoActiveClient',
-  /** A correction of a best-of series' results was asked of a lobby that has had none. */
-  NoBestOf = 'NoBestOf',
   /** A best-of series action needs one to be running, and none is. */
   NoBestOfRunning = 'NoBestOfRunning',
   NoLobby = 'NoLobby',
@@ -425,10 +423,9 @@ export interface GetRememberedBestOfDisplayNamesResponse {
 export type EndLobbyBestOfRequest = LobbyClientRequest
 
 /**
- * The body of a request by the host to set the result of a game of the lobby's latest best-of
- * series, running or ended, whether the game's own results have settled or not. Results that
- * settle for the game later change nothing. Setting a game to the result it already counts as is
- * refused.
+ * The body of a request by the host to set the result of a game of the lobby's running best-of
+ * series, whether the game's own results have settled or not. Results that settle for the game
+ * later change nothing. Setting a game to the result it already counts as is refused.
  *
  * Sent as JSON. Answered with a `LobbyBestOfCorrectionResponse`.
  */
@@ -438,9 +435,8 @@ export interface SetLobbyBestOfGameResultRequest extends LobbyClientRequest {
 }
 
 /**
- * The body of a request by the host to add a win for a side to the lobby's latest best-of series,
- * running or ended, with no game behind it. Refused once the series' score adds up to
- * `BEST_OF_MAX_LENGTH` wins.
+ * The body of a request by the host to add a win for a side to the lobby's running best-of series,
+ * with no game behind it. Refused once the series' score adds up to `BEST_OF_MAX_LENGTH` wins.
  *
  * Answered with a `LobbyBestOfCorrectionResponse`.
  */
@@ -449,8 +445,8 @@ export interface AddLobbyBestOfResultRequest extends LobbyClientRequest {
 }
 
 /**
- * The body of a request by the host to remove a result they added by hand from the lobby's latest
- * best-of series, running or ended.
+ * The body of a request by the host to remove a result they added by hand from the lobby's running
+ * best-of series.
  *
  * Answered with a `LobbyBestOfCorrectionResponse`.
  */
@@ -962,12 +958,11 @@ export interface LobbyBestOfStartedEvent {
 }
 
 /**
- * A best-of series changed without the host correcting it and without its outcome changing: the
- * host edited its title, sides, names or caster overlay, one of its games launched (published after
- * the {@link LobbyGameStartedEvent}), or one of its games settled (published after the
- * {@link LobbySeriesGameUpdatedEvent}) without deciding it anew. Carries the whole series, which can
- * have an `outcome` (a game of a series a correction decided can settle afterwards), to replace the
- * one with the same `id`.
+ * The running best-of series changed without the host correcting it and without ending: the host
+ * edited its title, sides, names or caster overlay, one of its games launched (published after the
+ * {@link LobbyGameStartedEvent}), or one of its games settled (published after the
+ * {@link LobbySeriesGameUpdatedEvent}) without deciding it. Carries the whole series, which never
+ * has an `outcome`, to replace the one with the same `id`.
  */
 export interface LobbyBestOfUpdatedEvent {
   type: 'bestOfUpdated'
@@ -989,25 +984,22 @@ export type LobbyBestOfCorrection =
   | { kind: 'format'; length: number | null; playAll: boolean }
 
 /**
- * The host corrected a best-of series' results or format. Carries the whole series as it is
- * afterwards, outcome included, to replace the one with the same `id`. When the correction decides
- * the series anew (it had no outcome, or a different one), a {@link LobbyBestOfEndedEvent} follows.
+ * The host corrected the results or format of the running best-of series. Carries the whole series
+ * as it is afterwards, outcome included, to replace the one with the same `id`. When the correction
+ * decides the series, a {@link LobbyBestOfEndedEvent} follows.
  */
 export interface LobbyBestOfCorrectedEvent {
   type: 'bestOfCorrected'
   bestOf: LobbyBestOfJson
   correction: LobbyBestOfCorrection
-  /** The series had been won or drawn and the correction left it undecided, so it runs again. */
-  reopened: boolean
 }
 
 /**
- * A best-of series ended, or ended differently: its results decided it (published after the
+ * The running best-of series ended: its results decided it (published after the
  * {@link LobbySeriesGameUpdatedEvent} of the deciding game, or after the
- * {@link LobbyBestOfCorrectedEvent} of the deciding correction), or the host ended it early. It is
- * published only when a series' outcome changes to one it didn't have, so a correction that leaves
- * a series ended the same way publishes none. Carries the whole series with its `outcome` set, to
- * replace the one with the same `id`.
+ * {@link LobbyBestOfCorrectedEvent} of the deciding correction), or the host ended it early. Its
+ * games still waiting for their results no longer count, and nothing about the series changes after
+ * this. Carries the whole series with its `outcome` set, to replace the one with the same `id`.
  */
 export interface LobbyBestOfEndedEvent {
   type: 'bestOfEnded'

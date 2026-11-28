@@ -213,8 +213,9 @@ export interface LobbyBestOfJson {
   /** Absent when it shows observers nothing beyond the score. */
   overlay?: LobbyBestOfOverlayJson
   /**
-   * Absent while it is running. Whenever its results or format change, it is what
-   * `getBestOfOutcomeAfterChange` gives.
+   * Absent while it is running. Set once its results decide it (see `getBestOfDecidedOutcome`) or
+   * the host ends it (see `getBestOfEndedOutcome`), at which point its games still waiting for their
+   * results stop counting, and nothing about its games or outcome changes after that.
    */
   outcome?: LobbyBestOfOutcome
 }
@@ -427,28 +428,6 @@ export function getBestOfEndedOutcome(
     return { kind: 'unfinished' }
   }
   return a === b ? { kind: 'drawn' } : { kind: 'won', winner: a > b ? 0 : 1 }
-}
-
-/**
- * Returns the outcome a best-of series has after a change to its results or format, given the
- * changed series and the outcome it had before.
- *
- * A series with a set length is decided by its results when they can decide it; otherwise a series
- * the host ended early stays ended, and one that was won or drawn runs again. A series with no set
- * length that the host had ended stays ended, with the outcome its changed results give it (see
- * `getBestOfEndedOutcome`), and one that was running keeps running.
- */
-export function getBestOfOutcomeAfterChange(
-  changed: Pick<LobbyBestOfJson, 'length' | 'playAll' | 'games'>,
-  previousOutcome: LobbyBestOfOutcome | undefined,
-): LobbyBestOfOutcome | undefined {
-  if (changed.length === undefined) {
-    return previousOutcome ? getBestOfEndedOutcome(changed) : undefined
-  }
-  return (
-    getBestOfDecidedOutcome(changed) ??
-    (previousOutcome?.kind === 'unfinished' ? previousOutcome : undefined)
-  )
 }
 
 /**

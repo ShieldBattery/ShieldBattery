@@ -69,15 +69,15 @@ export interface LobbyRoomProps {
     spec: RequestHandlingSpec<GetRememberedBestOfDisplayNamesResponse>,
   ) => void
   onDiscardBestOfGame: (gameId: string) => void
-  /** Sets the result of a game of the lobby's latest best-of series, answering with the series. */
+  /** Sets the result of a game of the running best-of series, answering with the series. */
   onSetBestOfGameResult: (
     gameId: string,
     result: BestOfHostResult,
     spec: RequestHandlingSpec<LobbyBestOfJson>,
   ) => void
-  /** Adds a win for a side to the lobby's latest best-of series, answering with the series. */
+  /** Adds a win for a side to the running best-of series, answering with the series. */
   onAddBestOfResult: (winner: BestOfSideIndex, spec: RequestHandlingSpec<LobbyBestOfJson>) => void
-  /** Removes a hand-added result from the lobby's latest best-of series, answering with it. */
+  /** Removes a hand-added result from the running best-of series, answering with it. */
   onRemoveBestOfResult: (resultId: string, spec: RequestHandlingSpec<LobbyBestOfJson>) => void
   onWatchReplay: (gameId: string) => void
   onViewGameSummary: (gameId: string) => void
@@ -87,10 +87,10 @@ export interface LobbyRoomProps {
  * The screen for a lobby you're in: a conversation with the game's setup worked into it, rather
  * than a setup form with a chat box attached. Chat holds the floor, the rail down the right side is
  * the seating layout itself, and a finished game lands in the conversation as a card the room can
- * pick its next one out of. The host's game setup, series setup and corrections to an ended
- * series' results, and the full results of a best-of series (which any member can open), each take
- * over the whole room (they carry their own title/back header) rather than opening as a dialog on
- * top of it. Each is a history entry of its own (see `useRoomPages`), so Back closes it.
+ * pick its next one out of. The host's game setup and series setup, and the full results of a
+ * best-of series (which any member can open), each take over the whole room (they carry their own
+ * title/back header) rather than opening as a dialog on top of it. Each is a history entry of its
+ * own (see `useRoomPages`), so Back closes it.
  *
  * The host's pages only open while the viewer is the host and the lobby is gathering. One that is
  * already open stays open if that changes, leaving it to the server to refuse what it sends.
@@ -144,16 +144,13 @@ export function LobbyRoom({
         viewerId={viewerId}
         onClose={() => closeRoomPage(openPage)}
         onEditSeries={() => openRoomPage({ kind: 'series' })}
-        onCorrectResults={() => openRoomPage({ kind: 'seriesCorrections' })}
         onWatchReplay={onWatchReplay}
         onViewGameSummary={onViewGameSummary}
       />
     )
-  } else if (openPage?.kind === 'series' || openPage?.kind === 'seriesCorrections') {
+  } else if (openPage?.kind === 'series') {
     content = (
       <RoomSeriesSetup
-        key={openPage.kind}
-        mode={openPage.kind === 'series' ? 'setup' : 'corrections'}
         onClose={() => closeRoomPage(openPage)}
         onStartBestOf={onStartBestOf}
         onUpdateBestOf={onUpdateBestOf}

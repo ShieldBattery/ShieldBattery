@@ -462,7 +462,7 @@ export function endBestOf(spec: RequestHandlingSpec<void>): ThunkAction {
 }
 
 /**
- * Sends a correction of the latest best-of series in the lobby the user is hosting, answering with
+ * Sends a correction of the running best-of series in the lobby the user is hosting, answering with
  * the series as the correction left it. Fails when the user isn't in a lobby, since there is no
  * series to answer with.
  */
@@ -482,8 +482,8 @@ function currentLobbyBestOfCorrection(
 }
 
 /**
- * Sets the result of a game of the latest best-of series in the lobby the user is hosting, running
- * or ended, whether its own results have settled or not.
+ * Sets the result of a game of the running best-of series in the lobby the user is hosting, whether
+ * its own results have settled or not.
  */
 export function setBestOfGameResult(
   gameId: string,
@@ -501,8 +501,8 @@ export function setBestOfGameResult(
 }
 
 /**
- * Adds a win for a side, with no game behind it, to the latest best-of series in the lobby the user
- * is hosting, running or ended.
+ * Adds a win for a side, with no game behind it, to the running best-of series in the lobby the
+ * user is hosting.
  */
 export function addBestOfResult(
   winner: BestOfSideIndex,
@@ -518,8 +518,8 @@ export function addBestOfResult(
 }
 
 /**
- * Removes a result the user added by hand from the latest best-of series in the lobby they're
- * hosting, running or ended.
+ * Removes a result the user added by hand from the running best-of series in the lobby they're
+ * hosting.
  */
 export function removeBestOfResult(
   resultId: string,

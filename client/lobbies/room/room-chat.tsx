@@ -40,12 +40,7 @@ import { areUserEntriesEqual, useUserEntriesSelector } from '../../users/user-en
 import { LobbyUserMenu } from '../lobby-menu-items'
 import { JoinLobbyMessage, LobbyMessageType } from '../lobby-message-records'
 import { RaceIcon } from '../race-icon'
-import {
-  BestOfCorrectedLine,
-  BestOfEndedLine,
-  BestOfReopenedLine,
-  BestOfStartedLine,
-} from './best-of-chat-lines'
+import { BestOfCorrectedLine, BestOfEndedLine, BestOfStartedLine } from './best-of-chat-lines'
 import { useBestOfSideLabel } from './best-of-parts'
 import { Username } from './chat-usernames'
 import { getReadyEligibleUsers, lobbyTeamLabel, SectionLabel } from './room-parts'
@@ -858,12 +853,6 @@ function RoomChatMessage({ message }: MessageComponentProps) {
             sides={msg.sides}
             correction={msg.correction}
           />
-        </SystemMessage>
-      )
-    case LobbyMessageType.LobbyBestOfReopened:
-      return (
-        <SystemMessage time={msg.time}>
-          <BestOfReopenedLine bestOfId={msg.bestOfId} score={msg.score} />
         </SystemMessage>
       )
     case LobbyMessageType.LobbyBenchJoin:

@@ -103,7 +103,6 @@ function renderPage({
   })
   const onClose = vi.fn()
   const onEditSeries = vi.fn()
-  const onCorrectResults = vi.fn()
 
   render(
     <ReduxProvider store={store}>
@@ -113,7 +112,6 @@ function renderPage({
           viewerId={viewerId}
           onClose={onClose}
           onEditSeries={onEditSeries}
-          onCorrectResults={onCorrectResults}
           onWatchReplay={vi.fn()}
           onViewGameSummary={vi.fn()}
         />
@@ -121,51 +119,44 @@ function renderPage({
     </ReduxProvider>,
   )
 
-  return { store, onClose, onEditSeries, onCorrectResults }
+  return { store, onClose, onEditSeries }
 }
 
-function queryButtons() {
-  return {
-    correct: screen.queryByTestId('series-results-correct-button'),
-    edit: screen.queryByTestId('series-results-edit-button'),
-  }
+function queryEditButton() {
+  return screen.queryByTestId('series-results-edit-button')
 }
 
 describe('RoomSeriesResults', () => {
-  test('offers the host corrections to the latest series once it has ended', () => {
-    const page = renderPage({ bestOfs: [EARLIER, ENDED], bestOfId: 'ended' })
-    expect(queryButtons().edit).toBeNull()
-
-    fireEvent.click(queryButtons().correct!)
-    expect(page.onCorrectResults).toHaveBeenCalledTimes(1)
-  })
-
-  test('offers the host the edit form for the latest series while it runs', () => {
+  test('offers the host the edit form for the running series', () => {
     const page = renderPage({ bestOfs: [ENDED, RUNNING], bestOfId: 'running' })
-    expect(queryButtons().correct).toBeNull()
 
-    fireEvent.click(queryButtons().edit!)
+    fireEvent.click(queryEditButton()!)
     expect(page.onEditSeries).toHaveBeenCalledTimes(1)
   })
 
-  test('offers nothing for a series before the latest one', () => {
-    renderPage({ bestOfs: [EARLIER, ENDED], bestOfId: 'earlier' })
-    expect(queryButtons()).toEqual({ correct: null, edit: null })
+  test('offers nothing for a series that has ended, the latest one included', () => {
+    renderPage({ bestOfs: [EARLIER, ENDED], bestOfId: 'ended' })
+    expect(queryEditButton()).toBeNull()
+  })
+
+  test('offers nothing for a series before the running one', () => {
+    renderPage({ bestOfs: [ENDED, RUNNING], bestOfId: 'ended' })
+    expect(queryEditButton()).toBeNull()
   })
 
   test('offers nothing to a member who is not the host', () => {
-    renderPage({ bestOfs: [ENDED], bestOfId: 'ended', viewerId: RIVAL })
-    expect(queryButtons()).toEqual({ correct: null, edit: null })
+    renderPage({ bestOfs: [ENDED, RUNNING], bestOfId: 'running', viewerId: RIVAL })
+    expect(queryEditButton()).toBeNull()
   })
 
   test('offers nothing once the lobby is starting a game', () => {
-    const page = renderPage({ bestOfs: [ENDED], bestOfId: 'ended' })
-    expect(queryButtons().correct).not.toBeNull()
+    const page = renderPage({ bestOfs: [ENDED, RUNNING], bestOfId: 'running' })
+    expect(queryEditButton()).not.toBeNull()
 
     act(() => {
       page.store.dispatch({ type: '@lobbies/updateCountdownStart', payload: { remainingMs: 5000 } })
     })
-    expect(queryButtons()).toEqual({ correct: null, edit: null })
+    expect(queryEditButton()).toBeNull()
   })
 
   test('closes itself when the lobby no longer has the series', () => {

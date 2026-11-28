@@ -59,7 +59,7 @@ import { lobbyActionErrorMessage } from '../lobby-action-errors'
 import { SetupPage } from '../setup-page'
 import { BestOfCandidate, getBestOfCandidates } from './best-of-display'
 import { BestOfLogoSlot } from './best-of-logo-slot'
-import { bestOfLabel, useBestOfSideLabel, useLobbyBestOf } from './best-of-parts'
+import { useBestOfSideLabel } from './best-of-parts'
 import { useAnchoredMenu } from './room-parts'
 import { SeriesScore } from './series-score'
 import {
@@ -398,14 +398,7 @@ const AddResultSide = styled(EllipsizedText)`
 /** Where loading the host's remembered caster overlay stands. */
 type RememberedLoadState = 'loading' | 'loaded' | 'failed'
 
-/**
- * What the host opened the series page for: to start a series or edit the running one, or to
- * correct the results of the lobby's latest series, which has ended.
- */
-export type RoomSeriesSetupMode = 'setup' | 'corrections'
-
 export interface RoomSeriesSetupProps {
-  mode: RoomSeriesSetupMode
   onClose: () => void
   onStartBestOf: (request: StartBestOfParams, spec: RequestHandlingSpec<void>) => void
   onUpdateBestOf: (request: UpdateBestOfParams, spec: RequestHandlingSpec<void>) => void
@@ -422,8 +415,7 @@ export interface RoomSeriesSetupProps {
     spec: RequestHandlingSpec<GetRememberedBestOfDisplayNamesResponse>,
   ) => void
   /**
-   * Sets the result of a game of the lobby's latest series, answering with the series as that left
-   * it.
+   * Sets the result of a game of the running series, answering with the series as that left it.
    */
   onSetBestOfGameResult: (
     gameId: string,
@@ -431,43 +423,21 @@ export interface RoomSeriesSetupProps {
     spec: RequestHandlingSpec<LobbyBestOfJson>,
   ) => void
   /**
-   * Adds a win for a side, with no game behind it, to the lobby's latest series, answering with the
-   * series as that left it.
+   * Adds a win for a side, with no game behind it, to the running series, answering with the series
+   * as that left it.
    */
   onAddBestOfResult: (winner: BestOfSideIndex, spec: RequestHandlingSpec<LobbyBestOfJson>) => void
   /**
-   * Removes a result the host added by hand from the lobby's latest series, answering with the
-   * series as that left it.
+   * Removes a result the host added by hand from the running series, answering with the series as
+   * that left it.
    */
   onRemoveBestOfResult: (resultId: string, spec: RequestHandlingSpec<LobbyBestOfJson>) => void
 }
 
-/** The form the series page shows. */
-type SeriesPageForm =
-  | { kind: 'start' }
-  | { kind: 'edit'; bestOf: LobbyBestOfJson }
-  | { kind: 'corrections'; bestOfId: string }
-  /** Corrections were asked for with no series in the lobby to correct. */
-  | { kind: 'none' }
-
-function openingForm(
-  mode: RoomSeriesSetupMode,
-  running: LobbyBestOfJson | undefined,
-  latest: LobbyBestOfJson | undefined,
-): SeriesPageForm {
-  if (mode === 'corrections' && latest?.outcome) {
-    return { kind: 'corrections', bestOfId: latest.id }
-  } else if (running) {
-    return { kind: 'edit', bestOf: running }
-  } else {
-    return mode === 'setup' ? { kind: 'start' } : { kind: 'none' }
-  }
-}
-
 /**
  * The host's page for a best-of series, which takes over the room the way Game setup does. It
- * opens as one of three forms, settled when it opens from its `mode` and the lobby as it stood
- * then, so a series starting or ending under it doesn't turn it into another form halfway through:
+ * opens as one of two forms, settled when it opens from the lobby as it stood then, so a series
+ * starting or ending under it doesn't turn it into the other form halfway through:
  *
  * - A form that starts a series, when none is running. It shows nothing of the lobby's earlier
  *   series: it opens with the caster overlay the host's last series had, which the server remembers
@@ -475,60 +445,20 @@ function openingForm(
  *   the current seats, with everything else at its defaults.
  * - A form that edits the running series: its format, title, sides, names and caster overlay, with
  *   its results by its format, where the host can correct them. A correction there that ends the
- *   series closes the page, since the series it edits is over.
- * - Corrections to the results of the lobby's latest series once it has ended, which is the only
- *   ended series the server takes corrections to. A correction there that reopens the series turns
- *   the page into the form that edits it, set up from the series the correction answered with, as
- *   the lobby's own copy of the series may not have caught up with the correction yet. Asked for
- *   while that series is running again, the page opens as the form that edits it.
+ *   series closes the page, since the series it edits is over and the server takes no changes to
+ *   a series that has ended.
  *
  * Every person on a side gets the display name the host last gave them, unless the series being
  * edited already has one for them.
  */
-export function RoomSeriesSetup({ mode, ...props }: RoomSeriesSetupProps) {
+export function RoomSeriesSetup(props: RoomSeriesSetupProps) {
   const runningBestOf = useAppSelector(s => getRunningBestOf(s.lobby.bestOfs))
-  const latestBestOf = useAppSelector(s => s.lobby.bestOfs.at(-1))
-  const [page, setPage] = useState(() => ({
-    key: 0,
-    form: openingForm(mode, runningBestOf, latestBestOf),
-  }))
-
-  const closeForNothingToCorrect = useEffectEvent(() => props.onClose())
-  const hasNothingToCorrect = page.form.kind === 'none'
-  useEffect(() => {
-    if (hasNothingToCorrect) {
-      closeForNothingToCorrect()
-    }
-  }, [hasNothingToCorrect])
-
-  switch (page.form.kind) {
-    case 'start':
-      return <SeriesSetupForm key={page.key} {...props} editing={undefined} />
-    case 'edit':
-      return <SeriesSetupForm key={page.key} {...props} editing={page.form.bestOf} />
-    case 'corrections':
-      return (
-        <SeriesCorrections
-          key={page.key}
-          bestOfId={page.form.bestOfId}
-          onClose={props.onClose}
-          onReopened={bestOf =>
-            setPage(current => ({ key: current.key + 1, form: { kind: 'edit', bestOf } }))
-          }
-          onSetBestOfGameResult={props.onSetBestOfGameResult}
-          onAddBestOfResult={props.onAddBestOfResult}
-          onRemoveBestOfResult={props.onRemoveBestOfResult}
-        />
-      )
-    case 'none':
-      return null
-    default:
-      return page.form satisfies never
-  }
+  const [editing] = useState(runningBestOf)
+  return <SeriesSetupForm {...props} editing={editing} />
 }
 
 /**
- * Sends the host's corrections to the results of the lobby's latest series. Each applies at once
+ * Sends the host's corrections to the results of the running series. Each applies at once
  * and is answered with the series as it left it, which is handed to `onAnswered`. `setError` is
  * given why one was refused, and cleared as the next one is sent.
  */
@@ -568,85 +498,6 @@ function useResultCorrections(
 }
 
 /**
- * The page's corrections to the results of the lobby's latest series once it has ended, and
- * nothing else. A correction that leaves the series undecided reopens it, which hands the page on
- * to `onReopened` with the series the correction answered with.
- */
-function SeriesCorrections({
-  bestOfId,
-  onClose,
-  onReopened,
-  onSetBestOfGameResult,
-  onAddBestOfResult,
-  onRemoveBestOfResult,
-}: Pick<
-  RoomSeriesSetupProps,
-  'onClose' | 'onSetBestOfGameResult' | 'onAddBestOfResult' | 'onRemoveBestOfResult'
-> & {
-  bestOfId: string
-  onReopened: (bestOf: LobbyBestOfJson) => void
-}) {
-  const { t } = useTranslation()
-  const bestOf = useLobbyBestOf(bestOfId)
-  const [requestError, setRequestError] = useState<string>()
-  const { isCorrecting, correct } = useResultCorrections(setRequestError, answered => {
-    if (!answered.outcome) {
-      onReopened(answered)
-    }
-  })
-
-  if (!bestOf) {
-    return null
-  }
-
-  // Only a series with a set length that was won or drawn can be reopened by its results: one the
-  // host ended early stays ended, and one with no set length is ended by the host alone.
-  const canReopen =
-    bestOf.length !== undefined &&
-    (bestOf.outcome?.kind === 'won' || bestOf.outcome?.kind === 'drawn')
-
-  return (
-    <SetupPage
-      title={t('lobbies.seriesSetup.correctionsTitle', 'Correct results')}
-      onBack={onClose}
-      footerNotice={
-        requestError ? (
-          <RequestError role='alert' data-testid='series-setup-request-error'>
-            <RequestErrorIcon icon='error' size={20} />
-            <span>{requestError}</span>
-          </RequestError>
-        ) : undefined
-      }
-      footerActions={
-        <FilledButton
-          label={t('common.actions.done', 'Done')}
-          onClick={onClose}
-          testName='series-corrections-done-button'
-        />
-      }>
-      <BestOfResultsSection
-        bestOf={bestOf}
-        title={bestOfLabel(bestOf, t)}
-        extraHint={
-          canReopen
-            ? t(
-                'lobbies.seriesSetup.correctionsReopenHint',
-                'A change that leaves the series undecided reopens it.',
-              )
-            : undefined
-        }
-        disabled={isCorrecting}
-        onSetGameResult={(gameId, result) =>
-          correct(spec => onSetBestOfGameResult(gameId, result, spec))
-        }
-        onAddResult={winner => correct(spec => onAddBestOfResult(winner, spec))}
-        onRemoveResult={resultId => correct(spec => onRemoveBestOfResult(resultId, spec))}
-      />
-    </SetupPage>
-  )
-}
-
-/**
  * One of the length choices on the series page: a preset length, a custom one typed in its field,
  * or no set length.
  */
@@ -674,7 +525,7 @@ function SeriesSetupForm({
   onSetBestOfGameResult,
   onAddBestOfResult,
   onRemoveBestOfResult,
-}: Omit<RoomSeriesSetupProps, 'mode'> & {
+}: RoomSeriesSetupProps & {
   /** The running series the form edits, or `undefined` for a form that starts one. */
   editing: LobbyBestOfJson | undefined
 }) {
@@ -1019,7 +870,6 @@ function SeriesSetupForm({
   const resultsSection = liveBestOf ? (
     <BestOfResultsSection
       bestOf={liveBestOf}
-      title={t('lobbies.seriesSetup.resultsSection', 'Results')}
       disabled={isSubmitting || isCorrecting}
       onSetGameResult={(gameId, result) =>
         correct(spec => onSetBestOfGameResult(gameId, result, spec))
@@ -1490,23 +1340,18 @@ function getGameResultChoice(game: LobbyBestOfLaunchedGameJson): GameResultChoic
 }
 
 /**
- * The results of the lobby's latest best-of series, as `bestOf` has them, each of which the host
+ * The results of the running best-of series, as `bestOf` has them, each of which the host
  * can correct on the spot: a game can be given to either side or stop counting, and a win can be
  * added for either side with no game behind it (or such a win removed).
  */
 function BestOfResultsSection({
   bestOf,
-  title,
-  extraHint,
   disabled,
   onSetGameResult,
   onAddResult,
   onRemoveResult,
 }: {
   bestOf: LobbyBestOfJson
-  title: string
-  /** Said under the section's hint about how corrections apply. */
-  extraHint?: string
   disabled: boolean
   onSetGameResult: (gameId: string, result: BestOfHostResult) => void
   onAddResult: (winner: BestOfSideIndex) => void
@@ -1540,7 +1385,7 @@ function BestOfResultsSection({
   return (
     <Section data-testid='series-results'>
       <ResultsHeader>
-        <ResultsTitle text={title} />
+        <ResultsTitle text={t('lobbies.seriesSetup.resultsSection', 'Results')} />
         {outcomeNote ? (
           <ResultsOutcome data-testid='series-results-outcome'>{outcomeNote}</ResultsOutcome>
         ) : null}
@@ -1597,9 +1442,6 @@ function BestOfResultsSection({
           'Changes apply right away and are announced in the lobby chat.',
         )}
       </SectionHint>
-      {extraHint ? (
-        <SectionHint data-testid='series-results-extra-hint'>{extraHint}</SectionHint>
-      ) : null}
     </Section>
   )
 }

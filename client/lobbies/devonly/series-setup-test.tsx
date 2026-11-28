@@ -36,7 +36,7 @@ import { useAppDispatch, useAppSelector } from '../../redux-hooks'
 import { bodyMedium, labelMedium, titleMedium } from '../../styles/typography'
 import { StartBestOfParams, UpdateBestOfParams } from '../action-creators'
 import { BestOfLogoSlot } from '../room/best-of-logo-slot'
-import { RoomSeriesSetup, RoomSeriesSetupMode } from '../room/room-series-setup'
+import { RoomSeriesSetup } from '../room/room-series-setup'
 import { logoFileProblemMessage, LogoSlotValue } from '../room/series-setup'
 import { IsolatedReduxProvider } from './isolated-redux'
 import {
@@ -112,16 +112,9 @@ type ScenarioId =
   | 'resultsSettled'
   | 'resultsHostSet'
   | 'resultsAdded'
-  | 'resultsEndedWon'
-  | 'resultsEndedDrawn'
   | 'resultsLong'
   | 'logoSlots'
 type ServerAnswerId = 'accept' | 'refuseRoster' | 'refuseLogo' | 'refuseTooBig' | 'throttled'
-
-const MODES: ReadonlyArray<{ id: RoomSeriesSetupMode; label: string }> = [
-  { id: 'setup', label: 'Start / edit series (banner, results page "Edit series")' },
-  { id: 'corrections', label: 'Correct results (results page of an ended series)' },
-]
 
 const SCENARIOS: ReadonlyArray<{ id: ScenarioId; label: string }> = [
   { id: 'newSeries', label: 'New series' },
@@ -138,8 +131,6 @@ const SCENARIOS: ReadonlyArray<{ id: ScenarioId; label: string }> = [
   { id: 'resultsSettled', label: 'Results · settled games' },
   { id: 'resultsHostSet', label: 'Results · game set by host' },
   { id: 'resultsAdded', label: 'Results · added win' },
-  { id: 'resultsEndedWon', label: 'Ended series · Bo3 won 2–1' },
-  { id: 'resultsEndedDrawn', label: 'Ended series · Bo4 drawn 2–2' },
   { id: 'resultsLong', label: 'Results · long names, many rows' },
   { id: 'logoSlots', label: 'Logo slot states' },
 ]
@@ -317,34 +308,6 @@ const ADDED_BEST_OF: LobbyBestOfJson = {
   ],
 }
 
-/** The lobby's last series, a Bo3 its first side won 2–1. */
-const ENDED_WON_BEST_OF: LobbyBestOfJson = {
-  ...RUNNING_NAMED_BEST_OF,
-  id: 'mock-ended-won-best-of',
-  length: 3,
-  games: [
-    { gameId: 'mock-game-1', players: PLAYED_BY, status: 'won', winner: 0 },
-    { gameId: 'mock-game-2', players: PLAYED_BY, status: 'won', winner: 1 },
-    { gameId: 'mock-game-3', players: PLAYED_BY, status: 'won', winner: 0 },
-  ],
-  outcome: { kind: 'won', winner: 0 },
-}
-
-/** The lobby's last series, a Bo4 that ended level at 2–2. */
-const ENDED_DRAWN_BEST_OF: LobbyBestOfJson = {
-  ...RUNNING_BEST_OF,
-  id: 'mock-ended-drawn-best-of',
-  title: 'Showmatch',
-  length: 4,
-  games: [
-    { gameId: 'mock-game-1', players: PLAYED_BY, status: 'won', winner: 0 },
-    { gameId: 'mock-game-2', players: PLAYED_BY, status: 'won', winner: 1 },
-    { gameId: 'mock-game-3', players: PLAYED_BY, status: 'won', winner: 1 },
-    { gameId: 'mock-game-4', players: PLAYED_BY, status: 'won', winner: 0 },
-  ],
-  outcome: { kind: 'drawn' },
-}
-
 /** A Bo99 between eight-person sides with long names, a dozen rows into it. */
 const LONG_RESULTS_BEST_OF: LobbyBestOfJson = {
   ...EIGHT_ON_A_SIDE_BEST_OF,
@@ -385,10 +348,6 @@ function scenarioBestOfs(scenario: ScenarioId): LobbyBestOfJson[] {
       return [HOST_SET_BEST_OF]
     case 'resultsAdded':
       return [ADDED_BEST_OF]
-    case 'resultsEndedWon':
-      return [ENDED_WON_BEST_OF]
-    case 'resultsEndedDrawn':
-      return [ENDED_DRAWN_BEST_OF]
     case 'resultsLong':
       return [LONG_RESULTS_BEST_OF]
     default:
@@ -573,7 +532,6 @@ function SeriesSetupTestInner() {
   const dispatch = useAppDispatch()
   const [scenario, setScenario] = useState<ScenarioId>('newSeries')
   const [serverAnswer, setServerAnswer] = useState<ServerAnswerId>('accept')
-  const [mode, setMode] = useState<RoomSeriesSetupMode>('setup')
   const [isOpen, setIsOpen] = useState(true)
   const [openCount, setOpenCount] = useState(0)
   const [lastRequest, setLastRequest] = useState<string>()
@@ -591,7 +549,6 @@ function SeriesSetupTestInner() {
 
   const lobbyName = useAppSelector(s => s.lobby.info.name)
   const runningBestOf = useAppSelector(s => getRunningBestOf(s.lobby.bestOfs))
-  const latestBestOf = useAppSelector(s => s.lobby.bestOfs.at(-1))
 
   const reopen = () => {
     setIsOpen(true)
@@ -616,7 +573,7 @@ function SeriesSetupTestInner() {
   const answerCorrection = (
     description: string,
     spec: RequestHandlingSpec<LobbyBestOfJson>,
-    change: (latest: LobbyBestOfJson) => MockBestOfChange | undefined,
+    change: (running: LobbyBestOfJson) => MockBestOfChange | undefined,
   ) => {
     setLastRequest(description)
     setTimeout(() => {
@@ -624,7 +581,7 @@ function SeriesSetupTestInner() {
         spec.onError(makeRefusal(serverAnswer))
         return
       }
-      const result = latestBestOf ? change(latestBestOf) : undefined
+      const result = runningBestOf ? change(runningBestOf) : undefined
       if (!result) {
         spec.onError(makeRefusal('refuseRoster'))
         return
@@ -651,8 +608,7 @@ function SeriesSetupTestInner() {
   } else {
     page = (
       <RoomSeriesSetup
-        key={`${scenario}-${mode}-${openCount}`}
-        mode={mode}
+        key={`${scenario}-${openCount}`}
         onClose={() => setIsOpen(false)}
         onLoadRememberedOverlay={spec => {
           if (scenario === 'rememberedLoading') {
@@ -749,18 +705,18 @@ function SeriesSetupTestInner() {
           }
         }}
         onSetBestOfGameResult={(gameId, result, spec) =>
-          answerCorrection(`set-result ${JSON.stringify({ gameId, result })}`, spec, latest =>
-            mockSetBestOfGameResult(latest, gameId, result),
+          answerCorrection(`set-result ${JSON.stringify({ gameId, result })}`, spec, running =>
+            mockSetBestOfGameResult(running, gameId, result),
           )
         }
         onAddBestOfResult={(winner, spec) =>
-          answerCorrection(`add-result ${JSON.stringify({ winner })}`, spec, latest =>
-            mockAddBestOfResult(latest, winner),
+          answerCorrection(`add-result ${JSON.stringify({ winner })}`, spec, running =>
+            mockAddBestOfResult(running, winner),
           )
         }
         onRemoveBestOfResult={(resultId, spec) =>
-          answerCorrection(`remove-result ${JSON.stringify({ resultId })}`, spec, latest =>
-            mockRemoveBestOfResult(latest, resultId),
+          answerCorrection(`remove-result ${JSON.stringify({ resultId })}`, spec, running =>
+            mockRemoveBestOfResult(running, resultId),
           )
         }
       />
@@ -777,16 +733,6 @@ function SeriesSetupTestInner() {
           onChange={id => {
             seedScenario(dispatch, id)
             setScenario(id)
-            setIsOpen(true)
-            setLastRequest(undefined)
-          }}
-        />
-        <ScenarioPicker
-          label='Opened for'
-          scenarios={MODES}
-          active={mode}
-          onChange={id => {
-            setMode(id)
             setIsOpen(true)
             setLastRequest(undefined)
           }}

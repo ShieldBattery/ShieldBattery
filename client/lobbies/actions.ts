@@ -226,24 +226,23 @@ export interface LobbyUpdateBestOfStarted {
 }
 
 /**
- * A best-of series of a lobby we're in changed without starting, ending or being corrected. It is
- * usually the running one, but not always: a series that had a game waiting for its result when the
- * next one started is updated as that game stops counting.
+ * The running best-of series of a lobby we're in changed without starting, ending or being
+ * corrected.
  */
 export interface LobbyUpdateBestOfUpdated {
   type: '@lobbies/updateBestOfUpdated'
   payload: LobbyBestOfUpdatedEvent
 }
 
-/** The host of a lobby we're in corrected the results or format of one of its best-of series. */
+/** The host of a lobby we're in corrected the results or format of its running best-of series. */
 export interface LobbyUpdateBestOfCorrected {
   type: '@lobbies/updateBestOfCorrected'
   payload: LobbyBestOfCorrectedEvent
 }
 
 /**
- * A best-of series of a lobby we're in ended, or ended differently after a correction: won by one
- * side, drawn, or ended early by the host.
+ * The running best-of series of a lobby we're in ended: won by one side, drawn, or ended early by
+ * the host.
  */
 export interface LobbyUpdateBestOfEnded {
   type: '@lobbies/updateBestOfEnded'

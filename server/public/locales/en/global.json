@@ -1792,7 +1792,6 @@
       "invalidSlotOperation": "That seat cannot be changed right now",
       "invalidTeamLayout": "The teams cannot be rearranged in this layout",
       "mapNotDownloaded": "Not everyone has the map yet",
-      "noBestOf": "This lobby has not played a series",
       "noBestOfRunning": "No series is running",
       "notEnoughSides": "The game needs players on at least two sides",
       "notEveryoneReady": "Not everyone is ready yet",
@@ -2084,7 +2083,6 @@
         "bestOfFormatPlayAll_other": "The series is now {{count}} games, all played",
         "bestOfGameNotCounted": "Game {{gameNumber}} no longer counts",
         "bestOfGameWinnerSetLine": "Game {{gameNumber}} now counts as a win for <4></4>",
-        "bestOfReopened": "The series is open again at {{score1}}–{{score2}}",
         "bestOfResultAddedLine": "A win was added for <2></2>",
         "bestOfResultRemovedLine": "An added win for <2></2> was removed",
         "bestOfStartedLine": "Series started: {{seriesFormat}} · <4></4> vs <7></7>",
@@ -2169,7 +2167,6 @@
         "ready": "Ready"
       },
       "results": {
-        "correctResults": "Correct results",
         "editSeries": "Edit series",
         "noCountedGames": "No games counted",
         "noGames": "No games played yet",
@@ -2222,8 +2219,6 @@
       "addPlayer": "Add player",
       "addResult": "Add a result",
       "addWinFor": "Win for {{side}}",
-      "correctionsReopenHint": "A change that leaves the series undecided reopens it.",
-      "correctionsTitle": "Correct results",
       "customLengthLabel": "Games",
       "emptySide": "No players yet",
       "endAction": "End series",

@@ -70,7 +70,6 @@ const EXPECTED_ERROR_MAPPING: Record<
   [LobbyServiceErrorCode.LobbyFull]: { status: 409, bodyCode: LobbyJoinErrorCode.Full },
   [LobbyServiceErrorCode.MapNotDownloaded]: { status: 409 },
   [LobbyServiceErrorCode.NoActiveClient]: { status: 400 },
-  [LobbyServiceErrorCode.NoBestOf]: { status: 409 },
   [LobbyServiceErrorCode.NoBestOfRunning]: { status: 409 },
   [LobbyServiceErrorCode.NoLobby]: { status: 404, bodyCode: LobbyJoinErrorCode.NoLongerOpen },
   [LobbyServiceErrorCode.NotCountingDown]: { status: 409 },

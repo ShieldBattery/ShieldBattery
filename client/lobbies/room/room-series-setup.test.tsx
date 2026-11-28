@@ -28,7 +28,7 @@ import { domMax } from '../../motion-features'
 import { RequestHandlingSpec } from '../../network/abortable-thunk'
 import { FetchError } from '../../network/fetch-errors'
 import { StartBestOfParams, UpdateBestOfParams } from '../action-creators'
-import { RoomSeriesSetup, RoomSeriesSetupMode } from './room-series-setup'
+import { RoomSeriesSetup } from './room-series-setup'
 
 vi.mock('../../logging/logger', () => ({ default: { error: vi.fn() } }))
 
@@ -104,11 +104,9 @@ type NamesSpec = RequestHandlingSpec<GetRememberedBestOfDisplayNamesResponse>
 type CorrectionSpec = RequestHandlingSpec<LobbyBestOfJson>
 
 function renderPage({
-  mode = 'setup',
   bestOfs = [],
   answerNamesAtOnce = true,
 }: {
-  mode?: RoomSeriesSetupMode
   bestOfs?: LobbyBestOfJson[]
   /** Answers every remembered display names lookup as soon as it is made, with none remembered. */
   answerNamesAtOnce?: boolean
@@ -157,7 +155,6 @@ function renderPage({
     <ReduxProvider store={store}>
       <LazyMotion features={domMax}>
         <RoomSeriesSetup
-          mode={mode}
           onClose={onClose}
           onStartBestOf={onStartBestOf}
           onUpdateBestOf={onUpdateBestOf}
@@ -653,78 +650,6 @@ describe('RoomSeriesSetup', () => {
 
       expect(input('series-setup-title-input').value).toBe('Semi Final')
       expect(page.onClose).not.toHaveBeenCalled()
-    })
-  })
-
-  describe('correcting an ended series', () => {
-    const ENDED: LobbyBestOfJson = {
-      ...RUNNING,
-      length: 1,
-      outcome: { kind: 'won', winner: 1 },
-    }
-
-    test('shows only its results, headed by its label, and Done closes the page', () => {
-      const page = renderPage({ mode: 'corrections', bestOfs: [ENDED] })
-
-      expect(page.onLoadRememberedOverlay).not.toHaveBeenCalled()
-      expect(screen.getByText('Correct results')).toBeTruthy()
-      expect(screen.getByTestId('series-results').textContent).toContain('Grand Final · Best of 1')
-      expect(screen.getByTestId('series-results-outcome').textContent).toBe('Final')
-      expect(screen.getByTestId('series-results-extra-hint').textContent).toBe(
-        'A change that leaves the series undecided reopens it.',
-      )
-      expect(screen.queryByTestId('series-setup-title-input')).toBeNull()
-      expect(screen.queryByTestId('series-setup-start-button')).toBeNull()
-      expect(screen.queryByTestId('series-setup-save-button')).toBeNull()
-
-      click('series-corrections-done-button')
-      expect(page.onClose).toHaveBeenCalledTimes(1)
-    })
-
-    test('says nothing of reopening a series the host ended early', () => {
-      renderPage({ mode: 'corrections', bestOfs: [{ ...ENDED, outcome: { kind: 'unfinished' } }] })
-      expect(screen.getByTestId('series-results-outcome').textContent).toBe('Ended early')
-      expect(screen.queryByTestId('series-results-extra-hint')).toBeNull()
-    })
-
-    test('a correction that leaves it ended stays on the corrections', () => {
-      const page = renderPage({ mode: 'corrections', bestOfs: [ENDED] })
-      click('series-results-add-2')
-      act(() => page.onAddBestOfResult.mock.calls[0][1].onSuccess(ENDED))
-
-      expect(screen.getByTestId('series-corrections-done-button')).toBeTruthy()
-      expect(page.onClose).not.toHaveBeenCalled()
-    })
-
-    test('a correction that reopens it turns the page into its edit form', () => {
-      const page = renderPage({ mode: 'corrections', bestOfs: [ENDED] })
-      click('series-results-g1-not-counted')
-
-      // The lobby hasn't heard of the correction yet, so the form follows the answer.
-      const reopened: LobbyBestOfJson = {
-        ...ENDED,
-        title: 'Grand Final, reopened',
-        games: [{ gameId: 'g1', players: PLAYERS, status: 'notCounted' }],
-        outcome: undefined,
-      }
-      act(() => page.onSetBestOfGameResult.mock.calls[0][2].onSuccess(reopened))
-
-      expect(screen.getByTestId('series-setup-save-button')).toBeTruthy()
-      expect(screen.queryByTestId('series-corrections-done-button')).toBeNull()
-      expect(input('series-setup-title-input').value).toBe('Grand Final, reopened')
-      expect(screen.getByTestId('series-setup-length-1').getAttribute('aria-pressed')).toBe('true')
-      expect(page.onClose).not.toHaveBeenCalled()
-    })
-
-    test('opens the form that edits the series once it runs again', () => {
-      renderPage({ mode: 'corrections', bestOfs: [RUNNING] })
-      expect(screen.getByTestId('series-setup-save-button')).toBeTruthy()
-      expect(input('series-setup-title-input').value).toBe('Grand Final')
-    })
-
-    test('closes with no series to correct', () => {
-      const page = renderPage({ mode: 'corrections' })
-      expect(page.onClose).toHaveBeenCalledTimes(1)
     })
   })
 

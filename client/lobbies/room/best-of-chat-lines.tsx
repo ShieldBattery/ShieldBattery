@@ -5,7 +5,6 @@ import { SystemImportant } from '../../messaging/message-layout'
 import {
   BestOfCorrectedMessage,
   BestOfEndedMessage,
-  BestOfReopenedMessage,
   BestOfStartedMessage,
 } from '../lobby-message-records'
 import { bestOfFormatLabel, useLobbyBestOf } from './best-of-parts'
@@ -151,14 +150,4 @@ export function BestOfCorrectedLine({
     default:
       return correction satisfies never
   }
-}
-
-/** Announces that a correction left a decided best-of series undecided, so it runs again. */
-export function BestOfReopenedLine({ score }: Omit<BestOfReopenedMessage, 'id' | 'type' | 'time'>) {
-  const { t } = useTranslation()
-  return t('lobbies.room.chat.bestOfReopened', {
-    defaultValue: 'The series is open again at {{score1}}–{{score2}}',
-    score1: score[0],
-    score2: score[1],
-  })
 }

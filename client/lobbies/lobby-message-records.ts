@@ -30,7 +30,6 @@ export enum LobbyMessageType {
   LobbyBestOfStarted = 'lobbyBestOfStarted',
   LobbyBestOfEnded = 'lobbyBestOfEnded',
   LobbyBestOfCorrected = 'lobbyBestOfCorrected',
-  LobbyBestOfReopened = 'lobbyBestOfReopened',
 }
 
 export interface JoinLobbyMessage extends BaseMessage {
@@ -200,17 +199,6 @@ export interface BestOfCorrectedMessage extends BaseMessage {
   readonly correction: BestOfCorrectionRecord
 }
 
-/**
- * A correction left a best-of series that had been won or drawn undecided, so it runs again. Its
- * score is captured as it stood then.
- */
-export interface BestOfReopenedMessage extends BaseMessage {
-  readonly type: LobbyMessageType.LobbyBestOfReopened
-  /** The series' id, unique within the lobby. */
-  readonly bestOfId: string
-  readonly score: readonly [number, number]
-}
-
 export type LobbyMessage =
   | JoinLobbyMessage
   | LeaveLobbyMessage
@@ -233,4 +221,3 @@ export type LobbyMessage =
   | BestOfStartedMessage
   | BestOfEndedMessage
   | BestOfCorrectedMessage
-  | BestOfReopenedMessage

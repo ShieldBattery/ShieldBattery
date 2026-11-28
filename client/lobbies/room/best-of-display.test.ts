@@ -101,16 +101,6 @@ describe('client/lobbies/room/best-of-display', () => {
       expect(getDisplayedBestOf([ENDED], [...series, seriesGame('g3')], false)).toBeUndefined()
     })
 
-    test('keeps a reopened series up once the lobby has played one of its games again', () => {
-      const reopened: LobbyBestOfJson = {
-        ...ENDED,
-        games: [...ENDED.games, { gameId: 'g4', players: PLAYERS, status: 'won', winner: 0 }],
-      }
-      const games = ['g1', 'g2', 'g3', 'g4'].map(seriesGame)
-      expect(getDisplayedBestOf([reopened], games, false)).toBe(reopened)
-      expect(getDisplayedBestOf([reopened], games.slice(0, 3), false)).toBeUndefined()
-    })
-
     test('shows nothing for a series that ended without a finished game', () => {
       const empty: LobbyBestOfJson = { ...ENDED, games: [], outcome: { kind: 'unfinished' } }
       expect(getDisplayedBestOf([empty], series, false)).toBeUndefined()
@@ -165,21 +155,14 @@ describe('client/lobbies/room/best-of-display', () => {
       expect(entries.map(describeEntry)).toEqual(['g1:1', 'bestOf 2', 'g5:4'])
     })
 
-    test('lists a series once when it resumes after games outside it, with unique keys', () => {
-      // The series ended after g3, the lobby played g4 outside it, then a correction reopened it
-      // and g5 joined it.
-      const reopened: LobbyBestOfJson = {
-        ...RUNNING,
-        games: [
-          { gameId: 'g3', players: PLAYERS, status: 'won', winner: 0 },
-          { resultId: 'a', status: 'won', winner: 1 },
-          { gameId: 'g5', players: PLAYERS, status: 'won', winner: 0 },
-        ],
-      }
-      const entries = groupSessionGames(['g3', 'g4', 'g5'].map(seriesGame), [reopened])
+    test('gives every entry a unique key', () => {
+      const entries = groupSessionGames(['g1', 'g2', 'g3', 'g4', 'g5', 'g6'].map(seriesGame), [
+        ENDED,
+        { ...RUNNING, outcome: { kind: 'won', winner: 1 } },
+      ])
 
-      expect(entries.map(describeEntry)).toEqual(['bestOf 2', 'g4:2'])
       const keys = entries.map(entry => entry.key)
+      expect(keys).toHaveLength(4)
       expect(new Set(keys).size).toBe(keys.length)
     })
 

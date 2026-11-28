@@ -1,5 +1,6 @@
-import { ReactNode, useEffect, useEffectEvent } from 'react'
+import { useEffect, useEffectEvent } from 'react'
 import { useTranslation } from 'react-i18next'
+import { getRunningBestOf } from '../../../common/lobbies/lobby-best-of'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import { OutlinedButton } from '../../material/button'
 import { useAppSelector } from '../../redux-hooks'
@@ -16,8 +17,6 @@ export interface RoomSeriesResultsProps {
   onClose: () => void
   /** Opens the host's page that edits the running series. */
   onEditSeries: () => void
-  /** Opens the host's page that corrects the results of the lobby's latest series, which ended. */
-  onCorrectResults: () => void
   onWatchReplay: (gameId: string) => void
   onViewGameSummary: (gameId: string) => void
 }
@@ -27,16 +26,14 @@ export interface RoomSeriesResultsProps {
  * follows the series as it stands in the lobby, so games that settle and results the host corrects
  * show up while it's open, and it closes itself if the lobby no longer has the series.
  *
- * While the lobby is gathering, its host can go on from here to the lobby's latest series: to edit
- * it while it runs, or to correct its results once it has ended. The server takes changes to no
- * other series.
+ * While the lobby is gathering, its host can go on from here to edit the series while it runs. The
+ * server takes changes to no other series, and to none once it has ended.
  */
 export function RoomSeriesResults({
   bestOfId,
   viewerId,
   onClose,
   onEditSeries,
-  onCorrectResults,
   onWatchReplay,
   onViewGameSummary,
 }: RoomSeriesResultsProps) {
@@ -45,7 +42,7 @@ export function RoomSeriesResults({
   const games = useAppSelector(s => s.lobby.series)
   const playingGameId = useAppSelector(s => s.lobby.runState?.gameId)
   const isHost = useAppSelector(s => s.lobby.info.host.userId === viewerId)
-  const isLatest = useAppSelector(s => s.lobby.bestOfs.at(-1)?.id === bestOfId)
+  const isRunning = useAppSelector(s => getRunningBestOf(s.lobby.bestOfs)?.id === bestOfId)
   const lifecycle = useLobbyLifecycle()
 
   const closeForMissingSeries = useEffectEvent(() => onClose())
@@ -60,28 +57,19 @@ export function RoomSeriesResults({
     return null
   }
 
-  let hostAction: ReactNode
-  if (isHost && lifecycle === 'gathering' && isLatest) {
-    hostAction = bestOf.outcome ? (
-      <OutlinedButton
-        label={t('lobbies.room.results.correctResults', 'Correct results')}
-        onClick={onCorrectResults}
-        testName='series-results-correct-button'
-      />
-    ) : (
-      <OutlinedButton
-        label={t('lobbies.room.results.editSeries', 'Edit series')}
-        onClick={onEditSeries}
-        testName='series-results-edit-button'
-      />
-    )
-  }
-
   return (
     <SetupPage
       title={t('lobbies.room.results.title', 'Results')}
       onBack={onClose}
-      footerActions={hostAction}>
+      footerActions={
+        isHost && lifecycle === 'gathering' && isRunning ? (
+          <OutlinedButton
+            label={t('lobbies.room.results.editSeries', 'Edit series')}
+            onClick={onEditSeries}
+            testName='series-results-edit-button'
+          />
+        ) : undefined
+      }>
       <SeriesResults
         bestOf={bestOf}
         games={games}
