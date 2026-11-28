@@ -29,7 +29,6 @@ import { buttonReset } from '../../material/button-reset'
 import { Tooltip } from '../../material/tooltip'
 import { Chat } from '../../messaging/chat'
 import { LobbyCommandContext } from '../../messaging/commands/command-context'
-import { useMentionFilterClick } from '../../messaging/mention-hooks'
 import { SystemImportant, SystemMessage } from '../../messaging/message-layout'
 import { MessageComponentProps } from '../../messaging/message-list'
 import { SbMessage } from '../../messaging/message-records'
@@ -48,16 +47,8 @@ import {
   BestOfStartedLine,
 } from './best-of-chat-lines'
 import { useBestOfSideLabel } from './best-of-parts'
+import { Username } from './chat-usernames'
 import { getReadyEligibleUsers, lobbyTeamLabel, SectionLabel } from './room-parts'
-
-function Username({ userId }: { userId: SbUserId }) {
-  const filterClick = useMentionFilterClick()
-  return (
-    <SystemImportant>
-      <ConnectedUsername userId={userId} filterClick={filterClick} UserMenu={LobbyUserMenu} />
-    </SystemImportant>
-  )
-}
 
 /**
  * Cards stay inline with the timestamp but must not inherit the message container's hanging

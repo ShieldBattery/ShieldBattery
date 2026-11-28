@@ -11,8 +11,9 @@ import { makeSbLobbyId } from '../../../common/lobbies/sb-lobby-id'
 import { createHuman } from '../../../common/lobbies/slot'
 import { MapInfo, SbMapId } from '../../../common/maps'
 import { SbUser } from '../../../common/users/sb-user'
-import { makeSbUserId } from '../../../common/users/sb-user-id'
+import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
 import createStore from '../../create-store'
+import { BestOfCorrectedLine, BestOfEndedLine, BestOfStartedLine } from './best-of-chat-lines'
 import { GameSummaryCard } from './room-chat'
 
 vi.mock('../../maps/map-thumbnail', () => ({ ReduxMapThumbnail: () => null }))
@@ -146,5 +147,86 @@ describe('GameSummaryCard roster', () => {
       screen.getByText(team).parentElement?.querySelector('[role=img]')?.getAttribute('aria-label')
     expect(chipOf('Team 1')).toBe('Win')
     expect(chipOf('Team 2')).toBe('Loss')
+  })
+})
+
+function renderLine(bestOfs: LobbyBestOfJson[], line: React.ReactElement) {
+  const store = createStore()
+  store.dispatch({ type: '@users/loadUsers', payload: USERS })
+  store.dispatch({
+    type: '@lobbies/init',
+    payload: {
+      type: 'init',
+      lobby: LOBBY,
+      userInfos: USERS,
+      readyUsers: [],
+      shuffleCount: 0,
+      mapStatuses: [],
+      series: [GAME],
+      bestOfs,
+    },
+  })
+  return render(<ReduxProvider store={store}>{line}</ReduxProvider>)
+}
+
+const SIDES: [SbUserId[], SbUserId[]] = [[ALICE], [BOB]]
+
+describe('series chat lines', () => {
+  test('write an unnamed side as clickable usernames', () => {
+    const { container } = renderLine(
+      [SERIES],
+      <BestOfStartedLine bestOfId='series' length={3} sides={SIDES} />,
+    )
+    expect(container.textContent).toBe('Series started: Best of 3 · alice vs bob')
+    expect(screen.getByText('alice').closest('[tabindex]')).toBeTruthy()
+    expect(screen.getByText('bob').closest('[tabindex]')).toBeTruthy()
+  })
+
+  test('join several members of an unnamed side with commas', () => {
+    const { container } = renderLine(
+      [{ ...SERIES, sides: [[ALICE, BOB], [ALICE]] }],
+      <BestOfStartedLine
+        bestOfId='series'
+        title='Finals'
+        length={3}
+        sides={[[ALICE, BOB], [ALICE]]}
+      />,
+    )
+    expect(container.textContent).toBe('Series started: Finals · Best of 3 · alice, bob vs alice')
+  })
+
+  test('write a named side as plain text', () => {
+    const { container } = renderLine(
+      [{ ...SERIES, sideNames: ['Nexus', 'Ironclad'] }],
+      <BestOfStartedLine bestOfId='series' length={3} sides={SIDES} />,
+    )
+    expect(container.textContent).toBe('Series started: Best of 3 · Nexus vs Ironclad')
+    expect(screen.getByText('Nexus').closest('[tabindex]')).toBeNull()
+  })
+
+  test('name the winner of a series and of a corrected game', () => {
+    const ended = renderLine(
+      [SERIES],
+      <BestOfEndedLine
+        bestOfId='series'
+        sides={SIDES}
+        score={[1, 2]}
+        outcome={{ kind: 'won', winner: 1 }}
+      />,
+    )
+    expect(ended.container.textContent).toBe('bob won the series 2–1')
+    expect(screen.getByText('bob').closest('[tabindex]')).toBeTruthy()
+    ended.unmount()
+
+    const corrected = renderLine(
+      [SERIES],
+      <BestOfCorrectedLine
+        bestOfId='series'
+        sides={SIDES}
+        correction={{ kind: 'resultAdded', winner: 0 }}
+      />,
+    )
+    expect(corrected.container.textContent).toBe('A win was added for alice')
+    expect(screen.getByText('alice').closest('[tabindex]')).toBeTruthy()
   })
 })
