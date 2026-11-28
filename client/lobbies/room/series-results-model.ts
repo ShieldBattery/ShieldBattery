@@ -2,6 +2,7 @@ import { assertUnreachable } from '../../../common/assert-unreachable'
 import {
   BestOfSideIndex,
   getBestOfGameNumber,
+  getBestOfSideName,
   isBestOfAddedResult,
   LobbyBestOfJson,
   LobbyBestOfLaunchedGameJson,
@@ -242,6 +243,24 @@ function getSideRoster(
     }
   }
   return Array.from(records.values())
+}
+
+/**
+ * Whether the results page lists each side's people and their results under the side's heading.
+ * Both sides do or neither does, so the two halves of the page stay balanced: they do once either
+ * side has several people or a name (which doesn't say who plays for it). Only a series of two
+ * unnamed single players has nothing to list, since the headings already name them.
+ */
+export function shouldShowSeriesRosters(
+  bestOf: Pick<LobbyBestOfJson, 'sideNames'>,
+  rosters: readonly [ReadonlyArray<unknown>, ReadonlyArray<unknown>],
+): boolean {
+  return (
+    rosters[0].length > 1 ||
+    rosters[1].length > 1 ||
+    getBestOfSideName(bestOf, 0) !== undefined ||
+    getBestOfSideName(bestOf, 1) !== undefined
+  )
 }
 
 /** The most results a strip shows one by one before it sums up the earlier ones in a tally. */

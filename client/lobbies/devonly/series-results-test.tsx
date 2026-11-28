@@ -221,6 +221,9 @@ type ScenarioId =
   | 'rosters'
   | 'long'
   | 'states'
+  | 'statesNamed'
+  | 'oneVsThree'
+  | 'namedOnes'
   | 'computers'
   | 'won'
   | 'drawn'
@@ -235,6 +238,9 @@ const SCENARIOS: ReadonlyArray<{ id: ScenarioId; label: string }> = [
   { id: 'rosters', label: 'Named rosters · pairs change, one moved, one not played' },
   { id: 'long', label: '4v4 · Bo99 · dozens of games' },
   { id: 'states', label: 'Not counted, waiting, host-set win, added result' },
+  { id: 'statesNamed', label: 'Named sides · host-set win and added results' },
+  { id: 'oneVsThree', label: '1 vs 3, unnamed' },
+  { id: 'namedOnes', label: 'Named sides, one player each' },
   { id: 'computers', label: '2v2 with computers' },
   { id: 'won', label: 'Won · Final' },
   { id: 'drawn', label: 'Drawn' },
@@ -359,6 +365,44 @@ function makeScenario(scenario: ScenarioId): MockSeries {
           { kind: 'game', players: ONE_V_ONE, counts: 1, setByHost: true },
           { kind: 'game', players: ONE_V_ONE, counts: 'noWinner' },
           { kind: 'game', players: ONE_V_ONE, counts: 'waiting' },
+        ],
+      })
+    case 'statesNamed':
+      return mockSeries({
+        title: 'Clan war',
+        length: 7,
+        sides: ONE_V_ONE,
+        sideNames: ['Nexus', 'Ironclad'],
+        plays: [
+          { kind: 'added', winner: 1 },
+          { kind: 'game', players: ONE_V_ONE, counts: 0 },
+          { kind: 'added', winner: 0 },
+          { kind: 'game', players: ONE_V_ONE, counts: 1, setByHost: true },
+        ],
+      })
+    case 'oneVsThree': {
+      const sides: LobbyBestOfSides = [[FLASH], [JAEDONG, BISU, STORK]]
+      return mockSeries({
+        title: 'Handicap',
+        length: 5,
+        sides,
+        plays: [
+          { kind: 'game', players: sides, counts: 1 },
+          { kind: 'game', players: sides, counts: 0 },
+          { kind: 'added', winner: 1 },
+        ],
+      })
+    }
+    case 'namedOnes':
+      return mockSeries({
+        title: 'Clan war',
+        length: 5,
+        sides: ONE_V_ONE,
+        sideNames: ['Nexus', 'Ironclad'],
+        plays: [
+          { kind: 'game', players: ONE_V_ONE, counts: 0 },
+          { kind: 'game', players: ONE_V_ONE, counts: 1 },
+          { kind: 'game', players: ONE_V_ONE, counts: 0 },
         ],
       })
     case 'computers': {

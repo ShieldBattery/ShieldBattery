@@ -83,10 +83,10 @@ function renderResults(
 }
 
 describe('SeriesResults', () => {
-  test('lists the roster of a side of several, and none for a side of one', () => {
+  test('lists both rosters when one side has several people, even if the other has one', () => {
     renderResults(SERIES)
     expect(screen.getByTestId('series-results-roster-1')).toBeTruthy()
-    expect(screen.queryByTestId('series-results-roster-2')).toBeNull()
+    expect(screen.getByTestId('series-results-roster-2')).toBeTruthy()
   })
 
   test('says a member who has not played has not played yet', () => {
