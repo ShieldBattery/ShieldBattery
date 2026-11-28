@@ -385,25 +385,27 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
 
     const gameId = config.setup.gameId
     const activeGamePromise = this.launchGameProcess(gameId)
-    // A relaunch of the *same* game id carries that game's already-selected keypair and session
-    // handoff forward — reusing them is correct since it's the same session. A *different* game id
-    // must not inherit the old (hung) game's session, so it starts with no keypair adopted yet:
-    // {@link setNetcodeV2Setup} selects one from the ring once the server's handoff names which
-    // pubkey it actually used, which may not be the most recently generated one.
+    // Everything a game process reports (its result, the replay it saved, how that replay's upload
+    // went, its transport) belongs to that process alone, so a launch never copies it from the
+    // game it replaces: a replay path carried into another game would be uploaded as that game's
+    // replay, which the server treats as a forged one.
+    //
+    // The one exception is a relaunch of the *same* game id, which carries that game's
+    // already-selected keypair and session handoff forward — reusing them is correct since it's
+    // the same session. A *different* game id must not inherit the old (hung) game's session, so
+    // it starts with no keypair adopted yet: {@link setNetcodeV2Setup} selects one from the ring
+    // once the server's handoff names which pubkey it actually used, which may not be the most
+    // recently generated one.
     const carried = current?.id === gameId ? current : undefined
     this.activeGame = {
-      ...current,
-      netcodeV2Keys: carried?.netcodeV2Keys,
-      netcodeV2Setup: carried?.netcodeV2Setup,
-      // A fresh launch's transport is unknown until the new game's init reports it; this also
-      // applies when relaunching the same game id, so don't carry it over from `current` either.
-      networkStatus: undefined,
-      processConfigured: false,
       id: gameId,
       promise: activeGamePromise,
       launchAttempt: 1,
       config,
       status: { state: GameStatus.Unknown, extra: null },
+      netcodeV2Keys: carried?.netcodeV2Keys,
+      netcodeV2Setup: carried?.netcodeV2Setup,
+      processConfigured: false,
     }
     log.verbose(`Creating new game ${gameId}`)
     this.setStatus(this.activeGame, GameStatus.Launching)
@@ -1130,10 +1132,12 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
 
     status = game.status?.state ?? GameStatus.Unknown
 
-    // Check if we need to retry uploading the replay
+    // Check if we need to retry uploading the replay. `Error` sorts above every other status, but
+    // it's only ever set on a game that never got to play, which has no replay of its own.
     const resultCode = game.config?.setup.resultCode
     if (
       status >= GameStatus.Playing &&
+      status !== GameStatus.Error &&
       game.config &&
       resultCode &&
       game.tempReplayPath &&

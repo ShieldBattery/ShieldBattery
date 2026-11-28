@@ -634,6 +634,39 @@ describe('ActiveGameManager watch-only games', () => {
       },
     )
 
+    it.each([undefined, 'ReplayRejected'])(
+      "never sends a replaced game's replay as the next game's (rejected with %s)",
+      rejectedCode => {
+        const resends: unknown[] = []
+        const diagnostics: unknown[] = []
+        manager.on('resendReplay', request => resends.push(request))
+        manager.on('replayDiagnosticsRequested', request => diagnostics.push(request))
+        const configWithResultCode = (gameId: string) => {
+          const config = configFor(gameId)
+          return {
+            ...config,
+            localUser: { id: makeSbUserId(1) },
+            setup: { ...config.setup, resultCode: `code-${gameId}` },
+          } as unknown as GameLaunchConfig
+        }
+
+        // The first game's process is still uploading its replay when the next match launches.
+        manager.setGameConfig(configWithResultCode('game-1'))
+        manager.handleGameStart('game-1')
+        manager.handleGameResult('game-1', {}, 1000, 'C:\\temp\\game-1.rep')
+        if (rejectedCode) {
+          manager.handleReplayRejected('game-1', rejectedCode)
+        }
+        manager.setGameConfig(configWithResultCode('game-2'))
+
+        // The next game's process exits without ever getting to play.
+        manager.handleGameExit('game-2', 0)
+
+        expect(resends).toEqual([])
+        expect(diagnostics).toEqual([])
+      },
+    )
+
     it('runs two replays at once', () => {
       manager.setGameConfig(replayConfigFor('replay-1'))
       manager.setGameConfig(replayConfigFor('replay-2'))
