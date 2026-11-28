@@ -338,6 +338,21 @@ describe('RoomSeriesSetup', () => {
     expect(page.onStartBestOf.mock.calls[0][0]).toMatchObject({ length: 4, playAll: true })
   })
 
+  test('starts one with no set length, which offers no playing of every game', () => {
+    const page = renderPage()
+    page.answerRemembered({})
+
+    fireEvent.click(screen.getByLabelText('Play all games'))
+    click('series-setup-length-open-ended')
+    expect(screen.queryByLabelText('Play all games')).toBeNull()
+    expect(screen.getByTestId('series-setup-format-hint').textContent).toBe(
+      'Runs until you end it. The side that is ahead then takes the series.',
+    )
+    click('series-setup-start-button')
+    expect(page.onStartBestOf.mock.calls[0][0]).toMatchObject({ length: null })
+    expect(page.onStartBestOf.mock.calls[0][0]).not.toHaveProperty('playAll')
+  })
+
   test('shows no results for a lobby that has not played a series', () => {
     renderPage()
     expect(screen.queryByTestId('series-results')).toBeNull()
@@ -379,6 +394,31 @@ describe('RoomSeriesSetup', () => {
       expect(input('series-setup-custom-length-input').value).toBe('12')
       expect((screen.getByLabelText('Play all games') as HTMLInputElement).checked).toBe(true)
       expect(screen.getByText('12 games · host, ally 0–1 rival, rival2 · Grand Final')).toBeTruthy()
+    })
+
+    test('opens a series with no set length on its choice, and saves a length given to it', () => {
+      const { length: _, ...openEnded } = RUNNING
+      const page = renderPage({ bestOfs: [openEnded] })
+
+      expect(
+        screen.getByTestId('series-setup-length-open-ended').getAttribute('aria-pressed'),
+      ).toBe('true')
+      expect(screen.queryByLabelText('Play all games')).toBeNull()
+      expect(
+        screen.getByText('Open-ended · host, ally 0–1 rival, rival2 · Grand Final'),
+      ).toBeTruthy()
+
+      click('series-setup-length-5')
+      click('series-setup-save-button')
+      expect(page.onUpdateBestOf).toHaveBeenCalledWith({ length: 5 }, expect.anything())
+    })
+
+    test('takes the length away without asking', () => {
+      const page = renderPage({ bestOfs: [{ ...RUNNING, length: 3 }] })
+      click('series-setup-length-open-ended')
+      click('series-setup-save-button')
+
+      expect(page.onUpdateBestOf).toHaveBeenCalledWith({ length: null }, expect.anything())
     })
 
     test('saves a changed length or play-all, and only those', () => {

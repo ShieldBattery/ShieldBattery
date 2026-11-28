@@ -1869,6 +1869,28 @@ describe('games/game-loader/GameLoader', () => {
       await load
     })
 
+    test('carries a series with no set length as open-ended, with nothing else to its format', async () => {
+      const { length: _, ...openEnded } = bestOf
+      const { load } = await startRosterLoad(
+        'game-series-open-ended',
+        [
+          { userId: p1, isObserver: false },
+          { userId: p2, isObserver: false },
+        ],
+        undefined,
+        openEnded,
+      )
+
+      const overlay = publishedSetupFor(p1).seriesOverlay
+      expect(overlay.format).toEqual({ kind: 'openEnded' })
+      expect(JSON.stringify(overlay.format)).toBe('{"kind":"openEnded"}')
+      expect(overlay).toEqual(expect.objectContaining({ title: 'Grand final', gameNumber: 3 }))
+
+      gameLoader.registerGameAsLoaded('game-series-open-ended', p1)
+      gameLoader.registerGameAsLoaded('game-series-open-ended', p2)
+      await load
+    })
+
     test("carries the caster overlay's lines and logo URL", async () => {
       const { load } = await startRosterLoad(
         'game-series-overlay',

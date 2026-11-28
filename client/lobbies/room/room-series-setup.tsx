@@ -472,8 +472,20 @@ export function RoomSeriesSetup(props: RoomSeriesSetupProps) {
   )
 }
 
-/** Picks the length choice a form opens with for `length`: its preset, or a custom one. */
-function openingLengthChoice(length: number): number | 'custom' {
+/**
+ * One of the length choices on the series page: a preset length, a custom one typed in its field,
+ * or no set length.
+ */
+type LengthChoice = number | 'custom' | 'openEnded'
+
+/**
+ * Picks the length choice a form opens with for `length`: its preset, a custom one, or no set length
+ * when it is `undefined`.
+ */
+function openingLengthChoice(length: number | undefined): LengthChoice {
+  if (length === undefined) {
+    return 'openEnded'
+  }
   return BEST_OF_PRESET_LENGTHS.includes(length) ? length : 'custom'
 }
 
@@ -505,10 +517,12 @@ function SeriesSetupForm({
 
   const [title, setTitle] = useState(editing?.title ?? '')
   const [lengthChoice, setLengthChoice] = useState(() =>
-    openingLengthChoice(editing?.length ?? DEFAULT_LENGTH),
+    openingLengthChoice(editing ? editing.length : DEFAULT_LENGTH),
   )
   const [customLength, setCustomLength] = useState(() =>
-    editing && openingLengthChoice(editing.length) === 'custom' ? String(editing.length) : '',
+    editing?.length !== undefined && openingLengthChoice(editing.length) === 'custom'
+      ? String(editing.length)
+      : '',
   )
   const [playAll, setPlayAll] = useState(!!editing?.playAll)
   // The sides and "Shown as" fields the page opens with, and the remembered display names to look
@@ -615,10 +629,22 @@ function SeriesSetupForm({
     return () => controller.abort()
   }, [])
 
-  const length = lengthChoice === 'custom' ? Number(customLength) : lengthChoice
+  let length: number | null
+  if (lengthChoice === 'openEnded') {
+    length = null
+  } else if (lengthChoice === 'custom') {
+    length = Number(customLength)
+  } else {
+    length = lengthChoice
+  }
   const isLengthValid =
-    (lengthChoice !== 'custom' || customLength.trim() !== '') && isValidBestOfLength(length)
+    length === null ||
+    ((lengthChoice !== 'custom' || customLength.trim() !== '') && isValidBestOfLength(length))
   const showLengthError = lengthChoice === 'custom' && customLength !== '' && !isLengthValid
+  // The format as the page has it, for the hint and the summary. A series with no set length can't
+  // be played to its full length, so the play-all choice only counts alongside a length.
+  const format: Pick<LobbyBestOfJson, 'length' | 'playAll'> =
+    length === null ? {} : { length, ...(playAll ? { playAll: true } : {}) }
   const isRememberedLoading = rememberedState === 'loading'
 
   const titleProblem = getBestOfTextProblem(title, BEST_OF_TITLE_MAX_LENGTH)
@@ -657,7 +683,7 @@ function SeriesSetupForm({
   // be corrected under it.
   const liveBestOf = editing && latestBestOf?.id === editing.id ? latestBestOf : editing
   const summary = formatSeriesSetupSummary(t, {
-    format: isLengthValid ? { length, ...(playAll ? { playAll: true } : {}) } : undefined,
+    format: isLengthValid ? format : undefined,
     sideLabels: sides[0].length && sides[1].length ? [side1Label, side2Label] : undefined,
     score: liveBestOf ? getBestOfScore(liveBestOf) : undefined,
     title,
@@ -749,8 +775,9 @@ function SeriesSetupForm({
       onUpdateBestOf(changes, spec)
     }
 
+    // Taking the length away never ends a series, so a format that ends one always has a length
     const ending = liveBestOf ? getFormatChangeOutcome(liveBestOf, changes) : undefined
-    if (!liveBestOf || !ending) {
+    if (!liveBestOf || !ending || length === null) {
       save()
       return
     }
@@ -817,7 +844,7 @@ function SeriesSetupForm({
     )
   }
 
-  const lengthSegments: ReadonlyArray<Segment<number | 'custom'>> = [
+  const lengthSegments: ReadonlyArray<Segment<LengthChoice>> = [
     ...BEST_OF_PRESET_LENGTHS.map(preset => ({
       value: preset,
       label: t('lobbies.seriesSetup.lengthPreset', {
@@ -830,6 +857,11 @@ function SeriesSetupForm({
       value: 'custom',
       label: t('lobbies.seriesSetup.lengthCustom', 'Custom'),
       testName: 'series-setup-length-custom',
+    },
+    {
+      value: 'openEnded',
+      label: t('lobbies.seriesSetup.lengthOpenEnded', 'Open-ended'),
+      testName: 'series-setup-length-open-ended',
     },
   ]
 
@@ -948,18 +980,20 @@ function SeriesSetupForm({
                   testName='series-setup-custom-length-input'
                 />
               ) : null}
-              <PlayAllCheckBox
-                label={t('lobbies.seriesSetup.playAllLabel', 'Play all games')}
-                checked={playAll}
-                disabled={isSubmitting}
-                onChange={event => {
-                  edited()
-                  setPlayAll(event.target.checked)
-                }}
-              />
+              {lengthChoice !== 'openEnded' ? (
+                <PlayAllCheckBox
+                  label={t('lobbies.seriesSetup.playAllLabel', 'Play all games')}
+                  checked={playAll}
+                  disabled={isSubmitting}
+                  onChange={event => {
+                    edited()
+                    setPlayAll(event.target.checked)
+                  }}
+                />
+              ) : null}
               {isLengthValid ? (
                 <SectionHint data-testid='series-setup-format-hint'>
-                  {bestOfFormatHint({ length, ...(playAll ? { playAll: true } : {}) }, t)}
+                  {bestOfFormatHint(format, t)}
                 </SectionHint>
               ) : null}
             </LengthBlock>

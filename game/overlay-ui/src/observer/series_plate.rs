@@ -117,9 +117,10 @@ enum SidesForm {
     Bare,
 }
 
-/// The block between the two scores: the format over the game number, laid out once a frame.
+/// The block between the two scores: the format over the game number, laid out once a frame. A
+/// series with no format to name has the game number alone.
 struct MiddleBlock {
-    format: Arc<Galley>,
+    format: Option<Arc<Galley>>,
     game: Arc<Galley>,
     width: f32,
 }
@@ -130,14 +131,17 @@ impl MiddleBlock {
         text::column_label().with_color(theme::TEXT_SECONDARY)
     }
 
-    /// Lays the block out for `series`. Neither row ever gives way: the block is as wide as the
-    /// wider of them and its padding, never narrower than [`MIDDLE_MIN_WIDTH`], and a whole number
-    /// of points either side of the plate's middle line.
+    /// Lays the block out for `series`. No row ever gives way: the block is as wide as the widest
+    /// of them and its padding, never narrower than [`MIDDLE_MIN_WIDTH`], and a whole number of
+    /// points either side of the plate's middle line.
     fn lay_out(ctx: &Context, series: &SeriesView) -> MiddleBlock {
         let spec = MiddleBlock::spec();
-        let format = spec.layout(ctx, spec.job(&format_label(series)));
+        let format = format_label(series).map(|label| spec.layout(ctx, spec.job(&label)));
         let game = spec.layout(ctx, spec.job(&game_label(series)));
-        let text = format.size().x.max(game.size().x);
+        let text = format
+            .as_ref()
+            .map_or(0.0, |format| format.size().x)
+            .max(game.size().x);
         let width = even((text + MIDDLE_PAD * 2.0).max(MIDDLE_MIN_WIDTH));
         MiddleBlock {
             format,
@@ -146,12 +150,19 @@ impl MiddleBlock {
         }
     }
 
-    /// Paints the two rows centered in `rect`, one over the other.
+    /// The rows, top to bottom.
+    fn rows(&self) -> impl Iterator<Item = &Arc<Galley>> {
+        self.format.iter().chain(std::iter::once(&self.game))
+    }
+
+    /// Paints the rows centered in `rect`, one over the other.
     fn paint(&self, ui: &Ui, rect: Rect) {
-        let height = self.format.size().y + MIDDLE_ROW_GAP + self.game.size().y;
+        let rows = self.rows().count();
+        let height =
+            self.rows().map(|row| row.size().y).sum::<f32>() + MIDDLE_ROW_GAP * (rows - 1) as f32;
         let pixels_per_point = ui.ctx().pixels_per_point();
         let mut top = rect.center().y - height * 0.5;
-        for galley in [&self.format, &self.game] {
+        for galley in self.rows() {
             let left = rect.center().x - galley.size().x * 0.5;
             let at = egui::emath::GuiRounding::round_to_pixels(pos2(left, top), pixels_per_point);
             ui.painter()
@@ -161,27 +172,28 @@ impl MiddleBlock {
     }
 }
 
-/// What the middle block says the series is played as.
-fn format_label(series: &SeriesView) -> String {
+/// What the middle block says the series is played as, for a series that has a length to say.
+fn format_label(series: &SeriesView) -> Option<String> {
     match series.format {
         SeriesFormat::BestOf {
             length,
             play_all: false,
-        } => tr_plural!(
+        } => Some(tr_plural!(
             "observer.seriesBestOf",
             length,
             one = "Best of {{count}}",
             other = "Best of {{count}}"
-        ),
+        )),
         SeriesFormat::BestOf {
             length,
             play_all: true,
-        } => tr_plural!(
+        } => Some(tr_plural!(
             "observer.seriesPlayAll",
             length,
             one = "{{count}} game",
             other = "{{count}} games"
-        ),
+        )),
+        SeriesFormat::OpenEnded => None,
     }
 }
 
@@ -475,6 +487,15 @@ mod tests {
         }
     }
 
+    /// An open-ended series going into its twenty-fourth game at twelve to eleven, under fifty of the
+    /// widest letter as its title.
+    fn longest_open_ended_series() -> SeriesView {
+        SeriesView {
+            format: SeriesFormat::OpenEnded,
+            ..longest_series()
+        }
+    }
+
     /// A game of players on `teams` that is one of `series`, every player carrying the longest
     /// name the game allows.
     fn series_game(teams: &[u8], series: SeriesView) -> MatchupView {
@@ -543,7 +564,11 @@ mod tests {
 
     #[test]
     fn a_narrowing_room_elides_the_names_before_it_drops_them() {
-        for series in [longest_series(), longest_play_all_series()] {
+        for series in [
+            longest_series(),
+            longest_play_all_series(),
+            longest_open_ended_series(),
+        ] {
             check_narrowing_room(series);
         }
     }
@@ -578,7 +603,10 @@ mod tests {
                         );
                     }
                 }
-                assert!(!plate.middle.format.elided && !plate.middle.game.elided);
+                assert!(
+                    plate.middle.rows().all(|row| !row.elided),
+                    "{room}: a row of the middle block is elided"
+                );
                 room -= 4.0;
             }
             assert!(saw_narrowed && last == 0.0);
@@ -594,12 +622,45 @@ mod tests {
                 format: SeriesFormat::BestOf { length, play_all },
                 ..longest_series()
             })
+            .expect("a best-of has a format to name")
         };
         assert_eq!(label(5, false), "Best of 5");
         assert_eq!(label(2, false), "Best of 2");
         assert_eq!(label(5, true), "5 games");
         assert_eq!(label(2, true), "2 games");
         assert_eq!(label(1, true), "1 game");
+    }
+
+    #[test]
+    fn an_open_ended_series_has_a_middle_block_of_its_game_number_alone() {
+        assert_eq!(format_label(&longest_open_ended_series()), None);
+        assert_eq!(game_label(&longest_open_ended_series()), "Game 24");
+        let rows = |series: SeriesView| {
+            let view = series_game(&[1, 2], series);
+            crate::observer::test_support::settled_at(egui::vec2(1920.0, 1080.0), |ctx| {
+                let series = view.shown_series()?;
+                let plate = Plate::lay_out(ctx, &view, series, f32::INFINITY);
+                Some((
+                    plate.middle.rows().count(),
+                    plate.middle.width,
+                    plate.height,
+                ))
+            })
+            .expect("the plate is laid out")
+        };
+        let (best_of_rows, best_of_width, best_of_height) = rows(longest_series());
+        let (open_rows, open_width, open_height) = rows(longest_open_ended_series());
+        assert_eq!(best_of_rows, 2);
+        assert_eq!(open_rows, 1);
+        assert_eq!(open_height, best_of_height);
+        assert!(open_width <= best_of_width);
+        assert!(open_width >= MIDDLE_MIN_WIDTH);
+        for teams in SHAPES {
+            let view = series_game(teams, longest_open_ended_series());
+            let best_of = series_game(teams, longest_series());
+            let size = egui::vec2(1920.0, 1080.0);
+            assert_eq!(laid_out(&view, size).2, laid_out(&best_of, size).2);
+        }
     }
 
     #[test]

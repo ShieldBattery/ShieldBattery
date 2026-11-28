@@ -242,6 +242,36 @@ describe('series chat lines', () => {
     )
   })
 
+  test('word a series with no set length as open-ended', () => {
+    const { length: _, ...openEnded } = SERIES
+    const store = makeStore(makeLobby(), [openEnded])
+    renderWithStore(
+      store,
+      <>
+        <div data-testid='started'>
+          <BestOfStartedLine bestOfId='series' sides={[[ALICE], [BOB]]} />
+        </div>
+        <div data-testid='titled'>
+          <BestOfStartedLine bestOfId='series' title='Practice' sides={[[ALICE], [BOB]]} />
+        </div>
+        <div data-testid='corrected'>
+          <BestOfCorrectedLine
+            bestOfId='series'
+            sides={[[ALICE], [BOB]]}
+            correction={{ kind: 'format', length: null, playAll: false }}
+          />
+        </div>
+      </>,
+    )
+    expect(screen.getByTestId('started').textContent).toBe(
+      'Series started: Open-ended · alice vs bob',
+    )
+    expect(screen.getByTestId('titled').textContent).toBe(
+      'Series started: Practice · Open-ended · alice vs bob',
+    )
+    expect(screen.getByTestId('corrected').textContent).toBe('The series is now open-ended')
+  })
+
   test('announce a drawn end, each kind of correction and a reopened series', () => {
     const store = makeStore(makeLobby(), [{ ...SERIES, sideNames: ['Nexus', null] }])
     const corrected = (

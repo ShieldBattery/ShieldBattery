@@ -10,6 +10,7 @@ import {
   findBestOfGameWinner,
   getBestOfDecidedOutcome,
   getBestOfDisplayName,
+  getBestOfEndedOutcome,
   getBestOfGameNumber,
   getBestOfOutcomeAfterChange,
   getBestOfScore,
@@ -223,6 +224,55 @@ describe('lobbies/lobby-best-of', () => {
         { kind: 'won', winner: 1 },
       )
     })
+
+    test('never decides a series with no set length', () => {
+      expect(getBestOfDecidedOutcome({ games: [] })).toBeUndefined()
+      expect(
+        getBestOfDecidedOutcome({ games: [won(0, 'a'), won(0, 'b'), won(0, 'c'), added(0)] }),
+      ).toBeUndefined()
+      expect(getBestOfDecidedOutcome({ games: [won(0, 'a'), won(1, 'b')] })).toBeUndefined()
+    })
+  })
+
+  describe('getBestOfEndedOutcome', () => {
+    test('leaves a series with a set length unfinished, whatever its score', () => {
+      expect(getBestOfEndedOutcome({ length: 5, games: [] })).toEqual({ kind: 'unfinished' })
+      expect(getBestOfEndedOutcome({ length: 5, games: [won(0, 'a'), won(0, 'b')] })).toEqual({
+        kind: 'unfinished',
+      })
+      expect(getBestOfEndedOutcome({ length: 4, games: [won(0, 'a'), won(1, 'b')] })).toEqual({
+        kind: 'unfinished',
+      })
+    })
+
+    test('gives a series with no set length to the side ahead', () => {
+      expect(
+        getBestOfEndedOutcome({ games: [won(0, 'a'), won(1, 'b'), won(0, 'c'), added(0)] }),
+      ).toEqual({ kind: 'won', winner: 0 })
+      expect(getBestOfEndedOutcome({ games: [won(1, 'a'), won(0, 'b'), won(1, 'c')] })).toEqual({
+        kind: 'won',
+        winner: 1,
+      })
+      expect(getBestOfEndedOutcome({ games: [added(0)] })).toEqual({ kind: 'won', winner: 0 })
+    })
+
+    test('draws a series with no set length that is level with wins counted', () => {
+      expect(getBestOfEndedOutcome({ games: [won(0, 'a'), won(1, 'b')] })).toEqual({
+        kind: 'drawn',
+      })
+    })
+
+    test('leaves a series with no set length unfinished with no win counted', () => {
+      expect(getBestOfEndedOutcome({ games: [] })).toEqual({ kind: 'unfinished' })
+      expect(
+        getBestOfEndedOutcome({
+          games: [
+            { gameId: 'a', status: 'noWinner' },
+            { gameId: 'b', status: 'notCounted' },
+          ],
+        }),
+      ).toEqual({ kind: 'unfinished' })
+    })
   })
 
   describe('getBestOfOutcomeAfterChange', () => {
@@ -255,6 +305,41 @@ describe('lobbies/lobby-best-of', () => {
       expect(getBestOfOutcomeAfterChange(undecided, { kind: 'won', winner: 0 })).toBeUndefined()
       expect(getBestOfOutcomeAfterChange(undecided, { kind: 'drawn' })).toBeUndefined()
       expect(getBestOfOutcomeAfterChange(undecided, undefined)).toBeUndefined()
+    })
+
+    describe('with no set length', () => {
+      const ahead = { games: [won(0, 'a'), won(0, 'b'), won(0, 'c'), won(1, 'd')] }
+      const level = { games: [won(0, 'a'), won(1, 'b')] }
+      const none = { games: [{ gameId: 'a', status: 'notCounted' as const }] }
+
+      test('keeps a running series running, whatever its score', () => {
+        expect(getBestOfOutcomeAfterChange(ahead, undefined)).toBeUndefined()
+        expect(getBestOfOutcomeAfterChange(level, undefined)).toBeUndefined()
+        expect(getBestOfOutcomeAfterChange(none, undefined)).toBeUndefined()
+      })
+
+      test('keeps an ended series ended, with the outcome its score now gives', () => {
+        expect(getBestOfOutcomeAfterChange(ahead, { kind: 'drawn' })).toEqual({
+          kind: 'won',
+          winner: 0,
+        })
+        expect(getBestOfOutcomeAfterChange(level, { kind: 'won', winner: 0 })).toEqual({
+          kind: 'drawn',
+        })
+        expect(getBestOfOutcomeAfterChange(ahead, { kind: 'unfinished' })).toEqual({
+          kind: 'won',
+          winner: 0,
+        })
+      })
+
+      test('leaves an ended series unfinished once no win counts', () => {
+        expect(getBestOfOutcomeAfterChange(none, { kind: 'won', winner: 1 })).toEqual({
+          kind: 'unfinished',
+        })
+        expect(getBestOfOutcomeAfterChange({ games: [] }, { kind: 'drawn' })).toEqual({
+          kind: 'unfinished',
+        })
+      })
     })
   })
 
@@ -516,6 +601,20 @@ describe('lobbies/lobby-best-of', () => {
         ],
       })
       expect(toBestOfLaunchInfo(bestOf([]), seatedAll)).not.toHaveProperty('playAll')
+    })
+
+    test('carries no length for a series with no set length', () => {
+      const { length: _, ...openEnded } = bestOf([won(0, 'a'), won(0, 'b'), won(1, 'c')], {
+        sides: [[ALICE, BOB], [CARA]],
+      })
+
+      expect(toBestOfLaunchInfo(openEnded, seatedAll)).toEqual({
+        gameNumber: 4,
+        sides: [
+          { players: [ALICE, BOB], score: 2 },
+          { players: [CARA], score: 1 },
+        ],
+      })
     })
 
     test("lists each side's seated members, its name, and only their display names", () => {

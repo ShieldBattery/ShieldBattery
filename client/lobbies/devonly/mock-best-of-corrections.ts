@@ -2,6 +2,7 @@ import { nanoid } from 'nanoid'
 import {
   BestOfHostResult,
   BestOfSideIndex,
+  getBestOfEndedOutcome,
   getBestOfOutcomeAfterChange,
   isBestOfAddedResult,
   LobbyBestOfGameJson,
@@ -118,20 +119,33 @@ export function mockRemoveBestOfResult(
 export function mockUpdateBestOfFormat(
   previous: LobbyBestOfJson,
   updated: LobbyBestOfJson,
-  { length, playAll }: { length?: number; playAll?: boolean },
+  { length, playAll }: { length?: number | null; playAll?: boolean },
 ): MockBestOfChange {
-  const newLength = length ?? previous.length
-  const newPlayAll = playAll ?? !!previous.playAll
-  const { playAll: _, ...rest } = updated
+  const newLength = length === undefined ? (previous.length ?? null) : length
+  const newPlayAll = newLength !== null && (playAll ?? !!previous.playAll)
+  const { length: _length, playAll: _playAll, ...rest } = updated
   const changed: LobbyBestOfJson = {
     ...rest,
-    length: newLength,
+    ...(newLength !== null ? { length: newLength } : {}),
     ...(newPlayAll ? { playAll: true } : {}),
   }
-  const formatChanged = newLength !== previous.length || newPlayAll !== !!previous.playAll
+  const formatChanged = newLength !== (previous.length ?? null) || newPlayAll !== !!previous.playAll
   return applyMockBestOfChange(
     previous,
     changed,
     formatChanged ? { kind: 'format', length: newLength, playAll: newPlayAll } : undefined,
   )
+}
+
+/**
+ * Ends a running mock series the way the server does: its games still waiting for their results no
+ * longer count, and it gets the outcome `getBestOfEndedOutcome` gives.
+ */
+export function mockEndBestOf(bestOf: LobbyBestOfJson): LobbyBestOfJson {
+  const games = bestOf.games.map((game): LobbyBestOfGameJson =>
+    !isBestOfAddedResult(game) && game.status === 'pending'
+      ? { ...game, status: 'notCounted' }
+      : game,
+  )
+  return { ...bestOf, games, outcome: getBestOfEndedOutcome({ ...bestOf, games }) }
 }

@@ -155,7 +155,8 @@ export interface BestOfStartedMessage extends BaseMessage {
   /** The series' id, unique within the lobby. */
   readonly bestOfId: string
   readonly title?: string
-  readonly length: number
+  /** Absent when the series has no set length. */
+  readonly length?: number
   /** Set when the series is played to its full length. */
   readonly playAll?: true
   readonly sides: Readonly<LobbyBestOfSides>
@@ -184,7 +185,8 @@ export type BestOfCorrectionRecord =
   | { readonly kind: 'gameResult'; readonly gameNumber: number; readonly result: BestOfHostResult }
   | { readonly kind: 'resultAdded'; readonly winner: BestOfSideIndex }
   | { readonly kind: 'resultRemoved'; readonly winner: BestOfSideIndex }
-  | { readonly kind: 'format'; readonly length: number; readonly playAll: boolean }
+  /** `length` is `null` when the series now has no set length. */
+  | { readonly kind: 'format'; readonly length: number | null; readonly playAll: boolean }
 
 /**
  * The host corrected a best-of series' results or format. Its members are captured as they stood

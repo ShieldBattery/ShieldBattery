@@ -28,7 +28,8 @@ export interface LobbyBestOfFormatEndsDialogProps extends CommonDialogProps {
 /**
  * Confirms saving a length (or a switch to or from playing every game) that the running best-of
  * series' current results already decide, so saving it ends the series. Says only what changes: how
- * the series ends under the new format.
+ * the series ends under the new format. Taking a series' length away never ends it, so this is
+ * only ever shown for a format with a length.
  */
 export function LobbyBestOfFormatEndsDialog({
   onCancel,

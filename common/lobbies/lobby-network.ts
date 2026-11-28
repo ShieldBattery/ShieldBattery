@@ -104,9 +104,10 @@ export enum LobbyServiceErrorCode {
   GameInProgress = 'GameInProgress',
   /**
    * A best-of series' length, title, sides, side names, display names or caster overlay lines
-   * aren't ones it can be played with (its text is checked by `getBestOfTextProblem`), a change to
-   * it changes nothing (a game set to the result it already counts as among them), or a hand-added
-   * result would take its score to `BEST_OF_MAX_LENGTH` wins or more.
+   * aren't ones it can be played with (its text is checked by `getBestOfTextProblem`), it would be
+   * played to its full length without a set length, a change to it changes nothing (a game set to
+   * the result it already counts as among them), or a hand-added result would take its score to
+   * `BEST_OF_MAX_LENGTH` wins or more.
    */
   InvalidBestOf = 'InvalidBestOf',
   InvalidGameSubType = 'InvalidGameSubType',
@@ -307,11 +308,15 @@ export interface StartLobbyCountdownRequest extends LobbyClientRequest {
  * series starts with.
  */
 export interface StartLobbyBestOfRequest extends LobbyClientRequest {
-  /** A whole number of games from 1 to `BEST_OF_MAX_LENGTH`, odd or even. */
-  length: number
+  /**
+   * A whole number of games from 1 to `BEST_OF_MAX_LENGTH`, odd or even, or `null` for a series with
+   * no set length, which runs until the host ends it.
+   */
+  length: number | null
   /**
    * When set, the series is played to its full length: it ends only once `length` games have
-   * counted, not as soon as a side has won a majority of them.
+   * counted, not as soon as a side has won a majority of them. Refused for a series with no set
+   * length.
    */
   playAll?: boolean
   /**
@@ -355,13 +360,15 @@ export interface StartLobbyBestOfRequest extends LobbyClientRequest {
  */
 export interface UpdateLobbyBestOfRequest extends LobbyClientRequest {
   /**
-   * The new length, with the same rules as when starting one. A length the results already decide
-   * ends the series at once.
+   * The new length, with the same rules as when starting one: `null` takes the series' set length
+   * away, which also stops it being played to its full length. A length the results already decide
+   * ends the series at once; taking the length away never does.
    */
-  length?: number
+  length?: number | null
   /**
    * Whether the series is played to its full length, as when starting one. Turning it off can end
-   * the series at once, when a side already has a majority.
+   * the series at once, when a side already has a majority. Refused when the series has no set
+   * length after this change.
    */
   playAll?: boolean
   /** The new title; `null` or an empty title clears it. */
@@ -412,7 +419,8 @@ export interface GetRememberedBestOfDisplayNamesResponse {
 
 /**
  * The body of a request by the host to end the running best-of series before its results decide
- * it. Its games with no settled result are no longer counted.
+ * it. Its games with no settled result are no longer counted, and it gets the outcome
+ * `getBestOfEndedOutcome` gives.
  */
 export type EndLobbyBestOfRequest = LobbyClientRequest
 
@@ -974,8 +982,11 @@ export type LobbyBestOfCorrection =
   | { kind: 'resultAdded'; winner: BestOfSideIndex }
   /** The host removed a win for `winner` they had added by hand. */
   | { kind: 'resultRemoved'; winner: BestOfSideIndex }
-  /** The host changed the series' length or whether it is played to its full length. */
-  | { kind: 'format'; length: number; playAll: boolean }
+  /**
+   * The host changed the series' length or whether it is played to its full length. `length` is
+   * `null` when the series now has no set length, and `playAll` is then always false.
+   */
+  | { kind: 'format'; length: number | null; playAll: boolean }
 
 /**
  * The host corrected a best-of series' results or format. Carries the whole series as it is

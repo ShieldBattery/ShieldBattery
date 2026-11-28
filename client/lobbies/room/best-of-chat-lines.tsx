@@ -135,6 +135,9 @@ export function BestOfCorrectedLine({
       )
     }
     case 'format':
+      if (correction.length === null) {
+        return t('lobbies.room.chat.bestOfFormatOpenEnded', 'The series is now open-ended')
+      }
       return correction.playAll
         ? t('lobbies.room.chat.bestOfFormatPlayAll', {
             defaultValue_one: 'The series is now {{count}} game, all played',

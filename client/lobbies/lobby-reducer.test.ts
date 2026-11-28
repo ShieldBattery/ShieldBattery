@@ -1408,6 +1408,19 @@ describe('client/lobbies/lobby-reducer', () => {
       })
     })
 
+    test('a series with no set length is announced without one', () => {
+      let state = lobbyReducer(undefined, initAction())
+      const { length: _, ...openEnded } = BEST_OF
+
+      state = lobbyReducer(state, {
+        type: '@lobbies/updateBestOfStarted',
+        payload: { type: 'bestOfStarted', bestOf: openEnded },
+      })
+
+      expect(state.chat.at(-1)).toMatchObject({ type: LobbyMessageType.LobbyBestOfStarted })
+      expect(state.chat.at(-1)).not.toHaveProperty('length')
+    })
+
     test('an update to an earlier series replaces it and leaves the running one alone', () => {
       const earlier: LobbyBestOfJson = {
         ...BEST_OF,
@@ -1499,6 +1512,7 @@ describe('client/lobbies/lobby-reducer', () => {
         { kind: 'resultAdded', winner: 1 },
         { kind: 'resultRemoved', winner: 0 },
         { kind: 'format', length: 4, playAll: true },
+        { kind: 'format', length: null, playAll: false },
       ] as const) {
         state = lobbyReducer(state, {
           type: '@lobbies/updateBestOfCorrected',
