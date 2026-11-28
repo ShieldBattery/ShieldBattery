@@ -36,7 +36,7 @@ import { useAppDispatch, useAppSelector } from '../../redux-hooks'
 import { bodyMedium, labelMedium, titleMedium } from '../../styles/typography'
 import { StartBestOfParams, UpdateBestOfParams } from '../action-creators'
 import { BestOfLogoSlot } from '../room/best-of-logo-slot'
-import { RoomSeriesSetup } from '../room/room-series-setup'
+import { RoomSeriesSetup, RoomSeriesSetupMode } from '../room/room-series-setup'
 import { logoFileProblemMessage, LogoSlotValue } from '../room/series-setup'
 import { IsolatedReduxProvider } from './isolated-redux'
 import {
@@ -118,6 +118,11 @@ type ScenarioId =
   | 'logoSlots'
 type ServerAnswerId = 'accept' | 'refuseRoster' | 'refuseLogo' | 'refuseTooBig' | 'throttled'
 
+const MODES: ReadonlyArray<{ id: RoomSeriesSetupMode; label: string }> = [
+  { id: 'setup', label: 'Start / edit series (banner, results page "Edit series")' },
+  { id: 'corrections', label: 'Correct results (results page of an ended series)' },
+]
+
 const SCENARIOS: ReadonlyArray<{ id: ScenarioId; label: string }> = [
   { id: 'newSeries', label: 'New series' },
   { id: 'remembered', label: 'New lobby · remembered lines + logo' },
@@ -133,8 +138,8 @@ const SCENARIOS: ReadonlyArray<{ id: ScenarioId; label: string }> = [
   { id: 'resultsSettled', label: 'Results · settled games' },
   { id: 'resultsHostSet', label: 'Results · game set by host' },
   { id: 'resultsAdded', label: 'Results · added win' },
-  { id: 'resultsEndedWon', label: 'Results · last series won' },
-  { id: 'resultsEndedDrawn', label: 'Results · last series drawn' },
+  { id: 'resultsEndedWon', label: 'Ended series · Bo3 won 2–1' },
+  { id: 'resultsEndedDrawn', label: 'Ended series · Bo4 drawn 2–2' },
   { id: 'resultsLong', label: 'Results · long names, many rows' },
   { id: 'logoSlots', label: 'Logo slot states' },
 ]
@@ -568,6 +573,7 @@ function SeriesSetupTestInner() {
   const dispatch = useAppDispatch()
   const [scenario, setScenario] = useState<ScenarioId>('newSeries')
   const [serverAnswer, setServerAnswer] = useState<ServerAnswerId>('accept')
+  const [mode, setMode] = useState<RoomSeriesSetupMode>('setup')
   const [isOpen, setIsOpen] = useState(true)
   const [openCount, setOpenCount] = useState(0)
   const [lastRequest, setLastRequest] = useState<string>()
@@ -645,7 +651,8 @@ function SeriesSetupTestInner() {
   } else {
     page = (
       <RoomSeriesSetup
-        key={`${scenario}-${openCount}`}
+        key={`${scenario}-${mode}-${openCount}`}
+        mode={mode}
         onClose={() => setIsOpen(false)}
         onLoadRememberedOverlay={spec => {
           if (scenario === 'rememberedLoading') {
@@ -770,6 +777,16 @@ function SeriesSetupTestInner() {
           onChange={id => {
             seedScenario(dispatch, id)
             setScenario(id)
+            setIsOpen(true)
+            setLastRequest(undefined)
+          }}
+        />
+        <ScenarioPicker
+          label='Opened for'
+          scenarios={MODES}
+          active={mode}
+          onChange={id => {
+            setMode(id)
             setIsOpen(true)
             setLastRequest(undefined)
           }}

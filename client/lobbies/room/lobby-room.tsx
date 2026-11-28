@@ -1,5 +1,4 @@
 import * as React from 'react'
-import { useState } from 'react'
 import styled from 'styled-components'
 import {
   BestOfHostResult,
@@ -19,7 +18,8 @@ import { RoomChat } from './room-chat'
 import { RoomGameSetup } from './room-game-setup'
 import { RoomHeader } from './room-header'
 import { RoomMapBanner } from './room-map-banner'
-import { TeamArrangement } from './room-parts'
+import { useRoomPages } from './room-pages'
+import { TeamArrangement, useLobbyLifecycle } from './room-parts'
 import { RoomRail, SlotAction } from './room-rail'
 import { RoomSeriesResults } from './room-series-results'
 import { RoomSeriesSetup } from './room-series-setup'
@@ -40,13 +40,6 @@ const RoomBody = styled.div`
 
   display: flex;
 `
-
-/** A page that takes over the whole room while it's open. */
-type RoomPage =
-  | { kind: 'gameSetup' }
-  | { kind: 'series' }
-  /** The full results of one of the lobby's best-of series. */
-  | { kind: 'seriesResults'; bestOfId: string }
 
 export interface LobbyRoomProps {
   /** The member whose point of view the room is rendered from. */
@@ -94,9 +87,13 @@ export interface LobbyRoomProps {
  * The screen for a lobby you're in: a conversation with the game's setup worked into it, rather
  * than a setup form with a chat box attached. Chat holds the floor, the rail down the right side is
  * the seating layout itself, and a finished game lands in the conversation as a card the room can
- * pick its next one out of. The host's game setup and series setup, and the full results of a
- * best-of series (which any member can open), each take over the whole room (they carry their own
- * title/back header) rather than opening as a dialog on top of it.
+ * pick its next one out of. The host's game setup, series setup and corrections to an ended
+ * series' results, and the full results of a best-of series (which any member can open), each take
+ * over the whole room (they carry their own title/back header) rather than opening as a dialog on
+ * top of it. Each is a history entry of its own (see `useRoomPages`), so Back closes it.
+ *
+ * The host's pages only open while the viewer is the host and the lobby is gathering. One that is
+ * already open stays open if that changes, leaving it to the server to refuse what it sends.
  */
 export function LobbyRoom({
   viewerId,
@@ -126,15 +123,11 @@ export function LobbyRoom({
 }: LobbyRoomProps) {
   const runState = useAppSelector(s => s.lobby.runState)
   const series = useAppSelector(s => s.lobby.series)
-  const [openPage, setOpenPage] = useState<RoomPage>()
-  // Leaving the series page puts focus back on the banner button that opens it, which unmounted
-  // while the page had the room.
-  const [isReturningFromSeries, setIsReturningFromSeries] = useState(false)
-
-  const openRoomPage = (page: RoomPage) => {
-    setIsReturningFromSeries(false)
-    setOpenPage(page)
-  }
+  const isHost = useAppSelector(s => s.lobby.info.host.userId === viewerId)
+  const lifecycle = useLobbyLifecycle()
+  const { openPage, isReturningFromSeries, openRoomPage, closeRoomPage } = useRoomPages(
+    page => page.kind === 'seriesResults' || (isHost && lifecycle === 'gathering'),
+  )
 
   // A lobby that has finished a game and isn't in another one is between games, which is a
   // different room than one that has yet to play anything: it has a result to show and seats to
@@ -143,23 +136,25 @@ export function LobbyRoom({
 
   let content: React.ReactNode
   if (openPage?.kind === 'gameSetup') {
-    content = <RoomGameSetup onClose={() => setOpenPage(undefined)} />
+    content = <RoomGameSetup onClose={() => closeRoomPage(openPage)} />
   } else if (openPage?.kind === 'seriesResults') {
     content = (
       <RoomSeriesResults
         bestOfId={openPage.bestOfId}
-        onClose={() => setOpenPage(undefined)}
+        viewerId={viewerId}
+        onClose={() => closeRoomPage(openPage)}
+        onEditSeries={() => openRoomPage({ kind: 'series' })}
+        onCorrectResults={() => openRoomPage({ kind: 'seriesCorrections' })}
         onWatchReplay={onWatchReplay}
         onViewGameSummary={onViewGameSummary}
       />
     )
-  } else if (openPage?.kind === 'series') {
+  } else if (openPage?.kind === 'series' || openPage?.kind === 'seriesCorrections') {
     content = (
       <RoomSeriesSetup
-        onClose={() => {
-          setOpenPage(undefined)
-          setIsReturningFromSeries(true)
-        }}
+        key={openPage.kind}
+        mode={openPage.kind === 'series' ? 'setup' : 'corrections'}
+        onClose={() => closeRoomPage(openPage)}
         onStartBestOf={onStartBestOf}
         onUpdateBestOf={onUpdateBestOf}
         onEndBestOf={onEndBestOf}
