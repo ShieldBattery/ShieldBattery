@@ -51,6 +51,22 @@ impl Default for LobbyOptions {
     }
 }
 
+/// The player slots in a log line: each slot's index, id, player type and storm id.
+pub fn describe_player_slots(players: &[Player]) -> String {
+    use std::fmt::Write;
+
+    let mut described = String::new();
+    for (slot, player) in players.iter().enumerate() {
+        let (id, player_type, storm_id) = (player.id, player.player_type, player.storm_id);
+        let separator = if slot == 0 { "" } else { ", " };
+        let _ = write!(
+            described,
+            "{separator}{slot}: id {id} type {player_type} storm {storm_id}"
+        );
+    }
+    described
+}
+
 /// The interface to Broodwar.
 ///
 /// Has mainly specialized functions that can only be sensibly called from

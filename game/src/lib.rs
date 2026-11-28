@@ -99,29 +99,56 @@ mod windows;
 #[cfg(debug_assertions)]
 const WAIT_DEBUGGER: bool = false;
 
+/// How many lines the log file may hold when a launch opens it before it's cut down.
+///
+/// A bug report carries this file alone, so its length is how many launches back a report can see:
+/// a game logs several hundred lines, more the longer it runs.
+const LOG_LINE_LIMIT: usize = 20_000;
+/// How many of its newest lines a log file over [`LOG_LINE_LIMIT`] is cut down to.
+const LOG_LINES_KEPT: usize = 10_000;
+/// The most of a log file's end that is read to trim it. Anything before that is dropped
+/// unread, so a file that grew absurdly large isn't read into memory whole.
+const LOG_TRIM_READ_LIMIT: u64 = 64 * 1024 * 1024;
+
+/// The part of `data` holding its newest `keep` lines, if it has more than `limit` of them.
+///
+/// Lines are counted by their newline bytes, so text that isn't valid UTF-8 (a write a crash cut
+/// short, say) counts like any other.
+fn newest_lines(data: &[u8], limit: usize, keep: usize) -> Option<&[u8]> {
+    let line_count = data.iter().filter(|&&byte| byte == b'\n').count();
+    if line_count <= limit {
+        return None;
+    }
+    let dropped = line_count - keep;
+    let (last_dropped_newline, _) = data
+        .iter()
+        .enumerate()
+        .filter(|&(_, &byte)| byte == b'\n')
+        .nth(dropped.checked_sub(1)?)?;
+    Some(&data[last_dropped_newline + 1..])
+}
+
+/// Cuts a log file down to its newest `truncate_to` lines once it holds more than `limit`, and
+/// leaves it positioned at its end.
+///
+/// The kept lines are written over the start of the file before it's shortened, so a process
+/// killed partway through leaves a garbled log rather than an empty one.
 fn remove_lines(file: &mut File, limit: usize, truncate_to: usize) -> io::Result<()> {
-    use io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
+    use io::{Read, Seek, SeekFrom, Write};
 
     assert!(limit >= truncate_to);
-    // This implementation is obviously somewhat inefficient but does the job.
-    // Maybe there's a library to do this?
-    let mut buffered = BufReader::new(&mut *file);
-    buffered.seek(SeekFrom::Start(0))?;
-    let line_count = buffered.lines().take_while(|x| x.is_ok()).count();
-    if line_count > limit {
-        let mut buffered = BufReader::new(&mut *file);
-        buffered.seek(SeekFrom::Start(0))?;
-        let mut buf = String::new();
-        for _ in 0..(line_count - truncate_to) {
-            buffered.read_line(&mut buf)?;
-        }
-        // Read the remaining lines and write them back after clearing the file
-        let mut rest = Vec::new();
-        // Sanity limit at 16MB to not read some dumb 2GB log file to memory at once
-        buffered.take(16_000_000).read_to_end(&mut rest)?;
+    let len = file.seek(SeekFrom::End(0))?;
+    let read_from = len.saturating_sub(LOG_TRIM_READ_LIMIT);
+    file.seek(SeekFrom::Start(read_from))?;
+    let mut data = Vec::new();
+    file.read_to_end(&mut data)?;
+    // A file too large to have been read whole keeps no more than what was read.
+    let kept =
+        newest_lines(&data, limit, truncate_to).or_else(|| (read_from != 0).then_some(&data[..]));
+    if let Some(kept) = kept {
         file.seek(SeekFrom::Start(0))?;
-        file.set_len(0)?;
-        file.write_all(&rest)?;
+        file.write_all(kept)?;
+        file.set_len(kept.len() as u64)?;
     }
     file.seek(SeekFrom::End(0))?;
     Ok(())
@@ -138,7 +165,7 @@ fn log_file() -> File {
     for i in 0..20 {
         let filename = dir.join(format!("{}.{i}.log", args.log_name));
         if let Ok(mut file) = options.open(filename) {
-            let result = remove_lines(&mut file, 10000, 5000);
+            let result = remove_lines(&mut file, LOG_LINE_LIMIT, LOG_LINES_KEPT);
             // Add blank lines to make start of the session a bit clearer.
             let _ = write!(
                 &mut file,
@@ -772,4 +799,73 @@ pub fn launch_attempt() -> u32 {
 /// tests) see `None` instead of a panicked arg parse.
 pub fn rally_point_port_override() -> Option<u16> {
     ARGS.get().and_then(|args| args.rally_point_port)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::newest_lines;
+
+    #[test]
+    fn a_log_within_its_limit_is_left_alone() {
+        assert_eq!(newest_lines(b"a\nb\nc\n", 3, 2), None);
+        assert_eq!(newest_lines(b"", 3, 2), None);
+    }
+
+    #[test]
+    fn a_log_over_its_limit_keeps_its_newest_lines() {
+        assert_eq!(newest_lines(b"a\nb\nc\nd\n", 3, 2), Some(&b"c\nd\n"[..]));
+        assert_eq!(newest_lines(b"a\nb\nc\nd\n", 3, 0), Some(&b""[..]));
+    }
+
+    /// The text after the last newline is a line still being written, kept with the lines before
+    /// it.
+    #[test]
+    fn an_unfinished_last_line_is_kept() {
+        assert_eq!(newest_lines(b"a\nb\nc\nd\ne", 3, 2), Some(&b"c\nd\ne"[..]));
+    }
+
+    /// A file opened the way the log is, in a file of its own under the temp directory.
+    fn log_file_holding(name: &str, contents: &[u8]) -> (std::path::PathBuf, std::fs::File) {
+        let path =
+            std::env::temp_dir().join(format!("sb-log-trim-{}-{name}.log", std::process::id()));
+        std::fs::write(&path, contents).unwrap();
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&path)
+            .unwrap();
+        (path, file)
+    }
+
+    #[test]
+    fn a_log_file_over_its_limit_is_cut_and_left_ready_to_append() {
+        use std::io::Write;
+
+        let (path, mut file) = log_file_holding("over", b"a\nb\nc\nd\n");
+        super::remove_lines(&mut file, 3, 2).unwrap();
+        file.write_all(b"e\n").unwrap();
+        drop(file);
+        let contents = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(contents, b"c\nd\ne\n");
+    }
+
+    #[test]
+    fn a_log_file_within_its_limit_is_only_appended_to() {
+        use std::io::Write;
+
+        let (path, mut file) = log_file_holding("within", b"a\nb\n");
+        super::remove_lines(&mut file, 3, 2).unwrap();
+        file.write_all(b"c\n").unwrap();
+        drop(file);
+        let contents = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(contents, b"a\nb\nc\n");
+    }
+
+    #[test]
+    fn lines_that_are_not_utf8_count_like_any_other() {
+        let data = b"a\n\xff\xfe\nc\n\xc3\nd\n";
+        assert_eq!(newest_lines(data, 4, 2), Some(&b"\xc3\nd\n"[..]));
+    }
 }

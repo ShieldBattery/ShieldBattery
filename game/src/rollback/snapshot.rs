@@ -7,6 +7,7 @@
 //! the frame it needs and re-simulate from there.
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -595,14 +596,16 @@ impl Snapshots {
 
             list.make_disjoint();
             let RangeList { ranges, omitted } = list;
+            let mut listed = String::new();
             for range in &ranges {
-                debug!(
-                    "Rollback range {:x}..{:x} ({} bytes)",
+                let _ = write!(
+                    listed,
+                    " {:x}..{:x}",
                     range.start(),
                     range.start() + range.len(),
-                    range.len(),
                 );
             }
+            debug!("Rollback ranges:{listed}");
             let total_bytes = ranges.iter().map(|x| x.len()).sum::<usize>();
             info!(
                 "Rollback snapshot layout: {} ranges, {total_bytes} bytes, omitted [{}]",

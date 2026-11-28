@@ -2699,18 +2699,15 @@ impl BwScr {
                 *net_player_to_unique.add(i) = 8;
                 *net_player_to_game.add(i) = 8;
             }
+            debug!(
+                "Slots: {}",
+                bw::describe_player_slots(std::slice::from_raw_parts(players, 16)),
+            );
             // 0..8 are normal player slots, 8..12 can be used by UMS, 12..16 are observers
             for i in 0..16 {
                 let player = players.add(i);
                 let storm_id = (*player).storm_id;
 
-                debug!(
-                    "Slot {} has id {}, player_type {}, storm_id {}",
-                    i,
-                    (*player).id,
-                    (*player).player_type,
-                    (*player).storm_id
-                );
                 if matches!(
                     (*player).player_type,
                     bw::PLAYER_TYPE_HUMAN | bw::PLAYER_TYPE_OBSERVER
@@ -6008,8 +6005,9 @@ fn create_file_hook(
             // Expected errors that show up still in logging are telemetry & replay saving
             // related, skipping those gets too inconvenient to do.
             let error = GetLastError();
-            let skip =
-                check_filename(filename, b"CONOUT$") || check_filename(filename, b"cookie.bin");
+            let skip = check_filename(filename, b"CONOUT$")
+                || check_filename(filename, b"cookie.bin")
+                || device_open_failure_already_logged(filename);
             if !skip {
                 debug!(
                     "CreateFileW for '{}' with params {access:x} {share:x} \
@@ -6026,6 +6024,28 @@ fn create_file_hook(
 
         handle
     }
+}
+
+/// Whether a failed open of `filename` was logged before and needn't be again: a device path
+/// (`\\.\PhysicalDrive2`), which is opened over and over for as long as the game runs and fails
+/// the same way each time. The first failure for each device is logged.
+fn device_open_failure_already_logged(filename: &[u16]) -> bool {
+    /// More devices than this are logged every time, to keep the list short.
+    const REMEMBERED_DEVICES: usize = 32;
+    static LOGGED: Mutex<Vec<Vec<u16>>> = Mutex::new(Vec::new());
+
+    const DEVICE_PREFIX: [u16; 4] = [b'\\' as u16, b'\\' as u16, b'.' as u16, b'\\' as u16];
+    if !filename.starts_with(&DEVICE_PREFIX) {
+        return false;
+    }
+    let mut logged = LOGGED.lock();
+    if logged.iter().any(|device| device == filename) {
+        return true;
+    }
+    if logged.len() < REMEMBERED_DEVICES {
+        logged.push(filename.to_vec());
+    }
+    false
 }
 
 fn check_filename(filename: &[u16], compare: &[u8]) -> bool {

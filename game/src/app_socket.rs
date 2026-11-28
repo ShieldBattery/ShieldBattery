@@ -86,7 +86,10 @@ async fn app_websocket_connection(
         };
         match message {
             MessageResult::WebSocket(ws) => {
-                debug!("Sending message: {ws:?}");
+                // The app pings every few seconds for as long as the game runs.
+                if !matches!(ws, WsMessage::Pong(_)) {
+                    debug!("Sending message: {ws:?}");
+                }
                 if let Err(e) = ws_sink.send(ws).await {
                     error!("Error sending to websocket sink: {e}");
                     return ConnectionEndReason::SocketClosed;

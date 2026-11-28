@@ -1388,7 +1388,7 @@ impl InitInProgress {
     }
 
     fn received_results(&mut self, game_results: GameThreadResults) {
-        debug!("Got results from game thread: {game_results:#?}");
+        debug!("Got results from game thread: {game_results:?}");
 
         self.stall_durations.sort_unstable();
         let stall_median = self
