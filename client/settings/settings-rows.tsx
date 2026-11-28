@@ -4,6 +4,13 @@ import styled, { css } from 'styled-components'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { bodyMedium, bodySmall, labelLarge, titleMedium } from '../styles/typography'
 
+/** Stacks the `SettingsSection`s of a settings page. */
+export const SettingsSections = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+`
+
 const SectionRoot = styled.section`
   display: flex;
   flex-direction: column;
@@ -71,10 +78,10 @@ export const settingsRowSurface = css`
   }
 `
 
-const RowRoot = styled.div`
+const RowRoot = styled.div<{ $described: boolean }>`
   ${settingsRowSurface};
   min-height: 56px;
-  padding: 8px 16px;
+  padding: ${props => (props.$described ? '12px' : '8px')} 16px;
 
   display: flex;
   flex-wrap: wrap;
@@ -83,21 +90,30 @@ const RowRoot = styled.div`
   gap: 8px 24px;
 `
 
-const RowLabel = styled.div<{ $disabled?: boolean }>`
-  ${bodyMedium};
+const RowText = styled.div<{ $disabled?: boolean }>`
+  /* Takes the room the control leaves, so a long label or description wraps beside the control. */
+  flex: 1 1 200px;
+  min-width: 0;
+
   display: flex;
-  align-items: center;
-  gap: 8px;
+  flex-direction: column;
+  gap: 2px;
 
+  opacity: ${props => (props.$disabled ? 'var(--theme-disabled-opacity)' : '1')};
+`
+
+const RowLabel = styled.span`
+  ${bodyMedium};
   color: var(--theme-on-surface);
+`
 
-  & > :first-child {
-    opacity: ${props => (props.$disabled ? 'var(--theme-disabled-opacity)' : '1')};
-  }
+const RowDescription = styled.div`
+  ${bodySmall};
+  color: var(--theme-on-surface-variant);
 `
 
 const RowControl = styled.div`
-  flex: 0 1 300px;
+  flex: 0 1 auto;
   min-width: 0;
 
   display: flex;
@@ -106,25 +122,35 @@ const RowControl = styled.div`
 
 export interface SettingsRowProps {
   label: string
+  /** What the setting does or when to use it, shown under the label. */
+  description?: React.ReactNode
   /**
    * The setting's control. Given a function, it's passed the label's id, so the control can name
    * itself with the label (`ariaLabelledBy`).
    */
   children: React.ReactNode | ((labelId: string) => React.ReactNode)
-  /** Dims the label, for a setting that has no effect right now. */
+  /** Dims the label and description, for a setting that has no effect right now. */
   disabled?: boolean
   className?: string
   testName?: string
 }
 
 /** A setting on one line: its label at the start, its control at the end. */
-export function SettingsRow({ label, children, disabled, className, testName }: SettingsRowProps) {
+export function SettingsRow({
+  label,
+  description,
+  children,
+  disabled,
+  className,
+  testName,
+}: SettingsRowProps) {
   const labelId = useId()
   return (
-    <RowRoot className={className} data-testid={testName}>
-      <RowLabel $disabled={disabled}>
-        <span id={labelId}>{label}</span>
-      </RowLabel>
+    <RowRoot className={className} data-testid={testName} $described={!!description}>
+      <RowText $disabled={disabled}>
+        <RowLabel id={labelId}>{label}</RowLabel>
+        {description ? <RowDescription>{description}</RowDescription> : null}
+      </RowText>
       <RowControl>{typeof children === 'function' ? children(labelId) : children}</RowControl>
     </RowRoot>
   )

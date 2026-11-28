@@ -1933,7 +1933,6 @@
     },
     "mapQueue": {
       "addMap": "맵 추가",
-      "empty": "이번 맵 다음에 플레이할 맵을 대기열에 추가하세요. 게임이 끝날 때마다 로비가 다음 맵으로 넘어갑니다.",
       "header": "다음 맵",
       "moveDown": "아래로 이동",
       "moveUp": "위로 이동",
@@ -2341,9 +2340,6 @@
       "description": "상대가 동일한 종족을 선택할 때마다 사용할 종족을 선택합니다.",
       "errors": {
         "alreadyInGame": "이미 게임 중이거나 매치를 검색 중이거나 사용자 지정 로비에 있습니다",
-        "chooseMaps": "맵을 하나 이상 선택하세요",
-        "chooseRace": "계속하려면 종족을 선택하세요",
-        "completeSettings": "매치를 찾으려면 강조 표시된 설정을 완료하세요.",
         "dialogTitle": "게임 검색 오류",
         "invalidMaps": "선택한 각 매치메이킹 유형마다 설정에서 맵을 하나 이상 선택해야 합니다.",
         "matchmakingDisabled": "현재 매치메이킹이 비활성화되어 있습니다",
@@ -3130,19 +3126,23 @@
         "unitSpeech": "유닛 대사"
       },
       "starcraft": {
+        "battleNetApp": "Battle.net 앱",
         "battleNetNotFound": "Battle.net 앱을 찾지 못했습니다. Battle.net을 통해 게임을 실행하려면 Battle.net.exe를 선택하세요.",
-        "battleNetPathLabel": "Battle.net 앱:",
-        "browseManually": "수동으로 찾기",
+        "changeBattleNet": "변경",
         "chooseBattleNet": "Battle.net.exe 선택",
-        "currentPathLabel": "현재 게임 경로:",
-        "detectionFailed": "설치 경로를 자동으로 찾지 못했습니다. StarCraft: Remastered가 설치되어 있는지 확인한 후 다시 시도하거나, 경로를 수동으로 설정해 주세요.",
         "detectPath": "설치 경로 찾기",
         "devOnlySettings": "개발자 전용 설정",
         "disableHd": "HD 그래픽 로드 안 함 (게임 중 HD로 전환 시 크래시 발생)",
         "findBattleNet": "자동으로 찾기",
-        "instructions": {
-          "advanced": "자동 감지에 실패한 경우 수동으로 경로를 설정할 수 있습니다. 아래 버튼을 클릭하고 StarCraft: Remastered가 설치된 디렉터리를 선택하세요.",
-          "description": "ShieldBattery를 사용하려면 최신 버전의 StarCraft: Remastered가 올바르게 설치되어 있어야 합니다. 아래 버튼을 클릭하면 설치 폴더를 자동으로 감지합니다."
+        "installation": {
+          "chooseFolder": "폴더 선택",
+          "detectAgain": "다시 찾기",
+          "detectionFailed": "설치된 게임을 찾지 못했습니다. StarCraft: Remastered가 설치되어 있는지 확인하거나, 설치 폴더를 직접 선택하세요.",
+          "notFound": "StarCraft: Remastered를 찾지 못했습니다",
+          "notFoundHelp": "ShieldBattery를 사용하려면 최신 버전의 StarCraft: Remastered가 설치되어 있어야 합니다. 자동으로 찾거나, 설치된 폴더를 직접 선택하세요.",
+          "outdated": "설치된 게임이 최신 버전이 아닙니다",
+          "outdatedHelp": "Battle.net 앱에서 StarCraft: Remastered를 업데이트한 다음 ShieldBattery를 다시 시작하세요.",
+          "ready": "최신 버전이 설치되어 있습니다"
         },
         "keepReplaysAlongsideGames": {
           "description": "매치나 다른 리플레이가 시작되어도 리플레이가 열린 채로 유지되어 여러 개를 동시에 실행할 수 있습니다. 각각 별도의 스타크래프트로 실행되므로 컴퓨터 자원을 더 많이 사용합니다.",
@@ -3150,11 +3150,15 @@
         },
         "launch32Bit": "32비트 게임 클라이언트로 실행(권장하지 않음)",
         "launchThroughBattleNet": {
-          "description": "게임을 시작할 때마다 Battle.net 앱이 스타크래프트를 실행하므로, 게임이 Battle.net에 로그인해 PC방에서 제공하는 HD 그래픽 같은 라이선스를 받습니다. Battle.net이 설치되어 로그인된 상태여야 하며, 다른 스타크래프트는 모두 종료되어 있어야 합니다. 실행이 몇 초 더 걸립니다.",
-          "label": "Battle.net을 통해 게임 실행 (PC방 HD용)"
+          "pcBangHint": "PC방에서 HD 그래픽이 작동하지 않나요? 이 옵션을 켜세요.",
+          "summary": "게임을 시작할 때마다 Battle.net 앱을 통해 실행하여 PC방 HD 그래픽 같은 최신 라이선스를 받아옵니다. Battle.net이 설치되어 로그인된 상태여야 하고, 다른 스타크래프트가 열려 있으면 작동하지 않으며, 실행이 몇 초 더 걸립니다.",
+          "title": "Battle.net을 통해 게임 실행"
         },
-        "pathInvalid": "이 경로에는 올바른 StarCraft: Remastered 설치 파일이 없습니다. 설치가 최신 버전인지 확인하거나 다른 경로를 시도해 주세요.",
-        "pathValid": "이 게임 경로는 올바른 설치로 보입니다.",
+        "sections": {
+          "advanced": "고급",
+          "installation": "설치",
+          "replays": "리플레이"
+        },
         "title": "StarCraft"
       },
       "title": "게임",

@@ -8,16 +8,13 @@ import { useForm, useFormCallbacks } from '../../forms/form-hook'
 import { MaterialIcon } from '../../icons/material/material-icon'
 import logger from '../../logging/logger'
 import { FilledButton, TextButton } from '../../material/button'
-import { CheckBox } from '../../material/check-box'
-import { Tooltip } from '../../material/tooltip'
-import { useStableCallback } from '../../react/state-hooks'
+import { OnOffSegmentedButtons } from '../../material/segmented-button'
 import { useAppDispatch, useAppSelector } from '../../redux-hooks'
-import { starcraftHealthy } from '../../starcraft/health-state'
-import { styledWithAttrs } from '../../styles/styled-with-attrs'
+import { starcraftPathValid, starcraftVersionValid } from '../../starcraft/health-state'
 import { selectableTextContainer } from '../../styles/text-selection'
-import { BodyLarge, bodyLarge, bodyMedium, LabelMedium, titleMedium } from '../../styles/typography'
+import { bodyMedium, labelMedium, titleMedium } from '../../styles/typography'
 import { mergeLocalSettings } from '../action-creators'
-import { FormContainer, SectionContainer, SectionOverline } from '../settings-content'
+import { SettingsRow, SettingsRowGroup, SettingsSection, SettingsSections } from '../settings-rows'
 
 const ipcRenderer = new TypedIpcRenderer()
 
@@ -25,96 +22,314 @@ function normalizePath(path: string) {
   return path?.replace(/\\(x86|x86_64)\\?$/, '')
 }
 
-const Layout = styled.div`
+const InstallationRoot = styled.div<{ $healthy: boolean }>`
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
-  flex-direction: column;
-  gap: 16px;
+  gap: 12px 16px;
+
+  /*
+    A working installation is a plain line of status. One that needs fixing becomes a card with an
+    error edge, the thing on the page to deal with first.
+  */
+  ${props =>
+    props.$healthy
+      ? 'padding: 4px 0;'
+      : `
+        padding: 16px;
+        border-radius: 6px;
+        background-color: var(--theme-container-low);
+        box-shadow: inset 0 0 0 1px rgb(from var(--theme-error) r g b / 0.5);
+      `}
 `
 
-const CurrentPath = styled.div`
+const StatusChip = styled.span<{ $healthy: boolean }>`
+  --_status-color: ${props => (props.$healthy ? 'var(--theme-success)' : 'var(--theme-error)')};
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+
   display: flex;
-
-  line-height: 24px;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+
+  border-radius: 50%;
+  background-color: rgb(from var(--_status-color) r g b / 0.16);
+  color: var(--_status-color);
 `
 
-const CurrentPathValueContainer = styled.div`
-  ${selectableTextContainer};
+const InstallationText = styled.div`
+  flex: 1 1 260px;
+  min-width: 0;
+
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 `
 
-const CurrentPathValue = styled.div`
+const InstallationTitle = styled.div`
   ${titleMedium};
-  padding: 8px 12px;
-  background-color: var(--theme-container-highest);
-  border-radius: 4px;
+  color: var(--theme-on-surface);
 `
 
-const ValidIcon = styledWithAttrs(MaterialIcon, { icon: 'check' })`
-  color: var(--theme-success);
+const PathText = styled.div`
+  ${selectableTextContainer};
+  color: var(--theme-on-surface-variant);
+  overflow-wrap: anywhere;
 `
 
-const InvalidIcon = styledWithAttrs(MaterialIcon, { icon: 'error' })`
-  color: var(--theme-error);
-`
-
-const Instructions = styled.div`
+const InstallationPath = styled(PathText)`
   ${bodyMedium};
 `
 
-const DetectionFailure = styled.div`
-  ${bodyLarge};
-  color: var(--theme-error);
+const InstallationHelp = styled.div`
+  ${bodyMedium};
+  margin-top: 8px;
+  color: var(--theme-on-surface);
 `
 
-const AdvancedOverline = styled(LabelMedium)`
-  margin-top: 48px;
-`
+const InstallationActions = styled.div<{ $beside: boolean; $textOnly: boolean }>`
+  /* Beside the text, the buttons sit level with the two lines of text and the chip. */
+  ${props => (props.$beside ? 'align-self: center;' : 'margin-top: 12px;')}
+  /* Text buttons under the text line their labels up with it, rather than their padding. */
+  ${props => (!props.$beside && props.$textOnly ? 'margin-left: -12px;' : '')}
 
-const CheckBoxWithInfo = styled.div`
-  margin-top: 32px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
 `
 
-const InfoIcon = styled.span`
-  display: flex;
-  color: var(--theme-on-surface-variant);
-`
-
-const BattleNetPathSection = styled.div`
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 12px;
-  padding-left: 40px;
-`
-
-const ButtonRow = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-`
-
-interface StarcraftSettingsModel {
-  starcraftPath: string
-  launch32Bit?: boolean
-  keepReplaysAlongsideGames?: boolean
-  launchThroughBattleNet?: boolean
-  disableHd?: boolean
+export interface StarcraftInstallationProps {
+  /** The folder StarCraft is expected to be installed in, if one has been set. */
+  path?: string
+  /** Whether `path` holds a StarCraft installation. */
+  pathValid: boolean
+  /** Whether that installation is a version ShieldBattery can launch. */
+  versionValid: boolean
+  /** Whether the last attempt to detect the installation found nothing. */
+  detectionFailed: boolean
+  onDetect: () => void
+  /**
+   * Lets the user choose the folder themselves, resolving once they're done choosing. A rejection
+   * is logged.
+   */
+  onChooseFolder: () => Promise<void>
 }
 
 /**
- * Shows which Battle.net app games launch through, and lets the user pick it themselves when it
- * isn't where Battle.net normally installs itself.
+ * Says whether a usable StarCraft installation was found and where, with the ways to point
+ * ShieldBattery at a different one. A working installation needs nothing from the user, so its
+ * actions stay quiet; a missing or outdated one puts detecting it up front.
  */
-function BattleNetPathSettings() {
+export function StarcraftInstallation({
+  path,
+  pathValid,
+  versionValid,
+  detectionFailed,
+  onDetect,
+  onChooseFolder,
+}: StarcraftInstallationProps) {
   const { t } = useTranslation()
+  const chooseFolderRef = useRef<HTMLButtonElement>(null)
+  const healthy = pathValid && versionValid
+
+  const chooseFolderButton = (
+    <TextButton
+      ref={chooseFolderRef}
+      label={t('settings.game.starcraft.installation.chooseFolder', 'Choose folder')}
+      onClick={() => {
+        onChooseFolder()
+          // The button would otherwise keep its focused look after the folder picker closes.
+          .finally(() => chooseFolderRef.current?.blur())
+          .catch(err => {
+            logger.error(`Failed to choose a StarCraft folder: ${err?.stack ?? err}`)
+          })
+      }}
+      testName='starcraft-choose-folder'
+    />
+  )
+
+  const detectAgainButton = (
+    <TextButton
+      label={t('settings.game.starcraft.installation.detectAgain', 'Detect again')}
+      onClick={onDetect}
+      testName='starcraft-detect'
+    />
+  )
+
+  let title: string
+  let help: string | undefined
+  if (healthy) {
+    title = t('settings.game.starcraft.installation.ready', 'Installed and up to date')
+  } else if (pathValid) {
+    title = t('settings.game.starcraft.installation.outdated', 'This installation is out of date')
+    help = t(
+      'settings.game.starcraft.installation.outdatedHelp',
+      'Update StarCraft: Remastered in the Battle.net app, then restart ShieldBattery.',
+    )
+  } else {
+    title = t('settings.game.starcraft.installation.notFound', 'StarCraft: Remastered not found')
+    help = detectionFailed
+      ? t(
+          'settings.game.starcraft.installation.detectionFailed',
+          'No installation was detected. Make sure StarCraft: Remastered is installed, or choose ' +
+            'its folder yourself.',
+        )
+      : t(
+          'settings.game.starcraft.installation.notFoundHelp',
+          'ShieldBattery needs an up-to-date installation of StarCraft: Remastered. Detect it ' +
+            "automatically, or choose the folder it's installed in.",
+        )
+  }
+
+  return (
+    <InstallationRoot $healthy={healthy} data-testid='starcraft-installation'>
+      <StatusChip $healthy={healthy}>
+        <MaterialIcon icon={healthy ? 'check' : 'priority_high'} />
+      </StatusChip>
+      <InstallationText>
+        <InstallationTitle>{title}</InstallationTitle>
+        {path ? (
+          <InstallationPath>
+            <span>{path}</span>
+          </InstallationPath>
+        ) : null}
+        {help ? <InstallationHelp>{help}</InstallationHelp> : null}
+        {healthy ? null : (
+          <InstallationActions $beside={false} $textOnly={pathValid}>
+            {pathValid ? (
+              // Detecting again won't fix an outdated installation, so it isn't offered as the fix.
+              detectAgainButton
+            ) : (
+              <FilledButton
+                label={t('settings.game.starcraft.detectPath', 'Detect installation')}
+                onClick={onDetect}
+                testName='starcraft-detect'
+              />
+            )}
+            {chooseFolderButton}
+          </InstallationActions>
+        )}
+      </InstallationText>
+      {healthy ? (
+        <InstallationActions $beside={true} $textOnly={true}>
+          {detectAgainButton}
+          {chooseFolderButton}
+        </InstallationActions>
+      ) : null}
+    </InstallationRoot>
+  )
+}
+
+const BattleNetNotFound = styled.div`
+  ${bodyMedium};
+  padding-top: 2px;
+
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+
+  color: var(--theme-error);
+`
+
+const BattleNetNotFoundIcon = styled(MaterialIcon).attrs({ icon: 'error', size: 18 })`
+  flex-shrink: 0;
+  margin-top: 1px;
+`
+
+/** A row that belongs to the setting in the row above it, indented under that row's label. */
+const NestedRow = styled(SettingsRow)`
+  padding-left: 40px;
+`
+
+const RowButtons = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+`
+
+export interface BattleNetAppRowProps {
+  /** The Battle.net.exe the user picked themselves, if they did. */
+  chosenPath?: string
+  /**
+   * The Battle.net.exe found on this computer: `null` while still looking, `undefined` when there
+   * isn't one.
+   */
+  foundPath: string | undefined | null
+  onChoose: () => void
+  /** Drops the user's own choice, going back to the Battle.net.exe found on this computer. */
+  onFindAutomatically: () => void
+}
+
+/**
+ * The settings row for which Battle.net app games launch through. One that was found needs nothing
+ * more than a way to change it, and a missing one asks for it to be chosen.
+ */
+export function BattleNetAppRow({
+  chosenPath,
+  foundPath,
+  onChoose,
+  onFindAutomatically,
+}: BattleNetAppRowProps) {
+  const { t } = useTranslation()
+  const shownPath = chosenPath || foundPath
+  const notFound = !chosenPath && foundPath === undefined
+
+  let description: React.ReactNode
+  if (notFound) {
+    description = (
+      <BattleNetNotFound>
+        <BattleNetNotFoundIcon />
+        <span>
+          {t(
+            'settings.game.starcraft.battleNetNotFound',
+            "The Battle.net app wasn't found. Choose Battle.net.exe to launch games through it.",
+          )}
+        </span>
+      </BattleNetNotFound>
+    )
+  } else if (shownPath) {
+    description = (
+      <PathText>
+        <span>{shownPath}</span>
+      </PathText>
+    )
+  }
+
+  return (
+    <NestedRow
+      label={t('settings.game.starcraft.battleNetApp', 'Battle.net app')}
+      description={description}
+      testName='battle-net-app-row'>
+      <RowButtons>
+        {chosenPath ? (
+          <TextButton
+            label={t('settings.game.starcraft.findBattleNet', 'Find automatically')}
+            onClick={onFindAutomatically}
+          />
+        ) : null}
+        {notFound ? (
+          <FilledButton
+            label={t('settings.game.starcraft.chooseBattleNet', 'Choose Battle.net.exe')}
+            onClick={onChoose}
+          />
+        ) : (
+          <TextButton
+            label={t('settings.game.starcraft.changeBattleNet', 'Change')}
+            onClick={onChoose}
+          />
+        )}
+      </RowButtons>
+    </NestedRow>
+  )
+}
+
+/** Looks up and stores which Battle.net app games launch through, for {@link BattleNetAppRow}. */
+function BattleNetAppSettings() {
   const dispatch = useAppDispatch()
   const chosenPath = useAppSelector(s => s.settings.local.battleNetPath)
-  // `null` while the lookup hasn't finished, `undefined` when it found nothing
   const [foundPath, setFoundPath] = useState<string | undefined | null>(null)
 
   useEffect(() => {
@@ -143,7 +358,7 @@ function BattleNetPathSettings() {
     dispatch(mergeLocalSettings({ battleNetPath }, { onSuccess: () => {}, onError: () => {} }))
   }
 
-  const onBrowseClick = () => {
+  const onChoose = () => {
     Promise.resolve()
       .then(async () => {
         const selection = await ipcRenderer.invoke(
@@ -159,62 +374,58 @@ function BattleNetPathSettings() {
       })
   }
 
-  const shownPath = chosenPath ?? foundPath
   return (
-    <BattleNetPathSection>
-      {shownPath ? (
-        <CurrentPath>
-          <BodyLarge>
-            {t('settings.game.starcraft.battleNetPathLabel', 'Battle.net app:')}
-          </BodyLarge>
-          <CurrentPathValueContainer>
-            <CurrentPathValue>{shownPath}</CurrentPathValue>
-          </CurrentPathValueContainer>
-        </CurrentPath>
-      ) : null}
-      {foundPath === undefined && !chosenPath ? (
-        <DetectionFailure>
-          {t(
-            'settings.game.starcraft.battleNetNotFound',
-            "The Battle.net app wasn't found. Choose Battle.net.exe to launch games through it.",
-          )}
-        </DetectionFailure>
-      ) : null}
-      <ButtonRow>
-        <FilledButton
-          label={t('settings.game.starcraft.chooseBattleNet', 'Choose Battle.net.exe')}
-          onClick={onBrowseClick}
-        />
-        {chosenPath ? (
-          <TextButton
-            label={t('settings.game.starcraft.findBattleNet', 'Find automatically')}
-            onClick={() => setChosenPath(undefined)}
-          />
-        ) : null}
-      </ButtonRow>
-    </BattleNetPathSection>
+    <BattleNetAppRow
+      chosenPath={chosenPath}
+      foundPath={foundPath}
+      onChoose={onChoose}
+      onFindAutomatically={() => setChosenPath(undefined)}
+    />
   )
 }
+
+/**
+ * The line of a setting's description that says who should turn it on, set apart from the rest so
+ * the people it's for catch it while scanning the page.
+ */
+const PcBangHint = styled.div`
+  ${labelMedium};
+  margin-top: 4px;
+  color: var(--theme-on-surface);
+`
+
+interface StarcraftSettingsModel {
+  starcraftPath: string
+  launch32Bit?: boolean
+  keepReplaysAlongsideGames?: boolean
+  launchThroughBattleNet?: boolean
+  disableHd?: boolean
+}
+
+type BooleanSetting = {
+  [K in keyof StarcraftSettingsModel]-?: StarcraftSettingsModel[K] extends boolean | undefined
+    ? K
+    : never
+}[keyof StarcraftSettingsModel]
 
 export function StarcraftSettings() {
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
   const localSettings = useAppSelector(s => s.settings.local)
-  const [isValidInstall] = useAtom(starcraftHealthy)
-  const browseButtonRef = useRef<HTMLButtonElement>(null)
+  const [pathValid] = useAtom(starcraftPathValid)
+  const [versionValid] = useAtom(starcraftVersionValid)
   const [detectionFailed, setDetectionFailed] = useState(false)
 
-  const { bindCheckable, getInputValue, setInputValue, submit, form } =
-    useForm<StarcraftSettingsModel>(
-      {
-        starcraftPath: localSettings.starcraftPath,
-        launch32Bit: localSettings.launch32Bit,
-        keepReplaysAlongsideGames: localSettings.keepReplaysAlongsideGames,
-        launchThroughBattleNet: localSettings.launchThroughBattleNet,
-        disableHd: localSettings.disableHd,
-      },
-      {},
-    )
+  const { getInputValue, setInputValue, submit, form } = useForm<StarcraftSettingsModel>(
+    {
+      starcraftPath: localSettings.starcraftPath,
+      launch32Bit: localSettings.launch32Bit,
+      keepReplaysAlongsideGames: localSettings.keepReplaysAlongsideGames,
+      launchThroughBattleNet: localSettings.launchThroughBattleNet,
+      disableHd: localSettings.disableHd,
+    },
+    {},
+  )
 
   useFormCallbacks(form, {
     onValidatedChange: model => {
@@ -236,7 +447,7 @@ export function StarcraftSettings() {
     },
   })
 
-  const onDetectPathClick = useStableCallback(() => {
+  const onDetect = () => {
     setDetectionFailed(false)
     Promise.resolve()
       .then(async () => {
@@ -250,177 +461,121 @@ export function StarcraftSettings() {
         logger.error(`Failed to detect StarCraft folder: ${err?.stack ?? err}`)
         setDetectionFailed(true)
       })
-  })
+  }
 
-  const onBrowseClick = useStableCallback(() => {
+  const onChooseFolder = async () => {
     setDetectionFailed(false)
-    Promise.resolve()
-      .then(async () => {
-        const currentPath = getInputValue('starcraftPath') || ''
+    const currentPath = getInputValue('starcraftPath') || ''
 
-        const selection = await ipcRenderer.invoke('settingsBrowseForStarcraft', currentPath)!
-        const selectedPath = selection.filePaths[0]
-        browseButtonRef.current?.blur()
+    const selection = await ipcRenderer.invoke('settingsBrowseForStarcraft', currentPath)
+    const selectedPath = selection?.filePaths[0]
+    if (
+      !selection ||
+      selection.canceled ||
+      !selectedPath ||
+      currentPath.toLowerCase() === selectedPath.toLowerCase()
+    ) {
+      return
+    }
 
-        if (selection.canceled || currentPath.toLowerCase() === selectedPath.toLowerCase()) return
+    setInputValue('starcraftPath', normalizePath(selectedPath))
+  }
 
-        setInputValue('starcraftPath', normalizePath(selectedPath))
-      })
-      .catch(err => {
-        logger.error(`Failed to browse for StarCraft folder: ${err?.stack ?? err}`)
-      })
-  })
+  const onOffRow = (name: BooleanSetting, label: string, description?: React.ReactNode) => (
+    <SettingsRow label={label} description={description}>
+      {labelId => (
+        <OnOffSegmentedButtons
+          value={!!getInputValue(name)}
+          onChange={value => setInputValue(name, value)}
+          ariaLabelledBy={labelId}
+          testName={`starcraft-${name}`}
+        />
+      )}
+    </SettingsRow>
+  )
 
   return (
     <form noValidate={true} onSubmit={submit}>
-      <FormContainer>
-        <Layout>
-          <CurrentPath>
-            <BodyLarge>
-              {t('settings.game.starcraft.currentPathLabel', 'Current game path:')}
-            </BodyLarge>
-            {localSettings.starcraftPath ? (
-              <>
-                <CurrentPathValueContainer>
-                  <CurrentPathValue>{localSettings.starcraftPath}</CurrentPathValue>
-                </CurrentPathValueContainer>
-                {isValidInstall ? (
-                  <Tooltip
-                    text={t(
-                      'settings.game.starcraft.pathValid',
-                      'This game path appears to be a valid installation.',
-                    )}>
-                    <ValidIcon />
-                  </Tooltip>
-                ) : (
-                  <Tooltip
-                    text={t(
-                      'settings.game.starcraft.pathInvalid',
-                      'This path does not point to a valid StarCraft: Remastered installation. ' +
-                        'Please ensure your installation is up to date or try a different path.',
-                    )}>
-                    <InvalidIcon />
-                  </Tooltip>
-                )}
-              </>
-            ) : (
-              <></>
-            )}
-          </CurrentPath>
-
-          <Instructions>
-            {t(
-              'settings.game.starcraft.instructions.description',
-              'ShieldBattery requires a valid, up-to-date installation of StarCraft: Remastered. ' +
-                'Click the button below to automatically detect the installation folder.',
-            )}
-          </Instructions>
-
-          {detectionFailed ? (
-            <DetectionFailure>
-              {t(
-                'settings.game.starcraft.detectionFailed',
-                'Detecting your installation path failed. Please ensure you have ' +
-                  'StarCraft: Remastered installed and try again, or set the path manually.',
-              )}
-            </DetectionFailure>
-          ) : undefined}
-
-          <FilledButton
-            onClick={onDetectPathClick}
-            label={t('settings.game.starcraft.detectPath', 'Detect installation')}
+      <SettingsSections>
+        <SettingsSection title={t('settings.game.starcraft.sections.installation', 'Installation')}>
+          <StarcraftInstallation
+            path={localSettings.starcraftPath}
+            pathValid={pathValid}
+            versionValid={versionValid}
+            detectionFailed={detectionFailed}
+            onDetect={onDetect}
+            onChooseFolder={onChooseFolder}
           />
+        </SettingsSection>
 
-          <CheckBoxWithInfo>
-            <CheckBox
-              {...bindCheckable('keepReplaysAlongsideGames')}
-              label={t(
+        <SettingsSection title={t('settings.game.starcraft.sections.replays', 'Replays')}>
+          <SettingsRowGroup>
+            {onOffRow(
+              'keepReplaysAlongsideGames',
+              t(
                 'settings.game.starcraft.keepReplaysAlongsideGames.label',
                 'Allow replays to run alongside other games',
-              )}
-              inputProps={{ tabIndex: 0 }}
-            />
-            <Tooltip
-              text={t(
+              ),
+              t(
                 'settings.game.starcraft.keepReplaysAlongsideGames.description',
                 'Replays stay open when a match or another replay starts, so several can run ' +
                   'at once. Each one is a separate copy of StarCraft, which takes more of your ' +
                   "computer's resources.",
-              )}
-              position='right'>
-              <InfoIcon>
-                <MaterialIcon icon='info' size={18} />
-              </InfoIcon>
-            </Tooltip>
-          </CheckBoxWithInfo>
-
-          <CheckBoxWithInfo>
-            <CheckBox
-              {...bindCheckable('launchThroughBattleNet')}
-              label={t(
-                'settings.game.starcraft.launchThroughBattleNet.label',
-                'Launch games through Battle.net (for PC bang HD)',
-              )}
-              inputProps={{ tabIndex: 0 }}
-            />
-            <Tooltip
-              text={t(
-                'settings.game.starcraft.launchThroughBattleNet.description',
-                'Each game starts by having the Battle.net app launch StarCraft, so the game ' +
-                  'signs in to Battle.net and gets licenses like the HD graphics a PC bang ' +
-                  'provides. Battle.net has to be installed and signed in, and other copies of ' +
-                  'StarCraft have to be closed. Launches take a few seconds longer.',
-              )}
-              position='right'>
-              <InfoIcon>
-                <MaterialIcon icon='info' size={18} />
-              </InfoIcon>
-            </Tooltip>
-          </CheckBoxWithInfo>
-          {localSettings.launchThroughBattleNet ? <BattleNetPathSettings /> : null}
-
-          <AdvancedOverline>Advanced</AdvancedOverline>
-
-          <Instructions>
-            {t(
-              'settings.game.starcraft.instructions.advanced',
-              'If detection fails, you can set the path manually. Click the button below and ' +
-                'select the directory that contains your StarCraft: Remastered installation.',
+              ),
             )}
-          </Instructions>
+          </SettingsRowGroup>
+        </SettingsSection>
 
-          <FilledButton
-            ref={browseButtonRef}
-            label={t('settings.game.starcraft.browseManually', 'Browse manually')}
-            onClick={onBrowseClick}
-          />
-
-          <CheckBox
-            {...bindCheckable('launch32Bit')}
-            label={t(
-              'settings.game.starcraft.launch32Bit',
-              'Launch the 32-bit game client (not recommended)',
+        <SettingsSection title={t('settings.game.starcraft.sections.advanced', 'Advanced')}>
+          <SettingsRowGroup>
+            {onOffRow(
+              'launchThroughBattleNet',
+              t(
+                'settings.game.starcraft.launchThroughBattleNet.title',
+                'Launch games through Battle.net',
+              ),
+              <>
+                {t(
+                  'settings.game.starcraft.launchThroughBattleNet.summary',
+                  'Launches each game through the Battle.net app to pick up current licenses, ' +
+                    "such as a PC bang's HD graphics. Needs Battle.net installed and signed in, " +
+                    "doesn't work while another copy of StarCraft is open, and adds a few " +
+                    'seconds to each launch.',
+                )}
+                <PcBangHint>
+                  {t(
+                    'settings.game.starcraft.launchThroughBattleNet.pcBangHint',
+                    "At a PC bang where HD graphics aren't working? Turn this on.",
+                  )}
+                </PcBangHint>
+              </>,
             )}
-            inputProps={{ tabIndex: 0 }}
-          />
+            {getInputValue('launchThroughBattleNet') ? <BattleNetAppSettings /> : null}
+            {onOffRow(
+              'launch32Bit',
+              t(
+                'settings.game.starcraft.launch32Bit',
+                'Launch the 32-bit game client (not recommended)',
+              ),
+            )}
+          </SettingsRowGroup>
+        </SettingsSection>
 
-          {DEV_INDICATOR ? (
-            <SectionContainer>
-              <SectionOverline>
-                {t('settings.game.starcraft.devOnlySettings', 'Dev-only settings')}
-              </SectionOverline>
-              <CheckBox
-                {...bindCheckable('disableHd')}
-                label={t(
+        {DEV_INDICATOR ? (
+          <SettingsSection
+            title={t('settings.game.starcraft.devOnlySettings', 'Dev-only settings')}>
+            <SettingsRowGroup>
+              {onOffRow(
+                'disableHd',
+                t(
                   'settings.game.starcraft.disableHd',
                   "Don't load HD graphics (Crashes if switching to HD in game)",
-                )}
-                inputProps={{ tabIndex: 0 }}
-              />
-            </SectionContainer>
-          ) : null}
-        </Layout>
-      </FormContainer>
+                ),
+              )}
+            </SettingsRowGroup>
+          </SettingsSection>
+        ) : null}
+      </SettingsSections>
     </form>
   )
 }

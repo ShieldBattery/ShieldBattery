@@ -1993,7 +1993,6 @@
     },
     "mapQueue": {
       "addMap": "Añadir mapa",
-      "empty": "Pon mapas en cola para jugar después de este. El lobby pasa al siguiente cada vez que termina una partida.",
       "header": "A continuación",
       "moveDown": "Bajar",
       "moveUp": "Subir",
@@ -2409,9 +2408,6 @@
       "description": "Selecciona una raza para usarla siempre que tu oponente haya seleccionado la misma raza principal.",
       "errors": {
         "alreadyInGame": "Ya estás en un juego, buscando una partida o en un lobby personalizado",
-        "chooseMaps": "Selecciona al menos un mapa",
-        "chooseRace": "Elige una raza para continuar",
-        "completeSettings": "Completa los ajustes resaltados para buscar partido.",
         "dialogTitle": "Error al buscar un partido",
         "invalidMaps": "Debes seleccionar al menos un mapa en los ajustes para cada tipo de emparejamiento elegido.",
         "matchmakingDisabled": "El emparejamiento está actualmente deshabilitado",
@@ -3228,19 +3224,23 @@
         "unitSpeech": "Discurso de la unidad"
       },
       "starcraft": {
+        "battleNetApp": "App de Battle.net",
         "battleNetNotFound": "No se encontró la app de Battle.net. Elige Battle.net.exe para iniciar partidas a través de ella.",
-        "battleNetPathLabel": "App de Battle.net:",
-        "browseManually": "Navegar manualmente",
+        "changeBattleNet": "Cambiar",
         "chooseBattleNet": "Elegir Battle.net.exe",
-        "currentPathLabel": "Ruta de juego actual:",
-        "detectionFailed": "Error al detectar la ruta de instalación. Asegúrate de tener instalado StarCraft: Remastered e inténtalo de nuevo, o configura la ruta manualmente.",
         "detectPath": "Detectar instalación",
         "devOnlySettings": "Configuración solo para desarrolladores",
         "disableHd": "No cargar gráficos HD (se bloquea si se cambia a HD en el juego)",
         "findBattleNet": "Buscar automáticamente",
-        "instructions": {
-          "advanced": "Si la detección falla, puede configurar la ruta manualmente. Haz clic en el botón a continuación y selecciona el directorio que contiene tu instalación de StarCraft: Remastered.",
-          "description": "ShieldBattery requiere una instalación válida y actualizada de StarCraft: Remastered. Haga clic en el botón a continuación para detectar automáticamente la carpeta de instalación."
+        "installation": {
+          "chooseFolder": "Elegir carpeta",
+          "detectAgain": "Detectar de nuevo",
+          "detectionFailed": "No se detectó ninguna instalación. Asegúrate de tener instalado StarCraft: Remastered o elige su carpeta tú mismo.",
+          "notFound": "No se encontró StarCraft: Remastered",
+          "notFoundHelp": "ShieldBattery necesita una instalación actualizada de StarCraft: Remastered. Detéctala automáticamente o elige la carpeta donde está instalado.",
+          "outdated": "Esta instalación está desactualizada",
+          "outdatedHelp": "Actualiza StarCraft: Remastered en la app de Battle.net y luego reinicia ShieldBattery.",
+          "ready": "Instalado y actualizado"
         },
         "keepReplaysAlongsideGames": {
           "description": "Los replays siguen abiertos cuando empieza una partida u otro replay, así que puedes tener varios a la vez. Cada uno es una copia aparte de StarCraft, lo que consume más recursos de tu computadora.",
@@ -3248,11 +3248,15 @@
         },
         "launch32Bit": "Iniciar el cliente del juego de 32 bits (no recomendado)",
         "launchThroughBattleNet": {
-          "description": "Cada partida empieza con la app de Battle.net iniciando StarCraft, así el juego inicia sesión en Battle.net y obtiene licencias como los gráficos HD que ofrece un cibercafé. Battle.net tiene que estar instalado y con la sesión iniciada, y las demás copias de StarCraft tienen que estar cerradas. Las partidas tardan unos segundos más en iniciarse.",
-          "label": "Iniciar partidas a través de Battle.net (para HD en cibercafés)"
+          "pcBangHint": "¿Estás en un cibercafé y los gráficos HD no funcionan? Actívalo.",
+          "summary": "Inicia cada partida a través de la app de Battle.net para obtener las licencias actuales, como los gráficos HD de un cibercafé. Battle.net tiene que estar instalado y con la sesión iniciada, no funciona si hay otra copia de StarCraft abierta y cada partida tarda unos segundos más en iniciarse.",
+          "title": "Iniciar partidas a través de Battle.net"
         },
-        "pathInvalid": "Esta ruta no apunta a una instalación válida de StarCraft: Remastered. Asegúrese de que su instalación esté actualizada o pruebe con una ruta diferente.",
-        "pathValid": "Esta ruta del juego parece ser una instalación válida.",
+        "sections": {
+          "advanced": "Avanzado",
+          "installation": "Instalación",
+          "replays": "Replays"
+        },
         "title": "StarCraft"
       },
       "title": "Juego",

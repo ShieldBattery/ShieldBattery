@@ -36,6 +36,7 @@ import {
   SettingsRowGroup,
   SettingsRowNote,
   SettingsSection,
+  SettingsSections,
   SettingsStackedRow,
 } from '../settings-rows'
 import { FramePacingChooser, FramePacingNudge } from './frame-pacing-settings'
@@ -60,12 +61,6 @@ function sliderValueToGamma(value: number): number {
   return Math.round(SCR_GAMMA_MIN + (clamped / GAMMA_SLIDER_MAX) * (SCR_GAMMA_MAX - SCR_GAMMA_MIN))
 }
 
-const Sections = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 40px;
-`
-
 const FrameRateSection = styled(SettingsSection)`
   gap: 16px;
 `
@@ -75,8 +70,10 @@ const RowSlider = styled(Slider)`
   padding-block: 0;
 `
 
+/** One width for every select, so a column of them lines up. */
 const RowSelect = styled(Select)`
-  width: 100%;
+  width: 300px;
+  max-width: 100%;
 `
 
 const UnusedNote = styled.span`
@@ -243,7 +240,7 @@ export function GameVideoSettings() {
 
   return (
     <form noValidate={true} onSubmit={submit}>
-      <Sections>
+      <SettingsSections>
         <SettingsSection title={t('settings.game.video.sections.display', 'Display')}>
           <SettingsRowGroup>
             <SettingsRow label={t('settings.game.video.displayMode.title', 'Display mode')}>
@@ -485,7 +482,7 @@ export function GameVideoSettings() {
             )}
           </SettingsRowGroup>
         </SettingsSection>
-      </Sections>
+      </SettingsSections>
     </form>
   )
 }
