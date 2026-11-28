@@ -133,26 +133,15 @@ describe('useBestOfSideLabel', () => {
 })
 
 describe('BestOfScoreTile', () => {
-  test('a named side lists its members seated as players; an unnamed one keeps the first and +N', () => {
+  test('a named side reads by its name alone; an unnamed one keeps the first and +N', () => {
     const bestOf: LobbyBestOfJson = { ...SERIES, sideNames: ['Nexus', null] }
     renderWithStore(
       makeStore(makeLobby(), [bestOf]),
       <BestOfScoreTile bestOf={bestOf} onOpenResults={() => {}} />,
     )
 
-    expect(screen.getByTestId('best-of-score-row-1').textContent).toBe('Nexusalice1')
-    expect(screen.getByTestId('best-of-score-seated-1').textContent).toBe('alice')
+    expect(screen.getByTestId('best-of-score-row-1').textContent).toBe('Nexus1')
     expect(screen.getByTestId('best-of-score-row-2').textContent).toBe('bob+10')
-    expect(screen.queryByTestId('best-of-score-seated-2')).toBeNull()
-  })
-
-  test('keeps the line, empty, while nobody of a named side is seated', () => {
-    const bestOf: LobbyBestOfJson = { ...SERIES, sideNames: ['Nexus', 'Ironclad'] }
-    const store = makeStore(makeLobby([createOpen()]), [bestOf])
-    renderWithStore(store, <BestOfScoreTile bestOf={bestOf} onOpenResults={() => {}} />)
-
-    expect(screen.getByTestId('best-of-score-seated-1').textContent).toBe('')
-    expect(screen.getByTestId('best-of-score-seated-2').textContent).toBe('bob')
   })
 
   test('marks both sides of a drawn series with a draw chip', () => {
@@ -177,20 +166,6 @@ describe('BestOfScoreTile', () => {
     }
     expect(screen.getByTestId('best-of-score-row-1').textContent).toContain('carol+21')
     expect(screen.getByTestId('best-of-score-row-2').textContent).toContain('bob+11')
-  })
-
-  test('drops the line once the series is over', () => {
-    const bestOf: LobbyBestOfJson = {
-      ...SERIES,
-      sideNames: ['Nexus', null],
-      outcome: { kind: 'unfinished' },
-    }
-    renderWithStore(
-      makeStore(makeLobby(), [bestOf]),
-      <BestOfScoreTile bestOf={bestOf} onOpenResults={() => {}} />,
-    )
-
-    expect(screen.queryByTestId('best-of-score-seated-1')).toBeNull()
   })
 })
 
