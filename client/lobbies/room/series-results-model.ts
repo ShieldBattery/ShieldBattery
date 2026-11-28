@@ -170,6 +170,16 @@ export function getSeriesResultRows(
   })
 }
 
+/**
+ * The map a series is shown with: the one of the game being played if its record has one, else the
+ * one of the latest game that has a record. Undefined when no game has a map yet.
+ */
+export function getFeaturedSeriesMapId(rows: ReadonlyArray<SeriesResultsRow>): SbMapId | undefined {
+  const gameRows = rows.filter(row => row.kind === 'game')
+  const playing = gameRows.find(row => row.status.kind === 'playing' && row.mapId)
+  return playing?.mapId ?? gameRows.findLast(row => row.mapId)?.mapId
+}
+
 /** How a game that counted went for one person who played it. */
 export type SeriesMemberResult = 'win' | 'loss'
 
@@ -239,19 +249,21 @@ export const SERIES_STRIP_MAX_RESULTS = 7
 /** How many of the latest results a strip that sums up the earlier ones still shows one by one. */
 export const SERIES_STRIP_RECENT_RESULTS = 5
 
-/** What a strip of someone's results in a series shows. */
+/** A result a strip of results can show: a draw is neither a win nor a loss. */
+export type SeriesStripResult = SeriesMemberResult | 'draw'
+
+/** What a strip of someone's results shows. */
 export type SeriesResultStrip =
-  | { kind: 'all'; results: SeriesMemberResult[] }
+  | { kind: 'all'; results: SeriesStripResult[] }
   /** The won-lost tally over all of them, then the latest few, in the order played. */
-  | { kind: 'tally'; wins: number; losses: number; recent: SeriesMemberResult[] }
+  | { kind: 'tally'; wins: number; losses: number; recent: SeriesStripResult[] }
 
 /**
- * Fits someone's results in a series into a strip: up to `SERIES_STRIP_MAX_RESULTS` of them all,
- * one by one; beyond that, the tally of all of them and the last `SERIES_STRIP_RECENT_RESULTS`.
+ * Fits someone's results into a strip: up to `SERIES_STRIP_MAX_RESULTS` of them all, one by one;
+ * beyond that, the tally of all of them (a draw counting as neither a win nor a loss) and the last
+ * `SERIES_STRIP_RECENT_RESULTS`.
  */
-export function getSeriesResultStrip(
-  results: ReadonlyArray<SeriesMemberResult>,
-): SeriesResultStrip {
+export function getSeriesResultStrip(results: ReadonlyArray<SeriesStripResult>): SeriesResultStrip {
   if (results.length <= SERIES_STRIP_MAX_RESULTS) {
     return { kind: 'all', results: results.slice() }
   }
@@ -259,7 +271,7 @@ export function getSeriesResultStrip(
   return {
     kind: 'tally',
     wins,
-    losses: results.length - wins,
+    losses: results.filter(result => result === 'loss').length,
     recent: results.slice(-SERIES_STRIP_RECENT_RESULTS),
   }
 }

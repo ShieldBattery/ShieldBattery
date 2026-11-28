@@ -14,7 +14,6 @@ import {
   BestOfSideIndex,
   getBestOfScore,
   getBestOfSideName,
-  getBestOfWinsNeeded,
   LobbyBestOfJson,
 } from '../../../common/lobbies/lobby-best-of'
 import { LobbySeriesGameJson } from '../../../common/lobbies/lobby-network'
@@ -22,7 +21,6 @@ import { SbUserId } from '../../../common/users/sb-user-id'
 import { PlayerResultChip } from '../../games/result-chip'
 import { MaterialIcon } from '../../icons/material/material-icon'
 import { batchGetMapInfo } from '../../maps/action-creators'
-import { MapInfoImage } from '../../maps/map-image'
 import { IconButton } from '../../material/button'
 import { EllipsizedText } from '../../material/ellipsized-text'
 import { Tooltip } from '../../material/tooltip'
@@ -48,15 +46,22 @@ import {
   useUserNames,
 } from './best-of-parts'
 import {
+  getFeaturedSeriesMapId,
   getSeriesResultRows,
-  getSeriesResultStrip,
   getSeriesRosters,
   SeriesMemberRecord,
-  SeriesMemberResult,
   SeriesResultsPlayer,
   SeriesResultsRow,
 } from './series-results-model'
 import { SeriesScore } from './series-score'
+import {
+  getSeriesPipCount,
+  ResultMark,
+  ResultStrip,
+  SeriesBackdrop,
+  SeriesMapBand,
+  SeriesPips,
+} from './series-visuals'
 
 /** Below this width the score card tightens up, and a member's results can wrap. */
 const CARD_COMPACT_BELOW_PX = 440
@@ -66,9 +71,6 @@ const ROSTER_STACKS_BELOW_PX = 560
 const CHIP_WIDTH_PX = 20
 /** Below this width a game row gives up the spacer that keeps its centre cell on the page's axis. */
 const GAME_ROW_COMPACT_BELOW_PX = 720
-
-/** The most wins a side can need for its progress to still be drawn as one pip per win. */
-const MAX_PIPS = 7
 
 /** Which way a half of the sheet runs: side 1's half hugs the centre from the left, side 2's from the right. */
 type Half = 'start' | 'end'
@@ -129,35 +131,6 @@ const overline = css`
 /** The series' format and where it stands, as an overline above its title. */
 const StateLine = styled.div`
   ${overline};
-`
-
-/** The map of the series' featured game, zoomed past the card so the crop reads as terrain. */
-const Backdrop = styled.div`
-  position: absolute;
-  inset: 0;
-
-  filter: saturate(0.6) brightness(0.65) contrast(1.1);
-  transform: scale(1.3);
-`
-
-const TintLayer = styled.div`
-  position: absolute;
-  inset: 0;
-
-  background-color: var(--theme-primary);
-  mix-blend-mode: color;
-  opacity: 0.4;
-`
-
-const Scrim = styled.div`
-  position: absolute;
-  inset: 0;
-
-  background: radial-gradient(
-    ellipse at center,
-    rgb(from var(--theme-surface) r g b / 0.78) 0%,
-    rgb(from var(--theme-surface) r g b / 0.5) 100%
-  );
 `
 
 /**
@@ -240,30 +213,14 @@ const Score = styled(SeriesScore)`
   }
 `
 
-/**
- * A side's progress toward taking the series, one bar per win it needs. It fills from the centre
- * axis outward and hugs the axis like the side's name.
- */
-const PipTrack = styled.div<{ $half: Half }>`
+/** Places a side's pip track under its name, with its pips narrowing in a narrow card. */
+const PipPlacement = styled(SeriesPips)<{ $half: Half }>`
   grid-area: ${props => (props.$half === 'start' ? 'pips1' : 'pips2')};
   margin-top: 8px;
-
-  display: flex;
-  flex-direction: ${props => (props.$half === 'start' ? 'row-reverse' : 'row')};
-  gap: 4px;
-
   justify-self: ${props => (props.$half === 'start' ? 'end' : 'start')};
-`
-
-const Pip = styled.span<{ $filled: boolean }>`
-  width: 24px;
-  height: 4px;
-  border-radius: 2px;
-  background: ${props =>
-    props.$filled ? 'var(--theme-on-surface)' : 'rgb(from var(--theme-on-surface) r g b / 0.16)'};
 
   @container series-results-card (width < ${CARD_COMPACT_BELOW_PX}px) {
-    width: 12px;
+    --sb-pip-width: 12px;
   }
 `
 
@@ -339,30 +296,9 @@ const MemberStrip = styled.div<{ $half: Half }>`
   }
 `
 
-const StripTally = styled.span`
-  ${labelMedium};
-  margin-inline-end: 2px;
-
-  color: var(--theme-on-surface-variant);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-`
-
 const StripNote = styled.span`
   ${bodySmall};
   color: var(--theme-on-surface-variant);
-`
-
-/**
- * A result chip laid out by the gap of the row it sits in, rather than its own margin. It is wide
- * enough for the widest one-letter label, so a column of chips keeps the names beside it lined up.
- */
-const ResultChip = styled(PlayerResultChip)`
-  ${labelMedium};
-  min-width: ${CHIP_WIDTH_PX}px;
-  height: ${CHIP_WIDTH_PX}px;
-  margin: 0;
-  font-weight: 700;
 `
 
 const GamesSection = styled.div`
@@ -422,40 +358,22 @@ const GameRowRoot = styled(m.div)<{ $playing?: boolean }>`
   }
 `
 
-/** The map's terrain behind a game's centre cell, fading into the row on both sides. */
-const MapBand = styled.div<{ $dimmed: boolean; $tall: boolean }>`
-  position: absolute;
+/**
+ * The map's terrain behind a game's centre cell, fading into the row on both sides. A row of three
+ * or more players a side is taller than the band is meant to be, so there it is a strip in the
+ * row's middle.
+ */
+const MapBand = styled(SeriesMapBand)<{ $tall: boolean }>`
   ${props =>
     props.$tall
       ? 'top: 50%; height: 72px; transform: translate(-50%, -50%);'
       : 'top: 0; bottom: 0; transform: translateX(-50%);'}
   left: 50%;
-  z-index: -1;
   width: 420px;
-
-  filter: ${props =>
-    props.$dimmed ? 'grayscale(1) brightness(0.4)' : 'saturate(0.7) brightness(0.5)'};
-  /* The fades apply to the image and its tint together. A tall row's band is a strip, so it fades vertically too. */
-  mask-image: ${props =>
-    props.$tall
-      ? 'linear-gradient(90deg, transparent 0%, #000 30%, #000 70%, transparent 100%), linear-gradient(180deg, transparent 0%, #000 25%, #000 75%, transparent 100%)'
-      : 'linear-gradient(90deg, transparent 0%, #000 30%, #000 70%, transparent 100%)'};
-  mask-composite: intersect;
-  pointer-events: none;
 
   @container series-results-games (width < ${GAME_ROW_COMPACT_BELOW_PX}px) {
     width: 240px;
   }
-`
-
-/** Pulls the band's terrain toward the theme's colour, like the score card's. */
-const BandTint = styled.div`
-  position: absolute;
-  inset: 0;
-
-  background-color: var(--theme-primary);
-  mix-blend-mode: color;
-  opacity: 0.4;
 `
 
 /** Fades and lifts a row in once as it mounts; a row at rest under reduced motion. */
@@ -613,16 +531,6 @@ const AddedResultSide = styled.div<{ $half: Half }>`
   justify-content: ${props => (props.$half === 'start' ? 'flex-end' : 'flex-start')};
 `
 
-/** A result chip, read out by its full label. */
-function ResultMark({ result }: { result: ReconciledResult }) {
-  const { t } = useTranslation()
-  return (
-    <ResultChip $result={result} role='img' aria-label={getResultLabel(result, t)}>
-      {getResultShortLabel(result, t)}
-    </ResultChip>
-  )
-}
-
 /** The overline above the series' title: its format, then its next game or how it ended. */
 function seriesStateLine(bestOf: LobbyBestOfJson, t: TFunction): string {
   return t('lobbies.room.results.stateLine', {
@@ -653,15 +561,6 @@ function SideHeading({ bestOf, side }: { bestOf: LobbyBestOfJson; side: BestOfSi
   )
 }
 
-/** How many pips each side's track has, or undefined when the series shows none. */
-function getPipCount(bestOf: LobbyBestOfJson): number | undefined {
-  if (bestOf.length === undefined || bestOf.playAll) {
-    return undefined
-  }
-  const winsNeeded = getBestOfWinsNeeded(bestOf.length)
-  return winsNeeded <= MAX_PIPS ? winsNeeded : undefined
-}
-
 /** A side's progress toward the wins it needs, or nothing when the series has no such count. */
 function SidePips({
   bestOf,
@@ -672,19 +571,21 @@ function SidePips({
   score: readonly [number, number]
   side: BestOfSideIndex
 }) {
-  const winsNeeded = getPipCount(bestOf)
+  const winsNeeded = getSeriesPipCount(bestOf)
   if (winsNeeded === undefined) {
     return null
   }
   return (
-    <PipTrack
+    <PipPlacement
       $half={halfOf(side)}
-      aria-hidden={true}
-      data-testid={`series-results-pips-${side + 1}`}>
-      {Array.from({ length: winsNeeded }, (_, i) => (
-        <Pip key={i} $filled={i < score[side]} />
-      ))}
-    </PipTrack>
+      side={side}
+      wins={score[side]}
+      winsNeeded={winsNeeded}
+      pipWidth={24}
+      pipHeight={4}
+      gap={4}
+      testId={`series-results-pips-${side + 1}`}
+    />
   )
 }
 
@@ -713,25 +614,9 @@ function MemberResults({
     )
   }
 
-  const strip = getSeriesResultStrip(record.results)
-  const chips = (results: ReadonlyArray<SeriesMemberResult>) =>
-    results.map((result, i) => <ResultMark key={i} result={result} />)
   return (
     <MemberStrip $half={half} data-testid={testId}>
-      {strip.kind === 'all' ? (
-        chips(strip.results)
-      ) : (
-        <>
-          <StripTally>
-            {t('lobbies.room.results.tally', {
-              defaultValue: '{{wins}}-{{losses}}',
-              wins: strip.wins,
-              losses: strip.losses,
-            })}
-          </StripTally>
-          {chips(strip.recent)}
-        </>
-      )}
+      <ResultStrip results={record.results} size={CHIP_WIDTH_PX} />
     </MemberStrip>
   )
 }
@@ -775,7 +660,7 @@ function GamePlayerLine({
   const { t } = useTranslation()
   return (
     <PlayerLine $half={half}>
-      {result ? <ResultMark result={result} /> : <ChipSpace />}
+      {result ? <ResultMark result={result} size={CHIP_WIDTH_PX} /> : <ChipSpace />}
       {player.race ? <PlayerRace race={player.race} /> : <RaceSpace />}
       {player.kind === 'human' ? (
         <PlayerName text={names.get(player.userId) ?? '…'} $result={result} />
@@ -813,6 +698,7 @@ function GameRow({
   }, [dispatch, mapId])
 
   const { status } = row
+  const tall = row.players.some(side => side.length >= 3)
   const isNotCounted = status.kind === 'notCounted'
   const meta: Array<{ text: string; primary?: boolean }> = []
   if (row.durationMs !== undefined) {
@@ -843,13 +729,7 @@ function GameRow({
       $playing={status.kind === 'playing'}
       data-testid={`series-results-game-${row.gameId}`}>
       {map ? (
-        <MapBand
-          $dimmed={isNotCounted}
-          $tall={row.players.some(side => side.length >= 3)}
-          aria-hidden={true}>
-          <MapInfoImage map={map} size={512} altText='' loading='lazy' noImageElem={null} />
-          <BandTint />
-        </MapBand>
+        <MapBand map={map} fade='centre' verticalFade={tall} dimmed={isNotCounted} $tall={tall} />
       ) : null}
       {([0, 1] as const).map(side => {
         const half = halfOf(side)
@@ -925,7 +805,7 @@ function AddedResultRow({
     <GameRowRoot {...entrance} data-testid={`series-results-added-${row.resultId}`}>
       {([0, 1] as const).map(side => (
         <AddedResultSide key={side} $half={halfOf(side)}>
-          <ResultMark result={row.winner === side ? 'win' : 'loss'} />
+          <ResultMark result={row.winner === side ? 'win' : 'loss'} size={CHIP_WIDTH_PX} />
         </AddedResultSide>
       ))}
       <GameCentre>
@@ -938,13 +818,6 @@ function AddedResultRow({
       </GameCentre>
     </GameRowRoot>
   )
-}
-
-/** The map the score card shows: the game being played's, else the latest game with a map. */
-function getFeaturedMapId(rows: ReadonlyArray<SeriesResultsRow>) {
-  const gameRows = rows.filter(row => row.kind === 'game')
-  const playing = gameRows.find(row => row.status.kind === 'playing' && row.mapId)
-  return playing?.mapId ?? gameRows.findLast(row => row.mapId)?.mapId
 }
 
 export interface SeriesResultsProps {
@@ -989,26 +862,18 @@ export function SeriesResults({
       ),
     ]),
   )
-  const featuredMapId = getFeaturedMapId(rows)
+  const featuredMapId = getFeaturedSeriesMapId(rows)
   const featuredMap = useAppSelector(s =>
     featuredMapId ? s.maps.byId.get(featuredMapId) : undefined,
   )
-  const hasPips = getPipCount(bestOf) !== undefined
+  const hasPips = getSeriesPipCount(bestOf) !== undefined
   const userNames = useUserNames(userIds)
   const names = new Map(userIds.map((userId, i) => [userId, userNames[i]]))
 
   return (
     <Root data-testid='series-results'>
       <ScoreCard $hasMap={featuredMap !== undefined}>
-        {featuredMap ? (
-          <>
-            <Backdrop aria-hidden={true}>
-              <MapInfoImage map={featuredMap} size={512} altText='' noImageElem={null} />
-            </Backdrop>
-            <TintLayer aria-hidden={true} />
-            <Scrim aria-hidden={true} />
-          </>
-        ) : null}
+        {featuredMap ? <SeriesBackdrop map={featuredMap} scrim='hero' /> : null}
         <CardHead>
           <StateLine data-testid='series-results-state'>{seriesStateLine(bestOf, t)}</StateLine>
           <SeriesTitle text={bestOf.title ?? t('lobbies.seriesSetup.title', 'Series')} />
