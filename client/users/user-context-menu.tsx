@@ -140,7 +140,7 @@ export function useBaseUserMenuItems(userId: SbUserId) {
 
 export interface ConnectedUserContextMenuProps {
   userId: SbUserId
-  /** The profile menu omits profile navigation and debugging actions. */
+  /** The profile menu omits profile navigation, since it's already on that user's profile. */
   variant?: 'context' | 'profile'
   /**
    * An optional component that will be used for rendering menu items. This component can modify
@@ -244,7 +244,7 @@ function ConnectedUserContextMenuContents({
       )
     }
 
-    if (selfPermissions?.debug && variant === 'context') {
+    if (selfPermissions?.debug) {
       appendToMultimap(
         items,
         MenuItemCategory.General,
