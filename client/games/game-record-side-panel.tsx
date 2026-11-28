@@ -11,6 +11,7 @@ import { getServerOrigin } from '../network/server-url'
 import { useAppSelector } from '../redux-hooks'
 import { labelMedium } from '../styles/typography'
 import { getGameResultsUrl } from './action-creators'
+import { GamePlayerReportMenuProvider } from './game-player-report-menu'
 import { GamePlayersDisplay } from './game-players-display'
 import {
   GameSidePanel,
@@ -214,13 +215,15 @@ function GameRecordSidePanelContent({
       {!map ? <GameSidePanelTitle>{mapName}</GameSidePanelTitle> : null}
 
       <GameSidePanelSection>
-        <GamePlayersDisplay
-          game={game}
-          forUserId={forUserId}
-          showTeamLabels={true}
-          showPlayerResults={!spoilerFree}
-          interactiveNames={true}
-        />
+        <GamePlayerReportMenuProvider game={game}>
+          <GamePlayersDisplay
+            game={game}
+            forUserId={forUserId}
+            showTeamLabels={true}
+            showPlayerResults={!spoilerFree}
+            interactiveNames={true}
+          />
+        </GamePlayerReportMenuProvider>
       </GameSidePanelSection>
 
       <GameSidePanelActions>{actions}</GameSidePanelActions>

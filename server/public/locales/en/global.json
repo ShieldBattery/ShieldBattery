@@ -1498,7 +1498,8 @@
     "detailsTooLong": "Details must be {{max}} characters or fewer.",
     "error": "Something went wrong submitting your report. Please try again later.",
     "menu": {
-      "report": "Report"
+      "report": "Report",
+      "reportPlayer": "Report player"
     },
     "rateLimited": "You've filed too many reports recently. Please try again later.",
     "reason": {
