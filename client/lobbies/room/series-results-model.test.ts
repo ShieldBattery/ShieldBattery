@@ -9,6 +9,7 @@ import {
   getSeriesResultStrip,
   getSeriesRosters,
   SeriesMemberResult,
+  shouldShowSeriesRosters,
 } from './series-results-model'
 
 const ALICE = makeSbUserId(1)
@@ -414,5 +415,25 @@ describe('getFeaturedSeriesMapId', () => {
 
   test('is nothing when no game has a record', () => {
     expect(getFeaturedSeriesMapId(getSeriesResultRows(ROSTERED, []))).toBeUndefined()
+  })
+})
+
+describe('shouldShowSeriesRosters', () => {
+  const ONE = [[{}], [{}]] as const
+  const MANY = [[{}, {}, {}], [{}]] as const
+
+  test('is off for two unnamed single players', () => {
+    expect(shouldShowSeriesRosters({}, ONE)).toBe(false)
+    expect(shouldShowSeriesRosters({ sideNames: [null, null] }, ONE)).toBe(false)
+  })
+
+  test('is on for both sides when either has several people', () => {
+    expect(shouldShowSeriesRosters({}, MANY)).toBe(true)
+    expect(shouldShowSeriesRosters({}, [[{}], [{}, {}]])).toBe(true)
+  })
+
+  test('is on once either side has a name', () => {
+    expect(shouldShowSeriesRosters({ sideNames: ['Nexus', null] }, ONE)).toBe(true)
+    expect(shouldShowSeriesRosters({ sideNames: [null, 'Ironclad'] }, ONE)).toBe(true)
   })
 })

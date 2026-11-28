@@ -52,6 +52,7 @@ import {
   SeriesMemberRecord,
   SeriesResultsPlayer,
   SeriesResultsRow,
+  shouldShowSeriesRosters,
 } from './series-results-model'
 import { SeriesScore } from './series-score'
 import {
@@ -524,8 +525,14 @@ const GameAction = styled(IconButton)`
   }
 `
 
+/** A result the host added is a slimmer row than a game, with no map or players to make room for. */
+const AddedResultRoot = styled(GameRowRoot)`
+  min-height: 48px;
+`
+
 const AddedResultSide = styled.div<{ $half: Half }>`
   grid-area: ${props => (props.$half === 'start' ? 'side1' : 'side2')};
+  min-width: 0;
 
   display: flex;
   justify-content: ${props => (props.$half === 'start' ? 'flex-end' : 'flex-start')};
@@ -792,21 +799,48 @@ function GameRow({
   )
 }
 
+/** One side of a result the host added: the side's label beside its win or loss mark. */
+function AddedResultSideLine({
+  bestOf,
+  side,
+  result,
+}: {
+  bestOf: LobbyBestOfJson
+  side: BestOfSideIndex
+  result: ReconciledResult
+}) {
+  const half = halfOf(side)
+  const label = useBestOfSideLabel(bestOf.sides[side], getBestOfSideName(bestOf, side))
+  return (
+    <AddedResultSide $half={half}>
+      <PlayerLine $half={half}>
+        <ResultMark result={result} size={CHIP_WIDTH_PX} />
+        <PlayerName text={label || '…'} $result={result} />
+      </PlayerLine>
+    </AddedResultSide>
+  )
+}
+
 function AddedResultRow({
+  bestOf,
   row,
   index,
 }: {
+  bestOf: LobbyBestOfJson
   row: Extract<SeriesResultsRow, { kind: 'addedResult' }>
   index: number
 }) {
   const { t } = useTranslation()
   const entrance = useRowEntrance(index)
   return (
-    <GameRowRoot {...entrance} data-testid={`series-results-added-${row.resultId}`}>
+    <AddedResultRoot {...entrance} data-testid={`series-results-added-${row.resultId}`}>
       {([0, 1] as const).map(side => (
-        <AddedResultSide key={side} $half={halfOf(side)}>
-          <ResultMark result={row.winner === side ? 'win' : 'loss'} size={CHIP_WIDTH_PX} />
-        </AddedResultSide>
+        <AddedResultSideLine
+          key={side}
+          bestOf={bestOf}
+          side={side}
+          result={row.winner === side ? 'win' : 'loss'}
+        />
       ))}
       <GameCentre>
         <GameNumber>
@@ -816,7 +850,7 @@ function AddedResultRow({
           <GameMetaPart>{t('lobbies.room.bestOf.addedByHost', 'Added by host')}</GameMetaPart>
         </GameMeta>
       </GameCentre>
-    </GameRowRoot>
+    </AddedResultRoot>
   )
 }
 
@@ -849,8 +883,7 @@ export function SeriesResults({
   const score = getBestOfScore(bestOf)
   const rosters = getSeriesRosters(bestOf)
   const rows = getSeriesResultRows(bestOf, games, playingGameId)
-  // A side of one has nothing to list beyond its name.
-  const showRosters = [rosters[0].length > 1, rosters[1].length > 1]
+  const showRosters = shouldShowSeriesRosters(bestOf, rosters)
 
   const userIds = Array.from(
     new Set([
@@ -878,17 +911,17 @@ export function SeriesResults({
           <StateLine data-testid='series-results-state'>{seriesStateLine(bestOf, t)}</StateLine>
           <SeriesTitle text={bestOf.title ?? t('lobbies.seriesSetup.title', 'Series')} />
         </CardHead>
-        <Matchup $hasPips={hasPips} $hasRosters={showRosters[0] || showRosters[1]}>
+        <Matchup $hasPips={hasPips} $hasRosters={showRosters}>
           <SideHeading bestOf={bestOf} side={0} />
           <Score score={score} testId='series-results-score' />
           <SideHeading bestOf={bestOf} side={1} />
           <SidePips bestOf={bestOf} score={score} side={0} />
           <SidePips bestOf={bestOf} score={score} side={1} />
-          {([0, 1] as const).map(side =>
-            showRosters[side] ? (
-              <SideRoster key={side} roster={rosters[side]} side={side} names={names} />
-            ) : null,
-          )}
+          {showRosters
+            ? ([0, 1] as const).map(side => (
+                <SideRoster key={side} roster={rosters[side]} side={side} names={names} />
+              ))
+            : null}
         </Matchup>
       </ScoreCard>
 
@@ -907,7 +940,7 @@ export function SeriesResults({
                   onViewGameSummary={onViewGameSummary}
                 />
               ) : (
-                <AddedResultRow key={row.key} row={row} index={index} />
+                <AddedResultRow key={row.key} bestOf={bestOf} row={row} index={index} />
               ),
             )
           ) : (
