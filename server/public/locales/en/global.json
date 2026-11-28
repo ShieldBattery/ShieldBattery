@@ -2053,7 +2053,6 @@
       "bestOf": {
         "addedByHost": "Added by host",
         "discardGame": "Don't count this game",
-        "drawn": "Drawn",
         "formatBestOf": "Best of {{length}}",
         "formatLabel": "Series · {{seriesFormat}}",
         "formatLabelTitled": "{{title}} · {{seriesFormat}}",
@@ -2061,14 +2060,14 @@
         "formatPlayAll_one": "{{count}} game",
         "formatPlayAll_other": "{{count}} games",
         "fullResults": "Full results",
+        "fullResultsWithScore": "Full results, {{score}}",
         "labelDrawn": "{{label}} · Drawn",
         "labelEndedEarly": "{{label}} · Ended early",
         "labelFinal": "{{label}} · Final",
         "notCounted": "Not counted",
         "score": "{{score1}} – {{score2}}",
         "setByHost": "Set by host",
-        "sideMore": "+{{extra}}",
-        "unfinished": "Unfinished"
+        "sideMore": "+{{extra}}"
       },
       "chat": {
         "bestOfEndedDrawn": "The series ended in a draw, {{score1}}–{{score2}}",
@@ -2172,12 +2171,12 @@
         "title": "Results"
       },
       "scoreboard": {
-        "firstTo": "First to {{winsNeeded}}",
         "player": "Player",
         "wins": "Wins"
       },
       "series": {
         "allGames": "All games",
+        "bestOfListDetail": "{{side1}} vs {{side2}} · {{state}}",
         "earlierGames": "Earlier games",
         "fullSummary": "Full summary",
         "gameNumber": "Game {{number}}",

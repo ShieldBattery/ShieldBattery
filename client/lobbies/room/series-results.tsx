@@ -10,7 +10,6 @@ import {
 } from '../../../common/games/results'
 import {
   BestOfSideIndex,
-  getBestOfGameNumber,
   getBestOfScore,
   getBestOfSideName,
   LobbyBestOfJson,
@@ -27,15 +26,21 @@ import { useAppDispatch, useAppSelector } from '../../redux-hooks'
 import {
   bodyMedium,
   bodySmall,
-  headlineMedium,
+  headlineLarge,
   labelLarge,
   labelMedium,
+  labelSmall,
   titleLarge,
   titleMedium,
 } from '../../styles/typography'
 import { RaceIcon } from '../race-icon'
 import { getBestOfSideResult } from './best-of-display'
-import { bestOfFormatLabel, useBestOfSideLabel, useUserNames } from './best-of-parts'
+import {
+  bestOfFormatLabel,
+  bestOfStateLabel,
+  useBestOfSideLabel,
+  useUserNames,
+} from './best-of-parts'
 import {
   getSeriesResultRows,
   getSeriesResultStrip,
@@ -45,6 +50,7 @@ import {
   SeriesResultsPlayer,
   SeriesResultsRow,
 } from './series-results-model'
+import { SeriesScore } from './series-score'
 
 /** Below this width the score card tightens up, and a member's results can wrap. */
 const CARD_COMPACT_BELOW_PX = 440
@@ -70,11 +76,11 @@ const Root = styled.div`
 
 const ScoreCard = styled.div`
   container: series-results-card / inline-size;
-  padding: 20px 24px 24px;
+  padding: 24px 24px 28px;
 
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 20px;
 
   border: 1px solid var(--theme-outline-variant);
   border-radius: 8px;
@@ -100,9 +106,12 @@ const SeriesTitle = styled(EllipsizedText)`
   ${titleMedium};
 `
 
+/** The series' format and where it stands, as an overline above its title. */
 const StateLine = styled.div`
-  ${labelMedium};
+  ${labelSmall};
   color: var(--theme-on-surface-variant);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
 `
 
 /**
@@ -144,20 +153,36 @@ const SideName = styled.div<{ $half: Half }>`
 `
 
 const SideNameText = styled(EllipsizedText)`
-  ${titleMedium};
+  ${titleLarge};
   flex: 0 1 auto;
   min-width: 0;
-`
-
-const Score = styled.div`
-  ${headlineMedium};
-  grid-area: score;
-
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 
   @container series-results-card (width < ${CARD_COMPACT_BELOW_PX}px) {
-    ${titleLarge};
+    ${titleMedium};
+  }
+`
+
+/** How the series ended for a side, sized to sit beside the side's name. */
+const SideResultChip = styled(PlayerResultChip)`
+  ${labelMedium};
+  min-width: 22px;
+  height: 22px;
+  padding: 0 4px;
+  margin: 0;
+
+  border-radius: 4px;
+  font-weight: 700;
+`
+
+const Score = styled(SeriesScore)`
+  ${headlineLarge};
+  font-size: 56px;
+  line-height: 64px;
+  grid-area: score;
+  gap: 12px;
+
+  @container series-results-card (width < ${CARD_COMPACT_BELOW_PX}px) {
+    ${headlineLarge};
   }
 `
 
@@ -419,6 +444,13 @@ const GameAction = styled(IconButton)`
   min-height: 32px;
   padding: 0;
   flex-shrink: 0;
+
+  color: var(--theme-on-surface-variant);
+
+  &:hover,
+  &:focus-visible {
+    color: var(--theme-on-surface);
+  }
 `
 
 const AddedResultSide = styled.div<{ $half: Half }>`
@@ -429,55 +461,39 @@ const AddedResultSide = styled.div<{ $half: Half }>`
 `
 
 /** A result chip, read out by its full label. */
-function ResultMark({ result, testId }: { result: ReconciledResult; testId?: string }) {
+function ResultMark({ result }: { result: ReconciledResult }) {
   const { t } = useTranslation()
   return (
-    <ResultChip
-      $result={result}
-      role='img'
-      aria-label={getResultLabel(result, t)}
-      data-testid={testId}>
+    <ResultChip $result={result} role='img' aria-label={getResultLabel(result, t)}>
       {getResultShortLabel(result, t)}
     </ResultChip>
   )
 }
 
-/** The line under the series' title: its format, then its next game or how it ended. */
+/** The overline above the series' title: its format, then its next game or how it ended. */
 function seriesStateLine(bestOf: LobbyBestOfJson, t: TFunction): string {
-  let state: string
-  switch (bestOf.outcome?.kind) {
-    case undefined:
-      state = t('lobbies.room.series.gameNumber', 'Game {{number}}', {
-        number: getBestOfGameNumber(bestOf, bestOf.games.length),
-      })
-      break
-    case 'won':
-      state = t('lobbies.seriesSetup.resultsFinal', 'Final')
-      break
-    case 'drawn':
-      state = t('lobbies.seriesSetup.resultsDrawn', 'Drawn')
-      break
-    case 'unfinished':
-      state = t('lobbies.seriesSetup.resultsEndedEarly', 'Ended early')
-      break
-    default:
-      state = bestOf.outcome satisfies never
-  }
   return t('lobbies.room.results.stateLine', {
     defaultValue: '{{seriesFormat}} · {{state}}',
     seriesFormat: bestOfFormatLabel(bestOf, t),
-    state,
+    state: bestOfStateLabel(bestOf, t),
   })
 }
 
 function SideHeading({ bestOf, side }: { bestOf: LobbyBestOfJson; side: BestOfSideIndex }) {
+  const { t } = useTranslation()
   const label = useBestOfSideLabel(bestOf.sides[side], getBestOfSideName(bestOf, side))
   const result = getBestOfSideResult(bestOf, side)
   return (
     <SideName $half={halfOf(side)} data-testid={`series-results-side-${side + 1}`}>
       <SideNameText text={label} />
       {result ? (
-        <ResultMark result={result} testId={`series-results-side-${side + 1}-result`} />
+        <SideResultChip
+          $result={result}
+          role='img'
+          aria-label={getResultLabel(result, t)}
+          data-testid={`series-results-side-${side + 1}-result`}>
+          {getResultShortLabel(result, t)}
+        </SideResultChip>
       ) : null}
     </SideName>
   )
@@ -670,7 +686,7 @@ function GameRow({
         <GameActions>
           <Tooltip text={t('lobbies.room.series.watchReplay', 'Watch replay')} tabIndex={-1}>
             <GameAction
-              icon={<MaterialIcon icon='play_arrow' />}
+              icon={<MaterialIcon icon='play_arrow' size={20} />}
               ariaLabel={t('lobbies.room.series.watchReplay', 'Watch replay')}
               onClick={() => onWatchReplay(row.gameId)}
               testName={`series-results-replay-${row.gameId}`}
@@ -678,7 +694,7 @@ function GameRow({
           </Tooltip>
           <Tooltip text={t('lobbies.room.series.fullSummary', 'Full summary')} tabIndex={-1}>
             <GameAction
-              icon={<MaterialIcon icon='summarize' />}
+              icon={<MaterialIcon icon='summarize' size={20} />}
               ariaLabel={t('lobbies.room.series.fullSummary', 'Full summary')}
               onClick={() => onViewGameSummary(row.gameId)}
               testName={`series-results-summary-${row.gameId}`}
@@ -737,7 +753,7 @@ export function SeriesResults({
   onViewGameSummary,
 }: SeriesResultsProps) {
   const { t } = useTranslation()
-  const [score1, score2] = getBestOfScore(bestOf)
+  const score = getBestOfScore(bestOf)
   const rosters = getSeriesRosters(bestOf)
   const rows = getSeriesResultRows(bestOf, games, playingGameId)
   // A side of one has nothing to list beyond its name.
@@ -760,18 +776,12 @@ export function SeriesResults({
     <Root data-testid='series-results'>
       <ScoreCard>
         <CardHead>
-          <SeriesTitle text={bestOf.title ?? t('lobbies.seriesSetup.title', 'Series')} />
           <StateLine data-testid='series-results-state'>{seriesStateLine(bestOf, t)}</StateLine>
+          <SeriesTitle text={bestOf.title ?? t('lobbies.seriesSetup.title', 'Series')} />
         </CardHead>
         <Matchup $hasRosters={showRosters[0] || showRosters[1]}>
           <SideHeading bestOf={bestOf} side={0} />
-          <Score data-testid='series-results-score'>
-            {t('lobbies.room.bestOf.score', {
-              defaultValue: '{{score1}} – {{score2}}',
-              score1,
-              score2,
-            })}
-          </Score>
+          <Score score={score} testId='series-results-score' />
           <SideHeading bestOf={bestOf} side={1} />
           {([0, 1] as const).map(side =>
             showRosters[side] ? (

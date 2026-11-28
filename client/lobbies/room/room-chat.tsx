@@ -20,6 +20,7 @@ import { useSelfUser } from '../../auth/auth-utils'
 import { ConnectedAvatar } from '../../avatars/avatar'
 import { openDialog } from '../../dialogs/action-creators'
 import { DialogType } from '../../dialogs/dialog-type'
+import { PlayerResultMarker } from '../../games/result-chip'
 import { TransInterpolation } from '../../i18n/i18next'
 import { MaterialIcon } from '../../icons/material/material-icon'
 import { ReduxMapThumbnail } from '../../maps/map-thumbnail'
@@ -232,21 +233,16 @@ const TeamHeading = styled(SectionLabel)`
   display: flex;
   align-items: center;
   gap: 6px;
-
-  & > span:first-child {
-    ${singleLine};
-    min-width: 0;
-  }
 `
 
-const TeamHeadingTrophyIcon = styled(MaterialIcon)`
-  flex-shrink: 0;
-  color: var(--theme-amber);
+const TeamHeadingText = styled.span`
+  ${singleLine};
+  min-width: 0;
 `
 
-const PlayerRowTrophyIcon = styled(MaterialIcon)`
-  flex-shrink: 0;
-  color: var(--theme-amber);
+/** A result chip spaced by the gap of the row it sits in, rather than its own margin. */
+const SummaryResultMarker = styled(PlayerResultMarker)`
+  margin-right: 0;
 `
 
 const PlayersGrid = styled.div`
@@ -539,7 +535,7 @@ const GameSummaryContext = React.createContext<GameSummaryActions>({
 /**
  * One player of a finished game's roster: a lobby member, or one of the computers they played.
  * `isWinner` marks the player who won a game played as a single side, where there is no team to
- * carry the trophy instead.
+ * carry the win chip instead.
  */
 function ResultPlayerRow({
   player,
@@ -566,7 +562,7 @@ function ResultPlayerRow({
       <PlayerName>
         <ConnectedUsername userId={player.userId} UserMenu={LobbyUserMenu} />
       </PlayerName>
-      {isWinner ? <PlayerRowTrophyIcon icon='trophy' size={14} /> : null}
+      {isWinner ? <SummaryResultMarker result='win' /> : null}
     </PlayerRow>
   )
 }
@@ -694,10 +690,14 @@ export function GameSummaryCard({ gameId }: { gameId: string }) {
                     */}
                     {game.teams.length > 1 ? (
                       <TeamHeading>
-                        <span title={lobbyTeamLabel(team, t)}>{lobbyTeamLabel(team, t)}</span>
-                        {winner?.kind === 'team' && winner.teamId === team.teamId ? (
-                          <TeamHeadingTrophyIcon icon='trophy' size={14} />
+                        {winner?.kind === 'team' ? (
+                          <SummaryResultMarker
+                            result={winner.teamId === team.teamId ? 'win' : 'loss'}
+                          />
                         ) : null}
+                        <TeamHeadingText title={lobbyTeamLabel(team, t)}>
+                          {lobbyTeamLabel(team, t)}
+                        </TeamHeadingText>
                       </TeamHeading>
                     ) : null}
                     <PlayersGrid>

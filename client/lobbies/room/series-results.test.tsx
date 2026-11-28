@@ -116,6 +116,13 @@ describe('SeriesResults', () => {
     expect(screen.getByTestId('series-results-state').textContent).toBe('Best of 3 · Final')
   })
 
+  test('reads the score out as its text', () => {
+    renderResults(SERIES)
+    expect(screen.getByRole('img', { name: '1 – 0' })).toBe(
+      screen.getByTestId('series-results-score'),
+    )
+  })
+
   test('marks nobody when the series ended early', () => {
     renderResults({ ...SERIES, outcome: { kind: 'unfinished' } })
     expect(screen.queryByTestId('series-results-side-1-result')).toBeNull()

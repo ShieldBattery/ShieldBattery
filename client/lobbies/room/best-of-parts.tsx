@@ -1,6 +1,7 @@
 import { TFunction } from 'i18next'
 import { useEffect } from 'react'
-import { LobbyBestOfJson } from '../../../common/lobbies/lobby-best-of'
+import { assertUnreachable } from '../../../common/assert-unreachable'
+import { getBestOfGameNumber, LobbyBestOfJson } from '../../../common/lobbies/lobby-best-of'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import { useAppDispatch, useAppSelector } from '../../redux-hooks'
 import { getBatchUserInfo } from '../../users/action-creators'
@@ -66,6 +67,30 @@ export function bestOfFormatLabel(
         defaultValue: 'Best of {{length}}',
         length,
       })
+}
+
+/**
+ * Words where a best-of series stands: the game it's on while it runs (e.g. "Game 4"), or how it
+ * ended ("Final", "Drawn" or "Ended early").
+ */
+export function bestOfStateLabel(
+  bestOf: Pick<LobbyBestOfJson, 'games' | 'outcome'>,
+  t: TFunction,
+): string {
+  switch (bestOf.outcome?.kind) {
+    case undefined:
+      return t('lobbies.room.series.gameNumber', 'Game {{number}}', {
+        number: getBestOfGameNumber(bestOf, bestOf.games.length),
+      })
+    case 'won':
+      return t('lobbies.seriesSetup.resultsFinal', 'Final')
+    case 'drawn':
+      return t('lobbies.seriesSetup.resultsDrawn', 'Drawn')
+    case 'unfinished':
+      return t('lobbies.seriesSetup.resultsEndedEarly', 'Ended early')
+    default:
+      return assertUnreachable(bestOf.outcome)
+  }
 }
 
 /** Heads a best-of series wherever the room shows it, e.g. "Grand Final · Best of 3". */

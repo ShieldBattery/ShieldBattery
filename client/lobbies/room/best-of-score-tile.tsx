@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import styled from 'styled-components'
+import styled, { css } from 'styled-components'
 import { ReconciledResult } from '../../../common/games/results'
 import {
   BestOfSideIndex,
@@ -9,19 +9,36 @@ import {
   LobbyBestOfJson,
 } from '../../../common/lobbies/lobby-best-of'
 import { SbUserId } from '../../../common/users/sb-user-id'
+import { PlayerResultMarker } from '../../games/result-chip'
+import { buttonReset } from '../../material/button-reset'
 import { EllipsizedText } from '../../material/ellipsized-text'
 import { Tooltip } from '../../material/tooltip'
 import { useAppSelector } from '../../redux-hooks'
 import { bodyMedium, labelSmall, singleLine, titleMedium } from '../../styles/typography'
 import { getBestOfSideResult } from './best-of-display'
 import { useUserNames } from './best-of-parts'
-import { BestOfSideResultMarker } from './lobby-scoreboard'
+import { getScoreEmphasis, ScoreEmphasis, scoreEmphasisStyle } from './series-score'
 
-/**
- * The best-of series' score at the start of the timeline, in the same frame as the game tiles but
- * not a button itself: it opens nothing.
- */
-const ScoreTile = styled.div`
+/** The frame of a timeline tile that opens something, shared by the score tile and the game tiles. */
+export const timelineTileButton = css`
+  ${buttonReset};
+
+  border-radius: 8px;
+  background-color: rgb(from var(--theme-container-low) r g b / 0.7);
+  backdrop-filter: blur(4px);
+  outline: 1px solid rgb(from var(--theme-on-surface) r g b / 0.08);
+  text-align: left;
+
+  &:hover,
+  &:focus-visible {
+    background-color: rgb(from var(--theme-container-low) r g b / 0.9);
+    outline-color: rgb(from var(--theme-on-surface) r g b / 0.2);
+  }
+`
+
+/** The best-of series' score at the start of the timeline, which opens the series' full results. */
+const ScoreTile = styled.button`
+  ${timelineTileButton};
   flex: 0 1 208px;
   min-width: 160px;
   padding: 8px 12px;
@@ -30,11 +47,6 @@ const ScoreTile = styled.div`
   flex-direction: column;
   justify-content: center;
   gap: 4px;
-
-  border-radius: 8px;
-  background-color: rgb(from var(--theme-container-low) r g b / 0.7);
-  backdrop-filter: blur(4px);
-  outline: 1px solid rgb(from var(--theme-on-surface) r g b / 0.08);
 `
 
 const ScoreRow = styled.div`
@@ -94,8 +106,9 @@ const ScoreSeatedLine = styled.div`
   color: var(--theme-on-surface-variant);
 `
 
-const ScoreValue = styled.span`
+const ScoreValue = styled.span<{ $emphasis: ScoreEmphasis }>`
   ${titleMedium};
+  ${props => scoreEmphasisStyle(props.$emphasis)};
   flex-shrink: 0;
   min-width: 2ch;
   font-variant-numeric: tabular-nums;
@@ -115,6 +128,7 @@ function BestOfScoreRow({
   name,
   seated,
   score,
+  emphasis,
   result,
 }: {
   side: ReadonlyArray<SbUserId>
@@ -122,6 +136,8 @@ function BestOfScoreRow({
   name: string | undefined
   seated: ReadonlyArray<SbUserId> | undefined
   score: number
+  /** How the side's number stands against the other side's. */
+  emphasis: ScoreEmphasis
   /** How the series ended for the side, once it has, to mark the side with. */
   result: ReconciledResult | undefined
 }) {
@@ -129,6 +145,8 @@ function BestOfScoreRow({
   // The seated members are always some of the side's, whose names this loads anyway.
   const names = useUserNames(side)
   const testId = `best-of-score-row-${sideIndex + 1}`
+  // Both sides of a series always have a result or lack one together, so their rows stay aligned.
+  const resultMarker = result !== undefined ? <PlayerResultMarker result={result} /> : null
 
   if (name !== undefined) {
     const seatedNames = seated
@@ -136,7 +154,7 @@ function BestOfScoreRow({
       : undefined
     return (
       <ScoreRow data-testid={testId}>
-        <BestOfSideResultMarker result={result} />
+        {resultMarker}
         <ScoreSideNamed>
           <ScoreSideTitle text={name} />
           {seatedNames ? (
@@ -145,14 +163,14 @@ function BestOfScoreRow({
             </ScoreSeatedLine>
           ) : null}
         </ScoreSideNamed>
-        <ScoreValue>{score}</ScoreValue>
+        <ScoreValue $emphasis={emphasis}>{score}</ScoreValue>
       </ScoreRow>
     )
   }
 
   return (
     <ScoreRow data-testid={testId}>
-      <BestOfSideResultMarker result={result} />
+      {resultMarker}
       <ScoreSideLabel text={names.join(', ')} tabIndex={-1}>
         <ScoreSideContent>
           <ScoreSideName>{names[0] ?? '…'}</ScoreSideName>
@@ -166,24 +184,43 @@ function BestOfScoreRow({
           ) : null}
         </ScoreSideContent>
       </ScoreSideLabel>
-      <ScoreValue>{score}</ScoreValue>
+      <ScoreValue $emphasis={emphasis}>{score}</ScoreValue>
     </ScoreRow>
   )
 }
 
 /**
  * The timeline's leading tile while it shows a best-of series: a row per side with the games it
- * has won. Once the series is won or drawn, its sides carry a result chip; while it runs, or when it
- * ended early, nothing marks either of them.
+ * has won, the side ahead set above the other. Once the series is won or drawn, its sides carry a
+ * result chip; while it runs, or when it ended early, nothing marks either of them. Clicking it
+ * opens the series' full results.
  */
-export function BestOfScoreTile({ bestOf }: { bestOf: LobbyBestOfJson }) {
+export function BestOfScoreTile({
+  bestOf,
+  onOpenResults,
+}: {
+  bestOf: LobbyBestOfJson
+  onOpenResults: () => void
+}) {
+  const { t } = useTranslation()
   const lobby = useAppSelector(s => s.lobby.info)
   const score = getBestOfScore(bestOf)
   // Only a running series has a next game for anyone to be seated for.
   const seatedSides = bestOf.outcome ? undefined : getBestOfSeatedSides(lobby, bestOf.sides)
 
   return (
-    <ScoreTile data-testid='best-of-score-tile'>
+    <ScoreTile
+      type='button'
+      aria-label={t('lobbies.room.bestOf.fullResultsWithScore', {
+        defaultValue: 'Full results, {{score}}',
+        score: t('lobbies.room.bestOf.score', {
+          defaultValue: '{{score1}} – {{score2}}',
+          score1: score[0],
+          score2: score[1],
+        }),
+      })}
+      onClick={onOpenResults}
+      data-testid='best-of-score-tile'>
       {([0, 1] as const).map(sideIndex => (
         <BestOfScoreRow
           key={sideIndex}
@@ -192,6 +229,7 @@ export function BestOfScoreTile({ bestOf }: { bestOf: LobbyBestOfJson }) {
           name={getBestOfSideName(bestOf, sideIndex)}
           seated={seatedSides?.[sideIndex]}
           score={score[sideIndex]}
+          emphasis={getScoreEmphasis(score, sideIndex)}
           result={getBestOfSideResult(bestOf, sideIndex)}
         />
       ))}

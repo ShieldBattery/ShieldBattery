@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import i18next from 'i18next'
 import { LazyMotion } from 'motion/react'
 import { initReactI18next } from 'react-i18next'
@@ -16,7 +16,6 @@ import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
 import createStore from '../../create-store'
 import { domMax } from '../../motion-features'
 import { BestOfScoreTile } from './best-of-score-tile'
-import { BestOfStandings } from './lobby-scoreboard'
 import { RoomMapBanner } from './room-map-banner'
 
 vi.mock('../../maps/action-creators', () => ({ batchGetMapInfo: () => () => {} }))
@@ -149,6 +148,9 @@ function renderBanner(
       </LazyMotion>
     </ReduxProvider>,
   )
+}
+
+function openAllGames() {
   fireEvent.click(screen.getByRole('button', { name: /All games/ }))
 }
 
@@ -162,77 +164,87 @@ const DUEL_SERIES: LobbyBestOfJson = {
   ],
 }
 
+/** The duel series' games, as the lobby finished them. */
+const DUEL_GAMES = [
+  finishedGame('g1', [[ALICE], [BOB]], [ALICE]),
+  finishedGame('g2', [[ALICE], [BOB]], []),
+]
+
 describe('RoomMapBanner games list', () => {
-  test('names a one against one game of a series winner first, each after its result chip', () => {
-    const series = [
-      finishedGame('g1', [[ALICE], [BOB]], [ALICE]),
-      finishedGame('g2', [[ALICE], [BOB]], []),
-    ]
-    renderBanner(makeStore(series, [DUEL_SERIES]))
-
-    const rows = screen.getAllByTestId('series-game-row')
-    // The series counts the game for Bob, whatever the game's own results say.
-    expect(readResults(within(rows[0]).getByTestId('series-game-result'))).toBe(
-      '[Win]dronebro[Loss]Pachi',
+  test('lists a series as one row that opens its full results, without its games', async () => {
+    const onOpenSeriesResults = vi.fn()
+    const ended: LobbyBestOfJson = { ...DUEL_SERIES, outcome: { kind: 'unfinished' } }
+    renderBanner(
+      makeStore([...DUEL_GAMES, finishedGame('g3', [[ALICE], [BOB]], [BOB])], [ended]),
+      onOpenSeriesResults,
     )
-    expect(within(rows[0]).getByText('02:05')).toBeTruthy()
-    // A game that didn't count keeps its wording and has no chip.
-    expect(readResults(within(rows[1]).getByTestId('series-game-result'))).toBe('Not counted')
-  })
+    openAllGames()
 
-  test('names the winning side of a team game of a series after a win chip', () => {
-    const bestOf: LobbyBestOfJson = {
-      id: 'teams',
-      length: 3,
-      sides: [
-        [ALICE, CAROL],
-        [BOB, DAVE],
-      ],
-      sideNames: ['Nexus Esports', null],
-      games: [
-        {
-          gameId: 'g1',
-          players: [
-            [ALICE, CAROL],
-            [BOB, DAVE],
-          ],
-          status: 'won',
-          winner: 0,
-        },
-      ],
-    }
-    const series = [
-      finishedGame(
-        'g1',
-        [
-          [ALICE, CAROL],
-          [BOB, DAVE],
-        ],
-        [ALICE, CAROL],
-      ),
-    ]
-    renderBanner(makeStore(series, [bestOf]))
+    const row = screen.getByTestId('series-best-of-row')
+    expect(row.textContent).toContain('Series · Best of 3')
+    expect(row.textContent).toContain('Pachi vs dronebro · Ended early')
+    expect(row.querySelector('[role=img]')?.getAttribute('aria-label')).toBe('0 – 1')
+    // Only the game played outside the series has a row of its own.
+    expect(screen.getAllByTestId('series-game-row')).toHaveLength(1)
+    // A lobby that has played a series has no standings of its own to show.
+    expect(screen.queryByText('Standings')).toBeNull()
 
-    expect(readResults(screen.getByTestId('series-game-result'))).toBe('[Win]Nexus Esports')
+    fireEvent.click(row)
+    expect(onOpenSeriesResults).toHaveBeenCalledWith('duel')
+    await waitFor(() => expect(screen.queryByTestId('series-best-of-row')).toBeNull())
   })
 
   test('names the winner of a plain one against one game first', () => {
     renderBanner(makeStore([finishedGame('g1', [[ALICE], [BOB]], [BOB])], []))
+    openAllGames()
 
+    expect(screen.getByText('Standings')).toBeTruthy()
     expect(readResults(screen.getByTestId('series-game-result'))).toBe('[Win]dronebro[Loss]Pachi')
   })
 
-  test('opens the full results of a series from its heading and closes the list', async () => {
+  test('says a plain game is waiting for its results until it has them', () => {
+    const { result: _, ...waiting } = finishedGame('g1', [[ALICE], [BOB]], [])
+    renderBanner(makeStore([waiting], []))
+    openAllGames()
+
+    expect(readResults(screen.getByTestId('series-game-result'))).toBe('Waiting for results')
+  })
+
+  test('offers no list that would hold only the series the timeline shows', () => {
     const onOpenSeriesResults = vi.fn()
-    renderBanner(
-      makeStore([finishedGame('g1', [[ALICE], [BOB]], [BOB])], [DUEL_SERIES]),
-      onOpenSeriesResults,
-    )
+    renderBanner(makeStore(DUEL_GAMES, [DUEL_SERIES]), onOpenSeriesResults)
 
-    fireEvent.click(screen.getByText('Full results'))
-
+    expect(screen.queryByRole('button', { name: /All games/ })).toBeNull()
+    fireEvent.click(screen.getByTestId('timeline-full-results-button'))
     expect(onOpenSeriesResults).toHaveBeenCalledWith('duel')
-    await waitFor(() => expect(screen.queryByText('Full results')).toBeNull())
+  })
+
+  test('opens the full results of the series it shows from the score tile', () => {
+    const onOpenSeriesResults = vi.fn()
+    renderBanner(makeStore(DUEL_GAMES, [DUEL_SERIES]), onOpenSeriesResults)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Full results, 0 – 1' }))
+    expect(onOpenSeriesResults).toHaveBeenCalledWith('duel')
+  })
+
+  test("opens a shown series' full results from the earlier-games chip", () => {
+    const onOpenSeriesResults = vi.fn()
+    // The strip measures no width here, so the score tile leaves no room for any game tile.
+    renderBanner(makeStore(DUEL_GAMES, [DUEL_SERIES]), onOpenSeriesResults)
+
+    const chip = screen.getByTestId('timeline-overflow-chip')
+    expect(chip.getAttribute('aria-haspopup')).toBeNull()
+    fireEvent.click(chip)
+    expect(onOpenSeriesResults).toHaveBeenCalledWith('duel')
+  })
+
+  test('opens the list from the earlier-games chip of a lobby with no series up', () => {
+    renderBanner(makeStore(DUEL_GAMES, []))
+
+    const chip = screen.getByTestId('timeline-overflow-chip')
+    fireEvent.click(chip)
+    expect(chip.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getAllByTestId('series-game-row')).toHaveLength(2)
   })
 })
 
@@ -263,27 +275,12 @@ describe('series result chips', () => {
     render(
       <ReduxProvider store={makeStore([], [bestOf])}>
         <LazyMotion features={domMax}>
-          <BestOfScoreTile bestOf={bestOf} />
+          <BestOfScoreTile bestOf={bestOf} onOpenResults={() => {}} />
         </LazyMotion>
       </ReduxProvider>,
     )
 
     expect(chipsOf('best-of-score-row-1')).toEqual(first)
     expect(chipsOf('best-of-score-row-2')).toEqual(second)
-  })
-
-  test.each([
-    ['running', DUEL_SERIES, 0],
-    ['ended early', ENDED_EARLY, 0],
-    ['won', SERIES_WON, 2],
-    ['drawn', DRAWN, 2],
-  ])('the standings of a series that is %s', (_name, bestOf, chipCount) => {
-    const { container } = render(
-      <ReduxProvider store={makeStore([], [bestOf])}>
-        <BestOfStandings bestOf={bestOf} />
-      </ReduxProvider>,
-    )
-
-    expect(container.querySelectorAll('[role=img]')).toHaveLength(chipCount)
   })
 })
