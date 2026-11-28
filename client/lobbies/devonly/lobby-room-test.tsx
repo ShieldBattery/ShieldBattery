@@ -916,7 +916,7 @@ function seedScenario(dispatch: LobbyTestDispatch, scenario: ScenarioId) {
       },
     })
     sendMockChat(dispatch, SUNN0, 'yo. one game then I gotta sleep')
-    // Two shuffles by the host, which show up as chat messages and in the host's readout.
+    // Two shuffles by the host, which show up as chat messages.
     for (const shuffleCount of [1, 2]) {
       dispatch({
         type: '@lobbies/updateTeamsShuffled',
