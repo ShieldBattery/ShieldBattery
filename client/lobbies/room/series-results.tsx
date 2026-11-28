@@ -1,4 +1,6 @@
 import { TFunction } from 'i18next'
+import { useReducedMotion } from 'motion/react'
+import * as m from 'motion/react-m'
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled, { css } from 'styled-components'
@@ -12,6 +14,7 @@ import {
   BestOfSideIndex,
   getBestOfScore,
   getBestOfSideName,
+  getBestOfWinsNeeded,
   LobbyBestOfJson,
 } from '../../../common/lobbies/lobby-best-of'
 import { LobbySeriesGameJson } from '../../../common/lobbies/lobby-network'
@@ -19,19 +22,22 @@ import { SbUserId } from '../../../common/users/sb-user-id'
 import { PlayerResultChip } from '../../games/result-chip'
 import { MaterialIcon } from '../../icons/material/material-icon'
 import { batchGetMapInfo } from '../../maps/action-creators'
+import { MapInfoImage } from '../../maps/map-image'
 import { IconButton } from '../../material/button'
 import { EllipsizedText } from '../../material/ellipsized-text'
 import { Tooltip } from '../../material/tooltip'
 import { useAppDispatch, useAppSelector } from '../../redux-hooks'
 import {
+  bodyLarge,
   bodyMedium,
   bodySmall,
   headlineLarge,
+  headlineMedium,
   labelLarge,
   labelMedium,
   labelSmall,
-  titleLarge,
   titleMedium,
+  titleSmall,
 } from '../../styles/typography'
 import { RaceIcon } from '../race-icon'
 import { getBestOfSideResult } from './best-of-display'
@@ -57,9 +63,12 @@ const CARD_COMPACT_BELOW_PX = 440
 /** Below this width the score card lists each member's results under their name. */
 const ROSTER_STACKS_BELOW_PX = 560
 /** The narrowest a result chip is. */
-const CHIP_WIDTH_PX = 18
+const CHIP_WIDTH_PX = 20
 /** Below this width a game row gives up the spacer that keeps its centre cell on the page's axis. */
 const GAME_ROW_COMPACT_BELOW_PX = 720
+
+/** The most wins a side can need for its progress to still be drawn as one pip per win. */
+const MAX_PIPS = 7
 
 /** Which way a half of the sheet runs: side 1's half hugs the centre from the left, side 2's from the right. */
 type Half = 'start' | 'end'
@@ -74,9 +83,12 @@ const Root = styled.div`
   gap: 24px;
 `
 
-const ScoreCard = styled.div`
+const ScoreCard = styled.div<{ $hasMap: boolean }>`
   container: series-results-card / inline-size;
-  padding: 24px 24px 28px;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  padding: 32px 24px 36px;
 
   display: flex;
   flex-direction: column;
@@ -84,7 +96,7 @@ const ScoreCard = styled.div`
 
   border: 1px solid var(--theme-outline-variant);
   border-radius: 8px;
-  background-color: var(--theme-container-low);
+  ${props => (props.$hasMap ? '' : 'background-color: var(--theme-container-low);')}
 
   @container series-results-sheet (width < ${CARD_COMPACT_BELOW_PX + 48}px) {
     padding: 16px;
@@ -93,6 +105,7 @@ const ScoreCard = styled.div`
 
 /** Stretches its lines and centres their text, so a title too long for the card ellipsizes. */
 const CardHead = styled.div`
+  position: relative;
   min-width: 0;
 
   display: flex;
@@ -106,26 +119,64 @@ const SeriesTitle = styled(EllipsizedText)`
   ${titleMedium};
 `
 
-/** The series' format and where it stands, as an overline above its title. */
-const StateLine = styled.div`
+const overline = css`
   ${labelSmall};
   color: var(--theme-on-surface-variant);
   text-transform: uppercase;
   letter-spacing: 0.08em;
 `
 
+/** The series' format and where it stands, as an overline above its title. */
+const StateLine = styled.div`
+  ${overline};
+`
+
+/** The map of the series' featured game, zoomed past the card so the crop reads as terrain. */
+const Backdrop = styled.div`
+  position: absolute;
+  inset: 0;
+
+  filter: saturate(0.6) brightness(0.65) contrast(1.1);
+  transform: scale(1.3);
+`
+
+const TintLayer = styled.div`
+  position: absolute;
+  inset: 0;
+
+  background-color: var(--theme-primary);
+  mix-blend-mode: color;
+  opacity: 0.4;
+`
+
+const Scrim = styled.div`
+  position: absolute;
+  inset: 0;
+
+  background: radial-gradient(
+    ellipse at center,
+    rgb(from var(--theme-surface) r g b / 0.78) 0%,
+    rgb(from var(--theme-surface) r g b / 0.5) 100%
+  );
+`
+
 /**
  * The two sides around the score, and each side's roster under its name. The score's column is the
  * page's centre axis, which the games below share.
  */
-const Matchup = styled.div<{ $hasRosters: boolean }>`
+const Matchup = styled.div<{ $hasPips: boolean; $hasRosters: boolean }>`
+  position: relative;
+
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   grid-template-areas: ${props =>
-    props.$hasRosters ? `'side1 score side2' 'roster1 . roster2'` : `'side1 score side2'`};
+    [
+      `'side1 score side2'`,
+      props.$hasPips ? `'pips1 score pips2'` : '',
+      props.$hasRosters ? `'roster1 . roster2'` : '',
+    ].join(' ')};
   align-items: center;
-  column-gap: 24px;
-  row-gap: 16px;
+  column-gap: 32px;
 
   @container series-results-card (width < ${CARD_COMPACT_BELOW_PX}px) {
     column-gap: 12px;
@@ -152,10 +203,11 @@ const SideName = styled.div<{ $half: Half }>`
   max-width: 100%;
 `
 
-const SideNameText = styled(EllipsizedText)`
-  ${titleLarge};
+const SideNameText = styled(EllipsizedText)<{ $lost: boolean }>`
+  ${headlineMedium};
   flex: 0 1 auto;
   min-width: 0;
+  ${props => (props.$lost ? 'color: rgb(from var(--theme-on-surface) r g b / 0.64);' : '')}
 
   @container series-results-card (width < ${CARD_COMPACT_BELOW_PX}px) {
     ${titleMedium};
@@ -165,8 +217,8 @@ const SideNameText = styled(EllipsizedText)`
 /** How the series ended for a side, sized to sit beside the side's name. */
 const SideResultChip = styled(PlayerResultChip)`
   ${labelMedium};
-  min-width: 22px;
-  height: 22px;
+  min-width: 24px;
+  height: 24px;
   padding: 0 4px;
   margin: 0;
 
@@ -176,13 +228,42 @@ const SideResultChip = styled(PlayerResultChip)`
 
 const Score = styled(SeriesScore)`
   ${headlineLarge};
-  font-size: 56px;
-  line-height: 64px;
+  font-size: 88px;
+  line-height: 88px;
   grid-area: score;
-  gap: 12px;
+  gap: 16px;
 
   @container series-results-card (width < ${CARD_COMPACT_BELOW_PX}px) {
     ${headlineLarge};
+    font-size: 48px;
+    line-height: 52px;
+  }
+`
+
+/**
+ * A side's progress toward taking the series, one bar per win it needs. It fills from the centre
+ * axis outward and hugs the axis like the side's name.
+ */
+const PipTrack = styled.div<{ $half: Half }>`
+  grid-area: ${props => (props.$half === 'start' ? 'pips1' : 'pips2')};
+  margin-top: 8px;
+
+  display: flex;
+  flex-direction: ${props => (props.$half === 'start' ? 'row-reverse' : 'row')};
+  gap: 4px;
+
+  justify-self: ${props => (props.$half === 'start' ? 'end' : 'start')};
+`
+
+const Pip = styled.span<{ $filled: boolean }>`
+  width: 24px;
+  height: 4px;
+  border-radius: 2px;
+  background: ${props =>
+    props.$filled ? 'var(--theme-on-surface)' : 'rgb(from var(--theme-on-surface) r g b / 0.16)'};
+
+  @container series-results-card (width < ${CARD_COMPACT_BELOW_PX}px) {
+    width: 12px;
   }
 `
 
@@ -193,6 +274,7 @@ const Score = styled(SeriesScore)`
 const Roster = styled.div<{ $half: Half }>`
   grid-area: ${props => (props.$half === 'start' ? 'roster1' : 'roster2')};
   align-self: start;
+  margin-top: 20px;
   min-width: 0;
 
   display: grid;
@@ -219,7 +301,7 @@ const MemberRow = styled.div`
 `
 
 const MemberName = styled(EllipsizedText)<{ $half: Half }>`
-  ${bodyMedium};
+  ${bodyLarge};
   grid-row: 1;
   grid-column: ${props => (props.$half === 'start' ? 1 : 2)};
   min-width: 0;
@@ -276,8 +358,11 @@ const StripNote = styled.span`
  * enough for the widest one-letter label, so a column of chips keeps the names beside it lined up.
  */
 const ResultChip = styled(PlayerResultChip)`
+  ${labelMedium};
   min-width: ${CHIP_WIDTH_PX}px;
+  height: ${CHIP_WIDTH_PX}px;
   margin: 0;
+  font-weight: 700;
 `
 
 const GamesSection = styled.div`
@@ -296,6 +381,7 @@ const GameRows = styled.div`
 
   display: flex;
   flex-direction: column;
+  gap: 8px;
 `
 
 const NoGames = styled.div`
@@ -309,26 +395,80 @@ const NoGames = styled.div`
  * players and the game's actions. A spacer as wide as the actions leads the row, so the centre cell
  * stays on the same axis as the score above.
  */
-const GameRowRoot = styled.div`
-  min-height: 56px;
-  padding-block: 8px;
+const GameRowRoot = styled(m.div)<{ $playing?: boolean }>`
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  min-height: 72px;
+  padding: 8px 16px;
 
   display: grid;
-  grid-template-columns: 72px minmax(0, 1fr) minmax(128px, 176px) minmax(0, 1fr) 72px;
+  grid-template-columns: 64px minmax(0, 1fr) 232px minmax(0, 1fr) 64px;
   grid-template-areas: '. side1 centre side2 actions';
   align-items: center;
   column-gap: 16px;
 
-  & + & {
-    border-top: 1px solid var(--theme-outline-variant);
-  }
+  border-radius: 8px;
+  background-color: var(--theme-container-low);
+  ${props =>
+    props.$playing
+      ? 'outline: 1px solid rgb(from var(--theme-primary) r g b / 0.6); outline-offset: -1px;'
+      : ''}
 
   @container series-results-games (width < ${GAME_ROW_COMPACT_BELOW_PX}px) {
-    grid-template-columns: minmax(0, 1fr) minmax(80px, 112px) minmax(0, 1fr) 32px;
+    grid-template-columns: minmax(0, 1fr) minmax(96px, 128px) minmax(0, 1fr) 32px;
     grid-template-areas: 'side1 centre side2 actions';
     column-gap: 8px;
   }
 `
+
+/** The map's terrain behind a game's centre cell, fading into the row on both sides. */
+const MapBand = styled.div<{ $dimmed: boolean; $tall: boolean }>`
+  position: absolute;
+  ${props =>
+    props.$tall
+      ? 'top: 50%; height: 72px; transform: translate(-50%, -50%);'
+      : 'top: 0; bottom: 0; transform: translateX(-50%);'}
+  left: 50%;
+  z-index: -1;
+  width: 420px;
+
+  filter: ${props =>
+    props.$dimmed ? 'grayscale(1) brightness(0.4)' : 'saturate(0.7) brightness(0.5)'};
+  /* The fades apply to the image and its tint together. A tall row's band is a strip, so it fades vertically too. */
+  mask-image: ${props =>
+    props.$tall
+      ? 'linear-gradient(90deg, transparent 0%, #000 30%, #000 70%, transparent 100%), linear-gradient(180deg, transparent 0%, #000 25%, #000 75%, transparent 100%)'
+      : 'linear-gradient(90deg, transparent 0%, #000 30%, #000 70%, transparent 100%)'};
+  mask-composite: intersect;
+  pointer-events: none;
+
+  @container series-results-games (width < ${GAME_ROW_COMPACT_BELOW_PX}px) {
+    width: 240px;
+  }
+`
+
+/** Pulls the band's terrain toward the theme's colour, like the score card's. */
+const BandTint = styled.div`
+  position: absolute;
+  inset: 0;
+
+  background-color: var(--theme-primary);
+  mix-blend-mode: color;
+  opacity: 0.4;
+`
+
+/** Fades and lifts a row in once as it mounts; a row at rest under reduced motion. */
+function useRowEntrance(index: number) {
+  const reducedMotion = useReducedMotion()
+  return reducedMotion
+    ? { initial: false as const }
+    : {
+        initial: { opacity: 0, y: 6 },
+        animate: { opacity: 1, y: 0 },
+        transition: { duration: 0.2, delay: Math.min(index, 8) * 0.03 },
+      }
+}
 
 const dimmed = css`
   opacity: 0.56;
@@ -348,7 +488,7 @@ const GamePlayers = styled.div<{ $half: Half; $dimmed?: boolean }>`
 
 const PlayerLine = styled.div<{ $half: Half }>`
   max-width: 100%;
-  height: 20px;
+  height: 24px;
 
   display: flex;
   flex-direction: ${props => (props.$half === 'start' ? 'row-reverse' : 'row')};
@@ -356,14 +496,24 @@ const PlayerLine = styled.div<{ $half: Half }>`
   gap: 6px;
 `
 
-const PlayerName = styled(EllipsizedText)`
-  ${bodyMedium};
+const PlayerName = styled(EllipsizedText)<{ $result?: ReconciledResult }>`
+  ${bodyLarge};
   flex: 0 1 auto;
   min-width: 0;
+  ${props => {
+    switch (props.$result) {
+      case 'win':
+        return 'color: var(--theme-on-surface); font-weight: 600;'
+      case 'loss':
+        return 'color: rgb(from var(--theme-on-surface) r g b / 0.64);'
+      default:
+        return ''
+    }
+  }}
 `
 
 const ComputerName = styled.span`
-  ${bodyMedium};
+  ${bodyLarge};
   flex-shrink: 0;
   white-space: nowrap;
   color: var(--theme-on-surface-variant);
@@ -396,17 +546,18 @@ const GameCentre = styled.div<{ $dimmed?: boolean }>`
   align-items: center;
 
   text-align: center;
+  text-shadow: 0 1px 2px rgb(from var(--theme-surface) r g b / 0.8);
 
   ${props => (props.$dimmed ? dimmed : '')}
 `
 
 const GameNumber = styled.div`
-  ${labelLarge};
+  ${overline};
   white-space: nowrap;
 `
 
 const GameMapName = styled(EllipsizedText)`
-  ${bodyMedium};
+  ${titleSmall};
   max-width: 100%;
 `
 
@@ -422,8 +573,9 @@ const GameMeta = styled.div`
   color: var(--theme-on-surface-variant);
 `
 
-const GameMetaPart = styled.span`
+const GameMetaPart = styled.span<{ $primary?: boolean }>`
   white-space: nowrap;
+  ${props => (props.$primary ? 'color: var(--theme-primary);' : '')}
 `
 
 const GameActions = styled.div`
@@ -436,12 +588,13 @@ const GameActions = styled.div`
 
   @container series-results-games (width < ${GAME_ROW_COMPACT_BELOW_PX}px) {
     flex-direction: column;
+    gap: 0;
   }
 `
 
 const GameAction = styled(IconButton)`
-  width: 32px;
-  min-height: 32px;
+  width: 28px;
+  min-height: 28px;
   padding: 0;
   flex-shrink: 0;
 
@@ -483,9 +636,10 @@ function SideHeading({ bestOf, side }: { bestOf: LobbyBestOfJson; side: BestOfSi
   const { t } = useTranslation()
   const label = useBestOfSideLabel(bestOf.sides[side], getBestOfSideName(bestOf, side))
   const result = getBestOfSideResult(bestOf, side)
+  const decided = bestOf.outcome?.kind === 'won'
   return (
     <SideName $half={halfOf(side)} data-testid={`series-results-side-${side + 1}`}>
-      <SideNameText text={label} />
+      <SideNameText text={label} $lost={decided && result === 'loss'} />
       {result ? (
         <SideResultChip
           $result={result}
@@ -496,6 +650,41 @@ function SideHeading({ bestOf, side }: { bestOf: LobbyBestOfJson; side: BestOfSi
         </SideResultChip>
       ) : null}
     </SideName>
+  )
+}
+
+/** How many pips each side's track has, or undefined when the series shows none. */
+function getPipCount(bestOf: LobbyBestOfJson): number | undefined {
+  if (bestOf.length === undefined || bestOf.playAll) {
+    return undefined
+  }
+  const winsNeeded = getBestOfWinsNeeded(bestOf.length)
+  return winsNeeded <= MAX_PIPS ? winsNeeded : undefined
+}
+
+/** A side's progress toward the wins it needs, or nothing when the series has no such count. */
+function SidePips({
+  bestOf,
+  score,
+  side,
+}: {
+  bestOf: LobbyBestOfJson
+  score: readonly [number, number]
+  side: BestOfSideIndex
+}) {
+  const winsNeeded = getPipCount(bestOf)
+  if (winsNeeded === undefined) {
+    return null
+  }
+  return (
+    <PipTrack
+      $half={halfOf(side)}
+      aria-hidden={true}
+      data-testid={`series-results-pips-${side + 1}`}>
+      {Array.from({ length: winsNeeded }, (_, i) => (
+        <Pip key={i} $filled={i < score[side]} />
+      ))}
+    </PipTrack>
   )
 }
 
@@ -589,7 +778,7 @@ function GamePlayerLine({
       {result ? <ResultMark result={result} /> : <ChipSpace />}
       {player.race ? <PlayerRace race={player.race} /> : <RaceSpace />}
       {player.kind === 'human' ? (
-        <PlayerName text={names.get(player.userId) ?? '…'} />
+        <PlayerName text={names.get(player.userId) ?? '…'} $result={result} />
       ) : (
         <ComputerName>{t('game.playerName.computer', 'Computer')}</ComputerName>
       )}
@@ -599,11 +788,13 @@ function GamePlayerLine({
 
 function GameRow({
   row,
+  index,
   names,
   onWatchReplay,
   onViewGameSummary,
 }: {
   row: Extract<SeriesResultsRow, { kind: 'game' }>
+  index: number
   names: ReadonlyMap<SbUserId, string>
   onWatchReplay: (gameId: string) => void
   onViewGameSummary: (gameId: string) => void
@@ -611,7 +802,8 @@ function GameRow({
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
   const { mapId } = row
-  const mapName = useAppSelector(s => (mapId ? s.maps.byId.get(mapId)?.name : undefined))
+  const map = useAppSelector(s => (mapId ? s.maps.byId.get(mapId) : undefined))
+  const entrance = useRowEntrance(index)
 
   // A series' earlier games can be on maps nothing else on the page has any reason to have loaded.
   useEffect(() => {
@@ -622,31 +814,43 @@ function GameRow({
 
   const { status } = row
   const isNotCounted = status.kind === 'notCounted'
-  const meta: string[] = []
+  const meta: Array<{ text: string; primary?: boolean }> = []
   if (row.durationMs !== undefined) {
-    meta.push(getGameDurationString(row.durationMs))
+    meta.push({ text: getGameDurationString(row.durationMs) })
   }
   switch (status.kind) {
     case 'won':
       if (status.setByHost) {
-        meta.push(t('lobbies.room.bestOf.setByHost', 'Set by host'))
+        meta.push({ text: t('lobbies.room.bestOf.setByHost', 'Set by host') })
       }
       break
     case 'notCounted':
-      meta.push(t('lobbies.room.bestOf.notCounted', 'Not counted'))
+      meta.push({ text: t('lobbies.room.bestOf.notCounted', 'Not counted') })
       break
     case 'waiting':
-      meta.push(t('lobbies.room.series.waitingForResults', 'Waiting for results'))
+      meta.push({ text: t('lobbies.room.series.waitingForResults', 'Waiting for results') })
       break
     case 'playing':
-      meta.push(t('lobbies.room.series.playing', 'Playing'))
+      meta.push({ text: t('lobbies.room.series.playing', 'Playing'), primary: true })
       break
     default:
       status satisfies never
   }
 
   return (
-    <GameRowRoot data-testid={`series-results-game-${row.gameId}`}>
+    <GameRowRoot
+      {...entrance}
+      $playing={status.kind === 'playing'}
+      data-testid={`series-results-game-${row.gameId}`}>
+      {map ? (
+        <MapBand
+          $dimmed={isNotCounted}
+          $tall={row.players.some(side => side.length >= 3)}
+          aria-hidden={true}>
+          <MapInfoImage map={map} size={512} altText='' loading='lazy' noImageElem={null} />
+          <BandTint />
+        </MapBand>
+      ) : null}
       {([0, 1] as const).map(side => {
         const half = halfOf(side)
         let result: ReconciledResult | undefined
@@ -672,12 +876,14 @@ function GameRow({
           {t('lobbies.room.series.gameNumber', 'Game {{number}}', { number: row.gameNumber })}
         </GameNumber>
         {row.hasRecord ? (
-          <GameMapName text={mapName ?? t('lobbies.room.series.unknownMap', 'unknown map')} />
+          <GameMapName text={map?.name ?? t('lobbies.room.series.unknownMap', 'unknown map')} />
         ) : null}
         {meta.length ? (
           <GameMeta>
             {meta.map((part, i) => (
-              <GameMetaPart key={i}>{i < meta.length - 1 ? `${part} ·` : part}</GameMetaPart>
+              <GameMetaPart key={i} $primary={part.primary}>
+                {i < meta.length - 1 ? `${part.text} ·` : part.text}
+              </GameMetaPart>
             ))}
           </GameMeta>
         ) : null}
@@ -706,10 +912,17 @@ function GameRow({
   )
 }
 
-function AddedResultRow({ row }: { row: Extract<SeriesResultsRow, { kind: 'addedResult' }> }) {
+function AddedResultRow({
+  row,
+  index,
+}: {
+  row: Extract<SeriesResultsRow, { kind: 'addedResult' }>
+  index: number
+}) {
   const { t } = useTranslation()
+  const entrance = useRowEntrance(index)
   return (
-    <GameRowRoot data-testid={`series-results-added-${row.resultId}`}>
+    <GameRowRoot {...entrance} data-testid={`series-results-added-${row.resultId}`}>
       {([0, 1] as const).map(side => (
         <AddedResultSide key={side} $half={halfOf(side)}>
           <ResultMark result={row.winner === side ? 'win' : 'loss'} />
@@ -725,6 +938,13 @@ function AddedResultRow({ row }: { row: Extract<SeriesResultsRow, { kind: 'added
       </GameCentre>
     </GameRowRoot>
   )
+}
+
+/** The map the score card shows: the game being played's, else the latest game with a map. */
+function getFeaturedMapId(rows: ReadonlyArray<SeriesResultsRow>) {
+  const gameRows = rows.filter(row => row.kind === 'game')
+  const playing = gameRows.find(row => row.status.kind === 'playing' && row.mapId)
+  return playing?.mapId ?? gameRows.findLast(row => row.mapId)?.mapId
 }
 
 export interface SeriesResultsProps {
@@ -769,20 +989,36 @@ export function SeriesResults({
       ),
     ]),
   )
+  const featuredMapId = getFeaturedMapId(rows)
+  const featuredMap = useAppSelector(s =>
+    featuredMapId ? s.maps.byId.get(featuredMapId) : undefined,
+  )
+  const hasPips = getPipCount(bestOf) !== undefined
   const userNames = useUserNames(userIds)
   const names = new Map(userIds.map((userId, i) => [userId, userNames[i]]))
 
   return (
     <Root data-testid='series-results'>
-      <ScoreCard>
+      <ScoreCard $hasMap={featuredMap !== undefined}>
+        {featuredMap ? (
+          <>
+            <Backdrop aria-hidden={true}>
+              <MapInfoImage map={featuredMap} size={512} altText='' noImageElem={null} />
+            </Backdrop>
+            <TintLayer aria-hidden={true} />
+            <Scrim aria-hidden={true} />
+          </>
+        ) : null}
         <CardHead>
           <StateLine data-testid='series-results-state'>{seriesStateLine(bestOf, t)}</StateLine>
           <SeriesTitle text={bestOf.title ?? t('lobbies.seriesSetup.title', 'Series')} />
         </CardHead>
-        <Matchup $hasRosters={showRosters[0] || showRosters[1]}>
+        <Matchup $hasPips={hasPips} $hasRosters={showRosters[0] || showRosters[1]}>
           <SideHeading bestOf={bestOf} side={0} />
           <Score score={score} testId='series-results-score' />
           <SideHeading bestOf={bestOf} side={1} />
+          <SidePips bestOf={bestOf} score={score} side={0} />
+          <SidePips bestOf={bestOf} score={score} side={1} />
           {([0, 1] as const).map(side =>
             showRosters[side] ? (
               <SideRoster key={side} roster={rosters[side]} side={side} names={names} />
@@ -795,17 +1031,18 @@ export function SeriesResults({
         <GamesHeader>{t('lobbies.room.series.gamesLabel', 'Games')}</GamesHeader>
         <GameRows>
           {rows.length ? (
-            rows.map(row =>
+            rows.map((row, index) =>
               row.kind === 'game' ? (
                 <GameRow
                   key={row.key}
                   row={row}
+                  index={index}
                   names={names}
                   onWatchReplay={onWatchReplay}
                   onViewGameSummary={onViewGameSummary}
                 />
               ) : (
-                <AddedResultRow key={row.key} row={row} />
+                <AddedResultRow key={row.key} row={row} index={index} />
               ),
             )
           ) : (
