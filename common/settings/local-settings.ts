@@ -396,8 +396,10 @@ export interface LocalSettings extends ShieldBatteryAppSettings {
    * licenses tied to an online session reach the game (such as the HD license PC bangs provide).
    * Each launch has Battle.net start StarCraft, stops that copy before it signs in, and launches
    * ShieldBattery's copy with the token Battle.net left for it. Needs Battle.net installed, running
-   * or able to start, and signed in, and no other copy of StarCraft running; when any of that
-   * fails, the game launches as usual.
+   * or able to start, and signed in; when any of that fails, the game launches as usual. Battle.net
+   * only launches StarCraft while no other copy of it is running, so each launch closes every
+   * running copy first, and replays never stay open alongside other games (see
+   * {@link keepsReplaysAlongsideGames}).
    */
   launchThroughBattleNet: boolean
   /**
@@ -410,7 +412,8 @@ export interface LocalSettings extends ShieldBatteryAppSettings {
    * Whether replays keep running when another game launches, so replays can run alongside each
    * other and alongside a game the user takes part in. Off by default since running several game
    * processes at once is taxing on the machine. When off, only one game runs at a time, and a
-   * replay can't be started while a game the user takes part in is running.
+   * replay can't be started while a game the user takes part in is running. Has no effect while
+   * {@link launchThroughBattleNet} is on; read it through {@link keepsReplaysAlongsideGames}.
    */
   keepReplaysAlongsideGames: boolean
 
@@ -427,6 +430,19 @@ export interface LocalSettings extends ShieldBatteryAppSettings {
   // be turned on by running a dev client.
   visualizeNetworkStalls?: boolean
   disableHd?: boolean
+}
+
+/**
+ * Returns whether replays stay open alongside other games. Launching through Battle.net rules it
+ * out whatever {@link LocalSettings.keepReplaysAlongsideGames} says, since Battle.net only launches
+ * StarCraft while no other copy of it is running.
+ */
+export function keepsReplaysAlongsideGames(
+  settings: Readonly<
+    Partial<Pick<LocalSettings, 'keepReplaysAlongsideGames' | 'launchThroughBattleNet'>>
+  >,
+): boolean {
+  return !!settings.keepReplaysAlongsideGames && !settings.launchThroughBattleNet
 }
 
 export interface ScrSettings {

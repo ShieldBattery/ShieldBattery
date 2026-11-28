@@ -5,6 +5,7 @@ import { GameReplayInfo } from '../../common/games/games'
 import { ReplaySaveOrganize, TypedIpcRenderer } from '../../common/ipc'
 import { SlotType } from '../../common/lobbies/slot'
 import { filterColorCodes } from '../../common/maps'
+import { keepsReplaysAlongsideGames } from '../../common/settings/local-settings'
 import { SbUser, SelfUserJson } from '../../common/users/sb-user'
 import { makeSbUserId, SbUserId } from '../../common/users/sb-user-id'
 import { isInParticipatingGame } from '../active-game/game-client-reducer'
@@ -85,18 +86,24 @@ export function startReplay({
 }): ThunkAction {
   return healthChecked((dispatch, getState) => {
     const { gameClient, settings } = getState()
-    if (isInParticipatingGame(gameClient) && !settings.local.keepReplaysAlongsideGames) {
-      // Only one game runs at a time with this setting off, and a replay never closes a game the
-      // user takes part in.
+    if (isInParticipatingGame(gameClient) && !keepsReplaysAlongsideGames(settings.local)) {
+      // Only one game runs at a time unless replays are kept alongside other games, and a replay
+      // never closes a game the user takes part in.
       dispatch(
         openSimpleDialog(
           i18n.t('replays.loading.inGameTitle', "Can't start replay"),
-          i18n.t(
-            'replays.loading.inGameBody',
-            "Replays can't be started while you're in a game. To watch replays while other " +
-              'games run, turn on "Allow replays to run alongside other games" in the ' +
-              'StarCraft game settings.',
-          ),
+          settings.local.launchThroughBattleNet
+            ? i18n.t(
+                'replays.loading.inGameBattleNetBody',
+                "Replays can't be started while you're in a game, because games that launch " +
+                  'through Battle.net can only run one copy of StarCraft at a time.',
+              )
+            : i18n.t(
+                'replays.loading.inGameBody',
+                "Replays can't be started while you're in a game. To watch replays while other " +
+                  'games run, turn on "Allow replays to run alongside other games" in the ' +
+                  'StarCraft game settings.',
+              ),
         ),
       )
       return

@@ -1,4 +1,12 @@
 {
+  "activeGame": {
+    "battleNetLaunchFailed": {
+      "failed": "无法启动 Battle.net，游戏未通过 Battle.net 启动。",
+      "notFound": "未找到 Battle.net 客户端，游戏未通过 Battle.net 启动。请在“设置 › 星际争霸”中选择它的位置。",
+      "starcraftRunning": "无法关闭另一个正在运行的星际争霸，游戏未通过 Battle.net 启动。请将其关闭后重试。",
+      "timedOut": "Battle.net 未能及时启动游戏，游戏未通过 Battle.net 启动。请确认 Battle.net 已登录并已更新到最新版本。"
+    }
+  },
   "admin": {
     "news": {
       "action": {
@@ -2670,6 +2678,7 @@
     "loading": {
       "dialogTitle": "正在加载录像……",
       "errorGeneric": "加载录像时遇到问题。",
+      "inGameBattleNetBody": "游戏进行中无法播放录像，因为通过 Battle.net 启动游戏时同一时间只能运行一个星际争霸。",
       "inGameBody": "游戏进行中无法播放录像。如需在其他游戏运行时观看录像，请在“设置 › 星际争霸”中开启“允许录像与其他游戏同时运行”。",
       "inGameTitle": "无法播放录像",
       "initFailureBody": "无法加载您选择的录像。录像可能已损坏，或者是游戏版本太新，当前尚不支持。",
@@ -3146,12 +3155,13 @@
         },
         "keepReplaysAlongsideGames": {
           "description": "开始对局或另一个录像时，录像会保持打开，因此可以同时运行多个。每个录像都是一个单独的星际争霸进程，会占用更多电脑资源。",
-          "label": "允许录像与其他游戏同时运行"
+          "label": "允许录像与其他游戏同时运行",
+          "lockedByBattleNet": "通过 Battle.net 启动游戏时此项关闭，因为 Battle.net 同一时间只能运行一个星际争霸。"
         },
         "launch32Bit": "启动 32 位游戏客户端（不推荐）",
         "launchThroughBattleNet": {
           "pcBangHint": "在网吧高清版图像用不了？请开启此项。",
-          "summary": "每局游戏都通过 Battle.net 客户端启动，以获取当前的授权，例如网吧的高清版图像。需要安装并登录 Battle.net，有其他星际争霸正在运行时无法生效，并且每次启动会多花几秒钟。",
+          "summary": "每局游戏都通过 Battle.net 客户端启动，以获取当前的授权，例如网吧的高清版图像。需要安装并登录 Battle.net。每次启动都会关闭其他正在运行的星际争霸，并多花几秒钟。",
           "title": "通过 Battle.net 启动游戏"
         },
         "sections": {

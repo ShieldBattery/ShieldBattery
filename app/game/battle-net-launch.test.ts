@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
-import { delayUntilBattleNetSeesExit, executableFromCommand } from './battle-net-launch'
+import {
+  delayUntilBattleNetSeesExit,
+  executableFromCommand,
+  failureForOutcome,
+} from './battle-net-launch'
 
 vi.mock('@shieldbattery/windows-registry', () => ({
   DEFAULT_VALUE: '',
@@ -42,5 +46,20 @@ describe('app/game/battle-net-launch/delayUntilBattleNetSeesExit', () => {
 
   it("doesn't wait once the window has passed", () => {
     expect(delayUntilBattleNetSeesExit(1_020_000, 1_000_000)).toBe(0)
+  })
+})
+
+describe('app/game/battle-net-launch/failureForOutcome', () => {
+  it('tells a copy of StarCraft that stayed open apart from a slow Battle.net', () => {
+    expect(failureForOutcome(2)).toBe('starcraftRunning')
+    expect(failureForOutcome(3)).toBe('timedOut')
+  })
+
+  it('treats every other ending as Battle.net failing to start the game', () => {
+    expect(failureForOutcome(1)).toBe('failed')
+    expect(failureForOutcome(4)).toBe('failed')
+    expect(failureForOutcome(5)).toBe('failed')
+    // No exit code: the catcher couldn't be run, or was killed as hung.
+    expect(failureForOutcome(undefined)).toBe('failed')
   })
 })

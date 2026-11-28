@@ -1,4 +1,5 @@
 import { SbChannelId } from './chat'
+import { BattleNetLaunchFailure } from './games/battle-net-launch'
 import { TranslationLanguage } from './i18n'
 import { SbLobbyId } from './lobbies/sb-lobby-id'
 import { MatchmakingBanReason } from './matchmaking'
@@ -49,6 +50,11 @@ export enum NotificationType {
   MatchmakingBan = 'matchmakingBan',
   /** The user has been invited to a lobby. */
   LobbyInvite = 'lobbyInvite',
+  /**
+   * A game set to launch through the Battle.net app launched without it. Only ever created
+   * locally, by the client.
+   */
+  BattleNetLaunchFailed = 'battleNetLaunchFailed',
 }
 
 export type SbNotification =
@@ -71,6 +77,7 @@ export type SbNotification =
   | CommendReceivedNotification
   | MatchmakingBanNotification
   | LobbyInviteNotification
+  | BattleNetLaunchFailedNotification
 
 export interface BaseNotification {
   /**
@@ -222,6 +229,17 @@ export interface LobbyInviteNotification extends BaseNotification {
   type: NotificationType.LobbyInvite
   lobbyId: SbLobbyId
   from: SbUserId
+}
+
+/**
+ * Tells a player that a game they set to launch through the Battle.net app launched without it,
+ * and so without the licenses Battle.net's sign-in grants. This is a local notification (created
+ * by the client when the app reports the launch); the server never stores it, so it must never be
+ * passed to `NotificationService.addNotification`.
+ */
+export interface BattleNetLaunchFailedNotification extends BaseNotification {
+  type: NotificationType.BattleNetLaunchFailed
+  reason: BattleNetLaunchFailure
 }
 
 export type NotificationEvent =

@@ -1,4 +1,12 @@
 {
+  "activeGame": {
+    "battleNetLaunchFailed": {
+      "failed": "Battle.net을 실행하지 못해 게임이 Battle.net 없이 실행되었습니다.",
+      "notFound": "Battle.net 앱을 찾지 못해 게임이 Battle.net 없이 실행되었습니다. StarCraft 설정에서 앱 위치를 선택하세요.",
+      "starcraftRunning": "다른 스타크래프트를 종료하지 못해 게임이 Battle.net 없이 실행되었습니다. 직접 종료한 후 다시 시도하세요.",
+      "timedOut": "Battle.net이 제시간에 게임을 실행하지 못해 Battle.net 없이 실행되었습니다. Battle.net이 로그인되어 있고 최신 버전인지 확인하세요."
+    }
+  },
   "admin": {
     "news": {
       "action": {
@@ -2670,6 +2678,7 @@
     "loading": {
       "dialogTitle": "리플레이 불러오는 중…",
       "errorGeneric": "리플레이를 불러오는 중 문제가 발생했습니다.",
+      "inGameBattleNetBody": "게임 중에는 리플레이를 시작할 수 없습니다. Battle.net을 통해 실행하는 게임은 스타크래프트를 한 번에 하나만 실행할 수 있기 때문입니다.",
       "inGameBody": "게임 중에는 리플레이를 시작할 수 없습니다. 다른 게임이 실행 중일 때 리플레이를 보려면 StarCraft 설정에서 '다른 게임과 동시에 리플레이 실행 허용'을 켜세요.",
       "inGameTitle": "리플레이를 시작할 수 없음",
       "initFailureBody": "선택한 리플레이를 불러올 수 없습니다. 파일이 손상되었거나 현재 지원되지 않는 최신 버전의 스타크래프트에서 생성되었을 수 있습니다.",
@@ -3146,12 +3155,13 @@
         },
         "keepReplaysAlongsideGames": {
           "description": "매치나 다른 리플레이가 시작되어도 리플레이가 열린 채로 유지되어 여러 개를 동시에 실행할 수 있습니다. 각각 별도의 스타크래프트로 실행되므로 컴퓨터 자원을 더 많이 사용합니다.",
-          "label": "다른 게임과 동시에 리플레이 실행 허용"
+          "label": "다른 게임과 동시에 리플레이 실행 허용",
+          "lockedByBattleNet": "게임을 Battle.net을 통해 실행하는 동안에는 꺼집니다. Battle.net은 스타크래프트를 한 번에 하나만 실행할 수 있습니다."
         },
         "launch32Bit": "32비트 게임 클라이언트로 실행(권장하지 않음)",
         "launchThroughBattleNet": {
           "pcBangHint": "PC방에서 HD 그래픽이 작동하지 않나요? 이 옵션을 켜세요.",
-          "summary": "게임을 시작할 때마다 Battle.net 앱을 통해 실행하여 PC방 HD 그래픽 같은 최신 라이선스를 받아옵니다. Battle.net이 설치되어 로그인된 상태여야 하고, 다른 스타크래프트가 열려 있으면 작동하지 않으며, 실행이 몇 초 더 걸립니다.",
+          "summary": "게임을 시작할 때마다 Battle.net 앱을 통해 실행하여 PC방 HD 그래픽 같은 최신 라이선스를 받아옵니다. Battle.net이 설치되어 로그인된 상태여야 합니다. 실행할 때마다 열려 있는 다른 스타크래프트를 모두 종료하며, 몇 초 더 걸립니다.",
           "title": "Battle.net을 통해 게임 실행"
         },
         "sections": {

@@ -10,6 +10,7 @@ import { Promisable } from 'type-fest'
 import { GameDeepLink } from './deep-links'
 import { DiscordActivity } from './discord-presence'
 import { GameServerRegion, GameServerRegionLatencies } from './game-server-regions'
+import { BattleNetLaunchFailure } from './games/battle-net-launch'
 import { GameDebugInputEvent, GameDebugScreenshot, GameDebugState } from './games/game-debug'
 import { GameLaunchConfig } from './games/game-launch-config'
 import { ReportedGameStatus } from './games/game-status'
@@ -520,6 +521,11 @@ interface IpcRendererSendables {
 
 /** Events that can be sent from the main process to a renderer process. */
 interface IpcMainSendables {
+  /**
+   * A game that was set to launch through the Battle.net app is launching without it, so it won't
+   * have the licenses Battle.net's sign-in grants.
+   */
+  activeGameBattleNetLaunchFailed: (gameId: string, reason: BattleNetLaunchFailure) => void
   activeGameReplaySaved: (gameId: string, replayPath: string) => void
   activeGameResult: (data: {
     gameId: string

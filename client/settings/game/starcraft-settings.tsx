@@ -14,7 +14,13 @@ import { starcraftPathValid, starcraftVersionValid } from '../../starcraft/healt
 import { selectableTextContainer } from '../../styles/text-selection'
 import { bodyMedium, labelMedium, titleMedium } from '../../styles/typography'
 import { mergeLocalSettings } from '../action-creators'
-import { SettingsRow, SettingsRowGroup, SettingsSection, SettingsSections } from '../settings-rows'
+import {
+  SettingsRow,
+  SettingsRowGroup,
+  SettingsRowNote,
+  SettingsSection,
+  SettingsSections,
+} from '../settings-rows'
 
 const ipcRenderer = new TypedIpcRenderer()
 
@@ -481,18 +487,26 @@ export function StarcraftSettings() {
     setInputValue('starcraftPath', normalizePath(selectedPath))
   }
 
-  const onOffRow = (name: BooleanSetting, label: string, description?: React.ReactNode) => (
-    <SettingsRow label={label} description={description}>
+  const onOffRow = (
+    name: BooleanSetting,
+    label: string,
+    description?: React.ReactNode,
+    /** Shows the setting as off and unchangeable, leaving its saved value alone. */
+    lockedOff = false,
+  ) => (
+    <SettingsRow label={label} description={description} disabled={lockedOff}>
       {labelId => (
         <OnOffSegmentedButtons
-          value={!!getInputValue(name)}
+          value={!lockedOff && !!getInputValue(name)}
           onChange={value => setInputValue(name, value)}
+          disabled={lockedOff}
           ariaLabelledBy={labelId}
           testName={`starcraft-${name}`}
         />
       )}
     </SettingsRow>
   )
+  const launchesThroughBattleNet = !!getInputValue('launchThroughBattleNet')
 
   return (
     <form noValidate={true} onSubmit={submit}>
@@ -522,7 +536,17 @@ export function StarcraftSettings() {
                   'at once. Each one is a separate copy of StarCraft, which takes more of your ' +
                   "computer's resources.",
               ),
+              launchesThroughBattleNet,
             )}
+            {launchesThroughBattleNet ? (
+              <SettingsRowNote icon='info'>
+                {t(
+                  'settings.game.starcraft.keepReplaysAlongsideGames.lockedByBattleNet',
+                  'Off while games launch through Battle.net, which can only run one copy of ' +
+                    'StarCraft at a time.',
+                )}
+              </SettingsRowNote>
+            ) : null}
           </SettingsRowGroup>
         </SettingsSection>
 
@@ -538,9 +562,9 @@ export function StarcraftSettings() {
                 {t(
                   'settings.game.starcraft.launchThroughBattleNet.summary',
                   'Launches each game through the Battle.net app to pick up current licenses, ' +
-                    "such as a PC bang's HD graphics. Needs Battle.net installed and signed in, " +
-                    "doesn't work while another copy of StarCraft is open, and adds a few " +
-                    'seconds to each launch.',
+                    "such as a PC bang's HD graphics. Needs Battle.net installed and signed in. " +
+                    "Each launch closes any other copy of StarCraft that's open and takes a " +
+                    'few seconds longer.',
                 )}
                 <PcBangHint>
                   {t(
@@ -550,7 +574,7 @@ export function StarcraftSettings() {
                 </PcBangHint>
               </>,
             )}
-            {getInputValue('launchThroughBattleNet') ? <BattleNetAppSettings /> : null}
+            {launchesThroughBattleNet ? <BattleNetAppSettings /> : null}
             {onOffRow(
               'launch32Bit',
               t(

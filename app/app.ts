@@ -971,6 +971,13 @@ function setupIpc(localSettings: LocalSettingsManager, scrSettings: ScrSettingsM
     .on('gameStatus', status => {
       TypedIpcSender.from(mainWindow?.webContents).send('activeGameStatus', status)
     })
+    .on('battleNetLaunchFailed', (gameId, reason) => {
+      TypedIpcSender.from(mainWindow?.webContents).send(
+        'activeGameBattleNetLaunchFailed',
+        gameId,
+        reason,
+      )
+    })
     .on('gameResult', info => {
       TypedIpcSender.from(mainWindow?.webContents).send('activeGameResult', info)
     })

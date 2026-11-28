@@ -724,6 +724,33 @@ describe('ActiveGameManager watch-only games', () => {
     })
   })
 
+  describe('with replays kept alongside other games but launches going through Battle.net', () => {
+    beforeEach(() => {
+      localSettings.emit('change', {
+        keepReplaysAlongsideGames: true,
+        launchThroughBattleNet: true,
+      })
+    })
+
+    it('quits a running replay when a networked game launches', () => {
+      manager.setGameConfig(replayConfigFor('replay-1'))
+      manager.setGameConfig(configFor('game-1'))
+
+      expect(commands).toEqual([['replay-1', 'quit']])
+      expect(manager.getStatus('replay-1')).toBeNull()
+      expect(manager.getStatus()?.id).toBe('game-1')
+    })
+
+    it("doesn't launch a replay while a networked game is running", () => {
+      manager.setGameConfig(configFor('game-1'))
+      manager.handleGameStart('game-1')
+
+      expect(manager.setGameConfig(replayConfigFor('replay-1'))).toBeNull()
+      expect(commands).toEqual([])
+      expect(manager.getStatus()).toMatchObject({ id: 'game-1', state: 'playing' })
+    })
+  })
+
   describe('with one game at a time', () => {
     beforeEach(() => setKeepReplays(false))
 

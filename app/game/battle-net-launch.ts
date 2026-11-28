@@ -2,6 +2,7 @@ import { DEFAULT_VALUE, HKCR, HKLM, WindowsRegistry } from '@shieldbattery/windo
 import { execFile } from 'node:child_process'
 import { promises as fsPromises } from 'node:fs'
 import path from 'node:path'
+import { BattleNetLaunchFailure } from '../../common/games/battle-net-launch'
 import log from '../logger'
 
 /**
@@ -22,7 +23,12 @@ enum CatchOutcome {
  * about a second; one that isn't running yet has to start up first.
  */
 const CATCH_TIMEOUT_MS = 30_000
-/** Extra time after the catch timeout before the catcher process is killed as hung. */
+/**
+ * How long the catcher may spend closing copies of StarCraft that are running when it starts,
+ * before it waits for Battle.net to notice they're gone.
+ */
+const CLOSE_STARCRAFT_ALLOWANCE_MS = 15_000
+/** Extra time, after everything the catcher may wait for, before it is killed as hung. */
 const CATCHER_KILL_GRACE_MS = 10_000
 /**
  * How long Battle.net may keep treating StarCraft as running after its process exits. Battle.net
@@ -116,8 +122,15 @@ function runCatcher(
   return new Promise(resolve => {
     execFile(
       catcherPath,
-      [battleNetPath, String(CATCH_TIMEOUT_MS)],
-      { windowsHide: true, timeout: CATCH_TIMEOUT_MS + CATCHER_KILL_GRACE_MS },
+      [battleNetPath, String(CATCH_TIMEOUT_MS), String(BATTLE_NET_SEES_EXIT_MS)],
+      {
+        windowsHide: true,
+        timeout:
+          CLOSE_STARCRAFT_ALLOWANCE_MS +
+          BATTLE_NET_SEES_EXIT_MS +
+          CATCH_TIMEOUT_MS +
+          CATCHER_KILL_GRACE_MS,
+      },
       (err, stdout) => {
         const output = stdout.trim()
         if (!err) {
@@ -137,7 +150,11 @@ function runCatcher(
  * copy launched next with `-uid s1` signs in online with the launch token Battle.net left for it.
  * That online session is what grants licenses tied to it, such as a PC bang's HD license.
  *
- * Resolves whether the launch token is ready. When it isn't, the game should launch as usual.
+ * Battle.net only launches StarCraft while no copy of it is running, so every copy that is still
+ * running gets closed, whoever started it.
+ *
+ * Resolves with why the launch token isn't ready, or undefined when it is. When it isn't, the game
+ * should launch as usual.
  *
  * @param gameDirectory the folder holding the game DLLs and `battlenet-launch-catcher.exe`
  * @param battleNetPath the user's chosen Battle.net.exe, or undefined to look for it
@@ -145,11 +162,11 @@ function runCatcher(
 export async function prepareBattleNetLaunch(
   gameDirectory: string,
   battleNetPath: string | undefined,
-): Promise<boolean> {
+): Promise<BattleNetLaunchFailure | undefined> {
   const battleNet = battleNetPath || (await findBattleNetExe())
   if (!battleNet) {
     log.warning('Battle.net.exe was not found, so the game is launching without Battle.net')
-    return false
+    return 'notFound'
   }
 
   const delay = delayUntilBattleNetSeesExit(Date.now(), lastStarCraftExit)
@@ -163,11 +180,23 @@ export async function prepareBattleNetLaunch(
   const { code, output } = await runCatcher(catcherPath, battleNet)
   if (code === CatchOutcome.Caught) {
     log.info(`Battle.net launch caught, launching with its token: ${output}`)
-    return true
+    return undefined
   }
   log.warning(
     `Battle.net launch not caught (${code === undefined ? 'no exit code' : (CatchOutcome[code] ?? code)}), ` +
       `so the game is launching without Battle.net: ${output}`,
   )
-  return false
+  return failureForOutcome(code)
+}
+
+/** Returns the failure a catcher run that didn't catch a launch amounts to. */
+export function failureForOutcome(code: number | undefined): BattleNetLaunchFailure {
+  switch (code) {
+    case CatchOutcome.StarCraftRunning:
+      return 'starcraftRunning'
+    case CatchOutcome.TimedOut:
+      return 'timedOut'
+    default:
+      return 'failed'
+  }
 }

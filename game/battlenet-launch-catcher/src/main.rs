@@ -7,42 +7,53 @@
 //! to an online session (such as a PC bang's HD license) reach the game. Only Battle.net can mint
 //! the token, so this program has Battle.net launch the game while keeping that copy from using it:
 //!
-//! 1. Create the named event StarCraft uses to detect other running copies of itself, and a hidden
+//! 1. Close every running StarCraft.exe, whoever started it, and if any were running, wait for
+//!    Battle.net to notice they're gone.
+//! 2. Create the named event StarCraft uses to detect other running copies of itself, and a hidden
 //!    window of StarCraft's window class. A StarCraft that starts while the event exists brings a
 //!    window of its class to the front and exits without signing in.
-//! 2. Ask Battle.net to launch StarCraft (`--exec="launch S1"`).
-//! 3. When the hidden window gets focus, Battle.net's copy of the game has found it and is exiting
+//! 3. Ask Battle.net to launch StarCraft (`--exec="launch S1"`).
+//! 4. When the hidden window gets focus, Battle.net's copy of the game has found it and is exiting
 //!    with the token unused, so the program exits successfully. Whoever launches StarCraft with
 //!    `-uid s1` next redeems the token.
 //!
 //! Battle.net silently refuses to launch StarCraft while it sees a copy of it running, and it
 //! counts any StarCraft.exe whose loader has run (even one whose main thread hasn't started), so
-//! this must finish before the copy that is meant to sign in is created.
+//! this must finish before the copy that is meant to sign in is created. It only notices that a
+//! copy exited on a poll, so after closing one this waits for the given time before asking.
 //!
-//! Usage: `battlenet-launch-catcher <path to Battle.net.exe> <timeout in milliseconds>`
+//! Usage: `battlenet-launch-catcher <path to Battle.net.exe> <timeout in milliseconds>
+//! <milliseconds to wait after closing StarCraft>`
 //!
-//! The exit code is an [`Outcome`], and one line describing it is written to stdout.
+//! The timeout bounds only the wait for Battle.net's launch, not the closing of running copies or
+//! the wait after it.
+//!
+//! The exit code is an [`Outcome`], and one line describing it is written to stdout. If any
+//! running copies were closed, a line listing them comes before it.
 
 // No console window: this runs hidden, and its parent reads stdout through a pipe.
 #![windows_subsystem = "windows"]
 
 use std::cell::Cell;
-use std::os::windows::io::{FromRawHandle, OwnedHandle};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 use std::ptr::{null, null_mut};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, GetLastError, HWND, INVALID_HANDLE_VALUE, LPARAM,
-    LRESULT, WPARAM,
+    ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_INVALID_PARAMETER, GetLastError, HWND,
+    INVALID_HANDLE_VALUE, LPARAM, LRESULT, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CreateEventW};
+use windows_sys::Win32::System::Threading::{
+    CREATE_BREAKAWAY_FROM_JOB, CreateEventW, OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+    TerminateProcess, WaitForSingleObject,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, MSG,
     PostQuitMessage, RegisterClassW, SWP_HIDEWINDOW, SWP_SHOWWINDOW, SetTimer, TranslateMessage,
@@ -56,9 +67,11 @@ enum Outcome {
     /// Battle.net launched StarCraft and its copy exited without signing in. A fresh launch token
     /// is waiting in the registry.
     Caught = 0,
-    /// The command line wasn't `<path to Battle.net.exe> <timeout in milliseconds>`.
+    /// The command line wasn't `<path to Battle.net.exe> <timeout in milliseconds> <milliseconds
+    /// to wait after closing StarCraft>`.
     Usage = 1,
-    /// A copy of StarCraft is already running, so Battle.net would refuse to launch another.
+    /// A running copy of StarCraft couldn't be closed, so Battle.net would refuse to launch
+    /// another.
     StarCraftRunning = 2,
     /// No StarCraft launch reached the decoy before the timeout: Battle.net refused or failed to
     /// launch it (signed out, an update pending, a copy of the game it can see), or took too long.
@@ -74,6 +87,8 @@ const INSTANCE_EVENT_NAME: *const u16 = w!("Starcraft Check For Other Instances"
 /// The window class of StarCraft's main window, which a second copy brings to the front.
 const STARCRAFT_WINDOW_CLASS: *const u16 = w!("OsWindow");
 const DEADLINE_TIMER_ID: usize = 1;
+/// How long a terminated StarCraft gets to exit before it counts as one that couldn't be closed.
+const STARCRAFT_EXIT_WAIT_MS: u32 = 5000;
 
 thread_local! {
     /// Set once the decoy window receives focus from a launching StarCraft.
@@ -87,17 +102,41 @@ fn main() -> ExitCode {
 
 fn run() -> Outcome {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (battle_net, timeout_ms) = match args.as_slice() {
-        [path, timeout] => match timeout.parse::<u32>() {
-            Ok(timeout) if timeout > 0 => (Path::new(path), timeout),
+    let (battle_net, timeout_ms, close_wait_ms) = match args.as_slice() {
+        [path, timeout, close_wait] => match (timeout.parse::<u32>(), close_wait.parse::<u32>()) {
+            (Ok(timeout), Ok(close_wait)) if timeout > 0 => (Path::new(path), timeout, close_wait),
             _ => return usage(),
         },
         _ => return usage(),
     };
 
-    if let Some(pid) = running_starcraft_pid() {
-        println!("starcraft-running: StarCraft.exe is running as process {pid}");
+    let mut closed = Vec::new();
+    let mut not_closed = Vec::new();
+    for pid in running_starcraft_pids() {
+        match close_process(pid) {
+            Ok(()) => closed.push(pid),
+            Err(reason) => not_closed.push(format!("StarCraft.exe process {pid} {reason}")),
+        }
+    }
+    if !closed.is_empty() {
+        let pids = closed
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        println!(
+            "closed: {} running StarCraft.exe (pids {pids})",
+            closed.len()
+        );
+    }
+    if !not_closed.is_empty() {
+        println!("starcraft-running: {}", not_closed.join("; "));
         return Outcome::StarCraftRunning;
+    }
+    if !closed.is_empty() {
+        // Battle.net notices that StarCraft exited on a poll, and silently refuses to launch it
+        // until it has noticed.
+        std::thread::sleep(Duration::from_millis(close_wait_ms.into()));
     }
 
     // SAFETY: the name is a valid NUL-terminated string, and the handle is owned from here on.
@@ -149,7 +188,10 @@ fn run() -> Outcome {
 }
 
 fn usage() -> Outcome {
-    println!("usage: battlenet-launch-catcher <path to Battle.net.exe> <timeout in milliseconds>");
+    println!(
+        "usage: battlenet-launch-catcher <path to Battle.net.exe> <timeout in milliseconds> \
+         <milliseconds to wait after closing StarCraft>"
+    );
     Outcome::Usage
 }
 
@@ -159,15 +201,16 @@ fn setup_failed(what: &str) -> Outcome {
     Outcome::SetupFailed
 }
 
-/// Returns the process ID of a running StarCraft.exe, if there is one. A failure to list
-/// processes counts as none running; the instance event still catches a retail copy.
-fn running_starcraft_pid() -> Option<u32> {
+/// Returns the process IDs of every running StarCraft.exe. A failure to list processes counts as
+/// none running; the instance event still catches a retail copy.
+fn running_starcraft_pids() -> Vec<u32> {
+    let mut pids = Vec::new();
     // SAFETY: the snapshot handle is checked and owned before use, and `entry` is a correctly
     // sized PROCESSENTRY32W.
     unsafe {
         let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snapshot == INVALID_HANDLE_VALUE {
-            return None;
+            return pids;
         }
         let _snapshot = OwnedHandle::from_raw_handle(snapshot);
         let mut entry: PROCESSENTRY32W = std::mem::zeroed();
@@ -182,11 +225,54 @@ fn running_starcraft_pid() -> Option<u32> {
             if String::from_utf16_lossy(&entry.szExeFile[..len])
                 .eq_ignore_ascii_case("StarCraft.exe")
             {
-                return Some(entry.th32ProcessID);
+                pids.push(entry.th32ProcessID);
             }
             more = Process32NextW(snapshot, &mut entry);
         }
-        None
+    }
+    pids
+}
+
+/// Terminates a process and waits for it to exit. A process that has already exited counts as
+/// closed. Otherwise returns why it couldn't be closed, worded to follow the process's name.
+fn close_process(pid: u32) -> Result<(), String> {
+    // SAFETY: OpenProcess takes no pointers, and the handle is checked before it's owned.
+    let process = unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, 0, pid) };
+    if process.is_null() {
+        let error = std::io::Error::last_os_error();
+        // An ID that no longer belongs to any process is rejected as an invalid parameter. A
+        // process that has exited but still has handles open elsewhere opens normally.
+        if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
+            return Ok(());
+        }
+        return Err(format!("couldn't be opened: {error}"));
+    }
+    // SAFETY: `process` is a valid handle that nothing else owns.
+    let process = unsafe { OwnedHandle::from_raw_handle(process) };
+    let handle = process.as_raw_handle();
+    // SAFETY: `handle` stays a valid process handle with terminate and synchronize access for as
+    // long as `process` lives.
+    unsafe {
+        if TerminateProcess(handle, 1) == 0 {
+            let error = std::io::Error::last_os_error();
+            // Terminating a process that has already exited fails with access denied, the same as
+            // one this program isn't allowed to terminate; only the process's state tells them
+            // apart.
+            if WaitForSingleObject(handle, 0) == WAIT_OBJECT_0 {
+                return Ok(());
+            }
+            return Err(format!("couldn't be terminated: {error}"));
+        }
+        match WaitForSingleObject(handle, STARCRAFT_EXIT_WAIT_MS) {
+            WAIT_OBJECT_0 => Ok(()),
+            WAIT_TIMEOUT => Err(format!(
+                "didn't exit within {STARCRAFT_EXIT_WAIT_MS} ms of being terminated"
+            )),
+            _ => Err(format!(
+                "couldn't be waited on: {}",
+                std::io::Error::last_os_error()
+            )),
+        }
     }
 }
 

@@ -1,5 +1,6 @@
 import React from 'react'
 import { NotificationType, SbNotification } from '../../common/notifications'
+import { BattleNetLaunchFailedNotificationUi } from '../active-game/battle-net-launch-failed-notification-ui'
 import { UserRestrictedNotificationUi } from '../auth/user-restricted-notification-ui'
 import {
   ChannelBanNotificationUi,
@@ -51,6 +52,7 @@ export function notificationHasUi(notification: SbNotification) {
     case NotificationType.CommendReceived:
     case NotificationType.MatchmakingBan:
     case NotificationType.LobbyInvite:
+    case NotificationType.BattleNetLaunchFailed:
       return true
     case NotificationType.PartyInvite:
       return false
@@ -235,6 +237,15 @@ export function NotificationUi({ notification, showDivider, ref }: NotificationU
           read={notification.read}
           from={notification.from}
           lobbyId={notification.lobbyId}
+        />
+      )
+    case NotificationType.BattleNetLaunchFailed:
+      return (
+        <BattleNetLaunchFailedNotificationUi
+          ref={ref}
+          showDivider={showDivider}
+          read={notification.read}
+          reason={notification.reason}
         />
       )
     default:

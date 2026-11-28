@@ -1,4 +1,12 @@
 {
+  "activeGame": {
+    "battleNetLaunchFailed": {
+      "failed": "Your game launched without Battle.net because Battle.net couldn't be started.",
+      "notFound": "Your game launched without Battle.net because the Battle.net app wasn't found. Choose where it is in the StarCraft game settings.",
+      "starcraftRunning": "Your game launched without Battle.net because another copy of StarCraft couldn't be closed. Close it and try again.",
+      "timedOut": "Your game launched without Battle.net because Battle.net didn't start it in time. Make sure Battle.net is signed in and up to date."
+    }
+  },
   "admin": {
     "news": {
       "action": {
@@ -2775,6 +2783,7 @@
     "loading": {
       "dialogTitle": "Loading replay…",
       "errorGeneric": "Something went wrong while loading the replay.",
+      "inGameBattleNetBody": "Replays can't be started while you're in a game, because games that launch through Battle.net can only run one copy of StarCraft at a time.",
       "inGameBody": "Replays can't be started while you're in a game. To watch replays while other games run, turn on \"Allow replays to run alongside other games\" in the StarCraft game settings.",
       "inGameTitle": "Can't start replay",
       "initFailureBody": "The selected replay could not be loaded. It may either be corrupt, or was created by a version of StarCraft newer than is currently supported.",
@@ -3257,12 +3266,13 @@
         },
         "keepReplaysAlongsideGames": {
           "description": "Replays stay open when a match or another replay starts, so several can run at once. Each one is a separate copy of StarCraft, which takes more of your computer's resources.",
-          "label": "Allow replays to run alongside other games"
+          "label": "Allow replays to run alongside other games",
+          "lockedByBattleNet": "Off while games launch through Battle.net, which can only run one copy of StarCraft at a time."
         },
         "launch32Bit": "Launch the 32-bit game client (not recommended)",
         "launchThroughBattleNet": {
           "pcBangHint": "At a PC bang where HD graphics aren't working? Turn this on.",
-          "summary": "Launches each game through the Battle.net app to pick up current licenses, such as a PC bang's HD graphics. Needs Battle.net installed and signed in, doesn't work while another copy of StarCraft is open, and adds a few seconds to each launch.",
+          "summary": "Launches each game through the Battle.net app to pick up current licenses, such as a PC bang's HD graphics. Needs Battle.net installed and signed in. Each launch closes any other copy of StarCraft that's open and takes a few seconds longer.",
           "title": "Launch games through Battle.net"
         },
         "sections": {

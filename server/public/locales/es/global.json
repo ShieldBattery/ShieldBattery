@@ -1,4 +1,12 @@
 {
+  "activeGame": {
+    "battleNetLaunchFailed": {
+      "failed": "Tu partida se inició sin Battle.net porque no se pudo iniciar Battle.net.",
+      "notFound": "Tu partida se inició sin Battle.net porque no se encontró la app de Battle.net. Indica dónde está en los ajustes de StarCraft.",
+      "starcraftRunning": "Tu partida se inició sin Battle.net porque no se pudo cerrar otra copia de StarCraft. Ciérrala e inténtalo de nuevo.",
+      "timedOut": "Tu partida se inició sin Battle.net porque Battle.net no la inició a tiempo. Asegúrate de que Battle.net tenga la sesión iniciada y esté actualizado."
+    }
+  },
   "admin": {
     "news": {
       "action": {
@@ -2756,6 +2764,7 @@
     "loading": {
       "dialogTitle": "Cargando replay…",
       "errorGeneric": "Algo salió mal al cargar el replay.",
+      "inGameBattleNetBody": "No puedes iniciar replays mientras estás en una partida, porque al iniciar partidas a través de Battle.net solo puede haber una copia de StarCraft abierta a la vez.",
       "inGameBody": "No puedes iniciar replays mientras estás en una partida. Para ver replays mientras se juegan otras partidas, activa \"Permitir replays junto a otras partidas\" en los ajustes de StarCraft.",
       "inGameTitle": "No se puede iniciar el replay",
       "initFailureBody": "No se pudo cargar el replay seleccionada. Es posible que esté corrupto o que haya sido creado por una versión de StarCraft más nueva que la admitida actualmente.",
@@ -3244,12 +3253,13 @@
         },
         "keepReplaysAlongsideGames": {
           "description": "Los replays siguen abiertos cuando empieza una partida u otro replay, así que puedes tener varios a la vez. Cada uno es una copia aparte de StarCraft, lo que consume más recursos de tu computadora.",
-          "label": "Permitir replays junto a otras partidas"
+          "label": "Permitir replays junto a otras partidas",
+          "lockedByBattleNet": "Desactivado mientras las partidas se inician a través de Battle.net, que solo puede ejecutar una copia de StarCraft a la vez."
         },
         "launch32Bit": "Iniciar el cliente del juego de 32 bits (no recomendado)",
         "launchThroughBattleNet": {
           "pcBangHint": "¿Estás en un cibercafé y los gráficos HD no funcionan? Actívalo.",
-          "summary": "Inicia cada partida a través de la app de Battle.net para obtener las licencias actuales, como los gráficos HD de un cibercafé. Battle.net tiene que estar instalado y con la sesión iniciada, no funciona si hay otra copia de StarCraft abierta y cada partida tarda unos segundos más en iniciarse.",
+          "summary": "Inicia cada partida a través de la app de Battle.net para obtener las licencias actuales, como los gráficos HD de un cibercafé. Battle.net tiene que estar instalado y con la sesión iniciada. Cada inicio cierra cualquier otra copia de StarCraft que esté abierta y tarda unos segundos más.",
           "title": "Iniciar partidas a través de Battle.net"
         },
         "sections": {

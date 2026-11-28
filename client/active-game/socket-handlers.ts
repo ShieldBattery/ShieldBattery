@@ -5,6 +5,7 @@ import { GameLaunchConfig, isReplayMapInfo } from '../../common/games/game-launc
 import { GameLoaderEvent } from '../../common/games/game-loader-network'
 import { stringToStatus } from '../../common/games/game-status'
 import { TypedIpcRenderer } from '../../common/ipc'
+import { BattleNetLaunchFailedNotification, NotificationType } from '../../common/notifications'
 import { apiUrl } from '../../common/urls'
 import { UserRelationshipServiceErrorCode } from '../../common/users/relationships'
 import { openDialog } from '../dialogs/action-creators'
@@ -22,6 +23,7 @@ import logger from '../logging/logger'
 import { fetchJson } from '../network/fetch'
 import { isFetchError } from '../network/fetch-errors'
 import { makeServerUrl } from '../network/server-url'
+import { addLocalNotification } from '../notifications/action-creators'
 import { blockUser, unblockUser } from '../social/action-creators'
 import { updateActiveGame } from './wait-for-active-game'
 
@@ -235,6 +237,18 @@ export default function ({
     })
     .on('activeGameReplaySaved', (_, gameId, path) => {
       jotaiStore.set(addRecentReplayPathAtom, { gameId, path })
+    })
+    .on('activeGameBattleNetLaunchFailed', (_, _gameId, reason) => {
+      // A local notification, so it's still there to read once the player is back from the game.
+      // Its id is constant so that a setup that fails on every launch keeps one entry, saying why
+      // the latest launch failed, instead of adding one per game.
+      dispatch(
+        addLocalNotification<BattleNetLaunchFailedNotification>({
+          id: 'battleNetLaunchFailed',
+          type: NotificationType.BattleNetLaunchFailed,
+          reason,
+        }),
+      )
     })
     .on('activeGameSetUserBlocked', (_, gameId, userId, blocked) => {
       const request = blocked ? blockUser : unblockUser
