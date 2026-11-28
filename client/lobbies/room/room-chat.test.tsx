@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import i18next from 'i18next'
 import { initReactI18next } from 'react-i18next'
 import { Provider as ReduxProvider } from 'react-redux'
-import { beforeAll, describe, expect, test, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import { GameType } from '../../../common/games/game-type'
 import { Lobby } from '../../../common/lobbies'
 import { LobbyBestOfJson } from '../../../common/lobbies/lobby-best-of'
@@ -12,6 +12,7 @@ import { createHuman } from '../../../common/lobbies/slot'
 import { MapInfo, SbMapId } from '../../../common/maps'
 import { SbUser } from '../../../common/users/sb-user'
 import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
+import enCatalog from '../../../server/public/locales/en/global.json'
 import createStore from '../../create-store'
 import { BestOfCorrectedLine, BestOfEndedLine, BestOfStartedLine } from './best-of-chat-lines'
 import { GameSummaryCard } from './room-chat'
@@ -228,5 +229,78 @@ describe('series chat lines', () => {
     )
     expect(corrected.container.textContent).toBe('A win was added for alice')
     expect(screen.getByText('alice').closest('[tabindex]')).toBeTruthy()
+  })
+})
+
+describe('series chat lines with the generated English catalog', () => {
+  const lobbiesCatalog = { lobbies: enCatalog.lobbies }
+
+  beforeAll(() => {
+    i18next.addResourceBundle('en', 'translation', lobbiesCatalog, true, true)
+  })
+  afterAll(() => {
+    i18next.removeResourceBundle('en', 'translation')
+  })
+
+  test.each([
+    {
+      name: 'started',
+      line: <BestOfStartedLine bestOfId='series' length={3} sides={SIDES} />,
+      expected: 'Series started: Best of 3 · alice vs bob',
+    },
+    {
+      name: 'started with a title',
+      line: <BestOfStartedLine bestOfId='series' title='Finals' length={3} sides={SIDES} />,
+      expected: 'Series started: Finals · Best of 3 · alice vs bob',
+    },
+    {
+      name: 'won',
+      line: (
+        <BestOfEndedLine
+          bestOfId='series'
+          sides={SIDES}
+          score={[1, 2]}
+          outcome={{ kind: 'won', winner: 1 }}
+        />
+      ),
+      expected: 'bob won the series 2–1',
+    },
+    {
+      name: 'game winner set',
+      line: (
+        <BestOfCorrectedLine
+          bestOfId='series'
+          sides={SIDES}
+          correction={{ kind: 'gameResult', gameNumber: 2, result: { status: 'won', winner: 1 } }}
+        />
+      ),
+      expected: 'Game 2 now counts as a win for bob',
+    },
+    {
+      name: 'result added',
+      line: (
+        <BestOfCorrectedLine
+          bestOfId='series'
+          sides={SIDES}
+          correction={{ kind: 'resultAdded', winner: 0 }}
+        />
+      ),
+      expected: 'A win was added for alice',
+    },
+    {
+      name: 'result removed',
+      line: (
+        <BestOfCorrectedLine
+          bestOfId='series'
+          sides={SIDES}
+          correction={{ kind: 'resultRemoved', winner: 1 }}
+        />
+      ),
+      expected: 'An added win for bob was removed',
+    },
+  ])('render the $name line from the catalog strings', ({ line, expected }) => {
+    const { container } = renderLine([SERIES], line)
+    expect(container.textContent).not.toContain('{{')
+    expect(container.textContent).toBe(expected)
   })
 })
