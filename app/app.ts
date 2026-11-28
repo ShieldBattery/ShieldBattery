@@ -56,6 +56,7 @@ import { appLogBaseName, gameLogBaseName } from './log-paths'
 import logger from './logger'
 import { ReplayLibraryService, setupReplayLibrary } from './replay-library'
 import { parseReplayChat, parseReplayMetadata } from './replay-library/replay-parser'
+import { findNewestGameLog, findPreviousAppLogForShortCurrent } from './report-logs'
 import { LocalSettingsManager, ScrSettingsManager } from './settings'
 import type { NewInstanceNotification } from './single-instance'
 import SystemTray from './system-tray'
@@ -1085,10 +1086,25 @@ function setupIpc(localSettings: LocalSettingsManager, scrSettings: ScrSettingsM
     }
 
     try {
-      const filePath = path.join(tempDir, 'shieldbattery.log')
-      // The game DLL log is `game[-<session>].0.log`; the uploaded name stays `shieldbattery.log`.
-      await copyFile(path.join(logsDir, `${gameLogBaseName()}.0.log`), filePath)
-      collectedFiles.push({ name: 'shieldbattery.log', filePath })
+      const previousAppLog = await findPreviousAppLogForShortCurrent(logsDir, appLogBaseName())
+      if (previousAppLog) {
+        const filePath = path.join(tempDir, 'app-previous.log')
+        await copyFile(previousAppLog, filePath)
+        collectedFiles.push({ name: 'app-previous.log', filePath })
+      }
+    } catch (err) {
+      logger.warning('Error copying previous app log: ' + getErrorStack(err))
+    }
+
+    try {
+      // The game DLL log is `game[-<session>].<slot>.log`; the uploaded name stays
+      // `shieldbattery.log`.
+      const gameLog = await findNewestGameLog(logsDir, gameLogBaseName())
+      if (gameLog) {
+        const filePath = path.join(tempDir, 'shieldbattery.log')
+        await copyFile(gameLog, filePath)
+        collectedFiles.push({ name: 'shieldbattery.log', filePath })
+      }
     } catch (err) {
       logger.warning('Error copying game log: ' + getErrorStack(err))
     }

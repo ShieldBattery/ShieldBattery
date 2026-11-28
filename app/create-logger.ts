@@ -2,6 +2,7 @@ import { app } from 'electron'
 import fs from 'fs'
 import { mkdirp } from 'mkdirp'
 import path from 'path'
+import { APP_LOG_ROLLOVER_BYTES } from './log-paths'
 
 interface LoggerOptions {
   /** How many bytes should be written to the log file before it is rolled over. */
@@ -15,7 +16,7 @@ interface LoggerOptions {
 // the rolloverSize is only looked at when opening the file for logging, it is not an absolute
 // guarantee that the log file will never be above that size
 const defaultOptions: LoggerOptions = {
-  rolloverSize: 1024 * 1024, // in bytes
+  rolloverSize: APP_LOG_ROLLOVER_BYTES,
   maxRollovers: 3,
   logLevels: ['warning', 'error'],
 }

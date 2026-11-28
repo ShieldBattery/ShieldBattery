@@ -17,6 +17,12 @@ export function appLogBaseName(): string {
 }
 
 /**
+ * The size, in bytes, the app's log has to reach before the next app launch starts a new file
+ * (keeping the old one as `app.1.log`).
+ */
+export const APP_LOG_ROLLOVER_BYTES = 1024 * 1024
+
+/**
  * Base name for the injected game DLL's rotating log (`game.0.log` / `game-<session>.0.log`).
  * Passed to the DLL at launch; the DLL appends the rotating `.<i>.log` slot.
  */
