@@ -6410,6 +6410,45 @@ describe('lobbies/lobby-service', () => {
       ])
     })
 
+    test('another one started after the first ended with nothing played holds the next game', async () => {
+      const id = await createTeamLobby()
+      startBestOf()
+      lobbyService.endBestOf({ client: host.client })
+      const ended = runningBestOf(id)
+      expect(ended).toMatchObject({ games: [], outcome: { kind: 'unfinished' } })
+
+      startBestOf()
+      const game = await playGame(id, H)
+
+      const [first, second] = lobbyService.bestOfs.get(id)!
+      expect(first).toEqual(ended)
+      expect(second.id).not.toBe(first.id)
+      expect(second.games).toEqual([{ gameId: game, players: PLAYED, status: 'won', winner: 0 }])
+      expect(second.outcome).toBeUndefined()
+      expect(lobbyService.bestOfs.get(id)).toHaveLength(2)
+    })
+
+    test('another one started after the first ended with its game pending holds the next game', async () => {
+      const id = await createTeamLobby()
+      startBestOf()
+      const pending = await launchGame(id)
+      await endGame(pending)
+      lobbyService.endBestOf({ client: host.client })
+      const ended = runningBestOf(id)
+      expect(ended).toMatchObject({
+        games: [{ gameId: pending, players: PLAYED, status: 'notCounted' }],
+        outcome: { kind: 'unfinished' },
+      })
+
+      startBestOf()
+      const game = await playGame(id, H)
+
+      const [first, second] = lobbyService.bestOfs.get(id)!
+      expect(first).toEqual(ended)
+      expect(second.id).not.toBe(first.id)
+      expect(second.games).toEqual([{ gameId: game, players: PLAYED, status: 'won', winner: 0 }])
+    })
+
     test('only the host can start or change one', async () => {
       const id = await createTeamLobby()
       startBestOf()
