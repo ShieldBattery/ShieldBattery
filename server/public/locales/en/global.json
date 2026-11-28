@@ -2172,11 +2172,10 @@
       },
       "scoreboard": {
         "player": "Player",
-        "wins": "Wins"
+        "record": "W-L"
       },
       "series": {
         "allGames": "All games",
-        "bestOfListDetail": "{{side1}} vs {{side2}} · {{state}}",
         "earlierGames": "Earlier games",
         "fullSummary": "Full summary",
         "gameNumber": "Game {{number}}",

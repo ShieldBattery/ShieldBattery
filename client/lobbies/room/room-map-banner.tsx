@@ -45,6 +45,7 @@ import { Tooltip } from '../../material/tooltip'
 import { useAppDispatch, useAppSelector } from '../../redux-hooks'
 import {
   bodyMedium,
+  headlineMedium,
   labelLarge,
   labelMedium,
   labelSmall,
@@ -56,13 +57,14 @@ import { getBatchUserInfo } from '../../users/action-creators'
 import { WarpFieldDescriptionInfo } from '../warp-field'
 import {
   getBestOfSeriesGames,
+  getBestOfSideResult,
   getDisplayedBestOf,
   getOneAgainstOneResult,
   getRecentGameLimit,
   groupSessionGames,
   NumberedSeriesGame,
 } from './best-of-display'
-import { bestOfLabel, bestOfStateLabel, useBestOfSideLabel, useUserNames } from './best-of-parts'
+import { bestOfLabel, useBestOfSideLabel, useUserNames } from './best-of-parts'
 import { BestOfScoreTile, timelineTileButton } from './best-of-score-tile'
 import { LobbyScoreboard } from './lobby-scoreboard'
 import {
@@ -72,7 +74,9 @@ import {
   useAnchoredMenu,
   useLobbyLifecycle,
 } from './room-parts'
+import { getFeaturedSeriesMapId, getSeriesResultRows } from './series-results-model'
 import { SeriesScore } from './series-score'
+import { getSeriesPipCount, SeriesBackdrop, SeriesMapBand, SeriesPips } from './series-visuals'
 
 const BannerRoot = styled.div`
   position: relative;
@@ -461,7 +465,7 @@ const SeriesList = styled.div`
 
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
 
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -487,31 +491,65 @@ const PopoverSectionLabel = styled(SectionLabel)`
 `
 
 /**
- * Rows bleed 8px into the list's side padding so their hover highlight has room around the text
- * while the text itself stays flush with the section labels.
+ * A card in the list: a finished game, or whatever else the list gives a row to. Its map band and
+ * any hover highlight sit behind its content, which the row's own stacking context keeps inside it.
  */
 const SeriesRow = styled.div`
-  min-height: 36px;
-  margin-inline: -8px;
-  padding-inline: 8px;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  min-height: 40px;
+  padding-inline: 10px 4px;
   gap: 8px;
 
   display: flex;
   align-items: center;
 
   border-radius: 6px;
+  background-color: var(--theme-container-low);
 
-  &:hover {
+  /* Above the row's map band, which a highlight on the row's own background would sit under. */
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+  }
+
+  &:hover::after {
     background-color: rgb(from var(--theme-on-surface) r g b / 0.08);
   }
 `
 
+/** A game the lobby has queued but not played: outlined like the timeline's upcoming tiles. */
 const QueuedMapListRow = styled(SeriesRow)`
-  min-height: 32px;
+  min-height: 36px;
+  padding-inline: 10px;
+
+  border: 1px dashed var(--theme-outline-variant);
+  background: transparent;
+
+  &:hover::after {
+    background-color: transparent;
+  }
+`
+
+/** The map's terrain behind a finished game's number and map name, fading out toward the row's end. */
+const SeriesRowBand = styled(SeriesMapBand)`
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 180px;
+`
+
+const mapTextShadow = css`
+  text-shadow: 0 1px 2px rgb(from var(--theme-surface) r g b / 0.8);
 `
 
 const SeriesGameNumber = styled.div`
   ${labelMedium};
+  ${mapTextShadow};
   width: 24px;
   flex-shrink: 0;
   color: var(--theme-on-surface-variant);
@@ -520,8 +558,16 @@ const SeriesGameNumber = styled.div`
 /** A row's map, which gives up its width to the result beside it last. */
 const SeriesMapName = styled(EllipsizedText)`
   ${bodyMedium};
+  ${mapTextShadow};
   flex: 1 1 auto;
   min-width: 48px;
+  font-weight: 500;
+`
+
+/** A queued map's name, quieter than a played one's and over no map band. */
+const QueuedMapName = styled(SeriesMapName)`
+  color: var(--theme-on-surface-variant);
+  text-shadow: none;
 `
 
 /** A game's result at the end of its row: who won it (and lost it), or why nobody did. */
@@ -543,12 +589,24 @@ const SeriesResultGroup = styled.span`
   align-items: center;
 `
 
+function resultNameStyle(result: 'win' | 'loss' | undefined) {
+  switch (result) {
+    case 'win':
+      return 'font-weight: 600; color: var(--theme-on-surface);'
+    case 'loss':
+      return 'color: rgb(from var(--theme-on-surface) r g b / 0.64);'
+    default:
+      return ''
+  }
+}
+
 /** A name beside its result chip. It ellipsizes before the chip or its neighbours do. */
-const SeriesResultName = styled(EllipsizedText)`
+const SeriesResultName = styled(EllipsizedText)<{ $result?: 'win' | 'loss' }>`
   ${bodyMedium};
   flex: 0 1 auto;
   min-width: 0;
   max-width: 120px;
+  ${props => resultNameStyle(props.$result)}
 `
 
 const SeriesResultNote = styled.span`
@@ -575,26 +633,35 @@ const QuietIconButton = styled(CompactIconButton)`
 `
 
 /**
- * A best-of series in the full list of the lobby's games, standing for all of its games: it opens
- * the series' full results. Bleeds into the list's side padding like the rows around it.
+ * A best-of series in the full list of the lobby's games, standing for all of its games: a
+ * miniature of its results page's header that opens the series' full results.
  */
 const BestOfListButton = styled.button`
   ${buttonReset};
-  width: calc(100% + 16px);
-  margin-inline: -8px;
-  padding: 6px 8px;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  width: 100%;
+  padding: 10px 12px 12px;
 
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-
-  border-radius: 6px;
+  border: 1px solid var(--theme-outline-variant);
+  border-radius: 8px;
+  background-color: var(--theme-container-low);
   text-align: left;
 
   &:hover,
   &:focus-visible {
-    background-color: rgb(from var(--theme-on-surface) r g b / 0.08);
+    border-color: rgb(from var(--theme-on-surface) r g b / 0.32);
   }
+`
+
+/** The card's content, positioned so it sits above the map behind it. */
+const BestOfListBody = styled.div`
+  position: relative;
+
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 `
 
 const BestOfListTopRow = styled.div`
@@ -606,14 +673,13 @@ const BestOfListTopRow = styled.div`
 `
 
 const BestOfListTitle = styled(EllipsizedText)`
-  ${labelLarge};
+  ${labelSmall};
   flex: 1 1 auto;
   min-width: 0;
-`
 
-const BestOfListScore = styled(SeriesScore)`
-  ${labelLarge};
-  flex-shrink: 0;
+  color: var(--theme-on-surface-variant);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
 `
 
 const BestOfListChevron = styled(MaterialIcon)`
@@ -622,9 +688,44 @@ const BestOfListChevron = styled(MaterialIcon)`
   color: var(--theme-on-surface-variant);
 `
 
-const BestOfListDetail = styled(EllipsizedText)`
-  ${labelSmall};
-  color: var(--theme-on-surface-variant);
+/** The two sides around the score, with each side's pips under its name. */
+const BestOfListMatchup = styled.div<{ $hasPips: boolean }>`
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-areas: ${props =>
+    props.$hasPips ? `'side1 score side2' 'pips1 score pips2'` : `'side1 score side2'`};
+  align-items: center;
+  column-gap: 8px;
+`
+
+const BestOfListSide = styled.div<{ $half: 'start' | 'end' }>`
+  grid-area: ${props => (props.$half === 'start' ? 'side1' : 'side2')};
+  min-width: 0;
+
+  display: flex;
+  align-items: center;
+  justify-content: ${props => (props.$half === 'start' ? 'flex-end' : 'flex-start')};
+  gap: 6px;
+`
+
+const BestOfListSideLabel = styled(EllipsizedText)<{ $lost: boolean }>`
+  ${labelLarge};
+  font-weight: 600;
+  flex: 0 1 auto;
+  min-width: 0;
+  ${props => (props.$lost ? 'color: rgb(from var(--theme-on-surface) r g b / 0.64);' : '')}
+`
+
+const BestOfListScore = styled(SeriesScore)`
+  ${headlineMedium};
+  grid-area: score;
+  gap: 6px;
+`
+
+const BestOfListPips = styled(SeriesPips)<{ $half: 'start' | 'end' }>`
+  grid-area: ${props => (props.$half === 'start' ? 'pips1' : 'pips2')};
+  margin-top: 6px;
+  justify-self: ${props => (props.$half === 'start' ? 'end' : 'start')};
 `
 
 /**
@@ -736,7 +837,7 @@ function SeriesGameRow({
 }) {
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
-  const mapName = useAppSelector(s => s.maps.byId.get(game.mapId)?.name)
+  const map = useAppSelector(s => s.maps.byId.get(game.mapId))
 
   // A lobby's earlier games can be on maps it has since moved off of, which nothing else here has
   // any reason to have loaded.
@@ -756,11 +857,11 @@ function SeriesGameRow({
       <>
         <SeriesResultGroup>
           <PlayerResultMarker result='win' />
-          <SeriesResultName text={winnerName} />
+          <SeriesResultName text={winnerName} $result='win' />
         </SeriesResultGroup>
         <SeriesResultGroup>
           <PlayerResultMarker result='loss' />
-          <SeriesResultName text={loserName} />
+          <SeriesResultName text={loserName} $result='loss' />
         </SeriesResultGroup>
       </>
     )
@@ -768,7 +869,7 @@ function SeriesGameRow({
     result = (
       <SeriesResultGroup>
         <PlayerResultMarker result='win' />
-        <SeriesResultName text={outcome.winnerLabel} />
+        <SeriesResultName text={outcome.winnerLabel} $result='win' />
       </SeriesResultGroup>
     )
   } else {
@@ -783,10 +884,11 @@ function SeriesGameRow({
 
   return (
     <SeriesRow data-testid='series-game-row'>
+      {map ? <SeriesRowBand map={map} fade='end' /> : null}
       <SeriesGameNumber>
         {t('lobbies.room.series.gameNumberShort', 'G{{number}}', { number: gameNumber })}
       </SeriesGameNumber>
-      <SeriesMapName text={mapName ?? t('lobbies.room.series.unknownMap', 'unknown map')} />
+      <SeriesMapName text={map?.name ?? t('lobbies.room.series.unknownMap', 'unknown map')} />
       <SeriesResult data-testid='series-game-result'>{result}</SeriesResult>
       <SeriesActions>
         <Tooltip text={t('lobbies.room.series.watchReplay', 'Watch replay')} tabIndex={-1}>
@@ -809,35 +911,81 @@ function SeriesGameRow({
 }
 
 /**
- * A best-of series in the full list of the lobby's games: its title and score over who plays it and
- * where it stands. Its games are listed on its full results page, which it opens.
+ * A best-of series in the full list of the lobby's games: its format and state over who plays it
+ * and the score, on the map of its latest game. Its games are listed on its full results page,
+ * which it opens.
  */
 function BestOfListRow({
   bestOf,
+  games,
+  playingGameId,
   onOpenResults,
 }: {
   bestOf: LobbyBestOfJson
+  /** The lobby's finished games, which the series' maps are looked up in. */
+  games: ReadonlyArray<LobbySeriesGameJson>
+  playingGameId: string | undefined
   onOpenResults: () => void
 }) {
   const { t } = useTranslation()
-  const side1 = useBestOfSideLabel(bestOf.sides[0], getBestOfSideName(bestOf, 0))
-  const side2 = useBestOfSideLabel(bestOf.sides[1], getBestOfSideName(bestOf, 1))
+  const dispatch = useAppDispatch()
+  const labels = [
+    useBestOfSideLabel(bestOf.sides[0], getBestOfSideName(bestOf, 0)),
+    useBestOfSideLabel(bestOf.sides[1], getBestOfSideName(bestOf, 1)),
+  ]
+  const score = getBestOfScore(bestOf)
+  const winsNeeded = getSeriesPipCount(bestOf)
+
+  const featuredMapId = getFeaturedSeriesMapId(getSeriesResultRows(bestOf, games, playingGameId))
+  const featuredMap = useAppSelector(s =>
+    featuredMapId ? s.maps.byId.get(featuredMapId) : undefined,
+  )
+  useEffect(() => {
+    if (featuredMapId) {
+      dispatch(batchGetMapInfo(featuredMapId))
+    }
+  }, [dispatch, featuredMapId])
+
+  // Kept in reading order, side 1 then the score then side 2, whatever the grid does with them.
+  const sides = ([0, 1] as const).map(side => {
+    const result = getBestOfSideResult(bestOf, side)
+    return (
+      <BestOfListSide key={side} $half={side === 0 ? 'start' : 'end'}>
+        {side === 1 && result ? <PlayerResultMarker result={result} /> : null}
+        <BestOfListSideLabel text={labels[side]} $lost={result === 'loss'} />
+        {side === 0 && result ? <PlayerResultMarker result={result} /> : null}
+      </BestOfListSide>
+    )
+  })
 
   return (
     <BestOfListButton type='button' onClick={onOpenResults} data-testid='series-best-of-row'>
-      <BestOfListTopRow>
-        <BestOfListTitle text={bestOfLabel(bestOf, t)} />
-        <BestOfListScore score={getBestOfScore(bestOf)} />
-        <BestOfListChevron icon='chevron_right' size={18} />
-      </BestOfListTopRow>
-      <BestOfListDetail
-        text={t('lobbies.room.series.bestOfListDetail', {
-          defaultValue: '{{side1}} vs {{side2}} · {{state}}',
-          side1,
-          side2,
-          state: bestOfStateLabel(bestOf, t),
-        })}
-      />
+      {featuredMap ? <SeriesBackdrop map={featuredMap} scrim='card' /> : null}
+      <BestOfListBody>
+        <BestOfListTopRow>
+          <BestOfListTitle text={timelineBestOfLabel(bestOf, t)} />
+          <BestOfListChevron icon='chevron_right' size={18} />
+        </BestOfListTopRow>
+        <BestOfListMatchup $hasPips={winsNeeded !== undefined}>
+          {sides[0]}
+          <BestOfListScore score={score} />
+          {sides[1]}
+          {winsNeeded !== undefined
+            ? ([0, 1] as const).map(side => (
+                <BestOfListPips
+                  key={side}
+                  $half={side === 0 ? 'start' : 'end'}
+                  side={side}
+                  wins={score[side]}
+                  winsNeeded={winsNeeded}
+                  pipWidth={12}
+                  pipHeight={3}
+                  gap={3}
+                />
+              ))
+            : null}
+        </BestOfListMatchup>
+      </BestOfListBody>
     </BestOfListButton>
   )
 }
@@ -952,7 +1100,7 @@ function QueuedMapRow({ map, gameNumber }: { map: MapInfo; gameNumber: number })
       <SeriesGameNumber>
         {t('lobbies.room.series.gameNumberShort', 'G{{number}}', { number: gameNumber })}
       </SeriesGameNumber>
-      <SeriesMapName text={map.name} />
+      <QueuedMapName text={map.name} />
     </QueuedMapListRow>
   )
 }
@@ -1087,6 +1235,7 @@ export function RoomMapBanner({
   const lobby = useAppSelector(s => s.lobby.info)
   const map = lobby.map!
   const series = useAppSelector(s => s.lobby.series)
+  const playingGameId = useAppSelector(s => s.lobby.runState?.gameId)
   const bestOfs = useAppSelector(s => s.lobby.bestOfs)
   const shuffleCount = useAppSelector(s => s.lobby.shuffleCount)
   const lifecycle = useLobbyLifecycle()
@@ -1420,6 +1569,8 @@ export function RoomMapBanner({
                               <BestOfListRow
                                 key={entry.key}
                                 bestOf={entry.bestOf}
+                                games={series}
+                                playingGameId={playingGameId}
                                 onOpenResults={() => {
                                   closeAllGames()
                                   onOpenSeriesResults(entry.bestOf.id)

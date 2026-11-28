@@ -3,7 +3,7 @@ import { ReconciledResult } from '../games/results'
 import { makeSbMapId } from '../maps'
 import { makeSbUserId, SbUserId } from '../users/sb-user-id'
 import { LobbySeriesGameJson, LobbySeriesTeamJson } from './lobby-network'
-import { findSeriesGameWinner, getWinsByUser } from './lobby-series'
+import { findSeriesGameWinner, getResultsByUser, getWinsByUser } from './lobby-series'
 
 const MAP_ID = makeSbMapId('big-game-hunters')
 
@@ -191,6 +191,58 @@ describe('lobbies/lobby-series', () => {
 
     test('a series nobody has won yet tallies nothing', () => {
       expect(getWinsByUser([game([team(0, [ALICE, BOB])])])).toEqual(new Map())
+    })
+  })
+
+  describe('getResultsByUser', () => {
+    test('lists each player’s results in the order the games were played', () => {
+      const results = getResultsByUser([
+        game(
+          [team(1, [ALICE, BOB], 'Top'), team(2, [CARA], 'Bottom')],
+          [
+            [ALICE, 'win'],
+            [BOB, 'win'],
+            [CARA, 'loss'],
+          ],
+        ),
+        game(
+          [team(0, [ALICE, CARA])],
+          [
+            [ALICE, 'loss'],
+            [CARA, 'draw'],
+          ],
+        ),
+        game(
+          [team(0, [ALICE, CARA])],
+          [
+            [ALICE, 'win'],
+            [CARA, 'win'],
+          ],
+        ),
+      ])
+
+      expect(results).toEqual(
+        new Map([
+          [ALICE, ['win', 'loss', 'win']],
+          [BOB, ['win']],
+          [CARA, ['loss', 'draw', 'win']],
+        ]),
+      )
+    })
+
+    test('skips games that have not settled and results that are unknown', () => {
+      const results = getResultsByUser([
+        game([team(0, [ALICE, BOB])]),
+        game(
+          [team(0, [ALICE, BOB])],
+          [
+            [ALICE, 'win'],
+            [BOB, 'unknown'],
+          ],
+        ),
+      ])
+
+      expect(results).toEqual(new Map([[ALICE, ['win']]]))
     })
   })
 })

@@ -4,6 +4,7 @@ import { LobbySeriesGameJson, LobbySeriesTeamJson } from '../../../common/lobbie
 import { SbMapId } from '../../../common/maps'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import {
+  getFeaturedSeriesMapId,
   getSeriesResultRows,
   getSeriesResultStrip,
   getSeriesRosters,
@@ -356,6 +357,15 @@ describe('getSeriesResultStrip', () => {
     })
   })
 
+  test('counts a draw in a tally as neither a win nor a loss', () => {
+    expect(getSeriesResultStrip(['draw', W, L, 'draw', W, W, L, W])).toEqual({
+      kind: 'tally',
+      wins: 4,
+      losses: 2,
+      recent: ['draw', W, W, L, W],
+    })
+  })
+
   test('sums up more than 7 in a tally, then shows the last 5', () => {
     expect(getSeriesResultStrip([L, W, L, L, W, W, L, W])).toEqual({
       kind: 'tally',
@@ -363,5 +373,46 @@ describe('getSeriesResultStrip', () => {
       losses: 4,
       recent: [L, W, W, L, W],
     })
+  })
+})
+
+describe('getFeaturedSeriesMapId', () => {
+  const players: LobbyBestOfSides = [[ALICE], [BOB]]
+  const teams = [humans(1, ALICE), humans(2, BOB)]
+  const onMap = (gameId: string, mapId: string) => ({
+    ...record(gameId, teams),
+    mapId: mapId as SbMapId,
+  })
+
+  test('is the map of the latest game with a record', () => {
+    const bestOf: LobbyBestOfJson = {
+      ...ROSTERED,
+      games: [
+        { gameId: 'g1', players, status: 'won', winner: 0 },
+        { gameId: 'g2', players, status: 'won', winner: 0 },
+        { gameId: 'g3', players, status: 'pending' },
+      ],
+    }
+    const rows = getSeriesResultRows(bestOf, [onMap('g1', 'a'), onMap('g2', 'b')])
+    expect(getFeaturedSeriesMapId(rows)).toBe('b')
+  })
+
+  test('is the map of the game being played when it has one', () => {
+    const bestOf: LobbyBestOfJson = {
+      ...ROSTERED,
+      games: [
+        { gameId: 'g1', players, status: 'won', winner: 0 },
+        { gameId: 'g2', players, status: 'pending' },
+        { gameId: 'g3', players, status: 'pending' },
+      ],
+    }
+    const rows = getSeriesResultRows(bestOf, [onMap('g1', 'a'), onMap('g2', 'b')], 'g2')
+    expect(getFeaturedSeriesMapId(rows)).toBe('b')
+    // A game being played that has no record yet leaves the latest game that has one.
+    expect(getFeaturedSeriesMapId(getSeriesResultRows(bestOf, [onMap('g1', 'a')], 'g2'))).toBe('a')
+  })
+
+  test('is nothing when no game has a record', () => {
+    expect(getFeaturedSeriesMapId(getSeriesResultRows(ROSTERED, []))).toBeUndefined()
   })
 })

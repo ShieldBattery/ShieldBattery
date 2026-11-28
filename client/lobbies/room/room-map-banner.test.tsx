@@ -181,8 +181,11 @@ describe('RoomMapBanner games list', () => {
     openAllGames()
 
     const row = screen.getByTestId('series-best-of-row')
-    expect(row.textContent).toContain('Series · Best of 3')
-    expect(row.textContent).toContain('Pachi vs dronebro · Ended early')
+    expect(row.textContent).toContain('Series · Best of 3 · Ended early')
+    expect(row.textContent).toContain('Pachi')
+    expect(row.textContent).toContain('dronebro')
+    // A series that ended early has no winner to mark.
+    expect(row.querySelectorAll('[role=img]')).toHaveLength(1)
     expect(row.querySelector('[role=img]')?.getAttribute('aria-label')).toBe('0 – 1')
     // Only the game played outside the series has a row of its own.
     expect(screen.getAllByTestId('series-game-row')).toHaveLength(1)
@@ -192,6 +195,20 @@ describe('RoomMapBanner games list', () => {
     fireEvent.click(row)
     expect(onOpenSeriesResults).toHaveBeenCalledWith('duel')
     await waitFor(() => expect(screen.queryByTestId('series-best-of-row')).toBeNull())
+  })
+
+  test('marks the sides of a decided series on its row, and draws its pips', () => {
+    const decided: LobbyBestOfJson = { ...DUEL_SERIES, outcome: { kind: 'won', winner: 1 } }
+    renderBanner(makeStore([...DUEL_GAMES, finishedGame('g3', [[ALICE], [BOB]], [BOB])], [decided]))
+    openAllGames()
+
+    const row = screen.getByTestId('series-best-of-row')
+    expect(row.textContent).toContain('Series · Best of 3 · Final')
+    const labels = Array.from(row.querySelectorAll('[role=img]')).map(el =>
+      el.getAttribute('aria-label'),
+    )
+    // Side 1 on the left, then the score, then side 2.
+    expect(labels).toEqual(['Loss', '0 – 1', 'Win'])
   })
 
   test('names the winner of a plain one against one game first', () => {
