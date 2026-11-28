@@ -4,7 +4,6 @@ import { ReconciledResult } from '../../../common/games/results'
 import {
   BestOfSideIndex,
   getBestOfScore,
-  getBestOfSeatedSides,
   getBestOfSideName,
   LobbyBestOfJson,
 } from '../../../common/lobbies/lobby-best-of'
@@ -13,8 +12,7 @@ import { PlayerResultMarker } from '../../games/result-chip'
 import { buttonReset } from '../../material/button-reset'
 import { EllipsizedText } from '../../material/ellipsized-text'
 import { Tooltip } from '../../material/tooltip'
-import { useAppSelector } from '../../redux-hooks'
-import { bodyMedium, labelSmall, singleLine, titleMedium } from '../../styles/typography'
+import { bodyMedium, singleLine, titleMedium } from '../../styles/typography'
 import { getBestOfSideResult } from './best-of-display'
 import { useUserNames } from './best-of-parts'
 import { getScoreEmphasis, ScoreEmphasis, scoreEmphasisStyle } from './series-score'
@@ -82,28 +80,11 @@ const ScoreSideMore = styled.span`
   white-space: nowrap;
 `
 
-/** A named side's label: its name above the line naming who of it is seated to play. */
-const ScoreSideNamed = styled.div`
-  flex: 1 1 auto;
-  min-width: 0;
-
-  display: flex;
-  flex-direction: column;
-`
-
+/** A named side's label: its name, which ellipsizes with a tooltip showing it whole. */
 const ScoreSideTitle = styled(EllipsizedText)`
   ${bodyMedium};
-`
-
-/**
- * Who of a named side sits in a player seat for the next game. It keeps its line's height while it
- * names nobody, so the tile doesn't change height as people sit down and stand up.
- */
-const ScoreSeatedLine = styled.div`
-  ${labelSmall};
-  min-height: 16px;
+  flex: 1 1 auto;
   min-width: 0;
-  color: var(--theme-on-surface-variant);
 `
 
 const ScoreValue = styled.span<{ $emphasis: ScoreEmphasis }>`
@@ -118,15 +99,12 @@ const ScoreValue = styled.span<{ $emphasis: ScoreEmphasis }>`
 
 /**
  * One side's row in the score tile: who it is, and how many games it has won. A named side reads by
- * its name, with a line under it naming those of its members seated to play the next game (given as
- * `seated`; absent once the series is over); an unnamed side reads by its first member and how many
- * others it has.
+ * its name; an unnamed side reads by its first member and how many others it has.
  */
 function BestOfScoreRow({
   side,
   sideIndex,
   name,
-  seated,
   score,
   emphasis,
   result,
@@ -134,7 +112,6 @@ function BestOfScoreRow({
   side: ReadonlyArray<SbUserId>
   sideIndex: BestOfSideIndex
   name: string | undefined
-  seated: ReadonlyArray<SbUserId> | undefined
   score: number
   /** How the side's number stands against the other side's. */
   emphasis: ScoreEmphasis
@@ -142,27 +119,16 @@ function BestOfScoreRow({
   result: ReconciledResult | undefined
 }) {
   const { t } = useTranslation()
-  // The seated members are always some of the side's, whose names this loads anyway.
   const names = useUserNames(side)
   const testId = `best-of-score-row-${sideIndex + 1}`
   // Both sides of a series always have a result or lack one together, so their rows stay aligned.
   const resultMarker = result !== undefined ? <PlayerResultMarker result={result} /> : null
 
   if (name !== undefined) {
-    const seatedNames = seated
-      ? side.flatMap((userId, i) => (seated.includes(userId) ? [names[i]] : []))
-      : undefined
     return (
       <ScoreRow data-testid={testId}>
         {resultMarker}
-        <ScoreSideNamed>
-          <ScoreSideTitle text={name} />
-          {seatedNames ? (
-            <ScoreSeatedLine data-testid={`best-of-score-seated-${sideIndex + 1}`}>
-              {seatedNames.length ? <EllipsizedText text={seatedNames.join(', ')} /> : null}
-            </ScoreSeatedLine>
-          ) : null}
-        </ScoreSideNamed>
+        <ScoreSideTitle text={name} />
         <ScoreValue $emphasis={emphasis}>{score}</ScoreValue>
       </ScoreRow>
     )
@@ -203,10 +169,7 @@ export function BestOfScoreTile({
   onOpenResults: () => void
 }) {
   const { t } = useTranslation()
-  const lobby = useAppSelector(s => s.lobby.info)
   const score = getBestOfScore(bestOf)
-  // Only a running series has a next game for anyone to be seated for.
-  const seatedSides = bestOf.outcome ? undefined : getBestOfSeatedSides(lobby, bestOf.sides)
 
   return (
     <ScoreTile
@@ -227,7 +190,6 @@ export function BestOfScoreTile({
           side={bestOf.sides[sideIndex]}
           sideIndex={sideIndex}
           name={getBestOfSideName(bestOf, sideIndex)}
-          seated={seatedSides?.[sideIndex]}
           score={score[sideIndex]}
           emphasis={getScoreEmphasis(score, sideIndex)}
           result={getBestOfSideResult(bestOf, sideIndex)}
