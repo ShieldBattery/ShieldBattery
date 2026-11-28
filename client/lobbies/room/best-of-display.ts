@@ -181,9 +181,6 @@ export type SessionGamesEntry =
  * Lays out the lobby's finished games in the order they were played, with each best-of series
  * listed once in place of all of its games, where its first finished game was played.
  *
- * A correction can reopen a series after the lobby has played games outside it, and the games it
- * plays then join it again, but those still belong to the one entry of the series.
- *
  * Every series gets an entry, including one with no finished game of its own (one that ended with
  * nothing played, or whose results were all added by the host, and the running one before its first
  * game). Nothing dates such a series against the games outside any series, so it goes by its order

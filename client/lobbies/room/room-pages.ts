@@ -7,8 +7,6 @@ export type RoomPage =
   | { kind: 'gameSetup' }
   /** The host's page that starts a series, or edits the running one. */
   | { kind: 'series' }
-  /** The host's page for correcting the results of the lobby's latest series, which has ended. */
-  | { kind: 'seriesCorrections' }
   /** The full results of one of the lobby's best-of series. */
   | { kind: 'seriesResults'; bestOfId: string }
 
@@ -35,14 +33,11 @@ export function parseRoomPageState(state: unknown): RoomPage | undefined {
     return bestOfId ? { kind: 'seriesResults', bestOfId } : undefined
   }
   const kind = state.slice(ROOM_PAGE_STATE_PREFIX.length)
-  return kind === 'gameSetup' || kind === 'series' || kind === 'seriesCorrections'
-    ? { kind }
-    : undefined
+  return kind === 'gameSetup' || kind === 'series' ? { kind } : undefined
 }
 
 function isSeriesSetupState(state: string | undefined): boolean {
-  const kind = parseRoomPageState(state)?.kind
-  return kind === 'series' || kind === 'seriesCorrections'
+  return parseRoomPageState(state)?.kind === 'series'
 }
 
 /** The room page on screen, and whether the one before it was the series page. */
@@ -55,8 +50,8 @@ export interface RoomPages {
   /** The page that has the room, or `undefined` while the room itself shows. */
   openPage: RoomPage | undefined
   /**
-   * Whether the room is showing again after the series page (in either of its modes) had it, which
-   * the banner's button for that page takes focus for.
+   * Whether the room is showing again after the series page had it, which the banner's button for
+   * that page takes focus for.
    */
   isReturningFromSeries: boolean
   /** Opens `page` on a history entry of its own, over the room or over another room page. */

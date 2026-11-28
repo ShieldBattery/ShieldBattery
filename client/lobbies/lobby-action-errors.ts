@@ -90,8 +90,6 @@ export function lobbyActionErrorMessage(
       return t('lobbies.actionErrors.bestOfAlreadyRunning', 'A series is already running')
     case LobbyServiceErrorCode.NoBestOfRunning:
       return t('lobbies.actionErrors.noBestOfRunning', 'No series is running')
-    case LobbyServiceErrorCode.NoBestOf:
-      return t('lobbies.actionErrors.noBestOf', 'This lobby has not played a series')
     case LobbyServiceErrorCode.BestOfResultNotFound:
       return t(
         'lobbies.actionErrors.bestOfResultNotFound',

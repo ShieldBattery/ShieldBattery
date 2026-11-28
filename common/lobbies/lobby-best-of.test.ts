@@ -12,7 +12,6 @@ import {
   getBestOfDisplayName,
   getBestOfEndedOutcome,
   getBestOfGameNumber,
-  getBestOfOutcomeAfterChange,
   getBestOfScore,
   getBestOfSeatedSides,
   getBestOfSideName,
@@ -277,74 +276,6 @@ describe('lobbies/lobby-best-of', () => {
           ],
         }),
       ).toEqual({ kind: 'unfinished' })
-    })
-  })
-
-  describe('getBestOfOutcomeAfterChange', () => {
-    const decided = { length: 3, games: [won(0, 'a'), won(0, 'b')] }
-    const undecided = { length: 3, games: [won(0, 'a')] }
-    const drawn = { length: 2, games: [won(0, 'a'), won(1, 'b')] }
-
-    test('gives the outcome the results decide, whatever the series had', () => {
-      expect(getBestOfOutcomeAfterChange(decided, undefined)).toEqual({ kind: 'won', winner: 0 })
-      expect(getBestOfOutcomeAfterChange(decided, { kind: 'won', winner: 1 })).toEqual({
-        kind: 'won',
-        winner: 0,
-      })
-      expect(getBestOfOutcomeAfterChange(decided, { kind: 'unfinished' })).toEqual({
-        kind: 'won',
-        winner: 0,
-      })
-      expect(getBestOfOutcomeAfterChange(drawn, { kind: 'won', winner: 0 })).toEqual({
-        kind: 'drawn',
-      })
-    })
-
-    test('keeps a series the host ended early ended while its results decide nothing', () => {
-      expect(getBestOfOutcomeAfterChange(undecided, { kind: 'unfinished' })).toEqual({
-        kind: 'unfinished',
-      })
-    })
-
-    test('runs a won or drawn series again once its results no longer decide it', () => {
-      expect(getBestOfOutcomeAfterChange(undecided, { kind: 'won', winner: 0 })).toBeUndefined()
-      expect(getBestOfOutcomeAfterChange(undecided, { kind: 'drawn' })).toBeUndefined()
-      expect(getBestOfOutcomeAfterChange(undecided, undefined)).toBeUndefined()
-    })
-
-    describe('with no set length', () => {
-      const ahead = { games: [won(0, 'a'), won(0, 'b'), won(0, 'c'), won(1, 'd')] }
-      const level = { games: [won(0, 'a'), won(1, 'b')] }
-      const none = { games: [{ gameId: 'a', players: PLAYERS, status: 'notCounted' as const }] }
-
-      test('keeps a running series running, whatever its score', () => {
-        expect(getBestOfOutcomeAfterChange(ahead, undefined)).toBeUndefined()
-        expect(getBestOfOutcomeAfterChange(level, undefined)).toBeUndefined()
-        expect(getBestOfOutcomeAfterChange(none, undefined)).toBeUndefined()
-      })
-
-      test('keeps an ended series ended, with the outcome its score now gives', () => {
-        expect(getBestOfOutcomeAfterChange(ahead, { kind: 'drawn' })).toEqual({
-          kind: 'won',
-          winner: 0,
-        })
-        expect(getBestOfOutcomeAfterChange(level, { kind: 'won', winner: 0 })).toEqual({
-          kind: 'drawn',
-        })
-        expect(getBestOfOutcomeAfterChange(ahead, { kind: 'unfinished' })).toEqual({
-          kind: 'won',
-          winner: 0,
-        })
-      })
-
-      test('leaves an ended series unfinished once no win counts', () => {
-        expect(getBestOfOutcomeAfterChange(none, { kind: 'won', winner: 1 })).toEqual({
-          kind: 'unfinished',
-        })
-        expect(getBestOfOutcomeAfterChange({ games: [] }, { kind: 'drawn' })).toEqual({
-          kind: 'unfinished',
-        })
-      })
     })
   })
 

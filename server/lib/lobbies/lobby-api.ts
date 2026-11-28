@@ -443,7 +443,6 @@ export function convertLobbyServiceError(err: unknown): void {
     case LobbyServiceErrorCode.GameInProgress:
     case LobbyServiceErrorCode.InvalidTeamLayout:
     case LobbyServiceErrorCode.MapNotDownloaded:
-    case LobbyServiceErrorCode.NoBestOf:
     case LobbyServiceErrorCode.NoBestOfRunning:
     case LobbyServiceErrorCode.NotCountingDown:
     case LobbyServiceErrorCode.NotEveryoneReady:

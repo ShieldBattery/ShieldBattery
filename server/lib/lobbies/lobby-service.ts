@@ -44,8 +44,8 @@ import {
   BestOfSideIndex,
   checkBestOfRoster,
   findBestOfGameWinner,
+  getBestOfDecidedOutcome,
   getBestOfEndedOutcome,
-  getBestOfOutcomeAfterChange,
   getBestOfScore,
   getBestOfSeatedSides,
   getBestOfSideName,
@@ -58,7 +58,6 @@ import {
   LobbyBestOfJson,
   LobbyBestOfLaunchedGameJson,
   LobbyBestOfLogoJson,
-  LobbyBestOfOutcome,
   LobbyBestOfSideNames,
   LobbyBestOfSides,
   toBestOfLaunchInfo,
@@ -522,17 +521,6 @@ function describeBestOfRosterProblem(
   }
 }
 
-/** Whether two outcomes of a best-of series are the same: the same kind, and the same winner. */
-function isSameBestOfOutcome(
-  a: LobbyBestOfOutcome | undefined,
-  b: LobbyBestOfOutcome | undefined,
-): boolean {
-  if (!a || !b) {
-    return a === b
-  }
-  return a.kind === b.kind && (a.kind !== 'won' || b.kind !== 'won' || a.winner === b.winner)
-}
-
 /** Whether a game of a best-of series already counts as `result`. */
 function bestOfGameCountsAs(game: LobbyBestOfGameJson, result: BestOfHostResult): boolean {
   return (
@@ -971,46 +959,56 @@ export class LobbyService {
   }
 
   /**
-   * Replaces a lobby's latest best-of series, `previous`, with `changed`, a version of it whose
-   * results or format may differ, giving it the outcome `getBestOfOutcomeAfterChange` calls for
-   * (whatever outcome `changed` carries is ignored). Returns the series as it is kept.
+   * Replaces a lobby's running best-of series with `changed`, a version of it whose results or
+   * format may differ, and returns the series as it is kept. The series ends once its results
+   * decide it (see `getBestOfDecidedOutcome`), and its games still waiting for their results then
+   * stop counting, so a series that has ended never changes again.
    *
-   * Every change to a series' results or format comes through here, and it tells the lobby:
+   * Every change to a running series' results or format comes through here: a correction by the
+   * host, or the results of one of its games settling. It tells the lobby:
    *
-   * 1. a correction by the host is announced as one, saying whether it reopened the series;
-   * 2. when the series now has an outcome it didn't have before, its end is announced (after the
-   *    correction, if any);
+   * 1. a correction is announced as one;
+   * 2. when the change ends the series, its end is announced (after the correction, if any);
    * 3. any other change is announced as an update.
-   *
-   * A correction that leaves an ended series ended the same way doesn't announce its end again.
    */
   private _applyBestOfChange(
     lobby: Lobby,
-    previous: LobbyBestOfJson,
     changed: LobbyBestOfJson,
     correction?: LobbyBestOfCorrection,
   ): LobbyBestOfJson {
-    const outcome = getBestOfOutcomeAfterChange(changed, previous.outcome)
-    const { outcome: _, ...rest } = changed
-    const updated: LobbyBestOfJson = outcome ? { ...rest, outcome } : rest
+    const outcome = getBestOfDecidedOutcome(changed)
+    const updated: LobbyBestOfJson = outcome
+      ? { ...changed, games: this._stopCountingPendingBestOfGames(changed.games), outcome }
+      : changed
     const list = this.bestOfs.get(lobby.id)!
     list[list.length - 1] = updated
 
     if (correction) {
-      const wasDecided = previous.outcome?.kind === 'won' || previous.outcome?.kind === 'drawn'
-      this._publishTo(lobby, {
-        type: 'bestOfCorrected',
-        bestOf: updated,
-        correction,
-        reopened: wasDecided && !outcome,
-      })
+      this._publishTo(lobby, { type: 'bestOfCorrected', bestOf: updated, correction })
     }
-    if (outcome && !isSameBestOfOutcome(outcome, previous.outcome)) {
+    if (outcome) {
       this._publishTo(lobby, { type: 'bestOfEnded', bestOf: updated })
     } else if (!correction) {
       this._publishTo(lobby, { type: 'bestOfUpdated', bestOf: updated })
     }
     return updated
+  }
+
+  /**
+   * Returns a series' games with the ones still waiting for their results no longer counted, and
+   * stops waiting for those results. A series ending does this, since an ended series doesn't
+   * change.
+   */
+  private _stopCountingPendingBestOfGames(
+    games: ReadonlyArray<LobbyBestOfGameJson>,
+  ): LobbyBestOfGameJson[] {
+    return games.map((game): LobbyBestOfGameJson => {
+      if (isBestOfAddedResult(game) || game.status !== 'pending') {
+        return game
+      }
+      this.bestOfLaunchSides.delete(game.gameId)
+      return { gameId: game.gameId, players: game.players, status: 'notCounted' }
+    })
   }
 
   /** Serializes the game launch a lobby has under way for the wire, or `undefined` if it has none. */
@@ -3316,25 +3314,24 @@ export class LobbyService {
   }
 
   /**
-   * Counts a game of a lobby's latest best-of series now that its results have settled, which
+   * Counts a game of a lobby's running best-of series now that its results have settled, which
    * decides the series when its results now do. The game counts for the side whose players won it
    * as the sides stood when it launched; a game neither side (or both) won counts for nobody.
    *
-   * Only a game still pending in the latest series is counted, whether or not the series has an
-   * outcome (a correction can decide a series while one of its games is pending). A game the host
-   * set a result for, one of an earlier series, or one that launched when no series was running is
-   * left alone.
+   * Only a game still pending is counted, and only the running series has one: a series stops
+   * counting its pending games as it ends. A game the host set a result for, one of a series that
+   * has ended, or one that launched when no series was running is left alone.
    */
   private _settleBestOfGame(lobby: Lobby, gameId: string, result: LobbySeriesGameResultJson) {
-    const latest = this.bestOfs.get(lobby.id)?.at(-1)
-    const index = latest
-      ? latest.games.findIndex(
+    const running = this._runningBestOf(lobby.id)
+    const index = running
+      ? running.games.findIndex(
           game => !isBestOfAddedResult(game) && game.gameId === gameId && game.status === 'pending',
         )
       : -1
-    const pending = latest?.games[index]
+    const pending = running?.games[index]
     const sides = this.bestOfLaunchSides.get(gameId)
-    if (!latest || !pending || isBestOfAddedResult(pending) || !sides) {
+    if (!running || !pending || isBestOfAddedResult(pending) || !sides) {
       return
     }
     this.bestOfLaunchSides.delete(gameId)
@@ -3345,9 +3342,9 @@ export class LobbyService {
       winner !== undefined
         ? { gameId, players, status: 'won', winner }
         : { gameId, players, status: 'noWinner' }
-    this._applyBestOfChange(lobby, latest, {
-      ...latest,
-      games: latest.games.map((game, i) => (i === index ? settled : game)),
+    this._applyBestOfChange(lobby, {
+      ...running,
+      games: running.games.map((game, i) => (i === index ? settled : game)),
     })
   }
 
@@ -3373,11 +3370,6 @@ export class LobbyService {
    * Starts a best-of series of `length` games (or with no set length) between the two sides the
    * host picked, and returns it. Every game the lobby launches from now until the series ends
    * counts towards it.
-   *
-   * The series before it, if any, can no longer be corrected, so its games still waiting for their
-   * results stop counting (a correction can decide a series while one of its games is pending).
-   * When it has any, the lobby is told of that series' change, keeping its outcome, before it is
-   * told of the start.
    */
   startBestOf(params: StartBestOfParams): LobbyBestOfJson {
     const { lobby, bestOf } = this._newBestOf(params)
@@ -3386,21 +3378,6 @@ export class LobbyService {
       list = []
       this.bestOfs.set(lobby.id, list)
     }
-
-    const previous = list.at(-1)
-    if (previous?.games.some(game => game.status === 'pending')) {
-      const games = previous.games.map((game): LobbyBestOfGameJson => {
-        if (isBestOfAddedResult(game) || game.status !== 'pending') {
-          return game
-        }
-        this.bestOfLaunchSides.delete(game.gameId)
-        return { gameId: game.gameId, players: game.players, status: 'notCounted' }
-      })
-      const stopped: LobbyBestOfJson = { ...previous, games }
-      list[list.length - 1] = stopped
-      this._publishTo(lobby, { type: 'bestOfUpdated', bestOf: stopped })
-    }
-
     list.push(bestOf)
     this._publishTo(lobby, { type: 'bestOfStarted', bestOf })
     return bestOf
@@ -3477,8 +3454,8 @@ export class LobbyService {
    * once when its results decide it under the new format.
    */
   updateBestOf(params: UpdateBestOfParams): LobbyBestOfJson {
-    const { lobby, running, updated, correction } = this._updatedBestOf(params)
-    return this._applyBestOfChange(lobby, running, updated, correction)
+    const { lobby, updated, correction } = this._updatedBestOf(params)
+    return this._applyBestOfChange(lobby, updated, correction)
   }
 
   /** Throws whatever `updateBestOf` would throw for these params, without changing anything. */
@@ -3504,7 +3481,6 @@ export class LobbyService {
     logo,
   }: UpdateBestOfParams): {
     lobby: Lobby
-    running: LobbyBestOfJson
     updated: LobbyBestOfJson
     correction: LobbyBestOfCorrection | undefined
   } {
@@ -3573,7 +3549,7 @@ export class LobbyService {
     const correction: LobbyBestOfCorrection | undefined = formatChanged
       ? { kind: 'format', length: newLength, playAll: newPlayAll }
       : undefined
-    return { lobby, running, updated, correction }
+    return { lobby, updated, correction }
   }
 
   /**
@@ -3610,13 +3586,7 @@ export class LobbyService {
     const lobby = this.getLobbyForClient(client, lobbyId)
     const running = this._ensureBestOfEditable(lobby, client)
 
-    const games = running.games.map((game): LobbyBestOfGameJson => {
-      if (game.status !== 'pending') {
-        return game
-      }
-      this.bestOfLaunchSides.delete(game.gameId)
-      return { gameId: game.gameId, players: game.players, status: 'notCounted' }
-    })
+    const games = this._stopCountingPendingBestOfGames(running.games)
     this._replaceRunningBestOf(lobby, {
       ...running,
       games,
@@ -3625,9 +3595,9 @@ export class LobbyService {
   }
 
   /**
-   * Sets the result of a game of a lobby's latest best-of series, running or ended, whether its own
-   * results have settled or not, and returns the corrected series. Results that settle for the game
-   * later change nothing. Setting a game to the result it already counts as is refused.
+   * Sets the result of a game of a lobby's running best-of series, whether its own results have
+   * settled or not, and returns the corrected series. Results that settle for the game later change
+   * nothing. Setting a game to the result it already counts as is refused.
    */
   setBestOfGameResult({
     client,
@@ -3641,9 +3611,9 @@ export class LobbyService {
     result: BestOfHostResult
   }): LobbyBestOfJson {
     const lobby = this.getLobbyForClient(client, lobbyId)
-    const latest = this._ensureBestOfCorrectable(lobby, client)
+    const running = this._ensureBestOfEditable(lobby, client)
 
-    const index = latest.games.findIndex(
+    const index = running.games.findIndex(
       game => !isBestOfAddedResult(game) && game.gameId === gameId,
     )
     if (index === -1) {
@@ -3652,7 +3622,7 @@ export class LobbyService {
         "that game isn't one of the best-of's",
       )
     }
-    if (bestOfGameCountsAs(latest.games[index], result)) {
+    if (bestOfGameCountsAs(running.games[index], result)) {
       throw new LobbyServiceError(
         LobbyServiceErrorCode.InvalidBestOf,
         'that game already counts as that result',
@@ -3661,23 +3631,21 @@ export class LobbyService {
 
     // A game whose results haven't settled no longer waits for them
     this.bestOfLaunchSides.delete(gameId)
-    const { players } = latest.games[index] as LobbyBestOfLaunchedGameJson
+    const { players } = running.games[index] as LobbyBestOfLaunchedGameJson
     const set: LobbyBestOfGameJson =
       result.status === 'won'
         ? { gameId, players, status: 'won', winner: result.winner, setByHost: true }
         : { gameId, players, status: 'notCounted' }
     return this._applyBestOfChange(
       lobby,
-      latest,
-      { ...latest, games: latest.games.map((game, i) => (i === index ? set : game)) },
+      { ...running, games: running.games.map((game, i) => (i === index ? set : game)) },
       { kind: 'gameResult', gameId, result },
     )
   }
 
   /**
-   * Adds a win for `winner` with no game behind it to a lobby's latest best-of series, running or
-   * ended, and returns the corrected series. Refused once the series' score adds up to
-   * `BEST_OF_MAX_LENGTH` wins.
+   * Adds a win for `winner` with no game behind it to a lobby's running best-of series, and returns
+   * the corrected series. Refused once the series' score adds up to `BEST_OF_MAX_LENGTH` wins.
    */
   addBestOfResult({
     client,
@@ -3689,9 +3657,9 @@ export class LobbyService {
     winner: BestOfSideIndex
   }): LobbyBestOfJson {
     const lobby = this.getLobbyForClient(client, lobbyId)
-    const latest = this._ensureBestOfCorrectable(lobby, client)
+    const running = this._ensureBestOfEditable(lobby, client)
 
-    const [a, b] = getBestOfScore(latest)
+    const [a, b] = getBestOfScore(running)
     if (a + b >= BEST_OF_MAX_LENGTH) {
       throw new LobbyServiceError(
         LobbyServiceErrorCode.InvalidBestOf,
@@ -3701,15 +3669,14 @@ export class LobbyService {
 
     return this._applyBestOfChange(
       lobby,
-      latest,
-      { ...latest, games: [...latest.games, { resultId: nanoid(), status: 'won', winner }] },
+      { ...running, games: [...running.games, { resultId: nanoid(), status: 'won', winner }] },
       { kind: 'resultAdded', winner },
     )
   }
 
   /**
-   * Removes a result the host added by hand from a lobby's latest best-of series, running or
-   * ended, and returns the corrected series.
+   * Removes a result the host added by hand from a lobby's running best-of series, and returns the
+   * corrected series.
    */
   removeBestOfResult({
     client,
@@ -3721,9 +3688,9 @@ export class LobbyService {
     resultId: string
   }): LobbyBestOfJson {
     const lobby = this.getLobbyForClient(client, lobbyId)
-    const latest = this._ensureBestOfCorrectable(lobby, client)
+    const running = this._ensureBestOfEditable(lobby, client)
 
-    const removed = latest.games.find(
+    const removed = running.games.find(
       (game): game is LobbyBestOfAddedResultJson =>
         isBestOfAddedResult(game) && game.resultId === resultId,
     )
@@ -3736,26 +3703,9 @@ export class LobbyService {
 
     return this._applyBestOfChange(
       lobby,
-      latest,
-      { ...latest, games: latest.games.filter(game => game !== removed) },
+      { ...running, games: running.games.filter(game => game !== removed) },
       { kind: 'resultRemoved', winner: removed.winner },
     )
-  }
-
-  /**
-   * Ensures the acting client is the host of a gathering lobby that has had a best-of series, and
-   * returns its latest one, running or ended: the one whose results can be corrected.
-   */
-  private _ensureBestOfCorrectable(lobby: Lobby, client: ClientSocketsGroup): LobbyBestOfJson {
-    const [, , player] = findSlotByUserId(lobby, client.userId)
-    this.ensureIsLobbyHost(lobby, player)
-    this.ensureLobbyNotTransient(lobby)
-
-    const latest = this.bestOfs.get(lobby.id)?.at(-1)
-    if (!latest) {
-      throw new LobbyServiceError(LobbyServiceErrorCode.NoBestOf, 'the lobby has had no best-of')
-    }
-    return latest
   }
 
   /**

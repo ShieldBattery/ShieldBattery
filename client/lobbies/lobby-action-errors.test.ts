@@ -19,9 +19,9 @@ function refusal(body: object) {
 
 describe('lobbies/lobby-action-errors', () => {
   test('says why a correction of a series was refused', () => {
-    expect(lobbyActionErrorMessage(refusal({ code: LobbyServiceErrorCode.NoBestOf }), t)).toBe(
-      'This lobby has not played a series',
-    )
+    expect(
+      lobbyActionErrorMessage(refusal({ code: LobbyServiceErrorCode.NoBestOfRunning }), t),
+    ).toBe('No series is running')
     expect(
       lobbyActionErrorMessage(refusal({ code: LobbyServiceErrorCode.BestOfResultNotFound }), t),
     ).toBe('That result is no longer part of the series')

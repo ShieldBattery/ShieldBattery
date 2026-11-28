@@ -1538,7 +1538,6 @@ describe('client/lobbies/lobby-reducer', () => {
             gameId: 'game-1',
             result: { status: 'won', winner: 0 },
           },
-          reopened: false,
         },
       })
 
@@ -1563,52 +1562,13 @@ describe('client/lobbies/lobby-reducer', () => {
       ] as const) {
         state = lobbyReducer(state, {
           type: '@lobbies/updateBestOfCorrected',
-          payload: { type: 'bestOfCorrected', bestOf: BEST_OF, correction, reopened: false },
+          payload: { type: 'bestOfCorrected', bestOf: BEST_OF, correction },
         })
         expect(state.chat.at(-1)).toMatchObject({
           type: LobbyMessageType.LobbyBestOfCorrected,
           correction,
         })
       }
-    })
-
-    test('a correction that reopens a decided series announces that after itself', () => {
-      const won: LobbyBestOfJson = {
-        ...BEST_OF,
-        games: [
-          { gameId: 'game-1', players: PLAYERS, status: 'won', winner: 0 },
-          { gameId: 'game-2', players: PLAYERS, status: 'won', winner: 0 },
-        ],
-        outcome: { kind: 'won', winner: 0 },
-      }
-      let state = lobbyReducer(undefined, initAction({ bestOfs: [won] }))
-      const chatLength = state.chat.length
-
-      const reopened: LobbyBestOfJson = {
-        ...BEST_OF,
-        games: [
-          { gameId: 'game-1', players: PLAYERS, status: 'won', winner: 0 },
-          { gameId: 'game-2', players: PLAYERS, status: 'notCounted' },
-        ],
-      }
-      state = lobbyReducer(state, {
-        type: '@lobbies/updateBestOfCorrected',
-        payload: {
-          type: 'bestOfCorrected',
-          bestOf: reopened,
-          correction: { kind: 'gameResult', gameId: 'game-2', result: { status: 'notCounted' } },
-          reopened: true,
-        },
-      })
-
-      expect(state.bestOfs).toEqual([reopened])
-      expect(state.chat.slice(chatLength)).toMatchObject([
-        {
-          type: LobbyMessageType.LobbyBestOfCorrected,
-          correction: { kind: 'gameResult', gameNumber: 2, result: { status: 'notCounted' } },
-        },
-        { type: LobbyMessageType.LobbyBestOfReopened, bestOfId: BEST_OF.id, score: [1, 0] },
-      ])
     })
 
     test('series events are ignored when not in a lobby', () => {

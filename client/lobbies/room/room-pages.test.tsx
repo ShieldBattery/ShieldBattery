@@ -26,7 +26,6 @@ describe('room pages', () => {
     const pages: RoomPage[] = [
       { kind: 'gameSetup' },
       { kind: 'series' },
-      { kind: 'seriesCorrections' },
       { kind: 'seriesResults', bestOfId: 'best-of:1' },
     ]
     for (const page of pages) {
@@ -85,10 +84,10 @@ describe('room pages', () => {
   test('a page opened from another closes back to that one', () => {
     const { result } = renderPages()
     act(() => result.current.openRoomPage({ kind: 'seriesResults', bestOfId: 'a' }))
-    act(() => result.current.openRoomPage({ kind: 'seriesCorrections' }))
-    expect(result.current.openPage).toEqual({ kind: 'seriesCorrections' })
+    act(() => result.current.openRoomPage({ kind: 'series' }))
+    expect(result.current.openPage).toEqual({ kind: 'series' })
 
-    act(() => result.current.closeRoomPage({ kind: 'seriesCorrections' }))
+    act(() => result.current.closeRoomPage({ kind: 'series' }))
     expect(result.current.openPage).toEqual({ kind: 'seriesResults', bestOfId: 'a' })
     act(() => result.current.closeRoomPage({ kind: 'seriesResults', bestOfId: 'a' }))
     expect(result.current.openPage).toBeUndefined()
@@ -134,7 +133,7 @@ describe('room pages', () => {
 
   test('says when the room shows again after the series page', () => {
     const { result } = renderPages()
-    act(() => result.current.openRoomPage({ kind: 'seriesCorrections' }))
+    act(() => result.current.openRoomPage({ kind: 'series' }))
     expect(result.current.isReturningFromSeries).toBe(false)
 
     goBack()

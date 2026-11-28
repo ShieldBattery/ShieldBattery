@@ -14,12 +14,7 @@ import { SbUser } from '../../../common/users/sb-user'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import createStore from '../../create-store'
 import { domMax } from '../../motion-features'
-import {
-  BestOfCorrectedLine,
-  BestOfEndedLine,
-  BestOfReopenedLine,
-  BestOfStartedLine,
-} from './best-of-chat-lines'
+import { BestOfCorrectedLine, BestOfEndedLine, BestOfStartedLine } from './best-of-chat-lines'
 import { useBestOfSideLabel } from './best-of-parts'
 import { BestOfScoreTile } from './best-of-score-tile'
 
@@ -266,7 +261,7 @@ describe('series chat lines', () => {
     expect(screen.getByTestId('corrected').textContent).toBe('The series is now open-ended')
   })
 
-  test('announce a drawn end, each kind of correction and a reopened series', () => {
+  test('announce a drawn end and each kind of correction', () => {
     const store = makeStore(makeLobby(), [{ ...SERIES, sideNames: ['Nexus', null] }])
     const corrected = (
       testId: string,
@@ -302,9 +297,6 @@ describe('series chat lines', () => {
         {corrected('bestOf', { kind: 'format', length: 4, playAll: false })}
         {corrected('playAll', { kind: 'format', length: 5, playAll: true })}
         {corrected('playAllOne', { kind: 'format', length: 1, playAll: true })}
-        <div data-testid='reopened'>
-          <BestOfReopenedLine bestOfId='series' score={[1, 2]} />
-        </div>
       </>,
     )
 
@@ -317,7 +309,6 @@ describe('series chat lines', () => {
     expect(text('bestOf')).toBe('The series is now a best of 4')
     expect(text('playAll')).toBe('The series is now 5 games, all played')
     expect(text('playAllOne')).toBe('The series is now 1 game, all played')
-    expect(text('reopened')).toBe('The series is open again at 1–2')
   })
 
   test('name the sides of their own series in a lobby that has run several', () => {

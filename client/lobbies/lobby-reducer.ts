@@ -410,8 +410,6 @@ const lobbyHandlers = {
     })
   },
 
-  // Usually about the running series, but it can be about any of them: a series whose game was
-  // still waiting for its result when the next one started is updated once that game stops counting.
   '@lobbies/updateBestOfUpdated'(draft, action) {
     if (!draft.info.name) {
       return
@@ -425,7 +423,7 @@ const lobbyHandlers = {
       return
     }
 
-    const { bestOf, correction, reopened } = action.payload
+    const { bestOf, correction } = action.payload
     replaceBestOf(draft, bestOf)
     pushChat(draft, {
       id: nanoid(),
@@ -435,15 +433,6 @@ const lobbyHandlers = {
       sides: bestOf.sides,
       correction: toCorrectionRecord(correction, bestOf),
     })
-    if (reopened) {
-      pushChat(draft, {
-        id: nanoid(),
-        type: LobbyMessageType.LobbyBestOfReopened,
-        time: Date.now(),
-        bestOfId: bestOf.id,
-        score: getBestOfScore(bestOf),
-      })
-    }
   },
 
   '@lobbies/updateBestOfEnded'(draft, action) {
