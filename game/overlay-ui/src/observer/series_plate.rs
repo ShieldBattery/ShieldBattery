@@ -105,6 +105,23 @@ impl PlateSide<'_> {
     fn stacked(&self) -> bool {
         matches!(self, PlateSide::Players(players) if players.len() == 2)
     }
+
+    /// The name slot this side needs to draw its names whole on a plate `stacked` or not, in whole
+    /// points: its widest player's name at the size the plate sets it, or what its label takes
+    /// beyond the room of the race chip it is drawn across.
+    fn name_need(&self, ctx: &Context, stacked: bool) -> f32 {
+        let width = |spec: TextSpec, name: &str| spec.layout(ctx, spec.job(name)).size().x;
+        let need = match self {
+            PlateSide::Players(players) => players
+                .iter()
+                .map(|player| width(text::player_name(name_size(stacked)), &player.name))
+                .fold(0.0, f32::max),
+            PlateSide::Team { label, .. } => {
+                width(text::player_name(NAME_SIZE), label) - chip_size(stacked) - CHIP_GAP
+            }
+        };
+        need.ceil()
+    }
 }
 
 /// How the plate's sides are drawn in the room it has.
@@ -228,9 +245,13 @@ struct Plate<'a> {
 impl<'a> Plate<'a> {
     /// Lays the plate out for `view`'s `series` in `room` points of the screen's width.
     ///
-    /// The plate wants each name laid out in the bar's own name slot. Where that is wider than the
-    /// room, the names give way first: both sides' slots narrow alike, down to the narrowest that
-    /// still reads as a name with its end elided ([`MIN_NAME_WIDTH`]). With too little room even for
+    /// The plate wants each name laid out whole, in a slot at least as wide as the bar's own name
+    /// slot, so a plate of short names is the same size from one game of a series to the next. Both
+    /// sides' slots are as wide as the widest name on either needs, which keeps the plate centered
+    /// on the screen's middle line. Where that is wider than the room, the names give way first:
+    /// both sides' slots narrow alike to what the room leaves them, eliding the names that no
+    /// longer fit, down to the narrowest that still reads as a name with its end elided
+    /// ([`MIN_NAME_WIDTH`]). With too little room even for
     /// that the sides drop their names and race icons, keeping only their color edges, and the plate
     /// is the two scores and the block between them. The format and the game number never shorten,
     /// so a room narrower than those three, which no screen the game runs at comes near, is left
@@ -259,17 +280,16 @@ impl<'a> Plate<'a> {
         let mut stacked = sides.iter().any(PlateSide::stacked);
         let side_fixed = COLOR_BAR + PAD_OUTER + chip_size(stacked) + CHIP_GAP + PAD_INNER;
         let named_width = |name_width: f32| (side_fixed + name_width) * 2.0 + core;
-        let form = if named_width(NAME_WIDTH) <= room {
-            SidesForm::Named {
-                name_width: NAME_WIDTH,
-            }
+        let wanted = sides
+            .iter()
+            .map(|side| side.name_need(ctx, stacked))
+            .fold(NAME_WIDTH, f32::max);
+        let fits = ((room - core) * 0.5 - side_fixed).floor();
+        let name_width = wanted.min(fits);
+        let form = if name_width >= MIN_NAME_WIDTH {
+            SidesForm::Named { name_width }
         } else {
-            let name_width = ((room - core) * 0.5 - side_fixed).floor();
-            if name_width >= MIN_NAME_WIDTH {
-                SidesForm::Named { name_width }
-            } else {
-                SidesForm::Bare
-            }
+            SidesForm::Bare
         };
         let width = match form {
             SidesForm::Named { name_width } => named_width(name_width),
@@ -534,13 +554,17 @@ mod tests {
         for teams in SHAPES {
             let view = series_game(teams, longest_series());
             let (form, width, height, room) = laid_out(&view, egui::vec2(1920.0, 1080.0));
-            assert_eq!(
-                form,
-                SidesForm::Named {
-                    name_width: NAME_WIDTH
-                },
-                "{teams:?}"
-            );
+            let SidesForm::Named { name_width } = form else {
+                panic!("{teams:?}: {form:?}");
+            };
+            if teams.len() <= 4 {
+                // Names too long for any room grow the slots into all of it.
+                assert!(name_width > NAME_WIDTH, "{teams:?}: {name_width}");
+                assert!(room - width < 2.0, "{teams:?}: {width} in {room}");
+            } else {
+                // A side's label is short, and the slots keep the bar's own width for it.
+                assert_eq!(name_width, NAME_WIDTH, "{teams:?}");
+            }
             assert!(width <= room, "{teams:?}: {width} in {room}");
             let stacked = teams.len() == 4;
             assert_eq!(
@@ -579,13 +603,20 @@ mod tests {
             let series = view.shown_series()?;
             let full = Plate::lay_out(ctx, &view, series, f32::INFINITY);
             let middle = full.middle.width;
+            let SidesForm::Named { name_width: whole } = full.form else {
+                panic!("{:?} with all the room there is", full.form);
+            };
+            assert!(whole > NAME_WIDTH);
             let mut saw_narrowed = false;
-            let mut last = NAME_WIDTH;
+            let mut last = whole;
             let mut room = full.width + 20.0;
             while room > 0.0 {
                 let plate = Plate::lay_out(ctx, &view, series, room);
                 match plate.form {
                     SidesForm::Named { name_width } => {
+                        if room >= full.width {
+                            assert_eq!(name_width, whole, "{room}");
+                        }
                         assert!(name_width <= last, "{room}");
                         assert!(name_width >= MIN_NAME_WIDTH, "{room}");
                         assert!(plate.width <= room, "{room}: {}", plate.width);
@@ -613,6 +644,102 @@ mod tests {
             Some(())
         })
         .expect("the plates are laid out");
+    }
+
+    /// A duel that is one of the running series, between players named `first` and `second`.
+    fn duel(first: &str, second: &str) -> MatchupView {
+        MatchupView {
+            players: vec![player(0, 1, first), player(1, 2, second)],
+            elapsed_secs: 0,
+            is_replay: false,
+            series: Some(running_series()),
+        }
+    }
+
+    /// How `view`'s plate is laid out on a screen of `size`: its form and width, whether any name
+    /// on it is elided, and where its middle is.
+    fn duel_plate(view: &MatchupView, size: egui::Vec2) -> (SidesForm, f32, bool, f32) {
+        crate::observer::test_support::settled_at(size, |ctx| {
+            let series = view.shown_series()?;
+            let room = map_control::room_between_wings(ctx.viewport_rect());
+            let plate = Plate::lay_out(ctx, view, series, room);
+            let elided = match plate.form {
+                SidesForm::Named { name_width } => view.players.iter().any(|player| {
+                    let spec = text::player_name(name_size(plate.stacked));
+                    spec.layout(ctx, spec.job_truncated(&player.name, name_width))
+                        .elided
+                }),
+                SidesForm::Bare => true,
+            };
+            let middle = render_series_plate(view, ctx, true)?.rects[0].center().x;
+            Some((plate.form, plate.width, elided, middle))
+        })
+        .expect("the plate is laid out")
+    }
+
+    #[test]
+    fn a_name_longer_than_the_bars_slot_is_drawn_whole_where_the_room_has_space_for_it() {
+        for size in [egui::vec2(1920.0, 1080.0), egui::vec2(1600.0, 900.0)] {
+            let (form, width, elided, _) = duel_plate(&duel("claude-admin", "claude-1"), size);
+            let SidesForm::Named { name_width } = form else {
+                panic!("{size:?}: {form:?}");
+            };
+            assert!(name_width > NAME_WIDTH, "{size:?}: {name_width}");
+            assert!(!elided, "{size:?}: a name is elided in {name_width}");
+            assert_eq!(width, even(width), "{size:?}: {width}");
+        }
+    }
+
+    #[test]
+    fn short_names_keep_the_bars_slot() {
+        for names in [["tec27", "Bisu"], ["W", "i"]] {
+            let (form, _, elided, _) = duel_plate(&duel(names[0], names[1]), SIZE);
+            assert_eq!(
+                form,
+                SidesForm::Named {
+                    name_width: NAME_WIDTH
+                },
+                "{names:?}"
+            );
+            assert!(!elided, "{names:?}");
+        }
+    }
+
+    #[test]
+    fn both_sides_take_the_slot_the_wider_name_needs_and_the_plate_stays_centered() {
+        let (form, width, _, middle) = duel_plate(&duel("claude-admin", "x"), SIZE);
+        let (swapped_form, swapped_width, _, swapped_middle) =
+            duel_plate(&duel("x", "claude-admin"), SIZE);
+        assert_eq!(form, swapped_form);
+        assert_eq!(width, swapped_width);
+        for middle in [middle, swapped_middle] {
+            assert!((middle - SIZE.x * 0.5).abs() < 0.5, "{middle}");
+        }
+    }
+
+    #[test]
+    fn the_longest_names_never_grow_the_plate_past_the_room_between_the_wings() {
+        let longest = "W".repeat(24);
+        let sizes = [
+            egui::vec2(1280.0, 720.0),
+            egui::vec2(1280.0, 960.0),
+            egui::vec2(1366.0, 768.0),
+            egui::vec2(1600.0, 900.0),
+            egui::vec2(1920.0, 1080.0),
+            egui::vec2(2560.0, 1440.0),
+        ];
+        for size in sizes {
+            for teams in SHAPES {
+                let series = named(longest_series(), Some(&longest), Some(&longest));
+                let view = series_game(teams, series);
+                let (form, width, _, room) = laid_out(&view, size);
+                assert!(width <= room, "{size:?} {teams:?}: {width} in {room}");
+                assert_eq!(width, even(width), "{size:?} {teams:?}: {width}");
+                if let SidesForm::Named { name_width } = form {
+                    assert_eq!(name_width, name_width.round(), "{size:?} {teams:?}");
+                }
+            }
+        }
     }
 
     #[test]
