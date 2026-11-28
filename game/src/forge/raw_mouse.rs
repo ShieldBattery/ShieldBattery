@@ -43,6 +43,8 @@ use winapi::shared::minwindef::FALSE;
 use winapi::shared::windef::{HWND, POINT};
 use winapi::um::winuser::*;
 
+use super::cursor_jumps;
+
 /// Set to `0` to keep the mouse on legacy messages, or to `1` to take raw input even under Wine,
 /// for comparing the two.
 const OVERRIDE_ENV_VAR: &str = "SB_RAW_MOUSE";
@@ -204,6 +206,7 @@ fn take_input(window: HWND) {
     }
     info!("Raw mouse input: on");
     TAKING_INPUT.set(true);
+    cursor_jumps::raw_input_taken();
     BUTTONS.set(held_buttons());
     LAST_MOVE.set(None);
     unsafe {
@@ -239,6 +242,7 @@ fn give_back_input() {
     }
     info!("Raw mouse input: off");
     TAKING_INPUT.set(false);
+    cursor_jumps::log_reports();
     if let Some(mut request) = HELD_LEAVE_REQUEST.take() {
         // Made with the hooks disabled, so `track_mouse_event` passes it on.
         super::with_scr_hooks_disabled(|| unsafe {
@@ -317,8 +321,9 @@ pub fn remove_next_message(msg: *mut MSG, remove_next: impl Fn(*mut MSG) -> i32)
             }
             let made = match (*msg).message {
                 WM_INPUT => match read_raw_mouse((*msg).lParam as HRAWINPUT) {
-                    Some(mouse) => {
+                    Some((device, mouse)) => {
                         let removed = *msg;
+                        note_report(&removed, device, &mouse);
                         // Ends the report's life the way dispatching it would have.
                         DefWindowProcW(removed.hwnd, WM_INPUT, removed.wParam, removed.lParam);
                         Some(messages_for_report(
@@ -351,6 +356,32 @@ pub fn remove_next_message(msg: *mut MSG, remove_next: impl Fn(*mut MSG) -> i32)
             PENDING.with_borrow_mut(|pending| pending.extend(made));
             return 1;
         }
+    }
+}
+
+/// Hands a report just removed to [`cursor_jumps`], which looks for cursor movement the reports
+/// don't account for.
+///
+/// A report removed with no cursor move made inside this process since the queue was last empty
+/// was queued after every such move so far (see [`WARPS_BEFORE_EMPTY_QUEUE`]).
+fn note_report(removed: &MSG, device: usize, mouse: &RAWMOUSE) {
+    let warps = CURSOR_WARPS.load(Ordering::Acquire);
+    cursor_jumps::report_removed(cursor_jumps::Report {
+        point: (removed.pt.x, removed.pt.y),
+        time: removed.time,
+        device,
+        counts: (mouse.lLastX, mouse.lLastY),
+        absolute: (mouse.usFlags & MOUSE_MOVE_ABSOLUTE) != 0,
+        warps,
+        queued_after_warps: warps == WARPS_BEFORE_EMPTY_QUEUE.get(),
+    });
+}
+
+/// Logs what this game's mouse input added up to. For the end of the game loop, which raw input
+/// is usually still taken at.
+pub fn game_loop_ended() {
+    if TAKING_INPUT.get() {
+        cursor_jumps::log_reports();
     }
 }
 
@@ -556,8 +587,9 @@ fn make_lparam(low: i32, high: i32) -> isize {
     ((low as u16 as u32) | ((high as u16 as u32) << 16)) as i32 as isize
 }
 
-/// The mouse part of a `WM_INPUT`'s report, if it is a mouse report.
-fn read_raw_mouse(handle: HRAWINPUT) -> Option<RAWMOUSE> {
+/// The mouse part of a `WM_INPUT`'s report, if it is a mouse report, and the handle of the device
+/// it came from (0 for input another program injected).
+fn read_raw_mouse(handle: HRAWINPUT) -> Option<(usize, RAWMOUSE)> {
     // Comfortably larger than a mouse report on either architecture, and aligned for one.
     let mut buffer = [0u64; 8];
     let mut size = mem::size_of_val(&buffer) as u32;
@@ -573,7 +605,8 @@ fn read_raw_mouse(handle: HRAWINPUT) -> Option<RAWMOUSE> {
             return None;
         }
         let input = &*(buffer.as_ptr() as *const RAWINPUT);
-        (input.header.dwType == RIM_TYPEMOUSE).then(|| *input.data.mouse())
+        (input.header.dwType == RIM_TYPEMOUSE)
+            .then(|| (input.header.hDevice as usize, *input.data.mouse()))
     }
 }
 

@@ -344,6 +344,7 @@ unsafe fn handle_game_request(request: GameThreadRequestType) {
                 crate::rollback::desync_evidence::on_game_end();
                 TRACK_WINDOW_POS.store(false, Ordering::Release);
                 save_minimap_settings();
+                forge::log_cursor_moves();
                 forge::hide_window();
             }
             // Saves registry settings etc.

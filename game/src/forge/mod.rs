@@ -16,6 +16,7 @@ use winapi::um::winuser::*;
 use crate::bw::{Bw, get_bw};
 use crate::game_thread::{self, GameThreadMessage, send_game_msg_to_async};
 
+mod cursor_jumps;
 pub mod gamma;
 pub mod mouse_speed;
 mod raw_mouse;
@@ -581,6 +582,9 @@ fn set_cursor_pos(x: i32, y: i32, orig: unsafe extern "C" fn(i32, i32) -> i32) -
     if !scr_hooks_disabled() && SUPPRESS_SCR_CURSOR_MOVES.load(Ordering::Acquire) {
         debug!("Dropping SC:R SetCursorPos({x}, {y}) during game loop start");
         return 1;
+    }
+    if !scr_hooks_disabled() && GAME_LOOP_PUMPING.load(Ordering::Relaxed) {
+        cursor_jumps::game_moved_cursor(x, y);
     }
     raw_mouse::cursor_warped();
     unsafe { orig(x, y) }
@@ -1406,14 +1410,26 @@ pub fn center_cursor_in_game_window() {
                 "Centering cursor in game window at ({}, {})",
                 screen.x, screen.y
             );
-            with_scr_hooks_disabled(|| unsafe {
-                SetCursorPos(screen.x, screen.y);
-            });
+            move_cursor(screen.x, screen.y);
         }
     } else {
         debug!("Game window isn't in front, centering only the game's cursor");
     }
     post_client_cursor_position(hwnd, center);
+}
+
+/// Moves the OS cursor to `(x, y)` (screen coordinates) as one of SB's own cursor moves, which
+/// [`set_cursor_pos`] tells from SC:R's by the SC:R hooks being disabled.
+pub fn move_cursor(x: i32, y: i32) {
+    with_scr_hooks_disabled(|| unsafe {
+        SetCursorPos(x, y);
+    });
+}
+
+/// Logs what moved the cursor over the game. Call on the window's thread once the game loop ends.
+pub fn log_cursor_moves() {
+    raw_mouse::game_loop_ended();
+    cursor_jumps::log_game_moves();
 }
 
 pub fn hide_window() {

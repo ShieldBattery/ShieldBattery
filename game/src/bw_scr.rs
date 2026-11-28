@@ -2579,7 +2579,7 @@ impl BwScr {
     /// differ, and swaps the active-drag slot to [`grab_pan_update_hook`].
     fn grab_pan_middle_down(&self) {
         use winapi::shared::windef::POINT;
-        use winapi::um::winuser::{GetCursorPos, SetCursorPos};
+        use winapi::um::winuser::GetCursorPos;
 
         let Some(ref grab_pan) = self.grab_pan else {
             return;
@@ -2604,7 +2604,7 @@ impl BwScr {
             let origin = (cursor.x, cursor.y);
             let anchor = crate::forge::point_inside(origin, &window, GRAB_PAN_EDGE_MARGIN);
             if anchor != origin {
-                SetCursorPos(anchor.0, anchor.1);
+                crate::forge::move_cursor(anchor.0, anchor.1);
             }
             *grab_pan.anchor.lock() = Some(GrabPanAnchor {
                 origin,
@@ -2625,7 +2625,7 @@ impl BwScr {
     /// where the mouse actually moved, so a still cursor simply holds the camera.
     fn grab_pan_update(&self) {
         use winapi::shared::windef::POINT;
-        use winapi::um::winuser::{GetCursorPos, SetCursorPos};
+        use winapi::um::winuser::GetCursorPos;
 
         let Some(ref grab_pan) = self.grab_pan else {
             return;
@@ -2666,7 +2666,7 @@ impl BwScr {
             // The `as u32` casts saturate, clamping negatives to 0; move_screen clamps to the
             // map's scroll bounds itself.
             (self.move_screen)(x as u32, y as u32);
-            SetCursorPos(anchor_x, anchor_y);
+            crate::forge::move_cursor(anchor_x, anchor_y);
         }
     }
 
@@ -2674,8 +2674,6 @@ impl BwScr {
     /// back where the drag began, from the anchor the drag kept it at. Does nothing if no warp drag
     /// was active (the custom sensitivity was off, so the cursor was never warped).
     fn grab_pan_middle_up(&self) {
-        use winapi::um::winuser::SetCursorPos;
-
         let Some(ref grab_pan) = self.grab_pan else {
             return;
         };
@@ -2683,9 +2681,7 @@ impl BwScr {
             return;
         };
         let (x, y) = anchor.origin;
-        unsafe {
-            SetCursorPos(x, y);
-        }
+        crate::forge::move_cursor(x, y);
         if anchor.anchor != anchor.origin {
             // SC:R took its cursor position from the middle-up message, at the anchor, and draws its
             // software cursor there until told otherwise.

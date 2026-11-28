@@ -220,6 +220,11 @@ pub fn recheck() {
     update();
 }
 
+/// The live mouse speed as last set or read here (1..=20), or 0 if it isn't known.
+pub(super) fn applied_speed() -> u32 {
+    APPLIED_SPEED.load(Ordering::Relaxed)
+}
+
 /// Whether the game window was in front (the foreground window, not minimized) when last checked,
 /// which [`check_window`] does every message pump, and how many times that has changed.
 pub(super) fn in_front() -> (bool, u32) {
