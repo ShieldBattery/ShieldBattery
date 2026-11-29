@@ -481,6 +481,10 @@
         },
         "intro": "Escribe un comando al inicio de un mensaje para ejecutarlo. Para enviar un mensaje que empiece con una barra, escribe <1>//</1> en su lugar."
       },
+      "invite": {
+        "description": "Invita a otro usuario a tu lobby.",
+        "invited": "Invitaste a <2><0></0></2> al lobby."
+      },
       "join": {
         "description": "Entra a un canal de chat y lo crea si no existe."
       },
@@ -491,6 +495,9 @@
       },
       "leave": {
         "description": "Sale del canal o lobby en el que estás."
+      },
+      "matchmaking": {
+        "selfInvite": "No puedes invitarte a tu propio lobby."
       },
       "me": {
         "chatRestricted": "Ahora mismo tienes restringido el envío de mensajes de chat.",
@@ -742,6 +749,7 @@
       "errors": {
         "updateFailed": "Algo salió mal al actualizar la configuración de notificaciones"
       },
+      "hideJoinLeave": "Ocultar entradas y salidas",
       "kick": "Has sido expulsado de <1>#{{channelName}}</1>.",
       "level": {
         "all": "Notificar todos los mensajes",
@@ -750,7 +758,8 @@
       },
       "muteChannel": "Silenciar canal",
       "mutedTitle": "Silenciado",
-      "unban": "Se ha levantado tu baneo de <1>#{{channelName}}</1>."
+      "unban": "Se ha levantado tu baneo de <1>#{{channelName}}</1>.",
+      "unreadOnJoinLeave": "Marcar como no leído al entrar o salir alguien"
     },
     "outcomes": {
       "eightBall": {
@@ -1784,6 +1793,11 @@
     "packagesUnavailable": "No se pudo cargar la lista de paquetes de software. Solo se genera en las compilaciones de lanzamiento.",
     "title": "Licencias de código abierto"
   },
+  "lists": {
+    "folders": {
+      "breadcrumb": "Carpetas"
+    }
+  },
   "lobbies": {
     "actionErrors": {
       "countingDown": "El lobby ya está en cuenta regresiva",
@@ -1928,6 +1942,15 @@
       "title": "Lobby",
       "view": "Ver lobby"
     },
+    "inviteNotification": {
+      "received": "<0>{{user}}</0> te invitó a un lobby."
+    },
+    "inviteToLobby": {
+      "defaultError": "No se pudo invitar al usuario al lobby",
+      "errorAlreadyInLobby": "Ese usuario ya está en este lobby.",
+      "errorBannedFromLobby": "Ese usuario está baneado de este lobby.",
+      "errorNotAcceptingInvites": "Ese usuario no acepta invitaciones a lobbies."
+    },
     "joinCode": {
       "explainer": "Pega un enlace de lobby o introduce el código que se muestra al abrir un enlace en el navegador.",
       "genericError": "Algo salió mal. Inténtalo de nuevo.",
@@ -2001,7 +2024,9 @@
     },
     "mapQueue": {
       "addMap": "Añadir mapa",
+      "emptyLooping": "Añade a la cola los mapas que quieras jugar después. Al terminar cada partida, el lobby pasa al siguiente mapa y mueve el que se acaba de jugar al final de la cola.",
       "header": "A continuación",
+      "loopHint": "La cola se repite: cada mapa pasa al final después de jugarlo.",
       "moveDown": "Bajar",
       "moveUp": "Subir",
       "remove": "Quitar de la cola"
@@ -2023,6 +2048,9 @@
         "alliancesLocked": "Bloqueadas",
         "shuffle": "Mezclar",
         "shuffleBlockedByComputers": "Quita las computadoras para mezclar",
+        "shuffleCount_one": "Mezclados {{count}} vez",
+        "shuffleCount_many": "Mezclados {{count}} veces",
+        "shuffleCount_other": "Mezclados {{count}} veces",
         "statAlliances": "Alianzas",
         "statMode": "Modo",
         "statSize": "Tamaño",
@@ -2049,12 +2077,16 @@
         "mapQueueSkippedUnfit_many": "Se omitieron {{maps}}, que no encajan con la configuración del lobby",
         "mapQueueSkippedUnfit_other": "Se omitieron {{maps}}, que no encajan con la configuración del lobby",
         "memberBack": "<0></0> volvió al lobby",
+        "priorShuffles_one": "Los equipos se mezclaron {{count}} vez",
+        "priorShuffles_many": "Los equipos se mezclaron {{count}} veces",
+        "priorShuffles_other": "Los equipos se mezclaron {{count}} veces",
         "readyReset": "se reinició el estado de listo",
         "seatedOn": "ocupa {{seat}}",
         "selfJoinLobby": "Te uniste a <2>{{lobby}}</2>. El anfitrión es <4></4>.",
         "settingsChanged": "<0></0> cambió: {{settings}}",
         "settingsChangedWarpFieldOff": "<0></0> cambió: {{settings}} y desactivó Warp Field",
         "settingsChangedWarpFieldOn": "<0></0> cambió: {{settings}} y activó Warp Field",
+        "shuffledTeams": "<0></0> mezcló los equipos (mezcla {{shuffleNumber}})",
         "waitingForSeat": "<0></0> está esperando un asiento",
         "warpFieldTurnedOff": "<0></0> desactivó Warp Field",
         "warpFieldTurnedOn": "<0></0> activó Warp Field",
@@ -2137,6 +2169,7 @@
       "slotMenu": {
         "ban": "Banear",
         "kick": "Expulsar",
+        "makeHost": "Hacer anfitrión",
         "makeObserver": "Hacer observador",
         "moveIntoPlayerSlot": "Mover a un espacio de jugador",
         "remove": "Quitar"
@@ -2148,6 +2181,7 @@
       "banPlayer": "Banear {{user}}",
       "closeSlot": "Cerrar espacio",
       "kickPlayer": "Expulsar {{user}}",
+      "makeHost": "Hacer anfitrión a {{user}}",
       "name": "Cerrado",
       "open": "Abierto",
       "openSlot": "Abrir espacio",
@@ -2339,9 +2373,11 @@
     "banReason": {
       "banFailedToLoad": "Se te baneó temporalmente del emparejamiento porque tu juego no pudo cargar un partido.",
       "banLeft": "Se te baneó temporalmente del emparejamiento por abandonar un partido antes de que empezara. Perder la conexión con ShieldBattery cuenta como abandonar.",
+      "banLeftEarly": "Se te prohibió temporalmente el emparejamiento por salir de una partida poco después de que empezara. Perder la conexión con la partida también cuenta como salir.",
       "banNotReady": "Se te baneó temporalmente del emparejamiento por no marcarte como listo a tiempo para un partido.",
       "warningFailedToLoad": "Recibiste una advertencia de emparejamiento porque tu juego no pudo cargar un partido. Si otro partido no llega a empezar por tu causa pronto, se te baneará temporalmente del emparejamiento.",
       "warningLeft": "Recibiste una advertencia de emparejamiento por abandonar un partido antes de que empezara. Perder la conexión con ShieldBattery cuenta como abandonar. Si otro partido no llega a empezar por tu causa pronto, se te baneará temporalmente del emparejamiento.",
+      "warningLeftEarly": "Recibiste una advertencia de emparejamiento por salir de una partida poco después de que empezara. Perder la conexión con la partida también cuenta como salir. Si vuelves a salir antes de tiempo pronto, se te prohibirá temporalmente el emparejamiento.",
       "warningNotReady": "Recibiste una advertencia de emparejamiento por no marcarte como listo a tiempo para un partido. Si otro partido no llega a empezar por tu causa pronto, se te baneará temporalmente del emparejamiento."
     },
     "disabledCard": {
@@ -2435,7 +2471,33 @@
       "mapPool": "Grupo de mapas",
       "mapSelectionDescription": "Selecciona los mapas en los que te gustaría jugar. Solo se elegirán los mapas seleccionados.",
       "matchFound": "¡Partida encontrada!",
+      "newMap": "Nuevo",
+      "newMapTooltip": "Añadido en la última actualización del grupo de mapas",
       "noScheduledWindow": "Aún no hay franja programada",
+      "poolChange": {
+        "added_one": "{{count}} mapa nuevo",
+        "added_many": "{{count}} de mapas nuevos",
+        "added_other": "{{count}} mapas nuevos",
+        "details": "Detalles",
+        "pickRemovedWithMap_one": "Se quitó tu elección de {{maps}} porque se eliminó ese mapa.",
+        "pickRemovedWithMap_many": "Se quitaron tus elecciones de {{maps}} porque se eliminaron esos mapas.",
+        "pickRemovedWithMap_other": "Se quitaron tus elecciones de {{maps}} porque se eliminaron esos mapas.",
+        "poolSizeLabel": "Mapas en el grupo",
+        "removed_one": "{{count}} eliminado",
+        "removed_many": "{{count}} eliminados",
+        "removed_other": "{{count}} eliminados",
+        "removedMaps": "Mapas eliminados",
+        "startDateLabel": "En vigor desde",
+        "updated": "Se actualizó el grupo de mapas.",
+        "vetoLimit": "Vetos {{previous}} → {{current}}",
+        "vetoLimitLabel": "Límite de vetos",
+        "vetoRemovedByLimit_one": "Se quitó tu veto a {{maps}} porque bajó el límite de vetos.",
+        "vetoRemovedByLimit_many": "Se quitaron tus vetos a {{maps}} porque bajó el límite de vetos.",
+        "vetoRemovedByLimit_other": "Se quitaron tus vetos a {{maps}} porque bajó el límite de vetos.",
+        "vetoRemovedWithMap_one": "Se quitó tu veto a {{maps}} porque se eliminó ese mapa.",
+        "vetoRemovedWithMap_many": "Se quitaron tus vetos a {{maps}} porque se eliminaron esos mapas.",
+        "vetoRemovedWithMap_other": "Se quitaron tus vetos a {{maps}} porque se eliminaron esos mapas."
+      },
       "presetRace": "Raza predefinida",
       "presetRaceDescription": "Tu equipo elige las razas por turnos antes de empezar la partida. Esta será tu elección inicial.",
       "race": "Raza",
@@ -2461,6 +2523,9 @@
       "vetoDescriptionWithOverlap_other": "Veto hasta {{count}} mapas. Los mapas vetados se elegirán con mucha menos frecuencia que otros mapas.",
       "vetoedCount": "{{selected}} / {{limit}} vetados",
       "vetoesLeft": "<0>Vetos restantes: </0><1>{{vetoesLeft}}</1>"
+    },
+    "findMatchSettings": {
+      "position": "{{position}} de {{total}}"
     },
     "match": {
       "gameFailedToLoad": "El juego no se ha podido cargar.",
@@ -2704,7 +2769,11 @@
       "emptyBody": "Los replays que veas y juegues aparecerán aquí automáticamente.",
       "folders": {
         "onlyShortBody": "Los replays de esta carpeta duran menos de 2 minutos. Usa los filtros avanzados para mostrarlos.",
-        "onlyShortTitle": "No hay replays que mostrar"
+        "onlyShortTitle": "No hay replays que mostrar",
+        "replayCount_one": "{{count}} replay",
+        "replayCount_many": "{{count}} de replays",
+        "replayCount_other": "{{count}} replays",
+        "topLevel": "Carpetas de replays"
       },
       "indexingCountLine": "Indexando replays… {{done}}/{{total}}",
       "inspector": {
@@ -2737,6 +2806,7 @@
       "rail": {
         "allReplays": "Todos los replays",
         "bookmarked": "Marcadores",
+        "folders": "Carpetas",
         "library": "Biblioteca",
         "newPlaylist": "Nueva playlist",
         "playlistActions": "Acciones de la playlist",
@@ -3487,6 +3557,13 @@
           "description": "Mientras estás en una partida, los mensajes no reproducirán sonido ni harán parpadear la barra de tareas, ni siquiera los que te mencionan. Se guarda en tu cuenta y se aplica en todos los dispositivos desde los que inicies sesión.",
           "title": "En partida"
         },
+        "lobbyInvites": {
+          "anyone": "Cualquiera",
+          "description": "Elige quién puede invitarte a su lobby. Las personas que hayas bloqueado nunca podrán invitarte, elijas la opción que elijas.",
+          "friendsOnly": "Solo amigos",
+          "nobody": "Nadie",
+          "title": "Invitaciones a lobbies"
+        },
         "playMessageSounds": "Reproducir sonidos de mensajes",
         "quietChannelsWhileInGame": "Silenciar canales durante la partida",
         "quietLobbyWhileInGame": "Silenciar el chat del lobby durante la partida",
@@ -3627,7 +3704,9 @@
     "activityStatus": {
       "inGame": "En partida",
       "inLobby": "En un lobby",
-      "inQueue": "En cola"
+      "inLobbyNamed": "En el lobby: {{lobbyName}}",
+      "inQueue": "En cola",
+      "joinLobby": "Unirse al lobby: {{lobbyName}}"
     },
     "admin": {
       "avatar": {
@@ -3712,6 +3791,9 @@
       "friendRequestAccepted": "Solicitud de amistad aceptada",
       "friendRequestRemoved": "Solicitud de amistad eliminada",
       "friendRequestSent": "Solicitud de amistad enviada",
+      "inviteToLobby": "Invitar al lobby",
+      "inviteToLobbySuccess": "Invitaste a {{user}} al lobby.",
+      "joinLobby": "Unirse al lobby",
       "loadingUsers": "Cargando usuario…",
       "removeFriend": "Eliminar amigo",
       "removeFriendRequest": "Eliminar solicitud de amistad",
@@ -3794,6 +3876,7 @@
       "commends": "Elogios: {{commends}}",
       "info": "Información",
       "joined": "Se unió a {{date}}",
+      "joinLobby": "Unirse al lobby",
       "ranked": "Clasificado",
       "rightClick": "Haga clic derecho en el usuario para más acciones",
       "viewProfile": "Ver perfil"

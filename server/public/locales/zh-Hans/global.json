@@ -477,6 +477,10 @@
         },
         "intro": "在消息开头输入命令即可运行。若要发送以斜杠开头的消息，请改为输入 <1>//</1>。"
       },
+      "invite": {
+        "description": "邀请其他用户加入您的房间。",
+        "invited": "已邀请 <2><0></0></2> 加入房间。"
+      },
       "join": {
         "description": "加入一个聊天频道，如果不存在则创建它。"
       },
@@ -487,6 +491,9 @@
       },
       "leave": {
         "description": "离开您所在的频道或房间。"
+      },
+      "matchmaking": {
+        "selfInvite": "您不能邀请自己加入房间。"
       },
       "me": {
         "chatRestricted": "您目前被限制发送聊天消息。",
@@ -720,6 +727,7 @@
       "errors": {
         "updateFailed": "更新通知设置时出现问题"
       },
+      "hideJoinLeave": "隐藏加入和离开消息",
       "kick": "您已被踢出 <1>#{{channelName}}</1>。",
       "level": {
         "all": "所有消息都通知",
@@ -728,7 +736,8 @@
       },
       "muteChannel": "频道静音",
       "mutedTitle": "已静音",
-      "unban": "您在 <1>#{{channelName}}</1> 的封禁已解除。"
+      "unban": "您在 <1>#{{channelName}}</1> 的封禁已解除。",
+      "unreadOnJoinLeave": "有人加入或离开时标记为未读"
     },
     "outcomes": {
       "eightBall": {
@@ -1746,6 +1755,11 @@
     "packagesUnavailable": "无法加载软件包列表。该列表仅在正式版构建时生成。",
     "title": "开源许可证"
   },
+  "lists": {
+    "folders": {
+      "breadcrumb": "文件夹"
+    }
+  },
   "lobbies": {
     "actionErrors": {
       "countingDown": "房间已经在倒计时了",
@@ -1868,6 +1882,15 @@
       "title": "房间",
       "view": "查看房间"
     },
+    "inviteNotification": {
+      "received": "<0>{{user}}</0> 邀请您加入房间。"
+    },
+    "inviteToLobby": {
+      "defaultError": "邀请用户加入房间时出错",
+      "errorAlreadyInLobby": "该用户已在此房间中。",
+      "errorBannedFromLobby": "该用户已被此房间封禁。",
+      "errorNotAcceptingInvites": "该用户不接受房间邀请。"
+    },
     "joinCode": {
       "explainer": "粘贴房间链接，或输入在浏览器中打开链接时显示的房间码。",
       "genericError": "出了点问题，请重试。",
@@ -1941,7 +1964,9 @@
     },
     "mapQueue": {
       "addMap": "添加地图",
+      "emptyLooping": "将接下来要玩的地图加入队列。每局游戏结束后，房间会切换到下一张地图，并将刚玩过的地图移到队列末尾。",
       "header": "接下来",
+      "loopHint": "队列会循环：每张地图玩过后都会移到队列末尾。",
       "moveDown": "下移",
       "moveUp": "上移",
       "remove": "移出队列"
@@ -1963,6 +1988,7 @@
         "alliancesLocked": "已锁定",
         "shuffle": "打乱",
         "shuffleBlockedByComputers": "移除电脑玩家后才能打乱",
+        "shuffleCount_other": "已打乱 {{count}} 次",
         "statAlliances": "同盟",
         "statMode": "模式",
         "statSize": "大小",
@@ -1987,12 +2013,14 @@
         "mapQueueSkipped": "已跳过 {{maps}}",
         "mapQueueSkippedUnfit_other": "已跳过 {{maps}}，不符合房间设置",
         "memberBack": "<0></0> 回到了房间",
+        "priorShuffles_other": "队伍已打乱 {{count}} 次",
         "readyReset": "准备状态已重置",
         "seatedOn": "入座 {{seat}}",
         "selfJoinLobby": "您加入了 <2>{{lobby}}</2>。房主是 <4></4>。",
         "settingsChanged": "<0></0> 更改了{{settings}}",
         "settingsChangedWarpFieldOff": "<0></0> 更改了{{settings}}，并关闭了 Warp Field",
         "settingsChangedWarpFieldOn": "<0></0> 更改了{{settings}}，并开启了 Warp Field",
+        "shuffledTeams": "<0></0> 打乱了队伍（第 {{shuffleNumber}} 次）",
         "waitingForSeat": "<0></0> 正在等待座位",
         "warpFieldTurnedOff": "<0></0> 关闭了 Warp Field",
         "warpFieldTurnedOn": "<0></0> 开启了 Warp Field",
@@ -2073,6 +2101,7 @@
       "slotMenu": {
         "ban": "封禁",
         "kick": "踢出",
+        "makeHost": "设为房主",
         "makeObserver": "设为观战者",
         "moveIntoPlayerSlot": "移至玩家位",
         "remove": "移除"
@@ -2084,6 +2113,7 @@
       "banPlayer": "封禁 {{user}}",
       "closeSlot": "关闭空位",
       "kickPlayer": "踢出 {{user}}",
+      "makeHost": "将 {{user}} 设为房主",
       "name": "关闭",
       "open": "开放",
       "openSlot": "开放空位",
@@ -2271,9 +2301,11 @@
     "banReason": {
       "banFailedToLoad": "由于您的游戏未能加载进入比赛，您已被暂时禁止匹配。",
       "banLeft": "由于您在比赛开始前离开，您已被暂时禁止匹配。与 ShieldBattery 断开连接也会被视为离开。",
+      "banLeftEarly": "您在游戏开始后不久就离开了，因此被暂时禁止参与匹配。与游戏断开连接也算离开。",
       "banNotReady": "由于您未及时准备，您已被暂时禁止匹配。",
       "warningFailedToLoad": "由于您的游戏未能加载进入比赛，您收到了一次匹配警告。如果短期内再次因您导致比赛无法开始，您将被暂时禁止匹配。",
       "warningLeft": "由于您在比赛开始前离开，您收到了一次匹配警告。与 ShieldBattery 断开连接也会被视为离开。如果短期内再次因您导致比赛无法开始，您将被暂时禁止匹配。",
+      "warningLeftEarly": "您在游戏开始后不久就离开了，因此收到了匹配警告。与游戏断开连接也算离开。如果您近期再次提前离开游戏，将被暂时禁止参与匹配。",
       "warningNotReady": "由于您未及时准备，您收到了一次匹配警告。如果短期内再次因您导致比赛无法开始，您将被暂时禁止匹配。"
     },
     "disabledCard": {
@@ -2367,7 +2399,23 @@
       "mapPool": "地图池",
       "mapSelectionDescription": "请选择你想要进行游戏的地图。系统只会从你选择的地图中进行匹配。",
       "matchFound": "匹配成功！",
+      "newMap": "新",
+      "newMapTooltip": "在最近一次地图池更新中加入",
       "noScheduledWindow": "暂无预定时段",
+      "poolChange": {
+        "added_other": "新增 {{count}} 张地图",
+        "details": "详情",
+        "pickRemovedWithMap_other": "您选中的 {{maps}} 随地图一起被移除了。",
+        "poolSizeLabel": "地图池中的地图",
+        "removed_other": "移除 {{count}} 张",
+        "removedMaps": "已移除的地图",
+        "startDateLabel": "生效日期",
+        "updated": "地图池已更新。",
+        "vetoLimit": "否决次数 {{previous}} → {{current}}",
+        "vetoLimitLabel": "否决上限",
+        "vetoRemovedByLimit_other": "由于否决上限降低，您对 {{maps}} 的否决已被取消。",
+        "vetoRemovedWithMap_other": "您对 {{maps}} 的否决随地图一起被移除了。"
+      },
       "presetRace": "预设种族",
       "presetRaceDescription": "游戏开始前，您的队伍会依次选择种族。这将是您的初始选择。",
       "race": "种族",
@@ -2389,6 +2437,9 @@
       "vetoDescriptionWithOverlap_other": "您可以否决最多{{count}}张地图。被否决的地图被选择的几率将会大大降低。",
       "vetoedCount": "{{selected}} / {{limit}} 已否决",
       "vetoesLeft": "<0>剩余否决权：</0><1>{{vetoesLeft}}</1>"
+    },
+    "findMatchSettings": {
+      "position": "第 {{position}} 项，共 {{total}} 项"
     },
     "match": {
       "gameFailedToLoad": "游戏加载失败。",
@@ -2620,7 +2671,9 @@
       "emptyBody": "您游玩或观看的录像将自动显示在这里。",
       "folders": {
         "onlyShortBody": "此文件夹中的录像都短于 2 分钟。请在高级筛选中将其显示出来。",
-        "onlyShortTitle": "没有可显示的录像"
+        "onlyShortTitle": "没有可显示的录像",
+        "replayCount_other": "{{count}} 个录像",
+        "topLevel": "录像文件夹"
       },
       "indexingCountLine": "正在索引录像……{{done}}/{{total}}",
       "inspector": {
@@ -2653,6 +2706,7 @@
       "rail": {
         "allReplays": "全部录像",
         "bookmarked": "书签",
+        "folders": "文件夹",
         "library": "录像库",
         "newPlaylist": "新建播放列表",
         "playlistActions": "播放列表操作",
@@ -3385,6 +3439,13 @@
           "description": "当您在游戏中时，消息不会播放提示音或闪烁任务栏，即使是提到您的消息也一样。此设置保存在您的账号中，在您登录的所有设备上生效。",
           "title": "游戏中"
         },
+        "lobbyInvites": {
+          "anyone": "所有人",
+          "description": "选择谁可以邀请您加入房间。无论选择哪项，您屏蔽的用户都无法邀请您。",
+          "friendsOnly": "仅好友",
+          "nobody": "不接受邀请",
+          "title": "房间邀请"
+        },
         "playMessageSounds": "播放消息提示音",
         "quietChannelsWhileInGame": "游戏中静音频道",
         "quietLobbyWhileInGame": "游戏中静音房间聊天",
@@ -3521,7 +3582,9 @@
     "activityStatus": {
       "inGame": "游戏中",
       "inLobby": "房间中",
-      "inQueue": "队列中"
+      "inLobbyNamed": "房间中：{{lobbyName}}",
+      "inQueue": "队列中",
+      "joinLobby": "加入房间：{{lobbyName}}"
     },
     "admin": {
       "avatar": {
@@ -3602,6 +3665,9 @@
       "friendRequestAccepted": "已接受好友请求",
       "friendRequestRemoved": "已删除好友请求",
       "friendRequestSent": "已发送好友请求",
+      "inviteToLobby": "邀请加入房间",
+      "inviteToLobbySuccess": "已邀请 {{user}} 加入房间。",
+      "joinLobby": "加入房间",
       "loadingUsers": "正在加载用户……",
       "removeFriend": "删除好友",
       "removeFriendRequest": "删除好友请求",
@@ -3680,6 +3746,7 @@
       "commends": "赞扬：{{commends}}",
       "info": "信息",
       "joined": "加入日期{{date}}",
+      "joinLobby": "加入房间",
       "ranked": "排位",
       "rightClick": "右键单击用户以执行更多操作",
       "viewProfile": "查看资料"
