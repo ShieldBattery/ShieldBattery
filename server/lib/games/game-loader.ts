@@ -33,6 +33,13 @@ import { registerGame } from './registration'
 const GAME_LOAD_TIMEOUT = 75 * 1000
 
 /**
+ * Total time a single-human (local-only) load gets before it times out. Nobody else waits on such a
+ * game, and slow machines (StarCraft under x64 emulation, cold hard disks) legitimately need longer
+ * to start than the limit that keeps other players from waiting on a networked load.
+ */
+const LOCAL_ONLY_GAME_LOAD_TIMEOUT = 5 * 60 * 1000
+
+/**
  * Extra time added once to a load's deadline when the coordinator reports it's still provisioning a
  * game server. The base timeout matches the coordinator's provisioning-hold cap, so a load that
  * waits out a full provision would otherwise trip the timeout before the game itself begins loading.
@@ -1320,6 +1327,12 @@ export class GameLoader {
       // the load because it decides where this load's completion signal comes from, and how a load
       // that runs out of time assigns fault.
       this.updateLoadingData(gameId, data => data.set('localOnly', !useNetcodeV2))
+      if (!useNetcodeV2) {
+        // Only a networked load provisions a game server, so this never stacks with that extension.
+        this.loadingGames
+          .get(gameId)
+          ?.extendDeadline(LOCAL_ONLY_GAME_LOAD_TIMEOUT - GAME_LOAD_TIMEOUT)
+      }
       const seed = generateSeed()
       // Persist the networking mode and initialization seed before distributing setup. A failed
       // write must fail the load so the recorded config agrees with the setup players receive and

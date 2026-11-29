@@ -60,6 +60,7 @@ const mapId = makeSbMapId('1')
 
 /** How long a load has to finish before the loader starts deciding whether anyone is at fault. */
 const LOAD_DEADLINE_MS = 75_000
+const LOCAL_ONLY_LOAD_DEADLINE_MS = 5 * 60 * 1000
 /**
  * How long past that deadline the loader can keep asking the coordinator for an attested record
  * before it gives up on attributing the failure.
@@ -419,8 +420,8 @@ describe('games/game-loader/GameLoader', () => {
    * coordinator record complete enough to attribute a failure, then returns the timeout error it
    * was cancelled with.
    */
-  async function expectTimeout(load: Promise<any>) {
-    await vi.advanceTimersByTimeAsync(LOAD_DEADLINE_MS + ATTEST_BUDGET_MS + 5_000)
+  async function expectTimeout(load: Promise<any>, deadlineMs = LOAD_DEADLINE_MS) {
+    await vi.advanceTimersByTimeAsync(deadlineMs + ATTEST_BUDGET_MS + 5_000)
     const result = await load
     expect(result.isError()).toBe(true)
     const error = result.errorOrNull() as BaseGameLoaderError<GameLoadErrorType.Timeout>
@@ -1656,11 +1657,66 @@ describe('games/game-loader/GameLoader', () => {
       }
       expect(gameLoader.isLocalOnlyLoad('game-local')).toBe(true)
 
-      const error = await expectTimeout(load)
+      const error = await expectTimeout(load, LOCAL_ONLY_LOAD_DEADLINE_MS)
 
       // Zero finished still clears "at least half" for a lone player, so they own their own failure.
       expect(error.data.unloaded).toEqual([p1])
       expect(netcodeV2Service.fetchSessionLoadState).not.toHaveBeenCalled()
+    })
+
+    test('a local-only load gets five minutes in total before it times out', async () => {
+      const player1 = makePlayer(p1)
+      registerActiveClients([player1.player])
+      asMockedFunction(findUsersById).mockResolvedValue([makeUser(p1)])
+      netcodeV2Service.isEnabled.mockReturnValue(false)
+      asMockedFunction(registerGame).mockResolvedValue({
+        gameId: 'game-local-slow',
+        resultCodes: new Map([[p1, 'code-1']]),
+      } as any)
+
+      const load = gameLoader.loadGame({
+        players: [player1.player],
+        playerInfos: [player1.playerInfo],
+        mapId,
+        gameConfig: lobbyConfig([[{ id: p1, race: 't', isComputer: false }]]),
+      })
+      let settled = false
+      load.then(
+        () => {
+          settled = true
+        },
+        () => {},
+      )
+      for (let i = 0; i < 100; i++) {
+        await Promise.resolve()
+      }
+      expect(gameLoader.isLocalOnlyLoad('game-local-slow')).toBe(true)
+
+      await vi.advanceTimersByTimeAsync(LOAD_DEADLINE_MS + ATTEST_BUDGET_MS + 5_000)
+      expect(settled).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(
+        LOCAL_ONLY_LOAD_DEADLINE_MS - 1_000 - (LOAD_DEADLINE_MS + ATTEST_BUDGET_MS + 5_000),
+      )
+      expect(settled).toBe(false)
+
+      await expectTimeout(load, 1_000)
+    })
+
+    test('a networked load still times out after the base deadline', async () => {
+      const { load } = await startNetworkedLoad('game-networked-deadline')
+      let settled = false
+      load.then(
+        () => {
+          settled = true
+        },
+        () => {},
+      )
+
+      await vi.advanceTimersByTimeAsync(LOAD_DEADLINE_MS - 1_000)
+      expect(settled).toBe(false)
+
+      await expectTimeout(load)
     })
   })
 

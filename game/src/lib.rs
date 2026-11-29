@@ -604,6 +604,11 @@ async fn handle_messages_from_game_thread(
     debug!("Stopping `game thread -> async` task");
 }
 
+/// How long a game that hasn't started is left running when nothing tells it to quit. Longer than
+/// any time the server gives a load before ending it, of which a game with a single human gets
+/// the most.
+const START_BACKUP_QUIT: Duration = Duration::from_secs(6 * 60);
+
 fn async_thread(main_thread: std::sync::mpsc::Sender<()>) {
     use futures::prelude::*;
     crash_dump::reserve_exception_handler_stack();
@@ -666,15 +671,13 @@ fn async_thread(main_thread: std::sync::mpsc::Sender<()>) {
             game_requests_send,
         );
         if !cfg!(debug_assertions) {
-            // Send a quit-if-not-in-game 120 seconds from now.
-            // (Gets ignored if the game starts correctly)
-            // Usually the server should timeout 75 seconds in and send the quit
-            // command another way, but have this as a backup if the server just
-            // decides to not do anything.
+            // Quit if the game still hasn't started by then. (Gets ignored if the game starts
+            // correctly.) The server ends a load that takes too long and has the app send the
+            // quit command, so this is a backup for the server never saying anything.
             // Not doing this in debug builds since it can interrupt debugging.
             let game_state_send = game_state_send.clone();
             let launch_timeout_quit = async move {
-                tokio::time::sleep(Duration::from_millis(120000)).await;
+                tokio::time::sleep(START_BACKUP_QUIT).await;
                 let _ = game_state_send
                     .send(GameStateMessage::QuitIfNotStarted)
                     .await;
@@ -684,9 +687,6 @@ fn async_thread(main_thread: std::sync::mpsc::Sender<()>) {
         let messages_from_game = handle_messages_from_game_thread(websocket_send, game_state_send);
         let main_task =
             future::join3(game_state, websocket_connection, messages_from_game).map(|_| ());
-        cancel_token
-            .bind(main_task.boxed())
-            .inspect(|_| {
         // The stall watch counts beats from inside this task and from one on the runtime's
         // workers, so that it shows when either stops being run.
         let main_task = future::select(
@@ -696,14 +696,17 @@ fn async_thread(main_thread: std::sync::mpsc::Sender<()>) {
         .map(|_| ());
         tokio::spawn(stall_watch::beat_async(stall_watch::AsyncPart::WorkerTasks));
         stall_watch::set_async_running(true);
+        cancel_token
+            .bind(main_task.boxed())
+            .inspect(|_| {
                 debug!("Main async task ended");
             })
             .map(|_| ())
     }));
+    stall_watch::set_async_running(false);
     if !bw::get_bw().has_game_started() {
         stall_watch::log_load_ended_before_start();
     }
-    stall_watch::set_async_running(false);
     drop(runtime);
     info!("Async thread end");
     forge::mouse_speed::restore();
