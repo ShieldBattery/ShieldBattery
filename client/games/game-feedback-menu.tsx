@@ -6,6 +6,7 @@ import { openDialog } from '../dialogs/action-creators'
 import { DialogType } from '../dialogs/dialog-type'
 import { shortTimestamp } from '../i18n/date-formats'
 import { useFormat } from '../i18n/locale-formats'
+import { MaterialIcon } from '../icons/material/material-icon'
 import { DestructiveMenuItem, MenuItem, MenuItemProps } from '../material/menu/item'
 import { MenuItemSymbol, MenuItemType } from '../material/menu/menu-item-symbol'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
@@ -14,6 +15,7 @@ import {
   MenuItemCategory,
   UserMenuContext,
 } from '../users/user-context-menu'
+import { CommendIcon } from './commend-icon'
 import { commendBlockedText, GameFeedbackState } from './game-feedback'
 
 /**
@@ -73,6 +75,7 @@ function CommendPlayerMenuItem({
   return availability.kind === 'available' ? (
     <AvailableCommendMenuItem
       {...menuItemProps}
+      icon={<CommendIcon size={20} />}
       text={text}
       onClick={() => {
         feedback.commend(userId, name)
@@ -82,6 +85,7 @@ function CommendPlayerMenuItem({
   ) : (
     <MenuItem
       {...menuItemProps}
+      icon={<CommendIcon size={20} />}
       text={text}
       secondaryText={commendBlockedText(availability, name, t, shortTimestampFormat)}
       disabled={true}
@@ -106,6 +110,7 @@ function ReportPlayerMenuItem({
   return (
     <DestructiveMenuItem
       {...menuItemProps}
+      icon={<MaterialIcon icon='flag' size={20} />}
       text={t('gameReport.menu.report', 'Report')}
       onClick={() => {
         dispatch(
