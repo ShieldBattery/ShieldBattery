@@ -119,11 +119,6 @@ const lobbyInviteThrottle = createThrottle('lobbies/invite', {
   window: 60000,
 })
 
-// Koa mounts every API sharing a base path onto the same prefix, and a router's `use` middleware
-// runs for every request under that prefix -- including ones only a *sibling* class has a route
-// for. `/lobbies` is also served by the deliberately unauthenticated `LobbySummaryApi`, so the login
-// check has to be attached per route here rather than to the class, or it would guard that endpoint
-// too.
 // Starting or saving a best-of series with a logo attached costs an image safety check and a stored
 // file, so those requests get an image upload's tighter cap.
 const bestOfLogoThrottle = createThrottle('lobbies/best-of-logo', {
@@ -132,6 +127,11 @@ const bestOfLogoThrottle = createThrottle('lobbies/best-of-logo', {
   window: 60000,
 })
 
+// Koa mounts every API sharing a base path onto the same prefix, and a router's `use` middleware
+// runs for every request under that prefix -- including ones only a *sibling* class has a route
+// for. `/lobbies` is also served by the deliberately unauthenticated `LobbySummaryApi`, so the login
+// check has to be attached per route here rather than to the class, or it would guard that endpoint
+// too.
 const authed = [ensureLoggedIn, throttleMiddleware(lobbyThrottle, throttleByUser)]
 const authedAction = [ensureLoggedIn, throttleMiddleware(lobbyActionThrottle, throttleByUser)]
 

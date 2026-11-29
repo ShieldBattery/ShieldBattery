@@ -64,6 +64,71 @@ function toFileName(file: UploadedBestOfLogo): string {
   return name.slice(0, MAX_LOGO_FILE_NAME_LENGTH) || 'logo'
 }
 
+function deleteLogoFile(path: string) {
+  deleteFile(path).catch(err => logger.error({ err }, 'error deleting a best-of series logo'))
+}
+
+/**
+ * Remembers the display names a start or save set, and forgets the ones it cleared, as the lobby
+ * kept them. Like the lines, a failure here is logged rather than refusing a change that took
+ * effect; the host's next series then starts with the display names remembered before.
+ */
+async function rememberDisplayNames(
+  userId: SbUserId,
+  changes: ReadonlyArray<BestOfDisplayNameChange>,
+) {
+  try {
+    await rememberBestOfDisplayNames(
+      userId,
+      changes.map(change => ({ userId: change.userId, name: change.name?.trim() || undefined })),
+    )
+  } catch (err) {
+    logger.error({ err }, 'error remembering the display names of a best-of series')
+  }
+}
+
+/**
+ * Remembers the lines a series has after a start or save. The change has already reached the
+ * lobby by now, so a failure here is logged rather than refusing a change that took effect; the
+ * host's next series then starts with the lines remembered before.
+ */
+async function rememberLines(
+  userId: SbUserId,
+  bestOf: LobbyBestOfJson,
+  remembered: RememberedBestOfOverlay,
+) {
+  try {
+    await setRememberedBestOfOverlay(userId, {
+      line1: bestOf.overlay?.line1,
+      line2: bestOf.overlay?.line2,
+      logo: remembered.logo,
+    })
+  } catch (err) {
+    logger.error({ err }, "error remembering a best-of series' caster overlay lines")
+  }
+}
+
+/**
+ * Puts a host's remembered values back after the lobby refused a change they were updated for,
+ * and deletes the logo stored for it. Should putting them back fail, the row may still point at
+ * the new logo, so that file is kept.
+ */
+async function restore(
+  userId: SbUserId,
+  previous: RememberedBestOfOverlay | undefined,
+  newLogo: StoredBestOfLogo | undefined,
+) {
+  try {
+    await setRememberedBestOfOverlay(userId, previous ?? {})
+  } catch (err) {
+    logger.error({ err }, "error restoring a host's remembered best-of overlay")
+    return
+  }
+  if (newLogo) {
+    deleteLogoFile(newLogo.path)
+  }
+}
+
 /**
  * Starts and saves best-of series together with their caster overlay's logo, the overlay a host is
  * remembered by, and the display names a host is remembered to give players.
@@ -199,7 +264,7 @@ export class LobbyBestOfOverlayService {
       await setRememberedBestOfOverlay(userId, remembered)
     } catch (err) {
       if (newLogo) {
-        this.deleteLogoFile(newLogo.path)
+        deleteLogoFile(newLogo.path)
       }
       throw err
     }
@@ -208,7 +273,7 @@ export class LobbyBestOfOverlayService {
     try {
       bestOf = commit(remembered.logo ? toLogoJson(remembered.logo) : undefined)
     } catch (err) {
-      await this.restore(userId, previous, newLogo)
+      await restore(userId, previous, newLogo)
       throw err
     }
 
@@ -217,74 +282,13 @@ export class LobbyBestOfOverlayService {
         getUrl(previous.logo.path),
         remembered.logo ? toLogoJson(remembered.logo) : undefined,
       )
-      this.deleteLogoFile(previous.logo.path)
+      deleteLogoFile(previous.logo.path)
     }
 
-    await this.rememberLines(userId, bestOf, remembered)
-    await this.rememberDisplayNames(userId, displayNames ?? [])
+    await rememberLines(userId, bestOf, remembered)
+    await rememberDisplayNames(userId, displayNames ?? [])
 
     return bestOf
-  }
-
-  /**
-   * Remembers the display names a start or save set, and forgets the ones it cleared, as the lobby
-   * kept them. Like the lines, a failure here is logged rather than refusing a change that took
-   * effect; the host's next series then starts with the display names remembered before.
-   */
-  private async rememberDisplayNames(
-    userId: SbUserId,
-    changes: ReadonlyArray<BestOfDisplayNameChange>,
-  ) {
-    try {
-      await rememberBestOfDisplayNames(
-        userId,
-        changes.map(change => ({ userId: change.userId, name: change.name?.trim() || undefined })),
-      )
-    } catch (err) {
-      logger.error({ err }, 'error remembering the display names of a best-of series')
-    }
-  }
-
-  /**
-   * Remembers the lines a series has after a start or save. The change has already reached the
-   * lobby by now, so a failure here is logged rather than refusing a change that took effect; the
-   * host's next series then starts with the lines remembered before.
-   */
-  private async rememberLines(
-    userId: SbUserId,
-    bestOf: LobbyBestOfJson,
-    remembered: RememberedBestOfOverlay,
-  ) {
-    try {
-      await setRememberedBestOfOverlay(userId, {
-        line1: bestOf.overlay?.line1,
-        line2: bestOf.overlay?.line2,
-        logo: remembered.logo,
-      })
-    } catch (err) {
-      logger.error({ err }, "error remembering a best-of series' caster overlay lines")
-    }
-  }
-
-  /**
-   * Puts a host's remembered values back after the lobby refused a change they were updated for,
-   * and deletes the logo stored for it. Should putting them back fail, the row may still point at
-   * the new logo, so that file is kept.
-   */
-  private async restore(
-    userId: SbUserId,
-    previous: RememberedBestOfOverlay | undefined,
-    newLogo: StoredBestOfLogo | undefined,
-  ) {
-    try {
-      await setRememberedBestOfOverlay(userId, previous ?? {})
-    } catch (err) {
-      logger.error({ err }, "error restoring a host's remembered best-of overlay")
-      return
-    }
-    if (newLogo) {
-      this.deleteLogoFile(newLogo.path)
-    }
   }
 
   /**
@@ -302,10 +306,6 @@ export class LobbyBestOfOverlayService {
     const path = createImagePath(LOGO_FOLDER, 'png')
     await writeFile(path, png, { acl: 'public-read', type: 'image/png' })
     return { path, fileName: toFileName(file) }
-  }
-
-  private deleteLogoFile(path: string) {
-    deleteFile(path).catch(err => logger.error({ err }, 'error deleting a best-of series logo'))
   }
 
   /** Runs `operation` once every earlier start or save by the same host has settled. */

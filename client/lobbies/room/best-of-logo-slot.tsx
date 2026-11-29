@@ -253,7 +253,7 @@ export function BestOfLogoSlot({
             testName='series-setup-logo-change'
           />
           <TextButton
-            label={t('lobbies.seriesSetup.logoRemove', 'Remove')}
+            label={t('common.actions.remove', 'Remove')}
             disabled={disabled}
             onClick={onRemove}
             testName='series-setup-logo-remove'

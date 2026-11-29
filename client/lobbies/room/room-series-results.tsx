@@ -64,7 +64,7 @@ export function RoomSeriesResults({
       footerActions={
         isHost && lifecycle === 'gathering' && isRunning ? (
           <OutlinedButton
-            label={t('lobbies.room.results.editSeries', 'Edit series')}
+            label={t('lobbies.seriesSetup.editAction', 'Edit series')}
             onClick={onEditSeries}
             testName='series-results-edit-button'
           />

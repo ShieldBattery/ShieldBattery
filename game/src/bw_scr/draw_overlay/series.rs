@@ -26,6 +26,7 @@
 use overlay_ui::observer::{SeriesFormat, SeriesView};
 
 use super::series_logo::SeriesLogoLoader;
+use super::stats;
 use super::{BwVars, is_active_player, shown_on_panels};
 use crate::app_messages::{
     GameSetupInfo, SbUserId, SeriesOverlayDisplayName, SeriesOverlayFormat, SeriesOverlaySide,
@@ -184,7 +185,7 @@ fn resolve(bw: &BwVars, setup: &GameSetupInfo) -> Option<Option<Resolved>> {
             let player = unsafe { &*bw.players.add(usize::from(player_id)) };
             Slot {
                 player_id,
-                computer: player.player_type == 1,
+                computer: stats::is_computer(bw, player_id),
                 game_team: player.team,
                 user: mapping
                     .iter()
@@ -237,7 +238,6 @@ fn resolve(bw: &BwVars, setup: &GameSetupInfo) -> Option<Option<Resolved>> {
     }))
 }
 
-/// What the panels call `side`: the name its host gave it, where it says anything once trimmed.
 /// The overlay's wording of a series format, or `None` for one this build cannot word.
 fn series_format(format: SeriesOverlayFormat) -> Option<SeriesFormat> {
     match format {
@@ -249,6 +249,7 @@ fn series_format(format: SeriesOverlayFormat) -> Option<SeriesFormat> {
     }
 }
 
+/// What the panels call `side`: the name its host gave it, where it says anything once trimmed.
 fn side_name(side: &SeriesOverlaySide) -> Option<String> {
     let name = side.caption.as_deref()?.trim();
     (!name.is_empty()).then(|| name.to_string())

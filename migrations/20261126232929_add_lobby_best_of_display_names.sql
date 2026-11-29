@@ -12,3 +12,6 @@ CREATE TABLE lobby_best_of_display_names (
   used_at TIMESTAMPTZ NOT NULL,
   PRIMARY KEY (host_id, player_id)
 );
+
+-- Keeps deleting a user (the ON DELETE CASCADE above) from scanning the whole table.
+CREATE INDEX lobby_best_of_display_names_player_index ON lobby_best_of_display_names (player_id);

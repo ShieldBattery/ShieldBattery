@@ -1416,13 +1416,13 @@ export function RoomMapBanner({
                 <>
                   <HostToolButton
                     ref={seriesToolRef}
-                    label={t('lobbies.room.banner.editSeries', 'Edit series')}
+                    label={t('lobbies.seriesSetup.editAction', 'Edit series')}
                     iconStart={<MaterialIcon icon='edit' size={18} />}
                     onClick={onOpenSeriesSetup}
                     testName='edit-series-button'
                   />
                   <HostToolButton
-                    label={t('lobbies.room.banner.endSeries', 'End series')}
+                    label={t('lobbies.seriesSetup.endAction', 'End series')}
                     iconStart={<MaterialIcon icon='stop' size={18} />}
                     onClick={openEndBestOfDialog}
                     testName='banner-end-series-button'
@@ -1431,7 +1431,7 @@ export function RoomMapBanner({
               ) : (
                 <HostToolButton
                   ref={seriesToolRef}
-                  label={t('lobbies.room.banner.startSeries', 'Start series')}
+                  label={t('lobbies.seriesSetup.startAction', 'Start series')}
                   iconStart={<MaterialIcon icon='add' size={18} />}
                   onClick={onOpenSeriesSetup}
                   testName='start-series-button'

@@ -100,7 +100,7 @@ export function LobbyBestOfFormatEndsDialog({
 
   return (
     <StyledDialog
-      title={t('lobbies.bestOfFormatEndsDialog.title', 'End the series?')}
+      title={t('lobbies.endBestOfDialog.title', 'End the series?')}
       buttons={buttons}
       onCancel={onCancel}
       testName='best-of-format-ends-dialog'>

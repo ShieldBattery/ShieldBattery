@@ -1808,8 +1808,7 @@
       "playAllDrawn_one": "Playing {{count}} game ends the series now as a draw at {{score1}}–{{score2}}.",
       "playAllDrawn_other": "Playing all {{count}} games ends the series now as a draw at {{score1}}–{{score2}}.",
       "playAllWon_one": "Playing {{count}} game ends the series now: {{winner}} wins {{winnerScore}}–{{loserScore}}.",
-      "playAllWon_other": "Playing all {{count}} games ends the series now: {{winner}} wins {{winnerScore}}–{{loserScore}}.",
-      "title": "End the series?"
+      "playAllWon_other": "Playing all {{count}} games ends the series now: {{winner}} wins {{winnerScore}}–{{loserScore}}."
     },
     "browser": {
       "benchCaptionBenchFull": "The lobby and its bench are both full",
@@ -2042,11 +2041,8 @@
     "room": {
       "banner": {
         "alliancesLocked": "Locked",
-        "editSeries": "Edit series",
-        "endSeries": "End series",
         "shuffle": "Shuffle",
         "shuffleBlockedByComputers": "Remove the computers to shuffle",
-        "startSeries": "Start series",
         "statAlliances": "Alliances",
         "statMode": "Mode",
         "statSize": "Size",
@@ -2167,7 +2163,6 @@
         "ready": "Ready"
       },
       "results": {
-        "editSeries": "Edit series",
         "noCountedGames": "No games counted",
         "noGames": "No games played yet",
         "notPlayedYet": "Not played yet",
@@ -2220,6 +2215,7 @@
       "addResult": "Add a result",
       "addWinFor": "Win for {{side}}",
       "customLengthLabel": "Games",
+      "editAction": "Edit series",
       "emptySide": "No players yet",
       "endAction": "End series",
       "formatHintEven": "First to {{winsNeeded}} wins. {{half}}–{{half}} is a draw.",
@@ -2248,7 +2244,6 @@
       "logoErrorUnsupportedSvg": "This SVG uses something a logo can't have, such as an embedded image or a link to another file. Export it with everything drawn as shapes, or as a PNG.",
       "logoHint": "PNG, WebP or SVG, up to {{size}} MB.",
       "logoLabel": "Logo",
-      "logoRemove": "Remove",
       "logoUnknown": "Your last logo couldn't be loaded",
       "noLogo": "No logo",
       "overlaySection": "Caster overlay",
