@@ -12,6 +12,7 @@ import {
   DetailedChannelInfo,
   GetChannelHistoryServerResponse,
   JoinedChannelInfo,
+  LARGE_CHANNEL_USER_COUNT,
   makeSbChannelId,
   SbChannelId,
   ServerChatMessageType,
@@ -67,6 +68,7 @@ import {
   getChannelBans,
   getChannelInfo,
   getChannelInfos,
+  getChannelMemberIds,
   getChannelMessageAuthor,
   getChannelMessageSentTime,
   getChannelsForUser,
@@ -143,15 +145,18 @@ const mockRestrictionService = {
   isRestricted: vi.fn().mockResolvedValue(false),
 } as any as RestrictionService
 
-const { user1, user2 } = vi.hoisted(() => ({
+const { user1, user2, user3 } = vi.hoisted(() => ({
   user1: { id: 1 as SbUserId, name: 'USER_NAME_1', created: 1577836800000 } as SbUser,
   user2: { id: 2 as SbUserId, name: 'USER_NAME_2', created: 1577836800000 } as SbUser,
+  user3: { id: 3 as SbUserId, name: 'USER_NAME_3', created: 1577836800000 } as SbUser,
 }))
 
 vi.mock('../users/user-model', () => {
-  const USERS_BY_ID: ReadonlyMap<SbUserId, SbUser> = new Map([user1, user2].map(u => [u.id, u]))
+  const USERS_BY_ID: ReadonlyMap<SbUserId, SbUser> = new Map(
+    [user1, user2, user3].map(u => [u.id, u]),
+  )
   const USERS_BY_NAME: ReadonlyMap<string, SbUser> = new Map(
-    [user1, user2].map(u => [u.name.toLowerCase(), u]),
+    [user1, user2, user3].map(u => [u.name.toLowerCase(), u]),
   )
 
   return {
@@ -201,6 +206,7 @@ vi.mock('./chat-models', async () => {
     removeBannedIdentifiersFromChannel: vi.fn(),
     getChannelInfo: vi.fn(),
     getChannelInfos: vi.fn().mockResolvedValue([]),
+    getChannelMemberIds: vi.fn().mockResolvedValue([]),
     getModeratorIdsForChannels: vi.fn().mockResolvedValue(new Map()),
     findChannelByName: vi.fn(),
     findChannelsByName: vi.fn().mockResolvedValue([]),
@@ -546,7 +552,6 @@ describe('chat/chat-service', () => {
 
   describe('handleNewUser', () => {
     test('subscribes user to their joined channels', async () => {
-      const user3: SbUser = { id: 3 as SbUserId, name: 'USER_NAME_3', created: 1577836800000 }
       const user3ShieldBatteryChannelEntry = { ...user1ShieldBatteryChannelEntry, userId: user3.id }
       const user3TestChannelEntry = { ...user1TestChannelEntry, userId: user3.id }
 
@@ -598,7 +603,6 @@ describe('chat/chat-service', () => {
     })
 
     test("announces a connecting user's non-default availability and lists it for others", async () => {
-      const user3: SbUser = { id: 3 as SbUserId, name: 'USER_NAME_3', created: 1577836800000 }
       asMockedFunction(getChannelsForUser).mockResolvedValue([
         { ...user1TestChannelEntry, userId: user3.id },
       ])
@@ -613,6 +617,7 @@ describe('chat/chat-service', () => {
       expect(nydus.publish).toHaveBeenCalledWith(getChannelPath(testChannel.id), {
         action: 'userActive2',
         userId: user3.id,
+        user: user3,
         availability: AWAY_AVAILABILITY,
       })
       expect(nydus.subscribeClient).toHaveBeenCalledWith(client3, getChannelPath(testChannel.id), {
@@ -625,7 +630,6 @@ describe('chat/chat-service', () => {
 
   describe('availability changes', () => {
     async function connectUser3ToTestChannel() {
-      const user3: SbUser = { id: 3 as SbUserId, name: 'USER_NAME_3', created: 1577836800000 }
       asMockedFunction(getChannelsForUser).mockResolvedValue([
         { ...user1TestChannelEntry, userId: user3.id },
       ])
@@ -4404,68 +4408,102 @@ describe('chat/chat-service', () => {
       asMockedFunction(getUsersForChannel).mockResolvedValue([user1, user2])
     })
 
-    describe('when an admin', () => {
-      test('works when not in channel', async () => {
-        asMockedFunction(getUserChannelEntryForUser).mockResolvedValue(null)
+    test('throws when not in channel', async () => {
+      asMockedFunction(getUserChannelEntryForUser).mockResolvedValue(null)
 
-        const result = await chatService.getChannelUsers({
-          channelId: testChannel.id,
-          userId: user1.id,
-          isAdmin: true,
-        })
-
-        expect(result).toEqual([user1, user2])
-      })
-
-      test('works when in channel', async () => {
-        await joinUserToChannel(
-          user1,
-          testChannel,
-          user1TestChannelEntry,
-          joinUser1TestChannelMessage,
-        )
-
-        const result = await chatService.getChannelUsers({
-          channelId: testChannel.id,
-          userId: user1.id,
-          isAdmin: true,
-        })
-
-        expect(result).toEqual([user1, user2])
+      await expect(
+        chatService.getChannelUsers({ channelId: testChannel.id, userId: user1.id }),
+      ).rejects.toMatchObject({
+        code: ChatServiceErrorCode.NotInChannel,
+        message: 'Must be in a channel to retrieve user list',
       })
     })
 
-    describe('when not an admin', () => {
-      test('should throw when not in channel', async () => {
-        asMockedFunction(getUserChannelEntryForUser).mockResolvedValue(null)
-
-        await expect(
-          chatService.getChannelUsers({
-            channelId: testChannel.id,
-            userId: user1.id,
-            isAdmin: false,
-          }),
-        ).rejects.toThrowErrorMatchingInlineSnapshot(
-          `[Error: Must be in a channel to retrieve user list]`,
-        )
+    test('returns every member of a small channel', async () => {
+      asMockedFunction(getChannelInfo).mockResolvedValue({
+        ...testChannel,
+        userCount: LARGE_CHANNEL_USER_COUNT,
       })
 
-      test('works when in channel', async () => {
-        await joinUserToChannel(
-          user1,
-          testChannel,
-          user1TestChannelEntry,
-          joinUser1TestChannelMessage,
-        )
+      const result = await chatService.getChannelUsers({
+        channelId: testChannel.id,
+        userId: user1.id,
+      })
 
-        const result = await chatService.getChannelUsers({
+      expect(result).toEqual({ users: [user1, user2], onlineOnly: false })
+    })
+
+    test('returns only the active members of a large channel without reading the rest', async () => {
+      asMockedFunction(getChannelInfo).mockResolvedValue({
+        ...testChannel,
+        userCount: LARGE_CHANNEL_USER_COUNT + 1,
+      })
+      asMockedFunction(getChannelsForUser).mockResolvedValue([
+        { ...user1TestChannelEntry, userId: user3.id },
+      ])
+      connector.connectClient(user3, 'USER3_CLIENT_ID')
+      await new Promise(resolve => setTimeout(resolve, 20))
+      asMockedFunction(getChannelsForUser).mockResolvedValue([])
+
+      const result = await chatService.getChannelUsers({
+        channelId: testChannel.id,
+        userId: user1.id,
+      })
+
+      expect(result).toEqual({ users: [user3], onlineOnly: true })
+      expect(getUsersForChannel).not.toHaveBeenCalled()
+    })
+
+    test('returns an empty online-only list for a large channel with nobody active', async () => {
+      asMockedFunction(getChannelInfo).mockResolvedValue({
+        ...testChannel,
+        userCount: LARGE_CHANNEL_USER_COUNT + 1,
+      })
+
+      const result = await chatService.getChannelUsers({
+        channelId: testChannel.id,
+        userId: user1.id,
+      })
+
+      expect(result).toEqual({ users: [], onlineOnly: true })
+      expect(getUsersForChannel).not.toHaveBeenCalled()
+    })
+
+    test('throws when the channel no longer exists', async () => {
+      asMockedFunction(getChannelInfo).mockResolvedValue(undefined)
+
+      await expect(
+        chatService.getChannelUsers({ channelId: testChannel.id, userId: user1.id }),
+      ).rejects.toMatchObject({ code: ChatServiceErrorCode.ChannelNotFound })
+    })
+  })
+
+  describe('getChannelMembership', () => {
+    test('throws when not in channel', async () => {
+      asMockedFunction(getUserChannelEntryForUser).mockResolvedValue(null)
+
+      await expect(
+        chatService.getChannelMembership({
           channelId: testChannel.id,
           userId: user1.id,
-          isAdmin: false,
-        })
+          userIds: [user2.id],
+        }),
+      ).rejects.toMatchObject({ code: ChatServiceErrorCode.NotInChannel })
+      expect(getChannelMemberIds).not.toHaveBeenCalled()
+    })
 
-        expect(result).toEqual([user1, user2])
+    test('returns the asked-about users that are members', async () => {
+      asMockedFunction(getUserChannelEntryForUser).mockResolvedValue(user1TestChannelEntry)
+      asMockedFunction(getChannelMemberIds).mockResolvedValue([user2.id])
+
+      const result = await chatService.getChannelMembership({
+        channelId: testChannel.id,
+        userId: user1.id,
+        userIds: [user2.id, user3.id],
       })
+
+      expect(result).toEqual({ memberIds: [user2.id] })
+      expect(getChannelMemberIds).toHaveBeenCalledWith(testChannel.id, [user2.id, user3.id])
     })
   })
 

@@ -10,6 +10,7 @@ import { CommandContext } from './command-context'
 import { ArgCaret, locateArgAtCaret } from './command-parser'
 import { ALL_COMMANDS } from './command-registry'
 import {
+  ArgSuggestion,
   ChatCommand,
   getCommandUsage,
   getRunnableCommands,
@@ -139,7 +140,13 @@ export function createCommandArgProvider(deps: CommandProviderDeps): TypeaheadPr
       }
 
       const base = getArgSuggestions(activeArg, { context: deps.context, getState: deps.getState })
-      if (base.length === 0) {
+      // A user argument in a channel the client doesn't hold every member of can name members
+      // only the server knows about.
+      const memberLookup =
+        activeArg.kind === 'user' && deps.context.surface === 'channel'
+          ? deps.context.memberLookup
+          : undefined
+      if (base.length === 0 && !memberLookup) {
         // An argument with nothing to complete leaves the caret to the mention and emote
         // providers, which is what makes `@name` and `:emote` work inside a `rest` argument.
         return undefined
@@ -152,24 +159,42 @@ export function createCommandArgProvider(deps: CommandProviderDeps): TypeaheadPr
           ? token.text[0]
           : ''
       const query = token.text.slice(prefix.length)
-      const exhaustive = isExhaustiveArg(activeArg)
+      // The rows offered for a user argument are only some of the members when the rest are looked
+      // up on the server, so they aren't every value it accepts, whatever it declares.
+      const exhaustive = isExhaustiveArg(activeArg) && !memberLookup
 
-      const suggestions = filterArgSuggestions(base, query)
-        .slice(0, MAX_TYPEAHEAD_ROWS)
-        .map((suggestion): TypeaheadSuggestion => ({
-          key: `argument:${suggestion.value}`,
-          text: suggestion.value,
-          visual: suggestion.user
-            ? { kind: 'user', userId: suggestion.user.id, online: suggestion.user.online }
-            : { kind: 'plain' },
-          insertText: `${prefix}${suggestion.value} `,
-          exact: spellsArgSuggestion(suggestion, query),
-        }))
+      const toRows = (argSuggestions: ReadonlyArray<ArgSuggestion>) =>
+        filterArgSuggestions(argSuggestions, query)
+          .slice(0, MAX_TYPEAHEAD_ROWS)
+          .map((suggestion): TypeaheadSuggestion => ({
+            key: `argument:${suggestion.value}`,
+            text: suggestion.value,
+            visual: suggestion.user
+              ? { kind: 'user', userId: suggestion.user.id, online: suggestion.user.online }
+              : { kind: 'plain' },
+            insertText: `${prefix}${suggestion.value} `,
+            exact: spellsArgSuggestion(suggestion, query),
+          }))
 
       return {
         start: caret.argStart + token.start,
         matchedText: token.text,
-        suggestions,
+        suggestions: toRows(base),
+        refined:
+          memberLookup && query.length > 0
+            ? memberLookup.search(query).then(found => {
+                const offered = new Set(base.map(suggestion => suggestion.user?.id))
+                const extra = found
+                  .filter(
+                    member => member.id !== deps.context.selfUserId && !offered.has(member.id),
+                  )
+                  .map((member): ArgSuggestion => ({
+                    value: member.name,
+                    user: { id: member.id, online: member.online },
+                  }))
+                return toRows(base.concat(extra))
+              })
+            : undefined,
         submitOnExact: true,
         // An argument nothing has been typed for yet is being skipped over, not completed, when
         // the user presses space; a single row is only worth accepting once it has been typed

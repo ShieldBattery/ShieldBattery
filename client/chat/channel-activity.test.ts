@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest'
 import { makeSbMapId } from '../../common/maps'
 import { MatchmakingType } from '../../common/matchmaking'
 import { makeSbUserId } from '../../common/users/sb-user-id'
-import { deriveActivityEntries } from './channel-activity'
+import { deriveActivityEntries, getUnsettledPlayerIds } from './channel-activity'
 
 const [flash, bisu, jaedong, stork, outsider, self, snow] = [1, 2, 3, 4, 5, 6, 7].map(makeSbUserId)
 
@@ -140,6 +140,58 @@ describe('client/chat/channel-activity', () => {
 
     expect(streams).toHaveLength(1)
     expect(games).toHaveLength(1)
+  })
+
+  test('counts players the server confirmed as members alongside the ones held', () => {
+    const onlineOnly = { active: new Set([flash, self]), offline: new Set<never>() }
+    const { games } = deriveActivityEntries(
+      {
+        liveStreams: [stream(bisu, 9000)],
+        liveGames: [
+          game('confirmed', 5, [[bisu], [outsider]]),
+          game('none', 3, [[jaedong], [stork]]),
+        ],
+      },
+      onlineOnly,
+      self,
+      new Set([bisu]),
+    )
+
+    expect(games.map(g => g.gameId)).toEqual(['confirmed'])
+    expect(games[0].members).toEqual([bisu])
+  })
+
+  test('confirmed members still need to be online for their stream to count', () => {
+    const { streams } = deriveActivityEntries(
+      { liveStreams: [stream(bisu, 9000)], liveGames: [] },
+      { active: new Set([self]), offline: new Set<never>() },
+      self,
+      new Set([bisu]),
+    )
+
+    expect(streams).toEqual([])
+  })
+
+  test('asks about the players no active member or earlier answer accounts for', () => {
+    const ids = getUnsettledPlayerIds(
+      {
+        liveStreams: [],
+        liveGames: [
+          game('a', 5, [[flash], [stork]]),
+          game('b', 4, [[jaedong], [outsider]]),
+          game('mine', 3, [[self], [snow]]),
+          {
+            ...game('lobby', 1, [[bisu]]),
+            config: { __typename: 'GameConfigDataLobby' as const },
+          },
+        ],
+      },
+      { active: new Set([flash, self]), offline: new Set<never>() },
+      new Map([[jaedong, false]]),
+      self,
+    )
+
+    expect(ids).toEqual([stork, outsider])
   })
 
   test('treats a feed that failed to load as empty and keeps the other', () => {

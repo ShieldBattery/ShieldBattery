@@ -36,6 +36,33 @@ export function makeSbChannelId(id: number): SbChannelId {
  */
 export const INITIAL_CHANNEL_ID = makeSbChannelId(1)
 
+/**
+ * A channel with more members than this is large: its user list holds only the members who are
+ * online, and anything that needs an offline member asks the server for them (a name search or a
+ * membership check scoped to the channel) instead of reading a complete list.
+ */
+export const LARGE_CHANNEL_USER_COUNT = 1000
+
+/** The response of `GET /chat/:channelId/users3`. */
+export interface GetChannelUsersResponse {
+  /** Every member of the channel, or only those currently online if `onlineOnly` is set. */
+  users: SbUser[]
+  /**
+   * Whether the channel was large when the list was built, so `users` leaves out every member who
+   * was offline. A member missing from an online-only list may still be a member.
+   */
+  onlineOnly: boolean
+}
+
+/** The most user IDs one channel membership check (`GET /chat/:channelId/membership`) accepts. */
+export const CHANNEL_MEMBERSHIP_CHECK_LIMIT = 100
+
+/** The response of `GET /chat/:channelId/membership?u=<id>&u=<id>`. */
+export interface GetChannelMembershipResponse {
+  /** The asked-about users who are members of the channel, online or not. */
+  memberIds: SbUserId[]
+}
+
 export enum ChatServiceErrorCode {
   CannotChangeChannelOwner = 'CannotChangeChannelOwner',
   CannotEditChannel = 'CannotEditChannel',
@@ -472,6 +499,11 @@ export interface ChatUserActiveEvent {
   action: 'userActive2'
   /** The ID of a user that has become active in a chat channel. */
   userId: SbUserId
+  /**
+   * The user that has become active. A large channel's user list leaves out offline members, so
+   * this is the only place its clients learn who a member coming online is.
+   */
+  user: SbUser
   /** The user's availability, omitted if it's the default (online, no message). */
   availability?: AvailabilityInfo
 }

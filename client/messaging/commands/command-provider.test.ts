@@ -1,10 +1,10 @@
 import { TFunction } from 'i18next'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { makeSbChannelId } from '../../../common/chat'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import { RootState } from '../../root-reducer'
 import { TypeaheadMatch, TypeaheadSuggestion } from '../typeahead'
-import { ChannelCommandContext } from './command-context'
+import { ChannelCommandContext, ChannelMemberLookup } from './command-context'
 import {
   createCommandArgProvider,
   createCommandNameProvider,
@@ -319,6 +319,67 @@ describe('messaging/commands/command-provider/createCommandArgProvider', () => {
 
   test('a caret past every argument has no argument to complete', () => {
     expect(argMatch('/leave ')).toBeUndefined()
+  })
+
+  describe('in a channel whose members are partly looked up on the server', () => {
+    const bobbyId = makeSbUserId(10)
+    const bobId = makeSbUserId(11)
+
+    function lookupMatch(text: string, search: ChannelMemberLookup['search']) {
+      const context: ChannelCommandContext = {
+        ...channelContext(true),
+        members: [
+          { id: selfUserId, name: 'Marko', online: true },
+          { id: bobbyId, name: 'bobby', online: true },
+        ],
+        memberLookup: { search, findByName: vi.fn() },
+      }
+      return createCommandArgProvider({ context, getState, t }).match(text)
+    }
+
+    test('refines the members held with the ones found, never offering the caller', async () => {
+      const search = vi.fn(async () => [
+        { id: bobId, name: 'bob', online: false },
+        { id: bobbyId, name: 'bobby', online: true },
+        { id: selfUserId, name: 'Marko', online: true },
+      ])
+      const match = lookupMatch('/ban bob', search)
+
+      expect(search).toHaveBeenCalledWith('bob')
+      expect(rows(match).map(r => r.text)).toEqual(['bobby'])
+      const refined = await match!.refined!
+      expect(refined.map(r => r.text)).toEqual(['bob', 'bobby'])
+      expect(refined[0].visual).toEqual({ kind: 'user', userId: bobId, online: false })
+    })
+
+    test('a space never rewrites a moderation target to the lone member held', () => {
+      const match = lookupMatch(
+        '/ban bob',
+        vi.fn(async () => []),
+      )
+
+      expect(rows(match).map(r => r.text)).toEqual(['bobby'])
+      expect(match).toMatchObject({ spaceAcceptsSingle: false })
+    })
+
+    test('a whisper target is refined the same way, even with nobody held to offer', async () => {
+      // The whisper targets are named from the store, which doesn't know the member held here.
+      const match = lookupMatch(
+        '/w bo',
+        vi.fn(async () => [{ id: bobId, name: 'bob', online: false }]),
+      )
+
+      expect(rows(match)).toEqual([])
+      expect((await match!.refined!).map(r => r.text)).toEqual(['bob'])
+    })
+
+    test('nothing typed searches for nothing', () => {
+      const search = vi.fn(async () => [])
+      const match = lookupMatch('/ban ', search)
+
+      expect(match?.refined).toBeUndefined()
+      expect(search).not.toHaveBeenCalled()
+    })
   })
 
   test('the name palette owns a name still being typed', () => {

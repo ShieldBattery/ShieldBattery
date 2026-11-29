@@ -33,6 +33,7 @@ import {
   GetUserByNameResponse,
   GetUserProfileResponse,
   GetUserRankingHistoryResponse,
+  SearchUsersRequest,
   SearchUsersResponse,
 } from '../../common/users/user-network'
 import { ThunkAction } from '../dispatch-registry'
@@ -211,12 +212,19 @@ export function findUserByName(name: string, spec: RequestHandlingSpec<SbUser>):
 }
 
 /**
- * Finds users whose name starts with `query`, without regard to case, merging them into the store.
- * Resolves to them shortest name first.
+ * Finds users whose name starts with `q`, without regard to case, merging them into the store. With
+ * a `channelId`, only that channel's members are found. Resolves to them shortest name first.
  */
-export function searchUsers(query: string, spec: RequestHandlingSpec<SbUser[]>): ThunkAction {
+export function searchUsers(
+  { q, channelId }: SearchUsersRequest,
+  spec: RequestHandlingSpec<SbUser[]>,
+): ThunkAction {
   return abortableThunk(spec, async dispatch => {
-    const { users } = await fetchJson<SearchUsersResponse>(apiUrl`users/search?q=${query}`, {
+    const params = new URLSearchParams({ q })
+    if (channelId !== undefined) {
+      params.set('channelId', String(channelId))
+    }
+    const { users } = await fetchJson<SearchUsersResponse>(apiUrl`users/search?${params}`, {
       signal: spec.signal,
     })
     dispatch({ type: '@users/loadUsers', payload: users })

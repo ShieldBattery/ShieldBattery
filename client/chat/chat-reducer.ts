@@ -56,6 +56,23 @@ export interface UsersState {
    * cover.
    */
   userListError: boolean
+  /**
+   * Whether the server sent only the channel's online members, because the channel is large. While
+   * it's set, `offline` is always empty and absence from `active` says nothing about membership:
+   * anything that needs the channel's offline members has to ask the server for them.
+   */
+  userListOnlineOnly: boolean
+}
+
+/**
+ * How many members of a channel whose user list is online-only are offline: every member the
+ * channel counts who isn't in its active set.
+ */
+export function countOnlineOnlyOfflineMembers(
+  active: ReadonlySet<SbUserId>,
+  userCount: number | undefined,
+): number {
+  return Math.max(0, (userCount ?? 0) - active.size)
 }
 
 export interface MessagesState {
@@ -988,6 +1005,7 @@ function initChannelUsers(state: ChatState, channelId: SbChannelId, activeUserId
       hasLoadedUserList: false,
       loadingUserList: false,
       userListError: false,
+      userListOnlineOnly: false,
     })
   }
 }
@@ -1282,8 +1300,10 @@ export default immerKeyedReducer(DEFAULT_CHAT_STATE, {
       return
     }
 
-    channelUsers.offline.add(userId)
     channelUsers.active.delete(userId)
+    if (!channelUsers.userListOnlineOnly) {
+      channelUsers.offline.add(userId)
+    }
   },
 
   ['@chat/loadMessageHistoryBegin'](state, action) {
@@ -1540,17 +1560,18 @@ export default immerKeyedReducer(DEFAULT_CHAT_STATE, {
     }
 
     const { channelId } = action.meta
-    const userList = action.payload
+    const { users, onlineOnly } = action.payload
 
     const channelUsers = state.idToUsers.get(channelId)
     if (!channelUsers) {
       return
     }
 
-    const offlineArray = userList.filter(u => !channelUsers.active.has(u.id))
-
     channelUsers.loadingUserList = false
-    channelUsers.offline = new Set(offlineArray.map(u => u.id))
+    channelUsers.userListOnlineOnly = onlineOnly
+    channelUsers.offline = onlineOnly
+      ? new Set()
+      : new Set(users.filter(u => !channelUsers.active.has(u.id)).map(u => u.id))
   },
 
   ['@chat/getChatUserProfile'](state, action) {

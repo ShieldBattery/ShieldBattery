@@ -4,6 +4,8 @@ import { useContext, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Virtuoso } from 'react-virtuoso'
 import styled, { css } from 'styled-components'
+import { USERNAME_MAXLENGTH } from '../../common/constants'
+import { SbUser } from '../../common/users/sb-user'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { eatVirtuosoContext } from '../lists/eat-virtuoso-context'
@@ -322,6 +324,8 @@ interface HeaderRowData {
   label: string
   count: number
   collapsed: boolean
+  /** Whether the header folds its section away. One with nothing listed under it has nothing to fold. */
+  collapsible: boolean
 }
 
 interface StreamRowData {
@@ -397,9 +401,7 @@ const SectionHeader = styled.div<{ $first: boolean }>`
   padding-top: ${props => (props.$first ? '0' : '16px')};
 `
 
-const SectionToggle = styled.button`
-  ${buttonReset};
-  width: 100%;
+const sectionHeaderRow = css`
   height: 36px;
   padding: 0 8px 0 4px;
 
@@ -409,6 +411,12 @@ const SectionToggle = styled.button`
 
   border-radius: 4px;
   color: var(--theme-on-surface-variant);
+`
+
+const SectionToggle = styled.button`
+  ${buttonReset};
+  ${sectionHeaderRow};
+  width: 100%;
   text-align: left;
 
   &:hover,
@@ -416,6 +424,15 @@ const SectionToggle = styled.button`
     background-color: rgb(from var(--theme-on-surface) r g b / 0.08);
     outline: none;
   }
+`
+
+/**
+ * A header that doesn't fold. Its label lines up with the toggles' labels, which sit past their 4px
+ * of padding, 20px chevron and 4px gap.
+ */
+const SectionTitle = styled.div`
+  ${sectionHeaderRow};
+  padding-left: 28px;
 `
 
 const SectionLabel = styled.span`
@@ -511,6 +528,17 @@ interface UserListProps {
   loadError?: boolean
   /** Asks for the member list again. */
   onRetryLoad?: () => void
+  /**
+   * How many members are offline, for a channel whose offline members aren't in `offline` (which is
+   * then empty). The Offline section counts them without listing anyone until the filter names
+   * someone, whom `searchOfflineMembers` finds.
+   */
+  offlineCount?: number
+  /**
+   * Finds the channel's members by the start of their name, for a channel whose offline members
+   * aren't in `offline`. Resolves to nothing when superseded by a later search or when it fails.
+   */
+  searchOfflineMembers?: (query: string) => Promise<SbUser[]>
   className?: string
 }
 
@@ -529,6 +557,8 @@ export const UserList = React.memo((props: UserListProps) => {
     games = NO_GAMES,
     loadError,
     onRetryLoad,
+    offlineCount,
+    searchOfflineMembers,
     className,
   } = props
   const { t } = useTranslation()
@@ -551,20 +581,66 @@ export const UserList = React.memo((props: UserListProps) => {
     ? games.filter(g => g.teams.some(team => team.some(p => matches(p.name))))
     : games
   const shownActive = filtering ? active.filter(id => matches(usersById?.get(id)?.name)) : active
-  const shownOffline = filtering ? offline.filter(id => matches(usersById?.get(id)?.name)) : offline
+
+  // Offline members the client doesn't hold are found by searching for the filter, which matches
+  // names by their start. A filter longer than any name can be matches nobody and isn't searched.
+  const offlineQuery =
+    searchOfflineMembers && needle.length <= USERNAME_MAXLENGTH ? filter.trim() : ''
+  const [offlineResults, setOfflineResults] = useState<{ query: string; users: SbUser[] }>()
+  useEffect(() => {
+    if (!searchOfflineMembers || !offlineQuery) {
+      return undefined
+    }
+    let current = true
+    searchOfflineMembers(offlineQuery).then(
+      users => {
+        if (current) {
+          setOfflineResults({ query: offlineQuery, users })
+        }
+      },
+      // The search answers a failure with nothing rather than rejecting.
+      () => {},
+    )
+    return () => {
+      current = false
+    }
+  }, [searchOfflineMembers, offlineQuery])
+
+  let shownOffline: ReadonlyArray<SbUserId>
+  // Whether the offline members shown are all of those matching the filter, rather than what an
+  // earlier search found while the one for the current filter is still out.
+  let offlineSettled = true
+  if (!searchOfflineMembers) {
+    shownOffline = filtering ? offline.filter(id => matches(usersById?.get(id)?.name)) : offline
+  } else if (!offlineQuery) {
+    shownOffline = []
+  } else {
+    const resultsQuery = offlineResults?.query.toLowerCase()
+    offlineSettled = resultsQuery === needle
+    // Results for text that the filter extends still apply, narrowed down, until the results for
+    // the filter itself arrive.
+    const activeIds = new Set(active)
+    shownOffline =
+      offlineResults && resultsQuery !== undefined && needle.startsWith(resultsQuery)
+        ? offlineResults.users
+            .filter(u => !activeIds.has(u.id) && u.name.toLowerCase().startsWith(needle))
+            .map(u => u.id)
+        : []
+  }
 
   // While filtering, every match shows: a collapsed section or folded entry would hide the very
   // thing being looked for.
   const isCollapsed = (section: SectionKey) => !filtering && collapsed.has(section)
 
   const rowData: UserListRowData[] = []
-  const pushHeader = (section: SectionKey, label: string, count: number) => {
+  const pushHeader = (section: SectionKey, label: string, count: number, collapsible = true) => {
     rowData.push({
       type: UserListRowType.Header,
       section,
       label,
       count,
-      collapsed: isCollapsed(section),
+      collapsed: collapsible && isCollapsed(section),
+      collapsible,
     })
   }
 
@@ -624,15 +700,28 @@ export const UserList = React.memo((props: UserListProps) => {
         rowData.push({ type: UserListRowType.Faded, userId, isLive: liveUserIds.has(userId) })
       }
     }
+  } else if (!filtering && offlineCount) {
+    pushHeader('offline', t('chat.userList.offline', 'Offline'), offlineCount, false)
   }
 
-  if (!rowData.length) {
+  // Until the search for the filter has answered, nobody matching it is no reason to say so yet.
+  if (!rowData.length && offlineSettled) {
     rowData.push({ type: UserListRowType.NoMatches })
   }
 
   const renderRow = (index: number, row: UserListRowData) => {
     switch (row.type) {
       case UserListRowType.Header:
+        if (!row.collapsible) {
+          return (
+            <SectionHeader $first={index === 0}>
+              <SectionTitle>
+                <SectionLabel>{row.label}</SectionLabel>
+                <SectionCount>{row.count}</SectionCount>
+              </SectionTitle>
+            </SectionHeader>
+          )
+        }
         return (
           <SectionHeader $first={index === 0}>
             <SectionToggle

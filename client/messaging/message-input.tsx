@@ -44,7 +44,7 @@ import { LocalLineEmitter } from './commands/local-output'
 import { runChatCommand } from './commands/run-chat-command'
 import { EmotePickerButton } from './emote-picker'
 import { emoteProvider } from './emote-provider'
-import { createMentionProvider, MentionableUser } from './mention-provider'
+import { createMentionProvider, MentionableUser, MentionSearch } from './mention-provider'
 import { ReplyChip } from './reply-chip'
 import { sendFailedLine } from './send-failed-line'
 import {
@@ -266,6 +266,12 @@ export interface MessageInputProps {
    */
   baseMentionableUsers?: MentionableUser[]
   /**
+   * Finds users to mention by the start of their name, for a surface whose `mentionableUsers` don't
+   * include everyone who can be mentioned there. What it finds joins the matches once it arrives,
+   * as offline users unless `mentionableUsers` has them.
+   */
+  searchMentionableUsers?: MentionSearch
+  /**
    * What the input needs to treat submitted text starting with a slash as a command. Without it,
    * everything the user submits is sent as an ordinary message. It also drives the command and
    * argument palettes offered while a command is being typed.
@@ -295,6 +301,7 @@ export function MessageInput({
   storageKey,
   mentionableUsers,
   baseMentionableUsers,
+  searchMentionableUsers,
   commands,
   onSendChatMessage,
   onSubmitted,
@@ -332,6 +339,13 @@ export function MessageInput({
   const resetPalette = () => {
     setActiveIndex(0)
     closePalette()
+  }
+
+  // A palette the user dismissed stays closed until the caret moves again, even if rows for the
+  // current position are still loading.
+  const dismissPalette = () => {
+    latestRequestRef.current += 1
+    resetPalette()
   }
 
   // Clearing the input programmatically moves the caret without a `selectionchange` event, so
@@ -410,7 +424,9 @@ export function MessageInput({
     providers.push(createCommandNameProvider(deps), createCommandArgProvider(deps))
   }
   if (mentionableUsers) {
-    providers.push(createMentionProvider(mentionableUsers, baseMentionableUsers))
+    providers.push(
+      createMentionProvider(mentionableUsers, baseMentionableUsers, searchMentionableUsers),
+    )
   }
   providers.push(createChannelMentionProvider(() => getMentionableChannels(store.getState().chat)))
   providers.push(emoteProvider)
@@ -468,13 +484,23 @@ export function MessageInput({
     }
 
     const { provider, match } = result
-    const apply = (suggestions: ReadonlyArray<TypeaheadSuggestion>) => {
+    // The rows first offered and the refined ones that replace them can arrive in either order
+    // when both load asynchronously; once the refined ones are in, the first ones are stale.
+    let applied: 'none' | 'first' | 'refined' = 'none'
+    const apply = (suggestions: ReadonlyArray<TypeaheadSuggestion>, refined: boolean) => {
       if (latestRequestRef.current !== requestId) {
         // A later caret position superseded this one
         return
       }
+      if (applied === 'refined') {
+        return
+      }
+      const replacing = applied !== 'none'
+      applied = refined ? 'refined' : 'first'
 
-      if (provider.id !== typeahead?.provider.id) {
+      // Refined rows replace ones already on offer for this same match, so the row the user moved
+      // to stays active rather than being reset.
+      if (!replacing && provider.id !== typeahead?.provider.id) {
         // A different kind of palette starts at its first row rather than wherever the last one
         // was left. A provider can change without the palette closing in between, e.g. backspacing
         // out of a command's argument and back into its name.
@@ -496,13 +522,14 @@ export function MessageInput({
       }
     }
 
+    const onLoadError = (err: Error) =>
+      logger.error(`Failed to load typeahead suggestions: ${String(err)}`)
     if (match.suggestions instanceof Promise) {
-      match.suggestions.then(apply, (err: Error) =>
-        logger.error(`Failed to load typeahead suggestions: ${String(err)}`),
-      )
+      match.suggestions.then(suggestions => apply(suggestions, false), onLoadError)
     } else {
-      apply(match.suggestions)
+      apply(match.suggestions, false)
     }
+    match.refined?.then(suggestions => apply(suggestions, true), onLoadError)
   })
 
   useEffect(() => {
@@ -765,7 +792,7 @@ export function MessageInput({
 
       <Popover
         open={paletteOpen}
-        onDismiss={resetPalette}
+        onDismiss={dismissPalette}
         anchorX={anchorX ?? 0}
         anchorY={(anchorY ?? 0) - 8}
         originX='left'

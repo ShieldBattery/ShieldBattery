@@ -4,6 +4,7 @@ import { Trans } from 'react-i18next'
 import { SbChannelId } from '../../../../common/chat'
 import { SbUserId } from '../../../../common/users/sb-user-id'
 import { retrieveUserList } from '../../../chat/action-creators'
+import { countOnlineOnlyOfflineMembers } from '../../../chat/chat-reducer'
 import { ConnectedChannelName } from '../../../chat/connected-channel-name'
 import { TransInterpolation } from '../../../i18n/i18next'
 import { collator } from '../../../i18n/locale-formats'
@@ -179,7 +180,14 @@ export const whoCommand = defineCommand({
             const onlineUsers = namesOf(users?.active).sort(byName)
             const namedOnlineUsers = onlineUsers.slice(0, MAX_NAMED_ONLINE)
             const moreCount = onlineUsers.length - namedOnlineUsers.length
-            const offlineCount = namesOf(users?.offline).length
+            // An online-only list holds none of the channel's offline members, so they're counted
+            // from the channel's member total instead.
+            const offlineCount = users?.userListOnlineOnly
+              ? countOnlineOnlyOfflineMembers(
+                  users.active,
+                  state.chat.idToDetailedInfo.get(channel.id)?.userCount,
+                )
+              : namesOf(users?.offline).length
 
             emit({
               kind: 'info',

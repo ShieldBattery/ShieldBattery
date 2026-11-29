@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { makeSbChannelId } from '../../../common/chat'
 import { USERNAME_MAXLENGTH } from '../../../common/constants'
 import { asMockedFunction } from '../../../common/testing/mocks'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import { SEARCH_USERS_LIMIT, UserErrorCode } from '../../../common/users/user-network'
+import { getUserChannelEntryForUser } from '../chat/chat-models'
 import { sendMailTemplate } from '../mail/mailer'
 import { isEmailBanned } from './email-bans'
 import { addEmailVerificationCode } from './email-verification-models'
@@ -21,6 +23,8 @@ vi.mock('./signup-code-cleanup', () => ({ SignupCodeCleanupJob: class {} }))
 vi.mock('./user-identifier-cleanup', () => ({ UserIdentifierCleanupJob: class {} }))
 vi.mock('./user-ips-cleanup', () => ({ UserIpsCleanupJob: class {} }))
 
+vi.mock('../chat/chat-models', () => ({ getUserChannelEntryForUser: vi.fn() }))
+
 vi.mock('./user-model', async importOriginal => ({
   ...(await importOriginal<typeof import('./user-model')>()),
   findSelfById: vi.fn(),
@@ -36,6 +40,7 @@ vi.mock('./email-verification-models', () => ({
 
 const findUserByNameMock = asMockedFunction(findUserByName)
 const findUsersByNamePrefixMock = asMockedFunction(findUsersByNamePrefix)
+const getUserChannelEntryForUserMock = asMockedFunction(getUserChannelEntryForUser)
 
 function makeApi(): UserApi {
   return new UserApi(
@@ -115,7 +120,7 @@ describe('users/user-api/UserApi#searchUsers', () => {
     const result = await search('  tec  ')
 
     expect(result.users).toEqual([user])
-    expect(findUsersByNamePrefixMock).toHaveBeenCalledWith('tec', SEARCH_USERS_LIMIT)
+    expect(findUsersByNamePrefixMock).toHaveBeenCalledWith('tec', SEARCH_USERS_LIMIT, undefined)
   })
 
   test('rejects a missing query before searching', async () => {
@@ -139,7 +144,63 @@ describe('users/user-api/UserApi#searchUsers', () => {
     expect(findUsersByNamePrefixMock).toHaveBeenCalledWith(
       'a'.repeat(USERNAME_MAXLENGTH),
       SEARCH_USERS_LIMIT,
+      undefined,
     )
+  })
+
+  describe('scoped to a channel', () => {
+    const CHANNEL_ID = makeSbChannelId(5)
+    const requester = makeSbUserId(3)
+
+    function searchChannel(channelId: unknown, permissions: object = {}) {
+      return makeApi().searchUsers({
+        request: { query: { q: 'tec', channelId } },
+        session: { user: { id: requester }, permissions },
+      } as any)
+    }
+
+    beforeEach(() => {
+      getUserChannelEntryForUserMock.mockReset()
+    })
+
+    test('searches only the channel for one of its members', async () => {
+      getUserChannelEntryForUserMock.mockResolvedValue({} as any)
+      const user = { id: makeSbUserId(7), name: 'tec27', created: 0 }
+      findUsersByNamePrefixMock.mockResolvedValue([user])
+
+      const result = await searchChannel(String(CHANNEL_ID))
+
+      expect(result.users).toEqual([user])
+      expect(getUserChannelEntryForUserMock).toHaveBeenCalledWith(requester, CHANNEL_ID)
+      expect(findUsersByNamePrefixMock).toHaveBeenCalledWith('tec', SEARCH_USERS_LIMIT, CHANNEL_ID)
+    })
+
+    test('answers not found for a requester outside the channel', async () => {
+      getUserChannelEntryForUserMock.mockResolvedValue(null)
+
+      const err = await searchChannel(String(CHANNEL_ID)).catch(e => e)
+
+      expect(err).toHaveProperty('code', UserErrorCode.NotFound)
+      const converted = await convertUserApiErrors({} as any, async () => {
+        throw err
+      }).catch(e => e)
+      expect(converted).toHaveProperty('status', 404)
+      expect(findUsersByNamePrefixMock).not.toHaveBeenCalled()
+    })
+
+    test('lets a server moderator search a channel they are not in', async () => {
+      getUserChannelEntryForUserMock.mockResolvedValue(null)
+
+      await searchChannel(String(CHANNEL_ID), { moderateChatChannels: true })
+
+      expect(findUsersByNamePrefixMock).toHaveBeenCalledWith('tec', SEARCH_USERS_LIMIT, CHANNEL_ID)
+    })
+
+    test('rejects an invalid channel id before searching', async () => {
+      await expect(searchChannel('0')).rejects.toThrow()
+      await expect(searchChannel('abc')).rejects.toThrow()
+      expect(findUsersByNamePrefixMock).not.toHaveBeenCalled()
+    })
   })
 })
 

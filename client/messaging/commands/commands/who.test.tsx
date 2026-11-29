@@ -89,9 +89,13 @@ const channelContext: ChannelCommandContext = {
 function makeState({
   active = [],
   offline = [],
+  onlineOnly = false,
+  userCount = active.length + offline.length,
 }: {
   active?: ReturnType<typeof makeSbUserId>[]
   offline?: ReturnType<typeof makeSbUserId>[]
+  onlineOnly?: boolean
+  userCount?: number
 } = {}) {
   return {
     chat: {
@@ -109,9 +113,12 @@ function makeState({
             offline: new Set(offline),
             hasLoadedUserList: true,
             loadingUserList: false,
+            userListError: false,
+            userListOnlineOnly: onlineOnly,
           },
         ],
       ]),
+      idToDetailedInfo: new Map([[FOO_ID, { id: FOO_ID, userCount }]]),
     },
     users: {
       byId: new Map([
@@ -232,6 +239,19 @@ describe('messaging/commands/commands/who', () => {
     asMockedFunction(retrieveUserList).mock.calls[0][1].onSuccess(undefined)
 
     expect(renderLine(emit.mock.calls[0][0].content)).toBe('Users in #foo (0 online, 2 offline).')
+  })
+
+  test('a channel whose list is online-only counts its offline members from its member total', () => {
+    const { emit } = runInput(
+      '/who foo',
+      makeState({ active: [BOB, ALICE], onlineOnly: true, userCount: 21_000 }),
+    )
+
+    asMockedFunction(retrieveUserList).mock.calls[0][1].onSuccess(undefined)
+
+    expect(renderLine(emit.mock.calls[0][0].content)).toBe(
+      'Users in #foo (2 online, 20998 offline): Alice, bob',
+    )
   })
 
   test('a member list that could not be loaded answers with an error line', () => {

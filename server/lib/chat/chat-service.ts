@@ -27,11 +27,14 @@ import {
   GetChannelHistoryServerResponse,
   GetChannelInfoResponse,
   GetChannelInviteLinkResponse,
+  GetChannelMembershipResponse,
+  GetChannelUsersResponse,
   GetOwnChannelInviteLinkResponse,
   INITIAL_CHANNEL_ID,
   InitialChannelData,
   JoinChannelResponse,
   JoinedChannelInfo,
+  LARGE_CHANNEL_USER_COUNT,
   ListChannelBansResponse,
   ListChannelInviteLinksResponse,
   ListUserChannelEntriesResponse,
@@ -91,6 +94,7 @@ import {
   getChannelBans,
   getChannelInfo,
   getChannelInfos,
+  getChannelMemberIds,
   getChannelMessageAuthor,
   getChannelMessageSentTime,
   getChannelsForUser,
@@ -1946,24 +1950,61 @@ export default class ChatService {
     }
   }
 
+  /**
+   * Returns the users of a channel the requesting user is in. A large channel's list holds only the
+   * members who are online, which `onlineOnly` reports.
+   */
   async getChannelUsers({
     channelId,
     userId,
-    isAdmin,
   }: {
     channelId: SbChannelId
     userId: SbUserId
-    isAdmin?: boolean
-  }): Promise<SbUser[]> {
-    const isUserInChannel = Boolean(await getUserChannelEntryForUser(userId, channelId))
-    if (!isAdmin && !isUserInChannel) {
+  }): Promise<GetChannelUsersResponse> {
+    if (!(await getUserChannelEntryForUser(userId, channelId))) {
       throw new ChatServiceError(
         ChatServiceErrorCode.NotInChannel,
         'Must be in a channel to retrieve user list',
       )
     }
 
-    return getUsersForChannel(channelId)
+    const channelInfo = await getChannelInfo(channelId)
+    if (!channelInfo) {
+      throw new ChatServiceError(ChatServiceErrorCode.ChannelNotFound, 'Channel not found')
+    }
+
+    if (channelInfo.userCount > LARGE_CHANNEL_USER_COUNT) {
+      const activeUserIds = this.state.channels.get(channelId)?.toArray() ?? []
+      return {
+        users: activeUserIds.length ? await findUsersById(activeUserIds) : [],
+        onlineOnly: true,
+      }
+    }
+
+    return { users: await getUsersForChannel(channelId), onlineOnly: false }
+  }
+
+  /**
+   * Returns which of the given users are members of a channel the requesting user is in, online or
+   * not.
+   */
+  async getChannelMembership({
+    channelId,
+    userId,
+    userIds,
+  }: {
+    channelId: SbChannelId
+    userId: SbUserId
+    userIds: ReadonlyArray<SbUserId>
+  }): Promise<GetChannelMembershipResponse> {
+    if (!(await getUserChannelEntryForUser(userId, channelId))) {
+      throw new ChatServiceError(
+        ChatServiceErrorCode.NotInChannel,
+        'Must be in a channel to check its membership',
+      )
+    }
+
+    return { memberIds: await getChannelMemberIds(channelId, userIds) }
   }
 
   async getChatUserProfile(channelId: SbChannelId, userId: SbUserId, targetId: SbUserId) {
@@ -2474,7 +2515,10 @@ export default class ChatService {
     // while that fetch is in flight isn't missed.
     userSockets.subscribe(getChatSelfPath(userSockets.userId))
 
-    const userChannels = await getChannelsForUser(userSockets.userId)
+    const [userChannels, user] = await Promise.all([
+      getChannelsForUser(userSockets.userId),
+      findUserById(userSockets.userId),
+    ])
     if (!userSockets.sockets.size) {
       // The user disconnected while we were waiting for their channel list
       return
@@ -2487,12 +2531,21 @@ export default class ChatService {
     this.state = this.state
       .mergeDeepIn(['channels'], inChannels)
       .setIn(['users', userSockets.userId], channelIdsSet)
+    if (!user) {
+      logger.error(
+        { userId: userSockets.userId },
+        "couldn't find the connecting user to announce them to their channels",
+      )
+    }
     for (const userChannel of userChannels) {
-      this.publisher.publish(getChannelPath(userChannel.channelId), {
-        action: 'userActive2',
-        userId: userSockets.userId,
-        availability: this.getNonDefaultAvailability(userSockets.userId),
-      })
+      if (user) {
+        this.publisher.publish(getChannelPath(userChannel.channelId), {
+          action: 'userActive2',
+          userId: userSockets.userId,
+          user,
+          availability: this.getNonDefaultAvailability(userSockets.userId),
+        })
+      }
       this.subscribeUserToChannel(userSockets, userChannel.channelId)
     }
   }

@@ -77,6 +77,8 @@ interface FakeChannel {
   /** Left out for a channel whose info the client hasn't got, which the answer can't name. */
   name?: string
   hasLoadedUserList?: boolean
+  /** Whether the channel's list holds only its online members, as a large channel's does. */
+  onlineOnly?: boolean
   active?: SbUserId[]
   offline?: SbUserId[]
 }
@@ -99,6 +101,8 @@ function makeState({
       offline: new Set(channel.offline ?? []),
       hasLoadedUserList: channel.hasLoadedUserList ?? true,
       loadingUserList: false,
+      userListError: false,
+      userListOnlineOnly: channel.onlineOnly ?? false,
     })
     if (channel.name !== undefined) {
       idToBasicInfo.set(channelId, { id: channelId, name: channel.name })
@@ -220,6 +224,42 @@ describe('messaging/commands/commands/whois', () => {
 
   test('nothing is said about someone no shared channel accounts for', () => {
     const { emit } = runForTarget(makeState({ channels: [{ id: 1, name: 'foo' }] }))
+
+    expect(renderLine(emit.mock.calls[0][0].content)).toBe(
+      "Can't tell what tec27 is doing: only friends and members of your channels share their status.",
+    )
+  })
+
+  test('a channel whose list is online-only names someone who is around', () => {
+    const { emit } = runForTarget(
+      makeState({ channels: [{ id: 1, name: 'foo', onlineOnly: true, active: [TARGET_ID] }] }),
+    )
+
+    expect(renderLine(emit.mock.calls[0][0].content)).toBe(
+      'tec27 is online. Channels: #foo (online).',
+    )
+  })
+
+  test('a channel whose list is online-only leaves out someone who is not around', () => {
+    const { emit } = runForTarget(
+      makeState({
+        channels: [
+          { id: 1, name: 'foo', onlineOnly: true, active: [SELF_ID] },
+          { id: 2, name: 'bar', offline: [TARGET_ID] },
+        ],
+      }),
+    )
+
+    // Not being around in the large channel says nothing about whether they're in it.
+    expect(renderLine(emit.mock.calls[0][0].content)).toBe(
+      'tec27 is offline. Channels: #bar (offline).',
+    )
+  })
+
+  test('someone not around whose only shared channel is online-only is unknown', () => {
+    const { emit } = runForTarget(
+      makeState({ channels: [{ id: 1, name: 'foo', onlineOnly: true, active: [SELF_ID] }] }),
+    )
 
     expect(renderLine(emit.mock.calls[0][0].content)).toBe(
       "Can't tell what tec27 is doing: only friends and members of your channels share their status.",

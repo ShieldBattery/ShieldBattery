@@ -1,5 +1,6 @@
 import { Immutable } from 'immer'
 import {
+  CHANNEL_MEMBERSHIP_CHECK_LIMIT,
   ChannelInviteLinkJson,
   ChannelModerationAction,
   ChannelPermissions,
@@ -12,7 +13,9 @@ import {
   GetBatchedChannelInfosResponse,
   GetChannelHistoryServerResponse,
   GetChannelInfoResponse,
+  GetChannelMembershipResponse,
   GetChannelUserPermissionsResponse,
+  GetChannelUsersResponse,
   GetChatUserProfileResponse,
   GetOwnChannelInviteLinkResponse,
   InitialChannelData,
@@ -33,7 +36,6 @@ import {
 import { getErrorStack } from '../../common/errors'
 import { RolledOutcomeRequest } from '../../common/rolled-outcomes'
 import { apiUrl, urlPath } from '../../common/urls'
-import { SbUser } from '../../common/users/sb-user'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { openDialog } from '../dialogs/action-creators'
 import { DialogType } from '../dialogs/dialog-type'
@@ -898,7 +900,7 @@ export function retrieveUserList(channelId: SbChannelId, spec: RequestHandlingSp
     }
 
     const params = { channelId }
-    const promise = fetchJson<SbUser[]>(apiUrl`chat/${channelId}/users2`, {
+    const promise = fetchJson<GetChannelUsersResponse>(apiUrl`chat/${channelId}/users3`, {
       method: 'GET',
       signal: spec.signal,
     })
@@ -912,6 +914,33 @@ export function retrieveUserList(channelId: SbChannelId, spec: RequestHandlingSp
       meta: params,
     })
     await promise
+  })
+}
+
+/**
+ * Resolves to which of `userIds` are members of the channel, online or not. Asks in chunks of what
+ * one membership check accepts.
+ */
+export function getChannelMembership(
+  channelId: SbChannelId,
+  userIds: ReadonlyArray<SbUserId>,
+  spec: RequestHandlingSpec<SbUserId[]>,
+): ThunkAction {
+  return abortableThunk(spec, async () => {
+    const memberIds: SbUserId[] = []
+    for (let i = 0; i < userIds.length; i += CHANNEL_MEMBERSHIP_CHECK_LIMIT) {
+      const params = new URLSearchParams()
+      for (const userId of userIds.slice(i, i + CHANNEL_MEMBERSHIP_CHECK_LIMIT)) {
+        params.append('u', String(userId))
+      }
+      const result = await fetchJson<GetChannelMembershipResponse>(
+        apiUrl`chat/${channelId}/membership?${params}`,
+        { signal: spec.signal },
+      )
+      memberIds.push(...result.memberIds)
+    }
+
+    return memberIds
   })
 }
 
