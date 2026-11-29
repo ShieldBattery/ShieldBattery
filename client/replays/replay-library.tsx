@@ -600,9 +600,9 @@ export function ReplayLibrary({ view }: ReplayLibraryProps) {
   const [spoilerFree, setSpoilerFree] = useSpoilerFree()
 
   // Whether a filter constrains which replays match by their values. Hiding short replays is left
-  // out on purpose: in the folders view a narrowing filter switches from browsing a folder to
-  // searching everything beneath it, and a floor on replay length is not a reason to leave the
-  // folder being browsed.
+  // out on purpose: in the folders view a narrowing filter switches the replay list from the
+  // folder's own replays to searching everything beneath it, and a floor on replay length is not a
+  // reason to widen the list that way.
   const isNarrowed =
     duration !== GameDurationFilter.All ||
     !!mapName ||
@@ -616,12 +616,12 @@ export function ReplayLibrary({ view }: ReplayLibraryProps) {
   // leaves it alone.
   const hasActiveFilters = isNarrowed || hideShort
 
-  // In the folders view, a folder shows its subfolders and the replays directly in it, while a
-  // narrowing filter searches everything beneath it instead (the whole library at the top level).
-  // The top level itself only lists the watched folders until something narrows it.
+  // In the folders view, a folder always shows its subfolders as rows. The replay list beneath them
+  // holds the replays directly in the folder, or, while a narrowing filter is active, every
+  // matching replay beneath it (the whole library at the top level). The top level has no replay
+  // list until something narrows it.
   const folderFilter = folder !== undefined ? { path: folder, recursive: isNarrowed } : undefined
   const showReplayList = view.kind !== 'folders' || isNarrowed || folder !== undefined
-  const showFolderRows = view.kind === 'folders' && !isNarrowed
 
   const isDurationSort =
     sort === GameSortOption.ShortestFirst || sort === GameSortOption.LongestFirst
@@ -1369,7 +1369,7 @@ export function ReplayLibrary({ view }: ReplayLibraryProps) {
   const folderRows =
     folderListing &&
     (!folderListingIsCurrent || folderListing.listing.folder === folder) &&
-    showFolderRows
+    view.kind === 'folders'
       ? folderListing.listing.folders
       : []
 
