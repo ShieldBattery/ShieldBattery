@@ -15,6 +15,9 @@ use crate::users::{CurrentUser, SbUser, SbUserId, UsersLoader, increment_commend
 /// How long after a game ends (its start time plus its length) its players can commend or report
 /// each other. Reports can also be filed while the game is being played, for this long after it
 /// started.
+///
+/// Clients skip asking about games that are past this, going by `GAME_FEEDBACK_WINDOW_MS` in
+/// `common/games/game-feedback.ts`, so the two must stay equal.
 pub const FEEDBACK_WINDOW: chrono::Duration = chrono::Duration::hours(24);
 /// The rolling window both commend limits are measured over.
 const COMMEND_LIMIT_WINDOW: chrono::Duration = chrono::Duration::hours(24);

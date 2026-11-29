@@ -11,6 +11,8 @@ import { getServerOrigin } from '../network/server-url'
 import { useAppSelector } from '../redux-hooks'
 import { labelMedium } from '../styles/typography'
 import { getGameResultsUrl } from './action-creators'
+import { useGameRecordFeedback } from './game-feedback'
+import { GameFeedbackMenuProvider } from './game-feedback-menu'
 import { GamePlayersDisplay } from './game-players-display'
 import {
   GameSidePanel,
@@ -102,6 +104,7 @@ function GameRecordSidePanelContent({
   const { t } = useTranslation()
   const map = useAppSelector(s => s.maps.byId.get(game.mapId))
   const { replayInfo, onWatchReplay, isStartingReplay } = useGameReplayActions(game.id)
+  const feedback = useGameRecordFeedback(game.id, game)
 
   const mapName = map?.name ?? t('game.mapName.unknown', 'Unknown map')
 
@@ -214,13 +217,15 @@ function GameRecordSidePanelContent({
       {!map ? <GameSidePanelTitle>{mapName}</GameSidePanelTitle> : null}
 
       <GameSidePanelSection>
-        <GamePlayersDisplay
-          game={game}
-          forUserId={forUserId}
-          showTeamLabels={true}
-          showPlayerResults={!spoilerFree}
-          interactiveNames={true}
-        />
+        <GameFeedbackMenuProvider gameId={game.id} feedback={feedback}>
+          <GamePlayersDisplay
+            game={game}
+            forUserId={forUserId}
+            showTeamLabels={true}
+            showPlayerResults={!spoilerFree}
+            interactiveNames={true}
+          />
+        </GameFeedbackMenuProvider>
       </GameSidePanelSection>
 
       <GameSidePanelActions>{actions}</GameSidePanelActions>
