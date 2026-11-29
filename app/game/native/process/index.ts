@@ -1,10 +1,24 @@
-import { launch, LaunchArgs, StimpackProcess, waitForExit } from '@shieldbattery/stimpack'
+import {
+  launch,
+  LaunchArgs,
+  StimpackProcess,
+  terminate,
+  waitForExit,
+} from '@shieldbattery/stimpack'
 
 class Process {
   constructor(private nativeProcess: StimpackProcess) {}
 
   async waitForExit(): Promise<number> {
     return waitForExit(this.nativeProcess)
+  }
+
+  /**
+   * Forcibly ends the process, which then exits with code 1. Does nothing if it has already
+   * exited. Only starts the termination; {@link waitForExit} still reports when it is gone.
+   */
+  terminate(): void {
+    terminate(this.nativeProcess)
   }
 }
 
