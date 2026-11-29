@@ -23,11 +23,12 @@ const Root = styled.div`
   gap: 8px;
 `
 
+/** Top-aligned, so the box's top stays level with whatever sits beside the slot. */
 const SlotRow = styled.div`
   min-width: 0;
 
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 16px;
 `
 
@@ -79,13 +80,16 @@ const PlaceholderBox = styled.div`
   color: var(--theme-on-surface-variant);
 `
 
+/** At least as tall as the box, so info shorter than it is centred against it. */
 const SlotInfo = styled.div`
   min-width: 0;
+  min-height: 56px;
   flex-grow: 1;
 
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  justify-content: center;
   gap: 2px;
 `
 

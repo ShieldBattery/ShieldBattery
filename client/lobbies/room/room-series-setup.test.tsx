@@ -332,11 +332,11 @@ describe('RoomSeriesSetup', () => {
 
     fireEvent.change(input('series-setup-custom-length-input'), { target: { value: '4' } })
     expect(screen.getByTestId('series-setup-format-hint').textContent).toBe(
-      'First to 3 wins the series. It is drawn at 2–2.',
+      'First to 3 wins. 2–2 is a draw.',
     )
     fireEvent.click(screen.getByLabelText('Play all games'))
     expect(screen.getByTestId('series-setup-format-hint').textContent).toBe(
-      'All 4 games are played. The side with more wins takes the series.',
+      'All 4 games are played.',
     )
     click('series-setup-start-button')
     expect(page.onStartBestOf.mock.calls[0][0]).toMatchObject({ length: 4, playAll: true })
@@ -350,11 +350,35 @@ describe('RoomSeriesSetup', () => {
     click('series-setup-length-open-ended')
     expect(screen.queryByLabelText('Play all games')).toBeNull()
     expect(screen.getByTestId('series-setup-format-hint').textContent).toBe(
-      'Runs until you end it. The side that is ahead then takes the series.',
+      'Runs until you end it.',
     )
     click('series-setup-start-button')
     expect(page.onStartBestOf.mock.calls[0][0]).toMatchObject({ length: null })
     expect(page.onStartBestOf.mock.calls[0][0]).not.toHaveProperty('playAll')
+  })
+
+  test('previews a new series as the host sets it up', () => {
+    const page = renderPage()
+    page.answerRemembered({})
+
+    const hero = screen.getByTestId('series-setup-hero')
+    expect(hero.getAttribute('aria-hidden')).toBe('true')
+    expect(hero.textContent).toBe('Best of 3host, allyvsrival, rival2')
+    expect(screen.getByTestId('series-setup-hero-pips-1').children).toHaveLength(2)
+
+    click('series-setup-length-7')
+    fireEvent.change(input('series-setup-title-input'), { target: { value: 'Grand Final' } })
+    expect(hero.textContent).toContain('Best of 7')
+    expect(hero.textContent).toContain('Grand Final')
+    expect(screen.getByTestId('series-setup-hero-pips-2').children).toHaveLength(4)
+
+    click(`series-setup-remove-player-${RIVAL}`)
+    click(`series-setup-remove-player-${RIVAL_2}`)
+    expect(hero.textContent).toContain('Side 2')
+
+    click('series-setup-length-open-ended')
+    expect(hero.textContent).toContain('Open-ended')
+    expect(screen.queryByTestId('series-setup-hero-pips-1')).toBeNull()
   })
 
   test('shows no results for a lobby that has not played a series', () => {
@@ -394,14 +418,28 @@ describe('RoomSeriesSetup', () => {
       expect(input('series-setup-title-input').value).toBe('Grand Final')
       expect(input('series-setup-line1-input').value).toBe('Casters  Alice')
       expect(screen.getByTestId('series-setup-length-7').getAttribute('aria-pressed')).toBe('true')
-      expect(screen.getByTestId('series-setup-format-hint').textContent).toBe(
-        'First to 4 wins the series.',
-      )
+      expect(screen.getByTestId('series-setup-format-hint').textContent).toBe('First to 4 wins.')
       expect(screen.getByText('cup.png')).toBeTruthy()
       expect(screen.getByTestId('series-setup-end-button')).toBeTruthy()
       expect(
         screen.getByText('Best of 7 · host, ally 0–1 rival, rival2 · Grand Final'),
       ).toBeTruthy()
+    })
+
+    test('previews its live score and where it stands under the format being set', () => {
+      renderPage({ bestOfs: [RUNNING] })
+
+      const hero = screen.getByTestId('series-setup-hero')
+      expect(hero.textContent).toContain('Best of 7 · Game 2')
+      expect(hero.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('0 – 1')
+
+      click('series-setup-length-5')
+      expect(hero.textContent).toContain('Best of 5 · Game 2')
+      expect(screen.getByTestId('series-setup-hero-pips-2').children).toHaveLength(3)
+
+      click('series-setup-length-custom')
+      expect(hero.textContent).toContain('Series')
+      expect(hero.textContent).not.toContain('Best of')
     })
 
     test('saves only what changed', () => {

@@ -1,4 +1,3 @@
-import { TFunction } from 'i18next'
 import { useReducedMotion } from 'motion/react'
 import * as m from 'motion/react-m'
 import { useEffect } from 'react'
@@ -29,22 +28,13 @@ import {
   bodyLarge,
   bodyMedium,
   bodySmall,
-  headlineLarge,
-  headlineMedium,
   labelLarge,
   labelMedium,
-  labelSmall,
-  titleMedium,
   titleSmall,
 } from '../../styles/typography'
 import { RaceIcon } from '../race-icon'
 import { getBestOfSideResult } from './best-of-display'
-import {
-  bestOfFormatLabel,
-  bestOfStateLabel,
-  useBestOfSideLabel,
-  useUserNames,
-} from './best-of-parts'
+import { bestOfStateLine, useBestOfSideLabel, useUserNames } from './best-of-parts'
 import {
   getFeaturedSeriesMapId,
   getSeriesResultRows,
@@ -54,29 +44,34 @@ import {
   SeriesResultsRow,
   shouldShowSeriesRosters,
 } from './series-results-model'
-import { SeriesScore } from './series-score'
 import {
   getSeriesPipCount,
+  SeriesHalf as Half,
+  seriesHalfOf as halfOf,
+  overMapText,
   ResultMark,
   ResultStrip,
+  SERIES_HERO_COMPACT_BELOW_PX,
   SeriesBackdrop,
+  SeriesHeroCard,
+  SeriesHeroHead,
+  SeriesHeroMatchup,
+  SeriesHeroOverline,
+  SeriesHeroPips,
+  SeriesHeroScore,
+  SeriesHeroSide,
+  SeriesHeroSideName,
+  SeriesHeroTitle,
   SeriesMapBand,
-  SeriesPips,
+  seriesOverline,
 } from './series-visuals'
 
-/** Below this width the score card tightens up, and a member's results can wrap. */
-const CARD_COMPACT_BELOW_PX = 440
 /** Below this width the score card lists each member's results under their name. */
 const ROSTER_STACKS_BELOW_PX = 560
 /** The narrowest a result chip is. */
 const CHIP_WIDTH_PX = 20
 /** Below this width a game row gives up the spacer that keeps its centre cell on the page's axis. */
 const GAME_ROW_COMPACT_BELOW_PX = 720
-
-/** Which way a half of the sheet runs: side 1's half hugs the centre from the left, side 2's from the right. */
-type Half = 'start' | 'end'
-
-const halfOf = (side: BestOfSideIndex): Half => (side === 0 ? 'start' : 'end')
 
 const Root = styled.div`
   container: series-results-sheet / inline-size;
@@ -86,105 +81,10 @@ const Root = styled.div`
   gap: 24px;
 `
 
-const ScoreCard = styled.div<{ $hasMap: boolean }>`
-  container: series-results-card / inline-size;
-  position: relative;
-  overflow: hidden;
-  isolation: isolate;
-  padding: 32px 24px 36px;
-
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-
-  border: 1px solid var(--theme-outline-variant);
-  border-radius: 8px;
-  ${props => (props.$hasMap ? '' : 'background-color: var(--theme-container-low);')}
-
-  @container series-results-sheet (width < ${CARD_COMPACT_BELOW_PX + 48}px) {
+/** The series' hero card, which gives up most of its padding in a narrow sheet. */
+const ScoreCard = styled(SeriesHeroCard)`
+  @container series-results-sheet (width < ${SERIES_HERO_COMPACT_BELOW_PX + 48}px) {
     padding: 16px;
-  }
-`
-
-/** Stretches its lines and centres their text, so a title too long for the card ellipsizes. */
-const CardHead = styled.div`
-  position: relative;
-  min-width: 0;
-
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-
-  text-align: center;
-`
-
-const SeriesTitle = styled(EllipsizedText)`
-  ${titleMedium};
-`
-
-const overline = css`
-  ${labelSmall};
-  color: var(--theme-on-surface-variant);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-`
-
-/** The series' format and where it stands, as an overline above its title. */
-const StateLine = styled.div`
-  ${overline};
-`
-
-/**
- * The two sides around the score, and each side's roster under its name. The score's column is the
- * page's centre axis, which the games below share.
- */
-const Matchup = styled.div<{ $hasPips: boolean; $hasRosters: boolean }>`
-  position: relative;
-
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  grid-template-areas: ${props =>
-    [
-      `'side1 score side2'`,
-      props.$hasPips ? `'pips1 score pips2'` : '',
-      props.$hasRosters ? `'roster1 . roster2'` : '',
-    ].join(' ')};
-  align-items: center;
-  column-gap: 32px;
-
-  @container series-results-card (width < ${CARD_COMPACT_BELOW_PX}px) {
-    column-gap: 12px;
-  }
-`
-
-/*
- * The parts of the card that hug the centre axis are capped at their grid area (`max-width: 100%`),
- * since an item aligned to one end is otherwise as wide as its unbroken text, however little room
- * its column has.
- */
-
-const SideName = styled.div<{ $half: Half }>`
-  grid-area: ${props => (props.$half === 'start' ? 'side1' : 'side2')};
-  min-width: 0;
-
-  display: flex;
-  flex-direction: ${props => (props.$half === 'start' ? 'row' : 'row-reverse')};
-  justify-content: flex-start;
-  align-items: center;
-  gap: 8px;
-
-  justify-self: ${props => (props.$half === 'start' ? 'end' : 'start')};
-  max-width: 100%;
-`
-
-const SideNameText = styled(EllipsizedText)<{ $lost: boolean }>`
-  ${headlineMedium};
-  flex: 0 1 auto;
-  min-width: 0;
-  ${props => (props.$lost ? 'color: rgb(from var(--theme-on-surface) r g b / 0.64);' : '')}
-
-  @container series-results-card (width < ${CARD_COMPACT_BELOW_PX}px) {
-    ${titleMedium};
   }
 `
 
@@ -198,31 +98,6 @@ const SideResultChip = styled(PlayerResultChip)`
 
   border-radius: 4px;
   font-weight: 700;
-`
-
-const Score = styled(SeriesScore)`
-  ${headlineLarge};
-  font-size: 88px;
-  line-height: 88px;
-  grid-area: score;
-  gap: 16px;
-
-  @container series-results-card (width < ${CARD_COMPACT_BELOW_PX}px) {
-    ${headlineLarge};
-    font-size: 48px;
-    line-height: 52px;
-  }
-`
-
-/** Places a side's pip track under its name, with its pips narrowing in a narrow card. */
-const PipPlacement = styled(SeriesPips)<{ $half: Half }>`
-  grid-area: ${props => (props.$half === 'start' ? 'pips1' : 'pips2')};
-  margin-top: 8px;
-  justify-self: ${props => (props.$half === 'start' ? 'end' : 'start')};
-
-  @container series-results-card (width < ${CARD_COMPACT_BELOW_PX}px) {
-    --sb-pip-width: 12px;
-  }
 `
 
 /**
@@ -242,7 +117,7 @@ const Roster = styled.div<{ $half: Half }>`
   column-gap: 12px;
   row-gap: 6px;
 
-  @container series-results-card (width < ${ROSTER_STACKS_BELOW_PX}px) {
+  @container series-hero (width < ${ROSTER_STACKS_BELOW_PX}px) {
     grid-template-columns: minmax(0, 1fr);
     row-gap: 8px;
   }
@@ -266,7 +141,7 @@ const MemberName = styled(EllipsizedText)<{ $half: Half }>`
   max-width: 100%;
   justify-self: ${props => (props.$half === 'start' ? 'end' : 'start')};
 
-  @container series-results-card (width < ${ROSTER_STACKS_BELOW_PX}px) {
+  @container series-hero (width < ${ROSTER_STACKS_BELOW_PX}px) {
     grid-column: 1;
   }
 `
@@ -283,14 +158,14 @@ const MemberStrip = styled.div<{ $half: Half }>`
 
   justify-self: ${props => (props.$half === 'start' ? 'start' : 'end')};
 
-  @container series-results-card (width < ${ROSTER_STACKS_BELOW_PX}px) {
+  @container series-hero (width < ${ROSTER_STACKS_BELOW_PX}px) {
     grid-row: 2;
     grid-column: 1;
     justify-self: ${props => (props.$half === 'start' ? 'end' : 'start')};
   }
 
   /* Only the narrowest card is too narrow for a whole strip, which then wraps toward the centre. */
-  @container series-results-card (width < ${CARD_COMPACT_BELOW_PX}px) {
+  @container series-hero (width < ${SERIES_HERO_COMPACT_BELOW_PX}px) {
     flex-wrap: wrap;
     justify-content: ${props => (props.$half === 'start' ? 'flex-end' : 'flex-start')};
     row-gap: 4px;
@@ -465,13 +340,13 @@ const GameCentre = styled.div<{ $dimmed?: boolean }>`
   align-items: center;
 
   text-align: center;
-  text-shadow: 0 1px 2px rgb(from var(--theme-surface) r g b / 0.8);
+  ${overMapText};
 
   ${props => (props.$dimmed ? dimmed : '')}
 `
 
 const GameNumber = styled.div`
-  ${overline};
+  ${seriesOverline};
   white-space: nowrap;
 `
 
@@ -538,23 +413,14 @@ const AddedResultSide = styled.div<{ $half: Half }>`
   justify-content: ${props => (props.$half === 'start' ? 'flex-end' : 'flex-start')};
 `
 
-/** The overline above the series' title: its format, then its next game or how it ended. */
-function seriesStateLine(bestOf: LobbyBestOfJson, t: TFunction): string {
-  return t('lobbies.room.results.stateLine', {
-    defaultValue: '{{seriesFormat}} · {{state}}',
-    seriesFormat: bestOfFormatLabel(bestOf, t),
-    state: bestOfStateLabel(bestOf, t),
-  })
-}
-
 function SideHeading({ bestOf, side }: { bestOf: LobbyBestOfJson; side: BestOfSideIndex }) {
   const { t } = useTranslation()
   const label = useBestOfSideLabel(bestOf.sides[side], getBestOfSideName(bestOf, side))
   const result = getBestOfSideResult(bestOf, side)
   const decided = bestOf.outcome?.kind === 'won'
   return (
-    <SideName $half={halfOf(side)} data-testid={`series-results-side-${side + 1}`}>
-      <SideNameText text={label} $lost={decided && result === 'loss'} />
+    <SeriesHeroSide $half={halfOf(side)} data-testid={`series-results-side-${side + 1}`}>
+      <SeriesHeroSideName text={label} $lost={decided && result === 'loss'} />
       {result ? (
         <SideResultChip
           $result={result}
@@ -564,35 +430,7 @@ function SideHeading({ bestOf, side }: { bestOf: LobbyBestOfJson; side: BestOfSi
           {getResultShortLabel(result, t)}
         </SideResultChip>
       ) : null}
-    </SideName>
-  )
-}
-
-/** A side's progress toward the wins it needs, or nothing when the series has no such count. */
-function SidePips({
-  bestOf,
-  score,
-  side,
-}: {
-  bestOf: LobbyBestOfJson
-  score: readonly [number, number]
-  side: BestOfSideIndex
-}) {
-  const winsNeeded = getSeriesPipCount(bestOf)
-  if (winsNeeded === undefined) {
-    return null
-  }
-  return (
-    <PipPlacement
-      $half={halfOf(side)}
-      side={side}
-      wins={score[side]}
-      winsNeeded={winsNeeded}
-      pipWidth={24}
-      pipHeight={4}
-      gap={4}
-      testId={`series-results-pips-${side + 1}`}
-    />
+    </SeriesHeroSide>
   )
 }
 
@@ -905,24 +743,33 @@ export function SeriesResults({
 
   return (
     <Root data-testid='series-results'>
-      <ScoreCard $hasMap={featuredMap !== undefined}>
+      <ScoreCard $hasMap={featuredMap !== undefined} $size='full'>
         {featuredMap ? <SeriesBackdrop map={featuredMap} scrim='hero' /> : null}
-        <CardHead>
-          <StateLine data-testid='series-results-state'>{seriesStateLine(bestOf, t)}</StateLine>
-          <SeriesTitle text={bestOf.title ?? t('lobbies.seriesSetup.title', 'Series')} />
-        </CardHead>
-        <Matchup $hasPips={hasPips} $hasRosters={showRosters}>
+        <SeriesHeroHead>
+          <SeriesHeroOverline data-testid='series-results-state'>
+            {bestOfStateLine(bestOf, t)}
+          </SeriesHeroOverline>
+          <SeriesHeroTitle text={bestOf.title ?? t('lobbies.seriesSetup.title', 'Series')} />
+        </SeriesHeroHead>
+        <SeriesHeroMatchup $hasPips={hasPips} $hasRosters={showRosters}>
           <SideHeading bestOf={bestOf} side={0} />
-          <Score score={score} testId='series-results-score' />
+          <SeriesHeroScore $size='full' score={score} testId='series-results-score' />
           <SideHeading bestOf={bestOf} side={1} />
-          <SidePips bestOf={bestOf} score={score} side={0} />
-          <SidePips bestOf={bestOf} score={score} side={1} />
+          {([0, 1] as const).map(side => (
+            <SeriesHeroPips
+              key={side}
+              format={bestOf}
+              side={side}
+              wins={score[side]}
+              testId={`series-results-pips-${side + 1}`}
+            />
+          ))}
           {showRosters
             ? ([0, 1] as const).map(side => (
                 <SideRoster key={side} roster={rosters[side]} side={side} names={names} />
               ))
             : null}
-        </Matchup>
+        </SeriesHeroMatchup>
       </ScoreCard>
 
       <GamesSection>

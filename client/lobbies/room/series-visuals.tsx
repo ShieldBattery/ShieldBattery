@@ -14,8 +14,16 @@ import {
 import { MapImageInfo } from '../../../common/maps'
 import { PlayerResultChip } from '../../games/result-chip'
 import { MapInfoImage } from '../../maps/map-image'
-import { labelMedium } from '../../styles/typography'
+import { EllipsizedText } from '../../material/ellipsized-text'
+import {
+  headlineLarge,
+  headlineMedium,
+  labelMedium,
+  labelSmall,
+  titleMedium,
+} from '../../styles/typography'
 import { getSeriesResultStrip, SeriesStripResult } from './series-results-model'
+import { SeriesScore } from './series-score'
 
 /** The most wins a side can need for its progress to still be drawn as one pip per win. */
 const MAX_PIPS = 7
@@ -212,6 +220,192 @@ export function SeriesMapBand({
       <MapInfoImage map={map} size={512} altText='' loading='lazy' noImageElem={null} />
       <BandTint />
     </BandRoot>
+  )
+}
+
+/** The small uppercase line above a series' title or a game's map, e.g. its format or game number. */
+export const seriesOverline = css`
+  ${labelSmall};
+  color: var(--theme-on-surface-variant);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+`
+
+/** Lifts text off a map band or backdrop behind it. */
+export const overMapText = css`
+  text-shadow: 0 1px 2px rgb(from var(--theme-surface) r g b / 0.8);
+`
+
+/** Below this width a series hero card tightens up its matchup. */
+export const SERIES_HERO_COMPACT_BELOW_PX = 440
+
+/**
+ * How big a series hero card is drawn: the full card that heads a series' results, or a compact
+ * one that previews a series as it is set up.
+ */
+export type SeriesHeroSize = 'full' | 'compact'
+
+/**
+ * Which way a half of a mirrored series layout runs: side 1's half hugs the centre from the left,
+ * side 2's from the right.
+ */
+export type SeriesHalf = 'start' | 'end'
+
+export const seriesHalfOf = (side: BestOfSideIndex): SeriesHalf => (side === 0 ? 'start' : 'end')
+
+/**
+ * The card that heads a series: its head, then its matchup. A card on a map holds a
+ * `SeriesBackdrop`; one without has a plain surface. It is the `series-hero` container that the
+ * parts within it tighten up against.
+ */
+export const SeriesHeroCard = styled.div<{ $hasMap: boolean; $size: SeriesHeroSize }>`
+  container: series-hero / inline-size;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  padding: ${props => (props.$size === 'full' ? '32px 24px 36px' : '20px 24px 24px')};
+
+  display: flex;
+  flex-direction: column;
+  gap: ${props => (props.$size === 'full' ? '20px' : '16px')};
+
+  border: 1px solid var(--theme-outline-variant);
+  border-radius: 8px;
+  ${props => (props.$hasMap ? '' : 'background-color: var(--theme-container-low);')}
+`
+
+/** Stretches its lines and centres their text, so a title too long for the card ellipsizes. */
+export const SeriesHeroHead = styled.div`
+  position: relative;
+  min-width: 0;
+
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+
+  text-align: center;
+`
+
+/** The overline of a hero card's head: the series' format, and where it stands. */
+export const SeriesHeroOverline = styled.div`
+  ${seriesOverline};
+`
+
+export const SeriesHeroTitle = styled(EllipsizedText)`
+  ${titleMedium};
+`
+
+/**
+ * The two sides of a hero card around its centre, with each side's pips under its name and,
+ * optionally, its roster under those. The centre's column is the card's centre axis.
+ */
+export const SeriesHeroMatchup = styled.div<{ $hasPips: boolean; $hasRosters?: boolean }>`
+  position: relative;
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-areas: ${props =>
+    [
+      `'side1 score side2'`,
+      props.$hasPips ? `'pips1 score pips2'` : '',
+      props.$hasRosters ? `'roster1 . roster2'` : '',
+    ].join(' ')};
+  align-items: center;
+  column-gap: 32px;
+
+  @container series-hero (width < ${SERIES_HERO_COMPACT_BELOW_PX}px) {
+    column-gap: 12px;
+  }
+`
+
+/*
+ * The parts of the card that hug the centre axis are capped at their grid area (`max-width: 100%`),
+ * since an item aligned to one end is otherwise as wide as its unbroken text, however little room
+ * its column has.
+ */
+
+/** A side's name in a hero card's matchup, and anything that sits beside it toward the edge. */
+export const SeriesHeroSide = styled.div<{ $half: SeriesHalf }>`
+  grid-area: ${props => (props.$half === 'start' ? 'side1' : 'side2')};
+  min-width: 0;
+
+  display: flex;
+  flex-direction: ${props => (props.$half === 'start' ? 'row' : 'row-reverse')};
+  justify-content: flex-start;
+  align-items: center;
+  gap: 8px;
+
+  justify-self: ${props => (props.$half === 'start' ? 'end' : 'start')};
+  max-width: 100%;
+`
+
+export const SeriesHeroSideName = styled(EllipsizedText)<{ $lost: boolean }>`
+  ${headlineMedium};
+  flex: 0 1 auto;
+  min-width: 0;
+  ${props => (props.$lost ? 'color: rgb(from var(--theme-on-surface) r g b / 0.64);' : '')}
+
+  @container series-hero (width < ${SERIES_HERO_COMPACT_BELOW_PX}px) {
+    ${titleMedium};
+  }
+`
+
+/** A series' score in the centre of a hero card's matchup. */
+export const SeriesHeroScore = styled(SeriesScore)<{ $size: SeriesHeroSize }>`
+  ${headlineLarge};
+  font-size: ${props => (props.$size === 'full' ? '88px' : '48px')};
+  line-height: ${props => (props.$size === 'full' ? '88px' : '56px')};
+  grid-area: score;
+  gap: ${props => (props.$size === 'full' ? '16px' : '12px')};
+
+  @container series-hero (width < ${SERIES_HERO_COMPACT_BELOW_PX}px) {
+    ${headlineLarge};
+    font-size: 48px;
+    line-height: 52px;
+  }
+`
+
+/** Places a side's pip track under its name, with its pips narrowing in a narrow card. */
+const HeroPipPlacement = styled(SeriesPips)<{ $half: SeriesHalf }>`
+  grid-area: ${props => (props.$half === 'start' ? 'pips1' : 'pips2')};
+  margin-top: 8px;
+  justify-self: ${props => (props.$half === 'start' ? 'end' : 'start')};
+
+  @container series-hero (width < ${SERIES_HERO_COMPACT_BELOW_PX}px) {
+    --sb-pip-width: 12px;
+  }
+`
+
+/**
+ * A side's progress toward the wins its series needs, under its name in a hero card's matchup, or
+ * nothing when `format` has no such count (see `getSeriesPipCount`).
+ */
+export function SeriesHeroPips({
+  format,
+  side,
+  wins,
+  testId,
+}: {
+  format: Pick<LobbyBestOfJson, 'length' | 'playAll'>
+  side: BestOfSideIndex
+  wins: number
+  testId?: string
+}) {
+  const winsNeeded = getSeriesPipCount(format)
+  if (winsNeeded === undefined) {
+    return null
+  }
+  return (
+    <HeroPipPlacement
+      $half={seriesHalfOf(side)}
+      side={side}
+      wins={wins}
+      winsNeeded={winsNeeded}
+      pipWidth={24}
+      pipHeight={4}
+      gap={4}
+      testId={testId}
+    />
   )
 }
 

@@ -180,19 +180,11 @@ describe('series format', () => {
   })
 
   test('the hint says what it takes to win, and when an even series is drawn', () => {
-    expect(bestOfFormatHint({ length: 5 }, t)).toBe('First to 3 wins the series.')
-    expect(bestOfFormatHint({ length: 4 }, t)).toBe(
-      'First to 3 wins the series. It is drawn at 2–2.',
-    )
-    expect(bestOfFormatHint({ length: 4, playAll: true }, t)).toBe(
-      'All 4 games are played. The side with more wins takes the series.',
-    )
-    expect(bestOfFormatHint({ length: 1, playAll: true }, t)).toBe(
-      '1 game is played. The side that wins it takes the series.',
-    )
-    expect(bestOfFormatHint({}, t)).toBe(
-      'Runs until you end it. The side that is ahead then takes the series.',
-    )
+    expect(bestOfFormatHint({ length: 5 }, t)).toBe('First to 3 wins.')
+    expect(bestOfFormatHint({ length: 4 }, t)).toBe('First to 3 wins. 2–2 is a draw.')
+    expect(bestOfFormatHint({ length: 4, playAll: true }, t)).toBe('All 4 games are played.')
+    expect(bestOfFormatHint({ length: 1, playAll: true }, t)).toBe('1 game is played.')
+    expect(bestOfFormatHint({}, t)).toBe('Runs until you end it.')
   })
 })
 

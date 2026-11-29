@@ -318,28 +318,24 @@ export function bestOfFormatHint(
   t: TFunction,
 ): string {
   if (length === undefined) {
-    return t(
-      'lobbies.seriesSetup.formatHintOpenEnded',
-      'Runs until you end it. The side that is ahead then takes the series.',
-    )
+    return t('lobbies.seriesSetup.formatHintOpenEnded', 'Runs until you end it.')
   }
   if (playAll) {
     return t('lobbies.seriesSetup.formatHintPlayAll', {
-      defaultValue_one: '{{count}} game is played. The side that wins it takes the series.',
-      defaultValue_other:
-        'All {{count}} games are played. The side with more wins takes the series.',
+      defaultValue_one: '{{count}} game is played.',
+      defaultValue_other: 'All {{count}} games are played.',
       count: length,
     })
   }
   const winsNeeded = getBestOfWinsNeeded(length)
   return length % 2 === 0
     ? t('lobbies.seriesSetup.formatHintEven', {
-        defaultValue: 'First to {{winsNeeded}} wins the series. It is drawn at {{half}}–{{half}}.',
+        defaultValue: 'First to {{winsNeeded}} wins. {{half}}–{{half}} is a draw.',
         winsNeeded,
         half: length / 2,
       })
     : t('lobbies.seriesSetup.formatHintOdd', {
-        defaultValue: 'First to {{winsNeeded}} wins the series.',
+        defaultValue: 'First to {{winsNeeded}} wins.',
         winsNeeded,
       })
 }

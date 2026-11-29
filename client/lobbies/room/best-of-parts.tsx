@@ -93,6 +93,21 @@ export function bestOfStateLabel(
   }
 }
 
+/**
+ * Words a best-of series' format and where it stands, as the overline above its title, e.g.
+ * "Best of 3 · Game 2".
+ */
+export function bestOfStateLine(
+  bestOf: Pick<LobbyBestOfJson, 'length' | 'playAll' | 'games' | 'outcome'>,
+  t: TFunction,
+): string {
+  return t('lobbies.room.results.stateLine', {
+    defaultValue: '{{seriesFormat}} · {{state}}',
+    seriesFormat: bestOfFormatLabel(bestOf, t),
+    state: bestOfStateLabel(bestOf, t),
+  })
+}
+
 /** Heads a best-of series wherever the room shows it, e.g. "Grand Final · Best of 3". */
 export function bestOfLabel(
   bestOf: Pick<LobbyBestOfJson, 'title' | 'length' | 'playAll'>,

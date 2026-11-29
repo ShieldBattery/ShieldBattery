@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { getErrorStack } from '../../../common/errors'
+import { Lobby } from '../../../common/lobbies'
 import {
   BEST_OF_DISPLAY_NAME_MAX_LENGTH,
   BEST_OF_MAX_LENGTH,
@@ -52,14 +53,23 @@ import { Tooltip } from '../../material/tooltip'
 import { RequestHandlingSpec } from '../../network/abortable-thunk'
 import { DotsIndicator } from '../../progress/dots'
 import { useAppDispatch, useAppSelector } from '../../redux-hooks'
-import { bodyMedium, bodySmall, labelLarge, labelMedium } from '../../styles/typography'
+import {
+  bodyLarge,
+  bodyMedium,
+  bodySmall,
+  headlineMedium,
+  labelLarge,
+  labelMedium,
+  titleMedium,
+  titleSmall,
+} from '../../styles/typography'
 import { StartBestOfParams, UpdateBestOfParams } from '../action-creators'
 import { Section, SectionHeader } from '../create/game-setup-form'
 import { lobbyActionErrorMessage } from '../lobby-action-errors'
 import { SetupPage } from '../setup-page'
 import { BestOfCandidate, getBestOfCandidates } from './best-of-display'
 import { BestOfLogoSlot } from './best-of-logo-slot'
-import { useBestOfSideLabel } from './best-of-parts'
+import { bestOfFormatLabel, bestOfStateLine, useBestOfSideLabel } from './best-of-parts'
 import { useAnchoredMenu } from './room-parts'
 import { SeriesScore } from './series-score'
 import {
@@ -80,12 +90,29 @@ import {
   storedLogoSlot,
   typeDisplayName,
 } from './series-setup'
+import {
+  getSeriesPipCount,
+  overMapText,
+  SeriesBackdrop,
+  seriesHalfOf,
+  SeriesHeroCard,
+  SeriesHeroHead,
+  SeriesHeroMatchup,
+  SeriesHeroOverline,
+  SeriesHeroPips,
+  SeriesHeroScore,
+  SeriesHeroSide,
+  SeriesHeroSideName,
+  SeriesHeroTitle,
+  SeriesMapBand,
+  seriesOverline,
+} from './series-visuals'
 
 const DEFAULT_LENGTH = 3
 
 /**
- * The narrowest a side's column can be while a person's row fits their name and "Shown as" field
- * side by side. Below it the field moves under the name.
+ * The narrowest the inside of a side's card can be while a person's row fits their name and
+ * "Shown as" field side by side. Below it the field moves under the name.
  */
 const SIDE_ROW_STACKS_BELOW_PX = 360
 
@@ -95,40 +122,57 @@ const Form = styled.form`
   gap: 32px;
 `
 
-const SeriesRow = styled.div`
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 16px 24px;
+/** Holds the hero title's line while the title is empty, so the card keeps its height. */
+const EmptyHeroTitle = styled.div`
+  ${titleMedium};
+  min-height: 1lh;
 `
 
-const TitleField = styled(TextField)`
-  flex: 1 1 280px;
-  min-width: 0;
+/** A side that has no name and nobody on it yet, named by its number. */
+const HeroSideName = styled(SeriesHeroSideName)<{ $placeholder: boolean }>`
+  ${props => (props.$placeholder ? 'color: var(--theme-on-surface-variant);' : '')}
 `
 
-const LengthBlock = styled.div`
-  flex: 0 0 auto;
-
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-`
-
-const LengthLabel = styled.div`
-  ${labelMedium};
+/**
+ * Stands between the sides of a series that has no score yet. It sits on the sides' names' row
+ * only, rather than the score's whole area, so it stays level with the names above any pips.
+ */
+const HeroVs = styled.div`
+  ${headlineMedium};
+  grid-row: 1;
+  grid-column: 2;
   color: var(--theme-on-surface-variant);
 `
 
-const CustomLengthField = styled(TextField)`
-  width: 240px;
-  margin-top: 8px;
+/** The length choices across the whole column, each as wide as the others. */
+const LengthChoices = styled(SegmentedButtonGroup<LengthChoice>)`
+  display: flex;
+
+  & > button {
+    flex: 1 1 0;
+    min-width: fit-content;
+  }
 `
 
-/** Cancels `CheckBox`'s start padding so the box lines up with the length choices above it. */
+/** The custom length, the play-all choice and the format's hint, in a row that wraps when narrow. */
+const FormatOptions = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+`
+
+const CustomLengthField = styled(TextField)`
+  width: 120px;
+`
+
+/**
+ * Cancels `CheckBox`'s start inset when it leads the row, so its box starts on the column's edge.
+ */
 const PlayAllCheckBox = styled(CheckBox)`
-  align-self: flex-start;
-  margin-left: -2px;
+  &:first-child {
+    margin-left: -2px;
+  }
 `
 
 const SidesGrid = styled.div`
@@ -137,13 +181,47 @@ const SidesGrid = styled.div`
   gap: 24px;
 `
 
-const SideColumn = styled.div`
-  container: series-side / inline-size;
+/** A side's card, topped by its name field. */
+const SideCard = styled.div`
   min-width: 0;
+  overflow: hidden;
 
   display: flex;
   flex-direction: column;
-  gap: 4px;
+
+  border-radius: 8px;
+  background-color: var(--theme-container-low);
+`
+
+/**
+ * Who is on a side, under its name field. Inset so the avatars start where the name field's text
+ * does.
+ */
+const SideBody = styled.div`
+  container: series-side / inline-size;
+  min-width: 0;
+  padding: 8px 12px;
+
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+`
+
+/** Adding someone to a side, or why no more can be, and how many it holds. */
+const SideFooter = styled.div`
+  min-height: 40px;
+
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+`
+
+const SideCount = styled.div`
+  ${labelMedium};
+  flex-shrink: 0;
+  color: var(--theme-on-surface-variant);
+  font-variant-numeric: tabular-nums;
 `
 
 /**
@@ -153,7 +231,7 @@ const SideColumn = styled.div`
 const SidePlayerRow = styled.div`
   display: grid;
   grid-template-areas: 'avatar name field remove';
-  grid-template-columns: 24px minmax(0, 1fr) minmax(128px, 176px) 32px;
+  grid-template-columns: 28px minmax(0, 1fr) minmax(128px, 176px) 32px;
   align-items: start;
   column-gap: 8px;
 
@@ -161,7 +239,7 @@ const SidePlayerRow = styled.div`
     grid-template-areas:
       'avatar name remove'
       '. field field';
-    grid-template-columns: 24px minmax(0, 1fr) 32px;
+    grid-template-columns: 28px minmax(0, 1fr) 32px;
     row-gap: 2px;
   }
 `
@@ -188,13 +266,13 @@ const RemoveCell = styled(RowCell)`
 `
 
 const SidePlayerAvatar = styled(ConnectedAvatar)`
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   flex-shrink: 0;
 `
 
 const SidePlayerName = styled(EllipsizedText)`
-  ${bodyMedium};
+  ${bodyLarge};
   flex-grow: 1;
   min-width: 0;
 `
@@ -217,13 +295,15 @@ const EmptySide = styled.div`
 
   display: flex;
   align-items: center;
+  justify-content: center;
 
+  border: 1px dashed var(--theme-outline);
+  border-radius: 8px;
   color: var(--theme-on-surface-variant);
 `
 
-/** Cancels `TextButton`'s start padding so its label lines up with the rows above it. */
+/** Pulled toward the edge so its icon is centred under the avatars above it. */
 const AddPlayerButton = styled(TextButton)`
-  align-self: flex-start;
   margin-left: -8px;
 `
 
@@ -308,31 +388,65 @@ const ResultsScore = styled(SeriesScore)`
 const ResultRows = styled.div`
   display: flex;
   flex-direction: column;
+  gap: 8px;
 `
 
 /**
- * One entry of a series' results: its game number, what it was, and how it counts. The rows share
- * their columns, so the controls line up down the list.
+ * One entry of a series' results: what it was, and how it counts. A game on a known map has the
+ * map's terrain behind its start.
  */
 const ResultRow = styled.div`
-  min-height: 48px;
-  padding-block: 4px;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  min-height: 56px;
+  padding: 8px 12px;
 
   display: grid;
-  grid-template-columns: 72px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   column-gap: 16px;
 
-  & + & {
-    border-top: 1px solid var(--theme-outline-variant);
-  }
+  border-radius: 8px;
+  background-color: var(--theme-container-low);
+`
+
+/** A win the host added is a slimmer row than a game, with no map to show. */
+const AddedResultRow = styled(ResultRow)`
+  min-height: 48px;
+`
+
+/** Where the host adds a win of their own, set apart from the results already in the series. */
+const AddResultRow = styled(ResultRow)`
+  /* Its border is part of the 12px inset the other rows' text starts at. */
+  padding-inline: 11px;
+  border: 1px dashed var(--theme-outline);
+  background-color: transparent;
+`
+
+const ResultMapBand = styled(SeriesMapBand)`
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 280px;
+  max-width: 100%;
+`
+
+const ResultMain = styled.div<{ $overMap?: boolean }>`
+  min-width: 0;
+
+  display: flex;
+  flex-direction: column;
+
+  ${props => (props.$overMap ? overMapText : '')}
 `
 
 const ResultNumber = styled.div`
-  ${labelLarge};
+  ${seriesOverline};
+  white-space: nowrap;
 `
 
-const ResultMain = styled.div`
+const ResultLine = styled.div`
   min-width: 0;
 
   display: flex;
@@ -341,7 +455,7 @@ const ResultMain = styled.div`
 `
 
 const ResultMapName = styled(EllipsizedText)`
-  ${bodyMedium};
+  ${titleSmall};
   flex: 0 1 auto;
   min-width: 0;
 `
@@ -378,7 +492,6 @@ const AddedResultSide = styled(EllipsizedText)`
 
 const AddResultLabel = styled.div`
   ${bodyMedium};
-  grid-column: 1 / 3;
   color: var(--theme-on-surface-variant);
 `
 
@@ -713,6 +826,23 @@ function SeriesSetupForm({
     title,
   })
 
+  let heroOverline: string
+  if (!isLengthValid) {
+    heroOverline = t('lobbies.seriesSetup.title', 'Series')
+  } else if (liveBestOf) {
+    heroOverline = bestOfStateLine(
+      {
+        length: format.length,
+        playAll: format.playAll,
+        games: liveBestOf.games,
+        outcome: liveBestOf.outcome,
+      },
+      t,
+    )
+  } else {
+    heroOverline = bestOfFormatLabel(format, t)
+  }
+
   const problemText = (problem: BestOfTextProblem | undefined, maxLength: number) =>
     problem ? bestOfTextProblemMessage(problem, maxLength, t) : undefined
 
@@ -922,92 +1052,94 @@ function SeriesSetupForm({
         ) : undefined
       }
       footerActions={footerActions}>
+      <SeriesSetupHero
+        map={lobby.map}
+        overline={heroOverline}
+        title={title.trim()}
+        sideLabels={[side1Label, side2Label]}
+        format={isLengthValid ? format : {}}
+        score={liveBestOf ? getBestOfScore(liveBestOf) : undefined}
+      />
       <Form noValidate={true} onSubmit={onSubmit}>
         <Section>
-          <SectionHeader>{t('lobbies.seriesSetup.seriesSection', 'Series')}</SectionHeader>
-          <SeriesRow>
-            <TitleField
-              ref={titleRef}
-              label={t('lobbies.seriesSetup.titleLabel', 'Title (optional)')}
-              floatingLabel={true}
-              value={title}
-              maxLength={BEST_OF_TITLE_MAX_LENGTH}
-              countCharacters={countBestOfTextCharacters}
-              errorText={problemText(titleProblem, BEST_OF_TITLE_MAX_LENGTH)}
-              disabled={isSubmitting}
-              onChange={event => {
-                edited()
-                setTitle(event.target.value)
-              }}
-              inputProps={{ autoComplete: 'off' }}
-              testName='series-setup-title-input'
-            />
-            <LengthBlock>
-              <LengthLabel id='series-setup-length-label'>
-                {t('lobbies.seriesSetup.lengthLabel', 'Length')}
-              </LengthLabel>
-              <SegmentedButtonGroup
-                segments={lengthSegments}
-                value={lengthChoice}
-                onChange={value => {
-                  edited()
-                  setLengthChoice(value)
-                }}
-                ariaLabelledBy='series-setup-length-label'
+          <SectionHeader>{t('lobbies.seriesSetup.formatSection', 'Format')}</SectionHeader>
+          <TextField
+            ref={titleRef}
+            label={t('lobbies.seriesSetup.titleLabel', 'Title (optional)')}
+            floatingLabel={true}
+            value={title}
+            maxLength={BEST_OF_TITLE_MAX_LENGTH}
+            countCharacters={countBestOfTextCharacters}
+            errorText={problemText(titleProblem, BEST_OF_TITLE_MAX_LENGTH)}
+            allowErrors={!!titleProblem}
+            disabled={isSubmitting}
+            onChange={event => {
+              edited()
+              setTitle(event.target.value)
+            }}
+            inputProps={{ autoComplete: 'off' }}
+            testName='series-setup-title-input'
+          />
+          <LengthChoices
+            segments={lengthSegments}
+            value={lengthChoice}
+            onChange={value => {
+              edited()
+              setLengthChoice(value)
+            }}
+            ariaLabel={t('lobbies.seriesSetup.lengthLabel', 'Length')}
+            disabled={isSubmitting}
+            testName='series-setup-length'
+          />
+          <FormatOptions>
+            {lengthChoice === 'custom' ? (
+              <CustomLengthField
+                type='number'
+                dense={true}
+                label={t('lobbies.seriesSetup.customLengthLabel', 'Games')}
+                floatingLabel={true}
+                value={customLength}
                 disabled={isSubmitting}
-                testName='series-setup-length'
+                onChange={event => {
+                  edited()
+                  setCustomLength(event.target.value)
+                }}
+                errorText={
+                  showLengthError
+                    ? t('lobbies.seriesSetup.lengthOutOfRange', {
+                        defaultValue: 'A number from 1 to {{max}}',
+                        max: BEST_OF_MAX_LENGTH,
+                      })
+                    : undefined
+                }
+                allowErrors={showLengthError}
+                inputProps={{ min: 1, max: BEST_OF_MAX_LENGTH, step: 1 }}
+                testName='series-setup-custom-length-input'
               />
-              {lengthChoice === 'custom' ? (
-                <CustomLengthField
-                  type='number'
-                  dense={true}
-                  label={t('lobbies.seriesSetup.customLengthLabel', 'Games')}
-                  floatingLabel={true}
-                  value={customLength}
-                  disabled={isSubmitting}
-                  onChange={event => {
-                    edited()
-                    setCustomLength(event.target.value)
-                  }}
-                  errorText={
-                    showLengthError
-                      ? t('lobbies.seriesSetup.lengthOutOfRange', {
-                          defaultValue: 'A number from 1 to {{max}}',
-                          max: BEST_OF_MAX_LENGTH,
-                        })
-                      : undefined
-                  }
-                  inputProps={{ min: 1, max: BEST_OF_MAX_LENGTH, step: 1 }}
-                  testName='series-setup-custom-length-input'
-                />
-              ) : null}
-              {lengthChoice !== 'openEnded' ? (
-                <PlayAllCheckBox
-                  label={t('lobbies.seriesSetup.playAllLabel', 'Play all games')}
-                  checked={playAll}
-                  disabled={isSubmitting}
-                  onChange={event => {
-                    edited()
-                    setPlayAll(event.target.checked)
-                  }}
-                />
-              ) : null}
-              {isLengthValid ? (
-                <SectionHint data-testid='series-setup-format-hint'>
-                  {bestOfFormatHint(format, t)}
-                </SectionHint>
-              ) : null}
-            </LengthBlock>
-          </SeriesRow>
+            ) : null}
+            {lengthChoice !== 'openEnded' ? (
+              <PlayAllCheckBox
+                label={t('lobbies.seriesSetup.playAllLabel', 'Play all games')}
+                checked={playAll}
+                disabled={isSubmitting}
+                onChange={event => {
+                  edited()
+                  setPlayAll(event.target.checked)
+                }}
+              />
+            ) : null}
+            {isLengthValid ? (
+              <SectionHint data-testid='series-setup-format-hint'>
+                {bestOfFormatHint(format, t)}
+              </SectionHint>
+            ) : null}
+          </FormatOptions>
         </Section>
 
         <Section>
           <SectionHeader>{t('lobbies.seriesSetup.playersSection', 'Players')}</SectionHeader>
           <SectionHint>
-            {t(
-              'lobbies.seriesSetup.playersHint',
-              'Observers see each player by their “Shown as” name in game. Remembered for your next series.',
-            )}
+            {t('lobbies.seriesSetup.playersHint', 'Observers see the “Shown as” names in game.')}
           </SectionHint>
           {hasNameLoadFailed ? (
             <SectionLoadError
@@ -1070,6 +1202,7 @@ function SeriesSetupForm({
                 maxLength={BEST_OF_OVERLAY_LINE_MAX_LENGTH}
                 countCharacters={countBestOfTextCharacters}
                 errorText={problemText(line1Problem, BEST_OF_OVERLAY_LINE_MAX_LENGTH)}
+                allowErrors={!!line1Problem}
                 disabled={isSubmitting || isRememberedLoading}
                 onChange={event => {
                   edited()
@@ -1085,6 +1218,7 @@ function SeriesSetupForm({
                 maxLength={BEST_OF_OVERLAY_LINE_MAX_LENGTH}
                 countCharacters={countBestOfTextCharacters}
                 errorText={problemText(line2Problem, BEST_OF_OVERLAY_LINE_MAX_LENGTH)}
+                allowErrors={!!line2Problem}
                 disabled={isSubmitting || isRememberedLoading}
                 onChange={event => {
                   edited()
@@ -1117,12 +1251,6 @@ function SeriesSetupForm({
               />
             </div>
           </OverlayGrid>
-          <SectionHint>
-            {t(
-              'lobbies.seriesSetup.overlayHint',
-              'Shown to observers on the scoreboard. Remembered for your next series.',
-            )}
-          </SectionHint>
         </Section>
 
         {/* A running series' results come last: they're corrected far less often than the rest of
@@ -1130,6 +1258,79 @@ function SeriesSetupForm({
         {resultsSection}
       </Form>
     </SetupPage>
+  )
+}
+
+/**
+ * A preview of the series being set up, as the host has it so far: its format (and, for a running
+ * series, where it stands), its title, and its sides around the score or, for a new series, a
+ * "vs". It only repeats what the form says, so it is hidden from assistive technology.
+ */
+function SeriesSetupHero({
+  map,
+  overline,
+  title,
+  sideLabels,
+  format,
+  score,
+}: {
+  map: Lobby['map']
+  overline: string
+  title: string
+  /** Each side's label, empty for a side with no name and nobody on it. */
+  sideLabels: readonly [string, string]
+  /** The format whose pips are drawn, if it has any. */
+  format: Pick<LobbyBestOfJson, 'length' | 'playAll'>
+  /** The score of the running series being edited, or `undefined` for a new series. */
+  score: readonly [number, number] | undefined
+}) {
+  const { t } = useTranslation()
+  const sideName = (side: BestOfSideIndex) => (
+    <SeriesHeroSide $half={seriesHalfOf(side)}>
+      <HeroSideName
+        text={
+          sideLabels[side] ||
+          t('lobbies.seriesSetup.sideNumber', {
+            defaultValue: 'Side {{number}}',
+            number: side + 1,
+          })
+        }
+        $lost={false}
+        $placeholder={!sideLabels[side]}
+      />
+    </SeriesHeroSide>
+  )
+
+  return (
+    <SeriesHeroCard
+      $hasMap={map !== undefined}
+      $size='compact'
+      aria-hidden={true}
+      data-testid='series-setup-hero'>
+      {map ? <SeriesBackdrop map={map} scrim='hero' /> : null}
+      <SeriesHeroHead>
+        <SeriesHeroOverline>{overline}</SeriesHeroOverline>
+        {title ? <SeriesHeroTitle text={title} /> : <EmptyHeroTitle />}
+      </SeriesHeroHead>
+      <SeriesHeroMatchup $hasPips={getSeriesPipCount(format) !== undefined}>
+        {sideName(0)}
+        {score ? (
+          <SeriesHeroScore $size='compact' score={score} />
+        ) : (
+          <HeroVs>{t('lobbies.seriesSetup.versus', 'vs')}</HeroVs>
+        )}
+        {sideName(1)}
+        {([0, 1] as const).map(side => (
+          <SeriesHeroPips
+            key={side}
+            format={format}
+            side={side}
+            wins={score?.[side] ?? 0}
+            testId={`series-setup-hero-pips-${side + 1}`}
+          />
+        ))}
+      </SeriesHeroMatchup>
+    </SeriesHeroCard>
   )
 }
 
@@ -1178,7 +1379,13 @@ function BestOfSideEditor({
   }
 
   return (
-    <SideColumn data-testid={`series-setup-side-${sideNumber}`}>
+    <SideCard
+      role='group'
+      aria-label={t('lobbies.seriesSetup.sideNumber', {
+        defaultValue: 'Side {{number}}',
+        number: sideNumber,
+      })}
+      data-testid={`series-setup-side-${sideNumber}`}>
       <TextField
         label={t('lobbies.seriesSetup.sideNameLabel', {
           defaultValue: 'Side {{number}} name (optional)',
@@ -1189,43 +1396,55 @@ function BestOfSideEditor({
         maxLength={BEST_OF_SIDE_NAME_MAX_LENGTH}
         countCharacters={countBestOfTextCharacters}
         errorText={nameError}
+        allowErrors={!!nameError}
         disabled={disabled}
         onChange={event => onNameChange(event.target.value)}
         inputProps={{ autoComplete: 'off' }}
         testName={`series-setup-side-name-${sideNumber}`}
       />
-      {players.length ? (
-        players.map(userId => (
-          <SidePlayer
-            key={userId}
-            userId={userId}
-            displayName={displayNames.get(userId)?.value ?? ''}
-            displayNameError={getDisplayNameError(userId)}
-            disabled={disabled}
-            onDisplayNameChange={value => onDisplayNameChange(userId, value)}
-            onRemove={() => onRemove(userId)}
-          />
-        ))
-      ) : (
-        <EmptySide>{t('lobbies.seriesSetup.emptySide', 'No players yet')}</EmptySide>
-      )}
-      {isFull ? (
-        <FullSideNote data-testid={`series-setup-side-full-${sideNumber}`}>
-          {t('lobbies.seriesSetup.sideFull', {
-            defaultValue: 'A side holds at most {{max}} players',
-            max: BEST_OF_MAX_SIDE_SIZE,
-          })}
-        </FullSideNote>
-      ) : (
-        <AddPlayerButton
-          ref={anchorRef}
-          label={t('lobbies.seriesSetup.addPlayer', 'Add player')}
-          iconStart={<MaterialIcon icon='add' size={20} />}
-          disabled={disabled || candidates.length === 0}
-          onClick={openMenu}
-          testName={`series-setup-add-player-${sideNumber}`}
-        />
-      )}
+      <SideBody>
+        {players.length ? (
+          players.map(userId => (
+            <SidePlayer
+              key={userId}
+              userId={userId}
+              displayName={displayNames.get(userId)?.value ?? ''}
+              displayNameError={getDisplayNameError(userId)}
+              disabled={disabled}
+              onDisplayNameChange={value => onDisplayNameChange(userId, value)}
+              onRemove={() => onRemove(userId)}
+            />
+          ))
+        ) : (
+          <EmptySide>{t('lobbies.seriesSetup.emptySide', 'No players yet')}</EmptySide>
+        )}
+        <SideFooter>
+          {isFull ? (
+            <FullSideNote data-testid={`series-setup-side-full-${sideNumber}`}>
+              {t('lobbies.seriesSetup.sideFull', {
+                defaultValue: 'A side holds at most {{max}} players',
+                max: BEST_OF_MAX_SIDE_SIZE,
+              })}
+            </FullSideNote>
+          ) : (
+            <AddPlayerButton
+              ref={anchorRef}
+              label={t('lobbies.seriesSetup.addPlayer', 'Add player')}
+              iconStart={<MaterialIcon icon='add' size={20} />}
+              disabled={disabled || candidates.length === 0}
+              onClick={openMenu}
+              testName={`series-setup-add-player-${sideNumber}`}
+            />
+          )}
+          <SideCount>
+            {t('lobbies.seriesSetup.sideCount', {
+              defaultValue: '{{players}} / {{max}}',
+              players: players.length,
+              max: BEST_OF_MAX_SIDE_SIZE,
+            })}
+          </SideCount>
+        </SideFooter>
+      </SideBody>
       <Popover
         open={isOpen}
         onDismiss={closeMenu}
@@ -1250,7 +1469,7 @@ function BestOfSideEditor({
           ))}
         </MenuList>
       </Popover>
-    </SideColumn>
+    </SideCard>
   )
 }
 
@@ -1392,10 +1611,13 @@ function BestOfResultsSection({
         ) : null}
         <ResultsScore score={score} testId='series-results-score' />
       </ResultsHeader>
+      <SectionHint>
+        {t('lobbies.seriesSetup.resultsHint', 'Changes apply immediately.')}
+      </SectionHint>
       <ResultRows>
         {bestOf.games.map((entry, index) =>
           isBestOfAddedResult(entry) ? (
-            <AddedResultRow
+            <AddedResultEntry
               key={`added-${entry.resultId}`}
               result={entry}
               gameNumber={getBestOfGameNumber(bestOf, index)}
@@ -1414,7 +1636,7 @@ function BestOfResultsSection({
             />
           ),
         )}
-        <ResultRow data-testid='series-results-add'>
+        <AddResultRow data-testid='series-results-add'>
           <AddResultLabel>{t('lobbies.seriesSetup.addResult', 'Add a result')}</AddResultLabel>
           <AddResultButtons>
             {([0, 1] as const).map(side => (
@@ -1435,14 +1657,8 @@ function BestOfResultsSection({
               />
             ))}
           </AddResultButtons>
-        </ResultRow>
+        </AddResultRow>
       </ResultRows>
-      <SectionHint>
-        {t(
-          'lobbies.seriesSetup.resultsHint',
-          'Changes apply right away and are announced in the lobby chat.',
-        )}
-      </SectionHint>
     </Section>
   )
 }
@@ -1468,7 +1684,7 @@ function GameResultRow({
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
   const mapId = useAppSelector(s => s.lobby.series.find(g => g.gameId === game.gameId)?.mapId)
-  const mapName = useAppSelector(s => (mapId ? s.maps.byId.get(mapId)?.name : undefined))
+  const map = useAppSelector(s => (mapId ? s.maps.byId.get(mapId) : undefined))
 
   // A series' earlier games can be on maps the lobby has since moved off of, which nothing else
   // here has any reason to have loaded.
@@ -1504,12 +1720,17 @@ function GameResultRow({
 
   return (
     <ResultRow data-testid={`series-results-game-${game.gameId}`}>
-      <ResultNumber>
-        {t('lobbies.room.series.gameNumber', 'Game {{number}}', { number: gameNumber })}
-      </ResultNumber>
-      <ResultMain>
-        {mapName ? <ResultMapName text={mapName} /> : null}
-        {note ? <ResultNote>{note}</ResultNote> : null}
+      {map ? <ResultMapBand map={map} fade='end' dimmed={game.status === 'notCounted'} /> : null}
+      <ResultMain $overMap={map !== undefined}>
+        <ResultNumber>
+          {t('lobbies.room.series.gameNumber', 'Game {{number}}', { number: gameNumber })}
+        </ResultNumber>
+        {map || note ? (
+          <ResultLine>
+            {map ? <ResultMapName text={map.name} /> : null}
+            {note ? <ResultNote>{note}</ResultNote> : null}
+          </ResultLine>
+        ) : null}
       </ResultMain>
       <SegmentedButtonGroup
         segments={segments}
@@ -1535,7 +1756,7 @@ function GameResultRow({
 }
 
 /** A win the host added to the series by hand: its number, the side it is for, and removing it. */
-function AddedResultRow({
+function AddedResultEntry({
   result,
   gameNumber,
   sideLabels,
@@ -1551,12 +1772,14 @@ function AddedResultRow({
   const { t } = useTranslation()
 
   return (
-    <ResultRow data-testid={`series-results-added-${result.resultId}`}>
-      <ResultNumber>
-        {t('lobbies.room.series.gameNumber', 'Game {{number}}', { number: gameNumber })}
-      </ResultNumber>
+    <AddedResultRow data-testid={`series-results-added-${result.resultId}`}>
       <ResultMain>
-        <ResultNote>{t('lobbies.room.bestOf.addedByHost', 'Added by host')}</ResultNote>
+        <ResultNumber>
+          {t('lobbies.room.series.gameNumber', 'Game {{number}}', { number: gameNumber })}
+        </ResultNumber>
+        <ResultLine>
+          <ResultNote>{t('lobbies.room.bestOf.addedByHost', 'Added by host')}</ResultNote>
+        </ResultLine>
       </ResultMain>
       <AddedResultWinner>
         <AddedResultMarker result='win' />
@@ -1574,6 +1797,6 @@ function AddedResultRow({
           />
         </Tooltip>
       </AddedResultWinner>
-    </ResultRow>
+    </AddedResultRow>
   )
 }
