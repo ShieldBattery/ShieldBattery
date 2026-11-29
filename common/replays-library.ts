@@ -133,6 +133,11 @@ export interface ReplayLibraryFolderListing {
    */
   folder: string | undefined
   folders: ReplayLibraryFolder[]
+  /**
+   * How many indexed replays sit directly in `folder` (not in its subfolders), with no filters
+   * applied. `0` for the top level.
+   */
+  directReplayCount: number
 }
 
 /**

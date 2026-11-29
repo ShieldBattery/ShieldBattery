@@ -1433,39 +1433,45 @@ export function ReplayLibrary({ view }: ReplayLibraryProps) {
     // until the first page resolves.
     listContent = <LoadingDotsArea />
   } else if (entries.length === 0) {
-    if (view.kind === 'folders' && !isNarrowed) {
-      // A folder may hold nothing but subfolders, which its rows above already show. With no
-      // subfolders and the minimum-length floor on, the folder's replays exist (its listing counts
-      // them) but the floor hides every one, so the empty pane needs explaining.
-      const holdsOnlyHiddenReplays =
-        folderListingIsCurrent &&
-        folderListing.listing.folder === folder &&
-        folderRows.length === 0 &&
-        hideShort
-      listContent = holdsOnlyHiddenReplays ? (
-        <CenteredState>
-          <EmptyStateTitle>
-            {t('replays.library.folders.onlyShortTitle', 'No replays to show')}
-          </EmptyStateTitle>
-          <div>
-            {t(
-              'replays.library.folders.onlyShortBody',
-              'The replays in this folder are shorter than 2 minutes. Use the Advanced filters to show them.',
-            )}
-          </div>
-        </CenteredState>
-      ) : null
+    const noMatchesContent = (
+      <CenteredState>
+        <EmptyStateTitle>{t('replays.library.noMatches', 'No replays match')}</EmptyStateTitle>
+        <TextButton
+          label={t('replays.library.clearFilters', 'Clear filters')}
+          iconStart='close'
+          onClick={clearAllFilters}
+        />
+      </CenteredState>
+    )
+    if (view.kind === 'folders') {
+      // The list beneath a folder's subfolder rows holds only its direct replays, so an empty one
+      // says "No replays match" only when the folder has direct replays for the filters to
+      // exclude. A folder holding nothing but subfolders (or whose listing hasn't resolved) shows
+      // just its rows. With no filter narrowing, no subfolders and the minimum-length floor on,
+      // the folder's replays exist but the floor hides every one, so the empty pane needs
+      // explaining.
+      const listingIsForFolder = folderListingIsCurrent && folderListing.listing.folder === folder
+      const directReplayCount = listingIsForFolder ? folderListing.listing.directReplayCount : 0
+      if (isNarrowed) {
+        listContent = directReplayCount > 0 ? noMatchesContent : null
+      } else {
+        const holdsOnlyHiddenReplays = listingIsForFolder && folderRows.length === 0 && hideShort
+        listContent = holdsOnlyHiddenReplays ? (
+          <CenteredState>
+            <EmptyStateTitle>
+              {t('replays.library.folders.onlyShortTitle', 'No replays to show')}
+            </EmptyStateTitle>
+            <div>
+              {t(
+                'replays.library.folders.onlyShortBody',
+                'The replays in this folder are shorter than 2 minutes. Use the Advanced filters to show them.',
+              )}
+            </div>
+          </CenteredState>
+        ) : null
+      }
     } else if (hasActiveFilters) {
-      listContent = (
-        <CenteredState>
-          <EmptyStateTitle>{t('replays.library.noMatches', 'No replays match')}</EmptyStateTitle>
-          <TextButton
-            label={t('replays.library.clearFilters', 'Clear filters')}
-            iconStart='close'
-            onClick={clearAllFilters}
-          />
-        </CenteredState>
-      )
+      listContent = noMatchesContent
     } else if (view.kind === 'bookmarked') {
       listContent = (
         <CenteredState>

@@ -149,6 +149,21 @@ function countInside(counts: ReadonlyArray<ReplayFolderCount>, folder: string): 
 }
 
 /**
+ * How many replays sit directly in `folder`, not in its subfolders. Spellings of one folder that
+ * differ only in case are the same folder.
+ */
+function countDirect(counts: ReadonlyArray<ReplayFolderCount>, folder: string): number {
+  const key = folderKey(folder)
+  let total = 0
+  for (const { folder: countFolder, count } of counts) {
+    if (folderKey(countFolder) === key) {
+      total += count
+    }
+  }
+  return total
+}
+
+/**
  * The folders directly inside `folder` that hold replays at any depth, sorted by name. Spellings of
  * one folder that differ only in case merge into a single entry spelled the way it was first seen.
  */
@@ -231,6 +246,7 @@ export function listReplayFolders(
         return {
           folder: candidate.length === normalizeFolderPath(parent).length ? parent : candidate,
           folders: childFolders(counts, candidate),
+          directReplayCount: countDirect(counts, candidate),
         }
       }
       candidate = candidate.slice(0, Math.max(candidate.lastIndexOf(SEPARATOR), 0))
@@ -244,5 +260,5 @@ export function listReplayFolders(
       folders.push({ path: watched, name: rootName(watched, roots), replayCount })
     }
   }
-  return { folder: undefined, folders }
+  return { folder: undefined, folders, directReplayCount: 0 }
 }
