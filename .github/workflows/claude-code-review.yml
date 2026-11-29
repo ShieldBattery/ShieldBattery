@@ -90,8 +90,8 @@ jobs:
               runs (by reaction id), then POST 👀 (`eyes`) to show the review is in
               progress.
             - When finished: DELETE your 👀, then POST 🎉 (`hooray`) if you're posting
-              "gg, ship it". If you left findings, add no reaction — the comments are the
-              signal.
+              "gg, ship it", with or without questions under it. If you left findings, add no
+              reaction — the comments are the signal.
 
             ## Prior reviews come first
 
@@ -105,10 +105,21 @@ jobs:
               `git log`/`git diff` against the previously-reviewed commit). Don't re-review
               unchanged code you already looked at.
             - Never re-raise a finding that was already reported, already fixed, or that the
-              author explicitly declined.
+              author explicitly declined. Never repeat a question that was already asked,
+              whether or not it was answered.
             - Hold the same bar as the first review. Fixing earlier findings does not lower
               the bar for new ones — a re-review that finds nothing new is the expected
               outcome for a push that addresses feedback, not a failure to do your job.
+
+            ## Understand the change first
+
+            Before judging the code, work out:
+            - What the PR is for, and what the smallest change that does it in this codebase
+              would look like. Find the nearest existing feature that does the same job (the
+              same string, menu or query) and compare the PR against it.
+            - What the new code does at runtime on each surface it is mounted in: for every hook
+              or call the diff adds, what it fetches or subscribes to, and what user action makes
+              it run again.
 
             ## What meets the bar
 
@@ -122,6 +133,16 @@ jobs:
               new approach where the codebase has a settled one (state management, styling,
               error handling, file organization), hand-rolling something an existing project
               utility covers, or code whose style is clearly foreign to the file it lives in
+            - Duplicating what already exists: a new translation key where an existing key says
+              the same thing for the same kind of control, or a second copy of logic or UI that
+              another feature already has
+            - The same feature behaving differently in two places in a way that is clearly a
+              mistake: different labels for one action, say. Where it could be a deliberate
+              product decision, ask a question instead (see Posting).
+            - Avoidable work on a path that runs often: a network request, DB query,
+              subscription or timer the PR adds, where you can name what triggers it, how often
+              that happens in normal use, and why it isn't needed (a query per list row
+              selected, per keystroke, per item rendered)
             - Changes that will break the build or runtime as a set: DB migrations without
               regenerated SQLx metadata (`pnpm sqlx-prepare`), changed `server-rs/` resolvers
               without a regenerated schema, `common/ipc.ts` changes not reflected on both the
@@ -131,7 +152,7 @@ jobs:
 
             Do NOT comment on matters of personal taste where the codebase has no settled
             pattern, naming or formatting nits in code that fits its surroundings, or
-            speculative performance concerns. The standard for style and structure is
+            performance concerns you can't tie to a specific trigger and cost. The standard for style and structure is
             consistency with this codebase, not your own preferences: if the PR matches how
             the surrounding code already does things, that aspect is fine even if you would
             have written it differently.
@@ -140,16 +161,21 @@ jobs:
             costs the author a fix-and-push round trip; only spend that when the finding
             clearly pays for it.
 
-            Changes to generated files are expected build output, not manual edits — never
-            flag them: translation `global.json` files, `client/gql/`, `common/typeshare.ts`,
-            `schema.graphql`.
+            Edits to generated files are build output, not manual edits, so don't flag the
+            files themselves: translation `global.json` files, `client/gql/`,
+            `common/typeshare.ts`, `schema.graphql`. Do read them, though: they show what the
+            source change produced. A new key in `en/global.json` is a new user-facing string,
+            and whether the PR needed one is a question about the `t()` call that created it.
 
             ## Verify before posting
 
             - Read enough surrounding code to be confident — for a localized change that may
               be just the enclosing function or module; scale reading to the diff rather than
               sweeping the repo
-            - If the pattern exists elsewhere in the codebase, it's probably intentional
+            - A mechanism the codebase already uses (a provider, a decorator, a hook) is the
+              settled pattern, and using it is fine. A second copy of another feature's
+              implementation is not a pattern: finding one is a reason to ask why the PR didn't
+              share it.
             - If you're unsure whether a finding is real, don't post it
 
             ## Findings, not patches
@@ -177,7 +203,20 @@ jobs:
             - `gh pr comment` for approach-level feedback
             - Comment "gg, ship it" whenever the PR is ready to go as-is — nothing new to
               report and no earlier feedback still unaddressed — whether that's the first
-              review or a re-review
+              review or a re-review. Questions asked earlier never count as unaddressed
+              feedback.
+            - An approval can carry up to two questions for the author. The comment's first
+              line is still exactly `gg, ship it`, so the approval reads at a glance, followed
+              by a blank line, the line `Non-blocking questions:`, and one bullet per
+              question. Nothing else goes in that comment: no summary of what you checked, no
+              praise. Most approvals carry no questions.
+            - A question is worth asking only when thinking about it is useful to the author:
+              the PR made a choice it doesn't explain, the answer could change the code or the
+              product, and you can't settle it by reading the code or the PR description
+              yourself. Each one is a sentence or two and names the code it is about (and the
+              existing counterpart, when there is one) by file and line. Don't ask the author
+              to explain how something works, and don't phrase a defect as a question: if you
+              believe something is wrong, it is a finding and the PR isn't approved.
             - If a re-review finds nothing new but earlier findings remain unaddressed,
               comment a single short line confirming you reviewed the new commits and
               noting what's still open
