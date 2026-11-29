@@ -37,6 +37,11 @@ const Header = styled.div`
   gap: 10px;
 `
 
+/** Pulled outward so its arrow, inset 12px within the button, starts on the content's edge. */
+const BackButton = styled(IconButton)`
+  margin-left: -12px;
+`
+
 export const SetupPageTitle = styled.div`
   ${titleLarge};
 `
@@ -72,6 +77,15 @@ const FooterContent = styled.div`
 const FooterStart = styled.div`
   flex-grow: 1;
   min-width: 0;
+`
+
+/** Keeps the action buttons whole, so a long summary is the only thing that gives way to them. */
+const FooterActions = styled.div`
+  flex-shrink: 0;
+
+  display: flex;
+  align-items: center;
+  gap: 16px;
 `
 
 const SummaryText = styled(EllipsizedText)`
@@ -132,7 +146,7 @@ export function SetupPage({
           <Header>
             {onBack ? (
               <Tooltip text={t('common.actions.back', 'Back')} position='bottom' tabIndex={-1}>
-                <IconButton
+                <BackButton
                   icon={<MaterialIcon icon='arrow_back' />}
                   ariaLabel={t('common.actions.back', 'Back')}
                   onClick={onBack}
@@ -154,7 +168,7 @@ export function SetupPage({
             <FooterStart>
               {footerNotice ?? (summary !== undefined ? <SummaryText text={summary} /> : null)}
             </FooterStart>
-            {footerActions}
+            {footerActions ? <FooterActions>{footerActions}</FooterActions> : null}
           </FooterContent>
         </FooterBar>
       ) : null}
