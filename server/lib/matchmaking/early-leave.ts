@@ -11,7 +11,7 @@ import { SbUserId } from '../../../common/users/sb-user-id'
 
 /**
  * How much game time a matchmaking game has to have run before a player can abandon it without a
- * matchmaking penalty. A player who abandons it sooner is penalized.
+ * matchmaking penalty. The first player to abandon it sooner is penalized.
  */
 export const EARLY_LEAVE_THRESHOLD_MS = 75_000
 
@@ -24,7 +24,7 @@ export interface EarlyLeavePlayer {
   relayReportFrame: number | null
   /** The player's own stored result report, if they sent one. */
   report: StoredGameResults | null
-  /** The player's reconciled result for the game. */
+  /** The player's reconciled result for the game, which it doesn't have until it reconciles. */
   result: ReconciledResult | null
 }
 
@@ -39,9 +39,15 @@ function reportedFinished(userId: SbUserId, report: StoredRawGameResults): boole
 /**
  * Whether a player abandoned the game: they departed from it before it was finished for them. A
  * departure alone doesn't show that, since players leave a game they've won or lost too.
+ *
+ * @param reconciled Whether the game's results are final. Before then nobody has a result yet, so
+ *   only a reconciled game requires the player to have won or lost it.
  */
-function isAbandoner(player: EarlyLeavePlayer): boolean {
-  if (!player.departureKind || (player.result !== 'win' && player.result !== 'loss')) {
+function isAbandoner(player: EarlyLeavePlayer, reconciled: boolean): boolean {
+  if (!player.departureKind) {
+    return false
+  }
+  if (reconciled && player.result !== 'win' && player.result !== 'loss') {
     return false
   }
   if (!player.report) {
@@ -77,74 +83,61 @@ function getLeaveTime(
   return bounds.length ? Math.min(...bounds) : Infinity
 }
 
-/** Orders two times that may be `Infinity` (unknown), unknown times last. */
-function compareTimes(a: number, b: number): number {
-  if (a === b) {
-    return 0
+/**
+ * Whether `other`'s departure from the game came before `player`'s, by either the wall-clock time
+ * each departure was recorded at or, when the relay recorded a report frame for both, those frames.
+ * Either one showing `other` first is enough, so two orderings that contradict each other each
+ * count as preceding the other.
+ */
+function departedBefore(other: EarlyLeavePlayer, player: EarlyLeavePlayer): boolean {
+  if (!other.departureKind) {
+    return false
   }
-  return a < b ? -1 : 1
+  if (
+    other.departureTime &&
+    player.departureTime &&
+    Number(other.departureTime) < Number(player.departureTime)
+  ) {
+    return true
+  }
+  return (
+    other.relayReportFrame !== null &&
+    player.relayReportFrame !== null &&
+    other.relayReportFrame < player.relayReportFrame
+  )
 }
 
 /**
  * Finds the players in a matchmaking game who should be penalized for leaving it early. A player is
  * penalized for abandoning the game before `EARLY_LEAVE_THRESHOLD_MS` of game time, but only if
- * they were the first on their team to abandon it, and only if the game was still contested at the
- * time: some opposing player was still in it.
+ * nobody else had left the game before them. Once a player has left, the game is no longer the one
+ * the rest of its players queued for, so leaving it afterwards isn't penalized. That makes the first
+ * player to leave the only one who can be penalized, unless several left at the same moment. When
+ * the evidence can't tell which of two players left first, neither is penalized.
  *
- * @param teams The game's human players, grouped by team
+ * @param players The evidence for each of the game's human players
+ * @param reconciled Whether the game's results are final
  * @param gameLengthMs The game's reconciled length, if known
  * @param gameStartTime When the game's record was created, which precedes loading
- * @returns the users to penalize, in the order they left
+ * @returns the users to penalize
  */
 export function findEarlyLeavers({
-  teams,
+  players,
+  reconciled,
   gameLengthMs,
   gameStartTime,
-  players,
 }: {
-  teams: ReadonlyArray<ReadonlyArray<SbUserId>>
+  players: ReadonlyArray<EarlyLeavePlayer>
+  reconciled: boolean
   gameLengthMs: number | null
   gameStartTime: Date
-  players: ReadonlyArray<EarlyLeavePlayer>
 }): SbUserId[] {
-  const teamOf = new Map<SbUserId, number>()
-  for (const [index, team] of teams.entries()) {
-    for (const userId of team) {
-      teamOf.set(userId, index)
-    }
-  }
-
-  const abandoners = players
-    .filter(p => teamOf.has(p.userId) && isAbandoner(p))
-    .map(p => ({
-      userId: p.userId,
-      team: teamOf.get(p.userId)!,
-      leaveTime: getLeaveTime(p, gameLengthMs, gameStartTime),
-      departureTime: Number(p.departureTime ?? Infinity),
-    }))
-    .sort(
-      (a, b) =>
-        compareTimes(a.leaveTime, b.leaveTime) || compareTimes(a.departureTime, b.departureTime),
+  return players
+    .filter(
+      p =>
+        isAbandoner(p, reconciled) &&
+        getLeaveTime(p, gameLengthMs, gameStartTime) < EARLY_LEAVE_THRESHOLD_MS &&
+        !players.some(other => other.userId !== p.userId && departedBefore(other, p)),
     )
-
-  const leftBefore = new Set<SbUserId>()
-  const teamsAbandoned = new Set<number>()
-  const penalized: SbUserId[] = []
-  for (const abandoner of abandoners) {
-    const contested = teams.some(
-      (team, index) => index !== abandoner.team && team.some(userId => !leftBefore.has(userId)),
-    )
-    if (
-      abandoner.leaveTime < EARLY_LEAVE_THRESHOLD_MS &&
-      !teamsAbandoned.has(abandoner.team) &&
-      contested
-    ) {
-      penalized.push(abandoner.userId)
-    }
-
-    leftBefore.add(abandoner.userId)
-    teamsAbandoned.add(abandoner.team)
-  }
-
-  return penalized
+    .map(p => p.userId)
 }

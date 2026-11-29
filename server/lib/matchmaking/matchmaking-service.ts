@@ -571,7 +571,7 @@ export class MatchmakingService {
   /**
    * The client identifiers each player of a started game queued with, keyed by game ID and ordered
    * oldest first. Matchmaking forgets a player once their game starts, but a penalty for how they
-   * played it can only be issued once it has reconciled.
+   * played it can be issued at any point until it has reconciled.
    */
   private startedGames = new Map<string, StartedGameIdentifiers>()
 
@@ -1075,9 +1075,20 @@ export class MatchmakingService {
   }
 
   /**
+   * Returns the client identifiers each player of a started matchmaking game queued with, keeping
+   * them for later. Undefined for a game that isn't remembered: one that is still loading, didn't
+   * come from matchmaking, was already taken, or started before a server restart.
+   */
+  getStartedGameIdentifiers(
+    gameId: string,
+  ): ReadonlyMap<SbUserId, ReadonlyDeep<ClientIdentifierString[]>> | undefined {
+    return this.startedGames.get(gameId)?.identifiers
+  }
+
+  /**
    * Returns the client identifiers each player of a started matchmaking game queued with, and
-   * forgets them. Undefined for a game that isn't remembered: one that didn't come from matchmaking,
-   * was already taken, or started before a server restart.
+   * forgets them. Undefined for a game that isn't remembered: one that is still loading, didn't come
+   * from matchmaking, was already taken, or started before a server restart.
    */
   takeStartedGameIdentifiers(
     gameId: string,

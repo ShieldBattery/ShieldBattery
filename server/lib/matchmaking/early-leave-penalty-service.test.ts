@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, Mock, test, vi } from 'vitest'
 
-const { getGameRecord, getDepartureEvidenceForGame, loggerError } = vi.hoisted(() => ({
-  getGameRecord: vi.fn(),
-  getDepartureEvidenceForGame: vi.fn(),
-  loggerError: vi.fn(),
-}))
+const { getGameRecord, getDepartureEvidenceForGame, getDesyncEventsForGame, loggerError } =
+  vi.hoisted(() => ({
+    getGameRecord: vi.fn(),
+    getDepartureEvidenceForGame: vi.fn(),
+    getDesyncEventsForGame: vi.fn(),
+    loggerError: vi.fn(),
+  }))
 
 vi.mock('tsyringe', () => ({
   container: { resolve: vi.fn() },
@@ -16,6 +18,7 @@ vi.mock('tsyringe', () => ({
 vi.mock('../logging/logger', () => ({ default: { error: loggerError, info: vi.fn() } }))
 vi.mock('../games/game-models', () => ({ getGameRecord }))
 vi.mock('../models/games-users', () => ({ getDepartureEvidenceForGame }))
+vi.mock('../models/game-desync-events', () => ({ getDesyncEventsForGame }))
 vi.mock('./matchmaking-service', () => ({ MatchmakingService: class {} }))
 vi.mock('./matchmaking-ban-service', () => ({ MatchmakingBanService: class {} }))
 vi.mock('../notifications/notification-service', () => ({ default: class {} }))
@@ -91,9 +94,15 @@ function quitEvidence(quitter = QUITTER, winner = WINNER): GameUserDepartureEvid
   ]
 }
 
+/** The same 1v1 before it has reconciled, so neither player has a result yet. */
+function unreconciledEvidence(): GameUserDepartureEvidence[] {
+  return quitEvidence().map(e => ({ ...e, result: null }))
+}
+
 describe('matchmaking/early-leave-penalty-service', () => {
   let events: GameLifecycleEvents
   let matchmakingService: {
+    getStartedGameIdentifiers: ReturnType<typeof vi.fn>
     takeStartedGameIdentifiers: ReturnType<typeof vi.fn>
     enforceGameBan: ReturnType<typeof vi.fn>
   }
@@ -110,6 +119,7 @@ describe('matchmaking/early-leave-penalty-service', () => {
     calls = []
     events = new GameLifecycleEvents({ now: () => 0 } as any)
     matchmakingService = {
+      getStartedGameIdentifiers: vi.fn().mockReturnValue(undefined),
       takeStartedGameIdentifiers: vi.fn().mockReturnValue(undefined),
       enforceGameBan: vi.fn(async (userId: SbUserId) => {
         calls.push(`enforce ${userId}`)
@@ -131,6 +141,7 @@ describe('matchmaking/early-leave-penalty-service', () => {
     }
     getGameRecord.mockResolvedValue(makeGame())
     getDepartureEvidenceForGame.mockResolvedValue(quitEvidence())
+    getDesyncEventsForGame.mockResolvedValue([])
 
     service = new EarlyLeavePenaltyService(
       events,
@@ -198,7 +209,6 @@ describe('matchmaking/early-leave-penalty-service', () => {
 
   test.each([
     ['a custom game', { config: { ...makeGame().config, gameSource: GameSource.Lobby } }],
-    ['a game without results', { results: null }],
     ['a disputed game', { disputable: true }],
     ['a lobby violation', { canceledAt: new Date(), cancellationReason: 'gameAnomaly' }],
     ['a manually resolved game', { manuallyResolved: true }],
@@ -211,9 +221,59 @@ describe('matchmaking/early-leave-penalty-service', () => {
     expect(banService.applyGamePenalty).not.toHaveBeenCalled()
   })
 
+  test("doesn't look for desyncs in a game with results", async () => {
+    await service.penalizeEarlyLeavers(GAME_ID)
+
+    expect(getDesyncEventsForGame).not.toHaveBeenCalled()
+    expect(banService.applyGamePenalty).toHaveBeenCalledOnce()
+  })
+
+  test('judges a game without results yet', async () => {
+    getGameRecord.mockResolvedValue(makeGame({ results: null, gameLength: null }))
+    getDepartureEvidenceForGame.mockResolvedValue(unreconciledEvidence())
+
+    await service.penalizeEarlyLeavers(GAME_ID)
+
+    expect(getDesyncEventsForGame).toHaveBeenCalledWith(GAME_ID)
+    expect(banService.applyGamePenalty).toHaveBeenCalledExactlyOnceWith(
+      QUITTER,
+      [],
+      GAME_ID,
+      'leftEarly',
+    )
+  })
+
+  test("doesn't judge a desynced game without results yet", async () => {
+    getGameRecord.mockResolvedValue(makeGame({ results: null, gameLength: null }))
+    getDepartureEvidenceForGame.mockResolvedValue(unreconciledEvidence())
+    getDesyncEventsForGame.mockResolvedValue([{ gameId: GAME_ID, syncOrdinal: 1 }])
+
+    await service.penalizeEarlyLeavers(GAME_ID)
+
+    expect(getDepartureEvidenceForGame).not.toHaveBeenCalled()
+    expect(banService.applyGamePenalty).not.toHaveBeenCalled()
+  })
+
+  test("ignores the evidence of players who aren't human players in the game", async () => {
+    const STRANGER = makeSbUserId(9)
+    getDepartureEvidenceForGame.mockResolvedValue([
+      // Departed before the quitter, which would exempt them if it counted
+      { ...quitEvidence(STRANGER)[0], departureTime: START, relayReportFrame: 1 },
+      ...quitEvidence(),
+    ])
+
+    await service.penalizeEarlyLeavers(GAME_ID)
+
+    expect(banService.applyGamePenalty).toHaveBeenCalledExactlyOnceWith(
+      QUITTER,
+      [],
+      GAME_ID,
+      'leftEarly',
+    )
+  })
+
   test('penalizes leavers one at a time, carrying on past a failure', async () => {
     const OTHER_QUITTER = makeSbUserId(3)
-    const OTHER_WINNER = makeSbUserId(4)
     getGameRecord.mockResolvedValue(
       makeGame({
         config: {
@@ -223,24 +283,25 @@ describe('matchmaking/early-leave-penalty-service', () => {
               { id: QUITTER, race: 'p', isComputer: false },
               { id: OTHER_QUITTER, race: 'p', isComputer: false },
             ],
-            [
-              { id: WINNER, race: 'z', isComputer: false },
-              { id: OTHER_WINNER, race: 'z', isComputer: false },
-            ],
+            [{ id: WINNER, race: 'z', isComputer: false }],
           ],
         },
       }),
     )
-    // The first on each team quits early while the other team is still playing
-    const first = quitEvidence(QUITTER, OTHER_WINNER)
-    const second = quitEvidence(WINNER, OTHER_QUITTER).map(e => ({
-      ...e,
-      relayReportFrame: e.relayReportFrame! + 100,
-    }))
-    second[0].result = 'win'
-    second[1].result = 'loss'
-    second[1].reportedResults = rawReport(OTHER_QUITTER, GameClientResult.Defeat) as any
-    getDepartureEvidenceForGame.mockResolvedValue([...first, ...second])
+    // Both quitters dropped at the same moment, so neither left before the other
+    const drop = (userId: SbUserId): GameUserDepartureEvidence => ({
+      userId,
+      departureKind: 'dropped',
+      departureTime: new Date(Number(START) + 40_000),
+      relayReportFrame: null,
+      reportedResults: null,
+      result: 'loss',
+    })
+    getDepartureEvidenceForGame.mockResolvedValue([
+      drop(QUITTER),
+      drop(OTHER_QUITTER),
+      { ...quitEvidence()[1], departureTime: new Date(Number(START) + 45_000) },
+    ])
 
     let releaseFirst!: () => void
     const firstReleased = new Promise<void>(resolve => (releaseFirst = resolve))
@@ -257,12 +318,105 @@ describe('matchmaking/early-leave-penalty-service', () => {
 
     expect(calls).toEqual([
       `apply ${QUITTER}`,
-      `apply ${WINNER}`,
-      `notify ${WINNER}`,
-      `enforce ${WINNER}`,
-      `acknowledge ${WINNER}`,
+      `apply ${OTHER_QUITTER}`,
+      `notify ${OTHER_QUITTER}`,
+      `enforce ${OTHER_QUITTER}`,
+      `acknowledge ${OTHER_QUITTER}`,
     ])
     expect(loggerError).toHaveBeenCalledTimes(1)
+  })
+
+  describe('on departure', () => {
+    beforeEach(() => {
+      // A game matchmaking remembers, though without any identifiers for its players
+      matchmakingService.getStartedGameIdentifiers.mockReturnValue(new Map())
+      getGameRecord.mockResolvedValue(makeGame({ results: null, gameLength: null }))
+      getDepartureEvidenceForGame.mockResolvedValue(unreconciledEvidence())
+    })
+
+    test('judges a remembered game with no identifiers for its players', async () => {
+      events.emit('userDeparted', { gameId: GAME_ID, userId: QUITTER })
+
+      await vi.waitFor(() =>
+        expect(banService.applyGamePenalty).toHaveBeenCalledExactlyOnceWith(
+          QUITTER,
+          [],
+          GAME_ID,
+          'leftEarly',
+        ),
+      )
+    })
+
+    test("doesn't judge a game matchmaking doesn't remember as started", async () => {
+      matchmakingService.getStartedGameIdentifiers.mockReturnValue(undefined)
+
+      events.emit('userDeparted', { gameId: GAME_ID, userId: QUITTER })
+      await Promise.resolve()
+
+      expect(getGameRecord).not.toHaveBeenCalled()
+      expect(banService.applyGamePenalty).not.toHaveBeenCalled()
+    })
+
+    test('reads the identifiers remembered for the game without forgetting them', async () => {
+      matchmakingService.getStartedGameIdentifiers.mockReturnValue(
+        new Map([[QUITTER, IDENTIFIERS]]),
+      )
+
+      events.emit('userDeparted', { gameId: GAME_ID, userId: QUITTER })
+
+      expect(matchmakingService.getStartedGameIdentifiers).toHaveBeenCalledWith(GAME_ID)
+      expect(matchmakingService.takeStartedGameIdentifiers).not.toHaveBeenCalled()
+      await vi.waitFor(() =>
+        expect(calls).toEqual([
+          `apply ${QUITTER}`,
+          `notify ${QUITTER}`,
+          `enforce ${QUITTER}`,
+          `acknowledge ${QUITTER}`,
+        ]),
+      )
+      expect(banService.applyGamePenalty).toHaveBeenCalledWith(
+        QUITTER,
+        IDENTIFIERS,
+        GAME_ID,
+        'leftEarly',
+      )
+    })
+
+    test("doesn't penalize again when the game later reconciles", async () => {
+      // A penalty already issued for the game is reported as already enforced
+      banService.applyGamePenalty.mockImplementation(async (userId: SbUserId) => {
+        const first = !calls.includes(`apply ${userId}`)
+        calls.push(`apply ${userId}`)
+        return first
+          ? { penalty: 'lossAndBan', needsEnforcement: true, bannedUntil: 5_000 }
+          : { penalty: 'lossAndBan', needsEnforcement: false }
+      })
+
+      events.emit('userDeparted', { gameId: GAME_ID, userId: QUITTER })
+      await vi.waitFor(() => expect(banService.acknowledgeGamePenaltyEnforced).toHaveBeenCalled())
+
+      getGameRecord.mockResolvedValue(makeGame())
+      getDepartureEvidenceForGame.mockResolvedValue(quitEvidence())
+      events.emit('gameReconciled', { gameId: GAME_ID })
+      await vi.waitFor(() => expect(banService.applyGamePenalty).toHaveBeenCalledTimes(2))
+
+      expect(calls).toEqual([
+        `apply ${QUITTER}`,
+        `notify ${QUITTER}`,
+        `enforce ${QUITTER}`,
+        `acknowledge ${QUITTER}`,
+        `apply ${QUITTER}`,
+      ])
+    })
+
+    test('logs a failure rather than throwing it into the emitter', async () => {
+      matchmakingService.getStartedGameIdentifiers.mockImplementation(() => {
+        throw new Error('broken')
+      })
+
+      expect(() => events.emit('userDeparted', { gameId: GAME_ID, userId: QUITTER })).not.toThrow()
+      expect(loggerError).toHaveBeenCalledTimes(1)
+    })
   })
 
   describe('on reconciliation', () => {
@@ -282,6 +436,64 @@ describe('matchmaking/early-leave-penalty-service', () => {
           'leftEarly',
         ),
       )
+    })
+
+    test('penalizes a drop only the game length shows was early', async () => {
+      // Recorded on the wall clock after a long load, the drop looks too late until the game's
+      // length bounds it
+      const evidence = (result: 'loss' | null): GameUserDepartureEvidence[] => [
+        {
+          userId: QUITTER,
+          departureKind: 'dropped',
+          departureTime: new Date(Number(START) + 90_000),
+          relayReportFrame: null,
+          reportedResults: null,
+          result,
+        },
+        {
+          userId: WINNER,
+          departureKind: null,
+          departureTime: null,
+          relayReportFrame: null,
+          reportedResults: null,
+          result: result && 'win',
+        },
+      ]
+      matchmakingService.getStartedGameIdentifiers.mockReturnValue(new Map())
+      getGameRecord.mockResolvedValue(makeGame({ results: null, gameLength: null }))
+      getDepartureEvidenceForGame.mockResolvedValue(evidence(null))
+
+      events.emit('userDeparted', { gameId: GAME_ID, userId: QUITTER })
+      await vi.waitFor(() => expect(getDepartureEvidenceForGame).toHaveBeenCalledTimes(1))
+      expect(banService.applyGamePenalty).not.toHaveBeenCalled()
+
+      getGameRecord.mockResolvedValue(makeGame({ gameLength: 30_000 }))
+      getDepartureEvidenceForGame.mockResolvedValue(evidence('loss'))
+      events.emit('gameReconciled', { gameId: GAME_ID })
+
+      await vi.waitFor(() =>
+        expect(banService.applyGamePenalty).toHaveBeenCalledExactlyOnceWith(
+          QUITTER,
+          [],
+          GAME_ID,
+          'leftEarly',
+        ),
+      )
+    })
+
+    test("judges a game matchmaking doesn't remember", async () => {
+      events.emit('userDeparted', { gameId: GAME_ID, userId: QUITTER })
+      events.emit('gameReconciled', { gameId: GAME_ID })
+
+      await vi.waitFor(() =>
+        expect(banService.applyGamePenalty).toHaveBeenCalledExactlyOnceWith(
+          QUITTER,
+          [],
+          GAME_ID,
+          'leftEarly',
+        ),
+      )
+      expect(getGameRecord).toHaveBeenCalledOnce()
     })
 
     test("forgets a game's identifiers even when it isn't judged", async () => {
