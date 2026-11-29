@@ -316,6 +316,72 @@ unsafe extern "system" {
     ) -> *mut std::ffi::c_void;
 }
 
+/// `RtlIsEcCode` in ntdll, or 0 where ntdll has none or [`prepare`] hasn't run.
+#[cfg(target_arch = "x86_64")]
+static RTL_IS_EC_CODE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Looks up what walking a stack needs from the system. To be called once, early: a walk is made
+/// when something has stalled, possibly while holding the loader's lock, and must not look
+/// anything up then.
+pub fn prepare() {
+    #[cfg(target_arch = "x86_64")]
+    {
+        let function = crate::windows::load_library("ntdll")
+            .and_then(|ntdll| ntdll.proc_address("RtlIsEcCode"));
+        if let Ok(function) = function {
+            RTL_IS_EC_CODE.store(function as usize, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+}
+
+/// Whether `pc` is in code compiled for ARM64. On Windows on ARM an x64 process runs such code
+/// natively next to its emulated x64 code: much of the system DLLs, and the emulator itself.
+/// Always false on a system without it.
+#[cfg(target_arch = "x86_64")]
+fn is_arm64_code(pc: u64) -> bool {
+    match RTL_IS_EC_CODE.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => false,
+        function => unsafe {
+            let function: unsafe extern "system" fn(u64) -> u8 = mem::transmute(function);
+            function(pc) != 0
+        },
+    }
+}
+
+/// Whether all of `address..address + bytes` is committed memory that can be read.
+#[cfg(target_arch = "x86_64")]
+fn is_readable(address: u64, bytes: u64) -> bool {
+    use winapi::um::winnt::{PAGE_READONLY, PAGE_READWRITE, PAGE_WRITECOPY};
+
+    const READABLE: u32 = PAGE_READONLY
+        | PAGE_READWRITE
+        | PAGE_WRITECOPY
+        | PAGE_EXECUTE_READ
+        | PAGE_EXECUTE_READWRITE
+        | PAGE_EXECUTE_WRITECOPY;
+    let Some(end) = address.checked_add(bytes) else {
+        return false;
+    };
+    let mut at = address;
+    while at < end {
+        let mut info: MEMORY_BASIC_INFORMATION = unsafe { mem::zeroed() };
+        let queried = unsafe { VirtualQuery(at as *const _, &mut info, size_of_val(&info)) };
+        if queried == 0
+            || info.State != MEM_COMMIT
+            || info.Protect & READABLE == 0
+            || info.Protect & PAGE_GUARD != 0
+        {
+            return false;
+        }
+        let region_end = (info.BaseAddress as u64).saturating_add(info.RegionSize as u64);
+        if region_end <= at {
+            return false;
+        }
+        at = region_end;
+    }
+    true
+}
+
 /// Walks a copied call stack with the images' unwind data (see [`StackCopy::walk`]). The walk
 /// reads the copy of the stack taken while the thread was suspended: every register pointing into
 /// the copied part of the stack is moved to point into the copy, before the first frame and again
@@ -363,7 +429,7 @@ unsafe fn unwind(
                 break;
             }
             let mut image_base = 0u64;
-            let function = RtlLookupFunctionEntry(pc, &mut image_base, std::ptr::null_mut());
+            let mut function = RtlLookupFunctionEntry(pc, &mut image_base, std::ptr::null_mut());
             let start = match function.is_null() {
                 true => pc,
                 false => image_base + (*function).begin as u64,
@@ -372,6 +438,13 @@ unsafe fn unwind(
             found += 1;
             if !in_copy(context.Rsp, 8) {
                 break;
+            }
+            // The function entry and unwind data of ARM64 code are in that architecture's format,
+            // which can't be read here for what unwinding the frame touches. Only an entry's
+            // start address means the same in both formats. Such a frame is stepped over like one
+            // of code that has no unwind data.
+            if !function.is_null() && is_arm64_code(pc) {
+                function = std::ptr::null_mut();
             }
             if function.is_null() {
                 let mut slot = context.Rsp;
@@ -433,10 +506,19 @@ struct FrameReads {
 
 /// What unwinding `function`'s frame reads, from its unwind codes and those it chains to, or `None`
 /// for unwind data this walk does not follow.
+///
+/// Nothing vouches for a function entry found at run time: one that isn't x64 unwind data after
+/// all (or is damaged) points anywhere. So the unwind data is only read where it is readable
+/// memory, and only followed when it carries a version this understands.
 #[cfg(target_arch = "x86_64")]
 unsafe fn frame_reads(image_base: u64, function: *const RuntimeFunction) -> Option<FrameReads> {
     const UNW_FLAG_CHAININFO: u8 = 0x4;
     const MAX_CHAINED: usize = 8;
+    /// Bytes of an unwind info before its codes.
+    const HEADER_BYTES: u64 = 4;
+    /// The most slots one code takes, which is how far past the counted codes a damaged last
+    /// code can make this read.
+    const MAX_CODE_SLOTS: u64 = 3;
     unsafe {
         let mut pushed = 8u64;
         let mut saved = 0u64;
@@ -448,9 +530,28 @@ unsafe fn frame_reads(image_base: u64, function: *const RuntimeFunction) -> Opti
             if unwind & 1 != 0 {
                 return None;
             }
-            let info = (image_base + u64::from(unwind)) as *const u8;
+            let info_address = image_base.checked_add(u64::from(unwind))?;
+            if !is_readable(info_address, HEADER_BYTES) {
+                return None;
+            }
+            let info = info_address as *const u8;
+            let version = info.read() & 0x7;
+            if version != 1 && version != 2 {
+                return None;
+            }
             let flags = info.read() >> 3;
             let count = usize::from(info.add(2).read());
+            // The codes are padded to an even count, and a chained function entry follows them.
+            let padded_codes = (count as u64 + 1) & !1;
+            let chained_entry_bytes = match flags & UNW_FLAG_CHAININFO {
+                0 => 0,
+                _ => size_of::<RuntimeFunction>() as u64,
+            };
+            let codes_read = (count as u64 + MAX_CODE_SLOTS - 1) * 2;
+            let rest = codes_read.max(padded_codes * 2 + chained_entry_bytes);
+            if !is_readable(info_address + HEADER_BYTES, rest) {
+                return None;
+            }
             if chained == 0 {
                 let frame = info.add(3).read();
                 frame_register = frame & 0xf;
@@ -572,6 +673,125 @@ mod tests {
         let code = CodeRanges::executable_memory();
         let here = executable_memory_holds_this_code as *const () as usize;
         assert!(code.contains_return_address(here + 16));
+    }
+
+    /// Two pages of address space of which only the first is committed (and zeroed).
+    #[cfg(target_arch = "x86_64")]
+    struct HalfCommitted(u64);
+
+    #[cfg(target_arch = "x86_64")]
+    impl HalfCommitted {
+        const PAGE: u64 = 0x1000;
+
+        fn new() -> HalfCommitted {
+            use winapi::um::memoryapi::VirtualAlloc;
+            use winapi::um::winnt::{MEM_RESERVE, PAGE_READWRITE};
+            unsafe {
+                let base = VirtualAlloc(
+                    std::ptr::null_mut(),
+                    2 * Self::PAGE as usize,
+                    MEM_RESERVE,
+                    PAGE_READWRITE,
+                );
+                assert!(!base.is_null());
+                let committed = VirtualAlloc(base, Self::PAGE as usize, MEM_COMMIT, PAGE_READWRITE);
+                assert!(!committed.is_null());
+                HalfCommitted(base as u64)
+            }
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    impl Drop for HalfCommitted {
+        fn drop(&mut self) {
+            use winapi::um::memoryapi::VirtualFree;
+            use winapi::um::winnt::MEM_RELEASE;
+            unsafe { VirtualFree(self.0 as *mut _, 0, MEM_RELEASE) };
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn only_committed_memory_is_readable() {
+        let memory = HalfCommitted::new();
+        let page = HalfCommitted::PAGE;
+        assert!(is_readable(memory.0, page));
+        assert!(is_readable(memory.0 + page - 1, 1));
+        assert!(!is_readable(memory.0 + page, 1));
+        // A range is only readable when all of it is.
+        assert!(!is_readable(memory.0 + page - 4, 8));
+        assert!(!is_readable(0, 4));
+        assert!(!is_readable(u64::MAX - 2, 8));
+        let local = 0u64;
+        assert!(is_readable(&raw const local as u64, 8));
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn unwind_data_outside_readable_memory_is_not_followed() {
+        let memory = HalfCommitted::new();
+        let function = RuntimeFunction {
+            begin: 0,
+            end: 0x10,
+            unwind: HalfCommitted::PAGE as u32 + 0x3f0,
+        };
+        assert!(unsafe { frame_reads(memory.0, &function) }.is_none());
+        // Far past any image, as a function entry in another architecture's format reads.
+        let function = RuntimeFunction {
+            begin: 0,
+            end: 0x10,
+            unwind: 0xf900_03f0,
+        };
+        assert!(unsafe { frame_reads(memory.0, &function) }.is_none());
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn unwind_data_is_followed_only_in_a_known_version() {
+        let memory = HalfCommitted::new();
+        let function = RuntimeFunction {
+            begin: 0,
+            end: 0x10,
+            unwind: 0x100,
+        };
+        let info = (memory.0 + 0x100) as *mut u8;
+        // Zeroed memory reads as version 0.
+        assert!(unsafe { frame_reads(memory.0, &function) }.is_none());
+        // Version 1, no flags, no codes: a leaf-like frame holding only its return address.
+        unsafe { info.write(1) };
+        let reads = unsafe { frame_reads(memory.0, &function) }.unwrap();
+        assert_eq!(reads.bytes, 8);
+        assert_eq!(reads.frame_register, 0);
+        // Version 1 with one code that pushes a register.
+        unsafe {
+            info.add(2).write(1);
+            info.add(4).cast::<u16>().write_unaligned(0x3001);
+        }
+        assert_eq!(
+            unsafe { frame_reads(memory.0, &function) }.unwrap().bytes,
+            16
+        );
+        unsafe { info.write(3) };
+        assert!(unsafe { frame_reads(memory.0, &function) }.is_none());
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn unwind_codes_running_off_readable_memory_are_not_followed() {
+        let memory = HalfCommitted::new();
+        // The header sits in the last bytes of the committed page; its codes would be past it.
+        let offset = HalfCommitted::PAGE as u32 - 4;
+        let function = RuntimeFunction {
+            begin: 0,
+            end: 0x10,
+            unwind: offset,
+        };
+        let info = (memory.0 + u64::from(offset)) as *mut u8;
+        unsafe {
+            info.write(1);
+            info.add(2).write(4);
+        }
+        assert!(unsafe { frame_reads(memory.0, &function) }.is_none());
     }
 
     #[inline(never)]

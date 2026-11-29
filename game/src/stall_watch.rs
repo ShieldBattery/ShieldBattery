@@ -179,6 +179,7 @@ fn watch_loop() {
     let mut hang_dump_attempted = false;
     loop {
         std::thread::sleep(TICK);
+    crate::thread_stack::prepare();
         let beats = BEATS.load(Ordering::Relaxed);
         {
             let mut seen = watch
