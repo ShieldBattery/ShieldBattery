@@ -160,10 +160,10 @@ export async function getPreviousMapPool(
   const { client, done } = await db(withClient)
   try {
     const result = await client.query<DbMatchmakingMapPool>(sql`
-      SELECT *
-      FROM matchmaking_map_pools
-      WHERE matchmaking_type = ${matchmakingType} AND start_date < ${before}
-      ORDER BY start_date DESC
+      SELECT ${POOL_COLUMNS}
+      FROM matchmaking_map_pools p
+      WHERE p.matchmaking_type = ${matchmakingType} AND p.start_date < ${before}
+      ORDER BY p.start_date DESC
       LIMIT 1;
     `)
     return result.rows.length > 0 ? convertFromDb(result.rows[0]) : null
