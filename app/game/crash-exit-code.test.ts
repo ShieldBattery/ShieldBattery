@@ -41,14 +41,22 @@ describe('shouldRelaunchAfterExit', () => {
     ).toBe(true)
   })
 
-  test('relaunches only once', () => {
-    expect(
-      shouldRelaunchAfterExit(UNFINISHED_IMPORT_TABLE_EXIT_CODE, 2, GameStatus.Launching),
-    ).toBe(false)
+  test('relaunches the first attempt that crashed before connecting', () => {
+    for (const code of [0xc0000005, 0xc0000005 | 0, 0xc00000fd, 0x4230daef]) {
+      expect(shouldRelaunchAfterExit(code, 1, GameStatus.Launching), `0x${code.toString(16)}`).toBe(
+        true,
+      )
+    }
   })
 
-  test('does not relaunch after other exits', () => {
-    for (const code of [0, 1, 0xc0000005, 0xc0000005 | 0, 0x4230daef]) {
+  test('relaunches only once', () => {
+    for (const code of [UNFINISHED_IMPORT_TABLE_EXIT_CODE, 0xc0000005]) {
+      expect(shouldRelaunchAfterExit(code, 2, GameStatus.Launching)).toBe(false)
+    }
+  })
+
+  test('does not relaunch after exits that are not crashes', () => {
+    for (const code of [0, 1, 0x80000101, 0x40010004]) {
       expect(shouldRelaunchAfterExit(code, 1, GameStatus.Launching), `0x${code.toString(16)}`).toBe(
         false,
       )
@@ -63,10 +71,9 @@ describe('shouldRelaunchAfterExit', () => {
       GameStatus.Error,
       undefined,
     ]) {
-      expect(
-        shouldRelaunchAfterExit(UNFINISHED_IMPORT_TABLE_EXIT_CODE, 1, status),
-        `status ${status}`,
-      ).toBe(false)
+      for (const code of [UNFINISHED_IMPORT_TABLE_EXIT_CODE, 0xc0000005]) {
+        expect(shouldRelaunchAfterExit(code, 1, status), `status ${status}`).toBe(false)
+      }
     }
   })
 })

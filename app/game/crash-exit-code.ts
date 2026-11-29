@@ -10,7 +10,8 @@ const RUST_PANIC_EXIT_CODE = 0x4230daef
 const NTSTATUS_ERROR_SEVERITY = 0xc0000000
 /**
  * Exit code the game DLL ends the process with when the game crashed before its init because
- * SC:R's exe packer left the exe's import table unfinished. Launching again normally succeeds.
+ * SC:R's exe packer left the exe's import table unfinished. Launching again normally succeeds. It
+ * is a crash exit code like any other, so {@link shouldRelaunchAfterExit} covers it.
  *
  * This value is duplicated as `UNFINISHED_IMPORT_TABLE_EXIT_CODE` in game/src/crash_dump.rs; the
  * two must be kept the same.
@@ -34,19 +35,15 @@ export function isCrashExitCode(exitCode: number): boolean {
 
 /**
  * Returns whether a game whose process just exited with `exitCode` should be launched again in a
- * new process. Only a crash on an unfinished import table is, and only once per game: `attempt`
- * is which launch of the game the process was, counting from 1. The process must also have exited
- * before connecting to the app (`status` still {@link GameStatus.Launching}), which that crash
- * always does, so nothing about the game had been set up in it yet.
+ * new process. Any crash exit is, but only once per game: `attempt` is which launch of the game the
+ * process was, counting from 1. The process must also have exited before connecting to the app
+ * (`status` still {@link GameStatus.Launching}), so nothing about the game had been set up in it
+ * yet and a fresh process loses nothing.
  */
 export function shouldRelaunchAfterExit(
   exitCode: number,
   attempt: number,
   status: GameStatus | undefined,
 ): boolean {
-  return (
-    exitCode >>> 0 === UNFINISHED_IMPORT_TABLE_EXIT_CODE &&
-    attempt === 1 &&
-    status === GameStatus.Launching
-  )
+  return isCrashExitCode(exitCode) && attempt === 1 && status === GameStatus.Launching
 }

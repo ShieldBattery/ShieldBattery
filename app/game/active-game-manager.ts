@@ -45,13 +45,19 @@ import { gameLogBaseName } from '../log-paths'
 import log from '../logger'
 import { applyLaunchOverridesToSettings, startsInSd } from '../scr-launch-overrides'
 import { LocalSettingsManager, ScrSettingsManager } from '../settings'
+import { isRunningUnderWine } from '../wine'
 import { noteStarCraftExited, prepareBattleNetLaunch } from './battle-net-launch'
 import { checkStarcraftPath } from './check-starcraft-path'
-import { isCrashExitCode, shouldRelaunchAfterExit } from './crash-exit-code'
+import {
+  isCrashExitCode,
+  shouldRelaunchAfterExit,
+  UNFINISHED_IMPORT_TABLE_EXIT_CODE,
+} from './crash-exit-code'
 import { holdHighPerformanceGpu } from './gpu-preference'
 import { MapStore } from './map-store'
 import { NetcodeV2KeyRing } from './netcode-v2-key-ring'
 import { generateNetcodeV2KeyPair, NetcodeV2KeyPair } from './netcode-v2-keys'
+import { findRecentGameCrashEvents } from './windows-crash-events'
 
 // Fixed local UDP port for the game's netcode endpoint (normally ephemeral). A dev aid: pinning a
 // known per-client port lets traffic-shaping tools that filter by port (e.g. clumsy) target a
@@ -66,6 +72,10 @@ const DEBUG_QUERY_TIMEOUT_MS = 5000
 const DEBUG_SCREENSHOT_TIMEOUT_MS = 10000
 // How long a launch that needs every other game process gone waits for them to exit on their own.
 const RUNNING_GAME_EXIT_WAIT_MS = 5000
+// Extra history searched in the Windows event log beyond the crashed process's lifetime.
+const CRASH_EVENT_LOOKBACK_PADDING_MS = 30_000
+// Windows writes a crash's event log entry a moment after the process dies.
+const CRASH_EVENT_RETRY_DELAY_MS = 3000
 
 interface PendingDebugReply<T> {
   resolve: (payload: T) => void
@@ -86,7 +96,7 @@ interface ActiveGameInfo {
   promise?: Promise<any>
   /**
    * Which launch of this game its current process is, counting from 1. A game is launched again,
-   * once, when its first process crashes on an unfinished import table (see
+   * once, when its first process crashes before connecting to the app (see
    * {@link shouldRelaunchAfterExit}).
    */
   launchAttempt: number
@@ -357,10 +367,11 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
           if (battleNetFailure) {
             this.emit('battleNetLaunchFailed', gameId, battleNetFailure)
           }
+          const launchedAt = Date.now()
           const exited = (async () => {
             try {
               const code = await proc.waitForExit()
-              this.handleGameExit(gameId, code)
+              this.handleGameExit(gameId, code, Date.now() - launchedAt)
             } catch (err) {
               this.handleGameExitWaitError(gameId, err as Error)
             } finally {
@@ -1144,23 +1155,35 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     game.replayRejectedCode = code
   }
 
-  handleGameExit(id: string, exitCode: number) {
+  /** `ranForMs` is how long the process lived, when known. */
+  handleGameExit(id: string, exitCode: number, ranForMs?: number) {
     const game = this.gameFor(id)
     if (!game) {
       return
     }
 
-    log.verbose(`Game ${id} exited with code 0x${exitCode.toString(16)}`)
+    const hexCode = exitCode.toString(16)
+    log.verbose(
+      `Game ${id} exited with code 0x${hexCode}` +
+        (ranForMs !== undefined ? ` after ${Math.round(ranForMs)} ms` : ''),
+    )
     if (isCrashExitCode(exitCode)) {
-      logCrashDumpPresence().catch(err => {
+      logCrashEvidence(ranForMs).catch(err => {
         log.warning(`Error checking for a crash dump: ${getErrorStack(err)}`)
       })
     }
 
     if (shouldRelaunchAfterExit(exitCode, game.launchAttempt, game.status?.state)) {
-      log.warning(
-        `Game ${id} crashed on an unfinished import table before its init, launching it again`,
-      )
+      if (exitCode >>> 0 === UNFINISHED_IMPORT_TABLE_EXIT_CODE) {
+        log.warning(
+          `Game ${id} crashed on an unfinished import table before its init, launching it again`,
+        )
+      } else {
+        log.warning(
+          `Game ${id} exited with crash code 0x${(exitCode >>> 0).toString(16)} before ` +
+            `connecting, launching it again`,
+        )
+      }
       this.relaunchGameProcess(game)
       return
     }
@@ -1477,10 +1500,56 @@ async function doLaunch(
 }
 
 /**
- * Records whether the game DLL managed to leave a crash dump for a crash that just ended the
- * process, so bug reports without a dump say whether one was ever written.
+ * Records what evidence a crash that just ended the game process left. When the game DLL left no
+ * crash dump, Windows' own record of the fault is copied into the log, since third-party code can
+ * kill the process in a way its crash handler never sees.
  */
-async function logCrashDumpPresence(): Promise<void> {
+async function logCrashEvidence(ranForMs: number | undefined): Promise<void> {
+  const foundDump = await logCrashDumpPresence()
+  if (foundDump || (await isRunningUnderWine())) {
+    return
+  }
+  await logWindowsCrashEvents(Math.max(ranForMs ?? 0, 0) + CRASH_EVENT_LOOKBACK_PADDING_MS)
+}
+
+/**
+ * Logs the Application Error entries Windows recorded for the game executable within the last
+ * `sinceMs`. Windows writes the entry a moment after the crash, so an empty result is retried once.
+ */
+async function logWindowsCrashEvents(sinceMs: number): Promise<void> {
+  try {
+    let events = await findRecentGameCrashEvents(sinceMs)
+    if (events.length === 0) {
+      await new Promise(resolve => setTimeout(resolve, CRASH_EVENT_RETRY_DELAY_MS))
+      events = await findRecentGameCrashEvents(sinceMs + CRASH_EVENT_RETRY_DELAY_MS)
+    }
+    if (events.length === 0) {
+      log.verbose('Windows recorded no application error for StarCraft.exe')
+      return
+    }
+    for (const event of events) {
+      log.warning(
+        `Windows recorded StarCraft.exe faulting in ${event.moduleName} at offset ` +
+          `${withHexPrefix(event.faultOffset)} with exception ` +
+          `${withHexPrefix(event.exceptionCode)} at ${event.timeCreated} ` +
+          `(module path: ${event.modulePath ?? 'unknown'})`,
+      )
+    }
+  } catch (err) {
+    log.warning(`Error reading the Windows application error log: ${getErrorStack(err)}`)
+  }
+}
+
+function withHexPrefix(value: string): string {
+  return /^0x/i.test(value) ? value : `0x${value}`
+}
+
+/**
+ * Records whether the game DLL managed to leave a crash dump for a crash that just ended the
+ * process, so bug reports without a dump say whether one was ever written. Returns whether a fresh,
+ * non-empty dump was found.
+ */
+async function logCrashDumpPresence(): Promise<boolean> {
   const dumpPath = path.join(app.getPath('userData'), 'logs', 'latest_crash.dmp')
   let stats
   try {
@@ -1488,7 +1557,7 @@ async function logCrashDumpPresence(): Promise<void> {
   } catch (err) {
     if ((err as any)?.code === 'ENOENT') {
       log.warning('Game exited with a crash code but no crash dump was written')
-      return
+      return false
     }
     throw err
   }
@@ -1499,9 +1568,11 @@ async function logCrashDumpPresence(): Promise<void> {
       `Game exited with a crash code but the only crash dump is ${Math.round(ageMs / 1000)}s ` +
         `old (${stats.size} bytes)`,
     )
+    return false
   } else if (stats.size === 0) {
     log.warning('Game exited with a crash code and the crash dump is empty')
-  } else {
-    log.verbose(`Crash dump written (${stats.size} bytes)`)
+    return false
   }
+  log.verbose(`Crash dump written (${stats.size} bytes)`)
+  return true
 }

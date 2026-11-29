@@ -44,6 +44,8 @@ vi.mock('../settings', () => ({
   ScrSettingsManager: class {},
 }))
 vi.mock('./map-store', () => ({ MapStore: class {} }))
+vi.mock('../wine', () => ({ isRunningUnderWine: async () => false }))
+vi.mock('./windows-crash-events', () => ({ findRecentGameCrashEvents: async () => [] }))
 vi.mock('./check-starcraft-path', () => ({
   checkStarcraftPath: vi.fn(() => new Promise(() => {})),
 }))
@@ -335,7 +337,7 @@ describe('ActiveGameManager game setup', () => {
   })
 })
 
-describe('ActiveGameManager relaunch after an unfinished import table', () => {
+describe('ActiveGameManager relaunch after a crash before connecting', () => {
   let commands: Array<[string, string, ...any[]]>
   let statuses: Array<{ id: string; state: string; extra?: unknown }>
 
@@ -358,6 +360,17 @@ describe('ActiveGameManager relaunch after an unfinished import table', () => {
 
     expect(statuses).toEqual([])
     expect(commands).toEqual([])
+    expect(manager.getStatus()).toMatchObject({ id: 'game-1', state: 'launching' })
+  })
+
+  it('keeps the game launching when its first process dies with an access violation', () => {
+    const manager = watch(makeManager())
+    manager.setGameConfig(configFor('game-1'))
+    statuses.length = 0
+
+    manager.handleGameExit('game-1', 0xc0000005, 300)
+
+    expect(statuses).toEqual([])
     expect(manager.getStatus()).toMatchObject({ id: 'game-1', state: 'launching' })
   })
 
@@ -424,6 +437,17 @@ describe('ActiveGameManager relaunch after an unfinished import table', () => {
       clientPrivateKey: expect.any(String),
     })
     expect(manager.getStatus()?.state).toBe('configuring')
+  })
+
+  it('does not relaunch a game whose process had connected and then crashed', async () => {
+    const manager = watch(makeConnectableManager())
+    manager.setGameConfig(configFor('game-1'))
+    await manager.handleGameConnected('game-1')
+
+    manager.handleGameExit('game-1', 0xc0000005)
+
+    expect(statuses.at(-1)).toMatchObject({ id: 'game-1', state: 'error' })
+    expect(manager.getStatus()).toBeNull()
   })
 
   it('does not relaunch a game whose process had connected', async () => {
