@@ -422,28 +422,7 @@ impl ModuleFilter {
     }
 
     fn for_this_process() -> ModuleFilter {
-        let windows_dir = windows_directory();
-        let mut dirs = Vec::new();
-        if let Some(windows_dir) = &windows_dir {
-            for subdirectory in ["System32", "SysWOW64", "WinSxS"] {
-                dirs.push(format!("{windows_dir}\\{subdirectory}"));
-            }
-        }
-        dirs.extend(system_directory());
-        let parent_of = |handle| {
-            module_name(handle).and_then(|path| {
-                Path::new(&path)
-                    .parent()
-                    .map(|p| p.to_string_lossy().into())
-            })
-        };
-        // The executable's directory is StarCraft's install; this DLL's is the app's.
-        dirs.extend(parent_of(null_mut()));
-        let self_handle = crate::SELF_HANDLE.load(std::sync::atomic::Ordering::Relaxed);
-        if self_handle != 0 {
-            dirs.extend(parent_of(self_handle as *mut _));
-        }
-        ModuleFilter::new(dirs)
+        ModuleFilter::new(expected_module_directories())
     }
 
     fn excludes(&self, module_path: &str) -> bool {
@@ -457,6 +436,32 @@ impl ModuleFilter {
 fn normalize_path(path: &str) -> String {
     let path = path.strip_prefix(r"\\?\").unwrap_or(path);
     path.replace('/', "\\").to_lowercase()
+}
+
+/// The directories whose modules are expected to be in the process: Windows' own, StarCraft's, and
+/// this DLL's. As the system reports them, so neither lowercased nor ending in a backslash.
+pub fn expected_module_directories() -> Vec<String> {
+    let mut dirs = Vec::new();
+    if let Some(windows_dir) = windows_directory() {
+        for subdirectory in ["System32", "SysWOW64", "WinSxS"] {
+            dirs.push(format!("{windows_dir}\\{subdirectory}"));
+        }
+    }
+    dirs.extend(system_directory());
+    let parent_of = |handle| {
+        module_name(handle).and_then(|path| {
+            Path::new(&path)
+                .parent()
+                .map(|p| p.to_string_lossy().into())
+        })
+    };
+    // The executable's directory is StarCraft's install; this DLL's is the app's.
+    dirs.extend(parent_of(null_mut()));
+    let self_handle = crate::SELF_HANDLE.load(std::sync::atomic::Ordering::Relaxed);
+    if self_handle != 0 {
+        dirs.extend(parent_of(self_handle as *mut _));
+    }
+    dirs
 }
 
 fn windows_directory() -> Option<String> {

@@ -358,6 +358,19 @@ impl<const N: usize> StackBuf<N> {
     fn as_bytes(&self) -> &[u8] {
         &self.buf[..self.len]
     }
+
+    /// Ends the text with a newline, replacing the last byte when the buffer is full, so a line
+    /// that was cut off still ends where the next one starts.
+    fn end_line(&mut self) {
+        if N == 0 {
+            return;
+        }
+        if self.len == N {
+            self.len -= 1;
+        }
+        self.buf[self.len] = b'\n';
+        self.len += 1;
+    }
 }
 
 impl<const N: usize> fmt::Write for StackBuf<N> {
@@ -373,14 +386,24 @@ impl<const N: usize> fmt::Write for StackBuf<N> {
 /// Writes one `[CRASH] ...` line to the log file without touching the logger or the heap.
 /// Integer/`&str` arguments only; anything whose `Display` allocates defeats the purpose.
 fn breadcrumb(args: fmt::Arguments<'_>) {
+    write_line_now("[CRASH] ", args);
+}
+
+/// Writes one `<tag><args>` line straight to the log file, on the calling thread and before
+/// returning, without the logger, the heap, a lock or thread-locals. The line is in the file even
+/// if the process is ended right after, which a line handed to the logger isn't. It carries no
+/// timestamp and can land ahead of lines the logger has yet to write.
+///
+/// The same limits on `args` as for [`breadcrumb`] apply. The line is cut off at 512 bytes.
+pub fn write_line_now(tag: &str, args: fmt::Arguments<'_>) {
     let handle = BREADCRUMB_FILE.load(Ordering::Acquire);
     if handle == 0 {
         return;
     }
     let mut buf = StackBuf::<512>::new();
-    let _ = buf.write_str("[CRASH] ");
+    let _ = buf.write_str(tag);
     let _ = buf.write_fmt(args);
-    let _ = buf.write_str("\n");
+    buf.end_line();
     unsafe {
         let mut written = 0u32;
         WriteFile(
