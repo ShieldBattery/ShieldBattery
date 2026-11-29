@@ -39,17 +39,14 @@ const MELEE_COMPATIBLE_ACTIONS: ReadonlySet<string> = new Set([
   'SetDeaths',
 ])
 
-const MIB = 1024 * 1024
 /**
  * The resource limits the server reads uploaded maps with (`parse_limits` in server-rs): broodmap's
- * defaults, with room for the largest CHK seen in a real map. Every broodmap call that parses a map
- * file passes these, so a file that's readable in one place is readable in all of them.
+ * defaults, with the file size capped at the largest map file ShieldBattery accepts. Every broodmap
+ * call that parses a map file passes these, so a file that's readable in one place is readable in
+ * all of them.
  */
 export const MAP_LIMIT_OPTIONS = JSON.stringify({
   maxMapBytes: MAX_MAP_FILE_SIZE_BYTES,
-  maxMpqFileBytes: 256 * MIB,
-  maxChkBytes: 256 * MIB,
-  maxMergedChunkBytes: 256 * MIB,
 } satisfies MapLimitOptions)
 
 /**
