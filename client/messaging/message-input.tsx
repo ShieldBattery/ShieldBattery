@@ -487,6 +487,7 @@ export function MessageInput({
     // The rows first offered and the refined ones that replace them can arrive in either order
     // when both load asynchronously; once the refined ones are in, the first ones are stale.
     let applied: 'none' | 'first' | 'refined' = 'none'
+    let offered: ReadonlyArray<TypeaheadSuggestion> | undefined
     const apply = (suggestions: ReadonlyArray<TypeaheadSuggestion>, refined: boolean) => {
       if (latestRequestRef.current !== requestId) {
         // A later caret position superseded this one
@@ -498,13 +499,28 @@ export function MessageInput({
       const replacing = applied !== 'none'
       applied = refined ? 'refined' : 'first'
 
-      // Refined rows replace ones already on offer for this same match, so the row the user moved
-      // to stays active rather than being reset.
-      if (!replacing && provider.id !== typeahead?.provider.id) {
+      if (replacing) {
+        // The rows on screen are still the ones this request applied first (a later request would
+        // have been rejected above). Refined rows are re-ranked, so rows can appear above the one
+        // the user moved to: that row stays active by key rather than by index. An untouched top
+        // row stays the top row, so the default keeps tracking the best match.
+        const previous = offered
+        setActiveIndex(prev => {
+          if (prev === 0 || !previous) {
+            return 0
+          }
+          const key = previous[Math.min(prev, previous.length - 1)]?.key
+          const index = suggestions.findIndex(s => s.key === key)
+          return index === -1 ? 0 : index
+        })
+      } else if (provider.id !== typeahead?.provider.id) {
         // A different kind of palette starts at its first row rather than wherever the last one
         // was left. A provider can change without the palette closing in between, e.g. backspacing
         // out of a command's argument and back into its name.
         setActiveIndex(0)
+      }
+      if (!refined) {
+        offered = suggestions
       }
       setTypeahead({
         provider,

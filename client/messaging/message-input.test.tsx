@@ -374,6 +374,56 @@ describe('client/messaging/message-input', () => {
     expect(options()[0].textContent).toContain('fast')
   })
 
+  describe('refined rows replacing the first ones', () => {
+    /** Offers `first` at once and `refined` once `deliverRefined` is called. */
+    function offerRefinable(first: TypeaheadSuggestion[]) {
+      let deliverRefined: (rows: ReadonlyArray<TypeaheadSuggestion>) => void = () => {}
+      const refined = new Promise<ReadonlyArray<TypeaheadSuggestion>>(resolve => {
+        deliverRefined = resolve
+      })
+      claimLastWord(() => ({ suggestions: first, refined }))
+      return (rows: TypeaheadSuggestion[]) =>
+        act(async () => {
+          deliverRefined(rows)
+        })
+    }
+
+    test('a row the user moved to stays active when rows are ranked above it', async () => {
+      const { textarea, type, press } = renderInput()
+      const deliver = offerRefinable([row('bobby'), row('xbob')])
+
+      type('bob')
+      press('ArrowDown')
+      await deliver([row('bob', true), row('bobby'), row('xbob'), row('bobcat')])
+      press('Tab')
+
+      expect(textarea.value).toBe('xbob ')
+    })
+
+    test('the untouched top row follows the best match in the refined rows', async () => {
+      const { textarea, type, press } = renderInput()
+      const deliver = offerRefinable([row('bobby'), row('xbob')])
+
+      type('bob')
+      await deliver([row('bob', true), row('bobby'), row('xbob'), row('bobcat')])
+      press('Tab')
+
+      expect(textarea.value).toBe('bob ')
+    })
+
+    test('the top row is active again when the row the user moved to is gone', async () => {
+      const { textarea, type, press } = renderInput()
+      const deliver = offerRefinable([row('bobby'), row('xbob')])
+
+      type('bob')
+      press('ArrowDown')
+      await deliver([row('bob', true), row('bobby')])
+      press('Tab')
+
+      expect(textarea.value).toBe('bob ')
+    })
+  })
+
   test('the reply command locks the target it names as soon as it is typed', () => {
     const { textarea, type, chipText } = renderInput()
     reply.target = { id: makeSbUserId(2), name: 'tec27' }
