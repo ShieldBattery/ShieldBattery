@@ -2676,6 +2676,11 @@
         "onlyShortBody": "이 폴더의 리플레이는 모두 2분 미만입니다. 고급 필터에서 표시하도록 설정하세요.",
         "onlyShortTitle": "표시할 리플레이가 없습니다",
         "replayCount_other": "리플레이 {{count}}개",
+        "sort": {
+          "mostReplays": "리플레이 많은순",
+          "nameAscending": "이름순 (A–Z)",
+          "nameDescending": "이름 역순 (Z–A)"
+        },
         "topLevel": "리플레이 폴더"
       },
       "indexingCountLine": "리플레이 인덱싱 중… {{done}}/{{total}}",

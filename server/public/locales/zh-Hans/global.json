@@ -2676,6 +2676,11 @@
         "onlyShortBody": "此文件夹中的录像都短于 2 分钟。请在高级筛选中将其显示出来。",
         "onlyShortTitle": "没有可显示的录像",
         "replayCount_other": "{{count}} 个录像",
+        "sort": {
+          "mostReplays": "录像最多",
+          "nameAscending": "名称（A–Z）",
+          "nameDescending": "名称（Z–A）"
+        },
         "topLevel": "录像文件夹"
       },
       "indexingCountLine": "正在索引录像……{{done}}/{{total}}",

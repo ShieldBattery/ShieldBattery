@@ -2826,6 +2826,11 @@
         "replayCount_few": "{{count}} реплея",
         "replayCount_many": "{{count}} реплеев",
         "replayCount_other": "{{count}} реплея",
+        "sort": {
+          "mostReplays": "Больше реплеев",
+          "nameAscending": "Название (А–Я)",
+          "nameDescending": "Название (Я–А)"
+        },
         "topLevel": "Папки с реплеями"
       },
       "indexingCountLine": "Индексация реплеев… {{done}}/{{total}}",
