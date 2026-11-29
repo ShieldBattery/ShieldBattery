@@ -9,6 +9,14 @@ function makeProcess() {
   return { terminate: vi.fn() }
 }
 
+/** Starts a launch of `gameId` that has produced a process. */
+function launchWithProcess(reaper: GameProcessReaper, gameId: string) {
+  const launchId = reaper.launchStarting(gameId)
+  const process = makeProcess()
+  reaper.processStarted(gameId, launchId, process)
+  return { launchId, process }
+}
+
 describe('GameProcessReaper', () => {
   beforeEach(() => {
     vi.useFakeTimers()
@@ -18,101 +26,156 @@ describe('GameProcessReaper', () => {
     vi.useRealTimers()
   })
 
-  test('ends a process at once when it was told to quit before connecting', () => {
-    const reaper = new GameProcessReaper()
-    const process = makeProcess()
-    reaper.processStarted('game', process)
+  describe('a game told to quit', () => {
+    test('has its process ended at once when that had not connected', () => {
+      const reaper = new GameProcessReaper()
+      const { process } = launchWithProcess(reaper, 'game')
 
-    reaper.quitRequested('game', false)
+      reaper.quitRequested('game', false)
 
-    expect(process.terminate).toHaveBeenCalledTimes(1)
+      expect(process.terminate).toHaveBeenCalledTimes(1)
+    })
+
+    test('gets time to exit on its own when its process had connected', () => {
+      const reaper = new GameProcessReaper()
+      const { process } = launchWithProcess(reaper, 'game')
+
+      reaper.quitRequested('game', true)
+      vi.advanceTimersByTime(QUIT_GRACE_MS - 1)
+      expect(process.terminate).not.toHaveBeenCalled()
+
+      vi.advanceTimersByTime(1)
+      expect(process.terminate).toHaveBeenCalledTimes(1)
+    })
+
+    test('is left alone once its process has exited', () => {
+      const reaper = new GameProcessReaper()
+      const { launchId, process } = launchWithProcess(reaper, 'game')
+
+      reaper.quitRequested('game', true)
+      reaper.launchEnded('game', launchId)
+      vi.advanceTimersByTime(QUIT_GRACE_MS * 2)
+      reaper.quitRequested('game', false)
+
+      expect(process.terminate).not.toHaveBeenCalled()
+    })
+
+    test('does not get more time by being told to quit again', () => {
+      const reaper = new GameProcessReaper()
+      const { process } = launchWithProcess(reaper, 'game')
+
+      reaper.quitRequested('game', true)
+      vi.advanceTimersByTime(QUIT_GRACE_MS - 1)
+      reaper.quitRequested('game', true)
+      vi.advanceTimersByTime(1)
+
+      expect(process.terminate).toHaveBeenCalledTimes(1)
+      vi.advanceTimersByTime(QUIT_GRACE_MS * 2)
+      expect(process.terminate).toHaveBeenCalledTimes(1)
+    })
+
+    test('is ignored when it has no process', () => {
+      const reaper = new GameProcessReaper()
+      reaper.launchStarting('launching')
+
+      expect(() => reaper.quitRequested('unknown', false)).not.toThrow()
+      expect(() => reaper.quitRequested('launching', false)).not.toThrow()
+      expect(() => reaper.quitRequested('launching', true)).not.toThrow()
+    })
+
+    test("doesn't affect another game's process", () => {
+      const reaper = new GameProcessReaper()
+      const quit = launchWithProcess(reaper, 'quit')
+      const other = launchWithProcess(reaper, 'other')
+
+      reaper.quitRequested('quit', false)
+
+      expect(quit.process.terminate).toHaveBeenCalledTimes(1)
+      expect(other.process.terminate).not.toHaveBeenCalled()
+    })
+
+    test('contains a failure to end its process', () => {
+      const reaper = new GameProcessReaper()
+      const launchId = reaper.launchStarting('game')
+      reaper.processStarted('game', launchId, {
+        terminate: () => {
+          throw new Error('TerminateProcess failed')
+        },
+      })
+
+      expect(() => reaper.quitRequested('game', false)).not.toThrow()
+    })
   })
 
-  test('gives a connected process time to exit on its own', () => {
-    const reaper = new GameProcessReaper()
-    const process = makeProcess()
-    reaper.processStarted('game', process)
+  describe('a game launched again', () => {
+    test('has its running process ended before the new launch', () => {
+      const reaper = new GameProcessReaper()
+      const first = launchWithProcess(reaper, 'game')
 
-    reaper.quitRequested('game', true)
-    vi.advanceTimersByTime(QUIT_GRACE_MS - 1)
-    expect(process.terminate).not.toHaveBeenCalled()
+      const secondLaunchId = reaper.launchStarting('game')
 
-    vi.advanceTimersByTime(1)
-    expect(process.terminate).toHaveBeenCalledTimes(1)
+      expect(first.process.terminate).toHaveBeenCalledTimes(1)
+      expect(reaper.isLatestLaunch('game', first.launchId)).toBe(false)
+      expect(reaper.isLatestLaunch('game', secondLaunchId)).toBe(true)
+    })
+
+    test('has an earlier launch ended as soon as that produces its process', () => {
+      const reaper = new GameProcessReaper()
+      const firstLaunchId = reaper.launchStarting('game')
+      const second = launchWithProcess(reaper, 'game')
+
+      const late = makeProcess()
+      reaper.processStarted('game', firstLaunchId, late)
+
+      expect(late.terminate).toHaveBeenCalledTimes(1)
+      expect(second.process.terminate).not.toHaveBeenCalled()
+    })
+
+    test('keeps its new process when the earlier one exits', () => {
+      const reaper = new GameProcessReaper()
+      const first = launchWithProcess(reaper, 'game')
+      const second = launchWithProcess(reaper, 'game')
+
+      reaper.launchEnded('game', first.launchId)
+
+      expect(reaper.isLatestLaunch('game', second.launchId)).toBe(true)
+      reaper.quitRequested('game', false)
+      expect(second.process.terminate).toHaveBeenCalledTimes(1)
+    })
+
+    test("drops the earlier process's wait for a quit, which no longer applies to it", () => {
+      const reaper = new GameProcessReaper()
+      const first = launchWithProcess(reaper, 'game')
+      reaper.quitRequested('game', true)
+
+      const second = launchWithProcess(reaper, 'game')
+      expect(first.process.terminate).toHaveBeenCalledTimes(1)
+      vi.advanceTimersByTime(QUIT_GRACE_MS * 2)
+
+      expect(first.process.terminate).toHaveBeenCalledTimes(1)
+      expect(second.process.terminate).not.toHaveBeenCalled()
+    })
+
+    test('is launched normally after its earlier launch is over', () => {
+      const reaper = new GameProcessReaper()
+      const first = launchWithProcess(reaper, 'game')
+      reaper.launchEnded('game', first.launchId)
+
+      const second = launchWithProcess(reaper, 'game')
+
+      expect(first.process.terminate).not.toHaveBeenCalled()
+      expect(second.process.terminate).not.toHaveBeenCalled()
+      expect(reaper.isLatestLaunch('game', second.launchId)).toBe(true)
+    })
   })
 
-  test('leaves a process alone once it has exited', () => {
+  test('a launch that is over is no longer the latest of its game', () => {
     const reaper = new GameProcessReaper()
-    const process = makeProcess()
-    reaper.processStarted('game', process)
+    const launchId = reaper.launchStarting('game')
+    expect(reaper.isLatestLaunch('game', launchId)).toBe(true)
 
-    reaper.quitRequested('game', true)
-    reaper.processExited('game', process)
-    vi.advanceTimersByTime(QUIT_GRACE_MS * 2)
-    reaper.quitRequested('game', false)
+    reaper.launchEnded('game', launchId)
 
-    expect(process.terminate).not.toHaveBeenCalled()
-  })
-
-  test('does not restart the wait when a connected process is told to quit again', () => {
-    const reaper = new GameProcessReaper()
-    const process = makeProcess()
-    reaper.processStarted('game', process)
-
-    reaper.quitRequested('game', true)
-    vi.advanceTimersByTime(QUIT_GRACE_MS - 1)
-    reaper.quitRequested('game', true)
-    vi.advanceTimersByTime(1)
-
-    expect(process.terminate).toHaveBeenCalledTimes(1)
-    vi.advanceTimersByTime(QUIT_GRACE_MS * 2)
-    expect(process.terminate).toHaveBeenCalledTimes(1)
-  })
-
-  test('ignores a quit for a game with no running process', () => {
-    const reaper = new GameProcessReaper()
-
-    expect(() => reaper.quitRequested('game', false)).not.toThrow()
-    expect(() => reaper.quitRequested('game', true)).not.toThrow()
-  })
-
-  test("ends only the quit game's process", () => {
-    const reaper = new GameProcessReaper()
-    const quit = makeProcess()
-    const other = makeProcess()
-    reaper.processStarted('quit', quit)
-    reaper.processStarted('other', other)
-
-    reaper.quitRequested('quit', false)
-
-    expect(quit.terminate).toHaveBeenCalledTimes(1)
-    expect(other.terminate).not.toHaveBeenCalled()
-  })
-
-  test("a launch of the same game again takes over the game's registration", () => {
-    const reaper = new GameProcessReaper()
-    const first = makeProcess()
-    const second = makeProcess()
-    reaper.processStarted('game', first)
-    reaper.processStarted('game', second)
-
-    // The first process exiting late must not unregister the second.
-    reaper.processExited('game', first)
-    reaper.quitRequested('game', false)
-
-    expect(first.terminate).not.toHaveBeenCalled()
-    expect(second.terminate).toHaveBeenCalledTimes(1)
-  })
-
-  test('a failure to end a process is contained', () => {
-    const reaper = new GameProcessReaper()
-    const process = {
-      terminate: vi.fn(() => {
-        throw new Error('TerminateProcess failed')
-      }),
-    }
-    reaper.processStarted('game', process)
-
-    expect(() => reaper.quitRequested('game', false)).not.toThrow()
+    expect(reaper.isLatestLaunch('game', launchId)).toBe(false)
   })
 })

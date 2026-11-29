@@ -374,6 +374,11 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     if (attempt > 1) {
       log.warning(`Launching game ${gameId} again, as attempt ${attempt}`)
     }
+    // A game runs in one process: this ends an earlier process of the same game that is still
+    // around, since commands and status are addressed by game ID and can't tell two apart. What
+    // that earlier launch goes on to report (its process exiting, or failing to start) is not
+    // about the game any more.
+    const launchId = this.processReaper.launchStarting(gameId)
     this.emit('gameProcessLaunching', gameId)
     return doLaunch(gameId, attempt, this.serverPort, this.localSettings, this.scrSettings, () =>
       this.waitForRunningGamesToExit(),
@@ -384,7 +389,7 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
             this.emit('battleNetLaunchFailed', gameId, battleNetFailure)
           }
           const launchedAt = Date.now()
-          this.processReaper.processStarted(gameId, proc)
+          this.processReaper.processStarted(gameId, launchId, proc)
           if (!this.gameFor(gameId)) {
             // The game was quit while its process was still being launched, so nothing was
             // running yet to tell.
@@ -393,11 +398,18 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
           const exited = (async () => {
             try {
               const code = await proc.waitForExit()
-              this.handleGameExit(gameId, code, Date.now() - launchedAt)
+              if (this.processReaper.isLatestLaunch(gameId, launchId)) {
+                this.handleGameExit(gameId, code, Date.now() - launchedAt)
+              } else {
+                log.verbose(
+                  `An earlier process of game ${gameId} exited with code 0x${code.toString(16)} ` +
+                    `after the game was launched again`,
+                )
+              }
             } catch (err) {
               this.handleGameExitWaitError(gameId, err as Error)
             } finally {
-              this.processReaper.processExited(gameId, proc)
+              this.processReaper.launchEnded(gameId, launchId)
               releaseGpuPreference()
               noteStarCraftExited()
             }
@@ -409,7 +421,18 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
             this.runningGameExits.delete(exited)
           }
         },
-        err => this.handleGameLaunchError(gameId, err),
+        err => {
+          const superseded = !this.processReaper.isLatestLaunch(gameId, launchId)
+          this.processReaper.launchEnded(gameId, launchId)
+          if (superseded) {
+            log.warning(
+              `An earlier launch of game ${gameId} failed after the game was launched again: ` +
+                getErrorStack(err),
+            )
+          } else {
+            this.handleGameLaunchError(gameId, err)
+          }
+        },
       )
       .finally(() => this.emit('gameProcessEnded', gameId))
   }
