@@ -237,9 +237,8 @@ jobs:
         run: |
           npm install -g @khanacademy/format-claude-stream
           FILE="${{ steps.claude-review.outputs.execution_file }}"
-          # execution_file may be a JSON array or already JSONL; normalize to JSONL
-          if jq -e 'type == "array"' "$FILE" >/dev/null 2>&1; then
-            jq -c '.[]' "$FILE" | format-claude-stream
-          else
-            format-claude-stream < "$FILE"
-          fi
+          # execution_file may be a JSON array or already JSONL; normalize to JSONL. The output is
+          # ASCII-escaped because the formatter's line reader breaks lines at U+2028 and U+2029,
+          # which JSON allows raw inside a string: a transcript holding one would be cut mid-message
+          # and fail to parse.
+          jq -c --ascii-output 'if type == "array" then .[] else . end' "$FILE" | format-claude-stream
