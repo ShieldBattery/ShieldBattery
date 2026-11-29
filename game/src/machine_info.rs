@@ -15,6 +15,7 @@ use std::mem;
 use std::path::Path;
 use std::ptr::{null, null_mut};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use parking_lot::Mutex;
 use winapi::Interface;
@@ -49,6 +50,10 @@ use std::arch::x86_64::__cpuid;
 
 /// More adapters than any real machine has; bounds the enumeration loop.
 const MAX_ADAPTERS: u32 = 32;
+/// How long listing the GPUs waits for the game to make its first DXGI factory, when the DLL may
+/// make none before it (see [`crate::dxgi::game_goes_first`]). The game makes one while starting
+/// up, well within this.
+const GAME_FACTORY_WAIT: Duration = Duration::from_secs(30);
 
 /// Third-party modules seen by the first listing, keyed by lowercased file name. `None` until the
 /// first listing has been taken.
@@ -88,6 +93,16 @@ pub fn log_modules_loaded_since_startup() {
 fn log_system() {
     info!("Machine: {}", describe_windows(system_version()));
     info!("Machine: {}", describe_cpu_and_memory());
+    // When the game has to make the first DXGI factory, the GPUs can't be listed until it has, so
+    // they're logged on a thread of their own rather than holding up the module listing.
+    if crate::dxgi::game_goes_first() {
+        crate::async_handle().spawn_blocking(log_gpus_and_monitors);
+    } else {
+        log_gpus_and_monitors();
+    }
+}
+
+fn log_gpus_and_monitors() {
     let gpus = log_gpus();
     log_monitors(&gpus);
 }
@@ -274,6 +289,21 @@ fn format_driver_version(packed: i64) -> String {
 /// Logs each GPU DXGI lists, and returns their names by adapter LUID.
 fn log_gpus() -> Vec<(LUID, String)> {
     let mut names = Vec::new();
+    match crate::dxgi::wait_for_game_factory(GAME_FACTORY_WAIT) {
+        Ok(()) => (),
+        Err(crate::dxgi::HeldBack::GameMadeNone) => {
+            info!(
+                "Machine: GPUs unknown, the game neither made a DXGI factory nor drew a frame \
+                 within {} s",
+                GAME_FACTORY_WAIT.as_secs()
+            );
+            return names;
+        }
+        Err(crate::dxgi::HeldBack::GameFailed) => {
+            info!("Machine: GPUs unknown, the game's own DXGI factory creation failed");
+            return names;
+        }
+    }
     unsafe {
         let Some(factory) = crate::dxgi::create_factory1() else {
             info!("Machine: GPUs unknown, no DXGI factory");

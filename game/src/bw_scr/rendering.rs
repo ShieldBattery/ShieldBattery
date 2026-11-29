@@ -251,6 +251,7 @@ impl BwScr {
                     // nothing about the player's settings.
                     let mut engine_setting_changes = Vec::new();
                     if second_draw == 0 {
+                        crate::dxgi::game_drew_frame();
                         self.last_overlay_hd_value.store(is_hd, Ordering::Relaxed);
                         if game_started {
                             engine_setting_changes = self.follow_engine_settings();

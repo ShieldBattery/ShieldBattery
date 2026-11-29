@@ -93,9 +93,32 @@ type Create = unsafe extern "system" fn(
 ) -> HRESULT;
 
 /// Starts watching for the swap chain SC:R makes. Called while the DLL patches the game, before
-/// SC:R sets up its renderer.
+/// SC:R sets up its renderer. When the game makes the first DXGI factory itself (see
+/// [`crate::dxgi::game_goes_first`]), the methods are replaced on that factory's table instead, by
+/// [`track_swap_chains_from`].
 pub fn install() {
+    if crate::dxgi::game_goes_first() {
+        return;
+    }
     INSTALLED.get_or_init(|| unsafe { replace_creation_methods() });
+}
+
+/// Starts watching for the swap chain SC:R makes from `factory`, a DXGI factory the game made.
+/// The game's factories share the table the first one's methods are replaced on, so later calls
+/// leave the table alone, along with anything another program put in it since.
+pub unsafe fn track_swap_chains_from(factory: *mut IUnknown) {
+    INSTALLED.get_or_init(|| unsafe {
+        let mut dxgi_factory = null_mut();
+        if (*factory).QueryInterface(&IDXGIFactory::uuidof(), &mut dxgi_factory) < 0
+            || dxgi_factory.is_null()
+        {
+            warn!("Frame statistics: the game's DXGI factory has no swap chain creation methods");
+            return;
+        }
+        let dxgi_factory = dxgi_factory as *mut IDXGIFactory;
+        replace_methods_of(dxgi_factory);
+        (*dxgi_factory).Release();
+    });
 }
 
 unsafe fn replace_creation_methods() {
@@ -104,9 +127,17 @@ unsafe fn replace_creation_methods() {
             warn!("Frame statistics: no DXGI factory, not tracking when frames are shown");
             return;
         };
-        let vtable = (*factory).lpVtbl as *mut winapi::shared::dxgi::IDXGIFactory1Vtbl;
+        replace_methods_of(factory as *mut IDXGIFactory);
+        (*factory).Release();
+    }
+}
+
+/// Replaces the swap chain creation methods on `factory`'s method table.
+unsafe fn replace_methods_of(factory: *mut IDXGIFactory) {
+    unsafe {
+        let vtable = (*factory).lpVtbl as *mut winapi::shared::dxgi::IDXGIFactoryVtbl;
         replace(
-            (&raw mut (*vtable).parent.CreateSwapChain).cast(),
+            (&raw mut (*vtable).CreateSwapChain).cast(),
             create_swap_chain as Create as usize,
             &CREATE,
         );
@@ -123,7 +154,6 @@ unsafe fn replace_creation_methods() {
             );
             (*factory2).Release();
         }
-        (*factory).Release();
     }
 }
 

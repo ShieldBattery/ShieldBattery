@@ -111,8 +111,11 @@ fn measure(window: HWND, fallback: Duration, fit: &Mutex<Option<Fit>>) {
     loop {
         *fit.lock() = None;
         let monitor = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) };
+        // No factory while the game has yet to make its own isn't worth a warning; the output is
+        // looked for again until there is one.
+        let waiting_for_game = crate::dxgi::waiting_for_game_factory();
         let Some((output, device, refresh)) = (unsafe { output_for_monitor(monitor) }) else {
-            if !warned {
+            if !warned && !waiting_for_game {
                 warn!("Vertical blank clock: no DXGI output for the game's monitor");
                 warned = true;
             }

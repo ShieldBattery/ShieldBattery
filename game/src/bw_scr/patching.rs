@@ -26,8 +26,9 @@ use crate::windows;
 
 use super::{
     BwScr, ChatInjection, SNP_INITIALIZED, chat, check_documents_starcraft_path_accessibility,
-    connect_hook, copy_file_hook, create_event_hook, create_file_hook, dialog_hook, file_hook,
-    game, get_file_attributes_hook, get_system_time_precise_as_file_time_hook, load_snp_list_hook,
+    connect_hook, copy_file_hook, create_dxgi_factory_hook, create_dxgi_factory1_hook,
+    create_dxgi_factory2_hook, create_event_hook, create_file_hook, dialog_hook, file_hook, game,
+    get_file_attributes_hook, get_system_time_precise_as_file_time_hook, load_snp_list_hook,
     log_time, native_sync_disabled, rollback_resimulating, rollback_step, scr, sdf_cache,
     sh_get_folder_path_w_hook, shell_execute_hook, step_game_logic_hook, tick_gates,
 };
@@ -1492,6 +1493,9 @@ impl BwScr {
             hook_winapi_exports!(&mut active_patcher, "ws2_32",
                 "connect", WsConnect, connect_hook;
             );
+            if crate::dxgi::game_goes_first() {
+                hook_game_dxgi_factory_creation(&mut active_patcher);
+            }
 
             // SCR wants to update gamepad state every frame, but in the end it
             // won't do any with it anyway. The query isn't completely free,
@@ -1509,6 +1513,64 @@ impl BwScr {
             }
             crate::forge::init_hooks_scr(&mut active_patcher);
             debug!("Patched.");
+        }
+    }
+}
+
+/// Hooks DXGI's factory creation exports, which the game makes its factories with, so the DLL
+/// learns when the game has made one (see [`crate::dxgi::game_goes_first`]).
+///
+/// DXGI is one of this DLL's own imports, so it's loaded by the time the game is patched. If it
+/// somehow isn't, nothing is hooked and the DLL never makes a factory of its own. Exports that
+/// lead to the same function (identical ones folded together) are hooked once, under the first
+/// name, since a function entry takes only one hook.
+unsafe fn hook_game_dxgi_factory_creation(patcher: &mut whack::Patcher) {
+    use super::hooks::{DxgiCreateFactory, DxgiCreateFactory1, DxgiCreateFactory2};
+    unsafe {
+        let lib = match windows::module_handle("dxgi") {
+            Some(_) => windows::load_library("dxgi"),
+            None => Err(std::io::ErrorKind::NotFound.into()),
+        };
+        let lib = match lib {
+            Ok(lib) => lib,
+            Err(e) => {
+                warn!(
+                    "DXGI isn't loaded ({e}), so the game's DXGI factory creation can't be \
+                     watched; the DLL will make no DXGI factory of its own"
+                );
+                return;
+            }
+        };
+        let mut hooked = Vec::new();
+        let mut not_hooked_yet = |name: &str| match crate::hook_macro::hook_proc_address(&lib, name)
+        {
+            Ok(address) if hooked.contains(&address) => {
+                debug!("DXGI's {name} is the same function as one already hooked");
+                false
+            }
+            Ok(address) => {
+                hooked.push(address);
+                true
+            }
+            Err(_) => {
+                info!("DXGI has no {name} to hook");
+                false
+            }
+        };
+        if not_hooked_yet("CreateDXGIFactory1") {
+            hook_winapi_exports!(patcher, "dxgi",
+                "CreateDXGIFactory1", DxgiCreateFactory1, create_dxgi_factory1_hook;
+            );
+        }
+        if not_hooked_yet("CreateDXGIFactory2") {
+            hook_winapi_exports!(patcher, "dxgi",
+                "CreateDXGIFactory2", DxgiCreateFactory2, create_dxgi_factory2_hook;
+            );
+        }
+        if not_hooked_yet("CreateDXGIFactory") {
+            hook_winapi_exports!(patcher, "dxgi",
+                "CreateDXGIFactory", DxgiCreateFactory, create_dxgi_factory_hook;
+            );
         }
     }
 }

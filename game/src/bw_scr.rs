@@ -17,8 +17,10 @@ use overlay_ui::options::SettingChange;
 use overlay_ui::shell::PauseControl;
 use parking_lot::{Mutex, RwLock};
 use smallvec::SmallVec;
+use winapi::shared::guiddef::GUID;
 use winapi::shared::minwindef::FILETIME;
 use winapi::shared::windef::HWND;
+use winapi::shared::winerror::HRESULT;
 use winapi::shared::ws2def::SOCKADDR;
 use winapi::um::errhandlingapi::{GetLastError, SetLastError};
 use winapi::um::fileapi::INVALID_FILE_ATTRIBUTES;
@@ -6149,6 +6151,33 @@ fn connect_hook(
     }
 }
 
+fn create_dxgi_factory_hook(
+    riid: *const GUID,
+    factory: *mut *mut c_void,
+    orig: unsafe extern "C" fn(*const GUID, *mut *mut c_void) -> HRESULT,
+) -> HRESULT {
+    unsafe { crate::dxgi::game_creation("CreateDXGIFactory", factory, || orig(riid, factory)) }
+}
+
+fn create_dxgi_factory1_hook(
+    riid: *const GUID,
+    factory: *mut *mut c_void,
+    orig: unsafe extern "C" fn(*const GUID, *mut *mut c_void) -> HRESULT,
+) -> HRESULT {
+    unsafe { crate::dxgi::game_creation("CreateDXGIFactory1", factory, || orig(riid, factory)) }
+}
+
+fn create_dxgi_factory2_hook(
+    flags: u32,
+    riid: *const GUID,
+    factory: *mut *mut c_void,
+    orig: unsafe extern "C" fn(u32, *const GUID, *mut *mut c_void) -> HRESULT,
+) -> HRESULT {
+    unsafe {
+        crate::dxgi::game_creation("CreateDXGIFactory2", factory, || orig(flags, riid, factory))
+    }
+}
+
 fn copy_file_hook(
     src_name: *const u16,
     dest_name: *const u16,
@@ -6468,7 +6497,9 @@ unsafe extern "system" fn snp_load_bind(snp_index: u32, funcs: *mut *const SnpFu
 #[allow(bad_style)]
 mod hooks {
     use libc::c_void;
+    use winapi::shared::guiddef::GUID;
     use winapi::shared::minwindef::FILETIME;
+    use winapi::shared::winerror::HRESULT;
     use winapi::shared::ws2def::SOCKADDR;
 
     use crate::bw;
@@ -6654,6 +6685,10 @@ mod hooks {
             i32,
         ) -> *mut c_void;
         !0 => WsConnect(usize, *const SOCKADDR, i32) -> i32;
+        // DXGI's factory creation exports: (flags for the last,) interface id, out factory.
+        !0 => DxgiCreateFactory(*const GUID, *mut *mut c_void) -> HRESULT;
+        !0 => DxgiCreateFactory1(*const GUID, *mut *mut c_void) -> HRESULT;
+        !0 => DxgiCreateFactory2(u32, *const GUID, *mut *mut c_void) -> HRESULT;
     );
 
     thiscall_hooks!(

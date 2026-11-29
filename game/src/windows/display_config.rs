@@ -123,11 +123,16 @@ pub fn output_adapter(output: &str) -> Option<LUID> {
         .map(|path| path.adapter)
 }
 
-/// DXGI's description of the adapter with `luid`.
+/// DXGI's description of the adapter with `luid`. Only for use once the game has made its swap
+/// chain, which means DXGI works in this process, so it skips `crate::dxgi::create_factory1`'s
+/// checks.
 pub fn adapter_desc(luid: LUID) -> Option<DXGI_ADAPTER_DESC> {
     unsafe {
         let mut factory = null_mut();
-        if CreateDXGIFactory1(&IDXGIFactory1::uuidof(), &mut factory) < 0 || factory.is_null() {
+        let result = crate::dxgi::as_own_creation(|| {
+            CreateDXGIFactory1(&IDXGIFactory1::uuidof(), &mut factory)
+        });
+        if result < 0 || factory.is_null() {
             return None;
         }
         let factory = factory as *mut IDXGIFactory1;

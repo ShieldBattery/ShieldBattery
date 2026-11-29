@@ -65,6 +65,7 @@ use winapi::um::winuser::IsIconic;
 
 use crate::bw_scr::BwScr;
 
+pub use self::present_stats::track_swap_chains_from;
 use self::vblank::{Fit, VblankClock};
 
 const ENV_VAR: &str = "SB_FRAME_PACE";
