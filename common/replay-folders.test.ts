@@ -5,6 +5,8 @@ import {
   isInsideFolder,
   listReplayFolders,
   normalizeFolderPath,
+  ReplayFolderSort,
+  sortReplayFolders,
 } from './replay-folders'
 
 const ROOT = 'C:\\Users\\Me\\Documents\\StarCraft\\Maps\\Replays'
@@ -196,5 +198,49 @@ describe('common/replay-folders/folderSegments', () => {
       { path: 'D:\\y\\replays', name: 'D:\\y\\replays' },
       { path: 'D:\\y\\replays\\sub', name: 'sub' },
     ])
+  })
+})
+
+describe('common/replay-folders/sortReplayFolders', () => {
+  const folders = [
+    { path: `${ROOT}\\b`, name: 'b', replayCount: 5 },
+    { path: `${ROOT}\\10`, name: '10', replayCount: 2 },
+    { path: `${ROOT}\\A`, name: 'A', replayCount: 5 },
+    { path: `${ROOT}\\9`, name: '9', replayCount: 40 },
+  ]
+  const names = (sorted: ReadonlyArray<{ name: string }>) => sorted.map(f => f.name)
+
+  test('name A-Z compares numerically and ignoring case', () => {
+    expect(names(sortReplayFolders(folders, ReplayFolderSort.NameAscending))).toEqual([
+      '9',
+      '10',
+      'A',
+      'b',
+    ])
+  })
+
+  test('name Z-A is the reverse order', () => {
+    expect(names(sortReplayFolders(folders, ReplayFolderSort.NameDescending))).toEqual([
+      'b',
+      'A',
+      '10',
+      '9',
+    ])
+  })
+
+  test('most replays orders by count descending, ties by name A-Z', () => {
+    expect(names(sortReplayFolders(folders, ReplayFolderSort.MostReplays))).toEqual([
+      '9',
+      'A',
+      'b',
+      '10',
+    ])
+  })
+
+  test('returns a new array and leaves the input untouched', () => {
+    const input = [...folders]
+    const sorted = sortReplayFolders(input, ReplayFolderSort.MostReplays)
+    expect(sorted).not.toBe(input)
+    expect(input).toEqual(folders)
   })
 })

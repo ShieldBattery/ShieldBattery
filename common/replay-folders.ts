@@ -40,6 +40,10 @@ export function isInsideFolder(path: string, folder: string): boolean {
   return isKeyInside(folderKey(path), folderKey(folder))
 }
 
+function compareNames(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true })
+}
+
 function lastSegment(folder: string): string {
   return folder.slice(folder.lastIndexOf(SEPARATOR) + 1)
 }
@@ -172,9 +176,38 @@ function childFolders(
     }
   }
 
-  return Array.from(children.values()).sort((a, b) =>
-    a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }),
-  )
+  return Array.from(children.values()).sort((a, b) => compareNames(a.name, b.name))
+}
+
+/** How a list of folders is ordered. */
+export enum ReplayFolderSort {
+  NameAscending = 'nameAscending',
+  NameDescending = 'nameDescending',
+  MostReplays = 'mostReplays',
+}
+
+export const ALL_REPLAY_FOLDER_SORTS: ReadonlyArray<ReplayFolderSort> = [
+  ReplayFolderSort.NameAscending,
+  ReplayFolderSort.NameDescending,
+  ReplayFolderSort.MostReplays,
+]
+
+/** Returns a copy of `folders` ordered by `sort`; most replays first breaks ties by name A-Z. */
+export function sortReplayFolders(
+  folders: ReadonlyArray<ReplayLibraryFolder>,
+  sort: ReplayFolderSort,
+): ReplayLibraryFolder[] {
+  const sorted = [...folders]
+  switch (sort) {
+    case ReplayFolderSort.NameAscending:
+      return sorted.sort((a, b) => compareNames(a.name, b.name))
+    case ReplayFolderSort.NameDescending:
+      return sorted.sort((a, b) => compareNames(b.name, a.name))
+    case ReplayFolderSort.MostReplays:
+      return sorted.sort((a, b) => b.replayCount - a.replayCount || compareNames(a.name, b.name))
+    default:
+      return sort satisfies never
+  }
 }
 
 /**

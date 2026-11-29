@@ -99,10 +99,10 @@ export interface ReplayLibraryFilters {
   /** Only match replays in this playlist, ordered by the playlist's manual order unless `sort` is set. */
   playlistId?: number
   /**
-   * Only match replays inside this folder (an absolute path, matched case-insensitively): directly
-   * in it when `recursive` is false, or at any depth beneath it when true.
+   * Only match replays directly in this folder (an absolute path, matched case-insensitively), not
+   * those in its subfolders.
    */
-  folder?: { path: string; recursive: boolean }
+  folder?: string
   /** Result ordering. Defaults to newest-first when omitted. */
   sort?: GameSortOption
   /** Number of matching entries to skip from the start of the results (for pagination). */

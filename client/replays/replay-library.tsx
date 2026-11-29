@@ -1,3 +1,4 @@
+import { TFunction } from 'i18next'
 import { debounce } from 'lodash-es'
 import * as React from 'react'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
@@ -15,7 +16,12 @@ import {
 } from '../../common/games/game-filters'
 import { TypedIpcRenderer } from '../../common/ipc'
 import { filterColorCodes } from '../../common/maps'
-import { folderSegments } from '../../common/replay-folders'
+import {
+  ALL_REPLAY_FOLDER_SORTS,
+  folderSegments,
+  ReplayFolderSort,
+  sortReplayFolders,
+} from '../../common/replay-folders'
 import {
   FEATURED_REPLAY_GAME_TYPES,
   replayGameTypeToLabel,
@@ -51,8 +57,10 @@ import { FolderBreadcrumb, FolderCrumb, FolderRows } from '../lists/folder-navig
 import InfiniteScrollList from '../lists/infinite-scroll-list'
 import logger from '../logging/logger'
 import { IconButton, TextButton, useButtonState } from '../material/button'
+import { FilterChip } from '../material/filter-chip'
 import { MenuItem } from '../material/menu/item'
 import { MenuList } from '../material/menu/menu'
+import { SelectableMenuItem } from '../material/menu/selectable-item'
 import { Popover, usePopoverController } from '../material/popover'
 import { Ripple } from '../material/ripple'
 import { Tooltip } from '../material/tooltip'
@@ -95,6 +103,7 @@ import {
   FOLDER_SEARCH_PARAM,
   LibraryView,
   searchForViewChange,
+  useRememberedFolderSort,
   useRememberedLibraryFolder,
   useRememberedLibraryView,
 } from './replay-library-urls'
@@ -187,7 +196,7 @@ interface BuildFiltersParams {
   startDate: string
   endDate: string
   hideShort: boolean
-  folder: { path: string; recursive: boolean } | undefined
+  folder: string | undefined
 }
 
 /** Assembles the query filters (everything but paging) from the current view and filter/sort values. */
@@ -268,6 +277,34 @@ const FolderHeader = styled.div`
   gap: 8px;
   margin-bottom: 16px;
 `
+
+const FolderCrumbRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 16px;
+`
+
+const FolderBreadcrumbSlot = styled.div`
+  flex: 1 1 0;
+  min-width: 0;
+`
+
+const FolderSortSlot = styled.div`
+  flex-shrink: 0;
+`
+
+function getFolderSortLabel(sort: ReplayFolderSort, t: TFunction): string {
+  switch (sort) {
+    case ReplayFolderSort.NameAscending:
+      return t('replays.library.folders.sort.nameAscending', 'Name (A–Z)')
+    case ReplayFolderSort.NameDescending:
+      return t('replays.library.folders.sort.nameDescending', 'Name (Z–A)')
+    case ReplayFolderSort.MostReplays:
+      return t('replays.library.folders.sort.mostReplays', 'Most replays')
+    default:
+      return sort satisfies never
+  }
+}
 
 // ---- Empty / loading states ------------------------------------------------------------------
 
@@ -598,11 +635,11 @@ export function ReplayLibrary({ view }: ReplayLibraryProps) {
   // Remembered per-user, shared with the games and match history pages: hides the game length (a
   // spoiler) from the list rows and the inspector.
   const [spoilerFree, setSpoilerFree] = useSpoilerFree()
+  const [folderSort, setFolderSort] = useRememberedFolderSort()
 
   // Whether a filter constrains which replays match by their values. Hiding short replays is left
-  // out on purpose: in the folders view a narrowing filter switches the replay list from the
-  // folder's own replays to searching everything beneath it, and a floor on replay length is not a
-  // reason to widen the list that way.
+  // out on purpose: it is a floor on replay length rather than a search, so an empty folder under it
+  // gets its own explanation (see `holdsOnlyHiddenReplays`) instead of "No replays match".
   const isNarrowed =
     duration !== GameDurationFilter.All ||
     !!mapName ||
@@ -617,11 +654,9 @@ export function ReplayLibrary({ view }: ReplayLibraryProps) {
   const hasActiveFilters = isNarrowed || hideShort
 
   // In the folders view, a folder always shows its subfolders as rows. The replay list beneath them
-  // holds the replays directly in the folder, or, while a narrowing filter is active, every
-  // matching replay beneath it (the whole library at the top level). The top level has no replay
-  // list until something narrows it.
-  const folderFilter = folder !== undefined ? { path: folder, recursive: isNarrowed } : undefined
-  const showReplayList = view.kind !== 'folders' || isNarrowed || folder !== undefined
+  // holds only the replays directly in the folder, with the active filters applied to them. The top
+  // level has no replay list, just the watched-folder rows.
+  const showReplayList = view.kind !== 'folders' || folder !== undefined
 
   const isDurationSort =
     sort === GameSortOption.ShortestFirst || sort === GameSortOption.LongestFirst
@@ -691,7 +726,7 @@ export function ReplayLibrary({ view }: ReplayLibraryProps) {
           startDate,
           endDate,
           hideShort,
-          folder: folderFilter,
+          folder,
         }),
         offset: 0,
         limit,
@@ -1193,7 +1228,7 @@ export function ReplayLibrary({ view }: ReplayLibraryProps) {
           startDate,
           endDate,
           hideShort,
-          folder: folderFilter,
+          folder,
         }),
         offset: entries?.length ?? 0,
         limit: LOAD_CHUNK_SIZE,
@@ -1370,7 +1405,7 @@ export function ReplayLibrary({ view }: ReplayLibraryProps) {
     folderListing &&
     (!folderListingIsCurrent || folderListing.listing.folder === folder) &&
     view.kind === 'folders'
-      ? folderListing.listing.folders
+      ? sortReplayFolders(folderListing.listing.folders, folderSort)
       : []
 
   // Computed here rather than taken from the listing so the breadcrumb is right on the first
@@ -1718,7 +1753,27 @@ export function ReplayLibrary({ view }: ReplayLibraryProps) {
           <ListColumn>
             {view.kind === 'folders' ? (
               <FolderHeader>
-                <FolderBreadcrumb crumbs={folderCrumbs} onNavigate={navigateToFolder} />
+                <FolderCrumbRow>
+                  <FolderBreadcrumbSlot>
+                    <FolderBreadcrumb crumbs={folderCrumbs} onNavigate={navigateToFolder} />
+                  </FolderBreadcrumbSlot>
+                  {folderRows.length >= 2 ? (
+                    <FolderSortSlot>
+                      <FilterChip
+                        label={getFolderSortLabel(folderSort, t)}
+                        icon={<MaterialIcon icon='sort' size={18} />}>
+                        {ALL_REPLAY_FOLDER_SORTS.map(s => (
+                          <SelectableMenuItem
+                            key={s}
+                            text={getFolderSortLabel(s, t)}
+                            selected={folderSort === s}
+                            onClick={() => setFolderSort(s)}
+                          />
+                        ))}
+                      </FilterChip>
+                    </FolderSortSlot>
+                  ) : null}
+                </FolderCrumbRow>
                 {folderRows.length > 0 ? (
                   <FolderRows
                     folders={folderRows.map(f => ({

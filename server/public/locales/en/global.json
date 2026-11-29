@@ -2726,6 +2726,11 @@
         "onlyShortTitle": "No replays to show",
         "replayCount_one": "{{count}} replay",
         "replayCount_other": "{{count}} replays",
+        "sort": {
+          "mostReplays": "Most replays",
+          "nameAscending": "Name (A–Z)",
+          "nameDescending": "Name (Z–A)"
+        },
         "topLevel": "Replay folders"
       },
       "indexingCountLine": "Indexing replays… {{done}}/{{total}}",
