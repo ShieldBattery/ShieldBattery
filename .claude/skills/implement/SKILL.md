@@ -154,20 +154,54 @@ gh pr create --title "<subject>" --body-file <body.md> \
   --attach .claude-scratch/screenshots/<branch>/empty-state.png  # one --attach per step 5 shot
 ```
 
-PR body:
+#### PR body
 
-- One paragraph: what changed and why (the issue's Why, condensed).
-- `Fixes #N` on its own line (`Part of #N` if the PR is one of several for the issue; the last one
-  says `Fixes`).
+The reviewer reads the body to learn what the PR is meant to do, then looks at the screenshots,
+then reads the diff. Write for that: the part they see without clicking is short, and the record
+of the work sits folded below it. The visible part should fit on one screen, screenshots aside.
+
+Visible, in this order:
+
+1. **Intent**: two to four sentences on what the PR does and why, for someone who has read neither
+   the issue nor this conversation. Say what the code does now, not how the work got there: no
+   dead ends, no order of events, no list of files touched (the diff shows those).
+2. `Fixes #N` on its own line (`Part of #N` if the PR is one of several for the issue; the last
+   one says `Fixes`).
+3. **Screenshots**, when step 5 kept any: a `## Screenshots` section with a one-line caption per
+   shot, then the image as a local markdown reference
+   (`![Empty state](.claude-scratch/screenshots/<branch>/empty-state.png)`). Put before/after
+   pairs next to each other.
+4. **For the reviewer**, only when there is something they must act on: at most five one-line
+   bullets. That means each call made on a go-ahead that they may want to override (the option
+   built, nothing more), each acceptance criterion left unmet, and any verification that failed or
+   was skipped. Leave the section out when there is nothing of that kind.
+
+Everything else goes in one collapsed block at the end:
+
+```markdown
+<details>
+<summary>Implementation notes</summary>
+
+### Acceptance criteria
+
+- [x] ...
+
+</details>
+```
+
+Keep the blank line after `</summary>` and the one before `</details>`; without them GitHub shows
+the Markdown inside as plain text. Inside the block, each under its own `###` heading and only
+when it has content:
+
 - Acceptance criteria as a checklist copied from the issue's Desired behavior, each checked with
   how it was verified, unchecked with why it is deferred.
-- Drift notes from step 2 if there were any.
 - **Calls made**, when step 1 flagged open decisions: each one, the option you built and the ones
   you passed on.
+- Drift notes from step 2 if there were any.
 - Verification performed, tier and outcome.
-- **Screenshots**, when step 5 kept any: a `## Screenshots` section with a one-line caption per
-  shot, then the image as a local markdown reference (`![Empty state](.claude-scratch/screenshots/<branch>/empty-state.png)`).
-  Put before/after pairs next to each other.
+
+The block is a record, not a second description: it doesn't repeat the intent paragraph and it
+doesn't retell the session either.
 
 #### Attaching screenshots
 
