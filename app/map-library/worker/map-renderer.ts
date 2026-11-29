@@ -9,7 +9,7 @@ import path from 'node:path'
 import { isMainThread, parentPort, workerData } from 'node:worker_threads'
 import { getErrorStack } from '../../../common/errors'
 import { mapTileDensities, mapTileSpan } from '../../../common/map-tiles'
-import { hashMapBytes, hasUmsContent, MAP_LIMIT_OPTIONS, readMapSummary } from '../map-summary'
+import { hashMapBytes, hasUmsContent, MAP_LIMIT_OPTIONS } from '../map-summary'
 import { MapRendererWorkerData, RenderRequest, RenderResponse, RenderTile } from './messages'
 
 // Renders images of map files with broodmap, reading the game's art straight from the StarCraft
@@ -70,6 +70,11 @@ function imageOptions(summary: MapSummary, size: number) {
   }
 }
 
+/** Reads the facts of the map `map` parsed, without parsing it again. */
+function readSummary(map: MapRenderer): MapSummary {
+  return JSON.parse(map.summaryJson()) as MapSummary
+}
+
 /** Takes `image`'s pixels in BGRA order (what `nativeImage` takes), then frees it. */
 function takeBgra(image: RenderedImage): { width: number; height: number; bgra: Uint8Array } {
   try {
@@ -87,9 +92,9 @@ function takeBgra(image: RenderedImage): { width: number; height: number; bgra: 
 
 function renderWhole(id: number, filePath: string, hash: string, size: number): RenderResponse {
   const bytes = readMapFile(filePath, hash)
-  const options = JSON.stringify(imageOptions(readMapSummary(bytes), size))
   const map = new MapRenderer(bytes, MAP_LIMIT_OPTIONS)
   try {
+    const options = JSON.stringify(imageOptions(readSummary(map), size))
     // Art the install lacks only leaves out the things drawn with it.
     map.loadAssets(getStorage(), options)
     return { id, ...takeBgra(map.renderRgba(options)), fileSize: bytes.length }
@@ -118,13 +123,12 @@ function renderTile(id: number, filePath: string, hash: string, tile: RenderTile
     tileMap?.map.free()
     tileMap = undefined
     const bytes = readMapFile(filePath, hash)
-    const summary = readMapSummary(bytes)
-    tileMap = {
-      hash,
-      map: new MapRenderer(bytes, MAP_LIMIT_OPTIONS),
-      summary,
-      fileSize: bytes.length,
-      loaded: new Set(),
+    const map = new MapRenderer(bytes, MAP_LIMIT_OPTIONS)
+    try {
+      tileMap = { hash, map, summary: readSummary(map), fileSize: bytes.length, loaded: new Set() }
+    } catch (err) {
+      map.free()
+      throw err
     }
   }
 

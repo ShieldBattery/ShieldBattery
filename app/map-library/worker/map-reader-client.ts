@@ -7,9 +7,9 @@ import { MapFileReader } from '../map-watcher'
 import { ReaderRequest, ReaderResponse } from './messages'
 
 /**
- * Reading a map file grows broodmap's WebAssembly memory to a few times the file's size, and it
- * never shrinks. After reading a file larger than this, the reader's worker is replaced, so one
- * huge map doesn't keep the memory it took for the rest of the indexing pass.
+ * Reading a map file grows broodmap's WebAssembly memory to about the file's size plus a few MiB,
+ * and it never shrinks. After reading a file larger than this, the reader's worker is replaced, so
+ * one huge map doesn't keep the memory it took for the rest of the indexing pass.
  */
 const RESTART_AFTER_FILE_BYTES = 16 * 1024 * 1024
 /**

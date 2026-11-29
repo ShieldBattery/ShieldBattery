@@ -199,8 +199,8 @@ importers:
         specifier: ^6.3.0
         version: 6.3.0(@node-rs/xxhash@1.7.8)(@opentelemetry/api@1.9.1)
       '@shieldbattery/broodmap':
-        specifier: file:vendor/shieldbattery-broodmap-0.2.0-region-render.tgz
-        version: file:vendor/shieldbattery-broodmap-0.2.0-region-render.tgz
+        specifier: ^0.3.0
+        version: 0.3.0
       '@shieldbattery/broodrep':
         specifier: ^0.6.0
         version: 0.6.0
@@ -3013,9 +3013,8 @@ packages:
   '@selderee/plugin-htmlparser2@0.11.0':
     resolution: {integrity: sha512-P33hHGdldxGabLFjPPpaTxVolMrzrcegejx+0GxjrIb9Zv48D8yAIA/QTDR2dFl7Uz7urX8aX6+5bCZslr+gWQ==}
 
-  '@shieldbattery/broodmap@file:vendor/shieldbattery-broodmap-0.2.0-region-render.tgz':
-    resolution: {integrity: sha512-tiYdTLPs8LlmMlgFntqvcmkp88xNR0TmqJEwt63kumiN7nXUOrZfjvP8dpQvPdUvM4Q0SDtSD6605HOvjqhyCA==, tarball: file:vendor/shieldbattery-broodmap-0.2.0-region-render.tgz}
-    version: 0.2.0
+  '@shieldbattery/broodmap@0.3.0':
+    resolution: {integrity: sha512-Dg/vkDFP7yHe8+XUvAvFJ2KkkLfo00hkEEaPrnytmfx7N+ZeaB2z7nC6zTeY2vBvbxN5ZKXzPe2DURa0xlfcZw==}
     engines: {node: '>=22.13.1'}
 
   '@shieldbattery/broodrep@0.6.0':
@@ -10469,7 +10468,7 @@ snapshots:
       domhandler: 5.0.3
       selderee: 0.11.0
 
-  '@shieldbattery/broodmap@file:vendor/shieldbattery-broodmap-0.2.0-region-render.tgz': {}
+  '@shieldbattery/broodmap@0.3.0': {}
 
   '@shieldbattery/broodrep@0.6.0': {}
 

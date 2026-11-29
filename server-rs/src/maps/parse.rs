@@ -9,7 +9,10 @@ use broodmap::chk::placed_units::PlacedUnit;
 use broodmap::chk::strings::LegacyCodePage;
 use broodmap::chk::tileset::Tileset;
 use broodmap::chk::triggers::{RawTriggerAction, SetDeathsAction};
-use broodmap::{CHK_PATH, Chk, Mpq, ResourceLimits, StringEncoding};
+use broodmap::{
+    CHK_PATH, Chk, ChkExtractionError, Mpq, ResourceLimits, StringEncoding,
+    extract_chk_from_map_with,
+};
 use broodmap_analysis::{
     AnalysisAssets, BaseAnalysis, BaseDiscoveryOutcome, BaseSearchOptions, ResourceKind,
     TerrainGrid, analyze_bases,
@@ -25,7 +28,7 @@ use crate::maps::{LobbyInitData, MapForce, MapForcePlayer, MapForcePlayerRace};
 /// written by one parser version, kept in `maps.parser_version`. Bump this whenever any stored
 /// output would change (a broodmap upgrade that changes parse results, or a change to the
 /// derivations here), and the reparse job rewrites every map's values.
-pub const MAP_PARSER_VERSION: i32 = 6;
+pub const MAP_PARSER_VERSION: i32 = 7;
 
 /// The version of [`terrain_fingerprint`]'s encoding, stored beside each fingerprint so
 /// fingerprints are only compared with ones of the same version.
@@ -33,8 +36,6 @@ pub const FINGERPRINT_VERSION: i16 = 1;
 
 /// The largest map file accepted for upload.
 pub const MAX_MAP_FILE_BYTES: usize = 100 * 1024 * 1024;
-
-const MIB: usize = 1024 * 1024;
 
 const START_LOCATION_UNIT: u16 = 214;
 const MINERAL_FIELD_UNITS: std::ops::RangeInclusive<u16> = 176..=178;
@@ -47,13 +48,11 @@ const PLAYER_SLOTS: usize = 8;
 /// only observer-safe decoration for players, if anything.
 const MAX_MELEE_PLAYER_UNITS: usize = 8;
 
-/// broodmap's defaults, with room for the largest CHK seen in a real map (129 MB).
+/// broodmap's default resource limits, except that the map file size cap is the largest upload
+/// accepted.
 fn parse_limits() -> ResourceLimits {
     let mut limits = ResourceLimits::default();
     limits.max_map_bytes = MAX_MAP_FILE_BYTES;
-    limits.max_mpq_file_bytes = 256 * MIB;
-    limits.max_chk_bytes = 256 * MIB;
-    limits.max_merged_chunk_bytes = 256 * MIB;
     limits
 }
 
@@ -224,14 +223,17 @@ pub fn parse_map(
     tables: Option<&AnalysisTables>,
 ) -> Result<ParsedMapFile, MapParseError> {
     let limits = parse_limits();
-    let mpq = Mpq::from_bytes_with_limits(bytes, &limits)
-        .map_err(|e| MapParseError::InvalidFile(format!("mpq: {e}")))?;
-    let chk_bytes = mpq
-        .read_file(CHK_PATH, None)
-        .map_err(|e| MapParseError::InvalidFile(format!("scenario.chk: {e}")))?;
-    let chk_hash = Sha256::digest(&chk_bytes).to_vec();
-    let chk = Chk::from_bytes_with_limits(chk_bytes, None, &limits)
-        .map_err(|e| MapParseError::InvalidFile(format!("chk: {e}")))?;
+    let mut hasher = Sha256::new();
+    let (chk, mpq) =
+        extract_chk_from_map_with(bytes, None, None, &limits, |piece| hasher.update(piece))
+            .map_err(|e| {
+                MapParseError::InvalidFile(match e {
+                    ChkExtractionError::MpqError(e) => format!("mpq: {e}"),
+                    ChkExtractionError::ChkError(e) => format!("chk: {e}"),
+                    ChkExtractionError::ChkNotFound => "scenario.chk: not found".to_string(),
+                })
+            })?;
+    let chk_hash = hasher.finalize().to_vec();
 
     let props = chk
         .scenario_props()
