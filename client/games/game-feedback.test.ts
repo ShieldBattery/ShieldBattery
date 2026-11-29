@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
+import { GAME_FEEDBACK_WINDOW_MS } from '../../common/games/game-feedback'
 import { makeSbUserId } from '../../common/users/sb-user-id'
-import { getCommendAvailability } from './game-feedback'
+import { gameFeedbackMayBeOpen, getCommendAvailability } from './game-feedback'
 
 const PLAYER = makeSbUserId(2)
 const OTHER = makeSbUserId(3)
@@ -92,5 +93,36 @@ describe('getCommendAvailability', () => {
         limitUntil: undefined,
       }),
     ).toEqual({ kind: 'blocked', reason: 'limit', until: undefined })
+  })
+})
+
+describe('gameFeedbackMayBeOpen', () => {
+  const GAME_LENGTH = 15 * 60 * 1000
+  const finishedGame = {
+    startTime: NOW - GAME_LENGTH - HOUR,
+    gameLength: GAME_LENGTH,
+    results: [],
+    canceledAt: null,
+  }
+  const closesAt = finishedGame.startTime + GAME_LENGTH + GAME_FEEDBACK_WINDOW_MS
+
+  test('is open until the window after the end of the game has passed', () => {
+    expect(gameFeedbackMayBeOpen(finishedGame, NOW)).toBe(true)
+    expect(gameFeedbackMayBeOpen(finishedGame, closesAt - 1)).toBe(true)
+    expect(gameFeedbackMayBeOpen(finishedGame, closesAt)).toBe(false)
+  })
+
+  test('measures the window from the end of the game, not its start', () => {
+    const longGame = { ...finishedGame, startTime: NOW - 25 * HOUR, gameLength: 2 * HOUR }
+    expect(gameFeedbackMayBeOpen(longGame, NOW)).toBe(true)
+  })
+
+  test('is closed for a game without results', () => {
+    expect(gameFeedbackMayBeOpen({ ...finishedGame, results: null }, NOW)).toBe(false)
+    expect(gameFeedbackMayBeOpen({ ...finishedGame, gameLength: null }, NOW)).toBe(false)
+  })
+
+  test('is closed for a canceled game', () => {
+    expect(gameFeedbackMayBeOpen({ ...finishedGame, canceledAt: NOW - HOUR }, NOW)).toBe(false)
   })
 })

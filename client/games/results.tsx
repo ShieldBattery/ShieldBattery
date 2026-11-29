@@ -9,7 +9,6 @@ import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
 import { useSearch } from 'wouter/use-browser-location'
 import { assertUnreachable } from '../../common/assert-unreachable'
-import { appendToMultimap } from '../../common/data-structures/maps'
 import { getErrorStack } from '../../common/errors'
 import { GameConfigPlayer, GameSource } from '../../common/games/configuration'
 import { isTeamType } from '../../common/games/game-type'
@@ -62,7 +61,6 @@ import { ReduxMapThumbnail } from '../maps/map-thumbnail'
 import { IconButton, OutlinedButton, TextButton, useButtonState } from '../material/button'
 import { buttonReset } from '../material/button-reset'
 import { Card } from '../material/card'
-import { DestructiveMenuItem, MenuItem } from '../material/menu/item'
 import { Popover, usePopoverController, useRefAnchorPosition } from '../material/popover'
 import { Ripple } from '../material/ripple'
 import { elevationPlus1 } from '../material/shadows'
@@ -91,11 +89,7 @@ import {
 } from '../styles/typography'
 import { navigateToUserProfile } from '../users/action-creators'
 import { ConnectedUsername } from '../users/connected-username'
-import {
-  ConnectedUserContextMenu,
-  MenuItemCategory,
-  UserMenuProps,
-} from '../users/user-context-menu'
+import { ConnectedUserContextMenu } from '../users/user-context-menu'
 import {
   dismissGameReviewRequest,
   getGameDeepLink,
@@ -107,7 +101,8 @@ import {
 } from './action-creators'
 import { ChatTranscriptSection } from './chat-transcript-display'
 import { CommendIcon } from './commend-icon'
-import { CommendAvailability, GameFeedbackState, useGameFeedback } from './game-feedback'
+import { commendBlockedText, GameFeedbackState, useGameRecordFeedback } from './game-feedback'
+import { GameFeedbackMenuProvider } from './game-feedback-menu'
 import { SaveReplayMenuContent } from './save-replay-menu'
 
 const Container = styled(CenteredContentContainer)`
@@ -463,22 +458,7 @@ export function ConnectedGameResultsPage({
     !!selfUser &&
     !!game &&
     game.config.teams.some(team => team.some(p => !p.isComputer && p.id === selfUser.id))
-  const otherPlayerIds = useMemo<SbUserId[]>(() => {
-    if (!game || !selfUser) {
-      return []
-    }
-    return game.config.teams
-      .flat()
-      .filter(p => !p.isComputer && p.id !== selfUser.id)
-      .map(p => p.id)
-  }, [game, selfUser])
-  // Commending and reporting are limited to finished (not canceled) games you played in, toward the
-  // other human players in them, for a day after the game ends.
-  const feedback = useGameFeedback(
-    gameId,
-    otherPlayerIds,
-    !isLive && !game?.canceledAt && selfIsParticipant,
-  )
+  const feedback = useGameRecordFeedback(gameId, game)
   const canReport = feedback.candidates.length > 0
   const openReportDialog = (initialReportedUserId?: SbUserId) => {
     dispatch(
@@ -1070,7 +1050,9 @@ function SummaryPage({
     <SummaryRoot $isLoading={isLoading}>
       <PlayerListContainer>
         <ResultsFeedbackContext.Provider value={{ feedback, onReport }}>
-          <PlayerListCard>{playerListItems}</PlayerListCard>
+          <GameFeedbackMenuProvider gameId={gameId} feedback={feedback}>
+            <PlayerListCard>{playerListItems}</PlayerListCard>
+          </GameFeedbackMenuProvider>
         </ResultsFeedbackContext.Provider>
       </PlayerListContainer>
       <MapContainer>
@@ -1156,44 +1138,6 @@ const ReportButton = styled(FeedbackButton)`
   color: var(--theme-negative);
 `
 
-const CommendMenuItem = styled(MenuItem)`
-  color: var(--theme-amber);
-`
-
-/**
- * The tooltip for a commend that isn't available right now, naming when it will be. `timeFormat` is
- * the caller's `useFormat(shortTimestamp)`, so the time is in the app's language.
- */
-function commendBlockedText(
-  availability: CommendAvailability,
-  name: string,
-  t: TFunction,
-  timeFormat: Intl.DateTimeFormat,
-) {
-  if (availability.kind !== 'blocked') {
-    return undefined
-  }
-  const time = availability.until ? timeFormat.format(availability.until) : undefined
-  if (availability.reason === 'recent') {
-    return time
-      ? t('gameCommend.blocked.recent', {
-          defaultValue: 'You commended {{user}} in the last 24 hours. Try again at {{time}}.',
-          user: name,
-          time,
-        })
-      : t('gameCommend.blocked.recentNoTime', {
-          defaultValue: 'You commended {{user}} in the last 24 hours.',
-          user: name,
-        })
-  }
-  return time
-    ? t('gameCommend.blocked.limit', {
-        defaultValue: 'Daily commend limit reached. Try again at {{time}}.',
-        time,
-      })
-    : t('gameCommend.blocked.limitNoTime', 'Daily commend limit reached.')
-}
-
 interface ResultsFeedbackContextValue {
   feedback: GameFeedbackState
   onReport: (userId: SbUserId) => void
@@ -1208,57 +1152,6 @@ const ResultsFeedbackContext = React.createContext<ResultsFeedbackContextValue>(
   },
   onReport: () => {},
 })
-
-/**
- * Adds Commend and Report to a player's context menu on the results page, for players who can still
- * be commended or reported in this game.
- */
-function ResultsUserMenu({ userId, items, onMenuClose, MenuComponent }: UserMenuProps) {
-  const { t } = useTranslation()
-  const { feedback, onReport } = useContext(ResultsFeedbackContext)
-  const shortTimestampFormat = useFormat(shortTimestamp)
-  const name = useAppSelector(s => s.users.byId.get(userId)?.name) ?? ''
-
-  const menuItems = new Map(items)
-  if (feedback.candidates.includes(userId)) {
-    const availability = feedback.commendAvailability(userId)
-    appendToMultimap(
-      menuItems,
-      MenuItemCategory.GameFeedback,
-      availability.kind === 'available' ? (
-        <CommendMenuItem
-          key='commend'
-          text={t('gameCommend.menu.commend', 'Commend')}
-          onClick={() => {
-            feedback.commend(userId, name)
-            onMenuClose()
-          }}
-        />
-      ) : (
-        <MenuItem
-          key='commend'
-          text={t('gameCommend.menu.commend', 'Commend')}
-          secondaryText={commendBlockedText(availability, name, t, shortTimestampFormat)}
-          disabled={true}
-        />
-      ),
-    )
-    appendToMultimap(
-      menuItems,
-      MenuItemCategory.GameFeedback,
-      <DestructiveMenuItem
-        key='report'
-        text={t('gameReport.menu.report', 'Report')}
-        onClick={() => {
-          onReport(userId)
-          onMenuClose()
-        }}
-      />,
-    )
-  }
-
-  return <MenuComponent items={menuItems} userId={userId} onMenuClose={onMenuClose} />
-}
 
 const RaceRoot = styled.div`
   position: relative;
@@ -1439,11 +1332,7 @@ export function PlayerResult({
 
   return (
     <>
-      <ConnectedUserContextMenu
-        userId={config.id}
-        popoverProps={contextMenuPopoverProps}
-        UserMenu={ResultsUserMenu}
-      />
+      <ConnectedUserContextMenu userId={config.id} popoverProps={contextMenuPopoverProps} />
       {row}
     </>
   )

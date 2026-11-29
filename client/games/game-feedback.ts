@@ -1,10 +1,16 @@
+import type { TFunction } from 'i18next'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { ReadonlyDeep } from 'type-fest'
 import { useMutation, useQuery } from 'urql'
 import swallowNonBuiltins from '../../common/async/swallow-non-builtins'
+import { GAME_FEEDBACK_WINDOW_MS } from '../../common/games/game-feedback'
+import { GameRecordJson } from '../../common/games/games'
 import { SbUserId } from '../../common/users/sb-user-id'
+import { useSelfUser } from '../auth/auth-utils'
 import { graphql } from '../gql'
 import { GameFeedbackKind } from '../gql/graphql'
+import { useCurrentMinuteMs } from '../react/date-hooks'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 
 const GameFeedbackQuery = graphql(/* GraphQL */ `
@@ -91,6 +97,57 @@ export function getCommendAvailability(
     }
   }
   return { kind: 'available' }
+}
+
+/**
+ * The explanation for a commend that isn't available right now, naming when it will be.
+ * `timeFormat` is the caller's `useFormat(shortTimestamp)`, so the time is in the app's language.
+ */
+export function commendBlockedText(
+  availability: CommendAvailability,
+  name: string,
+  t: TFunction,
+  timeFormat: Intl.DateTimeFormat,
+) {
+  if (availability.kind !== 'blocked') {
+    return undefined
+  }
+  const time = availability.until ? timeFormat.format(availability.until) : undefined
+  if (availability.reason === 'recent') {
+    return time
+      ? t('gameCommend.blocked.recent', {
+          defaultValue: 'You commended {{user}} in the last 24 hours. Try again at {{time}}.',
+          user: name,
+          time,
+        })
+      : t('gameCommend.blocked.recentNoTime', {
+          defaultValue: 'You commended {{user}} in the last 24 hours.',
+          user: name,
+        })
+  }
+  return time
+    ? t('gameCommend.blocked.limit', {
+        defaultValue: 'Daily commend limit reached. Try again at {{time}}.',
+        time,
+      })
+    : t('gameCommend.blocked.limitNoTime', 'Daily commend limit reached.')
+}
+
+/**
+ * Whether a game could still be taking commends and reports at `now`, going only by what its record
+ * says: it has to have finished with results (not been canceled) and still be inside the feedback
+ * window. The server has the final say on a game that passes; one that fails is certainly closed,
+ * so there is nothing to ask the server about.
+ */
+export function gameFeedbackMayBeOpen(
+  game: ReadonlyDeep<Pick<GameRecordJson, 'startTime' | 'gameLength' | 'results' | 'canceledAt'>>,
+  now: number,
+): boolean {
+  // A game's length is recorded together with its results, and the window is measured from its end
+  if (!game.results || game.canceledAt || game.gameLength === null) {
+    return false
+  }
+  return now < game.startTime + game.gameLength + GAME_FEEDBACK_WINDOW_MS
 }
 
 export interface GameFeedbackState {
@@ -265,4 +322,30 @@ export function useGameFeedback(
   }
 
   return { candidates, commendAvailability, commend }
+}
+
+/**
+ * The current user's commend/report state for a game, toward the other human players in it. Only a
+ * game they played in that could still be taking feedback (see `gameFeedbackMayBeOpen`) is asked
+ * about, so this is cheap to use for games that finished long ago. `game` can be `undefined` while
+ * the record is still loading.
+ */
+export function useGameRecordFeedback(
+  gameId: string,
+  game: ReadonlyDeep<GameRecordJson> | undefined,
+): GameFeedbackState {
+  const selfUser = useSelfUser()
+  // The start of the current minute is never later than the real time, so a game is only ever
+  // treated as closed here once it really is.
+  const now = useCurrentMinuteMs()
+
+  const humanPlayers = game?.config.teams.flat().filter(p => !p.isComputer) ?? []
+  const selfIsParticipant = !!selfUser && humanPlayers.some(p => p.id === selfUser.id)
+  const otherPlayerIds = humanPlayers.filter(p => p.id !== selfUser?.id).map(p => p.id)
+
+  return useGameFeedback(
+    gameId,
+    otherPlayerIds,
+    !!game && selfIsParticipant && gameFeedbackMayBeOpen(game, now),
+  )
 }
