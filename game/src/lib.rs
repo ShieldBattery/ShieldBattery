@@ -687,6 +687,15 @@ fn async_thread(main_thread: std::sync::mpsc::Sender<()>) {
         cancel_token
             .bind(main_task.boxed())
             .inspect(|_| {
+        // The stall watch counts beats from inside this task and from one on the runtime's
+        // workers, so that it shows when either stops being run.
+        let main_task = future::select(
+            main_task.boxed(),
+            stall_watch::beat_async(stall_watch::AsyncPart::MainTask).boxed(),
+        )
+        .map(|_| ());
+        tokio::spawn(stall_watch::beat_async(stall_watch::AsyncPart::WorkerTasks));
+        stall_watch::set_async_running(true);
                 debug!("Main async task ended");
             })
             .map(|_| ())
@@ -694,6 +703,7 @@ fn async_thread(main_thread: std::sync::mpsc::Sender<()>) {
     if !bw::get_bw().has_game_started() {
         stall_watch::log_load_ended_before_start();
     }
+    stall_watch::set_async_running(false);
     drop(runtime);
     info!("Async thread end");
     forge::mouse_speed::restore();

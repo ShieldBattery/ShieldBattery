@@ -24,6 +24,10 @@ pub fn create_factory1() -> Option<*mut IDXGIFactory1> {
     let mut factory = null_mut();
     let result = unsafe { CreateDXGIFactory1(&IDXGIFactory1::uuidof(), &mut factory) };
     if result < 0 || factory.is_null() {
+        warn!(
+            "Couldn't make a DXGI factory: CreateDXGIFactory1 returned {:#010x}",
+            result as u32
+        );
         *failed = true;
         return None;
     }

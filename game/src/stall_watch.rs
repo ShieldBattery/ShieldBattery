@@ -44,6 +44,15 @@ const STACK_COPY_BYTES: usize = 64 * 1024;
 const MAX_FRAMES: usize = 32;
 /// Most threads whose stacks are logged at once.
 const MAX_THREADS: usize = 128;
+/// How often each watched part of the async side counts a beat.
+const ASYNC_BEAT_INTERVAL: Duration = Duration::from_millis(250);
+/// Looks in a row without a beat from a part of the async side after which every thread's stack
+/// is logged. Shorter than for the main thread: nothing on the async side is meant to keep its
+/// thread for seconds, where the main thread legitimately loads files that long.
+const ASYNC_STALL_REPORT_TICKS: u32 = 5;
+/// How much longer than [`TICK`] the watch thread can take to look again before that is logged:
+/// if even this thread, which only sleeps, didn't run, nothing in the process did.
+const WATCH_GAP_REPORT: Duration = Duration::from_secs(3);
 
 /// Thread id of the game's main thread, 0 until the watch starts.
 static MAIN_THREAD_ID: AtomicU32 = AtomicU32::new(0);
@@ -53,6 +62,51 @@ static BEATS: AtomicU32 = AtomicU32::new(0);
 static IDLE_WAITS: AtomicU32 = AtomicU32::new(0);
 static LOAD_END_LOGGED: AtomicBool = AtomicBool::new(false);
 static WATCH: OnceLock<Watch> = OnceLock::new();
+/// Beats of each [`AsyncPart`], indexed by it.
+static ASYNC_BEATS: [AtomicU32; AsyncPart::ALL.len()] =
+    [const { AtomicU32::new(0) }; AsyncPart::ALL.len()];
+/// Whether the async side is running and so expected to beat.
+static ASYNC_RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// The parts of the async side that are watched separately, as each can stop on its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AsyncPart {
+    /// The task the async thread itself runs, which handles the app's commands and the game's
+    /// state. It stops when one of its handlers doesn't return.
+    MainTask,
+    /// The tasks the runtime's worker threads run. A beat here needs the runtime's timers, so it
+    /// stops when the runtime as a whole does.
+    WorkerTasks,
+}
+
+impl AsyncPart {
+    const ALL: [AsyncPart; 2] = [AsyncPart::MainTask, AsyncPart::WorkerTasks];
+
+    fn description(self) -> &'static str {
+        match self {
+            AsyncPart::MainTask => "The async thread's main task",
+            AsyncPart::WorkerTasks => "The async runtime's worker tasks",
+        }
+    }
+}
+
+/// Counts the progress of one part of the async side for as long as it is polled; never
+/// completes. `part` says where the caller runs it: inside the async thread's main task, or as a
+/// task of its own on the runtime's workers.
+pub async fn beat_async(part: AsyncPart) {
+    let mut interval = tokio::time::interval(ASYNC_BEAT_INTERVAL);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        interval.tick().await;
+        ASYNC_BEATS[part as usize].fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Says whether the async side is running, and so whether its beats stopping means anything.
+/// To be set once [`beat_async`] runs for every part, and cleared when the main task has ended.
+pub fn set_async_running(running: bool) {
+    ASYNC_RUNNING.store(running, Ordering::Relaxed);
+}
 
 /// Counts progress of the main thread. Does nothing on other threads.
 #[inline]
@@ -125,6 +179,7 @@ pub fn start() {
         error!("Couldn't find what watching for stalls needs from ntdll");
         return;
     };
+    crate::thread_stack::prepare();
     // GetThreadDescription is in kernelbase, and kernel32 forwards to it on newer systems.
     let get_thread_description = ["kernelbase", "kernel32"].iter().find_map(|name| {
         let library = crate::windows::load_library(name).ok()?;
@@ -175,11 +230,27 @@ fn watch_loop() {
         return;
     };
     let mut counter = StallCounter::new(BEATS.load(Ordering::Relaxed));
+    let mut async_counters = AsyncPart::ALL.map(|part| {
+        let beats = ASYNC_BEATS[part as usize].load(Ordering::Relaxed);
+        StallCounter::with_report_ticks(beats, ASYNC_STALL_REPORT_TICKS)
+    });
     let mut stall_start_stack = None;
     let mut hang_dump_attempted = false;
+    let mut last_look = Instant::now();
     loop {
         std::thread::sleep(TICK);
-    crate::thread_stack::prepare();
+        let now = Instant::now();
+        let since_last_look = now.duration_since(last_look);
+        last_look = now;
+        if let Some(held_up) = watch_gap(since_last_look) {
+            info!(
+                "The stall watch itself last ran {:.1} s ago: the whole process was held up for \
+                 about {:.1} s (it was suspended, or the machine was)",
+                since_last_look.as_secs_f32(),
+                held_up.as_secs_f32(),
+            );
+        }
+        watch_async_side(watch, &mut async_counters);
         let beats = BEATS.load(Ordering::Relaxed);
         {
             let mut seen = watch
@@ -228,6 +299,51 @@ fn watch_loop() {
             Some(StallEvent::Resumed { ticks }) => {
                 info!("Main thread made progress again after about {ticks} s without any");
             }
+        }
+    }
+}
+
+/// How long the process was held up, going by the watch thread taking `since_last_look` to look
+/// again, or `None` for a look that came about on time.
+fn watch_gap(since_last_look: Duration) -> Option<Duration> {
+    let held_up = since_last_look.checked_sub(TICK)?;
+    (held_up >= WATCH_GAP_REPORT).then_some(held_up)
+}
+
+/// One look at the async side's beats, logging every thread's stack when a part of it has
+/// stopped and a line when it carries on.
+fn watch_async_side(watch: &Watch, counters: &mut [StallCounter; AsyncPart::ALL.len()]) {
+    // Beats stopping outside of the async side's lifetime mean nothing, and count as waiting.
+    let expected = ASYNC_RUNNING.load(Ordering::Relaxed);
+    let mut stalled: Vec<&'static str> = Vec::new();
+    let mut log_stacks_for_stall = false;
+    for (part, counter) in AsyncPart::ALL.into_iter().zip(counters) {
+        let beats = ASYNC_BEATS[part as usize].load(Ordering::Relaxed);
+        match counter.tick(beats, !expected) {
+            Some(StallEvent::Stalled { log_stacks }) => {
+                stalled.push(part.description());
+                log_stacks_for_stall |= log_stacks;
+            }
+            Some(StallEvent::Resumed { ticks }) => {
+                info!(
+                    "{} made progress again after about {ticks} s without any",
+                    part.description()
+                );
+            }
+            Some(StallEvent::StillStalled) | None => (),
+        }
+    }
+    if stalled.is_empty() {
+        return;
+    }
+    let headline = format!(
+        "{} made no progress for {ASYNC_STALL_REPORT_TICKS} s.",
+        stalled.join(" and ")
+    );
+    match log_stacks_for_stall {
+        true => log_stacks(&headline, &watch.capture_stacks(true)),
+        false => {
+            info!("{headline} (stacks not logged again after {MAX_STALL_REPORTS} such stalls)")
         }
     }
 }
@@ -542,8 +658,10 @@ fn process_thread_ids() -> Vec<u32> {
     ids
 }
 
-/// Counts the watch's looks at the main thread and decides what each one reports.
+/// Counts the watch's looks at one beat counter and decides what each one reports.
 struct StallCounter {
+    /// Looks in a row without progress after which a stall is reported.
+    report_ticks: u32,
     last_beats: u32,
     /// Looks in a row that found neither progress nor an intentional wait.
     stalled_ticks: u32,
@@ -557,8 +675,8 @@ struct StallCounter {
 
 #[derive(Debug, PartialEq, Eq)]
 enum StallEvent {
-    /// The main thread has made no progress for [`STALL_REPORT_TICKS`] looks; its stacks are
-    /// logged unless [`MAX_STALL_REPORTS`] stalls already had theirs logged.
+    /// There has been no progress for as many looks as the counter reports a stall after; stacks
+    /// are logged unless [`MAX_STALL_REPORTS`] stalls already had theirs logged.
     Stalled { log_stacks: bool },
     /// A stall whose stacks were logged has lasted [`STALL_FOLLOW_UP_TICKS`] looks.
     StillStalled,
@@ -567,8 +685,15 @@ enum StallEvent {
 }
 
 impl StallCounter {
+    /// A counter for the main thread's beats.
     fn new(beats: u32) -> StallCounter {
+        StallCounter::with_report_ticks(beats, STALL_REPORT_TICKS)
+    }
+
+    /// A counter that reports a stall after `report_ticks` looks without progress.
+    fn with_report_ticks(beats: u32, report_ticks: u32) -> StallCounter {
         StallCounter {
+            report_ticks,
             last_beats: beats,
             stalled_ticks: 0,
             reports: 0,
@@ -577,7 +702,7 @@ impl StallCounter {
         }
     }
 
-    /// One look, finding the beat count at `beats` and the main thread in an intentional wait or
+    /// One look, finding the beat count at `beats` and what is watched in an intentional wait or
     /// not.
     fn tick(&mut self, beats: u32, idle: bool) -> Option<StallEvent> {
         let progressed = beats != self.last_beats;
@@ -589,7 +714,7 @@ impl StallCounter {
             return reported.then_some(StallEvent::Resumed { ticks });
         }
         self.stalled_ticks = self.stalled_ticks.saturating_add(1);
-        if self.stalled_ticks == STALL_REPORT_TICKS {
+        if self.stalled_ticks == self.report_ticks {
             let log_stacks = self.reports < MAX_STALL_REPORTS;
             if log_stacks {
                 self.reports += 1;
@@ -664,6 +789,47 @@ mod tests {
         assert_eq!(
             counter.tick(1, false),
             Some(StallEvent::Stalled { log_stacks: true })
+        );
+    }
+
+    #[test]
+    fn a_counter_reports_after_its_own_number_of_looks() {
+        let mut counter = StallCounter::with_report_ticks(0, ASYNC_STALL_REPORT_TICKS);
+        assert_eq!(stall(&mut counter, ASYNC_STALL_REPORT_TICKS - 1), vec![]);
+        assert_eq!(
+            counter.tick(0, false),
+            Some(StallEvent::Stalled { log_stacks: true })
+        );
+        // Nothing more until it ends, however long it lasts past the main thread's threshold.
+        assert_eq!(stall(&mut counter, STALL_REPORT_TICKS), vec![]);
+        assert_eq!(
+            counter.tick(1, false),
+            Some(StallEvent::Resumed {
+                ticks: ASYNC_STALL_REPORT_TICKS + STALL_REPORT_TICKS
+            })
+        );
+    }
+
+    #[test]
+    fn beats_that_are_not_expected_never_count_as_a_stall() {
+        let mut counter = StallCounter::with_report_ticks(0, ASYNC_STALL_REPORT_TICKS);
+        for _ in 0..100 {
+            assert_eq!(counter.tick(0, true), None);
+        }
+    }
+
+    #[test]
+    fn only_a_late_look_means_the_process_was_held_up() {
+        assert_eq!(watch_gap(TICK), None);
+        assert_eq!(watch_gap(Duration::from_millis(900)), None);
+        assert_eq!(
+            watch_gap(TICK + WATCH_GAP_REPORT - Duration::from_millis(1)),
+            None
+        );
+        assert_eq!(watch_gap(TICK + WATCH_GAP_REPORT), Some(WATCH_GAP_REPORT));
+        assert_eq!(
+            watch_gap(Duration::from_secs(40)),
+            Some(Duration::from_secs(39))
         );
     }
 
