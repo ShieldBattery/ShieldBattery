@@ -22,8 +22,8 @@ importers:
         specifier: ^0.1.1
         version: 0.1.1
       '@shieldbattery/stimpack':
-        specifier: ^1.1.1
-        version: 1.1.1
+        specifier: ^1.2.0
+        version: 1.2.0
       '@shieldbattery/windows-registry':
         specifier: ^1.0.0
         version: 1.0.0
@@ -67,8 +67,8 @@ packages:
   '@shieldbattery/danimoth@0.1.1':
     resolution: {integrity: sha512-DrwqE/x2ApzJM6AKbiFUGnc5DvotgO7JChy5EWW/lhNQ+Pn8tKReEUBYEyscG9inXzDRbYMEJjvsENgKeTONig==}
 
-  '@shieldbattery/stimpack@1.1.1':
-    resolution: {integrity: sha512-ARCnteIHIJCUiZrhZevEnBjQTM/k9VjDpmijUTPes4Q2giSpk8VpLEIxbtF8dsH9BLzBqphNEO2MybeRR+Q1pQ==}
+  '@shieldbattery/stimpack@1.2.0':
+    resolution: {integrity: sha512-4La/f55NJw7/qZ0HtUDt7nJHbHbkuERFBBEIfn0DNL4R4k/eSNr/VStyt84mruRyCq8HawZfNOsCSwvYQl3gqg==}
 
   '@shieldbattery/windows-registry@1.0.0':
     resolution: {integrity: sha512-8I5260BYzFN/2wmrq7Rx61xi0iX+BbWpIl5RC/UCmJHGTL4z/r0PsKeuL1avwr9WsH4wwESK7+sQnA8igqQ7ow==}
@@ -365,7 +365,7 @@ snapshots:
 
   '@shieldbattery/danimoth@0.1.1': {}
 
-  '@shieldbattery/stimpack@1.1.1': {}
+  '@shieldbattery/stimpack@1.2.0': {}
 
   '@shieldbattery/windows-registry@1.0.0': {}
 
