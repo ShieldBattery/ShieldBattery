@@ -1,15 +1,19 @@
 import { useTranslation } from 'react-i18next'
-import styled from 'styled-components'
+import styled, { css } from 'styled-components'
 import { getPlayerSlots } from '../../../common/lobbies'
-import { getWinsByUser } from '../../../common/lobbies/lobby-series'
+import {
+  getResultsByUser,
+  getWinsByUser,
+  LobbySeriesResult,
+} from '../../../common/lobbies/lobby-series'
 import { SlotType } from '../../../common/lobbies/slot'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import { ConnectedAvatar } from '../../avatars/avatar'
-import { MaterialIcon } from '../../icons/material/material-icon'
 import { useAppSelector } from '../../redux-hooks'
 import { bodyMedium, labelMedium, labelSmall, singleLine } from '../../styles/typography'
 import { ConnectedUsername } from '../../users/connected-username'
 import { LobbyUserMenu } from '../lobby-menu-items'
+import { ResultStrip } from './series-visuals'
 
 const ScoreboardRoot = styled.div`
   display: flex;
@@ -62,21 +66,34 @@ const ScoreboardName = styled.div`
   min-width: 0;
 `
 
-const ScoreboardWins = styled.div`
+/** A player's results in play order, right-aligned beside their wins. */
+const ScoreboardResults = styled.div`
+  flex-shrink: 0;
+
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
+  gap: 3px;
 `
 
-const ScoreboardTrophyIcon = styled(MaterialIcon)`
-  flex-shrink: 0;
-  color: var(--theme-amber);
-`
-
-const ScoreboardWinsValue = styled.span<{ $leading: boolean }>`
+/**
+ * A player's wins and losses, set above the rest's for those who lead the standings. A cell of its
+ * own width, so the results strips' right edges line up down the table.
+ */
+const ScoreboardRecord = styled.span<{ $leading: boolean }>`
   ${labelMedium};
-  color: ${props => (props.$leading ? 'var(--theme-amber)' : 'inherit')};
+  min-width: 5ch;
+  flex-shrink: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  ${props =>
+    props.$leading
+      ? css`
+          color: var(--theme-on-surface);
+          font-weight: 700;
+        `
+      : css`
+          color: var(--theme-on-surface-variant);
+        `}
 `
 
 /**
@@ -90,6 +107,7 @@ export function LobbyScoreboard() {
   const usersById = useAppSelector(s => s.users.byId)
 
   const wins = getWinsByUser(series)
+  const results = getResultsByUser(series)
   const seatedPlayerIds = getPlayerSlots(lobby)
     .filter(slot => slot.type === SlotType.Human)
     .map(slot => slot.userId)
@@ -99,13 +117,20 @@ export function LobbyScoreboard() {
     .map(userId => ({
       userId,
       wins: wins.get(userId) ?? 0,
+      results: results.get(userId) ?? [],
       name: usersById.get(userId)?.name ?? '…',
     }))
     .sort((a, b) => b.wins - a.wins || a.name.localeCompare(b.name))
 
   // Competition ranking: rows with equal wins share a rank, and the next distinct wins value
   // ranks by how many rows precede it, so e.g. wins 3, 1, 1, 0 rank 1, 2, 2, 4.
-  const rows: Array<{ userId: SbUserId; wins: number; name: string; rank: number }> = []
+  const rows: Array<{
+    userId: SbUserId
+    wins: number
+    results: ReadonlyArray<LobbySeriesResult>
+    name: string
+    rank: number
+  }> = []
   let previousWins: number | undefined
   let previousRank = 0
   for (let index = 0; index < standings.length; index++) {
@@ -125,7 +150,7 @@ export function LobbyScoreboard() {
         <ScoreboardHeaderLabel>
           {t('lobbies.room.scoreboard.player', 'Player')}
         </ScoreboardHeaderLabel>
-        <ScoreboardHeaderLabel>{t('lobbies.room.scoreboard.wins', 'Wins')}</ScoreboardHeaderLabel>
+        <ScoreboardHeaderLabel>{t('lobbies.room.scoreboard.record', 'W-L')}</ScoreboardHeaderLabel>
       </ScoreboardHeader>
       {rows.map(row => {
         const leading = row.rank === 1 && row.wins > 0
@@ -137,10 +162,18 @@ export function LobbyScoreboard() {
             <ScoreboardName>
               <ConnectedUsername userId={row.userId} UserMenu={LobbyUserMenu} />
             </ScoreboardName>
-            <ScoreboardWins>
-              {leading ? <ScoreboardTrophyIcon icon='trophy' size={14} filled /> : null}
-              <ScoreboardWinsValue $leading={leading}>{row.wins}</ScoreboardWinsValue>
-            </ScoreboardWins>
+            {row.results.length ? (
+              <ScoreboardResults>
+                <ResultStrip results={row.results} size={16} showTally={false} />
+              </ScoreboardResults>
+            ) : null}
+            <ScoreboardRecord $leading={leading}>
+              {t('lobbies.room.results.tally', {
+                defaultValue: '{{wins}}-{{losses}}',
+                wins: row.wins,
+                losses: row.results.filter(result => result === 'loss').length,
+              })}
+            </ScoreboardRecord>
           </ScoreboardRow>
         )
       })}

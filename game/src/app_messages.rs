@@ -532,6 +532,79 @@ pub struct GameSetupInfo {
     pub game_id: String,
     pub result_code: Option<String>,
     pub is_chat_restricted: Option<bool>,
+    /// Where the series this lobby game is one of stood when it launched, for the observer
+    /// overlay. Absent for a game that is no series' (and for every matchmaking game and replay).
+    #[serde(default)]
+    pub series_overlay: Option<SeriesOverlay>,
+}
+
+/// Where a series stood when one of its games launched: what the observer overlay shows of it,
+/// fixed for the whole game.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeriesOverlay {
+    /// What a person named the series, if anyone did.
+    #[serde(default)]
+    pub title: Option<String>,
+    pub format: SeriesOverlayFormat,
+    /// Which game of the series this is, counting from one.
+    pub game_number: u32,
+    /// The series' two sides, in the series' own order.
+    pub sides: [SeriesOverlaySide; 2],
+    /// The lines of text whoever runs the series set for the casters, in order. Empty when none is
+    /// set.
+    #[serde(default)]
+    pub lines: Vec<String>,
+    /// Where the series' logo is, as a fully-qualified URL of a PNG. Absent for a series without
+    /// one.
+    #[serde(default)]
+    pub logo_url: Option<String>,
+    /// The names whoever runs the series gave this game's players to be shown under in place of
+    /// their account names, one for each player who has one. Empty when nobody has one.
+    #[serde(default)]
+    pub display_names: Vec<SeriesOverlayDisplayName>,
+}
+
+/// One side of a series as the observer overlay shows it.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeriesOverlaySide {
+    /// What a person named the side, if anyone did.
+    #[serde(default)]
+    pub caption: Option<String>,
+    /// The number shown for the side. For a best-of, the games it has won so far.
+    pub score: u32,
+    /// The side's members who are seated as players in this game.
+    pub players: Vec<SbUserId>,
+}
+
+/// The name a series shows one of its players under, in place of their account name.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SeriesOverlayDisplayName {
+    pub user_id: SbUserId,
+    pub name: String,
+}
+
+/// How a series is played, as far as showing it goes: only the facts travel, and the overlay words
+/// them in the watcher's language.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SeriesOverlayFormat {
+    /// `length` games in a series. Unless `play_all`, it ends once a side has won more than half of
+    /// them; a `play_all` series plays all `length` whatever the score.
+    BestOf {
+        length: u32,
+        // The enum's `rename_all` names its variants, not their fields.
+        #[serde(default, rename = "playAll")]
+        play_all: bool,
+    },
+    /// No set length: the series runs until whoever runs it ends it.
+    OpenEnded,
+    /// A format added on the server after this build, which still has to deserialize so the game
+    /// can load. The overlay shows nothing of a series it cannot word.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -886,6 +959,295 @@ mod tests {
         assert_eq!(ranks[1].division, MatchmakingDivision::Unrated);
         assert_eq!(ranks[1].rating, None);
         assert_eq!(ranks[2].division, MatchmakingDivision::Unknown);
+    }
+
+    /// A lobby game's setup as the app hands it over, with `extra` merged in.
+    fn game_setup(extra: serde_json::Value) -> serde_json::Result<GameSetupInfo> {
+        let mut setup = serde_json::json!({
+            "name": "Grand Final",
+            "map": { "isReplay": false, "path": "C:/maps/fighting-spirit.scx" },
+            "mapPath": "C:/maps/fighting-spirit.scx",
+            "gameType": "melee",
+            "slots": [],
+            "host": {
+                "id": "a",
+                "race": "z",
+                "userId": 10,
+                "teamId": 0,
+                "type": "human",
+                "typeId": 6,
+            },
+            "users": [],
+            "seed": 1234,
+            "gameId": "8f9c3c1e-2d5e-4c3b-9b8a-0f1e2d3c4b5a",
+        });
+        let (Some(setup_fields), Some(extra)) = (setup.as_object_mut(), extra.as_object()) else {
+            panic!("both are objects");
+        };
+        setup_fields.extend(extra.clone());
+        serde_json::from_value(setup)
+    }
+
+    #[test]
+    fn game_setup_without_a_series_loads_with_none() {
+        let setup = game_setup(serde_json::json!({})).expect("valid setup");
+        assert!(setup.series_overlay.is_none());
+    }
+
+    #[test]
+    fn game_setup_carries_its_series_overlay() {
+        let setup = game_setup(serde_json::json!({
+            "seriesOverlay": {
+                "title": "Grand Final",
+                "format": { "kind": "bestOf", "length": 3 },
+                "gameNumber": 2,
+                "sides": [
+                    { "score": 1, "players": [10, 11] },
+                    { "caption": "Team Liquid", "score": 0, "players": [20] },
+                ],
+            },
+        }))
+        .expect("valid setup");
+        let series = setup.series_overlay.expect("the series is carried");
+        assert_eq!(series.title.as_deref(), Some("Grand Final"));
+        assert_eq!(
+            series.format,
+            SeriesOverlayFormat::BestOf {
+                length: 3,
+                play_all: false
+            }
+        );
+        assert_eq!(series.game_number, 2);
+        assert_eq!(series.sides[0].caption, None);
+        assert_eq!(series.sides[0].score, 1);
+        assert_eq!(series.sides[0].players, vec![SbUserId(10), SbUserId(11)]);
+        assert_eq!(series.sides[1].caption.as_deref(), Some("Team Liquid"));
+        assert_eq!(series.sides[1].score, 0);
+        assert_eq!(series.sides[1].players, vec![SbUserId(20)]);
+        assert!(series.lines.is_empty());
+        assert_eq!(series.logo_url, None);
+        assert!(series.display_names.is_empty());
+    }
+
+    #[test]
+    fn game_setup_carries_its_series_side_names_and_display_names() {
+        let series = |extra: serde_json::Value| {
+            let mut overlay = serde_json::json!({
+                "format": { "kind": "bestOf", "length": 3 },
+                "gameNumber": 1,
+                "sides": [
+                    { "caption": "Nexus Esports", "score": 0, "players": [10, 11] },
+                    { "caption": "아이언클래드", "score": 0, "players": [20] },
+                ],
+            });
+            if let (Some(fields), Some(extra)) = (overlay.as_object_mut(), extra.as_object()) {
+                fields.extend(extra.clone());
+            }
+            game_setup(serde_json::json!({ "seriesOverlay": overlay }))
+                .expect("valid setup")
+                .series_overlay
+                .expect("the series is carried")
+        };
+        let named = series(serde_json::json!({
+            "displayNames": [
+                { "userId": 10, "name": "Bisu [SBX]" },
+                { "userId": 20, "name": "星际老王" },
+            ],
+        }));
+        assert_eq!(named.sides[0].caption.as_deref(), Some("Nexus Esports"));
+        assert_eq!(named.sides[1].caption.as_deref(), Some("아이언클래드"));
+        assert_eq!(
+            named.display_names,
+            vec![
+                SeriesOverlayDisplayName {
+                    user_id: SbUserId(10),
+                    name: "Bisu [SBX]".to_string(),
+                },
+                SeriesOverlayDisplayName {
+                    user_id: SbUserId(20),
+                    name: "星际老王".to_string(),
+                },
+            ]
+        );
+        // Side names with no display names, and display names with no side names, each load alone.
+        let unnamed_players = series(serde_json::json!({}));
+        assert_eq!(
+            unnamed_players.sides[0].caption.as_deref(),
+            Some("Nexus Esports")
+        );
+        assert!(unnamed_players.display_names.is_empty());
+        let unnamed_sides = game_setup(serde_json::json!({
+            "seriesOverlay": {
+                "format": { "kind": "bestOf", "length": 3 },
+                "gameNumber": 1,
+                "sides": [
+                    { "score": 0, "players": [10] },
+                    { "score": 0, "players": [20] },
+                ],
+                "displayNames": [{ "userId": 10, "name": "Bisu" }],
+            },
+        }))
+        .expect("valid setup")
+        .series_overlay
+        .expect("the series is carried");
+        assert_eq!(unnamed_sides.sides[0].caption, None);
+        assert_eq!(unnamed_sides.sides[1].caption, None);
+        assert_eq!(unnamed_sides.display_names.len(), 1);
+        // An empty list loads as no display names.
+        assert!(
+            series(serde_json::json!({ "displayNames": [] }))
+                .display_names
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn game_setup_carries_its_series_caster_lines_and_logo() {
+        let setup = game_setup(serde_json::json!({
+            "seriesOverlay": {
+                "format": { "kind": "bestOf", "length": 5 },
+                "gameNumber": 1,
+                "sides": [
+                    { "score": 0, "players": [10] },
+                    { "score": 0, "players": [20] },
+                ],
+                "lines": ["Casters  Alice & Bob", "Observer  Carol"],
+                "logoUrl": "https://cdn.example.com/series-logos/ab/cd/logo.png",
+            },
+        }))
+        .expect("valid setup");
+        let series = setup.series_overlay.expect("the series is carried");
+        assert_eq!(
+            series.lines,
+            vec!["Casters  Alice & Bob", "Observer  Carol"]
+        );
+        assert_eq!(
+            series.logo_url.as_deref(),
+            Some("https://cdn.example.com/series-logos/ab/cd/logo.png")
+        );
+    }
+
+    #[test]
+    fn game_setup_carries_series_lines_without_a_logo_and_a_logo_without_lines() {
+        let series = |extra: serde_json::Value| {
+            let mut overlay = serde_json::json!({
+                "format": { "kind": "bestOf", "length": 3 },
+                "gameNumber": 2,
+                "sides": [
+                    { "score": 1, "players": [10] },
+                    { "score": 0, "players": [20] },
+                ],
+            });
+            if let (Some(fields), Some(extra)) = (overlay.as_object_mut(), extra.as_object()) {
+                fields.extend(extra.clone());
+            }
+            game_setup(serde_json::json!({ "seriesOverlay": overlay }))
+                .expect("valid setup")
+                .series_overlay
+                .expect("the series is carried")
+        };
+        let lines_only = series(serde_json::json!({ "lines": ["Stage  Grand Final"] }));
+        assert_eq!(lines_only.lines, vec!["Stage  Grand Final"]);
+        assert_eq!(lines_only.logo_url, None);
+        let logo_only = series(serde_json::json!({ "logoUrl": "https://example.com/logo.png" }));
+        assert!(logo_only.lines.is_empty());
+        assert_eq!(
+            logo_only.logo_url.as_deref(),
+            Some("https://example.com/logo.png")
+        );
+        // An empty list, and more lines than the overlay draws, both load as they are.
+        assert!(series(serde_json::json!({ "lines": [] })).lines.is_empty());
+        assert_eq!(
+            series(serde_json::json!({ "lines": ["a", "b", "c"] }))
+                .lines
+                .len(),
+            3
+        );
+    }
+
+    #[test]
+    fn a_series_format_plays_all_its_games_only_when_it_says_so() {
+        let format = |extra: serde_json::Value| {
+            let mut format = serde_json::json!({ "kind": "bestOf", "length": 5 });
+            if let (Some(fields), Some(extra)) = (format.as_object_mut(), extra.as_object()) {
+                fields.extend(extra.clone());
+            }
+            game_setup(serde_json::json!({
+                "seriesOverlay": {
+                    "format": format,
+                    "gameNumber": 1,
+                    "sides": [
+                        { "score": 0, "players": [10] },
+                        { "score": 0, "players": [20] },
+                    ],
+                },
+            }))
+            .expect("valid setup")
+            .series_overlay
+            .expect("the series is carried")
+            .format
+        };
+        assert_eq!(
+            format(serde_json::json!({})),
+            SeriesOverlayFormat::BestOf {
+                length: 5,
+                play_all: false
+            }
+        );
+        assert_eq!(
+            format(serde_json::json!({ "playAll": false })),
+            SeriesOverlayFormat::BestOf {
+                length: 5,
+                play_all: false
+            }
+        );
+        assert_eq!(
+            format(serde_json::json!({ "playAll": true })),
+            SeriesOverlayFormat::BestOf {
+                length: 5,
+                play_all: true
+            }
+        );
+    }
+
+    #[test]
+    fn game_setup_carries_an_open_ended_series() {
+        let setup = game_setup(serde_json::json!({
+            "seriesOverlay": {
+                "title": "Showmatch",
+                "format": { "kind": "openEnded" },
+                "gameNumber": 3,
+                "sides": [
+                    { "score": 2, "players": [10] },
+                    { "score": 0, "players": [20] },
+                ],
+            },
+        }))
+        .expect("valid setup");
+        let series = setup.series_overlay.expect("the series is carried");
+        assert_eq!(series.format, SeriesOverlayFormat::OpenEnded);
+        assert_eq!(series.title.as_deref(), Some("Showmatch"));
+        assert_eq!(series.game_number, 3);
+        assert_eq!(series.sides[0].score, 2);
+    }
+
+    #[test]
+    fn game_setup_with_a_series_format_this_build_does_not_know_still_loads() {
+        let setup = game_setup(serde_json::json!({
+            "seriesOverlay": {
+                "format": { "kind": "kingOfTheHill", "crowns": 3, "rules": { "streak": true } },
+                "gameNumber": 5,
+                "sides": [
+                    { "score": 2, "players": [10] },
+                    { "score": 0, "players": [20] },
+                ],
+            },
+        }))
+        .expect("a setup with an unknown series format still loads");
+        let series = setup.series_overlay.expect("the series is carried");
+        assert_eq!(series.format, SeriesOverlayFormat::Unknown);
+        assert_eq!(series.title, None);
+        assert_eq!(series.game_number, 5);
     }
 
     #[test]

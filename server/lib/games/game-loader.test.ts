@@ -12,6 +12,7 @@ import {
 } from '../../../common/games/configuration'
 import { PlayerInfo } from '../../../common/games/game-launch-config'
 import { GameType } from '../../../common/games/game-type'
+import { BestOfLaunchInfo } from '../../../common/lobbies/lobby-best-of'
 import { SlotType } from '../../../common/lobbies/slot'
 import { makeSbMapId, MapInfo, MapVisibility } from '../../../common/maps'
 import { MatchmakingType } from '../../../common/matchmaking'
@@ -227,6 +228,7 @@ describe('games/game-loader/GameLoader', () => {
     matchmaking = false,
     lobbyExtra?: LobbyExtra,
     developmentUser?: SbUserId,
+    bestOf?: BestOfLaunchInfo,
   ) {
     const player1 = makePlayer(p1)
     const player2 = makePlayer(p2)
@@ -272,6 +274,7 @@ describe('games/game-loader/GameLoader', () => {
             }
           : {}),
       } as GameConfig,
+      bestOf,
     })
 
     // Every awaited step of the setup resolves on an already-resolved promise, so draining the
@@ -288,7 +291,12 @@ describe('games/game-loader/GameLoader', () => {
    * `startNetworkedLoad`. Unless `lobbyHost` names someone else, the first playing human hosts, so
    * slots follow roster order with observers after the playing humans.
    */
-  async function startRosterLoad(gameId: string, roster: GameLoadPlayer[], lobbyHost?: SbUserId) {
+  async function startRosterLoad(
+    gameId: string,
+    roster: GameLoadPlayer[],
+    lobbyHost?: SbUserId,
+    bestOf?: BestOfLaunchInfo,
+  ) {
     const entries = roster.map(player => {
       const { playerInfo } = makePlayer(player.userId)
       return {
@@ -320,6 +328,7 @@ describe('games/game-loader/GameLoader', () => {
         ]),
         ...(lobbyHost !== undefined ? { gameSourceExtra: { host: lobbyHost } } : {}),
       } as GameConfig,
+      bestOf,
     })
     for (let i = 0; i < 100; i++) {
       await Promise.resolve()
@@ -1784,6 +1793,273 @@ describe('games/game-loader/GameLoader', () => {
     gameLoader.registerGameAsLoaded('game-lobby-type', p1)
     gameLoader.registerGameAsLoaded('game-lobby-type', p2)
     await load
+  })
+
+  describe('series overlay', () => {
+    const p3 = makeSbUserId(3)
+    const p4 = makeSbUserId(4)
+    const bestOf: BestOfLaunchInfo = {
+      title: 'Grand final',
+      length: 5,
+      gameNumber: 3,
+      sides: [
+        { players: [p1, p3], score: 1 },
+        { players: [p2, p4], score: 1 },
+      ],
+    }
+
+    test('carries the series to every player and observer of a lobby game', async () => {
+      const observer = makeSbUserId(9)
+      const { load } = await startRosterLoad(
+        'game-series',
+        [
+          { userId: p1, isObserver: false },
+          { userId: p2, isObserver: false },
+          { userId: observer, isObserver: true },
+        ],
+        undefined,
+        {
+          ...bestOf,
+          sides: [
+            { players: [p1], score: 1 },
+            { players: [p2], score: 1 },
+          ],
+        },
+      )
+
+      for (const userId of [p1, p2, observer]) {
+        expect(publishedSetupFor(userId).seriesOverlay).toEqual({
+          title: 'Grand final',
+          format: { kind: 'bestOf', length: 5 },
+          gameNumber: 3,
+          sides: [
+            { score: 1, players: [p1] },
+            { score: 1, players: [p2] },
+          ],
+        })
+      }
+
+      gameLoader.registerGameAsLoaded('game-series', p1)
+      gameLoader.registerGameAsLoaded('game-series', p2)
+      gameLoader.registerGameAsLoaded('game-series', observer)
+      await load
+    })
+
+    // A series that ends at a majority carries no `playAll`: the formats the other tests here expect
+    // in full have none
+    test('carries that the series plays every game', async () => {
+      const { load } = await startRosterLoad(
+        'game-series-play-all',
+        [
+          { userId: p1, isObserver: false },
+          { userId: p2, isObserver: false },
+        ],
+        undefined,
+        { ...bestOf, length: 4, playAll: true },
+      )
+
+      expect(publishedSetupFor(p1).seriesOverlay.format).toEqual({
+        kind: 'bestOf',
+        length: 4,
+        playAll: true,
+      })
+
+      gameLoader.registerGameAsLoaded('game-series-play-all', p1)
+      gameLoader.registerGameAsLoaded('game-series-play-all', p2)
+      await load
+    })
+
+    test('carries a series with no set length as open-ended, with nothing else to its format', async () => {
+      const { length: _, ...openEnded } = bestOf
+      const { load } = await startRosterLoad(
+        'game-series-open-ended',
+        [
+          { userId: p1, isObserver: false },
+          { userId: p2, isObserver: false },
+        ],
+        undefined,
+        openEnded,
+      )
+
+      const overlay = publishedSetupFor(p1).seriesOverlay
+      expect(overlay.format).toEqual({ kind: 'openEnded' })
+      expect(JSON.stringify(overlay.format)).toBe('{"kind":"openEnded"}')
+      expect(overlay).toEqual(expect.objectContaining({ title: 'Grand final', gameNumber: 3 }))
+
+      gameLoader.registerGameAsLoaded('game-series-open-ended', p1)
+      gameLoader.registerGameAsLoaded('game-series-open-ended', p2)
+      await load
+    })
+
+    test("carries the caster overlay's lines and logo URL", async () => {
+      const { load } = await startRosterLoad(
+        'game-series-overlay',
+        [
+          { userId: p1, isObserver: false },
+          { userId: p2, isObserver: false },
+        ],
+        undefined,
+        {
+          ...bestOf,
+          lines: ['Casters  Alice & Bob', 'Observer  Carol'],
+          logoUrl: 'https://cdn.example.com/best-of-logos/ab/cd/abcd.png',
+        },
+      )
+
+      expect(publishedSetupFor(p1).seriesOverlay).toEqual(
+        expect.objectContaining({
+          lines: ['Casters  Alice & Bob', 'Observer  Carol'],
+          logoUrl: 'https://cdn.example.com/best-of-logos/ab/cd/abcd.png',
+        }),
+      )
+
+      gameLoader.registerGameAsLoaded('game-series-overlay', p1)
+      gameLoader.registerGameAsLoaded('game-series-overlay', p2)
+      await load
+    })
+
+    test('leaves the lines and logo URL out when the series has none', async () => {
+      const { load } = await startRosterLoad(
+        'game-series-no-overlay',
+        [
+          { userId: p1, isObserver: false },
+          { userId: p2, isObserver: false },
+        ],
+        undefined,
+        bestOf,
+      )
+
+      const overlay = publishedSetupFor(p1).seriesOverlay
+      expect(overlay).not.toHaveProperty('lines')
+      expect(overlay).not.toHaveProperty('logoUrl')
+
+      gameLoader.registerGameAsLoaded('game-series-no-overlay', p1)
+      gameLoader.registerGameAsLoaded('game-series-no-overlay', p2)
+      await load
+    })
+
+    test("leaves out side members who aren't seated players", async () => {
+      // p3 observes and p4 isn't in the game at all.
+      const { load } = await startRosterLoad(
+        'game-series-unseated',
+        [
+          { userId: p1, isObserver: false },
+          { userId: p2, isObserver: false },
+          { userId: p3, isObserver: true },
+        ],
+        undefined,
+        bestOf,
+      )
+
+      expect(publishedSetupFor(p1).seriesOverlay.sides).toEqual([
+        { score: 1, players: [p1] },
+        { score: 1, players: [p2] },
+      ])
+
+      gameLoader.registerGameAsLoaded('game-series-unseated', p1)
+      gameLoader.registerGameAsLoaded('game-series-unseated', p2)
+      gameLoader.registerGameAsLoaded('game-series-unseated', p3)
+      await load
+    })
+
+    test("carries each side's name as its caption and the seated players' display names", async () => {
+      // p3 observes; the display names given to p3 and p4 stay behind
+      const { load } = await startRosterLoad(
+        'game-series-names',
+        [
+          { userId: p1, isObserver: false },
+          { userId: p2, isObserver: false },
+          { userId: p3, isObserver: true },
+        ],
+        undefined,
+        {
+          ...bestOf,
+          sides: [
+            { players: [p1], score: 1, name: 'Ironclad' },
+            { players: [p2], score: 1 },
+          ],
+          displayNames: [
+            { userId: p1, name: '이영호' },
+            { userId: p3, name: 'Watcher' },
+            { userId: p4, name: 'Bench' },
+            { userId: p2, name: 'Jaedong 🐙' },
+          ],
+        },
+      )
+
+      for (const userId of [p1, p2, p3]) {
+        expect(publishedSetupFor(userId).seriesOverlay).toEqual({
+          title: 'Grand final',
+          format: { kind: 'bestOf', length: 5 },
+          gameNumber: 3,
+          sides: [
+            { caption: 'Ironclad', score: 1, players: [p1] },
+            { score: 1, players: [p2] },
+          ],
+          displayNames: [
+            { userId: p1, name: '이영호' },
+            { userId: p2, name: 'Jaedong 🐙' },
+          ],
+        })
+      }
+
+      gameLoader.registerGameAsLoaded('game-series-names', p1)
+      gameLoader.registerGameAsLoaded('game-series-names', p2)
+      gameLoader.registerGameAsLoaded('game-series-names', p3)
+      await load
+    })
+
+    test('leaves the captions and display names out when there are none', async () => {
+      const { load } = await startRosterLoad(
+        'game-series-unnamed',
+        [
+          { userId: p1, isObserver: false },
+          { userId: p2, isObserver: false },
+        ],
+        undefined,
+        { ...bestOf, displayNames: [{ userId: p3, name: 'Bench' }] },
+      )
+
+      const overlay = publishedSetupFor(p1).seriesOverlay
+      expect(overlay).not.toHaveProperty('displayNames')
+      for (const side of overlay.sides) {
+        expect(side).not.toHaveProperty('caption')
+      }
+
+      gameLoader.registerGameAsLoaded('game-series-unnamed', p1)
+      gameLoader.registerGameAsLoaded('game-series-unnamed', p2)
+      await load
+    })
+
+    test('has no series overlay on a lobby game outside a series', async () => {
+      const { load } = await startNetworkedLoad('game-no-series')
+
+      for (const userId of [p1, p2]) {
+        expect(publishedSetupFor(userId)).not.toHaveProperty('seriesOverlay')
+      }
+
+      gameLoader.registerGameAsLoaded('game-no-series', p1)
+      gameLoader.registerGameAsLoaded('game-no-series', p2)
+      await load
+    })
+
+    test('never puts a series overlay on a matchmaking game', async () => {
+      const { load } = await startNetworkedLoad(
+        'game-mm-series',
+        true,
+        undefined,
+        undefined,
+        bestOf,
+      )
+
+      for (const userId of [p1, p2]) {
+        expect(publishedSetupFor(userId)).not.toHaveProperty('seriesOverlay')
+      }
+
+      gameLoader.registerGameAsLoaded('game-mm-series', p1)
+      gameLoader.registerGameAsLoaded('game-mm-series', p2)
+      await load
+    })
   })
 
   test('reports a networked load as not local-only', async () => {

@@ -4,6 +4,15 @@ import { GameType } from '../../../common/games/game-type'
 import { ReconciledResult } from '../../../common/games/results'
 import { BenchedUser, findSlotById, getHumanSlots, Lobby, Team } from '../../../common/lobbies'
 import {
+  BestOfSideIndex,
+  getRunningBestOf,
+  isBestOfAddedResult,
+  LobbyBestOfJson,
+  LobbyBestOfSideNames,
+  LobbyBestOfSides,
+  toBestOfOverlayJson,
+} from '../../../common/lobbies/lobby-best-of'
+import {
   LobbySeriesGameJson,
   LobbySeriesGameResultJson,
   LobbySeriesTeamJson,
@@ -35,6 +44,15 @@ import { titleMedium } from '../../styles/typography'
 import { LobbyRoom } from '../room/lobby-room'
 import { canMoveSlot } from '../room/slot-movement'
 import { IsolatedReduxProvider } from './isolated-redux'
+import {
+  mockAddBestOfResult,
+  MockBestOfChange,
+  mockEndBestOf,
+  mockRemoveBestOfResult,
+  mockSetBestOfGameResult,
+  mockUpdateBestOfFormat,
+} from './mock-best-of-corrections'
+import { applyMockBestOfNames } from './mock-best-of-names'
 import { ScenarioPicker } from './scenario-picker'
 
 type LobbyTestDispatch = DispatchFunction<ReduxAction>
@@ -46,6 +64,10 @@ const SUNN0 = makeSbUserId(90004)
 const HEARTCUTTER = makeSbUserId(90005)
 const NERDRAGE = makeSbUserId(90006)
 const BLUESKY = makeSbUserId(90007)
+const LONG_1 = makeSbUserId(90008)
+const LONG_2 = makeSbUserId(90009)
+const LONG_3 = makeSbUserId(90010)
+const LONG_4 = makeSbUserId(90011)
 
 // Ids well above the ones a development database hands out, so background user fetches can't
 // overwrite these with whoever really holds the low ids.
@@ -57,6 +79,10 @@ const MOCK_USERS: SbUser[] = [
   { id: HEARTCUTTER, name: 'HeartcutterXVIII', created: 0 },
   { id: NERDRAGE, name: 'NerdRage', created: 0 },
   { id: BLUESKY, name: 'blueSky', created: 0 },
+  { id: LONG_1, name: 'OverlordOfTheCreepColony', created: 0 },
+  { id: LONG_2, name: 'CarrierHasArrived_1999', created: 0 },
+  { id: LONG_3, name: 'SpawningPoolPartyAnimal', created: 0 },
+  { id: LONG_4, name: 'NuclearLaunchDetected42', created: 0 },
 ]
 
 const MOCK_MAP: MapInfo = { ...BigGameHunters, uploadDate: new Date(BigGameHunters.uploadDate) }
@@ -73,6 +99,19 @@ type ScenarioId =
   | 'countingDown'
   | 'inGame'
   | 'regroup'
+  | 'bestOfRunning'
+  | 'bestOfPending'
+  | 'bestOfWon'
+  | 'bestOfEndedEarly'
+  | 'bestOfLong'
+  | 'bestOfNamed'
+  | 'bestOfNamedNobodySeated'
+  | 'bestOfUnnamedNobodySeated'
+  | 'bestOfNamedLong'
+  | 'bestOfDrawn'
+  | 'bestOfPlayAll'
+  | 'bestOfOpenEnded'
+  | 'bestOfCorrected'
 type ViewpointId = 'host' | 'member' | 'benched'
 
 const SCENARIOS: ReadonlyArray<{ id: ScenarioId; label: string }> = [
@@ -83,6 +122,19 @@ const SCENARIOS: ReadonlyArray<{ id: ScenarioId; label: string }> = [
   { id: 'countingDown', label: 'Counting down' },
   { id: 'inGame', label: 'In game' },
   { id: 'regroup', label: 'Regroup' },
+  { id: 'bestOfRunning', label: 'Series · Bo3 at 1–0' },
+  { id: 'bestOfPending', label: 'Series · game pending' },
+  { id: 'bestOfWon', label: 'Series · won' },
+  { id: 'bestOfEndedEarly', label: 'Series · ended early' },
+  { id: 'bestOfLong', label: 'Series · 4v4 Bo99' },
+  { id: 'bestOfNamed', label: 'Series · named sides, rosters + bench' },
+  { id: 'bestOfNamedNobodySeated', label: 'Series · named side with nobody seated' },
+  { id: 'bestOfUnnamedNobodySeated', label: 'Series · unnamed side with nobody seated' },
+  { id: 'bestOfNamedLong', label: 'Series · named 4v4, long names' },
+  { id: 'bestOfDrawn', label: 'Series · Bo4 drawn 2–2' },
+  { id: 'bestOfPlayAll', label: 'Series · 5 games, all played, at 2–1' },
+  { id: 'bestOfOpenEnded', label: 'Series · open-ended at 4–3' },
+  { id: 'bestOfCorrected', label: 'Series · game set by host + added win' },
 ]
 
 const VIEWPOINTS: ReadonlyArray<{ id: ViewpointId; label: string }> = [
@@ -351,6 +403,309 @@ const REGROUP_SERIES: LobbySeriesGameJson[] = [
   },
 ]
 
+/** The 2v2 the best-of scenarios play, seated the way `makeRegroupLobby` seats them. */
+const TWO_V_TWO_SIDES: LobbyBestOfSides = [
+  [TEC27, PACHI],
+  [DRONEBRO, HEARTCUTTER],
+]
+
+/**
+ * Team league rosters around the 2v2's seats: each side has someone off the seats too, blueSky on
+ * the bench and NerdRage observing.
+ */
+const NAMED_ROSTER_SIDES: LobbyBestOfSides = [
+  [TEC27, PACHI, BLUESKY],
+  [DRONEBRO, HEARTCUTTER, NERDRAGE],
+]
+const NAMED_SIDES: LobbyBestOfSideNames = ['Nexus Esports', 'Ironclad']
+
+/** Sides whose second one has nobody in a player seat: one observing, one not in the lobby. */
+const UNSEATED_SIDES: LobbyBestOfSides = [
+  [TEC27, PACHI, DRONEBRO, HEARTCUTTER],
+  [NERDRAGE, SUNN0],
+]
+
+/** A full 4v4 of people with names too long to fit anywhere they're listed side by side. */
+function makeLongNamesLobby(): Lobby {
+  return makeLobby(
+    [
+      createHuman(TEC27, 't'),
+      createHuman(LONG_1, 'z'),
+      createHuman(LONG_2, 'p'),
+      createHuman(HEARTCUTTER, 'r'),
+    ],
+    [
+      createHuman(LONG_3, 'z'),
+      createHuman(LONG_4, 't'),
+      createHuman(DRONEBRO, 'p'),
+      createHuman(PACHI, 'z'),
+    ],
+    observerSlots(),
+  )
+}
+const LONG_NAMES_SIDES: LobbyBestOfSides = [
+  [TEC27, LONG_1, LONG_2, HEARTCUTTER],
+  [LONG_3, LONG_4, DRONEBRO, PACHI],
+]
+/** Side names at the longest a side's name can be. */
+const LONG_SIDE_NAMES: LobbyBestOfSideNames = [
+  'Overlords of the Creep 9',
+  'Carriers Have Arrived 99',
+]
+const LONG_NAMES_TEAMS: LobbySeriesTeamJson[] = LONG_NAMES_SIDES.map((side, i) => ({
+  teamId: i === 0 ? TOP_TEAM_ID : BOTTOM_TEAM_ID,
+  name: i === 0 ? 'Top' : 'Bottom',
+  players: side.map(userId => ({ type: 'human' as const, userId, race: 'r' as const })),
+}))
+
+/** The race each person in the best-of scenarios plays as. */
+const BEST_OF_RACES: ReadonlyMap<SbUserId, RaceChar> = new Map([
+  [TEC27, 't'],
+  [PACHI, 'z'],
+  [DRONEBRO, 'p'],
+  [HEARTCUTTER, 'r'],
+  [BLUESKY, 'z'],
+  [NERDRAGE, 't'],
+  [SUNN0, 'r'],
+])
+
+/** The teams a game of a best-of series was played in, with each side's players as one team. */
+function lineupTeams(lineup: LobbyBestOfSides): LobbySeriesTeamJson[] {
+  return lineup.map((players, i) => ({
+    teamId: i === 0 ? TOP_TEAM_ID : BOTTOM_TEAM_ID,
+    name: i === 0 ? 'Top' : 'Bottom',
+    players: players.map(userId => ({
+      type: 'human' as const,
+      userId,
+      race: BEST_OF_RACES.get(userId) ?? 'r',
+    })),
+  }))
+}
+
+/**
+ * The rosters' games with a different pair seated for each side in the second one: blueSky comes
+ * off the bench for Pachi, and NerdRage stops observing to stand in for HeartcutterXVIII.
+ */
+const NAMED_ROSTER_LINEUPS: ReadonlyArray<LobbyBestOfSides> = [
+  TWO_V_TWO_SIDES,
+  [
+    [TEC27, BLUESKY],
+    [DRONEBRO, NERDRAGE],
+  ],
+  TWO_V_TWO_SIDES,
+]
+
+/**
+ * How one game of a scripted best-of series goes: won by a side, settled with no winner, still
+ * waiting for its result, or stopped from counting by the host.
+ */
+type BestOfGamePlan = BestOfSideIndex | 'noWinner' | 'pending' | 'notCounted'
+
+/**
+ * Plays a best-of series out through the same events the server sends for one: its start, then for
+ * each game the launch, the regroup, and the settled result, and finally its end if it has one.
+ */
+function playBestOf(
+  dispatch: LobbyTestDispatch,
+  {
+    title,
+    length,
+    playAll,
+    sides = TWO_V_TWO_SIDES,
+    sideNames,
+    lineups,
+    games,
+    end,
+  }: {
+    title?: string
+    /** Absent for a series with no set length. */
+    length?: number
+    playAll?: boolean
+    sides?: LobbyBestOfSides
+    sideNames?: LobbyBestOfSideNames
+    /**
+     * Who of each side is seated as a player for each game, by the game's place in `games`. Without
+     * one, a game is played by the first two of each side.
+     */
+    lineups?: ReadonlyArray<LobbyBestOfSides>
+    games: ReadonlyArray<BestOfGamePlan>
+    /** How the last game ends the series, if it does: won by its winner, or drawn. */
+    end?: 'won' | 'drawn' | 'unfinished'
+  },
+): LobbyBestOfJson {
+  let bestOf: LobbyBestOfJson = {
+    id: 'mock-best-of',
+    ...(title ? { title } : {}),
+    ...(length !== undefined ? { length } : {}),
+    ...(playAll ? { playAll: true } : {}),
+    sides,
+    ...(sideNames ? { sideNames } : {}),
+    games: [],
+  }
+  dispatch({ type: '@lobbies/updateBestOfStarted', payload: { type: 'bestOfStarted', bestOf } })
+
+  games.forEach((plan, index) => {
+    const gameId = `mock-best-of-game-${index + 1}`
+    const players: LobbyBestOfSides = lineups?.[index] ?? [
+      sides[0].slice(0, 2),
+      sides[1].slice(0, 2),
+    ]
+    const teams = lineupTeams(players)
+    dispatch({
+      type: '@lobbies/updateGameStarted',
+      payload: { runState: { gameId, inGameUsers: [], elapsedMs: 0 } },
+    })
+    bestOf = { ...bestOf, games: [...bestOf.games, { gameId, players, status: 'pending' }] }
+    dispatch({ type: '@lobbies/updateBestOfUpdated', payload: { type: 'bestOfUpdated', bestOf } })
+    dispatch({
+      type: '@lobbies/updateRegroup',
+      payload: {
+        type: 'regroup',
+        game: {
+          gameId,
+          mapId: index % 2 ? FightingSpirit.id : BigGameHunters.id,
+          teams,
+        },
+      },
+    })
+    if (plan === 'pending') {
+      return
+    }
+    if (plan === 'notCounted') {
+      bestOf = {
+        ...bestOf,
+        games: bestOf.games.map(g =>
+          !isBestOfAddedResult(g) && g.gameId === gameId
+            ? { gameId, players: g.players, status: 'notCounted' }
+            : g,
+        ),
+      }
+      dispatch({ type: '@lobbies/updateBestOfUpdated', payload: { type: 'bestOfUpdated', bestOf } })
+      return
+    }
+
+    let winningTeamId: number | undefined
+    if (plan !== 'noWinner') {
+      winningTeamId = plan === 0 ? TOP_TEAM_ID : BOTTOM_TEAM_ID
+    }
+    dispatch({
+      type: '@lobbies/updateSeriesGameUpdated',
+      payload: {
+        type: 'seriesGameUpdated',
+        gameId,
+        result: {
+          outcomes: makeOutcomes(teams, winningTeamId),
+          durationMs: (12 + index * 3) * 60 * 1000 + 17 * 1000,
+        },
+      },
+    })
+    bestOf = {
+      ...bestOf,
+      games: bestOf.games.map(g => {
+        if (isBestOfAddedResult(g) || g.gameId !== gameId) {
+          return g
+        }
+        return plan === 'noWinner'
+          ? { gameId, players: g.players, status: 'noWinner' }
+          : { gameId, players: g.players, status: 'won', winner: plan }
+      }),
+    }
+    if ((end === 'won' || end === 'drawn') && index === games.length - 1 && plan !== 'noWinner') {
+      bestOf = {
+        ...bestOf,
+        outcome: end === 'won' ? { kind: 'won', winner: plan } : { kind: 'drawn' },
+      }
+      dispatch({ type: '@lobbies/updateBestOfEnded', payload: { type: 'bestOfEnded', bestOf } })
+    } else {
+      dispatch({ type: '@lobbies/updateBestOfUpdated', payload: { type: 'bestOfUpdated', bestOf } })
+    }
+  })
+
+  if (end === 'unfinished') {
+    bestOf = mockEndBestOf(bestOf)
+    dispatch({ type: '@lobbies/updateBestOfEnded', payload: { type: 'bestOfEnded', bestOf } })
+  }
+  return bestOf
+}
+
+/** Plays out a correction of a mock series through the events the server sends for it. */
+function correctBestOf(
+  dispatch: LobbyTestDispatch,
+  { bestOf, actions }: MockBestOfChange,
+): LobbyBestOfJson {
+  for (const action of actions) {
+    dispatch(action)
+  }
+  return bestOf
+}
+
+/**
+ * Seeds a long-running 4v4 best-of series straight into the arrival's init, the way someone joining
+ * partway through one gets it: a Bo99 at 12–10, with a couple of games that counted for nobody.
+ */
+function seedLongBestOf(dispatch: LobbyTestDispatch, sideNames?: LobbyBestOfSideNames) {
+  const plans: BestOfGamePlan[] = []
+  for (let i = 0; i < 24; i++) {
+    if (i === 7) {
+      plans.push('noWinner')
+    } else if (i === 15) {
+      plans.push('notCounted')
+    } else {
+      plans.push(i % 11 < 6 && i !== 23 ? 0 : 1)
+    }
+  }
+  const series: LobbySeriesGameJson[] = plans.map((plan, i) => {
+    let winningTeamId: number | undefined
+    if (plan === 0 || plan === 1) {
+      winningTeamId = plan === 0 ? TOP_TEAM_ID : BOTTOM_TEAM_ID
+    }
+    return {
+      gameId: `mock-long-game-${i + 1}`,
+      mapId: i % 2 ? FightingSpirit.id : BigGameHunters.id,
+      teams: LONG_NAMES_TEAMS,
+      ...(plan === 'notCounted'
+        ? {}
+        : {
+            result: {
+              outcomes: makeOutcomes(LONG_NAMES_TEAMS, winningTeamId),
+              durationMs: (9 + (i % 7) * 4) * 60 * 1000,
+            },
+          }),
+    }
+  })
+  const bestOf: LobbyBestOfJson = {
+    id: 'mock-long-best-of',
+    title: 'Team League Season Finale: Upper Bracket Decider',
+    length: 99,
+    sides: LONG_NAMES_SIDES,
+    ...(sideNames ? { sideNames } : {}),
+    games: plans.map((plan, i): LobbyBestOfJson['games'][number] => {
+      const gameId = `mock-long-game-${i + 1}`
+      if (plan === 0 || plan === 1) {
+        return { gameId, players: LONG_NAMES_SIDES, status: 'won', winner: plan }
+      }
+      return {
+        gameId,
+        players: LONG_NAMES_SIDES,
+        status: plan === 'noWinner' ? 'noWinner' : 'notCounted',
+      }
+    }),
+  }
+  dispatch({
+    type: '@lobbies/init',
+    payload: {
+      type: 'init',
+      lobby: makeLongNamesLobby(),
+      userInfos: MOCK_USERS,
+      readyUsers: [],
+      shuffleCount: 0,
+      mapStatuses: [],
+      series,
+      bestOfs: [bestOf],
+    },
+  })
+}
+
 function sendMockChat(dispatch: LobbyTestDispatch, from: SbUserId, text: string) {
   dispatch({
     type: '@lobbies/updateChatMessage',
@@ -373,6 +728,105 @@ function seedScenario(dispatch: LobbyTestDispatch, scenario: ScenarioId) {
   dispatch(loadMapsForTesting())
   dispatch({ type: '@users/loadUsers', payload: MOCK_USERS })
 
+  if (scenario === 'bestOfLong' || scenario === 'bestOfNamedLong') {
+    seedLongBestOf(dispatch, scenario === 'bestOfNamedLong' ? LONG_SIDE_NAMES : undefined)
+    sendMockChat(dispatch, LONG_1, 'game 25, nobody is sleeping tonight')
+    return
+  }
+
+  if (
+    scenario === 'bestOfRunning' ||
+    scenario === 'bestOfPending' ||
+    scenario === 'bestOfWon' ||
+    scenario === 'bestOfEndedEarly' ||
+    scenario === 'bestOfNamed' ||
+    scenario === 'bestOfNamedNobodySeated' ||
+    scenario === 'bestOfUnnamedNobodySeated' ||
+    scenario === 'bestOfDrawn' ||
+    scenario === 'bestOfPlayAll' ||
+    scenario === 'bestOfOpenEnded' ||
+    scenario === 'bestOfCorrected'
+  ) {
+    dispatch({
+      type: '@lobbies/init',
+      payload: {
+        type: 'init',
+        lobby: makeRegroupLobby(),
+        userInfos: MOCK_USERS,
+        readyUsers: [],
+        shuffleCount: 0,
+        mapStatuses: [],
+        series: [],
+        bestOfs: [],
+      },
+    })
+    sendMockChat(dispatch, PACHI, 'ok for real this time, best of 3')
+    if (scenario === 'bestOfRunning') {
+      playBestOf(dispatch, { title: 'Grand Final', length: 3, games: [0] })
+    } else if (scenario === 'bestOfPending') {
+      playBestOf(dispatch, { length: 5, games: [0, 'noWinner', 'pending'] })
+    } else if (scenario === 'bestOfNamed') {
+      playBestOf(dispatch, {
+        title: 'Grand Final',
+        length: 7,
+        sides: NAMED_ROSTER_SIDES,
+        sideNames: NAMED_SIDES,
+        lineups: NAMED_ROSTER_LINEUPS,
+        games: [0, 1, 0],
+      })
+    } else if (scenario === 'bestOfNamedNobodySeated') {
+      playBestOf(dispatch, {
+        length: 3,
+        sides: UNSEATED_SIDES,
+        sideNames: NAMED_SIDES,
+        games: [1],
+      })
+    } else if (scenario === 'bestOfUnnamedNobodySeated') {
+      playBestOf(dispatch, { length: 3, sides: UNSEATED_SIDES, games: [0] })
+    } else if (scenario === 'bestOfDrawn') {
+      playBestOf(dispatch, {
+        title: 'Showmatch',
+        length: 4,
+        sideNames: NAMED_SIDES,
+        games: [0, 1, 1, 0],
+        end: 'drawn',
+      })
+    } else if (scenario === 'bestOfPlayAll') {
+      playBestOf(dispatch, { length: 5, playAll: true, games: [0, 1, 0] })
+    } else if (scenario === 'bestOfOpenEnded') {
+      playBestOf(dispatch, {
+        title: 'Practice block',
+        sideNames: NAMED_SIDES,
+        games: [0, 1, 0, 0, 'noWinner', 1, 1, 0],
+      })
+    } else if (scenario === 'bestOfCorrected') {
+      // The second game's results named the wrong side, and the first side forfeited a game
+      // played elsewhere before the series moved to this lobby.
+      let bestOf = playBestOf(dispatch, {
+        title: 'Grand Final',
+        length: 5,
+        sideNames: NAMED_SIDES,
+        games: [0, 1, 'noWinner'],
+      })
+      bestOf = correctBestOf(
+        dispatch,
+        mockSetBestOfGameResult(bestOf, 'mock-best-of-game-2', { status: 'won', winner: 0 }),
+      )
+      correctBestOf(dispatch, mockAddBestOfResult(bestOf, 1))
+    } else if (scenario === 'bestOfWon') {
+      playBestOf(dispatch, {
+        title: 'Grand Final',
+        length: 3,
+        games: [1, 0, 'notCounted', 0],
+        end: 'won',
+      })
+    } else {
+      playBestOf(dispatch, { length: 5, games: [0, 1], end: 'unfinished' })
+    }
+    sendMockChat(dispatch, DRONEBRO, 'gg')
+    return
+  }
+
   if (scenario === 'regroup') {
     const lobby = makeRegroupLobby()
     dispatch({
@@ -385,6 +839,7 @@ function seedScenario(dispatch: LobbyTestDispatch, scenario: ScenarioId) {
         shuffleCount: 0,
         mapStatuses: [],
         series: [],
+        bestOfs: [],
       },
     })
     // Plays the night out game by game, so every result lands its own summary card in the log
@@ -441,6 +896,7 @@ function seedScenario(dispatch: LobbyTestDispatch, scenario: ScenarioId) {
             ]
           : [],
       series: [],
+      bestOfs: [],
     },
   })
 
@@ -460,7 +916,7 @@ function seedScenario(dispatch: LobbyTestDispatch, scenario: ScenarioId) {
       },
     })
     sendMockChat(dispatch, SUNN0, 'yo. one game then I gotta sleep')
-    // Two shuffles by the host, which show up as chat messages and in the host's readout.
+    // Two shuffles by the host, which show up as chat messages.
     for (const shuffleCount of [1, 2]) {
       dispatch({
         type: '@lobbies/updateTeamsShuffled',
@@ -580,6 +1036,9 @@ function LobbyRoomTestInner() {
 
   const lobby = useAppSelector(s => s.lobby.info)
   const isViewerReady = useAppSelector(s => s.lobby.readyUserIds.includes(viewerId))
+  const bestOfs = useAppSelector(s => s.lobby.bestOfs)
+  const runningBestOf = getRunningBestOf(bestOfs)
+  const latestBestOf = bestOfs.at(-1)
 
   return (
     <Container>
@@ -671,6 +1130,110 @@ function LobbyRoomTestInner() {
               })
             }}
             onArrangeTeams={arrangement => console.log('onArrangeTeams', arrangement)}
+            onStartBestOf={(request, spec) => {
+              const started: LobbyBestOfJson = {
+                id: `mock-started-best-of-${bestOfs.length + 1}`,
+                ...(request.title ? { title: request.title } : {}),
+                ...(request.length !== null ? { length: request.length } : {}),
+                ...(request.playAll ? { playAll: true } : {}),
+                sides: request.sides,
+                games: [],
+                overlay: toBestOfOverlayJson({
+                  line1: request.line1,
+                  line2: request.line2,
+                  logo: request.logo
+                    ? { url: URL.createObjectURL(request.logo), fileName: request.logo.name }
+                    : undefined,
+                }),
+              }
+              const bestOf = applyMockBestOfNames(started, request, 'start')
+              dispatch({
+                type: '@lobbies/updateBestOfStarted',
+                payload: { type: 'bestOfStarted', bestOf },
+              })
+              spec.onSuccess()
+            }}
+            onUpdateBestOf={(request, spec) => {
+              if (runningBestOf) {
+                const overlay = runningBestOf.overlay ?? {}
+                let logo = request.deleteLogo ? undefined : overlay.logo
+                if (request.logo) {
+                  logo = { url: URL.createObjectURL(request.logo), fileName: request.logo.name }
+                }
+                const updated: LobbyBestOfJson = {
+                  ...runningBestOf,
+                  ...(request.sides ? { sides: request.sides } : {}),
+                  overlay: toBestOfOverlayJson({
+                    line1:
+                      request.line1 === undefined ? overlay.line1 : (request.line1 ?? undefined),
+                    line2:
+                      request.line2 === undefined ? overlay.line2 : (request.line2 ?? undefined),
+                    logo,
+                  }),
+                }
+                if (request.title !== undefined) {
+                  delete updated.title
+                  if (request.title) {
+                    updated.title = request.title
+                  }
+                }
+                const named = applyMockBestOfNames(updated, request, 'update')
+                correctBestOf(dispatch, mockUpdateBestOfFormat(runningBestOf, named, request))
+              }
+              spec.onSuccess()
+            }}
+            onEndBestOf={() => {
+              if (runningBestOf) {
+                dispatch({
+                  type: '@lobbies/updateBestOfEnded',
+                  payload: { type: 'bestOfEnded', bestOf: mockEndBestOf(runningBestOf) },
+                })
+              }
+            }}
+            onLoadRememberedBestOfOverlay={spec => {
+              setTimeout(() => {
+                if (!spec.signal?.aborted) {
+                  spec.onSuccess({ line1: 'Casters  Nyoken & Day9', line2: 'Observer  Royo' })
+                }
+              }, 300)
+            }}
+            onLoadRememberedBestOfDisplayNames={(userIds, spec) => {
+              setTimeout(() => {
+                if (!spec.signal?.aborted) {
+                  spec.onSuccess({
+                    displayNames: userIds.includes(PACHI) ? [{ userId: PACHI, name: 'Flash' }] : [],
+                  })
+                }
+              }, 300)
+            }}
+            onDiscardBestOfGame={gameId => {
+              if (latestBestOf) {
+                correctBestOf(
+                  dispatch,
+                  mockSetBestOfGameResult(latestBestOf, gameId, { status: 'notCounted' }),
+                )
+              }
+            }}
+            onSetBestOfGameResult={(gameId, result, spec) => {
+              if (latestBestOf) {
+                spec.onSuccess(
+                  correctBestOf(dispatch, mockSetBestOfGameResult(latestBestOf, gameId, result)),
+                )
+              }
+            }}
+            onAddBestOfResult={(winner, spec) => {
+              if (latestBestOf) {
+                spec.onSuccess(correctBestOf(dispatch, mockAddBestOfResult(latestBestOf, winner)))
+              }
+            }}
+            onRemoveBestOfResult={(resultId, spec) => {
+              const change = latestBestOf
+                ? mockRemoveBestOfResult(latestBestOf, resultId)
+                : undefined
+              if (change) {
+                spec.onSuccess(correctBestOf(dispatch, change))
+              }
+            }}
             onWatchReplay={gameId => console.log('onWatchReplay', gameId)}
             onViewGameSummary={gameId => console.log('onViewGameSummary', gameId)}
           />

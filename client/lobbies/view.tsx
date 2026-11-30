@@ -7,6 +7,7 @@ import { assertUnreachable } from '../../common/assert-unreachable'
 import { getErrorStack } from '../../common/errors'
 import { ResultsSubPage } from '../../common/games/results-sub-page'
 import { LobbyState } from '../../common/lobbies'
+import { getRunningBestOf } from '../../common/lobbies/lobby-best-of'
 import { LobbyJoinErrorCode } from '../../common/lobbies/lobby-network'
 import { makeSbLobbyId, SbLobbyId } from '../../common/lobbies/sb-lobby-id'
 import { isInParticipatingGame } from '../active-game/game-client-reducer'
@@ -27,26 +28,34 @@ import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import { BodyLarge } from '../styles/typography'
 import {
   activateLobby,
+  addBestOfResult,
   addComputer,
   banPlayer,
   cancelCountdown,
   changeSlot,
   closeSlot,
   deactivateLobby,
+  endBestOf,
   getLobbyState,
+  getRememberedBestOfDisplayNames,
+  getRememberedBestOfOverlay,
   kickPlayer,
   leaveLobby,
   makeObserver,
   moveSlot,
   openSlot,
+  removeBestOfResult,
   removeObserver,
   sendChat,
+  setBestOfGameResult,
   setRace,
   setReady,
   shuffleSlots,
+  startBestOf,
   startCountdown,
   swapTeams,
   transferHost,
+  updateBestOf,
 } from './action-creators'
 import { JoinPreview } from './join-preview'
 import { lobbyActionErrorMessage } from './lobby-action-errors'
@@ -202,13 +211,14 @@ function ConnectedLobby() {
   const snackbarController = useSnackbarController()
   const selfUser = useSelfUser()!
   const isViewerReady = useAppSelector(s => s.lobby.readyUserIds.includes(selfUser.id))
+  const runningBestOf = useAppSelector(s => getRunningBestOf(s.lobby.bestOfs))
 
   // Everything the room dispatches is a request the server can refuse (the lobby moved on, the
   // layout won't take the change), and the viewer is watching for it to happen, so a refusal has to
   // say so rather than leaving the room looking like it ignored the click.
   const onActionError = (err: unknown) => {
     logger.error(`Error performing a lobby action: ${getErrorStack(err)}`)
-    snackbarController.showSnackbar(lobbyActionErrorMessage(err, t))
+    snackbarController.showSnackbar(lobbyActionErrorMessage(err, t, runningBestOf))
   }
   const actionSpec: RequestHandlingSpec<void> = {
     onSuccess: () => {},
@@ -318,6 +328,39 @@ function ConnectedLobby() {
           default:
             assertUnreachable(arrangement)
         }
+      }}
+      onStartBestOf={(request, spec) => {
+        dispatch(startBestOf(request, spec))
+      }}
+      onUpdateBestOf={(request, spec) => {
+        dispatch(updateBestOf(request, spec))
+      }}
+      onEndBestOf={() => {
+        dispatch(endBestOf(actionSpec))
+      }}
+      onLoadRememberedBestOfOverlay={spec => {
+        dispatch(getRememberedBestOfOverlay(spec))
+      }}
+      onLoadRememberedBestOfDisplayNames={(userIds, spec) => {
+        dispatch(getRememberedBestOfDisplayNames(userIds, spec))
+      }}
+      onDiscardBestOfGame={gameId => {
+        dispatch(
+          setBestOfGameResult(
+            gameId,
+            { status: 'notCounted' },
+            { onSuccess: () => {}, onError: onActionError },
+          ),
+        )
+      }}
+      onSetBestOfGameResult={(gameId, result, spec) => {
+        dispatch(setBestOfGameResult(gameId, result, spec))
+      }}
+      onAddBestOfResult={(winner, spec) => {
+        dispatch(addBestOfResult(winner, spec))
+      }}
+      onRemoveBestOfResult={(resultId, spec) => {
+        dispatch(removeBestOfResult(resultId, spec))
       }}
       onWatchReplay={onWatchReplay}
       onViewGameSummary={gameId => {

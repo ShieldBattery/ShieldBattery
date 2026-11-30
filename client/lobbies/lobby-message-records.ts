@@ -1,3 +1,9 @@
+import {
+  BestOfHostResult,
+  BestOfSideIndex,
+  LobbyBestOfOutcome,
+  LobbyBestOfSides,
+} from '../../common/lobbies/lobby-best-of'
 import { LobbyChangedSetting } from '../../common/lobbies/lobby-network'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { BaseMessage } from '../messaging/base-message-record'
@@ -21,6 +27,9 @@ export enum LobbyMessageType {
   LobbyMapQueueAdvance = 'lobbyMapQueueAdvance',
   LobbyTeamsShuffled = 'lobbyTeamsShuffled',
   LobbyPriorShuffles = 'lobbyPriorShuffles',
+  LobbyBestOfStarted = 'lobbyBestOfStarted',
+  LobbyBestOfEnded = 'lobbyBestOfEnded',
+  LobbyBestOfCorrected = 'lobbyBestOfCorrected',
 }
 
 export interface JoinLobbyMessage extends BaseMessage {
@@ -135,6 +144,61 @@ export interface PriorShufflesMessage extends BaseMessage {
   readonly shuffleCount: number
 }
 
+/**
+ * The host started a best-of series. Its members are captured when it starts, since the host can
+ * change them while it runs. Its sides' names are not: the line reads them from the series by
+ * `bestOfId` when it is shown, so it follows a rename.
+ */
+export interface BestOfStartedMessage extends BaseMessage {
+  readonly type: LobbyMessageType.LobbyBestOfStarted
+  /** The series' id, unique within the lobby. */
+  readonly bestOfId: string
+  readonly title?: string
+  /** Absent when the series has no set length. */
+  readonly length?: number
+  /** Set when the series is played to its full length. */
+  readonly playAll?: true
+  readonly sides: Readonly<LobbyBestOfSides>
+}
+
+/**
+ * A best-of series ended: won by one side, drawn, or ended early by the host. Its members and score
+ * are captured as they stood when it ended; its sides' names are read from the series by `bestOfId`
+ * when the line is shown.
+ */
+export interface BestOfEndedMessage extends BaseMessage {
+  readonly type: LobbyMessageType.LobbyBestOfEnded
+  /** The series' id, unique within the lobby. */
+  readonly bestOfId: string
+  readonly sides: Readonly<LobbyBestOfSides>
+  readonly score: readonly [number, number]
+  readonly outcome: LobbyBestOfOutcome
+}
+
+/**
+ * What a host's correction of a best-of series changed, as its chat line tells it. A game is named
+ * by its number in the corrected series, captured when the correction lands, since later changes
+ * to the series can renumber it.
+ */
+export type BestOfCorrectionRecord =
+  | { readonly kind: 'gameResult'; readonly gameNumber: number; readonly result: BestOfHostResult }
+  | { readonly kind: 'resultAdded'; readonly winner: BestOfSideIndex }
+  | { readonly kind: 'resultRemoved'; readonly winner: BestOfSideIndex }
+  /** `length` is `null` when the series now has no set length. */
+  | { readonly kind: 'format'; readonly length: number | null; readonly playAll: boolean }
+
+/**
+ * The host corrected a best-of series' results or format. Its members are captured as they stood
+ * then; its sides' names are read from the series by `bestOfId` when the line is shown.
+ */
+export interface BestOfCorrectedMessage extends BaseMessage {
+  readonly type: LobbyMessageType.LobbyBestOfCorrected
+  /** The series' id, unique within the lobby. */
+  readonly bestOfId: string
+  readonly sides: Readonly<LobbyBestOfSides>
+  readonly correction: BestOfCorrectionRecord
+}
+
 export type LobbyMessage =
   | JoinLobbyMessage
   | LeaveLobbyMessage
@@ -154,3 +218,6 @@ export type LobbyMessage =
   | LobbyMapQueueAdvanceMessage
   | TeamsShuffledMessage
   | PriorShufflesMessage
+  | BestOfStartedMessage
+  | BestOfEndedMessage
+  | BestOfCorrectedMessage

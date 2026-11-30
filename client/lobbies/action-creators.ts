@@ -4,21 +4,35 @@ import { GameType } from '../../common/games/game-type'
 import { TypedIpcRenderer } from '../../common/ipc'
 import { findSlotByUserId, LobbyVisibility } from '../../common/lobbies'
 import {
+  BestOfHostResult,
+  BestOfSideIndex,
+  LobbyBestOfJson,
+} from '../../common/lobbies/lobby-best-of'
+import {
+  AddLobbyBestOfResultRequest,
   CreateLobbyRequest,
   CreateLobbyResponse,
+  EndLobbyBestOfRequest,
   GetLobbyStateResponse,
+  GetRememberedBestOfDisplayNamesResponse,
+  GetRememberedBestOfOverlayResponse,
   InviteToLobbyRequest,
   JoinLobbyRequest,
+  LobbyBestOfCorrectionResponse,
   LobbyClientRequest,
   LobbyNetworkParams,
   LobbyPreferencesResponse,
   LobbySlotRequest,
   MoveSlotRequest,
+  RemoveLobbyBestOfResultRequest,
   SendLobbyChatRequest,
   SendLobbyOutcomeRequest,
+  SetLobbyBestOfGameResultRequest,
   SetLobbyRaceRequest,
   SetLobbyReadyRequest,
+  StartLobbyBestOfRequest,
   StartLobbyCountdownRequest,
+  UpdateLobbyBestOfRequest,
   UpdateLobbyPreferencesRequest,
   UpdateLobbySettingsRequest,
 } from '../../common/lobbies/lobby-network'
@@ -27,7 +41,7 @@ import { SlotType } from '../../common/lobbies/slot'
 import { SbMapId } from '../../common/maps'
 import { ALL_RACE_CHARS, RaceChar } from '../../common/races'
 import { RolledOutcomeRequest } from '../../common/rolled-outcomes'
-import { apiUrl } from '../../common/urls'
+import { apiUrl, urlPath } from '../../common/urls'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { ThunkAction } from '../dispatch-registry'
 import { resolveDesiredRegion } from '../game-server-regions/region-resolution'
@@ -328,6 +342,193 @@ export function shuffleSlots(spec: RequestHandlingSpec<void>): ThunkAction {
     fetchJson<void>(apiUrl`lobbies/${lobbyId}/shuffle`, {
       method: 'POST',
       body: encodeBodyAsParams<LobbyClientRequest>({ clientId }),
+      signal: spec.signal,
+    }),
+  )
+}
+
+/** What the host picked for a best-of series they're starting. */
+export interface StartBestOfParams extends Omit<StartLobbyBestOfRequest, 'clientId'> {
+  /**
+   * A logo to upload for the series' caster overlay, which also becomes the host's remembered one.
+   */
+  logo?: File
+}
+
+/**
+ * Starts a best-of series in the lobby the user is currently hosting. Without a `logo` and without
+ * `deleteLogo`, the series gets the logo the host last used.
+ */
+export function startBestOf(
+  { logo, ...series }: StartBestOfParams,
+  spec: RequestHandlingSpec<void>,
+): ThunkAction {
+  return currentLobbyRequest(spec, lobbyId => {
+    // The series is sent as JSON inside the form so the sides arrive as two lists of user ids.
+    const formData = new FormData()
+    formData.append(
+      'series',
+      JSON.stringify({ clientId, ...series } satisfies StartLobbyBestOfRequest),
+    )
+    if (logo) {
+      formData.append('logo', logo)
+    }
+
+    return fetchJson<void>(apiUrl`lobbies/${lobbyId}/start-best-of`, {
+      method: 'POST',
+      body: formData,
+      signal: spec.signal,
+    })
+  })
+}
+
+/**
+ * The changes the host made to the lobby's running best-of series. Only what changed should be
+ * given; anything absent is left as it is.
+ */
+export interface UpdateBestOfParams extends Omit<UpdateLobbyBestOfRequest, 'clientId'> {
+  /** A new logo to upload for the series' caster overlay, replacing the one it has. */
+  logo?: File
+}
+
+/**
+ * Changes the length, whether it is played to its full length, the title, sides and/or caster
+ * overlay of the running best-of series in the lobby the user is hosting.
+ */
+export function updateBestOf(
+  { logo, ...changes }: UpdateBestOfParams,
+  spec: RequestHandlingSpec<void>,
+): ThunkAction {
+  return currentLobbyRequest(spec, lobbyId => {
+    // The changes are sent as JSON inside the form so that a cleared title or line arrives as
+    // `null` and the sides as two lists of user ids.
+    const formData = new FormData()
+    formData.append(
+      'changes',
+      JSON.stringify({ clientId, ...changes } satisfies UpdateLobbyBestOfRequest),
+    )
+    if (logo) {
+      formData.append('logo', logo)
+    }
+
+    return fetchJson<void>(apiUrl`lobbies/${lobbyId}/update-best-of`, {
+      method: 'POST',
+      body: formData,
+      signal: spec.signal,
+    })
+  })
+}
+
+/**
+ * Loads the caster overlay (text lines and logo) the user's next best-of series starts with: the
+ * one their last series was started or saved with.
+ */
+export function getRememberedBestOfOverlay(
+  spec: RequestHandlingSpec<GetRememberedBestOfOverlayResponse>,
+): ThunkAction {
+  return abortableThunk(spec, async () => {
+    return await fetchJson<GetRememberedBestOfOverlayResponse>(apiUrl`lobby-best-of-overlay`, {
+      signal: spec.signal,
+    })
+  })
+}
+
+/**
+ * Loads the display names the user last gave the given people in a best-of series, for at most as
+ * many people as both sides of one hold.
+ */
+export function getRememberedBestOfDisplayNames(
+  userIds: ReadonlyArray<SbUserId>,
+  spec: RequestHandlingSpec<GetRememberedBestOfDisplayNamesResponse>,
+): ThunkAction {
+  return abortableThunk(spec, async () => {
+    const params = userIds.map(userId => urlPath`u=${userId}`).join('&')
+    return await fetchJson<GetRememberedBestOfDisplayNamesResponse>(
+      apiUrl`lobby-best-of-overlay/display-names` + '?' + params,
+      { signal: spec.signal },
+    )
+  })
+}
+
+/** Ends the running best-of series in the lobby the user is hosting before either side won it. */
+export function endBestOf(spec: RequestHandlingSpec<void>): ThunkAction {
+  return currentLobbyRequest(spec, lobbyId =>
+    fetchJson<void>(apiUrl`lobbies/${lobbyId}/end-best-of`, {
+      method: 'POST',
+      body: encodeBodyAsParams<EndLobbyBestOfRequest>({ clientId }),
+      signal: spec.signal,
+    }),
+  )
+}
+
+/**
+ * Sends a correction of the running best-of series in the lobby the user is hosting, answering with
+ * the series as the correction left it. Fails when the user isn't in a lobby, since there is no
+ * series to answer with.
+ */
+function currentLobbyBestOfCorrection(
+  spec: RequestHandlingSpec<LobbyBestOfJson>,
+  makeRequest: (lobbyId: SbLobbyId) => Promise<LobbyBestOfCorrectionResponse>,
+): ThunkAction {
+  return abortableThunk(spec, async (_dispatch, getState) => {
+    const { lobby } = getState()
+    if (!isInLobby(lobby)) {
+      throw new Error('not in a lobby')
+    }
+
+    const { bestOf } = await makeRequest(lobby.info.id)
+    return bestOf
+  })
+}
+
+/**
+ * Sets the result of a game of the running best-of series in the lobby the user is hosting, whether
+ * its own results have settled or not.
+ */
+export function setBestOfGameResult(
+  gameId: string,
+  result: BestOfHostResult,
+  spec: RequestHandlingSpec<LobbyBestOfJson>,
+): ThunkAction {
+  return currentLobbyBestOfCorrection(spec, lobbyId =>
+    fetchJson<LobbyBestOfCorrectionResponse>(apiUrl`lobbies/${lobbyId}/set-best-of-game-result`, {
+      method: 'POST',
+      // Sent as JSON so the result arrives as an object
+      body: JSON.stringify({ clientId, gameId, result } satisfies SetLobbyBestOfGameResultRequest),
+      signal: spec.signal,
+    }),
+  )
+}
+
+/**
+ * Adds a win for a side, with no game behind it, to the running best-of series in the lobby the
+ * user is hosting.
+ */
+export function addBestOfResult(
+  winner: BestOfSideIndex,
+  spec: RequestHandlingSpec<LobbyBestOfJson>,
+): ThunkAction {
+  return currentLobbyBestOfCorrection(spec, lobbyId =>
+    fetchJson<LobbyBestOfCorrectionResponse>(apiUrl`lobbies/${lobbyId}/add-best-of-result`, {
+      method: 'POST',
+      body: encodeBodyAsParams<AddLobbyBestOfResultRequest>({ clientId, winner }),
+      signal: spec.signal,
+    }),
+  )
+}
+
+/**
+ * Removes a result the user added by hand from the running best-of series in the lobby they're
+ * hosting.
+ */
+export function removeBestOfResult(
+  resultId: string,
+  spec: RequestHandlingSpec<LobbyBestOfJson>,
+): ThunkAction {
+  return currentLobbyBestOfCorrection(spec, lobbyId =>
+    fetchJson<LobbyBestOfCorrectionResponse>(apiUrl`lobbies/${lobbyId}/remove-best-of-result`, {
+      method: 'POST',
+      body: encodeBodyAsParams<RemoveLobbyBestOfResultRequest>({ clientId, resultId }),
       signal: spec.signal,
     }),
   )

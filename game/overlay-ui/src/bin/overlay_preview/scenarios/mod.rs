@@ -182,7 +182,7 @@ impl Preset {
 /// translated strings, picked as the busiest state each one has, since that is where long text runs
 /// out of room first. The kitchen sink is left out — it is a specimen sheet of the kit, not a screen
 /// whose copy is translated.
-pub const PSEUDOLOCALE_PRESETS: [Preset; 14] = [
+pub const PSEUDOLOCALE_PRESETS: [Preset; 19] = [
     Preset::Disconnect(disconnect::Preset::Droppable),
     Preset::NetStat(netstat::Preset::Degraded),
     Preset::ChatHistory(chat_history::Preset::Busy),
@@ -192,6 +192,53 @@ pub const PSEUDOLOCALE_PRESETS: [Preset; 14] = [
     Preset::Observer(observer::Preset::hover_showcase(observer::Hover::JumpChip)),
     Preset::Observer(observer::Preset::game(6, 3, observer::Screen::Analyst)),
     Preset::Observer(observer::Preset::vision_picker()),
+    // The longest series line on the bar's tab, and the longest series on its plate.
+    Preset::Observer(observer::Preset::series(
+        4,
+        2,
+        observer::Series::Stretched,
+        observer::Top::Bar,
+    )),
+    Preset::Observer(observer::Preset::series(
+        4,
+        2,
+        observer::Series::Stretched,
+        observer::Top::Compact,
+    )),
+    // The same line sharing the tab with a wide logo and two rows of the caster's lines, where the
+    // logo gives way before how far into the series the game is does.
+    Preset::Observer(observer::Preset::caster(
+        4,
+        2,
+        observer::Series::Stretched,
+        observer::Caster::Full {
+            logo: observer::SampleLogo::Wide,
+            long: true,
+        },
+        observer::Top::Bar,
+    )),
+    // Sides and players under names as long as a lobby allows beside the longest series line: the
+    // sides' cells at the ends of the bar's tab, which give way to a stretched line, and the
+    // scoreboard's rows labelled with the sides' names.
+    Preset::Observer(observer::Preset::named(
+        2,
+        1,
+        observer::Series::Stretched,
+        observer::Names::Long,
+        observer::Caster::Full {
+            logo: observer::SampleLogo::Wide,
+            long: true,
+        },
+        observer::Top::Bar,
+    )),
+    Preset::Observer(observer::Preset::named(
+        4,
+        2,
+        observer::Series::Stretched,
+        observer::Names::Long,
+        observer::Caster::None,
+        observer::Top::Compact,
+    )),
     // A full selection, whose kill label has only the narrow strip beside the grid to fit in.
     Preset::Observer(observer::Preset::selection_showcase(
         observer::Showcase::Spells,
@@ -221,6 +268,8 @@ pub fn all_presets() -> Vec<Preset> {
                 .map(Preset::PlaybackControls),
         )
         .chain(observer::Preset::ALL.into_iter().map(Preset::Observer))
+        .chain(observer::Preset::caster_presets().map(Preset::Observer))
+        .chain(observer::Preset::named_presets().map(Preset::Observer))
         .chain(shell::Preset::ALL.into_iter().map(Preset::Shell))
         .chain(
             kitchen_sink::Preset::ALL
@@ -342,6 +391,7 @@ pub fn render(
             None => u64::from(knobs.observer.start_secs) + elapsed as u64,
         };
         let prefs = shell.panel_prefs();
+        state.observer.prepare_logo(ctx, knobs.observer.series_logo);
         observer::build_view(
             &knobs.observer,
             &state.observer,

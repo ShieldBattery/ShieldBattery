@@ -1,3 +1,4 @@
+import { nanoid } from 'nanoid'
 import { singleton } from 'tsyringe'
 import { ReadonlyDeep } from 'type-fest'
 import createDeferred, { Deferred } from '../../../common/async/deferred'
@@ -30,10 +31,45 @@ import {
 } from '../../../common/lobbies'
 import { normalizeJoinCode } from '../../../common/lobbies/join-code'
 import {
+  BEST_OF_DISPLAY_NAME_MAX_LENGTH,
+  BEST_OF_MAX_LENGTH,
+  BEST_OF_MAX_SIDE_SIZE,
+  BEST_OF_OVERLAY_LINE_MAX_LENGTH,
+  BEST_OF_SIDE_NAME_MAX_LENGTH,
+  BEST_OF_TITLE_MAX_LENGTH,
+  BestOfDisplayName,
+  BestOfDisplayNameChange,
+  BestOfHostResult,
+  BestOfRosterCheck,
+  BestOfSideIndex,
+  checkBestOfRoster,
+  findBestOfGameWinner,
+  getBestOfDecidedOutcome,
+  getBestOfEndedOutcome,
+  getBestOfScore,
+  getBestOfSeatedSides,
+  getBestOfSideName,
+  getBestOfTextProblem,
+  getRunningBestOf,
+  isBestOfAddedResult,
+  isValidBestOfLength,
+  LobbyBestOfAddedResultJson,
+  LobbyBestOfGameJson,
+  LobbyBestOfJson,
+  LobbyBestOfLaunchedGameJson,
+  LobbyBestOfLogoJson,
+  LobbyBestOfSideNames,
+  LobbyBestOfSides,
+  toBestOfLaunchInfo,
+  toBestOfOverlayJson,
+} from '../../../common/lobbies/lobby-best-of'
+import {
+  BestOfRosterMismatchErrorBody,
   changesGameSettings,
   getPlayerSeats,
   isLobbySummaryFull,
   LobbyBenchRemoveEvent,
+  LobbyBestOfCorrection,
   LobbyChangedSetting,
   LobbyCountdownJson,
   LobbyInitEvent,
@@ -104,6 +140,67 @@ import {
 } from './lobby-summaries'
 
 export class LobbyServiceError extends CodedError<LobbyServiceErrorCode> {}
+
+/** What the host gives to start a best-of series. */
+export interface StartBestOfParams {
+  client: ClientSocketsGroup
+  lobbyId?: SbLobbyId
+  /** `null` for a series with no set length, which runs until the host ends it. */
+  length: number | null
+  /**
+   * Plays the series to its full length rather than ending it once a side has a majority. Refused
+   * for a series with no set length.
+   */
+  playAll?: boolean
+  title?: string
+  sides: Readonly<LobbyBestOfSides>
+  /** The sides' names; each trimmed, with `null` or an empty one meaning none. */
+  sideNames?: Readonly<LobbyBestOfSideNames>
+  /**
+   * Display names for people on the sides; someone with no entry, or an entry whose name is `null`
+   * or empty, has none.
+   */
+  displayNames?: ReadonlyArray<BestOfDisplayNameChange>
+  /** The caster overlay's first text line; trimmed, with an empty one meaning none. */
+  line1?: string
+  /** The caster overlay's second text line; trimmed, with an empty one meaning none. */
+  line2?: string
+  logo?: LobbyBestOfLogoJson
+}
+
+/** What the host changes about a running best-of series. `undefined` leaves a part as it is. */
+export interface UpdateBestOfParams {
+  client: ClientSocketsGroup
+  lobbyId?: SbLobbyId
+  /**
+   * The new length, with `null` taking the series' set length away; one equal to the series' own
+   * is no change. Taking the length away without giving `playAll` also stops the series being
+   * played to its full length.
+   */
+  length?: number | null
+  /**
+   * Whether the series is played to its full length; one equal to the series' own is no change.
+   * Refused when the series has no set length after the change.
+   */
+  playAll?: boolean
+  /** The new title; `null` or an empty title clears it. */
+  title?: string | null
+  /** The new sides. Someone taken off both loses their display name. */
+  sides?: Readonly<LobbyBestOfSides>
+  /** The sides' new names; `null` or an empty name clears a side's. */
+  sideNames?: Readonly<LobbyBestOfSideNames>
+  /**
+   * Display names to set (an entry with a name) or clear (one whose name is `null` or empty) for
+   * people on the sides as they are after this change. People not listed keep theirs.
+   */
+  displayNames?: ReadonlyArray<BestOfDisplayNameChange>
+  /** The new first text line of the caster overlay; `null` or an empty line clears it. */
+  line1?: string | null
+  /** The new second text line of the caster overlay; `null` or an empty line clears it. */
+  line2?: string | null
+  /** The new logo of the caster overlay; `null` removes it. */
+  logo?: LobbyBestOfLogoJson | null
+}
 
 /**
  * The nydus path of the public lobby list channel, which is also the base path every lobby-specific
@@ -248,6 +345,188 @@ function toSeriesTeams(lobby: Lobby): LobbySeriesTeamJson[] {
     }
   }
   return teams
+}
+
+/**
+ * Throws unless a best-of series can be played with this format: a valid length (see
+ * `isValidBestOfLength`), or `null` for no set length, which can't be played to its full length.
+ */
+function validateBestOfFormat(length: number | null, playAll: boolean): void {
+  if (length === null) {
+    if (playAll) {
+      throw new LobbyServiceError(
+        LobbyServiceErrorCode.InvalidBestOf,
+        'a best-of with no set length cannot be played to its full length',
+      )
+    }
+  } else if (!isValidBestOfLength(length)) {
+    throw new LobbyServiceError(LobbyServiceErrorCode.InvalidBestOf, 'invalid best-of length')
+  }
+}
+
+/**
+ * Returns text a host typed for a best-of series as it is kept: trimmed, with empty text meaning
+ * none. Throws for text that is too long or holds a character `getBestOfTextProblem` refuses.
+ */
+function validatedBestOfText(
+  text: string | null | undefined,
+  maxLength: number,
+  what: string,
+): string | undefined {
+  const trimmed = text?.trim() ?? ''
+  const problem = getBestOfTextProblem(trimmed, maxLength)
+  if (problem === 'tooLong') {
+    throw new LobbyServiceError(LobbyServiceErrorCode.InvalidBestOf, `${what} is too long`)
+  } else if (problem === 'invalidCharacters') {
+    throw new LobbyServiceError(
+      LobbyServiceErrorCode.InvalidBestOf,
+      `${what} contains characters it can't have`,
+    )
+  }
+  return trimmed || undefined
+}
+
+/** Returns a best-of series title as it is kept, with an empty one meaning no title, or throws. */
+function validatedBestOfTitle(title: string | null | undefined): string | undefined {
+  return validatedBestOfText(title, BEST_OF_TITLE_MAX_LENGTH, 'best-of title')
+}
+
+/**
+ * Returns a text line of a best-of series' caster overlay as it is kept, with an empty one meaning
+ * no line, or throws.
+ */
+function validatedBestOfOverlayLine(line: string | null | undefined): string | undefined {
+  return validatedBestOfText(line, BEST_OF_OVERLAY_LINE_MAX_LENGTH, 'best-of overlay line')
+}
+
+/**
+ * Checks the two sides a host picked for a best-of series: each holds 1 to `BEST_OF_MAX_SIDE_SIZE`
+ * people, nobody is named twice (on one side or across both), and everyone is someone `canPlay`
+ * accepts. Who of them is seated makes no difference here. Returns a copy of the sides, or throws.
+ */
+function validatedBestOfSides(
+  sides: Readonly<LobbyBestOfSides>,
+  canPlay: (userId: SbUserId) => boolean,
+): LobbyBestOfSides {
+  if (sides.length !== 2) {
+    throw new LobbyServiceError(LobbyServiceErrorCode.InvalidBestOf, 'a best-of needs two sides')
+  }
+
+  const seen = new Set<SbUserId>()
+  for (const side of sides) {
+    if (side.length < 1 || side.length > BEST_OF_MAX_SIDE_SIZE) {
+      throw new LobbyServiceError(
+        LobbyServiceErrorCode.InvalidBestOf,
+        `each side of a best-of needs 1 to ${BEST_OF_MAX_SIDE_SIZE} players`,
+      )
+    }
+    for (const userId of side) {
+      if (seen.has(userId)) {
+        throw new LobbyServiceError(
+          LobbyServiceErrorCode.InvalidBestOf,
+          'a player can only be named once in a best-of',
+        )
+      }
+      if (!canPlay(userId)) {
+        throw new LobbyServiceError(
+          LobbyServiceErrorCode.InvalidBestOf,
+          'every player in a best-of must be in the lobby',
+        )
+      }
+      seen.add(userId)
+    }
+  }
+  return [[...sides[0]], [...sides[1]]]
+}
+
+/**
+ * Returns the names of a best-of series' sides as they are kept, or `undefined` when neither side
+ * has one. Throws for a name that can't be used.
+ */
+function validatedBestOfSideNames(
+  names: Readonly<LobbyBestOfSideNames>,
+): LobbyBestOfSideNames | undefined {
+  if (names.length !== 2) {
+    throw new LobbyServiceError(LobbyServiceErrorCode.InvalidBestOf, 'a best-of has two side names')
+  }
+  const kept = names.map(
+    name =>
+      validatedBestOfText(name, BEST_OF_SIDE_NAME_MAX_LENGTH, "a best-of side's name") ?? null,
+  ) as LobbyBestOfSideNames
+  return kept[0] !== null || kept[1] !== null ? kept : undefined
+}
+
+/**
+ * Checks the display names a host set or cleared for a best-of series with `sides`: each is for
+ * someone on a side, nobody twice, and every name one that can be used. Returns each person's name
+ * as it is kept, `undefined` for one cleared.
+ */
+function validatedBestOfDisplayNameChanges(
+  changes: ReadonlyArray<BestOfDisplayNameChange>,
+  sides: Readonly<LobbyBestOfSides>,
+): Map<SbUserId, string | undefined> {
+  const onSides = new Set(sides.flat())
+  const result = new Map<SbUserId, string | undefined>()
+  for (const { userId, name } of changes) {
+    if (!onSides.has(userId)) {
+      throw new LobbyServiceError(
+        LobbyServiceErrorCode.InvalidBestOf,
+        'only people on a side of a best-of can have a display name',
+      )
+    }
+    if (result.has(userId)) {
+      throw new LobbyServiceError(
+        LobbyServiceErrorCode.InvalidBestOf,
+        'a person can only be given one display name',
+      )
+    }
+    result.set(
+      userId,
+      validatedBestOfText(name, BEST_OF_DISPLAY_NAME_MAX_LENGTH, 'a best-of display name'),
+    )
+  }
+  return result
+}
+
+/**
+ * Returns the display names of everyone on `sides` that `nameOf` gives one, in side order, or
+ * `undefined` when nobody has one.
+ */
+function toBestOfDisplayNames(
+  sides: Readonly<LobbyBestOfSides>,
+  nameOf: (userId: SbUserId) => string | undefined,
+): BestOfDisplayName[] | undefined {
+  const displayNames = sides.flat().flatMap(userId => {
+    const name = nameOf(userId)
+    return name !== undefined ? [{ userId, name }] : []
+  })
+  return displayNames.length ? displayNames : undefined
+}
+
+/**
+ * Describes why `roster` keeps a lobby's next game from being a game of its best-of series, naming
+ * the first side with nobody seated by its name, or as "Team N" when it has none.
+ */
+function describeBestOfRosterProblem(
+  bestOf: LobbyBestOfJson,
+  roster: Extract<BestOfRosterCheck, { ok: false }>,
+): string {
+  if (roster.unseatedSides.length) {
+    const side = roster.unseatedSides[0]
+    return `${getBestOfSideName(bestOf, side) ?? `Team ${side + 1}`} has nobody seated`
+  } else if (roster.extra.length) {
+    return "someone seated as a player isn't on either side of the best-of"
+  } else {
+    return "a team holds players of both of the best-of's sides"
+  }
+}
+
+/** Whether a game of a best-of series already counts as `result`. */
+function bestOfGameCountsAs(game: LobbyBestOfGameJson, result: BestOfHostResult): boolean {
+  return (
+    game.status === result.status &&
+    (game.status !== 'won' || result.status !== 'won' || game.winner === result.winner)
+  )
 }
 
 /**
@@ -485,6 +764,19 @@ export class LobbyService {
    * until its result is known (or its lobby closes).
    */
   readonly seriesGameLobbies = new Map<string, SbLobbyId>()
+  /**
+   * The best-of series each lobby has played this session, oldest first. Only the last one can be
+   * running. Each one is replaced rather than changed in place, since a version that was published
+   * is shared with whatever it was published to. Like `series`, a lobby's list is bounded by the
+   * lobby's own lifetime.
+   */
+  readonly bestOfs = new Map<SbLobbyId, LobbyBestOfJson[]>()
+  /**
+   * The sides each best-of game launched with, by game id, kept until the game is settled or no
+   * longer counted. A game counts for the side its winners played for when it launched, however the
+   * host has changed the sides since.
+   */
+  readonly bestOfLaunchSides = new Map<string, LobbyBestOfSides>()
   readonly lobbyPlayerNetwork = new LobbyPlayerNetworkStore()
   /** A lobby's normalized join code, keyed by lobby id. Populated at create, gone once it closes. */
   private readonly lobbyJoinCodes = new Map<SbLobbyId, string>()
@@ -645,6 +937,78 @@ export class LobbyService {
   /** Serializes the games a lobby has played for the wire, oldest first. */
   private _seriesJson(lobbyId: SbLobbyId): LobbySeriesGameJson[] {
     return [...(this.series.get(lobbyId) ?? [])]
+  }
+
+  /** The best-of series a lobby has running, if any. */
+  private _runningBestOf(lobbyId: SbLobbyId): LobbyBestOfJson | undefined {
+    return getRunningBestOf(this.bestOfs.get(lobbyId) ?? [])
+  }
+
+  /**
+   * Replaces a lobby's running best-of series with a new version of it and tells the lobby: as its
+   * end when the new version has an outcome, and as an update otherwise. A change to the series'
+   * results or format goes through `_applyBestOfChange` instead.
+   */
+  private _replaceRunningBestOf(lobby: Lobby, updated: LobbyBestOfJson) {
+    const list = this.bestOfs.get(lobby.id)!
+    list[list.length - 1] = updated
+    this._publishTo(lobby, {
+      type: updated.outcome ? 'bestOfEnded' : 'bestOfUpdated',
+      bestOf: updated,
+    })
+  }
+
+  /**
+   * Replaces a lobby's running best-of series with `changed`, a version of it whose results or
+   * format may differ, and returns the series as it is kept. The series ends once its results
+   * decide it (see `getBestOfDecidedOutcome`), and its games still waiting for their results then
+   * stop counting, so a series that has ended never changes again.
+   *
+   * Every change to a running series' results or format comes through here: a correction by the
+   * host, or the results of one of its games settling. It tells the lobby:
+   *
+   * 1. a correction is announced as one;
+   * 2. when the change ends the series, its end is announced (after the correction, if any);
+   * 3. any other change is announced as an update.
+   */
+  private _applyBestOfChange(
+    lobby: Lobby,
+    changed: LobbyBestOfJson,
+    correction?: LobbyBestOfCorrection,
+  ): LobbyBestOfJson {
+    const outcome = getBestOfDecidedOutcome(changed)
+    const updated: LobbyBestOfJson = outcome
+      ? { ...changed, games: this._stopCountingPendingBestOfGames(changed.games), outcome }
+      : changed
+    const list = this.bestOfs.get(lobby.id)!
+    list[list.length - 1] = updated
+
+    if (correction) {
+      this._publishTo(lobby, { type: 'bestOfCorrected', bestOf: updated, correction })
+    }
+    if (outcome) {
+      this._publishTo(lobby, { type: 'bestOfEnded', bestOf: updated })
+    } else if (!correction) {
+      this._publishTo(lobby, { type: 'bestOfUpdated', bestOf: updated })
+    }
+    return updated
+  }
+
+  /**
+   * Returns a series' games with the ones still waiting for their results no longer counted, and
+   * stops waiting for those results. A series ending does this, since an ended series doesn't
+   * change.
+   */
+  private _stopCountingPendingBestOfGames(
+    games: ReadonlyArray<LobbyBestOfGameJson>,
+  ): LobbyBestOfGameJson[] {
+    return games.map((game): LobbyBestOfGameJson => {
+      if (isBestOfAddedResult(game) || game.status !== 'pending') {
+        return game
+      }
+      this.bestOfLaunchSides.delete(game.gameId)
+      return { gameId: game.gameId, players: game.players, status: 'notCounted' }
+    })
   }
 
   /** Serializes the game launch a lobby has under way for the wire, or `undefined` if it has none. */
@@ -1051,6 +1415,7 @@ export class LobbyService {
           shuffleCount: this.shuffleCounts.get(lobbyId) ?? 0,
           mapStatuses: this._mapStatusesJson(lobbyId),
           series: this._seriesJson(lobbyId),
+          bestOfs: [...(this.bestOfs.get(lobbyId) ?? [])],
         }
       },
       client => {
@@ -2474,6 +2839,34 @@ export class LobbyService {
     this.ensureIsLobbyHost(lobby, player)
     this.ensureLobbyNotTransient(lobby)
 
+    // Every game launched while a best-of series runs counts towards it, so each one has to be
+    // played between its two sides, and only once the game before it has been decided one way or
+    // another.
+    const runningBestOf = this._runningBestOf(lobby.id)
+    if (runningBestOf) {
+      if (runningBestOf.games.some(game => game.status === 'pending')) {
+        throw new LobbyServiceError(
+          LobbyServiceErrorCode.BestOfGamePending,
+          "the best-of's last game has no result yet",
+        )
+      }
+      const roster = checkBestOfRoster(lobby, runningBestOf.sides)
+      if (!roster.ok) {
+        const { unseatedSides, extra, mixedTeams } = roster
+        throw new LobbyServiceError(
+          LobbyServiceErrorCode.BestOfRosterMismatch,
+          describeBestOfRosterProblem(runningBestOf, roster),
+          {
+            data: {
+              unseatedSides,
+              extra,
+              mixedTeams,
+            } satisfies Omit<BestOfRosterMismatchErrorBody, 'code'>,
+          },
+        )
+      }
+    }
+
     // Unlike readiness, this is no call of the host's to override: a game can't load for a member
     // who doesn't have its map. Members waiting on the bench aren't in the game, so their downloads
     // don't hold it up.
@@ -2578,11 +2971,13 @@ export class LobbyService {
         regionManual: networkByUser.get(s.userId!)?.regionManual,
         netcodeV2Pubkey: networkByUser.get(s.userId!)?.netcodeV2Pubkey,
       }))
+      const runningBestOf = this._runningBestOf(lobbyId)
       const gameLoadResult = await this.gameLoader.loadGame({
         players: loadedPlayers,
         playerInfos: getPlayerInfos(lobby),
         mapId: lobby.map!.id,
         gameConfig,
+        ...(runningBestOf ? { bestOf: toBestOfLaunchInfo(runningBestOf, lobby) } : {}),
         signal: abortController.signal,
       })
 
@@ -2713,6 +3108,19 @@ export class LobbyService {
     this.seriesGameLobbies.set(gameId, lobbyId)
 
     this._publishTo(lobby, { type: 'gameStarted', runState: this._runStateJson(lobbyId)! })
+    // A game launched while a best-of series runs is one of its games. The host can't change the
+    // series while a launch is under way, so it is the same one the launch was checked against.
+    const runningBestOf = this._runningBestOf(lobbyId)
+    if (runningBestOf) {
+      this.bestOfLaunchSides.set(gameId, [[...runningBestOf.sides[0]], [...runningBestOf.sides[1]]])
+      this._replaceRunningBestOf(lobby, {
+        ...runningBestOf,
+        games: [
+          ...runningBestOf.games,
+          { gameId, players: getBestOfSeatedSides(lobby, runningBestOf.sides), status: 'pending' },
+        ],
+      })
+    }
     // The lobby left the public list when its countdown began; it belongs back on it now, marked as
     // having a game in progress, since it can be joined (onto the bench) again.
     this._publishListChange('add', lobby)
@@ -2901,17 +3309,419 @@ export class LobbyService {
     const lobby = this.lobbies.get(lobbyId)
     if (lobby) {
       this._publishTo(lobby, { type: 'seriesGameUpdated', gameId, result })
+      this._settleBestOfGame(lobby, gameId, result)
     }
+  }
+
+  /**
+   * Counts a game of a lobby's running best-of series now that its results have settled, which
+   * decides the series when its results now do. The game counts for the side whose players won it
+   * as the sides stood when it launched; a game neither side (or both) won counts for nobody.
+   *
+   * Only a game still pending is counted, and only the running series has one: a series stops
+   * counting its pending games as it ends. A game the host set a result for, one of a series that
+   * has ended, or one that launched when no series was running is left alone.
+   */
+  private _settleBestOfGame(lobby: Lobby, gameId: string, result: LobbySeriesGameResultJson) {
+    const running = this._runningBestOf(lobby.id)
+    const index = running
+      ? running.games.findIndex(
+          game => !isBestOfAddedResult(game) && game.gameId === gameId && game.status === 'pending',
+        )
+      : -1
+    const pending = running?.games[index]
+    const sides = this.bestOfLaunchSides.get(gameId)
+    if (!running || !pending || isBestOfAddedResult(pending) || !sides) {
+      return
+    }
+    this.bestOfLaunchSides.delete(gameId)
+
+    const winner = findBestOfGameWinner(sides, result.outcomes)
+    const { players } = pending
+    const settled: LobbyBestOfGameJson =
+      winner !== undefined
+        ? { gameId, players, status: 'won', winner }
+        : { gameId, players, status: 'noWinner' }
+    this._applyBestOfChange(lobby, {
+      ...running,
+      games: running.games.map((game, i) => (i === index ? settled : game)),
+    })
   }
 
   /** Drops everything a closed lobby remembered about the games it played. */
   private _forgetSeries(lobbyId: SbLobbyId) {
     this.series.delete(lobbyId)
+    for (const bestOf of this.bestOfs.get(lobbyId) ?? []) {
+      for (const game of bestOf.games) {
+        if (!isBestOfAddedResult(game)) {
+          this.bestOfLaunchSides.delete(game.gameId)
+        }
+      }
+    }
+    this.bestOfs.delete(lobbyId)
     for (const [gameId, waitingLobbyId] of this.seriesGameLobbies) {
       if (waitingLobbyId === lobbyId) {
         this.seriesGameLobbies.delete(gameId)
       }
     }
+  }
+
+  /**
+   * Starts a best-of series of `length` games (or with no set length) between the two sides the
+   * host picked, and returns it. Every game the lobby launches from now until the series ends
+   * counts towards it.
+   */
+  startBestOf(params: StartBestOfParams): LobbyBestOfJson {
+    const { lobby, bestOf } = this._newBestOf(params)
+    let list = this.bestOfs.get(lobby.id)
+    if (!list) {
+      list = []
+      this.bestOfs.set(lobby.id, list)
+    }
+    list.push(bestOf)
+    this._publishTo(lobby, { type: 'bestOfStarted', bestOf })
+    return bestOf
+  }
+
+  /** Throws whatever `startBestOf` would throw for these params, without starting anything. */
+  checkStartBestOf(params: StartBestOfParams): void {
+    this._newBestOf(params)
+  }
+
+  /** Validates the start of a best-of series and returns the series it would start. */
+  private _newBestOf({
+    client,
+    lobbyId,
+    length,
+    playAll,
+    title,
+    sides,
+    sideNames,
+    displayNames,
+    line1,
+    line2,
+    logo,
+  }: StartBestOfParams): { lobby: Lobby; bestOf: LobbyBestOfJson } {
+    const lobby = this.getLobbyForClient(client, lobbyId)
+    const [, , player] = findSlotByUserId(lobby, client.userId)
+    this.ensureIsLobbyHost(lobby, player)
+    this.ensureLobbyNotTransient(lobby)
+
+    if (this._runningBestOf(lobby.id)) {
+      throw new LobbyServiceError(
+        LobbyServiceErrorCode.BestOfAlreadyRunning,
+        'a best-of is already running',
+      )
+    }
+    validateBestOfFormat(length, !!playAll)
+    const validTitle = validatedBestOfTitle(title)
+    const members = new Set(getLobbyMemberIds(lobby))
+    const validSides = validatedBestOfSides(sides, userId => members.has(userId))
+    const validSideNames = sideNames ? validatedBestOfSideNames(sideNames) : undefined
+    const displayNameChanges = validatedBestOfDisplayNameChanges(displayNames ?? [], validSides)
+    const validDisplayNames = toBestOfDisplayNames(validSides, userId =>
+      displayNameChanges.get(userId),
+    )
+    const overlay = toBestOfOverlayJson({
+      line1: validatedBestOfOverlayLine(line1),
+      line2: validatedBestOfOverlayLine(line2),
+      logo,
+    })
+
+    const bestOf: LobbyBestOfJson = {
+      // A live lobby's list of series only ever grows, so numbering them by position never repeats
+      id: String((this.bestOfs.get(lobby.id)?.length ?? 0) + 1),
+      ...(validTitle !== undefined ? { title: validTitle } : {}),
+      ...(length !== null ? { length } : {}),
+      ...(playAll ? { playAll: true } : {}),
+      sides: validSides,
+      ...(validSideNames ? { sideNames: validSideNames } : {}),
+      ...(validDisplayNames ? { displayNames: validDisplayNames } : {}),
+      games: [],
+      ...(overlay ? { overlay } : {}),
+    }
+    return { lobby, bestOf }
+  }
+
+  /**
+   * Changes the length, whether it is played to its full length, title, sides, side names, display
+   * names and/or caster overlay of a lobby's running best-of series, and returns the changed series.
+   * The games already won stay with the side that won them, whoever plays for it now. Someone
+   * already on either side may stay on one after leaving the lobby; anyone added has to be in it.
+   * Someone taken off both sides loses their display name.
+   *
+   * A change of length or of playing to the full length is a correction, which ends the series at
+   * once when its results decide it under the new format.
+   */
+  updateBestOf(params: UpdateBestOfParams): LobbyBestOfJson {
+    const { lobby, updated, correction } = this._updatedBestOf(params)
+    return this._applyBestOfChange(lobby, updated, correction)
+  }
+
+  /** Throws whatever `updateBestOf` would throw for these params, without changing anything. */
+  checkUpdateBestOf(params: UpdateBestOfParams): void {
+    this._updatedBestOf(params)
+  }
+
+  /**
+   * Validates a change to a lobby's running best-of series and returns the series it would give,
+   * along with the correction it makes when it changes the series' format.
+   */
+  private _updatedBestOf({
+    client,
+    lobbyId,
+    length,
+    playAll,
+    title,
+    sides,
+    sideNames,
+    displayNames,
+    line1,
+    line2,
+    logo,
+  }: UpdateBestOfParams): {
+    lobby: Lobby
+    updated: LobbyBestOfJson
+    correction: LobbyBestOfCorrection | undefined
+  } {
+    const lobby = this.getLobbyForClient(client, lobbyId)
+    const running = this._ensureBestOfEditable(lobby, client)
+
+    const newLength = length === undefined ? (running.length ?? null) : length
+    // Taking a series' length away also stops it being played to its full length, unless the
+    // change asks for both, which is refused
+    const newPlayAll = playAll ?? (newLength !== null && !!running.playAll)
+    validateBestOfFormat(newLength, newPlayAll)
+    const formatChanged = newLength !== (running.length ?? null) || newPlayAll !== !!running.playAll
+
+    if (
+      !formatChanged &&
+      title === undefined &&
+      sides === undefined &&
+      sideNames === undefined &&
+      displayNames === undefined &&
+      line1 === undefined &&
+      line2 === undefined &&
+      logo === undefined
+    ) {
+      throw new LobbyServiceError(LobbyServiceErrorCode.InvalidBestOf, 'nothing to change')
+    }
+    const newTitle = title === undefined ? running.title : validatedBestOfTitle(title)
+    let newSides = running.sides
+    if (sides) {
+      const members = new Set(getLobbyMemberIds(lobby))
+      const current = new Set(running.sides.flat())
+      newSides = validatedBestOfSides(sides, userId => members.has(userId) || current.has(userId))
+    }
+    const newSideNames =
+      sideNames === undefined ? running.sideNames : validatedBestOfSideNames(sideNames)
+    const displayNameChanges = validatedBestOfDisplayNameChanges(displayNames ?? [], newSides)
+    const newDisplayNames = toBestOfDisplayNames(newSides, userId =>
+      displayNameChanges.has(userId)
+        ? displayNameChanges.get(userId)
+        : running.displayNames?.find(entry => entry.userId === userId)?.name,
+    )
+    const overlay = toBestOfOverlayJson({
+      line1: line1 === undefined ? running.overlay?.line1 : validatedBestOfOverlayLine(line1),
+      line2: line2 === undefined ? running.overlay?.line2 : validatedBestOfOverlayLine(line2),
+      logo: logo === undefined ? running.overlay?.logo : (logo ?? undefined),
+    })
+
+    const {
+      title: _title,
+      length: _length,
+      playAll: _playAll,
+      sideNames: _sideNames,
+      displayNames: _displayNames,
+      overlay: _overlay,
+      ...rest
+    } = running
+    const updated: LobbyBestOfJson = {
+      ...rest,
+      ...(newTitle !== undefined ? { title: newTitle } : {}),
+      ...(newLength !== null ? { length: newLength } : {}),
+      ...(newPlayAll ? { playAll: true } : {}),
+      sides: newSides,
+      ...(newSideNames ? { sideNames: newSideNames } : {}),
+      ...(newDisplayNames ? { displayNames: newDisplayNames } : {}),
+      ...(overlay ? { overlay } : {}),
+    }
+    const correction: LobbyBestOfCorrection | undefined = formatChanged
+      ? { kind: 'format', length: newLength, playAll: newPlayAll }
+      : undefined
+    return { lobby, updated, correction }
+  }
+
+  /**
+   * Gives every best-of series of every lobby that shows the logo served at `previousUrl` the logo
+   * `logo` instead, or no logo when it is `undefined`. Running series tell their lobby about the
+   * change; series that are over are only changed for whoever is handed them later.
+   */
+  replaceBestOfLogo(previousUrl: string, logo: LobbyBestOfLogoJson | undefined): void {
+    for (const [lobbyId, list] of this.bestOfs) {
+      const lobby = this.lobbies.get(lobbyId)
+      for (let i = 0; i < list.length; i++) {
+        const bestOf = list[i]
+        if (bestOf.overlay?.logo?.url !== previousUrl) {
+          continue
+        }
+        const overlay = toBestOfOverlayJson({ ...bestOf.overlay, logo })
+        const { overlay: _, ...rest } = bestOf
+        const replaced: LobbyBestOfJson = overlay ? { ...rest, overlay } : rest
+        if (lobby && i === list.length - 1 && !bestOf.outcome) {
+          this._replaceRunningBestOf(lobby, replaced)
+        } else {
+          list[i] = replaced
+        }
+      }
+    }
+  }
+
+  /**
+   * Ends a lobby's running best-of series before its results decide it. Its games whose results
+   * haven't settled are no longer counted, and the rest give it its outcome (see
+   * `getBestOfEndedOutcome`).
+   */
+  endBestOf({ client, lobbyId }: { client: ClientSocketsGroup; lobbyId?: SbLobbyId }): void {
+    const lobby = this.getLobbyForClient(client, lobbyId)
+    const running = this._ensureBestOfEditable(lobby, client)
+
+    const games = this._stopCountingPendingBestOfGames(running.games)
+    this._replaceRunningBestOf(lobby, {
+      ...running,
+      games,
+      outcome: getBestOfEndedOutcome({ ...running, games }),
+    })
+  }
+
+  /**
+   * Sets the result of a game of a lobby's running best-of series, whether its own results have
+   * settled or not, and returns the corrected series. Results that settle for the game later change
+   * nothing. Setting a game to the result it already counts as is refused.
+   */
+  setBestOfGameResult({
+    client,
+    lobbyId,
+    gameId,
+    result,
+  }: {
+    client: ClientSocketsGroup
+    lobbyId?: SbLobbyId
+    gameId: string
+    result: BestOfHostResult
+  }): LobbyBestOfJson {
+    const lobby = this.getLobbyForClient(client, lobbyId)
+    const running = this._ensureBestOfEditable(lobby, client)
+
+    const index = running.games.findIndex(
+      game => !isBestOfAddedResult(game) && game.gameId === gameId,
+    )
+    if (index === -1) {
+      throw new LobbyServiceError(
+        LobbyServiceErrorCode.BestOfResultNotFound,
+        "that game isn't one of the best-of's",
+      )
+    }
+    if (bestOfGameCountsAs(running.games[index], result)) {
+      throw new LobbyServiceError(
+        LobbyServiceErrorCode.InvalidBestOf,
+        'that game already counts as that result',
+      )
+    }
+
+    // A game whose results haven't settled no longer waits for them
+    this.bestOfLaunchSides.delete(gameId)
+    const { players } = running.games[index] as LobbyBestOfLaunchedGameJson
+    const set: LobbyBestOfGameJson =
+      result.status === 'won'
+        ? { gameId, players, status: 'won', winner: result.winner, setByHost: true }
+        : { gameId, players, status: 'notCounted' }
+    return this._applyBestOfChange(
+      lobby,
+      { ...running, games: running.games.map((game, i) => (i === index ? set : game)) },
+      { kind: 'gameResult', gameId, result },
+    )
+  }
+
+  /**
+   * Adds a win for `winner` with no game behind it to a lobby's running best-of series, and returns
+   * the corrected series. Refused once the series' score adds up to `BEST_OF_MAX_LENGTH` wins.
+   */
+  addBestOfResult({
+    client,
+    lobbyId,
+    winner,
+  }: {
+    client: ClientSocketsGroup
+    lobbyId?: SbLobbyId
+    winner: BestOfSideIndex
+  }): LobbyBestOfJson {
+    const lobby = this.getLobbyForClient(client, lobbyId)
+    const running = this._ensureBestOfEditable(lobby, client)
+
+    const [a, b] = getBestOfScore(running)
+    if (a + b >= BEST_OF_MAX_LENGTH) {
+      throw new LobbyServiceError(
+        LobbyServiceErrorCode.InvalidBestOf,
+        'the best-of has as many wins as it can hold',
+      )
+    }
+
+    return this._applyBestOfChange(
+      lobby,
+      { ...running, games: [...running.games, { resultId: nanoid(), status: 'won', winner }] },
+      { kind: 'resultAdded', winner },
+    )
+  }
+
+  /**
+   * Removes a result the host added by hand from a lobby's running best-of series, and returns the
+   * corrected series.
+   */
+  removeBestOfResult({
+    client,
+    lobbyId,
+    resultId,
+  }: {
+    client: ClientSocketsGroup
+    lobbyId?: SbLobbyId
+    resultId: string
+  }): LobbyBestOfJson {
+    const lobby = this.getLobbyForClient(client, lobbyId)
+    const running = this._ensureBestOfEditable(lobby, client)
+
+    const removed = running.games.find(
+      (game): game is LobbyBestOfAddedResultJson =>
+        isBestOfAddedResult(game) && game.resultId === resultId,
+    )
+    if (!removed) {
+      throw new LobbyServiceError(
+        LobbyServiceErrorCode.BestOfResultNotFound,
+        "that result isn't one added to the best-of",
+      )
+    }
+
+    return this._applyBestOfChange(
+      lobby,
+      { ...running, games: running.games.filter(game => game !== removed) },
+      { kind: 'resultRemoved', winner: removed.winner },
+    )
+  }
+
+  /**
+   * Ensures the acting client is the host of a gathering lobby with a best-of series running, and
+   * returns that series.
+   */
+  private _ensureBestOfEditable(lobby: Lobby, client: ClientSocketsGroup): LobbyBestOfJson {
+    const [, , player] = findSlotByUserId(lobby, client.userId)
+    this.ensureIsLobbyHost(lobby, player)
+    this.ensureLobbyNotTransient(lobby)
+
+    const running = this._runningBestOf(lobby.id)
+    if (!running) {
+      throw new LobbyServiceError(LobbyServiceErrorCode.NoBestOfRunning, 'no best-of is running')
+    }
+    return running
   }
 
   /**

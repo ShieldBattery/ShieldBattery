@@ -36,6 +36,64 @@ export interface PlayerInfo {
   typeId: number
 }
 
+/**
+ * How a series is played, as far as showing it goes. Only the facts travel; any wording about the
+ * format is composed by whoever displays it.
+ */
+export type SeriesOverlayFormat =
+  | {
+      kind: 'bestOf'
+      length: number
+      /**
+       * Whether the series is played to its full length rather than ending once a side has won a
+       * majority of it. Absent means it isn't.
+       */
+      playAll?: boolean
+    }
+  /** A series with no set length, which runs until its host ends it. */
+  | { kind: 'openEnded' }
+
+/** One side of a series, as the observer overlay shows it. */
+export interface SeriesOverlaySide {
+  /** Text a person typed to name the side. Absent when the side has no name. */
+  caption?: string
+  /** The number shown for the side. For a best-of, the games it has won so far. */
+  score: number
+  /** The side's members who are seated as players in this game. */
+  players: SbUserId[]
+}
+
+/** A name a person typed for a player, which the observer overlay shows in place of theirs. */
+export interface SeriesOverlayDisplayName {
+  userId: SbUserId
+  name: string
+}
+
+/**
+ * Where a series stood when one of its games launched, for the observer overlay to show. Only text
+ * a person typed (`title`, `caption`, `displayNames`, `lines`) travels as text.
+ */
+export interface SeriesOverlay {
+  /** Text a person typed to name the series. */
+  title?: string
+  format: SeriesOverlayFormat
+  /** 1-based. */
+  gameNumber: number
+  sides: [SeriesOverlaySide, SeriesOverlaySide]
+  /**
+   * The names the observer overlay shows in place of account names: one entry per player seated in
+   * this game (on either side) who has one. Absent when none does.
+   */
+  displayNames?: SeriesOverlayDisplayName[]
+  /**
+   * Text lines a person typed for the casters' scoreboard, in the order they're shown. At most two,
+   * none of them empty; absent when there are none.
+   */
+  lines?: string[]
+  /** Fully-qualified URL of a PNG logo for the casters' scoreboard. Absent when there is none. */
+  logoUrl?: string
+}
+
 export interface ReplayMapInfo {
   isReplay: true
   path: string
@@ -113,6 +171,11 @@ export interface GameSetup {
    * turned off in the replay.
    */
   starcraftCompatibleReplays?: boolean
+  /**
+   * Where the series this game is part of stood when the game launched, for the observer overlay to
+   * show. Only set for lobby games launched while a series runs, and fixed at launch.
+   */
+  seriesOverlay?: SeriesOverlay
   seed: number
   /**
    * Whether this game uses netcode v2 (rally-point2). When set, each client must generate a

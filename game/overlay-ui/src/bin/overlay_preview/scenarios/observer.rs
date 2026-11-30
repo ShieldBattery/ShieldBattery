@@ -23,12 +23,13 @@ use overlay_ui::observer::{
     GraphsView, MapControlSideView, MapControlView, MatchupForm, MatchupPlayerView, MatchupView,
     MilitaryPlayerView, MilitaryView, ObserverView, OnScreenPlayerView, OnScreenUnitView,
     OnScreenView, ProductionIcon, ProductionItemView, ProductionPlayerView, ProductionProgressView,
-    ProductionView, RaceView, ResourcesLeftView, SelectedUnitView, SelectionView, Significance,
-    StatusColor, SubjectProgress, TeamCardPlayerView, TeamCardTotalsView, TeamCardView,
-    TeamCardsView, TimelineEventKind, TimelineEventView, TimelineView, UnitResearchView,
-    UnitStatusView, UnitUpgradeView, UpgradeEffect, WeaponDamageView, team_name,
+    ProductionView, RaceView, ResourcesLeftView, SelectedUnitView, SelectionView, SeriesFormat,
+    SeriesLogo, SeriesView, Significance, StatusColor, SubjectProgress, TeamCardPlayerView,
+    TeamCardTotalsView, TeamCardView, TeamCardsView, TeamNames, TimelineEventKind,
+    TimelineEventView, TimelineView, UnitResearchView, UnitStatusView, UnitUpgradeView,
+    UpgradeEffect, WeaponDamageView, team_name,
 };
-use overlay_ui::shell::PanelPrefs;
+use overlay_ui::shell::{MatchupStyle, PanelPrefs};
 use serde::{Deserialize, Serialize};
 
 use crate::host_knobs::PointerTarget;
@@ -40,10 +41,92 @@ const MAX_PLAYERS: usize = 8;
 /// The longest name the game lets a player carry, which is what the bar's name slot has to survive.
 const LONG_NAME: &str = "MaximumLengthName_24ch";
 
+/// The longest title a lobby lets its host give a series, which is what the series line's title has
+/// to survive.
+const LONG_SERIES_TITLE: &str = "ShieldBattery Winter Marathon Invitational Grand F";
+
+const _: () = assert!(LONG_SERIES_TITLE.len() == 50);
+
 /// The names the fake game's players are given, in slot order.
 const NAMES: [&str; MAX_PLAYERS] = [
     "Rhynso", "tec27", "Artosis", "Nyoken", "Sasin", "Dandy", "Cloudy", "KogeT",
 ];
+
+/// The most characters a lobby lets a series side's name have.
+const SIDE_NAME_LIMIT: usize = 24;
+
+/// Two side names, as a host names a team league's sides.
+const SIDE_NAMES: [&str; 2] = ["Nexus Esports", "Ironclad"];
+
+/// Two side names as long as a lobby lets them be.
+const LONG_SIDE_NAMES: [&str; 2] = ["Nexus Esports Academy II", "Ironclad Gaming Division"];
+
+const _: () = assert!(LONG_SIDE_NAMES[0].len() == SIDE_NAME_LIMIT);
+const _: () = assert!(LONG_SIDE_NAMES[1].len() == SIDE_NAME_LIMIT);
+
+/// The most characters a lobby lets a display name have.
+const DISPLAY_NAME_LIMIT: usize = 16;
+
+/// The names a series' host shows the fake game's players under, in slot order, where they gave a
+/// player one: handles in Korean and Chinese, which only the overlay's fallback faces carry, one as
+/// long as a lobby lets a display name be, and players who keep their account names beside them.
+const SAMPLE_DISPLAY_NAMES: [Option<&str>; MAX_PLAYERS] = [
+    Some("흑운장"),
+    Some("星际老王"),
+    Some("[NXS] Rhynso.GG!"),
+    None,
+    Some("이제동"),
+    Some("小胖"),
+    None,
+    Some("Bisu"),
+];
+
+/// Display names as long as a lobby lets them be, in Latin, Korean and Chinese, which set at three
+/// different widths.
+const LONG_DISPLAY_NAMES: [&str; 3] = [
+    "MaxDisplayName16",
+    "가나다라마바사아자차카타파하거너",
+    "星际争霸老王星际争霸老王星际争霸",
+];
+
+const _: () = assert!(LONG_DISPLAY_NAMES[0].len() == DISPLAY_NAME_LIMIT);
+
+/// Which names a series' host shows the fake game's players under.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug, Serialize, Deserialize)]
+pub enum DisplayNames {
+    /// None: every player keeps their account name.
+    #[default]
+    Off,
+    /// [`SAMPLE_DISPLAY_NAMES`].
+    Sample,
+    /// Every player under a name as long as a lobby allows, from [`LONG_DISPLAY_NAMES`] in turn.
+    Longest,
+}
+
+impl DisplayNames {
+    const ALL: [DisplayNames; 3] = [
+        DisplayNames::Off,
+        DisplayNames::Sample,
+        DisplayNames::Longest,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            DisplayNames::Off => "off",
+            DisplayNames::Sample => "sample",
+            DisplayNames::Longest => "longest",
+        }
+    }
+
+    /// The name the player in slot `index` is shown under, where they have one.
+    fn name(self, index: usize) -> Option<&'static str> {
+        match self {
+            DisplayNames::Off => None,
+            DisplayNames::Sample => SAMPLE_DISPLAY_NAMES[index % MAX_PLAYERS],
+            DisplayNames::Longest => Some(LONG_DISPLAY_NAMES[index % LONG_DISPLAY_NAMES.len()]),
+        }
+    }
+}
 
 /// How many points a graph line is drawn from. The panel is a few hundred points wide, so more
 /// samples than this would be more line segments than there are pixels to draw them in.
@@ -306,6 +389,150 @@ pub struct Knobs {
     /// Whether the list of players under the minimap's vision button starts open, which is a state
     /// an offline render has no click to reach.
     pub vision_picker: bool,
+    /// Whether the game is one of a series, whose scores and series line the bar carries, and its
+    /// plate while the bar is not up.
+    pub series: bool,
+    /// What the series is called. Empty for a series nobody named, which leaves the line its
+    /// format and game number alone.
+    pub series_title: String,
+    /// How many games the series has: the most it can last when it ends once a side has won more
+    /// than half of them, and exactly how many it plays when `series_play_all`.
+    pub series_length: u32,
+    /// Whether the series plays all its games whatever the score.
+    pub series_play_all: bool,
+    /// Whether the series has no set length, which leaves `series_length` and `series_play_all`
+    /// unread.
+    pub series_open_ended: bool,
+    /// Which game of the series this is, counting from one.
+    pub series_game: u32,
+    /// Each side's score going into this game: the side listed first, then the other.
+    pub series_scores: [u32; 2],
+    /// The series' lines for the casters, in order. Empty for a line that is not set.
+    pub series_line1: String,
+    pub series_line2: String,
+    /// Which sample logo the series carries, if any.
+    pub series_logo: SampleLogo,
+    /// What the host named each side of the series: the side listed first, then the other. Empty
+    /// for a side they left unnamed.
+    pub series_side_names: [String; 2],
+    /// Which names the series' host shows the players under in place of their account names.
+    pub display_names: DisplayNames,
+}
+
+/// The most characters a lobby lets a caster's line have.
+const CASTER_LINE_LIMIT: usize = 60;
+
+/// Two caster lines short enough to share a row of the bar's tab.
+const SHORT_LINES: [&str; 2] = ["Casters  Alice & Bob", "Observer  Carol"];
+
+/// Two caster lines as long as a lobby lets them be, which take a row each and run out of room.
+const LONG_LINES: [&str; 2] = [
+    "Casters  Artosis & Tasteless with special guest Nyoken here!",
+    "Observer  Cloudy, Stage  Upper bracket semifinals, day three",
+];
+
+const _: () = assert!(LONG_LINES[0].len() == CASTER_LINE_LIMIT);
+const _: () = assert!(LONG_LINES[1].len() == CASTER_LINE_LIMIT);
+
+/// A sample logo for a series, drawn here rather than loaded so a render needs nothing from outside.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug, Serialize, Deserialize)]
+pub enum SampleLogo {
+    #[default]
+    None,
+    /// A square emblem.
+    Square,
+    /// A wordmark four times as wide as it is tall, the widest the logo's box takes whole.
+    Wide,
+}
+
+impl SampleLogo {
+    pub const ALL: [SampleLogo; 3] = [SampleLogo::None, SampleLogo::Square, SampleLogo::Wide];
+
+    fn label(self) -> &'static str {
+        match self {
+            SampleLogo::None => "none",
+            SampleLogo::Square => "square",
+            SampleLogo::Wide => "wide",
+        }
+    }
+
+    /// The logo's size in pixels as the server would hand it over: rasterized to fit four times the
+    /// box it is drawn in.
+    fn source_size(self) -> Option<[u32; 2]> {
+        match self {
+            SampleLogo::None => None,
+            SampleLogo::Square => Some([144, 144]),
+            SampleLogo::Wide => Some([576, 144]),
+        }
+    }
+
+    /// The color of the logo at `(u, v)`, its width and height each counted from 0 to 1, or nothing
+    /// where it is clear.
+    fn paint(self, u: f32, v: f32) -> Option<Color32> {
+        const GOLD: Color32 = Color32::from_rgb(0xff, 0xc1, 0x3a);
+        const NAVY: Color32 = Color32::from_rgb(0x12, 0x2a, 0x55);
+        const WHITE: Color32 = Color32::from_rgb(0xf4, 0xf6, 0xfa);
+        // A shield of gold rimmed around a navy field with a white chevron on it.
+        let emblem = |u: f32, v: f32| {
+            let (x, y) = (u - 0.5, v - 0.5);
+            let inside = |inset: f32| {
+                let half = 0.46 - inset;
+                x.abs() <= half && y >= -half && y <= half * 0.2 + (half - x.abs()) * 0.6
+            };
+            if !inside(0.0) {
+                return None;
+            }
+            if !inside(0.07) {
+                return Some(GOLD);
+            }
+            let chevron = (y - 0.12 + x.abs() * 0.8).abs() < 0.08;
+            Some(if chevron { WHITE } else { NAVY })
+        };
+        match self {
+            SampleLogo::None => None,
+            SampleLogo::Square => emblem(u, v),
+            SampleLogo::Wide => {
+                // The emblem in the wordmark's first quarter, then "letters" of the name beside it.
+                let x = u * 4.0;
+                if x < 1.0 {
+                    return emblem(x, v);
+                }
+                let letter = ((x - 1.15) / 0.36).floor();
+                let within = (x - 1.15) / 0.36 - letter;
+                let tall = (0.0..7.0).contains(&letter) && within < 0.72;
+                let band = if letter as i32 % 3 == 1 { 0.22 } else { 0.3 };
+                (tall && (v - 0.5).abs() < band).then_some(if letter < 3.0 { GOLD } else { WHITE })
+            }
+        }
+    }
+
+    /// The logo drawn `size` pixels across, sampled four times a pixel each way so its edges are
+    /// smoothed the way a rasterized upload's are.
+    fn image(self, [width, height]: [usize; 2]) -> egui::ColorImage {
+        const SAMPLES: usize = 4;
+        let mut pixels = Vec::with_capacity(width * height);
+        for y in 0..height {
+            for x in 0..width {
+                let mut sum = [0.0f32; 4];
+                for sy in 0..SAMPLES {
+                    for sx in 0..SAMPLES {
+                        let u = (x as f32 + (sx as f32 + 0.5) / SAMPLES as f32) / width as f32;
+                        let v = (y as f32 + (sy as f32 + 0.5) / SAMPLES as f32) / height as f32;
+                        if let Some(color) = self.paint(u, v) {
+                            let [r, g, b, a] = color.to_array();
+                            for (total, channel) in sum.iter_mut().zip([r, g, b, a]) {
+                                *total += f32::from(channel);
+                            }
+                        }
+                    }
+                }
+                let count = (SAMPLES * SAMPLES) as f32;
+                let [r, g, b, a] = sum.map(|total| (total / count).round() as u8);
+                pixels.push(Color32::from_rgba_premultiplied(r, g, b, a));
+            }
+        }
+        egui::ColorImage::new([width, height], pixels)
+    }
 }
 
 impl Default for Knobs {
@@ -346,6 +573,18 @@ impl Default for Knobs {
             selection_spells: false,
             map_control: true,
             vision_picker: false,
+            series: false,
+            series_title: "Grand Final".to_string(),
+            series_length: 3,
+            series_play_all: false,
+            series_open_ended: false,
+            series_game: 2,
+            series_scores: [1, 0],
+            series_line1: String::new(),
+            series_line2: String::new(),
+            series_logo: SampleLogo::None,
+            series_side_names: [String::new(), String::new()],
+            display_names: DisplayNames::Off,
         }
     }
 }
@@ -420,6 +659,9 @@ pub struct State {
     /// Whether the list of players under the minimap's vision button has been opened for a preset
     /// that asks for it. Once, so a watcher in the live preview can close it again.
     pub vision_picker_opened: bool,
+    /// The series' sample logo as the host would hand it over: which one, the density it was drawn
+    /// for, and its texture.
+    logo: Option<(SampleLogo, f32, egui::TextureHandle)>,
 }
 
 impl State {
@@ -429,7 +671,39 @@ impl State {
             show_entire_map: false,
             last_selection: None,
             vision_picker_opened: false,
+            logo: None,
         }
+    }
+
+    /// Readies the texture of the sample logo `logo` on `ctx`, drawn at the pixel size the panels
+    /// draw it at, the way the game DLL scales an uploaded logo ahead of time for its screen.
+    pub fn prepare_logo(&mut self, ctx: &egui::Context, logo: SampleLogo) {
+        let pixels_per_point = ctx.pixels_per_point();
+        if self
+            .logo
+            .as_ref()
+            .is_some_and(|(kind, density, _)| *kind == logo && *density == pixels_per_point)
+        {
+            return;
+        }
+        self.logo = logo.source_size().map(|source| {
+            let size = overlay_ui::observer::series_logo_size(source) * pixels_per_point;
+            let image = logo.image([size.x.ceil() as usize, size.y.ceil() as usize]);
+            let texture =
+                ctx.load_texture("sample_series_logo", image, egui::TextureOptions::LINEAR);
+            (logo, pixels_per_point, texture)
+        });
+    }
+
+    /// The sample logo readied last, as the panels are handed it.
+    fn logo(&self) -> Option<SeriesLogo> {
+        self.logo.as_ref().map(|(_, _, texture)| {
+            let [width, height] = texture.size();
+            SeriesLogo {
+                texture: texture.id(),
+                size: [width as u32, height as u32],
+            }
+        })
     }
 
     /// Answers a vision toggle the way the game does, by changing what the watcher is shown.
@@ -461,13 +735,39 @@ pub fn build_view(
 ) -> ObserverView {
     let t = game_secs as f64;
     let players = knobs.player_count();
+    let side_names = knobs.series_side_names.each_ref().map(|name| {
+        let name = name.trim();
+        (!name.is_empty()).then(|| name.to_string())
+    });
     let matchup = MatchupView {
         players: (0..players)
             .map(|index| matchup_player(knobs, state, index, t))
             .collect(),
         elapsed_secs: game_secs,
         is_replay,
+        series: knobs.series.then(|| SeriesView {
+            title: (!knobs.series_title.is_empty()).then(|| knobs.series_title.clone()),
+            format: if knobs.series_open_ended {
+                SeriesFormat::OpenEnded
+            } else {
+                SeriesFormat::BestOf {
+                    length: knobs.series_length,
+                    play_all: knobs.series_play_all,
+                }
+            },
+            game_number: knobs.series_game,
+            scores: knobs.series_scores,
+            lines: [&knobs.series_line1, &knobs.series_line2]
+                .into_iter()
+                .map(|line| line.trim())
+                .filter(|line| !line.is_empty())
+                .map(str::to_string)
+                .collect(),
+            logo: state.logo(),
+            side_names,
+        }),
     };
+    let team_names = matchup.team_names();
     ObserverView {
         show_entire_map: state.show_entire_map,
         // The corner cards carry the players the bar gave up, so they are built for exactly the
@@ -485,7 +785,7 @@ pub fn build_view(
                 .map(|index| military_player(knobs, state, index, t))
                 .collect(),
         },
-        graphs: graphs_view(knobs, graphs, game_secs),
+        graphs: graphs_view(knobs, graphs, game_secs, &team_names),
         timeline: TimelineView {
             events: timeline_events(knobs, game_secs),
         },
@@ -537,8 +837,12 @@ fn spells(knobs: &Knobs, index: usize) -> Spells {
     }
 }
 
-/// The name a panel other than the matchup bar puts on a player.
+/// The name every panel puts on a player: the one the series' host shows them under where the knobs
+/// give them one, and their account name otherwise.
 fn player_name(knobs: &Knobs, index: usize) -> String {
+    if let Some(name) = knobs.display_names.name(index) {
+        return name.to_string();
+    }
     if knobs.long_names {
         LONG_NAME.to_string()
     } else {
@@ -710,11 +1014,17 @@ fn on_screen(knobs: &Knobs, state: &State, t: f64) -> OnScreenView {
     view
 }
 
-/// The graphs panel's lines, of whichever thing the watcher asked to see them of.
+/// The graphs panel's lines, of whichever thing the watcher asked to see them of, a side's labelled
+/// with what `team_names` calls it.
 ///
 /// A game with one player per side has only one answer, so the panel is told there is no grouping
 /// to name rather than titled with a distinction it does not have.
-fn graphs_view(knobs: &Knobs, request: GraphRequest, game_secs: u64) -> GraphsView {
+fn graphs_view(
+    knobs: &Knobs,
+    request: GraphRequest,
+    game_secs: u64,
+    team_names: &TeamNames,
+) -> GraphsView {
     let has_teams = knobs.has_teams();
     let per_player = request.per_player || !has_teams;
     let lines = if per_player {
@@ -730,7 +1040,7 @@ fn graphs_view(knobs: &Knobs, request: GraphRequest, game_secs: u64) -> GraphsVi
             .map(|team| {
                 let side = knobs.side(team);
                 GraphLineView {
-                    label: team_name(team),
+                    label: team_name(team_names, team),
                     // A side's line takes the color of the player at the top of its block in every
                     // other panel, which is the only color on screen that already stands for it.
                     color: overlay_ui::kit::theme::player_color(side.first().copied().unwrap_or(0)),
@@ -1968,6 +2278,246 @@ impl Hover {
     }
 }
 
+/// Which series, if any, a preset's game is one of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Series {
+    /// None: a game on its own.
+    None,
+    /// A titled best of three going into its second game, one side a game up.
+    Running,
+    /// The longest a series line gets: a best of ninety-nine at twelve games to eleven going into
+    /// its twenty-fourth, under the longest title a lobby allows, with every player carrying the
+    /// longest name the game allows.
+    Stretched,
+    /// A titled play-all series of five going into its third game, level at one game each.
+    PlayAll,
+    /// A titled best of two going into its second game, one side a game up.
+    Even,
+    /// A titled series with no set length going into its third game, level at one game each.
+    OpenEnded,
+    /// The running best of three with no title, which leaves the tab under the plate only what the
+    /// casters set.
+    Untitled,
+}
+
+impl Series {
+    /// What a render of this series is filed under.
+    fn slug(self) -> &'static str {
+        match self {
+            Series::None => "",
+            Series::Running => "series",
+            Series::Stretched => "series-stress",
+            Series::Untitled => "series-untitled",
+            Series::PlayAll => "series-play-all",
+            Series::Even => "series-even",
+            Series::OpenEnded => "series-open-ended",
+        }
+    }
+}
+
+/// How a preset's watcher has the top of the screen: the matchup's style, and whether the series
+/// panel is on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Top {
+    /// The bar across the top, carrying the series.
+    Bar,
+    /// The compact scoreboard in the corner the shell starts on, with the series on its plate.
+    Compact,
+    /// The matchup turned off from the compact scoreboard, leaving the series its plate.
+    Off,
+    /// The bar put away with its key, leaving the series its plate.
+    BarPutAway,
+    /// The bar with the series panel put away, which leaves it the bar of a game with no series.
+    BarWithoutSeries,
+    /// The compact scoreboard with the series panel put away, which leaves nothing at the top
+    /// middle.
+    CompactWithoutSeries,
+}
+
+impl Top {
+    /// What a render of a series under this is filed under.
+    fn slug(self) -> &'static str {
+        match self {
+            Top::Bar => "bar",
+            Top::Compact => "compact",
+            Top::Off => "off",
+            Top::BarPutAway => "bar-put-away",
+            Top::BarWithoutSeries => "bar-no-series",
+            Top::CompactWithoutSeries => "compact-no-series",
+        }
+    }
+
+    /// Puts the matchup and the series panel where this has them.
+    fn apply(self, prefs: &mut PanelPrefs) {
+        let (bar, matchup, series) = match self {
+            Top::Bar => (true, true, true),
+            Top::Compact => (false, true, true),
+            Top::Off => (false, false, true),
+            Top::BarPutAway => (true, false, true),
+            Top::BarWithoutSeries => (true, true, false),
+            Top::CompactWithoutSeries => (false, true, false),
+        };
+        prefs.set_matchup_style(if bar {
+            MatchupStyle::Bar
+        } else {
+            MatchupStyle::Compact
+        });
+        if !matchup {
+            prefs.set_matchup_style(MatchupStyle::Off);
+        }
+        prefs.series = series;
+    }
+}
+
+/// What the caster overlay of a preset's series carries: its lines for the casters and its logo.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Caster {
+    /// Nothing: the series alone.
+    None,
+    /// One short line.
+    Line,
+    /// Two short lines, which share a row of the bar's tab.
+    Lines,
+    /// Two lines as long as a lobby lets them be, which take a row each and run out of room.
+    LongLines,
+    /// A logo and no lines.
+    Logo(SampleLogo),
+    /// A logo and two lines of the given length.
+    Full { logo: SampleLogo, long: bool },
+}
+
+impl Caster {
+    /// The casters' setups each shape of series game is rendered with, past the series alone: the
+    /// lines alone, the logo alone, and both, with the stress series where its long title is what
+    /// the rows have to share the tab with.
+    const RENDERED: [(Series, Caster); 10] = [
+        (Series::Running, Caster::Line),
+        (Series::Running, Caster::Lines),
+        (Series::Untitled, Caster::Lines),
+        (Series::Untitled, Caster::Logo(SampleLogo::Square)),
+        (Series::Running, Caster::LongLines),
+        (Series::Stretched, Caster::LongLines),
+        (Series::Running, Caster::Logo(SampleLogo::Square)),
+        (Series::Running, Caster::Logo(SampleLogo::Wide)),
+        (
+            Series::Running,
+            Caster::Full {
+                logo: SampleLogo::Square,
+                long: false,
+            },
+        ),
+        (
+            Series::Stretched,
+            Caster::Full {
+                logo: SampleLogo::Wide,
+                long: true,
+            },
+        ),
+    ];
+
+    /// What a render with this setup is filed under.
+    fn slug(self) -> &'static str {
+        match self {
+            Caster::None => "",
+            Caster::Line => "caster-line",
+            Caster::Lines => "caster-lines",
+            Caster::LongLines => "caster-long-lines",
+            Caster::Logo(SampleLogo::Wide) => "caster-logo-wide",
+            Caster::Logo(_) => "caster-logo-square",
+            Caster::Full { long: true, .. } => "caster-full-long",
+            Caster::Full { .. } => "caster-full",
+        }
+    }
+
+    /// Sets the knobs' lines and logo to this setup.
+    fn apply(self, knobs: &mut Knobs) {
+        let (lines, logo): (&[&str], SampleLogo) = match self {
+            Caster::None => (&[], SampleLogo::None),
+            Caster::Line => (&SHORT_LINES[..1], SampleLogo::None),
+            Caster::Lines => (&SHORT_LINES, SampleLogo::None),
+            Caster::LongLines => (&LONG_LINES, SampleLogo::None),
+            Caster::Logo(logo) => (&[], logo),
+            Caster::Full { logo, long } => (if long { &LONG_LINES } else { &SHORT_LINES }, logo),
+        };
+        let line = |index: usize| {
+            lines
+                .get(index)
+                .map_or(String::new(), |line| line.to_string())
+        };
+        knobs.series_line1 = line(0);
+        knobs.series_line2 = line(1);
+        knobs.series_logo = logo;
+    }
+}
+
+/// What a preset's series names: its sides, and its players in place of their account names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Names {
+    /// Nothing: the sides are numbered and the players keep their account names.
+    None,
+    /// Both sides, and the players by the sample display names.
+    Named,
+    /// Both sides and every player, by names as long as a lobby lets them be.
+    Long,
+    /// The side listed first alone, and the players by the sample display names.
+    FirstSide,
+    /// The other side alone, and the players by the sample display names.
+    SecondSide,
+}
+
+impl Names {
+    /// The names each shape of series game is rendered with, and the series and caster overlay
+    /// they share the matchup with: both sides named, with the caster's lines and logo beside them
+    /// and without; names as long as a lobby allows under the longest title, with the longest
+    /// lines and the wide logo and without; and each side named alone.
+    const RENDERED: [(Series, Names, Caster); 6] = [
+        (Series::Running, Names::Named, Caster::None),
+        (
+            Series::Running,
+            Names::Named,
+            Caster::Full {
+                logo: SampleLogo::Square,
+                long: false,
+            },
+        ),
+        (Series::Stretched, Names::Long, Caster::None),
+        (
+            Series::Stretched,
+            Names::Long,
+            Caster::Full {
+                logo: SampleLogo::Wide,
+                long: true,
+            },
+        ),
+        (Series::Running, Names::FirstSide, Caster::None),
+        (Series::Running, Names::SecondSide, Caster::None),
+    ];
+
+    /// What a render with these names is filed under.
+    fn slug(self) -> &'static str {
+        match self {
+            Names::None => "",
+            Names::Named => "named",
+            Names::Long => "named-long",
+            Names::FirstSide => "named-first",
+            Names::SecondSide => "named-second",
+        }
+    }
+
+    /// Sets the knobs' side names and display names to these.
+    fn apply(self, knobs: &mut Knobs) {
+        let (sides, display_names) = match self {
+            Names::None => (["", ""], DisplayNames::Off),
+            Names::Named => (SIDE_NAMES, DisplayNames::Sample),
+            Names::Long => (LONG_SIDE_NAMES, DisplayNames::Longest),
+            Names::FirstSide => ([SIDE_NAMES[0], ""], DisplayNames::Sample),
+            Names::SecondSide => (["", SIDE_NAMES[1]], DisplayNames::Sample),
+        };
+        knobs.series_side_names = sides.map(str::to_string);
+        knobs.display_names = display_names;
+    }
+}
+
 /// A one-click state of the observer panels: one shape of game, one set of surfaces.
 #[derive(Clone, Copy)]
 pub struct Preset {
@@ -1979,6 +2529,13 @@ pub struct Preset {
     pub panels: Screen,
     pub showcase: Showcase,
     pub hover: Hover,
+    pub series: Series,
+    /// What the series' caster overlay carries.
+    pub caster: Caster,
+    /// How the watcher has the top of the screen.
+    pub top: Top,
+    /// What the series names.
+    pub names: Names,
 }
 
 impl Preset {
@@ -1990,6 +2547,10 @@ impl Preset {
             panels,
             showcase: Showcase::Knobs,
             hover: Hover::None,
+            series: Series::None,
+            top: Top::Compact,
+            caster: Caster::None,
+            names: Names::None,
         }
     }
 
@@ -2001,6 +2562,10 @@ impl Preset {
             panels: Screen::Analyst,
             showcase,
             hover: Hover::None,
+            series: Series::None,
+            top: Top::Compact,
+            caster: Caster::None,
+            names: Names::None,
         }
     }
 
@@ -2013,6 +2578,10 @@ impl Preset {
             panels: Screen::Analyst,
             showcase: Showcase::Knobs,
             hover,
+            series: Series::None,
+            top: Top::Compact,
+            caster: Caster::None,
+            names: Names::None,
         }
     }
 
@@ -2024,10 +2593,96 @@ impl Preset {
             panels: Screen::Analyst,
             showcase: Showcase::VisionPicker,
             hover: Hover::None,
+            series: Series::None,
+            top: Top::Compact,
+            caster: Caster::None,
+            names: Names::None,
         }
     }
 
-    pub const ALL: [Preset; 40] = [
+    /// A game of `players` at `team_size` a side that is one of `series`, watched from an observer
+    /// slot with the analyst's screen up, so the series is seen beside every surface it shares the
+    /// top of the screen with, under `top`.
+    pub const fn series(players: usize, team_size: usize, series: Series, top: Top) -> Preset {
+        Preset::caster(players, team_size, series, Caster::None, top)
+    }
+
+    /// A series game as [`series`](Self::series) has it, with `caster` on its caster overlay.
+    pub const fn caster(
+        players: usize,
+        team_size: usize,
+        series: Series,
+        caster: Caster,
+        top: Top,
+    ) -> Preset {
+        Preset::named(players, team_size, series, Names::None, caster, top)
+    }
+
+    /// A series game as [`caster`](Self::caster) has it, naming `names`.
+    pub const fn named(
+        players: usize,
+        team_size: usize,
+        series: Series,
+        names: Names,
+        caster: Caster,
+        top: Top,
+    ) -> Preset {
+        Preset {
+            players,
+            team_size,
+            panels: Screen::Live,
+            showcase: Showcase::Knobs,
+            hover: Hover::None,
+            series,
+            caster,
+            top,
+            names,
+        }
+    }
+
+    /// The series games rendered with named sides and players: each setup in [`Names::RENDERED`] on
+    /// the bar and on the plate the compact scoreboard leaves the series, for one, two, three and
+    /// four a side.
+    pub fn named_presets() -> impl Iterator<Item = Preset> {
+        const SHAPES: [(usize, usize, Top); 8] = [
+            (2, 1, Top::Bar),
+            (2, 1, Top::Compact),
+            (4, 2, Top::Bar),
+            (4, 2, Top::Compact),
+            (6, 3, Top::Bar),
+            (6, 3, Top::Compact),
+            (8, 4, Top::Bar),
+            (8, 4, Top::Compact),
+        ];
+        Names::RENDERED
+            .into_iter()
+            .flat_map(|(series, names, caster)| {
+                SHAPES.map(|(players, team_size, top)| {
+                    Preset::named(players, team_size, series, names, caster, top)
+                })
+            })
+    }
+
+    /// The series games rendered with something on their caster overlay: each setup in
+    /// [`Caster::RENDERED`] on the bar and on the plate the compact scoreboard leaves the series,
+    /// for one, two and three a side.
+    pub fn caster_presets() -> impl Iterator<Item = Preset> {
+        const SHAPES: [(usize, usize, Top); 6] = [
+            (2, 1, Top::Bar),
+            (2, 1, Top::Compact),
+            (4, 2, Top::Bar),
+            (4, 2, Top::Compact),
+            (6, 3, Top::Bar),
+            (6, 3, Top::Compact),
+        ];
+        Caster::RENDERED.into_iter().flat_map(|(series, caster)| {
+            SHAPES.map(|(players, team_size, top)| {
+                Preset::caster(players, team_size, series, caster, top)
+            })
+        })
+    }
+
+    pub const ALL: [Preset; 68] = [
         Preset::game(2, 1, Screen::Minimal),
         Preset::game(2, 1, Screen::Standard),
         Preset::game(2, 1, Screen::Analyst),
@@ -2079,6 +2734,42 @@ impl Preset {
         Preset::hover_showcase(Hover::JumpChip),
         Preset::hover_showcase(Hover::MinimapVision),
         Preset::hover_showcase(Hover::UpgradeChip),
+        // A series on the bar and on its plate beside the compact scoreboard, for each shape the
+        // bar takes: halves of one, stacked halves, and the clock alone between the corner cards,
+        // at three and four a side.
+        Preset::series(2, 1, Series::Running, Top::Bar),
+        Preset::series(2, 1, Series::Running, Top::Compact),
+        Preset::series(4, 2, Series::Running, Top::Bar),
+        Preset::series(4, 2, Series::Running, Top::Compact),
+        Preset::series(6, 3, Series::Running, Top::Bar),
+        Preset::series(6, 3, Series::Running, Top::Compact),
+        Preset::series(8, 4, Series::Running, Top::Bar),
+        Preset::series(8, 4, Series::Running, Top::Compact),
+        Preset::series(2, 1, Series::Stretched, Top::Bar),
+        Preset::series(2, 1, Series::Stretched, Top::Compact),
+        Preset::series(4, 2, Series::Stretched, Top::Bar),
+        Preset::series(4, 2, Series::Stretched, Top::Compact),
+        Preset::series(6, 3, Series::Stretched, Top::Compact),
+        Preset::series(8, 4, Series::Stretched, Top::Bar),
+        Preset::series(8, 4, Series::Stretched, Top::Compact),
+        // The plate wherever the bar is not up, and the top of the screen with the series panel
+        // put away under either form.
+        Preset::series(2, 1, Series::Running, Top::Off),
+        Preset::series(4, 2, Series::Running, Top::Off),
+        Preset::series(2, 1, Series::Running, Top::BarPutAway),
+        Preset::series(2, 1, Series::Running, Top::BarWithoutSeries),
+        Preset::series(6, 3, Series::Running, Top::BarWithoutSeries),
+        Preset::series(2, 1, Series::Running, Top::CompactWithoutSeries),
+        // A series with nothing for the tab under its plate, which hangs none.
+        Preset::series(2, 1, Series::Untitled, Top::Compact),
+        // A play-all series, an even best-of and an open-ended series, each on the bar and on its
+        // plate.
+        Preset::series(2, 1, Series::PlayAll, Top::Bar),
+        Preset::series(2, 1, Series::PlayAll, Top::Compact),
+        Preset::series(2, 1, Series::Even, Top::Bar),
+        Preset::series(2, 1, Series::Even, Top::Compact),
+        Preset::series(2, 1, Series::OpenEnded, Top::Bar),
+        Preset::series(2, 1, Series::OpenEnded, Top::Compact),
     ];
 
     /// What a render of this preset is filed under: the shape of its game, then its screen.
@@ -2099,6 +2790,22 @@ impl Preset {
         }
         if self.hover != Hover::None {
             return format!("{}-{}", self.shape(), self.hover.slug());
+        }
+        if self.series != Series::None {
+            let form = self.top.slug();
+            let shape = self.shape();
+            let parts = [
+                shape.as_str(),
+                self.series.slug(),
+                self.names.slug(),
+                self.caster.slug(),
+                form,
+            ];
+            return parts
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join("-");
         }
         format!("{}-{}", self.shape(), self.panels.slug())
     }
@@ -2130,6 +2837,7 @@ impl Preset {
             _ => overlay_ui::shell::Mode::Replay,
         };
         self.panels.apply(&mut knobs.host.panels);
+        self.top.apply(&mut knobs.host.panels);
         // The dock's two forms are both worth looking at, and the screen that asks for everything
         // is the one whose watcher wants the table spelled out, on the plate, beside the selection
         // panel and floating alike. A screen about what the pointer is over takes the keycaps instead,
@@ -2166,6 +2874,43 @@ impl Preset {
             vision_picker: self.showcase == Showcase::VisionPicker,
             ..Knobs::default()
         };
+        match self.series {
+            Series::None => {}
+            Series::Running => knobs.observer.series = true,
+            Series::Untitled => {
+                knobs.observer.series = true;
+                knobs.observer.series_title = String::new();
+            }
+            Series::PlayAll => {
+                knobs.observer.series = true;
+                knobs.observer.series_length = 5;
+                knobs.observer.series_play_all = true;
+                knobs.observer.series_game = 3;
+                knobs.observer.series_scores = [1, 1];
+            }
+            Series::Even => {
+                knobs.observer.series = true;
+                knobs.observer.series_length = 2;
+                knobs.observer.series_game = 2;
+                knobs.observer.series_scores = [1, 0];
+            }
+            Series::OpenEnded => {
+                knobs.observer.series = true;
+                knobs.observer.series_open_ended = true;
+                knobs.observer.series_game = 3;
+                knobs.observer.series_scores = [1, 1];
+            }
+            Series::Stretched => {
+                knobs.observer.series = true;
+                knobs.observer.series_title = LONG_SERIES_TITLE.to_string();
+                knobs.observer.series_length = 99;
+                knobs.observer.series_game = 24;
+                knobs.observer.series_scores = [12, 11];
+                knobs.observer.long_names = true;
+            }
+        }
+        self.caster.apply(&mut knobs.observer);
+        self.names.apply(&mut knobs.observer);
         // The buildings with chips to read out are the Protoss ones, whose shields every one of
         // them has, so the readings of a building are watched from a Protoss player's side, as is
         // the carrier, which only a Protoss player has.
@@ -2322,6 +3067,86 @@ pub fn knobs_ui(k: &mut Knobs, state: &State, ui: &mut egui::Ui) -> bool {
              starts, the state the button's click leaves it in.",
         )
         .changed();
+    changed |= ui
+        .checkbox(&mut k.series, "one of a series")
+        .on_hover_text(
+            "Makes the game one of a best-of series, whose scores and series line the bar carries, \
+             and a plate at the top of the screen while the bar is not up. The series panel's \
+             own switch is among the host's panels.",
+        )
+        .changed();
+    ui.add_enabled_ui(k.series, |ui| {
+        ui.horizontal(|ui| {
+            ui.label("series title:");
+            changed |= ui
+                .text_edit_singleline(&mut k.series_title)
+                .on_hover_text("Empty for a series nobody named.")
+                .changed();
+        });
+        changed |= ui
+            .checkbox(&mut k.series_open_ended, "open-ended")
+            .on_hover_text("The series has no set length: it runs until its host ends it.")
+            .changed();
+        ui.add_enabled_ui(!k.series_open_ended, |ui| {
+            changed |= ui
+                .add(egui::Slider::new(&mut k.series_length, 1..=99).text("games"))
+                .changed();
+            changed |= ui
+                .checkbox(&mut k.series_play_all, "play all games")
+                .on_hover_text("Every game is played whatever the score, rather than a best of.")
+                .changed();
+        });
+        changed |= ui
+            .add(egui::Slider::new(&mut k.series_game, 1..=99).text("game number"))
+            .changed();
+        for (index, score) in k.series_scores.iter_mut().enumerate() {
+            changed |= ui
+                .add(egui::Slider::new(score, 0..=50).text(format!("side {} score", index + 1)))
+                .changed();
+        }
+        for (label, line) in [
+            ("caster line 1:", &mut k.series_line1),
+            ("caster line 2:", &mut k.series_line2),
+        ] {
+            ui.horizontal(|ui| {
+                ui.label(label);
+                changed |= ui
+                    .add(egui::TextEdit::singleline(line).char_limit(CASTER_LINE_LIMIT))
+                    .on_hover_text("Empty for a line that is not set.")
+                    .changed();
+            });
+        }
+        ui.horizontal(|ui| {
+            ui.label("logo:");
+            for logo in SampleLogo::ALL {
+                changed |= ui
+                    .selectable_value(&mut k.series_logo, logo, logo.label())
+                    .changed();
+            }
+        });
+        for (index, name) in k.series_side_names.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(format!("side {} name:", index + 1));
+                changed |= ui
+                    .add(egui::TextEdit::singleline(name).char_limit(SIDE_NAME_LIMIT))
+                    .on_hover_text("Empty for a side the host left unnamed.")
+                    .changed();
+            });
+        }
+        ui.horizontal(|ui| {
+            ui.label("display names:");
+            for names in DisplayNames::ALL {
+                changed |= ui
+                    .selectable_value(&mut k.display_names, names, names.label())
+                    .on_hover_text(
+                        "The names the series' host shows the players under on every panel that \
+                         names one: a sample with Korean and Chinese handles and one as long as a \
+                         lobby allows, or every player under one as long as that.",
+                    )
+                    .changed();
+            }
+        });
+    });
     changed |= ui
         .checkbox(&mut k.map_control, "reports map control")
         .on_hover_text(
