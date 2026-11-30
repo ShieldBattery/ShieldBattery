@@ -4,7 +4,8 @@ import { DbClient } from '../db'
 import { createRaceRatingsFromHistory, needsRaceRatingsFromHistory } from './ensure-race-ratings'
 import { MatchmakingRating, MatchmakingRatingChange } from './models'
 import { getRaceRatings } from './race-rating-models'
-import { ANCHOR_COUPLING, pickAnchorRace, RaceRating, seedRaceRating } from './race-ratings'
+import { RaceRating } from './race-rating-models'
+import { ANCHOR_COUPLING, pickAnchorRace, seedRaceRating } from './race-ratings'
 import { adjustMatchmakingRatingForInactivity, PointsAnchor } from './rating'
 
 /** One player's race ratings going into a game in a race-rated mode. */
