@@ -5,62 +5,62 @@ exports[`client/messaging/common-message-layout/TextMessage > cozy layouts > con
   data-testid="message-container"
 >
   <div
-    class="sc-fJxAul gPtvRM sc-dLZZAa WxXNj"
+    class="sc-leeeVK gQqHKk sc-juNMkv cryKxa"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
-      class="sc-fnWakf fLWUMy sc-kLwqYn isfzoK sc-hBeAsp eRKLBv"
+      class="sc-fnWakf fLWUMy sc-lgWaYk hWRAlz sc-gGqHAg cJLnJh"
       tabindex="0"
     >
       <span
-        class="sc-hUhqly eCvQco"
+        class="sc-hoPsfV dOoTeZ"
       >
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           ] 
         </i>
       </span>
     </div>
     <span
-      class="sc-bXmKkT sc-dPzLI dgaVuh jvaiJv"
+      class="sc-ihRHdn sc-jxFImV dDJNKv irfPYK"
     >
       <div
-        class="sc-fnWakf fLWUMy sc-kOonaN gIgDyG"
+        class="sc-fnWakf fLWUMy sc-fJxAul lmYEvY"
         tabindex="-1"
       >
         <span
-          class="sc-btlcnm fYhIXN"
+          class="sc-hUhqly bVOVRK"
         >
           🔥
         </span>
       </div>
       <div
-        class="sc-fnWakf fLWUMy sc-kOonaN gIgDyG"
+        class="sc-fnWakf fLWUMy sc-fJxAul lmYEvY"
         tabindex="-1"
       >
         <span
-          class="sc-btlcnm fYhIXN"
+          class="sc-hUhqly bVOVRK"
         >
           🔥
         </span>
       </div>
        
       <div
-        class="sc-fnWakf fLWUMy sc-kOonaN gIgDyG"
+        class="sc-fnWakf fLWUMy sc-fJxAul lmYEvY"
         tabindex="-1"
       >
         <span
-          class="sc-btlcnm fYhIXN"
+          class="sc-hUhqly bVOVRK"
         >
           🎉
         </span>
@@ -75,34 +75,34 @@ exports[`client/messaging/common-message-layout/TextMessage > cozy layouts > con
   data-testid="message-container"
 >
   <div
-    class="sc-fJxAul gPtvRM sc-dLZZAa WxXNj"
+    class="sc-leeeVK gQqHKk sc-juNMkv cryKxa"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
-      class="sc-fnWakf fLWUMy sc-kLwqYn isfzoK sc-hBeAsp eRKLBv"
+      class="sc-fnWakf fLWUMy sc-lgWaYk hWRAlz sc-gGqHAg cJLnJh"
       tabindex="0"
     >
       <span
-        class="sc-hUhqly eCvQco"
+        class="sc-hoPsfV dOoTeZ"
       >
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           ] 
         </i>
       </span>
     </div>
     <span
-      class="sc-bXmKkT sc-dPzLI dgaVuh jvaiJv"
+      class="sc-ihRHdn sc-jxFImV dDJNKv irfPYK"
     >
       This is test message
     </span>
@@ -115,16 +115,16 @@ exports[`client/messaging/common-message-layout/TextMessage > cozy layouts > hea
   data-testid="message-container"
 >
   <div
-    class="sc-fJxAul aKGHr sc-jNjyOX ibYBYL"
+    class="sc-leeeVK dKhURb sc-eYKdon jUzcYa"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
       aria-hidden="true"
-      class="sc-eSoVms lbiobL"
+      class="sc-dPzLI bpBwSZ"
     >
       <div
-        class="sc-cbeStG fCOPfq sc-aimud hSphtJ"
+        class="sc-cbeStG fCOPfq sc-hBeAsp lcrKjI"
       >
         <div
           class="sc-gsWeWL joWoQv sc-hkeQPI dVFXVz"
@@ -133,7 +133,7 @@ exports[`client/messaging/common-message-layout/TextMessage > cozy layouts > hea
     </div>
     <div>
       <span
-        class="sc-fyjsuK jjDIMk sc-kkmFdg iRbMkB"
+        class="sc-fyjsuK jjDIMk sc-fvNjCw czUkTh"
         tabindex="0"
       >
         <span
@@ -144,22 +144,22 @@ exports[`client/messaging/common-message-layout/TextMessage > cozy layouts > hea
         </span>
       </span>
       <div
-        class="sc-fnWakf fLWUMy sc-eYKdon gMCaUW"
+        class="sc-fnWakf fLWUMy sc-ljpagH kkXawQ"
         tabindex="0"
       >
         <span
-          class="sc-iQQMgC cQWLli"
+          class="sc-dLZZAa iYRvgu"
         >
           <i
             aria-hidden="true"
-            class="sc-hWZmnY egivxj"
+            class="sc-cSizHw CAnNk"
           >
              [
           </i>
           12:00 AM
           <i
             aria-hidden="true"
-            class="sc-hWZmnY egivxj"
+            class="sc-cSizHw CAnNk"
           >
             ]
           </i>
@@ -167,12 +167,12 @@ exports[`client/messaging/common-message-layout/TextMessage > cozy layouts > hea
       </div>
     </div>
     <span
-      class="sc-bXmKkT sc-dPzLI dgaVuh jvaiJv"
+      class="sc-ihRHdn sc-jxFImV dDJNKv irfPYK"
     >
       Hey
        
       <span
-        class="sc-fyjsuK jjDIMk sc-cTsMyu krqTt"
+        class="sc-fyjsuK jjDIMk sc-jdXJqO gWkNXm"
         tabindex="0"
       >
         @
@@ -193,16 +193,16 @@ exports[`client/messaging/common-message-layout/TextMessage > cozy layouts > hea
   data-testid="message-container"
 >
   <div
-    class="sc-fJxAul gPtvRM sc-jNjyOX ibYBYL"
+    class="sc-leeeVK gQqHKk sc-eYKdon jUzcYa"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
       aria-hidden="true"
-      class="sc-eSoVms lbiobL"
+      class="sc-dPzLI bpBwSZ"
     >
       <div
-        class="sc-cbeStG fCOPfq sc-aimud hSphtJ"
+        class="sc-cbeStG fCOPfq sc-hBeAsp lcrKjI"
       >
         <div
           class="sc-gsWeWL joWoQv sc-hkeQPI dVFXVz"
@@ -211,7 +211,7 @@ exports[`client/messaging/common-message-layout/TextMessage > cozy layouts > hea
     </div>
     <div>
       <span
-        class="sc-fyjsuK jjDIMk sc-kkmFdg iRbMkB"
+        class="sc-fyjsuK jjDIMk sc-fvNjCw czUkTh"
         tabindex="0"
       >
         <span
@@ -222,22 +222,22 @@ exports[`client/messaging/common-message-layout/TextMessage > cozy layouts > hea
         </span>
       </span>
       <div
-        class="sc-fnWakf fLWUMy sc-eYKdon gMCaUW"
+        class="sc-fnWakf fLWUMy sc-ljpagH kkXawQ"
         tabindex="0"
       >
         <span
-          class="sc-iQQMgC cQWLli"
+          class="sc-dLZZAa iYRvgu"
         >
           <i
             aria-hidden="true"
-            class="sc-hWZmnY egivxj"
+            class="sc-cSizHw CAnNk"
           >
              [
           </i>
           12:00 AM
           <i
             aria-hidden="true"
-            class="sc-hWZmnY egivxj"
+            class="sc-cSizHw CAnNk"
           >
             ]
           </i>
@@ -245,34 +245,34 @@ exports[`client/messaging/common-message-layout/TextMessage > cozy layouts > hea
       </div>
     </div>
     <span
-      class="sc-bXmKkT sc-dPzLI dgaVuh jvaiJv"
+      class="sc-ihRHdn sc-jxFImV dDJNKv irfPYK"
     >
       see this: 
       <a
-        class="sc-cxyaCL bcgVyO"
+        class="sc-hHShZe iJdCaq"
         href="https://shieldbattery.net/chat/1/some-channel?m=9b2e8d0e-5f3a-4a2b-8c1d-6f5e4d3c2b1a"
         rel="nofollow noreferrer noopener"
         target="_blank"
       >
         <span
           aria-hidden="true"
-          class="sc-hiKgKF dseapH sc-bnFSQY fDioBB"
+          class="sc-hiKgKF dseapH sc-jogCPF jSstzn"
         >
           chat
         </span>
         <span
           aria-label="Channel name loading…"
-          class="sc-ekA-dab eMLCAS"
+          class="sc-kLwqYn jLqxHd"
         >
                      
         </span>
         <span
-          class="sc-gLMfLD bHXBIw"
+          class="sc-bXmKkT eMSWyf"
         >
           ›
         </span>
         <span
-          class="sc-hHShZe FcsKY"
+          class="sc-cTsMyu hnWfbF"
         >
           message
         </span>
@@ -287,16 +287,16 @@ exports[`client/messaging/common-message-layout/TextMessage > cozy layouts > hea
   data-testid="message-container"
 >
   <div
-    class="sc-fJxAul gPtvRM sc-jNjyOX ibYBYL"
+    class="sc-leeeVK gQqHKk sc-eYKdon jUzcYa"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
       aria-hidden="true"
-      class="sc-eSoVms lbiobL"
+      class="sc-dPzLI bpBwSZ"
     >
       <div
-        class="sc-cbeStG fCOPfq sc-aimud hSphtJ"
+        class="sc-cbeStG fCOPfq sc-hBeAsp lcrKjI"
       >
         <div
           class="sc-gsWeWL joWoQv sc-hkeQPI dVFXVz"
@@ -305,7 +305,7 @@ exports[`client/messaging/common-message-layout/TextMessage > cozy layouts > hea
     </div>
     <div>
       <span
-        class="sc-fyjsuK jjDIMk sc-kkmFdg iRbMkB"
+        class="sc-fyjsuK jjDIMk sc-fvNjCw czUkTh"
         tabindex="0"
       >
         <span
@@ -316,22 +316,22 @@ exports[`client/messaging/common-message-layout/TextMessage > cozy layouts > hea
         </span>
       </span>
       <div
-        class="sc-fnWakf fLWUMy sc-eYKdon gMCaUW"
+        class="sc-fnWakf fLWUMy sc-ljpagH kkXawQ"
         tabindex="0"
       >
         <span
-          class="sc-iQQMgC cQWLli"
+          class="sc-dLZZAa iYRvgu"
         >
           <i
             aria-hidden="true"
-            class="sc-hWZmnY egivxj"
+            class="sc-cSizHw CAnNk"
           >
              [
           </i>
           12:00 AM
           <i
             aria-hidden="true"
-            class="sc-hWZmnY egivxj"
+            class="sc-cSizHw CAnNk"
           >
             ]
           </i>
@@ -339,7 +339,7 @@ exports[`client/messaging/common-message-layout/TextMessage > cozy layouts > hea
       </div>
     </div>
     <span
-      class="sc-bXmKkT sc-dPzLI dgaVuh jvaiJv"
+      class="sc-ihRHdn sc-jxFImV dDJNKv irfPYK"
     >
       This is test message
     </span>
@@ -352,34 +352,34 @@ exports[`client/messaging/common-message-layout/TextMessage > message as a norma
   data-testid="message-container"
 >
   <div
-    class="sc-fJxAul gPtvRM"
+    class="sc-leeeVK gQqHKk"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
-      class="sc-fnWakf fLWUMy sc-kLwqYn isfzoK"
+      class="sc-fnWakf fLWUMy sc-lgWaYk hWRAlz"
       tabindex="0"
     >
       <span
-        class="sc-hUhqly eCvQco"
+        class="sc-hoPsfV dOoTeZ"
       >
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           ] 
         </i>
       </span>
     </div>
     <span
-      class="sc-fyjsuK jjDIMk sc-kkmFdg iRbMkB"
+      class="sc-fyjsuK jjDIMk sc-fvNjCw czUkTh"
       tabindex="0"
     >
       <span
@@ -391,12 +391,12 @@ exports[`client/messaging/common-message-layout/TextMessage > message as a norma
     </span>
     <i
       aria-hidden="true"
-      class="sc-hWZmnY egivxj"
+      class="sc-cSizHw CAnNk"
     >
       : 
     </i>
     <span
-      class="sc-bXmKkT dgaVuh"
+      class="sc-ihRHdn dDJNKv"
     >
       This is test message
     </span>
@@ -409,34 +409,34 @@ exports[`client/messaging/common-message-layout/TextMessage > message mixing emo
   data-testid="message-container"
 >
   <div
-    class="sc-fJxAul gPtvRM"
+    class="sc-leeeVK gQqHKk"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
-      class="sc-fnWakf fLWUMy sc-kLwqYn isfzoK"
+      class="sc-fnWakf fLWUMy sc-lgWaYk hWRAlz"
       tabindex="0"
     >
       <span
-        class="sc-hUhqly eCvQco"
+        class="sc-hoPsfV dOoTeZ"
       >
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           ] 
         </i>
       </span>
     </div>
     <span
-      class="sc-fyjsuK jjDIMk sc-kkmFdg iRbMkB"
+      class="sc-fyjsuK jjDIMk sc-fvNjCw czUkTh"
       tabindex="0"
     >
       <span
@@ -448,20 +448,20 @@ exports[`client/messaging/common-message-layout/TextMessage > message mixing emo
     </span>
     <i
       aria-hidden="true"
-      class="sc-hWZmnY egivxj"
+      class="sc-cSizHw CAnNk"
     >
       : 
     </i>
     <span
-      class="sc-bXmKkT dgaVuh"
+      class="sc-ihRHdn dDJNKv"
     >
       nice game 
       <div
-        class="sc-fnWakf fLWUMy sc-kOonaN gIgDyG"
+        class="sc-fnWakf fLWUMy sc-fJxAul lmYEvY"
         tabindex="-1"
       >
         <span
-          class="sc-btlcnm moFdK"
+          class="sc-hUhqly hLvLIJ"
         >
           🔥
         </span>
@@ -476,39 +476,39 @@ exports[`client/messaging/common-message-layout/TextMessage > message sent as an
   data-testid="message-container"
 >
   <div
-    class="sc-fJxAul gPtvRM"
+    class="sc-leeeVK gQqHKk"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
-      class="sc-fnWakf fLWUMy sc-kLwqYn isfzoK"
+      class="sc-fnWakf fLWUMy sc-lgWaYk hWRAlz"
       tabindex="0"
     >
       <span
-        class="sc-hUhqly eCvQco"
+        class="sc-hoPsfV dOoTeZ"
       >
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           ] 
         </i>
       </span>
     </div>
     <span
-      class="sc-fvNjCw hpWfep"
+      class="sc-jNjyOX eHcNKp"
     >
       * 
     </span>
     <span
-      class="sc-fyjsuK jjDIMk sc-kkmFdg sc-ihRHdn iRbMkB eDQEqK"
+      class="sc-fyjsuK jjDIMk sc-fvNjCw sc-eSoVms czUkTh iTGKwm"
       tabindex="0"
     >
       <span
@@ -520,7 +520,7 @@ exports[`client/messaging/common-message-layout/TextMessage > message sent as an
     </span>
      
     <span
-      class="sc-bXmKkT sc-jdXJqO dgaVuh iYWlEn"
+      class="sc-ihRHdn sc-aimud dDJNKv dGdLPF"
     >
       waves at everyone
     </span>
@@ -533,34 +533,34 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a lin
   data-testid="message-container"
 >
   <div
-    class="sc-fJxAul gPtvRM"
+    class="sc-leeeVK gQqHKk"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
-      class="sc-fnWakf fLWUMy sc-kLwqYn isfzoK"
+      class="sc-fnWakf fLWUMy sc-lgWaYk hWRAlz"
       tabindex="0"
     >
       <span
-        class="sc-hUhqly eCvQco"
+        class="sc-hoPsfV dOoTeZ"
       >
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           ] 
         </i>
       </span>
     </div>
     <span
-      class="sc-fyjsuK jjDIMk sc-kkmFdg iRbMkB"
+      class="sc-fyjsuK jjDIMk sc-fvNjCw czUkTh"
       tabindex="0"
     >
       <span
@@ -572,12 +572,12 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a lin
     </span>
     <i
       aria-hidden="true"
-      class="sc-hWZmnY egivxj"
+      class="sc-cSizHw CAnNk"
     >
       : 
     </i>
     <span
-      class="sc-bXmKkT dgaVuh"
+      class="sc-ihRHdn dDJNKv"
     >
       here is a link 
       <a
@@ -597,34 +597,34 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a lin
   data-testid="message-container"
 >
   <div
-    class="sc-fJxAul gPtvRM"
+    class="sc-leeeVK gQqHKk"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
-      class="sc-fnWakf fLWUMy sc-kLwqYn isfzoK"
+      class="sc-fnWakf fLWUMy sc-lgWaYk hWRAlz"
       tabindex="0"
     >
       <span
-        class="sc-hUhqly eCvQco"
+        class="sc-hoPsfV dOoTeZ"
       >
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           ] 
         </i>
       </span>
     </div>
     <span
-      class="sc-fyjsuK jjDIMk sc-kkmFdg iRbMkB"
+      class="sc-fyjsuK jjDIMk sc-fvNjCw czUkTh"
       tabindex="0"
     >
       <span
@@ -636,12 +636,12 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a lin
     </span>
     <i
       aria-hidden="true"
-      class="sc-hWZmnY egivxj"
+      class="sc-cSizHw CAnNk"
     >
       : 
     </i>
     <span
-      class="sc-bXmKkT dgaVuh"
+      class="sc-ihRHdn dDJNKv"
     >
       <a
         href="http://www.example.com"
@@ -653,7 +653,7 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a lin
        go here
        
       <span
-        class="sc-fyjsuK jjDIMk sc-cTsMyu krqTt"
+        class="sc-fyjsuK jjDIMk sc-jdXJqO gWkNXm"
         tabindex="0"
       >
         @
@@ -674,34 +674,34 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a lin
   data-testid="message-container"
 >
   <div
-    class="sc-fJxAul gPtvRM"
+    class="sc-leeeVK gQqHKk"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
-      class="sc-fnWakf fLWUMy sc-kLwqYn isfzoK"
+      class="sc-fnWakf fLWUMy sc-lgWaYk hWRAlz"
       tabindex="0"
     >
       <span
-        class="sc-hUhqly eCvQco"
+        class="sc-hoPsfV dOoTeZ"
       >
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           ] 
         </i>
       </span>
     </div>
     <span
-      class="sc-fyjsuK jjDIMk sc-kkmFdg iRbMkB"
+      class="sc-fyjsuK jjDIMk sc-fvNjCw czUkTh"
       tabindex="0"
     >
       <span
@@ -713,17 +713,17 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a lin
     </span>
     <i
       aria-hidden="true"
-      class="sc-hWZmnY egivxj"
+      class="sc-cSizHw CAnNk"
     >
       : 
     </i>
     <span
-      class="sc-bXmKkT dgaVuh"
+      class="sc-ihRHdn dDJNKv"
     >
       hey
        
       <span
-        class="sc-fyjsuK jjDIMk sc-cTsMyu krqTt"
+        class="sc-fyjsuK jjDIMk sc-jdXJqO gWkNXm"
         tabindex="0"
       >
         @
@@ -745,7 +745,7 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a lin
        go here
        
       <span
-        class="sc-fyjsuK jjDIMk sc-cTsMyu krqTt"
+        class="sc-fyjsuK jjDIMk sc-jdXJqO gWkNXm"
         tabindex="0"
       >
         @
@@ -766,34 +766,34 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a men
   data-testid="message-container"
 >
   <div
-    class="sc-fJxAul gPtvRM"
+    class="sc-leeeVK gQqHKk"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
-      class="sc-fnWakf fLWUMy sc-kLwqYn isfzoK"
+      class="sc-fnWakf fLWUMy sc-lgWaYk hWRAlz"
       tabindex="0"
     >
       <span
-        class="sc-hUhqly eCvQco"
+        class="sc-hoPsfV dOoTeZ"
       >
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           ] 
         </i>
       </span>
     </div>
     <span
-      class="sc-fyjsuK jjDIMk sc-kkmFdg iRbMkB"
+      class="sc-fyjsuK jjDIMk sc-fvNjCw czUkTh"
       tabindex="0"
     >
       <span
@@ -805,17 +805,17 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a men
     </span>
     <i
       aria-hidden="true"
-      class="sc-hWZmnY egivxj"
+      class="sc-cSizHw CAnNk"
     >
       : 
     </i>
     <span
-      class="sc-bXmKkT dgaVuh"
+      class="sc-ihRHdn dDJNKv"
     >
       hey
        
       <span
-        class="sc-fyjsuK jjDIMk sc-cTsMyu krqTt"
+        class="sc-fyjsuK jjDIMk sc-jdXJqO gWkNXm"
         tabindex="0"
       >
         @
@@ -836,34 +836,34 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a men
   data-testid="message-container"
 >
   <div
-    class="sc-fJxAul gPtvRM"
+    class="sc-leeeVK gQqHKk"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
-      class="sc-fnWakf fLWUMy sc-kLwqYn isfzoK"
+      class="sc-fnWakf fLWUMy sc-lgWaYk hWRAlz"
       tabindex="0"
     >
       <span
-        class="sc-hUhqly eCvQco"
+        class="sc-hoPsfV dOoTeZ"
       >
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           ] 
         </i>
       </span>
     </div>
     <span
-      class="sc-fyjsuK jjDIMk sc-kkmFdg iRbMkB"
+      class="sc-fyjsuK jjDIMk sc-fvNjCw czUkTh"
       tabindex="0"
     >
       <span
@@ -875,15 +875,15 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a men
     </span>
     <i
       aria-hidden="true"
-      class="sc-hWZmnY egivxj"
+      class="sc-cSizHw CAnNk"
     >
       : 
     </i>
     <span
-      class="sc-bXmKkT dgaVuh"
+      class="sc-ihRHdn dDJNKv"
     >
       <span
-        class="sc-fyjsuK jjDIMk sc-cTsMyu krqTt"
+        class="sc-fyjsuK jjDIMk sc-jdXJqO gWkNXm"
         tabindex="0"
       >
         @
@@ -912,34 +912,34 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a men
   data-testid="message-container"
 >
   <div
-    class="sc-fJxAul gPtvRM"
+    class="sc-leeeVK gQqHKk"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
-      class="sc-fnWakf fLWUMy sc-kLwqYn isfzoK"
+      class="sc-fnWakf fLWUMy sc-lgWaYk hWRAlz"
       tabindex="0"
     >
       <span
-        class="sc-hUhqly eCvQco"
+        class="sc-hoPsfV dOoTeZ"
       >
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           ] 
         </i>
       </span>
     </div>
     <span
-      class="sc-fyjsuK jjDIMk sc-kkmFdg iRbMkB"
+      class="sc-fyjsuK jjDIMk sc-fvNjCw czUkTh"
       tabindex="0"
     >
       <span
@@ -951,12 +951,12 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a men
     </span>
     <i
       aria-hidden="true"
-      class="sc-hWZmnY egivxj"
+      class="sc-cSizHw CAnNk"
     >
       : 
     </i>
     <span
-      class="sc-bXmKkT dgaVuh"
+      class="sc-ihRHdn dDJNKv"
     >
       <a
         href="http://www.example.com"
@@ -968,7 +968,7 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a men
        go here
        
       <span
-        class="sc-fyjsuK jjDIMk sc-cTsMyu krqTt"
+        class="sc-fyjsuK jjDIMk sc-jdXJqO gWkNXm"
         tabindex="0"
       >
         @
@@ -997,34 +997,34 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a men
   data-testid="message-container"
 >
   <div
-    class="sc-fJxAul aKGHr"
+    class="sc-leeeVK dKhURb"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
-      class="sc-fnWakf fLWUMy sc-kLwqYn isfzoK"
+      class="sc-fnWakf fLWUMy sc-lgWaYk hWRAlz"
       tabindex="0"
     >
       <span
-        class="sc-hUhqly eCvQco"
+        class="sc-hoPsfV dOoTeZ"
       >
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           ] 
         </i>
       </span>
     </div>
     <span
-      class="sc-fyjsuK jjDIMk sc-kkmFdg iRbMkB"
+      class="sc-fyjsuK jjDIMk sc-fvNjCw czUkTh"
       tabindex="0"
     >
       <span
@@ -1036,17 +1036,17 @@ exports[`client/messaging/common-message-layout/TextMessage > message with a men
     </span>
     <i
       aria-hidden="true"
-      class="sc-hWZmnY egivxj"
+      class="sc-cSizHw CAnNk"
     >
       : 
     </i>
     <span
-      class="sc-bXmKkT dgaVuh"
+      class="sc-ihRHdn dDJNKv"
     >
       Hey
        
       <span
-        class="sc-fyjsuK jjDIMk sc-cTsMyu krqTt"
+        class="sc-fyjsuK jjDIMk sc-jdXJqO gWkNXm"
         tabindex="0"
       >
         @
@@ -1067,34 +1067,34 @@ exports[`client/messaging/common-message-layout/TextMessage > message with only 
   data-testid="message-container"
 >
   <div
-    class="sc-fJxAul gPtvRM"
+    class="sc-leeeVK gQqHKk"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
-      class="sc-fnWakf fLWUMy sc-kLwqYn isfzoK"
+      class="sc-fnWakf fLWUMy sc-lgWaYk hWRAlz"
       tabindex="0"
     >
       <span
-        class="sc-hUhqly eCvQco"
+        class="sc-hoPsfV dOoTeZ"
       >
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           ] 
         </i>
       </span>
     </div>
     <span
-      class="sc-fyjsuK jjDIMk sc-kkmFdg iRbMkB"
+      class="sc-fyjsuK jjDIMk sc-fvNjCw czUkTh"
       tabindex="0"
     >
       <span
@@ -1106,40 +1106,40 @@ exports[`client/messaging/common-message-layout/TextMessage > message with only 
     </span>
     <i
       aria-hidden="true"
-      class="sc-hWZmnY egivxj"
+      class="sc-cSizHw CAnNk"
     >
       : 
     </i>
     <span
-      class="sc-bXmKkT dgaVuh"
+      class="sc-ihRHdn dDJNKv"
     >
       <div
-        class="sc-fnWakf fLWUMy sc-kOonaN gIgDyG"
+        class="sc-fnWakf fLWUMy sc-fJxAul lmYEvY"
         tabindex="-1"
       >
         <span
-          class="sc-btlcnm fYhIXN"
+          class="sc-hUhqly bVOVRK"
         >
           🔥
         </span>
       </div>
       <div
-        class="sc-fnWakf fLWUMy sc-kOonaN gIgDyG"
+        class="sc-fnWakf fLWUMy sc-fJxAul lmYEvY"
         tabindex="-1"
       >
         <span
-          class="sc-btlcnm fYhIXN"
+          class="sc-hUhqly bVOVRK"
         >
           🔥
         </span>
       </div>
        
       <div
-        class="sc-fnWakf fLWUMy sc-kOonaN gIgDyG"
+        class="sc-fnWakf fLWUMy sc-fJxAul lmYEvY"
         tabindex="-1"
       >
         <span
-          class="sc-btlcnm fYhIXN"
+          class="sc-hUhqly bVOVRK"
         >
           🎉
         </span>
@@ -1154,34 +1154,34 @@ exports[`client/messaging/common-message-layout/TextMessage > message with too m
   data-testid="message-container"
 >
   <div
-    class="sc-fJxAul gPtvRM"
+    class="sc-leeeVK gQqHKk"
     data-message-id="MESSAGE_ID"
     role="document"
   >
     <div
-      class="sc-fnWakf fLWUMy sc-kLwqYn isfzoK"
+      class="sc-fnWakf fLWUMy sc-lgWaYk hWRAlz"
       tabindex="0"
     >
       <span
-        class="sc-hUhqly eCvQco"
+        class="sc-hoPsfV dOoTeZ"
       >
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           [
         </i>
         12:00 AM
         <i
           aria-hidden="true"
-          class="sc-hWZmnY egivxj"
+          class="sc-cSizHw CAnNk"
         >
           ] 
         </i>
       </span>
     </div>
     <span
-      class="sc-fyjsuK jjDIMk sc-kkmFdg iRbMkB"
+      class="sc-fyjsuK jjDIMk sc-fvNjCw czUkTh"
       tabindex="0"
     >
       <span
@@ -1193,119 +1193,119 @@ exports[`client/messaging/common-message-layout/TextMessage > message with too m
     </span>
     <i
       aria-hidden="true"
-      class="sc-hWZmnY egivxj"
+      class="sc-cSizHw CAnNk"
     >
       : 
     </i>
     <span
-      class="sc-bXmKkT dgaVuh"
+      class="sc-ihRHdn dDJNKv"
     >
       <div
-        class="sc-fnWakf fLWUMy sc-kOonaN gIgDyG"
+        class="sc-fnWakf fLWUMy sc-fJxAul lmYEvY"
         tabindex="-1"
       >
         <span
-          class="sc-btlcnm moFdK"
+          class="sc-hUhqly hLvLIJ"
         >
           😀
         </span>
       </div>
       <div
-        class="sc-fnWakf fLWUMy sc-kOonaN gIgDyG"
+        class="sc-fnWakf fLWUMy sc-fJxAul lmYEvY"
         tabindex="-1"
       >
         <span
-          class="sc-btlcnm moFdK"
+          class="sc-hUhqly hLvLIJ"
         >
           😀
         </span>
       </div>
       <div
-        class="sc-fnWakf fLWUMy sc-kOonaN gIgDyG"
+        class="sc-fnWakf fLWUMy sc-fJxAul lmYEvY"
         tabindex="-1"
       >
         <span
-          class="sc-btlcnm moFdK"
+          class="sc-hUhqly hLvLIJ"
         >
           😀
         </span>
       </div>
       <div
-        class="sc-fnWakf fLWUMy sc-kOonaN gIgDyG"
+        class="sc-fnWakf fLWUMy sc-fJxAul lmYEvY"
         tabindex="-1"
       >
         <span
-          class="sc-btlcnm moFdK"
+          class="sc-hUhqly hLvLIJ"
         >
           😀
         </span>
       </div>
       <div
-        class="sc-fnWakf fLWUMy sc-kOonaN gIgDyG"
+        class="sc-fnWakf fLWUMy sc-fJxAul lmYEvY"
         tabindex="-1"
       >
         <span
-          class="sc-btlcnm moFdK"
+          class="sc-hUhqly hLvLIJ"
         >
           😀
         </span>
       </div>
       <div
-        class="sc-fnWakf fLWUMy sc-kOonaN gIgDyG"
+        class="sc-fnWakf fLWUMy sc-fJxAul lmYEvY"
         tabindex="-1"
       >
         <span
-          class="sc-btlcnm moFdK"
+          class="sc-hUhqly hLvLIJ"
         >
           😀
         </span>
       </div>
       <div
-        class="sc-fnWakf fLWUMy sc-kOonaN gIgDyG"
+        class="sc-fnWakf fLWUMy sc-fJxAul lmYEvY"
         tabindex="-1"
       >
         <span
-          class="sc-btlcnm moFdK"
+          class="sc-hUhqly hLvLIJ"
         >
           😀
         </span>
       </div>
       <div
-        class="sc-fnWakf fLWUMy sc-kOonaN gIgDyG"
+        class="sc-fnWakf fLWUMy sc-fJxAul lmYEvY"
         tabindex="-1"
       >
         <span
-          class="sc-btlcnm moFdK"
+          class="sc-hUhqly hLvLIJ"
         >
           😀
         </span>
       </div>
       <div
-        class="sc-fnWakf fLWUMy sc-kOonaN gIgDyG"
+        class="sc-fnWakf fLWUMy sc-fJxAul lmYEvY"
         tabindex="-1"
       >
         <span
-          class="sc-btlcnm moFdK"
+          class="sc-hUhqly hLvLIJ"
         >
           😀
         </span>
       </div>
       <div
-        class="sc-fnWakf fLWUMy sc-kOonaN gIgDyG"
+        class="sc-fnWakf fLWUMy sc-fJxAul lmYEvY"
         tabindex="-1"
       >
         <span
-          class="sc-btlcnm moFdK"
+          class="sc-hUhqly hLvLIJ"
         >
           😀
         </span>
       </div>
       <div
-        class="sc-fnWakf fLWUMy sc-kOonaN gIgDyG"
+        class="sc-fnWakf fLWUMy sc-fJxAul lmYEvY"
         tabindex="-1"
       >
         <span
-          class="sc-btlcnm moFdK"
+          class="sc-hUhqly hLvLIJ"
         >
           😀
         </span>
