@@ -82,6 +82,13 @@ import {
   MatchmakingRatingChange,
   updateMatchmakingRating,
 } from '../matchmaking/models'
+import { upsertRaceRatings } from '../matchmaking/race-rating-models'
+import {
+  applyRaceRatingChange,
+  lockRaceRatingsForGame,
+  toRaceRatedInputs,
+} from '../matchmaking/race-rating-updates'
+import { hasRaceRatings } from '../matchmaking/race-ratings'
 import { calculateChangedRatings } from '../matchmaking/rating'
 import { getDesyncEventsForGame } from '../models/game-desync-events'
 import { getGameLobbyViolation, recordGameLobbyViolation } from '../models/game-lobby-violations'
@@ -1326,14 +1333,25 @@ export default class GameResultService {
         teams = assertUnreachable(gameSourceExtra)
       }
 
+      // In race-rated modes each player is rated on the race they played (the race in the game
+      // config, after any alternate-race choice; Random players are rated on Random), and their points
+      // follow their anchor race.
+      const raceRatings = hasRaceRatings(gameSourceExtra.type)
+        ? await lockRaceRatingsForGame(client, mmrs, idToSelectedRace, reconcileDate)
+        : undefined
+      const ratedInputs = raceRatings
+        ? toRaceRatedInputs(raceRatings, reconcileDate)
+        : { mmrs, pointsAnchors: undefined }
+
       const ratingChanges = calculateChangedRatings({
         season,
         gameId,
         gameDate: reconcileDate,
         results: options.ratingResults ?? reconciled.results,
-        mmrs,
+        mmrs: ratedInputs.mmrs,
         teams,
         activeLeagues,
+        pointsAnchors: ratedInputs.pointsAnchors,
       })
 
       for (const mmr of mmrs) {
@@ -1344,9 +1362,26 @@ export default class GameResultService {
           continue
         }
 
-        const { matchmaking: matchmakingChange, leagues: leagueChanges } = ratingChanges.get(
+        const { matchmaking: calculatedChange, leagues: leagueChanges } = ratingChanges.get(
           mmr.userId,
         )!
+        let matchmakingChange = calculatedChange
+        let modeRating: Pick<
+          MatchmakingRating,
+          'rating' | 'uncertainty' | 'volatility' | 'anchorRace'
+        > = {
+          rating: calculatedChange.rating,
+          uncertainty: calculatedChange.uncertainty,
+          volatility: calculatedChange.volatility,
+          anchorRace: undefined,
+        }
+        const playerRaceRatings = raceRatings?.get(mmr.userId)
+        if (playerRaceRatings) {
+          const applied = applyRaceRatingChange(playerRaceRatings, calculatedChange, gameEndDate)
+          await upsertRaceRatings(client, applied.ratingsToWrite)
+          matchmakingChange = applied.change
+          modeRating = applied.modeRating
+        }
         await insertMatchmakingRatingChange(client, matchmakingChange)
 
         const selectedRace = idToSelectedRace.get(mmr.userId)!
@@ -1361,9 +1396,10 @@ export default class GameResultService {
             userId: mmr.userId,
             matchmakingType: mmr.matchmakingType,
             seasonId: mmr.seasonId,
-            rating: matchmakingChange.rating,
-            uncertainty: matchmakingChange.uncertainty,
-            volatility: matchmakingChange.volatility,
+            rating: modeRating.rating,
+            uncertainty: modeRating.uncertainty,
+            volatility: modeRating.volatility,
+            anchorRace: modeRating.anchorRace,
             points: matchmakingChange.points,
             pointsConverged: matchmakingChange.pointsConverged,
             bonusUsed: matchmakingChange.bonusUsed,

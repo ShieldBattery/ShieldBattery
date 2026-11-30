@@ -4,6 +4,7 @@ import { Result } from 'typescript-result'
 import { GameServerRegionId } from '../../../common/game-server-regions'
 import { SbMapId } from '../../../common/maps'
 import { MatchmakingType } from '../../../common/matchmaking'
+import { RaceChar } from '../../../common/races'
 import { RsMatchmakerErrorCode } from '../../../common/typeshare'
 import { urlPath } from '../../../common/urls'
 import { SbUserId } from '../../../common/users/sb-user-id'
@@ -14,9 +15,18 @@ export { RsMatchmakerErrorCode }
 /** Per-mode rating sent to Rust when queuing for multiple matchmaking types. */
 export interface RsModeRating {
   mode: MatchmakingType
+  /** The race the player queued as. */
+  race: RaceChar
+  /** The player's rating for `race` (in race-rated modes) or for the mode. */
   rating: number
   /** Glicko-2 σ (uncertainty). null treated as 0 (fully certain). */
   uncertainty: number | null
+  /**
+   * The race the player switches to in a mirror, with its rating, when they've asked to. The
+   * matchmaker judges a mirror by the races that would actually be played, and when both players
+   * asked to switch it picks the switch that makes the closer match.
+   */
+  alternate?: RsAlternateRaceRating
   /**
    * The player's positive map selections for this mode, for "pick" modes only. The matchmaker uses
    * these to avoid matching players who share no map (which would produce a match with no playable
@@ -28,6 +38,13 @@ export interface RsModeRating {
    * pairing the same players again right away.
    */
   recentOpponents: RsRecentOpponent[]
+}
+
+/** A player's alternate race and its rating, as sent to Rust when queuing. */
+export interface RsAlternateRaceRating {
+  race: RaceChar
+  rating: number
+  uncertainty: number
 }
 
 /** An opponent from one of a player's recent games, as sent to Rust when queuing. */
