@@ -64,6 +64,11 @@ export interface MatchFoundMessage {
   maxLatency: number
   /** Seconds subtracted from `quality` because opposing players played each other recently. */
   rematchPenalty: number
+  /**
+   * In a 1v1 mirror where both players asked to play their alternate race, the player chosen to
+   * switch: whichever switch makes the closer match. Also set when only one player asked.
+   */
+  alternateRaceUserId?: TypeshareTypes.SbUserId
 }
 
 export interface SbPermissions {

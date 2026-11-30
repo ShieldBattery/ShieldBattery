@@ -10,6 +10,7 @@ import {
   RS_REQUEST_TIMEOUT_MS,
   RsClientErrorCode,
   RsMatchmakerError,
+  RsQueueRequest,
 } from './matchmaker-rs-client'
 
 describe('matchmaking/matchmaker-rs-client', () => {
@@ -76,13 +77,14 @@ describe('matchmaking/matchmaker-rs-client', () => {
   })
 })
 
-function queueRequest() {
+function queueRequest(): RsQueueRequest {
   return {
     id: makeSbUserId(1),
     searchId: 'search-1',
     modeRatings: [
       {
         mode: MatchmakingType.Match1v1,
+        race: 'p',
         rating: 1500,
         uncertainty: 200,
         mapSelections: null,

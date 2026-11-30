@@ -35,6 +35,7 @@ import {
   MatchmakingServiceErrorCode,
   MatchmakingType,
   NUM_PLACEMENT_MATCHES,
+  PreferenceData,
   TEAM_SIZES,
 } from '../../../common/matchmaking'
 import { RaceChar } from '../../../common/races'
@@ -44,6 +45,7 @@ import { FriendActivityStatus } from '../../../common/users/relationships'
 import { RestrictionKind } from '../../../common/users/restrictions'
 import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
 import { withDbClient } from '../db'
+import transact from '../db/transaction'
 import { GameServerRegionsService } from '../game-server-regions/game-server-regions-service'
 import {
   GameLoader,
@@ -57,6 +59,7 @@ import logger from '../logging/logger'
 import { getMapInfos } from '../maps/map-models'
 import {
   MatchmakerClient,
+  RsAlternateRaceRating,
   RsMatchmakerError,
   RsMatchmakerErrorCode,
   RsQueueRequest,
@@ -72,6 +75,7 @@ import {
   createInitialMatchmakingRating,
   getManyMatchmakingRatings,
   getMatchmakingRatings,
+  getMatchmakingRatingsWithLock,
   insertMatchmakingCompletion,
   insertMatchmakingDraftMessages,
   insertMatchmakingMatchFormation,
@@ -94,6 +98,7 @@ import {
 } from '../websockets/socket-groups'
 import { TypedPublisher } from '../websockets/typed-publisher'
 import { DraftState } from './draft-state'
+import { createRaceRatingsFromHistory, needsRaceRatingsFromHistory } from './ensure-race-ratings'
 import { computeMatchMapCandidates } from './map-selections'
 import { GamePenalty, MatchmakingBanService } from './matchmaking-ban-service'
 import { getCurrentMapPool } from './matchmaking-map-pools-models'
@@ -104,6 +109,13 @@ import {
   getMatchmakingUserPath,
   getMatchPath,
 } from './matchmaking-socket-paths'
+import { getRaceRatings, getRaceRatingsForUser } from './race-rating-models'
+import {
+  getCurrentRaceRating,
+  hasRaceRatings,
+  matchmakingUncertainty,
+  RaceRating,
+} from './race-ratings'
 import { adjustMatchmakingRatingForInactivity } from './rating'
 
 /** Per-type data held while a player is searching in that mode. */
@@ -203,6 +215,11 @@ class Match {
     readonly type: MatchmakingType,
     readonly teams: Immutable<MatchmakingPlayer[][]>,
     readonly formation: MatchFormationTelemetry | undefined,
+    /**
+     * In a mirror where both players asked to play their alternate race, the player the matchmaker
+     * chose to switch: whichever switch makes the closer match.
+     */
+    readonly alternateRaceUserId: SbUserId | undefined,
     private publisher: TypedPublisher<ReadonlyDeep<MatchmakingEvent>>,
     private simulatedPlayerIds: ReadonlySet<SbUserId> = new Set(),
   ) {
@@ -463,23 +480,108 @@ interface QueueEntry {
 const ACCEPT_MATCH_LATENCY = 2000
 
 /**
+ * Returns the race a player plays in a mirror when they've asked to switch to their alternate race,
+ * or `undefined` if they haven't asked or can't. Someone who asked for an alternate race without
+ * picking one plays Random.
+ */
+function getAlternateRace(
+  matchmakingType: MatchmakingType,
+  race: RaceChar,
+  preferenceData: Readonly<PreferenceData>,
+): RaceChar | undefined {
+  if (
+    !getMatchmakingModeInfo(matchmakingType).supportsAlternateRace ||
+    race === 'r' ||
+    !('useAlternateRace' in preferenceData) ||
+    preferenceData.useAlternateRace !== true
+  ) {
+    return undefined
+  }
+  const alternateRace = preferenceData.alternateRace ?? 'r'
+  return alternateRace !== race ? alternateRace : undefined
+}
+
+/**
+ * The rating a player queues with in a mode. In race-rated modes that's the rating of the race they
+ * queued as, along with their alternate race's rating if they may switch to it, so the matchmaker
+ * can judge a mirror by the races that would actually be played.
+ */
+function getQueueRating({
+  mmr,
+  race,
+  preferenceData,
+  raceRatings,
+  now,
+}: {
+  mmr: Readonly<MatchmakingRating>
+  race: RaceChar
+  preferenceData: Readonly<PreferenceData>
+  raceRatings: ReadonlyArray<RaceRating> | undefined
+  now: Date
+}): { rating: number; uncertainty: number; alternate?: RsAlternateRaceRating } {
+  if (!hasRaceRatings(mmr.matchmakingType)) {
+    return { rating: mmr.rating, uncertainty: mmr.uncertainty }
+  }
+
+  const ratings = raceRatings ?? []
+  const main = getCurrentRaceRating(race, mmr, ratings, now)
+  const alternateRace = getAlternateRace(mmr.matchmakingType, race, preferenceData)
+  const alternate = alternateRace
+    ? getCurrentRaceRating(alternateRace, mmr, ratings, now)
+    : undefined
+  return {
+    rating: main.rating,
+    uncertainty: matchmakingUncertainty(mmr, main),
+    alternate:
+      alternateRace && alternate
+        ? {
+            race: alternateRace,
+            rating: alternate.rating,
+            uncertainty: matchmakingUncertainty(mmr, alternate),
+          }
+        : undefined,
+  }
+}
+
+/**
  * Retrieves each player's standing in `matchmakingType` for the loading screen: their division as
  * the ladder and profile show it, and their rating once they're out of placement matches (which is
  * when the profile starts showing it).
+ *
+ * In race-rated modes the rating is the one for the race the player is about to play, which is the
+ * rating the match was made on. Showing their anchor race's rating instead would make every match
+ * on another race look lopsided.
  */
 async function getPlayerRanks(
-  userIds: SbUserId[],
+  players: ReadonlyArray<{ userId: SbUserId; race: RaceChar }>,
   matchmakingType: MatchmakingType,
   season: MatchmakingSeason,
   now: Date,
 ): Promise<GamePlayerRank[]> {
+  const userIds = players.map(p => p.userId)
   const mmrs = await getManyMatchmakingRatings(userIds, matchmakingType, season.id)
+  const raceRatings = hasRaceRatings(matchmakingType)
+    ? await withDbClient(client => getRaceRatings(client, userIds, matchmakingType, season.id))
+    : undefined
+  const races = new Map(players.map(p => [p.userId, p.race]))
   const divisionContext = getDivisionContext(now, season)
-  return mmrs.map(mmr => ({
-    userId: mmr.userId,
-    division: ladderPlayerToMatchmakingDivision(mmr, divisionContext),
-    rating: mmr.lifetimeGames >= NUM_PLACEMENT_MATCHES ? mmr.rating : undefined,
-  }))
+  return mmrs.map(mmr => {
+    const race = races.get(mmr.userId)
+    const rating =
+      raceRatings && race
+        ? getCurrentRaceRating(
+            race,
+            mmr,
+            raceRatings.filter(r => r.userId === mmr.userId),
+            now,
+          ).rating
+        : mmr.rating
+    return {
+      userId: mmr.userId,
+      division: ladderPlayerToMatchmakingDivision(mmr, divisionContext),
+      rating: mmr.lifetimeGames >= NUM_PLACEMENT_MATCHES ? rating : undefined,
+    }
+  })
 }
 
 /**
@@ -763,12 +865,13 @@ export class MatchmakingService {
     // region with no rtt (an unmeasured manual pick): it still places the player's relay.
     const region = await this.resolveQueuedRegion(desiredRegion)
 
-    const ratings = await this.retrieveMmrs(
+    const { ratings, raceRatings } = await this.retrieveMmrs(
       userId,
       allPreferences.map(pref => pref.matchmakingType),
       season,
       identifiers,
     )
+    const now = new Date(this.clock.now())
     const recentOpponents = await this.retrieveRecentOpponents(
       userId,
       allPreferences.map(pref => pref.matchmakingType),
@@ -777,14 +880,21 @@ export class MatchmakingService {
     const typeDataEntries = allPreferences.map(pref => {
       const { matchmakingType: type, race, mapSelections, data: preferenceData } = pref
       const mmr = ratings.get(type)!
-      const playerData = matchmakingRatingToPlayerData({
+      const queueRating = getQueueRating({
         mmr,
+        race,
+        preferenceData,
+        raceRatings: raceRatings.get(type),
+        now,
+      })
+      const playerData = matchmakingRatingToPlayerData({
+        mmr: { ...mmr, rating: queueRating.rating },
         race,
         mapSelections: mapSelections.slice(),
         preferenceData,
         identifiers,
       })
-      return { type, race, mmr, playerData }
+      return { type, race, queueRating, playerData }
     })
 
     const searchId = nanoid()
@@ -793,8 +903,10 @@ export class MatchmakingService {
       searchId,
       modeRatings: typeDataEntries.map(d => ({
         mode: d.type,
-        rating: d.mmr.rating,
-        uncertainty: d.mmr.uncertainty,
+        race: d.race,
+        rating: d.queueRating.rating,
+        uncertainty: d.queueRating.uncertainty,
+        alternate: d.queueRating.alternate,
         // Only "pick" modes constrain matching on maps; the matchmaker uses these selections to
         // avoid pairing players who share no map. Veto/fixed modes send null.
         mapSelections:
@@ -1041,6 +1153,7 @@ export class MatchmakingService {
       type,
       [teamA, teamB],
       undefined,
+      undefined,
       this.publisher,
       new Set(simulatedIds),
     )
@@ -1263,9 +1376,10 @@ export class MatchmakingService {
   }
 
   /**
-   * Retrieves the user's inactivity-adjusted MMR for each of the given matchmaking types, creating
-   * an initial rating for any type they don't have one in yet. The result has an entry for every
-   * requested type.
+   * Retrieves the user's MMR for each of the given matchmaking types, creating an initial rating for
+   * any type they don't have one in yet, along with their race ratings in race-rated types. The
+   * result has an entry for every requested type. Mode ratings in types without race ratings are
+   * adjusted for inactivity.
    *
    * Everything runs on a single shared connection: a player can queue for every matchmaking type at
    * once, and taking a pool connection per type (plus more for the missing ones) can starve
@@ -1276,8 +1390,13 @@ export class MatchmakingService {
     types: ReadonlyArray<MatchmakingType>,
     season: MatchmakingSeason,
     identifiers: ReadonlyArray<ClientIdentifierString>,
-  ): Promise<Map<MatchmakingType, MatchmakingRating>> {
-    const ratings = await withDbClient(async client => {
+  ): Promise<{
+    ratings: Map<MatchmakingType, MatchmakingRating>
+    raceRatings: Map<MatchmakingType, RaceRating[]>
+  }> {
+    const now = new Date(this.clock.now())
+    const raceRatedTypes = types.filter(t => hasRaceRatings(t))
+    const { ratings, raceRatings } = await withDbClient(async client => {
       const existing = new Map(
         (await getMatchmakingRatings(userId, types, season.id, client)).map(mmr => [
           mmr.matchmakingType,
@@ -1301,14 +1420,40 @@ export class MatchmakingService {
         )
       }
 
-      return existing
+      return {
+        ratings: existing,
+        raceRatings: await getRaceRatingsForUser(client, userId, raceRatedTypes, season.id),
+      }
     })
 
-    const now = new Date(this.clock.now())
-    for (const [type, mmr] of ratings) {
-      ratings.set(type, adjustMatchmakingRatingForInactivity(mmr, now))
+    // A mode rating from before race ratings existed is split into race ratings the first time the
+    // player queues with it. That's checked again under the row lock, since a game result for the
+    // player may be doing the same.
+    for (const type of raceRatedTypes) {
+      if (!needsRaceRatingsFromHistory(ratings.get(type)!, raceRatings.get(type) ?? [])) {
+        continue
+      }
+      const split = await transact(async client => {
+        const [locked] = await getMatchmakingRatingsWithLock(client, [userId], type, season.id)
+        const lockedRaceRatings = await getRaceRatings(client, [userId], type, season.id, {
+          forUpdate: true,
+        })
+        return needsRaceRatingsFromHistory(locked, lockedRaceRatings)
+          ? await createRaceRatingsFromHistory(client, locked, now)
+          : { mmr: locked, ratings: lockedRaceRatings }
+      })
+      ratings.set(type, split.mmr)
+      raceRatings.set(type, split.ratings)
     }
-    return ratings
+
+    // Race-rated modes queue on race ratings, which apply their own inactivity (including when a race
+    // is seeded from the mode rating), so their mode ratings are left as stored.
+    for (const [type, mmr] of ratings) {
+      if (!hasRaceRatings(type)) {
+        ratings.set(type, adjustMatchmakingRatingForInactivity(mmr, now))
+      }
+    }
+    return { ratings, raceRatings }
   }
 
   private subscribeUserToQueueUpdates(
@@ -1624,16 +1769,18 @@ export class MatchmakingService {
       const playersHaveSameRace =
         firstPlayer.race !== 'r' && players.every(p => p.race === firstPlayer.race)
       if (playersHaveSameRace && players.every(p => p.preferenceData.useAlternateRace === true)) {
-        // All players have the same race and all of them want to use an alternate race: select
-        // one of the players randomly to play their alternate race, leaving the other player to
-        // play their main race.
-        const randomPlayerIndex = randomInt(0, players.length)
+        // All players have the same race and all of them want to use an alternate race: one of
+        // them plays their alternate race, leaving the other on their main race. The matchmaker
+        // picks the switch that makes the closer match from the players' race ratings; a match it
+        // didn't pick a switch for (such as a simulated one) picks at random.
+        const chosenIndex = players.findIndex(p => p.id === match.alternateRaceUserId)
+        const switchingIndex = chosenIndex >= 0 ? chosenIndex : randomInt(0, players.length)
         playersInTeams = [
           players.map((p, i) => ({
             userId: p.id,
             // `alternateRace` is optional in stored preferences, so someone who asked for one
             // without picking it plays random.
-            race: (i === randomPlayerIndex ? p.preferenceData.alternateRace : p.race) ?? 'r',
+            race: (i === switchingIndex ? p.preferenceData.alternateRace : p.race) ?? 'r',
           })),
         ]
       } else if (
@@ -1767,12 +1914,7 @@ export class MatchmakingService {
     const ranks = await this.matchmakingSeasonsService
       .getCurrentSeason()
       .then(season =>
-        getPlayerRanks(
-          players.map(p => p.id),
-          match.type,
-          season,
-          new Date(this.clock.now()),
-        ),
+        getPlayerRanks(playersInTeams.flat(), match.type, season, new Date(this.clock.now())),
       )
       .catch(err => {
         logger.error({ err }, 'failed to retrieve player ranks for the loading screen')
@@ -1971,6 +2113,10 @@ export class MatchmakingService {
         maxLatency: event.maxLatency,
         rematchPenalty: event.rematchPenalty,
       },
+      event.alternateRaceUserId !== undefined &&
+        [...teamA, ...teamB].some(p => p.id === event.alternateRaceUserId)
+        ? event.alternateRaceUserId
+        : undefined,
       this.publisher,
     )
     this.matches.set(matchInfo.id, matchInfo)
