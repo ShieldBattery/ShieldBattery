@@ -30,8 +30,9 @@ const Narrow = styled.div`
 
 const SEASON_LENGTH_MS = 84 * DAY_MS
 
-const STATES: Array<{ title: string; endsInMs: number }> = [
+const STATES: Array<{ title: string; endsInMs: number; lengthMs?: number }> = [
   { title: 'Mid-season', endsInMs: 44 * DAY_MS },
+  { title: 'Long season (one segment)', endsInMs: 60 * DAY_MS, lengthMs: 30 * 7 * DAY_MS },
   { title: 'Final two weeks', endsInMs: 10 * DAY_MS + 5 * 60 * 60 * 1000 },
   { title: 'Final week', endsInMs: 3 * DAY_MS + 2 * 60 * 60 * 1000 },
   { title: 'Last 24 hours', endsInMs: 5 * 60 * 60 * 1000 },
@@ -42,9 +43,9 @@ export function SeasonStripTest() {
 
   return (
     <Root>
-      {STATES.map(({ title, endsInMs }) => {
+      {STATES.map(({ title, endsInMs, lengthMs = SEASON_LENGTH_MS }) => {
         const endDate = nowMs + endsInMs
-        const startDate = endDate - SEASON_LENGTH_MS
+        const startDate = endDate - lengthMs
         return (
           <Section key={title}>
             <SectionTitle>{title}</SectionTitle>

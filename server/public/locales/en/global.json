@@ -1627,14 +1627,14 @@
     "rankHeader": "Rank",
     "season": "Season",
     "seasonStrip": {
-      "daysLeft_one": "{{count}} day left",
-      "daysLeft_other": "{{count}} days left",
+      "daysLeft_one": "<number>{{count}}</number> day left",
+      "daysLeft_other": "<number>{{count}}</number> days left",
       "finalStretch": "Final stretch",
       "finalStretchTooltip": "Less than two weeks remain in this season.",
       "finalWeek": "Final week · Bonus pool frozen",
       "finalWeekTooltip": "The bonus pool stops growing for the last week of the season. Spend your remaining bonus points!",
-      "hoursLeft_one": "{{count}} hour left",
-      "hoursLeft_other": "{{count}} hours left",
+      "hoursLeft_one": "<number>{{count}}</number> hour left",
+      "hoursLeft_other": "<number>{{count}}</number> hours left",
       "week": "Week {{week}} of {{total}}"
     },
     "updatedText": "Updated: {{timestamp}}",

@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'vitest'
 import { MATCHMAKING_BONUS_FREEZE_PERIOD_MS } from '../../common/matchmaking'
-import { getSeasonProgress, SEASON_FINAL_STRETCH_MS, SeasonPhase } from './season-strip'
+import {
+  getBarSegments,
+  getSeasonProgress,
+  MAX_WEEK_SEGMENTS,
+  SEASON_FINAL_STRETCH_MS,
+  SeasonPhase,
+} from './season-strip'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const WEEK_MS = 7 * DAY_MS
@@ -39,10 +45,25 @@ describe('client/ladder/season-strip/getSeasonProgress', () => {
     )
   })
 
-  test('places the final stretch on the bar', () => {
-    const end = START + 10 * WEEK_MS
-    expect(getSeasonProgress(START, end, START).finalStretchStart).toBeCloseTo(0.8)
-    // A season shorter than the final stretch is final stretch from its start.
-    expect(getSeasonProgress(START, START + WEEK_MS, START).finalStretchStart).toBe(0)
+  test('splits the bar into weeks with the final stretch marked', () => {
+    const end = START + 10 * WEEK_MS + 3 * DAY_MS
+    const segments = getBarSegments(START, end, START + WEEK_MS + 2 * DAY_MS)
+    expect(segments).toHaveLength(11)
+    expect(segments[0]).toMatchObject({ weeks: 1, elapsed: 1, finalFrom: 1 })
+    expect(segments[1].elapsed).toBeCloseTo(2 / 7)
+    expect(segments[2].elapsed).toBe(0)
+    // The final 14 days start 3 days into the ninth week.
+    expect(segments[7].finalFrom).toBe(1)
+    expect(segments[8].finalFrom).toBeCloseTo(3 / 7)
+    expect(segments[9].finalFrom).toBe(0)
+    expect(segments[10].finalFrom).toBe(0)
+    expect(segments[10].weeks).toBeCloseTo(3 / 7)
+  })
+
+  test('draws one segment for a season with too many weeks to show', () => {
+    const end = START + (MAX_WEEK_SEGMENTS + 1) * WEEK_MS
+    const segments = getBarSegments(START, end, START)
+    expect(segments).toHaveLength(1)
+    expect(segments[0].finalFrom).toBeCloseTo(1 - 2 / (MAX_WEEK_SEGMENTS + 1))
   })
 })
