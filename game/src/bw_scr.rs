@@ -97,7 +97,7 @@ mod replay_skins;
 mod replay_vision_choice;
 mod sdf_cache;
 mod selection;
-mod sent_group_changes;
+pub(crate) mod sent_group_changes;
 mod shader_replaces;
 mod skin_map;
 mod sound;

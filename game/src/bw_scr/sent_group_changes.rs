@@ -35,7 +35,7 @@ const GROUP_LEN: usize = 12;
 
 /// The unique ids of a control group's units as the game stores them: in order, ended by a zero
 /// when there are fewer than [`GROUP_LEN`].
-type GroupUnits = [u32; GROUP_LEN];
+pub(crate) type GroupUnits = [u32; GROUP_LEN];
 
 /// How many frames a sent change is waited on. More than any of the player's turns stays in
 /// flight, so a change still not run by then was lost on the way (the game ended, or the command
@@ -46,7 +46,7 @@ const MAX_FRAMES_UNRUN: u32 = 96;
 /// A change to a control group, as the selection hotkey command's second byte tells them apart
 /// (1 is a recall).
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
-enum GroupChange {
+pub(crate) enum GroupChange {
     /// The selection replaces the group.
     Assign,
     /// The selection is added to the group.
@@ -56,7 +56,7 @@ enum GroupChange {
 impl GroupChange {
     /// The change `command` makes and the group it makes it to, if it is a selection hotkey
     /// command that changes a group.
-    fn from_command(command: &[u8]) -> Option<(GroupChange, u8)> {
+    pub(crate) fn from_command(command: &[u8]) -> Option<(GroupChange, u8)> {
         match *command {
             [commands::id::HOTKEY, 0, group] => Some((GroupChange::Assign, group)),
             [commands::id::HOTKEY, 2, group] => Some((GroupChange::Add, group)),
@@ -116,13 +116,13 @@ fn group_after_change(
     group
 }
 
-/// A group change the local player sent.
+/// A group change a player sent.
 #[derive(Copy, Clone, Debug)]
-struct SentChange {
+pub(crate) struct SentChange {
     group: u8,
     /// The units the change leaves the group holding, or `None` when that can't be told from the
     /// local selection (see [`BwScr::selection_for_group`]).
-    units: Option<GroupUnits>,
+    pub(crate) units: Option<GroupUnits>,
     /// The frame the simulation was on when the change was sent.
     sent_frame: u32,
     /// The frame the simulation was on when it first ran the change.
@@ -144,14 +144,14 @@ impl SentChange {
     }
 }
 
-/// The group changes the local player has sent, oldest first, until the simulation has them in
-/// its group table.
-struct SentGroupChanges {
+/// The group changes a player has sent, oldest first, until the simulation has them in its group
+/// table.
+pub(crate) struct SentGroupChanges {
     changes: VecDeque<SentChange>,
 }
 
 impl SentGroupChanges {
-    const fn new() -> SentGroupChanges {
+    pub(crate) const fn new() -> SentGroupChanges {
         SentGroupChanges {
             changes: VecDeque::new(),
         }
@@ -171,7 +171,7 @@ impl SentGroupChanges {
     /// Notes that the simulation ran a change to `group` for the first time, on `frame`. The
     /// simulation runs a player's commands in the order they were sent, so it is the oldest one
     /// to that group still waiting.
-    fn ran(&mut self, group: u8, frame: u32) {
+    pub(crate) fn ran(&mut self, group: u8, frame: u32) {
         let waiting = self
             .changes
             .iter_mut()
@@ -183,7 +183,7 @@ impl SentGroupChanges {
 
     /// The newest change to `group` that the simulation state of `frame` doesn't have in its
     /// table yet.
-    fn awaited(&mut self, group: u8, frame: u32) -> Option<SentChange> {
+    pub(crate) fn awaited(&mut self, group: u8, frame: u32) -> Option<SentChange> {
         self.forget_settled(frame);
         self.changes
             .iter()
@@ -198,7 +198,7 @@ impl SentGroupChanges {
             .retain(|x| !x.in_effect(frame) && !x.lost(frame));
     }
 
-    fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.changes.clear();
     }
 }
@@ -210,12 +210,12 @@ pub(super) fn reset() {
     SENT_GROUP_CHANGES.lock().clear();
 }
 
-/// Whose control groups the local player's commands change.
-struct GroupOwner {
+/// A player whose commands change their control groups.
+pub(crate) struct GroupOwner {
     /// The index of the player's groups in the game's table.
-    unique_id: usize,
+    pub(crate) unique_id: usize,
     /// The player the simulation requires a unit to belong to before it stores it in a group.
-    player: u8,
+    pub(crate) player: u8,
 }
 
 impl BwScr {
@@ -264,20 +264,34 @@ impl BwScr {
             let Some(owner) = self.local_group_owner() else {
                 return;
             };
+            self.note_group_change_sent(&mut SENT_GROUP_CHANGES.lock(), &owner, change, group);
+        }
+    }
+
+    /// Notes in `sent` that `owner` sent `change` to their control group `group` with the local
+    /// selection as it is now, to be kept until the simulation has run it. Returns the units the
+    /// change leaves the group holding, when the local selection tells.
+    pub(crate) unsafe fn note_group_change_sent(
+        &self,
+        sent: &mut SentGroupChanges,
+        owner: &GroupOwner,
+        change: GroupChange,
+        group: u8,
+    ) -> Option<GroupUnits> {
+        unsafe {
             let game = self.game();
-            let Some(&in_table) = (*game).selection_hotkeys[owner.unique_id].get(group as usize)
-            else {
-                return;
-            };
+            let &in_table = (*game)
+                .selection_hotkeys
+                .get(owner.unique_id)?
+                .get(group as usize)?;
             let frame = (*game).frame_count;
-            let mut sent = SENT_GROUP_CHANGES.lock();
             // A change on top of one still waited on starts from what that one leaves.
             let before = match sent.awaited(group, frame) {
                 Some(awaited) => awaited.units,
                 None => Some(in_table),
             };
             let units = before.and_then(|before| {
-                let selection = self.selection_for_group(&owner)?;
+                let selection = self.selection_for_group(owner)?;
                 let first_selects_alone = self
                     .unit_array()?
                     .get_by_unique_id(before[0])
@@ -290,6 +304,7 @@ impl BwScr {
                 ))
             });
             sent.sent(group, units, frame);
+            units
         }
     }
 

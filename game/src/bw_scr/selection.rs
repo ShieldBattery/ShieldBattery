@@ -1267,6 +1267,20 @@ impl BwScr {
             else {
                 return Vec::new();
             };
+            self.rollback_group_units(player, &tags)
+        }
+    }
+
+    /// The units recalling a hotkey group of `player`'s that holds the unit tags `tags` selects,
+    /// as the game's own recall picks them: a group stored with more than one unit leaves out
+    /// what can only be selected alone.
+    #[cfg(debug_assertions)]
+    pub(crate) unsafe fn rollback_group_units(
+        &self,
+        player: u8,
+        tags: &[u32; 12],
+    ) -> Vec<*mut bw::Unit> {
+        unsafe {
             let stored = tags
                 .iter()
                 .take_while(|&&x| x != 0)
