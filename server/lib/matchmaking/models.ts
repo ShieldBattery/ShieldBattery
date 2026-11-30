@@ -14,8 +14,7 @@ import db, { DbClient } from '../db'
 import { escapeSearchString } from '../db/escape-search-string'
 import { sql, sqlConcat } from '../db/sql'
 import { Dbify } from '../db/types'
-import { copyRaceRatings } from './race-rating-models'
-import { hasRaceRatings } from './race-ratings'
+import { copyRaceRatings, hasRaceRatings } from './race-rating-models'
 
 export interface MatchmakingRating extends RaceStats {
   userId: SbUserId

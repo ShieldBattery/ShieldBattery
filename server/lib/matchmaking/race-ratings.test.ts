@@ -3,14 +3,12 @@ import { makeSeasonId, MatchmakingType, NUM_PLACEMENT_MATCHES } from '../../../c
 import { RaceChar } from '../../../common/races'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import { DEFAULT_MATCHMAKING_RATING, MatchmakingRating } from './models'
+import { hasRaceRatings, RaceHistory, RaceRating } from './race-rating-models'
 import {
   getCurrentRaceRating,
-  hasRaceRatings,
   matchmakingUncertainty,
   offRaceGap,
   pickAnchorRace,
-  RaceHistory,
-  RaceRating,
   seedRaceRating,
   seedRaceRatingsFromHistory,
 } from './race-ratings'
@@ -114,7 +112,7 @@ describe('matchmaking/race-ratings/seedRaceRatingsFromHistory', () => {
     expect(random).toMatchObject({ race: 'r', rating: 1650, uncertainty: 80 })
   })
 
-  test('picks the main race from locked games, even when Random was played more', () => {
+  test('shifts Random when it will be the anchor', () => {
     const ratings = seedRaceRatingsFromHistory(
       modeRating({ rating: 1600 }),
       history([
@@ -124,8 +122,44 @@ describe('matchmaking/race-ratings/seedRaceRatingsFromHistory', () => {
     )
     const z = ratings.find(r => r.race === 'z')!
     const r = ratings.find(r => r.race === 'r')!
+    expect(r.rating).toBeGreaterThan(1600)
+    expect(z.rating).toBeLessThan(1600)
+    expect(0.6 * r.rating + 0.4 * z.rating).toBeCloseTo(1600)
+    expect(r.uncertainty).toBe(DEFAULT_MATCHMAKING_RATING.uncertainty)
+  })
+
+  test('picks the main race from locked games while no race has finished placements', () => {
+    const ratings = seedRaceRatingsFromHistory(
+      modeRating({ rating: 1600 }),
+      history([
+        ['r', 3],
+        ['z', 2],
+      ]),
+    )
+    const z = ratings.find(r => r.race === 'z')!
+    const r = ratings.find(r => r.race === 'r')!
     expect(r.rating).toBe(z.rating)
     expect(z.uncertainty).toBe(DEFAULT_MATCHMAKING_RATING.uncertainty)
+  })
+
+  test('shifts the race played most this season, which becomes the anchor', () => {
+    // Zerg has the most games since the last reset, but Protoss has the most this season.
+    const mmr = modeRating({ rating: 1800, pWins: 20, pLosses: 10, zWins: 6, zLosses: 4 })
+    const ratings = seedRaceRatingsFromHistory(
+      mmr,
+      history([
+        ['z', 200],
+        ['p', 40],
+      ]),
+    )
+
+    const p = ratings.find(r => r.race === 'p')!
+    const z = ratings.find(r => r.race === 'z')!
+    expect(pickAnchorRace(ratings, mmr, undefined)).toBe('p')
+    expect(p.rating).toBeGreaterThan(1800)
+    expect(z.rating).toBeLessThan(1800)
+    expect(p.uncertainty).toBe(mmr.uncertainty)
+    expect((200 * z.rating + 40 * p.rating) / 240).toBeCloseTo(1800)
   })
 
   test('creates nothing for a player with no history', () => {

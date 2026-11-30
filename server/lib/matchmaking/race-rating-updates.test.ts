@@ -3,8 +3,9 @@ import { makeSeasonId, MatchmakingType } from '../../../common/matchmaking'
 import { RaceChar } from '../../../common/races'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import { DEFAULT_MATCHMAKING_RATING, MatchmakingRating, MatchmakingRatingChange } from './models'
+import { RaceRating } from './race-rating-models'
 import { applyRaceRatingChange, PlayerGameRaceRatings } from './race-rating-updates'
-import { ANCHOR_COUPLING, RaceRating } from './race-ratings'
+import { ANCHOR_COUPLING } from './race-ratings'
 
 const PLAYED_AT = new Date('2026-11-20T00:00:00.000Z')
 const GAME_END = new Date('2026-11-29T00:00:00.000Z')

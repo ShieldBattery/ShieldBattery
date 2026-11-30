@@ -107,7 +107,8 @@ vi.mock('../matchmaking/models', async () => {
   }
 })
 
-vi.mock('../matchmaking/race-rating-models', () => ({
+vi.mock('../matchmaking/race-rating-models', async importOriginal => ({
+  ...(await importOriginal<typeof import('../matchmaking/race-rating-models')>()),
   getRaceRatings: vi.fn().mockResolvedValue([]),
   getRaceRatingsForUser: vi.fn().mockResolvedValue(new Map()),
   getRaceHistory: vi.fn().mockResolvedValue(new Map()),

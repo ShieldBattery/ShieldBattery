@@ -110,12 +110,8 @@ import {
   getMatchPath,
 } from './matchmaking-socket-paths'
 import { getRaceRatings, getRaceRatingsForUser } from './race-rating-models'
-import {
-  getCurrentRaceRating,
-  hasRaceRatings,
-  matchmakingUncertainty,
-  RaceRating,
-} from './race-ratings'
+import { hasRaceRatings, RaceRating } from './race-rating-models'
+import { getCurrentRaceRating, matchmakingUncertainty } from './race-ratings'
 import { adjustMatchmakingRatingForInactivity } from './rating'
 
 /** Per-type data held while a player is searching in that mode. */

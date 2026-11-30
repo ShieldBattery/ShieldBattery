@@ -1,12 +1,8 @@
 import { DbClient } from '../db'
 import { MatchmakingRating, updateMatchmakingRatingAnchor } from './models'
 import { getRaceHistory, upsertRaceRatings } from './race-rating-models'
-import {
-  hasRaceRatings,
-  pickAnchorRace,
-  RaceRating,
-  seedRaceRatingsFromHistory,
-} from './race-ratings'
+import { hasRaceRatings, RaceRating } from './race-rating-models'
+import { pickAnchorRace, seedRaceRatingsFromHistory } from './race-ratings'
 
 /**
  * Whether a mode rating predates race ratings and still needs splitting into them: it's in a

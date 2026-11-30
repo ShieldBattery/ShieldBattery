@@ -1,10 +1,43 @@
-import { MatchmakingType, SeasonId } from '../../../common/matchmaking'
+import { getMatchmakingModeInfo, MatchmakingType, SeasonId } from '../../../common/matchmaking'
 import { RaceChar } from '../../../common/races'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import { DbClient } from '../db'
 import { sql, sqlConcat } from '../db/sql'
 import { Dbify } from '../db/types'
-import { RaceHistory, RaceRating } from './race-ratings'
+
+/**
+ * A player's Glicko-2 rating on one race in a race-rated matchmaking mode. Random (`r`) is a race of
+ * its own here: Random players are matched and rated on their Random rating, which also keeps the
+ * advantage of an opponent not knowing their race out of the other race ratings.
+ */
+export interface RaceRating {
+  userId: SbUserId
+  matchmakingType: MatchmakingType
+  seasonId: SeasonId
+  race: RaceChar
+  rating: number
+  uncertainty: number
+  volatility: number
+  /** Rated games on this race since the last MMR reset. */
+  lifetimeGames: number
+  /** When this race was last played, which drives its inactivity. */
+  lastPlayedDate: Date
+}
+
+/**
+ * Whether a matchmaking type keeps a rating per race. Only modes with one player per side do: in
+ * team modes races are drafted after the match forms, so scoring on the drafted race would let a
+ * player who expects to lose pick their worst race to soften the loss.
+ */
+export function hasRaceRatings(type: MatchmakingType): boolean {
+  return getMatchmakingModeInfo(type).teamSize === 1
+}
+
+/** A player's ranked games on one race since the last MMR reset, as used for seeding. */
+export interface RaceHistory {
+  games: number
+  lastPlayedDate: Date
+}
 
 type DbRaceRating = Dbify<RaceRating>
 

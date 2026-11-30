@@ -83,12 +83,12 @@ import {
   updateMatchmakingRating,
 } from '../matchmaking/models'
 import { upsertRaceRatings } from '../matchmaking/race-rating-models'
+import { hasRaceRatings } from '../matchmaking/race-rating-models'
 import {
   applyRaceRatingChange,
   lockRaceRatingsForGame,
   toRaceRatedInputs,
 } from '../matchmaking/race-rating-updates'
-import { hasRaceRatings } from '../matchmaking/race-ratings'
 import { calculateChangedRatings } from '../matchmaking/rating'
 import { getDesyncEventsForGame } from '../models/game-desync-events'
 import { getGameLobbyViolation, recordGameLobbyViolation } from '../models/game-lobby-violations'

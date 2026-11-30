@@ -1,42 +1,9 @@
 import { assertUnreachable } from '../../../common/assert-unreachable'
-import {
-  getMatchmakingModeInfo,
-  MatchmakingType,
-  NUM_PLACEMENT_MATCHES,
-  SeasonId,
-} from '../../../common/matchmaking'
+import { NUM_PLACEMENT_MATCHES } from '../../../common/matchmaking'
 import { RaceChar, RaceStats } from '../../../common/races'
-import { SbUserId } from '../../../common/users/sb-user-id'
 import { MatchmakingRating } from './models'
+import { RaceHistory, RaceRating } from './race-rating-models'
 import { adjustMatchmakingRatingForInactivity } from './rating'
-
-/**
- * A player's Glicko-2 rating on one race in a race-rated matchmaking mode. Random (`r`) is a race of
- * its own here: Random players are matched and rated on their Random rating, which also keeps the
- * advantage of an opponent not knowing their race out of the other race ratings.
- */
-export interface RaceRating {
-  userId: SbUserId
-  matchmakingType: MatchmakingType
-  seasonId: SeasonId
-  race: RaceChar
-  rating: number
-  uncertainty: number
-  volatility: number
-  /** Rated games on this race since the last MMR reset. */
-  lifetimeGames: number
-  /** When this race was last played, which drives its inactivity. */
-  lastPlayedDate: Date
-}
-
-/**
- * Whether a matchmaking type keeps a rating per race. Only modes with one player per side do: in
- * team modes races are drafted after the match forms, so scoring on the drafted race would let a
- * player who expects to lose pick their worst race to soften the loss.
- */
-export function hasRaceRatings(type: MatchmakingType): boolean {
-  return getMatchmakingModeInfo(type).teamSize === 1
-}
 
 /**
  * How far below their main race a player's rating on another locked race is expected to be, in
@@ -106,17 +73,13 @@ function seededUncertainty(sourceUncertainty: number): number {
   )
 }
 
-/** A player's ranked games on one race since the last MMR reset, as used for seeding. */
-export interface RaceHistory {
-  games: number
-  lastPlayedDate: Date
-}
-
 /**
  * Splits a player's single mode rating into race ratings, using their history on each race since
  * the last MMR reset. Used for a player whose mode rating predates race ratings.
  *
- * The main race is their most-played locked race (Random if they've only played Random). Every
+ * The main race is the one `pickAnchorRace` will make the anchor (the most played this season), so
+ * the rating the player is shown with lands near their single rating. If no race has finished
+ * placements, it's their most-played locked race (Random if they've only played Random). Every
  * other race they've played is seeded below the main race by `offRaceGap` for its share of their
  * games. The single rating was earned on all of those races together, so it sits at roughly the
  * share-weighted mean of the race skills; the main race is placed so that the mean of the seeded
@@ -134,9 +97,15 @@ export function seedRaceRatingsFromHistory(
   }
 
   const locked = played.filter(([race]) => race !== 'r')
-  const [mainRace] = (locked.length ? locked : played).reduce((best, entry) =>
-    entry[1].games > best[1].games ? entry : best,
-  )
+  const mainRace =
+    pickAnchorRace(
+      played.map(([race, h]) => ({ race, lifetimeGames: h.games })),
+      mmr,
+      undefined,
+    ) ??
+    (locked.length ? locked : played).reduce((best, entry) =>
+      entry[1].games > best[1].games ? entry : best,
+    )[0]
 
   const gaps = new Map(
     played.map(([race, h]) => [
@@ -190,7 +159,7 @@ function seasonGamesOnRace(stats: Readonly<RaceStats>, race: RaceChar): number {
  * the last MMR reset.
  */
 export function pickAnchorRace(
-  ratings: ReadonlyArray<Readonly<RaceRating>>,
+  ratings: ReadonlyArray<Readonly<Pick<RaceRating, 'race' | 'lifetimeGames'>>>,
   seasonStats: Readonly<RaceStats>,
   currentAnchor: RaceChar | undefined,
 ): RaceChar | undefined {
@@ -199,7 +168,7 @@ export function pickAnchorRace(
     return undefined
   }
 
-  const games = (r: Readonly<RaceRating>) => seasonGamesOnRace(seasonStats, r.race)
+  const games = (r: Readonly<Pick<RaceRating, 'race'>>) => seasonGamesOnRace(seasonStats, r.race)
   const best = eligible.reduce((a, b) =>
     games(b) > games(a) || (games(b) === games(a) && b.lifetimeGames > a.lifetimeGames) ? b : a,
   )
