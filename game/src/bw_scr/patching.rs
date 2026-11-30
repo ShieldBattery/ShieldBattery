@@ -83,26 +83,29 @@ impl BwScr {
 
             let address = self.load_snp_list.0 as usize - base;
             exe.hook_closure_address(LoadSnpList, load_snp_list_hook, address);
-            #[cfg(debug_assertions)]
-            if crate::input_latency_probe::enabled() || crate::hotkey_order_probe::enabled() {
-                let address = self.send_command as usize - base;
-                exe.hook_closure_address(
-                    SendCommand,
-                    move |data, len, orig| {
-                        let game = self.game();
-                        if !game.is_null() && !data.is_null() {
-                            let command = std::slice::from_raw_parts(data, len);
+            // Each command the local player's input gives, on its way into the turn being
+            // assembled.
+            let address = self.send_command as usize - base;
+            exe.hook_closure_address(
+                SendCommand,
+                move |data, len, orig| {
+                    let game = self.game();
+                    if !game.is_null() && !data.is_null() {
+                        let command = std::slice::from_raw_parts(data, len);
+                        self.note_command_sent(command);
+                        #[cfg(debug_assertions)]
+                        {
                             crate::input_latency_probe::on_send_command(
                                 command,
                                 (*game).frame_count,
                             );
                             crate::hotkey_order_probe::on_send_command(command);
                         }
-                        orig(data, len)
-                    },
-                    address,
-                );
-            }
+                    }
+                    orig(data, len)
+                },
+                address,
+            );
             // The UDP server seems to be just Bonjour stuff, which we don't use.
             let address = self.start_udp_server.0 as usize - base;
             exe.hook_closure_address(StartUdpServer, |_, _| 1, address);
@@ -159,18 +162,21 @@ impl BwScr {
                         ),
                         false => slice,
                     };
-                    #[cfg(debug_assertions)]
                     if !is_replay
                         && unique_command_user == self.local_unique_player_id.resolve()
                         && !rollback_resimulating()
                     {
-                        let game = self.game();
-                        if !game.is_null() {
-                            crate::input_latency_probe::on_local_commands(
-                                &slice,
-                                (*game).frame_count,
-                                &self.game_command_lengths,
-                            );
+                        self.note_local_commands_running(&slice);
+                        #[cfg(debug_assertions)]
+                        {
+                            let game = self.game();
+                            if !game.is_null() {
+                                crate::input_latency_probe::on_local_commands(
+                                    &slice,
+                                    (*game).frame_count,
+                                    &self.game_command_lengths,
+                                );
+                            }
                         }
                     }
                     let mut sync_seen = false;
@@ -1072,6 +1078,27 @@ impl BwScr {
                             if should_announce(Kind::GameMessage, key(bytes)) {
                                 orig(text, duration);
                             }
+                        },
+                        address.0 as usize - base,
+                    );
+                }
+
+                // The recall, and the function that moves the view to the group before calling
+                // it, each read the group's units out of the game's table.
+                if let Some(address) = self.activate_selection_hotkey {
+                    exe.hook_closure_address(
+                        ActivateSelectionHotkey,
+                        move |group, orig| {
+                            self.recall_selection_hotkey(group as u8, || orig(group));
+                        },
+                        address.0 as usize - base,
+                    );
+                }
+                if let Some(address) = self.center_and_activate_selection_hotkey {
+                    exe.hook_closure_address(
+                        CenterAndActivateSelectionHotkey,
+                        move |group, orig| {
+                            self.recall_selection_hotkey(group as u8, || orig(group));
                         },
                         address.0 as usize - base,
                     );

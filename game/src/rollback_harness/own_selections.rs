@@ -11,12 +11,13 @@
 //!
 //! Mirrored: plain selections, adding units to the selection and taking them out, and recalling a
 //! hotkey group, which selects what the simulation holds in that group at the moment the person
-//! recalls it (assigns made after it don't count, which a recall soon after an assign can differ
-//! by). A command whose units the local selection already holds, exactly, is left alone: that is
-//! the game catching the simulation's selection up with one of its own changes to the local one
-//! (such as taking a drone that started a building out of a group), which isn't the person
-//! selecting. Units the selection UI couldn't select together are left out of a group, as the UI
-//! never makes one with them.
+//! recalls it. That differs from a live recall in one case: an assign the person had sent that the
+//! simulation hadn't run yet. A live recall selects what such an assign leaves the group holding;
+//! the mirror selects the units the group held before it. A command whose units the local
+//! selection already holds, exactly, is left alone: that is the game catching the simulation's
+//! selection up with one of its own changes to the local one (such as taking a drone that started
+//! a building out of a group), which isn't the person selecting. Units the selection UI couldn't
+//! select together are left out of a group, as the UI never makes one with them.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 

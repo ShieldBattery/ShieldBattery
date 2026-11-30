@@ -1078,6 +1078,20 @@ impl<'e> Analysis<'e> {
         self.0.select_units()
     }
 
+    /// `void(group: u8)` (cdecl): recalls the local player's control group `group`, selecting
+    /// the units the game's group table holds for it and sending the recall command. Every
+    /// recall the UI makes goes through it.
+    pub fn activate_selection_hotkey(&mut self) -> Option<VirtualAddress> {
+        self.0.activate_selection_hotkey()
+    }
+
+    /// `void(group: u8)` (cdecl): moves the view to the units the game's group table holds for
+    /// the local player's control group `group`, then recalls the group through
+    /// [`Self::activate_selection_hotkey`].
+    pub fn center_and_activate_selection_hotkey(&mut self) -> Option<VirtualAddress> {
+        self.0.center_and_activate_selection_hotkey()
+    }
+
     pub fn first_dialog(&mut self) -> Option<Operand<'e>> {
         self.0.first_dialog()
     }

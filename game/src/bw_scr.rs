@@ -97,6 +97,7 @@ mod replay_skins;
 mod replay_vision_choice;
 mod sdf_cache;
 mod selection;
+mod sent_group_changes;
 mod shader_replaces;
 mod skin_map;
 mod sound;
@@ -452,6 +453,14 @@ pub struct BwScr {
     /// The function that shows a line of game information text (a player leaving or being
     /// eliminated), or `None` if analysis could not find it.
     show_game_message: Option<VirtualAddress>,
+    /// The function that recalls one of the local player's control groups, or `None` if analysis
+    /// could not find it. Hooked so that a recall selects what a group change still on its way to
+    /// the simulation leaves the group holding (see [`BwScr::recall_selection_hotkey`]).
+    activate_selection_hotkey: Option<VirtualAddress>,
+    /// The function that moves the view to one of the local player's control groups and then
+    /// recalls it, or `None` if analysis could not find it. Hooked for the same reason as the
+    /// recall, since it reads the group's units for itself before recalling them.
+    center_and_activate_selection_hotkey: Option<VirtualAddress>,
     /// The function that starts and stops the game's own unit follow for a watcher, `(unit,
     /// toggle)`, or `None` if analysis could not find it. Hooked so that [`BwScr::follow_unit`]
     /// follows instead.
@@ -3201,6 +3210,7 @@ impl BwScr {
         crate::replay_seek::reset_for_game_init();
         crate::remembered_buildings::reset_for_game_init();
         crate::rollback_live::reset_for_game_init();
+        sent_group_changes::reset();
         crate::frame_timing::reset();
         crate::frame_pacing::reset();
         self.detection_status_copy.lock().clear();
@@ -4666,15 +4676,119 @@ impl BwScr {
             let Some(worker) = worker else {
                 return false;
             };
-            self.engine_select(&[worker]);
-            let units = self.units.resolve();
-            let index = (worker as usize - (*units).data as usize) / mem::size_of::<bw::Unit>();
-            let tag = (index as u16 + 1) | (((*worker).minor_unique_index as u16 & 0x1f) << 11);
-            let mut select = vec![0x63, 1];
-            select.extend_from_slice(&tag.to_le_bytes());
-            select.extend_from_slice(&[0, 0]);
-            (self.send_command)(select.as_ptr(), select.len());
+            self.input_probe_select(worker);
             true
+        }
+    }
+
+    /// Selects `unit`, both in the local UI (so its hotkeys work) and with a selection command.
+    #[cfg(debug_assertions)]
+    pub(crate) unsafe fn input_probe_select(&self, unit: *mut bw::Unit) {
+        unsafe {
+            self.engine_select(&[unit]);
+            let (Some(units), Some(selected)) = (self.unit_array(), Unit::from_ptr(unit)) else {
+                return;
+            };
+            let mut select = vec![commands::id::SELECT_EXTENDED, 1];
+            select.extend_from_slice(&units.to_unique_id(selected).to_le_bytes());
+            (self.send_command)(select.as_ptr(), select.len());
+        }
+    }
+
+    /// Selects `unit` as [`Self::input_probe_select`] does and orders it to the middle of the
+    /// map with a right click.
+    #[cfg(debug_assertions)]
+    pub(crate) unsafe fn group_recall_probe_send_to_map_center(&self, unit: *mut bw::Unit) {
+        unsafe {
+            self.input_probe_select(unit);
+            let game = self.game();
+            let x = (*game).map_width_tiles * 16;
+            let y = (*game).map_height_tiles * 16;
+            // Position, target unit (none) and its padding, the target's unit type (none), not
+            // queued.
+            let mut right_click = vec![commands::id::RIGHT_CLICK_EXTENDED];
+            for value in [x, y, 0, 0, 0xe4] {
+                right_click.extend_from_slice(&value.to_le_bytes());
+            }
+            right_click.push(0);
+            (self.send_command)(right_click.as_ptr(), right_click.len());
+        }
+    }
+
+    /// Two of the local player's workers, if they have that many.
+    #[cfg(debug_assertions)]
+    pub(crate) unsafe fn group_recall_probe_workers(&self) -> Option<[usize; 2]> {
+        unsafe {
+            let local_player = self.local_unique_player_id.resolve();
+            if local_player >= 8 {
+                return None;
+            }
+            let mut workers = self
+                .harness_selectable_units(local_player as u8)
+                .into_iter()
+                .filter(|&unit| matches!((*unit).unit_id, 7 | 41 | 64))
+                .map(|unit| unit as usize);
+            Some([workers.next()?, workers.next()?])
+        }
+    }
+
+    /// Sends the command that assigns the selection to the control group `group`, as the game's
+    /// UI does for Ctrl and the group's key.
+    #[cfg(debug_assertions)]
+    pub(crate) unsafe fn group_recall_probe_assign(&self, group: u8) {
+        unsafe {
+            let assign = [commands::id::HOTKEY, 0, group];
+            (self.send_command)(assign.as_ptr(), assign.len());
+        }
+    }
+
+    /// Calls the game's function that moves the view to the local player's control group `group`
+    /// and then recalls it, as its key does. Returns where that left the view, and where
+    /// centering it on each of `units` would have put it, unless analysis didn't find the
+    /// function.
+    #[cfg(debug_assertions)]
+    pub(crate) unsafe fn group_recall_probe_center(
+        &self,
+        group: u8,
+        units: [usize; 2],
+    ) -> Option<crate::group_recall_probe::ViewReading> {
+        unsafe {
+            let address = self.center_and_activate_selection_hotkey?;
+            let center_and_recall: unsafe extern "C" fn(u32) = mem::transmute(address.0);
+            center_and_recall(group as u32);
+            let half_width = self.game_screen_width_bwpx.resolve() as i32 / 2;
+            let half_height = self.game_screen_height_bwpx.resolve() as i32 / 2;
+            let centered_on = units.map(|unit| {
+                let position = (*(unit as *mut bw::Unit)).flingy.position;
+                (
+                    (position.x as i32 - half_width) & !7,
+                    (position.y as i32 - half_height) & !7,
+                )
+            });
+            let (x, y) = self.rollback_screen_position();
+            Some(crate::group_recall_probe::ViewReading {
+                view: (x as i32, y as i32),
+                centered_on,
+            })
+        }
+    }
+
+    /// The units of the local selection and of the simulation's selection for the local player.
+    #[cfg(debug_assertions)]
+    pub(crate) unsafe fn group_recall_probe_selections(&self) -> (Vec<usize>, Vec<usize>) {
+        unsafe {
+            let local = self
+                .rollback_local_selection()
+                .into_iter()
+                .flatten()
+                .map(|x| x.unit() as usize)
+                .collect();
+            let simulated = self
+                .rollback_simulated_selection()
+                .into_iter()
+                .map(|x| x.unit() as usize)
+                .collect();
+            (local, simulated)
         }
     }
 
@@ -5559,6 +5673,7 @@ impl bw::Bw for BwScr {
                             .as_ref()
                             .and_then(|x| x.first_deadline()),
                     );
+                    crate::group_recall_probe::on_window_message(msg, wparam, self);
                 }
             }
             if hotkey_presses::activates_waiting_presses(msg)
@@ -6621,6 +6736,10 @@ mod hooks {
         // Replace the local selection: (unit count, units, play the selection response, send a
         // selection command).
         !0 => SelectUnits(u32, *const *mut bw::Unit, u32, u32);
+        // Recall the local player's control group: (group, of which the game reads the low byte).
+        !0 => ActivateSelectionHotkey(u32);
+        // Move the view to the local player's control group, then recall it: (group, as above).
+        !0 => CenterAndActivateSelectionHotkey(u32);
         // Open the defeat and victory dialogs.
         !0 => OpenDefeatMissionDialog();
         !0 => OpenVictoryMissionDialog();
@@ -6862,6 +6981,7 @@ unsafe fn step_game_logic_hook(
             crate::hotkey_order_probe::on_step((*game).frame_count, || {
                 bw.input_probe_select_worker()
             });
+            crate::group_recall_probe::on_step((*game).frame_count, bw);
         }
     }
     let has_obs_vision_ui = game_thread::is_replay()

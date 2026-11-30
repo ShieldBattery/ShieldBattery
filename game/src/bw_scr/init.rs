@@ -636,6 +636,14 @@ impl BwScr {
             .open_defeat_mission_dialog()
             .zip(analysis.open_victory_mission_dialog());
         let show_game_message = analysis.show_game_message();
+        let activate_selection_hotkey = analysis.activate_selection_hotkey();
+        let center_and_activate_selection_hotkey = analysis.center_and_activate_selection_hotkey();
+        if activate_selection_hotkey.is_none() || center_and_activate_selection_hotkey.is_none() {
+            warn!(
+                "Analysis could not find the control group recall; a group recalled right after \
+                 a change to it selects its old units"
+            );
+        }
         let set_follow_unit = analysis.set_follow_unit();
         if set_follow_unit.is_none() {
             warn!("Analysis could not find the game's unit follow; watchers get the game's own");
@@ -904,6 +912,8 @@ impl BwScr {
             pylon_auras,
             mission_dialog_openers,
             show_game_message,
+            activate_selection_hotkey,
+            center_and_activate_selection_hotkey,
             set_follow_unit,
             rollback_ranges,
             starcraft_tls_index: SendPtr(starcraft_tls_index),
