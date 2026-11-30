@@ -10,6 +10,7 @@ import { FindMatchSettingsDialogPayload } from '../dialogs/dialog-type'
 import { FilledButton, TextButton } from '../material/button'
 import { Dialog } from '../material/dialog'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
+import { bodyMedium } from '../styles/typography'
 import { findMatch } from './action-creators'
 import { FindMatchContent } from './find-match-content'
 import { isMatchmakingAtom } from './matchmaking-atoms'
@@ -21,6 +22,18 @@ const StyledDialog = styled(Dialog)`
    * plus the dialog's padding and room for a scrollbar.
    */
   width: 680px;
+`
+
+/**
+ * Sits at the start of the dialog's button row, lined up with the body's left edge (the row
+ * itself has 4px of padding, the body 24px).
+ */
+const Position = styled.div`
+  ${bodyMedium};
+  margin-left: 20px;
+  margin-right: auto;
+
+  color: var(--theme-on-surface-variant);
 `
 
 type FindMatchSettingsDialogProps = CommonDialogProps &
@@ -80,17 +93,17 @@ export function FindMatchSettingsDialog({
   return (
     <StyledDialog
       title={matchmakingTypeToLabel(type, t)}
-      overline={
-        reviewTypes.length > 1
-          ? t('matchmaking.findMatchSettings.position', '{{position}} of {{total}}', {
-              position: index + 1,
-              total: reviewTypes.length,
-            })
-          : undefined
-      }
       showCloseButton={true}
       onCancel={onCancel}
       buttons={[
+        reviewTypes.length > 1 ? (
+          <Position key='position'>
+            {t('matchmaking.findMatchSettings.position', '{{position}} of {{total}}', {
+              position: index + 1,
+              total: reviewTypes.length,
+            })}
+          </Position>
+        ) : null,
         <TextButton key='cancel' label={t('common.actions.cancel', 'Cancel')} onClick={onCancel} />,
         <FilledButton
           key='confirm'
