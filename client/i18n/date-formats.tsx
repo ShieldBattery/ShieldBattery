@@ -40,6 +40,12 @@ export const monthDay = dateTimeFormat({
   day: 'numeric',
 })
 
+/** A formatter for timestamps that shows the abbreviated month and day. */
+export const shortMonthDay = dateTimeFormat({
+  month: 'short',
+  day: 'numeric',
+})
+
 /**
  * A formatter for timestamps that show a short, relative time since something occurred,
  * e.g. "5m ago", "1d ago".
