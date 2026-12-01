@@ -1221,8 +1221,9 @@ fn cargo_views(bw: &BwVars, players: &[StatsPlayer], unit: Unit) -> Vec<CarriedU
 /// it reads out by itself.
 ///
 /// A transport or a bunker kills nothing itself, and its passengers make its kills and keep them, so
-/// it reads out what they have killed between them once any of them has killed anything. Until then
-/// it reads out only what it would alone, which for an unarmed one is nothing.
+/// it reads out what they have killed between them whenever one of them is a unit that reads out
+/// kills, even while that is none. With no such unit aboard it reads out only what it would alone,
+/// which for an unarmed one is nothing: nothing in it can kill.
 fn with_passenger_kills(bw: &BwVars, unit: Unit, own: Option<u32>) -> Option<u32> {
     let Some(units) = bw.units.as_ref() else {
         return own;
@@ -1234,11 +1235,10 @@ fn with_passenger_kills(bw: &BwVars, unit: Unit, own: Option<u32>) -> Option<u32
         .loaded_units(units)
         .filter(|loaded| reads_out_kills(loaded.id()))
         .map(|loaded| loaded.kills())
-        .fold(0, u32::saturating_add);
-    if carried == 0 {
-        own
-    } else {
-        Some(own.unwrap_or(0).saturating_add(carried))
+        .reduce(u32::saturating_add);
+    match carried {
+        Some(carried) => Some(own.unwrap_or(0).saturating_add(carried)),
+        None => own,
     }
 }
 
