@@ -2,7 +2,8 @@ import { SbUserId } from '../../../common/users/sb-user-id'
 import db, { DbClient } from '../db'
 import { sql } from '../db/sql'
 import transact from '../db/transaction'
-import { isEmailBanned } from './email-bans'
+import { getActiveUserBan } from './ban-models'
+import { banVerifiedEmails, isEmailBanned } from './email-bans'
 
 export async function addEmailVerificationCode(
   {
@@ -56,7 +57,9 @@ class EmailBannedRollback extends Error {}
 /**
  * Marks the user's current email verified if `code` matches an unexpired, unused verification for
  * it. The address being verified is checked against email bans in the same transaction, and a
- * banned address leaves both the user's `email_verified` flag and the code untouched.
+ * banned address leaves both the user's `email_verified` flag and the code untouched. If the
+ * account itself is banned by the time its row can be updated, the address is verified and that
+ * ban is applied to it.
  */
 export async function consumeEmailVerificationCode({
   userId,
@@ -97,6 +100,18 @@ export async function consumeEmailVerificationCode({
           user_id = ${userId} AND
           verification_code = ${code};
       `)
+
+      // The update above holds the user's row, which a ban locks before it reads the account's
+      // verified addresses. A ban that got there first has committed without this address, so it
+      // is applied here. One that comes later waits for this transaction and reads the address
+      // itself.
+      const activeBan = await getActiveUserBan(userId, client)
+      if (activeBan) {
+        await banVerifiedEmails(
+          { users: [userId], timeBanned: activeBan.startTime, bannedUntil: activeBan.endTime },
+          client,
+        )
+      }
 
       return 'verified'
     })

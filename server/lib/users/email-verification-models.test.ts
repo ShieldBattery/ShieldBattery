@@ -2,10 +2,12 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { asMockedFunction } from '../../../common/testing/mocks'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import transact from '../db/transaction'
-import { isEmailBanned } from './email-bans'
+import { getActiveUserBan } from './ban-models'
+import { banVerifiedEmails, isEmailBanned } from './email-bans'
 import { consumeEmailVerificationCode } from './email-verification-models'
 
-vi.mock('./email-bans', () => ({ isEmailBanned: vi.fn() }))
+vi.mock('./ban-models', () => ({ getActiveUserBan: vi.fn() }))
+vi.mock('./email-bans', () => ({ banVerifiedEmails: vi.fn(), isEmailBanned: vi.fn() }))
 vi.mock('../db', () => ({ default: vi.fn() }))
 
 // Mirrors the real transaction wrapper: a throw from the callback is a rollback, and the error
@@ -17,7 +19,7 @@ vi.mock('../db/transaction', () => ({ default: vi.fn() }))
 const USER = makeSbUserId(5)
 
 beforeEach(() => {
-  vi.clearAllMocks()
+  vi.resetAllMocks()
   rolledBack = false
   asMockedFunction(transact).mockImplementation(async next => {
     try {
@@ -50,6 +52,30 @@ describe('users/email-verification-models/consumeEmailVerificationCode', () => {
     )
     expect(isEmailBanned).toHaveBeenCalledWith('a@example.org', dbClient)
     expect(dbClient.query).toHaveBeenCalledTimes(2)
+    expect(getActiveUserBan).toHaveBeenCalledWith(USER, dbClient)
+    expect(banVerifiedEmails).not.toHaveBeenCalled()
+    expect(rolledBack).toBe(false)
+  })
+
+  test('applies the ban of an account banned before its row could be updated', async () => {
+    dbClient.query.mockResolvedValueOnce({ rowCount: 1, rows: [{ email: 'a@example.org' }] })
+    dbClient.query.mockResolvedValueOnce({ rowCount: 1 })
+    asMockedFunction(isEmailBanned).mockResolvedValue(false)
+    const startTime = new Date('2026-12-01T00:00:00Z')
+    const endTime = new Date('2027-01-01T00:00:00Z')
+    asMockedFunction(getActiveUserBan).mockResolvedValue({ startTime, endTime } as any)
+
+    await expect(consumeEmailVerificationCode({ userId: USER, code: 'good' })).resolves.toBe(
+      'verified',
+    )
+    // The code is exhausted before the ban reads the account's verified addresses
+    expect(dbClient.query.mock.invocationCallOrder[1]).toBeLessThan(
+      asMockedFunction(banVerifiedEmails).mock.invocationCallOrder[0],
+    )
+    expect(banVerifiedEmails).toHaveBeenCalledWith(
+      { users: [USER], timeBanned: startTime, bannedUntil: endTime },
+      dbClient,
+    )
     expect(rolledBack).toBe(false)
   })
 
@@ -62,6 +88,7 @@ describe('users/email-verification-models/consumeEmailVerificationCode', () => {
     )
     expect(isEmailBanned).toHaveBeenCalledWith('a@example.org', dbClient)
     expect(dbClient.query).toHaveBeenCalledTimes(1)
+    expect(getActiveUserBan).not.toHaveBeenCalled()
     expect(rolledBack).toBe(true)
   })
 
