@@ -64,10 +64,11 @@ pub struct SelectedUnitView {
     pub shields: Option<(u32, u32)>,
     /// Energy, current and full, for a unit that has any.
     pub energy: Option<(u32, u32)>,
-    /// How many units it has killed, read out wherever it is `Some`. `None` for something the host
-    /// finds has no kills of its own to read out: without a weapon, that is a building, a
-    /// transport, whose passengers make its kills and keep them, a resource, or a unit with nothing
-    /// to kill with, such as a medic or a larva.
+    /// How many units it has killed, read out wherever it is `Some`. For a transport or a bunker,
+    /// whose passengers make its kills and keep them, that is what the units inside it have killed
+    /// between them. `None` for something the host finds has no kills to read out: without a
+    /// weapon, that is a building, a transport with no kills among its passengers, a resource, or a
+    /// unit with nothing to kill with, such as a medic or a larva.
     pub kills: Option<u32>,
     /// The one line the console writes under a unit selected alone. `None` for nothing to say, and
     /// only read out for a unit selected alone, so a host may leave it `None` for any other.

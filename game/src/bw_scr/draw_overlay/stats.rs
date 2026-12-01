@@ -1102,6 +1102,7 @@ fn selected_unit_view(
     alone: bool,
 ) -> SelectedUnitView {
     let mut view = carried_unit_view(bw, players, unit);
+    view.kills = with_passenger_kills(bw, unit, view.kills);
     view.production = production::selected_production(unit, bw);
     if alone {
         view.cargo = cargo_views(bw, players, unit);
@@ -1214,6 +1215,31 @@ fn cargo_views(bw: &BwVars, players: &[StatsPlayer], unit: Unit) -> Vec<CarriedU
             room: loaded.id().cargo_space_used(),
         })
         .collect()
+}
+
+/// What a selected unit reads out for kills once the units inside it are counted, given `own`, what
+/// it reads out by itself.
+///
+/// A transport or a bunker kills nothing itself, and its passengers make its kills and keep them, so
+/// it reads out what they have killed between them once any of them has killed anything. Until then
+/// it reads out only what it would alone, which for an unarmed one is nothing.
+fn with_passenger_kills(bw: &BwVars, unit: Unit, own: Option<u32>) -> Option<u32> {
+    let Some(units) = bw.units.as_ref() else {
+        return own;
+    };
+    if !carries_units(bw.game, unit) {
+        return own;
+    }
+    let carried = unit
+        .loaded_units(units)
+        .filter(|loaded| reads_out_kills(loaded.id()))
+        .map(|loaded| loaded.kills())
+        .fold(0, u32::saturating_add);
+    if carried == 0 {
+        own
+    } else {
+        Some(own.unwrap_or(0).saturating_add(carried))
+    }
 }
 
 /// Whether this unit is one that holds other units inside it.
@@ -1332,9 +1358,10 @@ fn lifetime_energy(unit: Unit) -> Option<(u32, u32)> {
 /// The game counts kills for everything, a building's too though its console reads none out.
 /// Anything with a weapon reads its count out, whatever else it is, and units.dat is read as it
 /// stands, so a unit a map has armed is one of them. Without a weapon, a building kills nothing,
-/// and neither does a transport, whose passengers make its kills and keep them, a resource, or a
-/// unit with nothing to kill with (see [`never_kills`]); any other unit reads out its count, since
-/// some kill with a spell rather than a weapon.
+/// and neither does a transport, whose passengers make its kills and keep them (a selected one reads
+/// out theirs instead, see [`with_passenger_kills`]), a resource, or a unit with nothing to kill
+/// with (see [`never_kills`]); any other unit reads out its count, since some kill with a spell
+/// rather than a weapon.
 fn reads_out_kills(unit_id: UnitId) -> bool {
     production::unit_weapons(unit_id).next().is_some()
         || !(unit_id.is_building()
