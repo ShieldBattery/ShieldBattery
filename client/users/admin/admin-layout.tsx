@@ -1,3 +1,4 @@
+import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { useRoute } from 'wouter'
@@ -196,7 +197,16 @@ export function AdminUserPageLayout({ user }: AdminUserPageLayoutProps) {
           testName='linked-accounts-button'
         />
       </AdminNavigation>
-      <AdminContent>{content ?? <LoadingDotsArea />}</AdminContent>
+      <AdminContent>
+        {/*
+          Tab pages that load through a suspending query suspend here rather than at a boundary
+          above this layout, so only the content area shows a loading state. The tab buttons stay
+          mounted and visible, which keeps the hover and focus of the button that was just clicked.
+        */}
+        <React.Suspense fallback={<LoadingDotsArea />}>
+          {content ?? <LoadingDotsArea />}
+        </React.Suspense>
+      </AdminContent>
     </AdminLayoutRoot>
   )
 }
