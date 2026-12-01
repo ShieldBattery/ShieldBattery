@@ -1,6 +1,6 @@
 import keycode from 'keycode'
 import * as m from 'motion/react-m'
-import React, { useId, useLayoutEffect, useState } from 'react'
+import React, { useId, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled, { css } from 'styled-components'
 import { Link, useRoute } from 'wouter'
@@ -14,6 +14,7 @@ import { useShowPendingBugReport } from './bugs/pending-bug-report'
 import { openDialog, openSimpleDialog } from './dialogs/action-creators'
 import { DialogType } from './dialogs/dialog-type'
 import { useBreakpoint } from './dom/dimension-hooks'
+import { forwardWheelToScroller } from './dom/forward-wheel'
 import { useOverflowingElement } from './dom/overflowing-element'
 import { PlayButton } from './gameplay-activity/play-button'
 import { useHasNewUrgentMessage } from './home/last-seen-urgent-message'
@@ -927,6 +928,16 @@ function AppBar({
   )
 }
 
+/**
+ * Fills the otherwise-empty left column that mirrors the sidebar's width to keep content centered.
+ * Without an element there, wheel events over that column land on the non-scrolling grid root, so
+ * they are forwarded to the scroller under the centre of the content column instead.
+ */
+const ContentGutter = styled.div`
+  grid-area: padding;
+  min-width: 0;
+`
+
 export const MainLayoutContent = styled(m.div)`
   grid-area: content;
   overflow: auto;
@@ -956,10 +967,30 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
   // that keeps the shared result fresh.
   const liveUsers = useLiveUserIds({ poll: true })
 
+  const rootRef = useRef<HTMLDivElement>(null)
+  const onGutterWheel = (event: React.WheelEvent<HTMLDivElement>) => {
+    const root = rootRef.current
+    if (!root) {
+      return
+    }
+
+    // The gutter only has width while the sidebar is open and pinned, which is exactly when the
+    // sidebar column is SIDEBAR_WIDTH wide, so the content column spans from the gutter's right
+    // edge to that column's left edge. Its centre is where page content is most likely to be.
+    const gutterRight = event.currentTarget.getBoundingClientRect().right
+    const contentRight = root.getBoundingClientRect().right - SIDEBAR_WIDTH
+    forwardWheelToScroller(event.nativeEvent, root, (gutterRight + contentRight) / 2)
+  }
+
   return (
     <LiveUsersContext.Provider value={liveUsers}>
-      <Root $sidebarOpen={sidebarOpen} $sidebarPinned={sidebarPinned} data-testid='main-layout'>
+      <Root
+        ref={rootRef}
+        $sidebarOpen={sidebarOpen}
+        $sidebarPinned={sidebarPinned}
+        data-testid='main-layout'>
         <AppBar onToggleSocial={() => setSidebarOpen(!sidebarOpen)} sidebarOpen={sidebarOpen} />
+        <ContentGutter onWheel={onGutterWheel} />
         <ConnectionStatus />
         {children}
         {isLoggedIn ? (
@@ -969,9 +1000,7 @@ export function MainLayout({ children }: { children: React.ReactNode }) {
             onPinnedChange={setSidebarPinned}
             pinned={sidebarPinned}
           />
-        ) : (
-          <div></div>
-        )}
+        ) : null}
         <NotificationPopups />
       </Root>
     </LiveUsersContext.Provider>
