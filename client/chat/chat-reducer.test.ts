@@ -525,12 +525,41 @@ describe('client/chat/chat-reducer', () => {
       expect(result.unreadChannels.has(CHANNEL_ID)).toBe(false)
     })
 
-    test('clears the frozen divider when it is behind the incoming time', () => {
-      const state = makeState({ lastReadTime: 100, unreadLineTime: 150 })
+    test('clears a seen frozen divider when it is behind the incoming time', () => {
+      const state = makeState({ lastReadTime: 100, unreadLineTime: 150, unreadLineSeen: true })
 
       const result = chatReducer(state, updateLastReadTimeAction(200))
 
       expect(result.idToUnreadLine.has(CHANNEL_ID)).toBe(false)
+    })
+
+    test('keeps an unseen frozen divider behind the incoming time for a channel not being viewed', () => {
+      const state = makeState({
+        unread: true,
+        lastReadTime: 100,
+        unreadLineTime: 150,
+        messages: [textMessage(300)],
+      })
+
+      const result = chatReducer(state, updateLastReadTimeAction(400))
+
+      expect(result.idToUnreadLine.get(CHANNEL_ID)?.time).toBe(150)
+      expect(result.idToLastReadTime.get(CHANNEL_ID)).toBe(400)
+      expect(result.unreadChannels.has(CHANNEL_ID)).toBe(false)
+    })
+
+    test('drops an unseen frozen divider of a channel not being viewed when dismissing it', () => {
+      const state = makeState({
+        unread: true,
+        lastReadTime: 100,
+        unreadLineTime: 150,
+        messages: [textMessage(300)],
+      })
+
+      const result = chatReducer(state, updateLastReadTimeAction(400, true))
+
+      expect(result.idToUnreadLine.has(CHANNEL_ID)).toBe(false)
+      expect(result.unreadChannels.has(CHANNEL_ID)).toBe(false)
     })
 
     test('keeps the frozen divider when it is at or ahead of the incoming time', () => {
@@ -2776,12 +2805,43 @@ describe('client/chat/chat-reducer', () => {
       ).toBe(false)
     })
 
-    test('consumes a divider the read position has passed when opening at the bottom', () => {
-      const state = makeState({ lastReadTime: 200, unreadLineTime: 100, atBottom: true })
+    test('consumes a seen divider the read position has passed when opening at the bottom', () => {
+      const state = makeState({
+        lastReadTime: 200,
+        unreadLineTime: 100,
+        unreadLineSeen: true,
+        atBottom: true,
+      })
 
       const result = chatReducer(state, activateChannelAction())
 
       expect(result.idToUnreadLine.has(CHANNEL_ID)).toBe(false)
+    })
+
+    test('keeps an unseen divider the read position has passed when opening at the bottom', () => {
+      const state = makeState({ lastReadTime: 200, unreadLineTime: 100, atBottom: true })
+
+      const result = chatReducer(state, activateChannelAction())
+
+      expect(result.idToUnreadLine.get(CHANNEL_ID)?.time).toBe(100)
+    })
+
+    test('a StrictMode cycle on an unread channel leaves the divider in place', () => {
+      let result = chatReducer(
+        makeState({
+          unread: true,
+          atBottom: true,
+          lastReadTime: 100,
+          messages: [textMessage(200)],
+        }),
+        activateChannelAction(),
+      )
+      result = chatReducer(result, updateLastReadTimeAction(200))
+      result = chatReducer(result, deactivateChannelAction())
+      result = chatReducer(result, updateChannelAtBottomAction(true))
+      result = chatReducer(result, activateChannelAction())
+
+      expect(result.idToUnreadLine.get(CHANNEL_ID)?.time).toBe(100)
     })
 
     test('keeps a divider the read position has passed when opening away from the bottom', () => {
@@ -2865,7 +2925,21 @@ describe('client/chat/chat-reducer', () => {
       expect(windowOf(result).newerError).toBe(false)
     })
 
-    test('consumes a divider the read position has passed when left at the bottom', () => {
+    test('consumes a seen divider the read position has passed when left at the bottom', () => {
+      const state = makeState({
+        activated: true,
+        atBottom: true,
+        lastReadTime: 200,
+        unreadLineTime: 100,
+        unreadLineSeen: true,
+      })
+
+      const result = chatReducer(state, deactivateChannelAction())
+
+      expect(result.idToUnreadLine.has(CHANNEL_ID)).toBe(false)
+    })
+
+    test('keeps an unseen divider the read position has passed through leaving and reopening at the bottom', () => {
       const state = makeState({
         activated: true,
         atBottom: true,
@@ -2873,9 +2947,13 @@ describe('client/chat/chat-reducer', () => {
         unreadLineTime: 100,
       })
 
-      const result = chatReducer(state, deactivateChannelAction())
+      let result = chatReducer(state, deactivateChannelAction())
+      expect(result.idToUnreadLine.get(CHANNEL_ID)?.time).toBe(100)
 
-      expect(result.idToUnreadLine.has(CHANNEL_ID)).toBe(false)
+      result = chatReducer(result, updateChannelAtBottomAction(true))
+      result = chatReducer(result, activateChannelAction())
+
+      expect(result.idToUnreadLine.get(CHANNEL_ID)?.time).toBe(100)
     })
 
     test('keeps a divider the read position has passed when left away from the bottom', () => {
