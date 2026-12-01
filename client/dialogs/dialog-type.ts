@@ -259,6 +259,7 @@ type EmailVerificationDialogPayload = BaseDialogPayload<
   typeof DialogType.EmailVerification,
   | {
       showExplanation?: boolean
+      requiredForMatchmaking?: boolean
     }
   | undefined
 >

@@ -1332,6 +1332,7 @@ export enum MatchmakingServiceErrorCode {
   InvalidDraftPick = 'invalidDraftPick',
   UserChatRestricted = 'userChatRestricted',
   UnsupportedMachine = 'unsupportedMachine',
+  EmailVerificationRequired = 'emailVerificationRequired',
 }
 
 /** Development-only request to find the searching player a match nobody else accepts. */

@@ -1,6 +1,6 @@
 import { register } from '@prometheus-io/client'
 import { Result } from 'typescript-result'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, type Mock, test, vi } from 'vitest'
 import { GameServerRegionId, makeGameServerRegionId } from '../../../common/game-server-regions'
 import { makeSbLobbyId } from '../../../common/lobbies/sb-lobby-id'
 import { makeSbMapId, SbMapId } from '../../../common/maps'
@@ -17,11 +17,13 @@ import { asMockedFunction } from '../../../common/testing/mocks'
 import { MatchFoundMessage } from '../../../common/typeshare'
 import { FriendActivityStatus } from '../../../common/users/relationships'
 import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
+import { ExperimentService } from '../experiments/experiments'
 import { BaseGameLoaderError, GameLoadErrorType } from '../games/game-loader'
 import { GameplayActivityRegistry } from '../games/gameplay-activity-registry'
 import { FakeClock } from '../time/testing/fake-clock'
 import { MachineSupportRegistry } from '../users/machine-support-registry'
 import { createFakeActivityStatusService } from '../users/testing/activity-status-service'
+import { UserService } from '../users/user-service'
 import { ClientSocketsGroup } from '../websockets/socket-groups'
 import { TypedPublisher } from '../websockets/typed-publisher'
 import {
@@ -150,6 +152,8 @@ describe('matchmaking/matchmaking-service', () => {
   }
   let redisHandler: (event: { type: 'matchFound'; data: MatchFoundMessage }) => void
   let machineSupport: MachineSupportRegistry
+  let experimentService: { isEnrolled: Mock }
+  let userService: { getSelfUserInfo: Mock }
   let clock: FakeClock
 
   function createFakeClient(userId: SbUserId, clientId: string): ClientSocketsGroup {
@@ -314,6 +318,8 @@ describe('matchmaking/matchmaking-service', () => {
     matchmakerClient.requeue.mockResolvedValue(Result.ok())
     matchmakerClient.getProcessToken.mockResolvedValue(Result.ok('token-1'))
     machineSupport = new MachineSupportRegistry()
+    experimentService = { isEnrolled: vi.fn().mockResolvedValue(false) }
+    userService = { getSelfUserInfo: vi.fn().mockResolvedValue({ user: { emailVerified: false } }) }
 
     service = new MatchmakingService(
       publisher as unknown as TypedPublisher<any>,
@@ -332,6 +338,8 @@ describe('matchmaking/matchmaking-service', () => {
       netcodeV2Service as any,
       matchmakerClient as unknown as MatchmakerClient,
       machineSupport,
+      experimentService as unknown as ExperimentService,
+      userService as unknown as UserService,
     )
   })
 
@@ -432,6 +440,32 @@ describe('matchmaking/matchmaking-service', () => {
     await expect(service.cancel(USER_A)).rejects.toMatchObject({
       code: MatchmakingServiceErrorCode.NotInQueue,
     })
+  })
+
+  test('refuses an enrolled user whose email is unverified', async () => {
+    experimentService.isEnrolled.mockResolvedValue(true)
+
+    await expect(queuePlayer(USER_A, CLIENT_A)).rejects.toMatchObject({
+      code: MatchmakingServiceErrorCode.EmailVerificationRequired,
+    })
+    expect(matchmakerClient.queue).not.toHaveBeenCalled()
+    await expect(service.cancel(USER_A)).rejects.toMatchObject({
+      code: MatchmakingServiceErrorCode.NotInQueue,
+    })
+  })
+
+  test('queues an enrolled user whose email is verified', async () => {
+    experimentService.isEnrolled.mockResolvedValue(true)
+    userService.getSelfUserInfo.mockResolvedValue({ user: { emailVerified: true } })
+
+    await queuePlayer(USER_A, CLIENT_A)
+    expect(matchmakerClient.queue).toHaveBeenCalledWith(expect.objectContaining({ id: USER_A }))
+  })
+
+  test('queues an unverified user outside the experiment without looking them up', async () => {
+    await queuePlayer(USER_A, CLIENT_A)
+    expect(matchmakerClient.queue).toHaveBeenCalledWith(expect.objectContaining({ id: USER_A }))
+    expect(userService.getSelfUserInfo).not.toHaveBeenCalled()
   })
 
   test('allows searches from supported clients', async () => {

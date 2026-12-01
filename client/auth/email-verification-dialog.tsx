@@ -55,6 +55,8 @@ const ResentMsg = styled.span`
 
 interface EmailVerificationDialogProps extends CommonDialogProps {
   showExplanation?: boolean
+  /** Whether the dialog was opened because a matchmaking search needs a verified email. */
+  requiredForMatchmaking?: boolean
 }
 
 interface EmailVerificationModel {
@@ -63,6 +65,7 @@ interface EmailVerificationModel {
 
 export function EmailVerificationDialog({
   showExplanation,
+  requiredForMatchmaking,
   onCancel,
 }: EmailVerificationDialogProps) {
   const { t } = useTranslation()
@@ -163,6 +166,14 @@ export function EmailVerificationDialog({
       showCloseButton={true}
       buttons={buttons}
       testName='email-verification-dialog'>
+      {requiredForMatchmaking ? (
+        <Instructions>
+          {t(
+            'auth.emailVerification.requiredForMatchmaking',
+            'Verify your email address to search for a match.',
+          )}
+        </Instructions>
+      ) : null}
       {showExplanation ? (
         <Explanation>
           <Trans i18nKey='auth.emailVerification.explanation'>
