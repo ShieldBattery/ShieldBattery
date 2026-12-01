@@ -79,7 +79,7 @@ equivalent, fix.
 
 ```bash
 pnpm test && pnpm run typecheck && pnpm run lint && pnpm run check-circular
-pnpm gen-translations:app --ci && pnpm gen-translations:email --ci
+pnpm gen-translations:app --fail-on-update && pnpm gen-translations:email --fail-on-update
 pnpm gen-emails && pnpm gen-graphql && git status --short     # generated files must be clean
 (cd server-rs && cargo clippy --all-targets --workspace -- -D warnings && cargo fmt --all -- --check)
 (cd game && cargo clippy --all-targets --workspace -- -D warnings && cargo fmt --all -- --check)

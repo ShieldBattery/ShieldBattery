@@ -25,7 +25,7 @@
  *   pnpm run i18n stale [lang|all] [outFile]   # find translations whose English source changed (--since <ref>)
  *   pnpm run i18n prune <lang|all>             # delete orphan keys no longer present in `en`
  *   pnpm run i18n normalize <lang|all>         # reformat (indent/sort) to match `en`, no content change
- *   pnpm run i18n check [lang|all]             # read-only audit (missing, orphans, token drift)
+ *   pnpm run i18n check <lang|all>             # read-only audit (orphans, plurals, token drift)
  *   pnpm run i18n rename <oldPrefix> <newPrefix>  # move a key/subtree in every target language
  *
  * Languages come from common/i18n.ts (`en` is the source and is never a target). `all` stands for
@@ -852,16 +852,6 @@ function cmdNormalize(langArg: string | undefined): void {
   }
 }
 
-/** The most keys `check` lists per section before summarizing the rest as a count. */
-const CHECK_KEY_LIMIT = 20
-
-/** Formats `keys` as indented bullet lines, ending with an "…and N more" line past `limit`. */
-export function formatKeyList(keys: readonly string[], limit = CHECK_KEY_LIMIT): string[] {
-  const lines = keys.slice(0, limit).map(key => `  - ${key}`)
-  if (keys.length > limit) lines.push(`  …and ${keys.length - limit} more`)
-  return lines
-}
-
 /** Prints the read-only audit for one language and returns whether it is clean. */
 function checkLang(lang: string): boolean {
   const plan = computePlan(lang)
@@ -892,14 +882,6 @@ function checkLang(lang: string): boolean {
   console.log(
     `  format normalized: ${formatOk ? 'yes' : 'NO (run apply/prune to normalize, or re-sort)'}`,
   )
-  if (plan.items.length) {
-    console.log('\nTo translate:')
-    for (const line of formatKeyList(plan.items.map(item => item.key))) console.log(line)
-  }
-  if (orphans.length) {
-    console.log('\nOrphans:')
-    for (const line of formatKeyList(orphans)) console.log(line)
-  }
   if (drift.length) {
     console.log('\nToken drift detail:')
     for (const d of drift) console.log(d)
@@ -910,30 +892,13 @@ function checkLang(lang: string): boolean {
 }
 
 function cmdCheck(langArg: string | undefined): void {
-  // With no language given, every target language is audited.
-  const langs = resolveLangs(langArg ?? ALL_LANGUAGES)
-  const original = namespace
-  const namespaces = namespaceExplicit ? [namespace] : ALL_NAMESPACES
-  const unclean: string[] = []
-  let first = true
-  for (const ns of namespaces) {
-    namespace = ns
-    if (!namespaceExplicit && !fs.existsSync(localePath(SOURCE_LANG))) continue
-    if (!first) console.log()
-    first = false
-    console.log(`[${ns}]`)
-    langs.forEach((lang, i) => {
-      if (i > 0) console.log()
-      if (!checkLang(lang)) unclean.push(`${ns}/${lang}`)
-    })
-  }
-  namespace = original
-  if (unclean.length) {
-    // A run over every namespace and language is long; name the failures where the output ends.
-    console.log(`
-Work remaining in: ${unclean.join(', ')}`)
-    process.exitCode = 1
-  }
+  const langs = resolveLangs(langArg)
+  let allClean = true
+  langs.forEach((lang, i) => {
+    if (i > 0) console.log()
+    if (!checkLang(lang)) allClean = false
+  })
+  if (!allClean) process.exitCode = 1
 }
 
 // --- Rename ------------------------------------------------------------------
@@ -1472,7 +1437,7 @@ function main(): void {
         'usage: i18n [--ns <global|game|email>] <status|show|plan|apply|fix|terms|stale|prune|normalize|check|rename> [args]\n' +
           '  <lang> is es|ko|ru|zh-Hans, or `all` where shown\n' +
           '  --ns <name>                  namespace file to work on (default: global; game = in-game UI;\n' +
-          '                               email = email templates; `status` and `check` cover all unless given)\n' +
+          '                               email = email templates; `status` covers all unless given)\n' +
           '  status                       overview of missing/orphan counts per language\n' +
           '  show <key|prefix>... [--grep <regex>]  en + every language side by side\n' +
           '  plan <lang|all> [outFile]    write the to-translate work list as JSON\n' +
@@ -1482,8 +1447,7 @@ function main(): void {
           '  stale [lang|all] [outFile]   find translations whose English source changed (use --since <ref>)\n' +
           '  prune <lang|all>             delete orphan keys no longer present in `en`\n' +
           '  normalize <lang|all>         rewrite formatting (indent/sort) to match `en`, no content change\n' +
-          '  check [lang|all]             read-only audit (missing, orphans, token drift, format); no\n' +
-          '                               language = all; covers all namespaces unless --ns is given\n' +
+          '  check <lang|all>             read-only audit (orphans, plurals, token drift, format)\n' +
           '  rename <oldPrefix> <newPrefix>  move a key or subtree in every target language (not `en`)',
       )
       process.exit(1)

@@ -104,9 +104,7 @@ Follow `AGENTS.md`. Keep `TODO(context)`/`NOTE(context)` comments; write comment
 (no "per issue #N" in code; the commit message carries provenance). Run codegen after schema
 changes (`pnpm run gen-graphql`, `pnpm run gen-typeshare`), `pnpm run gen-translations` after any
 client string change, `cargo fmt` + clippy for Rust. After `gen-translations`, translate the new or
-changed strings with the `translate-i18n` skill: CI checks only the English catalog and the app
-falls back to English silently, so nothing else catches a string left untranslated. Delete code the
-change makes unused.
+changed strings with the `translate-i18n` skill. Delete code the change makes unused.
 
 While building, anything outside the issue's scope that needs fixing is a spin-off (`issue`
 skill, spin-off mode), mentioned in your report, not fixed here.
@@ -150,7 +148,8 @@ One to three shots is the norm; each should earn its place.
 ### 6. Open the PR
 
 Commit with the repo's message style (one imperative subject sentence ending in a period, body only
-if warranted, no attribution lines). `pnpm run -s i18n check` must exit 0 first. Then:
+if warranted, no attribution lines). `pnpm run -s i18n status` must show nothing left to translate
+first. Then:
 
 ```bash
 gh pr create --title "<subject>" --body-file <body.md> \
