@@ -678,17 +678,6 @@ export function ConnectedGameResultsPage({
               {t('gameDetails.statusReviewRequested', 'Review requested')}
             </StatusChip>
           ) : null}
-          {canReveal ? (
-            <TextButton
-              label={
-                revealed
-                  ? t('gameDetails.buttonHideResults', 'Hide results')
-                  : t('gameDetails.buttonShowResults', 'Show results')
-              }
-              iconStart={revealed ? 'visibility_off' : 'visibility'}
-              onClick={() => setRevealedGameId(revealed ? undefined : gameId)}
-            />
-          ) : null}
         </StatusRow>
       </HeaderArea>
       {disputeNotice ? (
@@ -781,6 +770,17 @@ export function ConnectedGameResultsPage({
               a.target = '_blank'
               a.click()
             }}
+          />
+        ) : null}
+        {canReveal ? (
+          <OutlinedButton
+            label={
+              revealed
+                ? t('gameDetails.buttonHideResults', 'Hide results')
+                : t('gameDetails.buttonShowResults', 'Show results')
+            }
+            iconStart={revealed ? 'visibility_off' : 'visibility'}
+            onClick={() => setRevealedGameId(revealed ? undefined : gameId)}
           />
         ) : null}
         {canReport ? (
