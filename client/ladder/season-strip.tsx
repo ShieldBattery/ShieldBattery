@@ -369,8 +369,8 @@ export function SeasonStrip({ name, startDate, endDate, className }: SeasonStrip
         text={
           finalWeek
             ? t(
-                'ladder.seasonStrip.finalWeekTooltip',
-                'The bonus pool stops growing for the last week of the season. Spend your remaining bonus points!',
+                'matchmaking.findMatch.bonusFrozen',
+                'This is the last week of the season! Spend your remaining bonus points!',
               )
             : t(
                 'ladder.seasonStrip.finalStretchTooltip',
