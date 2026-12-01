@@ -524,6 +524,12 @@ export function ColorPoolEditor({
       return
     }
     const target = event.target as Element
+    // A chip's picker popover is a React child of the slot but renders through a portal, so its
+    // pointer events bubble here through the React tree even though its DOM is outside the slot.
+    // Only a press inside the slot's own DOM may start a drag.
+    if (!event.currentTarget.contains(target)) {
+      return
+    }
     // The remove badge has its own click behavior and must never be treated as a drag handle.
     if (target.closest('[data-drag-ignore]')) {
       return
