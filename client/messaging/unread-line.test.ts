@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
+  isUnreadLinePassed,
   isUnreadLineSpent,
   placeUnreadLine,
   shouldReplaceUnreadLine,
@@ -24,6 +25,31 @@ describe('client/messaging/unread-line', () => {
         leftBottom: true,
         caughtUp: false,
       })
+    })
+  })
+
+  describe('isUnreadLinePassed', () => {
+    const line: UnreadLine = { time: 100, seen: true, leftBottom: false, caughtUp: false }
+
+    test('is true for a seen divider the read position has moved past', () => {
+      expect(isUnreadLinePassed(line, 200)).toBe(true)
+    })
+
+    test('is false for a divider that has never been in view, however far the position ran', () => {
+      const unseen = { ...line, seen: false }
+
+      expect(isUnreadLinePassed(unseen, 200)).toBe(false)
+      expect(isUnreadLinePassed(unseen, 100)).toBe(false)
+      expect(isUnreadLinePassed(unseen, undefined)).toBe(false)
+    })
+
+    test('is false for a seen divider the read position has not moved past', () => {
+      expect(isUnreadLinePassed(line, 100)).toBe(false)
+      expect(isUnreadLinePassed(line, 50)).toBe(false)
+    })
+
+    test('is false without a read position', () => {
+      expect(isUnreadLinePassed(line, undefined)).toBe(false)
     })
   })
 

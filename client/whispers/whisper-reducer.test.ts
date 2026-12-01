@@ -468,12 +468,43 @@ describe('client/whispers/whisper-reducer', () => {
       expect(result.byId.get(TARGET_ID)!.hasUnread).toBe(true)
     })
 
-    test('clears the frozen divider when it is behind the incoming time', () => {
-      const state = makeState({ lastReadTime: 100, unreadLineTime: 150 })
+    test('clears a seen frozen divider when it is behind the incoming time', () => {
+      const state = makeState({ lastReadTime: 100, unreadLineTime: 150, unreadLineSeen: true })
 
       const result = whisperReducer(state, updateLastReadTimeAction(200))
 
       expect(result.byId.get(TARGET_ID)!.unreadLine).toBeUndefined()
+    })
+
+    test('keeps an unseen frozen divider behind the incoming time for a session not being viewed', () => {
+      const state = makeState({
+        unread: true,
+        lastReadTime: 100,
+        unreadLineTime: 150,
+        messages: [textMessage(300)],
+      })
+
+      const result = whisperReducer(state, updateLastReadTimeAction(400))
+
+      const session = sessionOf(result)
+      expect(session.unreadLine?.time).toBe(150)
+      expect(session.lastReadTime).toBe(400)
+      expect(session.hasUnread).toBe(false)
+    })
+
+    test('drops an unseen frozen divider of a session not being viewed when dismissing it', () => {
+      const state = makeState({
+        unread: true,
+        lastReadTime: 100,
+        unreadLineTime: 150,
+        messages: [textMessage(300)],
+      })
+
+      const result = whisperReducer(state, updateLastReadTimeAction(400, true))
+
+      const session = sessionOf(result)
+      expect(session.unreadLine).toBeUndefined()
+      expect(session.hasUnread).toBe(false)
     })
 
     test('keeps the frozen divider when it is at or ahead of the incoming time', () => {
@@ -1795,12 +1826,43 @@ describe('client/whispers/whisper-reducer', () => {
       expect(sessionOf(whisperReducer(makeState(), activateSessionAction())).atBottom).toBe(false)
     })
 
-    test('consumes a divider the read position has passed when opening at the bottom', () => {
-      const state = makeState({ lastReadTime: 200, unreadLineTime: 100, atBottom: true })
+    test('consumes a seen divider the read position has passed when opening at the bottom', () => {
+      const state = makeState({
+        lastReadTime: 200,
+        unreadLineTime: 100,
+        unreadLineSeen: true,
+        atBottom: true,
+      })
 
       const result = whisperReducer(state, activateSessionAction())
 
       expect(sessionOf(result).unreadLine).toBeUndefined()
+    })
+
+    test('keeps an unseen divider the read position has passed when opening at the bottom', () => {
+      const state = makeState({ lastReadTime: 200, unreadLineTime: 100, atBottom: true })
+
+      const result = whisperReducer(state, activateSessionAction())
+
+      expect(sessionOf(result).unreadLine?.time).toBe(100)
+    })
+
+    test('a StrictMode cycle on an unread session leaves the divider in place', () => {
+      let result = whisperReducer(
+        makeState({
+          unread: true,
+          atBottom: true,
+          lastReadTime: 100,
+          messages: [textMessage(200)],
+        }),
+        activateSessionAction(),
+      )
+      result = whisperReducer(result, updateLastReadTimeAction(200))
+      result = whisperReducer(result, deactivateSessionAction())
+      result = whisperReducer(result, updateSessionAtBottomAction(true))
+      result = whisperReducer(result, activateSessionAction())
+
+      expect(sessionOf(result).unreadLine?.time).toBe(100)
     })
 
     test('keeps a divider the read position has passed when opening away from the bottom', () => {
@@ -1869,7 +1931,21 @@ describe('client/whispers/whisper-reducer', () => {
       expect(sessionOf(result).newerError).toBe(false)
     })
 
-    test('consumes a divider the read position has passed when left at the bottom', () => {
+    test('consumes a seen divider the read position has passed when left at the bottom', () => {
+      const state = makeState({
+        activated: true,
+        atBottom: true,
+        lastReadTime: 200,
+        unreadLineTime: 100,
+        unreadLineSeen: true,
+      })
+
+      const result = whisperReducer(state, deactivateSessionAction())
+
+      expect(sessionOf(result).unreadLine).toBeUndefined()
+    })
+
+    test('keeps an unseen divider the read position has passed through leaving and reopening at the bottom', () => {
       const state = makeState({
         activated: true,
         atBottom: true,
@@ -1877,9 +1953,13 @@ describe('client/whispers/whisper-reducer', () => {
         unreadLineTime: 100,
       })
 
-      const result = whisperReducer(state, deactivateSessionAction())
+      let result = whisperReducer(state, deactivateSessionAction())
+      expect(sessionOf(result).unreadLine?.time).toBe(100)
 
-      expect(sessionOf(result).unreadLine).toBeUndefined()
+      result = whisperReducer(result, updateSessionAtBottomAction(true))
+      result = whisperReducer(result, activateSessionAction())
+
+      expect(sessionOf(result).unreadLine?.time).toBe(100)
     })
 
     test('keeps a divider the read position has passed when left away from the bottom', () => {
