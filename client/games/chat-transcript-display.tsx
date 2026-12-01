@@ -180,17 +180,19 @@ function getDraftSenderName(
   )
 }
 
-function transcriptToText({
+export function transcriptToText({
   transcript,
   draftMessages,
   gameStartTime,
   usersById,
+  hideTimestamps = false,
   t,
 }: {
   transcript: ChatTranscript
   draftMessages: ReadonlyArray<ReadonlyDeep<GameDraftMessageJson>>
   gameStartTime: number
   usersById: ReadonlyMap<SbUserId, SbUser>
+  hideTimestamps?: boolean
   t: TFunction
 }): string {
   const gameText = transcript.lines
@@ -200,7 +202,7 @@ function transcriptToText({
         line.kind === 'chat'
           ? `${getScopeLabel(line.scope, t)} ${name}: ${line.text}`
           : getLeaveText(line.dropped, name, t)
-      return `[${formatFrame(line.frame)}] ${text}`
+      return hideTimestamps ? text : `[${formatFrame(line.frame)}] ${text}`
     })
     .join('\n')
   if (!draftMessages.length) {
@@ -210,10 +212,8 @@ function transcriptToText({
   const draftText = draftMessages
     .map(message => {
       const name = getDraftSenderName(message.userId, usersById, transcript.players, t)
-      return (
-        `[${formatDraftTime(message.sentAt, gameStartTime)}] ` +
-        `${getScopeLabel('team', t)} ${name}: ${message.text}`
-      )
+      const stamp = hideTimestamps ? '' : `[${formatDraftTime(message.sentAt, gameStartTime)}] `
+      return `${stamp}${getScopeLabel('team', t)} ${name}: ${message.text}`
     })
     .join('\n')
   return [
@@ -236,11 +236,14 @@ export function ChatTranscriptSection({
   replays,
   draftMessages,
   gameStartTime,
+  hideTimestamps = false,
 }: {
   config: ReadonlyDeep<GameConfig>
   replays: ReadonlyArray<ReadonlyDeep<GameReplayDebugInfo>>
   draftMessages: ReadonlyArray<ReadonlyDeep<GameDraftMessageJson>>
   gameStartTime: number
+  /** Hides every line's time stamp, on screen and in the copied text. */
+  hideTimestamps?: boolean
 }) {
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
@@ -281,7 +284,14 @@ export function ChatTranscriptSection({
   }
 
   const onCopy = (transcript: ChatTranscript) => {
-    const text = transcriptToText({ transcript, draftMessages, gameStartTime, usersById, t })
+    const text = transcriptToText({
+      transcript,
+      draftMessages,
+      gameStartTime,
+      usersById,
+      hideTimestamps,
+      t,
+    })
     navigator.clipboard.writeText(text).catch(err => {
       logger.error(`Error writing chat transcript to clipboard: ${getErrorStack(err)}`)
     })
@@ -345,6 +355,7 @@ export function ChatTranscriptSection({
                     key={i}
                     message={message}
                     gameStartTime={gameStartTime}
+                    hideTimestamp={hideTimestamps}
                     player={findPlayerByUserId(state.transcript.players, message.userId)}
                     senderName={getDraftSenderName(
                       message.userId,
@@ -364,6 +375,7 @@ export function ChatTranscriptSection({
                 <TranscriptLine
                   key={i}
                   line={line}
+                  hideTimestamp={hideTimestamps}
                   player={state.transcript.players.get(getLineSlot(line))}
                   playerName={getPlayerName(state.transcript.players, getLineSlot(line), t)}
                 />
@@ -392,8 +404,10 @@ function TranscriptLine({
   line,
   player,
   playerName,
+  hideTimestamp,
 }: {
   line: ChatTranscriptLine
+  hideTimestamp: boolean
   player?: ReplayChatPlayer
   playerName: string
 }) {
@@ -402,7 +416,11 @@ function TranscriptLine({
   if (line.kind === 'leave') {
     return (
       <Line>
-        <Timestamp>{formatFrame(line.frame)}</Timestamp>{' '}
+        {hideTimestamp ? null : (
+          <>
+            <Timestamp>{formatFrame(line.frame)}</Timestamp>{' '}
+          </>
+        )}
         <LeaveText>
           {line.dropped ? (
             <Trans t={t} i18nKey='gameDetails.chatTranscript.dropped'>
@@ -427,7 +445,11 @@ function TranscriptLine({
   const scopeLabel = getScopeLabel(line.scope, t)
   return (
     <Line>
-      <Timestamp>{formatFrame(line.frame)}</Timestamp>{' '}
+      {hideTimestamp ? null : (
+        <>
+          <Timestamp>{formatFrame(line.frame)}</Timestamp>{' '}
+        </>
+      )}
       {line.scope === 'unknown' ? (
         <Tooltip
           text={t(
@@ -452,9 +474,11 @@ function DraftLine({
   gameStartTime,
   player,
   senderName,
+  hideTimestamp,
 }: {
   message: ReadonlyDeep<GameDraftMessageJson>
   gameStartTime: number
+  hideTimestamp: boolean
   player?: ReplayChatPlayer
   senderName: string
 }) {
@@ -462,7 +486,11 @@ function DraftLine({
 
   return (
     <Line>
-      <Timestamp>{formatDraftTime(message.sentAt, gameStartTime)}</Timestamp>{' '}
+      {hideTimestamp ? null : (
+        <>
+          <Timestamp>{formatDraftTime(message.sentAt, gameStartTime)}</Timestamp>{' '}
+        </>
+      )}
       <Scope>{getScopeLabel('team', t)}</Scope>{' '}
       <PlayerName style={{ color: player?.color }}>{senderName}</PlayerName>: {message.text}
     </Line>

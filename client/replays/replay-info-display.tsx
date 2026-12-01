@@ -12,6 +12,7 @@ import { CommonDialogProps } from '../dialogs/common-dialog-props'
 import { DialogType } from '../dialogs/dialog-type'
 import { useOverflowingElement } from '../dom/overflowing-element'
 import { viewGame } from '../games/action-creators'
+import { useSpoilerFree } from '../games/spoiler-free'
 import { RaceIcon } from '../lobbies/race-icon'
 import { MapNoImage } from '../maps/map-image'
 import { ReduxMapThumbnail } from '../maps/map-thumbnail'
@@ -151,6 +152,7 @@ export interface ReplayInfoDisplayProps {
 export function ReplayInfoDisplay({ filePath, className }: ReplayInfoDisplayProps) {
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
+  const [spoilerFree] = useSpoilerFree()
   const [replayMetadata, setReplayMetadata] = useState<{
     headerData: ReplayHeader
     players: Player[]
@@ -304,11 +306,13 @@ export function ReplayInfoDisplay({ filePath, className }: ReplayInfoDisplayProp
                 </Trans>
               </ReplayInfoText>
             </Tooltip>
-            <ReplayInfoText>
-              <Trans t={t} i18nKey='replays.local.duration'>
-                Duration: {{ durationStr }}
-              </Trans>
-            </ReplayInfoText>
+            {spoilerFree ? null : (
+              <ReplayInfoText>
+                <Trans t={t} i18nKey='replays.local.duration'>
+                  Duration: {{ durationStr }}
+                </Trans>
+              </ReplayInfoText>
+            )}
           </TextInfoContainer>
         </ReplayInfoContainer>
         <PlayerListContainer>{playerListItems}</PlayerListContainer>

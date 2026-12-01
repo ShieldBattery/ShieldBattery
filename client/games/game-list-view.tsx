@@ -19,7 +19,6 @@ import { Popover, usePopoverController } from '../material/popover'
 import { useHistoryEntryKey, useLocationSearchParam } from '../navigation/router-hooks'
 import { createViewStateStore } from '../navigation/view-state-store'
 import { useVirtuosoScrollMemory } from '../navigation/virtuoso-scroll-memory'
-import { useUserLocalStorageValue } from '../react/state-hooks'
 import { useAppSelector } from '../redux-hooks'
 import { bodyLarge } from '../styles/typography'
 import { navigateToGameResults } from './action-creators'
@@ -43,6 +42,7 @@ import {
 import { GameListEntry } from './game-list-entry'
 import { GameRecordSidePanel } from './game-record-side-panel'
 import { SaveReplayMenuContent } from './save-replay-menu'
+import { useSpoilerFree } from './spoiler-free'
 import { GameListSearchPage, useGameListSearch } from './use-game-list-search'
 import { FilterMemorySurface, useRememberedFilters } from './use-remembered-filters'
 
@@ -253,7 +253,7 @@ export function GameListView({
 
   // Remembered per-user and shared across the replay library, games page, match history, and league
   // games: hides the game length and (where shown) the match result — both spoilers — from list rows.
-  const [spoilerFree, setSpoilerFree] = useUserLocalStorageValue('gamesSpoilerFree', false)
+  const [spoilerFree, setSpoilerFree] = useSpoilerFree()
 
   const { onContextMenu, contextMenuPopoverProps } = useContextMenu()
   const [saveMenuOpen, openSaveMenu, closeSaveMenu] = usePopoverController()

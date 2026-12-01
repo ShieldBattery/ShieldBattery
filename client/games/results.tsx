@@ -104,6 +104,7 @@ import { CommendIcon } from './commend-icon'
 import { commendBlockedText, GameFeedbackState, useGameRecordFeedback } from './game-feedback'
 import { GameFeedbackMenuProvider } from './game-feedback-menu'
 import { SaveReplayMenuContent } from './save-replay-menu'
+import { useSpoilerFree } from './spoiler-free'
 
 const Container = styled(CenteredContentContainer)`
   padding-block: 16px;
@@ -281,6 +282,21 @@ export function ConnectedGameResultsPage({
 
   const results = game?.results
 
+  const [spoilerFree] = useSpoilerFree()
+  // Keyed by game because this page instance is reused across game navigations, and a reveal must
+  // not carry over to another game. It lives only as long as the page visit.
+  const [revealedGameId, setRevealedGameId] = useState<string>()
+  const revealed = revealedGameId === gameId
+  const selfIsParticipant =
+    !!selfUser &&
+    !!game &&
+    game.config.teams.some(team => team.some(p => !p.isComputer && p.id === selfUser.id))
+  // The post-game page exists to show the viewer how their own game went.
+  const showsOutcomeAlways = isPostGame && selfIsParticipant
+  // Only finished games have an outcome to hide.
+  const canReveal = spoilerFree && !showsOutcomeAlways && !!game?.results && !game.canceledAt
+  const masked = canReveal && !revealed
+
   useEffect(() => {
     cancelLoadRef.current.abort()
     const abortController = new AbortController()
@@ -381,11 +397,7 @@ export function ConnectedGameResultsPage({
       return t('gameDetails.headlineCanceled', 'Game canceled')
     } else if (game && !game.results) {
       return t('gameDetails.headlineInProgress', 'In progress…')
-    } else if (
-      selfUser &&
-      game &&
-      game.config.teams.some(team => team.some(p => !p.isComputer && p.id === selfUser.id))
-    ) {
+    } else if (selfUser && game && selfIsParticipant && !masked) {
       const [, result] = game.results?.find(([id]) => id === selfUser.id) ?? []
       if (!result) {
         return ''
@@ -406,7 +418,7 @@ export function ConnectedGameResultsPage({
     }
 
     return t('gameDetails.headlineDefault', 'Results')
-  }, [game, t, selfUser])
+  }, [game, t, selfUser, selfIsParticipant, masked])
 
   // A link to a time past the end of the game has nothing to show there.
   const startTimestamp =
@@ -454,10 +466,6 @@ export function ConnectedGameResultsPage({
     statusText = t('gameDetails.statusLive', 'Live')
   }
 
-  const selfIsParticipant =
-    !!selfUser &&
-    !!game &&
-    game.config.teams.some(team => team.some(p => !p.isComputer && p.id === selfUser.id))
   const feedback = useGameRecordFeedback(gameId, game)
   const canReport = feedback.candidates.length > 0
   const openReportDialog = (initialReportedUserId?: SbUserId) => {
@@ -484,6 +492,7 @@ export function ConnectedGameResultsPage({
           isLoading={isLoading}
           feedback={feedback}
           onReport={openReportDialog}
+          masked={masked}
         />
       )
       break
@@ -646,7 +655,7 @@ export function ConnectedGameResultsPage({
               <HeaderInfoItem>
                 <HeaderInfoLabel>{t('gameDetails.infoDuration', 'Duration')}</HeaderInfoLabel>
                 <HeaderInfoValue>
-                  {game.gameLength ? getGameDurationString(game.gameLength) : '—'}
+                  {game.gameLength && !masked ? getGameDurationString(game.gameLength) : '—'}
                 </HeaderInfoValue>
               </HeaderInfoItem>
             </>
@@ -668,6 +677,17 @@ export function ConnectedGameResultsPage({
             <StatusChip $color='var(--theme-on-surface-variant)'>
               {t('gameDetails.statusReviewRequested', 'Review requested')}
             </StatusChip>
+          ) : null}
+          {canReveal ? (
+            <TextButton
+              label={
+                revealed
+                  ? t('gameDetails.buttonHideResults', 'Hide results')
+                  : t('gameDetails.buttonShowResults', 'Show results')
+              }
+              iconStart={revealed ? 'visibility_off' : 'visibility'}
+              onClick={() => setRevealedGameId(revealed ? undefined : gameId)}
+            />
           ) : null}
         </StatusRow>
       </HeaderArea>
@@ -932,6 +952,7 @@ function SummaryPage({
   isLoading,
   feedback,
   onReport,
+  masked,
 }: {
   gameId: string
   game?: ReadonlyDeep<GameRecordJson>
@@ -939,6 +960,8 @@ function SummaryPage({
   isLoading: boolean
   feedback: GameFeedbackState
   onReport: (userId: SbUserId) => void
+  /** Hides the outcome and everything derived from it. */
+  masked: boolean
 }) {
   const dispatch = useAppDispatch()
   const { t } = useTranslation()
@@ -1026,6 +1049,7 @@ function SummaryPage({
           result={result}
           raceAssigned={!game.canceledAt}
           mmrChange={!p.isComputer ? mmrChanges?.get(p.id) : undefined}
+          hideOutcome={masked}
         />
       )
     })
@@ -1071,9 +1095,10 @@ function SummaryPage({
           replays={debugInfo.replays ?? []}
           draftMessages={debugInfo.draftMessages ?? []}
           gameStartTime={game.startTime}
+          hideTimestamps={masked}
         />
       ) : null}
-      {hasDebugPermission && debugInfo ? (
+      {hasDebugPermission && debugInfo && !masked ? (
         <DebugInfoDisplay gameId={gameId} debugInfo={debugInfo} />
       ) : null}
     </SummaryRoot>
@@ -1234,6 +1259,8 @@ export interface PlayerResultProps {
   result?: ReconciledPlayerResult
   raceAssigned?: boolean
   mmrChange?: ReadonlyDeep<PublicMatchmakingRatingChangeJson>
+  /** Hides the player's result and rating change. */
+  hideOutcome?: boolean
 }
 
 export function PlayerResult({
@@ -1242,6 +1269,7 @@ export function PlayerResult({
   result,
   raceAssigned = true,
   mmrChange,
+  hideOutcome = false,
 }: PlayerResultProps) {
   const { t } = useTranslation()
   const { feedback, onReport } = useContext(ResultsFeedbackContext)
@@ -1288,14 +1316,16 @@ export function PlayerResult({
         <PlayerName>
           {config.isComputer ? t('game.playerName.computer', 'Computer') : (user?.name ?? '')}
         </PlayerName>
-        {mmrChange ? (
+        {mmrChange && !hideOutcome ? (
           <MmrChangeColumn>
             <StyledPointsChangeText change={mmrChange} />
           </MmrChangeColumn>
         ) : undefined}
-        <GameResultColumn>
-          <StyledGameResultText result={result?.result ?? 'unknown'} />
-        </GameResultColumn>
+        {hideOutcome ? null : (
+          <GameResultColumn>
+            <StyledGameResultText result={result?.result ?? 'unknown'} />
+          </GameResultColumn>
+        )}
       </PlayerResultContainer>
       {showFeedbackColumn ? (
         <FeedbackActions>
