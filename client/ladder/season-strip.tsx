@@ -198,8 +198,8 @@ const SegmentPart = styled.div`
 
 const FinalStretchTrack = styled(SegmentPart)`
   right: 0;
-  background-color: rgb(from var(--theme-amber) r g b / 0.08);
-  box-shadow: inset 0 0 0 1px rgb(from var(--theme-amber) r g b / 0.5);
+  background-color: rgb(from var(--color-blue80) r g b / 0.08);
+  box-shadow: inset 0 0 0 1px rgb(from var(--color-blue80) r g b / 0.5);
 `
 
 const ElapsedFill = styled(SegmentPart)`
@@ -208,7 +208,7 @@ const ElapsedFill = styled(SegmentPart)`
 `
 
 const FinalStretchFill = styled(SegmentPart)`
-  background-color: var(--theme-amber);
+  background-color: var(--color-blue80);
 `
 
 function BarSegmentView({ segment }: { segment: BarSegment }) {
