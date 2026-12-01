@@ -104,7 +104,7 @@ import { CommendIcon } from './commend-icon'
 import { commendBlockedText, GameFeedbackState, useGameRecordFeedback } from './game-feedback'
 import { GameFeedbackMenuProvider } from './game-feedback-menu'
 import { SaveReplayMenuContent } from './save-replay-menu'
-import { useSpoilerFree } from './spoiler-free'
+import { SpoilerFreeChip, useSpoilerFree } from './spoiler-free'
 
 const Container = styled(CenteredContentContainer)`
   padding-block: 16px;
@@ -126,6 +126,12 @@ const ButtonBar = styled.div`
   & > * + * {
     margin-left: 8px;
   }
+`
+
+// The chip is shorter than the buttons beside it, so it centers itself in the bar rather than
+// sitting at the top.
+const SpoilerFreeChipSlot = styled.div`
+  align-self: center;
 `
 
 const ButtonSpacer = styled.div`
@@ -282,20 +288,15 @@ export function ConnectedGameResultsPage({
 
   const results = game?.results
 
-  const [spoilerFree] = useSpoilerFree()
-  // Keyed by game because this page instance is reused across game navigations, and a reveal must
-  // not carry over to another game. It lives only as long as the page visit.
-  const [revealedGameId, setRevealedGameId] = useState<string>()
-  const revealed = revealedGameId === gameId
+  const [spoilerFree, setSpoilerFree] = useSpoilerFree()
   const selfIsParticipant =
     !!selfUser &&
     !!game &&
     game.config.teams.some(team => team.some(p => !p.isComputer && p.id === selfUser.id))
   // The post-game page exists to show the viewer how their own game went.
   const showsOutcomeAlways = isPostGame && selfIsParticipant
-  // Only finished games have an outcome to hide.
-  const canReveal = spoilerFree && !showsOutcomeAlways && !!game?.results && !game.canceledAt
-  const masked = canReveal && !revealed
+  // Canceled and in-progress games have no outcome, so there is nothing to hide on their pages.
+  const masked = spoilerFree && !showsOutcomeAlways && !!game?.results && !game.canceledAt
 
   useEffect(() => {
     cancelLoadRef.current.abort()
@@ -772,17 +773,6 @@ export function ConnectedGameResultsPage({
             }}
           />
         ) : null}
-        {canReveal ? (
-          <OutlinedButton
-            label={
-              revealed
-                ? t('gameDetails.buttonHideResults', 'Hide results')
-                : t('gameDetails.buttonShowResults', 'Show results')
-            }
-            iconStart={revealed ? 'visibility_off' : 'visibility'}
-            onClick={() => setRevealedGameId(revealed ? undefined : gameId)}
-          />
-        ) : null}
         {canReport ? (
           <OutlinedButton
             label={t('gameDetails.buttonReport', 'Report')}
@@ -799,6 +789,11 @@ export function ConnectedGameResultsPage({
           />
         ) : null}
         <ButtonSpacer />
+        {showsOutcomeAlways ? null : (
+          <SpoilerFreeChipSlot>
+            <SpoilerFreeChip spoilerFree={spoilerFree} setSpoilerFree={setSpoilerFree} />
+          </SpoilerFreeChipSlot>
+        )}
         {canManageGameReports && isReviewPending ? (
           <TextButton
             label={t('gameDetails.buttonDismissReviewRequest', 'Dismiss request')}
