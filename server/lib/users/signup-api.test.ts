@@ -8,6 +8,7 @@ import { DbClient } from '../db'
 import { SessionReleaseCatalog } from '../netcode-v2/session-release-catalog'
 import { Clock } from '../time/clock'
 import { isUserBanned } from './ban-models'
+import { isEmailBanned } from './email-bans'
 import { SignupProofService, VerifiedSignupRequest } from './signup-proof-service'
 import { UserApi } from './user-api'
 import { convertUserApiErrors, UserApiError } from './user-api-errors'
@@ -21,6 +22,7 @@ vi.mock('./user-identifier-cleanup', () => ({ UserIdentifierCleanupJob: class {}
 vi.mock('./user-ips-cleanup', () => ({ UserIpsCleanupJob: class {} }))
 vi.mock('./user-model', () => ({ createUser: vi.fn() }))
 vi.mock('./ban-models', () => ({ isUserBanned: vi.fn() }))
+vi.mock('./email-bans', () => ({ isEmailBanned: vi.fn() }))
 vi.mock('./email-verification-models', () => ({ addEmailVerificationCode: vi.fn() }))
 vi.mock('./random-code', () => ({ genRandomCode: async () => 'verification-code' }))
 vi.mock('../session/jwt-session-middleware', () => ({ getJwt: async () => 'token' }))
@@ -100,6 +102,7 @@ beforeEach(() => {
   }
   asMockedFunction(createUser).mockResolvedValue({ user, permissions: {}, reused: true } as any)
   asMockedFunction(isUserBanned).mockResolvedValue(false)
+  asMockedFunction(isEmailBanned).mockResolvedValue(false)
   asMockedFunction(got.post).mockReturnValue({ json: async () => ({ allowed: true }) } as any)
 })
 
@@ -170,6 +173,17 @@ test('an unsupported machine never reaches account creation or preflight checks'
     status: 403,
     payload: { code: UserErrorCode.UnsupportedMachine },
   })
+})
+
+test('a banned email address cannot sign up', async () => {
+  asMockedFunction(isEmailBanned).mockResolvedValue(true)
+  await expect(convertUserApiErrors(ctx, () => api.createUser(ctx))).rejects.toMatchObject({
+    status: 403,
+    payload: { code: UserErrorCode.EmailBanned },
+  })
+  expect(isEmailBanned).toHaveBeenCalledWith('example@example.org')
+  expect(createUser).not.toHaveBeenCalled()
+  expect(ctx.beginSession).not.toHaveBeenCalled()
 })
 
 test('a rejected proof never reaches account creation or preflight checks', async () => {

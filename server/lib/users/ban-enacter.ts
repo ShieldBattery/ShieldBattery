@@ -26,6 +26,7 @@ import {
   recordBanRequestBans,
 } from './ban-request-models'
 import { MIN_IDENTIFIER_MATCHES } from './client-ids'
+import { banVerifiedEmails, liftEmailBans } from './email-bans'
 import { IDENTIFIER_MODERATION_LOCK } from './identifier-locks'
 import {
   banAllIdentifiers,
@@ -57,7 +58,8 @@ export class BanEnacter {
 
   /**
    * Carries out banning a user, doing all the necessary session manipulation + marking to prevent
-   * ban evasion.
+   * ban evasion. The machine identifiers and verified email addresses of every banned account are
+   * banned for the same period.
    */
   async enactBan({
     targetId,
@@ -97,6 +99,7 @@ export class BanEnacter {
         client,
       )
       await banAllIdentifiers({ users, bannedUntil: endTime }, client)
+      await banVerifiedEmails({ users, bannedUntil: endTime }, client)
 
       return { users, banEntries }
     })
@@ -142,10 +145,9 @@ export class BanEnacter {
       await lockIdentifierModeration(client)
       const activeBan = await getActiveUserBan(userId, client)
       if (!activeBan) return false
-      await banAllIdentifiers(
-        { users: [userId], timeBanned: activeBan.startTime, bannedUntil: activeBan.endTime },
-        client,
-      )
+      const banTimes = { timeBanned: activeBan.startTime, bannedUntil: activeBan.endTime }
+      await banAllIdentifiers({ users: [userId], ...banTimes }, client)
+      await banVerifiedEmails({ users: [userId], ...banTimes }, client)
       return true
     })
   }
@@ -211,6 +213,7 @@ export class BanEnacter {
       const targetBan = bans.find(ban => ban.userId === request.targetId)
       if (!targetBan) throw new Error('Missing target ban')
       await banAllIdentifiers({ users, bannedUntil: request.endTime }, client)
+      await banVerifiedEmails({ users, bannedUntil: request.endTime }, client)
       await recordBanRequestBans(
         request.requestId,
         targetBan.id,
@@ -279,7 +282,7 @@ export class BanEnacter {
    * Lifts a user's ban. Mirrors `enactBan`: the accounts connected to the target by shared
    * identifiers are unbanned alongside it (their bans were applied as a group), and every
    * identifier ban covering any of those accounts' identifiers is expired so nobody in the group is
-   * flagged for ban evasion on their next login.
+   * flagged for ban evasion on their next login. Bans on the addresses they verified are expired too.
    */
   async enactUnban({
     targetId,
@@ -304,6 +307,7 @@ export class BanEnacter {
 
       const liftedBans = await liftUserBans({ users, unbannedBy, reason, now }, client)
       const liftedIdentifierBans = await liftIdentifierBans({ users, now }, client)
+      await liftEmailBans({ users, now }, client)
 
       return { liftedBans, liftedIdentifierBans }
     })

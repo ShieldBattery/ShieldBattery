@@ -124,6 +124,7 @@
     "emailVerification": {
       "codeLabel": "Verification code",
       "codeRequired": "Enter your verification code",
+      "emailBanned": "This email address can't be used. Try a different one.",
       "explanation": "Your email address has not been verified. Verifying your email helps us keep your account secure and allows us to assist you if you forget your login information.",
       "instructions": "Enter the verification code sent to <2>{{email}}</2>.",
       "resend": "Resend email",
@@ -225,6 +226,7 @@
       "clientUpdateRequired": "A newer version of ShieldBattery is available. Please update it and try again.",
       "clientVerificationFailed": "This copy of ShieldBattery couldn't be verified. Please download the latest version from <2>our website</2> and reinstall it.",
       "defaultError": "An error occurred: {{status}} {{statusText}}",
+      "emailBanned": "This email address can't be used. Try a different one.",
       "genericError": "An error occurred: {{errorMessage}}",
       "invalidCode": "The provided code is invalid. It may have expired.",
       "invalidCredentials": "Incorrect username or password",

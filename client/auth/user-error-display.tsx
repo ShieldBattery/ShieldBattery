@@ -110,6 +110,15 @@ function UserError({ error }: { error: FetchError }) {
           )}
         </span>
       )
+    case UserErrorCode.EmailBanned:
+      return (
+        <span>
+          {t(
+            'auth.userErrorDisplay.emailBanned',
+            "This email address can't be used. Try a different one.",
+          )}
+        </span>
+      )
     case UserErrorCode.UsernameTakenOrRestricted:
       return (
         <span>{t('auth.userErrorDisplay.usernameTaken', 'The username is not available.')}</span>

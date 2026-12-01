@@ -61,6 +61,7 @@ export enum UserErrorCode {
   SessionExpired = 'sessionExpired',
   UsernameTakenOrRestricted = 'usernameTaken',
   MachineBanned = 'machineBanned',
+  EmailBanned = 'emailBanned',
   TooManyAccounts = 'tooManyAccounts',
   ClientSetupRequired = 'clientSetupRequired',
   ClientVerificationFailed = 'clientVerificationFailed',

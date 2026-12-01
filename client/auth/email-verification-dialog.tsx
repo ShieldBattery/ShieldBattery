@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import styled from 'styled-components'
+import { UserErrorCode } from '../../common/users/user-network'
 import { CommonDialogProps } from '../dialogs/common-dialog-props'
 import { useForm, useFormCallbacks } from '../forms/form-hook'
 import { composeValidators, required } from '../forms/validators'
@@ -8,6 +9,7 @@ import { TransInterpolation } from '../i18n/i18next'
 import { TextButton } from '../material/button'
 import { Dialog } from '../material/dialog'
 import { TextField } from '../material/text-field'
+import { isFetchError } from '../network/fetch-errors'
 import { useAppDispatch } from '../redux-hooks'
 import { bodyLarge, BodyLarge, bodyMedium, titleMedium } from '../styles/typography'
 import { sendVerificationEmail, verifyEmail } from './action-creators'
@@ -178,10 +180,15 @@ export function EmailVerificationDialog({
       </Instructions>
       {submitError ? (
         <ErrorText data-testid='submit-error'>
-          {t(
-            'auth.emailVerification.submitError',
-            'There was a problem verifying your email. Please try again later.',
-          )}
+          {isFetchError(submitError) && submitError.code === UserErrorCode.EmailBanned
+            ? t(
+                'auth.emailVerification.emailBanned',
+                "This email address can't be used. Try a different one.",
+              )
+            : t(
+                'auth.emailVerification.submitError',
+                'There was a problem verifying your email. Please try again later.',
+              )}
         </ErrorText>
       ) : null}
       <form onSubmit={submit}>

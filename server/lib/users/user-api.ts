@@ -144,6 +144,7 @@ import { BanEnacter } from './ban-enacter'
 import { isUserBanned, retrieveBanHistory } from './ban-models'
 import { joiClientIdentifiers } from './client-ids'
 import { MAX_ENCODED_BODY_LENGTH } from './client-proof'
+import { isEmailBanned } from './email-bans'
 import { addEmailVerificationCode, getEmailVerificationsCount } from './email-verification-models'
 import { PasswordResetCleanupJob } from './password-reset-cleanup'
 import { addPasswordResetCode, usePasswordResetCode } from './password-reset-model'
@@ -184,6 +185,8 @@ const MAX_ACCOUNTS_PER_MACHINE = isDev ? Number.MAX_SAFE_INTEGER : 5
 
 // Env var that lets us turn throttling off for testing
 const THROTTLING_DISABLED = Boolean(process.env.SB_DISABLE_THROTTLING ?? false)
+
+const EMAIL_BANNED_MESSAGE = 'This email address cannot be used'
 
 const accountCreationThrottle = createThrottle('accountcreation', {
   rate: 1,
@@ -411,6 +414,10 @@ export class UserApi {
             'This machine is banned from creating new accounts',
           )
         }
+      }
+
+      if (await isEmailBanned(email)) {
+        throw new UserApiError(UserErrorCode.EmailBanned, EMAIL_BANNED_MESSAGE)
       }
 
       let useSignupCode = false
@@ -1131,6 +1138,9 @@ export class UserApi {
     if (!user) {
       throw new httpErrors.BadRequest('User not found')
     }
+    if (await isEmailBanned(user.email)) {
+      throw new UserApiError(UserErrorCode.EmailBanned, EMAIL_BANNED_MESSAGE)
+    }
 
     const emailVerificationsCount = await getEmailVerificationsCount({
       id: user.id,
@@ -1170,6 +1180,9 @@ export class UserApi {
     const user = await findSelfById(params.id)
     if (!user) {
       throw new UserApiError(UserErrorCode.NotFound, 'user not found')
+    }
+    if (await isEmailBanned(user.email)) {
+      throw new UserApiError(UserErrorCode.EmailBanned, EMAIL_BANNED_MESSAGE)
     }
 
     const emailVerified = await this.userService.verifyEmail({

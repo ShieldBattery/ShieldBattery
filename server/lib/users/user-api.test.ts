@@ -3,9 +3,12 @@ import { USERNAME_MAXLENGTH } from '../../../common/constants'
 import { asMockedFunction } from '../../../common/testing/mocks'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import { SEARCH_USERS_LIMIT, UserErrorCode } from '../../../common/users/user-network'
+import { sendMailTemplate } from '../mail/mailer'
+import { isEmailBanned } from './email-bans'
+import { addEmailVerificationCode } from './email-verification-models'
 import { UserApi } from './user-api'
 import { convertUserApiErrors } from './user-api-errors'
-import { findUserByName, findUsersByNamePrefix } from './user-model'
+import { findSelfById, findUserByName, findUsersByNamePrefix } from './user-model'
 
 // The real module hashes `SB_CANONICAL_HOST` at import time, which isn't set outside a running
 // server process and would otherwise crash merely importing `UserApi`.
@@ -20,8 +23,15 @@ vi.mock('./user-ips-cleanup', () => ({ UserIpsCleanupJob: class {} }))
 
 vi.mock('./user-model', async importOriginal => ({
   ...(await importOriginal<typeof import('./user-model')>()),
+  findSelfById: vi.fn(),
   findUserByName: vi.fn(),
   findUsersByNamePrefix: vi.fn(),
+}))
+
+vi.mock('./email-bans', () => ({ isEmailBanned: vi.fn() }))
+vi.mock('./email-verification-models', () => ({
+  addEmailVerificationCode: vi.fn(),
+  getEmailVerificationsCount: vi.fn(async () => 0),
 }))
 
 const findUserByNameMock = asMockedFunction(findUserByName)
@@ -130,5 +140,75 @@ describe('users/user-api/UserApi#searchUsers', () => {
       'a'.repeat(USERNAME_MAXLENGTH),
       SEARCH_USERS_LIMIT,
     )
+  })
+})
+
+describe('users/user-api/UserApi email verification', () => {
+  const userId = makeSbUserId(7)
+  const verifyEmail = vi.fn()
+  const publish = vi.fn()
+
+  function makeVerificationApi(): UserApi {
+    return new UserApi(
+      { publish } as any,
+      {} as any,
+      {} as any,
+      { verifyEmail } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    )
+  }
+
+  function makeCtx(body?: unknown): any {
+    return {
+      params: { id: userId },
+      request: { body },
+      session: { user: { id: userId } },
+      ip: '127.0.0.1',
+    }
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    asMockedFunction(findSelfById).mockResolvedValue({
+      id: userId,
+      email: 'banned@example.org',
+      loginName: 'banned',
+    } as any)
+    asMockedFunction(isEmailBanned).mockResolvedValue(true)
+    verifyEmail.mockResolvedValue(true)
+  })
+
+  test('a banned address cannot be verified, and its code is left unused', async () => {
+    const ctx = makeCtx({ code: 'ABCDE-FGHIJ' })
+    await expect(
+      convertUserApiErrors(ctx, () => makeVerificationApi().verifyEmail(ctx)),
+    ).rejects.toMatchObject({ status: 403, payload: { code: UserErrorCode.EmailBanned } })
+    expect(isEmailBanned).toHaveBeenCalledWith('banned@example.org')
+    expect(verifyEmail).not.toHaveBeenCalled()
+    expect(publish).not.toHaveBeenCalled()
+  })
+
+  test('an address that is not banned can be verified', async () => {
+    asMockedFunction(isEmailBanned).mockResolvedValue(false)
+    const ctx = makeCtx({ code: 'ABCDE-FGHIJ' })
+    await makeVerificationApi().verifyEmail(ctx)
+    expect(verifyEmail).toHaveBeenCalledWith({ userId, code: 'ABCDE-FGHIJ' })
+    expect(ctx.status).toBe(204)
+  })
+
+  test('no verification email is sent to a banned address', async () => {
+    const ctx = makeCtx()
+    await expect(
+      convertUserApiErrors(ctx, () => makeVerificationApi().resendVerificationEmail(ctx)),
+    ).rejects.toMatchObject({ status: 403, payload: { code: UserErrorCode.EmailBanned } })
+    expect(addEmailVerificationCode).not.toHaveBeenCalled()
+    expect(sendMailTemplate).not.toHaveBeenCalled()
   })
 })

@@ -10,7 +10,7 @@ import { Redis } from '../redis/redis'
 import { DeletedSessionRegistry } from '../session/deleted-sessions'
 import { UserSocketsManager } from '../websockets/socket-groups'
 import { BanEnacter } from './ban-enacter'
-import { banUsers, getActiveUserBan, lockActiveBanUsers } from './ban-models'
+import { banUsers, getActiveUserBan, liftUserBans, lockActiveBanUsers } from './ban-models'
 import {
   BanRequestConflict,
   BanRequestReceipt,
@@ -18,10 +18,12 @@ import {
   lockBanRequest,
   recordBanRequestBans,
 } from './ban-request-models'
+import { banVerifiedEmails, liftEmailBans } from './email-bans'
 import {
   banAllIdentifiers,
   countBannedUserIdentifiers,
   findConnectedUsers,
+  liftIdentifierBans,
 } from './user-identifiers'
 import { findUserById } from './user-model'
 
@@ -43,6 +45,7 @@ vi.mock('./user-identifiers', () => ({
   findConnectedUsers: vi.fn(),
   liftIdentifierBans: vi.fn(),
 }))
+vi.mock('./email-bans', () => ({ banVerifiedEmails: vi.fn(), liftEmailBans: vi.fn() }))
 vi.mock('./user-model', () => ({ findUserById: vi.fn() }))
 vi.mock('./client-ids', () => ({ MIN_IDENTIFIER_MATCHES: 4 }))
 vi.mock('../games/game-models', () => ({
@@ -116,6 +119,10 @@ describe('ban request cleanup', () => {
   test('persists bans and identifiers before clearing sessions and completing the receipt', async () => {
     expect(await service.enactBanRequest(REQUEST)).toBe('target-ban')
     expect(banAllIdentifiers).toHaveBeenCalledWith(
+      { users: [CONNECTED, TARGET], bannedUntil: REQUEST.endTime },
+      dbClient,
+    )
+    expect(banVerifiedEmails).toHaveBeenCalledWith(
       { users: [CONNECTED, TARGET], bannedUntil: REQUEST.endTime },
       dbClient,
     )
@@ -231,6 +238,7 @@ describe('ban request cleanup', () => {
     expect(transact).toHaveBeenCalledOnce()
     expect(banUsers).not.toHaveBeenCalled()
     expect(banAllIdentifiers).not.toHaveBeenCalled()
+    expect(banVerifiedEmails).not.toHaveBeenCalled()
     expect(recordBanRequestBans).not.toHaveBeenCalled()
     expect(completeBanRequest).not.toHaveBeenCalled()
     expect(sMembers).not.toHaveBeenCalled()
@@ -333,6 +341,40 @@ describe('ban request cleanup', () => {
     expect(closeAll).toHaveBeenCalledTimes(2)
   })
 
+  test('ordinary bans also ban the verified emails of every banned account', async () => {
+    await service.enactBan({ ...REQUEST, source: BanSource.Admin })
+    expect(banAllIdentifiers).toHaveBeenCalledWith(
+      { users: [CONNECTED, TARGET], bannedUntil: REQUEST.endTime },
+      dbClient,
+    )
+    expect(banVerifiedEmails).toHaveBeenCalledWith(
+      { users: [CONNECTED, TARGET], bannedUntil: REQUEST.endTime },
+      dbClient,
+    )
+  })
+
+  test('identifier bans also ban the verified emails of every banned account', async () => {
+    await service.enactIdentifierBanRequest(REQUEST)
+    expect(banVerifiedEmails).toHaveBeenCalledWith(
+      { users: [CONNECTED, TARGET], bannedUntil: REQUEST.endTime },
+      dbClient,
+    )
+  })
+
+  test('unbanning lifts email bans for the same accounts and time as identifier bans', async () => {
+    asMockedFunction(liftUserBans).mockResolvedValue([])
+    asMockedFunction(liftIdentifierBans).mockResolvedValue(3)
+    asMockedFunction(liftEmailBans).mockResolvedValue(1)
+    expect(await service.enactUnban({ targetId: TARGET })).toEqual({
+      liftedBans: [],
+      liftedIdentifierBans: 3,
+    })
+    const [identifierArgs, identifierClient] = asMockedFunction(liftIdentifierBans).mock.calls[0]
+    expect(identifierArgs.users).toEqual([CONNECTED, TARGET])
+    expect(liftEmailBans).toHaveBeenCalledExactlyOnceWith(identifierArgs, identifierClient)
+    expect(identifierClient).toBe(dbClient)
+  })
+
   test('identifier requests check live matches before applying a ban', async () => {
     asMockedFunction(countBannedUserIdentifiers).mockResolvedValue([3, REQUEST.endTime])
     expect(await service.enactIdentifierBanRequest(REQUEST)).toEqual({ status: 'notNeeded' })
@@ -410,6 +452,14 @@ describe('ban request cleanup', () => {
       },
       dbClient,
     )
+    expect(banVerifiedEmails).toHaveBeenCalledWith(
+      {
+        users: [TARGET],
+        timeBanned: startTime,
+        bannedUntil: REQUEST.endTime,
+      },
+      dbClient,
+    )
     expect(banUsers).not.toHaveBeenCalled()
     expect(closeAll).not.toHaveBeenCalled()
   })
@@ -418,6 +468,7 @@ describe('ban request cleanup', () => {
     asMockedFunction(getActiveUserBan).mockResolvedValue(undefined)
     expect(await service.mirrorActiveBanIdentifiers(TARGET)).toBe(false)
     expect(banAllIdentifiers).not.toHaveBeenCalled()
+    expect(banVerifiedEmails).not.toHaveBeenCalled()
     expect(banUsers).not.toHaveBeenCalled()
   })
 })
