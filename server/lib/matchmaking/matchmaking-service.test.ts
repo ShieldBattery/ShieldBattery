@@ -53,6 +53,22 @@ vi.mock('../db', async () => ({
   withDbClient: vi.fn(async (fn: (client: any) => Promise<any>) => await fn({})),
 }))
 
+// Splitting a pre-race-ratings mode rating runs in its own transaction; the mode ratings these tests
+// queue with are treated as already split.
+vi.mock('./ensure-race-ratings', () => ({
+  needsRaceRatingsFromHistory: vi.fn().mockReturnValue(false),
+  createRaceRatingsFromHistory: vi.fn(),
+}))
+
+vi.mock('./race-rating-models', async importOriginal => ({
+  ...(await importOriginal<typeof import('./race-rating-models')>()),
+  getRaceRatings: vi.fn().mockResolvedValue([]),
+  getRaceRatingsForUser: vi.fn().mockResolvedValue(new Map()),
+  getRaceHistory: vi.fn().mockResolvedValue(new Map()),
+  upsertRaceRatings: vi.fn().mockResolvedValue(undefined),
+  copyRaceRatings: vi.fn().mockResolvedValue(undefined),
+}))
+
 vi.mock('./matchmaking-map-pools-models', async () => ({
   ...(await vi.importActual<any>('./matchmaking-map-pools-models')),
   getCurrentMapPool: vi.fn(),

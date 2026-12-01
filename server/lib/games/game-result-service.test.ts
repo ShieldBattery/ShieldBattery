@@ -107,6 +107,15 @@ vi.mock('../matchmaking/models', async () => {
   }
 })
 
+vi.mock('../matchmaking/race-rating-models', async importOriginal => ({
+  ...(await importOriginal<typeof import('../matchmaking/race-rating-models')>()),
+  getRaceRatings: vi.fn().mockResolvedValue([]),
+  getRaceRatingsForUser: vi.fn().mockResolvedValue(new Map()),
+  getRaceHistory: vi.fn().mockResolvedValue(new Map()),
+  upsertRaceRatings: vi.fn().mockResolvedValue(undefined),
+  copyRaceRatings: vi.fn().mockResolvedValue(undefined),
+}))
+
 vi.mock('../leagues/league-models', async () => {
   const actual = await vi.importActual<typeof import('../leagues/league-models')>(
     '../leagues/league-models',

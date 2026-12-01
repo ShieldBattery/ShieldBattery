@@ -834,10 +834,19 @@ export interface PublicMatchmakingRatingChange {
    */
   changeDate: Date
   outcome: MatchmakingResult
-  /** The player's rating after this game. If the user is in placement matches, this will be 0. */
+  /**
+   * The player's rating after this game, for the race they played in race-rated modes. If the user
+   * is in placement matches, this will be 0.
+   */
   rating: number
   /** The delta between the user's old rating and their new rating. */
   ratingChange: number
+  /**
+   * The rating the player is shown with after this game: in race-rated modes their anchor race's
+   * rating, which may not be the race they played. Otherwise the same as `rating`. If the user is in
+   * placement matches, this will be 0.
+   */
+  displayRating?: number
   /** The player's ranked points after this game. */
   points: number
   /** The delta between the user's old points and their new points. */
@@ -890,6 +899,7 @@ export function toPublicMatchmakingRatingChangeJson(
     outcome: input.outcome,
     rating: inPlacements ? 0 : input.rating,
     ratingChange: inPlacements ? 0 : input.ratingChange,
+    displayRating: inPlacements ? 0 : (input.displayRating ?? input.rating),
     points: input.points,
     pointsChange: input.pointsChange,
     bonusUsed: input.bonusUsed,

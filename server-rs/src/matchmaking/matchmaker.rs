@@ -9,6 +9,7 @@ use itertools::Itertools;
 use rand::{RngExt, seq::SliceRandom};
 use strum::IntoEnumIterator;
 
+use crate::games::Race;
 use crate::matchmaking::MatchmakingType;
 use crate::matchmaking::backbone::BackboneRttTable;
 use crate::matchmaking::config::{MatchmakerConfig, ModeConfig};
@@ -87,6 +88,20 @@ pub struct PlayerModeRating {
     pub rating: f32,
     /// Glicko-2 σ (uncertainty). None treated as 0 (fully certain).
     pub uncertainty: Option<f32>,
+    /// The race the player queued as. Used with `alternate` to work out the races a 1v1 mirror would
+    /// actually be played with.
+    pub race: Option<Race>,
+    /// The race the player switches to in a 1v1 mirror, with its rating, if they've asked to.
+    pub alternate: Option<AlternateRaceRating>,
+}
+
+/// A player's alternate race in a mode and their rating on it.
+#[derive(Debug, Copy, Clone, PartialEq)]
+pub struct AlternateRaceRating {
+    pub race: Race,
+    pub rating: f32,
+    /// Glicko-2 σ (uncertainty). None treated as 0 (fully certain).
+    pub uncertainty: Option<f32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -133,6 +148,47 @@ pub struct RecentOpponent {
 fn effective_rating(player: &Player, mode: MatchmakingType, uncertainty_k: f32) -> f32 {
     let mode_rating = player.ratings.get(&mode).copied().unwrap_or_default();
     mode_rating.rating - uncertainty_k * mode_rating.uncertainty.unwrap_or(0.0)
+}
+
+/// The conservative skill estimate (see [`effective_rating`]) for the player's alternate race in
+/// `mode`, if they've asked to switch to one in a mirror.
+fn alternate_effective_rating(
+    player: &Player,
+    mode: MatchmakingType,
+    uncertainty_k: f32,
+) -> Option<f32> {
+    let alternate = player.ratings.get(&mode)?.alternate?;
+    Some(alternate.rating - uncertainty_k * alternate.uncertainty.unwrap_or(0.0))
+}
+
+/// Works out the effective ratings a 1v1 pairing would actually be played at. In a mirror (both
+/// players queued as the same race, other than Random), a player who asked to switch plays their
+/// alternate race; if both asked, one of them switches, and the switch that leaves the ratings
+/// closer is chosen. Returns the two effective ratings and the id of the player who switches, if
+/// any.
+fn resolve_1v1_races(a: &PreparedPlayer<'_>, b: &PreparedPlayer<'_>) -> ([f32; 2], Option<usize>) {
+    let is_mirror = a.race.is_some() && a.race == b.race && a.race != Some(Race::Random);
+    let unchanged = ([a.effective_rating, b.effective_rating], None);
+    if !is_mirror {
+        return unchanged;
+    }
+
+    let a_id = a.entry.player.id;
+    let b_id = b.entry.player.id;
+    match (a.alternate_effective_rating, b.alternate_effective_rating) {
+        (Some(a_alternate), Some(b_alternate)) => {
+            let a_switches = (a_alternate - b.effective_rating).abs();
+            let b_switches = (a.effective_rating - b_alternate).abs();
+            if a_switches <= b_switches {
+                ([a_alternate, b.effective_rating], Some(a_id))
+            } else {
+                ([a.effective_rating, b_alternate], Some(b_id))
+            }
+        }
+        (Some(a_alternate), None) => ([a_alternate, b.effective_rating], Some(a_id)),
+        (None, Some(b_alternate)) => ([a.effective_rating, b_alternate], Some(b_id)),
+        (None, None) => unchanged,
+    }
 }
 
 /// Converts an estimated one-way latency (ms) into the number of turn-rate "steps" it costs — the
@@ -226,6 +282,8 @@ pub struct Match {
     /// Seconds of rematch penalty subtracted from `quality` (see [`rematch_penalty`]); 0 when no
     /// opposing players have played each other recently.
     pub rematch_penalty: f32,
+    /// In a 1v1 mirror, the player who plays their alternate race (see [`resolve_1v1_races`]).
+    pub alternate_race_player: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -283,6 +341,11 @@ struct PreparedPlayer<'a> {
     selected_index: usize,
     entry: &'a QueueEntry,
     effective_rating: f32,
+    /// The race the player queued as in this mode, if known.
+    race: Option<Race>,
+    /// The effective rating of the player's alternate race in this mode, if they've asked to switch
+    /// to one in a mirror.
+    alternate_effective_rating: Option<f32>,
     /// This player's [`RatingDistribution::variance_multiplier`]; a roster uses its players' max.
     rating_variance_multiplier: f32,
     /// This player's [`rematch_scale`]; a pair of opponents uses the smaller of their two scales.
@@ -569,22 +632,24 @@ impl TeamIds {
 /// spread ratings wins about as often as an even team with the same average (slightly less, if
 /// anything). The mean is also what the rating update uses for the opposing team, so the matchmaker
 /// and the rating system agree on which team is favored.
-fn team_rating_for_indices(entries: &[&PreparedPlayer<'_>], indices: &[usize]) -> f32 {
-    let sum = indices
-        .iter()
-        .map(|&index| entries[index].effective_rating)
-        .sum::<f32>();
+fn team_rating_for_indices(ratings: &[f32], indices: &[usize]) -> f32 {
+    let sum = indices.iter().map(|&index| ratings[index]).sum::<f32>();
     sum / indices.len() as f32
 }
 
-fn best_team_partition(entries: &[&PreparedPlayer<'_>]) -> (TeamIds, TeamIds, f32, f32) {
+/// Splits a roster into the two most evenly rated teams. `ratings` holds each entry's effective
+/// rating, by index.
+fn best_team_partition(
+    entries: &[&PreparedPlayer<'_>],
+    ratings: &[f32],
+) -> (TeamIds, TeamIds, f32, f32) {
     let team_size = entries.len() / 2;
     if team_size == 1 {
         return (
             TeamIds::from_indices(entries, &[0]),
             TeamIds::from_indices(entries, &[1]),
-            entries[0].effective_rating,
-            entries[1].effective_rating,
+            ratings[0],
+            ratings[1],
         );
     }
 
@@ -599,8 +664,8 @@ fn best_team_partition(entries: &[&PreparedPlayer<'_>]) -> (TeamIds, TeamIds, f3
             }
         }
         let team_b_indices = &team_b_indices[..team_b_len];
-        let rating_a = team_rating_for_indices(entries, team_a_indices);
-        let rating_b = team_rating_for_indices(entries, team_b_indices);
+        let rating_a = team_rating_for_indices(ratings, team_a_indices);
+        let rating_b = team_rating_for_indices(ratings, team_b_indices);
         let difference = (rating_a - rating_b).abs();
         let should_replace = best
             .as_ref()
@@ -663,6 +728,7 @@ struct MatchCandidate {
     team_b_rating: f32,
     max_latency: f32,
     rematch_penalty: f32,
+    alternate_race_player: Option<usize>,
 }
 
 struct CandidateSearchResult {
@@ -688,6 +754,7 @@ impl MatchCandidate {
             team_b_rating: self.team_b_rating,
             max_latency: self.max_latency,
             rematch_penalty: self.rematch_penalty,
+            alternate_race_player: self.alternate_race_player,
         }
     }
 
@@ -704,6 +771,7 @@ impl MatchCandidate {
             team_b_rating: self.team_b_rating,
             max_latency: self.max_latency,
             rematch_penalty: self.rematch_penalty,
+            alternate_race_player: self.alternate_race_player,
         }
     }
 }
@@ -1144,6 +1212,12 @@ impl<T: QueueSelector> Matchmaker<T> {
                             *mode,
                             mode_cfg.uncertainty_k,
                         ),
+                        race: entry.player.ratings.get(mode).and_then(|r| r.race),
+                        alternate_effective_rating: alternate_effective_rating(
+                            &entry.player,
+                            *mode,
+                            mode_cfg.uncertainty_k,
+                        ),
                         rating_variance_multiplier: self
                             .rating_distribution
                             .variance_multiplier(*mode, raw_rating),
@@ -1182,6 +1256,21 @@ impl<T: QueueSelector> Matchmaker<T> {
                     // the quality score below.
                     let max_latency = prepared_match_latency(&queue_entries, &pair_latencies);
 
+                    // The effective rating each player would play at, by index. In 1v1 that depends
+                    // on the pairing, since a mirror can send one player to their alternate race.
+                    let mut ratings = [0.0_f32; 2 * MAX_TEAM_SIZE];
+                    for (rating, q) in ratings.iter_mut().zip(&queue_entries) {
+                        *rating = q.effective_rating;
+                    }
+                    let mut alternate_race_player = None;
+                    if queue_entries.len() == 2 {
+                        let (resolved, switcher) =
+                            resolve_1v1_races(queue_entries[0], queue_entries[1]);
+                        ratings[..2].copy_from_slice(&resolved);
+                        alternate_race_player = switcher;
+                    }
+                    let ratings = &ratings[..queue_entries.len()];
+
                     let mut oldest_queue_time = queue_entries[0].entry.queue_time;
                     let mut count = 0;
                     // Accumulated in f64: deviations between finite f32 ratings can overflow f32,
@@ -1192,7 +1281,7 @@ impl<T: QueueSelector> Matchmaker<T> {
                     let mut lowest_rating = f32::INFINITY;
                     let mut highest_rating = f32::NEG_INFINITY;
 
-                    for q in &queue_entries {
+                    for (q, &effective) in queue_entries.iter().zip(ratings) {
                         rating_variance_multiplier =
                             rating_variance_multiplier.max(q.rating_variance_multiplier);
                         if q.entry.queue_time < oldest_queue_time {
@@ -1200,12 +1289,12 @@ impl<T: QueueSelector> Matchmaker<T> {
                         }
                         // Calculate variance with Welford's algorithm over effective ratings
                         count += 1;
-                        let r = f64::from(q.effective_rating);
+                        let r = f64::from(effective);
                         let delta = r - mean;
                         mean += delta / count as f64;
                         m2 += delta * (r - mean);
-                        lowest_rating = lowest_rating.min(q.effective_rating);
-                        highest_rating = highest_rating.max(q.effective_rating);
+                        lowest_rating = lowest_rating.min(effective);
+                        highest_rating = highest_rating.max(effective);
                     }
 
                     if mode_cfg.max_rating_spread > 0.0
@@ -1237,7 +1326,8 @@ impl<T: QueueSelector> Matchmaker<T> {
                     // first-minimum orientation while evaluating each split once.
                     mode_stats.team_partitions_evaluated +=
                         unique_team_partition_count(mode.team_size());
-                    let (team_a, team_b, rating_a, rating_b) = best_team_partition(&queue_entries);
+                    let (team_a, team_b, rating_a, rating_b) =
+                        best_team_partition(&queue_entries, ratings);
 
                     // Calculate the win probability for team_a vs team_b
                     let win_prob = get_win_probability(rating_a, rating_b, mode_cfg.win_prob_scale);
@@ -1266,6 +1356,7 @@ impl<T: QueueSelector> Matchmaker<T> {
                             team_b_rating: rating_b,
                             max_latency,
                             rematch_penalty,
+                            alternate_race_player,
                         })
                     } else {
                         mode_stats.quality_rejections += 1;
@@ -1331,6 +1422,7 @@ mod tests {
                 PlayerModeRating {
                     rating,
                     uncertainty: None,
+                    ..Default::default()
                 },
             )]),
             map_selections: HashMap::new(),
@@ -1354,6 +1446,7 @@ mod tests {
                         PlayerModeRating {
                             rating,
                             uncertainty: None,
+                            ..Default::default()
                         },
                     )
                 })
@@ -1752,6 +1845,79 @@ mod tests {
         assert!(result.is_empty());
     }
 
+    fn make_1v1_player(
+        id: usize,
+        rating: f32,
+        race: Race,
+        alternate: Option<(Race, f32)>,
+    ) -> Player {
+        let mut player = make_player(id, rating, MatchmakingType::Match1v1);
+        player.ratings.insert(
+            MatchmakingType::Match1v1,
+            PlayerModeRating {
+                rating,
+                uncertainty: None,
+                race: Some(race),
+                alternate: alternate.map(|(race, rating)| AlternateRaceRating {
+                    race,
+                    rating,
+                    uncertainty: None,
+                }),
+            },
+        );
+        player
+    }
+
+    fn find_1v1_match(a: Player, b: Player) -> Match {
+        let mut matchmaker =
+            Matchmaker::with_queue_selector(permissive_config(), TestQueueSelector);
+        matchmaker.insert_player(a).unwrap();
+        matchmaker.insert_player(b).unwrap();
+        let mut result =
+            matchmaker.find_matches_for_modes(&[MatchmakingType::Match1v1], Instant::now());
+        assert_eq!(result.len(), 1);
+        result.remove(0)
+    }
+
+    #[test]
+    fn mirror_with_both_alternates_switches_whoever_makes_the_closer_match() {
+        let m = find_1v1_match(
+            make_1v1_player(0, 1500.0, Race::Protoss, Some((Race::Terran, 1300.0))),
+            make_1v1_player(1, 1500.0, Race::Protoss, Some((Race::Zerg, 1450.0))),
+        );
+        assert_eq!(m.alternate_race_player, Some(1));
+        assert_eq!((m.team_a_rating, m.team_b_rating), (1500.0, 1450.0));
+    }
+
+    #[test]
+    fn mirror_with_one_alternate_switches_that_player() {
+        let m = find_1v1_match(
+            make_1v1_player(0, 1500.0, Race::Zerg, None),
+            make_1v1_player(1, 1600.0, Race::Zerg, Some((Race::Protoss, 1480.0))),
+        );
+        assert_eq!(m.alternate_race_player, Some(1));
+        assert_eq!((m.team_a_rating, m.team_b_rating), (1500.0, 1480.0));
+    }
+
+    #[test]
+    fn alternates_only_apply_in_a_mirror() {
+        let m = find_1v1_match(
+            make_1v1_player(0, 1500.0, Race::Zerg, Some((Race::Terran, 1300.0))),
+            make_1v1_player(1, 1500.0, Race::Protoss, Some((Race::Terran, 1300.0))),
+        );
+        assert_eq!(m.alternate_race_player, None);
+        assert_eq!((m.team_a_rating, m.team_b_rating), (1500.0, 1500.0));
+    }
+
+    #[test]
+    fn random_players_never_switch() {
+        let m = find_1v1_match(
+            make_1v1_player(0, 1500.0, Race::Random, Some((Race::Terran, 1300.0))),
+            make_1v1_player(1, 1500.0, Race::Random, Some((Race::Zerg, 1300.0))),
+        );
+        assert_eq!(m.alternate_race_player, None);
+    }
+
     #[test]
     fn exact_number_of_players() {
         let mut matchmaker =
@@ -1876,6 +2042,7 @@ mod tests {
                             PlayerModeRating {
                                 rating: 1000.0 + id as f32 * 75.0,
                                 uncertainty: None,
+                                ..Default::default()
                             },
                         )]),
                         map_selections,
@@ -1905,6 +2072,8 @@ mod tests {
                     selected_index,
                     entry,
                     effective_rating: effective_rating(&entry.player, mode, 1.0),
+                    race: None,
+                    alternate_effective_rating: None,
                     rating_variance_multiplier: 1.0,
                     rematch_scale: 1.0,
                     map_selection_bits,
@@ -2642,6 +2811,7 @@ mod tests {
                 PlayerModeRating {
                     rating: 1500.0,
                     uncertainty: Some(350.0),
+                    ..Default::default()
                 },
             )]),
             map_selections: HashMap::new(),
@@ -2657,6 +2827,7 @@ mod tests {
                 PlayerModeRating {
                     rating: 1500.0,
                     uncertainty: None,
+                    ..Default::default()
                 },
             )]),
             map_selections: HashMap::new(),
@@ -2720,6 +2891,7 @@ mod tests {
                     PlayerModeRating {
                         rating: 1500.0,
                         uncertainty: None,
+                        ..Default::default()
                     },
                 ),
                 (
@@ -2727,6 +2899,7 @@ mod tests {
                     PlayerModeRating {
                         rating: 500.0,
                         uncertainty: None,
+                        ..Default::default()
                     },
                 ),
             ]),
@@ -2744,6 +2917,7 @@ mod tests {
                     PlayerModeRating {
                         rating: 1500.0,
                         uncertainty: None,
+                        ..Default::default()
                     },
                 ),
                 (
@@ -2751,6 +2925,7 @@ mod tests {
                     PlayerModeRating {
                         rating: 500.0,
                         uncertainty: None,
+                        ..Default::default()
                     },
                 ),
             ]),
@@ -2792,6 +2967,7 @@ mod tests {
                 PlayerModeRating {
                     rating,
                     uncertainty: None,
+                    ..Default::default()
                 },
             )]),
             map_selections: HashMap::from([(mode, maps.iter().map(|m| m.to_string()).collect())]),

@@ -53,6 +53,9 @@ pub struct MatchFoundMessage {
     pub max_latency: f32,
     /// Seconds subtracted from `quality` because opposing players played each other recently.
     pub rematch_penalty: f32,
+    /// In a 1v1 mirror where both players asked to play their alternate race, the player chosen to
+    /// switch: whichever switch makes the closer match. Also set when only one player asked.
+    pub alternate_race_user_id: Option<SbUserId>,
 }
 
 /// Messages published to the Redis `"matchmaking"` channel.
