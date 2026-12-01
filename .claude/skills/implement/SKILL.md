@@ -104,7 +104,8 @@ Follow `AGENTS.md`. Keep `TODO(context)`/`NOTE(context)` comments; write comment
 (no "per issue #N" in code; the commit message carries provenance). Run codegen after schema
 changes (`pnpm run gen-graphql`, `pnpm run gen-typeshare`), `pnpm run gen-translations` after any
 client string change, `cargo fmt` + clippy for Rust. After `gen-translations`, translate the new or
-changed strings with the `translate-i18n` skill: CI fails on untranslated keys. Delete code the
+changed strings with the `translate-i18n` skill: CI checks only the English catalog and the app
+falls back to English silently, so nothing else catches a string left untranslated. Delete code the
 change makes unused.
 
 While building, anything outside the issue's scope that needs fixing is a spin-off (`issue`

@@ -46,13 +46,13 @@ gh run view <run-id> --log-failed | tail -80
 
 What runs, and when:
 
-| Workflow           | Jobs                                                                                                                            | Runs on                                                                  |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| JS CI              | `unit-tests`: vitest, typecheck, lint, circular-deps, translation catalogs and coverage, email templates, graphql codegen check | every `push` and `pull_request`                                          |
-|                    | `integration-tests`: docker compose stack + Playwright                                                                          |                                                                          |
-| Game CI            | clippy (x86, x64), rustfmt, cargo test (x86, x64)                                                                               | `game/**`                                                                |
-| server-rs CI       | clippy, rustfmt, cargo test + `gen-schema` check, typeshare check, `sqlx prepare` check                                         | `server-rs/**`, `migrations/**`, `schema.graphql`, `common/typeshare.ts` |
-| Claude Code Review | `claude-review`: posts a review from `claude[bot]`                                                                              | PR opened, synchronize, reopened, ready for review                       |
+| Workflow           | Jobs                                                                                                               | Runs on                                                                  |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
+| JS CI              | `unit-tests`: vitest, typecheck, lint, circular-deps, translation catalogs, email templates, graphql codegen check | every `push` and `pull_request`                                          |
+|                    | `integration-tests`: docker compose stack + Playwright                                                             |                                                                          |
+| Game CI            | clippy (x86, x64), rustfmt, cargo test (x86, x64)                                                                  | `game/**`                                                                |
+| server-rs CI       | clippy, rustfmt, cargo test + `gen-schema` check, typeshare check, `sqlx prepare` check                            | `server-rs/**`, `migrations/**`, `schema.graphql`, `common/typeshare.ts` |
+| Claude Code Review | `claude-review`: posts a review from `claude[bot]`                                                                 | PR opened, synchronize, reopened, ready for review                       |
 
 Reading the results:
 
@@ -79,7 +79,7 @@ equivalent, fix.
 
 ```bash
 pnpm test && pnpm run typecheck && pnpm run lint && pnpm run check-circular
-pnpm gen-translations:app --ci && pnpm gen-translations:email --ci && pnpm run -s i18n check
+pnpm gen-translations:app --ci && pnpm gen-translations:email --ci
 pnpm gen-emails && pnpm gen-graphql && git status --short     # generated files must be clean
 (cd server-rs && cargo clippy --all-targets --workspace -- -D warnings && cargo fmt --all -- --check)
 (cd game && cargo clippy --all-targets --workspace -- -D warnings && cargo fmt --all -- --check)

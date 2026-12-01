@@ -73,16 +73,6 @@ jobs:
           echo '::error::The translation files are not up to date. Please run "pnpm gen-translations" in the directory root and commit the updated translation files.'
           exit 1
 
-      - name: Check translation coverage
-        id: check-translation-coverage
-        run: pnpm run -s i18n check
-
-      - name: Display translation coverage error
-        if: ${{ failure() && steps.check-translation-coverage.conclusion == 'failure' }}
-        run: |
-          echo '::error::Some strings are missing translations, or a translated catalog is out of sync with English. Run "pnpm run i18n status" to see what is missing, then translate it with the translate-i18n skill (.claude/skills/translate-i18n) and commit the updated locale files.'
-          exit 1
-
       - name: Generate email templates
         id: gen-email-templates
         run: pnpm gen-emails

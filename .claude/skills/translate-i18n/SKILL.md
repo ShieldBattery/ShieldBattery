@@ -305,8 +305,7 @@ It refuses, writing nothing, if any destination key already exists.
 ## Notes
 
 - Small passes are cheap (a handful of keys is a minute or two); don't batch them up for later.
-  Untranslated keys accumulate on master otherwise. JS CI runs `pnpm run -s i18n check` and fails on
-  missing translations, orphans, token drift or non-normalized formatting.
+  Untranslated keys accumulate on master otherwise.
 - Commits: a few keys can go in with the change that added them. For a large catch-up pass, one
   commit per language keeps review manageable.
 - If you're translating a large backlog and want speed, this workflow parallelizes across languages
