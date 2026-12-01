@@ -16,6 +16,7 @@ import {
   findSourcePluralBases,
   findStale,
   flatten,
+  formatKeyList,
   localeExistsAtRef,
   mergePlans,
   parseCsv,
@@ -480,5 +481,23 @@ describe('stale base selection (git)', () => {
       expect(localeExistsAtRef('en', before, dir)).toBe(false)
       expect(localeExistsAtRef('en', after, dir)).toBe(true)
     })
+  })
+})
+
+describe('formatKeyList', () => {
+  test('lists every key under the limit', () => {
+    expect(formatKeyList(['a', 'b'], 3)).toEqual(['  - a', '  - b'])
+    expect(formatKeyList(['a', 'b', 'c'], 3)).toEqual(['  - a', '  - b', '  - c'])
+  })
+
+  test('caps the list and counts the remainder', () => {
+    expect(formatKeyList(['a', 'b', 'c', 'd', 'e'], 2)).toEqual(['  - a', '  - b', '  …and 3 more'])
+  })
+
+  test('defaults to a limit of 20', () => {
+    const keys = Array.from({ length: 25 }, (_, i) => `k${i}`)
+    const lines = formatKeyList(keys)
+    expect(lines).toHaveLength(21)
+    expect(lines[20]).toBe('  …and 5 more')
   })
 })

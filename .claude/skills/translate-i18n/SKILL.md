@@ -48,7 +48,7 @@ pnpm run -s i18n plan <lang|all> <planFile>      # write the to-translate work l
 pnpm run -s i18n apply <lang|all> <resultFile>   # validate + merge translations for MISSING keys
 pnpm run -s i18n fix <lang|all> <resultFile>     # validate + overwrite EXISTING translations
 pnpm run -s i18n prune <lang|all>                # delete orphan keys no longer present in `en`
-pnpm run -s i18n check <lang|all>                # read-only audit: remaining work, orphans, token drift, format
+pnpm run -s i18n check [lang|all]                # read-only audit, all languages by default: remaining work, orphans, token drift, format
 pnpm run -s i18n stale [lang|all] [outFile]      # translations whose English source was reworded
 pnpm run -s i18n rename <oldPrefix> <newPrefix>  # move a key or subtree in every target language
 pnpm run -s i18n terms <lang> <query>            # look up Blizzard-matched game terms
@@ -59,10 +59,10 @@ line) for `game.json`: the in-game UI's strings, which live in the Rust game DLL
 `tr_plural!` calls extracted by `tools/i18next-rust-plugin.mjs`) and are embedded into the DLL at
 build time. Pass `--ns email` for `email/locales/<lang>/email.json`: the transactional account emails
 (`email/templates/*.tsx`: email verification, password reset, username recovery, and notices of
-password, email and login name changes). `status` covers every namespace; every other command works on
-one at a time. Treat game strings as in-game HUD/dialog text: short, read at a glance mid-match, often
-in caps labels (which are not uppercased for ko/zh-Hans). Write email strings plainly and politely, as
-a service writing to its user; each `*.title` is also that email's subject line. Mailgun fills in the
+password, email and login name changes). `status` and `check` cover every namespace unless `--ns` is
+given; every other command works on one at a time. Treat game strings as in-game HUD/dialog text:
+short, read at a glance mid-match, often in caps labels (which are not uppercased for ko/zh-Hans).
+Write email strings plainly and politely, as a service writing to its user; each `*.title` is also that email's subject line. Mailgun fills in the
 `{{username}}`-style placeholders at send time, so they and the `<2>…</2>` index tags must come
 through exactly as in English. After changing email translations, run `pnpm gen-emails` to re-render
 the templates and subject lines the servers send.
@@ -209,8 +209,9 @@ Quality guidelines:
 - Translate meaning, not words. Idiomatic > literal.
 - Leave brand/proper terms per the glossary ("ShieldBattery" stays "ShieldBattery").
 
-`check` also flags **token drift in pre-existing translations** (strings whose interpolations don't
-match `en`, often leftover MT mistakes). Fix those while you're here.
+`check` lists the to-translate keys and orphans (the first 20 of each) and also flags **token drift
+in pre-existing translations** (strings whose interpolations don't match `en`, often leftover MT
+mistakes). Fix those while you're here.
 
 ### 6. Look at the strings in the real UI
 
@@ -304,7 +305,8 @@ It refuses, writing nothing, if any destination key already exists.
 ## Notes
 
 - Small passes are cheap (a handful of keys is a minute or two); don't batch them up for later.
-  Untranslated keys accumulate on master otherwise.
+  Untranslated keys accumulate on master otherwise. JS CI runs `pnpm run -s i18n check` and fails on
+  missing translations, orphans, token drift or non-normalized formatting.
 - Commits: a few keys can go in with the change that added them. For a large catch-up pass, one
   commit per language keeps review manageable.
 - If you're translating a large backlog and want speed, this workflow parallelizes across languages
