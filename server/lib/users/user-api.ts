@@ -1181,15 +1181,14 @@ export class UserApi {
     if (!user) {
       throw new UserApiError(UserErrorCode.NotFound, 'user not found')
     }
-    if (await isEmailBanned(user.email)) {
-      throw new UserApiError(UserErrorCode.EmailBanned, EMAIL_BANNED_MESSAGE)
-    }
 
-    const emailVerified = await this.userService.verifyEmail({
+    const result = await this.userService.verifyEmail({
       userId: user.id,
       code,
     })
-    if (!emailVerified) {
+    if (result === 'emailBanned') {
+      throw new UserApiError(UserErrorCode.EmailBanned, EMAIL_BANNED_MESSAGE)
+    } else if (result === 'invalidCode') {
       throw new UserApiError(UserErrorCode.InvalidCode, 'invalid code')
     }
 

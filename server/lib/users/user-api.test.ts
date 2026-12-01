@@ -182,24 +182,36 @@ describe('users/user-api/UserApi email verification', () => {
       loginName: 'banned',
     } as any)
     asMockedFunction(isEmailBanned).mockResolvedValue(true)
-    verifyEmail.mockResolvedValue(true)
+    verifyEmail.mockResolvedValue('verified')
   })
 
-  test('a banned address cannot be verified, and its code is left unused', async () => {
+  test('a banned address is reported as banned and nothing is published', async () => {
+    verifyEmail.mockResolvedValue('emailBanned')
     const ctx = makeCtx({ code: 'ABCDE-FGHIJ' })
     await expect(
       convertUserApiErrors(ctx, () => makeVerificationApi().verifyEmail(ctx)),
     ).rejects.toMatchObject({ status: 403, payload: { code: UserErrorCode.EmailBanned } })
-    expect(isEmailBanned).toHaveBeenCalledWith('banned@example.org')
-    expect(verifyEmail).not.toHaveBeenCalled()
+    expect(verifyEmail).toHaveBeenCalledWith({ userId, code: 'ABCDE-FGHIJ' })
     expect(publish).not.toHaveBeenCalled()
   })
 
-  test('an address that is not banned can be verified', async () => {
-    asMockedFunction(isEmailBanned).mockResolvedValue(false)
+  test('a bad code is reported as an invalid code', async () => {
+    verifyEmail.mockResolvedValue('invalidCode')
+    const ctx = makeCtx({ code: 'ABCDE-FGHIJ' })
+    await expect(
+      convertUserApiErrors(ctx, () => makeVerificationApi().verifyEmail(ctx)),
+    ).rejects.toMatchObject({ payload: { code: UserErrorCode.InvalidCode } })
+    expect(publish).not.toHaveBeenCalled()
+  })
+
+  test('a verified address is published', async () => {
     const ctx = makeCtx({ code: 'ABCDE-FGHIJ' })
     await makeVerificationApi().verifyEmail(ctx)
     expect(verifyEmail).toHaveBeenCalledWith({ userId, code: 'ABCDE-FGHIJ' })
+    expect(publish).toHaveBeenCalledWith(`/userProfiles/${userId}`, {
+      action: 'emailVerified',
+      userId,
+    })
     expect(ctx.status).toBe(204)
   })
 

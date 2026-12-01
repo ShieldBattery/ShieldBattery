@@ -9,7 +9,10 @@ import logger from '../logging/logger'
 import { getPermissions } from '../models/permissions'
 import { Redis, RedisSubscriber } from '../redis/redis'
 import { TypedPublisher } from '../websockets/typed-publisher'
-import { consumeEmailVerificationCode } from './email-verification-models'
+import {
+  consumeEmailVerificationCode,
+  ConsumeEmailVerificationResult,
+} from './email-verification-models'
 import {
   findSelfById,
   setUserAvatarPath,
@@ -224,19 +227,25 @@ export class UserService {
   }
 
   /**
-   * Attempts to verify the current user's email, returning whether their email was verified. Will
-   * update the cached user data.
+   * Attempts to verify the current user's email, returning whether it was verified, the code was
+   * invalid, or the address is banned. Will update the cached user data if the email was verified.
    */
-  async verifyEmail({ userId, code }: { userId: SbUserId; code: string }): Promise<boolean> {
-    const verified = await consumeEmailVerificationCode({
+  async verifyEmail({
+    userId,
+    code,
+  }: {
+    userId: SbUserId
+    code: string
+  }): Promise<ConsumeEmailVerificationResult> {
+    const result = await consumeEmailVerificationCode({
       userId,
       code,
     })
 
-    if (verified) {
+    if (result === 'verified') {
       await this.getSelfUserInfo(userId, CacheBehavior.ForceRefresh)
     }
 
-    return verified
+    return result
   }
 }
