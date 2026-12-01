@@ -87,7 +87,7 @@ import { ClientIdentifierString } from '../users/client-ids'
 import { MachineSupportRegistry } from '../users/machine-support-registry'
 import { RestrictionService } from '../users/restriction-service'
 import { UserIdentifierManager } from '../users/user-identifier-manager'
-import { UserService } from '../users/user-service'
+import { CacheBehavior, UserService } from '../users/user-service'
 import {
   ClientSocketsGroup,
   ClientSocketsManager,
@@ -746,14 +746,15 @@ export class MatchmakingService {
 
   /**
    * Refuses users enrolled in the email verification experiment who haven't verified their email.
-   * Users outside the experiment are never looked up.
+   * Users outside the experiment are never looked up. Enrolled users are read past the user cache,
+   * which can lag behind a verification that just completed and would wrongly refuse them.
    */
   private async checkEmailVerification(userId: SbUserId): Promise<void> {
     if (!(await this.experimentService.isEnrolled(Experiment.RankedEmailVerification, userId))) {
       return
     }
 
-    const { user } = await this.userService.getSelfUserInfo(userId)
+    const { user } = await this.userService.getSelfUserInfo(userId, CacheBehavior.ForceRefresh)
     if (!user.emailVerified) {
       throw new MatchmakingServiceError(
         MatchmakingServiceErrorCode.EmailVerificationRequired,

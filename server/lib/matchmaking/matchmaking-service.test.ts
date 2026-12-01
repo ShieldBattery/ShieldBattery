@@ -23,7 +23,7 @@ import { GameplayActivityRegistry } from '../games/gameplay-activity-registry'
 import { FakeClock } from '../time/testing/fake-clock'
 import { MachineSupportRegistry } from '../users/machine-support-registry'
 import { createFakeActivityStatusService } from '../users/testing/activity-status-service'
-import { UserService } from '../users/user-service'
+import { CacheBehavior, UserService } from '../users/user-service'
 import { ClientSocketsGroup } from '../websockets/socket-groups'
 import { TypedPublisher } from '../websockets/typed-publisher'
 import {
@@ -448,6 +448,7 @@ describe('matchmaking/matchmaking-service', () => {
     await expect(queuePlayer(USER_A, CLIENT_A)).rejects.toMatchObject({
       code: MatchmakingServiceErrorCode.EmailVerificationRequired,
     })
+    expect(userService.getSelfUserInfo).toHaveBeenCalledWith(USER_A, CacheBehavior.ForceRefresh)
     expect(matchmakerClient.queue).not.toHaveBeenCalled()
     await expect(service.cancel(USER_A)).rejects.toMatchObject({
       code: MatchmakingServiceErrorCode.NotInQueue,
@@ -460,6 +461,7 @@ describe('matchmaking/matchmaking-service', () => {
 
     await queuePlayer(USER_A, CLIENT_A)
     expect(matchmakerClient.queue).toHaveBeenCalledWith(expect.objectContaining({ id: USER_A }))
+    expect(userService.getSelfUserInfo).toHaveBeenCalledWith(USER_A, CacheBehavior.ForceRefresh)
   })
 
   test('queues an unverified user outside the experiment without looking them up', async () => {
