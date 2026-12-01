@@ -133,6 +133,18 @@ test('deployed bootstrap signup remains closed without explicit opt-out', async 
   expect(ctx.beginSession).not.toHaveBeenCalled()
 })
 
+test('rejects an email address containing whitespace', async () => {
+  ctx.request.body.email = 'example @example.org'
+  await expect(api.createUser(ctx)).rejects.toMatchObject({ status: 400 })
+  expect(createUser).not.toHaveBeenCalled()
+})
+
+test('stores an email address trimmed of surrounding whitespace', async () => {
+  ctx.request.body.email = '  example@example.org \n'
+  await api.createUser(ctx)
+  expect(createUser).toHaveBeenCalledWith(expect.objectContaining({ email: 'example@example.org' }))
+})
+
 test('machine checks and persistence use signed identifiers, ignoring supplied identifiers', async () => {
   await api.createUser(ctx)
   expect(manager.isSignupAllowed).toHaveBeenCalledWith(signedIds)

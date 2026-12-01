@@ -1,6 +1,11 @@
 // common constants, shared between multiple pieces of code (and likely client and server)
 
-export const EMAIL_PATTERN = /^[^@]+@[^@]+$/
+// An address has no whitespace, control or invisible format characters, exactly one `@`, and a
+// domain with at least one dot and no empty labels. Non-ASCII characters are allowed.
+// Keep in step with the `regex` validator on `UpdateCurrentUserChanges.email` in
+// server-rs/src/users/mod.rs.
+export const EMAIL_PATTERN =
+  /^[^@\s\p{Cc}\p{Cf}]+@[^@\s\p{Cc}\p{Cf}.]+(?:\.[^@\s\p{Cc}\p{Cf}.]+)+$/u
 export const EMAIL_MINLENGTH = 3
 export const EMAIL_MAXLENGTH = 100
 

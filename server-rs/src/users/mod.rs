@@ -1216,7 +1216,13 @@ impl UsersMutation {
 
 #[derive(Clone, Default, Eq, PartialEq, InputObject)]
 pub struct UpdateCurrentUserChanges {
-    #[graphql(validator(min_length = 3, max_length = 100, regex = r"^[^@]+@[^@]+$"))]
+    // The email pattern must be kept in step with `EMAIL_PATTERN` in common/constants.ts (and the
+    // copy asserted in `email_pattern_tests`).
+    #[graphql(validator(
+        min_length = 3,
+        max_length = 100,
+        regex = r"^[^@\s\p{Cc}\p{Cf}]+@[^@\s\p{Cc}\p{Cf}.]+(?:\.[^@\s\p{Cc}\p{Cf}.]+)+$"
+    ))]
     pub email: Option<String>,
     #[graphql(secret, validator(min_length = 6))]
     pub new_password: Option<String>,
@@ -1786,5 +1792,47 @@ mod tests {
         "#;
 
         assert!(serde_json::from_str::<SelfUser>(json).is_err());
+    }
+}
+
+#[cfg(test)]
+mod email_pattern_tests {
+    use regex::Regex;
+
+    // The validator attribute on `UpdateCurrentUserChanges.email` only accepts a string literal, so
+    // this copy is checked against the source text to keep the two identical.
+    const EMAIL_PATTERN: &str =
+        r"^[^@\s\p{Cc}\p{Cf}]+@[^@\s\p{Cc}\p{Cf}.]+(?:\.[^@\s\p{Cc}\p{Cf}.]+)+$";
+
+    #[test]
+    fn pattern_matches_the_validator_attribute() {
+        let attribute = format!("regex = r\"{EMAIL_PATTERN}\"");
+        assert!(include_str!("mod.rs").contains(&attribute));
+    }
+
+    #[test]
+    fn pattern_accepts_and_rejects_addresses() {
+        let re = Regex::new(EMAIL_PATTERN).expect("pattern must compile");
+        for ok in ["foo@example.org", "a.b+c@mail.example.org", "jos\u{e9}@exampl\u{e9}.org"] {
+            assert!(re.is_match(ok), "{ok:?} should be accepted");
+        }
+        for bad in [
+            "foo @example.org",
+            " foo@example.org",
+            "foo@example.org ",
+            "foo\t@example.org",
+            "foo\n@example.org",
+            "fo\u{200b}o@example.org",
+            "\u{feff}foo@example.org",
+            "foo@@example.org",
+            "foo@bar@example.org",
+            "foo@gmail",
+            "foo@example..org",
+            "foo@.org",
+            "foo@example.org.",
+            "@example.org",
+        ] {
+            assert!(!re.is_match(bad), "{bad:?} should be rejected");
+        }
     }
 }
