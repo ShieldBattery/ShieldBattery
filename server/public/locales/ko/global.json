@@ -124,8 +124,10 @@
     "emailVerification": {
       "codeLabel": "인증 코드",
       "codeRequired": "인증 코드를 입력하세요",
+      "emailBanned": "이 이메일 주소는 사용할 수 없습니다. 다른 주소를 사용해 주세요.",
       "explanation": "이메일 주소가 확인되지 않았습니다. 이메일을 확인하면 계정을 안전하게 유지하고 로그인 정보를 잊어버렸을 때 도움을 받을 수 있습니다.",
       "instructions": "<2>{{email}}</2>에 전송된 인증 코드를 입력하세요.",
+      "requiredForMatchmaking": "경기를 검색하려면 이메일 주소를 인증해 주세요.",
       "resend": "이메일 재전송",
       "resendText": "이메일이 보이지 않나요?",
       "resent": "인증 이메일이 재전송되었습니다!",
@@ -225,6 +227,7 @@
       "clientUpdateRequired": "ShieldBattery의 새 버전이 나왔습니다. 업데이트한 후 다시 시도해 주세요.",
       "clientVerificationFailed": "설치된 ShieldBattery를 확인할 수 없습니다. <2>웹사이트</2>에서 최신 버전을 다운로드해 재설치해 주세요.",
       "defaultError": "오류 발생: {{status}} {{statusText}}",
+      "emailBanned": "이 이메일 주소는 사용할 수 없습니다. 다른 주소를 사용해 주세요.",
       "genericError": "오류 발생: {{errorMessage}}",
       "invalidCode": "입력하신 코드는 유효하지 않습니다. 만료되었을 수 있습니다.",
       "invalidCredentials": "아이디나 비밀번호가 올바르지 않습니다",
