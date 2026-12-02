@@ -1813,7 +1813,11 @@ mod email_pattern_tests {
     #[test]
     fn pattern_accepts_and_rejects_addresses() {
         let re = Regex::new(EMAIL_PATTERN).expect("pattern must compile");
-        for ok in ["foo@example.org", "a.b+c@mail.example.org", "jos\u{e9}@exampl\u{e9}.org"] {
+        for ok in [
+            "foo@example.org",
+            "a.b+c@mail.example.org",
+            "jos\u{e9}@exampl\u{e9}.org",
+        ] {
             assert!(re.is_match(ok), "{ok:?} should be accepted");
         }
         for bad in [
