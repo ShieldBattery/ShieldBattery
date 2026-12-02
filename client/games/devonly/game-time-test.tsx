@@ -4,7 +4,7 @@ import { RelativeTime } from '../../i18n/date-formats'
 import { MaterialIcon } from '../../icons/material/material-icon'
 import { bodyMedium, titleMedium } from '../../styles/typography'
 import { GameListEntryLayout } from '../game-list-entry'
-import { formatGameLength, GameTimeAndLength } from '../game-time'
+import { formatGameLength } from '../game-time'
 import { PlayerTeamsDisplay, PlayerTeamsDisplayPlayer } from '../player-teams-display'
 
 const MINUTE_MS = 60 * 1000
@@ -42,19 +42,6 @@ const WidthLabel = styled.div`
 
 const Rows = styled.div`
   container: game-list-rows / inline-size;
-`
-
-const Samples = styled.div`
-  ${bodyMedium};
-
-  display: grid;
-  grid-template-columns: 240px 1fr;
-  gap: 8px 16px;
-  align-items: baseline;
-`
-
-const SampleLabel = styled.div`
-  color: var(--theme-on-surface-variant);
 `
 
 const ONE_V_ONE: PlayerTeamsDisplayPlayer[][] = [
@@ -135,26 +122,6 @@ export function GameTimeTest() {
             </div>
           ))}
         </Widths>
-      </div>
-
-      <div>
-        <SectionTitle>Compact time and length</SectionTitle>
-        <Samples>
-          <SampleLabel>Under a minute old</SampleLabel>
-          <GameTimeAndLength timestampMs={nowMs - 20 * 1000} lengthMs={754_000} />
-          <SampleLabel>Hours ago</SampleLabel>
-          <GameTimeAndLength timestampMs={nowMs - 5 * HOUR_MS} lengthMs={1_265_000} />
-          <SampleLabel>Old</SampleLabel>
-          <GameTimeAndLength timestampMs={oldTimestampMs} lengthMs={901_000} />
-          <SampleLabel>Unknown length</SampleLabel>
-          <GameTimeAndLength timestampMs={nowMs - 7 * HOUR_MS} lengthMs={undefined} />
-          <SampleLabel>Masked length</SampleLabel>
-          <GameTimeAndLength
-            timestampMs={nowMs - 9 * HOUR_MS}
-            lengthMs={432_000}
-            lengthMasked={true}
-          />
-        </Samples>
       </div>
     </Root>
   )
