@@ -12,7 +12,6 @@ import { useSelfUser } from '../auth/auth-utils'
 import { ConnectedAvatar } from '../avatars/avatar'
 import { AvatarStack } from '../avatars/avatar-stack'
 import { getGameResultsUrl } from '../games/action-creators'
-import { useGameElapsedTimeText } from '../games/game-time'
 import { graphql } from '../gql'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { RaceIcon } from '../lobbies/race-icon'
@@ -24,6 +23,7 @@ import { ChatContext } from '../messaging/chat-context'
 import { useMentionFilterClick } from '../messaging/mention-hooks'
 import { useAppSelector } from '../redux-hooks'
 import { bodySmall, labelMedium, singleLine, titleSmall } from '../styles/typography'
+import { useStreamUptime } from '../twitch/live-indicators'
 import { LIVE_STREAMS_POLL_INTERVAL_MS, useQueryPolling } from '../twitch/live-state'
 import { ConnectedUsername } from '../users/connected-username'
 import { UsersState } from './chat-reducer'
@@ -343,7 +343,7 @@ export function ActivityGameEntry({
   onToggle: () => void
 }) {
   const { t } = useTranslation()
-  const elapsed = useGameElapsedTimeText({ startTime: entry.startTime })
+  const elapsed = useStreamUptime(entry.startTime)
   const mode = matchmakingTypeToLabel(entry.matchmakingType, t)
 
   return (

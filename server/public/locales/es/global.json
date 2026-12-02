@@ -2846,8 +2846,7 @@
     "local": {
       "duration": "Duración: {{durationStr}}",
       "gameType": "Tipo de juego: {{gameTypeLabel}}",
-      "loadingError": "Hubo un problema al cargar el replay",
-      "played": "Se jugó: {{playedStr}}"
+      "loadingError": "Hubo un problema al cargar el replay"
     },
     "replayInfoDialog": {
       "title": "Información de replay",

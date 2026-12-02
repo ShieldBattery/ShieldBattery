@@ -7,7 +7,12 @@ import { ReadonlyDeep } from 'type-fest'
 import swallowNonBuiltins from '../../common/async/swallow-non-builtins'
 import { GameConfig, GameConfigPlayer, GameSource } from '../../common/games/configuration'
 import { gameFromPath } from '../../common/games/game-url'
-import { GameRecordJson, GetGameResponse, getGameTypeLabel } from '../../common/games/games'
+import {
+  GameRecordJson,
+  getGameDurationString,
+  GetGameResponse,
+  getGameTypeLabel,
+} from '../../common/games/games'
 import { getTeamsFromConfig } from '../../common/games/matchups'
 import { ReconciledPlayerResult } from '../../common/games/results'
 import { ResultsSubPage } from '../../common/games/results-sub-page'
@@ -24,7 +29,7 @@ import {
 import { apiUrl } from '../../common/urls'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { dispatch as globalDispatch } from '../dispatch-registry'
-import { longTimestamp, useRelativeTimeText } from '../i18n/date-formats'
+import { longTimestamp, narrowDuration } from '../i18n/date-formats'
 import { useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { RaceIcon } from '../lobbies/race-icon'
@@ -52,7 +57,6 @@ import { useAppSelector } from '../redux-hooks'
 import { bodySmall, labelMedium, singleLine, titleMedium, titleSmall } from '../styles/typography'
 import { ConnectedUsername } from '../users/connected-username'
 import { navigateToGameResults } from './action-creators'
-import { formatGameLength } from './game-time'
 import { PlayerResultMarker } from './result-chip'
 import { useGameReplayActions } from './use-game-replay-actions'
 
@@ -333,8 +337,7 @@ const SwapLayer = styled.span<{ $visible: boolean }>`
 
 /**
  * A game's length, masked until results are revealed. Both forms occupy the same cell, so the slot
- * is as wide as the wider of them and revealing doesn't move anything around it. An unknown length
- * shows the shared placeholder.
+ * is as wide as the wider of them and revealing doesn't move anything around it.
  */
 function GameLength({
   game,
@@ -348,7 +351,11 @@ function GameLength({
   prefix?: string
   className?: string
 }) {
-  const text = formatGameLength(game.gameLength)
+  if (!game.gameLength) {
+    return null
+  }
+
+  const text = getGameDurationString(game.gameLength)
   return (
     <LengthSlot className={className}>
       <SwapLayer $visible={revealed}>
@@ -750,7 +757,7 @@ function CardHeaderRow({
   watchStarting: boolean
 }) {
   const { t } = useTranslation()
-  const relativeTimeText = useRelativeTimeText(game.startTime)
+  const narrowDurationFormat = useFormat(narrowDuration)
   const longTimestampFormat = useFormat(longTimestamp)
   const typeLabel = getCardGameTypeLabel(game, t)
   const fullTypeLabel = getGameTypeLabel(game, t)
@@ -764,7 +771,7 @@ function CardHeaderRow({
         {/* The map is hard to pick out from the blurred image behind the card. */}
         <BackdropCardMetaKeyText text={mapName} />
         <BackdropCardMetaText
-          text={' · ' + relativeTimeText}
+          text={' · ' + narrowDurationFormat.format(game.startTime)}
           tooltip={longTimestampFormat.format(game.startTime)}
         />
         {showLength ? <GameLength game={game} revealed={resultsRevealed} prefix=' · ' /> : null}

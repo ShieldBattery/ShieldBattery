@@ -2744,8 +2744,7 @@
     "local": {
       "duration": "时长：{{durationStr}}",
       "gameType": "游戏类型：{{gameTypeLabel}}",
-      "loadingError": "加载录像时遇到问题",
-      "played": "对局时间：{{playedStr}}"
+      "loadingError": "加载录像时遇到问题"
     },
     "replayInfoDialog": {
       "title": "录像信息",

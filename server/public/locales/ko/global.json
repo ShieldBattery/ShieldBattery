@@ -2744,8 +2744,7 @@
     "local": {
       "duration": "재생 시간: {{durationStr}}",
       "gameType": "게임 방식: {{gameTypeLabel}}",
-      "loadingError": "리플레이를 로드하는 중에 문제가 발생했습니다",
-      "played": "플레이: {{playedStr}}"
+      "loadingError": "리플레이를 로드하는 중에 문제가 발생했습니다"
     },
     "replayInfoDialog": {
       "title": "리플레이 정보",

@@ -4,27 +4,28 @@ import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
 import { GameRecordJson, getGameTypeLabel } from '../../common/games/games'
 import { SbUserId } from '../../common/users/sb-user-id'
+import { RelativeTime } from '../i18n/date-formats'
 import { ButtonStateStyleProps, useButtonState } from '../material/button'
 import { Ripple } from '../material/ripple'
 import { useAppSelector } from '../redux-hooks'
 import { bodyMedium, singleLine, titleMedium, titleSmall } from '../styles/typography'
 import { GamePlayersDisplay } from './game-players-display'
-import { formatGameLength, GamePlayedTime } from './game-time'
+import { formatGameLength } from './game-time'
 
 // The row's cells respond to the `game-list-rows` container established around the scrolling list
 // in `GameListView` and the replay library (its inline size tracks the actual row width, unlike
-// the page width, which also has to fit the side detail panel). Thresholds come from the cells'
-// widths (players' 328px basis, duration's fixed 96px, map's 196px, this file's own 100px time
-// column, gaps, and row padding). Below that, a phone-width compact step drops the bookmark column
-// and lets the duration cell shrink to content.
-/** Row width below which the played-time cell is dropped first. */
-const HIDE_PLAYED_TIME_BELOW_PX = 880
-/** Row width below which the map + game type cell is also dropped, to stop clipping. */
+// the page width, which also has to fit the side detail panel). The map cell is dropped once the
+// remaining cells would clip: with the bookmark column that is the 48px bookmark, the players' 328px
+// basis, the time-and-length cell's fixed 104px, two 16px gaps and 22px of row padding (534px), so
+// the 640px threshold leaves slack for longer names. Below the compact step, a phone-width layout
+// drops the bookmark column and lets the time-and-length cell shrink to content.
+/** Row width below which the map + game type cell is dropped, to stop clipping. */
 const HIDE_MAP_AND_GAME_TYPE_BELOW_PX = 640
 /**
  * Row width below which the row goes compact for phone-width layouts: the bookmark column is
- * dropped, the duration cell shrinks to its content instead of reserving its desktop width, and the
- * row's own padding and gaps tighten, leaving the players cell as much of the row as possible.
+ * dropped, the time-and-length cell shrinks to its content instead of reserving its desktop width,
+ * and the row's own padding and gaps tighten, leaving the players cell as much of the row as
+ * possible.
  */
 const COMPACT_ROW_BELOW_PX = 480
 
@@ -102,39 +103,49 @@ const PlayersCell = styled(BaseCell)`
   }
 `
 
-const PlayedTimeCell = styled(BaseCell)`
-  ${bodyMedium};
-  ${singleLine};
-  width: 100px;
-  flex-shrink: 0;
-
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  text-align: right;
-
-  color: var(--theme-on-surface-variant);
-
-  @container game-list-rows (width < ${HIDE_PLAYED_TIME_BELOW_PX}px) {
-    display: none;
-  }
-`
-
-const GameLengthCell = styled(BaseCell)`
-  ${titleMedium};
-  font-variant-numeric: tabular-nums;
-  width: 96px;
+const TimeAndLengthCell = styled(BaseCell)`
   /*
-    The duration is the one cell that must never truncate — narrow rows collapse the map cell and
+    Wide enough for the longest narrow relative label ("59 мин. назад", about 96px in
+    body-medium text) with slack for fallback fonts.
+  */
+  width: 104px;
+  /*
+    The length is the one text that must never truncate — narrow rows collapse the map cell and
     squeeze player names instead.
   */
   flex-shrink: 0;
+  /* Keeps a row with only a length as tall as one that also shows when it was played. */
+  min-height: 40px;
 
   display: flex;
-  justify-content: flex-end;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
 
   @container game-list-rows (width < ${COMPACT_ROW_BELOW_PX}px) {
     width: auto;
+  }
+`
+
+const GameLength = styled.div`
+  ${titleMedium};
+  /* Matches the map name's line, so the two stacked cells in a row are the same height. */
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+`
+
+const PlayedTime = styled.div`
+  ${bodyMedium};
+  ${singleLine};
+  color: var(--theme-on-surface-variant);
+
+  min-width: 0;
+  max-width: 100%;
+  text-align: right;
+
+  /* An empty node (e.g. an unparseable replay) leaves no line behind. */
+  &:empty {
+    display: none;
   }
 `
 
@@ -187,10 +198,8 @@ export interface GameListEntryLayoutProps {
   /** Content of the players cell (a players/teams display). */
   players: React.ReactNode
   /**
-   * Content of the played-time cell (a `GamePlayedTime`: the time of day under a day header,
-   * otherwise how long ago), shown between the players and duration cells. Pass an empty node
-   * rather than omitting it to keep the column's width reserved for a row with nothing to show
-   * (e.g. an unparseable replay).
+   * When the game was played (a `RelativeTime`), shown under the duration. When omitted or an empty
+   * node (e.g. an unparseable replay), the cell shows only the duration.
    */
   playedTime?: React.ReactNode
   /** Preformatted game duration text, from `formatGameLength` (e.g. `12:34`). */
@@ -206,8 +215,9 @@ export interface GameListEntryLayoutProps {
 
 /**
  * The purely presentational layout for a game/replay list row: the row root plus its cells (an
- * optional bookmark column, then players, played time, duration, and map + game type). Carries no
- * data dependencies so it can back both real games (see `GameListEntry`) and local replay files.
+ * optional bookmark column, then players, a duration over played-time cell, and map + game type).
+ * Carries no data dependencies so it can back both real games (see `GameListEntry`) and local replay
+ * files.
  */
 export function GameListEntryLayout({
   bookmark,
@@ -225,9 +235,10 @@ export function GameListEntryLayout({
 
       <PlayersCell>{players}</PlayersCell>
 
-      {playedTime !== undefined ? <PlayedTimeCell>{playedTime}</PlayedTimeCell> : null}
-
-      <GameLengthCell>{duration}</GameLengthCell>
+      <TimeAndLengthCell>
+        <GameLength>{duration}</GameLength>
+        {playedTime !== undefined ? <PlayedTime>{playedTime}</PlayedTime> : null}
+      </TimeAndLengthCell>
 
       <MapAndGameTypeCell>
         <MapNameAndGameTypeContainer>
@@ -275,11 +286,6 @@ export interface GameListEntryProps {
    * for someone rewatching their games.
    */
   spoilerFree?: boolean
-  /**
-   * Set when the row sits under a day header, which already carries the date, so the row shows just
-   * the time of day the game was played rather than how long ago.
-   */
-  dayGrouped?: boolean
   /** Shows the row in its selected state. */
   selected?: boolean
   onClick?: (gameId: string) => void
@@ -292,7 +298,6 @@ export function GameListEntry({
   showResult = false,
   forUserId,
   spoilerFree = false,
-  dayGrouped = false,
   selected = false,
   onClick,
   onDoubleClick,
@@ -318,9 +323,7 @@ export function GameListEntry({
         showPlayerResults={showResult && !spoilerFree}
       />
     ),
-    playedTime: (
-      <GamePlayedTime timestampMs={game.startTime} format={dayGrouped ? 'timeOfDay' : 'relative'} />
-    ),
+    playedTime: <RelativeTime timestampMs={game.startTime} />,
     duration: formatGameLength(game.gameLength, spoilerFree),
     mapName,
     gameTypeLabel: gameType,

@@ -2,6 +2,7 @@ import type { Player, ReplayHeader, ShieldBatteryData } from '@shieldbattery/bro
 import { useEffect, useMemo, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import styled from 'styled-components'
+import { getGameDurationString } from '../../common/games/games'
 import { TypedIpcRenderer } from '../../common/ipc'
 import { filterColorCodes } from '../../common/maps'
 import { replayGameTypeToLabel, replayGameTypeToNumber } from '../../common/replays'
@@ -11,10 +12,7 @@ import { CommonDialogProps } from '../dialogs/common-dialog-props'
 import { DialogType } from '../dialogs/dialog-type'
 import { useOverflowingElement } from '../dom/overflowing-element'
 import { viewGame } from '../games/action-creators'
-import { formatGameLength } from '../games/game-time'
 import { SpoilerFreeChip, useSpoilerFree } from '../games/spoiler-free'
-import { longTimestamp, useRelativeTimeText } from '../i18n/date-formats'
-import { useFormat } from '../i18n/locale-formats'
 import { RaceIcon } from '../lobbies/race-icon'
 import { MapNoImage } from '../maps/map-image'
 import { ReduxMapThumbnail } from '../maps/map-thumbnail'
@@ -146,22 +144,6 @@ const TextInfoContainer = styled.div`
   max-width: 100%;
 `
 
-/** When a replay was played, as how long ago; hovering reveals the full date and time. */
-function ReplayPlayedText({ timestampMs }: { timestampMs: number }) {
-  const { t } = useTranslation()
-  const longTimestampFormat = useFormat(longTimestamp)
-  const playedStr = useRelativeTimeText(timestampMs)
-  return (
-    <Tooltip text={longTimestampFormat.format(timestampMs)} position='bottom'>
-      <ReplayInfoText>
-        <Trans t={t} i18nKey='replays.local.played'>
-          Played: {{ playedStr }}
-        </Trans>
-      </ReplayInfoText>
-    </Tooltip>
-  )
-}
-
 export interface ReplayInfoDisplayProps {
   filePath: string
   className?: string
@@ -223,7 +205,7 @@ export function ReplayInfoDisplay({ filePath, className }: ReplayInfoDisplayProp
     const players = replayMetadata?.players
     if (!replayHeader || !players) {
       return [
-        formatGameLength(undefined),
+        '00:00',
         t('game.gameType.unknown', 'Unknown'),
         t('game.mapName.unknown', 'Unknown map'),
         null,
@@ -231,7 +213,7 @@ export function ReplayInfoDisplay({ filePath, className }: ReplayInfoDisplayProp
     }
 
     const timeMs = (replayHeader.frames * 1000) / 24
-    const durationStr = formatGameLength(timeMs, spoilerFree)
+    const durationStr = spoilerFree ? '—' : getGameDurationString(timeMs)
     const gameTypeLabel = replayGameTypeToLabel(replayGameTypeToNumber[replayHeader.gameType], t)
     const mapName = filterColorCodes(mapInfo?.name ?? replayHeader.mapName)
 
@@ -325,8 +307,6 @@ export function ReplayInfoDisplay({ filePath, className }: ReplayInfoDisplayProp
                 </Trans>
               </ReplayInfoText>
             </Tooltip>
-            {/* The header's start time is in unix seconds. */}
-            <ReplayPlayedText timestampMs={replayMetadata.headerData.startTime * 1000} />
             <ReplayInfoText>
               <Trans t={t} i18nKey='replays.local.duration'>
                 Duration: {{ durationStr }}

@@ -16,8 +16,7 @@ import {
 } from '../../common/matchmaking'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { FragmentType, graphql, useFragment } from '../gql'
-import { longTimestamp } from '../i18n/date-formats'
-import { useFormat } from '../i18n/locale-formats'
+import { NarrowDuration } from '../i18n/date-formats'
 import { RaceIcon } from '../lobbies/race-icon'
 import { UploadedMapImage } from '../maps/map-image'
 import { DivisionIcon } from '../matchmaking/rank-icon'
@@ -31,7 +30,6 @@ import { useAppSelector } from '../redux-hooks'
 import { bodySmall, singleLine, titleSmall } from '../styles/typography'
 import { getGameResultsUrl } from './action-creators'
 import { loadMatchmakingSeasons } from './game-link-card'
-import { GameElapsedTime } from './game-time'
 
 /**
  * Shared fragment for the "live games" feed query. Defined here (rather than duplicated in each
@@ -130,7 +128,7 @@ const TimestampContainer = styled.div`
   right: 6px;
 `
 
-const Timestamp = styled(GameElapsedTime)`
+const Timestamp = styled(NarrowDuration)`
   ${bodySmall};
   color: var(--theme-on-surface-variant);
 `
@@ -158,7 +156,6 @@ export function LiveGameEntry({
 }) {
   const game = useFragment(LiveGames_FeedEntryFragment, query)
   const [buttonProps, rippleRef] = useButtonState({})
-  const longTimestampFormat = useFormat(longTimestamp)
   const now = useNow(60_000)
 
   // Every rank in a game is from the season the game started in.
@@ -208,7 +205,7 @@ export function LiveGameEntry({
           </Team>
         ))
 
-  const startTimeMs = new Date(game.startTime).getTime()
+  const startTime = new Date(game.startTime)
 
   // NOTE(tec27): We know this map image can never be > 256px which is our smallest size image, so
   // we don't track its dimensions. If this is ever not the case we'd probably need to add a
@@ -219,9 +216,7 @@ export function LiveGameEntry({
       {teamElements[0]}
       {teamElements[1]}
       <TimestampContainer>
-        <Tooltip text={longTimestampFormat.format(startTimeMs)} position='left'>
-          <Timestamp startTime={startTimeMs} />
-        </Tooltip>
+        <Timestamp to={startTime} from={now} tooltipProps={{ position: 'left' }} />
       </TimestampContainer>
       <Ripple ref={rippleRef} />
     </EntryRoot>

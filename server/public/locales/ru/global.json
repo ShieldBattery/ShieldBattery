@@ -2897,8 +2897,7 @@
     "local": {
       "duration": "Продолжительность: {{durationStr}}",
       "gameType": "Тип игры: {{gameTypeLabel}}",
-      "loadingError": "Не удалось загрузить реплей",
-      "played": "Сыграно: {{playedStr}}"
+      "loadingError": "Не удалось загрузить реплей"
     },
     "replayInfoDialog": {
       "title": "Информация о реплее",

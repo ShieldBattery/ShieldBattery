@@ -10,7 +10,7 @@ import {
 } from '../../common/games/games'
 import { MapInfoJson } from '../../common/maps'
 import { apiUrl } from '../../common/urls'
-import { RelativeTime } from '../i18n/date-formats'
+import { NarrowDuration } from '../i18n/date-formats'
 import logger from '../logging/logger'
 import { FilledButton } from '../material/button'
 import { push } from '../navigation/routing'
@@ -19,7 +19,6 @@ import { LoadingDotsArea } from '../progress/dots'
 import { bodyLarge, titleLarge } from '../styles/typography'
 import { ConnectedUsername } from '../users/connected-username'
 import { getGameResultsUrl } from './action-creators'
-import { formatGameLength } from './game-time'
 
 const Content = styled.div`
   max-width: 960px;
@@ -95,14 +94,6 @@ const DateCell = styled(TableCell)`
   flex-shrink: 0;
 `
 
-const LengthCell = styled(TableCell)`
-  width: 96px;
-  flex-grow: 0;
-  flex-shrink: 0;
-
-  font-variant-numeric: tabular-nums;
-`
-
 const TypeCell = styled(TableCell)`
   width: 160px;
   flex-grow: 0;
@@ -171,7 +162,6 @@ export function AdminReviewRequests() {
         <TableHeader>
           <DateCell>Requested</DateCell>
           <DateCell>Played</DateCell>
-          <LengthCell>Length</LengthCell>
           <TypeCell>Type</TypeCell>
           <MapCell>Map</MapCell>
           <PlayersCell>Players</PlayersCell>
@@ -209,12 +199,11 @@ function RequestRow({
   return (
     <TableRow onClick={() => push(getGameResultsUrl(game.id))}>
       <DateCell>
-        <RelativeTime timestampMs={requestedAt} />
+        <NarrowDuration to={requestedAt} />
       </DateCell>
       <DateCell>
-        <RelativeTime timestampMs={game.startTime} />
+        <NarrowDuration to={game.startTime} />
       </DateCell>
-      <LengthCell>{formatGameLength(game.gameLength)}</LengthCell>
       <TypeCell>{getGameTypeLabel(game, t)}</TypeCell>
       <MapCell>{map?.name ?? 'Unknown map'}</MapCell>
       <PlayersCell>
