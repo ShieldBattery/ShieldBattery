@@ -3,7 +3,7 @@ import { asMockedFunction } from '../../../common/testing/mocks'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import { BanSource } from '../../../common/users/user-network'
 import transact from '../db/transaction'
-import { getGameRecord, lockGameAndCheckReconciled } from '../games/game-models'
+import { getGameRecord, lockGameAndCheckReconciled, lockGameExists } from '../games/game-models'
 import { recordReplayViolation } from '../models/game-replay-violations'
 import { getUserGameRecord } from '../models/games-users'
 import { Redis } from '../redis/redis'
@@ -19,6 +19,7 @@ import {
   recordBanRequestBans,
 } from './ban-request-models'
 import { banVerifiedEmails, liftEmailBans } from './email-bans'
+import { resolvePunishmentOrigin } from './punishment-origin'
 import {
   banAllIdentifiers,
   countBannedUserIdentifiers,
@@ -47,10 +48,12 @@ vi.mock('./user-identifiers', () => ({
 }))
 vi.mock('./email-bans', () => ({ banVerifiedEmails: vi.fn(), liftEmailBans: vi.fn() }))
 vi.mock('./user-model', () => ({ findUserById: vi.fn() }))
+vi.mock('./punishment-origin', () => ({ resolvePunishmentOrigin: vi.fn() }))
 vi.mock('./client-ids', () => ({ MIN_IDENTIFIER_MATCHES: 4 }))
 vi.mock('../games/game-models', () => ({
   getGameRecord: vi.fn(),
   lockGameAndCheckReconciled: vi.fn(),
+  lockGameExists: vi.fn(),
 }))
 vi.mock('../models/game-replay-violations', () => ({ recordReplayViolation: vi.fn() }))
 vi.mock('../models/games-users', () => ({ getUserGameRecord: vi.fn() }))
@@ -91,12 +94,14 @@ describe('ban request cleanup', () => {
     })
     asMockedFunction(findUserById).mockResolvedValue({ id: TARGET } as any)
     asMockedFunction(getActiveUserBan).mockResolvedValue(undefined)
+    asMockedFunction(resolvePunishmentOrigin).mockResolvedValue({})
     asMockedFunction(countBannedUserIdentifiers).mockResolvedValue([4, new Date(REQUEST.endTime)])
     asMockedFunction(getUserGameRecord).mockResolvedValue({
       userId: TARGET,
       gameId: GAME_ID,
     } as any)
     asMockedFunction(getGameRecord).mockResolvedValue(undefined)
+    asMockedFunction(lockGameExists).mockResolvedValue(true)
     asMockedFunction(recordReplayViolation).mockResolvedValue(true)
     asMockedFunction(findConnectedUsers).mockResolvedValue([CONNECTED])
     asMockedFunction(banUsers).mockResolvedValue([
@@ -339,6 +344,65 @@ describe('ban request cleanup', () => {
     expect(withCommandOptions).not.toHaveBeenCalled()
     expect(execAsPipeline).toHaveBeenCalledOnce()
     expect(closeAll).toHaveBeenCalledTimes(2)
+  })
+
+  test('ordinary bans store the resolved origin on every banned account', async () => {
+    const reportId = '66666666-2222-4333-8444-555555555555'
+    asMockedFunction(resolvePunishmentOrigin).mockResolvedValue({ gameId: GAME_ID, reportId })
+
+    await service.enactBan({
+      ...REQUEST,
+      source: BanSource.Admin,
+      gameId: 'ignored in favor of the report',
+      reportId,
+    })
+
+    expect(resolvePunishmentOrigin).toHaveBeenCalledWith(
+      { targetId: TARGET, gameId: 'ignored in favor of the report', reportId },
+      dbClient,
+    )
+    expect(banUsers).toHaveBeenCalledWith(
+      expect.objectContaining({ users: [CONNECTED, TARGET], gameId: GAME_ID, reportId }),
+      dbClient,
+    )
+  })
+
+  test('ordinary bans without usable references still ban', async () => {
+    await expect(
+      service.enactBan({ ...REQUEST, source: BanSource.Admin, gameId: 5, reportId: 'nope' }),
+    ).resolves.toMatchObject({ id: 'target-ban' })
+    expect(banUsers).toHaveBeenCalledWith(
+      expect.objectContaining({ gameId: undefined, reportId: undefined }),
+      dbClient,
+    )
+    expect(banAllIdentifiers).toHaveBeenCalled()
+  })
+
+  test('automated bans record their game directly without resolving origins', async () => {
+    await service.enactBanRequest({ ...REQUEST, gameId: GAME_ID })
+    expect(resolvePunishmentOrigin).not.toHaveBeenCalled()
+    expect(banUsers).toHaveBeenCalledWith(expect.objectContaining({ gameId: GAME_ID }), dbClient)
+  })
+
+  test('identifier bans record an existing observed game', async () => {
+    await service.enactIdentifierBanRequest(REQUEST, GAME_ID)
+    expect(lockGameExists).toHaveBeenCalledWith(GAME_ID, dbClient)
+    expect(banUsers).toHaveBeenCalledWith(expect.objectContaining({ gameId: GAME_ID }), dbClient)
+  })
+
+  test('identifier bans are created without a game that no longer exists', async () => {
+    asMockedFunction(lockGameExists).mockResolvedValue(false)
+    expect(await service.enactIdentifierBanRequest(REQUEST, GAME_ID)).toEqual({
+      status: 'banned',
+      banId: 'target-ban',
+    })
+    expect(banUsers).toHaveBeenCalledWith(expect.objectContaining({ gameId: undefined }), dbClient)
+  })
+
+  test('request bans are created without a game that no longer exists', async () => {
+    asMockedFunction(lockGameExists).mockResolvedValue(false)
+    await service.enactBanRequest({ ...REQUEST, gameId: GAME_ID })
+    expect(banUsers).toHaveBeenCalledWith(expect.objectContaining({ gameId: undefined }), dbClient)
   })
 
   test('ordinary bans also ban the verified emails of every banned account', async () => {

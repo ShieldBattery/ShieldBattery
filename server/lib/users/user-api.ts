@@ -1411,6 +1411,9 @@ export class AdminUserApi {
       body: Joi.object<AdminBanUserRequest>({
         endTime: Joi.date().timestamp().min(Date.now()).required(),
         reason: Joi.string(),
+        // Origin references are best effort, so malformed values are dropped rather than rejected.
+        gameId: Joi.any(),
+        reportId: Joi.any(),
       }).required(),
     })
 
@@ -1430,6 +1433,8 @@ export class AdminUserApi {
         endTime: new Date(body.endTime),
         reason: body.reason,
         source: BanSource.Admin,
+        gameId: body.gameId,
+        reportId: body.reportId,
       }),
       findUserById(ctx.session!.user.id),
     ])
@@ -1569,6 +1574,9 @@ export class AdminUserApi {
           otherwise: Joi.forbidden(),
         }),
         adminNotes: Joi.string().max(500),
+        // Origin references are best effort, so malformed values are dropped rather than rejected.
+        gameId: Joi.any(),
+        reportId: Joi.any(),
       }).required(),
     })
 
@@ -1584,6 +1592,8 @@ export class AdminUserApi {
       reason: body.reason,
       restrictedBy: ctx.session!.user.id,
       adminNotes: body.adminNotes,
+      gameId: body.gameId,
+      reportId: body.reportId,
     })
 
     const restrictingUser = await findUserById(ctx.session!.user.id)

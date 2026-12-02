@@ -111,10 +111,12 @@ async function queryBans(
     source: BanSource
     cascaded_from: SbUserId | null
     game_id: string | null
+    report_id: string | null
     unbanned_at: Date | null
   }>(sql`
     SELECT b.id, b.user_id, ${microseconds(BAN_START)} AS time_us, ${BAN_END} AS end_time,
-      b.banned_by, b.reason, b.source, b.cascaded_from, b.game_id, b.unbanned_at
+      b.banned_by, b.reason, b.source, b.cascaded_from, b.game_id,
+      b.report_id, b.unbanned_at
     FROM user_bans b
     WHERE ${afterCursor(kind, BAN_START, sql`b.id`, 'uuid', cursor)}
       AND (${banSource ?? null}::text IS NULL OR b.source = ${banSource ?? null})
@@ -137,6 +139,7 @@ async function queryBans(
         source: row.source,
         cascadedFrom: row.cascaded_from ?? undefined,
         gameId: row.game_id ?? undefined,
+        reportId: row.report_id ?? undefined,
         unbannedAt: row.unbanned_at ? Number(row.unbanned_at) : undefined,
       },
     }
@@ -206,10 +209,13 @@ async function queryRestrictions(
     reason: RestrictionReason | null
     admin_notes: string | null
     cascaded_from: SbUserId | null
+    game_id: string | null
+    report_id: string | null
     lifted_at: Date | null
   }>(sql`
     SELECT r.id, r.user_id, ${microseconds(time)} AS time_us, r.kind, r.end_time, r.restricted_by,
-      r.reason, r.admin_notes, r.cascaded_from, r.lifted_at
+      r.reason, r.admin_notes, r.cascaded_from, r.game_id,
+      r.report_id, r.lifted_at
     FROM user_restrictions r
     WHERE ${afterCursor(kind, time, sql`r.id`, 'uuid', cursor)}
       AND (${restrictionKind ?? null}::restriction_kind IS NULL OR r.kind = ${restrictionKind ?? null})
@@ -232,6 +238,8 @@ async function queryRestrictions(
         reason: row.reason ?? undefined,
         adminNotes: row.admin_notes ?? undefined,
         cascadedFrom: row.cascaded_from ?? undefined,
+        gameId: row.game_id ?? undefined,
+        reportId: row.report_id ?? undefined,
         liftedAt: row.lifted_at ? Number(row.lifted_at) : undefined,
       },
     }

@@ -34,7 +34,10 @@ export interface BanModerationAction extends BaseModerationAction {
   source: BanSource
   /** The target of the ban that caused this one, when this account was banned as a linked one. */
   cascadedFrom?: SbUserId
+  /** The game the moderator was looking at when taking this action, if any. */
   gameId?: string
+  /** The game report the moderator was looking at when taking this action, if any. */
+  reportId?: string
   unbannedAt?: number
 }
 
@@ -56,6 +59,10 @@ export interface RestrictionModerationAction extends BaseModerationAction {
   adminNotes?: string
   /** The account whose restriction caused this one, when this one was applied as a linked one. */
   cascadedFrom?: SbUserId
+  /** The game the moderator was looking at when taking this action, if any. */
+  gameId?: string
+  /** The game report the moderator was looking at when taking this action, if any. */
+  reportId?: string
   liftedAt?: number
 }
 

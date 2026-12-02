@@ -103,6 +103,7 @@ import { ChatTranscriptSection } from './chat-transcript-display'
 import { CommendIcon } from './commend-icon'
 import { commendBlockedText, GameFeedbackState, useGameRecordFeedback } from './game-feedback'
 import { GameFeedbackMenuProvider } from './game-feedback-menu'
+import { PunishForGameMenuProvider } from './punish-for-game-menu'
 import { SaveReplayMenuContent } from './save-replay-menu'
 import { SpoilerFreeChip, useSpoilerFree } from './spoiler-free'
 
@@ -1070,7 +1071,9 @@ function SummaryPage({
       <PlayerListContainer>
         <ResultsFeedbackContext.Provider value={{ feedback, onReport }}>
           <GameFeedbackMenuProvider gameId={gameId} feedback={feedback}>
-            <PlayerListCard>{playerListItems}</PlayerListCard>
+            <PunishForGameMenuProvider gameId={gameId}>
+              <PlayerListCard>{playerListItems}</PlayerListCard>
+            </PunishForGameMenuProvider>
           </GameFeedbackMenuProvider>
         </ResultsFeedbackContext.Provider>
       </PlayerListContainer>

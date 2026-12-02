@@ -2,7 +2,7 @@ import { ReactNode, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
-import { Link, useRoute } from 'wouter'
+import { useRoute } from 'wouter'
 import { ModerationAction, ModerationActionKind } from '../../common/moderation-actions'
 import { urlPath } from '../../common/urls'
 import {
@@ -12,7 +12,6 @@ import {
 } from '../../common/users/restrictions'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { ALL_BAN_SOURCES, BanSource, banSourceToLabel } from '../../common/users/user-network'
-import { getGameResultsUrl } from '../games/action-creators'
 import { NarrowDuration } from '../i18n/date-formats'
 import { dateTimeFormat, useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
@@ -35,6 +34,7 @@ import {
   titleLarge,
 } from '../styles/typography'
 import { adminGetModerationActions } from '../users/action-creators'
+import { PunishmentOriginLinks } from '../users/admin/punishment-origin'
 import { ConnectedUsername } from '../users/connected-username'
 import { UserProfileSubPage } from '../users/user-profile-sub-page'
 
@@ -645,7 +645,7 @@ function ActionCell({ action, now }: { action: ReadonlyDeep<ModerationAction>; n
       details = (
         <>
           <EndStatus endTime={action.endTime} liftedAt={action.unbannedAt} now={now} />
-          {action.gameId ? <Link href={getGameResultsUrl(action.gameId)}>View game</Link> : null}
+          <PunishmentOriginLinks gameId={action.gameId} reportId={action.reportId} />
         </>
       )
       break
@@ -656,7 +656,12 @@ function ActionCell({ action, now }: { action: ReadonlyDeep<ModerationAction>; n
       label =
         `${restrictionKindToLabel(action.restrictionKind)} restriction ` +
         `(${formatLength(action.time, action.endTime)})`
-      details = <EndStatus endTime={action.endTime} liftedAt={action.liftedAt} now={now} />
+      details = (
+        <>
+          <EndStatus endTime={action.endTime} liftedAt={action.liftedAt} now={now} />
+          <PunishmentOriginLinks gameId={action.gameId} reportId={action.reportId} />
+        </>
+      )
       break
     case ModerationActionKind.RestrictionLift:
       label = `${restrictionKindToLabel(action.restrictionKind)} restriction lifted`

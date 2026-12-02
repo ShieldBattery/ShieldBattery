@@ -8,6 +8,7 @@ import { FakeClock } from '../time/testing/fake-clock'
 import { UserSocketsManager } from '../websockets/socket-groups'
 import { TypedPublisher } from '../websockets/typed-publisher'
 import { MIN_IDENTIFIER_MATCHES } from './client-ids'
+import { resolvePunishmentOrigin } from './punishment-origin'
 import {
   countRestrictedUserIdentifiers,
   getActiveRestrictionsForUsers,
@@ -36,6 +37,8 @@ vi.mock('./restriction-models', () => ({
   restrictUsers: vi.fn(),
   retrieveRestrictionHistory: vi.fn(),
 }))
+
+vi.mock('./punishment-origin', () => ({ resolvePunishmentOrigin: vi.fn() }))
 
 vi.mock('./user-identifiers', () => ({
   findConnectedUsers: vi.fn(),
@@ -88,6 +91,7 @@ describe('users/restriction-service', () => {
     )
 
     asMockedFunction(findConnectedUsers).mockResolvedValue([CONNECTED])
+    asMockedFunction(resolvePunishmentOrigin).mockResolvedValue({})
     asMockedFunction(getActiveRestrictionsForUsers).mockResolvedValue(new Map())
   })
 
@@ -226,6 +230,59 @@ describe('users/restriction-service', () => {
   })
 
   describe('applyRestriction', () => {
+    test('stores the resolved origin on the target and connected accounts, not the raw input', async () => {
+      const GAME = '11111111-2222-4333-8444-555555555555'
+      const REPORT = '66666666-2222-4333-8444-555555555555'
+      asMockedFunction(resolvePunishmentOrigin).mockResolvedValue({
+        gameId: GAME,
+        reportId: REPORT,
+      })
+      asMockedFunction(restrictUsers).mockResolvedValue([makeRestriction()])
+      asMockedFunction(restrictAllIdentifiers).mockResolvedValue(undefined)
+
+      await service.applyRestriction({
+        targetId: TARGET,
+        kind: RestrictionKind.Chat,
+        endTime: new Date(NOW + 60_000),
+        reason: RestrictionReason.Spam,
+        restrictedBy: ADMIN,
+        gameId: 'something else',
+        reportId: REPORT,
+      })
+
+      expect(resolvePunishmentOrigin).toHaveBeenCalledWith(
+        { targetId: TARGET, gameId: 'something else', reportId: REPORT },
+        dbClient,
+      )
+      expect(restrictUsers).toHaveBeenCalledWith(
+        expect.objectContaining({ users: [CONNECTED, TARGET], gameId: GAME, reportId: REPORT }),
+        dbClient,
+      )
+      const identifierArgs = asMockedFunction(restrictAllIdentifiers).mock.calls[0][0]
+      expect(identifierArgs).not.toHaveProperty('gameId')
+      expect(identifierArgs).not.toHaveProperty('reportId')
+    })
+
+    test('applies the restriction without references when none resolve', async () => {
+      asMockedFunction(restrictUsers).mockResolvedValue([makeRestriction()])
+      asMockedFunction(restrictAllIdentifiers).mockResolvedValue(undefined)
+
+      const result = await service.applyRestriction({
+        targetId: TARGET,
+        kind: RestrictionKind.Chat,
+        endTime: new Date(NOW + 60_000),
+        restrictedBy: ADMIN,
+        gameId: 42,
+        reportId: {},
+      })
+
+      expect(result.userId).toBe(TARGET)
+      expect(restrictUsers).toHaveBeenCalledWith(
+        expect.objectContaining({ gameId: undefined, reportId: undefined }),
+        dbClient,
+      )
+    })
+
     test('publishes the full set of active restrictions, not just the new one', async () => {
       const chat = makeRestriction()
       const matchmaking = makeRestriction({

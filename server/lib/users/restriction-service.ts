@@ -14,6 +14,7 @@ import { Clock } from '../time/clock'
 import { UserSocketsManager } from '../websockets/socket-groups'
 import { TypedPublisher } from '../websockets/typed-publisher'
 import { ClientIdentifierBuffer, MIN_IDENTIFIER_MATCHES } from './client-ids'
+import { resolvePunishmentOrigin } from './punishment-origin'
 import {
   checkMultipleRestrictions,
   checkRestriction,
@@ -95,6 +96,8 @@ export class RestrictionService {
     reason,
     restrictedBy,
     adminNotes,
+    gameId,
+    reportId,
   }: {
     targetId: SbUserId
     kind: RestrictionKind
@@ -102,8 +105,13 @@ export class RestrictionService {
     reason?: RestrictionReason
     restrictedBy?: SbUserId
     adminNotes?: string
+    /** Unverified; dropped unless it names an existing game. */
+    gameId?: unknown
+    /** Unverified; dropped unless it names a report involving the target. */
+    reportId?: unknown
   }) {
     const restrictionEntries = await transact(async client => {
+      const origin = await resolvePunishmentOrigin({ targetId, gameId, reportId }, client)
       const connectedUsers = await findConnectedUsers(targetId, MIN_IDENTIFIER_MATCHES, client)
       const users = connectedUsers.concat(targetId)
 
@@ -118,6 +126,8 @@ export class RestrictionService {
           restrictedBy,
           reason,
           adminNotes,
+          gameId: origin.gameId,
+          reportId: origin.reportId,
         },
         client,
       )
