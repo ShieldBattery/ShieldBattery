@@ -3798,6 +3798,7 @@
       "inviteToLobbySuccess": "Invitaste a {{user}} al lobby.",
       "joinLobby": "Unirse al lobby",
       "loadingUsers": "Cargando usuario…",
+      "openAdminPage": "Abrir página de administración",
       "removeFriend": "Eliminar amigo",
       "removeFriendRequest": "Eliminar solicitud de amistad",
       "userBlocked": "Usuario bloqueado",

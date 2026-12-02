@@ -3672,6 +3672,7 @@
       "inviteToLobbySuccess": "{{user}} 님을 로비에 초대했습니다.",
       "joinLobby": "로비 참가",
       "loadingUsers": "사용자 로딩 중…",
+      "openAdminPage": "관리자 페이지 열기",
       "removeFriend": "친구 삭제",
       "removeFriendRequest": "친구 요청 취소",
       "userBlocked": "사용자가 차단되었습니다",

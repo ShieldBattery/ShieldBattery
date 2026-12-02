@@ -3861,6 +3861,7 @@
       "inviteToLobbySuccess": "Пользователь {{user}} приглашён в лобби.",
       "joinLobby": "Войти в лобби",
       "loadingUsers": "Загрузка пользователя…",
+      "openAdminPage": "Открыть страницу администратора",
       "removeFriend": "Удалить друга",
       "removeFriendRequest": "Удалить запрос на добавление в друзья",
       "userBlocked": "Пользователь заблокирован",
