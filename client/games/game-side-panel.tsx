@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import styled, { keyframes } from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
 import { MapInfoJson } from '../../common/maps'
+import { RelativeTime } from '../i18n/date-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { MapNoImage } from '../maps/map-image'
 import { ReduxMapThumbnail } from '../maps/map-thumbnail'
@@ -13,7 +14,6 @@ import { MenuList } from '../material/menu/menu'
 import { Popover, usePopoverController, useRefAnchorPosition } from '../material/popover'
 import { ContainerLevel, containerStyles } from '../styles/colors'
 import { bodyMedium, bodySmall, singleLine, titleLarge } from '../styles/typography'
-import { GameRelativeTime } from './game-list-entry'
 
 // Mirrors `DayHeader`'s own box (see `client/games/day-header.tsx`): 16px top padding + 20px
 // `titleSmall` line-height + 8px bottom padding. Used to align the panel with the first replay
@@ -131,7 +131,7 @@ export const GameSidePanelTitle = styled.div`
 `
 
 /** The panel's meta row's relative-time side, e.g. "18h ago"; hover reveals the absolute time. */
-export const GameSidePanelRelativeTime = styled(GameRelativeTime)`
+export const GameSidePanelRelativeTime = styled(RelativeTime)`
   ${bodySmall};
   ${singleLine};
 

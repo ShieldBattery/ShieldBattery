@@ -1,4 +1,5 @@
 import { Link, Route, Switch } from 'wouter'
+import { GameTimeTest } from './game-time-test'
 import {
   RefundFromReportTest,
   RefundFromResultsTest,
@@ -11,8 +12,12 @@ export function DevGames() {
       <Route path='/dev/games/refund-results' component={RefundFromResultsTest} />
       <Route path='/dev/games/refund-team' component={RefundTeamGameTest} />
       <Route path='/dev/games/refund-report' component={RefundFromReportTest} />
+      <Route path='/dev/games/game-time' component={GameTimeTest} />
       <Route>
         <ul>
+          <li>
+            <Link href='/dev/games/game-time'>Game time and length</Link>
+          </li>
           <li>
             <Link href='/dev/games/refund-results'>Refund points (from a game's results)</Link>
           </li>

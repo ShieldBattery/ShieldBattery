@@ -8,16 +8,15 @@ import { urlPath } from '../../common/urls'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { navigateToGameResults } from '../games/action-creators'
 import { GameRecordSidePanel } from '../games/game-record-side-panel'
+import { formatGameLength } from '../games/game-time'
 import { useSpoilerFree } from '../games/spoiler-free'
-import { longTimestamp, narrowDuration } from '../i18n/date-formats'
-import { useFormat } from '../i18n/locale-formats'
+import { RelativeTime } from '../i18n/date-formats'
 import { TextButton, useButtonState } from '../material/button'
 import { buttonReset } from '../material/button-reset'
 import { LinkButton } from '../material/link-button'
 import { Ripple } from '../material/ripple'
-import { Tooltip } from '../material/tooltip'
 import { useAppSelector } from '../redux-hooks'
-import { bodyLarge, BodyMedium, singleLine, titleSmall } from '../styles/typography'
+import { bodyLarge, bodyMedium, singleLine, titleMedium, titleSmall } from '../styles/typography'
 import { UserProfileSubPage } from './user-profile-sub-page'
 
 const MatchHistoryRoot = styled.div`
@@ -115,6 +114,10 @@ const GameListEntryRoot = styled.button<{ $active: boolean }>`
   border-radius: 4px;
   text-align: left;
 
+  display: flex;
+  align-items: center;
+  gap: 16px;
+
   background-color: ${props => (props.$active ? 'var(--theme-container-low)' : 'transparent')};
 
   & + & {
@@ -122,22 +125,66 @@ const GameListEntryRoot = styled.button<{ $active: boolean }>`
   }
 `
 
-const GameListEntryTextRow = styled.div<{ $color?: 'primary' | 'secondary' }>`
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  color: ${props =>
-    props.$color === 'secondary' ? 'var(--theme-on-surface-variant)' : 'var(--theme-on-surface)'};
+const EntryText = styled.div`
+  min-width: 0;
+  flex: 1 1 0;
 `
 
 const MapName = styled.div`
   ${titleSmall};
   ${singleLine};
-  flex-shrink: 1;
 `
 
+const GameType = styled.div`
+  ${bodyMedium};
+  ${singleLine};
+  color: var(--theme-on-surface-variant);
+`
+
+const PlayedTime = styled.div`
+  ${bodyMedium};
+  ${singleLine};
+  width: 100px;
+  flex-shrink: 0;
+
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  text-align: right;
+
+  color: var(--theme-on-surface-variant);
+`
+
+const GameLength = styled.div`
+  ${titleMedium};
+  ${singleLine};
+  font-variant-numeric: tabular-nums;
+  width: 96px;
+  flex-shrink: 0;
+
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  text-align: right;
+
+  color: var(--theme-on-surface);
+`
+
+/**
+ * Fixed so the time and length columns line up on every row. Sized for the longest result label in
+ * any locale ("Неизвестно"), which measures a little under 100px in `titleSmall`.
+ */
 const GameListEntryResult = styled.div<{ $result: ReconciledResult }>`
   ${titleSmall};
+  ${singleLine};
+  width: 104px;
+  flex-shrink: 0;
+
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  text-align: right;
+
   color: ${props => {
     switch (props.$result) {
       case 'win':
@@ -148,8 +195,6 @@ const GameListEntryResult = styled.div<{ $result: ReconciledResult }>`
         return 'var(--theme-on-surface-variant)'
     }
   }};
-  padding-left: 8px;
-  flex-shrink: 0;
 `
 
 export interface ConnectedGameListEntryProps {
@@ -157,7 +202,7 @@ export interface ConnectedGameListEntryProps {
   game: Immutable<GameRecordJson>
   onSetActive: (gameId: string) => void
   active: boolean
-  /** Hides the match result from the row. */
+  /** Hides the match result and the game's length from the row. */
   spoilerFree?: boolean
 }
 
@@ -169,8 +214,6 @@ export function ConnectedGameListEntry({
   spoilerFree = false,
 }: ConnectedGameListEntryProps) {
   const { t } = useTranslation()
-  const longTimestampFormat = useFormat(longTimestamp)
-  const narrowDurationFormat = useFormat(narrowDuration)
 
   const { id } = game
   const onClick = useCallback(() => {
@@ -203,19 +246,17 @@ export function ConnectedGameListEntry({
 
   return (
     <GameListEntryRoot {...buttonProps} $active={active}>
-      <GameListEntryTextRow $color='primary'>
+      <EntryText>
         <MapName title={mapName}>{mapName}</MapName>
-        {spoilerFree ? null : (
-          <GameListEntryResult $result={result}>{getResultLabel(result, t)}</GameListEntryResult>
-        )}
-      </GameListEntryTextRow>
-
-      <GameListEntryTextRow $color='secondary'>
-        <BodyMedium>{matchType}</BodyMedium>
-        <Tooltip text={longTimestampFormat.format(startTime)} position='left'>
-          <BodyMedium>{narrowDurationFormat.format(startTime)}</BodyMedium>
-        </Tooltip>
-      </GameListEntryTextRow>
+        <GameType>{matchType}</GameType>
+      </EntryText>
+      <PlayedTime>
+        <RelativeTime timestampMs={startTime} tooltipProps={{ position: 'left' }} />
+      </PlayedTime>
+      <GameLength>{formatGameLength(game.gameLength, spoilerFree)}</GameLength>
+      {spoilerFree ? null : (
+        <GameListEntryResult $result={result}>{getResultLabel(result, t)}</GameListEntryResult>
+      )}
 
       <Ripple ref={rippleRef} />
     </GameListEntryRoot>

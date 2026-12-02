@@ -13,7 +13,6 @@ import {
   GameFormat,
   GameSortOption,
 } from '../../common/games/game-filters'
-import { getGameDurationString } from '../../common/games/games'
 import { TypedIpcRenderer } from '../../common/ipc'
 import { filterColorCodes } from '../../common/maps'
 import { folderSegments } from '../../common/replay-folders'
@@ -39,14 +38,12 @@ import {
 } from '../games/day-header'
 import { GameFilterBar } from '../games/game-filter-bar'
 import { parseMatchup } from '../games/game-filter-url'
-import {
-  GameListEntryLayout,
-  GameRelativeTime,
-  SelectableRowContainer,
-} from '../games/game-list-entry'
+import { GameListEntryLayout, SelectableRowContainer } from '../games/game-list-entry'
+import { formatGameLength } from '../games/game-time'
 import { PlayerTeamsDisplay } from '../games/player-teams-display'
 import { useSpoilerFree } from '../games/spoiler-free'
 import { useRememberedFilters } from '../games/use-remembered-filters'
+import { RelativeTime } from '../i18n/date-formats'
 import { useFormatLocale } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { useKeyListener } from '../keyboard/key-listener'
@@ -438,16 +435,15 @@ function ReplayListEntry({
       <GameListEntryLayout
         bookmark={bookmark}
         players={players}
-        relativeTime={
+        playedTime={
           // A parse-error row's `gameTime` isn't a real timestamp (see `ReplayLibraryEntry`), so
-          // there's nothing meaningful to show — but the empty node still reserves the column.
-          entry.parseError ? <></> : <GameRelativeTime timestampMs={entry.gameTime} />
+          // there's nothing meaningful to show.
+          entry.parseError ? <></> : <RelativeTime timestampMs={entry.gameTime} />
         }
-        duration={
-          entry.parseError || spoilerFree
-            ? '—'
-            : getGameDurationString((entry.durationFrames * 1000) / 24)
-        }
+        duration={formatGameLength(
+          (entry.durationFrames * 1000) / 24,
+          entry.parseError || spoilerFree,
+        )}
         mapName={entry.parseError ? '—' : filterColorCodes(entry.mapName)}
         gameTypeLabel={entry.parseError ? '' : replayGameTypeToLabel(entry.gameType, t)}
       />

@@ -5,7 +5,7 @@ import { SbUserId } from '../../common/users/sb-user-id'
 import { WhisperConversation } from '../../common/whispers'
 import { ConnectedAvatar } from '../avatars/avatar'
 import { useBreakpoint } from '../dom/dimension-hooks'
-import { GameRelativeTime } from '../games/game-list-entry'
+import { RelativeTime } from '../i18n/date-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
 import InfiniteScrollList from '../lists/infinite-scroll-list'
 import { LoadErrorRow } from '../lists/load-error-row'
@@ -84,7 +84,7 @@ const RailList = styled.div`
   }
 `
 
-const RowTime = styled(GameRelativeTime)`
+const RowTime = styled(RelativeTime)`
   ${bodySmall};
   flex-shrink: 0;
   align-self: flex-start;

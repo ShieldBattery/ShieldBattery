@@ -2,32 +2,34 @@ import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
-import { GameRecordJson, getGameDurationString, getGameTypeLabel } from '../../common/games/games'
+import { GameRecordJson, getGameTypeLabel } from '../../common/games/games'
 import { SbUserId } from '../../common/users/sb-user-id'
-import { longTimestamp, narrowDuration } from '../i18n/date-formats'
-import { useFormat } from '../i18n/locale-formats'
+import { RelativeTime } from '../i18n/date-formats'
 import { ButtonStateStyleProps, useButtonState } from '../material/button'
 import { Ripple } from '../material/ripple'
-import { Tooltip } from '../material/tooltip'
-import { useCurrentMinuteMs } from '../react/date-hooks'
 import { useAppSelector } from '../redux-hooks'
 import { bodyMedium, singleLine, titleMedium, titleSmall } from '../styles/typography'
 import { GamePlayersDisplay } from './game-players-display'
+import { formatGameLength } from './game-time'
 
 // The row's cells respond to the `game-list-rows` container established around the scrolling list
 // in `GameListView` and the replay library (its inline size tracks the actual row width, unlike
-// the page width, which also has to fit the side detail panel). Thresholds come from the cells'
-// widths (players' 328px basis, duration's fixed 96px, map's 196px, this file's own 100px time
-// column, gaps, and row padding). Below that, a phone-width compact step drops the bookmark column
-// and lets the duration cell shrink to content.
-/** Row width below which the relative-time cell is dropped first. */
-const HIDE_RELATIVE_TIME_BELOW_PX = 880
-/** Row width below which the map + game type cell is also dropped, to stop clipping. */
+// the page width, which also has to fit the side detail panel). The played-time (100px) and length
+// (96px) cells have fixed widths and never shrink at row widths of 480px and up, where both stay
+// visible. The players cell (328px basis) and the map + game type cell (196px basis) absorb the
+// squeeze: the map name truncates first. Below the 640px step the map cell is hidden and the players
+// cell may shrink below its longest name, so the team columns truncate instead of pushing the time
+// and length cells out of the row. Below the compact step, a phone-width layout also drops the
+// bookmark column, tightens the row's padding and gaps, hides the played-time cell (a fixed-width
+// time column has no room there, and content-sized cells would leave the second team column at a
+// different x on every row), and lets the length cell shrink to its content.
+/** Row width below which the map + game type cell is dropped and player names may truncate. */
 const HIDE_MAP_AND_GAME_TYPE_BELOW_PX = 640
 /**
  * Row width below which the row goes compact for phone-width layouts: the bookmark column is
- * dropped, the duration cell shrinks to its content instead of reserving its desktop width, and the
- * row's own padding and gaps tighten, leaving the players cell as much of the row as possible.
+ * dropped, the played-time cell is hidden, the length cell shrinks to its content instead of
+ * reserving its desktop width, and the row's own padding and gaps tighten, leaving the players cell
+ * as much of the row as possible.
  */
 const COMPACT_ROW_BELOW_PX = 480
 
@@ -96,19 +98,20 @@ const PlayersCell = styled(BaseCell)`
     max-width: 480px;
   }
 
-  @container game-list-rows (width < ${COMPACT_ROW_BELOW_PX}px) {
+  @container game-list-rows (width < ${HIDE_MAP_AND_GAME_TYPE_BELOW_PX}px) {
     /*
       Lets the cell shrink below its longest name so the team columns truncate instead of pushing
-      the duration cell out of the row.
+      the time and length cells out of the row.
     */
     min-width: 0;
   }
 `
 
-const RelativeTimeCell = styled(BaseCell)`
+const PlayedTimeCell = styled(BaseCell)`
   ${bodyMedium};
   ${singleLine};
   width: 100px;
+  /* Never truncates at row widths of the compact step and up; narrower rows hide it entirely. */
   flex-shrink: 0;
 
   display: flex;
@@ -118,7 +121,7 @@ const RelativeTimeCell = styled(BaseCell)`
 
   color: var(--theme-on-surface-variant);
 
-  @container game-list-rows (width < ${HIDE_RELATIVE_TIME_BELOW_PX}px) {
+  @container game-list-rows (width < ${COMPACT_ROW_BELOW_PX}px) {
     display: none;
   }
 `
@@ -128,7 +131,7 @@ const GameLengthCell = styled(BaseCell)`
   font-variant-numeric: tabular-nums;
   width: 96px;
   /*
-    The duration is the one cell that must never truncate — narrow rows collapse the map cell and
+    The length is the one text that must never truncate — narrow rows collapse the map cell and
     squeeze player names instead.
   */
   flex-shrink: 0;
@@ -190,12 +193,13 @@ export interface GameListEntryLayoutProps {
   /** Content of the players cell (a players/teams display). */
   players: React.ReactNode
   /**
-   * Content of the relative-time cell (e.g. a `GameRelativeTime`), shown between the players and
-   * duration cells. Pass an empty node rather than omitting it to keep the column's width reserved
-   * for a row with nothing to show (e.g. an unparseable replay).
+   * Content of the played-time cell (a `RelativeTime`), shown between the players and duration
+   * cells. Pass an empty node rather than omitting it to keep the column's width reserved for a row
+   * with nothing to show (e.g. an unparseable replay), so durations stay aligned down the list.
+   * When omitted, the column isn't rendered. The column is hidden below the compact row width.
    */
-  relativeTime?: React.ReactNode
-  /** Preformatted game duration text (e.g. `12:34`, or `—` when unknown). */
+  playedTime?: React.ReactNode
+  /** Preformatted game duration text, from `formatGameLength` (e.g. `12:34`). */
   duration: string
   /** Map name text (already color-code-stripped). */
   mapName: string
@@ -208,13 +212,14 @@ export interface GameListEntryLayoutProps {
 
 /**
  * The purely presentational layout for a game/replay list row: the row root plus its cells (an
- * optional bookmark column, then players, duration, and map + game type). Carries no data
- * dependencies so it can back both real games (see `GameListEntry`) and local replay files.
+ * optional bookmark column, then players, played time, duration, and map + game type).
+ * Carries no data dependencies so it can back both real games (see `GameListEntry`) and local replay
+ * files.
  */
 export function GameListEntryLayout({
   bookmark,
   players,
-  relativeTime,
+  playedTime,
   duration,
   mapName,
   gameTypeLabel,
@@ -227,7 +232,7 @@ export function GameListEntryLayout({
 
       <PlayersCell>{players}</PlayersCell>
 
-      {relativeTime !== undefined ? <RelativeTimeCell>{relativeTime}</RelativeTimeCell> : null}
+      {playedTime !== undefined ? <PlayedTimeCell>{playedTime}</PlayedTimeCell> : null}
 
       <GameLengthCell>{duration}</GameLengthCell>
 
@@ -240,37 +245,6 @@ export function GameListEntryLayout({
 
       {children}
     </GameListEntryRoot>
-  )
-}
-
-export interface GameRelativeTimeProps {
-  /** Unix ms when the game/replay started. */
-  timestampMs: number
-  className?: string
-}
-
-/**
- * A game/replay row's relative-time cell content: a narrow label (e.g. "18h ago") that refreshes
- * as real time crosses each minute boundary, backed by the shared minute clock rather than a timer
- * of its own. Hovering reveals the absolute date and time.
- */
-export function GameRelativeTime({ timestampMs, className }: GameRelativeTimeProps) {
-  const { t } = useTranslation()
-  const narrowDurationFormat = useFormat(narrowDuration)
-  const longTimestampFormat = useFormat(longTimestamp)
-  const currentMinuteMs = useCurrentMinuteMs()
-
-  // Intl's relative-time units bottom out at seconds, which reads as false precision when the
-  // display itself only ever refreshes once a minute.
-  const label =
-    currentMinuteMs - timestampMs < 60_000
-      ? t('game.time.justNow', 'Just now')
-      : narrowDurationFormat.format(timestampMs, currentMinuteMs)
-
-  return (
-    <Tooltip text={longTimestampFormat.format(timestampMs)} className={className}>
-      {label}
-    </Tooltip>
   )
 }
 
@@ -345,8 +319,8 @@ export function GameListEntry({
         showPlayerResults={showResult && !spoilerFree}
       />
     ),
-    relativeTime: <GameRelativeTime timestampMs={game.startTime} />,
-    duration: spoilerFree || !game.gameLength ? '—' : getGameDurationString(game.gameLength),
+    playedTime: <RelativeTime timestampMs={game.startTime} />,
+    duration: formatGameLength(game.gameLength, spoilerFree),
     mapName,
     gameTypeLabel: gameType,
   }

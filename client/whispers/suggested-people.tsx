@@ -3,7 +3,7 @@ import styled from 'styled-components'
 import { FriendActivityStatus } from '../../common/users/relationships'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { ConnectedAvatar } from '../avatars/avatar'
-import { GameRelativeTime } from '../games/game-list-entry'
+import { RelativeTime } from '../i18n/date-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { MessagePreviewLine } from '../messaging/message-preview-line'
 import { CommonTextMessage } from '../messaging/message-records'
@@ -91,7 +91,7 @@ const StatusText = styled(UserStatusText)`
   ${bodySmall};
 `
 
-const RowTime = styled(GameRelativeTime)`
+const RowTime = styled(RelativeTime)`
   ${bodySmall};
   flex-shrink: 0;
   color: var(--theme-on-surface-variant);
