@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import { domainToUnicode } from 'node:url'
 import { describe, expect, test } from 'vitest'
 import { isDisposableEmail } from './disposable-email'
 
@@ -20,6 +21,15 @@ describe('users/disposable-email/isDisposableEmail', () => {
   test('ignores case and surrounding whitespace', () => {
     expect(isDisposableEmail('Someone@MAILINATOR.COM')).toBe(true)
     expect(isDisposableEmail('someone@mailinator.com  ')).toBe(true)
+  })
+
+  test('matches an internationalized domain in either spelling', () => {
+    const listed = listedDomains.find(domain => domain.startsWith('xn--'))!
+    const unicode = domainToUnicode(listed)
+    expect(unicode).not.toBe(listed)
+    expect(isDisposableEmail(`someone@${listed}`)).toBe(true)
+    expect(isDisposableEmail(`someone@${unicode}`)).toBe(true)
+    expect(isDisposableEmail(`someone@mail.${unicode.toUpperCase()}`)).toBe(true)
   })
 
   test('uses the part after the last @', () => {

@@ -1,10 +1,10 @@
 // Re-downloads the community list of disposable email domains (CC0) and rewrites the data file the
-// server reads, one lowercase domain per line, sorted and deduplicated.
+// server reads, one lowercase ASCII domain per line, sorted and deduplicated.
 //
 // Usage: node tools/update-disposable-email-domains.mjs
 import { writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { domainToASCII, fileURLToPath } from 'node:url'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const OUTPUT = path.join(ROOT, 'server', 'lib', 'users', 'disposable-email-domains.txt')
@@ -20,7 +20,8 @@ const domains = new Set()
 for (const rawLine of (await response.text()).split(/\r?\n/)) {
   const line = rawLine.trim().toLowerCase()
   if (line && !line.startsWith('#')) {
-    domains.add(line)
+    // The server looks domains up in their ASCII form
+    domains.add(domainToASCII(line) || line)
   }
 }
 if (domains.size < 1000) {

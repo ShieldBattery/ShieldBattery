@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import { asciiEmailDomain } from './email-normalization'
 
 // Read through `__dirname` because the compiled server mirrors the source tree and copies this
 // file next to the module (see `copy` in tsdown.server.config.ts).
@@ -13,9 +14,10 @@ const disposableDomains = new Set(
 )
 
 /**
- * Returns whether `email` is at a known disposable email domain, or at a subdomain of one. This is
- * a lookup against a community-maintained list, not validation: an address with no `@` is simply
- * not disposable.
+ * Returns whether `email` is at a known disposable email domain, or at a subdomain of one. The list
+ * names each service's registered domain and is meant to cover the hosts under it, which includes
+ * shared parents that hand out subdomains to anyone. This is a lookup against a community-maintained
+ * list, not validation: an address with no `@` is simply not disposable.
  */
 export function isDisposableEmail(email: string): boolean {
   const at = email.lastIndexOf('@')
@@ -23,11 +25,8 @@ export function isDisposableEmail(email: string): boolean {
     return false
   }
 
-  const labels = email
-    .slice(at + 1)
-    .trim()
-    .toLowerCase()
-    .split('.')
+  // The list holds internationalized domains in their ASCII form
+  const labels = asciiEmailDomain(email.slice(at + 1)).split('.')
   // Test the full domain, then each parent that still has two labels (never a bare TLD)
   for (let i = 0; i < labels.length - 1; i++) {
     if (disposableDomains.has(labels.slice(i).join('.'))) {
