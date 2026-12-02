@@ -3,6 +3,7 @@ import db, { DbClient } from '../db'
 import { sql } from '../db/sql'
 import transact from '../db/transaction'
 import { getActiveUserBan } from './ban-models'
+import { isDisposableEmail } from './disposable-email'
 import { banVerifiedEmails, isEmailBanned } from './email-bans'
 
 export async function addEmailVerificationCode(
@@ -89,7 +90,8 @@ export async function consumeEmailVerificationCode({
         return 'invalidCode'
       }
 
-      if (await isEmailBanned(result.rows[0].email, client)) {
+      const { email } = result.rows[0]
+      if (isDisposableEmail(email) || (await isEmailBanned(email, client))) {
         throw new EmailBannedRollback()
       }
 

@@ -223,4 +223,19 @@ describe('users/user-api/UserApi email verification', () => {
     expect(addEmailVerificationCode).not.toHaveBeenCalled()
     expect(sendMailTemplate).not.toHaveBeenCalled()
   })
+
+  test('no verification email is sent to a disposable address', async () => {
+    asMockedFunction(findSelfById).mockResolvedValue({
+      id: userId,
+      email: 'someone@mailinator.com',
+      loginName: 'someone',
+    } as any)
+    asMockedFunction(isEmailBanned).mockResolvedValue(false)
+    const ctx = makeCtx()
+    await expect(
+      convertUserApiErrors(ctx, () => makeVerificationApi().resendVerificationEmail(ctx)),
+    ).rejects.toMatchObject({ status: 403, payload: { code: UserErrorCode.EmailBanned } })
+    expect(addEmailVerificationCode).not.toHaveBeenCalled()
+    expect(sendMailTemplate).not.toHaveBeenCalled()
+  })
 })

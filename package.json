@@ -69,7 +69,8 @@
     "test": "vitest",
     "test-ui": "pnpm test --ui --coverage.enabled=true",
     "test:integration": "NODE_ENV=production playwright test",
-    "typecheck": "NODE_OPTIONS=--max-old-space-size=8192 tsc"
+    "typecheck": "NODE_OPTIONS=--max-old-space-size=8192 tsc",
+    "update-disposable-email-domains": "node tools/update-disposable-email-domains.mjs"
   },
   "browserslist": [
     "last 2 versions",

@@ -198,6 +198,16 @@ test('a banned email address cannot sign up', async () => {
   expect(ctx.beginSession).not.toHaveBeenCalled()
 })
 
+test('a disposable email address cannot sign up', async () => {
+  ctx.request.body.email = 'someone@mailinator.com'
+  await expect(convertUserApiErrors(ctx, () => api.createUser(ctx))).rejects.toMatchObject({
+    status: 403,
+    payload: { code: UserErrorCode.EmailBanned },
+  })
+  expect(createUser).not.toHaveBeenCalled()
+  expect(ctx.beginSession).not.toHaveBeenCalled()
+})
+
 test('a rejected proof never reaches account creation or preflight checks', async () => {
   asMockedFunction(service.verify).mockRejectedValue(new Error('Invalid client request'))
   await expect(api.createUser(ctx)).rejects.toThrow('Invalid client request')

@@ -65,6 +65,7 @@ export default defineConfig({
     { from: 'server/email', to: 'server-dist/server', flatten: false },
     { from: 'server/client-shell', to: 'server-dist/server', flatten: false },
     { from: 'server/public', to: 'server-dist/server', flatten: false },
+    { from: 'server/lib/users/disposable-email-domains.txt', to: 'server-dist/server/lib/users' },
   ],
   onSuccess: () => {
     execFileSync(process.execPath, ['-e', METADATA_CHECK], {

@@ -144,6 +144,7 @@ import { BanEnacter } from './ban-enacter'
 import { isUserBanned, retrieveBanHistory } from './ban-models'
 import { joiClientIdentifiers } from './client-ids'
 import { MAX_ENCODED_BODY_LENGTH } from './client-proof'
+import { isDisposableEmail } from './disposable-email'
 import { isEmailBanned } from './email-bans'
 import { addEmailVerificationCode, getEmailVerificationsCount } from './email-verification-models'
 import { PasswordResetCleanupJob } from './password-reset-cleanup'
@@ -416,7 +417,7 @@ export class UserApi {
         }
       }
 
-      if (await isEmailBanned(email)) {
+      if (isDisposableEmail(email) || (await isEmailBanned(email))) {
         throw new UserApiError(UserErrorCode.EmailBanned, EMAIL_BANNED_MESSAGE)
       }
 
@@ -1138,7 +1139,7 @@ export class UserApi {
     if (!user) {
       throw new httpErrors.BadRequest('User not found')
     }
-    if (await isEmailBanned(user.email)) {
+    if (isDisposableEmail(user.email) || (await isEmailBanned(user.email))) {
       throw new UserApiError(UserErrorCode.EmailBanned, EMAIL_BANNED_MESSAGE)
     }
 

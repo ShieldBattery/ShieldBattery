@@ -92,6 +92,18 @@ describe('users/email-verification-models/consumeEmailVerificationCode', () => {
     expect(rolledBack).toBe(true)
   })
 
+  test('rolls back for a disposable address without consulting the ban list', async () => {
+    dbClient.query.mockResolvedValueOnce({ rowCount: 1, rows: [{ email: 'a@mailinator.com' }] })
+
+    await expect(consumeEmailVerificationCode({ userId: USER, code: 'good' })).resolves.toBe(
+      'emailBanned',
+    )
+    expect(isEmailBanned).not.toHaveBeenCalled()
+    expect(dbClient.query).toHaveBeenCalledTimes(1)
+    expect(getActiveUserBan).not.toHaveBeenCalled()
+    expect(rolledBack).toBe(true)
+  })
+
   test('propagates unrelated errors', async () => {
     dbClient.query.mockRejectedValueOnce(new Error('db down'))
 
