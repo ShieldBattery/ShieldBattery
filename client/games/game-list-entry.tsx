@@ -14,18 +14,22 @@ import { formatGameLength } from './game-time'
 
 // The row's cells respond to the `game-list-rows` container established around the scrolling list
 // in `GameListView` and the replay library (its inline size tracks the actual row width, unlike
-// the page width, which also has to fit the side detail panel). The map cell is dropped once the
-// remaining cells would clip: with the bookmark column that is the 48px bookmark, the players' 328px
-// basis, the time-and-length cell's fixed 104px, two 16px gaps and 22px of row padding (534px), so
-// the 640px threshold leaves slack for longer names. Below the compact step, a phone-width layout
-// drops the bookmark column and lets the time-and-length cell shrink to content.
-/** Row width below which the map + game type cell is dropped, to stop clipping. */
+// the page width, which also has to fit the side detail panel). The played-time (100px) and length
+// (96px) cells have fixed widths and never shrink at row widths of 480px and up, where both stay
+// visible. The players cell (328px basis) and the map + game type cell (196px basis) absorb the
+// squeeze: the map name truncates first. Below the 640px step the map cell is hidden and the players
+// cell may shrink below its longest name, so the team columns truncate instead of pushing the time
+// and length cells out of the row. Below the compact step, a phone-width layout also drops the
+// bookmark column, tightens the row's padding and gaps, hides the played-time cell (a fixed-width
+// time column has no room there, and content-sized cells would leave the second team column at a
+// different x on every row), and lets the length cell shrink to its content.
+/** Row width below which the map + game type cell is dropped and player names may truncate. */
 const HIDE_MAP_AND_GAME_TYPE_BELOW_PX = 640
 /**
  * Row width below which the row goes compact for phone-width layouts: the bookmark column is
- * dropped, the time-and-length cell shrinks to its content instead of reserving its desktop width,
- * and the row's own padding and gaps tighten, leaving the players cell as much of the row as
- * possible.
+ * dropped, the played-time cell is hidden, the length cell shrinks to its content instead of
+ * reserving its desktop width, and the row's own padding and gaps tighten, leaving the players cell
+ * as much of the row as possible.
  */
 const COMPACT_ROW_BELOW_PX = 480
 
@@ -94,58 +98,49 @@ const PlayersCell = styled(BaseCell)`
     max-width: 480px;
   }
 
-  @container game-list-rows (width < ${COMPACT_ROW_BELOW_PX}px) {
+  @container game-list-rows (width < ${HIDE_MAP_AND_GAME_TYPE_BELOW_PX}px) {
     /*
       Lets the cell shrink below its longest name so the team columns truncate instead of pushing
-      the duration cell out of the row.
+      the time and length cells out of the row.
     */
     min-width: 0;
   }
 `
 
-const TimeAndLengthCell = styled(BaseCell)`
-  /*
-    Wide enough for the longest narrow relative label ("59 мин. назад", about 96px in
-    body-medium text) with slack for fallback fonts.
-  */
-  width: 104px;
+const PlayedTimeCell = styled(BaseCell)`
+  ${bodyMedium};
+  ${singleLine};
+  width: 100px;
+  /* Never truncates at row widths of the compact step and up; narrower rows hide it entirely. */
+  flex-shrink: 0;
+
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  text-align: right;
+
+  color: var(--theme-on-surface-variant);
+
+  @container game-list-rows (width < ${COMPACT_ROW_BELOW_PX}px) {
+    display: none;
+  }
+`
+
+const GameLengthCell = styled(BaseCell)`
+  ${titleMedium};
+  font-variant-numeric: tabular-nums;
+  width: 96px;
   /*
     The length is the one text that must never truncate — narrow rows collapse the map cell and
     squeeze player names instead.
   */
   flex-shrink: 0;
-  /* Keeps a row with only a length as tall as one that also shows when it was played. */
-  min-height: 40px;
 
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  justify-content: center;
+  justify-content: flex-end;
 
   @container game-list-rows (width < ${COMPACT_ROW_BELOW_PX}px) {
     width: auto;
-  }
-`
-
-const GameLength = styled.div`
-  ${titleMedium};
-  /* Matches the map name's line, so the two stacked cells in a row are the same height. */
-  line-height: 20px;
-  font-variant-numeric: tabular-nums;
-`
-
-const PlayedTime = styled.div`
-  ${bodyMedium};
-  ${singleLine};
-  color: var(--theme-on-surface-variant);
-
-  min-width: 0;
-  max-width: 100%;
-  text-align: right;
-
-  /* An empty node (e.g. an unparseable replay) leaves no line behind. */
-  &:empty {
-    display: none;
   }
 `
 
@@ -198,8 +193,10 @@ export interface GameListEntryLayoutProps {
   /** Content of the players cell (a players/teams display). */
   players: React.ReactNode
   /**
-   * When the game was played (a `RelativeTime`), shown under the duration. When omitted or an empty
-   * node (e.g. an unparseable replay), the cell shows only the duration.
+   * Content of the played-time cell (a `RelativeTime`), shown between the players and duration
+   * cells. Pass an empty node rather than omitting it to keep the column's width reserved for a row
+   * with nothing to show (e.g. an unparseable replay), so durations stay aligned down the list.
+   * When omitted, the column isn't rendered. The column is hidden below the compact row width.
    */
   playedTime?: React.ReactNode
   /** Preformatted game duration text, from `formatGameLength` (e.g. `12:34`). */
@@ -215,7 +212,7 @@ export interface GameListEntryLayoutProps {
 
 /**
  * The purely presentational layout for a game/replay list row: the row root plus its cells (an
- * optional bookmark column, then players, a duration over played-time cell, and map + game type).
+ * optional bookmark column, then players, played time, duration, and map + game type).
  * Carries no data dependencies so it can back both real games (see `GameListEntry`) and local replay
  * files.
  */
@@ -235,10 +232,9 @@ export function GameListEntryLayout({
 
       <PlayersCell>{players}</PlayersCell>
 
-      <TimeAndLengthCell>
-        <GameLength>{duration}</GameLength>
-        {playedTime !== undefined ? <PlayedTime>{playedTime}</PlayedTime> : null}
-      </TimeAndLengthCell>
+      {playedTime !== undefined ? <PlayedTimeCell>{playedTime}</PlayedTimeCell> : null}
+
+      <GameLengthCell>{duration}</GameLengthCell>
 
       <MapAndGameTypeCell>
         <MapNameAndGameTypeContainer>

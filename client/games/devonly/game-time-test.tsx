@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import styled from 'styled-components'
 import { RelativeTime } from '../../i18n/date-formats'
+import { MaterialIcon } from '../../icons/material/material-icon'
 import { bodyMedium, titleMedium } from '../../styles/typography'
 import { GameListEntryLayout } from '../game-list-entry'
 import { formatGameLength, GameTimeAndLength } from '../game-time'
@@ -24,7 +25,9 @@ const SectionTitle = styled.div`
   margin-bottom: 8px;
 `
 
-const ROW_WIDTHS_PX = [1100, 760, 560, 420]
+const ROW_WIDTHS_PX = [1100, 836, 684, 572, 420]
+/** The replay library's row width, which renders rows with the bookmark column. */
+const BOOKMARK_ROW_WIDTH_PX = 572
 
 const Widths = styled.div`
   display: flex;
@@ -59,8 +62,16 @@ const ONE_V_ONE: PlayerTeamsDisplayPlayer[][] = [
   [{ race: 'z', isRandom: false, name: 'Jaedong' }],
 ]
 
+const LONG_NAMES: PlayerTeamsDisplayPlayer[][] = [
+  [{ race: 'p', isRandom: false, name: 'Krakeder(Spain)' }],
+  [{ race: 't', isRandom: true, name: 'ProximaCentauri' }],
+]
+
 interface SampleRow {
   label: string
+  /** Replaces the default short-named 1v1 players. */
+  teams?: PlayerTeamsDisplayPlayer[][]
+  mapName?: string
   /** Unix ms the game started; when undefined the row gets an empty played-time node. */
   timestampMs: number | undefined
   lengthMs: number | undefined
@@ -83,6 +94,13 @@ export function GameTimeTest() {
     ...rows,
     { label: 'Old game', timestampMs: oldTimestampMs, lengthMs: 901_000 },
     { label: 'No played time', timestampMs: undefined, lengthMs: 901_000 },
+    {
+      label: 'Long names',
+      teams: LONG_NAMES,
+      mapName: 'Fighting Spirit (Neo Sylphid Remastered Edition)',
+      timestampMs: nowMs - 59 * MINUTE_MS,
+      lengthMs: 3_723_000,
+    },
   ]
 
   return (
@@ -97,7 +115,10 @@ export function GameTimeTest() {
                 {listRows.map(row => (
                   <GameListEntryLayout
                     key={row.label}
-                    players={<PlayerTeamsDisplay teams={ONE_V_ONE} />}
+                    bookmark={
+                      width === BOOKMARK_ROW_WIDTH_PX ? <MaterialIcon icon='bookmark' /> : undefined
+                    }
+                    players={<PlayerTeamsDisplay teams={row.teams ?? ONE_V_ONE} />}
                     playedTime={
                       row.timestampMs !== undefined ? (
                         <RelativeTime timestampMs={row.timestampMs} />
@@ -106,7 +127,7 @@ export function GameTimeTest() {
                       )
                     }
                     duration={formatGameLength(row.lengthMs, row.masked)}
-                    mapName={row.label}
+                    mapName={row.mapName ?? row.label}
                     gameTypeLabel='Ranked 1v1'
                   />
                 ))}
