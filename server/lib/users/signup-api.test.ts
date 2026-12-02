@@ -154,7 +154,7 @@ test('machine checks and persistence use signed identifiers, ignoring supplied i
 })
 
 test('accepts a full native identifier envelope through request validation', async () => {
-  ctx.request.body.proof.body = Buffer.alloc(397).toString('base64')
+  ctx.request.body.proof.body = Buffer.alloc(524).toString('base64')
   await api.createUser(ctx)
   expect(service.verify).toHaveBeenCalledWith(
     expect.anything(),
@@ -165,7 +165,7 @@ test('accepts a full native identifier envelope through request validation', asy
 })
 
 test('rejects proof bodies longer than any identifier envelope', async () => {
-  ctx.request.body.proof.body = Buffer.alloc(400).toString('base64')
+  ctx.request.body.proof.body = Buffer.alloc(526).toString('base64')
   await expect(api.createUser(ctx)).rejects.toMatchObject({ status: 400 })
   expect(service.verify).not.toHaveBeenCalled()
 })
