@@ -159,6 +159,27 @@ export function EmailVerificationDialog({
 
   const { emailText, revealed, toggleRevealed } = useRevealableEmail(selfUser?.email)
 
+  let submitErrorText: string | undefined
+  if (submitError) {
+    const code = isFetchError(submitError) ? submitError.code : undefined
+    if (code === UserErrorCode.EmailBanned) {
+      submitErrorText = t(
+        'auth.emailVerification.emailBanned',
+        "This email address can't be used. Try a different one.",
+      )
+    } else if (code === UserErrorCode.InvalidCode) {
+      submitErrorText = t(
+        'auth.userErrorDisplay.invalidCode',
+        'The provided code is invalid. It may have expired.',
+      )
+    } else {
+      submitErrorText = t(
+        'auth.emailVerification.submitError',
+        'There was a problem verifying your email. Please try again later.',
+      )
+    }
+  }
+
   return (
     <StyledDialog
       title={t('auth.emailVerification.title', 'Verify your email')}
@@ -189,19 +210,7 @@ export function EmailVerificationDialog({
         </Trans>{' '}
         <RevealEmailLink revealed={revealed} onClick={toggleRevealed} />
       </Instructions>
-      {submitError ? (
-        <ErrorText data-testid='submit-error'>
-          {isFetchError(submitError) && submitError.code === UserErrorCode.EmailBanned
-            ? t(
-                'auth.emailVerification.emailBanned',
-                "This email address can't be used. Try a different one.",
-              )
-            : t(
-                'auth.emailVerification.submitError',
-                'There was a problem verifying your email. Please try again later.',
-              )}
-        </ErrorText>
-      ) : null}
+      {submitErrorText ? <ErrorText data-testid='submit-error'>{submitErrorText}</ErrorText> : null}
       <form onSubmit={submit}>
         <TextField
           {...bindInput('code')}
