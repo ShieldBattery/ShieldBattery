@@ -1090,10 +1090,9 @@ function SummaryPage({
           replays={debugInfo.replays ?? []}
           draftMessages={debugInfo.draftMessages ?? []}
           gameStartTime={game.startTime}
-          hideTimestamps={masked}
         />
       ) : null}
-      {hasDebugPermission && debugInfo && !masked ? (
+      {hasDebugPermission && debugInfo ? (
         <DebugInfoDisplay gameId={gameId} debugInfo={debugInfo} />
       ) : null}
     </SummaryRoot>

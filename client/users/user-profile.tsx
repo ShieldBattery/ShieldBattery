@@ -17,6 +17,7 @@ import { useHasAnyPermission } from '../admin/admin-permissions'
 import { useSelfUser } from '../auth/auth-utils'
 import { ConnectedAvatar } from '../avatars/avatar'
 import { CommendIcon } from '../games/commend-icon'
+import { SpoilerFreeChip, useSpoilerFree } from '../games/spoiler-free'
 import { graphql } from '../gql'
 import TwitchIcon from '../icons/brands/twitch.svg?react'
 import { RaceIcon } from '../lobbies/race-icon'
@@ -732,6 +733,17 @@ const SectionOverline = styled.div`
   margin: 12px 24px;
 `
 
+const SectionOverlineRow = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 12px 24px;
+`
+
+const SectionOverlineText = styled(SectionOverline)`
+  margin: 0;
+`
+
 const RankedSection = styled(ExpandableRankDisplays)`
   padding: 0 24px;
   margin-bottom: 48px;
@@ -798,6 +810,7 @@ function SummaryPage({
 
   const hasAnyRanks = getRankedTypesByActivity(profile.ladder).length > 0
   const expandedRanks = useIsExpandedRanksRequested()
+  const [spoilerFree, setSpoilerFree] = useSpoilerFree()
 
   return (
     <>
@@ -826,7 +839,12 @@ function SummaryPage({
         ))}
       </TotalGamesSection>
 
-      <SectionOverline>{t('users.profile.latestGames', 'Latest games')}</SectionOverline>
+      <SectionOverlineRow>
+        <SectionOverlineText>{t('users.profile.latestGames', 'Latest games')}</SectionOverlineText>
+        {matchHistory.length > 0 ? (
+          <SpoilerFreeChip spoilerFree={spoilerFree} setSpoilerFree={setSpoilerFree} />
+        ) : null}
+      </SectionOverlineRow>
       <MiniMatchHistory forUserId={user.id} games={matchHistory} />
 
       <SectionOverline>{t('users.profile.achievements', 'Achievements')}</SectionOverline>
