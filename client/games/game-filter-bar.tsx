@@ -38,6 +38,7 @@ import { ContainerLevel, containerStyles } from '../styles/colors'
 import { labelLarge, labelMedium } from '../styles/typography'
 import { resolveDateRangeMs } from './day-header'
 import { MatchupFilter } from './matchup-filter'
+import { SpoilerFreeChip } from './spoiler-free'
 
 /**
  * Bar widths below which the chips switch from a wrapping line to an aligned grid of equal-width
@@ -485,12 +486,7 @@ export function GameFilterBar({
 
         <ViewControls>
           {setSpoilerFree && (
-            <FilterChip
-              label={t('game.filters.spoilerFree', 'Spoiler-free')}
-              icon={<MaterialIcon icon='visibility_off' size={18} />}
-              selected={spoilerFree}
-              onClick={() => setSpoilerFree(!spoilerFree)}
-            />
+            <SpoilerFreeChip spoilerFree={spoilerFree} setSpoilerFree={setSpoilerFree} />
           )}
 
           <FilterChip label={getSortLabel(sort, t)} icon={<MaterialIcon icon='sort' size={18} />}>

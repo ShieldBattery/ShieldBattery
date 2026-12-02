@@ -8,6 +8,7 @@ import { urlPath } from '../../common/urls'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { navigateToGameResults } from '../games/action-creators'
 import { GameRecordSidePanel } from '../games/game-record-side-panel'
+import { useSpoilerFree } from '../games/spoiler-free'
 import { longTimestamp, narrowDuration } from '../i18n/date-formats'
 import { useFormat } from '../i18n/locale-formats'
 import { TextButton, useButtonState } from '../material/button'
@@ -57,6 +58,7 @@ export interface MiniMatchHistoryProps {
 export function MiniMatchHistory({ forUserId, games }: MiniMatchHistoryProps) {
   const { t } = useTranslation()
   const username = useAppSelector(s => s.users.byId.get(forUserId)?.name)
+  const [spoilerFree] = useSpoilerFree()
   const [activeGameId, setActiveGameId] = useState(games.length > 0 ? games[0].id : undefined)
   const activeGame = useMemo(() => {
     if (!activeGameId) {
@@ -76,6 +78,7 @@ export function MiniMatchHistory({ forUserId, games }: MiniMatchHistoryProps) {
             game={g}
             onSetActive={setActiveGameId}
             active={g.id === activeGameId}
+            spoilerFree={spoilerFree}
           />
         ))}
         {games.length === 0 ? (
@@ -96,6 +99,7 @@ export function MiniMatchHistory({ forUserId, games }: MiniMatchHistoryProps) {
         game={activeGame}
         forUserId={forUserId}
         onViewResults={navigateToGameResults}
+        spoilerFree={spoilerFree}
       />
     </MatchHistoryRoot>
   )
@@ -153,6 +157,8 @@ export interface ConnectedGameListEntryProps {
   game: Immutable<GameRecordJson>
   onSetActive: (gameId: string) => void
   active: boolean
+  /** Hides the match result from the row. */
+  spoilerFree?: boolean
 }
 
 export function ConnectedGameListEntry({
@@ -160,6 +166,7 @@ export function ConnectedGameListEntry({
   game,
   onSetActive,
   active,
+  spoilerFree = false,
 }: ConnectedGameListEntryProps) {
   const { t } = useTranslation()
   const longTimestampFormat = useFormat(longTimestamp)
@@ -198,7 +205,9 @@ export function ConnectedGameListEntry({
     <GameListEntryRoot {...buttonProps} $active={active}>
       <GameListEntryTextRow $color='primary'>
         <MapName title={mapName}>{mapName}</MapName>
-        <GameListEntryResult $result={result}>{getResultLabel(result, t)}</GameListEntryResult>
+        {spoilerFree ? null : (
+          <GameListEntryResult $result={result}>{getResultLabel(result, t)}</GameListEntryResult>
+        )}
       </GameListEntryTextRow>
 
       <GameListEntryTextRow $color='secondary'>

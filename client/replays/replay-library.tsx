@@ -45,6 +45,7 @@ import {
   SelectableRowContainer,
 } from '../games/game-list-entry'
 import { PlayerTeamsDisplay } from '../games/player-teams-display'
+import { useSpoilerFree } from '../games/spoiler-free'
 import { useRememberedFilters } from '../games/use-remembered-filters'
 import { useFormatLocale } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
@@ -64,7 +65,6 @@ import { createViewStateStore } from '../navigation/view-state-store'
 import { useVirtuosoScrollMemory } from '../navigation/virtuoso-scroll-memory'
 import { useRefreshToken } from '../network/refresh-token'
 import { LoadingDotsArea } from '../progress/dots'
-import { useUserLocalStorageValue } from '../react/state-hooks'
 import { useAppDispatch } from '../redux-hooks'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import { CenteredContentContainer } from '../styles/centered-container'
@@ -601,7 +601,7 @@ export function ReplayLibrary({ view }: ReplayLibraryProps) {
 
   // Remembered per-user, shared with the games and match history pages: hides the game length (a
   // spoiler) from the list rows and the inspector.
-  const [spoilerFree, setSpoilerFree] = useUserLocalStorageValue('gamesSpoilerFree', false)
+  const [spoilerFree, setSpoilerFree] = useSpoilerFree()
 
   // Whether a filter constrains which replays match by their values. Hiding short replays is left
   // out on purpose: in the folders view a narrowing filter switches from browsing a folder to

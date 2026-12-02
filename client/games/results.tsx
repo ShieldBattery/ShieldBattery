@@ -104,6 +104,7 @@ import { CommendIcon } from './commend-icon'
 import { commendBlockedText, GameFeedbackState, useGameRecordFeedback } from './game-feedback'
 import { GameFeedbackMenuProvider } from './game-feedback-menu'
 import { SaveReplayMenuContent } from './save-replay-menu'
+import { SpoilerFreeChip, useSpoilerFree } from './spoiler-free'
 
 const Container = styled(CenteredContentContainer)`
   padding-block: 16px;
@@ -125,6 +126,12 @@ const ButtonBar = styled.div`
   & > * + * {
     margin-left: 8px;
   }
+`
+
+// The chip is shorter than the buttons beside it, so it centers itself in the bar rather than
+// sitting at the top.
+const SpoilerFreeChipSlot = styled.div`
+  align-self: center;
 `
 
 const ButtonSpacer = styled.div`
@@ -281,6 +288,16 @@ export function ConnectedGameResultsPage({
 
   const results = game?.results
 
+  const [spoilerFree, setSpoilerFree] = useSpoilerFree()
+  const selfIsParticipant =
+    !!selfUser &&
+    !!game &&
+    game.config.teams.some(team => team.some(p => !p.isComputer && p.id === selfUser.id))
+  // The post-game page exists to show the viewer how their own game went.
+  const showsOutcomeAlways = isPostGame && selfIsParticipant
+  // Canceled and in-progress games have no outcome, so there is nothing to hide on their pages.
+  const masked = spoilerFree && !showsOutcomeAlways && !!game?.results && !game.canceledAt
+
   useEffect(() => {
     cancelLoadRef.current.abort()
     const abortController = new AbortController()
@@ -381,11 +398,7 @@ export function ConnectedGameResultsPage({
       return t('gameDetails.headlineCanceled', 'Game canceled')
     } else if (game && !game.results) {
       return t('gameDetails.headlineInProgress', 'In progress…')
-    } else if (
-      selfUser &&
-      game &&
-      game.config.teams.some(team => team.some(p => !p.isComputer && p.id === selfUser.id))
-    ) {
+    } else if (selfUser && game && selfIsParticipant && !masked) {
       const [, result] = game.results?.find(([id]) => id === selfUser.id) ?? []
       if (!result) {
         return ''
@@ -406,7 +419,7 @@ export function ConnectedGameResultsPage({
     }
 
     return t('gameDetails.headlineDefault', 'Results')
-  }, [game, t, selfUser])
+  }, [game, t, selfUser, selfIsParticipant, masked])
 
   // A link to a time past the end of the game has nothing to show there.
   const startTimestamp =
@@ -454,10 +467,6 @@ export function ConnectedGameResultsPage({
     statusText = t('gameDetails.statusLive', 'Live')
   }
 
-  const selfIsParticipant =
-    !!selfUser &&
-    !!game &&
-    game.config.teams.some(team => team.some(p => !p.isComputer && p.id === selfUser.id))
   const feedback = useGameRecordFeedback(gameId, game)
   const canReport = feedback.candidates.length > 0
   const openReportDialog = (initialReportedUserId?: SbUserId) => {
@@ -484,6 +493,7 @@ export function ConnectedGameResultsPage({
           isLoading={isLoading}
           feedback={feedback}
           onReport={openReportDialog}
+          masked={masked}
         />
       )
       break
@@ -646,7 +656,7 @@ export function ConnectedGameResultsPage({
               <HeaderInfoItem>
                 <HeaderInfoLabel>{t('gameDetails.infoDuration', 'Duration')}</HeaderInfoLabel>
                 <HeaderInfoValue>
-                  {game.gameLength ? getGameDurationString(game.gameLength) : '—'}
+                  {game.gameLength && !masked ? getGameDurationString(game.gameLength) : '—'}
                 </HeaderInfoValue>
               </HeaderInfoItem>
             </>
@@ -779,6 +789,11 @@ export function ConnectedGameResultsPage({
           />
         ) : null}
         <ButtonSpacer />
+        {showsOutcomeAlways ? null : (
+          <SpoilerFreeChipSlot>
+            <SpoilerFreeChip spoilerFree={spoilerFree} setSpoilerFree={setSpoilerFree} />
+          </SpoilerFreeChipSlot>
+        )}
         {canManageGameReports && isReviewPending ? (
           <TextButton
             label={t('gameDetails.buttonDismissReviewRequest', 'Dismiss request')}
@@ -932,6 +947,7 @@ function SummaryPage({
   isLoading,
   feedback,
   onReport,
+  masked,
 }: {
   gameId: string
   game?: ReadonlyDeep<GameRecordJson>
@@ -939,6 +955,8 @@ function SummaryPage({
   isLoading: boolean
   feedback: GameFeedbackState
   onReport: (userId: SbUserId) => void
+  /** Hides the outcome and everything derived from it. */
+  masked: boolean
 }) {
   const dispatch = useAppDispatch()
   const { t } = useTranslation()
@@ -1026,6 +1044,7 @@ function SummaryPage({
           result={result}
           raceAssigned={!game.canceledAt}
           mmrChange={!p.isComputer ? mmrChanges?.get(p.id) : undefined}
+          hideOutcome={masked}
         />
       )
     })
@@ -1234,6 +1253,8 @@ export interface PlayerResultProps {
   result?: ReconciledPlayerResult
   raceAssigned?: boolean
   mmrChange?: ReadonlyDeep<PublicMatchmakingRatingChangeJson>
+  /** Hides the player's result and rating change. */
+  hideOutcome?: boolean
 }
 
 export function PlayerResult({
@@ -1242,6 +1263,7 @@ export function PlayerResult({
   result,
   raceAssigned = true,
   mmrChange,
+  hideOutcome = false,
 }: PlayerResultProps) {
   const { t } = useTranslation()
   const { feedback, onReport } = useContext(ResultsFeedbackContext)
@@ -1288,14 +1310,16 @@ export function PlayerResult({
         <PlayerName>
           {config.isComputer ? t('game.playerName.computer', 'Computer') : (user?.name ?? '')}
         </PlayerName>
-        {mmrChange ? (
+        {mmrChange && !hideOutcome ? (
           <MmrChangeColumn>
             <StyledPointsChangeText change={mmrChange} />
           </MmrChangeColumn>
         ) : undefined}
-        <GameResultColumn>
-          <StyledGameResultText result={result?.result ?? 'unknown'} />
-        </GameResultColumn>
+        {hideOutcome ? null : (
+          <GameResultColumn>
+            <StyledGameResultText result={result?.result ?? 'unknown'} />
+          </GameResultColumn>
+        )}
       </PlayerResultContainer>
       {showFeedbackColumn ? (
         <FeedbackActions>

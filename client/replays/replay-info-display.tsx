@@ -12,6 +12,7 @@ import { CommonDialogProps } from '../dialogs/common-dialog-props'
 import { DialogType } from '../dialogs/dialog-type'
 import { useOverflowingElement } from '../dom/overflowing-element'
 import { viewGame } from '../games/action-creators'
+import { SpoilerFreeChip, useSpoilerFree } from '../games/spoiler-free'
 import { RaceIcon } from '../lobbies/race-icon'
 import { MapNoImage } from '../maps/map-image'
 import { ReduxMapThumbnail } from '../maps/map-thumbnail'
@@ -151,6 +152,7 @@ export interface ReplayInfoDisplayProps {
 export function ReplayInfoDisplay({ filePath, className }: ReplayInfoDisplayProps) {
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
+  const [spoilerFree] = useSpoilerFree()
   const [replayMetadata, setReplayMetadata] = useState<{
     headerData: ReplayHeader
     players: Player[]
@@ -211,7 +213,7 @@ export function ReplayInfoDisplay({ filePath, className }: ReplayInfoDisplayProp
     }
 
     const timeMs = (replayHeader.frames * 1000) / 24
-    const durationStr = getGameDurationString(timeMs)
+    const durationStr = spoilerFree ? '—' : getGameDurationString(timeMs)
     const gameTypeLabel = replayGameTypeToLabel(replayGameTypeToNumber[replayHeader.gameType], t)
     const mapName = filterColorCodes(mapInfo?.name ?? replayHeader.mapName)
 
@@ -269,6 +271,7 @@ export function ReplayInfoDisplay({ filePath, className }: ReplayInfoDisplayProp
     replayMetadata?.headerData,
     replayMetadata?.players,
     replayUserIds,
+    spoilerFree,
     t,
     usersById,
   ])
@@ -323,6 +326,12 @@ const StyledDialog = styled(Dialog)`
   max-width: 800px;
 `
 
+// Keeps the chip clear of the close button that follows it in the title bar.
+const TitleChipSlot = styled.div`
+  flex-shrink: 0;
+  margin-right: 8px;
+`
+
 interface ReplayInfoDialogProps extends CommonDialogProps {
   filePath: string
 }
@@ -330,12 +339,18 @@ interface ReplayInfoDialogProps extends CommonDialogProps {
 export function ReplayInfoDialog({ filePath, onCancel }: ReplayInfoDialogProps) {
   const dispatch = useAppDispatch()
   const { t } = useTranslation()
+  const [spoilerFree, setSpoilerFree] = useSpoilerFree()
 
   return (
     <StyledDialog
       onCancel={onCancel}
       title={t('replays.replayInfoDialog.title', 'Replay info')}
       showCloseButton={true}
+      titleAction={
+        <TitleChipSlot>
+          <SpoilerFreeChip spoilerFree={spoilerFree} setSpoilerFree={setSpoilerFree} />
+        </TitleChipSlot>
+      }
       buttons={[
         <TextButton key='cancel' onClick={onCancel} label={t('common.actions.cancel', 'Cancel')} />,
         <TextButton
