@@ -310,7 +310,7 @@ function AdminAvatarSection({ user }: { user: SbUser }) {
 function BanHistory({ user, selfUser }: { user: SbUser; selfUser: SelfUserJson }) {
   const dispatch = useAppDispatch()
   const selfPermissions = useSelfPermissions()
-  const { gameId, reportId } = usePunishmentOrigin()
+  const { gameId, gameReportId } = usePunishmentOrigin()
   const [banHistory, setBanHistory] = useState<ReadonlyDeep<BanHistoryEntryJson[]>>()
   const [unbanResult, setUnbanResult] = useState<ReadonlyDeep<AdminUnbanUserResponse>>()
   const [gamesRefund, setGamesRefund] = useState<GamesRefundState>()
@@ -383,7 +383,7 @@ function BanHistory({ user, selfUser }: { user: SbUser; selfUser: SelfUserJson }
                     endTime: resolveEndTime(model),
                     reason: model.reason?.length ? model.reason : undefined,
                     gameId,
-                    reportId,
+                    gameReportId,
                   },
                   {
                     onSuccess: response => {
@@ -601,7 +601,7 @@ function BanHistoryList({
                 ) : null}
               </td>
               <OriginCell>
-                <PunishmentOriginLinks gameId={b.gameId} reportId={b.reportId} />
+                <PunishmentOriginLinks gameId={b.gameId} gameReportId={b.gameReportId} />
               </OriginCell>
             </BanRow>
           ))
@@ -721,7 +721,7 @@ function UnbanUserForm({
 
 function RestrictionHistory({ user, selfUser }: { user: SbUser; selfUser: SelfUserJson }) {
   const dispatch = useAppDispatch()
-  const { gameId, reportId } = usePunishmentOrigin()
+  const { gameId, gameReportId } = usePunishmentOrigin()
   const [restrictionHistory, setRestrictionHistory] =
     useState<ReadonlyDeep<UserRestrictionHistoryJson[]>>()
 
@@ -806,7 +806,7 @@ function RestrictionHistory({ user, selfUser }: { user: SbUser; selfUser: SelfUs
                   reason: model.reason,
                   adminNotes: model.adminNotes?.length ? model.adminNotes.slice(0, 500) : undefined,
                   gameId,
-                  reportId,
+                  gameReportId,
                 },
                 {
                   onSuccess: response => {
@@ -892,7 +892,7 @@ function RestrictionHistoryList({
                 <RestrictionLiftCell restriction={r} now={now} onLift={onLift} />
               </td>
               <OriginCell>
-                <PunishmentOriginLinks gameId={r.gameId} reportId={r.reportId} />
+                <PunishmentOriginLinks gameId={r.gameId} gameReportId={r.gameReportId} />
               </OriginCell>
             </BanRow>
           ))

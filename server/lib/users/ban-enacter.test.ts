@@ -347,32 +347,32 @@ describe('ban request cleanup', () => {
   })
 
   test('ordinary bans store the resolved origin on every banned account', async () => {
-    const reportId = '66666666-2222-4333-8444-555555555555'
-    asMockedFunction(resolvePunishmentOrigin).mockResolvedValue({ gameId: GAME_ID, reportId })
+    const gameReportId = '66666666-2222-4333-8444-555555555555'
+    asMockedFunction(resolvePunishmentOrigin).mockResolvedValue({ gameId: GAME_ID, gameReportId })
 
     await service.enactBan({
       ...REQUEST,
       source: BanSource.Admin,
       gameId: 'ignored in favor of the report',
-      reportId,
+      gameReportId,
     })
 
     expect(resolvePunishmentOrigin).toHaveBeenCalledWith(
-      { targetId: TARGET, gameId: 'ignored in favor of the report', reportId },
+      { targetId: TARGET, gameId: 'ignored in favor of the report', gameReportId },
       dbClient,
     )
     expect(banUsers).toHaveBeenCalledWith(
-      expect.objectContaining({ users: [CONNECTED, TARGET], gameId: GAME_ID, reportId }),
+      expect.objectContaining({ users: [CONNECTED, TARGET], gameId: GAME_ID, gameReportId }),
       dbClient,
     )
   })
 
   test('ordinary bans without usable references still ban', async () => {
     await expect(
-      service.enactBan({ ...REQUEST, source: BanSource.Admin, gameId: 5, reportId: 'nope' }),
+      service.enactBan({ ...REQUEST, source: BanSource.Admin, gameId: 5, gameReportId: 'nope' }),
     ).resolves.toMatchObject({ id: 'target-ban' })
     expect(banUsers).toHaveBeenCalledWith(
-      expect.objectContaining({ gameId: undefined, reportId: undefined }),
+      expect.objectContaining({ gameId: undefined, gameReportId: undefined }),
       dbClient,
     )
     expect(banAllIdentifiers).toHaveBeenCalled()

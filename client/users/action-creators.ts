@@ -293,7 +293,7 @@ export function adminGetUserBanHistory(
 }
 
 export function adminBanUser(
-  { userId, endTime, reason, gameId, reportId }: { userId: SbUserId } & AdminBanUserRequest,
+  { userId, endTime, reason, gameId, gameReportId }: { userId: SbUserId } & AdminBanUserRequest,
   spec: RequestHandlingSpec<AdminBanUserResponse>,
 ): ThunkAction {
   return abortableThunk(spec, async dispatch => {
@@ -303,7 +303,7 @@ export function adminBanUser(
         endTime,
         reason,
         ...(gameId ? { gameId } : {}),
-        ...(reportId ? { reportId } : {}),
+        ...(gameReportId ? { gameReportId } : {}),
       }),
       signal: spec.signal,
     })
@@ -459,7 +459,7 @@ export function adminApplyRestriction(
     reason,
     adminNotes,
     gameId,
-    reportId,
+    gameReportId,
   }: { userId: SbUserId } & AdminApplyRestrictionRequest,
   spec: RequestHandlingSpec<AdminApplyRestrictionResponse>,
 ): ThunkAction {
@@ -474,7 +474,7 @@ export function adminApplyRestriction(
           reason,
           adminNotes,
           ...(gameId ? { gameId } : {}),
-          ...(reportId ? { reportId } : {}),
+          ...(gameReportId ? { gameReportId } : {}),
         }),
         signal: spec.signal,
       },

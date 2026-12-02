@@ -235,7 +235,7 @@ describe('users/restriction-service', () => {
       const REPORT = '66666666-2222-4333-8444-555555555555'
       asMockedFunction(resolvePunishmentOrigin).mockResolvedValue({
         gameId: GAME,
-        reportId: REPORT,
+        gameReportId: REPORT,
       })
       asMockedFunction(restrictUsers).mockResolvedValue([makeRestriction()])
       asMockedFunction(restrictAllIdentifiers).mockResolvedValue(undefined)
@@ -247,20 +247,20 @@ describe('users/restriction-service', () => {
         reason: RestrictionReason.Spam,
         restrictedBy: ADMIN,
         gameId: 'something else',
-        reportId: REPORT,
+        gameReportId: REPORT,
       })
 
       expect(resolvePunishmentOrigin).toHaveBeenCalledWith(
-        { targetId: TARGET, gameId: 'something else', reportId: REPORT },
+        { targetId: TARGET, gameId: 'something else', gameReportId: REPORT },
         dbClient,
       )
       expect(restrictUsers).toHaveBeenCalledWith(
-        expect.objectContaining({ users: [CONNECTED, TARGET], gameId: GAME, reportId: REPORT }),
+        expect.objectContaining({ users: [CONNECTED, TARGET], gameId: GAME, gameReportId: REPORT }),
         dbClient,
       )
       const identifierArgs = asMockedFunction(restrictAllIdentifiers).mock.calls[0][0]
       expect(identifierArgs).not.toHaveProperty('gameId')
-      expect(identifierArgs).not.toHaveProperty('reportId')
+      expect(identifierArgs).not.toHaveProperty('gameReportId')
     })
 
     test('applies the restriction without references when none resolve', async () => {
@@ -273,12 +273,12 @@ describe('users/restriction-service', () => {
         endTime: new Date(NOW + 60_000),
         restrictedBy: ADMIN,
         gameId: 42,
-        reportId: {},
+        gameReportId: {},
       })
 
       expect(result.userId).toBe(TARGET)
       expect(restrictUsers).toHaveBeenCalledWith(
-        expect.objectContaining({ gameId: undefined, reportId: undefined }),
+        expect.objectContaining({ gameId: undefined, gameReportId: undefined }),
         dbClient,
       )
     })

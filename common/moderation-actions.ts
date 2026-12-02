@@ -37,7 +37,7 @@ export interface BanModerationAction extends BaseModerationAction {
   /** The game the moderator was looking at when taking this action, if any. */
   gameId?: string
   /** The game report the moderator was looking at when taking this action, if any. */
-  reportId?: string
+  gameReportId?: string
   unbannedAt?: number
 }
 
@@ -62,7 +62,7 @@ export interface RestrictionModerationAction extends BaseModerationAction {
   /** The game the moderator was looking at when taking this action, if any. */
   gameId?: string
   /** The game report the moderator was looking at when taking this action, if any. */
-  reportId?: string
+  gameReportId?: string
   liftedAt?: number
 }
 

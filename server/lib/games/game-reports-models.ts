@@ -33,13 +33,13 @@ export async function listRecentUnresolvedGameReportTimes(
  * `game_reports` table is owned by server-rs; this only reads it.
  */
 export async function lockGameReportInvolvingUser(
-  { reportId, userId }: { reportId: string; userId: SbUserId },
+  { gameReportId, userId }: { gameReportId: string; userId: SbUserId },
   client: DbClient,
 ): Promise<{ gameId: string } | undefined> {
   const result = await client.query<{ game_id: string }>(sql`
     SELECT game_id
     FROM game_reports
-    WHERE id = ${reportId}::uuid AND (reporter_id = ${userId} OR reported_user_id = ${userId})
+    WHERE id = ${gameReportId}::uuid AND (reporter_id = ${userId} OR reported_user_id = ${userId})
     FOR KEY SHARE
   `)
   return result.rows.length ? { gameId: result.rows[0].game_id } : undefined

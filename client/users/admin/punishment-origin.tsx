@@ -11,12 +11,12 @@ import { replace } from '../../navigation/routing'
 import { labelMedium } from '../../styles/typography'
 
 const GAME_ID_PARAM = 'gameId'
-const REPORT_ID_PARAM = 'reportId'
+const GAME_REPORT_ID_PARAM = 'gameReportId'
 
 /** The game and/or game report a moderator was looking at when they opened a punishments page. */
 export interface PunishmentOrigin {
   gameId?: string
-  reportId?: string
+  gameReportId?: string
 }
 
 /**
@@ -26,30 +26,30 @@ export interface PunishmentOrigin {
  */
 export function usePunishmentOrigin(): PunishmentOrigin & { clear: () => void } {
   const [gameId] = useLocationSearchParam(GAME_ID_PARAM)
-  const [reportId] = useLocationSearchParam(REPORT_ID_PARAM)
+  const [gameReportId] = useLocationSearchParam(GAME_REPORT_ID_PARAM)
 
   return {
     gameId: gameId || undefined,
-    reportId: reportId || undefined,
+    gameReportId: gameReportId || undefined,
     clear: () => {
       const searchParams = new URLSearchParams(window.location.search)
       searchParams.delete(GAME_ID_PARAM)
-      searchParams.delete(REPORT_ID_PARAM)
+      searchParams.delete(GAME_REPORT_ID_PARAM)
       const searchString = searchParams.toString()
       replace(window.location.pathname + (searchString ? `?${searchString}` : ''))
     },
   }
 }
 
-function getReportUrl(reportId: string) {
-  return urlPath`/admin/game-reports/${reportId}`
+function getReportUrl(gameReportId: string) {
+  return urlPath`/admin/game-reports/${gameReportId}`
 }
 
 /**
  * Links to the game and/or game report a punishment was started from. Game reports are only
  * viewable by moderators who can manage them, so everyone else gets plain text for those.
  */
-export function PunishmentOriginLinks({ gameId, reportId }: PunishmentOrigin) {
+export function PunishmentOriginLinks({ gameId, gameReportId }: PunishmentOrigin) {
   const canViewReports = !!useSelfPermissions()?.manageGameReports
 
   return (
@@ -59,10 +59,10 @@ export function PunishmentOriginLinks({ gameId, reportId }: PunishmentOrigin) {
           <Link href={getGameResultsUrl(gameId)}>View game</Link>
         </div>
       ) : null}
-      {reportId ? (
+      {gameReportId ? (
         <div>
           {canViewReports ? (
-            <Link href={getReportUrl(reportId)}>View report</Link>
+            <Link href={getReportUrl(gameReportId)}>View report</Link>
           ) : (
             'From a report'
           )}
@@ -109,17 +109,17 @@ const RemoveButton = styled.button`
  * from the URL, so no form on the page sends it afterwards.
  */
 export function PunishmentOriginChip() {
-  const { gameId, reportId, clear } = usePunishmentOrigin()
+  const { gameId, gameReportId, clear } = usePunishmentOrigin()
   const canViewReports = !!useSelfPermissions()?.manageGameReports
 
-  if (!gameId && !reportId) {
+  if (!gameId && !gameReportId) {
     return null
   }
 
   let label: React.ReactNode
-  if (reportId) {
+  if (gameReportId) {
     label = canViewReports ? (
-      <Link href={getReportUrl(reportId)}>Started from report</Link>
+      <Link href={getReportUrl(gameReportId)}>Started from report</Link>
     ) : (
       'Started from report'
     )

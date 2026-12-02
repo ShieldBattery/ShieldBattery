@@ -97,7 +97,7 @@ export class RestrictionService {
     restrictedBy,
     adminNotes,
     gameId,
-    reportId,
+    gameReportId,
   }: {
     targetId: SbUserId
     kind: RestrictionKind
@@ -108,10 +108,10 @@ export class RestrictionService {
     /** Unverified; dropped unless it names an existing game. */
     gameId?: unknown
     /** Unverified; dropped unless it names a report involving the target. */
-    reportId?: unknown
+    gameReportId?: unknown
   }) {
     const restrictionEntries = await transact(async client => {
-      const origin = await resolvePunishmentOrigin({ targetId, gameId, reportId }, client)
+      const origin = await resolvePunishmentOrigin({ targetId, gameId, gameReportId }, client)
       const connectedUsers = await findConnectedUsers(targetId, MIN_IDENTIFIER_MATCHES, client)
       const users = connectedUsers.concat(targetId)
 
@@ -127,7 +127,7 @@ export class RestrictionService {
           reason,
           adminNotes,
           gameId: origin.gameId,
-          reportId: origin.reportId,
+          gameReportId: origin.gameReportId,
         },
         client,
       )

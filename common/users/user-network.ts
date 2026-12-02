@@ -212,7 +212,7 @@ export interface BanHistoryEntry {
   /** The game the moderator was looking at when taking this action, if any. */
   gameId?: string
   /** The game report the moderator was looking at when taking this action, if any. */
-  reportId?: string
+  gameReportId?: string
   unbannedBy?: SbUserId
   unbannedAt?: Date
   unbanReason?: string
@@ -231,7 +231,7 @@ export function toBanHistoryEntryJson(entry: BanHistoryEntry) {
     source: entry.source,
     cascadedFrom: entry.cascadedFrom,
     gameId: entry.gameId,
-    reportId: entry.reportId,
+    gameReportId: entry.gameReportId,
     unbannedBy: entry.unbannedBy,
     unbannedAt: entry.unbannedAt ? Number(entry.unbannedAt) : undefined,
     unbanReason: entry.unbanReason,
@@ -250,7 +250,7 @@ export interface AdminBanUserRequest {
   /** The game the moderator was looking at when taking this action, if any. */
   gameId?: string
   /** The game report the moderator was looking at when taking this action, if any. */
-  reportId?: string
+  gameReportId?: string
 }
 
 export interface AdminBanUserResponse {
@@ -288,7 +288,7 @@ export interface UserRestrictionHistoryEntry {
   /** The game the moderator was looking at when taking this action, if any. */
   gameId?: string
   /** The game report the moderator was looking at when taking this action, if any. */
-  reportId?: string
+  gameReportId?: string
   /** The admin who lifted this restriction early, if it was lifted by an admin. */
   liftedBy?: SbUserId
   /** When this restriction was lifted early. `endTime` is moved to this time on a lift. */
@@ -312,7 +312,7 @@ export function toUserRestrictionHistoryJson(
     reason: entry.reason,
     adminNotes: entry.adminNotes,
     gameId: entry.gameId,
-    reportId: entry.reportId,
+    gameReportId: entry.gameReportId,
     liftedBy: entry.liftedBy,
     liftedAt: entry.liftedAt !== undefined ? Number(entry.liftedAt) : undefined,
     liftReason: entry.liftReason,
@@ -333,7 +333,7 @@ export interface AdminApplyRestrictionRequest {
   /** The game the moderator was looking at when taking this action, if any. */
   gameId?: string
   /** The game report the moderator was looking at when taking this action, if any. */
-  reportId?: string
+  gameReportId?: string
 }
 
 export interface AdminApplyRestrictionResponse {

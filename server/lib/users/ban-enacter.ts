@@ -69,7 +69,7 @@ export class BanEnacter {
     reason,
     source,
     gameId,
-    reportId,
+    gameReportId,
   }: {
     targetId: SbUserId
     bannedBy?: SbUserId
@@ -79,11 +79,11 @@ export class BanEnacter {
     /** Unverified; dropped unless it names an existing game. */
     gameId?: unknown
     /** Unverified; dropped unless it names a report involving the target. */
-    reportId?: unknown
+    gameReportId?: unknown
   }): Promise<UserBanRow> {
     const { users, banEntries } = await transact(async client => {
       await lockIdentifierModeration(client)
-      const origin = await resolvePunishmentOrigin({ targetId, gameId, reportId }, client)
+      const origin = await resolvePunishmentOrigin({ targetId, gameId, gameReportId }, client)
       // NOTE(tec27): This does have a potential race condition, where if a user logged in on an
       // account that wasn't previously connected between the time we retrieve this and the time
       // we enact the ban (below), we wouldn't ban them. I don't think this is very likely to
@@ -101,7 +101,7 @@ export class BanEnacter {
           reason,
           source,
           gameId: origin.gameId,
-          reportId: origin.reportId,
+          gameReportId: origin.gameReportId,
         },
         client,
       )

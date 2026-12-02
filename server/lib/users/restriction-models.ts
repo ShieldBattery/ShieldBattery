@@ -51,7 +51,7 @@ export interface UserRestriction {
   /** The account whose restriction caused this one, when this one was applied as a linked account. */
   cascadedFrom?: SbUserId
   gameId?: string
-  reportId?: string
+  gameReportId?: string
   liftedBy?: SbUserId
   liftedAt?: Date
   liftReason?: string
@@ -71,7 +71,7 @@ function toUserRestriction(fromDb: DbUserRestriction): UserRestriction {
     adminNotes: fromDb.admin_notes ?? undefined,
     cascadedFrom: fromDb.cascaded_from ?? undefined,
     gameId: fromDb.game_id ?? undefined,
-    reportId: fromDb.report_id ?? undefined,
+    gameReportId: fromDb.game_report_id ?? undefined,
     liftedBy: fromDb.lifted_by ?? undefined,
     liftedAt: fromDb.lifted_at ?? undefined,
     liftReason: fromDb.lift_reason ?? undefined,
@@ -157,7 +157,7 @@ export async function restrictUsers(
     reason,
     adminNotes,
     gameId,
-    reportId,
+    gameReportId,
   }: {
     users: ReadonlyArray<SbUserId>
     causedBy: SbUserId
@@ -168,7 +168,7 @@ export async function restrictUsers(
     reason?: RestrictionReason
     adminNotes?: string
     gameId?: string
-    reportId?: string
+    gameReportId?: string
   },
   withClient?: DbClient,
 ): Promise<UserRestriction[]> {
@@ -183,9 +183,9 @@ export async function restrictUsers(
     const result = await client.query(sql`
       INSERT INTO user_restrictions
         (user_id, kind, start_time, end_time, restricted_by, reason, admin_notes, cascaded_from,
-         game_id, report_id)
+         game_id, game_report_id)
       SELECT t.*, NULLIF(${causedBy}::int4, t.user_id), ${gameId ?? null}::uuid,
-        ${reportId ?? null}::uuid
+        ${gameReportId ?? null}::uuid
       FROM UNNEST(
         ${users}::int4[],
         ${new Array(users.length).fill(kind)}::restriction_kind[],

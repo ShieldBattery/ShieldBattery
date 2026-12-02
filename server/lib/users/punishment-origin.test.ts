@@ -23,12 +23,14 @@ describe('users/punishment-origin', () => {
   })
 
   test('uses the report and its game', async () => {
-    expect(await resolvePunishmentOrigin({ targetId: TARGET, reportId: REPORT }, client)).toEqual({
+    expect(
+      await resolvePunishmentOrigin({ targetId: TARGET, gameReportId: REPORT }, client),
+    ).toEqual({
       gameId: GAME,
-      reportId: REPORT,
+      gameReportId: REPORT,
     })
     expect(lockGameReportInvolvingUser).toHaveBeenCalledWith(
-      { reportId: REPORT, userId: TARGET },
+      { gameReportId: REPORT, userId: TARGET },
       client,
     )
   })
@@ -36,10 +38,10 @@ describe('users/punishment-origin', () => {
   test('replaces a differing game id with the report game', async () => {
     expect(
       await resolvePunishmentOrigin(
-        { targetId: TARGET, reportId: REPORT, gameId: OTHER_GAME },
+        { targetId: TARGET, gameReportId: REPORT, gameId: OTHER_GAME },
         client,
       ),
-    ).toEqual({ gameId: GAME, reportId: REPORT })
+    ).toEqual({ gameId: GAME, gameReportId: REPORT })
     expect(lockGameExists).not.toHaveBeenCalled()
   })
 
@@ -62,16 +64,16 @@ describe('users/punishment-origin', () => {
 
   test('drops an unknown report or one that does not involve the target', async () => {
     asMockedFunction(lockGameReportInvolvingUser).mockResolvedValue(undefined)
-    expect(await resolvePunishmentOrigin({ targetId: TARGET, reportId: REPORT }, client)).toEqual(
-      {},
-    )
+    expect(
+      await resolvePunishmentOrigin({ targetId: TARGET, gameReportId: REPORT }, client),
+    ).toEqual({})
   })
 
   test('still evaluates the game id when the report is dropped', async () => {
     asMockedFunction(lockGameReportInvolvingUser).mockResolvedValue(undefined)
     expect(
       await resolvePunishmentOrigin(
-        { targetId: TARGET, reportId: REPORT, gameId: OTHER_GAME },
+        { targetId: TARGET, gameReportId: REPORT, gameId: OTHER_GAME },
         client,
       ),
     ).toEqual({ gameId: OTHER_GAME })
@@ -81,7 +83,7 @@ describe('users/punishment-origin', () => {
     'drops the malformed id %j without querying',
     async bad => {
       expect(
-        await resolvePunishmentOrigin({ targetId: TARGET, gameId: bad, reportId: bad }, client),
+        await resolvePunishmentOrigin({ targetId: TARGET, gameId: bad, gameReportId: bad }, client),
       ).toEqual({})
       expect(lockGameExists).not.toHaveBeenCalled()
       expect(lockGameReportInvolvingUser).not.toHaveBeenCalled()

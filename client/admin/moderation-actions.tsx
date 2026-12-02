@@ -645,7 +645,7 @@ function ActionCell({ action, now }: { action: ReadonlyDeep<ModerationAction>; n
       details = (
         <>
           <EndStatus endTime={action.endTime} liftedAt={action.unbannedAt} now={now} />
-          <PunishmentOriginLinks gameId={action.gameId} reportId={action.reportId} />
+          <PunishmentOriginLinks gameId={action.gameId} gameReportId={action.gameReportId} />
         </>
       )
       break
@@ -659,7 +659,7 @@ function ActionCell({ action, now }: { action: ReadonlyDeep<ModerationAction>; n
       details = (
         <>
           <EndStatus endTime={action.endTime} liftedAt={action.liftedAt} now={now} />
-          <PunishmentOriginLinks gameId={action.gameId} reportId={action.reportId} />
+          <PunishmentOriginLinks gameId={action.gameId} gameReportId={action.gameReportId} />
         </>
       )
       break

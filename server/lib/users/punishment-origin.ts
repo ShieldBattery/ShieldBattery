@@ -11,7 +11,7 @@ function asUuid(value: unknown): string | undefined {
 
 export interface PunishmentOrigin {
   gameId?: string
-  reportId?: string
+  gameReportId?: string
 }
 
 /**
@@ -24,17 +24,21 @@ export interface PunishmentOrigin {
  * must run in the same transaction that stores the result.
  */
 export async function resolvePunishmentOrigin(
-  { targetId, gameId, reportId }: { targetId: SbUserId; gameId?: unknown; reportId?: unknown },
+  {
+    targetId,
+    gameId,
+    gameReportId,
+  }: { targetId: SbUserId; gameId?: unknown; gameReportId?: unknown },
   client: DbClient,
 ): Promise<PunishmentOrigin> {
-  const reportUuid = asUuid(reportId)
+  const reportUuid = asUuid(gameReportId)
   if (reportUuid) {
     const report = await lockGameReportInvolvingUser(
-      { reportId: reportUuid, userId: targetId },
+      { gameReportId: reportUuid, userId: targetId },
       client,
     )
     if (report) {
-      return { gameId: report.gameId, reportId: reportUuid }
+      return { gameId: report.gameId, gameReportId: reportUuid }
     }
   }
 

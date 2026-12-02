@@ -1413,7 +1413,7 @@ export class AdminUserApi {
         reason: Joi.string(),
         // Origin references are best effort, so malformed values are dropped rather than rejected.
         gameId: Joi.any(),
-        reportId: Joi.any(),
+        gameReportId: Joi.any(),
       }).required(),
     })
 
@@ -1434,7 +1434,7 @@ export class AdminUserApi {
         reason: body.reason,
         source: BanSource.Admin,
         gameId: body.gameId,
-        reportId: body.reportId,
+        gameReportId: body.gameReportId,
       }),
       findUserById(ctx.session!.user.id),
     ])
@@ -1576,7 +1576,7 @@ export class AdminUserApi {
         adminNotes: Joi.string().max(500),
         // Origin references are best effort, so malformed values are dropped rather than rejected.
         gameId: Joi.any(),
-        reportId: Joi.any(),
+        gameReportId: Joi.any(),
       }).required(),
     })
 
@@ -1593,7 +1593,7 @@ export class AdminUserApi {
       restrictedBy: ctx.session!.user.id,
       adminNotes: body.adminNotes,
       gameId: body.gameId,
-      reportId: body.reportId,
+      gameReportId: body.gameReportId,
     })
 
     const restrictingUser = await findUserById(ctx.session!.user.id)
