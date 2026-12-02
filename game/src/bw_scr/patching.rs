@@ -122,6 +122,7 @@ impl BwScr {
                     let slice = commands::filter_invalid_commands(
                         slice,
                         are_recorded_replay_commands != 0,
+                        is_replay,
                         is_observer,
                         self.unit_array().map(|units| units.len()),
                         &self.game_command_lengths,
@@ -204,6 +205,7 @@ impl BwScr {
                             }
                             match command {
                                 [commands::id::REPLAY_SEEK, rest @ ..] if rest.len() == 4
+                                    && is_replay
                                     && are_recorded_replay_commands == 0 => {
                                         let frame = LittleEndian::read_u32(rest);
                                         let game = self.game();
