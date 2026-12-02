@@ -21,8 +21,8 @@ import {
   GameSidePanelEmpty,
   GameSidePanelOverflow,
   GameSidePanelPrimaryAction,
-  GameSidePanelRelativeTime,
   GameSidePanelSection,
+  GameSidePanelTimeAndLength,
   GameSidePanelTitle,
 } from './game-side-panel'
 import { SaveReplayMenuContent } from './save-replay-menu'
@@ -42,7 +42,7 @@ export interface GameRecordSidePanelProps {
   game?: ReadonlyDeep<GameRecordJson>
   /** Whose perspective the roster is ordered from: this user's team (or the user) is listed first. */
   forUserId?: SbUserId
-  /** When true, the roster's per-player win/loss chips are hidden. */
+  /** When true, the roster's per-player win/loss chips and the game's length are hidden. */
   spoilerFree?: boolean
   alignWithFirstRow?: boolean
   onViewResults: (gameId: string) => void
@@ -113,7 +113,11 @@ function GameRecordSidePanelContent({
       <GameSidePanelChipsRow>
         <GameTypeChip>{getGameTypeLabel(game, t)}</GameTypeChip>
       </GameSidePanelChipsRow>
-      <GameSidePanelRelativeTime timestampMs={game.startTime} />
+      <GameSidePanelTimeAndLength
+        timestampMs={game.startTime}
+        lengthMs={game.gameLength}
+        lengthMasked={spoilerFree}
+      />
     </>
   )
 

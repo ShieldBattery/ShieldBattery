@@ -1,5 +1,7 @@
+import { useTranslation } from 'react-i18next'
 import { Except } from 'type-fest'
 import { Tooltip, TooltipProps } from '../material/tooltip'
+import { useCurrentMinuteMs } from '../react/date-hooks'
 import { dateTimeFormat, relativeTimeFormat, useFormat } from './locale-formats'
 
 /** A formatter for short timestamps (e.g. things that just need to show the hour + minute). */
@@ -48,6 +50,46 @@ export const narrowDuration = relativeTimeFormat({
   style: 'narrow',
   numeric: 'always',
 })
+
+/**
+ * Returns a narrow label for how long ago `timestampMs` (unix ms) was, e.g. "18h ago", or "Just now"
+ * for anything under a minute old. Refreshes as real time crosses each minute boundary, backed by
+ * the shared minute clock rather than a timer of its own.
+ */
+export function useRelativeTimeText(timestampMs: number): string {
+  const { t } = useTranslation()
+  const narrowDurationFormat = useFormat(narrowDuration)
+  const currentMinuteMs = useCurrentMinuteMs()
+
+  // Intl's relative-time units bottom out at seconds, which reads as false precision when the
+  // display itself only ever refreshes once a minute.
+  return currentMinuteMs - timestampMs < 60_000
+    ? t('game.time.justNow', 'Just now')
+    : narrowDurationFormat.format(timestampMs, currentMinuteMs)
+}
+
+export interface RelativeTimeProps {
+  /** Unix ms of the moment being described. */
+  timestampMs: number
+  /** Applied to the element wrapping the text, so `styled(RelativeTime)` styles the text itself. */
+  className?: string
+  tooltipProps?: Except<TooltipProps, 'text' | 'children' | 'className'>
+}
+
+/**
+ * A narrow relative time (e.g. "18h ago", see `useRelativeTimeText`). Hovering reveals the absolute
+ * date and time.
+ */
+export function RelativeTime({ timestampMs, className, tooltipProps = {} }: RelativeTimeProps) {
+  const longTimestampFormat = useFormat(longTimestamp)
+  const label = useRelativeTimeText(timestampMs)
+
+  return (
+    <Tooltip {...tooltipProps} text={longTimestampFormat.format(timestampMs)} className={className}>
+      {label}
+    </Tooltip>
+  )
+}
 
 export interface NarrowDurationProps {
   to: Date | number

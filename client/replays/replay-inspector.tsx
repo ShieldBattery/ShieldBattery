@@ -18,8 +18,8 @@ import {
   GameSidePanelEmpty,
   GameSidePanelOverflow,
   GameSidePanelPrimaryAction,
-  GameSidePanelRelativeTime,
   GameSidePanelSection,
+  GameSidePanelTimeAndLength,
   GameSidePanelTitle,
 } from '../games/game-side-panel'
 import { PlayerTeamsDisplay } from '../games/player-teams-display'
@@ -301,6 +301,8 @@ export interface ReplayInspectorProps {
   entry: ReplayLibraryEntry | undefined
   /** True when the list is day-grouped, so the panel's top should align with the first row. */
   alignWithFirstRow: boolean
+  /** When true, hides the replay's length (a spoiler), as the library's rows do. */
+  spoilerFree: boolean
   playlists: ReadonlyArray<ReplayPlaylist>
   /** Bumped whenever the replay index changes, so this entry's playlist membership stays fresh. */
   changeToken: number
@@ -323,6 +325,7 @@ export interface ReplayInspectorProps {
 export function ReplayInspector({
   entry,
   alignWithFirstRow,
+  spoilerFree,
   playlists,
   changeToken,
   inPlaylistView,
@@ -440,7 +443,11 @@ export function ReplayInspector({
   const headerMeta = entry.parseError ? undefined : (
     <>
       {chips}
-      <GameSidePanelRelativeTime timestampMs={entry.gameTime} />
+      <GameSidePanelTimeAndLength
+        timestampMs={entry.gameTime}
+        lengthMs={(entry.durationFrames * 1000) / 24}
+        lengthMasked={spoilerFree}
+      />
     </>
   )
 

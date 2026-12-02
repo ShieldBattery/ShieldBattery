@@ -51,8 +51,13 @@ import { ComingSoon } from '../coming-soon/coming-soon'
 import { openDialog, openSimpleDialog } from '../dialogs/action-creators'
 import { DialogType } from '../dialogs/dialog-type'
 import { useContextMenu } from '../dom/use-context-menu'
-import { longTimestamp, longTimestampWithSeconds, shortTimestamp } from '../i18n/date-formats'
-import { dateTimeFormat, useFormat } from '../i18n/locale-formats'
+import {
+  longTimestamp,
+  longTimestampWithSeconds,
+  shortTimestamp,
+  useRelativeTimeText,
+} from '../i18n/date-formats'
+import { useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { RaceIcon } from '../lobbies/race-icon'
 import logger from '../logging/logger'
@@ -103,6 +108,7 @@ import { ChatTranscriptSection } from './chat-transcript-display'
 import { CommendIcon } from './commend-icon'
 import { commendBlockedText, GameFeedbackState, useGameRecordFeedback } from './game-feedback'
 import { GameFeedbackMenuProvider } from './game-feedback-menu'
+import { formatGameLength } from './game-time'
 import { SaveReplayMenuContent } from './save-replay-menu'
 import { SpoilerFreeChip, useSpoilerFree } from './spoiler-free'
 
@@ -229,13 +235,18 @@ const DisputeNoticeIcon = styled(MaterialIcon)`
   color: var(--theme-amber);
 `
 
-const gameDateFormat = dateTimeFormat({
-  year: 'numeric',
-  month: 'short',
-  day: '2-digit',
-})
-
 const ipcRenderer = new TypedIpcRenderer()
+
+/** The full date and time a game was played, with how long ago that was in a tooltip. */
+function GameDateTime({ timestampMs }: { timestampMs: number }) {
+  const longTimestampFormat = useFormat(longTimestamp)
+  const relativeTimeText = useRelativeTimeText(timestampMs)
+  return (
+    <Tooltip text={relativeTimeText} position='bottom'>
+      {longTimestampFormat.format(timestampMs)}
+    </Tooltip>
+  )
+}
 
 export interface ConnectedGameResultsPageProps {
   gameId: string
@@ -248,8 +259,6 @@ export function ConnectedGameResultsPage({
 }: ConnectedGameResultsPageProps) {
   const dispatch = useAppDispatch()
   const { t } = useTranslation()
-  const longTimestampFormat = useFormat(longTimestamp)
-  const gameDateFormatter = useFormat(gameDateFormat)
 
   const search = useSearch()
   const isPostGame = search === '?post-game'
@@ -649,15 +658,13 @@ export function ConnectedGameResultsPage({
               </HeaderInfoItem>
               <HeaderInfoItem>
                 <HeaderInfoLabel>{t('gameDetails.infoDate', 'Date')}</HeaderInfoLabel>
-                <HeaderInfoValue title={longTimestampFormat.format(game.startTime)}>
-                  {gameDateFormatter.format(game.startTime)}
+                <HeaderInfoValue>
+                  <GameDateTime timestampMs={game.startTime} />
                 </HeaderInfoValue>
               </HeaderInfoItem>
               <HeaderInfoItem>
                 <HeaderInfoLabel>{t('gameDetails.infoDuration', 'Duration')}</HeaderInfoLabel>
-                <HeaderInfoValue>
-                  {game.gameLength && !masked ? getGameDurationString(game.gameLength) : '—'}
-                </HeaderInfoValue>
+                <HeaderInfoValue>{formatGameLength(game.gameLength, masked)}</HeaderInfoValue>
               </HeaderInfoItem>
             </>
           ) : null}

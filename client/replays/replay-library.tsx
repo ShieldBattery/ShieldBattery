@@ -13,7 +13,6 @@ import {
   GameFormat,
   GameSortOption,
 } from '../../common/games/game-filters'
-import { getGameDurationString } from '../../common/games/games'
 import { TypedIpcRenderer } from '../../common/ipc'
 import { filterColorCodes } from '../../common/maps'
 import { folderSegments } from '../../common/replay-folders'
@@ -39,11 +38,8 @@ import {
 } from '../games/day-header'
 import { GameFilterBar } from '../games/game-filter-bar'
 import { parseMatchup } from '../games/game-filter-url'
-import {
-  GameListEntryLayout,
-  GameRelativeTime,
-  SelectableRowContainer,
-} from '../games/game-list-entry'
+import { GameListEntryLayout, SelectableRowContainer } from '../games/game-list-entry'
+import { formatGameLength, GamePlayedTime } from '../games/game-time'
 import { PlayerTeamsDisplay } from '../games/player-teams-display'
 import { useSpoilerFree } from '../games/spoiler-free'
 import { useRememberedFilters } from '../games/use-remembered-filters'
@@ -369,6 +365,11 @@ interface ReplayListEntryProps {
   removeBookmarkTitle: string
   /** When true, hides the game length (a spoiler) from the row. */
   spoilerFree: boolean
+  /**
+   * True when the row sits under a day header, which already carries the date, so the row shows
+   * just the time of day the replay was played rather than how long ago.
+   */
+  dayGrouped: boolean
   /** Called on a row click; the event's modifier keys decide how the selection changes. */
   onSelect: (id: number, event: React.MouseEvent) => void
   onWatch: (entry: ReplayLibraryEntry) => void
@@ -383,6 +384,7 @@ function ReplayListEntry({
   bookmarkTitle,
   removeBookmarkTitle,
   spoilerFree,
+  dayGrouped,
   onSelect,
   onWatch,
   onToggleBookmark,
@@ -438,16 +440,22 @@ function ReplayListEntry({
       <GameListEntryLayout
         bookmark={bookmark}
         players={players}
-        relativeTime={
+        playedTime={
           // A parse-error row's `gameTime` isn't a real timestamp (see `ReplayLibraryEntry`), so
           // there's nothing meaningful to show — but the empty node still reserves the column.
-          entry.parseError ? <></> : <GameRelativeTime timestampMs={entry.gameTime} />
+          entry.parseError ? (
+            <></>
+          ) : (
+            <GamePlayedTime
+              timestampMs={entry.gameTime}
+              format={dayGrouped ? 'timeOfDay' : 'relative'}
+            />
+          )
         }
-        duration={
-          entry.parseError || spoilerFree
-            ? '—'
-            : getGameDurationString((entry.durationFrames * 1000) / 24)
-        }
+        duration={formatGameLength(
+          (entry.durationFrames * 1000) / 24,
+          entry.parseError || spoilerFree,
+        )}
         mapName={entry.parseError ? '—' : filterColorCodes(entry.mapName)}
         gameTypeLabel={entry.parseError ? '' : replayGameTypeToLabel(entry.gameType, t)}
       />
@@ -1325,6 +1333,7 @@ export function ReplayLibrary({ view }: ReplayLibraryProps) {
         bookmarkTitle={bookmarkTitle}
         removeBookmarkTitle={removeBookmarkTitle}
         spoilerFree={spoilerFree}
+        dayGrouped={!useFlatList}
         onSelect={handleRowSelect}
         onWatch={watchEntry}
         onToggleBookmark={toggleBookmark}
@@ -1537,6 +1546,7 @@ export function ReplayLibrary({ view }: ReplayLibraryProps) {
       <ReplayInspector
         entry={focusedEntry}
         alignWithFirstRow={!useFlatList}
+        spoilerFree={spoilerFree}
         playlists={playlists}
         changeToken={changeToken}
         inPlaylistView={view.kind === 'playlist'}

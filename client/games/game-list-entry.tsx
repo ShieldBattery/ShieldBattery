@@ -2,17 +2,14 @@ import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
-import { GameRecordJson, getGameDurationString, getGameTypeLabel } from '../../common/games/games'
+import { GameRecordJson, getGameTypeLabel } from '../../common/games/games'
 import { SbUserId } from '../../common/users/sb-user-id'
-import { longTimestamp, narrowDuration } from '../i18n/date-formats'
-import { useFormat } from '../i18n/locale-formats'
 import { ButtonStateStyleProps, useButtonState } from '../material/button'
 import { Ripple } from '../material/ripple'
-import { Tooltip } from '../material/tooltip'
-import { useCurrentMinuteMs } from '../react/date-hooks'
 import { useAppSelector } from '../redux-hooks'
 import { bodyMedium, singleLine, titleMedium, titleSmall } from '../styles/typography'
 import { GamePlayersDisplay } from './game-players-display'
+import { formatGameLength, GamePlayedTime } from './game-time'
 
 // The row's cells respond to the `game-list-rows` container established around the scrolling list
 // in `GameListView` and the replay library (its inline size tracks the actual row width, unlike
@@ -20,8 +17,8 @@ import { GamePlayersDisplay } from './game-players-display'
 // widths (players' 328px basis, duration's fixed 96px, map's 196px, this file's own 100px time
 // column, gaps, and row padding). Below that, a phone-width compact step drops the bookmark column
 // and lets the duration cell shrink to content.
-/** Row width below which the relative-time cell is dropped first. */
-const HIDE_RELATIVE_TIME_BELOW_PX = 880
+/** Row width below which the played-time cell is dropped first. */
+const HIDE_PLAYED_TIME_BELOW_PX = 880
 /** Row width below which the map + game type cell is also dropped, to stop clipping. */
 const HIDE_MAP_AND_GAME_TYPE_BELOW_PX = 640
 /**
@@ -105,7 +102,7 @@ const PlayersCell = styled(BaseCell)`
   }
 `
 
-const RelativeTimeCell = styled(BaseCell)`
+const PlayedTimeCell = styled(BaseCell)`
   ${bodyMedium};
   ${singleLine};
   width: 100px;
@@ -118,7 +115,7 @@ const RelativeTimeCell = styled(BaseCell)`
 
   color: var(--theme-on-surface-variant);
 
-  @container game-list-rows (width < ${HIDE_RELATIVE_TIME_BELOW_PX}px) {
+  @container game-list-rows (width < ${HIDE_PLAYED_TIME_BELOW_PX}px) {
     display: none;
   }
 `
@@ -190,12 +187,13 @@ export interface GameListEntryLayoutProps {
   /** Content of the players cell (a players/teams display). */
   players: React.ReactNode
   /**
-   * Content of the relative-time cell (e.g. a `GameRelativeTime`), shown between the players and
-   * duration cells. Pass an empty node rather than omitting it to keep the column's width reserved
-   * for a row with nothing to show (e.g. an unparseable replay).
+   * Content of the played-time cell (a `GamePlayedTime`: the time of day under a day header,
+   * otherwise how long ago), shown between the players and duration cells. Pass an empty node
+   * rather than omitting it to keep the column's width reserved for a row with nothing to show
+   * (e.g. an unparseable replay).
    */
-  relativeTime?: React.ReactNode
-  /** Preformatted game duration text (e.g. `12:34`, or `—` when unknown). */
+  playedTime?: React.ReactNode
+  /** Preformatted game duration text, from `formatGameLength` (e.g. `12:34`). */
   duration: string
   /** Map name text (already color-code-stripped). */
   mapName: string
@@ -208,13 +206,13 @@ export interface GameListEntryLayoutProps {
 
 /**
  * The purely presentational layout for a game/replay list row: the row root plus its cells (an
- * optional bookmark column, then players, duration, and map + game type). Carries no data
- * dependencies so it can back both real games (see `GameListEntry`) and local replay files.
+ * optional bookmark column, then players, played time, duration, and map + game type). Carries no
+ * data dependencies so it can back both real games (see `GameListEntry`) and local replay files.
  */
 export function GameListEntryLayout({
   bookmark,
   players,
-  relativeTime,
+  playedTime,
   duration,
   mapName,
   gameTypeLabel,
@@ -227,7 +225,7 @@ export function GameListEntryLayout({
 
       <PlayersCell>{players}</PlayersCell>
 
-      {relativeTime !== undefined ? <RelativeTimeCell>{relativeTime}</RelativeTimeCell> : null}
+      {playedTime !== undefined ? <PlayedTimeCell>{playedTime}</PlayedTimeCell> : null}
 
       <GameLengthCell>{duration}</GameLengthCell>
 
@@ -240,37 +238,6 @@ export function GameListEntryLayout({
 
       {children}
     </GameListEntryRoot>
-  )
-}
-
-export interface GameRelativeTimeProps {
-  /** Unix ms when the game/replay started. */
-  timestampMs: number
-  className?: string
-}
-
-/**
- * A game/replay row's relative-time cell content: a narrow label (e.g. "18h ago") that refreshes
- * as real time crosses each minute boundary, backed by the shared minute clock rather than a timer
- * of its own. Hovering reveals the absolute date and time.
- */
-export function GameRelativeTime({ timestampMs, className }: GameRelativeTimeProps) {
-  const { t } = useTranslation()
-  const narrowDurationFormat = useFormat(narrowDuration)
-  const longTimestampFormat = useFormat(longTimestamp)
-  const currentMinuteMs = useCurrentMinuteMs()
-
-  // Intl's relative-time units bottom out at seconds, which reads as false precision when the
-  // display itself only ever refreshes once a minute.
-  const label =
-    currentMinuteMs - timestampMs < 60_000
-      ? t('game.time.justNow', 'Just now')
-      : narrowDurationFormat.format(timestampMs, currentMinuteMs)
-
-  return (
-    <Tooltip text={longTimestampFormat.format(timestampMs)} className={className}>
-      {label}
-    </Tooltip>
   )
 }
 
@@ -308,6 +275,11 @@ export interface GameListEntryProps {
    * for someone rewatching their games.
    */
   spoilerFree?: boolean
+  /**
+   * Set when the row sits under a day header, which already carries the date, so the row shows just
+   * the time of day the game was played rather than how long ago.
+   */
+  dayGrouped?: boolean
   /** Shows the row in its selected state. */
   selected?: boolean
   onClick?: (gameId: string) => void
@@ -320,6 +292,7 @@ export function GameListEntry({
   showResult = false,
   forUserId,
   spoilerFree = false,
+  dayGrouped = false,
   selected = false,
   onClick,
   onDoubleClick,
@@ -345,8 +318,10 @@ export function GameListEntry({
         showPlayerResults={showResult && !spoilerFree}
       />
     ),
-    relativeTime: <GameRelativeTime timestampMs={game.startTime} />,
-    duration: spoilerFree || !game.gameLength ? '—' : getGameDurationString(game.gameLength),
+    playedTime: (
+      <GamePlayedTime timestampMs={game.startTime} format={dayGrouped ? 'timeOfDay' : 'relative'} />
+    ),
+    duration: formatGameLength(game.gameLength, spoilerFree),
     mapName,
     gameTypeLabel: gameType,
   }

@@ -8,16 +8,14 @@ import { urlPath } from '../../common/urls'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { navigateToGameResults } from '../games/action-creators'
 import { GameRecordSidePanel } from '../games/game-record-side-panel'
+import { GameTimeAndLength } from '../games/game-time'
 import { useSpoilerFree } from '../games/spoiler-free'
-import { longTimestamp, narrowDuration } from '../i18n/date-formats'
-import { useFormat } from '../i18n/locale-formats'
 import { TextButton, useButtonState } from '../material/button'
 import { buttonReset } from '../material/button-reset'
 import { LinkButton } from '../material/link-button'
 import { Ripple } from '../material/ripple'
-import { Tooltip } from '../material/tooltip'
 import { useAppSelector } from '../redux-hooks'
-import { bodyLarge, BodyMedium, singleLine, titleSmall } from '../styles/typography'
+import { bodyLarge, bodyMedium, BodyMedium, singleLine, titleSmall } from '../styles/typography'
 import { UserProfileSubPage } from './user-profile-sub-page'
 
 const MatchHistoryRoot = styled.div`
@@ -152,12 +150,18 @@ const GameListEntryResult = styled.div<{ $result: ReconciledResult }>`
   flex-shrink: 0;
 `
 
+const TimeAndLength = styled(GameTimeAndLength)`
+  ${bodyMedium};
+  flex-shrink: 0;
+  padding-left: 8px;
+`
+
 export interface ConnectedGameListEntryProps {
   forUserId: SbUserId
   game: Immutable<GameRecordJson>
   onSetActive: (gameId: string) => void
   active: boolean
-  /** Hides the match result from the row. */
+  /** Hides the match result and the game's length from the row. */
   spoilerFree?: boolean
 }
 
@@ -169,8 +173,6 @@ export function ConnectedGameListEntry({
   spoilerFree = false,
 }: ConnectedGameListEntryProps) {
   const { t } = useTranslation()
-  const longTimestampFormat = useFormat(longTimestamp)
-  const narrowDurationFormat = useFormat(narrowDuration)
 
   const { id } = game
   const onClick = useCallback(() => {
@@ -212,9 +214,12 @@ export function ConnectedGameListEntry({
 
       <GameListEntryTextRow $color='secondary'>
         <BodyMedium>{matchType}</BodyMedium>
-        <Tooltip text={longTimestampFormat.format(startTime)} position='left'>
-          <BodyMedium>{narrowDurationFormat.format(startTime)}</BodyMedium>
-        </Tooltip>
+        <TimeAndLength
+          timestampMs={startTime}
+          lengthMs={game.gameLength}
+          lengthMasked={spoilerFree}
+          tooltipProps={{ position: 'left' }}
+        />
       </GameListEntryTextRow>
 
       <Ripple ref={rippleRef} />

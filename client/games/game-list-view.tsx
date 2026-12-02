@@ -496,6 +496,7 @@ export function GameListView({
           showResult={showResult}
           forUserId={forUserId}
           spoilerFree={spoilerFree}
+          dayGrouped={sortIsDateBased}
           selected={game.id === selectedGame?.id}
           onClick={compactLayout ? gameId => navigateToGameResults(gameId) : setSelectedId}
           onDoubleClick={compactLayout ? undefined : gameId => navigateToGameResults(gameId)}

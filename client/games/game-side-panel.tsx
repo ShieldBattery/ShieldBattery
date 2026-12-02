@@ -13,7 +13,7 @@ import { MenuList } from '../material/menu/menu'
 import { Popover, usePopoverController, useRefAnchorPosition } from '../material/popover'
 import { ContainerLevel, containerStyles } from '../styles/colors'
 import { bodyMedium, bodySmall, singleLine, titleLarge } from '../styles/typography'
-import { GameRelativeTime } from './game-list-entry'
+import { GameTimeAndLength } from './game-time'
 
 // Mirrors `DayHeader`'s own box (see `client/games/day-header.tsx`): 16px top padding + 20px
 // `titleSmall` line-height + 8px bottom padding. Used to align the panel with the first replay
@@ -130,8 +130,11 @@ export const GameSidePanelTitle = styled.div`
   ${titleLarge};
 `
 
-/** The panel's meta row's relative-time side, e.g. "18h ago"; hover reveals the absolute time. */
-export const GameSidePanelRelativeTime = styled(GameRelativeTime)`
+/**
+ * The panel's meta row's timing side: when the game was played and how long it lasted, e.g.
+ * "18h ago · 12:34"; hovering the "when" reveals the absolute time.
+ */
+export const GameSidePanelTimeAndLength = styled(GameTimeAndLength)`
   ${bodySmall};
   ${singleLine};
 
