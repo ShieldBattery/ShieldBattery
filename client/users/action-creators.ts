@@ -57,6 +57,19 @@ export function navigateToUserProfile(
   transitionFn(urlPath`/users/${userId}/${username}/${tab ?? ''}`)
 }
 
+/**
+ * Navigates to a user's admin punishments page, carrying the game a moderator started from so the
+ * ban or restriction they apply there can record it.
+ */
+export function navigateToUserPunishmentsForGame(
+  userId: SbUserId,
+  username: string,
+  gameId: string,
+) {
+  const params = new URLSearchParams({ gameId })
+  push(urlPath`/users/${userId}/${username}/${UserProfileSubPage.Admin}/punishments?${params}`)
+}
+
 const EXPANDED_RANKS_PARAM = 'ranks'
 const EXPANDED_RANKS_VALUE = 'expanded'
 
@@ -280,7 +293,7 @@ export function adminGetUserBanHistory(
 }
 
 export function adminBanUser(
-  { userId, endTime, reason }: { userId: SbUserId; endTime: number; reason?: string },
+  { userId, endTime, reason, gameId, gameReportId }: { userId: SbUserId } & AdminBanUserRequest,
   spec: RequestHandlingSpec<AdminBanUserResponse>,
 ): ThunkAction {
   return abortableThunk(spec, async dispatch => {
@@ -289,6 +302,8 @@ export function adminBanUser(
       body: encodeBodyAsParams<AdminBanUserRequest>({
         endTime,
         reason,
+        ...(gameId ? { gameId } : {}),
+        ...(gameReportId ? { gameReportId } : {}),
       }),
       signal: spec.signal,
     })
@@ -443,6 +458,8 @@ export function adminApplyRestriction(
     endTime,
     reason,
     adminNotes,
+    gameId,
+    gameReportId,
   }: { userId: SbUserId } & AdminApplyRestrictionRequest,
   spec: RequestHandlingSpec<AdminApplyRestrictionResponse>,
 ): ThunkAction {
@@ -456,6 +473,8 @@ export function adminApplyRestriction(
           endTime,
           reason,
           adminNotes,
+          ...(gameId ? { gameId } : {}),
+          ...(gameReportId ? { gameReportId } : {}),
         }),
         signal: spec.signal,
       },
