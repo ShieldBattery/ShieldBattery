@@ -18,7 +18,7 @@ import {
   RawGameResultsReport,
 } from '../../../common/games/results'
 import { asMockedFunction } from '../../../common/testing/mocks'
-import { makeSbUserId } from '../../../common/users/sb-user-id'
+import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
 import {
   getGameRecord,
   getNetcodeV2DebugInfo,
@@ -330,7 +330,7 @@ describe('netcode-v2/recordDepartureNotification', () => {
     const scheduleKnownCompleteReconcile = vi.fn().mockResolvedValue(undefined)
 
     await recordDepartureNotification(
-      makeDepartureNotification({ kind: 'dropped' }),
+      makeDepartureNotification({ kind: 'dropped', leaveSeq: 3 }),
       submitGameResults,
       scheduleKnownCompleteReconcile,
     )
@@ -340,6 +340,7 @@ describe('netcode-v2/recordDepartureNotification', () => {
       gameId: GAME_ID,
       kind: 'dropped',
       time: expect.any(Date),
+      leaveSeq: 3,
     })
     expect(submitGameResults).not.toHaveBeenCalled()
     expect(scheduleKnownCompleteReconcile).toHaveBeenCalledWith(GAME_ID)
@@ -400,6 +401,74 @@ describe('netcode-v2/recordDepartureNotification', () => {
     await recordDepartureNotification(makeDepartureNotification({ externalId: undefined }))
 
     expect(recordUserDeparture).not.toHaveBeenCalled()
+  })
+
+  describe('announcement', () => {
+    /** Records a departure, logging the order of the departure's effects into `callOrder`. */
+    async function recordLogged(
+      callOrder: string[],
+      emitUserDeparted: (gameId: string, userId: SbUserId) => void,
+    ) {
+      asMockedFunction(recordUserDeparture).mockImplementation(async () => {
+        callOrder.push('departure')
+        return callOrder.length === 1
+      })
+      const scheduleKnownCompleteReconcile = vi.fn().mockImplementation(async () => {
+        callOrder.push('reconcile')
+      })
+
+      await recordDepartureNotification(
+        makeDepartureNotification(),
+        vi.fn(),
+        scheduleKnownCompleteReconcile,
+        vi.fn().mockResolvedValue(undefined),
+        emitUserDeparted,
+      )
+    }
+
+    test('announces the departure once it is stored, before checking for reconcile', async () => {
+      const callOrder: string[] = []
+      const emitUserDeparted = vi.fn().mockImplementation(() => {
+        callOrder.push('announce')
+      })
+
+      await recordLogged(callOrder, emitUserDeparted)
+
+      expect(emitUserDeparted).toHaveBeenCalledExactlyOnceWith(GAME_ID, makeSbUserId(42))
+      expect(callOrder).toEqual(['departure', 'announce', 'reconcile'])
+    })
+
+    test('announces a duplicate departure too', async () => {
+      const callOrder: string[] = []
+      const emitUserDeparted = vi.fn().mockImplementation(() => {
+        callOrder.push('announce')
+      })
+
+      await recordLogged(callOrder, emitUserDeparted)
+      await recordLogged(callOrder, emitUserDeparted)
+
+      expect(emitUserDeparted).toHaveBeenCalledTimes(2)
+      expect(callOrder).toEqual([
+        'departure',
+        'announce',
+        'reconcile',
+        'departure',
+        'announce',
+        'reconcile',
+      ])
+    })
+
+    test('still checks for reconcile when announcing fails', async () => {
+      const callOrder: string[] = []
+
+      await expect(
+        recordLogged(callOrder, () => {
+          throw new Error('listener failed')
+        }),
+      ).resolves.toBeUndefined()
+
+      expect(callOrder).toEqual(['departure', 'reconcile'])
+    })
   })
 
   describe('embedded result', () => {

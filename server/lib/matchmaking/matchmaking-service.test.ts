@@ -2177,6 +2177,20 @@ describe('matchmaking/matchmaking-service', () => {
       expect(service.takeStartedGameIdentifiers(GAME_ID)).toBeUndefined()
     })
 
+    test("reads a started game's identifiers without forgetting them", async () => {
+      gameLoader.loadGame.mockResolvedValue(Result.ok({ gameId: GAME_ID }))
+      await startLoading()
+
+      const expected = new Map([
+        [USER_A, IDENTIFIERS_A],
+        [USER_B, []],
+      ])
+      expect(service.getStartedGameIdentifiers(GAME_ID)).toEqual(expected)
+      expect(service.getStartedGameIdentifiers(GAME_ID)).toEqual(expected)
+      expect(service.takeStartedGameIdentifiers(GAME_ID)).toEqual(expected)
+      expect(service.getStartedGameIdentifiers(GAME_ID)).toBeUndefined()
+    })
+
     test('forgets the identifiers of a game that never reconciles', async () => {
       gameLoader.loadGame.mockResolvedValueOnce(Result.ok({ gameId: 'old-game' }))
       await startLoading()

@@ -39,10 +39,23 @@ export interface GameReconciledEvent {
   gameId: string
 }
 
+/**
+ * The relay reported that a player's slot permanently left a game in progress, and that departure
+ * and any result report it carried are stored.
+ *
+ * At-least-once, since the relay's webhook delivery is, so a listener has to make its handling
+ * idempotent per (game, user).
+ */
+export interface UserDepartedEvent {
+  gameId: string
+  userId: SbUserId
+}
+
 type GameLifecycleEventMap = {
   userGameEnded: [event: UserGameEndedEvent]
   gameEnded: [event: GameEndedEvent]
   gameReconciled: [event: GameReconciledEvent]
+  userDeparted: [event: UserDepartedEvent]
 }
 
 /**

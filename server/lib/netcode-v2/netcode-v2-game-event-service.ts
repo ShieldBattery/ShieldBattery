@@ -17,6 +17,7 @@ import {
 } from '../../../common/games/netcode-v2'
 import { GameResultErrorCode, RawGameResultsReport } from '../../../common/games/results'
 import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
+import { GameLifecycleEvents } from '../games/game-lifecycle-events'
 import { GameLoader } from '../games/game-loader'
 import {
   getGameRecord,
@@ -186,6 +187,14 @@ type ScheduleKnownCompleteReconcile = (gameId: string) => Promise<void>
 const defaultScheduleKnownCompleteReconcile: ScheduleKnownCompleteReconcile = gameId =>
   container.resolve(GameResultService).maybeScheduleKnownCompleteReconcile(gameId)
 
+/** The `userDeparted` announcement `recordDepartureNotification` makes, factored out for injection in tests. */
+type EmitUserDeparted = (gameId: string, userId: SbUserId) => void
+
+/** Production `EmitUserDeparted`: announces it on the singleton lifecycle events from the DI container. */
+const defaultEmitUserDeparted: EmitUserDeparted = (gameId, userId) => {
+  container.resolve(GameLifecycleEvents).emit('userDeparted', { gameId, userId })
+}
+
 /** The `GameResultService.forceReconcileGame` call `recordSessionClosedNotification` needs, factored out for injection in tests. */
 type ForceReconcile = (gameId: string) => Promise<void>
 
@@ -324,15 +333,20 @@ async function submitRelayResult(
  * reconcile for it — but the departure itself is still recorded below regardless, which is
  * harmless.
  *
+ * Once the departure is stored it is announced as `userDeparted`, before the reconcile check, so a
+ * listener hears about the departure before the game's results can be reconciled because of it.
+ *
  * @param submitGameResults injectable for testing; defaults to the real service.
  * @param scheduleKnownCompleteReconcile injectable for testing; defaults to the real service.
  * @param getGameRecordFn injectable for testing; defaults to the real games model.
+ * @param emitUserDeparted injectable for testing; defaults to the real lifecycle events.
  */
 export async function recordDepartureNotification(
   notification: NetcodeV2DepartureNotification,
   submitGameResults: SubmitGameResults = defaultSubmitGameResults,
   scheduleKnownCompleteReconcile: ScheduleKnownCompleteReconcile = defaultScheduleKnownCompleteReconcile,
   getGameRecordFn: GetGameRecord = defaultGetGameRecord,
+  emitUserDeparted: EmitUserDeparted = defaultEmitUserDeparted,
 ): Promise<void> {
   const gameId = parseGameId(notification.externalId, 'departure')
   if (!gameId) {
@@ -364,13 +378,21 @@ export async function recordDepartureNotification(
     }
   }
 
-  const { kind } = notification
-  const recorded = await recordUserDeparture({ userId, gameId, kind, time: new Date() })
+  const { kind, leaveSeq } = notification
+  const recorded = await recordUserDeparture({ userId, gameId, kind, time: new Date(), leaveSeq })
 
   if (recorded) {
-    log.info({ gameId, userId, kind }, 'departure recorded')
+    log.info({ gameId, userId, kind, leaveSeq }, 'departure recorded')
   } else {
     log.info({ gameId, userId, kind }, 'duplicate departure ignored')
+  }
+
+  // Announced for a duplicate too, since the first delivery's announcement may not have been made.
+  // Listeners are outside this webhook, so one of them failing must not stop the reconcile check.
+  try {
+    emitUserDeparted(gameId, userId)
+  } catch (err) {
+    log.error({ err, gameId, userId }, 'error announcing a departure')
   }
 
   // A departure can be the notice that closes the last still-open human slot in a netcode-v2 game,

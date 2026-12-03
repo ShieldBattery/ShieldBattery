@@ -287,6 +287,11 @@ export interface GameUserDepartureEvidence {
   userId: SbUserId
   departureKind: DepartureKind | null
   departureTime: Date | null
+  /**
+   * The relay's sequence number for the departure, or null for a departure recorded without one
+   * (or no departure at all).
+   */
+  departureLeaveSeq: number | null
   relayReportFrame: number | null
   reportedResults: StoredGameResults | null
   result: ReconciledResult | null
@@ -303,11 +308,14 @@ export async function getDepartureEvidenceForGame(
       user_id: SbUserId
       departure_kind: DepartureKind | null
       departure_time: Date | null
+      departure_leave_seq: string | null
       relay_report_frame: number | null
       reported_results: StoredGameResults | null
       result: ReconciledResult | null
     }>(sql`
-      SELECT user_id, departure_kind, departure_time, relay_report_frame, reported_results, result
+      SELECT
+        user_id, departure_kind, departure_time, departure_leave_seq, relay_report_frame,
+        reported_results, result
       FROM games_users
       WHERE game_id = ${gameId}
     `)
@@ -316,6 +324,8 @@ export async function getDepartureEvidenceForGame(
       userId: row.user_id,
       departureKind: row.departure_kind,
       departureTime: row.departure_time,
+      // BIGINT, which pg returns as a string
+      departureLeaveSeq: row.departure_leave_seq !== null ? Number(row.departure_leave_seq) : null,
       relayReportFrame: row.relay_report_frame,
       reportedResults: row.reported_results,
       result: row.result,
@@ -372,6 +382,8 @@ export async function setUserLobbyViolationResult(
  * departure yields no update, so a duplicate/retried webhook (delivery is at-least-once) is a no-op
  * and the first departure recorded for a user in a game always wins.
  *
+ * @param leaveSeq The relay's sequence number for the leave, which orders it against the game's
+ *   other departures
  * @returns whether a row was actually updated (false means this was a duplicate).
  */
 export async function recordUserDeparture({
@@ -379,11 +391,13 @@ export async function recordUserDeparture({
   gameId,
   kind,
   time,
+  leaveSeq,
 }: {
   userId: SbUserId
   gameId: string
   kind: DepartureKind
   time: Date
+  leaveSeq: number
 }): Promise<boolean> {
   const { client, done } = await db()
 
@@ -392,7 +406,8 @@ export async function recordUserDeparture({
       UPDATE games_users
       SET
         departure_kind = ${kind},
-        departure_time = ${time}
+        departure_time = ${time},
+        departure_leave_seq = ${leaveSeq}
       WHERE user_id = ${userId} AND game_id = ${gameId} AND departure_kind IS NULL
     `)
 
