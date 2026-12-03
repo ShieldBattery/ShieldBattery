@@ -119,6 +119,7 @@ export class EarlyLeavePenaltyService {
           userId: e.userId,
           departureKind: e.departureKind,
           departureTime: e.departureTime,
+          departureLeaveSeq: e.departureLeaveSeq,
           relayReportFrame: e.relayReportFrame,
           report: e.reportedResults,
           result: e.result,

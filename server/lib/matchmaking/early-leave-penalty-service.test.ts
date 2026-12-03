@@ -79,6 +79,7 @@ function quitEvidence(quitter = QUITTER, winner = WINNER): GameUserDepartureEvid
       userId: quitter,
       departureKind: 'left',
       departureTime: new Date(Number(START) + 50_000),
+      departureLeaveSeq: null,
       relayReportFrame: 714,
       reportedResults: rawReport(quitter, GameClientResult.Playing) as any,
       result: 'loss',
@@ -87,6 +88,7 @@ function quitEvidence(quitter = QUITTER, winner = WINNER): GameUserDepartureEvid
       userId: winner,
       departureKind: 'left',
       departureTime: new Date(Number(START) + 53_000),
+      departureLeaveSeq: null,
       relayReportFrame: 738,
       reportedResults: rawReport(winner, GameClientResult.Victory) as any,
       result: 'win',
@@ -272,6 +274,68 @@ describe('matchmaking/early-leave-penalty-service', () => {
     )
   })
 
+  test("orders departures by the relay's sequence numbers over when they were recorded", async () => {
+    const TEAMMATE = makeSbUserId(3)
+    const OPPONENT = makeSbUserId(4)
+    getGameRecord.mockResolvedValue(
+      makeGame({
+        config: {
+          gameSource: GameSource.Matchmaking,
+          teams: [
+            [
+              { id: QUITTER, race: 'p', isComputer: false },
+              { id: TEAMMATE, race: 'p', isComputer: false },
+            ],
+            [
+              { id: WINNER, race: 'z', isComputer: false },
+              { id: OPPONENT, race: 'z', isComputer: false },
+            ],
+          ],
+        },
+        results: null,
+        gameLength: null,
+      }),
+    )
+    const stillPlaying = (userId: SbUserId): GameUserDepartureEvidence => ({
+      userId,
+      departureKind: null,
+      departureTime: null,
+      departureLeaveSeq: null,
+      relayReportFrame: null,
+      reportedResults: null,
+      result: null,
+    })
+    getDepartureEvidenceForGame.mockResolvedValue([
+      // The relay decided the teammate's drop first, but its webhook was recorded after the quit's
+      {
+        userId: TEAMMATE,
+        departureKind: 'dropped',
+        departureTime: new Date(Number(START) + 60_000),
+        departureLeaveSeq: 1,
+        relayReportFrame: null,
+        reportedResults: null,
+        result: null,
+      },
+      {
+        ...unreconciledEvidence()[0],
+        departureTime: new Date(Number(START) + 30_000),
+        departureLeaveSeq: 2,
+        relayReportFrame: 146,
+      },
+      stillPlaying(WINNER),
+      stillPlaying(OPPONENT),
+    ])
+
+    await service.penalizeEarlyLeavers(GAME_ID)
+
+    expect(banService.applyGamePenalty).toHaveBeenCalledExactlyOnceWith(
+      TEAMMATE,
+      [],
+      GAME_ID,
+      'leftEarly',
+    )
+  })
+
   test('penalizes leavers one at a time, carrying on past a failure', async () => {
     const OTHER_QUITTER = makeSbUserId(3)
     getGameRecord.mockResolvedValue(
@@ -293,6 +357,7 @@ describe('matchmaking/early-leave-penalty-service', () => {
       userId,
       departureKind: 'dropped',
       departureTime: new Date(Number(START) + 40_000),
+      departureLeaveSeq: null,
       relayReportFrame: null,
       reportedResults: null,
       result: 'loss',
@@ -446,6 +511,7 @@ describe('matchmaking/early-leave-penalty-service', () => {
           userId: QUITTER,
           departureKind: 'dropped',
           departureTime: new Date(Number(START) + 90_000),
+          departureLeaveSeq: null,
           relayReportFrame: null,
           reportedResults: null,
           result,
@@ -454,6 +520,7 @@ describe('matchmaking/early-leave-penalty-service', () => {
           userId: WINNER,
           departureKind: null,
           departureTime: null,
+          departureLeaveSeq: null,
           relayReportFrame: null,
           reportedResults: null,
           result: result && 'win',

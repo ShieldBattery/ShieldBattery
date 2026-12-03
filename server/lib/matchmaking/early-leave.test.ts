@@ -47,6 +47,7 @@ function quitter(userId: SbUserId, ms: number, result: ReconciledResult): EarlyL
     userId,
     departureKind: 'left',
     departureTime: atGameTime(ms),
+    departureLeaveSeq: null,
     relayReportFrame: Math.round(ms / MS_PER_GAME_FRAME),
     report: report(userId, GameClientResult.Playing),
     result,
@@ -59,6 +60,7 @@ function dropped(userId: SbUserId, ms: number, result: ReconciledResult): EarlyL
     userId,
     departureKind: 'dropped',
     departureTime: atGameTime(ms),
+    departureLeaveSeq: null,
     relayReportFrame: null,
     report: null,
     result,
@@ -75,6 +77,7 @@ function finisher(
     userId,
     departureKind: 'left',
     departureTime: atGameTime(ms + 3_000),
+    departureLeaveSeq: null,
     relayReportFrame: Math.round(ms / MS_PER_GAME_FRAME),
     report: report(userId, victoryState),
     result: victoryState === GameClientResult.Victory ? 'win' : 'loss',
@@ -87,6 +90,7 @@ function stayer(userId: SbUserId, result: 'win' | 'loss'): EarlyLeavePlayer {
     userId,
     departureKind: null,
     departureTime: null,
+    departureLeaveSeq: null,
     relayReportFrame: null,
     report: report(userId, result === 'win' ? GameClientResult.Victory : GameClientResult.Defeat),
     result,
@@ -241,6 +245,85 @@ describe('matchmaking/early-leave', () => {
         { gameLengthMs: 30_000 },
       ),
     ).toEqual([])
+  })
+
+  test("orders departures by the relay's sequence numbers over when they were recorded", () => {
+    // The first drop's webhook was recorded after the second's, as a late or retried delivery would be
+    const players = [
+      { ...dropped(A1, 30_000, 'loss'), departureLeaveSeq: 1 },
+      { ...dropped(B1, 20_000, 'loss'), departureLeaveSeq: 2 },
+    ]
+
+    expect(judge(players, { gameLengthMs: 30_000 })).toEqual([A1])
+    expect(
+      judge(
+        players.map(p => ({ ...p, departureLeaveSeq: null })),
+        { gameLengthMs: 30_000 },
+      ),
+    ).toEqual([B1])
+  })
+
+  test('orders by when departures were recorded unless both have a sequence number', () => {
+    expect(
+      judge(
+        [{ ...dropped(A1, 30_000, 'loss'), departureLeaveSeq: 1 }, dropped(B1, 20_000, 'loss')],
+        { gameLengthMs: 30_000 },
+      ),
+    ).toEqual([B1])
+  })
+
+  test('penalizes neither player when their departures share a sequence number', () => {
+    expect(
+      judge(
+        [
+          { ...dropped(A1, 10_000, 'loss'), departureLeaveSeq: 3 },
+          { ...dropped(B1, 20_000, 'loss'), departureLeaveSeq: 3 },
+        ],
+        { gameLengthMs: 20_000 },
+      ),
+    ).toEqual([])
+  })
+
+  test('penalizes neither player when sequence numbers and frames contradict each other', () => {
+    expect(
+      judge(
+        [
+          { ...quitter(A1, 10_000, 'loss'), departureLeaveSeq: 2 },
+          { ...quitter(B1, 20_000, 'win'), departureLeaveSeq: 1 },
+        ],
+        { gameLengthMs: 30_000 },
+      ),
+    ).toEqual([])
+  })
+
+  test("doesn't penalize a quitter whose teammate was dropped before the game got going", () => {
+    // A teammate who never finished loading is dropped, and the other quits 6 seconds of game time
+    // later. Recorded wall-clock offsets are from a production game.
+    const players = (reconciled: boolean): EarlyLeavePlayer[] => [
+      {
+        userId: A2,
+        departureKind: 'dropped',
+        departureTime: new Date(Number(START) + 66_401),
+        departureLeaveSeq: 1,
+        relayReportFrame: null,
+        report: null,
+        result: reconciled ? 'loss' : null,
+      },
+      {
+        userId: A1,
+        departureKind: 'left',
+        departureTime: new Date(Number(START) + 72_833),
+        departureLeaveSeq: 2,
+        relayReportFrame: 146,
+        report: report(A1, GameClientResult.Playing),
+        result: reconciled ? 'loss' : null,
+      },
+      { ...stayer(B1, 'win'), result: reconciled ? 'win' : null },
+      { ...stayer(B2, 'win'), result: reconciled ? 'win' : null },
+    ]
+
+    expect(judge(players(false), { reconciled: false })).toEqual([A2])
+    expect(judge(players(true), { gameLengthMs: 10_000 })).toEqual([A2])
   })
 
   test('penalizes every player who left at the same moment', () => {

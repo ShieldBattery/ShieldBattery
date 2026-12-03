@@ -20,6 +20,11 @@ export interface EarlyLeavePlayer {
   departureKind: DepartureKind | null
   /** When the player's departure was recorded, in wall-clock time. */
   departureTime: Date | null
+  /**
+   * The relay's sequence number for the player's departure, which numbers the leaves it decides in
+   * a game in the order it decides them. Null for a departure recorded without one.
+   */
+  departureLeaveSeq: number | null
   /** The relay's game frame when it recorded the player's own result report, if it did. */
   relayReportFrame: number | null
   /** The player's own stored result report, if they sent one. */
@@ -84,20 +89,33 @@ function getLeaveTime(
 }
 
 /**
- * Whether `other`'s departure from the game came before `player`'s, by either the wall-clock time
- * each departure was recorded at or, when the relay recorded a report frame for both, those frames.
- * Either one showing `other` first is enough, so two orderings that contradict each other each
- * count as preceding the other.
+ * Whether the departures' records put `other`'s before `player`'s. When both carry the relay's
+ * sequence number, that order is used, and two departures sharing a number can't be ordered, so
+ * each counts as preceding the other. Otherwise they're ordered by the wall-clock time each was
+ * recorded at, which a departure's webhook being delivered late can skew.
+ */
+function departureRecordedBefore(other: EarlyLeavePlayer, player: EarlyLeavePlayer): boolean {
+  if (other.departureLeaveSeq !== null && player.departureLeaveSeq !== null) {
+    return other.departureLeaveSeq <= player.departureLeaveSeq
+  }
+  return (
+    !!other.departureTime &&
+    !!player.departureTime &&
+    Number(other.departureTime) < Number(player.departureTime)
+  )
+}
+
+/**
+ * Whether `other`'s departure from the game came before `player`'s, by either the departures'
+ * records (see `departureRecordedBefore`) or, when the relay recorded a report frame for both,
+ * those frames. Either one showing `other` first is enough, so two orderings that contradict each
+ * other each count as preceding the other.
  */
 function departedBefore(other: EarlyLeavePlayer, player: EarlyLeavePlayer): boolean {
   if (!other.departureKind) {
     return false
   }
-  if (
-    other.departureTime &&
-    player.departureTime &&
-    Number(other.departureTime) < Number(player.departureTime)
-  ) {
+  if (departureRecordedBefore(other, player)) {
     return true
   }
   return (

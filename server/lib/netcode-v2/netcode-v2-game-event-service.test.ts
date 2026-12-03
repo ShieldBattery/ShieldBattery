@@ -330,7 +330,7 @@ describe('netcode-v2/recordDepartureNotification', () => {
     const scheduleKnownCompleteReconcile = vi.fn().mockResolvedValue(undefined)
 
     await recordDepartureNotification(
-      makeDepartureNotification({ kind: 'dropped' }),
+      makeDepartureNotification({ kind: 'dropped', leaveSeq: 3 }),
       submitGameResults,
       scheduleKnownCompleteReconcile,
     )
@@ -340,6 +340,7 @@ describe('netcode-v2/recordDepartureNotification', () => {
       gameId: GAME_ID,
       kind: 'dropped',
       time: expect.any(Date),
+      leaveSeq: 3,
     })
     expect(submitGameResults).not.toHaveBeenCalled()
     expect(scheduleKnownCompleteReconcile).toHaveBeenCalledWith(GAME_ID)

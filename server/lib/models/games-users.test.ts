@@ -3,7 +3,12 @@ import { StoredRawGameResults } from '../../../common/games/results'
 import { asMockedFunction } from '../../../common/testing/mocks'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import db from '../db'
-import { areAllHumansAccountedFor, setReportedResults } from './games-users'
+import {
+  areAllHumansAccountedFor,
+  getDepartureEvidenceForGame,
+  recordUserDeparture,
+  setReportedResults,
+} from './games-users'
 
 vi.mock('../db', () => ({
   default: vi.fn(),
@@ -103,5 +108,45 @@ describe('models/games-users/setReportedResults', () => {
     // Both the relay stamp parameters resolve to `null` when omitted.
     const nullCount = template.values.filter((v: unknown) => v === null).length
     expect(nullCount).toBe(2)
+  })
+})
+
+describe('models/games-users/recordUserDeparture', () => {
+  test('writes the leave sequence number in the update that only a first departure makes', async () => {
+    const query = mockDbClient()
+    const time = new Date('2026-07-04T00:00:00.000Z')
+
+    await recordUserDeparture({
+      userId: USER_ID,
+      gameId: GAME_ID,
+      kind: 'dropped',
+      time,
+      leaveSeq: 3,
+    })
+
+    expect(query).toHaveBeenCalledTimes(1)
+    const template = query.mock.calls[0][0]
+    expect(template.text).toMatch(/departure_leave_seq = \$\d+/)
+    expect(template.text).toContain('departure_kind IS NULL')
+    expect(template.values).toEqual(expect.arrayContaining(['dropped', time, 3]))
+  })
+})
+
+describe('models/games-users/getDepartureEvidenceForGame', () => {
+  test('reads the leave sequence number as a number', async () => {
+    const query = vi.fn().mockResolvedValue({
+      rows: [
+        // eslint-disable-next-line eslint-core/camelcase
+        { user_id: USER_ID, departure_kind: 'left', departure_leave_seq: '2' },
+        // eslint-disable-next-line eslint-core/camelcase
+        { user_id: makeSbUserId(8), departure_kind: null, departure_leave_seq: null },
+      ],
+      rowCount: 2,
+    })
+    asMockedFunction(db).mockResolvedValue({ client: { query } as any, done: vi.fn() })
+
+    const evidence = await getDepartureEvidenceForGame(GAME_ID)
+
+    expect(evidence.map(e => e.departureLeaveSeq)).toEqual([2, null])
   })
 })

@@ -378,11 +378,11 @@ export async function recordDepartureNotification(
     }
   }
 
-  const { kind } = notification
-  const recorded = await recordUserDeparture({ userId, gameId, kind, time: new Date() })
+  const { kind, leaveSeq } = notification
+  const recorded = await recordUserDeparture({ userId, gameId, kind, time: new Date(), leaveSeq })
 
   if (recorded) {
-    log.info({ gameId, userId, kind }, 'departure recorded')
+    log.info({ gameId, userId, kind, leaveSeq }, 'departure recorded')
   } else {
     log.info({ gameId, userId, kind }, 'duplicate departure ignored')
   }
