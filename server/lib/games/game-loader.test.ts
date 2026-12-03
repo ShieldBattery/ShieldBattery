@@ -112,10 +112,10 @@ function makeMapInfo(): MapInfo {
   }
 }
 
-function makeClient(userId: SbUserId, clientType: 'electron' | 'web' = 'electron') {
+function makeClient(userId: SbUserId, clientId = `client-${userId}`) {
   return {
     userId,
-    clientType,
+    clientId,
     subscribe: vi.fn(),
     unsubscribe: vi.fn(),
   }
@@ -452,15 +452,15 @@ describe('games/game-loader/GameLoader', () => {
       await load
     })
 
-    test('a client of a user who is in no loading game is not subscribed', async () => {
+    test("only the app instance a player's load started on is subscribed", async () => {
       const { load } = await startNetworkedLoad(gameId)
       const bystander = makeClient(makeSbUserId(99))
-      const webClient = makeClient(p1, 'web')
+      const otherInstance = makeClient(p1, 'another-app-instance')
       clientSocketsManager.emit('newClient', bystander)
-      clientSocketsManager.emit('newClient', webClient)
+      clientSocketsManager.emit('newClient', otherInstance)
 
       expect(bystander.subscribe).not.toHaveBeenCalled()
-      expect(webClient.subscribe).not.toHaveBeenCalled()
+      expect(otherInstance.subscribe).not.toHaveBeenCalled()
       gameLoader.cancelLoadingWithoutBlame(gameId)
       await load
     })
