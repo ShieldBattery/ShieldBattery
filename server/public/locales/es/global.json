@@ -2776,6 +2776,11 @@
         "replayCount_one": "{{count}} replay",
         "replayCount_many": "{{count}} de replays",
         "replayCount_other": "{{count}} replays",
+        "sort": {
+          "mostReplays": "Más replays",
+          "nameAscending": "Nombre (A–Z)",
+          "nameDescending": "Nombre (Z–A)"
+        },
         "topLevel": "Carpetas de replays"
       },
       "indexingCountLine": "Indexando replays… {{done}}/{{total}}",

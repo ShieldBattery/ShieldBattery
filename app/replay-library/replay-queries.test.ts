@@ -344,68 +344,45 @@ describe('app/replay-library/replay-queries/buildReplaySqlQuery playlist filter'
 })
 
 describe('app/replay-library/replay-queries/buildReplaySqlQuery folder filter', () => {
-  test('recursive matches any path beneath the folder, ending the prefix on a separator', () => {
-    const { sql, countSql, params } = buildReplaySqlQuery({
-      folder: { path: 'C:\\replays\\2024', recursive: true },
-    })
-    expect(sql).toContain("WHERE r.path LIKE ? ESCAPE '\\' ORDER BY")
-    expect(sql).not.toContain('NOT LIKE')
-    expect(countSql).toContain("r.path LIKE ? ESCAPE '\\'")
-    // The trailing escaped separator is what keeps `C:\replays\2024-old` from matching.
-    expect(params).toEqual(['C:\\\\replays\\\\2024\\\\%'])
-  })
-
-  test('direct children only additionally excludes paths with a further separator', () => {
-    const { sql, params } = buildReplaySqlQuery({
-      folder: { path: 'C:\\replays\\2024', recursive: false },
-    })
-    expect(sql).toContain("r.path LIKE ? ESCAPE '\\' AND r.path NOT LIKE ? ESCAPE '\\'")
+  test('matches only paths directly in the folder, ending the prefix on a separator', () => {
+    const { sql, countSql, params } = buildReplaySqlQuery({ folder: 'C:\\replays\\2024' })
+    expect(sql).toContain("WHERE r.path LIKE ? ESCAPE '\\' AND r.path NOT LIKE ? ESCAPE '\\'")
+    expect(countSql).toContain("r.path LIKE ? ESCAPE '\\' AND r.path NOT LIKE ? ESCAPE '\\'")
+    // The trailing escaped separator is what keeps `C:\replays\2024-old` from matching, and the
+    // second pattern rejects anything with a further separator (a subfolder).
     expect(params).toEqual(['C:\\\\replays\\\\2024\\\\%', 'C:\\\\replays\\\\2024\\\\%\\\\%'])
   })
 
   test('uses LIKE (case-insensitive) rather than an exact comparison', () => {
-    const { sql } = buildReplaySqlQuery({
-      folder: { path: 'c:\\REPLAYS', recursive: true },
-    })
+    const { sql } = buildReplaySqlQuery({ folder: 'c:\\REPLAYS' })
     expect(sql).toContain('r.path LIKE ?')
     expect(sql).not.toContain('r.path = ?')
   })
 
   test('normalizes forward slashes and trailing separators in the folder', () => {
-    const { params } = buildReplaySqlQuery({
-      folder: { path: 'D:/more replays/', recursive: true },
-    })
-    expect(params).toEqual(['D:\\\\more replays\\\\%'])
+    const { params } = buildReplaySqlQuery({ folder: 'D:/more replays/' })
+    expect(params).toEqual(['D:\\\\more replays\\\\%', 'D:\\\\more replays\\\\%\\\\%'])
   })
 
   test('escapes LIKE wildcards in folder names, leaving `[` literal', () => {
-    const { params } = buildReplaySqlQuery({
-      folder: { path: 'C:\\100%_[pro]', recursive: false },
-    })
+    const { params } = buildReplaySqlQuery({ folder: 'C:\\100%_[pro]' })
     expect(params).toEqual(['C:\\\\100\\%\\_[pro]\\\\%', 'C:\\\\100\\%\\_[pro]\\\\%\\\\%'])
   })
 
-  test('each watched folder becomes its own prefix', () => {
-    expect(buildReplaySqlQuery({ folder: { path: 'D:\\B', recursive: true } }).params).toEqual([
-      'D:\\\\B\\\\%',
-    ])
-    expect(buildReplaySqlQuery({ folder: { path: 'C:\\A', recursive: true } }).params).toEqual([
-      'C:\\\\A\\\\%',
-    ])
-  })
-
   test('is not a value filter, so unreadable replays still show in a folder', () => {
-    const { sql } = buildReplaySqlQuery({ folder: { path: 'C:\\replays', recursive: false } })
+    const { sql } = buildReplaySqlQuery({ folder: 'C:\\replays' })
     expect(sql).not.toContain('r.parse_error = 0')
   })
 
   test('ANDs with the other filters', () => {
     const { sql, params } = buildReplaySqlQuery({
       mapName: 'Fighting Spirit',
-      folder: { path: 'C:\\replays', recursive: true },
+      folder: 'C:\\replays',
     })
     expect(sql).toContain("r.map_name LIKE ? ESCAPE '\\' AND ")
-    expect(sql).toContain(" AND r.path LIKE ? ESCAPE '\\' AND r.parse_error = 0")
-    expect(params).toEqual(['%Fighting Spirit%', 'C:\\\\replays\\\\%'])
+    expect(sql).toContain(
+      " AND r.path LIKE ? ESCAPE '\\' AND r.path NOT LIKE ? ESCAPE '\\' AND r.parse_error = 0",
+    )
+    expect(params).toEqual(['%Fighting Spirit%', 'C:\\\\replays\\\\%', 'C:\\\\replays\\\\%\\\\%'])
   })
 })

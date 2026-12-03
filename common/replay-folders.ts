@@ -40,6 +40,10 @@ export function isInsideFolder(path: string, folder: string): boolean {
   return isKeyInside(folderKey(path), folderKey(folder))
 }
 
+function compareNames(a: string, b: string): number {
+  return a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true })
+}
+
 function lastSegment(folder: string): string {
   return folder.slice(folder.lastIndexOf(SEPARATOR) + 1)
 }
@@ -145,6 +149,21 @@ function countInside(counts: ReadonlyArray<ReplayFolderCount>, folder: string): 
 }
 
 /**
+ * How many replays sit directly in `folder`, not in its subfolders. Spellings of one folder that
+ * differ only in case are the same folder.
+ */
+function countDirect(counts: ReadonlyArray<ReplayFolderCount>, folder: string): number {
+  const key = folderKey(folder)
+  let total = 0
+  for (const { folder: countFolder, count } of counts) {
+    if (folderKey(countFolder) === key) {
+      total += count
+    }
+  }
+  return total
+}
+
+/**
  * The folders directly inside `folder` that hold replays at any depth, sorted by name. Spellings of
  * one folder that differ only in case merge into a single entry spelled the way it was first seen.
  */
@@ -172,9 +191,38 @@ function childFolders(
     }
   }
 
-  return Array.from(children.values()).sort((a, b) =>
-    a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }),
-  )
+  return Array.from(children.values()).sort((a, b) => compareNames(a.name, b.name))
+}
+
+/** How a list of folders is ordered. */
+export enum ReplayFolderSort {
+  NameAscending = 'nameAscending',
+  NameDescending = 'nameDescending',
+  MostReplays = 'mostReplays',
+}
+
+export const ALL_REPLAY_FOLDER_SORTS: ReadonlyArray<ReplayFolderSort> = [
+  ReplayFolderSort.NameAscending,
+  ReplayFolderSort.NameDescending,
+  ReplayFolderSort.MostReplays,
+]
+
+/** Returns a copy of `folders` ordered by `sort`; most replays first breaks ties by name A-Z. */
+export function sortReplayFolders(
+  folders: ReadonlyArray<ReplayLibraryFolder>,
+  sort: ReplayFolderSort,
+): ReplayLibraryFolder[] {
+  const sorted = [...folders]
+  switch (sort) {
+    case ReplayFolderSort.NameAscending:
+      return sorted.sort((a, b) => compareNames(a.name, b.name))
+    case ReplayFolderSort.NameDescending:
+      return sorted.sort((a, b) => compareNames(b.name, a.name))
+    case ReplayFolderSort.MostReplays:
+      return sorted.sort((a, b) => b.replayCount - a.replayCount || compareNames(a.name, b.name))
+    default:
+      return sort satisfies never
+  }
 }
 
 /**
@@ -198,6 +246,7 @@ export function listReplayFolders(
         return {
           folder: candidate.length === normalizeFolderPath(parent).length ? parent : candidate,
           folders: childFolders(counts, candidate),
+          directReplayCount: countDirect(counts, candidate),
         }
       }
       candidate = candidate.slice(0, Math.max(candidate.lastIndexOf(SEPARATOR), 0))
@@ -211,5 +260,5 @@ export function listReplayFolders(
       folders.push({ path: watched, name: rootName(watched, roots), replayCount })
     }
   }
-  return { folder: undefined, folders }
+  return { folder: undefined, folders, directReplayCount: 0 }
 }

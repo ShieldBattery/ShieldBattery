@@ -1,5 +1,6 @@
 import type { MouseEvent } from 'react'
 import { assertUnreachable } from '../../common/assert-unreachable'
+import { ALL_REPLAY_FOLDER_SORTS, ReplayFolderSort } from '../../common/replay-folders'
 import { urlPath } from '../../common/urls'
 import { useUserLocalStorageValue } from '../react/state-hooks'
 
@@ -89,6 +90,19 @@ export function searchForViewChange(
 /** A stored folder is only usable as a non-empty string; anything else counts as none. */
 function validateRememberedFolder(value: unknown): string | undefined {
   return typeof value === 'string' && value ? value : undefined
+}
+
+function validateFolderSort(value: unknown): ReplayFolderSort | undefined {
+  return ALL_REPLAY_FOLDER_SORTS.find(sort => sort === value)
+}
+
+/** How the folder rows of the folders view are ordered, remembered per user. */
+export function useRememberedFolderSort() {
+  return useUserLocalStorageValue(
+    'replays.library.folderSort',
+    ReplayFolderSort.NameAscending,
+    validateFolderSort,
+  )
 }
 
 /**

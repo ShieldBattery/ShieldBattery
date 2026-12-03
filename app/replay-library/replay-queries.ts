@@ -90,8 +90,9 @@ function buildOrderByClause(filters: Pick<ReplayLibraryFilters, 'sort' | 'playli
 /**
  * Builds the SQL statements for a replay query, covering every filter (map name, player name, game
  * type, duration bucket, minimum-length floor, format, matchup, bookmarked, playlist membership,
- * folder) — nothing is filtered in JS afterwards. Format/matchup matching reads the
- * `team_size`/`matchup` columns computed once at parse time (see `mapReplayHeaderToRecord`). When
+ * the replays directly in a folder) — nothing is filtered in JS afterwards. Format/matchup matching
+ * reads the `team_size`/`matchup` columns computed once at parse time (see
+ * `mapReplayHeaderToRecord`). When
  * `filters.hideShort` is set, replays shorter than `MIN_GAME_LENGTH_MS` are excluded (bookmarked
  * and playlist views are exempt). `sql` is ordered per `filters.sort` (defaulting to newest-first,
  * or the playlist's manual order when `filters.playlistId` is set with no explicit `sort`) and has
@@ -213,14 +214,11 @@ export function buildReplaySqlQuery(filters: ReplayLibraryFilters): ReplaySqlQue
     // Folder membership is where a replay lives rather than a value match, so like curation it
     // leaves `hasValueFilter` alone and a folder still lists its unreadable replays. LIKE is
     // case-insensitive (for ASCII), matching how Windows compares paths; the pattern ends on a
-    // separator so a sibling sharing a name prefix (`2024-old` next to `2024`) doesn't match.
-    const folderPattern = `${escapeLike(normalizeFolderPath(filters.folder.path))}\\\\`
-    whereClauses.push("r.path LIKE ? ESCAPE '\\'")
-    params.push(`${folderPattern}%`)
-    if (!filters.folder.recursive) {
-      whereClauses.push("r.path NOT LIKE ? ESCAPE '\\'")
-      params.push(`${folderPattern}%\\\\%`)
-    }
+    // separator so a sibling sharing a name prefix (`2024-old` next to `2024`) doesn't match. A path
+    // with a further separator after the prefix sits in a subfolder, so it is excluded.
+    const folderPattern = `${escapeLike(normalizeFolderPath(filters.folder))}\\\\`
+    whereClauses.push("r.path LIKE ? ESCAPE '\\'", "r.path NOT LIKE ? ESCAPE '\\'")
+    params.push(`${folderPattern}%`, `${folderPattern}%\\\\%`)
   }
 
   // Parse-error rows store zeroed values (see `makeParseErrorRecord`), so an active filter's match
