@@ -4,6 +4,7 @@ import { getResultLabel, getResultShortLabel, ReconciledResult } from '../../com
 import { RaceChar } from '../../common/races'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { RaceIcon } from '../lobbies/race-icon'
+import { EllipsizedText } from '../material/ellipsized-text'
 import { labelMedium, singleLine, titleSmall } from '../styles/typography'
 import { ConnectedUsername } from '../users/connected-username'
 import { PlayerResultChip } from './result-chip'
@@ -41,9 +42,13 @@ const PlayerRowContainer = styled.div`
   align-items: center;
 `
 
-const PlayerRowName = styled.span<{ $dimmed?: boolean }>`
+/*
+  The styles land on `EllipsizedText`'s tooltip wrapper, which inherits the row's flex layout and
+  already has `min-width: 0`, so the name still shrinks and ellipsizes inside the 20px row. The
+  typography and color inherit down to the text element.
+*/
+const PlayerRowName = styled(EllipsizedText)<{ $dimmed?: boolean }>`
   ${titleSmall};
-  ${singleLine};
 
   ${props => (props.$dimmed ? 'color: var(--theme-on-surface-variant);' : '')}
 `
@@ -162,9 +167,7 @@ export function PlayerTeamsDisplay({
                 {player.userId !== undefined ? (
                   <PlayerRowConnectedName userId={player.userId} />
                 ) : (
-                  <PlayerRowName $dimmed={player.nameColor === 'dimmed'}>
-                    {player.name}
-                  </PlayerRowName>
+                  <PlayerRowName text={player.name} $dimmed={player.nameColor === 'dimmed'} />
                 )}
               </PlayerRowContainer>
             ))}

@@ -158,7 +158,7 @@ export const whisperCommand = defineCommand({
   group: 'chat',
   surfaces: ALL_COMMAND_SURFACES,
   args: [
-    { kind: 'user', name: 'user', suggest: getWhisperTargets },
+    { kind: 'user', name: 'user', suggest: getWhisperTargets, suggestsMembers: true },
     { kind: 'rest', name: 'message', optional: true },
   ],
 

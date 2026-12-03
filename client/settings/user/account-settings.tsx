@@ -33,6 +33,7 @@ import {
   minLength,
   regex,
   required,
+  trimmed,
 } from '../../forms/validators'
 import { graphql, useFragment } from '../../gql'
 import { longTimestamp } from '../../i18n/date-formats'
@@ -642,12 +643,14 @@ export function ChangePasswordDialog(props: CommonDialogProps) {
   )
 }
 
-const emailValidator = composeValidators(
-  required(t => t('settings.user.account.changeEmail.requiredError', 'Enter an email address')),
-  minLength(EMAIL_MINLENGTH),
-  maxLength(EMAIL_MAXLENGTH),
-  regex(EMAIL_PATTERN, t =>
-    t('settings.user.account.changeEmail.patternError', 'Enter a valid email address'),
+const emailValidator = trimmed(
+  composeValidators(
+    required(t => t('settings.user.account.changeEmail.requiredError', 'Enter an email address')),
+    minLength(EMAIL_MINLENGTH),
+    maxLength(EMAIL_MAXLENGTH),
+    regex(EMAIL_PATTERN, t =>
+      t('settings.user.account.changeEmail.patternError', 'Enter a valid email address'),
+    ),
   ),
 )
 
@@ -690,7 +693,7 @@ export function ChangeEmailDialog(props: ChangeEmailDialogProps) {
       setErrorMessage(undefined)
       changeEmail({
         currentPassword: model.currentPassword,
-        email: model.email,
+        email: model.email.trim(),
       })
         .then(result => {
           if (result.error) {

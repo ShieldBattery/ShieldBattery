@@ -126,13 +126,16 @@ function useNameSearch(query: string): SbUser[] {
         abortController?.abort()
         abortController = new AbortController()
         dispatch(
-          searchUsers(q, {
-            signal: abortController.signal,
-            onSuccess: users => setResults({ query: q, users }),
-            onError: err => {
-              logger.error(`Error searching for users: ${describeFetchError(err)}`)
+          searchUsers(
+            { q },
+            {
+              signal: abortController.signal,
+              onSuccess: users => setResults({ query: q, users }),
+              onError: err => {
+                logger.error(`Error searching for users: ${describeFetchError(err)}`)
+              },
             },
-          }),
+          ),
         )
       },
       SEARCH_COALESCE_MS,

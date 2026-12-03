@@ -172,6 +172,26 @@ export async function getUsersForChannel(channelId: SbChannelId): Promise<SbUser
 }
 
 /**
+ * Returns which of the given users are members of a channel, in no particular order.
+ */
+export async function getChannelMemberIds(
+  channelId: SbChannelId,
+  userIds: ReadonlyArray<SbUserId>,
+): Promise<SbUserId[]> {
+  const { client, done } = await db()
+  try {
+    const result = await client.query<{ user_id: SbUserId }>(sql`
+      SELECT user_id
+      FROM channel_users
+      WHERE channel_id = ${channelId} AND user_id = ANY(${userIds});
+    `)
+    return result.rows.map(row => row.user_id)
+  } finally {
+    done()
+  }
+}
+
+/**
  * Gets a user channel entry for a particular user in a particular channel.
  */
 export async function getUserChannelEntryForUser(

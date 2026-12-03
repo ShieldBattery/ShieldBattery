@@ -8,7 +8,8 @@ const DOMAIN = Buffer.from('sb-client-request-v1\0', 'ascii')
 const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex')
 const IDENTIFIER_RECORD_BYTES = 33
 const MAX_IDENTIFIERS = 8
-const MAX_REPORT_BYTES = 128
+/** The most a report's single length byte can count. */
+const MAX_REPORT_BYTES = 255
 /** A version 3 envelope with every identifier and the longest report. */
 const MAX_BODY_BYTES = 4 + MAX_IDENTIFIERS * IDENTIFIER_RECORD_BYTES + 1 + MAX_REPORT_BYTES
 /** The longest base64 encoding of a client proof body. */
@@ -68,7 +69,7 @@ export interface IdentifierEnvelope {
  *
  * - Version 1: `u8 version, u8 mask, u8 count`, then `count` (at most 6) identifier records.
  * - Version 2: `u8 version, u16le mask, u8 count`, then `count` (at most 8) identifier records.
- * - Version 3: version 2, then `u8 reportLength` (1 to 128) and that many report bytes. Report byte
+ * - Version 3: version 2, then `u8 reportLength` (1 to 255) and that many report bytes. Report byte
  *   0 is the machine's support status (0 is supported); the remaining bytes are reserved.
  *
  * Each identifier record is a `u8 kind` and a 32 byte hash, in ascending kind order. Versions 1 and
@@ -88,13 +89,7 @@ export function parseIdentifierEnvelope(body: Buffer): IdentifierEnvelope {
   if (format === 3) {
     if (body.length <= identifiersEnd) invalidProof()
     const reportLength = body[identifiersEnd]
-    if (
-      reportLength < 1 ||
-      reportLength > MAX_REPORT_BYTES ||
-      body.length !== identifiersEnd + 1 + reportLength
-    ) {
-      invalidProof()
-    }
+    if (reportLength < 1 || body.length !== identifiersEnd + 1 + reportLength) invalidProof()
     machineSupported = body[identifiersEnd + 1] === 0
   } else if (body.length !== identifiersEnd) {
     invalidProof()

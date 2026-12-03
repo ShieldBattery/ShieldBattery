@@ -39,6 +39,15 @@ its estimate of when a selection's command has run get exercised; random selecti
 them. It's the knob for reproducing a selection crash from the player's own replay. A command that
 leaves the local selection exactly as it is gets skipped: it's the game catching the simulation up
 with one of its own changes, like taking a drone that started a building out of a group.
+It also makes the player's control group assigns and adds through the code a live game keeps
+unrun group changes with (`bw_scr/sent_group_changes.rs`), so a recall mirrored before the replay
+has run such a change selects what the change leaves the group holding. Sixteen frames after the
+replay runs each change, the mirror compares the group the simulation holds with the units it
+worked out. Grep the game log for `group changes so far` (a running tally, every 10 changes) and
+for `left it holding`: an info line is a unit the person had selected that was gone from the
+simulation's selection by the time the change ran, which is expected; a **warn** line is a group
+the game's rules filled differently than `group_after_change` models, which is a bug in that
+model.
 
 Everything here lives in this skill's directory; data goes to `.claude-scratch/rollback-soak/`.
 

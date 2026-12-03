@@ -39,6 +39,7 @@ use winapi::um::winuser::{
     MONITORINFOEXW, MONITORINFOF_PRIMARY,
 };
 
+use crate::windows::display_config::Connection;
 use crate::windows::{
     self, display_config, load_library, module_name, os_string_from_winapi_with_nul, registry,
 };
@@ -286,9 +287,17 @@ fn format_driver_version(packed: i64) -> String {
     )
 }
 
-/// Logs each GPU DXGI lists, and returns their names by adapter LUID.
-fn log_gpus() -> Vec<(LUID, String)> {
-    let mut names = Vec::new();
+/// A GPU as [`log_gpus`] listed it.
+struct Gpu {
+    /// Its number in the `Machine: GPU` lines.
+    index: u32,
+    luid: LUID,
+    name: String,
+}
+
+/// Logs each GPU DXGI lists, and returns them.
+fn log_gpus() -> Vec<Gpu> {
+    let mut gpus = Vec::new();
     match crate::dxgi::wait_for_game_factory(GAME_FACTORY_WAIT) {
         Ok(()) => (),
         Err(crate::dxgi::HeldBack::GameMadeNone) => {
@@ -297,17 +306,17 @@ fn log_gpus() -> Vec<(LUID, String)> {
                  within {} s",
                 GAME_FACTORY_WAIT.as_secs()
             );
-            return names;
+            return gpus;
         }
         Err(crate::dxgi::HeldBack::GameFailed) => {
             info!("Machine: GPUs unknown, the game's own DXGI factory creation failed");
-            return names;
+            return gpus;
         }
     }
     unsafe {
         let Some(factory) = crate::dxgi::create_factory1() else {
             info!("Machine: GPUs unknown, no DXGI factory");
-            return names;
+            return gpus;
         };
         for index in 0..MAX_ADAPTERS {
             let mut adapter = null_mut();
@@ -337,19 +346,30 @@ fn log_gpus() -> Vec<(LUID, String)> {
             let name = os_string_from_winapi_with_nul(&desc.Description)
                 .to_string_lossy()
                 .into_owned();
+            // DXGI can list two adapters with one name and the same IDs (a second card of the same
+            // model, or an indirect display adapter described as the GPU that renders for it), and
+            // only the device behind each tells them apart.
+            let device = display_config::adapter_device(desc.AdapterLuid)
+                .describe()
+                .map(|device| format!(", {device}"))
+                .unwrap_or_default();
             info!(
                 "Machine: GPU {index}: {name}, vendor 0x{:04x} device 0x{:04x}, {} dedicated, \
-                 driver {driver}{software}",
+                 driver {driver}{software}{device}",
                 desc.VendorId,
                 desc.DeviceId,
                 format_gibibytes(desc.DedicatedVideoMemory as u64),
             );
-            names.push((desc.AdapterLuid, name));
+            gpus.push(Gpu {
+                index,
+                luid: desc.AdapterLuid,
+                name,
+            });
             (*adapter).Release();
         }
         (*factory).Release();
     }
-    names
+    gpus
 }
 
 struct MonitorMode {
@@ -361,8 +381,8 @@ struct MonitorMode {
     primary: bool,
 }
 
-/// Logs each monitor's mode, and the GPU it is plugged into, named from `gpus`.
-fn log_monitors(gpus: &[(LUID, String)]) {
+/// Logs each monitor's name, mode and connector, and which of `gpus` it is plugged into.
+fn log_monitors(gpus: &[Gpu]) {
     let mut monitors: Vec<MonitorMode> = Vec::new();
     unsafe {
         EnumDisplayMonitors(
@@ -377,22 +397,50 @@ fn log_monitors(gpus: &[(LUID, String)]) {
     }
     let paths = display_config::active_paths();
     for (index, monitor) in monitors.iter().enumerate() {
-        let gpu = paths
-            .iter()
-            .find(|path| path.output == monitor.output)
-            .and_then(|path| {
-                gpus.iter()
-                    .find(|(luid, _)| display_config::same_luid(*luid, path.adapter))
-            })
-            .map_or("unknown GPU", |(_, name)| name.as_str());
+        let path = paths.iter().find(|path| path.output == monitor.output);
+        let gpu = path.and_then(|path| {
+            gpus.iter()
+                .find(|gpu| display_config::same_luid(gpu.luid, path.adapter))
+        });
         info!(
-            "Machine: Monitor {index}{}: {}x{} @ {} Hz, plugged into {gpu}",
-            if monitor.primary { " (primary)" } else { "" },
-            monitor.width,
-            monitor.height,
-            monitor.refresh_rate,
+            "Machine: {}",
+            describe_monitor(
+                index,
+                monitor,
+                path.map(|path| (path.monitor_name.as_str(), path.connection)),
+                gpu.map(|gpu| (gpu.index, gpu.name.as_str())),
+            )
         );
     }
+}
+
+/// One monitor's line. `shown` is the name the monitor reports for itself (empty if it reports
+/// none) and its connector, when the display configuration lists it. `gpu` is the number and name
+/// of the listed GPU it is plugged into; the number matters because two can share a name.
+fn describe_monitor(
+    index: usize,
+    monitor: &MonitorMode,
+    shown: Option<(&str, Connection)>,
+    gpu: Option<(u32, &str)>,
+) -> String {
+    let name = match shown {
+        Some((name, _)) if !name.is_empty() => format!("\"{name}\" on {}", monitor.output),
+        _ => monitor.output.clone(),
+    };
+    let connection = shown
+        .map(|(_, connection)| format!(", {connection}"))
+        .unwrap_or_default();
+    let gpu = match gpu {
+        Some((index, name)) => format!("GPU {index} ({name})"),
+        None => "unknown GPU".into(),
+    };
+    format!(
+        "Monitor {index}{}: {name}, {}x{} @ {} Hz{connection}, plugged into {gpu}",
+        if monitor.primary { " (primary)" } else { "" },
+        monitor.width,
+        monitor.height,
+        monitor.refresh_rate,
+    )
 }
 
 unsafe extern "system" fn collect_monitor(
@@ -601,6 +649,37 @@ mod tests {
     fn gibibytes_have_one_decimal() {
         assert_eq!(format_gibibytes(16 << 30), "16.0 GiB");
         assert_eq!(format_gibibytes(17_000_000_000), "15.8 GiB");
+    }
+
+    #[test]
+    fn monitor_descriptions() {
+        let monitor = |primary| MonitorMode {
+            output: r"\\.\DISPLAY5".into(),
+            width: 1920,
+            height: 1080,
+            refresh_rate: 60,
+            primary,
+        };
+        assert_eq!(
+            describe_monitor(
+                0,
+                &monitor(true),
+                Some(("DELL U2415", Connection(5))),
+                Some((1, "NVIDIA GeForce RTX 3070")),
+            ),
+            "Monitor 0 (primary): \"DELL U2415\" on \\\\.\\DISPLAY5, 1920x1080 @ 60 Hz, HDMI, \
+             plugged into GPU 1 (NVIDIA GeForce RTX 3070)",
+        );
+        // A monitor that reports no name is listed by its output.
+        assert_eq!(
+            describe_monitor(1, &monitor(false), Some(("", Connection(10))), None),
+            "Monitor 1: \\\\.\\DISPLAY5, 1920x1080 @ 60 Hz, DisplayPort, plugged into unknown GPU",
+        );
+        // So is one the display configuration doesn't list, which has no connector either.
+        assert_eq!(
+            describe_monitor(1, &monitor(false), None, None),
+            "Monitor 1: \\\\.\\DISPLAY5, 1920x1080 @ 60 Hz, plugged into unknown GPU",
+        );
     }
 
     #[test]

@@ -1,3 +1,4 @@
+import { SbChannelId } from '../chat'
 import {
   EncodedMatchupString,
   GameDurationFilter,
@@ -61,6 +62,7 @@ export enum UserErrorCode {
   SessionExpired = 'sessionExpired',
   UsernameTakenOrRestricted = 'usernameTaken',
   MachineBanned = 'machineBanned',
+  EmailBanned = 'emailBanned',
   TooManyAccounts = 'tooManyAccounts',
   ClientSetupRequired = 'clientSetupRequired',
   ClientVerificationFailed = 'clientVerificationFailed',
@@ -130,6 +132,17 @@ export interface GetUserByNameResponse {
 
 /** The most users a name search returns. */
 export const SEARCH_USERS_LIMIT = 10
+
+/** The query of `GET /users/search`. */
+export interface SearchUsersRequest {
+  /** The start of the names to find. */
+  q: string
+  /**
+   * Narrows the search to the members of this channel. The requester has to be a member of it (or
+   * a server moderator).
+   */
+  channelId?: SbChannelId
+}
 
 export interface SearchUsersResponse {
   /** Users whose name starts with the searched text, shortest names first. */
@@ -208,7 +221,10 @@ export interface BanHistoryEntry {
   reason?: string
   source: BanSource
   cascadedFrom?: SbUserId
+  /** The game the moderator was looking at when taking this action, if any. */
   gameId?: string
+  /** The game report the moderator was looking at when taking this action, if any. */
+  gameReportId?: string
   unbannedBy?: SbUserId
   unbannedAt?: Date
   unbanReason?: string
@@ -227,6 +243,7 @@ export function toBanHistoryEntryJson(entry: BanHistoryEntry) {
     source: entry.source,
     cascadedFrom: entry.cascadedFrom,
     gameId: entry.gameId,
+    gameReportId: entry.gameReportId,
     unbannedBy: entry.unbannedBy,
     unbannedAt: entry.unbannedAt ? Number(entry.unbannedAt) : undefined,
     unbanReason: entry.unbanReason,
@@ -242,6 +259,10 @@ export interface AdminGetBansResponse {
 export interface AdminBanUserRequest {
   endTime: number
   reason?: string
+  /** The game the moderator was looking at when taking this action, if any. */
+  gameId?: string
+  /** The game report the moderator was looking at when taking this action, if any. */
+  gameReportId?: string
 }
 
 export interface AdminBanUserResponse {
@@ -276,6 +297,10 @@ export interface UserRestrictionHistoryEntry {
   endTime: Date
   reason?: RestrictionReason
   adminNotes?: string
+  /** The game the moderator was looking at when taking this action, if any. */
+  gameId?: string
+  /** The game report the moderator was looking at when taking this action, if any. */
+  gameReportId?: string
   /** The admin who lifted this restriction early, if it was lifted by an admin. */
   liftedBy?: SbUserId
   /** When this restriction was lifted early. `endTime` is moved to this time on a lift. */
@@ -298,6 +323,8 @@ export function toUserRestrictionHistoryJson(
     endTime: Number(entry.endTime),
     reason: entry.reason,
     adminNotes: entry.adminNotes,
+    gameId: entry.gameId,
+    gameReportId: entry.gameReportId,
     liftedBy: entry.liftedBy,
     liftedAt: entry.liftedAt !== undefined ? Number(entry.liftedAt) : undefined,
     liftReason: entry.liftReason,
@@ -315,6 +342,10 @@ export interface AdminApplyRestrictionRequest {
   endTime: number
   reason?: RestrictionReason
   adminNotes?: string
+  /** The game the moderator was looking at when taking this action, if any. */
+  gameId?: string
+  /** The game report the moderator was looking at when taking this action, if any. */
+  gameReportId?: string
 }
 
 export interface AdminApplyRestrictionResponse {

@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use bw_dat::{OrderId, order};
 use byteorder::{ByteOrder, LittleEndian};
 
 pub mod id {
@@ -226,11 +227,17 @@ pub fn strip_replay_notice<'a>(input: &'a [u8], command_lengths: &[u32]) -> Cow<
 
 /// Removes invalid commands that aren't caught by BW.
 ///
+/// `from_replay` is whether the commands are already on the replay's command log: the recorded
+/// stream during playback, or a command a live game runs without recording it. `is_replay` is
+/// whether a replay is playing back, where the commands that aren't from its log are the replay
+/// UI's own input.
+///
 /// `unit_count` is the number of slots in the unit pool, or `None` before the game has allocated
 /// it, when there are no units for a command to name.
 pub fn filter_invalid_commands<'a>(
     input: &'a [u8],
     from_replay: bool,
+    is_replay: bool,
     is_observer: bool,
     unit_count: Option<usize>,
     command_lengths: &[u32],
@@ -246,13 +253,42 @@ pub fn filter_invalid_commands<'a>(
             // command. Every client drops them here, which also covers a client that sends one
             // without going through the menu. Replays keep theirs, so older replays play back
             // exactly as they always have.
-            [id::SAVE_GAME | id::LOAD_GAME, ..] => from_replay,
+            [id::SAVE_GAME | id::LOAD_GAME, ..] => from_replay && !is_observer,
+            // No client sends this in a multiplayer game, which every game ShieldBattery starts
+            // is. Replays keep theirs, so they play back as recorded.
+            [id::GAME_SPEED, ..] => from_replay && !is_observer,
             // No client sends a group past the last one, and one that did would overwrite another
             // player's control group. Replays keep theirs, so they play back as recorded.
-            [id::HOTKEY, _, group, ..] => from_replay || *group < SELECTION_HOTKEY_GROUPS,
-            [id::REPLAY_SEEK, ..] => !from_replay,
+            [id::HOTKEY, _, group, ..] => {
+                !is_observer && (from_replay || *group < SELECTION_HOTKEY_GROUPS)
+            }
+            // No client puts these orders in a targeted order command.
+            // { u8 id, u16 x, u16 y, target tag, u16 fow unit id, u8 order, u8 queued }
+            [
+                id::TARGETED_ORDER | id::TARGETED_ORDER_EXTENDED,
+                ..,
+                order,
+                _,
+            ] if matches!(OrderId(*order), order::DRONE_BUILD2 | order::DRONE_LAND) => false,
+            // Nor these, or an order id past the last one. Replays keep theirs, so they play back
+            // as recorded.
+            [
+                id::TARGETED_ORDER | id::TARGETED_ORDER_EXTENDED,
+                ..,
+                order,
+                _,
+            ] if !from_replay
+                && (matches!(
+                    OrderId(*order),
+                    order::INTERCEPTOR_RETURN | order::LIFTING_OFF
+                ) || *order >= order::NONE.0) =>
+            {
+                false
+            }
+            // Only the replay UI gives these, during playback.
+            [id::REPLAY_SEEK, ..] => is_replay && !from_replay,
             [id::REPLAY_SPEED, rest @ ..] => {
-                if from_replay || rest.len() != 9 {
+                if !is_replay || from_replay || rest.len() != 9 {
                     false
                 } else {
                     let pause = rest[0];
@@ -363,7 +399,7 @@ mod test {
     #[test]
     fn filter_out_of_pool_unit_tags() {
         let filter = |data: &[u8], unit_count| {
-            filter_invalid_commands(data, true, false, Some(unit_count), LENGTHS).into_owned()
+            filter_invalid_commands(data, true, true, false, Some(unit_count), LENGTHS).into_owned()
         };
         let empty: &[u8] = &[];
 
@@ -438,13 +474,76 @@ mod test {
         // Nothing drops before the pool exists, and a clean batch stays borrowed.
         let data = &[0x29, 0x62, 0x1e];
         assert_eq!(
-            &*filter_invalid_commands(data, true, false, None, LENGTHS),
+            &*filter_invalid_commands(data, true, true, false, None, LENGTHS),
             data
         );
         assert!(matches!(
-            filter_invalid_commands(in_pool, true, false, Some(pool), LENGTHS),
+            filter_invalid_commands(in_pool, true, true, false, Some(pool), LENGTHS),
             Cow::Borrowed(_)
         ));
+    }
+
+    #[test]
+    fn filter_targeted_orders_no_client_sends() {
+        let targeted = |order: u8, queued: u8| {
+            [
+                0x15, 0x10, 0x00, 0x20, 0x00, 0x00, 0x00, 0xe4, 0x00, order, queued,
+            ]
+        };
+        let targeted_extended = |order: u8, queued: u8| {
+            [
+                0x61, 0x10, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe4, 0x00, order, queued,
+            ]
+        };
+        let empty: &[u8] = &[];
+        for from_replay in [false, true] {
+            let filter = |data: &[u8]| {
+                filter_invalid_commands(data, from_replay, from_replay, false, Some(3400), LENGTHS)
+                    .into_owned()
+            };
+            for order in [0x1a, 0x46] {
+                for queued in [0, 1] {
+                    assert_eq!(filter(&targeted(order, queued)), empty);
+                    assert_eq!(filter(&targeted_extended(order, queued)), empty);
+                }
+            }
+            // The orders next to them stay, and so does a move whose queued byte or coordinates
+            // hold the same values.
+            for order in [0x06, 0x0e, 0x1b, 0x44, 0x47, 0x4b, 0xbc] {
+                assert_eq!(filter(&targeted(order, 0)), targeted(order, 0));
+                assert_eq!(
+                    filter(&targeted_extended(order, 0)),
+                    targeted_extended(order, 0)
+                );
+            }
+            // These drop from live games only, as does every order id past the last one.
+            for order in [0x45, 0x4a, 0xbd, 0xbe, 0xc0, 0xff] {
+                for queued in [0, 1] {
+                    let kept = |command: &[u8]| match from_replay {
+                        true => command.to_vec(),
+                        false => vec![],
+                    };
+                    let command = targeted(order, queued);
+                    assert_eq!(filter(&command), kept(&command), "{order:#x}");
+                    let command = targeted_extended(order, queued);
+                    assert_eq!(filter(&command), kept(&command), "{order:#x}");
+                }
+            }
+            assert_eq!(filter(&targeted(0x06, 0x1a)), targeted(0x06, 0x1a));
+            let move_to_1a = &[
+                0x15, 0x1a, 0x00, 0x46, 0x00, 0x00, 0x00, 0x1a, 0x46, 0x06, 0x00,
+            ];
+            assert_eq!(filter(move_to_1a), move_to_1a);
+            // Only the one command drops out of a turn.
+            let mut turn = vec![0x13, 0x00, 0x00];
+            turn.extend_from_slice(&targeted(0x06, 0));
+            turn.extend_from_slice(&targeted_extended(0x1a, 0));
+            turn.extend_from_slice(&[0x0d, 0x01, 0x01]);
+            let mut expected = vec![0x13, 0x00, 0x00];
+            expected.extend_from_slice(&targeted(0x06, 0));
+            expected.extend_from_slice(&[0x0d, 0x01, 0x01]);
+            assert_eq!(filter(&turn), expected);
+        }
     }
 
     #[test]
@@ -490,58 +589,88 @@ mod test {
             0xff, 0xff, 0xff, 0xff,
         ];
         let expected_bad = &[0x20, 0xff, 0xff, 0x62, 0xff, 0xff, 0xff, 0xff];
+        // As the replay UI's own input during playback (a replay, not from the recorded stream),
+        // malformed speeds drop and well-formed ones stay.
         assert_eq!(
-            &*filter_invalid_commands(data, false, false, None, LENGTHS),
+            &*filter_invalid_commands(data, false, true, false, None, LENGTHS),
             expected_bad
         );
         assert_eq!(
-            &*filter_invalid_commands(data2, false, false, None, LENGTHS),
+            &*filter_invalid_commands(data2, false, true, false, None, LENGTHS),
             expected_bad
         );
         assert_eq!(
-            &*filter_invalid_commands(data3, false, false, None, LENGTHS),
+            &*filter_invalid_commands(data3, false, true, false, None, LENGTHS),
             expected_bad
         );
         assert_eq!(
-            &*filter_invalid_commands(data4, false, false, None, LENGTHS),
+            &*filter_invalid_commands(data4, false, true, false, None, LENGTHS),
             data4
         );
         assert_eq!(
-            &*filter_invalid_commands(data4, true, false, None, LENGTHS),
-            expected_bad
-        );
-        assert_eq!(
-            &*filter_invalid_commands(data5, false, false, None, LENGTHS),
+            &*filter_invalid_commands(data5, false, true, false, None, LENGTHS),
             data5
         );
         assert_eq!(
-            &*filter_invalid_commands(data6, false, false, None, LENGTHS),
+            &*filter_invalid_commands(data6, false, true, false, None, LENGTHS),
             expected_bad
         );
         assert_eq!(
-            &*filter_invalid_commands(data7, false, false, None, LENGTHS),
+            &*filter_invalid_commands(data7, false, true, false, None, LENGTHS),
             data7
         );
         assert_eq!(
-            &*filter_invalid_commands(data8, false, false, None, LENGTHS),
+            &*filter_invalid_commands(data8, false, true, false, None, LENGTHS),
+            expected_bad
+        );
+        // A live game and the recorded stream both drop even a well-formed one.
+        assert_eq!(
+            &*filter_invalid_commands(data4, false, false, false, None, LENGTHS),
+            expected_bad
+        );
+        assert_eq!(
+            &*filter_invalid_commands(data4, true, true, false, None, LENGTHS),
             expected_bad
         );
     }
 
     #[test]
     fn filter_replay_seek() {
-        // Ok, but cannot be from replay file
         let data = &[
             0x20, 0xff, 0xff, 0x5d, 0x01, 0x00, 0x00, 0x00, 0x62, 0xff, 0xff, 0xff, 0xff,
         ];
         let expected_bad = &[0x20, 0xff, 0xff, 0x62, 0xff, 0xff, 0xff, 0xff];
+        // A live game (not a replay) drops it.
         assert_eq!(
-            &*filter_invalid_commands(data, false, false, None, LENGTHS),
+            &*filter_invalid_commands(data, false, false, false, None, LENGTHS),
+            expected_bad
+        );
+        // The replay UI's own seek during playback (not from the recorded stream) is kept.
+        assert_eq!(
+            &*filter_invalid_commands(data, false, true, false, None, LENGTHS),
             data
         );
+        // A seek carried by the recorded stream is dropped.
         assert_eq!(
-            &*filter_invalid_commands(data, true, false, None, LENGTHS),
+            &*filter_invalid_commands(data, true, true, false, None, LENGTHS),
             expected_bad
+        );
+    }
+
+    #[test]
+    fn filter_game_speed() {
+        let data = &[0x05, 0x0f, 0x06, 0x05];
+        // A live game drops it, from a player or an observer.
+        for is_observer in [false, true] {
+            assert_eq!(
+                &*filter_invalid_commands(data, false, false, is_observer, None, LENGTHS),
+                &[0x05, 0x05]
+            );
+        }
+        // The recorded stream keeps it.
+        assert_eq!(
+            &*filter_invalid_commands(data, true, true, false, None, LENGTHS),
+            data
         );
     }
 
@@ -711,7 +840,7 @@ mod test {
         let data = &[0x20, 0xff, 0xff, 0x62, 0xff, 0xff, 0xff, 0xff, 0x32, 0xff];
         let empty: &[u8] = &[];
         assert_eq!(
-            &*filter_invalid_commands(data, false, true, None, LENGTHS),
+            &*filter_invalid_commands(data, false, false, true, None, LENGTHS),
             empty
         );
 
@@ -721,9 +850,22 @@ mod test {
         ];
         let filtered = &[0x66, 0x00, 0x00, 0x00, 0x5f, 0x06];
         assert_eq!(
-            &*filter_invalid_commands(data, false, true, None, LENGTHS),
+            &*filter_invalid_commands(data, false, false, true, None, LENGTHS),
             filtered
         );
+
+        // Hotkeys, saves and loads drop like any other observer command, in live games and
+        // replays alike.
+        let data = &[
+            0x05, 0x13, 0x00, 0x01, 0x13, 0x01, 0x11, 0x06, 0x01, 0x02, 0x03, 0x04, b'a', 0x00,
+            0x07, 0x01, 0x02, 0x03, 0x04, b'b', 0x00, 0x05,
+        ];
+        for from_replay in [false, true] {
+            assert_eq!(
+                &*filter_invalid_commands(data, from_replay, from_replay, true, None, LENGTHS),
+                &[0x05, 0x05]
+            );
+        }
     }
 
     #[test]
@@ -733,11 +875,11 @@ mod test {
             0x05, 0x13, 0x01, 0x01, 0x13, 0x01, 0x11, 0x13, 0x00, 0x12, 0x13, 0x02, 0xff, 0x05,
         ];
         assert_eq!(
-            &*filter_invalid_commands(data, false, false, None, LENGTHS),
+            &*filter_invalid_commands(data, false, false, false, None, LENGTHS),
             &[0x05, 0x13, 0x01, 0x01, 0x13, 0x01, 0x11, 0x05]
         );
         assert_eq!(
-            &*filter_invalid_commands(data, true, false, None, LENGTHS),
+            &*filter_invalid_commands(data, true, true, false, None, LENGTHS),
             data
         );
     }
@@ -751,12 +893,12 @@ mod test {
             0x04, b'c', 0x00, 0x05,
         ];
         assert_eq!(
-            &*filter_invalid_commands(data, false, false, None, LENGTHS),
+            &*filter_invalid_commands(data, false, false, false, None, LENGTHS),
             &[0x05, 0x05, 0x05]
         );
         // Replays keep them, so older replays play back unchanged.
         assert_eq!(
-            &*filter_invalid_commands(data, true, false, None, LENGTHS),
+            &*filter_invalid_commands(data, true, true, false, None, LENGTHS),
             data
         );
     }

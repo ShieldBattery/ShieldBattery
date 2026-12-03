@@ -5,6 +5,8 @@ import {
   isInsideFolder,
   listReplayFolders,
   normalizeFolderPath,
+  ReplayFolderSort,
+  sortReplayFolders,
 } from './replay-folders'
 
 const ROOT = 'C:\\Users\\Me\\Documents\\StarCraft\\Maps\\Replays'
@@ -64,6 +66,7 @@ describe('common/replay-folders/listReplayFolders', () => {
     expect(listReplayFolders(counts, [ROOT, 'D:\\Empty'])).toEqual({
       folder: undefined,
       folders: [{ path: ROOT, name: 'Replays', replayCount: 8 }],
+      directReplayCount: 0,
     })
   })
 
@@ -84,6 +87,7 @@ describe('common/replay-folders/listReplayFolders', () => {
         { path: `${ROOT}\\Season 9`, name: 'Season 9', replayCount: 1 },
         { path: `${ROOT}\\Season 10`, name: 'Season 10', replayCount: 1 },
       ],
+      directReplayCount: 1,
     })
   })
 
@@ -91,6 +95,7 @@ describe('common/replay-folders/listReplayFolders', () => {
     expect(listReplayFolders(counts, [ROOT], `${ROOT}\\2024`)).toEqual({
       folder: `${ROOT}\\2024`,
       folders: [{ path: `${ROOT}\\2024\\ASL`, name: 'ASL', replayCount: 2 }],
+      directReplayCount: 1,
     })
   })
 
@@ -105,6 +110,7 @@ describe('common/replay-folders/listReplayFolders', () => {
     expect(listReplayFolders(counts, [ROOT], requested)).toEqual({
       folder: requested,
       folders: [{ path: `${ROOT}\\2024\\ASL`, name: 'ASL', replayCount: 2 }],
+      directReplayCount: 1,
     })
   })
 
@@ -123,6 +129,7 @@ describe('common/replay-folders/listReplayFolders', () => {
     expect(listReplayFolders(counts, [ROOT], `${ROOT}\\2024\\Renamed\\Deeper`)).toEqual({
       folder: `${ROOT}\\2024`,
       folders: [{ path: `${ROOT}\\2024\\ASL`, name: 'ASL', replayCount: 2 }],
+      directReplayCount: 1,
     })
   })
 
@@ -132,6 +139,7 @@ describe('common/replay-folders/listReplayFolders', () => {
     expect(listReplayFolders([], [ROOT], `${ROOT}\\Gone`)).toEqual({
       folder: undefined,
       folders: [],
+      directReplayCount: 0,
     })
   })
 
@@ -140,6 +148,7 @@ describe('common/replay-folders/listReplayFolders', () => {
     expect(listReplayFolders(outside, [ROOT], 'E:\\Elsewhere')).toEqual({
       folder: undefined,
       folders: [{ path: ROOT, name: 'Replays', replayCount: 1 }],
+      directReplayCount: 0,
     })
   })
 
@@ -151,11 +160,44 @@ describe('common/replay-folders/listReplayFolders', () => {
         { path: 'C:\\A', name: 'A', replayCount: 2 },
         { path: 'D:\\B', name: 'B', replayCount: 1 },
       ],
+      directReplayCount: 0,
     })
     expect(listReplayFolders(multi, ['C:\\A', 'D:\\B'], 'D:\\B')).toEqual({
       folder: 'D:\\B',
       folders: [],
+      directReplayCount: 1,
     })
+  })
+
+  test('counts only the replays directly in the folder, not those in its subfolders', () => {
+    expect(listReplayFolders(counts, [ROOT], ROOT).directReplayCount).toBe(1)
+    expect(listReplayFolders(counts, [ROOT], `${ROOT}\\2024`).directReplayCount).toBe(1)
+    expect(listReplayFolders(counts, [ROOT], `${ROOT}\\2024\\ASL`).directReplayCount).toBe(2)
+  })
+
+  test('a folder holding only subfolders has no direct replays', () => {
+    expect(listReplayFolders(counts, [ROOT], `${ROOT}\\Season 2`).directReplayCount).toBe(0)
+    expect(listReplayFolders(counts, [ROOT], `${ROOT}\\Season 2\\deep`).directReplayCount).toBe(0)
+  })
+
+  test('merges the direct replays of spellings that differ only in case', () => {
+    const mixed = countByFolder([
+      `${ROOT}\\Pros\\a.rep`,
+      `${ROOT}\\pros\\b.rep`,
+      `${ROOT}\\PROS\\sub\\c.rep`,
+    ])
+    expect(listReplayFolders(mixed, [ROOT], `${ROOT}\\Pros`).directReplayCount).toBe(2)
+    expect(listReplayFolders(mixed, [ROOT], `${ROOT}\\pros`).directReplayCount).toBe(2)
+  })
+
+  test('the top level reports no direct replays', () => {
+    expect(listReplayFolders(counts, [ROOT]).directReplayCount).toBe(0)
+  })
+
+  test('a missing folder reports the direct count of the ancestor it resolves to', () => {
+    const resolved = listReplayFolders(counts, [ROOT], `${ROOT}\\2024\\Renamed`)
+    expect(resolved.folder).toBe(`${ROOT}\\2024`)
+    expect(resolved.directReplayCount).toBe(1)
   })
 
   test('watched folders sharing a name are named by their full paths', () => {
@@ -196,5 +238,49 @@ describe('common/replay-folders/folderSegments', () => {
       { path: 'D:\\y\\replays', name: 'D:\\y\\replays' },
       { path: 'D:\\y\\replays\\sub', name: 'sub' },
     ])
+  })
+})
+
+describe('common/replay-folders/sortReplayFolders', () => {
+  const folders = [
+    { path: `${ROOT}\\b`, name: 'b', replayCount: 5 },
+    { path: `${ROOT}\\10`, name: '10', replayCount: 2 },
+    { path: `${ROOT}\\A`, name: 'A', replayCount: 5 },
+    { path: `${ROOT}\\9`, name: '9', replayCount: 40 },
+  ]
+  const names = (sorted: ReadonlyArray<{ name: string }>) => sorted.map(f => f.name)
+
+  test('name A-Z compares numerically and ignoring case', () => {
+    expect(names(sortReplayFolders(folders, ReplayFolderSort.NameAscending))).toEqual([
+      '9',
+      '10',
+      'A',
+      'b',
+    ])
+  })
+
+  test('name Z-A is the reverse order', () => {
+    expect(names(sortReplayFolders(folders, ReplayFolderSort.NameDescending))).toEqual([
+      'b',
+      'A',
+      '10',
+      '9',
+    ])
+  })
+
+  test('most replays orders by count descending, ties by name A-Z', () => {
+    expect(names(sortReplayFolders(folders, ReplayFolderSort.MostReplays))).toEqual([
+      '9',
+      'A',
+      'b',
+      '10',
+    ])
+  })
+
+  test('returns a new array and leaves the input untouched', () => {
+    const input = [...folders]
+    const sorted = sortReplayFolders(input, ReplayFolderSort.MostReplays)
+    expect(sorted).not.toBe(input)
+    expect(input).toEqual(folders)
   })
 })

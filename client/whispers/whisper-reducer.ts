@@ -9,6 +9,7 @@ import {
   LocalMessage,
 } from '../messaging/message-records'
 import {
+  isUnreadLinePassed,
   isUnreadLineSpent,
   placeUnreadLine,
   shouldReplaceUnreadLine,
@@ -998,14 +999,14 @@ export default immerKeyedReducer(DEFAULT_STATE, {
       session.unreadLine = placeUnreadLine(session.lastReadTime, atBottom)
     }
 
-    // A divider the read position has already moved past outlives that only for as long as the
-    // view keeps returning to where the user stopped reading; opening at the newest messages means
-    // they're caught up and the divider has served its purpose.
+    // A divider the user has seen and the read position has already moved past outlives that only
+    // for as long as the view keeps returning to where the user stopped reading; opening at the
+    // newest messages means they're caught up and the divider has served its purpose. One that was
+    // never in view stays, so the view can offer the way back to it.
     if (
       atBottom &&
       session.unreadLine !== undefined &&
-      session.lastReadTime !== undefined &&
-      session.lastReadTime > session.unreadLine.time
+      isUnreadLinePassed(session.unreadLine, session.lastReadTime)
     ) {
       session.unreadLine = undefined
     }
@@ -1021,20 +1022,21 @@ export default immerKeyedReducer(DEFAULT_STATE, {
 
     const session = state.byId.get(target)!
 
-    // The unread divider is only consumed once the read position has actually moved past it *and*
-    // the user was looking at the newest messages when they left. A deactivation where they never
-    // read anything new (including the mount/cleanup/remount cycle React's StrictMode runs in
-    // development) leaves the still-unread divider in place, and so does one from the middle of the
-    // backlog, where the read position running ahead is an artifact of having passed the bottom on
-    // the way in rather than of having caught up. The bottom of a detached window is only the end
-    // of what's loaded rather than the newest message, so leaving from there is such a mid-backlog
-    // leave no matter what the at-bottom flag says.
+    // The unread divider is only consumed once the user has seen it, the read position has actually
+    // moved past it, *and* the user was looking at the newest messages when they left. A
+    // deactivation where they never read anything new (including the mount/cleanup/remount cycle
+    // React's StrictMode runs in development) leaves the still-unread divider in place, and so does
+    // one from the middle of the backlog, where the read position running ahead is an artifact of
+    // having passed the bottom on the way in rather than of having caught up. A divider that was
+    // never in view stays whatever the read position says, since the user hasn't looked at what it
+    // marks. The bottom of a detached window is only the end of what's loaded rather than the
+    // newest message, so leaving from there is such a mid-backlog leave no matter what the
+    // at-bottom flag says.
     if (
       session.atBottom &&
       !session.hasNewer &&
       session.unreadLine !== undefined &&
-      session.lastReadTime !== undefined &&
-      session.lastReadTime > session.unreadLine.time
+      isUnreadLinePassed(session.unreadLine, session.lastReadTime)
     ) {
       session.unreadLine = undefined
     }
@@ -1145,12 +1147,15 @@ export default immerKeyedReducer(DEFAULT_STATE, {
   // message arrived that wasn't read on arrival — the view scrolled up, its window detached from
   // the present, or the app window unfocused — and this is what lowers it once the read position
   // covers every message known to exist. The frozen divider goes as soon as the position passes it
-  // for a session that isn't activated, since nobody is reading through it there. For an activated
-  // one it goes only once the user has looked at the divider, been away from the bottom, and come
-  // back to the bottom with the position past it, so it holds still in front of them while they
-  // read through it. Re-evaluating that here, and not only where the view reports its position, is
-  // what retires a divider whose consuming return to the bottom happened before the read report
-  // that finally moves the position past it. An explicit mark-read carries `dismissUnreadLine`,
+  // for a session that isn't activated, since nobody is reading through it there, but only if the
+  // user had seen it. A never-seen one stays: a relayed report carries only a time, so it can't
+  // distinguish a deliberate mark-read elsewhere from a view (including this session's own, whose
+  // report the server echoes back to every session) that merely opened at the bottom. For an
+  // activated one it goes only once the user has looked at the divider, been away from the bottom,
+  // and come back to the bottom with the position past it, so it holds still in front of them while
+  // they read through it. Re-evaluating that here, and not only where the view reports its
+  // position, is what retires a divider whose consuming return to the bottom happened before the
+  // read report that finally moves the position past it. An explicit mark-read carries `dismissUnreadLine`,
   // which drops the divider whether or not the session is activated, because the user asked for the
   // unread state to go rather than merely scrolling past it.
   ['@whispers/updateLastReadTime'](state, action) {
@@ -1182,7 +1187,7 @@ export default immerKeyedReducer(DEFAULT_STATE, {
     }
 
     if (!session.activated) {
-      if (effective > unreadLine.time) {
+      if (isUnreadLinePassed(unreadLine, effective)) {
         session.unreadLine = undefined
       }
     } else if (isUnreadLineSpent(unreadLine, isAtPresentBottom(session), effective)) {

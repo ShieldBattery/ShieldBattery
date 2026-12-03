@@ -21,14 +21,17 @@ import {
   minLength,
   regex,
   required,
+  trimmed,
 } from '../forms/validators'
 import { fetchJson } from '../network/fetch'
 
-export const emailValidator = composeValidators(
-  required(t => t('auth.emailValidator.required', 'Enter an email address')),
-  minLength(EMAIL_MINLENGTH),
-  maxLength(EMAIL_MAXLENGTH),
-  regex(EMAIL_PATTERN, t => t('auth.emailValidator.pattern', 'Enter a valid email address')),
+export const emailValidator = trimmed(
+  composeValidators(
+    required(t => t('auth.emailValidator.required', 'Enter an email address')),
+    minLength(EMAIL_MINLENGTH),
+    maxLength(EMAIL_MAXLENGTH),
+    regex(EMAIL_PATTERN, t => t('auth.emailValidator.pattern', 'Enter a valid email address')),
+  ),
 )
 export const usernameValidator = composeValidators(
   required(t => t('auth.usernameValidator.required', 'Enter a username')),

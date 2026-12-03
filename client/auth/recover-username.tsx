@@ -57,7 +57,7 @@ export function RecoverUsername() {
       setError(undefined)
 
       dispatch(
-        recoverUsername(model.email, {
+        recoverUsername(model.email.trim(), {
           onSuccess: () => {
             setIsLoading(false)
             setError(undefined)

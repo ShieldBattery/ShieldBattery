@@ -20,6 +20,17 @@ export function composeValidators<ValueType, ModelType>(
   }
 }
 
+/**
+ * Returns a validator that runs another validator against the string value with leading and
+ * trailing whitespace removed. Submit handlers must trim the value as well.
+ */
+export function trimmed<ModelType>(
+  validator: Validator<string, ModelType>,
+): AsyncValidator<string, ModelType> {
+  return async (value, model, dirty, t, signal) =>
+    validator(typeof value === 'string' ? value.trim() : value, model, dirty, t, signal)
+}
+
 export function debounceValidator<ValueType, ModelType>(
   validator: Validator<ValueType, ModelType>,
   delayMillis: number,

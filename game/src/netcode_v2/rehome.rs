@@ -24,7 +24,7 @@ use rally_point_client::{RehomeFuture, RehomeOutcome, RehomeProvider};
 use serde::{Deserialize, Serialize};
 
 use super::credentials;
-use crate::app_messages::{NetcodeV2Relay, SbUserId};
+use crate::app_messages::{GameServerAuth, NetcodeV2Relay};
 
 /// The SB-server round-trip timeout. Must cover the server's own coordinator round trip (the SB
 /// service gives the coordinator 10s), so the DLL doesn't bail — and let the driver re-escalate a
@@ -40,17 +40,6 @@ const ALREADY_REPORTED_CODE: &str = "AlreadyReported";
 /// Minimum spacing between failure warnings, so a server/coordinator that keeps failing (re-asked
 /// on the driver's escalation cadence) doesn't spam the log.
 const WARN_INTERVAL: Duration = Duration::from_secs(30);
-
-/// The launch-time context the re-home provider authenticates its SB-server requests with — the
-/// same (gameId, userId, resultCode) triple the results/replay submission uses, plus the server's
-/// base URL. `result_code` is `None` for a game the server never assigned one to; re-home is
-/// disabled in that case (nothing to authenticate with).
-pub struct RehomeContext {
-    pub server_url: String,
-    pub game_id: String,
-    pub user_id: SbUserId,
-    pub result_code: Option<String>,
-}
 
 /// The `POST /api/1/games/:gameId/netcode-rehome` request body (JSON, camelCase). Mirrors the
 /// results/replay endpoints' `userId` + `resultCode` auth pair, plus the relay this client believes
@@ -253,27 +242,21 @@ fn order_dial_addrs(
     Some((addrs[lead], fallbacks))
 }
 
-/// Builds the re-home provider from the launch context, or `None` when re-home is disabled — no
-/// `resultCode` to authenticate the SB-server request with (a game the server assigned none to).
-/// The driver supplies the dead relay id at call time (it owns the current-relay identity), so this
-/// no longer needs the home relay id. `home_connected` is the address the home-relay dial
+/// Builds the re-home provider, which authenticates its SB-server requests the way the
+/// results/replay submission does. The driver supplies the dead relay id at call time (it owns
+/// the current-relay identity), so this no longer needs the home relay id. `home_connected` is the address the home-relay dial
 /// connected over; a replacement pick prefers its family and port.
 pub(crate) fn build_provider(
-    context: &RehomeContext,
+    server_auth: &GameServerAuth,
     home_connected: SocketAddr,
-) -> Option<Arc<dyn RehomeProvider>> {
-    let result_code = context.result_code.clone()?;
-    let url = format!(
-        "{}/api/1/games/{}/netcode-rehome",
-        context.server_url, context.game_id
-    );
-    Some(Arc::new(ServerRehome {
-        url,
-        user_id: context.user_id.0,
-        result_code,
+) -> Arc<dyn RehomeProvider> {
+    Arc::new(ServerRehome {
+        url: server_auth.endpoint_url("netcode-rehome"),
+        user_id: server_auth.user_id.0,
+        result_code: server_auth.result_code.clone(),
         home_connected,
         last_warn: Mutex::new(None),
-    }))
+    })
 }
 
 #[cfg(test)]

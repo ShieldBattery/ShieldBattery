@@ -94,6 +94,7 @@ import {
   RequestPasswordResetRequest,
   ResetPasswordRequest,
   SEARCH_USERS_LIMIT,
+  SearchUsersRequest,
   SearchUsersResponse,
   toBanHistoryEntryJson,
   toUserIpInfoJson,
@@ -102,6 +103,7 @@ import {
   UserErrorCode,
   UsernameAvailableResponse,
 } from '../../../common/users/user-network'
+import { getUserChannelEntryForUser } from '../chat/chat-models'
 import ChatService from '../chat/chat-service'
 import { UNIQUE_VIOLATION } from '../db/pg-error-codes'
 import transact from '../db/transaction'
@@ -138,12 +140,15 @@ import throttleMiddleware, {
   throttleByUserOrIp,
 } from '../throttle/middleware'
 import { Clock } from '../time/clock'
+import { joiSerialId } from '../validation/joi-serial-id'
 import { validateRequest } from '../validation/joi-validator'
 import { TypedPublisher } from '../websockets/typed-publisher'
 import { BanEnacter } from './ban-enacter'
 import { isUserBanned, retrieveBanHistory } from './ban-models'
 import { joiClientIdentifiers } from './client-ids'
 import { MAX_ENCODED_BODY_LENGTH } from './client-proof'
+import { isDisposableEmail } from './disposable-email'
+import { isEmailBanned } from './email-bans'
 import { addEmailVerificationCode, getEmailVerificationsCount } from './email-verification-models'
 import { PasswordResetCleanupJob } from './password-reset-cleanup'
 import { addPasswordResetCode, usePasswordResetCode } from './password-reset-model'
@@ -184,6 +189,8 @@ const MAX_ACCOUNTS_PER_MACHINE = isDev ? Number.MAX_SAFE_INTEGER : 5
 
 // Env var that lets us turn throttling off for testing
 const THROTTLING_DISABLED = Boolean(process.env.SB_DISABLE_THROTTLING ?? false)
+
+const EMAIL_BANNED_MESSAGE = 'This email address cannot be used'
 
 const accountCreationThrottle = createThrottle('accountcreation', {
   rate: 1,
@@ -411,6 +418,10 @@ export class UserApi {
             'This machine is banned from creating new accounts',
           )
         }
+      }
+
+      if (isDisposableEmail(email) || (await isEmailBanned(email))) {
+        throw new UserApiError(UserErrorCode.EmailBanned, EMAIL_BANNED_MESSAGE)
       }
 
       let useSignupCode = false
@@ -690,18 +701,29 @@ export class UserApi {
 
   /**
    * Finds users whose name starts with the given text, matching without regard to case. Meant for
-   * completing a name as it's typed, so it answers with a short list rather than paging.
+   * completing a name as it's typed, so it answers with a short list rather than paging. With a
+   * `channelId`, only members of that channel are found, and only a member of it or a server
+   * moderator may ask.
    */
   @httpGet('/search')
   @httpBefore(ensureLoggedIn, throttleMiddleware(userSearchThrottle, throttleByUser))
   async searchUsers(ctx: RouterContext): Promise<SearchUsersResponse> {
     const { query } = validateRequest(ctx, {
-      query: Joi.object<{ q: string }>({
+      query: Joi.object<SearchUsersRequest>({
         q: Joi.string().trim().min(1).max(USERNAME_MAXLENGTH).required(),
+        channelId: joiSerialId(),
       }).required(),
     })
 
-    return { users: await findUsersByNamePrefix(query.q, SEARCH_USERS_LIMIT) }
+    if (
+      query.channelId !== undefined &&
+      !ctx.session?.permissions.moderateChatChannels &&
+      !(await getUserChannelEntryForUser(ctx.session!.user.id, query.channelId))
+    ) {
+      throw new UserApiError(UserErrorCode.NotFound, 'channel not found')
+    }
+
+    return { users: await findUsersByNamePrefix(query.q, SEARCH_USERS_LIMIT, query.channelId) }
   }
 
   /**
@@ -1131,6 +1153,9 @@ export class UserApi {
     if (!user) {
       throw new httpErrors.BadRequest('User not found')
     }
+    if (isDisposableEmail(user.email) || (await isEmailBanned(user.email))) {
+      throw new UserApiError(UserErrorCode.EmailBanned, EMAIL_BANNED_MESSAGE)
+    }
 
     const emailVerificationsCount = await getEmailVerificationsCount({
       id: user.id,
@@ -1172,11 +1197,13 @@ export class UserApi {
       throw new UserApiError(UserErrorCode.NotFound, 'user not found')
     }
 
-    const emailVerified = await this.userService.verifyEmail({
+    const result = await this.userService.verifyEmail({
       userId: user.id,
       code,
     })
-    if (!emailVerified) {
+    if (result === 'emailBanned') {
+      throw new UserApiError(UserErrorCode.EmailBanned, EMAIL_BANNED_MESSAGE)
+    } else if (result === 'invalidCode') {
       throw new UserApiError(UserErrorCode.InvalidCode, 'invalid code')
     }
 
@@ -1399,6 +1426,9 @@ export class AdminUserApi {
       body: Joi.object<AdminBanUserRequest>({
         endTime: Joi.date().timestamp().min(Date.now()).required(),
         reason: Joi.string(),
+        // Origin references are best effort, so malformed values are dropped rather than rejected.
+        gameId: Joi.any(),
+        gameReportId: Joi.any(),
       }).required(),
     })
 
@@ -1418,6 +1448,8 @@ export class AdminUserApi {
         endTime: new Date(body.endTime),
         reason: body.reason,
         source: BanSource.Admin,
+        gameId: body.gameId,
+        gameReportId: body.gameReportId,
       }),
       findUserById(ctx.session!.user.id),
     ])
@@ -1557,6 +1589,9 @@ export class AdminUserApi {
           otherwise: Joi.forbidden(),
         }),
         adminNotes: Joi.string().max(500),
+        // Origin references are best effort, so malformed values are dropped rather than rejected.
+        gameId: Joi.any(),
+        gameReportId: Joi.any(),
       }).required(),
     })
 
@@ -1572,6 +1607,8 @@ export class AdminUserApi {
       reason: body.reason,
       restrictedBy: ctx.session!.user.id,
       adminNotes: body.adminNotes,
+      gameId: body.gameId,
+      gameReportId: body.gameReportId,
     })
 
     const restrictingUser = await findUserById(ctx.session!.user.id)

@@ -2,6 +2,7 @@ import bcrypt from 'bcrypt'
 import { assertUnreachable } from '../../../common/assert-unreachable'
 import createDeferred from '../../../common/async/deferred'
 import swallowNonBuiltins from '../../../common/async/swallow-non-builtins'
+import { SbChannelId } from '../../../common/chat'
 import {
   ACCEPTABLE_USE_VERSION,
   PRIVACY_POLICY_VERSION,
@@ -476,17 +477,34 @@ export async function findUserByName(name: string): Promise<SbUser | undefined> 
 
 /**
  * Returns up to `limit` users whose name starts with `prefix` (ignoring case), shortest names
- * first so an exact or near-exact match leads.
+ * first so an exact or near-exact match leads. With `channelId`, only members of that channel are
+ * considered.
  */
-export async function findUsersByNamePrefix(prefix: string, limit: number): Promise<SbUser[]> {
+export async function findUsersByNamePrefix(
+  prefix: string,
+  limit: number,
+  channelId?: SbChannelId,
+): Promise<SbUser[]> {
   const { client, done } = await db()
   try {
-    const result = await client.query<DbUser>(sql`
+    let query = sql`
       SELECT * FROM users
       WHERE name LIKE ${escapeSearchString(prefix) + '%'}
+    `
+    if (channelId !== undefined) {
+      query = query.append(sql`
+        AND EXISTS (
+          SELECT 1 FROM channel_users cu
+          WHERE cu.channel_id = ${channelId} AND cu.user_id = users.id
+        )
+      `)
+    }
+    query = query.append(sql`
       ORDER BY char_length(name), name
       LIMIT ${limit}
     `)
+
+    const result = await client.query<DbUser>(query)
     return result.rows.map(r => convertToExternal(convertUserFromDb(r)))
   } finally {
     done()

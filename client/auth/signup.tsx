@@ -158,7 +158,7 @@ export function Signup() {
         signUp(
           {
             username: model.username,
-            email: model.email,
+            email: model.email.trim(),
             password: model.password,
             locale: i18n.language,
             signupCode: model.signupCode,

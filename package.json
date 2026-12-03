@@ -69,7 +69,8 @@
     "test": "vitest",
     "test-ui": "pnpm test --ui --coverage.enabled=true",
     "test:integration": "NODE_ENV=production playwright test",
-    "typecheck": "NODE_OPTIONS=--max-old-space-size=8192 tsc"
+    "typecheck": "NODE_OPTIONS=--max-old-space-size=8192 tsc",
+    "update-disposable-email-domains": "node tools/update-disposable-email-domains.mjs"
   },
   "browserslist": [
     "last 2 versions",
@@ -144,6 +145,7 @@
     "tsyringe": "^4.10.0",
     "typescript-result": "^3.5.2",
     "uid-safe": "^2.1.5",
+    "validator": "^13.15.35",
     "vary": "^1.1.2"
   },
   "devDependencies": {
@@ -204,6 +206,7 @@
     "@types/tmp": "^0.2.6",
     "@types/uid-safe": "^2.1.5",
     "@types/unist": "^3.0.3",
+    "@types/validator": "^13.15.10",
     "@types/vary": "^1.1.3",
     "@types/ws": "^8.18.2",
     "@urql/core": "^6.0.3",

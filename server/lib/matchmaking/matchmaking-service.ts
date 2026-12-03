@@ -44,6 +44,7 @@ import { FriendActivityStatus } from '../../../common/users/relationships'
 import { RestrictionKind } from '../../../common/users/restrictions'
 import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
 import { withDbClient } from '../db'
+import { Experiment, ExperimentService } from '../experiments/experiments'
 import { GameServerRegionsService } from '../game-server-regions/game-server-regions-service'
 import {
   GameLoader,
@@ -86,6 +87,7 @@ import { ClientIdentifierString } from '../users/client-ids'
 import { MachineSupportRegistry } from '../users/machine-support-registry'
 import { RestrictionService } from '../users/restriction-service'
 import { UserIdentifierManager } from '../users/user-identifier-manager'
+import { CacheBehavior, UserService } from '../users/user-service'
 import {
   ClientSocketsGroup,
   ClientSocketsManager,
@@ -665,6 +667,8 @@ export class MatchmakingService {
     private netcodeV2Service: NetcodeV2Service,
     private matchmakerClient: MatchmakerClient,
     private machineSupport: MachineSupportRegistry,
+    private experimentService: ExperimentService,
+    private userService: UserService,
   ) {
     this.userSocketsManager.on('newUser', userSockets => {
       userSockets.subscribe<MatchmakingEvent>(getMatchmakingUserPath(userSockets.userId), () => {
@@ -701,6 +705,7 @@ export class MatchmakingService {
         'Ranked play is not supported on this machine',
       )
     }
+    await this.checkEmailVerification(userId)
 
     for (const pref of allPreferences) {
       if (!this.matchmakingStatus.isEnabled(pref.matchmakingType)) {
@@ -736,6 +741,25 @@ export class MatchmakingService {
       // queue
       this.activityRegistry.unregisterClientForUser(userId)
       throw err
+    }
+  }
+
+  /**
+   * Refuses users enrolled in the email verification experiment who haven't verified their email.
+   * Users outside the experiment are never looked up. Enrolled users are read past the user cache,
+   * which can lag behind a verification that just completed and would wrongly refuse them.
+   */
+  private async checkEmailVerification(userId: SbUserId): Promise<void> {
+    if (!(await this.experimentService.isEnrolled(Experiment.RankedEmailVerification, userId))) {
+      return
+    }
+
+    const { user } = await this.userService.getSelfUserInfo(userId, CacheBehavior.ForceRefresh)
+    if (!user.emailVerified) {
+      throw new MatchmakingServiceError(
+        MatchmakingServiceErrorCode.EmailVerificationRequired,
+        'A verified email address is required to search for a match',
+      )
     }
   }
 

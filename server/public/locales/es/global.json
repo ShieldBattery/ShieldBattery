@@ -124,8 +124,10 @@
     "emailVerification": {
       "codeLabel": "Código de verificación",
       "codeRequired": "Ingresa tu código de verificación",
+      "emailBanned": "No se puede usar esta dirección de correo. Prueba con otra.",
       "explanation": "Tu dirección de correo electrónico no ha sido verificada. Verificar tu correo nos ayuda a mantener tu cuenta segura y nos permite asistirte si olvidas tu información de inicio de sesión.",
       "instructions": "Ingresa el código de verificación enviado a <2>{{email}}</2>.",
+      "requiredForMatchmaking": "Verifica tu dirección de correo para buscar una partida.",
       "resend": "Reenvía el correo",
       "resendText": "¿No ves el correo?",
       "resent": "¡Correo de verificación reenviado!",
@@ -225,6 +227,7 @@
       "clientUpdateRequired": "Hay una nueva versión de ShieldBattery. Actualiza la app y vuelve a intentarlo.",
       "clientVerificationFailed": "No se pudo verificar esta copia de ShieldBattery. Descarga la última versión desde <2>nuestro sitio web</2> y reinstálala.",
       "defaultError": "Ocurrió un error: {{status}} {{statusText}}",
+      "emailBanned": "No se puede usar esta dirección de correo. Prueba con otra.",
       "genericError": "Ocurrió un error: {{errorMessage}}",
       "invalidCode": "El código proporcionado es inválido. Puede que haya expirado.",
       "invalidCredentials": "Nombre de usuario o contraseña incorrectos",
@@ -2773,6 +2776,11 @@
         "replayCount_one": "{{count}} replay",
         "replayCount_many": "{{count}} de replays",
         "replayCount_other": "{{count}} replays",
+        "sort": {
+          "mostReplays": "Más replays",
+          "nameAscending": "Nombre (A–Z)",
+          "nameDescending": "Nombre (Z–A)"
+        },
         "topLevel": "Carpetas de replays"
       },
       "indexingCountLine": "Indexando replays… {{done}}/{{total}}",
@@ -3795,6 +3803,8 @@
       "inviteToLobbySuccess": "Invitaste a {{user}} al lobby.",
       "joinLobby": "Unirse al lobby",
       "loadingUsers": "Cargando usuario…",
+      "openAdminPage": "Abrir página de administración",
+      "punishForGame": "Sancionar por esta partida",
       "removeFriend": "Eliminar amigo",
       "removeFriendRequest": "Eliminar solicitud de amistad",
       "userBlocked": "Usuario bloqueado",

@@ -105,8 +105,12 @@ export default immerKeyedReducer(DEFAULT_STATE, {
 
   ['@chat/retrieveUserList'](state, action) {
     if (!action.error) {
-      updateUsers(state, action.payload)
+      updateUsers(state, action.payload.users)
     }
+  },
+
+  ['@chat/updateUserActive'](state, action) {
+    updateUsers(state, [action.payload.user])
   },
 
   ['@chat/updateJoin'](state, action) {

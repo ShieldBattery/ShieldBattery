@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import styled from 'styled-components'
+import { UserErrorCode } from '../../common/users/user-network'
 import { CommonDialogProps } from '../dialogs/common-dialog-props'
 import { useForm, useFormCallbacks } from '../forms/form-hook'
 import { composeValidators, required } from '../forms/validators'
@@ -8,6 +9,7 @@ import { TransInterpolation } from '../i18n/i18next'
 import { TextButton } from '../material/button'
 import { Dialog } from '../material/dialog'
 import { TextField } from '../material/text-field'
+import { isFetchError } from '../network/fetch-errors'
 import { useAppDispatch } from '../redux-hooks'
 import { bodyLarge, BodyLarge, bodyMedium, titleMedium } from '../styles/typography'
 import { sendVerificationEmail, verifyEmail } from './action-creators'
@@ -53,6 +55,8 @@ const ResentMsg = styled.span`
 
 interface EmailVerificationDialogProps extends CommonDialogProps {
   showExplanation?: boolean
+  /** Whether the dialog was opened because a matchmaking search needs a verified email. */
+  requiredForMatchmaking?: boolean
 }
 
 interface EmailVerificationModel {
@@ -61,6 +65,7 @@ interface EmailVerificationModel {
 
 export function EmailVerificationDialog({
   showExplanation,
+  requiredForMatchmaking,
   onCancel,
 }: EmailVerificationDialogProps) {
   const { t } = useTranslation()
@@ -154,6 +159,27 @@ export function EmailVerificationDialog({
 
   const { emailText, revealed, toggleRevealed } = useRevealableEmail(selfUser?.email)
 
+  let submitErrorText: string | undefined
+  if (submitError) {
+    const code = isFetchError(submitError) ? submitError.code : undefined
+    if (code === UserErrorCode.EmailBanned) {
+      submitErrorText = t(
+        'auth.emailVerification.emailBanned',
+        "This email address can't be used. Try a different one.",
+      )
+    } else if (code === UserErrorCode.InvalidCode) {
+      submitErrorText = t(
+        'auth.userErrorDisplay.invalidCode',
+        'The provided code is invalid. It may have expired.',
+      )
+    } else {
+      submitErrorText = t(
+        'auth.emailVerification.submitError',
+        'There was a problem verifying your email. Please try again later.',
+      )
+    }
+  }
+
   return (
     <StyledDialog
       title={t('auth.emailVerification.title', 'Verify your email')}
@@ -161,6 +187,14 @@ export function EmailVerificationDialog({
       showCloseButton={true}
       buttons={buttons}
       testName='email-verification-dialog'>
+      {requiredForMatchmaking ? (
+        <Instructions>
+          {t(
+            'auth.emailVerification.requiredForMatchmaking',
+            'Verify your email address to search for a match.',
+          )}
+        </Instructions>
+      ) : null}
       {showExplanation ? (
         <Explanation>
           <Trans i18nKey='auth.emailVerification.explanation'>
@@ -176,14 +210,7 @@ export function EmailVerificationDialog({
         </Trans>{' '}
         <RevealEmailLink revealed={revealed} onClick={toggleRevealed} />
       </Instructions>
-      {submitError ? (
-        <ErrorText data-testid='submit-error'>
-          {t(
-            'auth.emailVerification.submitError',
-            'There was a problem verifying your email. Please try again later.',
-          )}
-        </ErrorText>
-      ) : null}
+      {submitErrorText ? <ErrorText data-testid='submit-error'>{submitErrorText}</ErrorText> : null}
       <form onSubmit={submit}>
         <TextField
           {...bindInput('code')}

@@ -37,6 +37,7 @@ use winapi::um::profileapi::{QueryPerformanceCounter, QueryPerformanceFrequency}
 use winapi::um::unknwnbase::IUnknown;
 use winapi::um::winnt::PAGE_READWRITE;
 
+use crate::windows::display_config::{AdapterDevice, Connection, adapter_device};
 use crate::windows::{display_config, jump_to, os_string_from_winapi_with_nul};
 
 /// The swap chain SC:R presents the game window with, once it has made one.
@@ -251,33 +252,40 @@ fn note_swap_chain(window: HWND, device: *mut IUnknown, swap_chain: usize) {
     }
 }
 
-/// Logs which GPU SC:R renders the game on, which GPU the monitor showing it is plugged into, and
-/// how its swap chain presents. When the two GPUs differ (as on hybrid-graphics laptops), every
-/// frame is copied over to the monitor's GPU, which adds latency.
+/// Logs which GPU SC:R renders the game on, the monitor showing it and the adapter that monitor is
+/// plugged into, and how its swap chain presents. When that adapter isn't the rendering GPU (the
+/// other GPU of a hybrid-graphics laptop, a second card, or an indirect display adapter), every
+/// frame has to be passed on to it, which adds latency.
 unsafe fn log_swap_chain(device: *mut IUnknown, swap_chain: *mut IDXGISwapChain) {
     unsafe {
-        let rendering = device_adapter(device);
+        let rendering = device_adapter(device).map(|desc| (desc, adapter_device(desc.AdapterLuid)));
         let output = containing_output(swap_chain);
         let display = output.as_ref().map(|(output, dxgi_parent)| {
             let name = os_string_from_winapi_with_nul(&output.DeviceName)
                 .to_string_lossy()
                 .into_owned();
-            let plugged_into =
-                display_config::output_adapter(&name).and_then(display_config::adapter_desc);
-            match plugged_into {
-                Some(adapter) => (name, adapter, "plugged into"),
+            let path = display_config::output_path(&name);
+            let plugged_into = path
+                .as_ref()
+                .and_then(|path| display_config::adapter_desc(path.adapter));
+            let (adapter, how) = match plugged_into {
+                Some(adapter) => (adapter, "plugged into"),
                 // Without the display configuration, DXGI's parent is the best guess there is,
                 // and the line says that's where it came from.
-                None => (name, *dxgi_parent, "listed by DXGI under"),
-            }
+                None => (*dxgi_parent, "listed by DXGI under"),
+            };
+            let monitor = path
+                .map(|path| describe_monitor(&path.monitor_name, path.connection))
+                .unwrap_or_default();
+            let device = adapter_device(adapter.AdapterLuid);
+            (format!("{name}{monitor} {how}"), adapter, device)
         });
         let gpus = match (&rendering, &display) {
-            (Some(rendering), Some((_, display, _))) => {
-                match display_config::same_luid(rendering.AdapterLuid, display.AdapterLuid) {
-                    true => "same GPU",
-                    false => "different GPUs, frames are copied",
-                }
-            }
+            (Some((rendering, _)), Some((_, display, display_device))) => adapter_relation(
+                display_config::same_luid(rendering.AdapterLuid, display.AdapterLuid),
+                rendering.VendorId == display.VendorId && rendering.DeviceId == display.DeviceId,
+                display_device.indirect == Some(true),
+            ),
             _ => "GPUs unknown",
         };
         let mut desc: DXGI_SWAP_CHAIN_DESC = std::mem::zeroed();
@@ -307,23 +315,49 @@ unsafe fn log_swap_chain(device: *mut IUnknown, swap_chain: *mut IDXGISwapChain)
             "Game swap chain: rendering on {}, display {} ({gpus}); {presenting}",
             rendering
                 .as_ref()
-                .map_or("unknown".into(), describe_adapter),
+                .map_or("unknown".into(), |(adapter, device)| describe_adapter(
+                    adapter, device
+                )),
             display
                 .as_ref()
-                .map_or("unknown".into(), |(name, adapter, how)| format!(
-                    "{name} {how} {}",
-                    describe_adapter(adapter)
+                .map_or("unknown".into(), |(shown, adapter, device)| format!(
+                    "{shown} {}",
+                    describe_adapter(adapter, device)
                 )),
         );
     }
 }
 
-fn describe_adapter(desc: &DXGI_ADAPTER_DESC) -> String {
+/// How the adapter the game's monitor is plugged into relates to the GPU rendering the game.
+/// `same_model` is whether the two carry the same vendor and device IDs, which two adapters can:
+/// calling those "different GPUs" would claim more than their descriptions show.
+fn adapter_relation(same_adapter: bool, same_model: bool, indirect: bool) -> &'static str {
+    match (indirect, same_adapter, same_model) {
+        (true, _, _) => "not a GPU, frames are handed to its driver",
+        (false, true, _) => "same GPU",
+        (false, false, true) => "different adapters of the same model, frames are copied",
+        (false, false, false) => "different GPUs, frames are copied",
+    }
+}
+
+/// The monitor on an output, for after the output's name: ` ("DELL U2415", HDMI)`.
+fn describe_monitor(name: &str, connection: Connection) -> String {
+    match name.is_empty() {
+        true => format!(" ({connection})"),
+        false => format!(" (\"{name}\", {connection})"),
+    }
+}
+
+fn describe_adapter(desc: &DXGI_ADAPTER_DESC, device: &AdapterDevice) -> String {
     format!(
-        "{} ({:04x}:{:04x})",
+        "{} ({:04x}:{:04x}{})",
         os_string_from_winapi_with_nul(&desc.Description).to_string_lossy(),
         desc.VendorId,
         desc.DeviceId,
+        device
+            .describe()
+            .map(|device| format!(", {device}"))
+            .unwrap_or_default(),
     )
 }
 
@@ -544,5 +578,40 @@ fn instant_of_qpc(qpc: i64) -> Option<Instant> {
     match ticks >= 0 {
         true => now.checked_sub(since),
         false => now.checked_add(since),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adapter_relations() {
+        assert_eq!(adapter_relation(true, true, false), "same GPU");
+        assert_eq!(
+            adapter_relation(false, false, false),
+            "different GPUs, frames are copied",
+        );
+        // Two adapters that look alike are not called two GPUs.
+        assert_eq!(
+            adapter_relation(false, true, false),
+            "different adapters of the same model, frames are copied",
+        );
+        // An indirect display adapter is not a GPU, whichever adapter the game renders on.
+        for same_adapter in [true, false] {
+            assert_eq!(
+                adapter_relation(same_adapter, true, true),
+                "not a GPU, frames are handed to its driver",
+            );
+        }
+    }
+
+    #[test]
+    fn monitor_descriptions() {
+        assert_eq!(
+            describe_monitor("DELL U2415", Connection(5)),
+            " (\"DELL U2415\", HDMI)",
+        );
+        assert_eq!(describe_monitor("", Connection(10)), " (DisplayPort)");
     }
 }

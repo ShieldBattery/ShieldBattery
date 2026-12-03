@@ -8,6 +8,7 @@ import { getLobbyPlayers } from '../../common/lobbies'
 import { UserRelationshipKind } from '../../common/users/relationships'
 import { makeSbUserId, SbUserId } from '../../common/users/sb-user-id'
 import { useCurrentActivity } from '../activity/current-activity'
+import { useHasAnyPermission } from '../admin/admin-permissions'
 import { useSelfPermissions, useSelfUser } from '../auth/auth-utils'
 import { inviteToLobby } from '../lobbies/action-creators'
 import { lobbyInviteErrorMessage } from '../lobbies/lobby-invite-errors'
@@ -32,6 +33,7 @@ import { useJoinFriendLobby } from '../social/join-friend-lobby'
 import { userRelationshipErrorToString } from '../social/relationship-errors'
 import { navigateToWhisper } from '../whispers/action-creators'
 import { navigateToUserProfile } from './action-creators'
+import { UserProfileSubPage } from './user-profile-sub-page'
 
 const LoadingItem = styled(MenuItem)`
   color: var(--theme-on-surface-variant);
@@ -183,6 +185,7 @@ function ConnectedUserContextMenuContents({
   const dispatch = useAppDispatch()
   const selfUser = useSelfUser()
   const selfPermissions = useSelfPermissions()
+  const canOpenAdminPage = useHasAnyPermission('editPermissions', 'banUsers')
   const user = useAppSelector(s => s.users.byId.get(userId))
   const snackbarController = useSnackbarController()
   const { onNavigation } = useNavigationTracker()
@@ -237,6 +240,22 @@ function ConnectedUserContextMenuContents({
           text={t('users.contextMenu.viewProfile', 'View profile')}
           onClick={() => {
             navigateToUserProfile(user!.id, user!.name)
+            onNavigation()
+            onDismiss()
+          }}
+        />,
+      )
+    }
+
+    if (canOpenAdminPage && isNavigationAvailable && variant === 'context') {
+      appendToMultimap(
+        items,
+        MenuItemCategory.General,
+        <MenuItem
+          key='admin-page'
+          text={t('users.contextMenu.openAdminPage', 'Open admin page')}
+          onClick={() => {
+            navigateToUserProfile(user!.id, user!.name, UserProfileSubPage.Admin)
             onNavigation()
             onDismiss()
           }}

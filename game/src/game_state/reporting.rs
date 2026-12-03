@@ -5,16 +5,13 @@ use base64::prelude::{BASE64_STANDARD, Engine as _};
 use bytes::Bytes;
 
 use crate::app_messages::{
-    GameResults, GameResultsMessage, GameSetupInfo, RawGameResultsReport, ReplayRejected, SbUser,
-    SbUserId, ServerConfig,
+    GameResults, GameResultsMessage, GameServerAuth, RawGameResultsReport, ReplayRejected, SbUserId,
 };
 use crate::{app_socket, companion, machine_info, netcode_v2};
 
 pub(super) async fn send_game_result(
     results: &GameResults,
-    info: &GameSetupInfo,
-    local_user: &SbUser,
-    server_config: &ServerConfig,
+    server_auth: Option<&GameServerAuth>,
     ws_send: &app_socket::SendMessages,
 ) {
     // Send results to the app for its UI/state surface. If the app is closed the send fails; ignore
@@ -27,12 +24,10 @@ pub(super) async fn send_game_result(
     };
     let _ = app_socket::send_message(ws_send, "/game/result", &results_message).await;
 
-    if info.result_code.is_none() {
+    let Some(server_auth) = server_auth else {
         debug!("Had no result code, skipping sending results and replay");
         return;
-    }
-
-    let result_code = info.result_code.clone().unwrap();
+    };
 
     // A tracked game's end-of-game report travels over the rally-point2 relay's reliable control
     // stream: build the report the server validates and hand it to the relay driver.
@@ -43,8 +38,8 @@ pub(super) async fn send_game_result(
     // and always stays on HTTP.
     let report = RawGameResultsReport {
         version: 2,
-        user_id: local_user.id,
-        result_code: &result_code,
+        user_id: server_auth.user_id,
+        result_code: &server_auth.result_code,
         time: results.time_ms,
         players: &results.raw_players,
         net_players: &results.raw_net_players,
@@ -58,26 +53,11 @@ pub(super) async fn send_game_result(
     }
 
     if let Some(stats) = crate::rollback_live::game_stats() {
-        send_rollback_stats(
-            &stats,
-            &info.game_id,
-            local_user.id,
-            &result_code,
-            server_config,
-        )
-        .await;
+        send_rollback_stats(&stats, server_auth).await;
     }
 
     if let Some(replay_path) = &results.replay_path {
-        send_replay(
-            replay_path,
-            &info.game_id,
-            local_user.id,
-            &result_code,
-            server_config,
-            ws_send,
-        )
-        .await;
+        send_replay(replay_path, server_auth, ws_send).await;
     }
 }
 
@@ -109,10 +89,7 @@ fn target_arch() -> &'static str {
 /// isn't asked again.
 async fn send_rollback_stats(
     stats: &crate::rollback_live::GameStats,
-    game_id: &str,
-    user_id: SbUserId,
-    result_code: &str,
-    server_config: &ServerConfig,
+    server_auth: &GameServerAuth,
 ) {
     #[derive(serde::Serialize)]
     #[serde(rename_all = "camelCase")]
@@ -122,17 +99,14 @@ async fn send_rollback_stats(
         stats: RollbackStatsBody<'a>,
     }
 
-    let url = format!(
-        "{}/api/1/games/{}/rollback-stats",
-        server_config.server_url, game_id
-    );
+    let url = server_auth.endpoint_url("rollback-stats");
     // The first read can touch the registry, so it stays off the async threads.
     let system = tokio::task::spawn_blocking(machine_info::system_version)
         .await
         .ok();
     let request = Request {
-        user_id,
-        result_code,
+        user_id: server_auth.user_id,
+        result_code: &server_auth.result_code,
         stats: RollbackStatsBody {
             stats,
             arch: target_arch(),
@@ -168,16 +142,10 @@ async fn send_rollback_stats(
 /// Uploads a replay file to the server.
 async fn send_replay(
     replay_path: &Path,
-    game_id: &str,
-    user_id: SbUserId,
-    result_code: &str,
-    server_config: &ServerConfig,
+    server_auth: &GameServerAuth,
     ws_send: &app_socket::SendMessages,
 ) {
-    let replay_url = format!(
-        "{}/api/1/games/{}/replay",
-        server_config.server_url, game_id
-    );
+    let replay_url = server_auth.endpoint_url("replay");
 
     // Read the replay file
     let replay_data = match tokio::fs::read(replay_path).await {
@@ -202,11 +170,11 @@ async fn send_replay(
         let parts = vec![
             crate::http::Part::Text {
                 name: "userId",
-                value: user_id.0.to_string(),
+                value: server_auth.user_id.0.to_string(),
             },
             crate::http::Part::Text {
                 name: "resultCode",
-                value: result_code.to_string(),
+                value: server_auth.result_code.clone(),
             },
             crate::http::Part::File {
                 name: "replay",

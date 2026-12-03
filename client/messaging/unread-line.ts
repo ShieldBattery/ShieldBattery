@@ -9,6 +9,9 @@
  * `isUnreadLineSpent`). Requiring a trip away from the bottom is what keeps a conversation opened
  * at the bottom with the divider on screen from losing it to the read report that immediately
  * follows; going away and coming back is the user telling the view they're done with it.
+ *
+ * A divider the user never had in view is never dropped by leaving, opening, or a relayed read
+ * report (see `isUnreadLinePassed`); only sending a message or an explicit mark-read removes it.
  */
 export interface UnreadLine {
   /**
@@ -52,6 +55,18 @@ export function shouldReplaceUnreadLine(
     lastReadTime !== undefined &&
     (line === undefined || (line.caughtUp && lastReadTime > line.time))
   )
+}
+
+/**
+ * Returns whether a divider can be dropped by something the user didn't do on purpose: leaving the
+ * conversation, opening it at the newest messages, or a read report landing while nobody is viewing
+ * it. That takes the user having had the divider in view and the read position having moved past
+ * it. A divider that was never in view still marks messages the user hasn't looked at, however far
+ * the read position has run ahead of it, so only sending a message or marking the conversation read
+ * removes it.
+ */
+export function isUnreadLinePassed(line: UnreadLine, lastReadTime: number | undefined): boolean {
+  return line.seen && lastReadTime !== undefined && lastReadTime > line.time
 }
 
 /**

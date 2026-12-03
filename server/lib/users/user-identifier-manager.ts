@@ -54,8 +54,9 @@ export class UserIdentifierManager {
       return
     }
 
-    // Apply any current restrictions for this user to the new IDs, and any ID restrictions to the
-    // user
+    // Apply any current ban and restrictions for this user to the new IDs, and any ID restrictions
+    // to the user
+    await this.banEnacter.mirrorActiveBanIdentifiers(userId)
     await this.restrictionService.handleNewIdentifiers(userId, newIdentifiers)
   }
 

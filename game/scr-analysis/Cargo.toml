@@ -8,4 +8,4 @@ publish = false
 
 [dependencies.samase_scarf]
 git = "https://github.com/tec27/samase_scarf.git"
-rev = "d4f5e4ef797d6b9dcb61a284c0879e2cddf6b1ab"
+rev = "e799972f252794eee0ccf33b4597c7f828a2b9a6"

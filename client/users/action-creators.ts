@@ -33,6 +33,7 @@ import {
   GetUserByNameResponse,
   GetUserProfileResponse,
   GetUserRankingHistoryResponse,
+  SearchUsersRequest,
   SearchUsersResponse,
 } from '../../common/users/user-network'
 import { ThunkAction } from '../dispatch-registry'
@@ -55,6 +56,19 @@ export function navigateToUserProfile(
   transitionFn = push,
 ) {
   transitionFn(urlPath`/users/${userId}/${username}/${tab ?? ''}`)
+}
+
+/**
+ * Navigates to a user's admin punishments page, carrying the game a moderator started from so the
+ * ban or restriction they apply there can record it.
+ */
+export function navigateToUserPunishmentsForGame(
+  userId: SbUserId,
+  username: string,
+  gameId: string,
+) {
+  const params = new URLSearchParams({ gameId })
+  push(urlPath`/users/${userId}/${username}/${UserProfileSubPage.Admin}/punishments?${params}`)
 }
 
 const EXPANDED_RANKS_PARAM = 'ranks'
@@ -198,12 +212,19 @@ export function findUserByName(name: string, spec: RequestHandlingSpec<SbUser>):
 }
 
 /**
- * Finds users whose name starts with `query`, without regard to case, merging them into the store.
- * Resolves to them shortest name first.
+ * Finds users whose name starts with `q`, without regard to case, merging them into the store. With
+ * a `channelId`, only that channel's members are found. Resolves to them shortest name first.
  */
-export function searchUsers(query: string, spec: RequestHandlingSpec<SbUser[]>): ThunkAction {
+export function searchUsers(
+  { q, channelId }: SearchUsersRequest,
+  spec: RequestHandlingSpec<SbUser[]>,
+): ThunkAction {
   return abortableThunk(spec, async dispatch => {
-    const { users } = await fetchJson<SearchUsersResponse>(apiUrl`users/search?q=${query}`, {
+    const params = new URLSearchParams({ q })
+    if (channelId !== undefined) {
+      params.set('channelId', String(channelId))
+    }
+    const { users } = await fetchJson<SearchUsersResponse>(apiUrl`users/search?${params}`, {
       signal: spec.signal,
     })
     dispatch({ type: '@users/loadUsers', payload: users })
@@ -280,7 +301,7 @@ export function adminGetUserBanHistory(
 }
 
 export function adminBanUser(
-  { userId, endTime, reason }: { userId: SbUserId; endTime: number; reason?: string },
+  { userId, endTime, reason, gameId, gameReportId }: { userId: SbUserId } & AdminBanUserRequest,
   spec: RequestHandlingSpec<AdminBanUserResponse>,
 ): ThunkAction {
   return abortableThunk(spec, async dispatch => {
@@ -289,6 +310,8 @@ export function adminBanUser(
       body: encodeBodyAsParams<AdminBanUserRequest>({
         endTime,
         reason,
+        ...(gameId ? { gameId } : {}),
+        ...(gameReportId ? { gameReportId } : {}),
       }),
       signal: spec.signal,
     })
@@ -443,6 +466,8 @@ export function adminApplyRestriction(
     endTime,
     reason,
     adminNotes,
+    gameId,
+    gameReportId,
   }: { userId: SbUserId } & AdminApplyRestrictionRequest,
   spec: RequestHandlingSpec<AdminApplyRestrictionResponse>,
 ): ThunkAction {
@@ -456,6 +481,8 @@ export function adminApplyRestriction(
           endTime,
           reason,
           adminNotes,
+          ...(gameId ? { gameId } : {}),
+          ...(gameReportId ? { gameReportId } : {}),
         }),
         signal: spec.signal,
       },

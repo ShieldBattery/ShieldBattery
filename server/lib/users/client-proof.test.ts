@@ -36,7 +36,7 @@ describe('parseIdentifierEnvelope', () => {
     })
   })
 
-  test.each([1, 128])('version 3 accepts a report of %i bytes', length => {
+  test.each([1, 255])('version 3 accepts a report of %i bytes', length => {
     expect(parseIdentifierEnvelope(envelope(3, ALL_KINDS, Buffer.alloc(length)))).toEqual({
       identifiers: identifiersFor(ALL_KINDS),
       machineSupported: true,
@@ -79,25 +79,18 @@ describe('parseIdentifierEnvelope', () => {
     expect(() => parseIdentifierEnvelope(body)).toThrow(invalid)
   })
 
-  test('version 3 rejects a report longer than 128 bytes', () => {
-    expect(() => parseIdentifierEnvelope(envelope(3, [1], Buffer.alloc(129)))).toThrow(invalid)
-    const body = envelope(3, [1], Buffer.alloc(128))
-    body[body.length - 129] = 129
-    expect(() => parseIdentifierEnvelope(body)).toThrow(invalid)
-  })
-
   test('version 3 rejects a missing report', () => {
     expect(() => parseIdentifierEnvelope(envelope(3, [1, 2]))).toThrow(invalid)
   })
 
-  test.each([1, 128])('version 3 rejects truncated envelopes with a %i byte report', length => {
+  test.each([1, 255])('version 3 rejects truncated envelopes with a %i byte report', length => {
     const body = envelope(3, [1, 8, 9], Buffer.alloc(length))
     for (let end = 0; end < body.length; end += 1) {
       expect(() => parseIdentifierEnvelope(body.subarray(0, end))).toThrow(invalid)
     }
   })
 
-  test.each([1, 128])('version 3 rejects trailing bytes after a %i byte report', length => {
+  test.each([1, 255])('version 3 rejects trailing bytes after a %i byte report', length => {
     const body = envelope(3, [1, 8, 9], Buffer.alloc(length))
     expect(() => parseIdentifierEnvelope(Buffer.concat([body, Buffer.from([0])]))).toThrow(invalid)
   })
@@ -143,13 +136,13 @@ describe('verifyClientProof', () => {
   }
 
   test('accepts the largest version 3 envelope', () => {
-    const body = envelope(3, ALL_KINDS, Buffer.alloc(128))
-    expect(body.length).toBe(397)
+    const body = envelope(3, ALL_KINDS, Buffer.alloc(255))
+    expect(body.length).toBe(524)
     expect(body.toString('base64')).toHaveLength(MAX_ENCODED_BODY_LENGTH)
     expect(verify(body)).toEqual(body)
   })
 
   test('rejects bodies larger than the largest version 3 envelope', () => {
-    expect(() => verify(Buffer.alloc(398))).toThrow(invalid)
+    expect(() => verify(Buffer.alloc(525))).toThrow(invalid)
   })
 })

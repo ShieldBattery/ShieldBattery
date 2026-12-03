@@ -50,15 +50,18 @@ export function ForgotPassword() {
       setError(undefined)
 
       dispatch(
-        requestPasswordReset(model, {
-          onSuccess: () => {
-            replace('/reset-password')
+        requestPasswordReset(
+          { ...model, email: model.email.trim() },
+          {
+            onSuccess: () => {
+              replace('/reset-password')
+            },
+            onError: err => {
+              setIsLoading(false)
+              setError(err)
+            },
           },
-          onError: err => {
-            setIsLoading(false)
-            setError(err)
-          },
-        }),
+        ),
       )
     },
   })

@@ -7,8 +7,9 @@ import {
   USERNAME_MINLENGTH,
   USERNAME_PATTERN,
 } from '../../../common/constants'
+import { joiSerialId } from '../validation/joi-serial-id'
 
-export const joiUserId = () => Joi.number().min(1)
+export const joiUserId = () => joiSerialId()
 
 export const joiUsername = () =>
   Joi.string().min(USERNAME_MINLENGTH).max(USERNAME_MAXLENGTH).pattern(USERNAME_PATTERN)

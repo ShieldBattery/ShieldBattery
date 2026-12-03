@@ -1,11 +1,16 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { makeSbChannelId } from '../../../common/chat'
 import { USERNAME_MAXLENGTH } from '../../../common/constants'
 import { asMockedFunction } from '../../../common/testing/mocks'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import { SEARCH_USERS_LIMIT, UserErrorCode } from '../../../common/users/user-network'
+import { getUserChannelEntryForUser } from '../chat/chat-models'
+import { sendMailTemplate } from '../mail/mailer'
+import { isEmailBanned } from './email-bans'
+import { addEmailVerificationCode } from './email-verification-models'
 import { UserApi } from './user-api'
 import { convertUserApiErrors } from './user-api-errors'
-import { findUserByName, findUsersByNamePrefix } from './user-model'
+import { findSelfById, findUserByName, findUsersByNamePrefix } from './user-model'
 
 // The real module hashes `SB_CANONICAL_HOST` at import time, which isn't set outside a running
 // server process and would otherwise crash merely importing `UserApi`.
@@ -18,14 +23,24 @@ vi.mock('./signup-code-cleanup', () => ({ SignupCodeCleanupJob: class {} }))
 vi.mock('./user-identifier-cleanup', () => ({ UserIdentifierCleanupJob: class {} }))
 vi.mock('./user-ips-cleanup', () => ({ UserIpsCleanupJob: class {} }))
 
+vi.mock('../chat/chat-models', () => ({ getUserChannelEntryForUser: vi.fn() }))
+
 vi.mock('./user-model', async importOriginal => ({
   ...(await importOriginal<typeof import('./user-model')>()),
+  findSelfById: vi.fn(),
   findUserByName: vi.fn(),
   findUsersByNamePrefix: vi.fn(),
 }))
 
+vi.mock('./email-bans', () => ({ isEmailBanned: vi.fn() }))
+vi.mock('./email-verification-models', () => ({
+  addEmailVerificationCode: vi.fn(),
+  getEmailVerificationsCount: vi.fn(async () => 0),
+}))
+
 const findUserByNameMock = asMockedFunction(findUserByName)
 const findUsersByNamePrefixMock = asMockedFunction(findUsersByNamePrefix)
+const getUserChannelEntryForUserMock = asMockedFunction(getUserChannelEntryForUser)
 
 function makeApi(): UserApi {
   return new UserApi(
@@ -105,7 +120,7 @@ describe('users/user-api/UserApi#searchUsers', () => {
     const result = await search('  tec  ')
 
     expect(result.users).toEqual([user])
-    expect(findUsersByNamePrefixMock).toHaveBeenCalledWith('tec', SEARCH_USERS_LIMIT)
+    expect(findUsersByNamePrefixMock).toHaveBeenCalledWith('tec', SEARCH_USERS_LIMIT, undefined)
   })
 
   test('rejects a missing query before searching', async () => {
@@ -129,6 +144,161 @@ describe('users/user-api/UserApi#searchUsers', () => {
     expect(findUsersByNamePrefixMock).toHaveBeenCalledWith(
       'a'.repeat(USERNAME_MAXLENGTH),
       SEARCH_USERS_LIMIT,
+      undefined,
     )
+  })
+
+  describe('scoped to a channel', () => {
+    const CHANNEL_ID = makeSbChannelId(5)
+    const requester = makeSbUserId(3)
+
+    function searchChannel(channelId: unknown, permissions: object = {}) {
+      return makeApi().searchUsers({
+        request: { query: { q: 'tec', channelId } },
+        session: { user: { id: requester }, permissions },
+      } as any)
+    }
+
+    beforeEach(() => {
+      getUserChannelEntryForUserMock.mockReset()
+    })
+
+    test('searches only the channel for one of its members', async () => {
+      getUserChannelEntryForUserMock.mockResolvedValue({} as any)
+      const user = { id: makeSbUserId(7), name: 'tec27', created: 0 }
+      findUsersByNamePrefixMock.mockResolvedValue([user])
+
+      const result = await searchChannel(String(CHANNEL_ID))
+
+      expect(result.users).toEqual([user])
+      expect(getUserChannelEntryForUserMock).toHaveBeenCalledWith(requester, CHANNEL_ID)
+      expect(findUsersByNamePrefixMock).toHaveBeenCalledWith('tec', SEARCH_USERS_LIMIT, CHANNEL_ID)
+    })
+
+    test('answers not found for a requester outside the channel', async () => {
+      getUserChannelEntryForUserMock.mockResolvedValue(null)
+
+      const err = await searchChannel(String(CHANNEL_ID)).catch(e => e)
+
+      expect(err).toHaveProperty('code', UserErrorCode.NotFound)
+      const converted = await convertUserApiErrors({} as any, async () => {
+        throw err
+      }).catch(e => e)
+      expect(converted).toHaveProperty('status', 404)
+      expect(findUsersByNamePrefixMock).not.toHaveBeenCalled()
+    })
+
+    test('lets a server moderator search a channel they are not in', async () => {
+      getUserChannelEntryForUserMock.mockResolvedValue(null)
+
+      await searchChannel(String(CHANNEL_ID), { moderateChatChannels: true })
+
+      expect(findUsersByNamePrefixMock).toHaveBeenCalledWith('tec', SEARCH_USERS_LIMIT, CHANNEL_ID)
+    })
+
+    test('rejects an invalid channel id as a bad request before looking anything up', async () => {
+      for (const channelId of ['0', 'abc', '1.5', '2147483648']) {
+        await expect(searchChannel(channelId)).rejects.toMatchObject({ status: 400 })
+      }
+      expect(getUserChannelEntryForUserMock).not.toHaveBeenCalled()
+      expect(findUsersByNamePrefixMock).not.toHaveBeenCalled()
+    })
+  })
+})
+
+describe('users/user-api/UserApi email verification', () => {
+  const userId = makeSbUserId(7)
+  const verifyEmail = vi.fn()
+  const publish = vi.fn()
+
+  function makeVerificationApi(): UserApi {
+    return new UserApi(
+      { publish } as any,
+      {} as any,
+      {} as any,
+      { verifyEmail } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+    )
+  }
+
+  function makeCtx(body?: unknown): any {
+    return {
+      params: { id: userId },
+      request: { body },
+      session: { user: { id: userId } },
+      ip: '127.0.0.1',
+    }
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    asMockedFunction(findSelfById).mockResolvedValue({
+      id: userId,
+      email: 'banned@example.org',
+      loginName: 'banned',
+    } as any)
+    asMockedFunction(isEmailBanned).mockResolvedValue(true)
+    verifyEmail.mockResolvedValue('verified')
+  })
+
+  test('a banned address is reported as banned and nothing is published', async () => {
+    verifyEmail.mockResolvedValue('emailBanned')
+    const ctx = makeCtx({ code: 'ABCDE-FGHIJ' })
+    await expect(
+      convertUserApiErrors(ctx, () => makeVerificationApi().verifyEmail(ctx)),
+    ).rejects.toMatchObject({ status: 403, payload: { code: UserErrorCode.EmailBanned } })
+    expect(verifyEmail).toHaveBeenCalledWith({ userId, code: 'ABCDE-FGHIJ' })
+    expect(publish).not.toHaveBeenCalled()
+  })
+
+  test('a bad code is reported as an invalid code', async () => {
+    verifyEmail.mockResolvedValue('invalidCode')
+    const ctx = makeCtx({ code: 'ABCDE-FGHIJ' })
+    await expect(
+      convertUserApiErrors(ctx, () => makeVerificationApi().verifyEmail(ctx)),
+    ).rejects.toMatchObject({ payload: { code: UserErrorCode.InvalidCode } })
+    expect(publish).not.toHaveBeenCalled()
+  })
+
+  test('a verified address is published', async () => {
+    const ctx = makeCtx({ code: 'ABCDE-FGHIJ' })
+    await makeVerificationApi().verifyEmail(ctx)
+    expect(verifyEmail).toHaveBeenCalledWith({ userId, code: 'ABCDE-FGHIJ' })
+    expect(publish).toHaveBeenCalledWith(`/userProfiles/${userId}`, {
+      action: 'emailVerified',
+      userId,
+    })
+    expect(ctx.status).toBe(204)
+  })
+
+  test('no verification email is sent to a banned address', async () => {
+    const ctx = makeCtx()
+    await expect(
+      convertUserApiErrors(ctx, () => makeVerificationApi().resendVerificationEmail(ctx)),
+    ).rejects.toMatchObject({ status: 403, payload: { code: UserErrorCode.EmailBanned } })
+    expect(addEmailVerificationCode).not.toHaveBeenCalled()
+    expect(sendMailTemplate).not.toHaveBeenCalled()
+  })
+
+  test('no verification email is sent to a disposable address', async () => {
+    asMockedFunction(findSelfById).mockResolvedValue({
+      id: userId,
+      email: 'someone@mailinator.com',
+      loginName: 'someone',
+    } as any)
+    asMockedFunction(isEmailBanned).mockResolvedValue(false)
+    const ctx = makeCtx()
+    await expect(
+      convertUserApiErrors(ctx, () => makeVerificationApi().resendVerificationEmail(ctx)),
+    ).rejects.toMatchObject({ status: 403, payload: { code: UserErrorCode.EmailBanned } })
+    expect(addEmailVerificationCode).not.toHaveBeenCalled()
+    expect(sendMailTemplate).not.toHaveBeenCalled()
   })
 })

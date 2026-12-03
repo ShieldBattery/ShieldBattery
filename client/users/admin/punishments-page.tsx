@@ -49,6 +49,11 @@ import {
   PunishmentDuration,
   punishmentDurationToLabel,
 } from './punishment-durations'
+import {
+  PunishmentOriginChip,
+  PunishmentOriginLinks,
+  usePunishmentOrigin,
+} from './punishment-origin'
 
 const AdminSection = styled.div`
   block-size: min-content;
@@ -305,6 +310,7 @@ function AdminAvatarSection({ user }: { user: SbUser }) {
 function BanHistory({ user, selfUser }: { user: SbUser; selfUser: SelfUserJson }) {
   const dispatch = useAppDispatch()
   const selfPermissions = useSelfPermissions()
+  const { gameId, gameReportId } = usePunishmentOrigin()
   const [banHistory, setBanHistory] = useState<ReadonlyDeep<BanHistoryEntryJson[]>>()
   const [unbanResult, setUnbanResult] = useState<ReadonlyDeep<AdminUnbanUserResponse>>()
   const [gamesRefund, setGamesRefund] = useState<GamesRefundState>()
@@ -376,6 +382,8 @@ function BanHistory({ user, selfUser }: { user: SbUser; selfUser: SelfUserJson }
                     userId,
                     endTime: resolveEndTime(model),
                     reason: model.reason?.length ? model.reason : undefined,
+                    gameId,
+                    gameReportId,
                   },
                   {
                     onSuccess: response => {
@@ -532,6 +540,10 @@ const UsernameCell = styled.td`
   width: 96px;
 `
 
+const OriginCell = styled.td`
+  width: 112px;
+`
+
 function BanHistoryList({
   banHistory,
   now,
@@ -549,6 +561,7 @@ function BanHistoryList({
           <UsernameCell as='th'>Banned by</UsernameCell>
           <th>Reason</th>
           <th>Unbanned</th>
+          <OriginCell as='th'>Started from</OriginCell>
         </tr>
       </thead>
       <tbody>
@@ -587,11 +600,14 @@ function BanHistoryList({
                   </>
                 ) : null}
               </td>
+              <OriginCell>
+                <PunishmentOriginLinks gameId={b.gameId} gameReportId={b.gameReportId} />
+              </OriginCell>
             </BanRow>
           ))
         ) : (
           <BanRow>
-            <EmptyState colSpan={5}>No bans found</EmptyState>
+            <EmptyState colSpan={6}>No bans found</EmptyState>
           </BanRow>
         )}
       </tbody>
@@ -659,6 +675,7 @@ export function BanUserForm({
           </RefundGamesHint>
         </div>
       ) : null}
+      <PunishmentOriginChip />
       <FilledButton label='Ban' tabIndex={0} onClick={submit} />
     </form>
   )
@@ -704,6 +721,7 @@ function UnbanUserForm({
 
 function RestrictionHistory({ user, selfUser }: { user: SbUser; selfUser: SelfUserJson }) {
   const dispatch = useAppDispatch()
+  const { gameId, gameReportId } = usePunishmentOrigin()
   const [restrictionHistory, setRestrictionHistory] =
     useState<ReadonlyDeep<UserRestrictionHistoryJson[]>>()
 
@@ -787,6 +805,8 @@ function RestrictionHistory({ user, selfUser }: { user: SbUser; selfUser: SelfUs
                   endTime: resolveEndTime(model),
                   reason: model.reason,
                   adminNotes: model.adminNotes?.length ? model.adminNotes.slice(0, 500) : undefined,
+                  gameId,
+                  gameReportId,
                 },
                 {
                   onSuccess: response => {
@@ -847,6 +867,7 @@ function RestrictionHistoryList({
           <RestrictionReasonCell as='th'>Reason</RestrictionReasonCell>
           <th>Admin notes</th>
           <th>Lifted</th>
+          <OriginCell as='th'>Started from</OriginCell>
         </tr>
       </thead>
       <tbody>
@@ -870,11 +891,14 @@ function RestrictionHistoryList({
               <td>
                 <RestrictionLiftCell restriction={r} now={now} onLift={onLift} />
               </td>
+              <OriginCell>
+                <PunishmentOriginLinks gameId={r.gameId} gameReportId={r.gameReportId} />
+              </OriginCell>
             </BanRow>
           ))
         ) : (
           <BanRow>
-            <EmptyState colSpan={7}>No restrictions found</EmptyState>
+            <EmptyState colSpan={8}>No restrictions found</EmptyState>
           </BanRow>
         )}
       </tbody>
@@ -1042,6 +1066,7 @@ function RestrictUserForm({
           spellCheck: false,
         }}
       />
+      <PunishmentOriginChip />
       <FilledButton label='Apply restriction' tabIndex={0} onClick={submit} />
     </form>
   )

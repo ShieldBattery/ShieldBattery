@@ -21,19 +21,57 @@ export interface MentionableUser {
   online: boolean
 }
 
+/**
+ * Finds users that could be mentioned whose name starts with `query`, among those the provider's
+ * list leaves out. Never rejects.
+ */
+export type MentionSearch = (
+  query: string,
+) => Promise<ReadonlyArray<{ id: SbUserId; name: string }>>
+
 /** The start of a partially-typed `@name` immediately before the caret. */
 const MENTION_START_REGEX = /(?<=^|\s)@\S*$/
 
 /**
+ * Orders the users matching `query` (already lowercased): an exact name match first, then names
+ * containing the query, then fuzzy matches. Within the latter two, online users come before offline
+ * ones, each group best match first (see `rankByQuery`), keeping the order given among equally good
+ * matches.
+ */
+function rankMentions(
+  users: ReadonlyArray<MentionableUser>,
+  query: string,
+): ReadonlyArray<TypeaheadSuggestion> {
+  const ranked = rankByQuery(users, u => [u.name], query)
+  const exact = ranked.filter(u => u.name.toLowerCase() === query)
+  const contained = ranked.filter(u => {
+    const name = u.name.toLowerCase()
+    return name !== query && name.includes(query)
+  })
+  const fuzzy = ranked.filter(u => !u.name.toLowerCase().includes(query))
+  const matched = exact.concat(
+    contained.filter(u => u.online),
+    contained.filter(u => !u.online),
+    fuzzy.filter(u => u.online),
+    fuzzy.filter(u => !u.online),
+  )
+
+  return matched.slice(0, MAX_MENTIONED_USERS).map(toSuggestion)
+}
+
+/**
  * Completes `@name` mentions. A bare `@` offers `baseMentionableUsers` (whoever is most worth
  * suggesting before anything has been typed, e.g. the channel's recent chatters); anything typed
- * after it narrows `mentionableUsers`: an exact name match first, then names containing the query,
- * then fuzzy matches. Within the latter two, online users come before offline ones, each group best
- * match first (see `rankByQuery`), keeping the order given among equally good matches.
+ * after it narrows `mentionableUsers` (see `rankMentions`).
+ *
+ * With `search`, for a surface whose `mentionableUsers` doesn't hold everyone who could be
+ * mentioned, typed text is also searched for: the users it finds join the ranking once they arrive,
+ * as offline users unless `mentionableUsers` has them too.
  */
 export function createMentionProvider(
   mentionableUsers: ReadonlyArray<MentionableUser>,
   baseMentionableUsers?: ReadonlyArray<MentionableUser>,
+  search?: MentionSearch,
 ): TypeaheadProvider {
   return {
     id: 'mention',
@@ -63,24 +101,22 @@ export function createMentionProvider(
       }
 
       const query = mention.groups.username.toLowerCase()
-      const ranked = rankByQuery(mentionableUsers, u => [u.name], query)
-      const exact = ranked.filter(u => u.name.toLowerCase() === query)
-      const contained = ranked.filter(u => {
-        const name = u.name.toLowerCase()
-        return name !== query && name.includes(query)
-      })
-      const fuzzy = ranked.filter(u => !u.name.toLowerCase().includes(query))
-      const matched = exact.concat(
-        contained.filter(u => u.online),
-        contained.filter(u => !u.online),
-        fuzzy.filter(u => u.online),
-        fuzzy.filter(u => !u.online),
-      )
-
       return {
         start,
         matchedText: mention.text,
-        suggestions: matched.slice(0, MAX_MENTIONED_USERS).map(toSuggestion),
+        suggestions: rankMentions(mentionableUsers, query),
+        refined:
+          search && query.length > 0
+            ? search(query).then(found => {
+                const known = new Set(mentionableUsers.map(u => u.id))
+                const merged = mentionableUsers.concat(
+                  found
+                    .filter(u => !known.has(u.id))
+                    .map(u => ({ id: u.id, name: u.name, online: false })),
+                )
+                return rankMentions(merged, query)
+              })
+            : undefined,
       }
     },
   }

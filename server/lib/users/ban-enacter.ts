@@ -5,7 +5,7 @@ import { BanSource } from '../../../common/users/user-network'
 import { DbClient } from '../db'
 import { sql } from '../db/sql'
 import transact from '../db/transaction'
-import { getGameRecord, lockGameAndCheckReconciled } from '../games/game-models'
+import { getGameRecord, lockGameAndCheckReconciled, lockGameExists } from '../games/game-models'
 import { recordReplayViolation } from '../models/game-replay-violations'
 import { getUserGameRecord } from '../models/games-users'
 import { Redis } from '../redis/redis'
@@ -26,7 +26,9 @@ import {
   recordBanRequestBans,
 } from './ban-request-models'
 import { MIN_IDENTIFIER_MATCHES } from './client-ids'
+import { banVerifiedEmails, liftEmailBans } from './email-bans'
 import { IDENTIFIER_MODERATION_LOCK } from './identifier-locks'
+import { resolvePunishmentOrigin } from './punishment-origin'
 import {
   banAllIdentifiers,
   countBannedUserIdentifiers,
@@ -57,7 +59,8 @@ export class BanEnacter {
 
   /**
    * Carries out banning a user, doing all the necessary session manipulation + marking to prevent
-   * ban evasion.
+   * ban evasion. The machine identifiers and verified email addresses of every banned account are
+   * banned for the same period.
    */
   async enactBan({
     targetId,
@@ -66,16 +69,21 @@ export class BanEnacter {
     reason,
     source,
     gameId,
+    gameReportId,
   }: {
     targetId: SbUserId
     bannedBy?: SbUserId
     endTime: Date
     reason?: string
     source: BanSource
-    gameId?: string
+    /** Unverified; dropped unless it names an existing game. */
+    gameId?: unknown
+    /** Unverified; dropped unless it names a report involving the target. */
+    gameReportId?: unknown
   }): Promise<UserBanRow> {
     const { users, banEntries } = await transact(async client => {
       await lockIdentifierModeration(client)
+      const origin = await resolvePunishmentOrigin({ targetId, gameId, gameReportId }, client)
       // NOTE(tec27): This does have a potential race condition, where if a user logged in on an
       // account that wasn't previously connected between the time we retrieve this and the time
       // we enact the ban (below), we wouldn't ban them. I don't think this is very likely to
@@ -92,11 +100,13 @@ export class BanEnacter {
           endTime,
           reason,
           source,
-          gameId,
+          gameId: origin.gameId,
+          gameReportId: origin.gameReportId,
         },
         client,
       )
       await banAllIdentifiers({ users, bannedUntil: endTime }, client)
+      await banVerifiedEmails({ users, bannedUntil: endTime }, client)
 
       return { users, banEntries }
     })
@@ -142,10 +152,9 @@ export class BanEnacter {
       await lockIdentifierModeration(client)
       const activeBan = await getActiveUserBan(userId, client)
       if (!activeBan) return false
-      await banAllIdentifiers(
-        { users: [userId], timeBanned: activeBan.startTime, bannedUntil: activeBan.endTime },
-        client,
-      )
+      const banTimes = { timeBanned: activeBan.startTime, bannedUntil: activeBan.endTime }
+      await banAllIdentifiers({ users: [userId], ...banTimes }, client)
+      await banVerifiedEmails({ users: [userId], ...banTimes }, client)
       return true
     })
   }
@@ -195,6 +204,11 @@ export class BanEnacter {
         }
       }
 
+      // The game row can be deleted while a ban naming it is pending. The stored reference is
+      // informational, so the ban goes ahead without it rather than failing on the foreign key.
+      const storedGameId =
+        banGameId && (await lockGameExists(banGameId, client)) ? banGameId : undefined
+
       const connected = await findConnectedUsers(request.targetId, MIN_IDENTIFIER_MATCHES, client)
       const users = [...new Set(connected.concat(request.targetId))]
       const bans = await banUsers(
@@ -204,13 +218,14 @@ export class BanEnacter {
           endTime: request.endTime,
           reason: request.reason,
           source: checkIdentifiers ? BanSource.BanEvasion : BanSource.Automated,
-          gameId: banGameId,
+          gameId: storedGameId,
         },
         client,
       )
       const targetBan = bans.find(ban => ban.userId === request.targetId)
       if (!targetBan) throw new Error('Missing target ban')
       await banAllIdentifiers({ users, bannedUntil: request.endTime }, client)
+      await banVerifiedEmails({ users, bannedUntil: request.endTime }, client)
       await recordBanRequestBans(
         request.requestId,
         targetBan.id,
@@ -279,7 +294,7 @@ export class BanEnacter {
    * Lifts a user's ban. Mirrors `enactBan`: the accounts connected to the target by shared
    * identifiers are unbanned alongside it (their bans were applied as a group), and every
    * identifier ban covering any of those accounts' identifiers is expired so nobody in the group is
-   * flagged for ban evasion on their next login.
+   * flagged for ban evasion on their next login. Bans on the addresses they verified are expired too.
    */
   async enactUnban({
     targetId,
@@ -304,6 +319,7 @@ export class BanEnacter {
 
       const liftedBans = await liftUserBans({ users, unbannedBy, reason, now }, client)
       const liftedIdentifierBans = await liftIdentifierBans({ users, now }, client)
+      await liftEmailBans({ users, now }, client)
 
       return { liftedBans, liftedIdentifierBans }
     })

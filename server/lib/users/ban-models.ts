@@ -15,6 +15,7 @@ export interface UserBanRow {
   /** The target of the ban that caused this one, when this account was banned as a linked one. */
   cascadedFrom?: SbUserId
   gameId?: string
+  gameReportId?: string
   unbannedBy?: SbUserId
   unbannedAt?: Date
   unbanReason?: string
@@ -33,6 +34,7 @@ export function toUserBanRow(dbRow: DbUserBanRow): UserBanRow {
     source: dbRow.source,
     cascadedFrom: dbRow.cascaded_from ?? undefined,
     gameId: dbRow.game_id ?? undefined,
+    gameReportId: dbRow.game_report_id ?? undefined,
     unbannedBy: dbRow.unbanned_by !== null ? dbRow.unbanned_by : undefined,
     unbannedAt: dbRow.unbanned_at ?? undefined,
     unbanReason: dbRow.unban_reason ?? undefined,
@@ -48,7 +50,7 @@ export async function retrieveBanHistory(
   try {
     let query = sql`
       SELECT id, user_id, start_time, end_time, banned_by, reason, source, cascaded_from, game_id,
-        unbanned_by, unbanned_at, unban_reason
+        game_report_id, unbanned_by, unbanned_at, unban_reason
       FROM user_bans
       WHERE user_id = ${userId}
       ORDER BY start_time DESC
@@ -79,6 +81,7 @@ export async function banUsers(
     reason,
     source,
     gameId,
+    gameReportId,
   }: {
     users: ReadonlyArray<SbUserId>
     target: SbUserId
@@ -87,6 +90,7 @@ export async function banUsers(
     reason?: string
     source: BanSource
     gameId?: string
+    gameReportId?: string
   },
   withClient?: DbClient,
 ): Promise<UserBanRow[]> {
@@ -97,8 +101,10 @@ export async function banUsers(
   try {
     const result = await client.query(sql`
       INSERT INTO user_bans
-        (user_id, start_time, end_time, banned_by, reason, source, cascaded_from, game_id)
-      SELECT t.*, ${source}, NULLIF(${target}::int4, t.user_id), ${gameId ?? null}::uuid
+        (user_id, start_time, end_time, banned_by, reason, source, cascaded_from, game_id,
+         game_report_id)
+      SELECT t.*, ${source}, NULLIF(${target}::int4, t.user_id), ${gameId ?? null}::uuid,
+        ${gameReportId ?? null}::uuid
       FROM UNNEST(
         ${users}::int4[],
         ${new Array(users.length).fill(startDate)}::timestamp[],

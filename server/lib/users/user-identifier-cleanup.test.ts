@@ -1,9 +1,14 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { JobScheduler } from '../jobs/job-scheduler'
 import { Clock } from '../time/clock'
+import { cleanupOldEmailBans } from './email-bans'
 import { cleanupOldRestrictedIdentifiers } from './restriction-models'
 import { UserIdentifierCleanupJob } from './user-identifier-cleanup'
 import { cleanupOldBannedIdentifiers, cleanupUnpunishedIdentifiers } from './user-identifiers'
+
+vi.mock('./email-bans', () => ({
+  cleanupOldEmailBans: vi.fn(async () => 0),
+}))
 
 vi.mock('./restriction-models', () => ({
   cleanupOldRestrictedIdentifiers: vi.fn(async () => 0),
@@ -30,9 +35,10 @@ async function runCleanupJob() {
   await run()
 }
 
-test('keeps identifier bans for 183 days after they expire', async () => {
+test('keeps identifier and email bans for 183 days after they expire', async () => {
   await runCleanupJob()
   expect(cleanupOldBannedIdentifiers).toHaveBeenCalledWith(new Date(NOW - 183 * DAY_MILLIS))
+  expect(cleanupOldEmailBans).toHaveBeenCalledWith(new Date(NOW - 183 * DAY_MILLIS))
 })
 
 test('keeps restricted and unpunished identifiers for 90 days', async () => {

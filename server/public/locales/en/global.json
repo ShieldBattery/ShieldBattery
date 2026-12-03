@@ -124,8 +124,10 @@
     "emailVerification": {
       "codeLabel": "Verification code",
       "codeRequired": "Enter your verification code",
+      "emailBanned": "This email address can't be used. Try a different one.",
       "explanation": "Your email address has not been verified. Verifying your email helps us keep your account secure and allows us to assist you if you forget your login information.",
       "instructions": "Enter the verification code sent to <2>{{email}}</2>.",
+      "requiredForMatchmaking": "Verify your email address to search for a match.",
       "resend": "Resend email",
       "resendText": "Don't see the email?",
       "resent": "Verification email resent!",
@@ -225,6 +227,7 @@
       "clientUpdateRequired": "A newer version of ShieldBattery is available. Please update it and try again.",
       "clientVerificationFailed": "This copy of ShieldBattery couldn't be verified. Please download the latest version from <2>our website</2> and reinstall it.",
       "defaultError": "An error occurred: {{status}} {{statusText}}",
+      "emailBanned": "This email address can't be used. Try a different one.",
       "genericError": "An error occurred: {{errorMessage}}",
       "invalidCode": "The provided code is invalid. It may have expired.",
       "invalidCredentials": "Incorrect username or password",
@@ -2723,6 +2726,11 @@
         "onlyShortTitle": "No replays to show",
         "replayCount_one": "{{count}} replay",
         "replayCount_other": "{{count}} replays",
+        "sort": {
+          "mostReplays": "Most replays",
+          "nameAscending": "Name (A–Z)",
+          "nameDescending": "Name (Z–A)"
+        },
         "topLevel": "Replay folders"
       },
       "indexingCountLine": "Indexing replays… {{done}}/{{total}}",
@@ -3732,6 +3740,8 @@
       "inviteToLobbySuccess": "Invited {{user}} to lobby.",
       "joinLobby": "Join lobby",
       "loadingUsers": "Loading user…",
+      "openAdminPage": "Open admin page",
+      "punishForGame": "Punish for this game",
       "removeFriend": "Remove friend",
       "removeFriendRequest": "Remove friend request",
       "userBlocked": "User blocked",

@@ -123,6 +123,17 @@ export async function wasUserInGame(gameId: string, userId: SbUserId): Promise<b
 }
 
 /**
+ * Returns whether a game exists, locking its row against deletion until the transaction ends so a
+ * reference to it stored by the same transaction can't be invalidated before it commits.
+ */
+export async function lockGameExists(gameId: string, client: DbClient): Promise<boolean> {
+  const result = await client.query(sql`
+    SELECT 1 FROM games WHERE id = ${gameId}::uuid FOR KEY SHARE
+  `)
+  return result.rows.length > 0
+}
+
+/**
  * Marks an unreconciled game as cancelled. The first cancellation reason is retained so retried
  * cleanup paths cannot overwrite the event that originally ended the game.
  */

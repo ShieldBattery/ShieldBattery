@@ -14,9 +14,9 @@ use tokio::select;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::app_messages::{
-    BlockRequestFailed, GAME_STATUS_ERROR, GameResults, GameSetupInfo, GameType, MapForce, MapInfo,
-    NetcodeV2Setup, NetworkStallInfo, NetworkStatus, NetworkTransport, PlayerInfo, SbUser,
-    SbUserId, ServerConfig, Settings, SetupProgress, UmsLobbyRace,
+    BlockRequestFailed, GAME_STATUS_ERROR, GameResults, GameServerAuth, GameSetupInfo, GameType,
+    MapForce, MapInfo, NetcodeV2Setup, NetworkStallInfo, NetworkStatus, NetworkTransport,
+    PlayerInfo, SbUser, SbUserId, ServerConfig, Settings, SetupProgress, UmsLobbyRace,
 };
 use crate::app_socket;
 use crate::bw::players::{BwPlayerId, StormPlayerId};
@@ -277,9 +277,8 @@ impl GameState {
         // Set before BW initializes, so the loading screen knows which participant is this client
         // from its first frame.
         game_thread::set_local_user_id(local_user.id);
-        // The server base URL the netcode-v2 re-home provider posts to (same origin as the results
-        // submission). Captured before `init_state` is moved into `Started`.
-        let server_url = init_state.server_config.server_url.clone();
+        // Captured before `init_state` is moved into `Started`.
+        let server_auth = init_state.server_auth.clone();
         self.init_state = InitState::Started(init_state);
 
         let send_messages_to_state = self.internal_send.clone();
@@ -369,20 +368,12 @@ impl GameState {
                     info.game_type,
                     GameType::Ums | GameType::TeamMelee | GameType::TeamFfa
                 );
-                // Context the re-home provider authenticates its SB-server failover requests with
-                // (the same gameId + userId + resultCode the results submission uses).
-                let rehome_context = netcode_v2::RehomeContext {
-                    server_url: server_url.clone(),
-                    game_id: info.game_id.clone(),
-                    user_id: local_user.id,
-                    result_code: info.result_code.clone(),
-                };
                 let mut session_start =
                     netcode_v2::establish_session(
                         &setup,
                         has_computers,
                         opening_rollback,
-                        rehome_context,
+                        server_auth.as_deref(),
                     )
                         .await
                         // The full root cause matters here: this string is the error the app
@@ -395,6 +386,9 @@ impl GameState {
                             ))
                         })?;
                 info!("Netcode v2 session established");
+                if let Some(server_auth) = &server_auth {
+                    crate::companion::session_established(server_auth);
+                }
                 // Route lobby command traffic through the rp2 turn transport rather than native
                 // Storm networking. This must latch on before any native create/join runs: the
                 // host's lobby machine starts flushing lobby turns the instant its session is
@@ -860,8 +854,7 @@ impl GameState {
             InitState::Started(ref mut s) => s,
             _ => return future::err(GameInitError::GameInitNotInProgress).boxed(),
         };
-        let local_user = init_state.local_user.clone();
-        let server_config = init_state.server_config.clone();
+        let server_auth = init_state.server_auth.clone();
         let info = init_state.setup_info.clone();
 
         let ws_send = self.ws_send.clone();
@@ -876,8 +869,7 @@ impl GameState {
             // as the Victory/Defeat dialog is shown, which is before the game loop exits
             let results = results.await?;
             if !info.is_replay() {
-                reporting::send_game_result(&results, &info, &local_user, &server_config, &ws_send)
-                    .await;
+                reporting::send_game_result(&results, server_auth.as_deref(), &ws_send).await;
             }
             debug!("Network stall statistics: {:?}", results.network_stalls);
 
@@ -1320,7 +1312,8 @@ struct InitInProgress {
     setup_info: Arc<GameSetupInfo>,
     local_user: SbUser,
     blocked_users: Vec<SbUserId>,
-    server_config: ServerConfig,
+    /// `None` for a game the server assigned no result code to.
+    server_auth: Option<Arc<GameServerAuth>>,
 
     all_players_joined: AwaitableTaskState<Result<(), GameInitError>>,
     joined_players: Vec<JoinedPlayer>,
@@ -1348,10 +1341,11 @@ impl InitInProgress {
         server_config: ServerConfig,
     ) -> InitInProgress {
         InitInProgress {
+            server_auth: GameServerAuth::new(&setup_info, &local_user, &server_config)
+                .map(Arc::new),
             setup_info,
             local_user,
             blocked_users,
-            server_config,
 
             all_players_joined: AwaitableTaskState::Incomplete(Vec::new()),
             joined_players: Vec::new(),

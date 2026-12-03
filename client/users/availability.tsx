@@ -36,8 +36,10 @@ function isKnownOnline(state: RootState, userId: SbUserId): boolean {
 /**
  * Whether this client currently knows `userId` to be offline: they're a friend reported offline, or
  * they're in the offline list of a channel we share. Only meaningful once `isKnownOnline` is false.
+ * A channel whose user list is online-only keeps no offline list, so sharing only such channels
+ * with someone who isn't around says nothing about them.
  */
-function isKnownOffline(state: RootState, userId: SbUserId): boolean {
+export function isKnownOffline(state: RootState, userId: SbUserId): boolean {
   if (state.relationships.friendActivityStatus.get(userId) === FriendActivityStatus.Offline) {
     return true
   }

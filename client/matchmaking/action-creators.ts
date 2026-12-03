@@ -135,6 +135,15 @@ function showFindMatchError(err: unknown, dispatch: Dispatch) {
           "Ranked play isn't supported on this computer. Try playing from a different computer.",
         )
         break
+      case MatchmakingServiceErrorCode.EmailVerificationRequired:
+        // The verification dialog explains the requirement itself and lets the player fix it.
+        dispatch(
+          openDialog({
+            type: DialogType.EmailVerification,
+            initData: { requiredForMatchmaking: true },
+          }),
+        )
+        return
       case MatchmakingServiceErrorCode.MapPoolChanged:
         // Only reaches here once the player has already been shown the changed pool, so there is
         // nothing more specific to tell them.
