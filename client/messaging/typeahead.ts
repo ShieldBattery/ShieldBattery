@@ -53,6 +53,12 @@ export interface TypeaheadMatch {
   matchedText: string
   /** Rows to offer, possibly still loading. Empty means the palette closes. */
   suggestions: ReadonlyArray<TypeaheadSuggestion> | Promise<ReadonlyArray<TypeaheadSuggestion>>
+  /**
+   * A fuller list that takes the place of `suggestions` once it arrives, for rows only the server
+   * can supply. `suggestions` are offered in the meantime, so what the client already knows about
+   * shows without waiting.
+   */
+  refined?: Promise<ReadonlyArray<TypeaheadSuggestion>>
   /** Enter on an `exact` suggestion submits the message instead of accepting the suggestion. */
   submitOnExact?: boolean
   /** Space accepts the suggestion when it is the only one offered and it is not `exact`. */

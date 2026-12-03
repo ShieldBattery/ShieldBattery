@@ -17,12 +17,12 @@ import {
   GetBatchedChannelInfosResponse,
   GetChannelHistoryServerResponse,
   GetChannelInfoResponse,
+  GetChannelUsersResponse,
   GetChatUserProfileResponse,
   InitialChannelData,
   SbChannelId,
   SearchChannelsResponse,
 } from '../../common/chat'
-import { SbUser } from '../../common/users/sb-user'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { BaseFetchFailure } from '../network/fetch-errors'
 
@@ -335,11 +335,12 @@ export interface RetrieveUserListBegin {
 }
 
 /**
- * Retrieve the full list of users in a particular channel.
+ * Retrieve the list of users in a particular channel: every member, or only the online ones for a
+ * large channel.
  */
 export interface RetrieveUserList {
   type: '@chat/retrieveUserList'
-  payload: SbUser[]
+  payload: GetChannelUsersResponse
   meta: {
     channelId: SbChannelId
   }

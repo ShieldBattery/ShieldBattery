@@ -1,3 +1,4 @@
+import { SbChannelId } from '../chat'
 import {
   EncodedMatchupString,
   GameDurationFilter,
@@ -131,6 +132,17 @@ export interface GetUserByNameResponse {
 
 /** The most users a name search returns. */
 export const SEARCH_USERS_LIMIT = 10
+
+/** The query of `GET /users/search`. */
+export interface SearchUsersRequest {
+  /** The start of the names to find. */
+  q: string
+  /**
+   * Narrows the search to the members of this channel. The requester has to be a member of it (or
+   * a server moderator).
+   */
+  channelId?: SbChannelId
+}
 
 export interface SearchUsersResponse {
   /** Users whose name starts with the searched text, shortest names first. */

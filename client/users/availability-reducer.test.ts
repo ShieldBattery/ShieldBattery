@@ -47,7 +47,11 @@ describe('users/availability-reducer', () => {
     })
     state = reducer(state, {
       type: '@chat/updateUserActive',
-      payload: { action: 'userActive2', userId: USER_A },
+      payload: {
+        action: 'userActive2',
+        userId: USER_A,
+        user: { id: USER_A, name: 'userA', created: 0 },
+      },
       meta: { channelId: CHANNEL_ID },
     })
 

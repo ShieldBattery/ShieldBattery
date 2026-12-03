@@ -7,6 +7,7 @@ import {
   SbChannelId,
   ServerChatMessageType,
 } from '../../common/chat'
+import { SbUser } from '../../common/users/sb-user'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { useHasAnyPermission } from '../admin/admin-permissions'
 import { useSelfUser } from '../auth/auth-utils'
@@ -14,7 +15,7 @@ import { useWindowFocus } from '../dom/window-focus'
 import logger from '../logging/logger'
 import { Chat } from '../messaging/chat'
 import { anchorNeedsFetch, chatViewAnchorStore } from '../messaging/chat-view-anchor'
-import { ChannelCommandContext } from '../messaging/commands/command-context'
+import { ChannelCommandContext, CommandUserEntry } from '../messaging/commands/command-context'
 import { flushLastRead } from '../messaging/last-read'
 import { MAX_MENTIONED_USERS } from '../messaging/mention-provider'
 import { MESSAGE_LINK_PARAM } from '../messaging/message-link'
@@ -56,6 +57,7 @@ import { useChannelActivity } from './channel-activity'
 import { ChannelContext } from './channel-context'
 import { CHANNEL_HEADER_HEIGHT, ChannelHeader } from './channel-header'
 import { ConnectedChannelInfoCard, PrivateChannelNotice } from './channel-info-card'
+import { useChannelMemberSearch } from './channel-member-search'
 import { ChannelMessageMenu, ChannelUserMenu } from './channel-menu-items'
 import { MessageRoleBadge } from './channel-role-badge'
 import { ConnectedChannelSettings } from './channel-settings/channel-settings'
@@ -68,6 +70,7 @@ import {
   NewChannelOwnerMessage,
   SelfJoinChannelMessage,
 } from './chat-message-layout'
+import { countOnlineOnlyOfflineMembers } from './chat-reducer'
 
 const MESSAGES_LIMIT = 50
 
@@ -263,18 +266,33 @@ export function ConnectedChatChannel({
     return onlineUsers.concat(offlineUsers)
   }, [sortedActiveUserEntries, sortedOfflineUserEntries])
 
+  // An online-only list holds none of the channel's offline members, so anything that needs them
+  // asks the server through this instead.
+  const onlineOnly = channelUsers?.userListOnlineOnly ?? false
+  const memberSearch = useChannelMemberSearch(channelId)
+
   const baseMentionableUsers = useMemo(() => {
+    // A recent chatter who isn't around is offline if they're still a member. An online-only list
+    // can't tell whether they are, so it offers them on the strength of their recent message.
+    const isOfflineMember = (id: SbUserId) =>
+      onlineOnly ? !channelUsers?.active.has(id) : !!channelUsers?.offline.has(id)
     const onlineRecentChatters = sortedRecentChattersEntries
       .filter(([id]) => channelUsers?.active.has(id))
       .filter(([_, username]) => username !== undefined)
       .map(([id, username]) => ({ id, name: username!, online: true }))
     const offlineRecentChatters = sortedRecentChattersEntries
-      .filter(([id]) => channelUsers?.offline.has(id))
+      .filter(([id]) => isOfflineMember(id))
       .filter(([_, username]) => username !== undefined)
       .map(([id, username]) => ({ id, name: username!, online: false }))
 
     return onlineRecentChatters.concat(offlineRecentChatters)
-  }, [channelUsers?.active, channelUsers?.offline, sortedRecentChattersEntries])
+  }, [onlineOnly, channelUsers?.active, channelUsers?.offline, sortedRecentChattersEntries])
+
+  const toCommandUserEntry = (user: SbUser): CommandUserEntry => ({
+    id: user.id,
+    name: user.name,
+    online: !!channelUsers?.active.has(user.id),
+  })
 
   // Mirrors when the member list offers an enabled Kick or Ban action: the channel owner and server
   // moderators can always use them, and everyone else needs the matching channel permission.
@@ -286,6 +304,16 @@ export function ConnectedChatChannel({
         channelId,
         selfUserId: selfUser.id,
         members: mentionableUsers,
+        memberLookup: onlineOnly
+          ? {
+              search: query =>
+                memberSearch.search(query).then(users => users.map(toCommandUserEntry)),
+              findByName: name =>
+                memberSearch
+                  .findByName(name)
+                  .then(user => (user ? toCommandUserEntry(user) : undefined)),
+            }
+          : undefined,
         canKick:
           canModerateChannel || !!(selfPermissions?.editPermissions || selfPermissions?.kick),
         canBan: canModerateChannel || !!(selfPermissions?.editPermissions || selfPermissions?.ban),
@@ -598,6 +626,7 @@ export function ConnectedChatChannel({
               storageKey: viewStateKey,
               mentionableUsers,
               baseMentionableUsers,
+              searchMentionableUsers: onlineOnly ? memberSearch.search : undefined,
             }}
             commandContext={commandContext}
             linkedMessageId={linkedMessageId || undefined}
@@ -637,6 +666,15 @@ export function ConnectedChatChannel({
                 offline={sortedOfflineUserIds}
                 loadError={channelUsers?.userListError ?? false}
                 onRetryLoad={onRetryUserList}
+                offlineCount={
+                  onlineOnly && channelUsers
+                    ? countOnlineOnlyOfflineMembers(
+                        channelUsers.active,
+                        detailedChannelInfo?.userCount,
+                      )
+                    : undefined
+                }
+                searchOfflineMembers={onlineOnly ? memberSearch.searchFilter : undefined}
               />
             }
             UserMenu={ChannelUserMenu}

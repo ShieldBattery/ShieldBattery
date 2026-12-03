@@ -1,12 +1,14 @@
 import { TFunction } from 'i18next'
 import * as React from 'react'
 import { Trans } from 'react-i18next'
+import { assertUnreachable } from '../../../../common/assert-unreachable'
 import { SbUserId } from '../../../../common/users/sb-user-id'
 import { openDialog } from '../../../dialogs/action-creators'
 import { DialogType } from '../../../dialogs/dialog-type'
 import { TransInterpolation } from '../../../i18n/i18next'
 import { ChannelCommandContext } from '../command-context'
-import { defineCommand } from '../command-schema'
+import { userLookupFailedLine } from '../command-lines'
+import { CommandInvocation, defineCommand } from '../command-schema'
 import { LocalStrong } from '../local-strong'
 
 type MemberLookup =
@@ -54,6 +56,57 @@ function ambiguousMemberLine(name: string, t: TFunction): React.ReactNode {
   )
 }
 
+/**
+ * Hands `onFound` the member of the channel `typedName` names, or answers with why there is none.
+ * The members the client holds are checked first; a channel the client doesn't hold every member of
+ * then asks the server for the name, so an offline member of a large channel can be named too.
+ */
+function resolveMember(
+  context: ChannelCommandContext,
+  typedName: string,
+  { t, emit }: Pick<CommandInvocation, 't' | 'emit'>,
+  selfLine: () => React.ReactNode,
+  onFound: (userId: SbUserId) => void,
+): void {
+  const answer = (found: MemberLookup) => {
+    switch (found.kind) {
+      case 'none':
+        emit({ kind: 'error', content: noSuchMemberLine(typedName, t) })
+        return
+      case 'ambiguous':
+        emit({ kind: 'error', content: ambiguousMemberLine(typedName, t) })
+        return
+      case 'self':
+        emit({ kind: 'error', content: selfLine() })
+        return
+      case 'found':
+        onFound(found.userId)
+        return
+      default:
+        assertUnreachable(found)
+    }
+  }
+
+  const found = findMember(context, typedName)
+  if (found.kind !== 'none' || !context.memberLookup) {
+    answer(found)
+    return
+  }
+
+  context.memberLookup.findByName(typedName).then(
+    member => {
+      if (!member) {
+        answer({ kind: 'none' })
+      } else if (member.id === context.selfUserId) {
+        answer({ kind: 'self' })
+      } else {
+        answer({ kind: 'found', userId: member.id })
+      }
+    },
+    (err: Error) => emit({ kind: 'error', content: userLookupFailedLine(typedName, err, t) }),
+  )
+}
+
 export const kickCommand = defineCommand({
   name: 'kick',
   description: t => t('chat.commands.kick.description', 'Kicks a user out of this channel.'),
@@ -69,8 +122,8 @@ export const kickCommand = defineCommand({
   // The kick dialog collects no reason of its own, so one typed here is read and dropped. Both
   // moderation commands take the same shape so that neither needs to be retyped as the other.
   args: [
-    // `findMember` resolves the name against the channel's members and nothing else, so the rows
-    // the palette offers are the only names this argument goes anywhere with.
+    // `resolveMember` resolves the name against the channel's members and nothing else, so the
+    // members the palette can offer are the only names this argument goes anywhere with.
     { kind: 'user', name: 'user', exhaustive: true },
     { kind: 'rest', name: 'reason', optional: true },
   ],
@@ -80,29 +133,19 @@ export const kickCommand = defineCommand({
       return
     }
 
-    const found = findMember(context, args.user)
-    switch (found.kind) {
-      case 'none':
-        emit({ kind: 'error', content: noSuchMemberLine(args.user, t) })
-        return
-      case 'ambiguous':
-        emit({ kind: 'error', content: ambiguousMemberLine(args.user, t) })
-        return
-      case 'self':
-        emit({
-          kind: 'error',
-          content: t('chat.commands.kick.noSelfKick', "You can't kick yourself."),
-        })
-        return
-      case 'found':
-        break
-    }
-
-    dispatch(
-      openDialog({
-        type: DialogType.ChannelKickUserConfirmation,
-        initData: { channelId: context.channelId, userId: found.userId },
-      }),
+    resolveMember(
+      context,
+      args.user,
+      { t, emit },
+      () => t('chat.commands.kick.noSelfKick', "You can't kick yourself."),
+      userId => {
+        dispatch(
+          openDialog({
+            type: DialogType.ChannelKickUserConfirmation,
+            initData: { channelId: context.channelId, userId },
+          }),
+        )
+      },
     )
   },
 })
@@ -120,8 +163,8 @@ export const banCommand = defineCommand({
         )
       : undefined,
   args: [
-    // `findMember` resolves the name against the channel's members and nothing else, so the rows
-    // the palette offers are the only names this argument goes anywhere with.
+    // `resolveMember` resolves the name against the channel's members and nothing else, so the
+    // members the palette can offer are the only names this argument goes anywhere with.
     { kind: 'user', name: 'user', exhaustive: true },
     { kind: 'rest', name: 'reason', optional: true },
   ],
@@ -131,31 +174,21 @@ export const banCommand = defineCommand({
       return
     }
 
-    const found = findMember(context, args.user)
-    switch (found.kind) {
-      case 'none':
-        emit({ kind: 'error', content: noSuchMemberLine(args.user, t) })
-        return
-      case 'ambiguous':
-        emit({ kind: 'error', content: ambiguousMemberLine(args.user, t) })
-        return
-      case 'self':
-        emit({
-          kind: 'error',
-          content: t('chat.commands.ban.noSelfBan', "You can't ban yourself."),
-        })
-        return
-      case 'found':
-        break
-    }
-
-    // A typed reason fills the dialog's reason field in, which the user can still edit before the
-    // ban goes through.
-    dispatch(
-      openDialog({
-        type: DialogType.ChannelBanUser,
-        initData: { channelId: context.channelId, userId: found.userId, banReason: args.reason },
-      }),
+    resolveMember(
+      context,
+      args.user,
+      { t, emit },
+      () => t('chat.commands.ban.noSelfBan', "You can't ban yourself."),
+      userId => {
+        // A typed reason fills the dialog's reason field in, which the user can still edit before
+        // the ban goes through.
+        dispatch(
+          openDialog({
+            type: DialogType.ChannelBanUser,
+            initData: { channelId: context.channelId, userId, banReason: args.reason },
+          }),
+        )
+      },
     )
   },
 })

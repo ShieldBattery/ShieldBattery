@@ -126,6 +126,9 @@ function makeState(
     historyError?: HistoryLoadError
     newerError?: boolean
     userListError?: boolean
+    userListOnlineOnly?: boolean
+    activeUsers?: SbUserId[]
+    offlineUsers?: SbUserId[]
   } = {},
 ): Immutable<ChatState> {
   const state: ChatState = {
@@ -138,11 +141,12 @@ function makeState(
       [
         CHANNEL_ID,
         {
-          active: new Set<SbUserId>(),
-          offline: new Set<SbUserId>(),
+          active: new Set<SbUserId>(overrides.activeUsers),
+          offline: new Set<SbUserId>(overrides.offlineUsers),
           hasLoadedUserList: false,
           loadingUserList: false,
           userListError: overrides.userListError ?? false,
+          userListOnlineOnly: overrides.userListOnlineOnly ?? false,
         },
       ],
     ]),
@@ -3326,13 +3330,46 @@ describe('client/chat/chat-reducer', () => {
       }
     }
 
-    function retrieveUserListAction(payload: SbUser[] = []): ChatActions {
+    function retrieveUserListAction(users: SbUser[] = [], onlineOnly = false): ChatActions {
       return {
         type: '@chat/retrieveUserList',
-        payload,
+        payload: { users, onlineOnly },
         meta: { channelId: CHANNEL_ID },
       }
     }
+
+    function user(id: SbUserId): SbUser {
+      return { id, name: `user${id}`, created: 0 }
+    }
+
+    const OTHER_ID = makeSbUserId(3)
+
+    test('a full list puts the members who are not active in the offline set', () => {
+      const state = makeState({ activeUsers: [SELF_ID] })
+
+      const result = chatReducer(
+        state,
+        retrieveUserListAction([user(SELF_ID), user(USER_ID), user(OTHER_ID)]),
+      )
+
+      const users = result.idToUsers.get(CHANNEL_ID)
+      expect(users?.userListOnlineOnly).toBe(false)
+      expect(Array.from(users?.offline ?? [])).toEqual([USER_ID, OTHER_ID])
+    })
+
+    test('an online-only list leaves the offline set empty', () => {
+      const state = makeState({ activeUsers: [SELF_ID, USER_ID], offlineUsers: [OTHER_ID] })
+
+      const result = chatReducer(
+        state,
+        retrieveUserListAction([user(SELF_ID), user(USER_ID)], true),
+      )
+
+      const users = result.idToUsers.get(CHANNEL_ID)
+      expect(users?.userListOnlineOnly).toBe(true)
+      expect(users?.offline.size).toBe(0)
+      expect(Array.from(users?.active ?? [])).toEqual([SELF_ID, USER_ID])
+    })
 
     test('a failure clears both the loading and loaded flags so the list can be requested again', () => {
       const loading = chatReducer(makeState(), retrieveUserListBeginAction())
@@ -3359,6 +3396,36 @@ describe('client/chat/chat-reducer', () => {
       const result = chatReducer(state, retrieveUserListBeginAction())
 
       expect(result.idToUsers.get(CHANNEL_ID)?.userListError).toBe(false)
+    })
+  })
+
+  describe('@chat/updateUserOffline', () => {
+    function userOfflineAction(): ChatActions {
+      return {
+        type: '@chat/updateUserOffline',
+        payload: { action: 'userOffline2', userId: USER_ID },
+        meta: { channelId: CHANNEL_ID },
+      }
+    }
+
+    test('moves the user from the active set to the offline set', () => {
+      const state = makeState({ activeUsers: [SELF_ID, USER_ID] })
+
+      const result = chatReducer(state, userOfflineAction())
+
+      const users = result.idToUsers.get(CHANNEL_ID)
+      expect(users?.active.has(USER_ID)).toBe(false)
+      expect(users?.offline.has(USER_ID)).toBe(true)
+    })
+
+    test('only takes the user out of the active set when the list is online-only', () => {
+      const state = makeState({ activeUsers: [SELF_ID, USER_ID], userListOnlineOnly: true })
+
+      const result = chatReducer(state, userOfflineAction())
+
+      const users = result.idToUsers.get(CHANNEL_ID)
+      expect(users?.active.has(USER_ID)).toBe(false)
+      expect(users?.offline.size).toBe(0)
     })
   })
 

@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { makeSbUserId } from '../../common/users/sb-user-id'
 import { createMentionProvider, MAX_MENTIONED_USERS, MentionableUser } from './mention-provider'
 import { TypeaheadSuggestion } from './typeahead'
@@ -83,5 +83,44 @@ describe('messaging/mention-provider', () => {
     const base = makeUsers(['zzz', 'IMTT1'], [])
 
     expect(suggestedNames(crowdedUsers, '@', base)).toEqual(['zzz', 'IMTT1'])
+  })
+
+  describe('with a search', () => {
+    const searched = [
+      { id: makeSbUserId(100), name: 'bob' },
+      { id: makeSbUserId(101), name: 'bobcat' },
+    ]
+
+    test('first offers the known users, then refines with the searched ones as offline', async () => {
+      const users = makeUsers(['bobby', 'xbob'], [])
+      // The search also finds a known user, who keeps the presence the known list gives them.
+      const search = vi.fn(async () => [...searched, { id: users[0].id, name: 'bobby' }])
+      const match = createMentionProvider(users, undefined, search).match('@Bob')
+
+      expect(search).toHaveBeenCalledWith('bob')
+      expect((match!.suggestions as ReadonlyArray<TypeaheadSuggestion>).map(s => s.text)).toEqual([
+        'bobby',
+        'xbob',
+      ])
+
+      const refined = await match!.refined!
+      // The offline exact match leads; the rest keep online ahead of offline.
+      expect(refined.map(s => s.text)).toEqual(['bob', 'bobby', 'xbob', 'bobcat'])
+      expect(refined.map(s => s.visual)).toEqual([
+        { kind: 'user', userId: makeSbUserId(100), online: false },
+        { kind: 'user', userId: users[0].id, online: true },
+        { kind: 'user', userId: users[1].id, online: true },
+        { kind: 'user', userId: makeSbUserId(101), online: false },
+      ])
+    })
+
+    test('a bare @ searches for nothing', () => {
+      const search = vi.fn(async () => searched)
+      const base = makeUsers(['zzz'], [])
+
+      expect(createMentionProvider(crowdedUsers, base, search).match('@')?.refined).toBeUndefined()
+      expect(createMentionProvider(crowdedUsers, [], search).match('@')).toBeUndefined()
+      expect(search).not.toHaveBeenCalled()
+    })
   })
 })

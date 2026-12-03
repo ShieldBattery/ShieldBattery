@@ -94,6 +94,7 @@ import {
   RequestPasswordResetRequest,
   ResetPasswordRequest,
   SEARCH_USERS_LIMIT,
+  SearchUsersRequest,
   SearchUsersResponse,
   toBanHistoryEntryJson,
   toUserIpInfoJson,
@@ -102,6 +103,7 @@ import {
   UserErrorCode,
   UsernameAvailableResponse,
 } from '../../../common/users/user-network'
+import { getUserChannelEntryForUser } from '../chat/chat-models'
 import ChatService from '../chat/chat-service'
 import { UNIQUE_VIOLATION } from '../db/pg-error-codes'
 import transact from '../db/transaction'
@@ -138,6 +140,7 @@ import throttleMiddleware, {
   throttleByUserOrIp,
 } from '../throttle/middleware'
 import { Clock } from '../time/clock'
+import { joiSerialId } from '../validation/joi-serial-id'
 import { validateRequest } from '../validation/joi-validator'
 import { TypedPublisher } from '../websockets/typed-publisher'
 import { BanEnacter } from './ban-enacter'
@@ -698,18 +701,29 @@ export class UserApi {
 
   /**
    * Finds users whose name starts with the given text, matching without regard to case. Meant for
-   * completing a name as it's typed, so it answers with a short list rather than paging.
+   * completing a name as it's typed, so it answers with a short list rather than paging. With a
+   * `channelId`, only members of that channel are found, and only a member of it or a server
+   * moderator may ask.
    */
   @httpGet('/search')
   @httpBefore(ensureLoggedIn, throttleMiddleware(userSearchThrottle, throttleByUser))
   async searchUsers(ctx: RouterContext): Promise<SearchUsersResponse> {
     const { query } = validateRequest(ctx, {
-      query: Joi.object<{ q: string }>({
+      query: Joi.object<SearchUsersRequest>({
         q: Joi.string().trim().min(1).max(USERNAME_MAXLENGTH).required(),
+        channelId: joiSerialId(),
       }).required(),
     })
 
-    return { users: await findUsersByNamePrefix(query.q, SEARCH_USERS_LIMIT) }
+    if (
+      query.channelId !== undefined &&
+      !ctx.session?.permissions.moderateChatChannels &&
+      !(await getUserChannelEntryForUser(ctx.session!.user.id, query.channelId))
+    ) {
+      throw new UserApiError(UserErrorCode.NotFound, 'channel not found')
+    }
+
+    return { users: await findUsersByNamePrefix(query.q, SEARCH_USERS_LIMIT, query.channelId) }
   }
 
   /**

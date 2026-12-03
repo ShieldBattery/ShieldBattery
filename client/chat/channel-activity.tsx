@@ -1,5 +1,5 @@
 import { ResultOf } from '@graphql-typed-document-node/core'
-import { useContext } from 'react'
+import { useContext, useEffect, useEffectEvent, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
@@ -15,17 +15,20 @@ import { getGameResultsUrl } from '../games/action-creators'
 import { graphql } from '../gql'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { RaceIcon } from '../lobbies/race-icon'
+import logger from '../logging/logger'
 import { UploadedMapImage } from '../maps/map-image'
 import { buttonReset } from '../material/button-reset'
 import { EllipsizedText } from '../material/ellipsized-text'
 import { LinkButton } from '../material/link-button'
 import { ChatContext } from '../messaging/chat-context'
 import { useMentionFilterClick } from '../messaging/mention-hooks'
-import { useAppSelector } from '../redux-hooks'
+import { describeFetchError } from '../network/fetch-errors'
+import { useAppDispatch, useAppSelector } from '../redux-hooks'
 import { bodySmall, labelMedium, singleLine, titleSmall } from '../styles/typography'
 import { useStreamUptime } from '../twitch/live-indicators'
 import { LIVE_STREAMS_POLL_INTERVAL_MS, useQueryPolling } from '../twitch/live-state'
 import { ConnectedUsername } from '../users/connected-username'
+import { getChannelMembership } from './action-creators'
 import { UsersState } from './chat-reducer'
 
 /**
@@ -112,12 +115,18 @@ export interface GameActivityEntry {
   map: ChannelActivityData['liveGames'][number]['map']
 }
 
-/** The channel's members: anyone in its active or offline set counts. */
+/** The channel's members the client holds: anyone in its active or offline set counts. */
 type ChannelMembers = ReadonlyDeep<Pick<UsersState, 'active' | 'offline'>>
 
-function isMember(users: ChannelMembers, userId: SbUserId): boolean {
-  return users.active.has(userId) || users.offline.has(userId)
+function isMember(
+  users: ChannelMembers,
+  confirmedMembers: ReadonlySet<SbUserId>,
+  userId: SbUserId,
+): boolean {
+  return users.active.has(userId) || users.offline.has(userId) || confirmedMembers.has(userId)
 }
+
+const NO_CONFIRMED_MEMBERS: ReadonlySet<SbUserId> = new Set()
 
 export interface ChannelActivity {
   streams: ReadonlyArray<LiveStreamItem>
@@ -140,6 +149,11 @@ export function deriveActivityEntries(
   data: ChannelActivityFeeds,
   users: ChannelMembers,
   selfUserId: SbUserId | undefined,
+  /**
+   * Players the server has confirmed are members, for a channel whose user list leaves its offline
+   * members out.
+   */
+  confirmedMembers: ReadonlySet<SbUserId> = NO_CONFIRMED_MEMBERS,
 ): ChannelActivity {
   const streams: LiveStreamItem[] = []
   for (const stream of data.liveStreams ?? []) {
@@ -162,7 +176,9 @@ export function deriveActivityEntries(
     if (players.some(p => p.userId === selfUserId)) {
       continue
     }
-    const members = players.filter(p => isMember(users, p.userId)).map(p => p.userId)
+    const members = players
+      .filter(p => isMember(users, confirmedMembers, p.userId))
+      .map(p => p.userId)
     if (!members.length) {
       continue
     }
@@ -181,11 +197,54 @@ export function deriveActivityEntries(
 }
 
 /**
+ * The players of the feed's matchmaking games whose membership in the channel neither the channel's
+ * active set nor an earlier answer settles, for a channel whose user list leaves its offline members
+ * out. Players of games the viewer is in aren't asked about, since those games are never listed.
+ */
+export function getUnsettledPlayerIds(
+  data: ChannelActivityFeeds,
+  users: ChannelMembers,
+  answered: ReadonlyMap<SbUserId, boolean>,
+  selfUserId: SbUserId | undefined,
+): SbUserId[] {
+  const unsettled = new Set<SbUserId>()
+  for (const game of data.liveGames ?? []) {
+    if (game.config.__typename !== 'GameConfigDataMatchmaking') {
+      continue
+    }
+    const playerIds = game.config.teams.flatMap(team =>
+      team.flatMap(p => (p.user ? [p.user.id] : [])),
+    )
+    if (selfUserId !== undefined && playerIds.includes(selfUserId)) {
+      continue
+    }
+    for (const id of playerIds) {
+      if (!users.active.has(id) && !users.offline.has(id) && !answered.has(id)) {
+        unsettled.add(id)
+      }
+    }
+  }
+
+  return Array.from(unsettled).sort((a, b) => a - b)
+}
+
+/** The server's answers about who is a member of one channel. */
+interface MembershipAnswers {
+  channelId: SbChannelId
+  answers: ReadonlyMap<SbUserId, boolean>
+}
+
+const NO_ANSWERS: ReadonlyMap<SbUserId, boolean> = new Map()
+
+/**
  * What a channel's members are streaming and playing right now, from the public live feeds
  * intersected with the channel's member sets. Polls on the same cadence as the home page's live
- * sections while mounted.
+ * sections while mounted. A channel whose user list is online-only asks the server which of the
+ * players it can't place are members, once per player while the channel is shown; a check that
+ * fails is asked again when the feed next updates.
  */
 export function useChannelActivity(channelId: SbChannelId): ChannelActivity {
+  const dispatch = useAppDispatch()
   const selfUserId = useSelfUser()?.id
   const channelUsers = useAppSelector(s => s.chat.idToUsers.get(channelId))
   const [{ data }, reexecuteQuery] = useQuery({
@@ -196,7 +255,60 @@ export function useChannelActivity(channelId: SbChannelId): ChannelActivity {
   })
   useQueryPolling(reexecuteQuery, LIVE_STREAMS_POLL_INTERVAL_MS)
 
-  return data && channelUsers ? deriveActivityEntries(data, channelUsers, selfUserId) : NO_ACTIVITY
+  const [membership, setMembership] = useState<MembershipAnswers>()
+  const answers = membership?.channelId === channelId ? membership.answers : NO_ANSWERS
+
+  const unsettledIds =
+    data && channelUsers?.userListOnlineOnly
+      ? getUnsettledPlayerIds(data, channelUsers, answers, selfUserId)
+      : []
+  const unsettledKey = unsettledIds.join(',')
+
+  const onCheckMembership = useEffectEvent((signal: AbortSignal) => {
+    const asked = unsettledIds
+    dispatch(
+      getChannelMembership(channelId, asked, {
+        signal,
+        onSuccess: memberIds => {
+          const members = new Set(memberIds)
+          setMembership(prev => {
+            const updated = new Map(prev?.channelId === channelId ? prev.answers : NO_ANSWERS)
+            for (const id of asked) {
+              updated.set(id, members.has(id))
+            }
+            return { channelId, answers: updated }
+          })
+        },
+        onError: err => {
+          logger.error(
+            `Error checking channel membership for channel ${channelId}: ${describeFetchError(err)}`,
+          )
+        },
+      }),
+    )
+  })
+
+  useEffect(() => {
+    if (!unsettledKey) {
+      return undefined
+    }
+    const abortController = new AbortController()
+    onCheckMembership(abortController.signal)
+    return () => abortController.abort()
+    // The feed's data is a dependency so that a failed check is retried when the feed next updates.
+  }, [channelId, unsettledKey, data])
+
+  if (!data || !channelUsers) {
+    return NO_ACTIVITY
+  }
+
+  const confirmedMembers = new Set<SbUserId>()
+  for (const [id, isMember] of answers) {
+    if (isMember) {
+      confirmedMembers.add(id)
+    }
+  }
+  return deriveActivityEntries(data, channelUsers, selfUserId, confirmedMembers)
 }
 
 const GameRoot = styled.div`
