@@ -522,6 +522,12 @@ export class UserApi {
     ) {
       throw new UserApiError(UserErrorCode.AccountBanned, 'This account has been banned')
     }
+    // A client can sign up while it still holds another account's session. The new account's
+    // session replaces it, as logging in does, but only once the account exists so that a refused
+    // signup leaves the client logged in.
+    if (ctx.session) {
+      await ctx.deleteSession()
+    }
     await ctx.beginSession(createdUser.user.id, false, 'app')
 
     // No need to wait for this, if it fails they can just re-send the email later

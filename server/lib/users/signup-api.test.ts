@@ -325,3 +325,31 @@ test('a completed retry repairs post-commit restriction failure before opening a
   await retry
   expect(ctx.beginSession).toHaveBeenCalledOnce()
 })
+
+function holdOtherSession() {
+  ctx.session = { user: { id: makeSbUserId(7) }, permissions: {} }
+  ctx.deleteSession = vi.fn(async () => {
+    ctx.session = undefined
+  })
+  ctx.beginSession = vi.fn(async () => {
+    if (ctx.session) throw new Error('tried to start a new session with an existing session')
+    ctx.session = { user, permissions: {} }
+  })
+}
+
+test("a signup from a client holding another account's session replaces that session", async () => {
+  holdOtherSession()
+  await expect(api.createUser(ctx)).resolves.toMatchObject({ user: { id: userId } })
+  expect(ctx.deleteSession).toHaveBeenCalledOnce()
+  expect(ctx.beginSession).toHaveBeenCalledWith(userId, false, 'app')
+})
+
+test('a refused signup keeps the session the client was holding', async () => {
+  holdOtherSession()
+  asMockedFunction(isEmailBanned).mockResolvedValue(true)
+  await expect(convertUserApiErrors(ctx, () => api.createUser(ctx))).rejects.toMatchObject({
+    payload: { code: UserErrorCode.EmailBanned },
+  })
+  expect(ctx.deleteSession).not.toHaveBeenCalled()
+  expect(ctx.beginSession).not.toHaveBeenCalled()
+})
