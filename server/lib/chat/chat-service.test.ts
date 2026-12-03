@@ -43,6 +43,7 @@ import { AvailabilityService } from '../users/availability-service'
 import { MIN_IDENTIFIER_MATCHES } from '../users/client-ids'
 import { RestrictionService } from '../users/restriction-service'
 import { FakeAvailabilityService } from '../users/testing/availability-service'
+import { findUserById } from '../users/user-model'
 import { RequestSessionLookup } from '../websockets/session-lookup'
 import { UserSocketsManager } from '../websockets/socket-groups'
 import {
@@ -599,6 +600,27 @@ describe('chat/chat-service', () => {
         client3,
         getChatSelfPath(user3.id),
         undefined,
+      )
+    })
+
+    test('subscribes a user whose record fails to load without announcing them', async () => {
+      asMockedFunction(getChannelsForUser).mockResolvedValue([
+        { ...user1TestChannelEntry, userId: user3.id },
+      ])
+      asMockedFunction(findUserById).mockRejectedValueOnce(new Error('lookup failed'))
+
+      const client3 = connector.connectClient(user3, 'USER3_CLIENT_ID')
+      await new Promise(resolve => setTimeout(resolve, 20))
+      asMockedFunction(getChannelsForUser).mockResolvedValue([])
+
+      expect(nydus.subscribeClient).toHaveBeenCalledWith(client3, getChannelPath(testChannel.id), {
+        action: 'initActiveUsers',
+        activeUserIds: [user3.id],
+        availabilities: [],
+      })
+      expect(nydus.publish).not.toHaveBeenCalledWith(
+        getChannelPath(testChannel.id),
+        expect.objectContaining({ action: 'userActive2' }),
       )
     })
 

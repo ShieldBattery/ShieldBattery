@@ -2517,7 +2517,12 @@ export default class ChatService {
 
     const [userChannels, user] = await Promise.all([
       getChannelsForUser(userSockets.userId),
-      findUserById(userSockets.userId),
+      // Only the announcement to the user's channels needs this, so failing to load it doesn't keep
+      // the user from being subscribed to them.
+      findUserById(userSockets.userId).catch((err: unknown) => {
+        logger.error({ err, userId: userSockets.userId }, 'error loading the connecting user')
+        return undefined
+      }),
     ])
     if (!userSockets.sockets.size) {
       // The user disconnected while we were waiting for their channel list
