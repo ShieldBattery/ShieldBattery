@@ -20,6 +20,9 @@
 //! long move with counts to match came from the device named, however implausible the motion; a
 //! second device handle is a second pointing device; and a device of 0 is input another program
 //! injected.
+//!
+//! A jump the way both reports around it moved, from the same device, is the mouse's own motion
+//! that the game got no reports for in between. Those are only counted, apart from the jumps.
 
 use std::cell::RefCell;
 use std::fmt::Write as _;
@@ -38,6 +41,9 @@ const JUMP_PIXELS: u32 = 64;
 /// How many times further than the pointer speed alone would take it the cursor may go before the
 /// report's motion no longer explains it. Covers pointer acceleration with room to spare.
 const ACCELERATION_ALLOWANCE: f32 = 8.0;
+/// The smallest cosine of the angle between a jump and the motion of the two reports around it at
+/// which the jump goes the way they moved: about 20 degrees.
+const ALONG_MOTION_COSINE: f32 = 0.94;
 /// How many jumps are logged one by one; the rest are only counted.
 const LOGGED_JUMPS: u32 = 8;
 /// How many devices are counted separately.
@@ -115,6 +121,8 @@ struct Reports {
     devices: [Option<Device>; TRACKED_DEVICES],
     from_other_devices: u32,
     jumps: u32,
+    /// Jumps the way both reports around them moved: motion the game got no reports for.
+    motion_without_reports: u32,
     longest: [Option<Move>; LONGEST_MOVES],
 }
 
@@ -127,12 +135,14 @@ impl Reports {
             devices: [None; TRACKED_DEVICES],
             from_other_devices: 0,
             jumps: 0,
+            motion_without_reports: 0,
             longest: [None; LONGEST_MOVES],
         }
     }
 
     /// Takes in the next report removed. Gives the jump the cursor made since the one before it,
-    /// if it went further than `pixels_per_count` times that report's counts.
+    /// if it went further than `pixels_per_count` times that report's counts, and not the way
+    /// both reports moved.
     fn add(&mut self, report: Report, pixels_per_count: f32) -> Option<Jump> {
         self.count += 1;
         self.count_device(&report);
@@ -158,6 +168,13 @@ impl Reports {
             && (beyond_motion(pixels.0, earlier.counts.0, pixels_per_count)
                 || beyond_motion(pixels.1, earlier.counts.1, pixels_per_count));
         if !jumped {
+            return None;
+        }
+        if !report.absolute
+            && report.device == earlier.device
+            && along_motion(pixels, earlier.counts, report.counts)
+        {
+            self.motion_without_reports += 1;
             return None;
         }
         self.jumps += 1;
@@ -231,6 +248,13 @@ impl Reports {
             let _ = write!(line, "; other devices: {} reports", self.from_other_devices);
         }
         let _ = write!(line, "; {} cursor jumps the mouse didn't make", self.jumps);
+        if self.motion_without_reports != 0 {
+            let _ = write!(
+                line,
+                "; {} stretches of motion the game got no reports for",
+                self.motion_without_reports
+            );
+        }
         for (index, made) in self.longest.iter().flatten().enumerate() {
             let lead = match index {
                 0 => "; longest moves on one report: ",
@@ -268,6 +292,21 @@ fn longer_axis(pixels: (i32, i32)) -> u32 {
 fn beyond_motion(pixels: i32, counts: i32, pixels_per_count: f32) -> bool {
     let pixels = pixels.unsigned_abs();
     pixels >= JUMP_PIXELS && pixels as f32 > counts.unsigned_abs() as f32 * pixels_per_count
+}
+
+/// Whether the cursor going `pixels` is within [`ALONG_MOTION_COSINE`] of the direction of
+/// `earlier` and `later` counts added together. Never for counts that add up to nothing.
+fn along_motion(pixels: (i32, i32), earlier: (i32, i32), later: (i32, i32)) -> bool {
+    let pixels = (pixels.0 as f32, pixels.1 as f32);
+    let motion = (
+        earlier.0 as f32 + later.0 as f32,
+        earlier.1 as f32 + later.1 as f32,
+    );
+    let dot = pixels.0 * motion.0 + pixels.1 * motion.1;
+    let pixels_squared = pixels.0 * pixels.0 + pixels.1 * pixels.1;
+    let motion_squared = motion.0 * motion.0 + motion.1 * motion.1;
+    dot > 0.0
+        && dot * dot >= ALONG_MOTION_COSINE * ALONG_MOTION_COSINE * pixels_squared * motion_squared
 }
 
 /// The most pixels the cursor goes per count of a relative report at a Windows pointer speed
@@ -526,21 +565,87 @@ mod tests {
     }
 
     /// A slow pointer speed makes the same counts explain less: 200 counts go 12 pixels at speed
-    /// 2, so the cursor going 500 isn't their doing, while at the default speed it could be.
+    /// 2, so the cursor going 500 isn't their doing, while at the default speed it could be. The
+    /// later report turns back, so the cursor didn't go the way the mouse moved either.
     #[test]
     fn the_pointer_speed_sets_how_far_counts_reach() {
         let slow = speed_scale(2) * ACCELERATION_ALLOWANCE;
         let mut reports = Reports::new();
         reports.add(report((100, 100), (200, 0)), slow);
-        assert!(reports.add(report((600, 100), (0, 0)), slow).is_some());
+        assert!(reports.add(report((600, 100), (-300, 0)), slow).is_some());
 
         let mut reports = Reports::new();
         reports.add(report((100, 100), (200, 0)), DEFAULT_SPEED);
         assert!(
             reports
-                .add(report((600, 100), (0, 0)), DEFAULT_SPEED)
+                .add(report((600, 100), (-300, 0)), DEFAULT_SPEED)
                 .is_none()
         );
+    }
+
+    /// Two reports `earlier` and `later` with the cursor `pixels` apart between them, and what
+    /// that adds up to.
+    fn pair(pixels: (i32, i32), earlier: (i32, i32), later: (i32, i32)) -> (Reports, Option<Jump>) {
+        let mut reports = Reports::new();
+        reports.add(report((1000, 1000), earlier), DEFAULT_SPEED);
+        let later = report((1000 + pixels.0, 1000 + pixels.1), later);
+        let jump = reports.add(later, DEFAULT_SPEED);
+        (reports, jump)
+    }
+
+    /// In fast motion, a jump the way both reports around it moved is motion between them that the
+    /// game got no reports for.
+    #[test]
+    fn a_jump_along_the_motion_is_counted_apart() {
+        let cases = [
+            ((-178, -138), (-11, -9), (-15, -11)),
+            ((105, 65), (8, 4), (9, 3)),
+            ((85, 33), (9, 3), (8, 3)),
+            ((-68, -13), (-3, 0), (-6, -1)),
+        ];
+        for (pixels, earlier, later) in cases {
+            let (reports, jump) = pair(pixels, earlier, later);
+            assert!(jump.is_none(), "{pixels:?} on {earlier:?} then {later:?}");
+            assert_eq!(reports.jumps, 0);
+            assert_eq!(reports.motion_without_reports, 1);
+        }
+    }
+
+    #[test]
+    fn a_jump_across_or_against_the_motion_is_still_a_jump() {
+        for pixels in [(0, 300), (-300, 0), (300, 300)] {
+            let (reports, jump) = pair(pixels, (10, 0), (10, 0));
+            assert!(jump.is_some(), "{pixels:?}");
+            assert_eq!(reports.jumps, 1);
+            assert_eq!(reports.motion_without_reports, 0);
+        }
+    }
+
+    #[test]
+    fn a_jump_between_reports_without_motion_is_still_a_jump() {
+        let (reports, jump) = pair((800, 600), (0, 0), (0, 0));
+        assert!(jump.is_some());
+        assert_eq!(reports.motion_without_reports, 0);
+    }
+
+    /// Only two relative reports from one device say which way that device moved.
+    #[test]
+    fn a_jump_along_the_motion_of_another_device_or_an_absolute_report_is_still_a_jump() {
+        let mut reports = Reports::new();
+        reports.add(report((1000, 1000), (8, 4)), DEFAULT_SPEED);
+        let later = Report {
+            device: 2,
+            ..report((1105, 1065), (9, 3))
+        };
+        assert!(reports.add(later, DEFAULT_SPEED).is_some());
+
+        let mut reports = Reports::new();
+        reports.add(report((1000, 1000), (8, 4)), DEFAULT_SPEED);
+        let later = Report {
+            absolute: true,
+            ..report((1105, 1065), (40000, 30000))
+        };
+        assert!(reports.add(later, DEFAULT_SPEED).is_some());
     }
 
     #[test]
@@ -650,7 +755,17 @@ mod tests {
         assert!(line.contains("2 reports in"), "{line}");
         assert!(line.contains("device 1: 2 reports"), "{line}");
         assert!(line.contains("0 cursor jumps"), "{line}");
+        assert!(!line.contains("stretches of motion"), "{line}");
         assert!(line.contains("(40, 0) px on (640, 0) counts"), "{line}");
+
+        reports.add(report((140, 30), (9, 3)), DEFAULT_SPEED);
+        let line = reports
+            .summary(|handle| format!("device {handle}"))
+            .expect("a summary");
+        assert!(
+            line.contains("; 1 stretches of motion the game got no reports for"),
+            "{line}"
+        );
     }
 
     #[test]
