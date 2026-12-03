@@ -206,6 +206,9 @@
       },
       "viewRules": "查看规则"
     },
+    "sessionRestore": {
+      "notice": "无法向服务器确认您保存的登录状态。我们会继续尝试，如果登录仍然有效，您将自动登录。"
+    },
     "signup": {
       "ageConfirmation": "我证明我已年满13岁",
       "alreadyHaveAccount": "已经有账号了？<1>登录</1>",

@@ -206,6 +206,9 @@
       },
       "viewRules": "규칙 보기"
     },
+    "sessionRestore": {
+      "notice": "저장된 로그인 정보를 서버에서 확인하지 못했습니다. 계속 시도하며, 정보가 아직 유효하면 자동으로 로그인됩니다."
+    },
     "signup": {
       "ageConfirmation": "본인은 만13세 이상임을 확인합니다",
       "alreadyHaveAccount": "이미 계정이 있으신가요? <1>로그인</1>",

@@ -206,6 +206,9 @@
       },
       "viewRules": "Ver reglas"
     },
+    "sessionRestore": {
+      "notice": "No pudimos confirmar con el servidor tu sesión guardada. Seguiremos intentándolo y, si sigue siendo válida, se iniciará sesión automáticamente."
+    },
     "signup": {
       "ageConfirmation": "Certifico que tengo 13 años o más",
       "alreadyHaveAccount": "¿Ya tienes una cuenta? <1>Inicia sesión</1>",
