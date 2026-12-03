@@ -261,6 +261,11 @@ pub fn set_breadcrumb_file(file: File) {
     BREADCRUMB_FILE.store(file.into_raw_handle() as usize, Ordering::Release);
 }
 
+/// Whether a crash is being handled in this process. The process ends once it has been.
+pub fn crash_in_progress() -> bool {
+    CRASHING_THREAD.load(Ordering::Acquire) != 0
+}
+
 /// Resolves dbghelp, the dump path and the events the dump thread waits on, so that neither the
 /// dump thread nor an in-thread dump has to load anything at crash time.
 ///
@@ -443,7 +448,7 @@ fn terminate_process(
 ) -> i32 {
     unsafe {
         if GetProcessId(process) == GetCurrentProcessId() {
-            if is_exception_exit_code(code) && CRASHING_THREAD.load(Ordering::Acquire) == 0 {
+            if is_exception_exit_code(code) && !crash_in_progress() {
                 crash_on_exception_exit("TerminateProcess", code);
             }
             crate::log_writer::flush(EXIT_LOG_FLUSH);
@@ -455,7 +460,7 @@ fn terminate_process(
 /// [`terminate_process`] for `ExitProcess`, which always ends this process.
 fn exit_process(code: u32, orig: unsafe extern "C" fn(u32)) {
     unsafe {
-        if is_exception_exit_code(code) && CRASHING_THREAD.load(Ordering::Acquire) == 0 {
+        if is_exception_exit_code(code) && !crash_in_progress() {
             crash_on_exception_exit("ExitProcess", code);
         }
         crate::log_writer::flush(EXIT_LOG_FLUSH);

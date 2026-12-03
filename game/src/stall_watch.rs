@@ -11,6 +11,9 @@
 //!
 //! The watch counts its looks rather than measuring time, so a system suspend or a debugger
 //! pausing the process never looks like a stall.
+//!
+//! A crash being handled ends the watch: the crashed thread then waits on the crash handler until
+//! the process ends, which says nothing about a stall.
 
 use std::fmt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -239,6 +242,9 @@ fn watch_loop() {
     let mut last_look = Instant::now();
     loop {
         std::thread::sleep(TICK);
+        if crate::crash_dump::crash_in_progress() {
+            return;
+        }
         let now = Instant::now();
         let since_last_look = now.duration_since(last_look);
         last_look = now;
