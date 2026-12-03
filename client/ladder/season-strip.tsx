@@ -1,0 +1,426 @@
+import { ReactNode } from 'react'
+import { Trans, useTranslation } from 'react-i18next'
+import styled from 'styled-components'
+import { MATCHMAKING_BONUS_FREEZE_PERIOD_MS } from '../../common/matchmaking'
+import { longTimestamp, shortMonthDay } from '../i18n/date-formats'
+import { useFormat } from '../i18n/locale-formats'
+import { MaterialIcon } from '../icons/material/material-icon'
+import { Tooltip } from '../material/tooltip'
+import { useCurrentMinuteMs } from '../react/date-hooks'
+import {
+  bodyMedium,
+  bodySmall,
+  labelMedium,
+  singleLine,
+  sofiaSansCondensed,
+  titleMedium,
+} from '../styles/typography'
+
+const HOUR_MS = 60 * 60 * 1000
+const DAY_MS = 24 * HOUR_MS
+const WEEK_MS = 7 * DAY_MS
+
+/** How long before a season's end the strip starts marking the season as being in its last stretch. */
+export const SEASON_FINAL_STRETCH_MS = 14 * DAY_MS
+
+/**
+ * The most weeks the bar draws as separate segments. Past this the segments get too narrow to read
+ * as weeks, so the bar is drawn as one continuous segment instead.
+ */
+export const MAX_WEEK_SEGMENTS = 26
+
+export enum SeasonPhase {
+  Regular = 'regular',
+  /** Within `SEASON_FINAL_STRETCH_MS` of the end, before the bonus pool freezes. */
+  FinalStretch = 'finalStretch',
+  /** Within `MATCHMAKING_BONUS_FREEZE_PERIOD_MS` of the end: the bonus pool no longer grows. */
+  FinalWeek = 'finalWeek',
+}
+
+export interface SeasonProgress {
+  /** The week `nowMs` falls in, starting at 1 and never above `totalWeeks`. */
+  week: number
+  /** The season's length in weeks, rounded up. */
+  totalWeeks: number
+  /** How far through the season `nowMs` is, from 0 to 1. */
+  progress: number
+  phase: SeasonPhase
+  /** Time left until the season ends, never below 0. */
+  remainingMs: number
+}
+
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value))
+}
+
+export function getSeasonProgress(startMs: number, endMs: number, nowMs: number): SeasonProgress {
+  const lengthMs = Math.max(1, endMs - startMs)
+  const elapsedMs = Math.max(0, nowMs - startMs)
+  const remainingMs = Math.max(0, endMs - nowMs)
+  const totalWeeks = Math.max(1, Math.ceil(lengthMs / WEEK_MS))
+
+  let phase = SeasonPhase.Regular
+  if (remainingMs <= MATCHMAKING_BONUS_FREEZE_PERIOD_MS) {
+    phase = SeasonPhase.FinalWeek
+  } else if (remainingMs <= SEASON_FINAL_STRETCH_MS) {
+    phase = SeasonPhase.FinalStretch
+  }
+
+  return {
+    week: Math.min(totalWeeks, Math.floor(elapsedMs / WEEK_MS) + 1),
+    totalWeeks,
+    progress: clamp01(elapsedMs / lengthMs),
+    phase,
+    remainingMs,
+  }
+}
+
+export interface BarSegment {
+  /** The segment's length relative to a full week, which sizes it against the others. */
+  weeks: number
+  /** How much of the segment has elapsed, from 0 to 1. */
+  elapsed: number
+  /** Where in the segment (from 0 to 1) the final stretch begins; 1 if it doesn't reach it. */
+  finalFrom: number
+}
+
+/**
+ * Splits a season into the bar's segments: one per week counted from the start (the last one
+ * shorter if the season isn't a whole number of weeks), or a single segment for the whole season
+ * if it has more than `MAX_WEEK_SEGMENTS` weeks.
+ */
+export function getBarSegments(startMs: number, endMs: number, nowMs: number): BarSegment[] {
+  const lengthMs = Math.max(1, endMs - startMs)
+  const totalWeeks = Math.ceil(lengthMs / WEEK_MS)
+  const segmentMs = totalWeeks > MAX_WEEK_SEGMENTS ? lengthMs : WEEK_MS
+  const finalStartMs = endMs - SEASON_FINAL_STRETCH_MS
+
+  const segments: BarSegment[] = []
+  for (let segStart = startMs; segStart < endMs; segStart += segmentMs) {
+    const segLength = Math.min(segmentMs, endMs - segStart)
+    segments.push({
+      weeks: segLength / WEEK_MS,
+      elapsed: clamp01((nowMs - segStart) / segLength),
+      finalFrom: clamp01((finalStartMs - segStart) / segLength),
+    })
+  }
+  return segments
+}
+
+/**
+ * Width of the strip below which the bar moves onto a row of its own under the season's name and
+ * the time left. Above it, all three share one row.
+ */
+const TWO_ROW_BELOW_PX = 680
+
+const Root = styled.div<{ $ending: boolean }>`
+  padding: 12px 20px;
+
+  container: season-strip / inline-size;
+
+  background-color: var(--theme-container-low);
+  border: 1px solid
+    ${props =>
+      props.$ending
+        ? 'rgb(from var(--theme-amber) r g b / 0.4)'
+        : 'rgb(from var(--color-blue80) r g b / 0.07)'};
+  border-radius: 8px;
+`
+
+/** Holds the strip's pieces, laid out against the width of the strip rather than the page. */
+const Layout = styled.div`
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: 'info bar countdown';
+  align-items: center;
+  column-gap: 28px;
+
+  @container season-strip (width < ${TWO_ROW_BELOW_PX}px) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'info countdown'
+      'bar bar';
+    column-gap: 16px;
+    row-gap: 10px;
+  }
+`
+
+const Info = styled.div`
+  grid-area: info;
+  min-width: 0;
+`
+
+const SeasonName = styled.div`
+  ${titleMedium};
+  ${singleLine};
+`
+
+const WeekText = styled.div`
+  ${bodyMedium};
+  ${singleLine};
+  color: var(--theme-on-surface-variant);
+`
+
+const BarArea = styled.div`
+  grid-area: bar;
+  min-width: 0;
+
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+`
+
+const Track = styled.div`
+  display: flex;
+  gap: 3px;
+`
+
+const Segment = styled.div<{ $current: boolean }>`
+  position: relative;
+  flex-shrink: 1;
+  flex-basis: 0;
+  min-width: 0;
+  height: 8px;
+
+  background-color: ${props =>
+    props.$current
+      ? 'rgb(from var(--theme-primary) r g b / 0.28)'
+      : 'var(--theme-container-highest)'};
+  border-radius: 2px;
+  overflow: hidden;
+`
+
+const SegmentPart = styled.div`
+  position: absolute;
+  top: 0;
+  bottom: 0;
+`
+
+const FinalStretchTrack = styled(SegmentPart)`
+  right: 0;
+  background-color: rgb(from var(--color-blue80) r g b / 0.08);
+  box-shadow: inset 0 0 0 1px rgb(from var(--color-blue80) r g b / 0.5);
+`
+
+const ElapsedFill = styled(SegmentPart)`
+  left: 0;
+  background-color: var(--theme-primary);
+`
+
+const FinalStretchFill = styled(SegmentPart)`
+  background-color: var(--color-blue80);
+`
+
+function BarSegmentView({ segment }: { segment: BarSegment }) {
+  const { weeks, elapsed, finalFrom } = segment
+  return (
+    <Segment style={{ flexGrow: weeks }} $current={elapsed > 0 && elapsed < 1}>
+      {finalFrom < 1 ? <FinalStretchTrack style={{ left: `${finalFrom * 100}%` }} /> : null}
+      {Math.min(elapsed, finalFrom) > 0 ? (
+        <ElapsedFill style={{ width: `${Math.min(elapsed, finalFrom) * 100}%` }} />
+      ) : null}
+      {elapsed > finalFrom ? (
+        <FinalStretchFill
+          style={{ left: `${finalFrom * 100}%`, width: `${(elapsed - finalFrom) * 100}%` }}
+        />
+      ) : null}
+    </Segment>
+  )
+}
+
+const BarLabels = styled.div`
+  ${bodySmall};
+  min-width: 0;
+
+  display: flex;
+  align-items: center;
+  gap: 12px;
+
+  color: var(--theme-on-surface-variant);
+`
+
+const DateLabel = styled.div`
+  ${singleLine};
+  flex-shrink: 0;
+`
+
+const EndDateTooltip = styled(Tooltip)`
+  flex-shrink: 0;
+`
+
+// The Tooltip's wrapper is the flex item here, so it's what has to be allowed to shrink.
+const PhaseTooltip = styled(Tooltip)`
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: auto;
+`
+
+const PhaseLabel = styled.div`
+  ${labelMedium};
+  min-width: 0;
+
+  display: flex;
+  align-items: center;
+  gap: 4px;
+
+  color: var(--theme-amber);
+`
+
+const PhaseText = styled.span`
+  ${singleLine};
+  min-width: 0;
+`
+
+/** Pushes the end date to the far edge when there's no phase label to do it. */
+const LabelSpacer = styled.div`
+  flex: 1 1 0;
+`
+
+// The Tooltip's wrapper is the grid item, so it carries the placement.
+const CountdownTooltip = styled(Tooltip)`
+  grid-area: countdown;
+  justify-self: end;
+`
+
+const Countdown = styled.div`
+  ${bodyMedium};
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+
+  color: var(--theme-on-surface-variant);
+  white-space: nowrap;
+`
+
+const CountdownNumber = styled.span<{ $ending: boolean }>`
+  ${sofiaSansCondensed};
+  font-size: 44px;
+  line-height: 36px;
+
+  color: ${props => (props.$ending ? 'var(--theme-amber)' : 'var(--theme-on-surface)')};
+`
+
+export interface SeasonStripProps {
+  name: string
+  startDate: number
+  endDate: number
+  className?: string
+}
+
+/**
+ * Shows how far along a season is: its name and week out of the total, a bar with a segment per
+ * week, and the time left. The last two weeks are marked on the bar from the start, and the strip
+ * changes its look once the season enters them and again once the bonus pool freezes.
+ */
+export function SeasonStrip({ name, startDate, endDate, className }: SeasonStripProps) {
+  const { t } = useTranslation()
+  const shortMonthDayFormat = useFormat(shortMonthDay)
+  const longTimestampFormat = useFormat(longTimestamp)
+  const nowMs = useCurrentMinuteMs()
+
+  const { week, totalWeeks, progress, phase, remainingMs } = getSeasonProgress(
+    startDate,
+    endDate,
+    nowMs,
+  )
+  const segments = getBarSegments(startDate, endDate, nowMs)
+  const ending = phase !== SeasonPhase.Regular
+  const exactEnd = longTimestampFormat.format(endDate)
+
+  const weekText = t('ladder.seasonStrip.week', 'Week {{week}} of {{total}}', {
+    week,
+    total: totalWeeks,
+  })
+
+  const showHours = remainingMs < DAY_MS
+  const count = showHours
+    ? Math.max(1, Math.ceil(remainingMs / HOUR_MS))
+    : Math.ceil(remainingMs / DAY_MS)
+  const countNumber = <CountdownNumber $ending={ending} />
+  const countdown = showHours ? (
+    <Trans
+      t={t}
+      i18nKey='ladder.seasonStrip.hoursLeft'
+      count={count}
+      components={{ number: countNumber }}
+      tOptions={{
+        defaultValue_one: '<number>{{count}}</number> hour left',
+        defaultValue_other: '<number>{{count}}</number> hours left',
+      }}
+    />
+  ) : (
+    <Trans
+      t={t}
+      i18nKey='ladder.seasonStrip.daysLeft'
+      count={count}
+      components={{ number: countNumber }}
+      tOptions={{
+        defaultValue_one: '<number>{{count}}</number> day left',
+        defaultValue_other: '<number>{{count}}</number> days left',
+      }}
+    />
+  )
+
+  let phaseLabel: ReactNode = null
+  if (phase !== SeasonPhase.Regular) {
+    const finalWeek = phase === SeasonPhase.FinalWeek
+    phaseLabel = (
+      <PhaseTooltip
+        text={
+          finalWeek
+            ? t(
+                'matchmaking.findMatch.bonusFrozen',
+                'This is the last week of the season! Spend your remaining bonus points!',
+              )
+            : t(
+                'ladder.seasonStrip.finalStretchTooltip',
+                'Less than two weeks remain in this season.',
+              )
+        }
+        position='bottom'>
+        <PhaseLabel>
+          {finalWeek ? <MaterialIcon icon='ac_unit' size={14} /> : null}
+          <PhaseText>
+            {finalWeek
+              ? t('ladder.seasonStrip.finalWeek', 'Final week · Bonus pool frozen')
+              : t('ladder.seasonStrip.finalStretch', 'Final stretch')}
+          </PhaseText>
+        </PhaseLabel>
+      </PhaseTooltip>
+    )
+  }
+
+  return (
+    <Root className={className} $ending={ending} data-testid='season-strip'>
+      <Layout>
+        <Info>
+          <SeasonName>{name}</SeasonName>
+          <WeekText>{weekText}</WeekText>
+        </Info>
+        <BarArea>
+          <Track
+            role='progressbar'
+            aria-label={name}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(progress * 100)}
+            aria-valuetext={weekText}>
+            {segments.map((segment, i) => (
+              <BarSegmentView key={i} segment={segment} />
+            ))}
+          </Track>
+          <BarLabels>
+            <DateLabel>{shortMonthDayFormat.format(startDate)}</DateLabel>
+            {phaseLabel ?? <LabelSpacer />}
+            <EndDateTooltip text={exactEnd} position='bottom'>
+              <DateLabel>{shortMonthDayFormat.format(endDate)}</DateLabel>
+            </EndDateTooltip>
+          </BarLabels>
+        </BarArea>
+        <CountdownTooltip text={exactEnd} position='bottom'>
+          <Countdown>{countdown}</Countdown>
+        </CountdownTooltip>
+      </Layout>
+    </Root>
+  )
+}
