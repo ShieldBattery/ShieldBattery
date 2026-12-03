@@ -6,6 +6,7 @@ import { TypedIpcRenderer } from '../common/ipc'
 import { App } from './app'
 import { audioManager } from './audio/audio-manager'
 import { bootstrapSession, getCurrentSession } from './auth/action-creators'
+import { isSessionAnswer, restoreSessionInBackground } from './auth/session-restore'
 import createStore from './create-store'
 import { registerDispatch } from './dispatch-registry'
 import './dom/window-focus'
@@ -13,6 +14,7 @@ import i18n, { getStartupLanguage, initI18next, rememberLanguage } from './i18n/
 import log from './logging/logger'
 import { installHistoryEntryKeys } from './navigation/history-entry-key'
 import { fetchJson } from './network/fetch'
+import { describeFetchError } from './network/fetch-errors'
 import registerSocketHandlers from './network/socket-handlers'
 import { setServerConfig } from './server-config-storage'
 
@@ -80,8 +82,8 @@ if (isDev) {
  * until both settle, so a request that stalls without failing must not hold them open.
  *
  * The config gets less time because giving up on it is cheap: the last one received is usually
- * still stored. Giving up on the session shows the user as logged out, so it gets as long as a slow
- * connection or a busy server could reasonably need.
+ * still stored. Giving up on the session shows the user as logged out until a background retry
+ * succeeds, so it gets as long as a slow connection or a busy server could reasonably need.
  */
 const CONFIG_TIMEOUT_MS = 10_000
 const SESSION_TIMEOUT_MS = 30_000
@@ -207,10 +209,11 @@ rootElemPromise
     try {
       await sessionPromise
     } catch (err) {
-      // Otherwise ignored, usually just means we don't have a current session
+      // An answer from the server usually just means we don't have a current session
       // TODO(tec27): Probably we should handle some error codes here specifically
-      if (err?.name === 'TimeoutError') {
-        log.warning('Timed out retrieving the current session')
+      if (!isSessionAnswer(err)) {
+        log.warning(`Couldn't retrieve the current session: ${describeFetchError(err)}`)
+        reduxStore.dispatch(restoreSessionInBackground({ locale: getStartupLanguage() }))
       }
     }
 

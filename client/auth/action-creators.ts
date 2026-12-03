@@ -74,7 +74,7 @@ function clearSessionRefresh() {
   }
 }
 
-function initSession(
+export function initSession(
   session: ClientSessionInfo,
   storageType = CredentialStorageType.Auto,
   wasSignup = false,

@@ -26,6 +26,7 @@ import {
 } from './auth-form-validators'
 import { AuthLayout } from './auth-layout'
 import { useRedirectAfterLogin } from './auth-utils'
+import { SessionRestoreNotice } from './session-restore-notice'
 import { UserErrorDisplay } from './user-error-display'
 
 const StyledForm = styled.form`
@@ -186,6 +187,7 @@ export function Signup() {
   return (
     <AuthLayout title={t('auth.signup.title', 'Create account')}>
       {lastError ? <UserErrorDisplay error={lastError} /> : null}
+      <SessionRestoreNotice />
       <StyledForm noValidate={true} onSubmit={submit}>
         {showCodeInput ? (
           <TextField

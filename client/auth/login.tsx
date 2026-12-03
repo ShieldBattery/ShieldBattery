@@ -14,6 +14,7 @@ import { logIn } from './action-creators'
 import { passwordValidator, usernameValidator } from './auth-form-validators'
 import { AuthLayout } from './auth-layout'
 import { useRedirectAfterLogin } from './auth-utils'
+import { SessionRestoreNotice } from './session-restore-notice'
 import { UserErrorDisplay } from './user-error-display'
 
 // The recovery links come after the form controls in the DOM so that tabbing (and screen readers)
@@ -141,6 +142,7 @@ export function Login() {
   return (
     <AuthLayout title={t('auth.login.title', 'Log in to ShieldBattery')}>
       {lastError ? <UserErrorDisplay error={lastError} /> : null}
+      <SessionRestoreNotice />
       <StyledForm noValidate={true} onSubmit={submit}>
         <UsernameField
           {...bindInput('username')}

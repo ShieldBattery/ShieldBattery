@@ -206,6 +206,9 @@
       },
       "viewRules": "View rules"
     },
+    "sessionRestore": {
+      "notice": "We couldn't confirm your saved login with the server. We'll keep trying, and you'll be logged in automatically if it's still valid."
+    },
     "signup": {
       "ageConfirmation": "I certify that I am 13 years of age or older",
       "alreadyHaveAccount": "Already have an account? <1>Log in</1>",
