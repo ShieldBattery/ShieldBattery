@@ -14,8 +14,9 @@ const ids: [number, string][] = [[1, 'ab'.repeat(32)]]
 const converted: [number, Buffer][] = [[1, Buffer.from(ids[0][1], 'hex')]]
 const client = {} as DbClient
 const restrictions = { handleNewIdentifiers: vi.fn() }
+const bans = { mirrorActiveBanIdentifiers: vi.fn() }
 const manager = new UserIdentifierManager(
-  {} as BanEnacter,
+  bans as unknown as BanEnacter,
   {} as any,
   restrictions as unknown as RestrictionService,
 )
@@ -57,7 +58,15 @@ test('unchanged identifiers need no restriction propagation', async () => {
 
 test('ordinary upserts still await propagation', async () => {
   await manager.upsert(userId, ids)
+  expect(bans.mirrorActiveBanIdentifiers).toHaveBeenCalledWith(userId)
   expect(restrictions.handleNewIdentifiers).toHaveBeenCalledWith(userId, converted)
+})
+
+test('ordinary upserts of unchanged identifiers propagate nothing', async () => {
+  asMockedFunction(upsertUserIdentifiers).mockResolvedValue({ newIdentifiers: [] })
+  await manager.upsert(userId, ids)
+  expect(bans.mirrorActiveBanIdentifiers).not.toHaveBeenCalled()
+  expect(restrictions.handleNewIdentifiers).not.toHaveBeenCalled()
 })
 
 test('completed signup retries reconcile restrictions even when every ID already exists', async () => {
