@@ -29,9 +29,9 @@ use rally_point_client::{
 use tokio::sync::{mpsc, watch};
 
 use super::credentials::{self, CredentialError, RelayTarget, SessionCredentials};
-use super::rehome::{self, RehomeContext};
+use super::rehome;
 use super::{DriverEnd, DriverEndReason, TurnState};
-use crate::app_messages::{NetcodeV2Setup, SbUserId};
+use crate::app_messages::{GameServerAuth, NetcodeV2Setup, SbUserId};
 use crate::recurse_checked_mutex::Mutex;
 use crate::windows::wifi::WifiLowLatencyLease;
 
@@ -174,7 +174,7 @@ pub async fn establish_session(
     setup: &NetcodeV2Setup,
     has_computers: bool,
     opening_rollback: bool,
-    rehome_context: RehomeContext,
+    server_auth: Option<&GameServerAuth>,
 ) -> Result<mpsc::Receiver<Option<u32>>, SessionError> {
     if setup.rollback && !rollback_supported() {
         return Err(SessionError::RollbackUnsupported);
@@ -218,8 +218,8 @@ pub async fn establish_session(
     // provider at escalation time, so the provider no longer needs seeding here. The winning
     // address seeds the provider's replacement-relay pick: its family and port are the path this
     // client's network demonstrably lets through.
-    let has_result_code = rehome_context.result_code.is_some();
-    let rehome = rehome::build_provider(&rehome_context, relay_addr);
+    let has_result_code = server_auth.is_some();
+    let rehome = server_auth.map(|auth| rehome::build_provider(auth, relay_addr));
 
     let (driver, mut channels) = LinkDriver::new(link);
     if setup.rollback

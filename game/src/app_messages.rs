@@ -575,6 +575,41 @@ pub struct ServerConfig {
     pub server_url: String,
 }
 
+/// What this client's requests to the server about its own game are made with: where the server
+/// is, which game, and the user id and result code that show a request comes from that game's
+/// player.
+pub struct GameServerAuth {
+    pub server_url: String,
+    pub game_id: String,
+    pub user_id: SbUserId,
+    pub result_code: String,
+}
+
+impl GameServerAuth {
+    /// `None` for a game the server assigned no result code to, which has nothing to make such
+    /// requests with.
+    pub fn new(
+        info: &GameSetupInfo,
+        local_user: &SbUser,
+        server_config: &ServerConfig,
+    ) -> Option<Self> {
+        Some(Self {
+            server_url: server_config.server_url.clone(),
+            game_id: info.game_id.clone(),
+            user_id: local_user.id,
+            result_code: info.result_code.clone()?,
+        })
+    }
+
+    /// The URL of one of this game's endpoints on the server, e.g. `replay`.
+    pub fn endpoint_url(&self, endpoint: &str) -> String {
+        format!(
+            "{}/api/1/games/{}/{}",
+            self.server_url, self.game_id, endpoint
+        )
+    }
+}
+
 impl GameSetupInfo {
     pub fn is_replay(&self) -> bool {
         match self.map {
@@ -870,6 +905,20 @@ pub struct NetcodeV2Setup {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_endpoint_urls_sit_under_the_game_on_the_server() {
+        let auth = GameServerAuth {
+            server_url: "https://example.org".into(),
+            game_id: "game-1".into(),
+            user_id: SbUserId(7),
+            result_code: "code".into(),
+        };
+        assert_eq!(
+            auth.endpoint_url("replay"),
+            "https://example.org/api/1/games/game-1/replay"
+        );
+    }
 
     #[test]
     fn game_player_ranks_deserialize_with_unknown_divisions_and_missing_ratings() {
