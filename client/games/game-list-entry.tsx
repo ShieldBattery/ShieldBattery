@@ -17,13 +17,12 @@ import { formatGameLength } from './game-time'
 // the page width, which also has to fit the side detail panel). The played-time (100px) and length
 // (96px) cells have fixed widths and never shrink at row widths of 480px and up, where both stay
 // visible. The players cell (328px basis) and the map + game type cell (196px basis) absorb the
-// squeeze: the map name truncates first. Below the 640px step the map cell is hidden and the players
-// cell may shrink below its longest name, so the team columns truncate instead of pushing the time
-// and length cells out of the row. Below the compact step, a phone-width layout also drops the
+// squeeze, with player names and map names truncating within their columns. Below the 640px step
+// the map cell is hidden. Below the compact step, a phone-width layout also drops the
 // bookmark column, tightens the row's padding and gaps, hides the played-time cell (a fixed-width
 // time column has no room there, and content-sized cells would leave the second team column at a
 // different x on every row), and lets the length cell shrink to its content.
-/** Row width below which the map + game type cell is dropped and player names may truncate. */
+/** Row width below which the map + game type cell is dropped. */
 const HIDE_MAP_AND_GAME_TYPE_BELOW_PX = 640
 /**
  * Row width below which the row goes compact for phone-width layouts: the bookmark column is
@@ -87,6 +86,8 @@ const BookmarkCell = styled.div`
 const PlayersCell = styled(BaseCell)`
   width: 328px;
   flex-grow: 1;
+  /* Content-dependent minimum widths would shift the time and length columns between rows. */
+  min-width: 0;
 
   & > * {
     /*
@@ -96,14 +97,6 @@ const PlayersCell = styled(BaseCell)`
      * gives the second column a stable position to scan down the list.
      */
     max-width: 480px;
-  }
-
-  @container game-list-rows (width < ${HIDE_MAP_AND_GAME_TYPE_BELOW_PX}px) {
-    /*
-      Lets the cell shrink below its longest name so the team columns truncate instead of pushing
-      the time and length cells out of the row.
-    */
-    min-width: 0;
   }
 `
 
