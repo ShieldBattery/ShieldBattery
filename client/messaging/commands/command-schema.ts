@@ -77,6 +77,14 @@ interface BaseArg {
 /** One token, with a leading `@` stripped, that has to look like a username. */
 export interface UserArg extends BaseArg {
   kind: 'user'
+  /**
+   * Whether the argument's own `suggest` offers the surface's members among its values, as a
+   * whisper target does. In a channel that looks some of its members up on the server, those
+   * members are then offered too. An argument without a `suggest` offers the members anyway and
+   * needs no flag; one whose `suggest` leaves them out on purpose (the blocked users to unblock,
+   * say) never has members added to it.
+   */
+  suggestsMembers?: boolean
 }
 
 /** One token, with a leading `#` stripped, that has to look like a channel name. */

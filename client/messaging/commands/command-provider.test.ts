@@ -60,7 +60,7 @@ const getState = (): RootState =>
       ]),
     },
     whispers: { sessions: new Set() },
-    relationships: { friends: new Map(), friendActivityStatus: new Map() },
+    relationships: { friends: new Map(), friendActivityStatus: new Map(), blocks: new Map() },
   }) as unknown as RootState
 
 function nameMatch(text: string, canModerate = false): TypeaheadMatch | undefined {
@@ -371,6 +371,17 @@ describe('messaging/commands/command-provider/createCommandArgProvider', () => {
 
       expect(rows(match)).toEqual([])
       expect((await match!.refined!).map(r => r.text)).toEqual(['bob'])
+    })
+
+    test("an argument that doesn't offer members isn't completed from the ones found", () => {
+      const search = vi.fn(async () => [{ id: bobId, name: 'bob', online: false }])
+
+      // Nobody banned is a member, so this leaves the caret to the other providers.
+      expect(lookupMatch('/unban bo', search)).toBeUndefined()
+      // Nobody is blocked or a friend in this store.
+      expect(lookupMatch('/unblock bo', search)).toBeUndefined()
+      expect(lookupMatch('/friend remove bo', search)).toBeUndefined()
+      expect(search).not.toHaveBeenCalled()
     })
 
     test('nothing typed searches for nothing', () => {

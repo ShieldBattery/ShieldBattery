@@ -140,10 +140,13 @@ export function createCommandArgProvider(deps: CommandProviderDeps): TypeaheadPr
       }
 
       const base = getArgSuggestions(activeArg, { context: deps.context, getState: deps.getState })
-      // A user argument in a channel the client doesn't hold every member of can name members
-      // only the server knows about.
+      // A user argument that offers the channel's members, in a channel the client doesn't hold
+      // every member of, can name members only the server knows about. An argument whose own
+      // `suggest` leaves the members out isn't completed from them, wherever they are held.
       const memberLookup =
-        activeArg.kind === 'user' && deps.context.surface === 'channel'
+        activeArg.kind === 'user' &&
+        (!activeArg.suggest || activeArg.suggestsMembers) &&
+        deps.context.surface === 'channel'
           ? deps.context.memberLookup
           : undefined
       if (base.length === 0 && !memberLookup) {
