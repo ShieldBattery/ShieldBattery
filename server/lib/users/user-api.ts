@@ -140,6 +140,7 @@ import throttleMiddleware, {
   throttleByUserOrIp,
 } from '../throttle/middleware'
 import { Clock } from '../time/clock'
+import { joiSerialId } from '../validation/joi-serial-id'
 import { validateRequest } from '../validation/joi-validator'
 import { TypedPublisher } from '../websockets/typed-publisher'
 import { BanEnacter } from './ban-enacter'
@@ -710,7 +711,7 @@ export class UserApi {
     const { query } = validateRequest(ctx, {
       query: Joi.object<SearchUsersRequest>({
         q: Joi.string().trim().min(1).max(USERNAME_MAXLENGTH).required(),
-        channelId: Joi.number().min(1),
+        channelId: joiSerialId(),
       }).required(),
     })
 

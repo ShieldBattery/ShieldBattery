@@ -196,9 +196,11 @@ describe('users/user-api/UserApi#searchUsers', () => {
       expect(findUsersByNamePrefixMock).toHaveBeenCalledWith('tec', SEARCH_USERS_LIMIT, CHANNEL_ID)
     })
 
-    test('rejects an invalid channel id before searching', async () => {
-      await expect(searchChannel('0')).rejects.toThrow()
-      await expect(searchChannel('abc')).rejects.toThrow()
+    test('rejects an invalid channel id as a bad request before looking anything up', async () => {
+      for (const channelId of ['0', 'abc', '1.5', '2147483648']) {
+        await expect(searchChannel(channelId)).rejects.toMatchObject({ status: 400 })
+      }
+      expect(getUserChannelEntryForUserMock).not.toHaveBeenCalled()
       expect(findUsersByNamePrefixMock).not.toHaveBeenCalled()
     })
   })

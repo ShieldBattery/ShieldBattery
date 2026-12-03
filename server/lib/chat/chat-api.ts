@@ -65,6 +65,7 @@ import ensureLoggedIn from '../session/ensure-logged-in'
 import createThrottle from '../throttle/create-throttle'
 import throttleMiddleware, { throttleByUser, throttleMiddlewareFunc } from '../throttle/middleware'
 import { joiUserId } from '../users/user-validators'
+import { joiSerialId } from '../validation/joi-serial-id'
 import { joiTimestampMillis } from '../validation/joi-timestamp'
 import { validateRequest } from '../validation/joi-validator'
 import { json } from '../validation/json-validator'
@@ -201,7 +202,6 @@ const channelBansThrottle = createThrottle('chatchannelbans', {
   window: 60000,
 })
 
-const joiSerialId = () => Joi.number().min(1)
 const channelNameSchema = () => Joi.string().max(CHANNEL_MAXLENGTH).pattern(CHANNEL_PATTERN)
 
 const channelIdParamsSchema = () =>
