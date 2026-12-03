@@ -24,6 +24,7 @@ import { monotonicNow } from '../time/monotonic-now'
 import { ActivityStatusService } from '../users/activity-status-service'
 import { RestrictionService } from '../users/restriction-service'
 import { findUsersById } from '../users/user-model'
+import { ClientSocketsGroup, ClientSocketsManager } from '../websockets/socket-groups'
 import { TypedPublisher } from '../websockets/typed-publisher'
 import { GameLifecycleEvents } from './game-lifecycle-events'
 import { cancelGame, finalizeGameSetupCancellation, updateGameConfig } from './game-models'
@@ -546,6 +547,12 @@ export class GameLoader {
   // Maps game id -> loading data
   private loadingGames = IMap<string, LoadingData>()
   private recentlyLoadedGames = new Set<string>()
+  /**
+   * Maps game id -> clients that connected after the load started and were subscribed to its
+   * updates. These aren't necessarily the clients `GameplayActivityRegistry` returns for the
+   * players, so they're tracked here to be unsubscribed when the load ends.
+   */
+  private reconnectedClients = new Map<string, Set<ClientSocketsGroup>>()
 
   private gameLoadRequestsTotalMetric = new Counter({
     name: 'shieldbattery_game_loader_requests_total',
@@ -570,7 +577,39 @@ export class GameLoader {
     private netcodeV2Service: NetcodeV2Service,
     private activityStatusService: ActivityStatusService,
     private gameLifecycleEvents: GameLifecycleEvents,
-  ) {}
+    clientSocketsManager: ClientSocketsManager,
+  ) {
+    // A player's site connection can drop and come back mid-load, which gives them a new socket
+    // group that isn't subscribed to the load's updates (most importantly its cancellation).
+    clientSocketsManager.on('newClient', client => this.subscribeReconnectedClient(client))
+  }
+
+  private subscribeReconnectedClient(client: ClientSocketsGroup) {
+    if (client.clientType !== 'electron') {
+      return
+    }
+
+    for (const [gameId, loadingData] of this.loadingGames) {
+      if (!loadingData.players.some(p => p.userId === client.userId)) {
+        continue
+      }
+
+      client.subscribe(gameUserPath(gameId, client.userId))
+      let clients = this.reconnectedClients.get(gameId)
+      if (!clients) {
+        clients = new Set()
+        this.reconnectedClients.set(gameId, clients)
+      }
+      clients.add(client)
+    }
+  }
+
+  private unsubscribeReconnectedClients(gameId: string) {
+    for (const client of this.reconnectedClients.get(gameId) ?? []) {
+      client.unsubscribe(gameUserPath(gameId, client.userId))
+    }
+    this.reconnectedClients.delete(gameId)
+  }
 
   /**
    * Starts the process of loading a new game.
@@ -761,6 +800,7 @@ export class GameLoader {
     const activeClients = allUserIds
       .map(userId => this.activityRegistry.getClientForUser(userId))
       .filter(c => !!c)
+    this.unsubscribeReconnectedClients(gameId)
     for (const client of activeClients) {
       client.unsubscribe(gameUserPath(gameId, client.userId))
       // Marking the players as in-game before the load is resolved means the lobby/matchmaking
@@ -1160,6 +1200,7 @@ export class GameLoader {
         for (const client of activeClients) {
           client.unsubscribe(gameUserPath(gameId, client.userId))
         }
+        this.unsubscribeReconnectedClients(gameId)
       })
       .catch(err => {
         log.error({ err }, 'error unsubscribing client')
