@@ -346,6 +346,7 @@ fn plot_panel(ui: &mut Ui) {
         ],
         vec2(ui.available_width(), 170.0),
         1080,
+        1.0,
     );
 
     ui.add_space(theme::SPACE_MD);

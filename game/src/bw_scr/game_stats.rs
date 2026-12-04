@@ -641,6 +641,18 @@ impl<'a> StatsAsOf<'a> {
             .collect()
     }
 
+    /// How far past the point before it the last point of a [`series`](Self::series) no more than
+    /// `points` wide was read, as a share of the spacing between the others: 1 when the present
+    /// falls on the spacing, as it does for every point until a game has more samples than points.
+    pub fn graph_last_step(&self, points: usize) -> f32 {
+        let span = row_span(self.rows);
+        let stride = graph_stride(span, points);
+        match span % stride {
+            0 => 1.0,
+            past => past as f32 / stride as f32,
+        }
+    }
+
     /// What has happened, newest first.
     pub fn events(&self) -> impl Iterator<Item = &'a TimelineEvent> + use<'a> {
         self.events.iter().rev()
@@ -655,11 +667,11 @@ impl<'a> StatsAsOf<'a> {
 /// moment already plotted is read from the same row on every later frame. Dividing the span anew
 /// as it grew would read each point from a slightly different row every sample, and a series that
 /// moves a lot from one sample to the next, such as income, would shake along its whole length.
-/// The last row usually falls part of a step past the one before it, and is drawn a whole step on,
-/// which puts it at most a step's width early.
+/// The last row usually falls part of a step past the one before it;
+/// [`StatsAsOf::graph_last_step`] says how far, so the plot draws it, and reads its time, there.
 fn thinned(rows: &[SampleRow], points: usize) -> impl Iterator<Item = usize> + use<'_> {
     let first = rows.first().map_or(0, |row| u64::from(row.frame));
-    let span = rows.last().map_or(0, |row| u64::from(row.frame)) - first;
+    let span = row_span(rows);
     let stride = graph_stride(span, points);
     let steps = match rows.len() < 2 || points < 2 {
         true => 0,
@@ -673,6 +685,14 @@ fn thinned(rows: &[SampleRow], points: usize) -> impl Iterator<Item = usize> + u
                 .saturating_sub(1)
         })
         .chain(last)
+}
+
+/// The frames from the first of `rows` to the last.
+fn row_span(rows: &[SampleRow]) -> u64 {
+    match (rows.first(), rows.last()) {
+        (Some(first), Some(last)) => u64::from(last.frame) - u64::from(first.frame),
+        _ => 0,
+    }
 }
 
 /// The frames between the points of a plot no more than `points` wide over `span` frames: the
@@ -1125,6 +1145,49 @@ mod tests {
         let kept = before.len() - 1;
         assert!(kept > 50, "{kept}");
         assert_eq!(before[..kept], after[..kept]);
+    }
+
+    #[test]
+    fn a_line_that_outgrows_its_spacing_keeps_every_other_point() {
+        let mut stats = GameStats::new();
+        play(
+            &mut stats,
+            1..=397 * SECOND,
+            Resimulation::Identical,
+            |frame| {
+                let mut snapshot = snapshot(frame);
+                snapshot.completed_units[unit::SCV.0 as usize][0] = frame / SECOND;
+                snapshot
+            },
+        );
+        // A hundred points four seconds apart run out at 397 seconds, where they go to eight apart.
+        let finer = stats
+            .as_of(396 * SECOND)
+            .series(0, GraphSeries::Workers, 100);
+        let coarser = stats
+            .as_of(397 * SECOND)
+            .series(0, GraphSeries::Workers, 100);
+        let (_, finer) = finer.split_last().expect("a plotted series");
+        let (_, coarser) = coarser.split_last().expect("a plotted series");
+        assert!(
+            coarser.len() < finer.len(),
+            "{} {}",
+            coarser.len(),
+            finer.len()
+        );
+        let every_other: Vec<f32> = finer.iter().step_by(2).copied().collect();
+        assert_eq!(coarser, every_other);
+    }
+
+    #[test]
+    fn the_last_point_is_read_where_the_present_falls_between_two_steps() {
+        let mut stats = GameStats::new();
+        replay(&mut stats, 1..=396 * SECOND);
+        // Under a hundred samples, every one of them is a point a whole step on from the last.
+        assert_eq!(stats.as_of(50 * SECOND).graph_last_step(100), 1.0);
+        // At 396 seconds the points are four seconds apart, from the first sample at one second, so
+        // the last of them on that spacing is at 393 and the present comes three seconds on.
+        assert_eq!(stats.as_of(396 * SECOND).graph_last_step(100), 0.75);
     }
 
     #[test]

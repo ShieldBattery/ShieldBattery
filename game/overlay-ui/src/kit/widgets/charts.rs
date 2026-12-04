@@ -48,7 +48,8 @@ const SHARE_HEIGHT: f32 = 10.0;
 pub struct Series<'a> {
     pub label: &'a str,
     pub color: Color32,
-    /// Evenly spaced samples, oldest first.
+    /// Evenly spaced samples, oldest first, except that the last may come less than a step after
+    /// the one before it (the plot's `last_step`).
     pub values: &'a [f32],
     /// Whether the area under the line is washed in the series color.
     pub filled: bool,
@@ -59,12 +60,23 @@ pub struct Series<'a> {
 /// `span_secs` is the game time the samples cover; the time axis is labeled from it, because a
 /// plot of the last nine minutes and a plot of a whole game look identical without it.
 ///
+/// `last_step` is how far past the one before it the last sample was taken, as a share of the
+/// spacing between the others: 1 for samples evenly spaced to the end. A series read at fixed steps
+/// of game time reaches the present part of a step after its last regular sample, and drawing that
+/// one a whole step on would put every other sample, and the time a pointer reads off it, early.
+///
 /// While the pointer rests over the plot it is read rather than glanced at, so the plot drops a
 /// crosshair through the sample nearest the pointer, marks every series where it crosses, and hangs
 /// a card off the pointer listing what each of them is worth there. A host that forwards no pointer
 /// gets none of that and the same plot as ever.
-pub fn line_plot(ui: &mut Ui, series: &[Series<'_>], size: Vec2, span_secs: u32) -> Response {
-    draw_line_plot(ui, series, size, span_secs, None).response
+pub fn line_plot(
+    ui: &mut Ui,
+    series: &[Series<'_>],
+    size: Vec2,
+    span_secs: u32,
+    last_step: f32,
+) -> Response {
+    draw_line_plot(ui, series, size, span_secs, last_step, None).response
 }
 
 /// What a clickable plot reported back.
@@ -84,9 +96,10 @@ pub fn line_plot_clickable(
     series: &[Series<'_>],
     size: Vec2,
     span_secs: u32,
+    last_step: f32,
     click_hint: &str,
 ) -> PlotResponse {
-    draw_line_plot(ui, series, size, span_secs, Some(click_hint))
+    draw_line_plot(ui, series, size, span_secs, last_step, Some(click_hint))
 }
 
 fn draw_line_plot(
@@ -94,6 +107,7 @@ fn draw_line_plot(
     series: &[Series<'_>],
     size: Vec2,
     span_secs: u32,
+    last_step: f32,
     click_hint: Option<&str>,
 ) -> PlotResponse {
     let sense = match click_hint {
@@ -159,7 +173,7 @@ fn draw_line_plot(
         );
     }
 
-    let hover = hover_state(&response, plot, series, top_value);
+    let hover = hover_state(&response, plot, series, top_value, last_step);
     let clicked_secs = hover
         .as_ref()
         .filter(|_| response.clicked())
@@ -172,7 +186,7 @@ fn draw_line_plot(
     }
 
     for (slot, line) in series.iter().enumerate() {
-        let points = plot_points(plot, line.values, top_value);
+        let points = plot_points(plot, line.values, top_value, last_step);
         if points.len() < 2 {
             continue;
         }
@@ -257,9 +271,9 @@ struct Reading {
 
 /// What the pointer is resting on: the sample it is nearest, and every series' reading there.
 struct Hover {
-    /// Which sample of the longest series the crosshair falls on, and how many it has.
-    index: usize,
-    count: usize,
+    /// How far along the span the sample the crosshair falls on was taken, from 0 at the first to 1
+    /// at the last.
+    along: f32,
     /// Where the crosshair is dropped.
     x: f32,
     /// Where the pointer is, which is what the card hangs off.
@@ -278,8 +292,7 @@ impl Hover {
 
     /// How far into the game the crosshair's sample was taken, over samples spanning `span_secs`.
     fn seconds(&self, span_secs: u32) -> u32 {
-        let steps = self.count.saturating_sub(1).max(1) as f32;
-        (span_secs as f32 * self.index as f32 / steps).round() as u32
+        (span_secs as f32 * self.along).round() as u32
     }
 }
 
@@ -290,6 +303,7 @@ fn hover_state(
     plot: Rect,
     series: &[Series<'_>],
     top_value: f32,
+    last_step: f32,
 ) -> Option<Hover> {
     let pointer = response.hover_pos().filter(|pos| plot.contains(*pos))?;
     // The samples are spread over the plot by the longest series, since that is the one drawn from
@@ -299,7 +313,7 @@ fn hover_state(
     if count < 2 {
         return None;
     }
-    let index = nearest_sample(plot, pointer.x, count);
+    let index = nearest_sample(plot, pointer.x, count, last_step);
     let readings: Vec<Reading> = series
         .iter()
         .enumerate()
@@ -317,10 +331,10 @@ fn hover_state(
         return None;
     }
     let distances: Vec<f32> = readings.iter().map(|reading| reading.y).collect();
+    let along = sample_fraction(index, count, last_step);
     Some(Hover {
-        index,
-        count,
-        x: sample_x(plot, index, count),
+        along,
+        x: plot.left() + plot.width() * along,
         pointer,
         nearest: nearest_series(&distances, pointer.y),
         readings,
@@ -426,18 +440,27 @@ fn hover_card(
     });
 }
 
-/// Which of `count` samples spread evenly across `plot` sits nearest `pointer_x`.
+/// Which of `count` samples spread across `plot` (see [`sample_fraction`]) sits nearest
+/// `pointer_x`.
 ///
 /// A pointer past either end takes the end sample rather than none: the plot is read by sweeping
 /// along it, and a reading that blanked out at the edges would blank out exactly where the last
 /// sample — the one a watcher checks most — is drawn.
-fn nearest_sample(plot: Rect, pointer_x: f32, count: usize) -> usize {
+fn nearest_sample(plot: Rect, pointer_x: f32, count: usize, last_step: f32) -> usize {
     let Some(last) = count.checked_sub(1) else {
         return 0;
     };
     let width = plot.width().max(f32::MIN_POSITIVE);
     let fraction = ((pointer_x - plot.left()) / width).clamp(0.0, 1.0);
-    ((fraction * last as f32).round() as usize).min(last)
+    let steps = sample_steps(count, last_step);
+    let at = fraction * steps;
+    // The last sample may sit closer than a step to the one before it, so the pick changes hands
+    // halfway across that shorter gap rather than at a whole step's half.
+    let before_last = last.saturating_sub(1) as f32;
+    match last > 0 && at > (before_last + steps) * 0.5 {
+        true => last,
+        false => (at.round() as usize).min(last),
+    }
 }
 
 /// The legend's names, laid out, with the color of the line each names. `None` for a plot with no
@@ -493,7 +516,7 @@ pub fn sparkline_to(ui: &mut Ui, values: &[f32], top: f32, size: Vec2, color: Co
     if !ui.is_rect_visible(rect) {
         return response;
     }
-    let points = plot_points(rect, values, top);
+    let points = plot_points(rect, values, top, 1.0);
     ui.painter().add(Shape::line_segment(
         [
             pos2(rect.left(), rect.bottom()),
@@ -572,24 +595,36 @@ pub fn share_bar(
     response
 }
 
-/// Maps evenly spaced samples onto a rect, oldest at the left edge.
-fn plot_points(rect: Rect, values: &[f32], top_value: f32) -> Vec<Pos2> {
+/// Maps samples onto a rect, oldest at the left edge and the last at the right (see
+/// [`sample_fraction`]).
+fn plot_points(rect: Rect, values: &[f32], top_value: f32, last_step: f32) -> Vec<Pos2> {
     values
         .iter()
         .enumerate()
         .map(|(index, value)| {
             pos2(
-                sample_x(rect, index, values.len()),
+                rect.left() + rect.width() * sample_fraction(index, values.len(), last_step),
                 sample_y(rect, *value, top_value),
             )
         })
         .collect()
 }
 
-/// Where the sample at `index` of `count` evenly spaced ones falls across `rect`.
-fn sample_x(rect: Rect, index: usize, count: usize) -> f32 {
-    let steps = count.saturating_sub(1).max(1) as f32;
-    rect.left() + rect.width() * index as f32 / steps
+/// How far across a plot the sample at `index` of `count` falls, from 0 at the first to 1 at the
+/// last: a step apart, except that the last is `last_step` of a step past the one before it.
+fn sample_fraction(index: usize, count: usize, last_step: f32) -> f32 {
+    let steps = sample_steps(count, last_step);
+    (index as f32).min(steps) / steps
+}
+
+/// How many steps `count` samples span when the last is `last_step` of a step past the one before
+/// it (a single sample counting as one, so it sits at the left edge).
+fn sample_steps(count: usize, last_step: f32) -> f32 {
+    let steps = match count {
+        0 | 1 => 1.0,
+        _ => (count - 2) as f32 + last_step.clamp(0.0, 1.0),
+    };
+    steps.max(f32::MIN_POSITIVE)
 }
 
 /// Where a value sits in a rect scaled to `top_value`.
@@ -672,23 +707,44 @@ mod tests {
     fn the_pointer_takes_the_sample_its_nearest_half_step_falls_on() {
         // Five samples over 400 points is one every hundred, so the step's own halves are where the
         // pick changes hands.
-        assert_eq!(nearest_sample(plot(), 100.0, 5), 0);
-        assert_eq!(nearest_sample(plot(), 149.0, 5), 0);
-        assert_eq!(nearest_sample(plot(), 151.0, 5), 1);
-        assert_eq!(nearest_sample(plot(), 320.0, 5), 2);
-        assert_eq!(nearest_sample(plot(), 500.0, 5), 4);
+        assert_eq!(nearest_sample(plot(), 100.0, 5, 1.0), 0);
+        assert_eq!(nearest_sample(plot(), 149.0, 5, 1.0), 0);
+        assert_eq!(nearest_sample(plot(), 151.0, 5, 1.0), 1);
+        assert_eq!(nearest_sample(plot(), 320.0, 5, 1.0), 2);
+        assert_eq!(nearest_sample(plot(), 500.0, 5, 1.0), 4);
     }
 
     #[test]
     fn a_pointer_past_either_end_holds_at_the_end_sample() {
-        assert_eq!(nearest_sample(plot(), -900.0, 5), 0);
-        assert_eq!(nearest_sample(plot(), 9000.0, 5), 4);
+        assert_eq!(nearest_sample(plot(), -900.0, 5, 1.0), 0);
+        assert_eq!(nearest_sample(plot(), 9000.0, 5, 1.0), 4);
     }
 
     #[test]
     fn a_plot_of_one_sample_or_none_has_only_the_first_to_pick() {
-        assert_eq!(nearest_sample(plot(), 300.0, 1), 0);
-        assert_eq!(nearest_sample(plot(), 300.0, 0), 0);
+        assert_eq!(nearest_sample(plot(), 300.0, 1, 1.0), 0);
+        assert_eq!(nearest_sample(plot(), 300.0, 0, 1.0), 0);
+    }
+
+    #[test]
+    fn a_last_sample_short_of_a_step_is_drawn_where_it_was_taken() {
+        // Five samples, the last half a step after the fourth: three and a half steps in all.
+        assert_eq!(sample_fraction(0, 5, 0.5), 0.0);
+        assert_eq!(sample_fraction(3, 5, 0.5), 3.0 / 3.5);
+        assert_eq!(sample_fraction(4, 5, 0.5), 1.0);
+        // Evenly spaced samples are a step apart all the way along.
+        assert_eq!(sample_fraction(2, 5, 1.0), 0.5);
+        assert_eq!(sample_fraction(4, 5, 1.0), 1.0);
+    }
+
+    #[test]
+    fn the_pick_between_the_last_two_samples_changes_hands_halfway_across_their_gap() {
+        // 400 points over three and a half steps put the fourth sample at about 443 and the last at
+        // 500, so the pick between them changes hands at about 471.
+        assert_eq!(nearest_sample(plot(), 465.0, 5, 0.5), 3);
+        assert_eq!(nearest_sample(plot(), 478.0, 5, 0.5), 4);
+        // Before the fourth sample, the pick changes hands at each whole step's half.
+        assert_eq!(nearest_sample(plot(), 270.0, 5, 0.5), 1);
     }
 
     #[test]

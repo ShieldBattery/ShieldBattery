@@ -742,6 +742,7 @@ fn graphs_view(knobs: &Knobs, request: GraphRequest, game_secs: u64) -> GraphsVi
     GraphsView {
         series: request.series,
         span_secs: game_secs as u32,
+        last_step: 1.0,
         lines,
         grouping: has_teams.then_some(if per_player {
             GraphGrouping::Players

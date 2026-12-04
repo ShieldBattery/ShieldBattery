@@ -680,6 +680,7 @@ impl ObserverViewCache {
                     graphs: GraphsView {
                         series: prefs.graph_series,
                         span_secs: 0,
+                        last_step: 1.0,
                         lines: Vec::new(),
                         grouping,
                     },
@@ -933,6 +934,7 @@ fn build_graphs_view(
     GraphsView {
         series,
         span_secs: 0,
+        last_step: stats.map_or(1.0, |stats| stats.graph_last_step(GRAPH_POINTS)),
         lines,
         grouping,
     }
