@@ -625,30 +625,19 @@ impl<'a> StatsAsOf<'a> {
         Some(trend.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
     }
 
-    /// One player's history of `series`, read at no more than `points` evenly spaced moments from
-    /// the first sample to the last.
+    /// One player's history of `series`, read at no more than `points` moments a fixed number of
+    /// frames apart from the first sample, and at the last (see [`thinned`]).
     ///
     /// Thinned rather than handed over whole, because a graph is a few hundred points wide and an
     /// hour of game time is thousands of samples: everything past one value per point is line
     /// segments shorter than a pixel. Spaced by frame rather than by sample, so a stretch the
     /// samples are sparse over takes up the time it lasted.
     pub fn series(&self, player: u8, series: GraphSeries, points: usize) -> Vec<f32> {
-        let rows = self.rows;
-        if player as usize >= MAX_PLAYERS || rows.len() < 2 || points < 2 {
+        if player as usize >= MAX_PLAYERS {
             return Vec::new();
         }
-        let player = player as usize;
-        let points = points.min(rows.len());
-        let first = u64::from(rows[0].frame);
-        let span = u64::from(rows[rows.len() - 1].frame) - first;
-        (0..points)
-            .map(|point| {
-                let frame = first + span * point as u64 / (points - 1) as u64;
-                let index = rows
-                    .partition_point(|row| u64::from(row.frame) <= frame)
-                    .saturating_sub(1);
-                value_at(rows, index, player, series)
-            })
+        thinned(self.rows, points)
+            .map(|index| value_at(self.rows, index, player as usize, series))
             .collect()
     }
 
@@ -656,6 +645,47 @@ impl<'a> StatsAsOf<'a> {
     pub fn events(&self) -> impl Iterator<Item = &'a TimelineEvent> + use<'a> {
         self.events.iter().rev()
     }
+}
+
+/// Which of `rows` a plot no more than `points` wide reads (see [`StatsAsOf::series`]): one every
+/// [`graph_stride`] frames from the first, each the newest at or before its frame, and then the
+/// last row, so the line reaches the present. Nothing for fewer than two rows.
+///
+/// The frames read are fixed steps from the first row rather than the span divided evenly, so a
+/// moment already plotted is read from the same row on every later frame. Dividing the span anew
+/// as it grew would read each point from a slightly different row every sample, and a series that
+/// moves a lot from one sample to the next, such as income, would shake along its whole length.
+/// The last row usually falls part of a step past the one before it, and is drawn a whole step on,
+/// which puts it at most a step's width early.
+fn thinned(rows: &[SampleRow], points: usize) -> impl Iterator<Item = usize> + use<'_> {
+    let first = rows.first().map_or(0, |row| u64::from(row.frame));
+    let span = rows.last().map_or(0, |row| u64::from(row.frame)) - first;
+    let stride = graph_stride(span, points);
+    let steps = match rows.len() < 2 || points < 2 {
+        true => 0,
+        false => span / stride + 1,
+    };
+    let last = (steps > 0 && !span.is_multiple_of(stride)).then(|| rows.len() - 1);
+    (0..steps)
+        .map(move |step| {
+            let frame = first + step * stride;
+            rows.partition_point(|row| u64::from(row.frame) <= frame)
+                .saturating_sub(1)
+        })
+        .chain(last)
+}
+
+/// The frames between the points of a plot no more than `points` wide over `span` frames: the
+/// sample interval, doubled until the steps across the span and the last row fit. Doubling keeps
+/// every point of the finer spacing that the coarser one still has, so a line that outgrows its
+/// spacing loses every other point rather than moving them all.
+fn graph_stride(span: u64, points: usize) -> u64 {
+    let points = points.max(2) as u64;
+    let mut stride = u64::from(SAMPLE_INTERVAL_FRAMES);
+    while span / stride + 2 > points {
+        stride *= 2;
+    }
+    stride
 }
 
 /// What one player's sample in `rows[index]` is worth on a plot of `series`.
@@ -1066,9 +1096,35 @@ mod tests {
         let series = stats
             .as_of(500 * SECOND)
             .series(0, GraphSeries::Workers, 100);
-        assert_eq!(series.len(), 100);
+        // The smallest spacing that fits leaves more than half the points asked for in use.
+        assert!((51..=100).contains(&series.len()), "{}", series.len());
         assert_eq!(series.first(), Some(&1.0));
         assert_eq!(series.last(), Some(&500.0));
+    }
+
+    #[test]
+    fn a_plotted_point_keeps_its_value_as_the_game_goes_on() {
+        let mut stats = GameStats::new();
+        play(
+            &mut stats,
+            1..=301 * SECOND,
+            Resimulation::Identical,
+            |frame| {
+                let mut snapshot = snapshot(frame);
+                snapshot.completed_units[unit::SCV.0 as usize][0] = frame / SECOND;
+                snapshot
+            },
+        );
+        let before = stats
+            .as_of(300 * SECOND)
+            .series(0, GraphSeries::Workers, 100);
+        let after = stats
+            .as_of(301 * SECOND)
+            .series(0, GraphSeries::Workers, 100);
+        // Every point but the one at the present is read again from the same moment a second on.
+        let kept = before.len() - 1;
+        assert!(kept > 50, "{kept}");
+        assert_eq!(before[..kept], after[..kept]);
     }
 
     #[test]
@@ -1162,12 +1218,14 @@ mod tests {
             workers(9),
         );
         // Twelve samples, but most of the time they span is the gap after the tenth, which holds
-        // the value it was left at.
+        // the value it was left at until the last.
         let series = stats
             .as_of(101 * SECOND)
             .series(0, GraphSeries::Workers, 12);
-        assert_eq!(series.iter().filter(|&&value| value == 4.0).count(), 11);
-        assert_eq!(series.last(), Some(&9.0));
+        let (last, before) = series.split_last().expect("a plotted series");
+        assert!(before.len() > 2, "{}", before.len());
+        assert!(before.iter().all(|&value| value == 4.0), "{series:?}");
+        assert_eq!(*last, 9.0);
     }
 
     #[test]
