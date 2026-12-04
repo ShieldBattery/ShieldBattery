@@ -4,7 +4,7 @@ use std::time::Duration;
 use arc_swap::ArcSwap;
 use async_graphql::extensions::Tracing;
 use async_graphql::http::ALL_WEBSOCKET_PROTOCOLS;
-use async_graphql::parser::types::{OperationType, Selection};
+use async_graphql::parser::types::{ExecutableDocument, OperationType, Selection, SelectionSet};
 use async_graphql_axum::{GraphQLProtocol, GraphQLRequest, GraphQLResponse, GraphQLWebSocket};
 use axum::body::Body;
 use axum::extract::{State, WebSocketUpgrade};
@@ -335,30 +335,79 @@ async fn mark_cors_preflights(request: Request<Body>, next: Next) -> Response {
     response
 }
 
-/// Returns whether a GraphQL request does nothing but read the set of live-streaming users, which
-/// every open client polls. This looks at what the document selects rather than its operation
-/// name, since the name is whatever the sender chooses to call it.
-fn is_live_stream_poll(request: &mut async_graphql::Request) -> bool {
+/// The root query fields that read a public feed: who and what is live, what has been announced,
+/// and which leagues are running or coming up. Every open client loads or polls these, and they
+/// read the same for everyone.
+const PUBLIC_FEED_QUERY_FIELDS: &[&str] = &[
+    "activeLeagues",
+    "futureLeagues",
+    "liveGames",
+    "liveStreamUserIds",
+    "liveStreams",
+    "newsPosts",
+    "urgentMessage",
+];
+
+/// How many fragments deep a query's root selections are followed. A document reaches this check
+/// before it has been validated, so one of its fragments may spread itself.
+const MAX_ROOT_FRAGMENT_DEPTH: usize = 4;
+
+/// Returns whether a GraphQL request does nothing but read public feeds. This looks at what the
+/// document selects rather than its operation name, since the name is whatever the sender chooses
+/// to call it.
+fn is_public_feed_query(request: &mut async_graphql::Request) -> bool {
     let Ok(document) = request.parsed_query() else {
         return false;
     };
-    if !document.fragments.is_empty() {
-        return false;
-    }
     let mut operations = document.operations.iter();
     let (Some((_, operation)), None) = (operations.next(), operations.next()) else {
         return false;
     };
-    if operation.node.ty != OperationType::Query {
-        return false;
-    }
-    match operation.node.selection_set.node.items.as_slice() {
-        [selection] => match &selection.node {
-            Selection::Field(field) => field.node.name.node == "liveStreamUserIds",
-            Selection::FragmentSpread(_) | Selection::InlineFragment(_) => false,
-        },
-        _ => false,
-    }
+    operation.node.ty == OperationType::Query
+        && selects_only_public_feeds(
+            &operation.node.selection_set.node,
+            document,
+            MAX_ROOT_FRAGMENT_DEPTH,
+        )
+}
+
+/// Returns whether every field a root selection set selects, directly or through fragments, is a
+/// public feed. `depth` is how many more fragments may be followed.
+fn selects_only_public_feeds(
+    selection_set: &SelectionSet,
+    document: &ExecutableDocument,
+    depth: usize,
+) -> bool {
+    selection_set
+        .items
+        .iter()
+        .all(|selection| match &selection.node {
+            Selection::Field(field) => {
+                let name = field.node.name.node.as_str();
+                name == "__typename" || PUBLIC_FEED_QUERY_FIELDS.contains(&name)
+            }
+            Selection::FragmentSpread(spread) => {
+                depth > 0
+                    && document
+                        .fragments
+                        .get(&spread.node.fragment_name.node)
+                        .is_some_and(|fragment| {
+                            selects_only_public_feeds(
+                                &fragment.node.selection_set.node,
+                                document,
+                                depth - 1,
+                            )
+                        })
+            }
+            Selection::InlineFragment(fragment) => {
+                depth > 0
+                    && selects_only_public_feeds(
+                        &fragment.node.selection_set.node,
+                        document,
+                        depth - 1,
+                    )
+            }
+        })
 }
 
 fn cors_layer() -> cors::CorsLayer {
@@ -389,7 +438,7 @@ async fn graphql_handler(
     req: GraphQLRequest,
 ) -> Response {
     let mut request = req.into_inner();
-    let is_routine = is_live_stream_poll(&mut request);
+    let is_routine = is_public_feed_query(&mut request);
     let result = schema
         .execute(
             request
@@ -912,36 +961,83 @@ mod tests {
         assert!(!fields.contains_key("http.request.headers.content-type"));
     }
 
-    fn is_live_stream_poll_query(query: &str) -> bool {
-        is_live_stream_poll(&mut async_graphql::Request::new(query))
+    fn is_public_feed(query: &str) -> bool {
+        is_public_feed_query(&mut async_graphql::Request::new(query))
     }
 
     #[test]
-    fn live_stream_poll_is_recognized_by_what_it_selects() {
-        assert!(is_live_stream_poll_query(
+    fn public_feed_queries_are_recognized_by_what_they_select() {
+        for query in [
             "query LiveUserIds {
   liveStreamUserIds
-}"
-        ));
-        assert!(is_live_stream_poll_query("{ ids: liveStreamUserIds }"));
+}",
+            "{ ids: liveStreamUserIds }",
+            "query ChannelActivity {
+                liveStreams { id user { id name __typename } ...Entry __typename }
+                liveGames { id startTime __typename }
+            }
+            fragment Entry on LiveStream { id title __typename }",
+            "query GamesPageContent { ...Feed }
+            fragment Feed on Query { liveGames { id __typename } __typename }",
+            "query HomePageContent {
+                urgentMessage { id title __typename }
+                ...Leagues
+                ...News
+            }
+            fragment Leagues on Query {
+                activeLeagues { id __typename }
+                futureLeagues { id __typename }
+                __typename
+            }
+            fragment News on Query { newsPosts(first: 10) { edges { node { id } } } __typename }",
+            "{ ... on Query { liveGames { id } ...Streams } }
+            fragment Streams on Query { liveStreams { id } }",
+        ] {
+            assert!(is_public_feed(query), "{query}");
+        }
     }
 
     #[test]
-    fn other_documents_are_not_live_stream_polls() {
+    fn other_documents_are_not_public_feed_queries() {
         for query in [
-            // Borrowing the operation name or aliasing to the field's name changes nothing.
+            // Borrowing the operation name or aliasing to a feed's name changes nothing.
             "query LiveUserIds { currentUser { id } }",
             "query LiveUserIds { liveStreamUserIds: currentUser { id } }",
             "query LiveUserIds { liveStreamUserIds currentUser { id } }",
-            "query LiveUserIds { ...Fields } fragment Fields on Query { liveStreamUserIds }",
-            "query LiveUserIds { ... on Query { liveStreamUserIds } }",
+            // Neither does reaching another field through a fragment.
+            "query Feed { liveGames { id } ...Fields } fragment Fields on Query { currentUser { id } }",
+            "query Feed { ... on Query { liveGames { id } user(id: 1) { id } } }",
+            "query Feed { ...A } fragment A on Query { liveGames { id } ...B }
+            fragment B on Query { currentUser { id } }",
+            "query Feed { ...Missing }",
+            "query Feed { liveGames { id } ...Loop } fragment Loop on Query { liveGames { id } ...Loop }",
             "query LiveUserIds { liveStreamUserIds } query Other { currentUser { id } }",
             "mutation LiveUserIds { liveStreamUserIds }",
             "query LiveUserIds {",
             "",
         ] {
-            assert!(!is_live_stream_poll_query(query), "{query}");
+            assert!(!is_public_feed(query), "{query}");
         }
+    }
+
+    #[test]
+    fn fragments_nested_too_deeply_are_not_followed() {
+        let nested = |levels: usize| {
+            let mut query = String::from("{ ...F0 }");
+            for level in 0..levels {
+                query.push_str(&format!(
+                    " fragment F{level} on Query {{ ...F{} }}",
+                    level + 1
+                ));
+            }
+            query.push_str(&format!(
+                " fragment F{levels} on Query {{ liveGames {{ id }} }}"
+            ));
+            query
+        };
+
+        assert!(is_public_feed(&nested(MAX_ROOT_FRAGMENT_DEPTH - 1)));
+        assert!(!is_public_feed(&nested(MAX_ROOT_FRAGMENT_DEPTH)));
     }
 
     /// Builds a router with the layers that mark routine requests, inside of the others that

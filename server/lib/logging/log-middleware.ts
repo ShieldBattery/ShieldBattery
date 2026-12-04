@@ -43,25 +43,39 @@ function isUnloggedRequest(req: IncomingMessage): boolean {
   return isClientAssetRequest(req) || isApprovedCorsPreflight(req)
 }
 
+/** Builds a matcher for a whole API path, given as a regex source relative to the API root. */
+function apiPath(pattern: string): RegExp {
+  return new RegExp(`^${BASE_API_PATH}${pattern}$`)
+}
+
 /**
- * Returns whether a request is one that arrives constantly and looks the same every time, so that
- * a line for each one that succeeds says nothing:
- *
- * - Loading a matchmaking type's current map pool, which every client does for every type each
- *   time it opens the Play screen.
- * - The relay coordinator's game event deliveries, which arrive many times per game. Their
- *   handlers log the notable events (results, departures, desyncs) themselves.
+ * The requests that arrive constantly and look the same every time, so that a line for each one
+ * that succeeds says nothing. Paths are matched whole, without the query string.
  */
+const ROUTINE_REQUESTS: ReadonlyArray<readonly [method: string, path: RegExp]> = [
+  // What every client loads as it starts up or reconnects.
+  ['GET', /^\/config$/],
+  ['GET', apiPath('/chat/joined-channels')],
+  ['GET', apiPath('/matchmaking/seasons')],
+  ['GET', apiPath('/whispers/sessions')],
+  // Loading a matchmaking type's current map pool, which every client does for every type each
+  // time it opens the Play screen.
+  ['GET', apiPath('/matchmaking-map-pools/[^/]+/current')],
+  // Lookups of the maps and users that whatever is on screen refers to.
+  ['GET', apiPath('/maps/batch-info')],
+  ['GET', apiPath('/users/batch-info')],
+  // A client reporting that its user went idle or came back, or has seen a conversation.
+  ['PUT', apiPath('/availability/client-idle')],
+  ['POST', apiPath('/(chat|whispers)/[^/]+/mark-read')],
+  // The relay coordinator's game event deliveries, which arrive many times per game. Results and
+  // departures are stored with the game, and the handlers log what goes wrong (rejected results,
+  // desyncs) themselves.
+  ['POST', /^\/webhooks\/netcode-v2\/game-events$/],
+]
+
 function isRoutineRequest(req: IncomingMessage): boolean {
   const path = (req.url ?? '').split('?', 1)[0]
-  switch (req.method) {
-    case 'GET':
-      return path.startsWith(`${BASE_API_PATH}/matchmaking-map-pools/`) && path.endsWith('/current')
-    case 'POST':
-      return path === '/webhooks/netcode-v2/game-events'
-    default:
-      return false
-  }
+  return ROUTINE_REQUESTS.some(([method, pattern]) => req.method === method && pattern.test(path))
 }
 
 /**
