@@ -1,6 +1,6 @@
 import { useStore } from 'jotai'
 import * as React from 'react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import {
@@ -12,6 +12,9 @@ import {
   matchmakingTypeToLabel,
 } from '../../../common/matchmaking'
 import { RaceChar } from '../../../common/races'
+import { RestrictionKind, RestrictionReason } from '../../../common/users/restrictions'
+import { useSelfUser } from '../../auth/auth-utils'
+import { UserRestrictedNotificationUi } from '../../auth/user-restricted-notification-ui'
 import { closeDialog, openDialog } from '../../dialogs/action-creators'
 import { DialogType } from '../../dialogs/dialog-type'
 import { gameLoadingStatusAtom } from '../../games/game-atoms'
@@ -22,7 +25,7 @@ import { NumberTextField } from '../../material/number-text-field'
 import { SelectOption } from '../../material/select/option'
 import { Select } from '../../material/select/select'
 import { useStableCallback } from '../../react/state-hooks'
-import { useAppDispatch } from '../../redux-hooks'
+import { useAppDispatch, useAppSelector } from '../../redux-hooks'
 import { BodyMedium } from '../../styles/typography'
 import { closeAcceptMatchDialog, openAcceptMatchDialog } from '../action-creators'
 import {
@@ -67,6 +70,50 @@ export function MatchDialogsTest() {
   const [showResolutionStatus, setShowResolutionStatus] = useState(false)
   const [autoCloseSecs, setAutoCloseSecs] = useState(10)
   const [canceledReason, setCanceledReason] = useState<MatchCanceledReason>('playerLeft')
+
+  const selfUser = useSelfUser()
+  const verificationDialogOpen = useAppSelector(s =>
+    s.dialog.history.some(d => d.type === DialogType.EmailVerification),
+  )
+  // Whether the self user's email was marked unverified by this page and needs to be put back.
+  const restoreEmailVerifiedRef = useRef(false)
+
+  /**
+   * Opens the dialog a find-match request shows when the server requires a verified email. The
+   * dialog closes itself whenever the self user's email is verified, so a verified account is
+   * marked unverified in this client's store (never on the server) while the dialog is open.
+   */
+  const showEmailVerificationRequired = () => {
+    if (selfUser?.emailVerified) {
+      restoreEmailVerifiedRef.current = true
+      dispatch({
+        type: '@auth/emailChanged',
+        payload: { action: 'emailChanged', userId: selfUser.id, email: selfUser.email },
+      })
+    }
+    dispatch(
+      openDialog({
+        type: DialogType.EmailVerification,
+        initData: { requiredForMatchmaking: true },
+      }),
+    )
+  }
+
+  useEffect(() => {
+    if (!verificationDialogOpen && restoreEmailVerifiedRef.current) {
+      restoreEmailVerifiedRef.current = false
+      dispatch({ type: '@auth/emailVerified' })
+    }
+  }, [verificationDialogOpen, dispatch])
+
+  useEffect(() => {
+    return () => {
+      if (restoreEmailVerifiedRef.current) {
+        restoreEmailVerifiedRef.current = false
+        dispatch({ type: '@auth/emailVerified' })
+      }
+    }
+  }, [dispatch])
 
   const showAnomalyDialog = (
     penalty: MatchCancellationPenalty | undefined,
@@ -214,6 +261,10 @@ export function MatchDialogsTest() {
           label='Show failed-to-accept dialog'
           onClick={() => dispatch(openDialog({ type: DialogType.FailedToAcceptMatch }))}
         />
+        <FilledButton
+          label='Show email verification required dialog'
+          onClick={showEmailVerificationRequired}
+        />
         <BodyMedium>
           These previews open the same match-canceled dialog with synthetic client-only data.
         </BodyMedium>
@@ -268,6 +319,22 @@ export function MatchDialogsTest() {
             reason={reason}
           />,
         ])}
+      </ControlsCard>
+      <ControlsCard>
+        <BodyMedium>Matchmaking restriction notifications (with and without a reason).</BodyMedium>
+        <UserRestrictedNotificationUi
+          showDivider={true}
+          read={false}
+          kind={RestrictionKind.Matchmaking}
+          endTime={BAN_END_TIME}
+          reason={RestrictionReason.Cheating}
+        />
+        <UserRestrictedNotificationUi
+          showDivider={true}
+          read={true}
+          kind={RestrictionKind.Matchmaking}
+          endTime={BAN_END_TIME}
+        />
       </ControlsCard>
     </div>
   )
