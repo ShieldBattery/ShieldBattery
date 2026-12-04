@@ -557,11 +557,14 @@ unsafe fn game_results() -> GameThreadResults {
 }
 
 /// Whether the replay of this game gets uploaded once it ends: only games the server tracks
-/// (ones it issued a result code for) do, and replay playback never does.
+/// (ones it issued a result code for) do, and replay playback never does. Neither does a game
+/// that runs a map's EUD triggers. SC:R saves no replay of one, and replay playback is launched
+/// without the EUD setup such a game runs with, so its replay can't be trusted to play back as
+/// the game went.
 fn will_upload_replay() -> bool {
-    SETUP_INFO
-        .get()
-        .is_some_and(|info| !info.is_replay() && info.result_code.is_some())
+    SETUP_INFO.get().is_some_and(|info| {
+        !info.is_replay() && info.result_code.is_some() && !info.runs_eud_triggers()
+    })
 }
 
 /// Saves a replay to a temporary location for upload purposes.

@@ -618,6 +618,13 @@ impl GameSetupInfo {
         }
     }
 
+    /// Whether the game runs a map's EUD triggers: a Use Map Settings game on a map that has
+    /// them. Every other game type runs its own triggers in place of the map's.
+    pub fn runs_eud_triggers(&self) -> bool {
+        matches!(self.game_type, GameType::Ums)
+            && matches!(&self.map, MapInfo::Game(map) if map.map_data.is_eud)
+    }
+
     pub fn bw_game_type(&self) -> Option<BwGameType> {
         match self.game_type {
             GameType::Melee => Some(BwGameType::melee()),

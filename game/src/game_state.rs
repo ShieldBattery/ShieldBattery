@@ -2108,6 +2108,30 @@ mod tests {
     }
 
     #[test]
+    fn only_a_ums_game_on_an_eud_map_runs_eud_triggers() {
+        let mut info = v2_setup_info();
+        assert!(!info.runs_eud_triggers());
+
+        let MapInfo::Game(ref mut game_map) = info.map else {
+            panic!("fixture is a map game");
+        };
+        game_map.map_data.is_eud = true;
+        assert!(
+            !info.runs_eud_triggers(),
+            "a melee game runs melee triggers on any map"
+        );
+
+        info.game_type = crate::app_messages::GameType::Ums;
+        assert!(info.runs_eud_triggers());
+
+        let MapInfo::Game(ref mut game_map) = info.map else {
+            panic!("fixture is a map game");
+        };
+        game_map.map_data.is_eud = false;
+        assert!(!info.runs_eud_triggers());
+    }
+
+    #[test]
     fn build_bw_game_data_names_the_creator_over_the_host() {
         let mut info = v2_setup_info();
         info.creator_user_id = Some(SbUserId(20));
