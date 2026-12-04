@@ -301,7 +301,7 @@ async function submitRelayResult(
       relayReportFrame: sessionFrame ?? null,
       logger: log,
     })
-    log.info({ gameId, userId }, 'result recorded via relay webhook')
+    log.debug({ gameId, userId }, 'result recorded via relay webhook')
     return true
   } catch (err) {
     if (err instanceof GameResultServiceError && err.code === GameResultErrorCode.AlreadyReported) {
@@ -382,9 +382,9 @@ export async function recordDepartureNotification(
   const recorded = await recordUserDeparture({ userId, gameId, kind, time: new Date(), leaveSeq })
 
   if (recorded) {
-    log.info({ gameId, userId, kind, leaveSeq }, 'departure recorded')
+    log.debug({ gameId, userId, kind, leaveSeq }, 'departure recorded')
   } else {
-    log.info({ gameId, userId, kind }, 'duplicate departure ignored')
+    log.debug({ gameId, userId, kind }, 'duplicate departure ignored')
   }
 
   // Announced for a duplicate too, since the first delivery's announcement may not have been made.
