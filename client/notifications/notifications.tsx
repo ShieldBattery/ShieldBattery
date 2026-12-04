@@ -1,6 +1,6 @@
 import * as React from 'react'
 import styled from 'styled-components'
-import { bodyMedium } from '../styles/typography'
+import { bodyMedium, titleMedium } from '../styles/typography'
 
 const Container = styled.div<{ $read: boolean }>`
   position: relative;
@@ -49,6 +49,37 @@ const Divider = styled.div`
   bottom: 0;
   background-color: var(--theme-outline-variant);
 `
+
+const DetailRoot = styled.div`
+  margin-top: 12px;
+`
+
+const DetailLabel = styled.div`
+  color: var(--theme-on-surface-variant);
+`
+
+const DetailValue = styled.div`
+  ${titleMedium};
+  margin-top: 4px;
+`
+
+export interface NotificationDetailProps {
+  label: string
+  children: React.ReactNode
+}
+
+/**
+ * A labeled value set apart below a notification's main text, for the one or two facts the reader
+ * is scanning for (e.g. when a ban ends).
+ */
+export function NotificationDetail({ label, children }: NotificationDetailProps) {
+  return (
+    <DetailRoot>
+      <DetailLabel>{label}</DetailLabel>
+      <DetailValue>{children}</DetailValue>
+    </DetailRoot>
+  )
+}
 
 export interface NotificationProps {
   icon: React.ReactNode

@@ -1,22 +1,15 @@
 import { useTranslation } from 'react-i18next'
-import styled from 'styled-components'
 import { MatchmakingBanReason } from '../../common/matchmaking'
 import { longTimestamp } from '../i18n/date-formats'
 import { useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
-import { ActionlessNotification } from '../notifications/notifications'
+import { ActionlessNotification, NotificationDetail } from '../notifications/notifications'
 import { styledWithAttrs } from '../styles/styled-with-attrs'
-import { titleMedium } from '../styles/typography'
 import { matchmakingBanText, matchmakingWarningText } from './ban-reason-text'
 
 const ColoredIcon = styledWithAttrs(MaterialIcon, { size: 36 })<{ $warning: boolean }>`
   flex-shrink: 0;
   color: ${props => (props.$warning ? 'var(--theme-amber)' : 'var(--theme-negative)')};
-`
-
-const SpecialText = styled.div`
-  ${titleMedium};
-  margin-top: 4px;
 `
 
 export interface MatchmakingBanNotificationUiProps {
@@ -56,7 +49,7 @@ export function MatchmakingBanNotificationUi({
         isWarning ? (
           warningText
         ) : (
-          <span>
+          <>
             <div>
               {reason
                 ? matchmakingBanText(t, reason)
@@ -65,9 +58,11 @@ export function MatchmakingBanNotificationUi({
                     "You've been temporarily banned from matchmaking for not readying up or not loading into a match.",
                   )}
             </div>
-            <div>{t('matchmaking.banNotification.endsOn', 'This ban will end on:')}</div>
-            <SpecialText>{longTimestampFormat.format(bannedUntil)}</SpecialText>
-          </span>
+            <NotificationDetail
+              label={t('matchmaking.banNotification.endsOn', 'This ban will end on:')}>
+              {longTimestampFormat.format(bannedUntil)}
+            </NotificationDetail>
+          </>
         )
       }
     />
