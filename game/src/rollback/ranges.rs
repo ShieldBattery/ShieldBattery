@@ -141,7 +141,7 @@ const AI_REACHABILITY_PLAYERS: usize = 8;
 const AI_REACHABILITY_REGIONS: usize = 2500;
 /// A pool vector's capacity word carries a flag in its top bit for storage the vector does not
 /// own, so the element count is the rest of the word.
-pub(super) const CAPACITY_MASK: usize = usize::MAX >> 1;
+pub(crate) const CAPACITY_MASK: usize = usize::MAX >> 1;
 /// Largest element count a pool vector is believed to reach. A capacity beyond it means the field
 /// was read from something that is not a pool vector, and copying that many bytes would run off
 /// the end of the heap.

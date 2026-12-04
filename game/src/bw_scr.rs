@@ -71,6 +71,7 @@ mod bw_hash_table;
 mod bw_vector;
 mod chat;
 mod chat_history;
+mod client_sprite_pool;
 mod cloaked_unit_drawing;
 mod console;
 mod dialog_hook;
@@ -300,6 +301,9 @@ pub struct BwScr {
     free_fow_sprites: LinkedList<bw::FowSprite>,
     free_images: LinkedList<bw::Image>,
     free_orders: LinkedList<bw::Order>,
+    /// The sprite and image records fog sprites and the UI's pylon power fields take while the
+    /// game keeps them out of the simulation's pools.
+    client_sprite_pool: client_sprite_pool::ClientSpritePool,
 
     uses_new_join_param_variant: bool,
 
@@ -2917,17 +2921,33 @@ impl BwScr {
             // (Though allocation failure is an edge case that likely never gets actually hit or
             // tested :/)
             let free_fow_sprites = self.free_fow_sprites.resolve();
-            let free_sprites = self.free_sprites.resolve();
-            let free_images = self.free_images.resolve();
+            let free_lists = self.fog_sprite_free_lists();
             let fow = free_fow_sprites.alloc()?;
-            let sprite = free_sprites.alloc()?;
+            let Some(sprite) = free_lists.sprites.alloc() else {
+                if free_lists.private {
+                    self.note_client_sprite_pool_exhausted(client_sprite_pool::PoolKind::Sprites);
+                }
+                return None;
+            };
             let mut images: SmallVec<[bw::list::Allocation<bw::Image>; 8]> = SmallVec::new();
+            // A private record keeps its own index, which no shared record has.
+            let own_index = (*sprite.value()).index;
             *sprite.value() = scr::Sprite {
                 visibility_mask: 0xff,
                 ..std::ptr::read(&look.sprite)
             };
+            if free_lists.private {
+                (*sprite.value()).index = own_index;
+            }
             for (i, in_image) in look.images.iter().enumerate() {
-                let image = free_images.alloc()?;
+                let Some(image) = free_lists.images.alloc() else {
+                    if free_lists.private {
+                        self.note_client_sprite_pool_exhausted(
+                            client_sprite_pool::PoolKind::Images,
+                        );
+                    }
+                    return None;
+                };
                 *image.value() = bw::Image {
                     parent: sprite.value() as *mut bw::Sprite,
                     ..std::ptr::read(in_image)
@@ -2981,13 +3001,11 @@ impl BwScr {
     }
 
     /// Takes every fog sprite of a player's building (players 0 to 7) off the map, returning it,
-    /// its sprite and its images to SC:R's free lists. Neutral fog sprites stay.
+    /// its sprite and its images to the free lists they came from. Neutral fog sprites stay.
     pub(crate) unsafe fn remove_player_fow_sprites(&self) {
         unsafe {
             let fow_list = self.active_fow_sprites.resolve();
             let free_fow_sprites = self.free_fow_sprites.resolve();
-            let free_sprites = self.free_sprites.resolve();
-            let free_images = self.free_images.resolve();
             let mut fow = *fow_list.start;
             while !fow.is_null() {
                 let next = (*fow).next;
@@ -2998,14 +3016,14 @@ impl BwScr {
                     let mut image = (*sprite).first_image;
                     while !image.is_null() {
                         let next_image = (*image).next;
-                        free_images.add(image);
+                        self.image_free_list_of(image).add(image);
                         image = next_image;
                     }
                     (*sprite).main_image = null_mut();
                     (*sprite).first_image = null_mut();
                     (*sprite).last_image = null_mut();
                     sprite_list.remove(sprite);
-                    free_sprites.add(sprite);
+                    self.sprite_free_list_of(sprite).add(sprite);
                     fow_list.remove(fow);
                     free_fow_sprites.add(fow);
                 }
@@ -5064,6 +5082,7 @@ impl bw::Bw for BwScr {
                 }
                 self.is_replay_seeking.store(false, Ordering::Relaxed);
             }
+            self.finish_client_sprite_pool_game();
         }
     }
 
@@ -6767,6 +6786,26 @@ mod hooks {
     // its fog sprite. The unit in ecx on 32-bit.
     thiscall_hooks!(
         !0 => UpdateUnitVisibility(*mut bw::Unit);
+    );
+
+    // What the client-only sprite pool hooks, all cdecl. The pool vectors' resizes take the new
+    // element count (a dword on the stack on 32-bit, which the caller removes); the sprite pool's
+    // init and the two pylon power field passes take nothing.
+    whack_hooks!(0, // cdecl
+        !0 => ResizeSpritePool(u32);
+        !0 => ResizeImagePool(u32);
+        !0 => SpritePoolInit();
+        !0 => ShowPylonAuras();
+        !0 => RefreshPylonAuraVisibility();
+    );
+
+    // The rest of what the client-only sprite pool hooks, each taking its one argument in ecx on
+    // 32-bit and no stack arguments. `add_pylon_aura` returns 1 when it made the power field and 0
+    // (the null sprite) when it didn't, in the whole register, which callers test as a whole.
+    thiscall_hooks!(
+        !0 => DuplicateSprite(*const scr::Sprite) -> *mut scr::Sprite;
+        !0 => DestroySprite(*mut scr::Sprite);
+        !0 => AddPylonAura(*mut bw::Unit) -> u32;
     );
 
     system_hooks!(

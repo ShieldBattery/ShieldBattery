@@ -24,6 +24,7 @@ use crate::recurse_checked_mutex::Mutex as RecurseCheckedMutex;
 use crate::sync::DumbSpinLock;
 use crate::windows;
 
+use super::client_sprite_pool::{ClientSpritePool, ClientSpritePoolAnalysis};
 use super::{
     BottomOverpan, BwInitError, BwScr, ChatInjection, ClickFeedback, GrabPan, LinkedList,
     MinimapDrawHooks, ObserverUiCallbacks, PaletteColorLookup, PlacementOverlayPools, PylonAuras,
@@ -632,6 +633,8 @@ impl BwScr {
             warn!("Analysis could not find the delayed control activations");
         }
         let pylon_auras = PylonAuras::analyze(&mut analysis, ctx);
+        let client_sprite_pool =
+            ClientSpritePool::new(ClientSpritePoolAnalysis::analyze(&mut analysis, ctx));
         let mission_dialog_openers = analysis
             .open_defeat_mission_dialog()
             .zip(analysis.open_victory_mission_dialog());
@@ -819,6 +822,7 @@ impl BwScr {
             free_fow_sprites,
             free_images,
             free_orders,
+            client_sprite_pool,
             uses_new_join_param_variant,
             status_screen_funcs,
             original_status_screen_update,

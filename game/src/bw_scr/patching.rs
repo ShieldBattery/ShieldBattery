@@ -461,9 +461,12 @@ impl BwScr {
                     self.sample_game_stats();
                     game_thread::after_step_game();
                     self.update_team_colors_from_alliances();
+                    #[cfg(debug_assertions)]
+                    self.audit_client_sprite_pool();
                 },
                 address,
             );
+            self.install_client_sprite_pool_hooks(&mut exe, base);
             match self
                 .update_unit_visibility
                 .filter(|_| self.replay_skins.is_some())

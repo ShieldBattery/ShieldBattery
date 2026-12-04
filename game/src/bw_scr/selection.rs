@@ -13,6 +13,7 @@ use smallvec::SmallVec;
 use crate::bw;
 use crate::rollback::selection::fit_for_status_panel;
 
+use super::client_sprite_pool::PrivateRecords;
 use super::{BwScr, Thiscall, Value, scr};
 
 /// The selections tracked by the game and the visuals attached to the local selection.
@@ -63,7 +64,10 @@ impl SelectionState {
         }
     }
 
-    unsafe fn clear_visuals(&self) {
+    /// `private_sprites` are the client-only sprite records past the pool's length, while the game
+    /// uses them; the fog sprites among them get a selection circle too, which a right click on one
+    /// flashes.
+    unsafe fn clear_visuals(&self, private_sprites: Option<PrivateRecords<scr::Sprite>>) {
         unsafe {
             match (&self.selection_visual_pools, &self.local_selection) {
                 (Some(pools), Some(local_selection)) => {
@@ -71,7 +75,7 @@ impl SelectionState {
                     // same units but for the moment between a change and the rebuild.
                     let local = std::slice::from_raw_parts(local_selection.resolve(), 12);
                     let client = std::slice::from_raw_parts(self.client_selection.resolve(), 12);
-                    pools.clear(&[local, client]);
+                    pools.clear(&[local, client], private_sprites);
                 }
                 _ => {
                     if let Some(visuals) = &self.selection_visuals {
@@ -425,8 +429,13 @@ impl SelectionVisualPools {
 
     /// Takes the selection circles and health bars off every sprite that carries one, leaving
     /// the sprites, images and free lists as the game's own pass over every sprite would.
-    /// `selections` are the local selection's unit arrays, each ending at its first null entry.
-    unsafe fn clear(&self, selections: &[&[*mut bw::Unit]]) {
+    /// `selections` are the local selection's unit arrays, each ending at its first null entry, and
+    /// `private_sprites` the client-only sprite records past the pool's length, if in use.
+    unsafe fn clear(
+        &self,
+        selections: &[&[*mut bw::Unit]],
+        private_sprites: Option<PrivateRecords<scr::Sprite>>,
+    ) {
         unsafe {
             let vector = self.sprites.resolve();
             let first_sprite = (*vector).data as usize;
@@ -439,10 +448,10 @@ impl SelectionVisualPools {
             // the last, and the parents can all be read at once instead.
             let mut add = |sprite: *mut bw::Sprite| {
                 let offset = (sprite as usize).wrapping_sub(first_sprite);
-                if offset < sprite_count * sprite_size
-                    && offset.is_multiple_of(sprite_size)
-                    && (*sprite).flags & SPRITE_SELECTION_VISUALS != 0
-                {
+                let in_pool = (offset < sprite_count * sprite_size
+                    && offset.is_multiple_of(sprite_size))
+                    || private_sprites.is_some_and(|x| x.contains(sprite as *const scr::Sprite));
+                if in_pool && (*sprite).flags & SPRITE_SELECTION_VISUALS != 0 {
                     sprites.push(sprite);
                 }
             };
@@ -515,13 +524,20 @@ impl SelectionVisualPools {
                 }
             }
             #[cfg(debug_assertions)]
-            self.check_cleared(first_sprite, sprite_count);
+            {
+                let shared = (0..sprite_count).map(|i| (first_sprite as *const bw::Sprite).add(i));
+                let private = private_sprites
+                    .into_iter()
+                    .flat_map(|x| x.records())
+                    .map(|x| x as *const bw::Sprite);
+                self.check_cleared(shared.chain(private));
+            }
         }
     }
 
-    /// Checks, every so often, that no sprite in the pool is left carrying a selection visual.
+    /// Checks, every so often, that none of `sprites` is left carrying a selection visual.
     #[cfg(debug_assertions)]
-    unsafe fn check_cleared(&self, first_sprite: usize, sprite_count: usize) {
+    unsafe fn check_cleared(&self, sprites: impl Iterator<Item = *const bw::Sprite>) {
         static CALLS: AtomicU32 = AtomicU32::new(0);
         const CHECK_INTERVAL: u32 = 64;
         if !CALLS
@@ -531,12 +547,11 @@ impl SelectionVisualPools {
             return;
         }
         unsafe {
-            let sprites = first_sprite as *const bw::Sprite;
-            for i in 0..sprite_count {
-                let flags = (*sprites.add(i)).flags;
+            for sprite in sprites {
+                let flags = (*sprite).flags;
                 debug_assert!(
                     flags & SPRITE_SELECTION_VISUALS == 0,
-                    "Sprite {i} still carries selection visual flags {flags:x}",
+                    "Sprite {sprite:p} still carries selection visual flags {flags:x}",
                 );
             }
         }
@@ -746,7 +761,7 @@ impl BwScr {
 
     /// Takes the selection circles and health bars off every sprite.
     pub(crate) unsafe fn rollback_clear_selection_visuals(&self) {
-        unsafe { self.selection.clear_visuals() };
+        unsafe { self.selection.clear_visuals(self.private_sprite_records()) };
     }
 
     /// Puts the selection circles and health bars back on the units the person watching has

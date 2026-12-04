@@ -1365,6 +1365,54 @@ impl<'e> Analysis<'e> {
             .map(|mem| mem.address_op(self.2))
     }
 
+    /// `sprite_pool_init()`: zeroes the sprite pool's `length` records and rebuilds its free list.
+    /// Called from `init_game_map` right after the image pool's init, on every game start, replay
+    /// start and replay rewind. Not [`load_images`](Self::load_images), which loads the images'
+    /// graphics.
+    pub fn sprite_pool_init(&mut self) -> Option<VirtualAddress> {
+        self.0.init_sprites()
+    }
+
+    /// `resize_sprite_pool(count)`: sets the sprite pool vector's length, and those of the two
+    /// sprite draw buffers sized from it, to `count`.
+    pub fn resize_sprite_pool(&mut self) -> Option<VirtualAddress> {
+        self.0.resize_sprite_pool()
+    }
+
+    /// `resize_image_pool(count)`: sets the image pool vector's length to `count`.
+    pub fn resize_image_pool(&mut self) -> Option<VirtualAddress> {
+        self.0.resize_image_pool()
+    }
+
+    /// `duplicate_sprite(sprite) -> *mut Sprite`: a new sprite from the pool copying `sprite`'s
+    /// look, which `create_fow_sprite` makes a fog sprite of. Null when a pool is out of records.
+    pub fn duplicate_sprite(&mut self) -> Option<VirtualAddress> {
+        self.0.duplicate_sprite()
+    }
+
+    /// `destroy_sprite(sprite)`: returns the sprite and its images to their pools' free lists.
+    pub fn destroy_sprite(&mut self) -> Option<VirtualAddress> {
+        self.0.destroy_sprite()
+    }
+
+    /// `add_pylon_aura(unit) -> bool`: makes the pylon's power field sprite, then the power fields
+    /// of the local player's other pylons that have none when the pylon is selected.
+    pub fn add_pylon_aura(&mut self) -> Option<VirtualAddress> {
+        self.0.add_pylon_aura()
+    }
+
+    /// `show_pylon_auras()`: shows the local player's pylon power fields, making any that are
+    /// missing.
+    pub fn show_pylon_auras(&mut self) -> Option<VirtualAddress> {
+        self.0.show_pylon_auras()
+    }
+
+    /// `refresh_pylon_aura_visibility()`: hides every pylon power field, making any that are
+    /// missing.
+    pub fn refresh_pylon_aura_visibility(&mut self) -> Option<VirtualAddress> {
+        self.0.refresh_pylon_aura_visibility()
+    }
+
     pub fn last_active_unit(&mut self) -> Option<Operand<'e>> {
         self.0.last_active_unit()
     }

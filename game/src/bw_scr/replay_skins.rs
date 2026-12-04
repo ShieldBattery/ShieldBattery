@@ -6,10 +6,11 @@ use scr_analysis::{Analysis, scarf};
 
 use super::skin_map::{self, PreparedMap, SkinMap, SpriteSkin};
 use super::sprite_unit_map::{self, PreparedSpriteUnits, SpriteUnitMap};
-use super::{BwScr, Value, scr};
+use super::{BwScr, Value, client_sprite_pool, scr};
 use crate::bw::Bw;
 use crate::bw::unit::Unit;
 use crate::remembered_buildings::RememberedLook;
+use crate::rollback::ranges::CAPACITY_MASK;
 
 pub(super) struct ReplaySkins {
     units: Value<*mut SkinMap<u8>>,
@@ -39,7 +40,11 @@ impl ReplaySkins {
                 .checked_sub(start)
                 .expect("sprite is in its pool");
             let index = offset / size_of::<scr::Sprite>();
-            assert!(offset.is_multiple_of(size_of::<scr::Sprite>()) && index < (*pool).length);
+            let capacity = (*pool).capacity & CAPACITY_MASK;
+            // A record past the pool's length is a client-only one in the pool's private tail.
+            let in_pool = index < (*pool).length
+                || (client_sprite_pool::is_private_sprite_index(index) && index < capacity);
+            assert!(offset.is_multiple_of(size_of::<scr::Sprite>()) && in_pool);
             u32::try_from(index + 1).expect("sprite pool IDs fit in u32")
         }
     }
@@ -128,7 +133,7 @@ impl BwScr {
             let Some(skins) = &self.replay_skins else {
                 return self.create_fow_sprite_from(look);
             };
-            let next = *self.free_sprites.resolve().start;
+            let next = *self.fog_sprite_free_lists().sprites.start;
             if next.is_null() {
                 return None;
             }
