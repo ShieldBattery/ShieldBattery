@@ -334,7 +334,7 @@ fn hover_state(
     let along = sample_fraction(index, count, last_step);
     Some(Hover {
         along,
-        x: plot.left() + plot.width() * along,
+        x: sample_x(plot, along),
         pointer,
         nearest: nearest_series(&distances, pointer.y),
         readings,
@@ -440,27 +440,17 @@ fn hover_card(
     });
 }
 
-/// Which of `count` samples spread across `plot` (see [`sample_fraction`]) sits nearest
-/// `pointer_x`.
+/// Which of `count` samples spread across `plot` (see [`sample_fraction`]) is drawn nearest
+/// `pointer_x`, measured against where each is drawn so the pick never disagrees with the line.
 ///
 /// A pointer past either end takes the end sample rather than none: the plot is read by sweeping
 /// along it, and a reading that blanked out at the edges would blank out exactly where the last
 /// sample — the one a watcher checks most — is drawn.
 fn nearest_sample(plot: Rect, pointer_x: f32, count: usize, last_step: f32) -> usize {
-    let Some(last) = count.checked_sub(1) else {
-        return 0;
-    };
-    let width = plot.width().max(f32::MIN_POSITIVE);
-    let fraction = ((pointer_x - plot.left()) / width).clamp(0.0, 1.0);
-    let steps = sample_steps(count, last_step);
-    let at = fraction * steps;
-    // The last sample may sit closer than a step to the one before it, so the pick changes hands
-    // halfway across that shorter gap rather than at a whole step's half.
-    let before_last = last.saturating_sub(1) as f32;
-    match last > 0 && at > (before_last + steps) * 0.5 {
-        true => last,
-        false => (at.round() as usize).min(last),
-    }
+    let off = |index| (sample_x(plot, sample_fraction(index, count, last_step)) - pointer_x).abs();
+    (0..count)
+        .min_by(|&a, &b| off(a).total_cmp(&off(b)))
+        .unwrap_or(0)
 }
 
 /// The legend's names, laid out, with the color of the line each names. `None` for a plot with no
@@ -603,7 +593,7 @@ fn plot_points(rect: Rect, values: &[f32], top_value: f32, last_step: f32) -> Ve
         .enumerate()
         .map(|(index, value)| {
             pos2(
-                rect.left() + rect.width() * sample_fraction(index, values.len(), last_step),
+                sample_x(rect, sample_fraction(index, values.len(), last_step)),
                 sample_y(rect, *value, top_value),
             )
         })
@@ -611,20 +601,20 @@ fn plot_points(rect: Rect, values: &[f32], top_value: f32, last_step: f32) -> Ve
 }
 
 /// How far across a plot the sample at `index` of `count` falls, from 0 at the first to 1 at the
-/// last: a step apart, except that the last is `last_step` of a step past the one before it.
+/// last: a step apart, except that the last is `last_step` of a step past the one before it. A
+/// single sample sits at the left edge.
 fn sample_fraction(index: usize, count: usize, last_step: f32) -> f32 {
-    let steps = sample_steps(count, last_step);
-    (index as f32).min(steps) / steps
-}
-
-/// How many steps `count` samples span when the last is `last_step` of a step past the one before
-/// it (a single sample counting as one, so it sits at the left edge).
-fn sample_steps(count: usize, last_step: f32) -> f32 {
     let steps = match count {
         0 | 1 => 1.0,
         _ => (count - 2) as f32 + last_step.clamp(0.0, 1.0),
-    };
-    steps.max(f32::MIN_POSITIVE)
+    }
+    .max(f32::MIN_POSITIVE);
+    (index as f32).min(steps) / steps
+}
+
+/// Where a sample `along` the plot (see [`sample_fraction`]) falls across `rect`.
+fn sample_x(rect: Rect, along: f32) -> f32 {
+    rect.left() + rect.width() * along
 }
 
 /// Where a value sits in a rect scaled to `top_value`.

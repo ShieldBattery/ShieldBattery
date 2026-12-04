@@ -645,11 +645,9 @@ impl<'a> StatsAsOf<'a> {
     /// `points` wide was read, as a share of the spacing between the others: 1 when the present
     /// falls on the spacing, as it does for every point until a game has more samples than points.
     pub fn graph_last_step(&self, points: usize) -> f32 {
-        let span = row_span(self.rows);
-        let stride = graph_stride(span, points);
-        match span % stride {
-            0 => 1.0,
-            past => past as f32 / stride as f32,
+        match GraphGrid::of(self.rows, points) {
+            Some(grid) if grid.past > 0 => grid.past as f32 / grid.stride as f32,
+            _ => 1.0,
         }
     }
 
@@ -670,14 +668,10 @@ impl<'a> StatsAsOf<'a> {
 /// The last row usually falls part of a step past the one before it;
 /// [`StatsAsOf::graph_last_step`] says how far, so the plot draws it, and reads its time, there.
 fn thinned(rows: &[SampleRow], points: usize) -> impl Iterator<Item = usize> + use<'_> {
-    let first = rows.first().map_or(0, |row| u64::from(row.frame));
-    let span = row_span(rows);
-    let stride = graph_stride(span, points);
-    let steps = match rows.len() < 2 || points < 2 {
-        true => 0,
-        false => span / stride + 1,
-    };
-    let last = (steps > 0 && !span.is_multiple_of(stride)).then(|| rows.len() - 1);
+    let grid = GraphGrid::of(rows, points);
+    let (first, stride, steps) =
+        grid.map_or((0, 1, 0), |grid| (grid.first, grid.stride, grid.steps));
+    let last = grid.filter(|grid| grid.past > 0).map(|_| rows.len() - 1);
     (0..steps)
         .map(move |step| {
             let frame = first + step * stride;
@@ -687,11 +681,39 @@ fn thinned(rows: &[SampleRow], points: usize) -> impl Iterator<Item = usize> + u
         .chain(last)
 }
 
-/// The frames from the first of `rows` to the last.
-fn row_span(rows: &[SampleRow]) -> u64 {
-    match (rows.first(), rows.last()) {
-        (Some(first), Some(last)) => u64::from(last.frame) - u64::from(first.frame),
-        _ => 0,
+/// Where a plot no more than some number of points wide reads its rows (see [`thinned`]), worked
+/// out once for both the rows it reads and where the last of them is drawn.
+#[derive(Copy, Clone)]
+struct GraphGrid {
+    /// The first row's frame, which the steps are counted from.
+    first: u64,
+    /// The frames between steps (see [`graph_stride`]).
+    stride: u64,
+    /// How many whole steps there are from the first row to the last, the first row's included.
+    steps: u64,
+    /// How many frames past the last whole step the last row is: 0 when it falls on one.
+    past: u64,
+}
+
+impl GraphGrid {
+    /// The grid a plot no more than `points` wide reads `rows` on, or `None` for fewer than two
+    /// rows or points, which make no line.
+    fn of(rows: &[SampleRow], points: usize) -> Option<GraphGrid> {
+        let [first, .., last] = rows else {
+            return None;
+        };
+        if points < 2 {
+            return None;
+        }
+        let first = u64::from(first.frame);
+        let span = u64::from(last.frame) - first;
+        let stride = graph_stride(span, points);
+        Some(GraphGrid {
+            first,
+            stride,
+            steps: span / stride + 1,
+            past: span % stride,
+        })
     }
 }
 
@@ -700,6 +722,7 @@ fn row_span(rows: &[SampleRow]) -> u64 {
 /// every point of the finer spacing that the coarser one still has, so a line that outgrows its
 /// spacing loses every other point rather than moving them all.
 fn graph_stride(span: u64, points: usize) -> u64 {
+    // Fewer than two points never fit the last row beside a step, and would double forever.
     let points = points.max(2) as u64;
     let mut stride = u64::from(SAMPLE_INTERVAL_FRAMES);
     while span / stride + 2 > points {
@@ -969,6 +992,14 @@ mod tests {
         play(stats, frames, Resimulation::Identical, game_with_barracks);
     }
 
+    /// The game [`snapshot`] describes, with player 0 owning a worker for every second played, so
+    /// every sample of their workers is a different value and says which second it was read at.
+    fn a_worker_a_second(frame: u32) -> GameSnapshot {
+        let mut snapshot = snapshot(frame);
+        snapshot.completed_units[unit::SCV.0 as usize][0] = frame / SECOND;
+        snapshot
+    }
+
     /// The game [`snapshot`] describes, with player 0 finishing a barracks at ten minutes.
     fn game_with_barracks(frame: u32) -> GameSnapshot {
         let mut snapshot = snapshot(frame);
@@ -1107,11 +1138,7 @@ mod tests {
             &mut stats,
             1..=500 * SECOND,
             Resimulation::Identical,
-            |frame| {
-                let mut snapshot = snapshot(frame);
-                snapshot.completed_units[unit::SCV.0 as usize][0] = frame / SECOND;
-                snapshot
-            },
+            a_worker_a_second,
         );
         let series = stats
             .as_of(500 * SECOND)
@@ -1129,11 +1156,7 @@ mod tests {
             &mut stats,
             1..=301 * SECOND,
             Resimulation::Identical,
-            |frame| {
-                let mut snapshot = snapshot(frame);
-                snapshot.completed_units[unit::SCV.0 as usize][0] = frame / SECOND;
-                snapshot
-            },
+            a_worker_a_second,
         );
         let before = stats
             .as_of(300 * SECOND)
@@ -1154,11 +1177,7 @@ mod tests {
             &mut stats,
             1..=397 * SECOND,
             Resimulation::Identical,
-            |frame| {
-                let mut snapshot = snapshot(frame);
-                snapshot.completed_units[unit::SCV.0 as usize][0] = frame / SECOND;
-                snapshot
-            },
+            a_worker_a_second,
         );
         // A hundred points four seconds apart run out at 397 seconds, where they go to eight apart.
         let finer = stats
