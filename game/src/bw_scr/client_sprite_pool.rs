@@ -533,6 +533,37 @@ fn parse_pool_size(value: &str) -> Option<(usize, usize)> {
     Some((sprites.min(PRIVATE_SPRITES), images.min(PRIVATE_IMAGES)))
 }
 
+/// Environment variable that has a game call one of StarCraft's two functions that make power
+/// fields for pylons left without one, as `<show|refresh>:<frame>[,...]`, each once its frame has
+/// been stepped. Only the building placement UI calls them, which a replay never shows, so this
+/// is how a replay gets to try them. Debug builds only.
+#[cfg(debug_assertions)]
+const AURA_CALL_ENV_VAR: &str = "SB_CLIENT_SPRITE_POOL_AURA_CALL";
+
+#[cfg(debug_assertions)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+enum AuraCall {
+    Show,
+    Refresh,
+}
+
+/// `<show|refresh>:<frame>[,...]`.
+#[cfg(debug_assertions)]
+fn parse_aura_calls(value: &str) -> Option<Vec<(AuraCall, u32)>> {
+    value
+        .split(',')
+        .map(|call| {
+            let (which, frame) = call.split_once(':')?;
+            let which = match which.trim() {
+                "show" => AuraCall::Show,
+                "refresh" => AuraCall::Refresh,
+                _ => return None,
+            };
+            Some((which, frame.trim().parse().ok()?))
+        })
+        .collect()
+}
+
 /// How many private sprite and image records a game uses.
 fn private_record_counts() -> (usize, usize) {
     #[cfg(debug_assertions)]
@@ -895,6 +926,41 @@ impl BwScr {
                 "Client-only sprite pool high-water marks: {} sprites, {} images",
                 high_water.0, high_water.1
             );
+        }
+    }
+
+    /// Makes the calls `SB_CLIENT_SPRITE_POOL_AURA_CALL` asks for at the frame that was just
+    /// stepped.
+    #[cfg(debug_assertions)]
+    pub(super) unsafe fn call_pylon_aura_function_if_asked(&self) {
+        static CALLS: std::sync::OnceLock<Vec<(AuraCall, u32)>> = std::sync::OnceLock::new();
+        let calls = CALLS.get_or_init(|| {
+            let Ok(value) = std::env::var(AURA_CALL_ENV_VAR) else {
+                return Vec::new();
+            };
+            parse_aura_calls(&value).unwrap_or_else(|| {
+                error!("{AURA_CALL_ENV_VAR}={value:?} is not `<show|refresh>:<frame>[,...]`");
+                Vec::new()
+            })
+        });
+        if calls.is_empty() {
+            return;
+        }
+        unsafe {
+            let frame = (*self.game()).frame_count;
+            let analysis = &self.client_sprite_pool.analysis;
+            for &(which, _) in calls.iter().filter(|call| call.1 == frame) {
+                let address = match which {
+                    AuraCall::Show => analysis.show_pylon_auras,
+                    AuraCall::Refresh => analysis.refresh_pylon_aura_visibility,
+                };
+                let Some(address) = address else {
+                    continue;
+                };
+                warn!("{AURA_CALL_ENV_VAR}: calling {which:?} after frame {frame}");
+                let function: unsafe extern "C" fn() = std::mem::transmute(address.0 as usize);
+                function();
+            }
         }
     }
 
@@ -1435,6 +1501,21 @@ mod tests {
         );
         assert_eq!(parse_pool_size("10"), None);
         assert_eq!(parse_pool_size("a,1"), None);
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn aura_calls_parse() {
+        assert_eq!(
+            parse_aura_calls("show:650"),
+            Some(vec![(AuraCall::Show, 650)])
+        );
+        assert_eq!(
+            parse_aura_calls("refresh: 12,show:40"),
+            Some(vec![(AuraCall::Refresh, 12), (AuraCall::Show, 40)])
+        );
+        assert_eq!(parse_aura_calls("hide:12"), None);
+        assert_eq!(parse_aura_calls("show:1,show"), None);
     }
 
     #[test]

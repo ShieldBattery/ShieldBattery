@@ -462,7 +462,10 @@ impl BwScr {
                     game_thread::after_step_game();
                     self.update_team_colors_from_alliances();
                     #[cfg(debug_assertions)]
-                    self.audit_client_sprite_pool();
+                    {
+                        self.call_pylon_aura_function_if_asked();
+                        self.audit_client_sprite_pool();
+                    }
                 },
                 address,
             );
