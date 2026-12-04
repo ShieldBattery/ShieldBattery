@@ -16,12 +16,14 @@ import { formatGameLength } from './game-time'
 // in `GameListView` and the replay library (its inline size tracks the actual row width, unlike
 // the page width, which also has to fit the side detail panel). The played-time (100px) and length
 // (96px) cells have fixed widths and never shrink at row widths of 480px and up, where both stay
-// visible. The players cell (328px basis) and the map + game type cell (196px basis) absorb the
-// squeeze, with player names and map names truncating within their columns. Below the 640px step
-// the map cell is hidden. Below the compact step, a phone-width layout also drops the
-// bookmark column, tightens the row's padding and gaps, hides the played-time cell (a fixed-width
-// time column has no room there, and content-sized cells would leave the second team column at a
-// different x on every row), and lets the length cell shrink to its content.
+// visible. The map + game type cell (196px basis) absorbs the squeeze first, truncating the map
+// name, down to a 96px floor; past that the players cell (328px basis) shrinks and player names
+// truncate within their team columns. Neither cell's width depends on its content, so the time and
+// length columns line up between rows. Below the 640px step the map cell is hidden. Below the
+// compact step, a phone-width layout also drops the bookmark column, tightens the row's padding and
+// gaps, hides the played-time cell (a fixed-width time column has no room there, and content-sized
+// cells would leave the second team column at a different x on every row), and lets the length cell
+// shrink to its content.
 /** Row width below which the map + game type cell is dropped. */
 const HIDE_MAP_AND_GAME_TYPE_BELOW_PX = 640
 /**
@@ -139,7 +141,14 @@ const GameLengthCell = styled(BaseCell)`
 
 const MapAndGameTypeCell = styled(BaseCell)`
   width: 196px;
-  min-width: 0;
+  /*
+    The far larger shrink factor than the players cell's makes this cell absorb a narrow row's
+    squeeze first (the map name truncates). The fixed floor, which doesn't depend on the row's
+    content so columns stay aligned between rows, keeps the game type label and a readable part of
+    the map name; past the floor the players cell shrinks instead.
+  */
+  flex-shrink: 1000;
+  min-width: 96px;
 
   display: flex;
   align-items: center;

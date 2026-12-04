@@ -25,9 +25,7 @@ const SectionTitle = styled.div`
   margin-bottom: 8px;
 `
 
-const ROW_WIDTHS_PX = [1100, 836, 684, 572, 420]
-/** The replay library's row width, which renders rows with the bookmark column. */
-const BOOKMARK_ROW_WIDTH_PX = 572
+const ROW_WIDTHS_PX = [1100, 836, 760, 684, 640, 572, 420]
 
 const Widths = styled.div`
   display: flex;
@@ -54,8 +52,32 @@ const LONG_NAMES: PlayerTeamsDisplayPlayer[][] = [
   [{ race: 't', isRandom: true, name: 'ProximaCentauri' }],
 ]
 
+const LONG_NAMES_WITH_RESULTS: PlayerTeamsDisplayPlayer[][] = [
+  [{ ...LONG_NAMES[0][0], result: 'win' }],
+  [{ ...LONG_NAMES[1][0], result: 'loss' }],
+]
+
+const LONGEST_NAMES_WITH_RESULTS: PlayerTeamsDisplayPlayer[][] = [
+  [{ race: 'p', isRandom: false, name: 'WWWWWWWWWWWWWWWW', result: 'win' }],
+  [{ race: 'z', isRandom: false, name: 'MMMMMMMMMMMMMMMM', result: 'loss' }],
+]
+
+const THREE_V_THREE_WITH_RESULTS: PlayerTeamsDisplayPlayer[][] = [
+  [
+    { race: 'p', isRandom: false, name: 'NightWalker7', result: 'win' },
+    { race: 'z', isRandom: false, name: 'Bisu', result: 'win' },
+    { race: 't', isRandom: false, name: 'Krakeder(Spain)', result: 'win' },
+  ],
+  [
+    { race: 'p', isRandom: false, name: 'protoss_king', result: 'loss' },
+    { race: 't', isRandom: false, name: 'Sharp1004', result: 'loss' },
+    { race: 'z', isRandom: false, name: 'ProximaCentauri', result: 'loss' },
+  ],
+]
+
 interface SampleRow {
   label: string
+  gameTypeLabel?: string
   /** Replaces the default short-named 1v1 players. */
   teams?: PlayerTeamsDisplayPlayer[][]
   mapName?: string
@@ -88,41 +110,78 @@ export function GameTimeTest() {
       timestampMs: nowMs - 59 * MINUTE_MS,
       lengthMs: 3_723_000,
     },
+    {
+      label: 'Long names with results',
+      teams: LONG_NAMES_WITH_RESULTS,
+      mapName: 'Fighting Spirit (Neo Sylphid Remastered Edition)',
+      timestampMs: nowMs - 2 * HOUR_MS,
+      lengthMs: 1_845_000,
+    },
+    {
+      label: 'Longest names with results',
+      teams: LONGEST_NAMES_WITH_RESULTS,
+      timestampMs: nowMs - 3 * HOUR_MS,
+      lengthMs: 962_000,
+    },
+    {
+      label: '3v3 with results',
+      teams: THREE_V_THREE_WITH_RESULTS,
+      gameTypeLabel: 'Top vs bottom',
+      timestampMs: nowMs - 4 * HOUR_MS,
+      lengthMs: 1_530_000,
+    },
   ]
 
   return (
     <Root>
-      <div>
-        <SectionTitle>List rows at several widths</SectionTitle>
-        <Widths>
-          {ROW_WIDTHS_PX.map(width => (
-            <div key={width}>
-              <WidthLabel>{width}px</WidthLabel>
-              <Rows style={{ width }}>
-                {listRows.map(row => (
-                  <GameListEntryLayout
-                    key={row.label}
-                    bookmark={
-                      width === BOOKMARK_ROW_WIDTH_PX ? <MaterialIcon icon='bookmark' /> : undefined
-                    }
-                    players={<PlayerTeamsDisplay teams={row.teams ?? ONE_V_ONE} />}
-                    playedTime={
-                      row.timestampMs !== undefined ? (
-                        <RelativeTime timestampMs={row.timestampMs} />
-                      ) : (
-                        <></>
-                      )
-                    }
-                    duration={formatGameLength(row.lengthMs, row.masked)}
-                    mapName={row.mapName ?? row.label}
-                    gameTypeLabel='Ranked 1v1'
-                  />
-                ))}
-              </Rows>
-            </div>
-          ))}
-        </Widths>
-      </div>
+      <WidthSections title='List rows at several widths' rows={listRows} withBookmark={false} />
+      <WidthSections
+        title='Rows with a bookmark column at several widths'
+        rows={listRows}
+        withBookmark={true}
+      />
     </Root>
+  )
+}
+
+function WidthSections({
+  title,
+  rows,
+  withBookmark,
+}: {
+  title: string
+  rows: SampleRow[]
+  withBookmark: boolean
+}) {
+  return (
+    <div>
+      <SectionTitle>{title}</SectionTitle>
+      <Widths>
+        {ROW_WIDTHS_PX.map(width => (
+          <div key={width}>
+            <WidthLabel>{width}px</WidthLabel>
+            <Rows style={{ width }}>
+              {rows.map(row => (
+                <GameListEntryLayout
+                  key={row.label}
+                  bookmark={withBookmark ? <MaterialIcon icon='bookmark' /> : undefined}
+                  players={<PlayerTeamsDisplay teams={row.teams ?? ONE_V_ONE} />}
+                  playedTime={
+                    row.timestampMs !== undefined ? (
+                      <RelativeTime timestampMs={row.timestampMs} />
+                    ) : (
+                      <></>
+                    )
+                  }
+                  duration={formatGameLength(row.lengthMs, row.masked)}
+                  mapName={row.mapName ?? row.label}
+                  gameTypeLabel={row.gameTypeLabel ?? 'Ranked 1v1'}
+                />
+              ))}
+            </Rows>
+          </div>
+        ))}
+      </Widths>
+    </div>
   )
 }
