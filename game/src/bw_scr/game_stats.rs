@@ -718,14 +718,16 @@ impl GraphGrid {
 }
 
 /// The frames between the points of a plot no more than `points` wide over `span` frames: the
-/// sample interval, doubled until the steps across the span and the last row fit. Doubling keeps
-/// every point of the finer spacing that the coarser one still has, so a line that outgrows its
-/// spacing loses every other point rather than moving them all.
+/// sample interval, doubled until the steps across the span fit, with the last row as one more
+/// point when it falls between two steps. Doubling keeps every point of the finer spacing that the
+/// coarser one still has, so a line that outgrows its spacing loses every other point rather than
+/// moving them all; and the points a spacing needs never fall as the span grows, so a line never
+/// goes back to a finer one.
 fn graph_stride(span: u64, points: usize) -> u64 {
     // Fewer than two points never fit the last row beside a step, and would double forever.
     let points = points.max(2) as u64;
     let mut stride = u64::from(SAMPLE_INTERVAL_FRAMES);
-    while span / stride + 2 > points {
+    while span.div_ceil(stride) + 1 > points {
         stride *= 2;
     }
     stride
@@ -1171,20 +1173,36 @@ mod tests {
     }
 
     #[test]
+    fn a_series_asked_for_a_point_a_sample_gets_every_sample() {
+        let mut stats = GameStats::new();
+        play(
+            &mut stats,
+            1..=100 * SECOND,
+            Resimulation::Identical,
+            a_worker_a_second,
+        );
+        // The last sample falls on a step, so no point is held back for one between two steps.
+        let series = stats
+            .as_of(100 * SECOND)
+            .series(0, GraphSeries::Workers, 100);
+        assert_eq!(series.len(), 100);
+    }
+
+    #[test]
     fn a_line_that_outgrows_its_spacing_keeps_every_other_point() {
         let mut stats = GameStats::new();
         play(
             &mut stats,
-            1..=397 * SECOND,
+            1..=398 * SECOND,
             Resimulation::Identical,
             a_worker_a_second,
         );
-        // A hundred points four seconds apart run out at 397 seconds, where they go to eight apart.
+        // A hundred points four seconds apart run out at 398 seconds, where they go to eight apart.
         let finer = stats
-            .as_of(396 * SECOND)
+            .as_of(397 * SECOND)
             .series(0, GraphSeries::Workers, 100);
         let coarser = stats
-            .as_of(397 * SECOND)
+            .as_of(398 * SECOND)
             .series(0, GraphSeries::Workers, 100);
         let (_, finer) = finer.split_last().expect("a plotted series");
         let (_, coarser) = coarser.split_last().expect("a plotted series");
