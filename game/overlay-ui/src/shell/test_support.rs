@@ -59,6 +59,7 @@ pub(super) fn empty_game() -> ObserverView {
         graphs: GraphsView {
             series: Default::default(),
             span_secs: 0,
+            last_step: 1.0,
             lines: Vec::new(),
             grouping: None,
         },

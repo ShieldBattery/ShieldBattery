@@ -35,11 +35,13 @@ use super::{
     replay_players_by_team,
 };
 
-/// How many points one graph line is drawn from.
+/// The most points one graph line is drawn from.
 ///
-/// The plot is a few hundred points wide, so this is about one value for every two of them: fewer
-/// would lose the shape of a fight, more would be line segments too short to see.
-const GRAPH_POINTS: usize = 180;
+/// A line is read at fixed steps of game time that double whenever the game outgrows them, so it
+/// has between about half this many points and this many. The plot is a few hundred pixels wide,
+/// so even half is about one value for every two or three of them: fewer would lose the shape of a
+/// fight, more would be line segments too short to see.
+const GRAPH_POINTS: usize = 360;
 
 /// One player as every stats wing names them.
 #[derive(PartialEq)]
@@ -678,6 +680,7 @@ impl ObserverViewCache {
                     graphs: GraphsView {
                         series: prefs.graph_series,
                         span_secs: 0,
+                        last_step: 1.0,
                         lines: Vec::new(),
                         grouping,
                     },
@@ -931,6 +934,7 @@ fn build_graphs_view(
     GraphsView {
         series,
         span_secs: 0,
+        last_step: stats.map_or(1.0, |stats| stats.graph_last_step(GRAPH_POINTS)),
         lines,
         grouping,
     }
