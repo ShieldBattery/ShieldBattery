@@ -183,6 +183,12 @@ impl BwScr {
         let check_unit_resources_and_supply = analysis
             .check_unit_resources_and_supply()
             .ok_or("check_unit_resources_and_supply")?;
+        let check_order_requirements = analysis
+            .check_order_requirements()
+            .ok_or("check_order_requirements")?;
+        let check_tech_use_requirements = analysis
+            .check_tech_use_requirements()
+            .ok_or("check_tech_use_requirements")?;
         let check_cached_resources = analysis
             .check_cached_resources()
             .ok_or("check_cached_resources")?;
@@ -885,6 +891,8 @@ impl BwScr {
             do_next_queued_order,
             order_attack_unit,
             check_unit_resources_and_supply,
+            check_order_requirements,
+            check_tech_use_requirements,
             unit_cost_cache,
             step_game,
             update_unit_visibility,

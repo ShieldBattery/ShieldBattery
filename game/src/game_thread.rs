@@ -1300,6 +1300,73 @@ pub unsafe fn check_unit_resources_and_supply(
     }
 }
 
+/// Hook for the two checks a player's command passes for each unit before the unit is given an
+/// order or made to use a tech (`check_order_requirements`, `check_tech_use_requirements`):
+/// `(order or tech id, player, unit) -> 1 if allowed`.
+///
+/// A larva, Hydralisk or Mutalisk told to morph is charged for the morph as the command is
+/// handled, but only becomes an egg or cocoon, which both checks refuse everything, once its morph
+/// order first runs. Until then BW lets another order take the morph order's place, and the
+/// minerals and gas are gone with nothing made and nothing left to cancel. That takes an order
+/// handled in the same turn as the morph command (or in any turn before the game is unpaused), or
+/// for a Hydralisk whose morph order waits behind an attack animation or unburrowing, an order
+/// given in the frames it waits; a second morph command there is charged again. Such a unit is
+/// refused here the way its egg would be, so the morph it paid for goes ahead.
+pub unsafe fn check_command_requirements(
+    id: u32,
+    player: u32,
+    unit: *mut bw::Unit,
+    orig: unsafe extern "C" fn(u32, u32, *mut bw::Unit) -> u32,
+) -> u32 {
+    unsafe {
+        let allowed = orig(id, player, unit);
+        if allowed == 1
+            && logic_fix_active(LogicFix::UnstartedMorphRefusesOrders)
+            && has_paid_unstarted_morph(unit)
+        {
+            0
+        } else {
+            allowed
+        }
+    }
+}
+
+/// Whether `unit` is a larva, Hydralisk or Mutalisk that has been charged for a morph which
+/// hasn't started: the morph order is its current order and has yet to run, or still waits in its
+/// order queue. The morph order is what tells this apart from a unit that merely kept the build
+/// queue entry of a morph it has already lost.
+unsafe fn has_paid_unstarted_morph(unit: *mut bw::Unit) -> bool {
+    use bw_dat::unit::{HYDRALISK, LARVA, MUTALISK, NONE};
+
+    const COMPLETED: u32 = 0x1;
+    let morph = bw_dat::order::UNIT_MORPH.0;
+    unsafe {
+        let unit = &*unit;
+        let id = UnitId(unit.unit_id);
+        if !(id == LARVA || id == HYDRALISK || id == MUTALISK) || unit.flags & COMPLETED == 0 {
+            return false;
+        }
+        let paid_for = unit
+            .build_queue
+            .get(unit.current_build_slot as usize)
+            .is_some_and(|&queued| queued != NONE.0);
+        if !paid_for {
+            return false;
+        }
+        if unit.order == morph {
+            return unit.order_state == 0;
+        }
+        let mut queued = unit.order_queue_begin;
+        while let Some(order) = queued.as_ref() {
+            if order.order_id == morph {
+                return true;
+            }
+            queued = order.next;
+        }
+        false
+    }
+}
+
 /// Hook for the order that gives a harvesting worker its unit collision back
 /// (`RESET_COLLISION_HARVESTER`).
 ///
@@ -1545,5 +1612,78 @@ mod tests {
         let supplies = team_game_max_supplies(2, [0, 200, 0xff, 0xff], [ZERG; 0xc]);
         assert_eq!(supplies[ZERG as usize][0], 1600);
         assert!(supplies.iter().flatten().filter(|&&max| max != 0).count() == 3);
+    }
+
+    const IDLE_ORDER: u8 = 0x4d;
+    const ATTACK_ORDER: u8 = 0xa;
+    const DRONE: u16 = 0x29;
+    const LURKER: u16 = 0x67;
+
+    /// A completed unit of `id` with an empty build queue and no orders queued.
+    fn completed_unit(id: UnitId, order: u8) -> bw::Unit {
+        let mut unit: bw::Unit = unsafe { std::mem::zeroed() };
+        unit.unit_id = id.0;
+        unit.flags = 0x1;
+        unit.order = order;
+        unit.build_queue = [bw_dat::unit::NONE.0; 5];
+        unit
+    }
+
+    fn queued_order(order_id: u8) -> bw::Order {
+        let mut order: bw::Order = unsafe { std::mem::zeroed() };
+        order.order_id = order_id;
+        order
+    }
+
+    #[test]
+    fn a_paid_morph_that_has_not_run_is_unstarted() {
+        let morph = bw_dat::order::UNIT_MORPH.0;
+        let mut larva = completed_unit(bw_dat::unit::LARVA, morph);
+        larva.build_queue[0] = DRONE;
+        assert!(unsafe { has_paid_unstarted_morph(&mut larva) });
+
+        // The morph order's first step leaves this state behind and clears the completed flag.
+        larva.order_state = 1;
+        assert!(!unsafe { has_paid_unstarted_morph(&mut larva) });
+        larva.order_state = 0;
+        larva.flags = 0;
+        assert!(!unsafe { has_paid_unstarted_morph(&mut larva) });
+    }
+
+    #[test]
+    fn a_paid_morph_waiting_in_the_order_queue_is_unstarted() {
+        let morph = bw_dat::order::UNIT_MORPH.0;
+        let mut after_morph = queued_order(IDLE_ORDER);
+        let mut morph_order = queued_order(morph);
+        morph_order.next = &mut after_morph;
+        let mut before_morph = queued_order(IDLE_ORDER);
+        before_morph.next = &mut morph_order;
+
+        let mut hydralisk = completed_unit(bw_dat::unit::HYDRALISK, ATTACK_ORDER);
+        hydralisk.build_queue[0] = LURKER;
+        hydralisk.order_queue_begin = &mut before_morph;
+        assert!(unsafe { has_paid_unstarted_morph(&mut hydralisk) });
+
+        hydralisk.order_queue_begin = &mut after_morph;
+        assert!(!unsafe { has_paid_unstarted_morph(&mut hydralisk) });
+    }
+
+    #[test]
+    fn a_unit_without_a_pending_morph_order_takes_orders() {
+        let morph = bw_dat::order::UNIT_MORPH.0;
+        // The build queue entry of a morph that was lost, with no morph order left to wait for.
+        let mut larva = completed_unit(bw_dat::unit::LARVA, IDLE_ORDER);
+        larva.build_queue[0] = DRONE;
+        assert!(!unsafe { has_paid_unstarted_morph(&mut larva) });
+
+        // The entry the morph order reads is the current slot's.
+        let mut mutalisk = completed_unit(bw_dat::unit::MUTALISK, morph);
+        mutalisk.build_queue[0] = DRONE;
+        mutalisk.current_build_slot = 1;
+        assert!(!unsafe { has_paid_unstarted_morph(&mut mutalisk) });
+
+        let mut drone = completed_unit(UnitId(DRONE), morph);
+        drone.build_queue[0] = DRONE;
+        assert!(!unsafe { has_paid_unstarted_morph(&mut drone) });
     }
 }

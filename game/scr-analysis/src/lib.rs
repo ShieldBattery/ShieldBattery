@@ -1142,6 +1142,16 @@ impl<'e> Analysis<'e> {
         self.0.check_unit_resources_and_supply()
     }
 
+    /// `(order id, player, unit) -> 1 if the player may give the unit the order`.
+    pub fn check_order_requirements(&mut self) -> Option<VirtualAddress> {
+        self.0.check_order_requirements()
+    }
+
+    /// `(tech id, player, unit) -> 1 if the player may have the unit use the tech`.
+    pub fn check_tech_use_requirements(&mut self) -> Option<VirtualAddress> {
+        self.0.check_tech_use_requirements()
+    }
+
     /// `(player, show error) -> can afford`, against the player's cached unit costs.
     pub fn check_cached_resources(&mut self) -> Option<VirtualAddress> {
         self.0.check_cached_resources()

@@ -24,7 +24,7 @@ pub const SECTION_ID: u32 = 0x74616253; // Sbat
 /// Version 2 changed no game logic. Replays from it on have UMS user selectable slots saved
 /// correctly, which was broken in SB replays before that; nothing currently needs to know this,
 /// but it makes it easy to tell if anything does in future.
-pub const GAME_LOGIC_VERSION: u16 = 0x7;
+pub const GAME_LOGIC_VERSION: u16 = 0x8;
 
 /// A change ShieldBattery makes to how BW plays. Each one makes some games simulate differently
 /// than they would in StarCraft: Remastered alone, so a game (or replay) applies a fix only if its
@@ -55,16 +55,21 @@ pub enum LogicFix {
     /// and selects, so taking them from the simulation's pools let a pool near its limit run out on
     /// one client and not another.
     ClientOnlySpritePool,
+    /// A larva, Hydralisk or Mutalisk that has been charged for a morph takes no other order from
+    /// a player's command until the morph starts (`game_thread::check_command_requirements`).
+    /// BW let such an order replace the morph order, which lost the morph and its cost.
+    UnstartedMorphRefusesOrders,
 }
 
 impl LogicFix {
-    pub const ALL: [LogicFix; 6] = [
+    pub const ALL: [LogicFix; 7] = [
         LogicFix::OrderQueueLimits,
         LogicFix::GasWorkerUnwalkableExit,
         LogicFix::NoneUnitCostMatches64Bit,
         LogicFix::HarvestCollisionRestore,
         LogicFix::RestartStalledWalk,
         LogicFix::ClientOnlySpritePool,
+        LogicFix::UnstartedMorphRefusesOrders,
     ];
 
     /// The game logic version that introduced this fix.
@@ -76,6 +81,7 @@ impl LogicFix {
             LogicFix::HarvestCollisionRestore => 5,
             LogicFix::RestartStalledWalk => 6,
             LogicFix::ClientOnlySpritePool => 7,
+            LogicFix::UnstartedMorphRefusesOrders => 8,
         }
     }
 
@@ -85,9 +91,9 @@ impl LogicFix {
     ///
     /// Fixes without one leave replays of normal games playing back the same outside
     /// ShieldBattery: they either only change games where something has already gone wrong (an
-    /// exploit, a unit in a state normal play doesn't reach, a sprite or image pool at its limit, or
-    /// a unit type normal maps don't contain), or make a build play the way StarCraft: Remastered's
-    /// other build already does.
+    /// exploit, a unit in a state normal play doesn't reach, a morph about to be lost along with
+    /// its cost, a sprite or image pool at its limit, or a unit type normal maps don't contain), or
+    /// make a build play the way StarCraft: Remastered's other build already does.
     pub const fn disable_bit(self) -> Option<u32> {
         match self {
             LogicFix::RestartStalledWalk => Some(1 << 0),
@@ -95,7 +101,8 @@ impl LogicFix {
             | LogicFix::GasWorkerUnwalkableExit
             | LogicFix::NoneUnitCostMatches64Bit
             | LogicFix::HarvestCollisionRestore
-            | LogicFix::ClientOnlySpritePool => None,
+            | LogicFix::ClientOnlySpritePool
+            | LogicFix::UnstartedMorphRefusesOrders => None,
         }
     }
 

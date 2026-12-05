@@ -879,6 +879,22 @@ impl BwScr {
                 },
                 address,
             );
+            let address = self.check_order_requirements.0 as usize - base;
+            exe.hook_closure_address(
+                CheckOrderRequirements,
+                |order, player, unit, orig| {
+                    game_thread::check_command_requirements(order, player, unit, orig)
+                },
+                address,
+            );
+            let address = self.check_tech_use_requirements.0 as usize - base;
+            exe.hook_closure_address(
+                CheckTechUseRequirements,
+                |tech, player, unit, orig| {
+                    game_thread::check_command_requirements(tech, player, unit, orig)
+                },
+                address,
+            );
 
             if let Some(ref patch) = self.replay_minimap_patch {
                 let address = patch.address.0 as usize - base;
