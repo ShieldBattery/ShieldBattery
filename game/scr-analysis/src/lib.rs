@@ -381,6 +381,10 @@ impl<'e> Analysis<'e> {
         self.0.init_units()
     }
 
+    pub fn create_starting_units(&mut self) -> Option<VirtualAddress> {
+        self.0.create_starting_units()
+    }
+
     pub fn file_hook(&mut self) -> Option<VirtualAddress> {
         self.0.open_file()
     }

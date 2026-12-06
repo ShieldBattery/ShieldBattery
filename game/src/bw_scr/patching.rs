@@ -823,6 +823,14 @@ impl BwScr {
                 },
                 address,
             );
+            // Starts a sandbox game's local player at the start location they picked.
+            if let Some(address) = self.sandbox.create_starting_units {
+                exe.hook_closure_address(
+                    CreateStartingUnits,
+                    move |orig| super::sandbox::create_starting_units(self, || orig()),
+                    address.0 as usize - base,
+                );
+            }
             let address = self.step_replay_commands.0 as usize - base;
             exe.hook_closure_address(
                 StepReplayCommands,

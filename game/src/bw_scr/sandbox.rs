@@ -30,7 +30,11 @@ use crate::game_thread;
 
 mod pace;
 mod reveal;
+mod start;
 mod state;
+
+pub(super) use start::create_starting_units;
+use start::log_starting_town_halls;
 
 pub use pace::{SPEEDS, Speed};
 pub use state::{SavedSummary, StatePanel};
@@ -152,6 +156,7 @@ pub(super) unsafe fn apply_pending(bw: &BwScr) {
     }
     unsafe {
         watch_cheat_flags(bw, ResetSeen::BetweenSteps);
+        log_starting_town_halls(bw);
         state::capture_start_if_due(bw);
         let actions = mem::take(&mut *PENDING.lock());
         for action in actions {
@@ -559,6 +564,9 @@ pub(super) struct SandboxEngine {
     unit_creation: Option<UnitCreation>,
     /// `kill_unit(this = unit)`.
     kill_unit: Option<Thiscall<unsafe extern "C" fn(*mut bw::Unit)>>,
+    /// `create_starting_units()`, which makes every player's starting units of a melee game at
+    /// their start locations. Hooked to start the local player at the start location they picked.
+    pub(super) create_starting_units: Option<scr_analysis::VirtualAddress>,
 }
 
 /// The three functions the game makes a unit with: `create_unit` makes it, and the finishing
@@ -629,10 +637,15 @@ impl SandboxEngine {
                 kill_unit.is_some(),
             );
         }
+        let create_starting_units = analysis.create_starting_units();
+        if create_starting_units.is_none() {
+            warn!("Could not find create_starting_units; a sandbox game starts where it's put");
+        }
         SandboxEngine {
             cheat_flags,
             unit_creation,
             kill_unit,
+            create_starting_units,
         }
     }
 }

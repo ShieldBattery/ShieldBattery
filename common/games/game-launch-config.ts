@@ -141,6 +141,11 @@ export interface GameSetup {
    */
   isSandbox?: boolean
   /**
+   * In a sandbox melee game, the start location the local user starts at: the player slot (0-7)
+   * the map placed it for. Left out, the game's own shuffle decides. Not used in other games.
+   */
+  startLocation?: number
+  /**
    * Whether this game uses netcode v2 (rally-point2). When set, each client must generate a
    * per-session keypair and submit its public key to the server during loading; the server
    * responds with a `setNetcodeV2Setup` event carrying the session token/relays/roster, which

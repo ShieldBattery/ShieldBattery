@@ -6788,6 +6788,7 @@ mod hooks {
         !0 => InitGameData() -> u32;
         !0 => InitObsUi();
         !0 => InitUnitData();
+        !0 => CreateStartingUnits();
         !0 => StepGame();
         !0 => StepGameLoop();
         // Takes an array of callbacks to run before drawing the layers, and its length; the

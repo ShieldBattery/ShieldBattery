@@ -554,6 +554,9 @@ pub struct GameSetupInfo {
     pub is_chat_restricted: Option<bool>,
     /// A game the local user plays alone to try a map out, which the server has no record of.
     pub is_sandbox: Option<bool>,
+    /// In a sandbox melee game, the start location the local player starts at: the player slot
+    /// (0-7) the map placed it for. `None` leaves it to the game's own shuffle.
+    pub start_location: Option<u8>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

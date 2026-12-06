@@ -18,14 +18,15 @@
 //! that was replaced, so they run as keep-alives instead, and the control group changes they were
 //! carrying are forgotten.
 //!
-//! A game whose local player watches as an observer, a Use Map Settings game, and a build without
-//! the analysis results the snapshot needs can't save their state.
+//! A game whose local player watches as an observer, a game that runs a map's EUD triggers, and a
+//! build without the analysis results the snapshot needs can't save their state.
 
 use std::ptr;
 use std::time::Instant;
 
 use parking_lot::Mutex;
 
+use crate::app_messages::GameSetupInfo;
 use crate::bw::Bw;
 use crate::bw::apm_stats::ApmStats;
 use crate::bw::players::BwPlayerId;
@@ -337,8 +338,11 @@ unsafe fn unavailable_reason(bw: &BwScr) -> Option<String> {
                     .into(),
             );
         }
-        if game_thread::is_ums() {
-            return Some("Use Map Settings triggers can change memory outside the snapshot".into());
+        // A Use Map Settings game's trigger state is in the snapshot, the same as for the live
+        // rollback that games on such maps play with. EUD triggers write to memory anywhere,
+        // most of which no snapshot covers.
+        if game_thread::setup_info().is_some_and(GameSetupInfo::runs_eud_triggers) {
+            return Some("EUD triggers can change memory outside the snapshot".into());
         }
         if let Some(missing) = bw.rollback_missing_analysis() {
             return Some(format!("analysis did not find {missing}"));
