@@ -6,6 +6,8 @@ import { BasicChannelInfo } from '../../common/chat'
 import { urlPath } from '../../common/urls'
 import { useTrackPageView } from '../analytics/analytics'
 import { ConnectedChannelInfoCard } from '../chat/channel-info-card'
+import { GuideLink } from '../guides/guide-link'
+import { CHANNELS_GUIDE_PATH } from '../guides/guide-urls'
 import InfiniteScrollList from '../lists/infinite-scroll-list'
 import { useAutoFocusRef } from '../material/auto-focus'
 import { FilledButton } from '../material/button'
@@ -30,9 +32,17 @@ const Container = styled.div`
 
 const TitleBar = styled.div`
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 16px;
   margin-bottom: 16px;
+`
+
+const TitleGroup = styled.div`
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 `
 
 const PageHeadline = styled.div`
@@ -173,7 +183,13 @@ export function ChannelList() {
   return (
     <Container>
       <TitleBar>
-        <PageHeadline>{t('chat.channelList.pageHeadline', 'Chat channels')}</PageHeadline>
+        <TitleGroup>
+          <PageHeadline>{t('chat.channelList.pageHeadline', 'Chat channels')}</PageHeadline>
+          <GuideLink
+            href={CHANNELS_GUIDE_PATH}
+            label={t('chat.channelList.guideLink', 'How channels and moderation work')}
+          />
+        </TitleGroup>
         <FlexSpacer />
         <FilledButton
           label={t('chat.channelList.createChannel', 'Create channel')}

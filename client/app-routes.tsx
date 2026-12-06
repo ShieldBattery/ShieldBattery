@@ -6,7 +6,7 @@ import { Login } from './auth/login'
 import { RecoverUsername } from './auth/recover-username'
 import { ResetPassword } from './auth/reset-password'
 import { OnlyInAppPage } from './download/only-in-app'
-import { LADDER_GUIDE_PATH, MATCHMAKING_GUIDE_PATH } from './guides/guide-urls'
+import { CHANNELS_GUIDE_PATH, LADDER_GUIDE_PATH, MATCHMAKING_GUIDE_PATH } from './guides/guide-urls'
 import { Home } from './home/home'
 import { MainLayoutLoadingDotsArea } from './main-layout'
 import { AnimatedSwitch } from './navigation/animated-switch'
@@ -66,6 +66,9 @@ const LicensesPage = React.lazy(async () => ({
 const LadderGuidePage = React.lazy(async () => ({
   default: (await import('./guides/ladder-guide')).LadderGuidePage,
 }))
+const ChannelsGuidePage = React.lazy(async () => ({
+  default: (await import('./guides/channels-guide')).ChannelsGuidePage,
+}))
 const MatchmakingGuidePage = React.lazy(async () => ({
   default: (await import('./guides/matchmaking-guide')).MatchmakingGuidePage,
 }))
@@ -120,6 +123,7 @@ export function AppRoutes({
 
       <Route path='/chat/*?' component={ChannelRouteComponent} />
       <Route path='/games/*?' component={GamesRouteComponent} />
+      <Route path={CHANNELS_GUIDE_PATH} component={ChannelsGuidePage} />
       <Route path={LADDER_GUIDE_PATH} component={LadderGuidePage} />
       <Route path={MATCHMAKING_GUIDE_PATH} component={MatchmakingGuidePage} />
       <Route path='/ladder/*?' component={LadderRouteComponent} />
