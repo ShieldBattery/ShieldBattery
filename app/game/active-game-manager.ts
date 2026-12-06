@@ -19,6 +19,7 @@ import {
   GameLaunchConfig,
   isReplayLaunchConfig,
   isReplayMapInfo,
+  isSandboxLaunchConfig,
   isSeatlessLaunchConfig,
 } from '../../common/games/game-launch-config'
 import {
@@ -196,6 +197,7 @@ function reportedStatus(game: ActiveGameInfo): ReportedGameStatus {
     extra: game.status?.extra,
     launchErrorKind: game.status?.launchErrorKind,
     isReplay: game.config ? isReplayLaunchConfig(game.config) : false,
+    isSandbox: game.config ? isSandboxLaunchConfig(game.config) : false,
     networkStatus: game.networkStatus,
   }
 }

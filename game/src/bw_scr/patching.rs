@@ -1271,13 +1271,16 @@ impl BwScr {
 
                 // A frame simulated on predicted inputs can decide the game without the real ones
                 // doing so, so the engine holds the victory and defeat dialogs back until the frame
-                // that asked for one is confirmed.
+                // that asked for one is confirmed. A sandbox game opens neither (see
+                // `skips_mission_dialog`).
                 if let Some((defeat, victory)) = self.mission_dialog_openers {
                     use crate::rollback::game_end::{MissionDialog, defer};
                     exe.hook_closure_address(
                         OpenDefeatMissionDialog,
                         |orig| {
-                            if !defer(MissionDialog::Defeat) {
+                            if !skips_mission_dialog(MissionDialog::Defeat)
+                                && !defer(MissionDialog::Defeat)
+                            {
                                 orig();
                             }
                         },
@@ -1286,7 +1289,9 @@ impl BwScr {
                     exe.hook_closure_address(
                         OpenVictoryMissionDialog,
                         |orig| {
-                            if !defer(MissionDialog::Victory) {
+                            if !skips_mission_dialog(MissionDialog::Victory)
+                                && !defer(MissionDialog::Victory)
+                            {
                                 orig();
                             }
                         },
@@ -1621,6 +1626,33 @@ impl BwScr {
 fn recentered_x(x: u32, old_width: u32, new_width: u32, max_x: u32) -> u32 {
     let grown = i64::from(new_width) - i64::from(old_width);
     (i64::from(x) - grown / 2).clamp(0, i64::from(max_x)) as u32
+}
+
+/// Whether the trigger step's ask to open the victory or defeat dialog goes unanswered, which it
+/// does in a sandbox game. The player is alone there, so the melee rules declare them the winner
+/// within seconds of the start, and losing every building ends nothing either: the game runs until
+/// the player leaves it.
+///
+/// The opener latches the dialog as open, plays the end of game sound and opens the dialog, and
+/// the dialog's spawn reports the result and brings up the overlay's end card. The simulation reads
+/// none of that, so dropping the ask leaves the game running as if nothing had been decided. The
+/// step asks again every time its check comes round, since nothing latched; each ask is dropped
+/// the same way, and only the first is logged.
+fn skips_mission_dialog(dialog: crate::rollback::game_end::MissionDialog) -> bool {
+    use crate::rollback::game_end::MissionDialog;
+    use std::sync::Once;
+
+    if !game_thread::is_sandbox() {
+        return false;
+    }
+    static LOGGED_DEFEAT: Once = Once::new();
+    static LOGGED_VICTORY: Once = Once::new();
+    let logged = match dialog {
+        MissionDialog::Defeat => &LOGGED_DEFEAT,
+        MissionDialog::Victory => &LOGGED_VICTORY,
+    };
+    logged.call_once(|| debug!("Not opening the {dialog:?} dialog: a sandbox game has no result"));
+    true
 }
 
 /// Hooks DXGI's factory creation exports, which the game makes its factories with, so the DLL

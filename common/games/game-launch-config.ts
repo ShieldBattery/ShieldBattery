@@ -63,6 +63,11 @@ export function isSeatlessLaunchConfig(config: GameLaunchConfig) {
   )
 }
 
+/** Returns whether the config is for a sandbox game (see {@link GameSetup.isSandbox}). */
+export function isSandboxLaunchConfig(config: GameLaunchConfig) {
+  return config.setup.isSandbox === true
+}
+
 export function isReplayMapInfo(map: MapInfoJson | ReplayMapInfo): map is ReplayMapInfo {
   return (map as ReplayMapInfo).isReplay
 }
@@ -130,6 +135,11 @@ export interface GameSetup {
    */
   starcraftCompatibleReplays?: boolean
   seed: number
+  /**
+   * Whether this is a game the local user plays alone to try a map out. The server has no record
+   * of such a game, so nothing about it is reported to the server.
+   */
+  isSandbox?: boolean
   /**
    * Whether this game uses netcode v2 (rally-point2). When set, each client must generate a
    * per-session keypair and submit its public key to the server during loading; the server

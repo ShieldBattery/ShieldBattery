@@ -117,6 +117,8 @@ export interface ReportedGameStatus {
    */
   launchErrorKind?: GameLaunchErrorKind
   isReplay: boolean
+  /** Whether the game is a sandbox game, which the server has no record of. */
+  isSandbox?: boolean
   /**
    * Which turn transport the game ended up using, reported once via `/game/networkStatus` during
    * game init and carried on every subsequent status report for the game.

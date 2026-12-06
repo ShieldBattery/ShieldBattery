@@ -790,6 +790,12 @@ pub fn is_replay() -> bool {
     SETUP_INFO.get().map(|x| x.is_replay()).unwrap_or(false)
 }
 
+/// Returns whether the current game is a sandbox game, which the local user plays alone and which
+/// never has a result until the user leaves it.
+pub fn is_sandbox() -> bool {
+    SETUP_INFO.get().is_some_and(|x| x.is_sandbox())
+}
+
 pub fn setup_info() -> Option<&'static GameSetupInfo> {
     SETUP_INFO.get()
 }

@@ -552,6 +552,8 @@ pub struct GameSetupInfo {
     pub game_id: String,
     pub result_code: Option<String>,
     pub is_chat_restricted: Option<bool>,
+    /// A game the local user plays alone to try a map out, which the server has no record of.
+    pub is_sandbox: Option<bool>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -631,6 +633,10 @@ impl GameServerAuth {
 }
 
 impl GameSetupInfo {
+    pub fn is_sandbox(&self) -> bool {
+        self.is_sandbox.unwrap_or(false)
+    }
+
     pub fn is_replay(&self) -> bool {
         match self.map {
             MapInfo::Replay(_) => true,

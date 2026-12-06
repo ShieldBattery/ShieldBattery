@@ -840,12 +840,13 @@ impl GameState {
 
             forge::start_process_events_dispatch();
 
-            if !info.is_replay() {
+            // Replays and sandbox games have no one to count down with; the game thread's StartGame
+            // handler steps lobby init to completion on its own.
+            if !info.is_replay() && !info.is_sandbox() {
                 unsafe {
                     do_countdown().await;
                 }
             }
-
 
             send_messages_to_state
                 .send(GameStateMessage::GameSetupDone)
@@ -2089,7 +2090,12 @@ mod tests {
     /// deserialized from JSON since `PlayerInfo`/`LobbyPlayerId` aren't constructible field-by-field
     /// outside their module.
     fn v2_setup_info() -> GameSetupInfo {
-        serde_json::from_value(serde_json::json!({
+        serde_json::from_value(v2_setup_info_json()).expect("valid GameSetupInfo fixture")
+    }
+
+    /// The JSON [`v2_setup_info`] is deserialized from, for a test that adds fields to it.
+    fn v2_setup_info_json() -> serde_json::Value {
+        serde_json::json!({
             "name": "test game",
             "map": {
                 "id": "map-id",
@@ -2120,8 +2126,7 @@ mod tests {
             ],
             "seed": 305419896,
             "gameId": "game-id"
-        }))
-        .expect("valid GameSetupInfo fixture")
+        })
     }
 
     #[test]
@@ -2154,6 +2159,22 @@ mod tests {
         assert!(name.starts_with(b"test game"));
         let map_name = data.map_name;
         assert!(map_name.starts_with(b"Fighting Spirit"));
+    }
+
+    #[test]
+    fn only_a_setup_that_says_so_is_a_sandbox() {
+        assert!(!v2_setup_info().is_sandbox());
+
+        let sandbox = |value: serde_json::Value| {
+            let mut json = v2_setup_info_json();
+            json["isSandbox"] = value;
+            serde_json::from_value::<GameSetupInfo>(json)
+                .expect("valid GameSetupInfo")
+                .is_sandbox()
+        };
+        assert!(sandbox(serde_json::json!(true)));
+        assert!(!sandbox(serde_json::json!(false)));
+        assert!(!sandbox(serde_json::Value::Null));
     }
 
     #[test]
