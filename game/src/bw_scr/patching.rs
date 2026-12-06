@@ -1011,7 +1011,10 @@ impl BwScr {
                 move |a, o| {
                     let _pacing = crate::frame_pacing::step(self.next_game_step_tick());
                     let _timing = crate::frame_timing::step();
-                    step_game_logic_hook(self, a, o)
+                    let ret = step_game_logic_hook(self, a, o);
+                    #[cfg(debug_assertions)]
+                    super::sandbox::after_step(self);
+                    ret
                 },
                 address,
             );

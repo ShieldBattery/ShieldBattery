@@ -1322,6 +1322,30 @@ impl<'e> Analysis<'e> {
         self.0.move_unit()
     }
 
+    /// `create_unit(unit_id, x, y, player, skin)`, which makes a unit that `finish_unit_pre` and
+    /// `finish_unit_post` (both `this = unit`) then complete.
+    pub fn create_unit(&mut self) -> Option<VirtualAddress> {
+        self.0.create_unit()
+    }
+
+    pub fn finish_unit_pre(&mut self) -> Option<VirtualAddress> {
+        self.0.finish_unit_pre()
+    }
+
+    pub fn finish_unit_post(&mut self) -> Option<VirtualAddress> {
+        self.0.finish_unit_post()
+    }
+
+    /// `kill_unit(this = unit)`.
+    pub fn kill_unit(&mut self) -> Option<VirtualAddress> {
+        self.0.kill_unit()
+    }
+
+    /// The `u32` of cheat flags the game checks its cheats against.
+    pub fn cheat_flags(&mut self) -> Option<Operand<'e>> {
+        self.0.cheat_flags()
+    }
+
     pub fn pathing(&mut self) -> Option<Operand<'e>> {
         self.0.pathing()
     }

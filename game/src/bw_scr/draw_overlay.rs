@@ -60,6 +60,8 @@ mod netstat;
 pub mod options;
 mod production;
 mod resource_icons;
+#[cfg(debug_assertions)]
+mod sandbox_panel;
 mod stats;
 mod wireframe;
 
@@ -100,6 +102,9 @@ pub struct OverlayState {
     /// bottom edge to the minimap's top, as last seen. Kept while the minimap is hidden: the other
     /// bottom panels still stand in that band.
     bottom_band_share: f32,
+    /// The Sandbox panel's spawn choices.
+    #[cfg(debug_assertions)]
+    sandbox_panel: sandbox_panel::SandboxPanel,
     /// What the end-of-game card reports, read once as the card comes up and kept while it is on
     /// the stack: it is about the game as it was decided, and the numbers behind it keep moving for
     /// as long as the player keeps playing.
@@ -395,6 +400,9 @@ pub struct BwVars {
     pub map_view: MapView,
     /// The map's size, in map pixels.
     pub map_size: (u32, u32),
+    /// What the Sandbox panel shows, or `None` outside a sandbox game.
+    #[cfg(debug_assertions)]
+    pub sandbox: Option<crate::bw_scr::sandbox::PanelState>,
 }
 
 /// A part of the map, in map pixels: where its top-left corner is and how much of the map it spans.
@@ -679,6 +687,8 @@ impl OverlayState {
             alliances: AlliancesState::default(),
             resource_icons: None,
             bottom_band_share: 0.0,
+            #[cfg(debug_assertions)]
+            sandbox_panel: sandbox_panel::SandboxPanel::new(),
         }
     }
 
@@ -1065,6 +1075,17 @@ impl OverlayState {
                 }
                 if self.show_debug_ui {
                     self.add_debug_ui(bw, &ctx);
+                    #[cfg(debug_assertions)]
+                    if let Some(state) = &bw.sandbox {
+                        let response = self.sandbox_panel.show(
+                            &ctx,
+                            bw,
+                            state,
+                            self.window_size,
+                            self.screen_size,
+                        );
+                        self.force_add_ui_rect(&response, true);
+                    }
                 }
             } else {
                 self.was_loading = true;

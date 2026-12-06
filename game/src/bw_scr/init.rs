@@ -651,6 +651,8 @@ impl BwScr {
         let engine_alloc = analysis.engine_alloc().ok_or("engine_alloc")?;
         #[cfg(debug_assertions)]
         let engine_free = analysis.engine_free().ok_or("engine_free")?;
+        #[cfg(debug_assertions)]
+        let sandbox = super::sandbox::SandboxEngine::analyze(&mut analysis, ctx);
         // Everything from here to the snapshot ranges is only needed by a game that rolls back,
         // so none of it failing to resolve is fatal: this DLL just can't roll back (see
         // `rollback_missing_analysis`). Whether a game rolls back is only known once its session
@@ -977,6 +979,8 @@ impl BwScr {
             engine_alloc,
             #[cfg(debug_assertions)]
             engine_free,
+            #[cfg(debug_assertions)]
+            sandbox,
             observer_ui_callbacks,
             click_feedback,
             placement_overlays,

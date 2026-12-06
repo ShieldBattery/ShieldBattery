@@ -99,6 +99,8 @@ mod replay_playback;
 mod replay_save;
 mod replay_skins;
 mod replay_vision_choice;
+#[cfg(debug_assertions)]
+mod sandbox;
 mod sdf_cache;
 mod selection;
 pub(crate) mod sent_group_changes;
@@ -451,6 +453,9 @@ pub struct BwScr {
     /// Deallocation function paired with `engine_alloc`, `free(ptr, tag, tag2, flags)`.
     #[cfg(debug_assertions)]
     engine_free: VirtualAddress,
+    /// What a sandbox game's powers act through.
+    #[cfg(debug_assertions)]
+    sandbox: sandbox::SandboxEngine,
     /// The observer UI's entry points for notifications from the simulation, or `None` if analysis
     /// could not find all of them.
     observer_ui_callbacks: Option<ObserverUiCallbacks>,
@@ -7146,6 +7151,8 @@ unsafe fn step_game_logic_hook(
     }
     #[cfg(debug_assertions)]
     crate::forced_crash::on_step();
+    #[cfg(debug_assertions)]
+    sandbox::apply_pending(bw);
     #[cfg(debug_assertions)]
     if !game_thread::is_replay() {
         let game = bw.game();

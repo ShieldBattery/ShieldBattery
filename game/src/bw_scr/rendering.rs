@@ -436,6 +436,8 @@ impl BwScr {
                                         self.map_width_pixels.resolve(),
                                         self.map_height_pixels.resolve(),
                                     ),
+                                    #[cfg(debug_assertions)]
+                                    sandbox: super::sandbox::panel_state(self),
                                 },
                                 apm,
                                 game_stats,
