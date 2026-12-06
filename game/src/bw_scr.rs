@@ -7197,6 +7197,33 @@ unsafe fn step_game_logic_hook(
     ret
 }
 
+/// Runs the logic steps one call of `step_game_logic` comes to: one, or in a sandbox game as many
+/// as its pause and speed call for, each followed by the sandbox's after-step pass.
+#[cfg(debug_assertions)]
+unsafe fn run_game_logic_steps(
+    bw: &'static BwScr,
+    param: usize,
+    orig: unsafe extern "C" fn(usize) -> usize,
+) -> usize {
+    unsafe {
+        sandbox::run_logic_steps(bw, || {
+            let ret = step_game_logic_hook(bw, param, orig);
+            sandbox::after_step(bw);
+            ret
+        })
+    }
+}
+
+/// Runs the logic step one call of `step_game_logic` comes to.
+#[cfg(not(debug_assertions))]
+unsafe fn run_game_logic_steps(
+    bw: &'static BwScr,
+    param: usize,
+    orig: unsafe extern "C" fn(usize) -> usize,
+) -> usize {
+    unsafe { step_game_logic_hook(bw, param, orig) }
+}
+
 /// The frame the step in progress produces during a rollback tick, and whether it re-simulates a
 /// frame the game has already shown, or `None` outside a rollback tick.
 fn rollback_step() -> Option<(u32, bool)> {

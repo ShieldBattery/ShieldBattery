@@ -859,6 +859,14 @@ impl BwScr {
                         self.map_height_pixels.resolve() as f32,
                     ];
                     let fog_style = fog_style::fog_style();
+                    #[cfg(debug_assertions)]
+                    let reveal_map = if super::sandbox::map_revealed() {
+                        1.0
+                    } else {
+                        0.0
+                    };
+                    #[cfg(not(debug_assertions))]
+                    let reveal_map = 0.0;
                     let tileset = (*self.game()).tileset;
                     let bottom_edge = if is_replay_or_obs
                         && !is_ums
@@ -902,6 +910,7 @@ impl BwScr {
                             c[0] = use_new_mask;
                             c[1] = show_network_stalled;
                             c[2] = unexplored_mask;
+                            c[3] = reveal_map;
                             c[4..6].copy_from_slice(&origin);
                             c[6..8].copy_from_slice(&span);
                             c[17..19].copy_from_slice(&map_span);

@@ -1,10 +1,12 @@
 //! Powers over a sandbox game, which the local player plays alone: setting the cheat flags, adding
-//! resources, creating units, killing the selected ones, and saving the whole simulation to put it
-//! back later ([`state`]).
+//! resources, creating units, killing the selected ones, saving the whole simulation to put it
+//! back later ([`state`]), showing the whole map ([`reveal`]), and pausing the simulation or
+//! changing its speed ([`pace`]).
 //!
 //! The overlay's Sandbox panel only queues what the player asks for. Everything queued is carried
 //! out at one fixed point, the start of a logic step before it simulates its frame, so every power
-//! changes the simulation between frames and in the order it was asked for.
+//! changes the simulation between frames and in the order it was asked for. While the simulation
+//! is paused, that point is each time the game loop calls for a logic step that doesn't run.
 //!
 //! The game can clear the cheat flags after they are written, so the flags the player turned on are
 //! kept as a wanted mask and written into the game again on both sides of every logic step. Each
@@ -26,8 +28,11 @@ use crate::bw::unit::Unit;
 use crate::bw::{self, Bw};
 use crate::game_thread;
 
+mod pace;
+mod reveal;
 mod state;
 
+pub use pace::{SPEEDS, Speed};
 pub use state::{SavedSummary, StatePanel};
 
 /// The cheat flags the panel can toggle, with the bit each sets in the cheat flags global. The bits
@@ -88,6 +93,14 @@ pub enum SandboxAction {
     RestoreState,
     /// Puts back the state the game started from.
     ResetToStart,
+    /// Shows the local player the whole map (`true`) or only what they see again.
+    SetRevealMap(bool),
+    /// Sets the speed the simulation runs at.
+    SetSpeed(Speed),
+    /// Pauses the simulation (`true`) or resumes it.
+    SetPaused(bool),
+    /// Simulates one frame while paused.
+    StepFrame,
 }
 
 static PENDING: Mutex<Vec<SandboxAction>> = Mutex::new(Vec::new());
@@ -122,7 +135,7 @@ pub fn queue(action: SandboxAction) {
 }
 
 /// How many actions are waiting for the next frame. More than none for longer than a frame means
-/// the game is not stepping, as it doesn't while paused.
+/// the game loop isn't calling for logic steps, which a paused sandbox game still has it do.
 pub fn pending_count() -> usize {
     PENDING.lock().len()
 }
@@ -145,12 +158,13 @@ pub(super) unsafe fn apply_pending(bw: &BwScr) {
             apply(bw, action);
         }
         assert_cheat_flags(bw);
+        reveal::keep(bw);
     }
 }
 
 /// Writes the wanted cheat flags into the game again once a logic step has run, counting the step
-/// as having reset them if it changed what was written before it. Does nothing outside a sandbox
-/// game.
+/// as having reset them if it changed what was written before it, and the revealed visions too.
+/// Does nothing outside a sandbox game.
 pub(super) unsafe fn after_step(bw: &BwScr) {
     if !game_thread::is_sandbox() {
         return;
@@ -158,13 +172,32 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
     unsafe {
         watch_cheat_flags(bw, ResetSeen::DuringStep);
         assert_cheat_flags(bw);
+        reveal::keep(bw);
         state::after_step(bw);
     }
 }
 
-/// Forgets the states saved in the previous game.
+/// Runs what a call of the game loop for a logic step comes to, `step` running one logic step
+/// followed by [`after_step`]: just that one outside a sandbox game and for its first step, and
+/// otherwise as many as the sandbox's pause and speed call for (see [`pace`]).
+pub(super) unsafe fn run_logic_steps(bw: &BwScr, mut step: impl FnMut() -> usize) -> usize {
+    if !game_thread::is_sandbox() || !bw.first_game_logic_frame_done.load(Ordering::Relaxed) {
+        return step();
+    }
+    unsafe { pace::run(bw, step) }
+}
+
+/// Whether the fog mask is to draw no fog: the map of a sandbox game is revealed.
+pub(super) fn map_revealed() -> bool {
+    game_thread::is_sandbox() && reveal::is_revealed()
+}
+
+/// Forgets the states saved in the previous game, and puts the map's reveal, the pause and the
+/// speed back as a game starts.
 pub(super) fn reset_for_game_init() {
     state::reset_for_game_init();
+    reveal::reset_for_game_init();
+    pace::reset_for_game_init();
 }
 
 #[derive(Copy, Clone)]
@@ -312,6 +345,7 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 );
                 let mut created = 0;
                 let mut first: Option<*const bw::Unit> = None;
+                let rng = SyncedRngEnabled::new(&bw.enable_rng);
                 for &(x, y) in &positions {
                     let unit = creation.create(unit_id, x, y, player);
                     first.get_or_insert(unit.map_or(null(), |unit| *unit));
@@ -319,6 +353,8 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                         created += 1;
                     }
                 }
+                let rng_enable = rng.previous;
+                drop(rng);
                 let (first_x, first_y) = positions.first().copied().unwrap_or((x, y));
                 let first = first.unwrap_or(null());
                 // The skin the game recorded for the first unit, to tell whether it took the
@@ -327,7 +363,8 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                     .and_then(|unit| bw.remembered_unit_skin(unit));
                 debug!(
                     "Sandbox: {asked}: created {created} of {count}, the first at ({first_x}, \
-                     {first_y}) is {first:?} with skin {first_skin:?}",
+                     {first_y}) is {first:?} with skin {first_skin:?}; rng_enable {rng_enable} -> \
+                     1 while creating",
                 );
             }
             SandboxAction::KillSelection => {
@@ -337,6 +374,7 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 };
                 let selected: Vec<Unit> = bw.client_selection().into_iter().flatten().collect();
                 let mut killed = 0;
+                let rng = SyncedRngEnabled::new(&bw.enable_rng);
                 for &unit in &selected {
                     // Only a living unit is killed; one already dying is left to finish.
                     if unit.is_dying() {
@@ -345,8 +383,11 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                     kill_unit.call1(*unit);
                     killed += 1;
                 }
+                let rng_enable = rng.previous;
+                drop(rng);
                 debug!(
-                    "Sandbox: kill selection: killed {killed} of {} selected units",
+                    "Sandbox: kill selection: killed {killed} of {} selected units; rng_enable \
+                     {rng_enable} -> 1 while killing",
                     selected.len(),
                 );
             }
@@ -354,12 +395,47 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
             SandboxAction::RestoreState => {
                 state::restore(bw, state::Slot::Saved);
                 keep_wanted_cheat_flags(bw);
+                reveal::after_restore(bw);
             }
             SandboxAction::ResetToStart => {
                 state::restore(bw, state::Slot::Start);
                 keep_wanted_cheat_flags(bw);
+                reveal::after_restore(bw);
             }
+            SandboxAction::SetRevealMap(on) => reveal::set(bw, on),
+            SandboxAction::SetSpeed(speed) => pace::set_speed(bw, speed),
+            SandboxAction::SetPaused(paused) => pace::set_paused(bw, paused),
+            SandboxAction::StepFrame => pace::ask_for_step(bw),
         }
+    }
+}
+
+/// Turns the synced RNG on for as long as it lives, then puts back the value it had.
+///
+/// The engine's simulation functions draw from the synced RNG, which the game turns on only while
+/// a logic step simulates its frame and runs its commands. The sandbox's actions run before that,
+/// with it off, and the game answers a draw made while it is off with a silent error report that
+/// stalls the game for most of a second. Only the actions that run simulation functions turn it
+/// on, so that the client-side work the others do is still reported if it ever draws from it.
+struct SyncedRngEnabled<'a> {
+    enable: &'a Value<u32>,
+    /// The value it had before, which is put back.
+    previous: u32,
+}
+
+impl<'a> SyncedRngEnabled<'a> {
+    unsafe fn new(enable: &'a Value<u32>) -> SyncedRngEnabled<'a> {
+        unsafe {
+            let previous = enable.resolve();
+            enable.write(1);
+            SyncedRngEnabled { enable, previous }
+        }
+    }
+}
+
+impl Drop for SyncedRngEnabled<'_> {
+    fn drop(&mut self) {
+        unsafe { self.enable.write(self.previous) };
     }
 }
 
@@ -441,6 +517,14 @@ pub struct PanelState {
     pub can_kill: bool,
     /// The saved states.
     pub state: StatePanel,
+    /// Whether the map is revealed.
+    pub map_revealed: bool,
+    /// The speed the simulation runs at.
+    pub speed: Speed,
+    /// Whether the speed can be changed: the game loop's step tick was found.
+    pub can_change_speed: bool,
+    /// Whether the simulation is paused.
+    pub paused: bool,
 }
 
 /// The panel's view of the sandbox powers, or `None` outside a sandbox game.
@@ -449,7 +533,12 @@ pub(super) unsafe fn panel_state(bw: &BwScr) -> Option<PanelState> {
         return None;
     }
     let watch = CHEAT_FLAG_WATCH.lock();
+    let (speed, paused) = pace::panel();
     Some(PanelState {
+        map_revealed: reveal::is_revealed(),
+        speed,
+        can_change_speed: bw.next_game_step_tick.is_some(),
+        paused,
         cheat_flags: bw
             .sandbox
             .cheat_flags

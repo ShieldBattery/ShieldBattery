@@ -29,8 +29,8 @@ use super::{
     connect_hook, copy_file_hook, create_dxgi_factory_hook, create_dxgi_factory1_hook,
     create_dxgi_factory2_hook, create_event_hook, create_file_hook, dialog_hook, file_hook, game,
     get_file_attributes_hook, get_system_time_precise_as_file_time_hook, load_snp_list_hook,
-    log_time, native_sync_disabled, rollback_resimulating, rollback_step, scr, sdf_cache,
-    sh_get_folder_path_w_hook, shell_execute_hook, step_game_logic_hook, tick_gates,
+    log_time, native_sync_disabled, rollback_resimulating, rollback_step, run_game_logic_steps,
+    scr, sdf_cache, sh_get_folder_path_w_hook, shell_execute_hook, tick_gates,
 };
 
 impl BwScr {
@@ -1011,10 +1011,7 @@ impl BwScr {
                 move |a, o| {
                     let _pacing = crate::frame_pacing::step(self.next_game_step_tick());
                     let _timing = crate::frame_timing::step();
-                    let ret = step_game_logic_hook(self, a, o);
-                    #[cfg(debug_assertions)]
-                    super::sandbox::after_step(self);
-                    ret
+                    run_game_logic_steps(self, a, o)
                 },
                 address,
             );
