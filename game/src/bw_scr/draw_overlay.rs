@@ -1073,7 +1073,12 @@ impl OverlayState {
                         );
                     }
                 }
-                if self.show_debug_ui {
+                // Hiding the sandbox panel hides the "Debug" window along with it.
+                #[cfg(debug_assertions)]
+                let debug_ui_hidden = self.sandbox_panel.is_hidden();
+                #[cfg(not(debug_assertions))]
+                let debug_ui_hidden = false;
+                if self.show_debug_ui && !debug_ui_hidden {
                     self.add_debug_ui(bw, &ctx);
                     #[cfg(debug_assertions)]
                     if let Some(state) = &bw.sandbox {
@@ -1960,6 +1965,14 @@ impl OverlayState {
                     let is_syskey = matches!(msg, WM_SYSKEYDOWN | WM_SYSKEYUP);
                     let pressed = matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN);
                     let vkey = wparam as i32;
+                    // Scroll Lock shows and hides the sandbox panel, and the game never sees it.
+                    #[cfg(debug_assertions)]
+                    if vkey == VK_SCROLL && crate::game_thread::is_sandbox() {
+                        if pressed && lparam & (1 << 30) == 0 {
+                            self.sandbox_panel.toggle_hidden();
+                        }
+                        return Some(0);
+                    }
                     // Windows sends an Alt chord as a system key, and F10 too, Alt or not: it is the
                     // key that opens a window's menu bar.
                     modifiers.alt |= is_syskey && vkey != VK_F10;

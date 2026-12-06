@@ -49,6 +49,10 @@ pub struct SandboxPanel {
     owner: Option<u8>,
     count: u32,
     logged_layout: String,
+    /// Whether the debug UI is hidden: the panel draws nothing, takes no input and queues no
+    /// actions, and keeps every selection for when it is shown again. The overlay also leaves the
+    /// "Debug" window undrawn while this is set.
+    hidden: bool,
 }
 
 impl SandboxPanel {
@@ -58,7 +62,23 @@ impl SandboxPanel {
             owner: None,
             count: SPAWN_COUNTS[0],
             logged_layout: String::new(),
+            hidden: false,
         }
+    }
+
+    /// Whether the debug UI (this panel and the "Debug" window) is currently hidden.
+    pub fn is_hidden(&self) -> bool {
+        self.hidden
+    }
+
+    /// Hides the debug UI (this panel and the "Debug" window) if it is shown, and shows it if it
+    /// is hidden.
+    pub fn toggle_hidden(&mut self) {
+        self.hidden = !self.hidden;
+        debug!(
+            "Sandbox: panel {}",
+            if self.hidden { "hidden" } else { "shown" }
+        );
     }
 
     /// Draws the panel, returning what it covers so that it takes the clicks made on it.
@@ -115,6 +135,9 @@ impl SandboxPanel {
         state: &PanelState,
         layout: &mut Vec<(String, Rect)>,
     ) -> Option<egui::InnerResponse<Option<()>>> {
+        if self.hidden {
+            return None;
+        }
         let response = egui::Window::new("Sandbox")
             .anchor(Align2::LEFT_TOP, vec2(PANEL_OFFSET.0, PANEL_OFFSET.1))
             .default_open(true)
@@ -636,6 +659,21 @@ mod test {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_hidden_panel_has_no_rects_and_comes_back_where_it_was() {
+        let ctx = egui::Context::default();
+        overlay_ui::install_fonts_and_style(&ctx, &overlay_ui::DynamicFonts::default());
+        let mut panel = SandboxPanel::new();
+        let shown = layout(&ctx, &mut panel, &game(0), &running());
+        assert!(!shown.is_empty());
+
+        panel.toggle_hidden();
+        assert!(layout(&ctx, &mut panel, &game(0), &running()).is_empty());
+
+        panel.toggle_hidden();
+        assert_eq!(layout(&ctx, &mut panel, &game(0), &running()), shown);
     }
 
     #[test]
