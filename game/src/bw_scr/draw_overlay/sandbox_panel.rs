@@ -3,9 +3,12 @@
 
 use egui::{Align2, Button, Checkbox, Rect, RichText, vec2};
 
+use overlay_ui::playback_controls;
+
 use super::BwVars;
 use crate::bw_scr::sandbox::{
     self, CHEAT_FLAGS, PanelState, RESOURCE_GRANT, SPAWN_COUNTS, SPAWNABLE_UNITS, SandboxAction,
+    SavedSummary,
 };
 
 /// Where the panel's top-left corner is, in overlay points: under the top-left corner the game draws
@@ -202,10 +205,115 @@ impl SandboxPanel {
         }
         layout.push(("kill".into(), kill.rect));
 
+        ui.separator();
+        ui.label(RichText::new("State").strong());
+        let saves = &state.state;
+        let unavailable = saves.unavailable.as_deref();
+        let restore_refusal = unavailable.or(saves.saved.is_none().then_some("Nothing saved yet"));
+        let reset_refusal = unavailable.or(saves
+            .start
+            .is_none()
+            .then_some("The start was not captured"));
+        ui.horizontal(|ui| {
+            let buttons = [
+                ("save", "Save state", unavailable, SandboxAction::SaveState),
+                (
+                    "restore",
+                    "Restore state",
+                    restore_refusal,
+                    SandboxAction::RestoreState,
+                ),
+                (
+                    "reset",
+                    "Reset to start",
+                    reset_refusal,
+                    SandboxAction::ResetToStart,
+                ),
+            ];
+            for (name, text, refusal, action) in buttons {
+                let response = ui.add_enabled(refusal.is_none(), Button::new(text));
+                let response = match refusal {
+                    Some(refusal) => response.on_disabled_hover_text(refusal),
+                    None => response,
+                };
+                if response.clicked() {
+                    sandbox::queue(action);
+                }
+                layout.push((name.into(), response.rect));
+            }
+        });
+        let game_speed = super::stats::game_speed(bw);
+        // One line each whatever is saved, so that the panel keeps its size as states are saved.
+        ui.label(saved_line(saves.saved.as_ref(), game_speed));
+        ui.label(match unavailable {
+            Some(reason) => format!("Unavailable: {reason}"),
+            None => match &saves.start {
+                Some(start) => format!(
+                    "Start: frame {}, {} kept",
+                    start.frame,
+                    megabytes(start.kept_bytes)
+                ),
+                None => "Start not captured".into(),
+            },
+        });
+
         // Always shown, so that the panel keeps its size while actions wait for a frame.
         ui.label(format!(
             "Waiting for the next frame: {}",
             sandbox::pending_count()
         ));
+    }
+}
+
+/// The line saying what the save slot holds: its game time counted at `game_speed`, its frame and
+/// the memory it keeps.
+fn saved_line(saved: Option<&SavedSummary>, game_speed: u8) -> String {
+    let Some(saved) = saved else {
+        return "Nothing saved".into();
+    };
+    let seconds = playback_controls::frames_to_seconds(saved.frame, game_speed);
+    format!(
+        "Saved at {:02}:{:02}, frame {}, {}",
+        seconds / 60,
+        seconds % 60,
+        saved.frame,
+        megabytes(saved.kept_bytes),
+    )
+}
+
+/// `bytes` in megabytes, to a tenth.
+fn megabytes(bytes: usize) -> String {
+    format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+}
+
+#[cfg(test)]
+mod test {
+    use super::{SavedSummary, megabytes, saved_line};
+
+    /// The game speed every sandbox game is played at.
+    const FASTEST: u8 = 6;
+
+    #[test]
+    fn an_empty_save_slot_says_so() {
+        assert_eq!(saved_line(None, FASTEST), "Nothing saved");
+    }
+
+    #[test]
+    fn a_saved_state_shows_its_game_time_frame_and_size() {
+        let saved = SavedSummary {
+            frame: 1992,
+            kept_bytes: 4_300_000,
+        };
+        assert_eq!(
+            saved_line(Some(&saved), FASTEST),
+            "Saved at 01:23, frame 1992, 4.1 MB"
+        );
+    }
+
+    #[test]
+    fn sizes_are_megabytes_to_a_tenth() {
+        assert_eq!(megabytes(0), "0.0 MB");
+        assert_eq!(megabytes(1024 * 1024), "1.0 MB");
+        assert_eq!(megabytes(1536 * 1024), "1.5 MB");
     }
 }

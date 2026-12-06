@@ -502,6 +502,16 @@ impl GameStats {
         self.events.drain(..excess);
     }
 
+    /// Forgets every sample and event from after `frame`, for a simulation put back to the state
+    /// it had on `frame`, which may play on from there differently than it did the first time.
+    #[cfg(debug_assertions)]
+    pub fn rewind_to(&mut self, frame: u32) {
+        self.forget_from(frame.saturating_add(1));
+        self.generation += 1;
+        self.rows_changed = self.generation;
+        self.events_changed = self.generation;
+    }
+
     /// Forgets every sample and event from `frame` on, for frames about to be simulated again
     /// differently.
     fn forget_from(&mut self, frame: u32) {
@@ -2021,6 +2031,37 @@ mod tests {
             Resimulation::MayDiffer,
             &game,
         );
+        assert_eq!(
+            fights(&stats),
+            [(
+                11 * SECOND,
+                TimelineEventKind::FightWon {
+                    degree: FightDegree::Decisive,
+                    lost: 0,
+                    killed: 3000
+                }
+            )]
+        );
+    }
+
+    /// A simulation put back to an earlier state samples the frames after it again, judging a
+    /// fight in them once.
+    #[test]
+    #[cfg(debug_assertions)]
+    fn rewinding_forgets_what_came_after_and_samples_it_again() {
+        let game = hydralisks_dying_at(10 * SECOND + 5);
+        let mut stats = GameStats::new();
+        play(&mut stats, 1..=30 * SECOND, Resimulation::Identical, &game);
+        stats.rewind_to(5 * SECOND);
+        assert_eq!(stats.sampled_through(), Some(5 * SECOND));
+        assert!(fights(&stats).is_empty());
+        play(
+            &mut stats,
+            5 * SECOND + 1..=30 * SECOND,
+            Resimulation::Identical,
+            &game,
+        );
+        assert_eq!(stats.sampled_through(), Some(30 * SECOND));
         assert_eq!(
             fights(&stats),
             [(

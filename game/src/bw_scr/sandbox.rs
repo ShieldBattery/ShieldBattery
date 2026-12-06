@@ -1,5 +1,6 @@
 //! Powers over a sandbox game, which the local player plays alone: setting the cheat flags, adding
-//! resources, creating units and killing the selected ones.
+//! resources, creating units, killing the selected ones, and saving the whole simulation to put it
+//! back later ([`state`]).
 //!
 //! The overlay's Sandbox panel only queues what the player asks for. Everything queued is carried
 //! out at one fixed point, the start of a logic step before it simulates its frame, so every power
@@ -24,6 +25,10 @@ use super::{BwScr, Value};
 use crate::bw::unit::Unit;
 use crate::bw::{self, Bw};
 use crate::game_thread;
+
+mod state;
+
+pub use state::{SavedSummary, StatePanel};
 
 /// The cheat flags the panel can toggle, with the bit each sets in the cheat flags global. The bits
 /// are the ones BWAPI gives for Brood War 1.16.1; each is shown next to its name so that a bit that
@@ -77,6 +82,12 @@ pub enum SandboxAction {
     },
     /// Kills every unit the local player has selected.
     KillSelection,
+    /// Saves the simulation's state, in place of the one saved before.
+    SaveState,
+    /// Puts back the state saved last.
+    RestoreState,
+    /// Puts back the state the game started from.
+    ResetToStart,
 }
 
 static PENDING: Mutex<Vec<SandboxAction>> = Mutex::new(Vec::new());
@@ -128,6 +139,7 @@ pub(super) unsafe fn apply_pending(bw: &BwScr) {
     }
     unsafe {
         watch_cheat_flags(bw, ResetSeen::BetweenSteps);
+        state::capture_start_if_due(bw);
         let actions = mem::take(&mut *PENDING.lock());
         for action in actions {
             apply(bw, action);
@@ -146,7 +158,13 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
     unsafe {
         watch_cheat_flags(bw, ResetSeen::DuringStep);
         assert_cheat_flags(bw);
+        state::after_step(bw);
     }
+}
+
+/// Forgets the states saved in the previous game.
+pub(super) fn reset_for_game_init() {
+    state::reset_for_game_init();
 }
 
 #[derive(Copy, Clone)]
@@ -187,6 +205,25 @@ unsafe fn watch_cheat_flags(bw: &BwScr, seen: ResetSeen) {
             watch.resets_between_steps,
         );
     }
+}
+
+/// Takes out of the cheat flags any the panel sets that the player doesn't want, then adds the
+/// wanted ones. The flags a restored state holds are those of when it was saved; the player's
+/// choice of flags outlasts the simulation going back to a state from before they made it.
+unsafe fn keep_wanted_cheat_flags(bw: &BwScr) {
+    let Some(flags) = bw.sandbox.cheat_flags else {
+        return;
+    };
+    unsafe {
+        let unwanted = panel_cheat_flags() & !WANTED_CHEAT_FLAGS.load(Ordering::Relaxed);
+        flags.write(flags.resolve() & !unwanted);
+        assert_cheat_flags(bw);
+    }
+}
+
+/// Every cheat flag the panel can set.
+fn panel_cheat_flags() -> u32 {
+    CHEAT_FLAGS.iter().fold(0, |flags, &(_, bit)| flags | bit)
 }
 
 /// Adds the wanted cheat flags to the game's, if any are wanted.
@@ -313,6 +350,15 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                     selected.len(),
                 );
             }
+            SandboxAction::SaveState => state::save(bw),
+            SandboxAction::RestoreState => {
+                state::restore(bw, state::Slot::Saved);
+                keep_wanted_cheat_flags(bw);
+            }
+            SandboxAction::ResetToStart => {
+                state::restore(bw, state::Slot::Start);
+                keep_wanted_cheat_flags(bw);
+            }
         }
     }
 }
@@ -393,6 +439,8 @@ pub struct PanelState {
     pub can_spawn: bool,
     /// Whether units can be killed: `kill_unit` was found.
     pub can_kill: bool,
+    /// The saved states.
+    pub state: StatePanel,
 }
 
 /// The panel's view of the sandbox powers, or `None` outside a sandbox game.
@@ -411,6 +459,7 @@ pub(super) unsafe fn panel_state(bw: &BwScr) -> Option<PanelState> {
         resets_between_steps: watch.resets_between_steps,
         can_spawn: bw.sandbox.unit_creation.is_some(),
         can_kill: bw.sandbox.kill_unit.is_some(),
+        state: state::panel(),
     })
 }
 
@@ -501,7 +550,7 @@ impl SandboxEngine {
 
 #[cfg(test)]
 mod test {
-    use super::{skin_selector, spawn_positions};
+    use super::{CHEAT_FLAGS, panel_cheat_flags, skin_selector, spawn_positions};
 
     const MAP: (u32, u32) = (4096, 4096);
 
@@ -510,6 +559,15 @@ mod test {
         assert_eq!(skin_selector(11), 0x0b0b);
         assert_eq!(skin_selector(0), 0);
         assert_eq!(skin_selector(3), 0x0303);
+    }
+
+    #[test]
+    fn the_panel_cheat_flags_are_every_bit_it_lists() {
+        let flags = panel_cheat_flags();
+        assert_eq!(flags.count_ones() as usize, CHEAT_FLAGS.len());
+        for (_, bit) in CHEAT_FLAGS {
+            assert_ne!(flags & bit, 0);
+        }
     }
 
     #[test]

@@ -126,15 +126,16 @@ impl Keyframe {
     }
 }
 
-/// Compression state and worst-case output storage reused across captures and restores.
-struct Codec {
+/// Compression state and worst-case output storage reused across captures and restores of
+/// snapshots `bytes` long that are kept outside the snapshot slots.
+pub(crate) struct Codec {
     compressor: zstd::bulk::Compressor<'static>,
     decompressor: zstd::bulk::Decompressor<'static>,
     scratch: Vec<u8>,
 }
 
 impl Codec {
-    fn new(bytes: usize) -> std::io::Result<Self> {
+    pub(crate) fn new(bytes: usize) -> std::io::Result<Self> {
         Ok(Self {
             compressor: zstd::bulk::Compressor::new(COMPRESSION_LEVEL)?,
             decompressor: zstd::bulk::Decompressor::new()?,
@@ -142,11 +143,20 @@ impl Codec {
         })
     }
 
-    fn compress(&mut self, bytes: &[u8]) -> std::io::Result<Box<[u8]>> {
+    pub(crate) fn compress(&mut self, bytes: &[u8]) -> std::io::Result<Box<[u8]>> {
         let len = self
             .compressor
             .compress_to_buffer(bytes, &mut self.scratch[..])?;
         Ok(self.scratch[..len].into())
+    }
+
+    /// Decompresses `data` into `out`, which it has to fill exactly.
+    pub(crate) fn decompress_exact(&mut self, data: &[u8], out: &mut [u8]) -> std::io::Result<()> {
+        let len = self.decompressor.decompress_to_buffer(data, out)?;
+        match len == out.len() {
+            true => Ok(()),
+            false => Err(std::io::Error::other("snapshot has the wrong length")),
+        }
     }
 }
 
@@ -329,13 +339,7 @@ impl Seeker {
             let frame = keyframe.frame;
             let codec = self.codec.as_mut().expect("snapshots need a codec");
             layout.load(frame, keyframe.extras.clone(), |bytes| {
-                let len = codec
-                    .decompressor
-                    .decompress_to_buffer(&keyframe.data, bytes)?;
-                match len == bytes.len() {
-                    true => Ok(()),
-                    false => Err(std::io::Error::other("keyframe has the wrong length")),
-                }
+                codec.decompress_exact(&keyframe.data, bytes)
             })?;
             // Reserve all three maps before restored pools can replace the current state.
             let skins = bw

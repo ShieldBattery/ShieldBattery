@@ -3313,6 +3313,8 @@ impl BwScr {
         crate::replay_seek::reset_for_game_init();
         crate::remembered_buildings::reset_for_game_init();
         crate::rollback_live::reset_for_game_init();
+        #[cfg(debug_assertions)]
+        sandbox::reset_for_game_init();
         sent_group_changes::reset();
         crate::frame_timing::reset();
         crate::frame_pacing::reset();
