@@ -106,6 +106,10 @@ function renderInput(context = commandContext) {
   )
 
   const textarea = container.querySelector('textarea')!
+  // Rows that load asynchronously are only shown in an input the user is in.
+  act(() => {
+    textarea.focus()
+  })
 
   /** Moves the caret, the way the browser tells the input a caret has moved. */
   const caretAt = (position: number) => {
@@ -618,6 +622,130 @@ describe('client/messaging/message-input', () => {
       expect(listId()).toBeNull()
       expect(textarea.value).toBe('bob')
       expect(onSendChatMessage).not.toHaveBeenCalled()
+    })
+
+    test('refined rows open a palette when the first rows were empty', async () => {
+      const { type, listId, options } = renderInput()
+      const deliver = offerRefinable([])
+
+      type('bo')
+      expect(listId()).toBeNull()
+
+      await deliver([row('bob'), row('bobby')])
+
+      expect(listId()).not.toBeNull()
+      expect(options()).toHaveLength(2)
+    })
+
+    test('refined rows open no palette once Escape was pressed without one showing', async () => {
+      const { type, press, listId, options } = renderInput()
+      const deliver = offerRefinable([])
+
+      type('bo')
+      expect(press('Escape')).toBe(true)
+      await deliver([row('bob'), row('bobby')])
+
+      expect(listId()).toBeNull()
+      expect(options()).toHaveLength(0)
+    })
+
+    test('typing on after Escape offers a palette again', async () => {
+      const { type, press, listId, options } = renderInput()
+      const deliver = offerRefinable([])
+
+      type('bo')
+      press('Escape')
+      await deliver([row('bob'), row('bobby')])
+      expect(listId()).toBeNull()
+
+      // The lookup for the new text answers with the rows already delivered.
+      type('bob')
+      await act(async () => {})
+
+      expect(listId()).not.toBeNull()
+      expect(options()).toHaveLength(2)
+    })
+
+    test('refined rows open no palette once the input has lost focus', async () => {
+      const { textarea, type, listId, options } = renderInput()
+      const deliver = offerRefinable([])
+
+      type('bo')
+      act(() => {
+        textarea.blur()
+      })
+      await deliver([row('bob'), row('bobby')])
+
+      expect(listId()).toBeNull()
+      expect(options()).toHaveLength(0)
+    })
+
+    test('refined rows still loading when focus left open no palette once it is back', async () => {
+      const { textarea, type, listId, options } = renderInput()
+      const deliver = offerRefinable([])
+
+      type('bo')
+      act(() => {
+        textarea.blur()
+      })
+      act(() => {
+        textarea.focus()
+      })
+      await deliver([row('bob'), row('bobby')])
+
+      expect(listId()).toBeNull()
+      expect(options()).toHaveLength(0)
+    })
+
+    test('refined rows open no palette once a mention was added from the handle', async () => {
+      const { textarea, type, handle, listId, options } = renderInput()
+      const deliver = offerRefinable([])
+
+      type('bo')
+      act(() => {
+        handle.current!.addMention('tec27')
+      })
+      expect(textarea.value).toBe('bo @tec27 ')
+
+      await deliver([row('bob'), row('bobby')])
+
+      expect(listId()).toBeNull()
+      expect(options()).toHaveLength(0)
+    })
+
+    test('refined rows open no palette once the text before the caret changed', async () => {
+      const { textarea, type, listId, options } = renderInput()
+      const deliver = offerRefinable([])
+
+      type('bo')
+      // The text changes and the caret moves along with it, but no `selectionchange` says so.
+      fireEvent.change(textarea, { target: { value: 'bo and more' } })
+      textarea.selectionStart = textarea.value.length
+      textarea.selectionEnd = textarea.value.length
+
+      await deliver([row('bob'), row('bobby')])
+
+      expect(listId()).toBeNull()
+      expect(options()).toHaveLength(0)
+    })
+
+    test('Enter is not held for refined rows that arrived while focus was elsewhere', async () => {
+      const { textarea, type, press, listId } = renderInput()
+      const deliver = offerRefinable([row('bobby'), row('xbob')])
+
+      type('bob')
+      act(() => {
+        textarea.blur()
+      })
+      expect(listId()).not.toBeNull()
+
+      await deliver([row('bob', true), row('bobby'), row('xbob')])
+      act(() => {
+        textarea.focus()
+      })
+
+      expect(press('Enter')).toBe(false)
+      expect(textarea.value).toBe('bobby ')
     })
 
     test('a held Enter acts on the rows showing when the refined ones fail to load', async () => {
