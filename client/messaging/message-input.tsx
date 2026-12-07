@@ -360,13 +360,18 @@ export function MessageInput({
     resetPalette()
   }
 
-  // Clearing the input programmatically moves the caret without a `selectionchange` event, so
-  // what was derived from the old caret position has to be dropped by hand.
-  const clearInput = () => {
+  // Drops what was derived from the caret position, rows still loading for it included; the next
+  // caret move derives a palette afresh. Setting the message from code needs this by hand, since
+  // it moves the caret without a `selectionchange` event.
+  const dropTypeahead = () => {
     latestRequestRef.current += 1
     setHeldKey(undefined)
     setTypeahead(undefined)
     resetPalette()
+  }
+
+  const clearInput = () => {
+    dropTypeahead()
     setMessage('')
   }
 
@@ -387,10 +392,7 @@ export function MessageInput({
     // A palette open at this point was derived with commands on offer, and — when reply mode is
     // entered from the reply command — for text that is about to be taken back out of the input;
     // the next caret move derives one afresh.
-    latestRequestRef.current += 1
-    setHeldKey(undefined)
-    setTypeahead(undefined)
-    resetPalette()
+    dropTypeahead()
     setReplyTarget(target)
     inputRef.current?.focus()
   }
@@ -450,6 +452,7 @@ export function MessageInput({
       inputRef.current?.focus()
     },
     addMention: username => {
+      dropTypeahead()
       setMessage(msg => {
         // TODO(tec27): Would be nice to deal with the current selection here (and place the
         // mention at the cursor, or replace selected content). Currently this is a bit annoying
@@ -483,6 +486,7 @@ export function MessageInput({
     // focus), so this inserts wherever the caret last was, replacing any selected content.
     const start = inputRef.current?.selectionStart ?? message.length
     const end = inputRef.current?.selectionEnd ?? message.length
+    dropTypeahead()
     setMessage(msg => msg.slice(0, start) + text + msg.slice(end))
 
     inputRef.current?.focus()
@@ -764,10 +768,43 @@ export function MessageInput({
       }
     }
 
+    /**
+     * Whether rows that loaded asynchronously can still be shown. Rows are only for the input the
+     * user is still in, with the text they were looked up for still in front of the caret: setting
+     * the message from code moves the caret without a `selectionchange`, and focus can leave
+     * without one. Rows turned away here end their request, so nothing it still has loading opens a
+     * palette later, and a key held for its refined rows is dropped rather than left waiting.
+     */
+    const acceptsLoadedRows = (): boolean => {
+      if (latestRequestRef.current !== requestId) {
+        return false
+      }
+
+      const input = inputRef.current
+      if (
+        input &&
+        document.activeElement === input &&
+        input.selectionStart !== null &&
+        input.selectionStart === input.selectionEnd &&
+        input.value.slice(0, input.selectionStart) === textBeforeCaret
+      ) {
+        return true
+      }
+
+      latestRequestRef.current += 1
+      setHeldKey(undefined)
+      setTypeahead(prev => (prev?.refinedPending ? { ...prev, refinedPending: false } : prev))
+      return false
+    }
+
     const onLoadError = (err: Error) =>
       logger.error(`Failed to load typeahead suggestions: ${String(err)}`)
     if (match.suggestions instanceof Promise) {
-      match.suggestions.then(suggestions => apply(suggestions, false), onLoadError)
+      match.suggestions.then(suggestions => {
+        if (acceptsLoadedRows()) {
+          apply(suggestions, false)
+        }
+      }, onLoadError)
     } else {
       apply(match.suggestions, false)
     }
@@ -775,6 +812,9 @@ export function MessageInput({
     // over, so they are rendered right away for it to read.
     match.refined?.then(
       suggestions => {
+        if (!acceptsLoadedRows()) {
+          return
+        }
         flushSync(() => apply(suggestions, true))
         replayHeldKey()
       },
@@ -818,6 +858,7 @@ export function MessageInput({
           return false
         }
 
+        dropTypeahead()
         inputRef.current?.focus()
         setMessage(message => message + key)
         return true
@@ -911,9 +952,14 @@ export function MessageInput({
               leaveReplyMode()
             }
           } else if (event.key === 'Escape') {
-            // An open palette owns Escape until it closes. The surrounding key listener boundary
-            // skips events whose default is prevented, so the surface doesn't also act on this
-            // one.
+            // An open palette owns Escape until it closes. Without one showing, Escape also puts
+            // away the palette that rows still loading for the caret would open, until the caret
+            // moves again.
+            if (!paletteShowing) {
+              dropTypeahead()
+            }
+            // The surrounding key listener boundary skips events whose default is prevented, so
+            // the surface doesn't also act on this one.
             if (replyTarget && !paletteShowing) {
               event.preventDefault()
               leaveReplyMode()
@@ -922,7 +968,17 @@ export function MessageInput({
         }}
         onEnterKeyDown={onEnterKeyDown}
         onChange={onChange}
-        onBlur={() => setHeldKey(undefined)}
+        onBlur={() => {
+          // A showing palette survives focus leaving, which happens on the way to clicking one of
+          // its rows. Switching windows blurs the input too but leaves it the active element, so
+          // the palette's refined rows still replace the first ones then. Rows that have yet to
+          // open a palette are for a caret the user has walked away from.
+          if (paletteShowing) {
+            setHeldKey(undefined)
+          } else {
+            dropTypeahead()
+          }
+        }}
       />
 
       <Popover
