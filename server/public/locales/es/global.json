@@ -1032,6 +1032,7 @@
       "inGame": "En partida",
       "liveNow": "En vivo ahora",
       "loadFailed": "No se pudo cargar la lista de usuarios",
+      "moreMatches": "Hay más miembros que coinciden. Sigue escribiendo para acotar la búsqueda.",
       "noMatches": "Nadie aquí coincide con ese nombre.",
       "offline": "Desconectado",
       "online": "En línea",
