@@ -85,6 +85,29 @@ describe('messaging/mention-provider', () => {
     expect(suggestedNames(crowdedUsers, '@', base)).toEqual(['zzz', 'IMTT1'])
   })
 
+  test('only the row whose name the typed text spells out in full is exact, ignoring case', () => {
+    const users = makeUsers(['tt1000', 'IMTT1'], ['TT1'])
+    const match = createMentionProvider(users).match('@tT1')
+
+    expect(
+      (match!.suggestions as ReadonlyArray<TypeaheadSuggestion>).map(s => [s.text, s.exact]),
+    ).toEqual([
+      ['TT1', true],
+      ['tt1000', false],
+      ['IMTT1', false],
+    ])
+  })
+
+  test('the base users offered for a bare @ are never exact', () => {
+    const base = makeUsers(['zzz', 'IMTT1'], [])
+    const match = createMentionProvider(crowdedUsers, base).match('@')
+
+    expect((match!.suggestions as ReadonlyArray<TypeaheadSuggestion>).map(s => s.exact)).toEqual([
+      false,
+      false,
+    ])
+  })
+
   describe('with a search', () => {
     const searched = [
       { id: makeSbUserId(100), name: 'bob' },
@@ -106,6 +129,7 @@ describe('messaging/mention-provider', () => {
       const refined = await match!.refined!
       // The offline exact match leads; the rest keep online ahead of offline.
       expect(refined.map(s => s.text)).toEqual(['bob', 'bobby', 'xbob', 'bobcat'])
+      expect(refined.map(s => s.exact)).toEqual([true, false, false, false])
       expect(refined.map(s => s.visual)).toEqual([
         { kind: 'user', userId: makeSbUserId(100), online: false },
         { kind: 'user', userId: users[0].id, online: true },

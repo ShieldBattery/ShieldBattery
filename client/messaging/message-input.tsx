@@ -10,6 +10,7 @@ import {
 } from 'react'
 
 import * as React from 'react'
+import { flushSync } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import styled, { css } from 'styled-components'
 import { assertUnreachable } from '../../common/assert-unreachable'
@@ -229,7 +230,12 @@ interface ActiveTypeahead {
   submitOnExact: boolean
   /** Space accepts the suggestion when it is the only one offered and it is not exact. */
   spaceAcceptsSingle: boolean
+  /** Whether refined rows that will replace `suggestions` are still on their way. */
+  refinedPending: boolean
 }
+
+/** An Enter or Tab press waiting for the palette's refined rows before it acts. */
+type HeldKey = { key: 'Enter'; shiftKey: boolean } | { key: 'Tab' }
 
 export interface MessageInputProps {
   className?: string
@@ -334,6 +340,10 @@ export function MessageInput({
   // they arrive
   const latestRequestRef = useRef(0)
   const listId = useId()
+  // Enter or Tab pressed while the palette's refined rows are still loading acts once they are
+  // shown, so a name typed out in full is not completed to a different row that happened to be
+  // showing first. Anything that moves the caret or leaves the input drops the key instead.
+  const [heldKey, setHeldKey] = useState<HeldKey | undefined>(undefined)
 
   // Every way a palette closes runs through here, so the next one to open starts on its first row.
   const resetPalette = () => {
@@ -345,6 +355,7 @@ export function MessageInput({
   // current position are still loading.
   const dismissPalette = () => {
     latestRequestRef.current += 1
+    setHeldKey(undefined)
     resetPalette()
   }
 
@@ -352,6 +363,7 @@ export function MessageInput({
   // what was derived from the old caret position has to be dropped by hand.
   const clearInput = () => {
     latestRequestRef.current += 1
+    setHeldKey(undefined)
     setTypeahead(undefined)
     resetPalette()
     setMessage('')
@@ -375,6 +387,7 @@ export function MessageInput({
     // entered from the reply command — for text that is about to be taken back out of the input;
     // the next caret move derives one afresh.
     latestRequestRef.current += 1
+    setHeldKey(undefined)
     setTypeahead(undefined)
     resetPalette()
     setReplyTarget(target)
@@ -460,100 +473,6 @@ export function MessageInput({
     },
   }))
 
-  const onSelectionChange = useEffectEvent((event: Event) => {
-    if (!(event.target instanceof HTMLTextAreaElement)) {
-      return
-    }
-
-    // A caret moving through the text is what a palette completes at; an actual selection is not
-    // a position to complete anything at.
-    const { selectionStart, selectionEnd } = event.target
-    if (selectionStart === null || selectionStart !== selectionEnd) {
-      return
-    }
-
-    // The DOM value is what the caret offsets refer to; React state can still be a render behind.
-    const textBeforeCaret = event.target.value.slice(0, selectionStart)
-
-    const requestId = ++latestRequestRef.current
-    const result = matchTypeahead(providers, textBeforeCaret)
-    if (!result) {
-      setTypeahead(undefined)
-      resetPalette()
-      return
-    }
-
-    const { provider, match } = result
-    // The rows first offered and the refined ones that replace them can arrive in either order
-    // when both load asynchronously; once the refined ones are in, the first ones are stale.
-    let applied: 'none' | 'first' | 'refined' = 'none'
-    let offered: ReadonlyArray<TypeaheadSuggestion> | undefined
-    const apply = (suggestions: ReadonlyArray<TypeaheadSuggestion>, refined: boolean) => {
-      if (latestRequestRef.current !== requestId) {
-        // A later caret position superseded this one
-        return
-      }
-      if (applied === 'refined') {
-        return
-      }
-      const replacing = applied !== 'none'
-      applied = refined ? 'refined' : 'first'
-
-      if (replacing) {
-        // The rows on screen are still the ones this request applied first (a later request would
-        // have been rejected above). Refined rows are re-ranked, so rows can appear above the one
-        // the user moved to: that row stays active by key rather than by index. An untouched top
-        // row stays the top row, so the default keeps tracking the best match.
-        const previous = offered
-        setActiveIndex(prev => {
-          if (prev === 0 || !previous) {
-            return 0
-          }
-          const key = previous[Math.min(prev, previous.length - 1)]?.key
-          const index = suggestions.findIndex(s => s.key === key)
-          return index === -1 ? 0 : index
-        })
-      } else if (provider.id !== typeahead?.provider.id) {
-        // A different kind of palette starts at its first row rather than wherever the last one
-        // was left. A provider can change without the palette closing in between, e.g. backspacing
-        // out of a command's argument and back into its name.
-        setActiveIndex(0)
-      }
-      if (!refined) {
-        offered = suggestions
-      }
-      setTypeahead({
-        provider,
-        start: match.start,
-        matchedText: match.matchedText,
-        suggestions,
-        submitOnExact: !!match.submitOnExact,
-        spaceAcceptsSingle: !!match.spaceAcceptsSingle,
-      })
-
-      if (suggestions.length > 0) {
-        openPalette(event)
-      } else {
-        resetPalette()
-      }
-    }
-
-    const onLoadError = (err: Error) =>
-      logger.error(`Failed to load typeahead suggestions: ${String(err)}`)
-    if (match.suggestions instanceof Promise) {
-      match.suggestions.then(suggestions => apply(suggestions, false), onLoadError)
-    } else {
-      apply(match.suggestions, false)
-    }
-    match.refined?.then(suggestions => apply(suggestions, true), onLoadError)
-  })
-
-  useEffect(() => {
-    const inputRefValue = inputRef.current
-    inputRefValue?.addEventListener('selectionchange', onSelectionChange)
-    return () => inputRefValue?.removeEventListener('selectionchange', onSelectionChange)
-  }, [])
-
   const onChange = useStableCallback((event: React.ChangeEvent<HTMLInputElement>) => {
     commitMessage(event.target.value)
   })
@@ -606,22 +525,61 @@ export function MessageInput({
     })
   }
 
-  const onEnterKeyDown = useStableCallback((event: React.KeyboardEvent<HTMLInputElement>) => {
+  /**
+   * Holds an Enter or Tab press while the active row may still be replaced by the palette's refined
+   * rows, and swallows further presses while one is held. Returns whether the press was taken.
+   */
+  const holdForRefinedRows = (
+    event: React.KeyboardEvent<HTMLInputElement>,
+    key: HeldKey,
+  ): boolean => {
+    // A key is only held while the showing palette's refined rows are pending; one found without
+    // them is stale and is dropped so this press is handled on its own.
+    if (heldKey) {
+      if (paletteShowing && typeahead?.refinedPending) {
+        event.preventDefault()
+        return true
+      }
+      setHeldKey(undefined)
+    }
+    // Names are unique, so a row the typed text already spells out is the one the user is after
+    // whatever else arrives.
+    if (
+      paletteShowing &&
+      activeSuggestion &&
+      typeahead?.refinedPending &&
+      !activeSuggestion.exact
+    ) {
+      event.preventDefault()
+      setHeldKey(key)
+      return true
+    }
+    return false
+  }
+
+  const acceptActiveSuggestion = () => {
+    if (paletteShowing && activeSuggestion) {
+      acceptSuggestion(activeSuggestion)
+    }
+  }
+
+  /**
+   * Acts on Enter: accepts the active row, or submits the message. Returns whether the browser's
+   * own handling of the key (inserting a newline) has to be prevented.
+   */
+  const handleEnter = (shiftKey: boolean): boolean => {
     if (paletteShowing && typeahead && activeSuggestion) {
       if (typeahead.submitOnExact && activeSuggestion.exact) {
         resetPalette()
       } else {
-        event.preventDefault()
         acceptSuggestion(activeSuggestion)
-        return
+        return true
       }
     }
 
-    if (event.shiftKey) {
-      return
+    if (shiftKey) {
+      return false
     }
-
-    event.preventDefault()
 
     if (message.trim().length > 0) {
       const toSend = message.trim()
@@ -639,7 +597,7 @@ export function MessageInput({
             }),
           ),
         )
-        return
+        return true
       }
 
       // Reply mode is only ever entered from a surface that runs commands, so its emitter is
@@ -656,7 +614,7 @@ export function MessageInput({
         clearInput()
         leaveReplyMode()
         onSubmitted?.()
-        return
+        return true
       }
 
       if (commands) {
@@ -675,14 +633,168 @@ export function MessageInput({
         }
         clearInput()
         onSubmitted?.()
-        return
+        return true
       }
 
       sendText(toSend)
       clearInput()
       onSubmitted?.()
     }
+
+    return true
+  }
+
+  const onEnterKeyDown = useStableCallback((event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (holdForRefinedRows(event, { key: 'Enter', shiftKey: event.shiftKey })) {
+      return
+    }
+    if (handleEnter(event.shiftKey)) {
+      event.preventDefault()
+    }
   })
+
+  /**
+   * Acts on a held key, as if it were pressed now, once the refined rows it waited for are showing.
+   * The Shift+Enter that would have let the browser insert a newline has nothing left to do by
+   * then.
+   */
+  const replayHeldKey = useStableCallback(() => {
+    if (!heldKey || typeahead?.refinedPending) {
+      return
+    }
+
+    setHeldKey(undefined)
+    if (heldKey.key === 'Enter') {
+      handleEnter(heldKey.shiftKey)
+    } else {
+      acceptActiveSuggestion()
+    }
+  })
+
+  const onSelectionChange = useEffectEvent((event: Event) => {
+    if (!(event.target instanceof HTMLTextAreaElement)) {
+      return
+    }
+
+    // A key held for rows at the old caret position would act on text the user has moved on from.
+    setHeldKey(undefined)
+
+    // A caret moving through the text is what a palette completes at; an actual selection is not
+    // a position to complete anything at.
+    const { selectionStart, selectionEnd } = event.target
+    if (selectionStart === null || selectionStart !== selectionEnd) {
+      return
+    }
+
+    // The DOM value is what the caret offsets refer to; React state can still be a render behind.
+    const textBeforeCaret = event.target.value.slice(0, selectionStart)
+
+    const requestId = ++latestRequestRef.current
+    // Rows still showing from the previous position may wait on refined rows that will now never
+    // be applied; until this position's rows arrive, they are all there is going to be.
+    setTypeahead(prev => (prev?.refinedPending ? { ...prev, refinedPending: false } : prev))
+    const result = matchTypeahead(providers, textBeforeCaret)
+    if (!result) {
+      setTypeahead(undefined)
+      resetPalette()
+      return
+    }
+
+    const { provider, match } = result
+    // The rows first offered and the refined ones that replace them can arrive in either order
+    // when both load asynchronously; once the refined ones are in, the first ones are stale.
+    let applied: 'none' | 'first' | 'refined' = 'none'
+    let offered: ReadonlyArray<TypeaheadSuggestion> | undefined
+    // Cleared by a failed refined load as well, so the first rows never wait on rows that are not
+    // coming.
+    let refinedOutstanding = !!match.refined
+    const apply = (suggestions: ReadonlyArray<TypeaheadSuggestion>, refined: boolean) => {
+      if (latestRequestRef.current !== requestId) {
+        // A later caret position superseded this one
+        return
+      }
+      if (applied === 'refined') {
+        return
+      }
+      const replacing = applied !== 'none'
+      applied = refined ? 'refined' : 'first'
+
+      if (replacing) {
+        // The rows on screen are still the ones this request applied first (a later request would
+        // have been rejected above). Refined rows are re-ranked, so rows can appear above the one
+        // the user moved to: that row stays active by key rather than by index. An untouched top
+        // row stays the top row, so the default keeps tracking the best match.
+        const previous = offered
+        setActiveIndex(prev => {
+          if (prev === 0 || !previous) {
+            return 0
+          }
+          const key = previous[Math.min(prev, previous.length - 1)]?.key
+          const index = suggestions.findIndex(s => s.key === key)
+          return index === -1 ? 0 : index
+        })
+      } else if (provider.id !== typeahead?.provider.id) {
+        // A different kind of palette starts at its first row rather than wherever the last one
+        // was left. A provider can change without the palette closing in between, e.g. backspacing
+        // out of a command's argument and back into its name.
+        setActiveIndex(0)
+      }
+      if (refined) {
+        refinedOutstanding = false
+      } else {
+        offered = suggestions
+      }
+      setTypeahead({
+        provider,
+        start: match.start,
+        matchedText: match.matchedText,
+        suggestions,
+        submitOnExact: !!match.submitOnExact,
+        spaceAcceptsSingle: !!match.spaceAcceptsSingle,
+        refinedPending: refinedOutstanding,
+      })
+
+      if (suggestions.length > 0) {
+        openPalette(event)
+      } else {
+        resetPalette()
+      }
+    }
+
+    const onLoadError = (err: Error) =>
+      logger.error(`Failed to load typeahead suggestions: ${String(err)}`)
+    if (match.suggestions instanceof Promise) {
+      match.suggestions.then(suggestions => apply(suggestions, false), onLoadError)
+    } else {
+      apply(match.suggestions, false)
+    }
+    // A key held for the refined rows acts on them as they are shown, with the active row carried
+    // over, so they are rendered right away for it to read.
+    match.refined?.then(
+      suggestions => {
+        flushSync(() => apply(suggestions, true))
+        replayHeldKey()
+      },
+      (err: Error) => {
+        onLoadError(err)
+        refinedOutstanding = false
+        if (latestRequestRef.current === requestId) {
+          flushSync(() =>
+            setTypeahead(prev =>
+              prev?.refinedPending ? { ...prev, refinedPending: false } : prev,
+            ),
+          )
+          replayHeldKey()
+        }
+      },
+    )
+  })
+
+  useEffect(() => {
+    const inputRefValue = inputRef.current
+    inputRefValue?.addEventListener('selectionchange', onSelectionChange)
+    return () => inputRefValue?.removeEventListener('selectionchange', onSelectionChange)
+  }, [])
 
   useKeyListener({
     onKeyPress: useStableCallback((event: KeyboardEvent) => {
@@ -766,6 +878,9 @@ export function MessageInput({
         }}
         onKeyDown={event => {
           if (event.key === 'Tab') {
+            if (holdForRefinedRows(event, { key: 'Tab' })) {
+              return
+            }
             if (paletteShowing && activeSuggestion) {
               event.preventDefault()
               acceptSuggestion(activeSuggestion)
@@ -804,6 +919,7 @@ export function MessageInput({
         }}
         onEnterKeyDown={onEnterKeyDown}
         onChange={onChange}
+        onBlur={() => setHeldKey(undefined)}
       />
 
       <Popover

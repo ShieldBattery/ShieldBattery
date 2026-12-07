@@ -375,13 +375,19 @@ describe('client/messaging/message-input', () => {
   })
 
   describe('refined rows replacing the first ones', () => {
-    /** Offers `first` at once and `refined` once `deliverRefined` is called. */
-    function offerRefinable(first: TypeaheadSuggestion[]) {
+    /**
+     * Offers `first` at once, along with the rest of `offer`, and the refined rows once the returned
+     * function is called with them.
+     */
+    function offerRefinable(
+      first: TypeaheadSuggestion[],
+      offer: Omit<Offer, 'suggestions' | 'refined'> = {},
+    ) {
       let deliverRefined: (rows: ReadonlyArray<TypeaheadSuggestion>) => void = () => {}
       const refined = new Promise<ReadonlyArray<TypeaheadSuggestion>>(resolve => {
         deliverRefined = resolve
       })
-      claimLastWord(() => ({ suggestions: first, refined }))
+      claimLastWord(() => ({ suggestions: first, refined, ...offer }))
       return (rows: TypeaheadSuggestion[]) =>
         act(async () => {
           deliverRefined(rows)
@@ -421,6 +427,155 @@ describe('client/messaging/message-input', () => {
       press('Tab')
 
       expect(textarea.value).toBe('bob ')
+    })
+
+    test.each(['Enter', 'Tab'])(
+      '%s pressed before the refined rows arrive takes the row they put on top',
+      async key => {
+        const { textarea, onSendChatMessage, type, press } = renderInput()
+        const deliver = offerRefinable([row('bobby'), row('xbob')])
+
+        type('bob')
+        expect(press(key)).toBe(false)
+        expect(textarea.value).toBe('bob')
+
+        await deliver([row('bob', true), row('bobby'), row('xbob')])
+
+        expect(textarea.value).toBe('bob ')
+        expect(onSendChatMessage).not.toHaveBeenCalled()
+        expect(runChatCommand).not.toHaveBeenCalled()
+      },
+    )
+
+    test('Enter held for refined rows sends the message once they show it spelled out', async () => {
+      const { textarea, onSendChatMessage, type, press } = renderInput()
+      const deliver = offerRefinable([row('bobby'), row('xbob')], { submitOnExact: true })
+
+      type('bob')
+      expect(press('Enter')).toBe(false)
+      expect(onSendChatMessage).not.toHaveBeenCalled()
+
+      await deliver([row('bob', true), row('bobby'), row('xbob')])
+
+      expect(runChatCommand).toHaveBeenCalledWith('bob', expect.anything())
+      expect(onSendChatMessage).toHaveBeenCalledWith('bob', expect.any(Function))
+      expect(textarea.value).toBe('')
+    })
+
+    test('Tab held for refined rows takes the row they show spelled out', async () => {
+      const { textarea, onSendChatMessage, type, press } = renderInput()
+      const deliver = offerRefinable([row('bobby'), row('xbob')], { submitOnExact: true })
+
+      type('bob')
+      expect(press('Tab')).toBe(false)
+
+      await deliver([row('bob', true), row('bobby'), row('xbob')])
+
+      expect(textarea.value).toBe('bob ')
+      expect(onSendChatMessage).not.toHaveBeenCalled()
+    })
+
+    test.each(['Enter', 'Tab'])(
+      '%s held for refined rows is dropped when another character is typed',
+      async key => {
+        const { textarea, onSendChatMessage, type, press } = renderInput()
+        const deliver = offerRefinable([row('bobby'), row('xbob')])
+
+        type('bob')
+        press(key)
+        type('bobb')
+        await deliver([row('bobby'), row('xbob')])
+
+        expect(textarea.value).toBe('bobb')
+        expect(onSendChatMessage).not.toHaveBeenCalled()
+        expect(runChatCommand).not.toHaveBeenCalled()
+      },
+    )
+
+    test.each(['Enter', 'Tab'])(
+      '%s takes a row already spelled out without waiting for the refined rows',
+      key => {
+        const { textarea, type, press } = renderInput()
+        offerRefinable([row('bob', true), row('bobby')])
+
+        type('bob')
+        expect(press(key)).toBe(false)
+
+        expect(textarea.value).toBe('bob ')
+      },
+    )
+
+    test('a second Enter while one is held for refined rows does nothing more', async () => {
+      const { textarea, onSendChatMessage, type, press } = renderInput()
+      const deliver = offerRefinable([row('bobby'), row('xbob')])
+
+      type('bob')
+      press('Enter')
+      expect(press('Enter')).toBe(false)
+
+      await deliver([row('bob', true), row('bobby'), row('xbob')])
+
+      expect(textarea.value).toBe('bob ')
+      expect(onSendChatMessage).not.toHaveBeenCalled()
+      expect(runChatCommand).not.toHaveBeenCalled()
+    })
+
+    test('a held Enter takes the top row when the refined rows add nothing', async () => {
+      const { textarea, type, press } = renderInput()
+      const deliver = offerRefinable([row('bobby'), row('xbob')])
+
+      type('bob')
+      press('Enter')
+      await deliver([row('bobby'), row('xbob')])
+
+      expect(textarea.value).toBe('bobby ')
+    })
+
+    test('a held Enter is dropped when the input loses focus', async () => {
+      const { textarea, onSendChatMessage, type, press } = renderInput()
+      const deliver = offerRefinable([row('bobby'), row('xbob')])
+
+      type('bob')
+      press('Enter')
+      fireEvent.blur(textarea)
+      await deliver([row('bob', true), row('bobby'), row('xbob')])
+
+      expect(textarea.value).toBe('bob')
+      expect(onSendChatMessage).not.toHaveBeenCalled()
+      expect(runChatCommand).not.toHaveBeenCalled()
+    })
+
+    test('a held Enter is dropped when the palette is dismissed', async () => {
+      const { textarea, onSendChatMessage, type, press, listId } = renderInput()
+      const deliver = offerRefinable([row('bobby'), row('xbob')])
+
+      type('bob')
+      press('Enter')
+      press('Escape')
+      await deliver([row('bob', true), row('bobby'), row('xbob')])
+
+      expect(listId()).toBeNull()
+      expect(textarea.value).toBe('bob')
+      expect(onSendChatMessage).not.toHaveBeenCalled()
+    })
+
+    test('a held Enter acts on the rows showing when the refined ones fail to load', async () => {
+      const { textarea, type, press } = renderInput()
+      let failRefined: (err: Error) => void = () => {}
+      const refined = new Promise<ReadonlyArray<TypeaheadSuggestion>>((_, reject) => {
+        failRefined = reject
+      })
+      claimLastWord(() => ({ suggestions: [row('bobby'), row('xbob')], refined }))
+
+      type('bob')
+      press('Enter')
+      expect(textarea.value).toBe('bob')
+
+      await act(async () => {
+        failRefined(new Error('lookup failed'))
+      })
+
+      expect(textarea.value).toBe('bobby ')
     })
   })
 

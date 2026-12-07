@@ -56,7 +56,9 @@ function rankMentions(
     fuzzy.filter(u => !u.online),
   )
 
-  return matched.slice(0, MAX_MENTIONED_USERS).map(toSuggestion)
+  return matched
+    .slice(0, MAX_MENTIONED_USERS)
+    .map(u => toSuggestion(u, u.name.toLowerCase() === query))
 }
 
 /**
@@ -82,7 +84,7 @@ export function createMentionProvider(
           return {
             start: textBeforeCaret.length - 1,
             matchedText: '@',
-            suggestions: baseMentionableUsers.map(toSuggestion),
+            suggestions: baseMentionableUsers.map(u => toSuggestion(u, false)),
           }
         }
       }
@@ -122,12 +124,13 @@ export function createMentionProvider(
   }
 }
 
-function toSuggestion(user: MentionableUser): TypeaheadSuggestion {
+/** `exact` says whether the typed `@name` already spells this user's name in full. */
+function toSuggestion(user: MentionableUser, exact: boolean): TypeaheadSuggestion {
   return {
     key: String(user.id),
     text: user.name,
     visual: { kind: 'user', userId: user.id, online: user.online },
     insertText: `@${user.name} `,
-    exact: false,
+    exact,
   }
 }
