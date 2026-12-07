@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { SbUser } from '../../common/users/sb-user'
-import { makeSbUserId } from '../../common/users/sb-user-id'
+import { makeSbUserId, SbUserId } from '../../common/users/sb-user-id'
 import { SEARCH_USERS_LIMIT } from '../../common/users/user-network'
 import {
   createChannelMemberSearch,
   MEMBER_SEARCH_CACHE_MS,
   MEMBER_SEARCH_COALESCE_MS,
   MemberSearchRequest,
+  offlineFilterMatches,
 } from './channel-member-search'
 
 vi.mock('../logging/logger', () => ({
@@ -42,6 +43,57 @@ function fakeRequest() {
 function createRequestSpy() {
   return { request: vi.fn<MemberSearchRequest>(() => Promise.resolve([])) }
 }
+
+describe('client/chat/channel-member-search offlineFilterMatches', () => {
+  const full = Array.from({ length: SEARCH_USERS_LIMIT }, (_, i) => user(100 + i, `bo${i}`))
+  const none = new Set<SbUserId>()
+
+  test('a full result for the filter is truncated, leaving out online members', () => {
+    const active = new Set([full[0].id, full[1].id])
+
+    const result = offlineFilterMatches({ query: 'Bo', users: full }, 'bo', active)
+
+    expect(result.settled).toBe(true)
+    expect(result.truncated).toBe(true)
+    expect(result.userIds).toEqual(full.slice(2).map(u => u.id))
+  })
+
+  test('a full result of only online members is still truncated', () => {
+    const active = new Set(full.map(u => u.id))
+
+    const result = offlineFilterMatches({ query: 'bo', users: full }, 'bo', active)
+
+    expect(result).toEqual({ userIds: [], settled: true, truncated: true })
+  })
+
+  test('a short result is settled and not truncated', () => {
+    const result = offlineFilterMatches({ query: 'bo', users: [BOB, BOBBY] }, 'bo', none)
+
+    expect(result).toEqual({ userIds: [BOB.id, BOBBY.id], settled: true, truncated: false })
+  })
+
+  test('a full result for shorter text is narrowed but neither settled nor truncated', () => {
+    const users = [...full.slice(0, SEARCH_USERS_LIMIT - 2), BOBBY, BOBCAT]
+
+    const result = offlineFilterMatches({ query: 'bo', users }, 'bob', none)
+
+    expect(result).toEqual({ userIds: [BOBBY.id, BOBCAT.id], settled: false, truncated: false })
+  })
+
+  test('no results settle nothing', () => {
+    expect(offlineFilterMatches(undefined, 'bo', none)).toEqual({
+      userIds: [],
+      settled: false,
+      truncated: false,
+    })
+  })
+
+  test('results for unrelated text hold nothing for the filter', () => {
+    const result = offlineFilterMatches({ query: 'xy', users: full }, 'bo', none)
+
+    expect(result).toEqual({ userIds: [], settled: false, truncated: false })
+  })
+})
 
 describe('client/chat/channel-member-search', () => {
   beforeEach(() => {

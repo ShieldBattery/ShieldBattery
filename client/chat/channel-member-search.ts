@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { SbChannelId } from '../../common/chat'
 import { USERNAME_MAXLENGTH } from '../../common/constants'
 import { SbUser } from '../../common/users/sb-user'
+import { SbUserId } from '../../common/users/sb-user-id'
 import { SEARCH_USERS_LIMIT } from '../../common/users/user-network'
 import logger from '../logging/logger'
 import { describeFetchError } from '../network/fetch-errors'
@@ -48,6 +49,55 @@ export interface ChannelMemberSearch {
    * usable afterwards. Lookups made with `findByName` are left to finish.
    */
   cancel(): void
+}
+
+/** The result of a member search made for a user list's filter text. */
+export interface MemberFilterResults {
+  /** The text that was searched for. */
+  query: string
+  users: SbUser[]
+}
+
+/**
+ * What a member search's results say about the offline members matching a user list's filter.
+ *
+ * `needle` is the filter text, trimmed and lowercased, and not empty. `activeIds` are the members
+ * the list shows as online, who are left out of `userIds`.
+ */
+export function offlineFilterMatches(
+  results: MemberFilterResults | undefined,
+  needle: string,
+  activeIds: ReadonlySet<SbUserId>,
+): {
+  /** The matching members that are not online, in the order the search returned them. */
+  userIds: SbUserId[]
+  /**
+   * Whether the results are for the filter itself, rather than for shorter text that stands in
+   * until the search for the filter has answered.
+   */
+  settled: boolean
+  /**
+   * Whether the search for the filter came back full, so that more members may match than it
+   * returned. Never true before the search has answered, and true even if every member it returned
+   * is online.
+   */
+  truncated: boolean
+} {
+  const resultsQuery = results?.query.toLowerCase()
+  const settled = resultsQuery === needle
+  // Results for text that the filter extends still apply, narrowed down, until the results for
+  // the filter itself arrive.
+  const userIds =
+    results && resultsQuery !== undefined && needle.startsWith(resultsQuery)
+      ? results.users
+          .filter(u => !activeIds.has(u.id) && u.name.toLowerCase().startsWith(needle))
+          .map(u => u.id)
+      : []
+  return {
+    userIds,
+    settled,
+    truncated: settled && !!results && results.users.length >= SEARCH_USERS_LIMIT,
+  }
 }
 
 interface CacheEntry {

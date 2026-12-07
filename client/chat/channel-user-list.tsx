@@ -35,6 +35,7 @@ import { ConnectedUserContextMenu } from '../users/user-context-menu'
 import { useUserOverlays } from '../users/user-overlays'
 import { ConnectedUserProfileOverlay } from '../users/user-profile-overlay'
 import { ActivityGameEntry, GameActivityEntry, LiveStreamItem } from './channel-activity'
+import { MemberFilterResults, offlineFilterMatches } from './channel-member-search'
 import { ChannelRoleBadge } from './channel-role-badge'
 
 const UserListContainer = styled.div`
@@ -316,6 +317,7 @@ enum UserListRowType {
   Active,
   Faded,
   NoMatches,
+  MoreMatches,
 }
 
 interface HeaderRowData {
@@ -361,6 +363,11 @@ interface NoMatchesRowData {
   type: UserListRowType.NoMatches
 }
 
+/** Tells that the filter's search came back full, so more members may match than are listed. */
+interface MoreMatchesRowData {
+  type: UserListRowType.MoreMatches
+}
+
 type UserListRowData =
   | HeaderRowData
   | StreamRowData
@@ -369,6 +376,7 @@ type UserListRowData =
   | ActiveRowData
   | FadedRowData
   | NoMatchesRowData
+  | MoreMatchesRowData
 
 /**
  * Identifies a row by what it holds rather than by where it sits, so that entries keep their
@@ -386,6 +394,8 @@ function computeRowKey(_index: number, row: UserListRowData): React.Key {
       return `more:${row.section}`
     case UserListRowType.NoMatches:
       return 'no-matches'
+    case UserListRowType.MoreMatches:
+      return 'more-matches'
     default:
       return `user:${row.userId}`
   }
@@ -472,6 +482,13 @@ const MoreButton = styled.button`
 const NoMatches = styled.div`
   ${bodyMedium};
   padding: 16px;
+  color: var(--theme-on-surface-variant);
+`
+
+/** Lines up with the avatars of the user rows, which sit past their 8px margin and 8px padding. */
+const MoreMatches = styled.div`
+  ${bodySmall};
+  padding: 8px 16px;
   color: var(--theme-on-surface-variant);
 `
 
@@ -586,7 +603,7 @@ export const UserList = React.memo((props: UserListProps) => {
   // names by their start. A filter longer than any name can be matches nobody and isn't searched.
   const offlineQuery =
     searchOfflineMembers && needle.length <= USERNAME_MAXLENGTH ? filter.trim() : ''
-  const [offlineResults, setOfflineResults] = useState<{ query: string; users: SbUser[] }>()
+  const [offlineResults, setOfflineResults] = useState<MemberFilterResults>()
   useEffect(() => {
     if (!searchOfflineMembers || !offlineQuery) {
       return undefined
@@ -607,25 +624,20 @@ export const UserList = React.memo((props: UserListProps) => {
   }, [searchOfflineMembers, offlineQuery])
 
   let shownOffline: ReadonlyArray<SbUserId>
-  // Whether the offline members shown are all of those matching the filter, rather than what an
-  // earlier search found while the one for the current filter is still out.
+  // Whether the offline members shown come from the search for the filter itself, rather than from
+  // what an earlier search found while that one is still out.
   let offlineSettled = true
+  // Whether the search for the filter came back full, so more members may match than it returned.
+  let offlineTruncated = false
   if (!searchOfflineMembers) {
     shownOffline = filtering ? offline.filter(id => matches(usersById?.get(id)?.name)) : offline
   } else if (!offlineQuery) {
     shownOffline = []
   } else {
-    const resultsQuery = offlineResults?.query.toLowerCase()
-    offlineSettled = resultsQuery === needle
-    // Results for text that the filter extends still apply, narrowed down, until the results for
-    // the filter itself arrive.
-    const activeIds = new Set(active)
-    shownOffline =
-      offlineResults && resultsQuery !== undefined && needle.startsWith(resultsQuery)
-        ? offlineResults.users
-            .filter(u => !activeIds.has(u.id) && u.name.toLowerCase().startsWith(needle))
-            .map(u => u.id)
-        : []
+    const matchesFound = offlineFilterMatches(offlineResults, needle, new Set(active))
+    shownOffline = matchesFound.userIds
+    offlineSettled = matchesFound.settled
+    offlineTruncated = matchesFound.truncated
   }
 
   // While filtering, every match shows: a collapsed section or folded entry would hide the very
@@ -700,6 +712,11 @@ export const UserList = React.memo((props: UserListProps) => {
         rowData.push({ type: UserListRowType.Faded, userId, isLive: liveUserIds.has(userId) })
       }
     }
+    if (offlineTruncated) {
+      rowData.push({ type: UserListRowType.MoreMatches })
+    }
+  } else if (offlineTruncated) {
+    rowData.push({ type: UserListRowType.MoreMatches })
   } else if (!filtering && offlineCount) {
     pushHeader('offline', t('chat.userList.offline', 'Offline'), offlineCount, false)
   }
@@ -761,6 +778,10 @@ export const UserList = React.memo((props: UserListProps) => {
       case UserListRowType.NoMatches:
         return (
           <NoMatches>{t('chat.userList.noMatches', 'Nobody here matches that name.')}</NoMatches>
+        )
+      case UserListRowType.MoreMatches:
+        return (
+          <MoreMatches>{t('chat.userList.moreMatches', 'There may be more matches.')}</MoreMatches>
         )
       default:
         return (
