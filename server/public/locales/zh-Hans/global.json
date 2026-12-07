@@ -1010,7 +1010,7 @@
       "inGame": "游戏中",
       "liveNow": "正在直播",
       "loadFailed": "无法加载用户列表",
-      "moreMatches": "还有更多匹配的成员，请继续输入以缩小范围。",
+      "moreMatches": "可能还有更多匹配的成员。",
       "noMatches": "没有找到匹配该名称的成员。",
       "offline": "离线用户",
       "online": "在线用户",

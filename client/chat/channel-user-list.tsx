@@ -363,7 +363,7 @@ interface NoMatchesRowData {
   type: UserListRowType.NoMatches
 }
 
-/** Tells that the filter's search came back full, so more members match than are listed. */
+/** Tells that the filter's search came back full, so more members may match than are listed. */
 interface MoreMatchesRowData {
   type: UserListRowType.MoreMatches
 }
@@ -781,9 +781,7 @@ export const UserList = React.memo((props: UserListProps) => {
         )
       case UserListRowType.MoreMatches:
         return (
-          <MoreMatches>
-            {t('chat.userList.moreMatches', 'More members match. Keep typing to narrow them down.')}
-          </MoreMatches>
+          <MoreMatches>{t('chat.userList.moreMatches', 'There may be more matches.')}</MoreMatches>
         )
       default:
         return (
