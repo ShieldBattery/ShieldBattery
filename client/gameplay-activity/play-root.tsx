@@ -106,7 +106,7 @@ function RoutedPlayRoot({ routeParams }: { routeParams: { tab?: string } }) {
   return (
     <CenteredContentContainer>
       {isConnected ? (
-        <ContentGrid>
+        <ContentGrid data-play-content=''>
           <TabsContainer>
             <Tabs activeTab={activeTab} onChange={onTabChange}>
               {ALL_TABS.map(tab => (

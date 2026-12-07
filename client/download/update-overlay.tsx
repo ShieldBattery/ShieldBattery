@@ -7,6 +7,7 @@ import { Trans, useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { TypedIpcRenderer } from '../../common/ipc'
 import { FocusTrap } from '../dom/focus-trap'
+import { KeyListenerBoundary } from '../keyboard/key-listener'
 import logger from '../logging/logger'
 import { FilledButton } from '../material/button'
 import { Dialog } from '../material/dialog'
@@ -196,16 +197,19 @@ export function UpdateOverlay() {
             transition={scrimTransition}
           />
 
-          <FocusTrap focusableElem={focusableElem}>
-            <span ref={setFocusableElem} tabIndex={-1}>
-              <UpdateDialog
-                hasUpdate={hasUpdate}
-                hasDownloadError={hasDownloadError}
-                readyToInstall={readyToInstall}
-                progress={progress}
-              />
-            </span>
-          </FocusTrap>
+          {/* The overlay blocks the whole app, so keys must not reach page-level handlers beneath */}
+          <KeyListenerBoundary>
+            <FocusTrap focusableElem={focusableElem}>
+              <span ref={setFocusableElem} tabIndex={-1}>
+                <UpdateDialog
+                  hasUpdate={hasUpdate}
+                  hasDownloadError={hasDownloadError}
+                  readyToInstall={readyToInstall}
+                  progress={progress}
+                />
+              </span>
+            </FocusTrap>
+          </KeyListenerBoundary>
         </Portal>
       )}
     </AnimatePresence>
