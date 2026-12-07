@@ -520,6 +520,67 @@ describe('client/messaging/message-input', () => {
       expect(runChatCommand).not.toHaveBeenCalled()
     })
 
+    test.each(['Enter', 'Tab'])(
+      '%s on a row the user moved to takes it without waiting for refined rows',
+      key => {
+        const { textarea, type, press } = renderInput()
+        offerRefinable([row('bobby'), row('xbob')])
+
+        type('bob')
+        press('ArrowDown')
+        expect(press(key)).toBe(false)
+
+        expect(textarea.value).toBe('xbob ')
+      },
+    )
+
+    test('Enter on a row the user moved to is not turned into a submit by the refined rows', async () => {
+      const { textarea, onSendChatMessage, type, press } = renderInput()
+      const deliver = offerRefinable([row('bobby'), row('xbob')], { submitOnExact: true })
+
+      type('bob')
+      press('ArrowDown')
+      press('Enter')
+      expect(textarea.value).toBe('xbob ')
+
+      await deliver([row('bob', true), row('bobby')])
+
+      expect(textarea.value).toBe('xbob ')
+      expect(onSendChatMessage).not.toHaveBeenCalled()
+      expect(runChatCommand).not.toHaveBeenCalled()
+    })
+
+    test('a held Enter is dropped when the user moves to another row', async () => {
+      const { textarea, onSendChatMessage, type, press } = renderInput()
+      const deliver = offerRefinable([row('bobby'), row('xbob')])
+
+      type('bob')
+      press('Enter')
+      press('ArrowDown')
+      await deliver([row('bob', true), row('bobby')])
+
+      expect(textarea.value).toBe('bob')
+      expect(onSendChatMessage).not.toHaveBeenCalled()
+      expect(runChatCommand).not.toHaveBeenCalled()
+    })
+
+    test('Enter after moving off a held Enter takes the moved-to row at once', async () => {
+      const { textarea, onSendChatMessage, type, press } = renderInput()
+      const deliver = offerRefinable([row('bobby'), row('xbob')])
+
+      type('bob')
+      press('Enter')
+      press('ArrowDown')
+      press('Enter')
+      expect(textarea.value).toBe('xbob ')
+
+      await deliver([row('bob', true), row('bobby')])
+
+      expect(textarea.value).toBe('xbob ')
+      expect(onSendChatMessage).not.toHaveBeenCalled()
+      expect(runChatCommand).not.toHaveBeenCalled()
+    })
+
     test('a held Enter takes the top row when the refined rows add nothing', async () => {
       const { textarea, type, press } = renderInput()
       const deliver = offerRefinable([row('bobby'), row('xbob')])

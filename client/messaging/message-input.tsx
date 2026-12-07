@@ -342,7 +342,8 @@ export function MessageInput({
   const listId = useId()
   // Enter or Tab pressed while the palette's refined rows are still loading acts once they are
   // shown, so a name typed out in full is not completed to a different row that happened to be
-  // showing first. Anything that moves the caret or leaves the input drops the key instead.
+  // showing first. Anything that moves the caret, moves to another row or leaves the input drops
+  // the key instead.
   const [heldKey, setHeldKey] = useState<HeldKey | undefined>(undefined)
 
   // Every way a palette closes runs through here, so the next one to open starts on its first row.
@@ -533,23 +534,25 @@ export function MessageInput({
     event: React.KeyboardEvent<HTMLInputElement>,
     key: HeldKey,
   ): boolean => {
-    // A key is only held while the showing palette's refined rows are pending; one found without
-    // them is stale and is dropped so this press is handled on its own.
+    // Names are unique, so a row the typed text already spells out is the one the user is after
+    // whatever else arrives. The same goes for a row the user moved to: the refined rows could only
+    // take it away, so only the untouched top row is worth waiting on.
+    const awaitsRefinedRows =
+      paletteShowing &&
+      !!activeSuggestion &&
+      !!typeahead?.refinedPending &&
+      !activeSuggestion.exact &&
+      clampedActiveIndex === 0
+    // A key is only held while this press would wait too; one found otherwise is stale and is
+    // dropped so this press is handled on its own.
     if (heldKey) {
-      if (paletteShowing && typeahead?.refinedPending) {
+      if (awaitsRefinedRows) {
         event.preventDefault()
         return true
       }
       setHeldKey(undefined)
     }
-    // Names are unique, so a row the typed text already spells out is the one the user is after
-    // whatever else arrives.
-    if (
-      paletteShowing &&
-      activeSuggestion &&
-      typeahead?.refinedPending &&
-      !activeSuggestion.exact
-    ) {
+    if (awaitsRefinedRows) {
       event.preventDefault()
       setHeldKey(key)
       return true
@@ -938,7 +941,10 @@ export function MessageInput({
           dense={true}
           virtualFocus={true}
           activeIndex={clampedActiveIndex}
-          onActiveIndexChange={setActiveIndex}>
+          onActiveIndexChange={index => {
+            setHeldKey(undefined)
+            setActiveIndex(index)
+          }}>
           {suggestions.map(suggestion =>
             suggestion.visual.kind === 'command' ? (
               <CommandMenuItem
