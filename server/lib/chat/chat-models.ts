@@ -773,17 +773,31 @@ export async function getMessagesForChannel(
   }
 }
 
+/** What a deleted channel message was. */
+export interface DeletedChannelMessage {
+  userId: SbUserId
+  sent: Date
+  data: ChatMessageData
+}
+
+/**
+ * Deletes a message from a channel, returning what the message was, or `undefined` if it doesn't
+ * exist in the channel.
+ */
 export async function deleteChannelMessage(
   messageId: string,
   channelId: SbChannelId,
   withClient?: DbClient,
-): Promise<void> {
+): Promise<DeletedChannelMessage | undefined> {
   const { client, done } = await db(withClient)
   try {
-    await client.query(sql`
+    const result = await client.query<Dbify<DeletedChannelMessage>>(sql`
       DELETE FROM channel_messages
-      WHERE id = ${messageId} AND channel_id = ${channelId};
+      WHERE id = ${messageId} AND channel_id = ${channelId}
+      RETURNING user_id, sent, data;
     `)
+    const row = result.rows[0]
+    return row ? { userId: row.user_id, sent: row.sent, data: row.data } : undefined
   } finally {
     done()
   }
@@ -854,78 +868,94 @@ export interface LeaveChannelResult {
   newOwnerId?: SbUserId
 }
 
+/**
+ * Removes a user from a channel. A non-official channel left with no members is deleted, and if the
+ * user owned the channel, its ownership passes to one of the remaining members.
+ *
+ * Runs on `withClient` when given, which must be in a transaction. Otherwise it runs in a
+ * transaction of its own.
+ */
 export async function removeUserFromChannel(
   userId: SbUserId,
   channelId: SbChannelId,
+  withClient?: DbClient,
 ): Promise<LeaveChannelResult> {
-  return transact(async function (client) {
-    const deleteUserResult = await client.query(sql`
-      DELETE FROM channel_users
-      WHERE user_id = ${userId} AND channel_id = ${channelId};
-    `)
-    if (!deleteUserResult.rowCount) {
-      // The user's membership was already removed by a concurrent request; nothing left for us
-      // to do here
-      return { userWasRemoved: false }
-    }
+  return withClient
+    ? removeUserFromChannelWith(withClient, userId, channelId)
+    : transact(client => removeUserFromChannelWith(client, userId, channelId))
+}
 
-    // NOTE(2Pac): Only non-official channels are deleted when everyone leaves
-    const deleteChannelResult = await client.query(sql`
-      DELETE FROM channels
-      WHERE id = ${channelId} AND official = false AND
-        NOT EXISTS (SELECT 1 FROM channel_users WHERE channel_id = ${channelId});
-    `)
-    if (deleteChannelResult.rowCount) {
-      // Channel was deleted; meaning there is no one left in it so there is no one to transfer the
-      // ownership to
-      return { userWasRemoved: true }
-    }
+async function removeUserFromChannelWith(
+  client: DbClient,
+  userId: SbUserId,
+  channelId: SbChannelId,
+): Promise<LeaveChannelResult> {
+  const deleteUserResult = await client.query(sql`
+    DELETE FROM channel_users
+    WHERE user_id = ${userId} AND channel_id = ${channelId};
+  `)
+  if (!deleteUserResult.rowCount) {
+    // The user's membership was already removed by a concurrent request; nothing left for us
+    // to do here
+    return { userWasRemoved: false }
+  }
 
-    const channelResult = await client.query<DbChannel>(sql`
-      SELECT *
-      FROM channels
-      WHERE id = ${channelId};
-    `)
-    if (channelResult.rows[0]?.owner_id !== userId) {
-      // The leaving user was not the owner, so there's no reason to transfer ownership to anyone
-      // (this also covers the channel row being missing, which shouldn't normally happen)
-      return { userWasRemoved: true }
-    } else if (channelResult.rows[0].official) {
-      // Don't transfer ownership in "official" channels
-      return { userWasRemoved: true }
-    }
+  // NOTE(2Pac): Only non-official channels are deleted when everyone leaves
+  const deleteChannelResult = await client.query(sql`
+    DELETE FROM channels
+    WHERE id = ${channelId} AND official = false AND
+      NOT EXISTS (SELECT 1 FROM channel_users WHERE channel_id = ${channelId});
+  `)
+  if (deleteChannelResult.rowCount) {
+    // Channel was deleted; meaning there is no one left in it so there is no one to transfer the
+    // ownership to
+    return { userWasRemoved: true }
+  }
 
-    // Transfer ownership to the user who has joined the channel earliest and has any of the
-    // permissions in the following order:
-    //   - `edit_permissions`
-    //   - `ban`
-    //   - `kick`
-    // If there's no such user, then the user who has joined the channel earliest is chosen.
-    const newOwnerResult = await client.query<{ owner_id: SbUserId }>(sql`
-      WITH own AS (
-        SELECT user_id
-        FROM channel_users
-        WHERE channel_id = ${channelId}
-        ORDER BY
-          edit_permissions DESC,
-          ban DESC,
-          kick DESC,
-          join_date
-        LIMIT 1
-      )
-      UPDATE channels
-      SET owner_id = own.user_id
-      FROM own
-      WHERE id = ${channelId}
-      RETURNING owner_id;
-    `)
-    if (newOwnerResult.rows.length < 1) {
-      // This would mean that the channel has no users left at all which would be very odd indeed
-      throw new Error('No rows returned')
-    }
+  const channelResult = await client.query<DbChannel>(sql`
+    SELECT *
+    FROM channels
+    WHERE id = ${channelId};
+  `)
+  if (channelResult.rows[0]?.owner_id !== userId) {
+    // The leaving user was not the owner, so there's no reason to transfer ownership to anyone
+    // (this also covers the channel row being missing, which shouldn't normally happen)
+    return { userWasRemoved: true }
+  } else if (channelResult.rows[0].official) {
+    // Don't transfer ownership in "official" channels
+    return { userWasRemoved: true }
+  }
 
-    return { userWasRemoved: true, newOwnerId: newOwnerResult.rows[0].owner_id }
-  })
+  // Transfer ownership to the user who has joined the channel earliest and has any of the
+  // permissions in the following order:
+  //   - `edit_permissions`
+  //   - `ban`
+  //   - `kick`
+  // If there's no such user, then the user who has joined the channel earliest is chosen.
+  const newOwnerResult = await client.query<{ owner_id: SbUserId }>(sql`
+    WITH own AS (
+      SELECT user_id
+      FROM channel_users
+      WHERE channel_id = ${channelId}
+      ORDER BY
+        edit_permissions DESC,
+        ban DESC,
+        kick DESC,
+        join_date
+      LIMIT 1
+    )
+    UPDATE channels
+    SET owner_id = own.user_id
+    FROM own
+    WHERE id = ${channelId}
+    RETURNING owner_id;
+  `)
+  if (newOwnerResult.rows.length < 1) {
+    // This would mean that the channel has no users left at all which would be very odd indeed
+    throw new Error('No rows returned')
+  }
+
+  return { userWasRemoved: true, newOwnerId: newOwnerResult.rows[0].owner_id }
 }
 
 /**
@@ -1371,9 +1401,17 @@ export async function getChannelBans(
   }
 }
 
+/** What a removed channel ban was. */
+export interface RemovedChannelBan {
+  /** Who made the ban. Absent for an automated ban, or once their account has been deleted. */
+  bannedBy?: SbUserId
+  reason?: string
+  banTime: Date
+}
+
 /**
- * Removes an active ban for a user in a particular channel, if one exists. Returns whether a ban
- * was actually removed.
+ * Removes an active ban for a user in a particular channel, if one exists. Returns what the removed
+ * ban was, or `undefined` if the user wasn't banned.
  */
 export async function unbanUserFromChannel(
   {
@@ -1384,14 +1422,22 @@ export async function unbanUserFromChannel(
     targetId: SbUserId
   },
   withClient?: DbClient,
-): Promise<boolean> {
+): Promise<RemovedChannelBan | undefined> {
   const { client, done } = await db(withClient)
   try {
-    const result = await client.query(sql`
+    const result = await client.query<Dbify<RemovedChannelBan>>(sql`
       DELETE FROM channel_bans
-      WHERE channel_id = ${channelId} AND user_id = ${targetId};
+      WHERE channel_id = ${channelId} AND user_id = ${targetId}
+      RETURNING banned_by, reason, ban_time;
     `)
-    return !!result.rowCount
+    const row = result.rows[0]
+    return row
+      ? {
+          bannedBy: row.banned_by ?? undefined,
+          reason: row.reason ?? undefined,
+          banTime: row.ban_time,
+        }
+      : undefined
   } finally {
     done()
   }

@@ -3837,6 +3837,9 @@
       },
       "punishments": {
         "title": "Наказания"
+      },
+      "staffActions": {
+        "title": "Действия модераторов"
       }
     },
     "availability": {

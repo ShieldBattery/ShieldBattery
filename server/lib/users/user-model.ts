@@ -336,11 +336,12 @@ export async function setUserAvatarPath(
   const { client, done } = await db(withClient)
   try {
     // The `old` subquery reads the pre-update value within the same statement, so we can return the
-    // previous path in a single round-trip.
+    // previous path in a single round-trip. It locks the row, so a concurrent change is waited for
+    // and its result read, rather than two changes both reporting the same previous path.
     const result = await client.query<{ previous_path: string | null }>(sql`
       UPDATE users AS u
       SET avatar_path = ${avatarPath ?? null}
-      FROM (SELECT avatar_path FROM users WHERE id = ${id}) AS old
+      FROM (SELECT avatar_path FROM users WHERE id = ${id} FOR UPDATE) AS old
       WHERE u.id = ${id}
       RETURNING old.avatar_path AS previous_path;
     `)
@@ -352,23 +353,33 @@ export async function setUserAvatarPath(
 
 /**
  * Sets whether a user's account is marked as speaking for ShieldBattery, returning the updated user
- * or `undefined` if they couldn't be found. Works for any user ID, not just the current one.
+ * and whether the badge was set before, or `undefined` if they couldn't be found. Works for any
+ * user ID, not just the current one.
  */
 export async function setUserStaffBadge(
   userId: SbUserId,
   staffBadge: boolean,
   withClient?: DbClient,
-): Promise<SbUser | undefined> {
+): Promise<{ user: SbUser; previousStaffBadge: boolean } | undefined> {
   const { client, done } = await db(withClient)
   try {
-    const result = await client.query<DbUser>(sql`
-      UPDATE users
+    // The `old` subquery locks the row and reads the pre-update value within the same statement,
+    // so a concurrent change is waited for and its result read.
+    const result = await client.query<DbUser & { previous_staff_badge: boolean }>(sql`
+      UPDATE users AS u
       SET staff_badge = ${staffBadge}
-      WHERE id = ${userId}
-      RETURNING *;
+      FROM (SELECT staff_badge FROM users WHERE id = ${userId} FOR UPDATE) AS old
+      WHERE u.id = ${userId}
+      RETURNING u.*, old.staff_badge AS previous_staff_badge;
     `)
 
-    return result.rows.length > 0 ? convertToExternal(convertUserFromDb(result.rows[0])) : undefined
+    const row = result.rows[0]
+    return row
+      ? {
+          user: convertToExternal(convertUserFromDb(row)),
+          previousStaffBadge: row.previous_staff_badge,
+        }
+      : undefined
   } finally {
     done()
   }

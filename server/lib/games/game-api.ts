@@ -443,7 +443,10 @@ export class GameApi {
       params: { gameId },
     } = validateRequest(ctx, { params: GAME_ID_PARAM })
 
-    const game = await this.reviewRequestService.dismissRequest(gameId)
+    const game = await this.reviewRequestService.dismissRequest({
+      gameId,
+      actorId: ctx.session!.user.id,
+    })
     return { game: toGameRecordJson(game) }
   }
 

@@ -3713,6 +3713,9 @@
       },
       "punishments": {
         "title": "Punishments"
+      },
+      "staffActions": {
+        "title": "Staff actions"
       }
     },
     "availability": {

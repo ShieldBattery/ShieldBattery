@@ -25,6 +25,7 @@ import logMiddleware from './lib/logging/log-middleware'
 import log from './lib/logging/logger'
 import { updateEmailTemplates } from './lib/mail/update-templates'
 import { EarlyLeavePenaltyService } from './lib/matchmaking/early-leave-penalty-service'
+import { StaffActionRetentionJob } from './lib/moderation/staff-action-retention'
 import { prometheusHttpMetrics, prometheusMiddleware } from './lib/monitoring/prometheus-middleware'
 import { EvidenceRecoveryService } from './lib/netcode-v2/evidence-recovery-service'
 import { EvidenceRetentionService } from './lib/netcode-v2/evidence-retention-service'
@@ -242,6 +243,7 @@ container.resolve(EarlyLeavePenaltyService)
   await container.resolve(SessionReleaseCatalog).initialize()
   container.resolve(EvidenceRecoveryService)
   container.resolve(EvidenceRetentionService)
+  container.resolve(StaffActionRetentionJob)
 
   if (!isDev) {
     if (!process.env.GOOGLE_APPLICATION_CREDENTIALS) {

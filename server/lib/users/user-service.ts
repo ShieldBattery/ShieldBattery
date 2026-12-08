@@ -3,10 +3,13 @@ import { delay, inject, singleton } from 'tsyringe'
 import { SbPermissions } from '../../../common/users/permissions'
 import { fromSelfUserJson, SbUser, SelfUser, toSelfUserJson } from '../../../common/users/sb-user'
 import { SbUserId } from '../../../common/users/sb-user-id'
+import { StaffActionKind } from '../../../common/users/staff-actions'
 import { AuthEvent } from '../../../common/users/user-network'
+import transact from '../db/transaction'
 import { deleteFile, writeFile } from '../files'
 import logger from '../logging/logger'
 import { getPermissions } from '../models/permissions'
+import { recordStaffAction } from '../moderation/staff-action-models'
 import { Redis, RedisSubscriber } from '../redis/redis'
 import { TypedPublisher } from '../websockets/typed-publisher'
 import {
@@ -143,9 +146,10 @@ export class UserService {
 
   /**
    * Sets (or clears, when `avatar` is `undefined`) a user's avatar, returning the updated user
-   * info. Works for any user ID, not just the current user (e.g. admin moderation removing another
-   * user's avatar). Refreshes the cached user data and, if `ctx` is provided and its session
-   * belongs to the affected user, the current session.
+   * info. Works for any user ID, not just the current user. Staff removing another user's avatar
+   * use `removeUserAvatarAsStaff` instead, so the removal is recorded. Refreshes the cached user
+   * data and, if `ctx` is provided and its session belongs to the affected user, the current
+   * session.
    *
    * When setting an avatar, the file is written to the store *before* the DB is updated so the DB
    * never references a file that doesn't exist; if the DB update then fails, the just-written file
@@ -175,6 +179,42 @@ export class UserService {
       ;({ previousPath } = await setUserAvatarPath(id, undefined))
     }
 
+    return await this.finishAvatarChange(id, previousPath, ctx)
+  }
+
+  /**
+   * Removes a user's avatar on behalf of staff, the same as `updateUserAvatar` does with no avatar,
+   * and records the removal as a staff action by `actorId` if the user had an avatar.
+   */
+  async removeUserAvatarAsStaff(
+    id: SbUserId,
+    actorId: SbUserId,
+    ctx?: Koa.Context,
+  ): Promise<SelfUserInfo> {
+    const { previousPath } = await transact(async client => {
+      const result = await setUserAvatarPath(id, undefined, client)
+      if (result.previousPath) {
+        await recordStaffAction(
+          { kind: StaffActionKind.AvatarRemoval, actorId, targetUserId: id, details: {} },
+          client,
+        )
+      }
+      return result
+    })
+
+    return await this.finishAvatarChange(id, previousPath, ctx)
+  }
+
+  /**
+   * Cleans up after a user's avatar path was changed in the DB: deletes the previous avatar file
+   * best-effort, and refreshes the cached user data and, if `ctx` is provided and its session
+   * belongs to the affected user, the current session.
+   */
+  private async finishAvatarChange(
+    id: SbUserId,
+    previousPath: string | undefined,
+    ctx: Koa.Context | undefined,
+  ): Promise<SelfUserInfo> {
     if (previousPath) {
       deleteFile(previousPath).catch(err =>
         logger.error({ err }, 'error deleting previous avatar file'),
@@ -203,17 +243,32 @@ export class UserService {
   /**
    * Sets whether a user's account is marked as speaking for ShieldBattery, returning the updated
    * user or `undefined` if they couldn't be found. Works for any user ID, not just the current user
-   * (this is only ever changed by an admin acting on someone else's account). Refreshes the cached
-   * user data and, if `ctx` is provided and its session belongs to the affected user, the current
-   * session.
+   * (this is only ever changed by an admin, `actorId`, acting on someone else's account). A change
+   * to the badge is recorded as a staff action by `actorId`. Refreshes the cached user data and, if
+   * `ctx` is provided and its session belongs to the affected user, the current session.
    */
   async updateUserStaffBadge(
     id: SbUserId,
     staffBadge: boolean,
+    actorId: SbUserId,
     ctx?: Koa.Context,
   ): Promise<SbUser | undefined> {
-    const user = await setUserStaffBadge(id, staffBadge)
-    if (!user) {
+    const result = await transact(async client => {
+      const result = await setUserStaffBadge(id, staffBadge, client)
+      if (result && result.previousStaffBadge !== staffBadge) {
+        await recordStaffAction(
+          {
+            kind: StaffActionKind.StaffBadgeChange,
+            actorId,
+            targetUserId: id,
+            details: { staffBadge },
+          },
+          client,
+        )
+      }
+      return result
+    })
+    if (!result) {
       return undefined
     }
 
@@ -223,7 +278,7 @@ export class UserService {
       ;(ctx.session as any as AppSession) = selfInfo
     }
 
-    return user
+    return result.user
   }
 
   /**
