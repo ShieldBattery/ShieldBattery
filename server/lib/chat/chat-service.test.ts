@@ -38,10 +38,7 @@ import { UNIQUE_VIOLATION } from '../db/pg-error-codes'
 import transact from '../db/transaction'
 import { ImageService } from '../images/image-service'
 import { rollOutcome } from '../messaging/roll-outcome'
-import {
-  clearExpiredDeletedMessageCopies,
-  recordStaffAction,
-} from '../moderation/staff-action-models'
+import { recordStaffAction } from '../moderation/staff-action-models'
 import NotificationService from '../notifications/notification-service'
 import { createFakeNotificationService } from '../notifications/testing/notification-service'
 import { AvailabilityService } from '../users/availability-service'
@@ -145,7 +142,6 @@ const AWAY_AVAILABILITY: AvailabilityInfo = {
 
 vi.mock('../messaging/roll-outcome', () => ({ rollOutcome: vi.fn() }))
 vi.mock('../moderation/staff-action-models', () => ({
-  clearExpiredDeletedMessageCopies: vi.fn(),
   recordStaffAction: vi.fn(),
 }))
 vi.mock('../models/permissions')
@@ -3843,11 +3839,9 @@ describe('chat/chat-service', () => {
         },
         dbClient,
       )
-      expect(clearExpiredDeletedMessageCopies).toHaveBeenCalledExactlyOnceWith(dbClient)
     }
     const expectDeleteNotRecorded = () => {
       expect(recordStaffAction).not.toHaveBeenCalled()
-      expect(clearExpiredDeletedMessageCopies).not.toHaveBeenCalled()
     }
 
     const expectItWorks = () => {

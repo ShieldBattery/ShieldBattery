@@ -71,10 +71,7 @@ import filterChatMessage from '../messaging/filter-chat-message'
 import { outcomeField } from '../messaging/outcome-field'
 import { processMessageContents } from '../messaging/process-chat-message'
 import { rollOutcome } from '../messaging/roll-outcome'
-import {
-  clearExpiredDeletedMessageCopies,
-  recordStaffAction,
-} from '../moderation/staff-action-models'
+import { recordStaffAction } from '../moderation/staff-action-models'
 import NotificationService from '../notifications/notification-service'
 import { AvailabilityService } from '../users/availability-service'
 import { MIN_IDENTIFIER_MATCHES } from '../users/client-ids'
@@ -1857,7 +1854,6 @@ export default class ChatService {
         },
         client,
       )
-      await clearExpiredDeletedMessageCopies(client)
     })
 
     this.publisher.publish(getChannelPath(channelId), {

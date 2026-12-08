@@ -4,13 +4,10 @@ import {
   DELETED_MESSAGE_COPY_RETENTION_DAYS,
   isStaffActionKind,
   StaffAction,
-  StaffActionKind,
 } from '../../../common/users/staff-actions'
 import db, { DbClient } from '../db'
 import { sql } from '../db/sql'
 import { Dbify } from '../db/types'
-
-const DAY_MS = 24 * 60 * 60 * 1000
 
 /**
  * A staff action to record, before the database has given it an ID and a time. The kind decides
@@ -45,18 +42,25 @@ export async function recordStaffAction(action: NewStaffAction, client: DbClient
 
 /**
  * Clears the copies of deleted chat messages that are older than
- * `DELETED_MESSAGE_COPY_RETENTION_DAYS`, keeping the actions themselves.
+ * `DELETED_MESSAGE_COPY_RETENTION_DAYS`, keeping the actions themselves. Returns how many copies
+ * were cleared.
  */
-export async function clearExpiredDeletedMessageCopies(client: DbClient): Promise<void> {
-  // The kind is written out rather than passed as a parameter so the planner can match the
-  // conditions to the partial index that covers them.
-  await client.query(sql`
-    UPDATE staff_actions
-    SET details = details - 'message'
-    WHERE kind = 'chatMessageDelete'
-      AND details ? 'message'
-      AND created_at < now() - make_interval(days => ${DELETED_MESSAGE_COPY_RETENTION_DAYS})
-  `)
+export async function clearExpiredDeletedMessageCopies(withClient?: DbClient): Promise<number> {
+  const { client, done } = await db(withClient)
+  try {
+    // The kind is written out rather than passed as a parameter so the planner can match the
+    // conditions to the partial index that covers them.
+    const result = await client.query(sql`
+      UPDATE staff_actions
+      SET details = details - 'message'
+      WHERE kind = 'chatMessageDelete'
+        AND details ? 'message'
+        AND created_at < now() - make_interval(days => ${DELETED_MESSAGE_COPY_RETENTION_DAYS})
+    `)
+    return result.rowCount ?? 0
+  } finally {
+    done()
+  }
 }
 
 interface StaffActionRow {
@@ -76,22 +80,11 @@ export type DbStaffActionRow = Dbify<StaffActionRow>
 
 /**
  * Converts a stored action to its shared shape, or returns `undefined` for a kind this code doesn't
- * know (one written by a newer server). The copy of a deleted message is left out once it is past
- * its retention, even if it hasn't been cleared from the row yet.
+ * know (one written by a newer server).
  */
-export function toStaffAction(row: DbStaffActionRow, now: number): StaffAction | undefined {
+export function toStaffAction(row: DbStaffActionRow): StaffAction | undefined {
   if (!isStaffActionKind(row.kind)) {
     return undefined
-  }
-
-  let details = row.details
-  if (
-    row.kind === StaffActionKind.ChatMessageDelete &&
-    Object.hasOwn(details, 'message') &&
-    Number(row.created_at) < now - DELETED_MESSAGE_COPY_RETENTION_DAYS * DAY_MS
-  ) {
-    const { message: _message, ...rest } = details
-    details = rest
   }
 
   // The kind, references and details were written together by `recordStaffAction` (or its
@@ -105,7 +98,7 @@ export function toStaffAction(row: DbStaffActionRow, now: number): StaffAction |
     gameId: row.game_id ?? undefined,
     messageId: row.message_id ?? undefined,
     reason: row.reason ?? undefined,
-    details,
+    details: row.details,
     createdAt: Number(row.created_at),
   } as StaffAction
 }
@@ -130,9 +123,8 @@ export async function getStaffActionsForUser(
       LIMIT ${limit}
     `)
 
-    const now = Date.now()
     return {
-      actions: result.rows.flatMap(row => toStaffAction(row, now) ?? []),
+      actions: result.rows.flatMap(row => toStaffAction(row) ?? []),
       total: result.rows.length ? Number(result.rows[0].total) : 0,
     }
   } finally {

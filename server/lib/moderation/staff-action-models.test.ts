@@ -65,7 +65,7 @@ function lastQuery(query: ReturnType<typeof vi.fn>) {
 
 describe('moderation/staff-action-models/toStaffAction', () => {
   test('converts a stored action, leaving out absent references', () => {
-    expect(toStaffAction(storedRow(), NOW)).toEqual({
+    expect(toStaffAction(storedRow())).toEqual({
       id: 'action-1',
       kind: StaffActionKind.ChannelKick,
       actorId: ACTOR,
@@ -80,35 +80,20 @@ describe('moderation/staff-action-models/toStaffAction', () => {
   })
 
   test('skips a kind this code does not know', () => {
-    expect(toStaffAction(storedRow({ kind: 'someFutureKind' }), NOW)).toBeUndefined()
+    expect(toStaffAction(storedRow({ kind: 'someFutureKind' }))).toBeUndefined()
   })
 
-  test('keeps the copy of a deleted message within its retention', () => {
-    const createdAt = NOW - (DELETED_MESSAGE_COPY_RETENTION_DAYS - 1) * DAY_MS
-    expect(toStaffAction(deleteRow(createdAt), NOW)?.details).toEqual({
-      channelName: 'test',
-      sentAt: createdAt - 1000,
-      message: { type: 'message', text: 'rude words' },
-    })
-  })
-
-  test('strips the copy of a deleted message past its retention, even if not yet cleared', () => {
-    const createdAt = NOW - (DELETED_MESSAGE_COPY_RETENTION_DAYS + 1) * DAY_MS
-    expect(toStaffAction(deleteRow(createdAt), NOW)).toMatchObject({
+  test('passes the details of a deleted message through unchanged', () => {
+    const createdAt = NOW - DAY_MS
+    expect(toStaffAction(deleteRow(createdAt))).toMatchObject({
       kind: StaffActionKind.ChatMessageDelete,
       messageId: MESSAGE_ID,
-      details: { channelName: 'test', sentAt: createdAt - 1000 },
+      details: {
+        channelName: 'test',
+        sentAt: createdAt - 1000,
+        message: { type: 'message', text: 'rude words' },
+      },
     })
-    expect(toStaffAction(deleteRow(createdAt), NOW)?.details).not.toHaveProperty('message')
-  })
-
-  test('keeps details named `message` on other kinds', () => {
-    const createdAt = NOW - (DELETED_MESSAGE_COPY_RETENTION_DAYS + 1) * DAY_MS
-    const row = storedRow({
-      details: { channelName: 'test', message: 'kept' },
-      created_at: new Date(createdAt),
-    })
-    expect(toStaffAction(row, NOW)?.details).toEqual({ channelName: 'test', message: 'kept' })
   })
 })
 
@@ -147,9 +132,9 @@ describe('moderation/staff-action-models/recordStaffAction', () => {
 
 describe('moderation/staff-action-models/clearExpiredDeletedMessageCopies', () => {
   test('clears only the copies past their retention', async () => {
-    const { query, client } = mockClient()
+    const { query, client } = mockClient({ rowCount: 4 })
 
-    await clearExpiredDeletedMessageCopies(client)
+    expect(await clearExpiredDeletedMessageCopies(client)).toBe(4)
 
     const { text, values } = lastQuery(query)
     expect(text).toMatch(

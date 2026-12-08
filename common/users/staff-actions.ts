@@ -36,7 +36,7 @@ export const STAFF_ACTIONS_LIST_LIMIT = 100
 
 /**
  * How long the copy of a deleted chat message is kept on the staff action that deleted it. After
- * this the copy is cleared, while the action itself is kept.
+ * this a periodic job clears the copy, while the action itself is kept.
  */
 export const DELETED_MESSAGE_COPY_RETENTION_DAYS = 90
 
@@ -129,7 +129,7 @@ export interface ChatMessageDeleteStaffAction extends StaffActionBase {
   /**
    * `channelName` is the channel's name when the action was taken, and `sentAt` when the message
    * was sent (in milliseconds since the epoch). `message` is a copy of the deleted message, absent
-   * once it is older than `DELETED_MESSAGE_COPY_RETENTION_DAYS`.
+   * once a periodic job has cleared it after `DELETED_MESSAGE_COPY_RETENTION_DAYS`.
    */
   details: { channelName: string; sentAt: number; message?: DeletedChatMessageCopy }
 }
