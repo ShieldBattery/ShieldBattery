@@ -1,5 +1,5 @@
 import { ResultOf } from '@graphql-typed-document-node/core'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { useMutation, useQuery } from 'urql'
@@ -8,7 +8,9 @@ import swallowNonBuiltins from '../../common/async/swallow-non-builtins'
 import { getGameDurationString } from '../../common/games/games'
 import { replayFrameForSeconds } from '../../common/games/replay-timestamp'
 import { urlPath } from '../../common/urls'
+import { SbUser } from '../../common/users/sb-user'
 import { makeSbUserId, SbUserId } from '../../common/users/sb-user-id'
+import { UserErrorCode } from '../../common/users/user-network'
 import { openDialog, openSimpleDialog } from '../dialogs/action-creators'
 import { DialogType } from '../dialogs/dialog-type'
 import { graphql } from '../gql'
@@ -26,13 +28,14 @@ import { Select } from '../material/select/select'
 import { TextField } from '../material/text-field'
 import { Tooltip } from '../material/tooltip'
 import { push, replace } from '../navigation/routing'
+import { isFetchError } from '../network/fetch-errors'
 import { LoadingDotsArea } from '../progress/dots'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
 import { watchReplayFromUrl } from '../replays/action-creators'
 import { ContainerLevel, containerStyles } from '../styles/colors'
 import { selectableTextContainer } from '../styles/text-selection'
 import { bodyLarge, bodyMedium, labelMedium, titleLarge, titleMedium } from '../styles/typography'
-import { getBatchUserInfo } from '../users/action-creators'
+import { findUserByName, getBatchUserInfo } from '../users/action-creators'
 import { ConnectedUsername } from '../users/connected-username'
 import { getGameReplayTimestampUrl, getGameResultsUrl } from './action-creators'
 
@@ -284,6 +287,13 @@ const FilterBar = styled.div`
   align-items: center;
   gap: 16px;
   margin-bottom: 16px;
+`
+
+// Fixed to the height of a dense control so a one-line error under the field overflows below it
+// instead of changing the height of the whole row of controls.
+const PlayerFieldSlot = styled.div`
+  flex: 0 0 200px;
+  height: 40px;
 `
 
 const FilterSelect = styled(Select)`
@@ -595,6 +605,14 @@ function AdminGameReportsList() {
         <FilledButton label='Refresh' onClick={() => setRefreshToken(t => t + 1)} />
       </HeadlineAndButton>
       <FilterBar>
+        <PlayerNameField
+          label='Reported player'
+          onResolved={user => updateFiltersInUrl({ reportedUserId: user.id })}
+        />
+        <PlayerNameField
+          label='Reporter'
+          onResolved={user => updateFiltersInUrl({ reporterId: user.id })}
+        />
         <FilterSelect
           label='Reason'
           value={reason ?? ''}
@@ -670,6 +688,81 @@ function AdminGameReportsList() {
         />
       </ReportTable>
     </Content>
+  )
+}
+
+/**
+ * A text field that takes an exact player name; Enter looks the player up and hands them to
+ * `onResolved`, after which the field clears.
+ */
+function PlayerNameField({
+  label,
+  onResolved,
+}: {
+  label: string
+  onResolved: (user: SbUser) => void
+}) {
+  const dispatch = useAppDispatch()
+  const [value, setValue] = useState('')
+  const [lookingUp, setLookingUp] = useState(false)
+  const [error, setError] = useState<string>()
+  const abortRef = useRef<AbortController>(undefined)
+
+  useEffect(() => {
+    return () => abortRef.current?.abort()
+  }, [])
+
+  const lookUp = () => {
+    const name = value.trim()
+    if (!name) {
+      return
+    }
+
+    abortRef.current?.abort()
+    const abortController = new AbortController()
+    abortRef.current = abortController
+
+    dispatch(
+      findUserByName(name, {
+        signal: abortController.signal,
+        onStart: () => {
+          setLookingUp(true)
+          setError(undefined)
+        },
+        onSuccess: user => {
+          setLookingUp(false)
+          setValue('')
+          onResolved(user)
+        },
+        onError: err => {
+          setLookingUp(false)
+          setError(
+            isFetchError(err) && err.code === UserErrorCode.NotFound
+              ? 'No such player'
+              : 'Lookup failed',
+          )
+        },
+      }),
+    )
+  }
+
+  return (
+    <PlayerFieldSlot>
+      <TextField
+        label={label}
+        value={value}
+        dense={true}
+        floatingLabel={true}
+        disabled={lookingUp}
+        allowErrors={!!error}
+        errorText={error}
+        onChange={event => {
+          setValue(event.target.value)
+          setError(undefined)
+        }}
+        onEnterKeyDown={lookUp}
+      />
+    </PlayerFieldSlot>
   )
 }
 
