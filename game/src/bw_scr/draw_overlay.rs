@@ -12,6 +12,7 @@ use overlay_ui::end_card::EndCardView;
 use overlay_ui::net_quality::NetQualityView;
 use overlay_ui::observer::{MatchupPlayerView, MatchupView};
 use overlay_ui::options::{OptionsLists, OptionsView, SettingChange};
+use overlay_ui::pings::{self as ping_ui, PingKind, WheelGesture};
 use overlay_ui::playback_controls::{self, PlaybackView};
 use overlay_ui::shell::{
     DisconnectSurface, FrameOutput, HostFrame, InputCapture, Intent, ModalId, Mode, NativeDialog,
@@ -27,6 +28,7 @@ use crate::bw::apm_stats::ApmStats;
 use crate::bw_scr::chat::ChatManager;
 use crate::bw_scr::dialog_hook::ReplacedDialogState;
 use crate::bw_scr::game_stats::{self, GameStats};
+use crate::bw_scr::pings::{LivePing, SendLimiter};
 use crate::bw_scr::replay_playback::{PlaybackState, ReplayCommand};
 use crate::bw_scr::scr;
 use crate::bw_scr::stat_txt::StatTxt;
@@ -37,6 +39,7 @@ pub use self::alliances::AllianceRules;
 use self::alliances::AlliancesState;
 use self::chat_history::ChatHistoryCache;
 use self::production::ProductionState;
+pub use self::production::building_work;
 use self::stats::ObserverViewCache;
 
 // The overlay's fonts, colours, and disconnect presentation live in the host-compilable `overlay-ui`
@@ -153,6 +156,94 @@ pub struct OverlayState {
     /// character, so a number key recalls the game's own group on top of the one the shell
     /// selected unless the character is swallowed with the press.
     shell_held_keys: Vec<u16>,
+    /// Where a ping may be sent from, as the last frame found the screen. `None` while none may be:
+    /// outside a game the local player is playing, or with a menu or modal of the game's or ours
+    /// taking the pointer.
+    ping_place: Option<PingPlace>,
+    /// The Alt and right-button drag picking a ping, from its press to its release.
+    ping_drag: Option<PingDrag>,
+    /// Whether the window was last told Alt is down, which counts as Alt held for a ping along with
+    /// the keyboard's own state: a key message posted to the window changes only this.
+    alt_down: bool,
+    /// The pings the player picked since the last frame, for the game to send.
+    pings_to_send: Vec<PingRequest>,
+    ping_limiter: SendLimiter,
+}
+
+/// A ping the player picked, for the game to send.
+#[derive(Copy, Clone, Debug)]
+pub struct PingRequest {
+    pub kind: PingKind,
+    /// The place on the map it is for.
+    pub point: bw::Point,
+    /// Whether it was placed on the game view, where the press was on whatever unit is drawn
+    /// there, rather than on the minimap, where a press is too coarse to pick one out.
+    pub on_view: bool,
+}
+
+/// The game view as a place on the map, for reading a press on it as a place to ping and for
+/// standing a ping's pin where it is.
+#[derive(Copy, Clone, Debug)]
+struct PingPlace {
+    map_view: MapView,
+    map_size: (u32, u32),
+    /// The overlay's screen, in points. The game view is all of it, with the console over its
+    /// bottom for a player.
+    screen: Rect,
+    /// How far down the screen the game view is open to pings: the console stands below it.
+    view_bottom: f32,
+}
+
+impl PingPlace {
+    /// How many map pixels one point of the screen spans. Map pixels are square on screen, so
+    /// the view's width sets this for both axes: the height the game gives the view is only the
+    /// part of the screen above a player's console, though the map is drawn under it as well.
+    fn map_pixels_per_point(&self) -> f32 {
+        self.map_view.width as f32 / self.screen.width().max(1.0)
+    }
+
+    /// The place on the map the main view shows at `point` of the screen, kept to the map.
+    fn map_point(&self, point: Pos2) -> bw::Point {
+        let scale = self.map_pixels_per_point();
+        let across = |at: f32, from: f32, origin: u32, map: u32| {
+            let pixel = origin as f32 + (at - from) * scale;
+            let max = map.saturating_sub(1).min(i16::MAX as u32) as f32;
+            pixel.clamp(0.0, max) as i16
+        };
+        bw::Point {
+            x: across(
+                point.x,
+                self.screen.left(),
+                self.map_view.left,
+                self.map_size.0,
+            ),
+            y: across(
+                point.y,
+                self.screen.top(),
+                self.map_view.top,
+                self.map_size.1,
+            ),
+        }
+    }
+
+    /// Where `point` of the map is on the screen, as the main view shows it.
+    fn screen_point(&self, point: bw::Point) -> Pos2 {
+        let scale = self.map_pixels_per_point().max(f32::EPSILON);
+        let across = |at: i16, origin: u32, from: f32| from + (at as f32 - origin as f32) / scale;
+        pos2(
+            across(point.x, self.map_view.left, self.screen.left()),
+            across(point.y, self.map_view.top, self.screen.top()),
+        )
+    }
+}
+
+/// An Alt and right-button drag picking a ping.
+struct PingDrag {
+    gesture: WheelGesture,
+    /// The place on the map the press was on, where the ping lands.
+    target: bw::Point,
+    /// Whether the press was on the game view rather than the minimap.
+    on_view: bool,
 }
 
 /// Which physical key a key or character message is about, extended keys apart from the rest.
@@ -270,6 +361,9 @@ pub struct StepOutput {
     pub health_bar_units: Vec<Unit>,
     /// The units to light up on the map: those of the group the watcher is pointing at.
     pub highlighted_units: Vec<Unit>,
+    /// The pings the player picked since the last frame, for the game to send to the player's
+    /// allies.
+    pub pings_to_send: Vec<PingRequest>,
 }
 
 /// Where a window position is on the overlay's screen of `screen` points while SC:R's mouse scaling
@@ -362,6 +456,8 @@ pub struct BwVars {
     pub map_view: MapView,
     /// The map's size, in map pixels.
     pub map_size: (u32, u32),
+    /// The pings on the map now.
+    pub pings: Vec<LivePing>,
 }
 
 /// A part of the map, in map pixels: where its top-left corner is and how much of the map it spans.
@@ -450,6 +546,14 @@ impl MinimapMap {
             map_width,
             map_height,
         })
+    }
+
+    /// Where on the screen the minimap shows `point` of the map.
+    fn screen_point(&self, point: bw::Point) -> Pos2 {
+        pos2(
+            self.area.left() + point.x as f32 / self.map_width.max(1) as f32 * self.area.width(),
+            self.area.top() + point.y as f32 / self.map_height.max(1) as f32 * self.area.height(),
+        )
     }
 
     /// The place on the map the minimap shows at `point` of the screen, kept to the map.
@@ -619,6 +723,11 @@ impl OverlayState {
             show_debug_ui: cfg!(debug_assertions)
                 && !std::env::var("SB_HIDE_DEBUG_UI").is_ok_and(|x| x == "1"),
             shell_held_keys: Vec::new(),
+            ping_place: None,
+            ping_drag: None,
+            alt_down: false,
+            pings_to_send: Vec::new(),
+            ping_limiter: SendLimiter::default(),
             chat_history: None,
             observer_view: None,
             alliances: AlliancesState::default(),
@@ -806,6 +915,14 @@ impl OverlayState {
                 self.bottom_band_share = (screen.bottom() - minimap.top()) / screen.height();
             }
         }
+        self.ping_place = (bw.game_started
+            && host_frame.mode == Mode::Playing
+            && self.ui_active
+            && !self.capture.blocks_game_pointer())
+        .then(|| self.game_view(bw));
+        if self.ping_place.is_none() {
+            self.ping_drag = None;
+        }
         // Keypresses arrive between frames and are decided against this, so it is refreshed even on
         // the frames the shell draws nothing on.
         self.shell.set_host(&host_frame);
@@ -965,6 +1082,7 @@ impl OverlayState {
                 // modal owns the screen. Its rects are registered unconditionally: a BW dialog
                 // sitting on the stack (the hidden `TimeOut` among them) must never be able to
                 // steal a click from a modal of ours.
+                self.paint_pings(bw, &ctx);
                 self.shell.update_held_keys(letter_key_is_down);
                 frame_output = self.shell.frame(&ctx, &host_frame, &mut views);
                 for hit in &frame_output.hit_rects {
@@ -1070,7 +1188,87 @@ impl OverlayState {
             },
             health_bar_units: stats::on_screen_units(bw, &health_bars),
             highlighted_units: stats::on_screen_units(bw, &highlighted_units),
+            pings_to_send: std::mem::take(&mut self.pings_to_send),
         }
+    }
+
+    /// The game view as the screen shows it now.
+    fn game_view(&self, bw: &BwVars) -> PingPlace {
+        let screen = self.ctx.viewport_rect();
+        PingPlace {
+            map_view: bw.map_view,
+            map_size: bw.map_size,
+            screen,
+            view_bottom: match bw.is_replay_or_obs {
+                true => screen.bottom(),
+                false => self
+                    .minimap_place
+                    .map_or(screen.bottom(), |place| place.rect.top()),
+            },
+        }
+    }
+
+    /// Paints the pins of the pings on the map, on the game view and on the minimap, under every
+    /// panel, and the wheel of a ping being picked over everything.
+    fn paint_pings(&self, bw: &BwVars, ctx: &egui::Context) {
+        let view = self.game_view(bw);
+        let minimap_shown = !bw.is_replay_or_obs || self.shell.panel_prefs().minimap;
+        let minimap = self
+            .minimap_place
+            .filter(|_| minimap_shown)
+            .and_then(|place| MinimapMap::shown_at(place, bw.map_size.0, bw.map_size.1));
+        let ground = ctx.layer_painter(egui::LayerId::background());
+        let on_view = ground.with_clip_rect(Rect::from_min_max(
+            view.screen.min,
+            pos2(view.screen.right(), view.view_bottom),
+        ));
+        for live in &bw.pings {
+            let pin = ping_ui::Pin {
+                kind: live.ping.kind,
+                player_color: stats::player_color(bw, live.ping.player),
+                age: live.age,
+            };
+            let at = view.screen_point(live.ping.point);
+            if on_view.clip_rect().intersects(ping_ui::pin_bounds(at)) {
+                ping_ui::paint_pin(&on_view, at, &pin);
+            }
+            if let Some(minimap) = minimap {
+                let on_minimap = ground.with_clip_rect(minimap.area);
+                ping_ui::paint_minimap_pin(
+                    &on_minimap,
+                    minimap.screen_point(live.ping.point),
+                    &pin,
+                );
+            }
+        }
+        if let Some(drag) = &self.ping_drag {
+            let painter = ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::new("ping-wheel"),
+            ));
+            ping_ui::paint_wheel(&painter, &drag.gesture, view.screen);
+        }
+    }
+
+    /// The place on the map a press at `pos` would ping, if a press there may start one: on the
+    /// game view above the console, or on the minimap, and not on any surface of the overlay's.
+    /// With it, whether the press is on the game view.
+    fn ping_target(&self, pos: Pos2) -> Option<(bw::Point, bool)> {
+        let place = self.ping_place?;
+        if self.capture.blocks_game_pointer() || self.ui_rects.iter().any(|x| x.area.contains(pos))
+        {
+            return None;
+        }
+        if let Some(minimap) = self.minimap_place
+            && minimap.rect.contains(pos)
+        {
+            let map = MinimapMap::shown_at(minimap, place.map_size.0, place.map_size.1)?;
+            return map.area.contains(pos).then(|| (map.map_point(pos), false));
+        }
+        if pos.y >= place.view_bottom || !place.screen.contains(pos) {
+            return None;
+        }
+        Some((place.map_point(pos), true))
     }
 
     /// Tells the shell about every replaced native dialog that has spawned or been deleted since
@@ -1676,6 +1874,11 @@ impl OverlayState {
             if fresh_alt {
                 self.vetoes_layout_switch = false;
             }
+            if matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP)
+                && wparam as i32 == VK_MENU
+            {
+                self.alt_down = matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN);
+            }
             match msg {
                 // Windows asks the focused window before switching layouts, and turning it down
                 // leaves the layout as it was.
@@ -1711,6 +1914,9 @@ impl OverlayState {
                     let pos = self.window_pos_to_egui(x as i32, y as i32);
                     self.last_mouse_pos = ((x, y), pos);
                     self.events.push(Event::PointerMoved(pos));
+                    if let Some(drag) = &mut self.ping_drag {
+                        drag.gesture.moved(pos);
+                    }
                     None
                 }
                 WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP => {
@@ -1723,6 +1929,40 @@ impl OverlayState {
                     let x = lparam as i16;
                     let y = (lparam >> 16) as i16;
                     let pos = self.window_pos_to_egui(x as i32, y as i32);
+                    // Alt and the right button pick a ping. The game sees neither the press nor its
+                    // release, which keeps a right-click order from going out under the wheel.
+                    if button_idx == 1 {
+                        let alt_held = self.alt_down || GetKeyState(VK_MENU) as u16 & 0x8000 != 0;
+                        if pressed
+                            && alt_held
+                            && self.ping_drag.is_none()
+                            && let Some((target, on_view)) = self.ping_target(pos)
+                        {
+                            self.mouse_down[1] = true;
+                            self.ping_drag = Some(PingDrag {
+                                gesture: WheelGesture::new(pos),
+                                target,
+                                on_view,
+                            });
+                            return Some(0);
+                        }
+                        if !pressed && let Some(mut drag) = self.ping_drag.take() {
+                            self.mouse_down[1] = false;
+                            drag.gesture.moved(pos);
+                            if let Some(kind) = drag.gesture.finish() {
+                                if self.ping_limiter.allow(Instant::now()) {
+                                    self.pings_to_send.push(PingRequest {
+                                        kind,
+                                        point: drag.target,
+                                        on_view: drag.on_view,
+                                    });
+                                } else {
+                                    debug!("Ping {kind:?} not sent: too many pings at once");
+                                }
+                            }
+                            return Some(0);
+                        }
+                    }
                     let handle = if pressed {
                         self.ui_rects.iter().any(|x| x.area.contains(pos))
                     } else {
@@ -1889,6 +2129,8 @@ impl OverlayState {
                 // after is one it no longer expects.
                 WM_KILLFOCUS => {
                     self.bw_keys_down = [false; 256];
+                    self.ping_drag = None;
+                    self.alt_down = false;
                     None
                 }
                 WM_CHAR | WM_SYSCHAR

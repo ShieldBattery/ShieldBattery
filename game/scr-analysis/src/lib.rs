@@ -1194,6 +1194,14 @@ impl<'e> Analysis<'e> {
         self.0.print_text()
     }
 
+    pub fn layout_draw_text(&mut self) -> Option<VirtualAddress> {
+        self.0.layout_draw_text()
+    }
+
+    pub fn tfontgam(&mut self) -> Option<Operand<'e>> {
+        self.0.tfontgam()
+    }
+
     /// Allocation function of the engine's second allocation path, a plain
     /// `alloc(size, tag, tag2, flags)` over the same OS heap as the allocator vtable object.
     /// Pathing, AI regions, replay recording and save/load allocate through it.

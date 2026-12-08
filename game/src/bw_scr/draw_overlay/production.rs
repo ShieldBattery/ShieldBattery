@@ -12,6 +12,7 @@ use overlay_ui::observer::{
 use crate::bw;
 use crate::bw_scr::draw_inject;
 use crate::bw_scr::game_stats::TimelineSubject;
+use crate::bw_scr::stat_txt::StatTxt;
 
 use super::wireframe::{self, FULL_HEALTH};
 use super::{BwVars, OverlayState, Texture, player_has_units, replay_players_by_team};
@@ -830,10 +831,33 @@ pub fn timeline_name(subject: TimelineSubject, bw: &BwVars) -> Option<String> {
     production_name(production, bw)
 }
 
+/// What a building is working on (a unit, an add-on, an upgrade or a research) in the game's
+/// language, with how far along it is, from 0.0 to 1.0. `None` for a building working on nothing,
+/// and for one still going up, whose only work is itself.
+///
+/// # Safety
+///
+/// Must be called on the game's main thread.
+pub unsafe fn building_work(unit: Unit, stat_txt: StatTxt) -> Option<(String, f32)> {
+    if !unit.id().is_building() {
+        return None;
+    }
+    let (production, progress) = addon_production(unit).or_else(|| unit_production(unit))?;
+    if production == Production::Unit(unit.id()) {
+        return None;
+    }
+    let name = unsafe { name_in(production, stat_txt)? };
+    Some((name, progress.as_float()))
+}
+
 /// What the game calls what is being made, in the game's language.
 fn production_name(production: Production, bw: &BwVars) -> Option<String> {
-    let stat_txt = bw.stat_txt?;
     // The overlay is built in the game's draw, on its main thread.
+    unsafe { name_in(production, bw.stat_txt?) }
+}
+
+/// [`production_name`], read from `stat_txt` on the game's main thread.
+unsafe fn name_in(production: Production, stat_txt: StatTxt) -> Option<String> {
     unsafe {
         match production {
             Production::Unit(id) => stat_txt.unit_name(id),
