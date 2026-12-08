@@ -609,14 +609,6 @@ export type AdminGameReportQuery = {
       duplicate: number
       pending: number
     }
-    reportedUserStats: {
-      total: number
-      actioned: number
-      dismissed: number
-      abusive: number
-      duplicate: number
-      pending: number
-    }
     siblingReports: Array<{
       id: string
       reason: GameReportReason
@@ -800,6 +792,62 @@ export type ReportGameMutationVariables = Exact<{
 }>
 
 export type ReportGameMutation = { reportGame: { id: string } }
+
+export type UserReportHistoryQueryVariables = Exact<{
+  userId: Types.SbUserId
+}>
+
+export type UserReportHistoryQuery = {
+  userReportHistory: {
+    id: string
+    userId: Types.SbUserId
+    recentDays: number
+    lastReportAt: string | null
+    allTime: {
+      total: number
+      pending: number
+      actioned: number
+      dismissed: number
+      abusive: number
+      duplicate: number
+      games: number
+      reporters: number
+      gamesPlayed: number
+    }
+    recent: {
+      total: number
+      pending: number
+      actioned: number
+      dismissed: number
+      abusive: number
+      duplicate: number
+      games: number
+      reporters: number
+      gamesPlayed: number
+    }
+    byReason: Array<{ reason: GameReportReason; total: number }>
+    sinceLastPunishment: { punishedAt: string; reports: number } | null
+    reporters: Array<{
+      id: string
+      reporterId: Types.SbUserId
+      total: number
+      pending: number
+      actioned: number
+      dismissed: number
+      abusive: number
+      duplicate: number
+      lastReportAt: string
+    }>
+    filed: {
+      total: number
+      pending: number
+      actioned: number
+      dismissed: number
+      abusive: number
+      duplicate: number
+    }
+  }
+}
 
 export type HomePageContentQueryVariables = Exact<{ [key: string]: never }>
 
@@ -3720,21 +3768,6 @@ export const AdminGameReportDocument = {
                 },
                 {
                   kind: 'Field',
-                  name: { kind: 'Name', value: 'reportedUserStats' },
-                  selectionSet: {
-                    kind: 'SelectionSet',
-                    selections: [
-                      { kind: 'Field', name: { kind: 'Name', value: 'total' } },
-                      { kind: 'Field', name: { kind: 'Name', value: 'actioned' } },
-                      { kind: 'Field', name: { kind: 'Name', value: 'dismissed' } },
-                      { kind: 'Field', name: { kind: 'Name', value: 'abusive' } },
-                      { kind: 'Field', name: { kind: 'Name', value: 'duplicate' } },
-                      { kind: 'Field', name: { kind: 'Name', value: 'pending' } },
-                    ],
-                  },
-                },
-                {
-                  kind: 'Field',
                   name: { kind: 'Name', value: 'siblingReports' },
                   selectionSet: {
                     kind: 'SelectionSet',
@@ -4352,6 +4385,142 @@ export const ReportGameDocument = {
     },
   ],
 } as unknown as DocumentNode<ReportGameMutation, ReportGameMutationVariables>
+export const UserReportHistoryDocument = {
+  kind: 'Document',
+  definitions: [
+    {
+      kind: 'OperationDefinition',
+      operation: 'query',
+      name: { kind: 'Name', value: 'UserReportHistory' },
+      variableDefinitions: [
+        {
+          kind: 'VariableDefinition',
+          variable: { kind: 'Variable', name: { kind: 'Name', value: 'userId' } },
+          type: {
+            kind: 'NonNullType',
+            type: { kind: 'NamedType', name: { kind: 'Name', value: 'SbUserId' } },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: 'SelectionSet',
+        selections: [
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'userReportHistory' },
+            arguments: [
+              {
+                kind: 'Argument',
+                name: { kind: 'Name', value: 'userId' },
+                value: { kind: 'Variable', name: { kind: 'Name', value: 'userId' } },
+              },
+            ],
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'userId' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'recentDays' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'allTime' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'total' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'pending' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'actioned' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'dismissed' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'abusive' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'duplicate' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'reporters' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'gamesPlayed' } },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'recent' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'total' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'pending' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'actioned' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'dismissed' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'abusive' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'duplicate' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'reporters' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'gamesPlayed' } },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'byReason' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'reason' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'total' } },
+                    ],
+                  },
+                },
+                { kind: 'Field', name: { kind: 'Name', value: 'lastReportAt' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'sinceLastPunishment' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'punishedAt' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'reports' } },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'reporters' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'reporterId' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'total' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'pending' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'actioned' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'dismissed' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'abusive' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'duplicate' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'lastReportAt' } },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'filed' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'total' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'pending' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'actioned' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'dismissed' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'abusive' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'duplicate' } },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<UserReportHistoryQuery, UserReportHistoryQueryVariables>
 export const HomePageContentDocument = {
   kind: 'Document',
   definitions: [

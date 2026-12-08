@@ -5,7 +5,6 @@ import {
   StoredGameReportReason,
   StoredGameReportResolution,
 } from '../../../common/punishment-context'
-import { urlPath } from '../../../common/urls'
 import { RestrictionKind } from '../../../common/users/restrictions'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import {
@@ -14,6 +13,7 @@ import {
   gameReportResolvedTone,
   GameReportTone,
 } from '../../games/game-report-labels'
+import { gameReportListUrl } from '../../games/game-report-list-url'
 import { GameReportReason, GameReportResolution } from '../../gql/graphql'
 import { restrictionKindToLabel } from './punishment-labels'
 
@@ -160,22 +160,14 @@ export function rowDateIncludesYear(time: number, punishmentStartTime: number): 
   return new Date(time).getFullYear() !== new Date(punishmentStartTime).getFullYear()
 }
 
-// The query parameters below are the ones the admin game report list reads its filters from
-// (`filtersFromQuery` in `client/games/admin-game-reports.tsx`).
-
 /** The admin report list, narrowed to reports against `userId`, resolved ones included. */
 export function reportsAgainstUrl(userId: SbUserId): string {
-  const params = new URLSearchParams({ reportedUserId: String(userId), resolved: 'true' })
-  return `${urlPath`/admin/game-reports`}?${params}`
+  return gameReportListUrl({ reportedUserId: userId, includeResolved: true })
 }
 
 /** The admin report list, narrowed to reports `userId` filed that were resolved as abusive. */
 export function filedAbusiveReportsUrl(userId: SbUserId): string {
-  const params = new URLSearchParams({
-    reporterId: String(userId),
-    resolution: GameReportResolution.Abusive,
-  })
-  return `${urlPath`/admin/game-reports`}?${params}`
+  return gameReportListUrl({ reporterId: userId, resolution: GameReportResolution.Abusive })
 }
 
 /**

@@ -3776,6 +3776,9 @@
       "punishments": {
         "title": "Sanciones"
       },
+      "reports": {
+        "title": "Reportes"
+      },
       "staffActions": {
         "title": "Acciones de moderación"
       }

@@ -37,7 +37,6 @@ import { LoadingDotsArea } from '../progress/dots'
 import { useNow } from '../react/date-hooks'
 import { useAppDispatch } from '../redux-hooks'
 import { watchReplayFromUrl } from '../replays/action-creators'
-import { ContainerLevel, containerStyles } from '../styles/colors'
 import { selectableTextContainer } from '../styles/text-selection'
 import {
   bodyLarge,
@@ -51,7 +50,7 @@ import {
 import { adminGetUserBanHistory, adminGetUserRestrictions } from '../users/action-creators'
 import { formatPunishmentLength, isPermanentEndTime } from '../users/admin/punishment-labels'
 import { ConnectedUsername } from '../users/connected-username'
-import { parseUserIdParam, UserFilterChip } from '../users/user-filter-chip'
+import { UserFilterChip } from '../users/user-filter-chip'
 import { UserProfileSubPage } from '../users/user-profile-sub-page'
 import { DenseUsernameFieldSlot, UsernameField } from '../users/username-field'
 import { getGameReplayTimestampUrl, getGameResultsUrl } from './action-creators'
@@ -60,6 +59,16 @@ import {
   gameReportResolutionToLabel,
   gameReportResolvedTone,
 } from './game-report-labels'
+import {
+  filtersFromQuery,
+  GameReportListFilters,
+  REASON_PARAM,
+  REPORTED_USER_PARAM,
+  REPORTER_PARAM,
+  RESOLUTION_PARAM,
+  RESOLVED_PARAM,
+} from './game-report-list-url'
+import { ReportHistory } from './report-history'
 import {
   ActivePunishment,
   activePunishmentLabel,
@@ -72,6 +81,7 @@ import {
   ReportRole,
   UserPunishmentHistory,
 } from './report-punishments'
+import { ReportResolutionStats } from './report-stats'
 
 const AdminGameReportsListQuery = graphql(/* GraphQL */ `
   query AdminGameReportsList($filter: GameReportFilter, $first: Int, $after: String) {
@@ -152,14 +162,6 @@ const AdminGameReportQuery = graphql(/* GraphQL */ `
         url
       }
       reporterStats {
-        total
-        actioned
-        dismissed
-        abusive
-        duplicate
-        pending
-      }
-      reportedUserStats {
         total
         actioned
         dismissed
@@ -467,41 +469,6 @@ export function AdminGameReports() {
 }
 
 const PAGE_SIZE = 50
-
-const REPORTED_USER_PARAM = 'reportedUserId'
-const REPORTER_PARAM = 'reporterId'
-const REASON_PARAM = 'reason'
-const RESOLUTION_PARAM = 'resolution'
-const RESOLVED_PARAM = 'resolved'
-
-interface GameReportListFilters {
-  reportedUserId: SbUserId | undefined
-  reporterId: SbUserId | undefined
-  reason: GameReportReason | undefined
-  resolution: GameReportResolution | undefined
-  includeResolved: boolean
-}
-
-function parseEnum<T extends string>(values: Record<string, T>, value: string | null) {
-  return Object.values(values).find(v => v === value)
-}
-
-/**
- * Parses the search string into list filters. Values that aren't valid (ids that aren't positive
- * integers, unknown reasons or resolutions) are treated as absent. Only resolved reports have a
- * resolution, so a resolution filter implies `includeResolved` whatever `resolved` says.
- */
-function filtersFromQuery(query: string): GameReportListFilters {
-  const params = new URLSearchParams(query)
-  const resolution = parseEnum(GameReportResolution, params.get(RESOLUTION_PARAM))
-  return {
-    reportedUserId: parseUserIdParam(params.get(REPORTED_USER_PARAM)),
-    reporterId: parseUserIdParam(params.get(REPORTER_PARAM)),
-    reason: parseEnum(GameReportReason, params.get(REASON_PARAM)),
-    resolution,
-    includeResolved: params.get(RESOLVED_PARAM) === 'true' || !!resolution,
-  }
-}
 
 type GameReportListFilterChanges = {
   [K in keyof GameReportListFilters]?: GameReportListFilters[K] | null
@@ -967,93 +934,21 @@ const PunishButton = styled(OutlinedButton)`
   width: 100%;
 `
 
-const StatsGrid = styled.div`
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-`
-
-const StatTile = styled.div`
-  ${containerStyles(ContainerLevel.Normal)};
-
-  padding: 8px 4px;
-
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-
-  border-radius: 4px;
-`
-
-const StatValue = styled.div<{ $color: string }>`
-  ${titleMedium};
-  color: ${props => props.$color};
-`
-
-const StatLabel = styled.div`
-  ${labelMedium};
-  color: var(--theme-on-surface-variant);
-`
-
-function Stat({
-  label,
-  value,
-  accent,
-}: {
-  label: string
-  value: number
-  /** Tint applied when the value is nonzero, for stats that are a signal for this user. */
-  accent?: 'negative' | 'amber'
-}) {
-  let color = 'var(--theme-on-surface)'
-  if (value === 0) {
-    color = 'var(--theme-on-surface-variant)'
-  } else if (accent === 'negative') {
-    color = 'var(--theme-negative)'
-  } else if (accent === 'amber') {
-    color = 'var(--theme-amber)'
-  }
-
-  return (
-    <StatTile>
-      <StatValue $color={color}>{value}</StatValue>
-      <StatLabel>{label}</StatLabel>
-    </StatTile>
-  )
-}
-
-interface GameReportUserStats {
-  total: number
-  actioned: number
-  dismissed: number
-  abusive: number
-  duplicate: number
-  pending: number
-}
-
 function ReportUserCard({
   role,
-  statsLabel,
   user,
-  stats,
-  highlight,
   activePunishments,
   onPunish,
+  children,
 }: {
   role: string
-  statsLabel: string
   user: { id: SbUserId; name: string } | null | undefined
-  stats: GameReportUserStats
-  /**
-   * The credibility signal for this user: prior actioned reports against a reported player, or
-   * prior abusive reports from a reporter. Tinted when nonzero.
-   */
-  highlight: 'actioned' | 'abusive'
   /** The punishments currently in effect for this user, if the viewer can see them. */
   activePunishments: ReadonlyArray<ActivePunishment> | undefined
   /** Opens the punish dialog for this user. The Punish button is hidden when this is undefined. */
   onPunish: (() => void) | undefined
+  /** This user's report statistics, shown between their name and the Punish button. */
+  children: ReactNode
 }) {
   const longTimestampFormat = useFormat(longTimestamp)
 
@@ -1081,25 +976,7 @@ function ReportUserCard({
           </ActivePunishmentText>
         ))}
       </div>
-      <Section>
-        <SectionLabel>{statsLabel}</SectionLabel>
-        <StatsGrid>
-          <Stat label='Total' value={stats.total} />
-          <Stat label='Pending' value={stats.pending} />
-          <Stat
-            label='Actioned'
-            value={stats.actioned}
-            accent={highlight === 'actioned' ? 'negative' : undefined}
-          />
-          <Stat label='Dismissed' value={stats.dismissed} />
-          <Stat
-            label='Abusive'
-            value={stats.abusive}
-            accent={highlight === 'abusive' ? 'amber' : undefined}
-          />
-          <Stat label='Duplicate' value={stats.duplicate} />
-        </StatsGrid>
-      </Section>
+      {children}
       {onPunish ? <PunishButton label='Punish' onClick={onPunish} /> : null}
     </SectionCard>
   )
@@ -1334,6 +1211,7 @@ function GameReportDetails({
   punishmentHistories,
   punishResolveFailure,
   onPunished,
+  historyRefreshToken,
 }: {
   report: AdminGameReport
   resolving: boolean
@@ -1350,6 +1228,8 @@ function GameReportDetails({
     outcome: PunishFromReportOutcome,
     notes: string | undefined,
   ) => void
+  /** Changes whenever the reported player's report history should be fetched again. */
+  historyRefreshToken: number
 }) {
   const dispatch = useAppDispatch()
   const selfUser = useSelfUser()
@@ -1648,22 +1528,28 @@ function GameReportDetails({
       <CardColumn>
         <ReportUserCard
           role='Reported player'
-          statsLabel='Reports received'
           user={reportedUser}
-          stats={report.reportedUserStats}
-          highlight='actioned'
           activePunishments={activePunishmentsFor(reportedUser?.id)}
-          onPunish={punishHandler(reportedUser ?? null, 'reported')}
-        />
+          onPunish={punishHandler(reportedUser ?? null, 'reported')}>
+          {reportedUser ? (
+            <ReportHistory
+              variant='compact'
+              userId={reportedUser.id}
+              currentReporterId={reporter?.id}
+              refreshToken={historyRefreshToken}
+            />
+          ) : null}
+        </ReportUserCard>
         <ReportUserCard
           role='Reporter'
-          statsLabel='Reports filed'
           user={reporter}
-          stats={report.reporterStats}
-          highlight='abusive'
           activePunishments={activePunishmentsFor(reporter?.id)}
-          onPunish={punishHandler(reporter ?? null, 'reporter')}
-        />
+          onPunish={punishHandler(reporter ?? null, 'reporter')}>
+          <Section>
+            <SectionLabel>Reports filed</SectionLabel>
+            <ReportResolutionStats stats={report.reporterStats} highlight='abusive' columns={3} />
+          </Section>
+        </ReportUserCard>
       </CardColumn>
     </DetailsRoot>
   )
@@ -1691,6 +1577,14 @@ function AdminGameReportView({ params: { reportId } }: { params: { reportId: str
   // report it happened on
   const punishResolveFailure =
     lastPunishResolveFailure?.reportId === reportId ? lastPunishResolveFailure : undefined
+  const [historyRefreshToken, setHistoryRefreshToken] = useState(0)
+
+  // Resolving a report, or punishing one of its players, also changes the reported player's report
+  // history, so that is fetched again along with the report
+  const refetchReport = () => {
+    reexecute({ requestPolicy: 'network-only' })
+    setHistoryRefreshToken(token => token + 1)
+  }
 
   const onPunished = (
     userName: string,
@@ -1699,7 +1593,7 @@ function AdminGameReportView({ params: { reportId } }: { params: { reportId: str
   ) => {
     reloadPunishmentHistories()
     if (!resolveAs) {
-      reexecute({ requestPolicy: 'network-only' })
+      refetchReport()
       return
     }
 
@@ -1711,7 +1605,7 @@ function AdminGameReportView({ params: { reportId } }: { params: { reportId: str
           // they can never apply the punishment again.
           setPunishResolveFailure({ reportId, userName, punishment })
         }
-        reexecute({ requestPolicy: 'network-only' })
+        refetchReport()
       })
       .catch(swallowNonBuiltins)
   }
@@ -1721,7 +1615,7 @@ function AdminGameReportView({ params: { reportId } }: { params: { reportId: str
     resolveGameReport({ id: reportId, resolution, notes })
       .then(result => {
         if (!result.error) {
-          reexecute({ requestPolicy: 'network-only' })
+          refetchReport()
         }
       })
       .catch(swallowNonBuiltins)
@@ -1731,7 +1625,7 @@ function AdminGameReportView({ params: { reportId } }: { params: { reportId: str
     resolveSiblingReports({ id: reportId, resolution, notes: undefined })
       .then(result => {
         if (!result.error) {
-          reexecute({ requestPolicy: 'network-only' })
+          refetchReport()
         }
       })
       .catch(swallowNonBuiltins)
@@ -1745,7 +1639,7 @@ function AdminGameReportView({ params: { reportId } }: { params: { reportId: str
         <FilledButton
           label='Refresh'
           onClick={() => {
-            reexecute({ requestPolicy: 'network-only' })
+            refetchReport()
             reloadPunishmentHistories()
           }}
         />
@@ -1769,6 +1663,7 @@ function AdminGameReportView({ params: { reportId } }: { params: { reportId: str
           punishmentHistories={punishmentHistories}
           punishResolveFailure={punishResolveFailure}
           onPunished={onPunished}
+          historyRefreshToken={historyRefreshToken}
         />
       ) : null}
       {!report && !fetching && !error ? (

@@ -3652,6 +3652,9 @@
       "punishments": {
         "title": "제재"
       },
+      "reports": {
+        "title": "신고"
+      },
       "staffActions": {
         "title": "운영진 조치"
       }

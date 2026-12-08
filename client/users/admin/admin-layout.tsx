@@ -17,11 +17,13 @@ import { AdminNameHistoryPage } from './name-history-page'
 import { AdminNotesPage, useStaffNotes } from './notes-page'
 import { AdminPermissionsPage } from './permissions-page'
 import { AdminPunishmentsPage } from './punishments-page'
+import { AdminReportsPage } from './reports-page'
 import { AdminStaffActionsPage } from './staff-actions-page'
 
 export enum AdminSubPage {
   Permissions = 'permissions',
   Punishments = 'punishments',
+  Reports = 'reports',
   Notes = 'notes',
   StaffActions = 'staff-actions',
   IpAddresses = 'ip-addresses',
@@ -122,7 +124,8 @@ export function AdminUserPageLayout({ user }: AdminUserPageLayoutProps) {
 
   const canEditPermissions = !!selfPermissions?.editPermissions
   const canBanUsers = !!selfPermissions?.banUsers
-  const canViewNotes = canBanUsers || !!selfPermissions?.manageGameReports
+  const canManageGameReports = !!selfPermissions?.manageGameReports
+  const canViewNotes = canBanUsers || canManageGameReports
 
   // Held here rather than in the notes page so the navigation can show the note count on any page
   const staffNotes = useStaffNotes(user.id, canViewNotes)
@@ -158,6 +161,14 @@ export function AdminUserPageLayout({ user }: AdminUserPageLayoutProps) {
         content = <LoadingError>Access denied.</LoadingError>
       } else {
         content = <AdminPunishmentsPage user={user} />
+      }
+      break
+
+    case AdminSubPage.Reports:
+      if (!canManageGameReports) {
+        content = <LoadingError>Access denied.</LoadingError>
+      } else {
+        content = <AdminReportsPage user={user} />
       }
       break
 
@@ -224,6 +235,14 @@ export function AdminUserPageLayout({ user }: AdminUserPageLayoutProps) {
           show={canBanUsers}
           active={adminSubPage === AdminSubPage.Punishments}
           testName='punishments-button'
+        />
+        <AdminNavItem
+          title={t('users.admin.reports.title', 'Reports')}
+          icon='flag'
+          url={subPageUrl(AdminSubPage.Reports)}
+          show={canManageGameReports}
+          active={adminSubPage === AdminSubPage.Reports}
+          testName='reports-button'
         />
         <AdminNavItem
           title={t('users.admin.notes.title', 'Notes')}

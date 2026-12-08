@@ -3838,6 +3838,9 @@
       "punishments": {
         "title": "Наказания"
       },
+      "reports": {
+        "title": "Жалобы"
+      },
       "staffActions": {
         "title": "Действия модераторов"
       }

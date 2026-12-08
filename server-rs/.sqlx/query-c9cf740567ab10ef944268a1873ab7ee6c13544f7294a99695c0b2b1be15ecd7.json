@@ -1,0 +1,78 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                SELECT\n                    reporter_id AS \"reporter_id!: SbUserId\",\n                    COUNT(*) AS \"total!\",\n                    COUNT(*) FILTER (WHERE resolved_at IS NULL) AS \"pending!\",\n                    COUNT(*) FILTER (WHERE resolution = 'actioned') AS \"actioned!\",\n                    COUNT(*) FILTER (WHERE resolution = 'dismissed') AS \"dismissed!\",\n                    COUNT(*) FILTER (WHERE resolution = 'abusive') AS \"abusive!\",\n                    COUNT(*) FILTER (WHERE resolution = 'duplicate') AS \"duplicate!\",\n                    MAX(created_at) AS \"last_report_at!\"\n                FROM game_reports\n                WHERE reported_user_id = $1\n                GROUP BY reporter_id\n                ORDER BY COUNT(*) DESC, MAX(created_at) DESC, reporter_id\n                LIMIT $2\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "reporter_id!: SbUserId",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "game_reports",
+            "name": "reporter_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "pending!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "actioned!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "dismissed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "abusive!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "duplicate!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "last_report_at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "c9cf740567ab10ef944268a1873ab7ee6c13544f7294a99695c0b2b1be15ecd7"
+}

@@ -31,6 +31,12 @@ const MAX_REPORTS_PER_HOUR: i64 = 10;
 /// while after loading the report.
 const REPLAY_URL_EXPIRY: Duration = Duration::from_secs(60 * 60);
 
+/// The length of the "recent" window in a user's report history.
+const RECENT_WINDOW_DAYS: i64 = 30;
+
+/// The most reporters listed in a user's report history.
+const REPORT_HISTORY_REPORTER_LIMIT: i64 = 10;
+
 pub struct GameReportsModule {
     db_pool: PgPool,
 }
@@ -74,6 +80,15 @@ pub enum GameReportReason {
 }
 
 impl GameReportReason {
+    /// Every reason, in declaration order.
+    const ALL: [Self; 5] = [
+        Self::Cheating,
+        Self::Abandoning,
+        Self::Griefing,
+        Self::AbusiveChat,
+        Self::Other,
+    ];
+
     fn to_db(self) -> &'static str {
         match self {
             Self::Cheating => "cheating",
@@ -312,6 +327,132 @@ pub struct GameReportUserStats {
     pub pending: i64,
 }
 
+/// How the reports a user received (or, for the all-time/recent split, a subset of them) were
+/// resolved, plus how widely they were spread.
+#[derive(SimpleObject, Clone, Default, Debug, PartialEq, Eq)]
+pub struct UserReportHistoryCounts {
+    /// Reports received.
+    pub total: i64,
+    /// Reports that are not resolved yet.
+    pub pending: i64,
+    /// Reports resolved as actioned.
+    pub actioned: i64,
+    /// Reports resolved as dismissed.
+    pub dismissed: i64,
+    /// Reports resolved as abusive.
+    pub abusive: i64,
+    /// Reports resolved as duplicates.
+    pub duplicate: i64,
+    /// How many distinct games the reports are about.
+    pub games: i64,
+    /// How many distinct players filed the reports.
+    pub reporters: i64,
+    /// How many games the user played in the same period.
+    pub games_played: i64,
+}
+
+/// How many reports a user received for one reason.
+#[derive(SimpleObject, Clone, Debug, PartialEq, Eq)]
+pub struct UserReportReasonCount {
+    pub reason: GameReportReason,
+    /// Reports received for this reason.
+    pub total: i64,
+}
+
+/// The reports a user received since the start of their most recent punishment.
+#[derive(SimpleObject, Clone, Debug, PartialEq, Eq)]
+pub struct UserReportsSincePunishment {
+    /// When the user's most recent punishment started.
+    pub punished_at: DateTime<Utc>,
+    /// Reports received after `punishedAt`.
+    pub reports: i64,
+}
+
+/// The reports one player filed against the user in the history.
+#[derive(SimpleObject, Clone, Debug, PartialEq, Eq)]
+pub struct UserReportHistoryReporter {
+    /// Unique across entity kinds so clients can cache it.
+    pub id: String,
+    pub reporter_id: SbUserId,
+    /// Reports this player filed against the user.
+    pub total: i64,
+    /// Those reports that are not resolved yet.
+    pub pending: i64,
+    /// Those reports resolved as actioned.
+    pub actioned: i64,
+    /// Those reports resolved as dismissed.
+    pub dismissed: i64,
+    /// Those reports resolved as abusive.
+    pub abusive: i64,
+    /// Those reports resolved as duplicates.
+    pub duplicate: i64,
+    /// When this player last reported the user.
+    pub last_report_at: DateTime<Utc>,
+}
+
+/// A moderator's overview of the reports a player has received and filed.
+#[derive(SimpleObject, Clone)]
+pub struct UserReportHistory {
+    /// Unique across entity kinds so clients can cache it.
+    pub id: String,
+    pub user_id: SbUserId,
+    /// The length of the `recent` window, in days.
+    pub recent_days: i64,
+    /// Reports received over the player's whole history.
+    pub all_time: UserReportHistoryCounts,
+    /// Reports received within the last `recentDays` days. Games played counts the games that
+    /// started in the same window.
+    pub recent: UserReportHistoryCounts,
+    /// Reports received per reason; always has every reason, in the enum's order.
+    pub by_reason: Vec<UserReportReasonCount>,
+    /// When the most recent report was received. Null when there are none.
+    pub last_report_at: Option<DateTime<Utc>>,
+    /// Reports since the player's most recent punishment of their own (one applied through a
+    /// linked account doesn't count). Null when they have never been punished.
+    pub since_last_punishment: Option<UserReportsSincePunishment>,
+    /// The players who reported this player the most, most reports first.
+    pub reporters: Vec<UserReportHistoryReporter>,
+    /// How the reports this player filed against others were resolved.
+    pub filed: GameReportUserStats,
+}
+
+fn report_history_id(user_id: SbUserId) -> String {
+    format!("report-history:{}", user_id.0)
+}
+
+fn report_history_reporter_id(reported_user_id: SbUserId, reporter_id: SbUserId) -> String {
+    format!(
+        "report-history-reporter:{}:{}",
+        reported_user_id.0, reporter_id.0
+    )
+}
+
+/// Builds the per-reason list from the (possibly sparse, possibly unordered) grouped rows: one
+/// entry for every reason in declaration order, zero where there are no rows.
+fn fill_reason_counts(rows: &[(GameReportReason, i64)]) -> Vec<UserReportReasonCount> {
+    GameReportReason::ALL
+        .iter()
+        .map(|&reason| UserReportReasonCount {
+            reason,
+            total: rows
+                .iter()
+                .filter(|(r, _)| *r == reason)
+                .map(|(_, total)| total)
+                .sum(),
+        })
+        .collect()
+}
+
+fn since_punishment(
+    punished_at: Option<DateTime<Utc>>,
+    reports: i64,
+) -> Option<UserReportsSincePunishment> {
+    punished_at.map(|punished_at| UserReportsSincePunishment {
+        punished_at,
+        reports,
+    })
+}
+
 #[derive(InputObject)]
 pub struct ReportGameInput {
     pub game_id: Uuid,
@@ -400,6 +541,21 @@ impl GameReportsQuery {
     #[graphql(guard = RequiredPermission::ManageGameReports)]
     async fn game_report(&self, ctx: &Context<'_>, id: Uuid) -> Result<Option<GameReport>> {
         Ok(ctx.data::<GameReportsRepo>()?.load_one(id).await?)
+    }
+
+    /// A player's report history for moderators: what they received (all time and recently, by
+    /// reason, by reporter), how it relates to their latest punishment, and how the reports they
+    /// filed were resolved. Works for any user id; one without reports gets zeros.
+    #[graphql(guard = RequiredPermission::ManageGameReports)]
+    async fn user_report_history(
+        &self,
+        ctx: &Context<'_>,
+        user_id: SbUserId,
+    ) -> Result<UserReportHistory> {
+        Ok(ctx
+            .data::<GameReportsRepo>()?
+            .load_report_history(user_id)
+            .await?)
     }
 
     /// Lists game reports for moderation, newest first. Unresolved-only by default; pass
@@ -896,6 +1052,207 @@ impl GameReportsRepo {
         }
     }
 
+    /// Loads a user's report history in a fixed number of statements on one connection. Every
+    /// statement uses the same `now`, so the windows and the punishment cutoff agree.
+    ///
+    /// `user_bans.start_time` and `games_users.start_time` are `timestamp without time zone`
+    /// holding UTC, so they're converted explicitly before being compared with `now` or with the
+    /// `timestamptz` restriction start times.
+    async fn load_report_history(&self, user_id: SbUserId) -> eyre::Result<UserReportHistory> {
+        let now = Utc::now();
+        let window_start = now - chrono::Duration::days(RECENT_WINDOW_DAYS);
+        let mut conn = self
+            .db
+            .acquire()
+            .await
+            .wrap_err("Failed to acquire a connection")?;
+
+        // The punishment is the player's own (not cascaded from a linked account), already
+        // started, whether or not it was later lifted or expired.
+        let received = sqlx::query!(
+            r#"
+                WITH punishment AS (
+                    SELECT MAX(started_at) AS punished_at
+                    FROM (
+                        SELECT start_time AT TIME ZONE 'UTC' AS started_at
+                        FROM user_bans
+                        WHERE user_id = $1 AND cascaded_from IS NULL
+                            AND start_time <= $2::timestamptz AT TIME ZONE 'UTC'
+                        UNION ALL
+                        SELECT start_time AS started_at
+                        FROM user_restrictions
+                        WHERE user_id = $1 AND cascaded_from IS NULL AND start_time <= $2
+                    ) own
+                )
+                SELECT
+                    (SELECT punished_at FROM punishment) AS "punished_at?: DateTime<Utc>",
+                    MAX(created_at) AS "last_report_at?: DateTime<Utc>",
+                    COUNT(*) FILTER (WHERE created_at > (SELECT punished_at FROM punishment))
+                        AS "since_punishment!",
+                    COUNT(*) AS "total!",
+                    COUNT(*) FILTER (WHERE resolved_at IS NULL) AS "pending!",
+                    COUNT(*) FILTER (WHERE resolution = 'actioned') AS "actioned!",
+                    COUNT(*) FILTER (WHERE resolution = 'dismissed') AS "dismissed!",
+                    COUNT(*) FILTER (WHERE resolution = 'abusive') AS "abusive!",
+                    COUNT(*) FILTER (WHERE resolution = 'duplicate') AS "duplicate!",
+                    COUNT(DISTINCT game_id) AS "games!",
+                    COUNT(DISTINCT reporter_id) AS "reporters!",
+                    COUNT(*) FILTER (WHERE created_at >= $3) AS "recent_total!",
+                    COUNT(*) FILTER (WHERE created_at >= $3 AND resolved_at IS NULL)
+                        AS "recent_pending!",
+                    COUNT(*) FILTER (WHERE created_at >= $3 AND resolution = 'actioned')
+                        AS "recent_actioned!",
+                    COUNT(*) FILTER (WHERE created_at >= $3 AND resolution = 'dismissed')
+                        AS "recent_dismissed!",
+                    COUNT(*) FILTER (WHERE created_at >= $3 AND resolution = 'abusive')
+                        AS "recent_abusive!",
+                    COUNT(*) FILTER (WHERE created_at >= $3 AND resolution = 'duplicate')
+                        AS "recent_duplicate!",
+                    COUNT(DISTINCT game_id) FILTER (WHERE created_at >= $3) AS "recent_games!",
+                    COUNT(DISTINCT reporter_id) FILTER (WHERE created_at >= $3)
+                        AS "recent_reporters!"
+                FROM game_reports
+                WHERE reported_user_id = $1
+            "#,
+            user_id.0,
+            now,
+            window_start,
+        )
+        .fetch_one(&mut *conn)
+        .await
+        .wrap_err("Failed to load received report counts")?;
+
+        let reason_rows = sqlx::query!(
+            r#"
+                SELECT reason, COUNT(*) AS "total!"
+                FROM game_reports
+                WHERE reported_user_id = $1
+                GROUP BY reason
+            "#,
+            user_id.0,
+        )
+        .fetch_all(&mut *conn)
+        .await
+        .wrap_err("Failed to load report counts by reason")?
+        .into_iter()
+        .map(|row| Ok((GameReportReason::from_db(&row.reason)?, row.total)))
+        .collect::<eyre::Result<Vec<_>>>()?;
+
+        let reporters = sqlx::query!(
+            r#"
+                SELECT
+                    reporter_id AS "reporter_id!: SbUserId",
+                    COUNT(*) AS "total!",
+                    COUNT(*) FILTER (WHERE resolved_at IS NULL) AS "pending!",
+                    COUNT(*) FILTER (WHERE resolution = 'actioned') AS "actioned!",
+                    COUNT(*) FILTER (WHERE resolution = 'dismissed') AS "dismissed!",
+                    COUNT(*) FILTER (WHERE resolution = 'abusive') AS "abusive!",
+                    COUNT(*) FILTER (WHERE resolution = 'duplicate') AS "duplicate!",
+                    MAX(created_at) AS "last_report_at!"
+                FROM game_reports
+                WHERE reported_user_id = $1
+                GROUP BY reporter_id
+                ORDER BY COUNT(*) DESC, MAX(created_at) DESC, reporter_id
+                LIMIT $2
+            "#,
+            user_id.0,
+            REPORT_HISTORY_REPORTER_LIMIT,
+        )
+        .fetch_all(&mut *conn)
+        .await
+        .wrap_err("Failed to load top reporters")?
+        .into_iter()
+        .map(|row| UserReportHistoryReporter {
+            id: report_history_reporter_id(user_id, row.reporter_id),
+            reporter_id: row.reporter_id,
+            total: row.total,
+            pending: row.pending,
+            actioned: row.actioned,
+            dismissed: row.dismissed,
+            abusive: row.abusive,
+            duplicate: row.duplicate,
+            last_report_at: row.last_report_at,
+        })
+        .collect();
+
+        let filed = sqlx::query!(
+            r#"
+                SELECT
+                    COUNT(*) AS "total!",
+                    COUNT(*) FILTER (WHERE resolution = 'actioned') AS "actioned!",
+                    COUNT(*) FILTER (WHERE resolution = 'dismissed') AS "dismissed!",
+                    COUNT(*) FILTER (WHERE resolution = 'abusive') AS "abusive!",
+                    COUNT(*) FILTER (WHERE resolution = 'duplicate') AS "duplicate!",
+                    COUNT(*) FILTER (WHERE resolved_at IS NULL) AS "pending!"
+                FROM game_reports
+                WHERE reporter_id = $1
+            "#,
+            user_id.0,
+        )
+        .fetch_one(&mut *conn)
+        .await
+        .wrap_err("Failed to load filed report counts")?;
+
+        let played = sqlx::query!(
+            r#"
+                SELECT
+                    COUNT(*) AS "all_time!",
+                    COUNT(*) FILTER (WHERE start_time >= $2::timestamptz AT TIME ZONE 'UTC')
+                        AS "recent!"
+                FROM games_users
+                WHERE user_id = $1
+            "#,
+            user_id.0,
+            window_start,
+        )
+        .fetch_one(&mut *conn)
+        .await
+        .wrap_err("Failed to count games played")?;
+
+        Ok(UserReportHistory {
+            id: report_history_id(user_id),
+            user_id,
+            recent_days: RECENT_WINDOW_DAYS,
+            all_time: UserReportHistoryCounts {
+                total: received.total,
+                pending: received.pending,
+                actioned: received.actioned,
+                dismissed: received.dismissed,
+                abusive: received.abusive,
+                duplicate: received.duplicate,
+                games: received.games,
+                reporters: received.reporters,
+                games_played: played.all_time,
+            },
+            recent: UserReportHistoryCounts {
+                total: received.recent_total,
+                pending: received.recent_pending,
+                actioned: received.recent_actioned,
+                dismissed: received.recent_dismissed,
+                abusive: received.recent_abusive,
+                duplicate: received.recent_duplicate,
+                games: received.recent_games,
+                reporters: received.recent_reporters,
+                games_played: played.recent,
+            },
+            by_reason: fill_reason_counts(&reason_rows),
+            last_report_at: received.last_report_at,
+            since_last_punishment: since_punishment(
+                received.punished_at,
+                received.since_punishment,
+            ),
+            reporters,
+            filed: GameReportUserStats {
+                total: filed.total,
+                actioned: filed.actioned,
+                dismissed: filed.dismissed,
+                abusive: filed.abusive,
+                duplicate: filed.duplicate,
+                pending: filed.pending,
+            },
+        })
+    }
+
     async fn load_one(&self, id: Uuid) -> eyre::Result<Option<GameReport>> {
         let row = sqlx::query_as!(
             DbGameReport,
@@ -1193,7 +1550,13 @@ impl Loader<SbUserId> for GameReportStatsLoader {
 mod tests {
     use sqlx::{Postgres, QueryBuilder};
 
-    use super::{GameReportReason, GameReportResolution, ReportListFilter, push_filter_conditions};
+    use chrono::{TimeZone, Utc};
+
+    use super::{
+        GameReportReason, GameReportResolution, ReportListFilter, UserReportReasonCount,
+        fill_reason_counts, push_filter_conditions, report_history_id, report_history_reporter_id,
+        since_punishment,
+    };
     use crate::users::SbUserId;
 
     fn conditions(filter: ReportListFilter) -> String {
@@ -1293,6 +1656,62 @@ mod tests {
             conditions(filter),
             "WHERE true AND reported_user_id = $1 AND reporter_id = $2 AND reason = $3 \
              AND resolution = $4"
+        );
+    }
+
+    #[test]
+    fn reason_counts_are_zero_filled_in_declaration_order() {
+        let counts = fill_reason_counts(&[
+            (GameReportReason::Other, 2),
+            (GameReportReason::Cheating, 7),
+        ]);
+        let expected: Vec<_> = [
+            (GameReportReason::Cheating, 7),
+            (GameReportReason::Abandoning, 0),
+            (GameReportReason::Griefing, 0),
+            (GameReportReason::AbusiveChat, 0),
+            (GameReportReason::Other, 2),
+        ]
+        .into_iter()
+        .map(|(reason, total)| UserReportReasonCount { reason, total })
+        .collect();
+        assert_eq!(counts, expected);
+    }
+
+    #[test]
+    fn reason_counts_for_no_rows_are_all_zero() {
+        let counts = fill_reason_counts(&[]);
+        assert_eq!(counts.len(), GameReportReason::ALL.len());
+        assert!(counts.iter().all(|c| c.total == 0));
+    }
+
+    #[test]
+    fn reason_list_has_distinct_reasons() {
+        let mut db_names: Vec<_> = GameReportReason::ALL.iter().map(|r| r.to_db()).collect();
+        db_names.sort_unstable();
+        db_names.dedup();
+        assert_eq!(db_names.len(), GameReportReason::ALL.len());
+    }
+
+    #[test]
+    fn since_punishment_is_absent_without_a_punishment() {
+        assert_eq!(since_punishment(None, 4), None);
+    }
+
+    #[test]
+    fn since_punishment_carries_time_and_count() {
+        let at = Utc.with_ymd_and_hms(2026, 1, 2, 3, 4, 5).unwrap();
+        let result = since_punishment(Some(at), 3).unwrap();
+        assert_eq!(result.punished_at, at);
+        assert_eq!(result.reports, 3);
+    }
+
+    #[test]
+    fn history_ids_are_namespaced() {
+        assert_eq!(report_history_id(SbUserId(12)), "report-history:12");
+        assert_eq!(
+            report_history_reporter_id(SbUserId(12), SbUserId(34)),
+            "report-history-reporter:12:34"
         );
     }
 }

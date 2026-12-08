@@ -1,0 +1,151 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                WITH punishment AS (\n                    SELECT MAX(started_at) AS punished_at\n                    FROM (\n                        SELECT start_time AT TIME ZONE 'UTC' AS started_at\n                        FROM user_bans\n                        WHERE user_id = $1 AND cascaded_from IS NULL\n                            AND start_time <= $2::timestamptz AT TIME ZONE 'UTC'\n                        UNION ALL\n                        SELECT start_time AS started_at\n                        FROM user_restrictions\n                        WHERE user_id = $1 AND cascaded_from IS NULL AND start_time <= $2\n                    ) own\n                )\n                SELECT\n                    (SELECT punished_at FROM punishment) AS \"punished_at?: DateTime<Utc>\",\n                    MAX(created_at) AS \"last_report_at?: DateTime<Utc>\",\n                    COUNT(*) FILTER (WHERE created_at > (SELECT punished_at FROM punishment))\n                        AS \"since_punishment!\",\n                    COUNT(*) AS \"total!\",\n                    COUNT(*) FILTER (WHERE resolved_at IS NULL) AS \"pending!\",\n                    COUNT(*) FILTER (WHERE resolution = 'actioned') AS \"actioned!\",\n                    COUNT(*) FILTER (WHERE resolution = 'dismissed') AS \"dismissed!\",\n                    COUNT(*) FILTER (WHERE resolution = 'abusive') AS \"abusive!\",\n                    COUNT(*) FILTER (WHERE resolution = 'duplicate') AS \"duplicate!\",\n                    COUNT(DISTINCT game_id) AS \"games!\",\n                    COUNT(DISTINCT reporter_id) AS \"reporters!\",\n                    COUNT(*) FILTER (WHERE created_at >= $3) AS \"recent_total!\",\n                    COUNT(*) FILTER (WHERE created_at >= $3 AND resolved_at IS NULL)\n                        AS \"recent_pending!\",\n                    COUNT(*) FILTER (WHERE created_at >= $3 AND resolution = 'actioned')\n                        AS \"recent_actioned!\",\n                    COUNT(*) FILTER (WHERE created_at >= $3 AND resolution = 'dismissed')\n                        AS \"recent_dismissed!\",\n                    COUNT(*) FILTER (WHERE created_at >= $3 AND resolution = 'abusive')\n                        AS \"recent_abusive!\",\n                    COUNT(*) FILTER (WHERE created_at >= $3 AND resolution = 'duplicate')\n                        AS \"recent_duplicate!\",\n                    COUNT(DISTINCT game_id) FILTER (WHERE created_at >= $3) AS \"recent_games!\",\n                    COUNT(DISTINCT reporter_id) FILTER (WHERE created_at >= $3)\n                        AS \"recent_reporters!\"\n                FROM game_reports\n                WHERE reported_user_id = $1\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "punished_at?: DateTime<Utc>",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "last_report_at?: DateTime<Utc>",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "since_punishment!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "pending!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "actioned!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "dismissed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "abusive!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "duplicate!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "games!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "reporters!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 11,
+        "name": "recent_total!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 12,
+        "name": "recent_pending!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 13,
+        "name": "recent_actioned!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 14,
+        "name": "recent_dismissed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 15,
+        "name": "recent_abusive!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 16,
+        "name": "recent_duplicate!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 17,
+        "name": "recent_games!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 18,
+        "name": "recent_reporters!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "3385ce181df9eb1acf41cfc9ea717f5d572e3d894abc4d5814600b00c101ab14"
+}

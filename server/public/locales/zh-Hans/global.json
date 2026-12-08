@@ -3652,6 +3652,9 @@
       "punishments": {
         "title": "惩罚"
       },
+      "reports": {
+        "title": "举报"
+      },
       "staffActions": {
         "title": "管理操作"
       }

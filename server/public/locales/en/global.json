@@ -3714,6 +3714,9 @@
       "punishments": {
         "title": "Punishments"
       },
+      "reports": {
+        "title": "Reports"
+      },
       "staffActions": {
         "title": "Staff actions"
       }

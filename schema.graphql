@@ -918,6 +918,12 @@ type Query {
 	"""
 	gameReport(id: UUID!): GameReport
 	"""
+	A player's report history for moderators: what they received (all time and recently, by
+	reason, by reporter), how it relates to their latest punishment, and how the reports they
+	filed were resolved. Works for any user id; one without reports gets zeros.
+	"""
+	userReportHistory(userId: SbUserId!): UserReportHistory!
+	"""
 	Lists game reports for moderation, newest first. Unresolved-only by default; pass
 	`includeResolved` to see everything. `reportedUserId`, `reporterId`, `reason` and
 	`resolution` narrow the list and combine with AND. A `resolution` filter returns only
@@ -1314,6 +1320,158 @@ type UserRankedMode {
 	rating would reveal it.
 	"""
 	delta: Float
+}
+
+"""
+A moderator's overview of the reports a player has received and filed.
+"""
+type UserReportHistory {
+	"""
+	Unique across entity kinds so clients can cache it.
+	"""
+	id: String!
+	userId: SbUserId!
+	"""
+	The length of the `recent` window, in days.
+	"""
+	recentDays: Int!
+	"""
+	Reports received over the player's whole history.
+	"""
+	allTime: UserReportHistoryCounts!
+	"""
+	Reports received within the last `recentDays` days. Games played counts the games that
+	started in the same window.
+	"""
+	recent: UserReportHistoryCounts!
+	"""
+	Reports received per reason; always has every reason, in the enum's order.
+	"""
+	byReason: [UserReportReasonCount!]!
+	"""
+	When the most recent report was received. Null when there are none.
+	"""
+	lastReportAt: DateTime
+	"""
+	Reports since the player's most recent punishment of their own (one applied through a
+	linked account doesn't count). Null when they have never been punished.
+	"""
+	sinceLastPunishment: UserReportsSincePunishment
+	"""
+	The players who reported this player the most, most reports first.
+	"""
+	reporters: [UserReportHistoryReporter!]!
+	"""
+	How the reports this player filed against others were resolved.
+	"""
+	filed: GameReportUserStats!
+}
+
+"""
+How the reports a user received (or, for the all-time/recent split, a subset of them) were
+resolved, plus how widely they were spread.
+"""
+type UserReportHistoryCounts {
+	"""
+	Reports received.
+	"""
+	total: Int!
+	"""
+	Reports that are not resolved yet.
+	"""
+	pending: Int!
+	"""
+	Reports resolved as actioned.
+	"""
+	actioned: Int!
+	"""
+	Reports resolved as dismissed.
+	"""
+	dismissed: Int!
+	"""
+	Reports resolved as abusive.
+	"""
+	abusive: Int!
+	"""
+	Reports resolved as duplicates.
+	"""
+	duplicate: Int!
+	"""
+	How many distinct games the reports are about.
+	"""
+	games: Int!
+	"""
+	How many distinct players filed the reports.
+	"""
+	reporters: Int!
+	"""
+	How many games the user played in the same period.
+	"""
+	gamesPlayed: Int!
+}
+
+"""
+The reports one player filed against the user in the history.
+"""
+type UserReportHistoryReporter {
+	"""
+	Unique across entity kinds so clients can cache it.
+	"""
+	id: String!
+	reporterId: SbUserId!
+	"""
+	Reports this player filed against the user.
+	"""
+	total: Int!
+	"""
+	Those reports that are not resolved yet.
+	"""
+	pending: Int!
+	"""
+	Those reports resolved as actioned.
+	"""
+	actioned: Int!
+	"""
+	Those reports resolved as dismissed.
+	"""
+	dismissed: Int!
+	"""
+	Those reports resolved as abusive.
+	"""
+	abusive: Int!
+	"""
+	Those reports resolved as duplicates.
+	"""
+	duplicate: Int!
+	"""
+	When this player last reported the user.
+	"""
+	lastReportAt: DateTime!
+}
+
+"""
+How many reports a user received for one reason.
+"""
+type UserReportReasonCount {
+	reason: GameReportReason!
+	"""
+	Reports received for this reason.
+	"""
+	total: Int!
+}
+
+"""
+The reports a user received since the start of their most recent punishment.
+"""
+type UserReportsSincePunishment {
+	"""
+	When the user's most recent punishment started.
+	"""
+	punishedAt: DateTime!
+	"""
+	Reports received after `punishedAt`.
+	"""
+	reports: Int!
 }
 
 """
