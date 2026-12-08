@@ -1,4 +1,5 @@
 import { MatchmakingBanReason } from './matchmaking'
+import { BanReasonKind } from './users/ban-reasons'
 import { RestrictionKind, RestrictionReason } from './users/restrictions'
 import { SbUser } from './users/sb-user'
 import { SbUserId } from './users/sb-user-id'
@@ -30,7 +31,12 @@ export interface BanModerationAction extends BaseModerationAction {
   kind: ModerationActionKind.Ban
   endTime: number
   bannedBy?: SbUserId
+  /** The text shown to the banned player as the reason, if any. */
   reason?: string
+  /** The preset the ban was given for. Absent for bans given a free-text reason (or none). */
+  reasonKind?: BanReasonKind
+  /** Admin-only notes about the ban (never shown to the user). */
+  adminNotes?: string
   source: BanSource
   /** The target of the ban that caused this one, when this account was banned as a linked one. */
   cascadedFrom?: SbUserId

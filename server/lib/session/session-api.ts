@@ -18,7 +18,7 @@ import {
 } from '../../../common/users/client-proof'
 import { SelfUser, toSelfUserJson } from '../../../common/users/sb-user'
 import { ClientSessionInfo, SessionClientClass } from '../../../common/users/session'
-import { UserErrorCode } from '../../../common/users/user-network'
+import { AccountBannedErrorData, UserErrorCode } from '../../../common/users/user-network'
 import { makeErrorConverterMiddleware } from '../errors/coded-error'
 import { asHttpError } from '../errors/error-with-payload'
 import { httpApi, httpBeforeAll } from '../http/http-api'
@@ -226,8 +226,9 @@ export class SessionApi {
       throw new UserApiError(UserErrorCode.AccountBanned, 'This account has been banned', {
         data: {
           reason: banEntry?.reason,
+          reasonKind: banEntry?.reasonKind,
           expiration: Number(banEntry?.endTime),
-        },
+        } satisfies AccountBannedErrorData,
       })
     } else if (await this.userIdentifierManager.banUserIfNeeded(user.id)) {
       // NOTE(tec27): We make sure to do this check *after* checking the account ban only, otherwise
@@ -238,8 +239,9 @@ export class SessionApi {
       throw new UserApiError(UserErrorCode.AccountBanned, 'This account has been banned', {
         data: {
           reason: banEntry?.reason,
+          reasonKind: banEntry?.reasonKind,
           expiration: Number(banEntry?.endTime),
-        },
+        } satisfies AccountBannedErrorData,
       })
     }
 

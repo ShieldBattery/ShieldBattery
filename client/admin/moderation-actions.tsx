@@ -5,6 +5,7 @@ import { ReadonlyDeep } from 'type-fest'
 import { useRoute, useSearch } from 'wouter'
 import { ModerationAction, ModerationActionKind } from '../../common/moderation-actions'
 import { urlPath } from '../../common/urls'
+import { banReasonToStaffLabel } from '../../common/users/ban-reasons'
 import {
   ALL_RESTRICTION_KINDS,
   RestrictionKind,
@@ -151,6 +152,13 @@ const ActionLabel = styled.span`
 const SecondaryText = styled.span`
   ${bodySmall};
   color: var(--theme-on-surface-variant);
+`
+
+/** Admin notes under a reason, which can be long runs without spaces. */
+const NotesText = styled(SecondaryText)`
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  user-select: text;
 `
 
 const StatusText = styled.span<{ $active: boolean }>`
@@ -968,7 +976,15 @@ function SourceCell({
 function ReasonCell({ action }: { action: ReadonlyDeep<ModerationAction> }) {
   const { t } = useTranslation()
   switch (action.kind) {
-    case ModerationActionKind.Ban:
+    case ModerationActionKind.Ban: {
+      const reason = banReasonToStaffLabel(action, t)
+      return (
+        <CellStack>
+          {reason ? <ReasonText>{reason}</ReasonText> : null}
+          {action.adminNotes ? <NotesText>{action.adminNotes}</NotesText> : null}
+        </CellStack>
+      )
+    }
     case ModerationActionKind.Unban:
     case ModerationActionKind.RestrictionLift:
       return action.reason ? <ReasonText>{action.reason}</ReasonText> : null
@@ -978,7 +994,7 @@ function ReasonCell({ action }: { action: ReadonlyDeep<ModerationAction> }) {
           {action.reason ? (
             <ReasonText>{restrictionReasonToLabel(action.reason, t)}</ReasonText>
           ) : null}
-          {action.adminNotes ? <SecondaryText>{action.adminNotes}</SecondaryText> : null}
+          {action.adminNotes ? <NotesText>{action.adminNotes}</NotesText> : null}
         </CellStack>
       )
     case ModerationActionKind.MatchmakingBan:

@@ -301,7 +301,15 @@ export function adminGetUserBanHistory(
 }
 
 export function adminBanUser(
-  { userId, endTime, reason, gameId, gameReportId }: { userId: SbUserId } & AdminBanUserRequest,
+  {
+    userId,
+    endTime,
+    reasonKind,
+    reason,
+    adminNotes,
+    gameId,
+    gameReportId,
+  }: { userId: SbUserId } & AdminBanUserRequest,
   spec: RequestHandlingSpec<AdminBanUserResponse>,
 ): ThunkAction {
   return abortableThunk(spec, async dispatch => {
@@ -309,7 +317,9 @@ export function adminBanUser(
       method: 'POST',
       body: encodeBodyAsParams<AdminBanUserRequest>({
         endTime,
+        reasonKind,
         reason,
+        adminNotes,
         ...(gameId ? { gameId } : {}),
         ...(gameReportId ? { gameReportId } : {}),
       }),

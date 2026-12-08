@@ -3844,6 +3844,14 @@
       "online": "В сети",
       "pickerLabel": "Статус"
     },
+    "bans": {
+      "reason": {
+        "abusiveBehavior": "Оскорбительное поведение",
+        "banEvasion": "Обход блокировки",
+        "clientIntegrity": "Нарушение целостности клиента",
+        "inappropriateNameOrAvatar": "Неприемлемое имя или аватар"
+      }
+    },
     "card": {
       "divisionUnknown": "Дивизион неизвестен",
       "gameCount_one": "{{total}} игра",

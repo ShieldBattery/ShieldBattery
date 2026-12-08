@@ -3658,6 +3658,14 @@
       "online": "在线",
       "pickerLabel": "在线状态"
     },
+    "bans": {
+      "reason": {
+        "abusiveBehavior": "辱骂行为",
+        "banEvasion": "规避封禁",
+        "clientIntegrity": "客户端完整性违规",
+        "inappropriateNameOrAvatar": "不当名字或头像"
+      }
+    },
     "card": {
       "divisionUnknown": "分级未知",
       "gameCount_other": "{{total}} 场",

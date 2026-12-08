@@ -13,6 +13,7 @@ import { MapInfoJson } from '../maps'
 import { MatchmakingSeasonJson, MatchmakingType, SeasonId } from '../matchmaking'
 import { SbPolicyType } from '../policies/policy-type'
 import type { SbPermissions } from '../typeshare'
+import { BanReasonKind } from './ban-reasons'
 import { RestrictionKind, RestrictionReason } from './restrictions'
 import { SbUser, SelfUserJson } from './sb-user'
 import { SbUserId } from './sb-user-id'
@@ -70,6 +71,16 @@ export enum UserErrorCode {
   UnsupportedMachine = 'unsupportedMachine',
   InappropriateImage = 'inappropriateImage',
   AvatarUploadRestricted = 'avatarUploadRestricted',
+}
+
+/** The data included alongside an `AccountBanned` error when logging in to a banned account. */
+export interface AccountBannedErrorData {
+  /** The text the ban gives the player as its reason, if any. */
+  reason?: string
+  /** The preset the ban was given for, if any. Can be a kind this client doesn't know about. */
+  reasonKind?: BanReasonKind
+  /** When the ban ends, in ms since the epoch. */
+  expiration: number
 }
 
 /** Information returned for /users/:id/profile, intended to be able to fill out a profile page. */
@@ -218,7 +229,12 @@ export interface BanHistoryEntry {
   bannedBy?: SbUserId
   startTime: Date
   endTime: Date
+  /** The text shown to the banned player as the reason, if any. */
   reason?: string
+  /** The preset the ban was given for. Absent for bans given a free-text reason (or none). */
+  reasonKind?: BanReasonKind
+  /** Admin-only notes about the ban (never shown to the user). */
+  adminNotes?: string
   source: BanSource
   cascadedFrom?: SbUserId
   /** The game the moderator was looking at when taking this action, if any. */
@@ -240,6 +256,8 @@ export function toBanHistoryEntryJson(entry: BanHistoryEntry) {
     startTime: Number(entry.startTime),
     endTime: Number(entry.endTime),
     reason: entry.reason,
+    reasonKind: entry.reasonKind,
+    adminNotes: entry.adminNotes,
     source: entry.source,
     cascadedFrom: entry.cascadedFrom,
     gameId: entry.gameId,
@@ -258,7 +276,18 @@ export interface AdminGetBansResponse {
 
 export interface AdminBanUserRequest {
   endTime: number
+  /**
+   * The preset the ban is given for, one of `ADMIN_BAN_REASON_KINDS`. When it is anything other
+   * than `Other`, the preset's label is shown to the player and `reason` must not be set.
+   */
+  reasonKind?: BanReasonKind
+  /**
+   * Text shown to the banned player as the reason. Only allowed with no `reasonKind` (a free-text
+   * reason) or with `Other`.
+   */
   reason?: string
+  /** Admin-only notes about the ban (never shown to the user). */
+  adminNotes?: string
   /** The game the moderator was looking at when taking this action, if any. */
   gameId?: string
   /** The game report the moderator was looking at when taking this action, if any. */

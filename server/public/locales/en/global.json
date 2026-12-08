@@ -3720,6 +3720,14 @@
       "online": "Online",
       "pickerLabel": "Availability"
     },
+    "bans": {
+      "reason": {
+        "abusiveBehavior": "Abusive behavior",
+        "banEvasion": "Ban evasion",
+        "clientIntegrity": "Client integrity violation",
+        "inappropriateNameOrAvatar": "Inappropriate name or avatar"
+      }
+    },
     "card": {
       "divisionUnknown": "Division unknown",
       "gameCount_one": "{{total}} game",

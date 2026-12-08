@@ -3782,6 +3782,14 @@
       "online": "Conectado",
       "pickerLabel": "Disponibilidad"
     },
+    "bans": {
+      "reason": {
+        "abusiveBehavior": "Conducta abusiva",
+        "banEvasion": "Evasión de baneo",
+        "clientIntegrity": "Violación de la integridad del cliente",
+        "inappropriateNameOrAvatar": "Nombre o avatar inapropiado"
+      }
+    },
     "card": {
       "divisionUnknown": "División desconocida",
       "gameCount_one": "{{total}} partida",

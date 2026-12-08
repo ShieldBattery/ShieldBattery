@@ -1,7 +1,9 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 import { asMockedFunction } from '../../../common/testing/mocks'
+import { BanReasonKind } from '../../../common/users/ban-reasons'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
-import { UserErrorCode } from '../../../common/users/user-network'
+import { BanSource, UserErrorCode } from '../../../common/users/user-network'
+import { isUserBanned, retrieveBanHistory } from '../users/ban-models'
 import { clientAttestationFailed } from '../users/client-attestation'
 import { authorizeDevelopmentClients } from '../users/development-clients'
 import { LoginAttestationService } from '../users/login-attestation-service'
@@ -146,4 +148,32 @@ test('browsers cannot claim to be development builds', async () => {
   ctx = createCtx('https://shieldbattery.net', { clientIds: [], developmentClient: true })
   await expect(api.startNewSession(ctx)).rejects.toMatchObject({ status: 400 })
   expect(attemptLogin).not.toHaveBeenCalled()
+})
+
+test("banned logins get the ban's reason and preset but never its admin notes", async () => {
+  const endTime = new Date('9001-01-01T00:00:00.000Z')
+  asMockedFunction(isUserBanned).mockResolvedValueOnce(true)
+  asMockedFunction(retrieveBanHistory).mockResolvedValueOnce([
+    {
+      id: 'ban-id',
+      userId,
+      startTime: new Date(),
+      endTime,
+      reason: 'Cheating or exploiting',
+      reasonKind: BanReasonKind.Cheating,
+      adminNotes: 'Confirmed with replays',
+      source: BanSource.Admin,
+    },
+  ])
+  ctx = createCtx('https://shieldbattery.net', { clientIds: [] })
+
+  const err = await api.startNewSession(ctx).catch(e => e)
+
+  expect(err).toMatchObject({ code: UserErrorCode.AccountBanned })
+  expect(err.data).toEqual({
+    reason: 'Cheating or exploiting',
+    reasonKind: BanReasonKind.Cheating,
+    expiration: Number(endTime),
+  })
+  expect(ctx.beginSession).not.toHaveBeenCalled()
 })

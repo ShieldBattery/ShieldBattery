@@ -1,5 +1,6 @@
 import { Trans, useTranslation } from 'react-i18next'
 import styled from 'styled-components'
+import { banReasonForPlayer } from '../../common/users/ban-reasons'
 import { UserErrorCode } from '../../common/users/user-network'
 import { DownloadLink } from '../download/download-link'
 import { longTimestamp } from '../i18n/date-formats'
@@ -74,9 +75,9 @@ function UserError({ error }: { error: FetchError }) {
         </span>
       )
     case UserErrorCode.AccountBanned: {
-      const banReason = error.body
-        ? (error.body as any).reason
-        : t('auth.userErrorDisplay.banWithoutReason', 'No reason specified')
+      const banReason =
+        banReasonForPlayer(error.body, t) ??
+        t('auth.userErrorDisplay.banWithoutReason', 'No reason specified')
       return (
         <div data-testid='user-banned-text'>
           <Trans t={t} i18nKey='auth.userErrorDisplay.accountBanned'>

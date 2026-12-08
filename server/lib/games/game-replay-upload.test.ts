@@ -3,6 +3,7 @@ import { Result } from 'typescript-result'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import createDeferred from '../../../common/async/deferred'
 import { GameResultErrorCode } from '../../../common/games/results'
+import { BanReasonKind } from '../../../common/users/ban-reasons'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import { BanSource } from '../../../common/users/user-network'
 import { ParsedReplay } from '../../workers/replays/messages'
@@ -157,6 +158,7 @@ describe('GameApi#submitGameReplay', () => {
       targetId: USER_ID,
       endTime: new Date('9001-01-01T00:00:00.000Z'),
       reason: 'Client integrity violation',
+      reasonKind: BanReasonKind.ClientIntegrity,
       source: BanSource.ClientIntegrity,
       gameId: GAME_ID,
     })

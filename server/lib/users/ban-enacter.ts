@@ -1,5 +1,6 @@
 import httpErrors from 'http-errors'
 import { injectable } from 'tsyringe'
+import { BanReasonKind } from '../../../common/users/ban-reasons'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import { BanSource } from '../../../common/users/user-network'
 import { DbClient } from '../db'
@@ -67,6 +68,8 @@ export class BanEnacter {
     bannedBy,
     endTime,
     reason,
+    reasonKind,
+    adminNotes,
     source,
     gameId,
     gameReportId,
@@ -74,7 +77,12 @@ export class BanEnacter {
     targetId: SbUserId
     bannedBy?: SbUserId
     endTime: Date
+    /** The text shown to the banned player as the reason, if any. */
     reason?: string
+    /** The preset the ban is given for. Absent for a free-text reason (or none). */
+    reasonKind?: BanReasonKind
+    /** Admin-only notes about the ban (never shown to the user). */
+    adminNotes?: string
     source: BanSource
     /** Unverified; dropped unless it names an existing game. */
     gameId?: unknown
@@ -99,6 +107,8 @@ export class BanEnacter {
           bannedBy,
           endTime,
           reason,
+          reasonKind,
+          adminNotes,
           source,
           gameId: origin.gameId,
           gameReportId: origin.gameReportId,
@@ -217,6 +227,9 @@ export class BanEnacter {
           target: request.targetId,
           endTime: request.endTime,
           reason: request.reason,
+          // Like `source`, the preset follows from the kind of request: identifier checks only ban
+          // for evasion, and other requests carry their own free-text reason.
+          reasonKind: checkIdentifiers ? BanReasonKind.BanEvasion : BanReasonKind.Other,
           source: checkIdentifiers ? BanSource.BanEvasion : BanSource.Automated,
           gameId: storedGameId,
         },

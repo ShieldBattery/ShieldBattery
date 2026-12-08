@@ -3658,6 +3658,14 @@
       "online": "온라인",
       "pickerLabel": "상태"
     },
+    "bans": {
+      "reason": {
+        "abusiveBehavior": "욕설 및 비매너 행위",
+        "banEvasion": "정지 회피",
+        "clientIntegrity": "클라이언트 무결성 위반",
+        "inappropriateNameOrAvatar": "부적절한 닉네임 또는 아바타"
+      }
+    },
     "card": {
       "divisionUnknown": "디비전 알 수 없음",
       "gameCount_other": "{{total}}전",

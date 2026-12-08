@@ -38,6 +38,11 @@ import { RULES_VERSION } from '../../../common/policies/versions'
 import { CheckAllowedNameResponse } from '../../../common/typeshare'
 import { urlPath } from '../../../common/urls'
 import {
+  ADMIN_BAN_REASON_KINDS,
+  BAN_REASON_KIND_ENGLISH_LABELS,
+  BanReasonKind,
+} from '../../../common/users/ban-reasons'
+import {
   ClientProof,
   SignupChallengeResponse,
   SignupFields,
@@ -1431,7 +1436,16 @@ export class AdminUserApi {
       }),
       body: Joi.object<AdminBanUserRequest>({
         endTime: Joi.date().timestamp().min(Date.now()).required(),
-        reason: Joi.string(),
+        reasonKind: Joi.string().valid(...ADMIN_BAN_REASON_KINDS),
+        // A preset other than `Other` is shown to the player as its own label, so it can't also
+        // carry free text. Without a preset, the text is a free-text reason.
+        reason: Joi.string()
+          .max(500)
+          .when('reasonKind', {
+            is: Joi.exist().invalid(BanReasonKind.Other),
+            then: Joi.forbidden(),
+          }),
+        adminNotes: Joi.string().max(500),
         // Origin references are best effort, so malformed values are dropped rather than rejected.
         gameId: Joi.any(),
         gameReportId: Joi.any(),
@@ -1447,12 +1461,21 @@ export class AdminUserApi {
       throw new UserApiError(UserErrorCode.NotFound, 'user not found')
     }
 
+    // The player is shown the preset's label. Storing its English text as well keeps the reason
+    // readable for clients that don't know the preset.
+    const reason =
+      body.reasonKind !== undefined && body.reasonKind !== BanReasonKind.Other
+        ? BAN_REASON_KIND_ENGLISH_LABELS[body.reasonKind]
+        : body.reason
+
     const [ban, bannedBy] = await Promise.all([
       this.banEnacter.enactBan({
         targetId: user.id,
         bannedBy: ctx.session!.user.id,
         endTime: new Date(body.endTime),
-        reason: body.reason,
+        reason,
+        reasonKind: body.reasonKind,
+        adminNotes: body.adminNotes,
         source: BanSource.Admin,
         gameId: body.gameId,
         gameReportId: body.gameReportId,
