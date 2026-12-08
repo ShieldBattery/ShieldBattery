@@ -211,3 +211,42 @@ export async function lockActiveBanUsers(
   `)
   return [...new Set(result.rows.map(row => row.user_id))]
 }
+
+/** Returns the ban with the given ID, if there is one. */
+export async function getBanById(id: string, client: DbClient): Promise<UserBanRow | undefined> {
+  const result = await client.query<DbUserBanRow>(sql`
+    SELECT * FROM user_bans WHERE id = ${id}::uuid
+  `)
+  return result.rows.length ? toUserBanRow(result.rows[0]) : undefined
+}
+
+/** Returns when each of the given users' bans (lifted or not) started. */
+export async function getBanStartTimes(
+  users: ReadonlyArray<SbUserId>,
+  client: DbClient,
+): Promise<Array<{ userId: SbUserId; startTime: Date }>> {
+  const result = await client.query<{ user_id: SbUserId; start_time: Date }>(sql`
+    SELECT user_id, start_time FROM user_bans WHERE user_id = ANY(${users}::int4[])
+  `)
+  return result.rows.map(row => ({ userId: row.user_id, startTime: row.start_time }))
+}
+
+/**
+ * Returns the users banned by the same `banUsers` call as the ban `banId`, other than that ban's own
+ * user. `origin` is the target of that call: every ban it created has the same start time and is
+ * either the target's own or cascaded from the target.
+ */
+export async function getBanUsersFromSameAction(
+  { banId, origin }: { banId: string; origin: SbUserId },
+  client: DbClient,
+): Promise<SbUserId[]> {
+  const result = await client.query<{ user_id: SbUserId }>(sql`
+    SELECT user_id
+    FROM user_bans
+    WHERE start_time = (SELECT start_time FROM user_bans WHERE id = ${banId}::uuid)
+      AND (user_id = ${origin} OR cascaded_from = ${origin})
+      AND id <> ${banId}::uuid
+    ORDER BY user_id
+  `)
+  return result.rows.map(row => row.user_id)
+}

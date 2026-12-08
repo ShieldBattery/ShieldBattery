@@ -1,9 +1,10 @@
 import { ReactNode, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import styled from 'styled-components'
+import styled, { css } from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
 import { useRoute, useSearch } from 'wouter'
 import { ModerationAction, ModerationActionKind } from '../../common/moderation-actions'
+import { PunishmentContextKind } from '../../common/punishment-context'
 import { urlPath } from '../../common/urls'
 import { banReasonToStaffLabel } from '../../common/users/ban-reasons'
 import {
@@ -16,7 +17,7 @@ import { ALL_BAN_SOURCES, BanSource, banSourceToLabel } from '../../common/users
 import { NarrowDuration } from '../i18n/date-formats'
 import { dateTimeFormat, useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
-import { FilledButton, IconButton, TextButton } from '../material/button'
+import { FilledButton, IconButton } from '../material/button'
 import { FilterChip } from '../material/filter-chip'
 import { SelectableMenuItem } from '../material/menu/selectable-item'
 import { TabItem, Tabs } from '../material/tabs'
@@ -36,6 +37,13 @@ import {
   titleLarge,
 } from '../styles/typography'
 import { adminGetModerationActions } from '../users/action-creators'
+import {
+  openPunishmentRowBackground,
+  PunishmentContextPanel,
+  punishmentContextSurface,
+  PunishmentContextToggle,
+} from '../users/admin/punishment-context'
+import { linkedAccountsSummary } from '../users/admin/punishment-context-format'
 import {
   formatPunishmentLength,
   isPermanentEndTime,
@@ -105,7 +113,7 @@ const ActionsTable = styled.div`
   display: grid;
   grid-template-columns:
     minmax(64px, auto) minmax(160px, auto) minmax(144px, auto) minmax(144px, auto)
-    minmax(160px, 1fr);
+    minmax(160px, 1fr) min-content;
   align-items: stretch;
   border-radius: 4px;
 `
@@ -120,19 +128,32 @@ const TableHeader = styled.div`
   }
 `
 
-const TableRow = styled.div<{ $child?: boolean }>`
+const TableRow = styled.div<{ $open?: boolean }>`
   ${bodyMedium};
   display: contents;
 
   > div {
-    padding: ${props => (props.$child ? '4px 8px' : '12px 8px')};
-    border-top: ${props => (props.$child ? 'none' : '1px solid var(--theme-outline-variant)')};
+    padding: 12px 8px;
+    border-top: 1px solid var(--theme-outline-variant);
     min-width: 0;
-  }
 
-  > div:first-child {
-    padding-left: ${props => (props.$child ? '24px' : '8px')};
+    ${props =>
+      props.$open
+        ? css`
+            background-color: ${openPunishmentRowBackground};
+          `
+        : ''}
   }
+`
+
+/** The context panel of an open row, spanning every column of the table under the row. */
+const ContextPanelRow = styled.div<{ $last: boolean }>`
+  ${punishmentContextSurface};
+  grid-column: 1 / -1;
+  min-width: 0;
+  /* Keeps wide content in the panel from widening the table's columns */
+  contain: inline-size;
+  border-radius: ${props => (props.$last ? '0 0 4px 4px' : '0')};
 `
 
 const TimeText = styled.span`
@@ -630,8 +651,9 @@ function ActionsList({
         <div>Account</div>
         <div>Source</div>
         <div>Reason</div>
+        <div aria-hidden='true' />
       </TableHeader>
-      {groups.map(({ primary, linked }) => {
+      {groups.map(({ primary, linked }, index) => {
         const key = `${primary.kind}|${primary.id}`
         const isExpanded = expanded.has(key)
         return (
@@ -641,6 +663,7 @@ function ActionsList({
             linked={linked}
             userFilters={userFilters}
             expanded={isExpanded}
+            isLast={index === groups.length - 1}
             onToggle={() =>
               setExpanded(prev => {
                 const next = new Set(prev)
@@ -660,24 +683,47 @@ function ActionsList({
   )
 }
 
+/** The kind of context a feed action can show, if it can show one. */
+function contextKindOf(action: ReadonlyDeep<ModerationAction>): PunishmentContextKind | undefined {
+  switch (action.kind) {
+    case ModerationActionKind.Ban:
+      return 'ban'
+    case ModerationActionKind.Restriction:
+      return 'restriction'
+    case ModerationActionKind.Unban:
+    case ModerationActionKind.RestrictionLift:
+    case ModerationActionKind.MatchmakingBan:
+      return undefined
+    default:
+      return action satisfies never
+  }
+}
+
 function GroupRows({
   primary,
   linked,
   userFilters,
   expanded,
+  isLast,
   onToggle,
   now,
 }: {
   primary: ReadonlyDeep<ModerationAction>
   linked: ReadonlyArray<ReadonlyDeep<ModerationAction>>
   userFilters: UserFilters
+  /** Whether the row's context panel is open. */
   expanded: boolean
+  /** Whether this is the table's last row. */
+  isLast: boolean
   onToggle: () => void
   now: number
 }) {
+  const contextKind = contextKindOf(primary)
+  const isOpen = expanded && contextKind !== undefined
+
   return (
     <>
-      <TableRow>
+      <TableRow $open={isOpen}>
         <div>
           <TimeText>
             <NarrowDuration to={primary.time} from={now} />
@@ -689,15 +735,7 @@ function GroupRows({
         <div>
           <CellStack>
             <AccountLink userId={primary.userId} userFilters={userFilters} />
-            {linked.length ? (
-              <TextButton
-                label={`${expanded ? 'Hide' : 'Show'} ${linked.length} linked account${
-                  linked.length === 1 ? '' : 's'
-                }`}
-                iconStart={<MaterialIcon icon={expanded ? 'expand_less' : 'expand_more'} />}
-                onClick={onToggle}
-              />
-            ) : null}
+            {linked.length ? <LinkedAccountsLine linked={linked} /> : null}
           </CellStack>
         </div>
         <div>
@@ -706,24 +744,36 @@ function GroupRows({
         <div>
           <ReasonCell action={primary} />
         </div>
+        <div>
+          {contextKind !== undefined ? (
+            <PunishmentContextToggle expanded={isOpen} onToggle={onToggle} />
+          ) : null}
+        </div>
       </TableRow>
-      {expanded
-        ? linked.map(action => (
-            <TableRow key={`${action.kind}|${action.id}`} $child={true}>
-              <div />
-              <div>
-                <SecondaryText>Linked account</SecondaryText>
-              </div>
-              <div>
-                <AccountLink userId={action.userId} userFilters={userFilters} />
-              </div>
-              <div />
-              <div />
-            </TableRow>
-          ))
-        : null}
+      {isOpen ? (
+        <ContextPanelRow $last={isLast}>
+          <PunishmentContextPanel kind={contextKind} id={primary.id} />
+        </ContextPanelRow>
+      ) : null}
     </>
   )
+}
+
+/** Names the accounts that were punished together with a row's account. */
+function LinkedAccountsLine({ linked }: { linked: ReadonlyArray<ReadonlyDeep<ModerationAction>> }) {
+  const usersById = useAppSelector(s => s.users.byId)
+  const names: string[] = []
+  for (const action of linked) {
+    const name = usersById.get(action.userId)?.name
+    if (name !== undefined) {
+      names.push(name)
+    }
+    if (names.length === 2) {
+      break
+    }
+  }
+
+  return <SecondaryText>{linkedAccountsSummary(names, linked.length)}</SecondaryText>
 }
 
 /** A button that narrows the feed to actions involving a name in a row. */
