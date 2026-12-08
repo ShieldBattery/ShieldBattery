@@ -329,6 +329,60 @@ pub struct GameReportFilter {
     pub include_resolved: Option<bool>,
     /// Restrict to reports filed against this user (the "reports against" moderation view).
     pub reported_user_id: Option<SbUserId>,
+    /// Restrict to reports filed by this user.
+    pub reporter_id: Option<SbUserId>,
+    /// Restrict to reports with this reason.
+    pub reason: Option<GameReportReason>,
+    /// Restrict to reports resolved with this resolution. Unresolved reports have no resolution,
+    /// so this returns only resolved reports whether or not `includeResolved` is set.
+    pub resolution: Option<GameReportResolution>,
+}
+
+/// The conditions `load_many` applies to the report list, before paging.
+#[derive(Copy, Clone, Debug, Default)]
+struct ReportListFilter {
+    include_resolved: bool,
+    reported_user_id: Option<SbUserId>,
+    reporter_id: Option<SbUserId>,
+    reason: Option<GameReportReason>,
+    resolution: Option<GameReportResolution>,
+}
+
+impl From<GameReportFilter> for ReportListFilter {
+    fn from(filter: GameReportFilter) -> Self {
+        Self {
+            include_resolved: filter.include_resolved.unwrap_or(false),
+            reported_user_id: filter.reported_user_id,
+            reporter_id: filter.reporter_id,
+            reason: filter.reason,
+            resolution: filter.resolution,
+        }
+    }
+}
+
+/// Appends the `AND ...` conditions for `filter` to a query whose WHERE clause is already open.
+/// Unresolved-only applies unless resolved reports are included or a resolution is requested (an
+/// unresolved report has no resolution, so a resolution filter already excludes them).
+fn push_filter_conditions(builder: &mut QueryBuilder<sqlx::Postgres>, filter: &ReportListFilter) {
+    if !filter.include_resolved && filter.resolution.is_none() {
+        builder.push(" AND resolved_at IS NULL");
+    }
+    if let Some(reported_user_id) = filter.reported_user_id {
+        builder.push(" AND reported_user_id = ");
+        builder.push_bind(reported_user_id.0);
+    }
+    if let Some(reporter_id) = filter.reporter_id {
+        builder.push(" AND reporter_id = ");
+        builder.push_bind(reporter_id.0);
+    }
+    if let Some(reason) = filter.reason {
+        builder.push(" AND reason = ");
+        builder.push_bind(reason.to_db());
+    }
+    if let Some(resolution) = filter.resolution {
+        builder.push(" AND resolution = ");
+        builder.push_bind(resolution.to_db());
+    }
 }
 
 /// Maximum length of the free-text details field in Unicode chars (not bytes — the client
@@ -348,8 +402,10 @@ impl GameReportsQuery {
         Ok(ctx.data::<GameReportsRepo>()?.load_one(id).await?)
     }
 
-    /// Lists game reports for moderation. Unresolved-only by default (newest first); pass
-    /// `includeResolved` to see everything, or `reportedUserId` to see reports against one player.
+    /// Lists game reports for moderation, newest first. Unresolved-only by default; pass
+    /// `includeResolved` to see everything. `reportedUserId`, `reporterId`, `reason` and
+    /// `resolution` narrow the list and combine with AND. A `resolution` filter returns only
+    /// resolved reports whether or not `includeResolved` is set.
     #[graphql(guard = RequiredPermission::ManageGameReports)]
     async fn game_reports(
         &self,
@@ -362,8 +418,7 @@ impl GameReportsQuery {
     ) -> Result<Connection<Uuid, GameReport>> {
         let repo = ctx.data::<GameReportsRepo>()?;
         let filter = filter.unwrap_or_default();
-        let include_resolved = filter.include_resolved.unwrap_or(false);
-        let reported_user_id = filter.reported_user_id;
+        let filter = ReportListFilter::from(filter);
 
         query(
             after,
@@ -377,8 +432,7 @@ impl GameReportsQuery {
 
                 let (has_prev_page, has_next_page, reports) = repo
                     .load_many(
-                        include_resolved,
-                        reported_user_id,
+                        &filter,
                         after,
                         before,
                         count,
@@ -927,8 +981,7 @@ impl GameReportsRepo {
     /// re-orders it to match. Returns `(has_prev_page, has_next_page, reports)`.
     async fn load_many(
         &self,
-        include_resolved: bool,
-        reported_user_id: Option<SbUserId>,
+        filter: &ReportListFilter,
         after: Option<Uuid>,
         before: Option<Uuid>,
         count: usize,
@@ -944,13 +997,7 @@ impl GameReportsRepo {
             "#,
         );
 
-        if !include_resolved {
-            builder.push(" AND resolved_at IS NULL");
-        }
-        if let Some(reported_user_id) = reported_user_id {
-            builder.push(" AND reported_user_id = ");
-            builder.push_bind(reported_user_id.0);
-        }
+        push_filter_conditions(&mut builder, filter);
         // Keyset cursors: "after" walks to older rows, "before" to newer ones. Compared as
         // (created_at, id) tuples so identical timestamps still page deterministically.
         if let Some(after) = after {
@@ -1139,5 +1186,113 @@ impl Loader<SbUserId> for GameReportStatsLoader {
         }
 
         Ok(stats)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sqlx::{Postgres, QueryBuilder};
+
+    use super::{GameReportReason, GameReportResolution, ReportListFilter, push_filter_conditions};
+    use crate::users::SbUserId;
+
+    fn conditions(filter: ReportListFilter) -> String {
+        let mut builder: QueryBuilder<Postgres> = QueryBuilder::new("WHERE true");
+        push_filter_conditions(&mut builder, &filter);
+        builder.sql().as_str().to_string()
+    }
+
+    #[test]
+    fn no_filter_is_unresolved_only() {
+        assert_eq!(
+            conditions(ReportListFilter::default()),
+            "WHERE true AND resolved_at IS NULL"
+        );
+    }
+
+    #[test]
+    fn include_resolved_drops_resolved_condition() {
+        let filter = ReportListFilter {
+            include_resolved: true,
+            ..Default::default()
+        };
+        assert_eq!(conditions(filter), "WHERE true");
+    }
+
+    #[test]
+    fn reported_user_alone() {
+        let filter = ReportListFilter {
+            reported_user_id: Some(SbUserId(5)),
+            ..Default::default()
+        };
+        assert_eq!(
+            conditions(filter),
+            "WHERE true AND resolved_at IS NULL AND reported_user_id = $1"
+        );
+    }
+
+    #[test]
+    fn reporter_alone() {
+        let filter = ReportListFilter {
+            reporter_id: Some(SbUserId(5)),
+            ..Default::default()
+        };
+        assert_eq!(
+            conditions(filter),
+            "WHERE true AND resolved_at IS NULL AND reporter_id = $1"
+        );
+    }
+
+    #[test]
+    fn reason_alone() {
+        let filter = ReportListFilter {
+            reason: Some(GameReportReason::Cheating),
+            ..Default::default()
+        };
+        assert_eq!(
+            conditions(filter),
+            "WHERE true AND resolved_at IS NULL AND reason = $1"
+        );
+    }
+
+    #[test]
+    fn resolution_alone_skips_unresolved_condition() {
+        let filter = ReportListFilter {
+            resolution: Some(GameReportResolution::Dismissed),
+            ..Default::default()
+        };
+        assert_eq!(conditions(filter), "WHERE true AND resolution = $1");
+    }
+
+    #[test]
+    fn all_filters_combine_in_order() {
+        let filter = ReportListFilter {
+            include_resolved: false,
+            reported_user_id: Some(SbUserId(1)),
+            reporter_id: Some(SbUserId(2)),
+            reason: Some(GameReportReason::Griefing),
+            resolution: Some(GameReportResolution::Abusive),
+        };
+        assert_eq!(
+            conditions(filter),
+            "WHERE true AND reported_user_id = $1 AND reporter_id = $2 AND reason = $3 \
+             AND resolution = $4"
+        );
+    }
+
+    #[test]
+    fn all_filters_with_include_resolved() {
+        let filter = ReportListFilter {
+            include_resolved: true,
+            reported_user_id: Some(SbUserId(1)),
+            reporter_id: Some(SbUserId(2)),
+            reason: Some(GameReportReason::Other),
+            resolution: Some(GameReportResolution::Duplicate),
+        };
+        assert_eq!(
+            conditions(filter),
+            "WHERE true AND reported_user_id = $1 AND reporter_id = $2 AND reason = $3 \
+             AND resolution = $4"
+        );
     }
 }

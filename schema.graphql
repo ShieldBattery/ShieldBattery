@@ -298,6 +298,19 @@ input GameReportFilter {
 	Restrict to reports filed against this user (the "reports against" moderation view).
 	"""
 	reportedUserId: SbUserId
+	"""
+	Restrict to reports filed by this user.
+	"""
+	reporterId: SbUserId
+	"""
+	Restrict to reports with this reason.
+	"""
+	reason: GameReportReason
+	"""
+	Restrict to reports resolved with this resolution. Unresolved reports have no resolution,
+	so this returns only resolved reports whether or not `includeResolved` is set.
+	"""
+	resolution: GameReportResolution
 }
 
 """
@@ -905,8 +918,10 @@ type Query {
 	"""
 	gameReport(id: UUID!): GameReport
 	"""
-	Lists game reports for moderation. Unresolved-only by default (newest first); pass
-	`includeResolved` to see everything, or `reportedUserId` to see reports against one player.
+	Lists game reports for moderation, newest first. Unresolved-only by default; pass
+	`includeResolved` to see everything. `reportedUserId`, `reporterId`, `reason` and
+	`resolution` narrow the list and combine with AND. A `resolution` filter returns only
+	resolved reports whether or not `includeResolved` is set.
 	"""
 	gameReports(filter: GameReportFilter, after: String, before: String, first: Int, last: Int): GameReportConnection!
 	game(id: UUID!): Game
