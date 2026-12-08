@@ -523,3 +523,67 @@ export async function cleanupOldRestrictedIdentifiers(
     done()
   }
 }
+
+/** Returns the restriction with the given ID, if there is one. */
+export async function getRestrictionById(
+  id: string,
+  client: DbClient,
+): Promise<UserRestriction | undefined> {
+  const result = await client.query<DbUserRestriction>(sql`
+    SELECT * FROM user_restrictions WHERE id = ${id}::uuid
+  `)
+  return result.rows.length ? toUserRestriction(result.rows[0]) : undefined
+}
+
+/**
+ * Returns when each of the given users' restrictions (of any kind, lifted or not) started, and the
+ * user a restriction was cascaded from if it was put on the account because of a linked account.
+ */
+export async function getRestrictionStartTimes(
+  users: ReadonlyArray<SbUserId>,
+  client: DbClient,
+): Promise<
+  Array<{ userId: SbUserId; kind: RestrictionKind; startTime: Date; cascadedFrom?: SbUserId }>
+> {
+  const result = await client.query<{
+    user_id: SbUserId
+    kind: RestrictionKind
+    start_time: Date
+    cascaded_from: SbUserId | null
+  }>(
+    sql`
+      SELECT user_id, kind, start_time, cascaded_from
+      FROM user_restrictions
+      WHERE user_id = ANY(${users}::int4[])
+    `,
+  )
+  return result.rows.map(row => ({
+    userId: row.user_id,
+    kind: row.kind,
+    startTime: row.start_time,
+    cascadedFrom: row.cascaded_from ?? undefined,
+  }))
+}
+
+/**
+ * Returns the users restricted by the same `restrictUsers` call as the restriction `restrictionId`,
+ * other than that restriction's own user. `origin` is the `causedBy` of that call: every
+ * restriction it created has the same kind and start time and is either the origin's own or
+ * cascaded from it.
+ */
+export async function getRestrictionUsersFromSameAction(
+  { restrictionId, origin }: { restrictionId: string; origin: SbUserId },
+  client: DbClient,
+): Promise<SbUserId[]> {
+  const result = await client.query<{ user_id: SbUserId }>(sql`
+    SELECT r.user_id
+    FROM user_restrictions r
+    JOIN user_restrictions src ON src.id = ${restrictionId}::uuid
+    WHERE r.start_time = src.start_time
+      AND r.kind = src.kind
+      AND (r.user_id = ${origin} OR r.cascaded_from = ${origin})
+      AND r.id <> src.id
+    ORDER BY r.user_id
+  `)
+  return result.rows.map(row => row.user_id)
+}

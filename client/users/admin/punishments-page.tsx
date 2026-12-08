@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import styled from 'styled-components'
+import styled, { css } from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
 import { UserGamesRefundSummary } from '../../../common/games/games'
 import { urlPath } from '../../../common/urls'
@@ -43,6 +43,12 @@ import {
   adminUnbanUser,
 } from '../action-creators'
 import { ConnectedUsername } from '../connected-username'
+import {
+  openPunishmentRowBackground,
+  PunishmentContextPanel,
+  punishmentContextSurface,
+  PunishmentContextToggle,
+} from './punishment-context'
 import { PunishmentDuration } from './punishment-durations'
 import {
   BanFormModel,
@@ -115,12 +121,62 @@ const BanTable = styled.table`
   }
 `
 
-const BanRow = styled.tr<{ $expired?: boolean }>`
+const BanRow = styled.tr<{ $expired?: boolean; $open?: boolean }>`
   color: ${props =>
     !props.$expired
       ? 'var(--theme-on-surface)'
       : 'rgb(from var(--theme-on-surface) r g b / var(--theme-disabled-opacity))'};
+
+  ${props =>
+    props.$open
+      ? css`
+          && > td {
+            background-color: ${openPunishmentRowBackground};
+            border-bottom-style: hidden;
+          }
+        `
+      : ''}
 `
+
+const ToggleHeaderCell = styled.th`
+  width: 56px;
+`
+
+const ToggleCell = styled.td`
+  && {
+    padding: 4px;
+    text-align: center;
+    overflow: visible;
+  }
+`
+
+/** Holds a row's context panel, spanning every column of the table under the row. */
+const ContextPanelCell = styled.td`
+  && {
+    ${punishmentContextSurface};
+    border-top-style: hidden;
+    white-space: normal;
+    text-overflow: clip;
+  }
+`
+
+/** Tracks which of a table's rows have their context panel open, by the row's punishment ID. */
+function useOpenRows(): [isOpen: (id: string) => boolean, toggle: (id: string) => void] {
+  const [openIds, setOpenIds] = useState<ReadonlySet<string>>(new Set())
+  return [
+    id => openIds.has(id),
+    id =>
+      setOpenIds(prev => {
+        const next = new Set(prev)
+        if (next.has(id)) {
+          next.delete(id)
+        } else {
+          next.add(id)
+        }
+        return next
+      }),
+  ]
+}
 
 const RefundGamesSection = styled.div`
   margin: 24px 0;
@@ -469,6 +525,7 @@ function BanHistoryList({
 }) {
   const { t } = useTranslation()
   const banDateFormatter = useFormat(banDateFormat)
+  const [isOpen, toggleOpen] = useOpenRows()
   return (
     <BanTable>
       <thead>
@@ -480,53 +537,69 @@ function BanHistoryList({
           <th>Admin notes</th>
           <th>Unbanned</th>
           <OriginCell as='th'>Started from</OriginCell>
+          <ToggleHeaderCell aria-hidden='true' />
         </tr>
       </thead>
       <tbody>
         {banHistory.length ? (
-          banHistory.map((b, i) => (
-            <BanRow key={i} $expired={b.startTime <= now && b.endTime <= now}>
-              <TimeCell>{banDateFormatter.format(b.startTime)}</TimeCell>
-              <TimeCell>{banDateFormatter.format(b.endTime)}</TimeCell>
-              <UsernameCell>
-                {b.bannedBy !== undefined ? (
-                  <ConnectedUsername userId={b.bannedBy} />
-                ) : (
-                  <span>- {banSourceToLabel(b.source).toLowerCase()} -</span>
-                )}
-                {b.cascadedFrom !== undefined ? (
-                  <div>
-                    Linked to <ConnectedUsername userId={b.cascadedFrom} />
-                  </div>
-                ) : null}
-              </UsernameCell>
-              <td>{banReasonToStaffLabel(b, t) ?? ''}</td>
-              <td>{b.adminNotes ?? ''}</td>
-              <td>
-                {b.unbannedBy !== undefined || b.unbannedAt !== undefined ? (
-                  <>
+          banHistory.map(b => (
+            <Fragment key={b.id}>
+              <BanRow $expired={b.startTime <= now && b.endTime <= now} $open={isOpen(b.id)}>
+                <TimeCell>{banDateFormatter.format(b.startTime)}</TimeCell>
+                <TimeCell>{banDateFormatter.format(b.endTime)}</TimeCell>
+                <UsernameCell>
+                  {b.bannedBy !== undefined ? (
+                    <ConnectedUsername userId={b.bannedBy} />
+                  ) : (
+                    <span>- {banSourceToLabel(b.source).toLowerCase()} -</span>
+                  )}
+                  {b.cascadedFrom !== undefined ? (
                     <div>
-                      {b.unbannedBy !== undefined ? (
-                        <ConnectedUsername userId={b.unbannedBy} />
-                      ) : (
-                        <span>- system -</span>
-                      )}
-                      {b.unbannedAt !== undefined
-                        ? ` ${banDateFormatter.format(b.unbannedAt)}`
-                        : ''}
+                      Linked to <ConnectedUsername userId={b.cascadedFrom} />
                     </div>
-                    {b.unbanReason !== undefined ? <div>{b.unbanReason}</div> : null}
-                  </>
-                ) : null}
-              </td>
-              <OriginCell>
-                <PunishmentOriginLinks gameId={b.gameId} gameReportId={b.gameReportId} />
-              </OriginCell>
-            </BanRow>
+                  ) : null}
+                </UsernameCell>
+                <td>{banReasonToStaffLabel(b, t) ?? ''}</td>
+                <td>{b.adminNotes ?? ''}</td>
+                <td>
+                  {b.unbannedBy !== undefined || b.unbannedAt !== undefined ? (
+                    <>
+                      <div>
+                        {b.unbannedBy !== undefined ? (
+                          <ConnectedUsername userId={b.unbannedBy} />
+                        ) : (
+                          <span>- system -</span>
+                        )}
+                        {b.unbannedAt !== undefined
+                          ? ` ${banDateFormatter.format(b.unbannedAt)}`
+                          : ''}
+                      </div>
+                      {b.unbanReason !== undefined ? <div>{b.unbanReason}</div> : null}
+                    </>
+                  ) : null}
+                </td>
+                <OriginCell>
+                  <PunishmentOriginLinks gameId={b.gameId} gameReportId={b.gameReportId} />
+                </OriginCell>
+                <ToggleCell>
+                  <PunishmentContextToggle
+                    expanded={isOpen(b.id)}
+                    onToggle={() => toggleOpen(b.id)}
+                  />
+                </ToggleCell>
+              </BanRow>
+              {isOpen(b.id) ? (
+                <tr>
+                  <ContextPanelCell colSpan={8}>
+                    <PunishmentContextPanel kind='ban' id={b.id} />
+                  </ContextPanelCell>
+                </tr>
+              ) : null}
+            </Fragment>
           ))
         ) : (
           <BanRow>
-            <EmptyState colSpan={7}>No bans found</EmptyState>
+            <EmptyState colSpan={8}>No bans found</EmptyState>
           </BanRow>
         )}
       </tbody>
@@ -745,6 +818,7 @@ function RestrictionHistoryList({
 }) {
   const { t } = useTranslation()
   const banDateFormatter = useFormat(banDateFormat)
+  const [isOpen, toggleOpen] = useOpenRows()
   return (
     <BanTable>
       <thead>
@@ -757,37 +831,53 @@ function RestrictionHistoryList({
           <th>Admin notes</th>
           <th>Lifted</th>
           <OriginCell as='th'>Started from</OriginCell>
+          <ToggleHeaderCell aria-hidden='true' />
         </tr>
       </thead>
       <tbody>
         {restrictionHistory.length ? (
           restrictionHistory.map(r => (
-            <BanRow key={r.id} $expired={r.startTime <= now && r.endTime <= now}>
-              <RestrictionKindCell>{r.kind}</RestrictionKindCell>
-              <TimeCell>{banDateFormatter.format(r.startTime)}</TimeCell>
-              <TimeCell>{banDateFormatter.format(r.endTime)}</TimeCell>
-              <UsernameCell>
-                {r.restrictedBy !== undefined ? (
-                  <ConnectedUsername userId={r.restrictedBy} />
-                ) : (
-                  <span>- system -</span>
-                )}
-              </UsernameCell>
-              <RestrictionReasonCell>
-                {r.reason !== undefined ? restrictionReasonToLabel(r.reason, t) : ''}
-              </RestrictionReasonCell>
-              <td>{r.adminNotes ?? ''}</td>
-              <td>
-                <RestrictionLiftCell restriction={r} now={now} onLift={onLift} />
-              </td>
-              <OriginCell>
-                <PunishmentOriginLinks gameId={r.gameId} gameReportId={r.gameReportId} />
-              </OriginCell>
-            </BanRow>
+            <Fragment key={r.id}>
+              <BanRow $expired={r.startTime <= now && r.endTime <= now} $open={isOpen(r.id)}>
+                <RestrictionKindCell>{r.kind}</RestrictionKindCell>
+                <TimeCell>{banDateFormatter.format(r.startTime)}</TimeCell>
+                <TimeCell>{banDateFormatter.format(r.endTime)}</TimeCell>
+                <UsernameCell>
+                  {r.restrictedBy !== undefined ? (
+                    <ConnectedUsername userId={r.restrictedBy} />
+                  ) : (
+                    <span>- system -</span>
+                  )}
+                </UsernameCell>
+                <RestrictionReasonCell>
+                  {r.reason !== undefined ? restrictionReasonToLabel(r.reason, t) : ''}
+                </RestrictionReasonCell>
+                <td>{r.adminNotes ?? ''}</td>
+                <td>
+                  <RestrictionLiftCell restriction={r} now={now} onLift={onLift} />
+                </td>
+                <OriginCell>
+                  <PunishmentOriginLinks gameId={r.gameId} gameReportId={r.gameReportId} />
+                </OriginCell>
+                <ToggleCell>
+                  <PunishmentContextToggle
+                    expanded={isOpen(r.id)}
+                    onToggle={() => toggleOpen(r.id)}
+                  />
+                </ToggleCell>
+              </BanRow>
+              {isOpen(r.id) ? (
+                <tr>
+                  <ContextPanelCell colSpan={9}>
+                    <PunishmentContextPanel kind='restriction' id={r.id} />
+                  </ContextPanelCell>
+                </tr>
+              ) : null}
+            </Fragment>
           ))
         ) : (
           <BanRow>
-            <EmptyState colSpan={8}>No restrictions found</EmptyState>
+            <EmptyState colSpan={9}>No restrictions found</EmptyState>
           </BanRow>
         )}
       </tbody>

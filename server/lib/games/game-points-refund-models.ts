@@ -51,3 +51,48 @@ export async function tryRecordGamePointsRefund(
   `)
   return result.rows.length > 0
 }
+
+export interface GamePointsRefundSummary {
+  gameId: string
+  refundedBy?: SbUserId
+  refundedAt: Date
+  /** How many distinct players had points restored. */
+  playersRefunded: number
+}
+
+/**
+ * Returns the refunds made at or after `since` (when given) and before `until` (when given) for
+ * games `userId` played, newest first, along with how many there are in all (not just in the
+ * `limit` returned).
+ */
+export async function listRefundsForPlayer(
+  { userId, since, until, limit }: { userId: SbUserId; since?: Date; until?: Date; limit: number },
+  client: DbClient,
+): Promise<{ total: number; rows: GamePointsRefundSummary[] }> {
+  const result = await client.query<{
+    game_id: string
+    refunded_by: SbUserId | null
+    refunded_at: Date
+    details: Array<Pick<GamePointsRefundDetail, 'userId'>>
+    total: string
+  }>(sql`
+    SELECT r.game_id, r.refunded_by, r.refunded_at, r.details, count(*) OVER () AS total
+    FROM game_points_refunds r
+    WHERE EXISTS (
+        SELECT 1 FROM games_users gu WHERE gu.game_id = r.game_id AND gu.user_id = ${userId}
+      )
+      ${since !== undefined ? sql`AND r.refunded_at >= ${since}` : sql``}
+      ${until !== undefined ? sql`AND r.refunded_at < ${until}` : sql``}
+    ORDER BY r.refunded_at DESC
+    LIMIT ${limit}
+  `)
+  return {
+    total: result.rows.length ? Number(result.rows[0].total) : 0,
+    rows: result.rows.map(row => ({
+      gameId: row.game_id,
+      refundedBy: row.refunded_by ?? undefined,
+      refundedAt: row.refunded_at,
+      playersRefunded: new Set(row.details.map(d => d.userId)).size,
+    })),
+  }
+}

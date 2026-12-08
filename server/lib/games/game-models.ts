@@ -1350,3 +1350,45 @@ export async function findKnownCompleteUnreconciledGames(
     done()
   }
 }
+
+export interface ManualResolutionSummary {
+  gameId: string
+  resolvedBy?: SbUserId
+  resolvedAt: Date
+}
+
+/**
+ * Returns the games `userId` played that were manually resolved at or after `since` (when given)
+ * and before `before`, newest resolution first, along with how many there are in all (not just in
+ * the `limit` returned).
+ */
+export async function listManualResolutionsForPlayer(
+  { userId, since, before, limit }: { userId: SbUserId; since?: Date; before: Date; limit: number },
+  client: DbClient,
+): Promise<{ total: number; rows: ManualResolutionSummary[] }> {
+  const result = await client.query<{
+    id: string
+    manually_resolved_by: SbUserId | null
+    manually_resolved_at: Date
+    total: string
+  }>(sql`
+    SELECT g.id, g.manually_resolved_by, g.manually_resolved_at, count(*) OVER () AS total
+    FROM games g
+    WHERE g.manually_resolved_at IS NOT NULL
+      AND g.manually_resolved_at < ${before}
+      ${since !== undefined ? sql`AND g.manually_resolved_at >= ${since}` : sql``}
+      AND EXISTS (
+        SELECT 1 FROM games_users gu WHERE gu.game_id = g.id AND gu.user_id = ${userId}
+      )
+    ORDER BY g.manually_resolved_at DESC
+    LIMIT ${limit}
+  `)
+  return {
+    total: result.rows.length ? Number(result.rows[0].total) : 0,
+    rows: result.rows.map(row => ({
+      gameId: row.id,
+      resolvedBy: row.manually_resolved_by ?? undefined,
+      resolvedAt: row.manually_resolved_at,
+    })),
+  }
+}
