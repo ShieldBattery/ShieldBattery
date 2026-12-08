@@ -3789,6 +3789,10 @@
     },
     "titles": {
       "novice": "초보자"
+    },
+    "usernameField": {
+      "lookupFailed": "조회하지 못했습니다",
+      "notFound": "없는 플레이어입니다"
     }
   },
   "whispers": {

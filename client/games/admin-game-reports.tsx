@@ -1,34 +1,40 @@
 import { ResultOf } from '@graphql-typed-document-node/core'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { useMutation, useQuery } from 'urql'
-import { Link, Route, Switch } from 'wouter'
+import { Link, Route, Switch, useSearch } from 'wouter'
 import swallowNonBuiltins from '../../common/async/swallow-non-builtins'
 import { getGameDurationString } from '../../common/games/games'
 import { replayFrameForSeconds } from '../../common/games/replay-timestamp'
 import { urlPath } from '../../common/urls'
-import { SbUserId } from '../../common/users/sb-user-id'
+import { makeSbUserId, SbUserId } from '../../common/users/sb-user-id'
 import { openDialog, openSimpleDialog } from '../dialogs/action-creators'
 import { DialogType } from '../dialogs/dialog-type'
 import { graphql } from '../gql'
-import { GameReportReason, GameReportResolution } from '../gql/graphql'
+import { GameReportFilter, GameReportReason, GameReportResolution } from '../gql/graphql'
 import { longTimestamp, NarrowDuration } from '../i18n/date-formats'
 import { useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
 import logger from '../logging/logger'
-import { FilledButton, OutlinedButton } from '../material/button'
+import { FilledButton, IconButton, OutlinedButton } from '../material/button'
 import { Card } from '../material/card'
 import { CheckBox } from '../material/check-box'
+import { FilterChip } from '../material/filter-chip'
+import { SelectOption } from '../material/select/option'
+import { Select } from '../material/select/select'
 import { TextField } from '../material/text-field'
-import { push } from '../navigation/routing'
+import { Tooltip } from '../material/tooltip'
+import { push, replace } from '../navigation/routing'
 import { LoadingDotsArea } from '../progress/dots'
-import { useAppDispatch } from '../redux-hooks'
+import { useAppDispatch, useAppSelector } from '../redux-hooks'
 import { watchReplayFromUrl } from '../replays/action-creators'
 import { ContainerLevel, containerStyles } from '../styles/colors'
 import { selectableTextContainer } from '../styles/text-selection'
 import { bodyLarge, bodyMedium, labelMedium, titleLarge, titleMedium } from '../styles/typography'
+import { getBatchUserInfo } from '../users/action-creators'
 import { ConnectedUsername } from '../users/connected-username'
+import { UsernameField } from '../users/username-field'
 import { getGameReplayTimestampUrl, getGameResultsUrl } from './action-creators'
 
 const AdminGameReportsListQuery = graphql(/* GraphQL */ `
@@ -273,10 +279,23 @@ const HeadlineAndButton = styled.div`
   margin-bottom: 8px;
 `
 
-const ButtonWithCheckBox = styled.div`
+const FilterBar = styled.div`
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 24px;
+  gap: 16px;
+  margin-bottom: 16px;
+`
+
+// Fixed to the height of a dense control so a one-line error under the field overflows below it
+// instead of changing the height of the whole row of controls.
+const PlayerFieldSlot = styled.div`
+  flex: 0 0 200px;
+  height: 40px;
+`
+
+const FilterSelect = styled(Select)`
+  flex: 0 0 240px;
 `
 
 const ErrorText = styled.div`
@@ -287,6 +306,11 @@ const ErrorText = styled.div`
 const NotFoundText = styled.div`
   ${bodyLarge};
   color: var(--theme-on-surface-variant);
+`
+
+const EmptyText = styled(NotFoundText)`
+  padding: 32px 16px;
+  text-align: center;
 `
 
 const SiblingList = styled.div`
@@ -370,10 +394,63 @@ const DateCell = styled(TableCell)`
   flex-shrink: 0;
 `
 
+// The filter button is positioned over the cell's right edge rather than taking layout space, so
+// the cell's width goes to the name. While the row is hovered or focused the name's room shrinks to
+// leave the button clear, so a long name's tail never sits under it; names shorter than that room
+// don't move.
 const UserCell = styled(TableCell)`
-  width: 148px;
+  position: relative;
+  width: 160px;
   flex-grow: 0;
   flex-shrink: 0;
+
+  display: flex;
+  align-items: center;
+
+  /* The filter button is taller than the cell's text, so the cell's vertical padding goes. */
+  padding-top: 0;
+  padding-bottom: 0;
+  padding-right: 0;
+`
+
+const UserName = styled.div`
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+
+  ${TableRow}:hover &,
+  ${TableRow}:focus-within & {
+    max-width: calc(100% - 32px);
+  }
+`
+
+const RowFilterButtonSlot = styled(Tooltip)`
+  position: absolute;
+  top: 50%;
+  right: 2px;
+  width: 28px;
+  height: 28px;
+  transform: translateY(-50%);
+
+  opacity: 0;
+  transition: opacity 100ms linear;
+
+  ${TableRow}:hover &,
+  &:focus-within {
+    opacity: 1;
+  }
+`
+
+const RowFilterButton = styled(IconButton)`
+  width: 28px;
+  min-height: 28px;
+  height: 28px;
+
+  &:focus-visible {
+    outline-offset: -2px;
+  }
 `
 
 const ReasonCell = styled(TableCell)`
@@ -412,39 +489,192 @@ export function AdminGameReports() {
 
 const PAGE_SIZE = 50
 
+const REPORTED_USER_PARAM = 'reportedUserId'
+const REPORTER_PARAM = 'reporterId'
+const REASON_PARAM = 'reason'
+const RESOLUTION_PARAM = 'resolution'
+const RESOLVED_PARAM = 'resolved'
+
+/** The largest user id the server accepts (ids are 32-bit signed integers). */
+const MAX_USER_ID = 2_147_483_647
+
+interface GameReportListFilters {
+  reportedUserId: SbUserId | undefined
+  reporterId: SbUserId | undefined
+  reason: GameReportReason | undefined
+  resolution: GameReportResolution | undefined
+  includeResolved: boolean
+}
+
+function parseUserId(value: string | null): SbUserId | undefined {
+  if (!value || !/^[1-9]\d*$/.test(value)) {
+    return undefined
+  }
+  const id = Number(value)
+  return id <= MAX_USER_ID ? makeSbUserId(id) : undefined
+}
+
+function parseEnum<T extends string>(values: Record<string, T>, value: string | null) {
+  return Object.values(values).find(v => v === value)
+}
+
+/**
+ * Parses the search string into list filters. Values that aren't valid (ids that aren't positive
+ * integers, unknown reasons or resolutions) are treated as absent. Only resolved reports have a
+ * resolution, so a resolution filter implies `includeResolved` whatever `resolved` says.
+ */
+function filtersFromQuery(query: string): GameReportListFilters {
+  const params = new URLSearchParams(query)
+  const resolution = parseEnum(GameReportResolution, params.get(RESOLUTION_PARAM))
+  return {
+    reportedUserId: parseUserId(params.get(REPORTED_USER_PARAM)),
+    reporterId: parseUserId(params.get(REPORTER_PARAM)),
+    reason: parseEnum(GameReportReason, params.get(REASON_PARAM)),
+    resolution,
+    includeResolved: params.get(RESOLVED_PARAM) === 'true' || !!resolution,
+  }
+}
+
+type GameReportListFilterChanges = {
+  [K in keyof GameReportListFilters]?: GameReportListFilters[K] | null
+}
+
+/**
+ * Writes filter changes into the current URL's query string, replacing the history entry so the
+ * list (and going back to it from a report) keeps them without each change adding an entry. A
+ * `null` value clears that filter; fields that aren't mentioned are left alone.
+ */
+function updateFiltersInUrl(changes: GameReportListFilterChanges) {
+  const params = new URLSearchParams(location.search)
+  const setOrDelete = (name: string, value: string | number | undefined | null) => {
+    if (value === undefined) {
+      return
+    }
+    if (value === null || value === '') {
+      params.delete(name)
+    } else {
+      params.set(name, String(value))
+    }
+  }
+  setOrDelete(REPORTED_USER_PARAM, changes.reportedUserId)
+  setOrDelete(REPORTER_PARAM, changes.reporterId)
+  setOrDelete(REASON_PARAM, changes.reason)
+  setOrDelete(RESOLUTION_PARAM, changes.resolution)
+  if (changes.includeResolved !== undefined) {
+    setOrDelete(RESOLVED_PARAM, changes.includeResolved ? 'true' : null)
+  }
+  replace({ pathname: location.pathname, search: params.toString() })
+}
+
+function filterToQueryVariable(filters: GameReportListFilters): GameReportFilter {
+  const filter: GameReportFilter = {}
+  if (filters.includeResolved) {
+    filter.includeResolved = true
+  }
+  if (filters.reportedUserId) {
+    filter.reportedUserId = filters.reportedUserId
+  }
+  if (filters.reporterId) {
+    filter.reporterId = filters.reporterId
+  }
+  if (filters.reason) {
+    filter.reason = filters.reason
+  }
+  if (filters.resolution) {
+    filter.resolution = filters.resolution
+  }
+  return filter
+}
+
 function AdminGameReportsList() {
-  const [includeResolved, setIncludeResolved] = useState(false)
-  // One `after` cursor per loaded page (the first page has none). We page with cursors rather than
-  // growing `first`, because the server clamps `first` to 100 — an ever-growing page size would
-  // silently stop returning new rows past that.
-  const [pageCursors, setPageCursors] = useState<Array<string | null>>([null])
+  const query = useSearch()
+  const filters = filtersFromQuery(query)
+  const { reportedUserId, reporterId, reason, resolution, includeResolved } = filters
   // Bumped on refresh to re-mount the pages and force a fresh fetch.
   const [refreshToken, setRefreshToken] = useState(0)
 
-  const resetToFirstPage = () => setPageCursors([null])
+  // Anything other than "Include resolved" narrows the list beyond the default queue
+  const hasNarrowingFilters = !!(reportedUserId || reporterId || reason || resolution)
 
   return (
     <Content>
       <HeadlineAndButton>
         <PageHeadline>Game reports</PageHeadline>
-        <ButtonWithCheckBox>
-          <CheckBox
-            label='Include resolved'
-            checked={includeResolved}
-            onChange={() => {
-              setIncludeResolved(v => !v)
-              resetToFirstPage()
-            }}
-          />
-          <FilledButton
-            label='Refresh'
-            onClick={() => {
-              resetToFirstPage()
-              setRefreshToken(t => t + 1)
-            }}
-          />
-        </ButtonWithCheckBox>
+        <FilledButton label='Refresh' onClick={() => setRefreshToken(t => t + 1)} />
       </HeadlineAndButton>
+      <FilterBar>
+        <PlayerFieldSlot>
+          <UsernameField
+            label='Reported player'
+            dense={true}
+            onPick={user => updateFiltersInUrl({ reportedUserId: user.id })}
+          />
+        </PlayerFieldSlot>
+        <PlayerFieldSlot>
+          <UsernameField
+            label='Reporter'
+            dense={true}
+            onPick={user => updateFiltersInUrl({ reporterId: user.id })}
+          />
+        </PlayerFieldSlot>
+        <FilterSelect
+          label='Reason'
+          value={reason ?? ''}
+          dense={true}
+          allowErrors={false}
+          onChange={(value: GameReportReason | '') =>
+            updateFiltersInUrl({ reason: value || null })
+          }>
+          <SelectOption value='' text='Any reason' />
+          {Object.values(GameReportReason).map(r => (
+            <SelectOption key={r} value={r} text={reasonToLabel(r)} />
+          ))}
+        </FilterSelect>
+        <FilterSelect
+          label='Resolution'
+          value={resolution ?? ''}
+          dense={true}
+          allowErrors={false}
+          onChange={(value: GameReportResolution | '') =>
+            // Only resolved reports have a resolution, so picking one shows resolved reports too
+            updateFiltersInUrl({
+              resolution: value || null,
+              includeResolved: value ? true : undefined,
+            })
+          }>
+          <SelectOption value='' text='Any resolution' />
+          {Object.values(GameReportResolution).map(r => (
+            <SelectOption key={r} value={r} text={resolutionToLabel(r)} />
+          ))}
+        </FilterSelect>
+        <CheckBox
+          label='Include resolved'
+          checked={includeResolved}
+          // Excluding resolved reports also drops the resolution filter, which only matches
+          // resolved reports
+          onChange={() =>
+            updateFiltersInUrl(
+              includeResolved
+                ? { includeResolved: false, resolution: null }
+                : { includeResolved: true },
+            )
+          }
+        />
+        {reportedUserId ? (
+          <PlayerFilterChip
+            prefix='Reported'
+            userId={reportedUserId}
+            onClear={() => updateFiltersInUrl({ reportedUserId: null })}
+          />
+        ) : null}
+        {reporterId ? (
+          <PlayerFilterChip
+            prefix='Reporter'
+            userId={reporterId}
+            onClear={() => updateFiltersInUrl({ reporterId: null })}
+          />
+        ) : null}
+      </FilterBar>
       <ReportTable>
         <TableHeader>
           <DateCell>Date</DateCell>
@@ -454,18 +684,65 @@ function AdminGameReportsList() {
           <DetailsCell>Details</DetailsCell>
           <ResolvedCell>Resolved</ResolvedCell>
         </TableHeader>
-        {pageCursors.map((cursor, i) => (
-          <GameReportsPage
-            key={`${refreshToken}:${cursor ?? 'first'}`}
-            includeResolved={includeResolved}
-            after={cursor}
-            isLastPage={i === pageCursors.length - 1}
-            onLoadMore={endCursor => setPageCursors(prev => [...prev, endCursor])}
-          />
-        ))}
+        {/* Keyed on the filters so a change starts over with fresh page cursors */}
+        <PagedReports
+          key={`${reportedUserId}|${reporterId}|${reason}|${resolution}|${includeResolved}|${refreshToken}`}
+          filters={filters}
+          hasNarrowingFilters={hasNarrowingFilters}
+        />
       </ReportTable>
     </Content>
   )
+}
+
+function PlayerFilterChip({
+  prefix,
+  userId,
+  onClear,
+}: {
+  prefix: string
+  userId: SbUserId
+  onClear: () => void
+}) {
+  const dispatch = useAppDispatch()
+  const name = useAppSelector(s => s.users.byId.get(userId)?.name)
+
+  useEffect(() => {
+    dispatch(getBatchUserInfo(userId))
+  }, [dispatch, userId])
+
+  return (
+    <FilterChip
+      label={`${prefix}: ${name ?? `#${userId}`}`}
+      selected={true}
+      icon={<MaterialIcon icon='close' size={18} />}
+      onClick={onClear}
+    />
+  )
+}
+
+function PagedReports({
+  filters,
+  hasNarrowingFilters,
+}: {
+  filters: GameReportListFilters
+  hasNarrowingFilters: boolean
+}) {
+  // One `after` cursor per loaded page (the first page has none). We page with cursors rather than
+  // growing `first`, because the server clamps `first` to 100 — an ever-growing page size would
+  // silently stop returning new rows past that.
+  const [pageCursors, setPageCursors] = useState<Array<string | null>>([null])
+
+  return pageCursors.map((cursor, i) => (
+    <GameReportsPage
+      key={cursor ?? 'first'}
+      filters={filters}
+      hasNarrowingFilters={hasNarrowingFilters}
+      after={cursor}
+      isLastPage={i === pageCursors.length - 1}
+      onLoadMore={endCursor => setPageCursors(prev => [...prev, endCursor])}
+    />
+  ))
 }
 
 /**
@@ -473,28 +750,54 @@ function AdminGameReportsList() {
  * overlay it opens, which bubble here through the React tree) shouldn't trigger the row's
  * navigation.
  */
-function RowUsername({ userId }: { userId: SbUserId }) {
+function RowUsername({
+  userId,
+  filterTooltip,
+  onFilter,
+}: {
+  userId: SbUserId
+  filterTooltip: string
+  onFilter: () => void
+}) {
   return (
-    <span onClick={e => e.stopPropagation()}>
-      <ConnectedUsername userId={userId} />
-    </span>
+    <>
+      <UserName onClick={e => e.stopPropagation()}>
+        <ConnectedUsername userId={userId} />
+      </UserName>
+      <RowFilterButtonSlot text={filterTooltip} position='top' tabIndex={-1}>
+        <RowFilterButton
+          icon={<MaterialIcon icon='filter_alt' size={18} />}
+          ariaLabel={filterTooltip}
+          onClick={e => {
+            e.stopPropagation()
+            onFilter()
+          }}
+        />
+      </RowFilterButtonSlot>
+    </>
   )
 }
 
 function GameReportsPage({
-  includeResolved,
+  filters,
+  hasNarrowingFilters,
   after,
   isLastPage,
   onLoadMore,
 }: {
-  includeResolved: boolean
+  filters: GameReportListFilters
+  hasNarrowingFilters: boolean
   after: string | null
   isLastPage: boolean
   onLoadMore: (endCursor: string) => void
 }) {
   const [{ data, fetching, error }] = useQuery({
     query: AdminGameReportsListQuery,
-    variables: { filter: { includeResolved }, first: PAGE_SIZE, after: after ?? undefined },
+    variables: {
+      filter: filterToQueryVariable(filters),
+      first: PAGE_SIZE,
+      after: after ?? undefined,
+    },
     // Show cached rows immediately but always revalidate, so Refresh (and returning from a
     // resolve) reflects server state.
     requestPolicy: 'cache-and-network',
@@ -505,22 +808,46 @@ function GameReportsPage({
 
   return (
     <>
-      {reports.map(r => (
-        <TableRow key={r.id} onClick={() => push(urlPath`/admin/game-reports/${r.id}`)}>
-          <DateCell>
-            <NarrowDuration to={new Date(r.createdAt)} />
-          </DateCell>
-          <UserCell>
-            {r.reporter ? <RowUsername userId={r.reporter.id} /> : 'Unknown user'}
-          </UserCell>
-          <UserCell>
-            {r.reportedUser ? <RowUsername userId={r.reportedUser.id} /> : 'Unknown user'}
-          </UserCell>
-          <ReasonCell>{reasonToLabel(r.reason)}</ReasonCell>
-          <DetailsCell>{r.details}</DetailsCell>
-          <ResolvedCell>{r.resolvedAt ? <MaterialIcon icon='check' /> : null}</ResolvedCell>
-        </TableRow>
-      ))}
+      {reports.map(r => {
+        const { reporter, reportedUser } = r
+        return (
+          <TableRow key={r.id} onClick={() => push(urlPath`/admin/game-reports/${r.id}`)}>
+            <DateCell>
+              <NarrowDuration to={new Date(r.createdAt)} />
+            </DateCell>
+            <UserCell>
+              {reporter ? (
+                <RowUsername
+                  userId={reporter.id}
+                  filterTooltip='Show only reports by this player'
+                  onFilter={() => updateFiltersInUrl({ reporterId: reporter.id })}
+                />
+              ) : (
+                'Unknown user'
+              )}
+            </UserCell>
+            <UserCell>
+              {reportedUser ? (
+                <RowUsername
+                  userId={reportedUser.id}
+                  filterTooltip='Show only reports against this player'
+                  onFilter={() => updateFiltersInUrl({ reportedUserId: reportedUser.id })}
+                />
+              ) : (
+                'Unknown user'
+              )}
+            </UserCell>
+            <ReasonCell>{reasonToLabel(r.reason)}</ReasonCell>
+            <DetailsCell>{r.details}</DetailsCell>
+            <ResolvedCell>{r.resolvedAt ? <MaterialIcon icon='check' /> : null}</ResolvedCell>
+          </TableRow>
+        )
+      })}
+      {data && !reports.length && !after ? (
+        <EmptyText>
+          {hasNarrowingFilters ? 'No game reports match these filters' : 'No game reports'}
+        </EmptyText>
+      ) : null}
       {fetching && !data ? <LoadingDotsArea /> : null}
       {error ? <ErrorText>Error: {error.message}</ErrorText> : null}
       {isLastPage && pageInfo?.hasNextPage && pageInfo.endCursor ? (

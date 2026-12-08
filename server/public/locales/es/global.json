@@ -3921,6 +3921,10 @@
     },
     "titles": {
       "novice": "Principiante"
+    },
+    "usernameField": {
+      "lookupFailed": "Error al buscar",
+      "notFound": "No existe ese jugador"
     }
   },
   "whispers": {

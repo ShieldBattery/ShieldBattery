@@ -3987,6 +3987,10 @@
     },
     "titles": {
       "novice": "Новичок"
+    },
+    "usernameField": {
+      "lookupFailed": "Ошибка поиска",
+      "notFound": "Игрок не найден"
     }
   },
   "whispers": {

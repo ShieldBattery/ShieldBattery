@@ -3789,6 +3789,10 @@
     },
     "titles": {
       "novice": "新手"
+    },
+    "usernameField": {
+      "lookupFailed": "查找失败",
+      "notFound": "未找到该玩家"
     }
   },
   "whispers": {

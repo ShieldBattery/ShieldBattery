@@ -21,8 +21,17 @@ export enum GameFeedbackKind {
 export type GameReportFilter = {
   /** Include already-resolved reports. Defaults to false (unresolved queue only). */
   includeResolved?: boolean | null | undefined
+  /** Restrict to reports with this reason. */
+  reason?: GameReportReason | null | undefined
   /** Restrict to reports filed against this user (the "reports against" moderation view). */
   reportedUserId?: Types.SbUserId | null | undefined
+  /** Restrict to reports filed by this user. */
+  reporterId?: Types.SbUserId | null | undefined
+  /**
+   * Restrict to reports resolved with this resolution. Unresolved reports have no resolution,
+   * so this returns only resolved reports whether or not `includeResolved` is set.
+   */
+  resolution?: GameReportResolution | null | undefined
 }
 
 /**
