@@ -150,7 +150,7 @@ const EmptyState = styled.td`
   color: var(--theme-on-surface-variant);
 `
 
-const banDateFormat = dateTimeFormat({
+export const banDateFormat = dateTimeFormat({
   year: 'numeric',
   month: 'short',
   day: '2-digit',

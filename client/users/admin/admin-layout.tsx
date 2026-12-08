@@ -10,16 +10,18 @@ import { IconButton } from '../../material/button'
 import { LinkButton } from '../../material/link-button'
 import { Tooltip } from '../../material/tooltip'
 import { LoadingDotsArea } from '../../progress/dots'
-import { bodyLarge } from '../../styles/typography'
+import { bodyLarge, labelSmall } from '../../styles/typography'
 import { AdminIpAddressesPage } from './ip-addresses-page'
 import { AdminLinkedAccountsPage } from './linked-accounts-page'
 import { AdminNameHistoryPage } from './name-history-page'
+import { AdminNotesPage, useStaffNotes } from './notes-page'
 import { AdminPermissionsPage } from './permissions-page'
 import { AdminPunishmentsPage } from './punishments-page'
 
 export enum AdminSubPage {
   Permissions = 'permissions',
   Punishments = 'punishments',
+  Notes = 'notes',
   IpAddresses = 'ip-addresses',
   LinkedAccounts = 'linked-accounts',
   NameHistory = 'name-history',
@@ -66,6 +68,28 @@ const AdminNavIconButton = styled(IconButton)`
   color: var(--_icon-color);
 `
 
+const NavIcon = styled.span`
+  position: relative;
+  display: inline-flex;
+`
+
+const NavCountBadge = styled.span`
+  ${labelSmall};
+  position: absolute;
+  top: -4px;
+  right: -10px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+
+  border-radius: 8px;
+  background-color: var(--theme-amber);
+  color: var(--theme-on-amber);
+  text-align: center;
+
+  pointer-events: none;
+`
+
 const AdminContent = styled.div`
   flex: 1;
   width: 100%;
@@ -96,6 +120,10 @@ export function AdminUserPageLayout({ user }: AdminUserPageLayoutProps) {
 
   const canEditPermissions = !!selfPermissions?.editPermissions
   const canBanUsers = !!selfPermissions?.banUsers
+  const canViewNotes = canBanUsers || !!selfPermissions?.manageGameReports
+
+  // Held here rather than in the notes page so the navigation can show the note count on any page
+  const staffNotes = useStaffNotes(user.id, canViewNotes)
 
   let adminSubPage =
     matches &&
@@ -103,8 +131,15 @@ export function AdminUserPageLayout({ user }: AdminUserPageLayoutProps) {
     ALL_ADMIN_SUB_PAGES.includes(params.adminSubPage as AdminSubPage)
       ? (params.adminSubPage as AdminSubPage)
       : undefined
-  adminSubPage =
-    adminSubPage ?? (canEditPermissions ? AdminSubPage.Permissions : AdminSubPage.Punishments)
+  if (!adminSubPage) {
+    if (canEditPermissions) {
+      adminSubPage = AdminSubPage.Permissions
+    } else if (canBanUsers) {
+      adminSubPage = AdminSubPage.Punishments
+    } else {
+      adminSubPage = AdminSubPage.Notes
+    }
+  }
 
   let content: React.ReactNode
   switch (adminSubPage) {
@@ -121,6 +156,14 @@ export function AdminUserPageLayout({ user }: AdminUserPageLayoutProps) {
         content = <LoadingError>Access denied.</LoadingError>
       } else {
         content = <AdminPunishmentsPage user={user} />
+      }
+      break
+
+    case AdminSubPage.Notes:
+      if (!canViewNotes) {
+        content = <LoadingError>Access denied.</LoadingError>
+      } else {
+        content = <AdminNotesPage state={staffNotes} />
       }
       break
 
@@ -173,6 +216,15 @@ export function AdminUserPageLayout({ user }: AdminUserPageLayoutProps) {
           testName='punishments-button'
         />
         <AdminNavItem
+          title={t('users.admin.notes.title', 'Notes')}
+          icon='sticky_note_2'
+          url={subPageUrl(AdminSubPage.Notes)}
+          show={canViewNotes}
+          active={adminSubPage === AdminSubPage.Notes}
+          count={staffNotes.notes?.length}
+          testName='notes-button'
+        />
+        <AdminNavItem
           title={t('users.admin.ipAddresses.title', 'IP addresses')}
           icon='bring_your_own_ip'
           url={subPageUrl(AdminSubPage.IpAddresses)}
@@ -217,6 +269,7 @@ function AdminNavItem({
   url,
   show,
   active,
+  count,
   testName,
 }: {
   title: string
@@ -224,15 +277,23 @@ function AdminNavItem({
   url: string
   show: boolean
   active: boolean
+  /** A number of items on the page, shown as a badge on the icon when above 0. */
+  count?: number
   testName?: string
 }) {
   if (!show) return null
 
+  const hasCount = count !== undefined && count > 0
   return (
-    <Tooltip text={title} position='bottom' tabIndex={-1}>
+    <Tooltip text={hasCount ? `${title} (${count})` : title} position='bottom' tabIndex={-1}>
       <AdminNavLink $active={active} href={url}>
         <AdminNavIconButton
-          icon={<MaterialIcon icon={icon} size={32} />}
+          icon={
+            <NavIcon>
+              <MaterialIcon icon={icon} size={32} />
+              {hasCount ? <NavCountBadge>{count > 99 ? '99+' : count}</NavCountBadge> : null}
+            </NavIcon>
+          }
           styledAs='div'
           testName={testName}
         />

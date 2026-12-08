@@ -185,7 +185,7 @@ function ConnectedUserContextMenuContents({
   const dispatch = useAppDispatch()
   const selfUser = useSelfUser()
   const selfPermissions = useSelfPermissions()
-  const canOpenAdminPage = useHasAnyPermission('editPermissions', 'banUsers')
+  const canOpenAdminPage = useHasAnyPermission('editPermissions', 'banUsers', 'manageGameReports')
   const user = useAppSelector(s => s.users.byId.get(userId))
   const snackbarController = useSnackbarController()
   const { onNavigation } = useNavigationTracker()

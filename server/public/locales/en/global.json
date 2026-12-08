@@ -3705,6 +3705,9 @@
         "usedToken": "Used name change token",
         "userHistory": "Name history"
       },
+      "notes": {
+        "title": "Notes"
+      },
       "permissions": {
         "title": "Permissions"
       },

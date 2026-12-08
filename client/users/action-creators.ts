@@ -36,6 +36,11 @@ import {
   SearchUsersRequest,
   SearchUsersResponse,
 } from '../../common/users/user-network'
+import {
+  AdminGetStaffNotesResponse,
+  AdminStaffNoteResponse,
+  AdminStaffNoteTextRequest,
+} from '../../common/users/user-staff-notes'
 import { ThunkAction } from '../dispatch-registry'
 import { buildGameListSearchParams } from '../games/game-filter-url'
 import logger from '../logging/logger'
@@ -524,6 +529,67 @@ export function adminLiftRestriction(
     dispatch({ type: '@users/loadUsers', payload: res.users })
 
     return res
+  })
+}
+
+export function adminGetStaffNotes(
+  userId: SbUserId,
+  spec: RequestHandlingSpec<AdminGetStaffNotesResponse>,
+): ThunkAction {
+  return abortableThunk(spec, async dispatch => {
+    const res = await fetchJson<AdminGetStaffNotesResponse>(apiUrl`admin/users/${userId}/notes`, {
+      signal: spec.signal,
+    })
+    dispatch({ type: '@users/loadUsers', payload: res.users })
+
+    return res
+  })
+}
+
+export function adminAddStaffNote(
+  { userId, text }: { userId: SbUserId } & AdminStaffNoteTextRequest,
+  spec: RequestHandlingSpec<AdminStaffNoteResponse>,
+): ThunkAction {
+  return abortableThunk(spec, async dispatch => {
+    const res = await fetchJson<AdminStaffNoteResponse>(apiUrl`admin/users/${userId}/notes`, {
+      method: 'POST',
+      body: encodeBodyAsParams<AdminStaffNoteTextRequest>({ text }),
+      signal: spec.signal,
+    })
+    dispatch({ type: '@users/loadUsers', payload: res.users })
+
+    return res
+  })
+}
+
+export function adminEditStaffNote(
+  { userId, noteId, text }: { userId: SbUserId; noteId: string } & AdminStaffNoteTextRequest,
+  spec: RequestHandlingSpec<AdminStaffNoteResponse>,
+): ThunkAction {
+  return abortableThunk(spec, async dispatch => {
+    const res = await fetchJson<AdminStaffNoteResponse>(
+      apiUrl`admin/users/${userId}/notes/${noteId}`,
+      {
+        method: 'PATCH',
+        body: encodeBodyAsParams<AdminStaffNoteTextRequest>({ text }),
+        signal: spec.signal,
+      },
+    )
+    dispatch({ type: '@users/loadUsers', payload: res.users })
+
+    return res
+  })
+}
+
+export function adminDeleteStaffNote(
+  { userId, noteId }: { userId: SbUserId; noteId: string },
+  spec: RequestHandlingSpec<void>,
+): ThunkAction {
+  return abortableThunk(spec, async () => {
+    await fetchJson<void>(apiUrl`admin/users/${userId}/notes/${noteId}`, {
+      method: 'DELETE',
+      signal: spec.signal,
+    })
   })
 }
 

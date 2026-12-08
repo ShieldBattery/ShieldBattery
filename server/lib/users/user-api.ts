@@ -108,6 +108,14 @@ import {
   UserErrorCode,
   UsernameAvailableResponse,
 } from '../../../common/users/user-network'
+import {
+  AdminGetStaffNotesResponse,
+  AdminStaffNoteResponse,
+  AdminStaffNoteTextRequest,
+  STAFF_NOTE_MAX_LENGTH,
+  StaffNote,
+  toStaffNoteJson,
+} from '../../../common/users/user-staff-notes'
 import { getUserChannelEntryForUser } from '../chat/chat-models'
 import ChatService from '../chat/chat-service'
 import { UNIQUE_VIOLATION } from '../db/pg-error-codes'
@@ -119,7 +127,7 @@ import { getGameListSideData, LEGACY_INCLUDE_SHORT_SCHEMA } from '../games/game-
 import { getGamesForUser, getRecentGamesForUser, MatchHistoryViewer } from '../games/game-models'
 import { GamePointsRefundService } from '../games/game-points-refund-service'
 import { httpApi, httpBeforeAll } from '../http/http-api'
-import { httpBefore, httpDelete, httpGet, httpPost } from '../http/route-decorators'
+import { httpBefore, httpDelete, httpGet, httpPatch, httpPost } from '../http/route-decorators'
 import { joiLocale } from '../i18n/locale-validator'
 import { ImageService } from '../images/image-service'
 import { getRankingsForUser } from '../ladder/rankings'
@@ -186,6 +194,13 @@ import {
 } from './user-model'
 import { UserRelationshipService } from './user-relationship-service'
 import { UserService } from './user-service'
+import {
+  addStaffNote,
+  deleteStaffNote,
+  findStaffNote,
+  retrieveStaffNotes,
+  updateStaffNote,
+} from './user-staff-note-models'
 import { getUserStats } from './user-stats-model'
 import { joiEmail, joiUserId, joiUsername } from './user-validators'
 
@@ -1386,6 +1401,47 @@ export class UserApi {
   }
 }
 
+/** Staff notes are for anyone who moderates players: those who ban and those who handle reports. */
+const checkStaffNotePermissions = checkAnyPermission('banUsers', 'manageGameReports')
+
+/** Trims the text, rejecting text that is empty once trimmed or longer than the limit. */
+function joiStaffNoteText() {
+  return Joi.string().trim().max(STAFF_NOTE_MAX_LENGTH).required()
+}
+
+/**
+ * Throws unless `userId` exists and has a note `noteId` that `authorId` wrote. Only a note's author
+ * may change or delete it, whatever other permissions anyone else holds.
+ */
+async function ensureStaffNoteAuthor({
+  userId,
+  noteId,
+  authorId,
+}: {
+  userId: SbUserId
+  noteId: string
+  authorId: SbUserId
+}): Promise<void> {
+  const [user, note] = await Promise.all([findUserById(userId), findStaffNote(noteId)])
+  if (!user) {
+    throw new UserApiError(UserErrorCode.NotFound, 'user not found')
+  }
+  if (!note || note.userId !== userId) {
+    throw new UserApiError(UserErrorCode.NotFound, 'note not found')
+  }
+  if (note.authorId !== authorId) {
+    throw new UserApiError(UserErrorCode.NotAuthor, 'only the author of a note can change it')
+  }
+}
+
+async function toStaffNoteResponse(note: StaffNote): Promise<AdminStaffNoteResponse> {
+  const author = note.authorId !== undefined ? await findUserById(note.authorId) : undefined
+  return {
+    note: toStaffNoteJson(note),
+    users: author ? [author] : [],
+  }
+}
+
 @httpApi('/admin/users')
 @httpBeforeAll(convertUserApiErrors, ensureLoggedIn)
 export class AdminUserApi {
@@ -1822,6 +1878,113 @@ export class AdminUserApi {
     }
 
     return { user }
+  }
+
+  @httpGet('/:id/notes')
+  @httpBefore(checkStaffNotePermissions)
+  async getStaffNotes(ctx: RouterContext): Promise<AdminGetStaffNotesResponse> {
+    const { params } = validateRequest(ctx, {
+      params: Joi.object<{ id: SbUserId }>({
+        id: joiUserId().required(),
+      }).required(),
+    })
+
+    const [user, notes] = await Promise.all([
+      findUserById(params.id),
+      retrieveStaffNotes(params.id),
+    ])
+    if (!user) {
+      throw new UserApiError(UserErrorCode.NotFound, 'user not found')
+    }
+
+    const authorIds = Array.from(
+      new Set(notes.map(n => n.authorId).filter((i): i is SbUserId => i !== undefined)),
+    )
+    const authors = authorIds.length ? await findUsersById(authorIds) : []
+
+    ctx.set('Cache-Control', 'private, no-store')
+    return {
+      notes: notes.map(n => toStaffNoteJson(n)),
+      users: authors,
+    }
+  }
+
+  @httpPost('/:id/notes')
+  @httpBefore(checkStaffNotePermissions)
+  async createStaffNote(ctx: RouterContext): Promise<AdminStaffNoteResponse> {
+    const { params, body } = validateRequest(ctx, {
+      params: Joi.object<{ id: SbUserId }>({
+        id: joiUserId().required(),
+      }).required(),
+      body: Joi.object<AdminStaffNoteTextRequest>({
+        text: joiStaffNoteText(),
+      }).required(),
+    })
+
+    const user = await findUserById(params.id)
+    if (!user) {
+      throw new UserApiError(UserErrorCode.NotFound, 'user not found')
+    }
+
+    const note = await addStaffNote({
+      userId: user.id,
+      authorId: ctx.session!.user.id,
+      text: body.text,
+    })
+
+    return await toStaffNoteResponse(note)
+  }
+
+  @httpPatch('/:id/notes/:noteId')
+  @httpBefore(checkStaffNotePermissions)
+  async editStaffNote(ctx: RouterContext): Promise<AdminStaffNoteResponse> {
+    const { params, body } = validateRequest(ctx, {
+      params: Joi.object<{ id: SbUserId; noteId: string }>({
+        id: joiUserId().required(),
+        noteId: Joi.string().uuid().required(),
+      }).required(),
+      body: Joi.object<AdminStaffNoteTextRequest>({
+        text: joiStaffNoteText(),
+      }).required(),
+    })
+
+    const authorId = ctx.session!.user.id
+    await ensureStaffNoteAuthor({ userId: params.id, noteId: params.noteId, authorId })
+
+    const note = await updateStaffNote({
+      noteId: params.noteId,
+      userId: params.id,
+      authorId,
+      text: body.text,
+    })
+    if (!note) {
+      // Deleted between the check above and the update
+      throw new UserApiError(UserErrorCode.NotFound, 'note not found')
+    }
+
+    return await toStaffNoteResponse(note)
+  }
+
+  @httpDelete('/:id/notes/:noteId')
+  @httpBefore(checkStaffNotePermissions)
+  async removeStaffNote(ctx: RouterContext): Promise<void> {
+    const { params } = validateRequest(ctx, {
+      params: Joi.object<{ id: SbUserId; noteId: string }>({
+        id: joiUserId().required(),
+        noteId: Joi.string().uuid().required(),
+      }).required(),
+    })
+
+    const authorId = ctx.session!.user.id
+    await ensureStaffNoteAuthor({ userId: params.id, noteId: params.noteId, authorId })
+
+    const deleted = await deleteStaffNote({ noteId: params.noteId, userId: params.id, authorId })
+    if (!deleted) {
+      // Deleted between the check above and this delete
+      throw new UserApiError(UserErrorCode.NotFound, 'note not found')
+    }
+
+    ctx.status = 204
   }
 
   @httpGet('/:searchTerm')

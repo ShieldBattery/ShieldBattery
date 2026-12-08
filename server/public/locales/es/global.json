@@ -3767,6 +3767,9 @@
         "usedToken": "Token de cambio de nombre usado",
         "userHistory": "Historial de nombres"
       },
+      "notes": {
+        "title": "Notas"
+      },
       "permissions": {
         "title": "Permisos"
       },

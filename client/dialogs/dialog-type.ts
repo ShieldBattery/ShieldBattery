@@ -75,6 +75,7 @@ export enum DialogType {
   Rules = 'rules',
   Simple = 'simple',
   ShieldBatteryHealth = 'shieldBatteryHealth',
+  StaffNoteDeleteConfirmation = 'staffNoteDeleteConfirmation',
   StarcraftHealth = 'starcraftHealth',
   TermsOfService = 'termsOfService',
   TwitchRemoveLiveStreamConfirmation = 'twitchRemoveLiveStreamConfirmation',
@@ -498,6 +499,13 @@ type SimpleDialogPayload = BaseDialogPayload<
   }
 >
 type ShieldBatteryHealthDialogPayload = BaseDialogPayload<typeof DialogType.ShieldBatteryHealth>
+type StaffNoteDeleteConfirmationDialogPayload = BaseDialogPayload<
+  typeof DialogType.StaffNoteDeleteConfirmation,
+  {
+    /** Performs the deletion once the user confirms. */
+    onConfirm: () => void
+  }
+>
 type StarcraftHealthDialogPayload = BaseDialogPayload<typeof DialogType.StarcraftHealth>
 type TermsOfServiceDialogPayload = BaseDialogPayload<typeof DialogType.TermsOfService>
 type TwitchRemoveLiveStreamConfirmationDialogPayload = BaseDialogPayload<
@@ -570,6 +578,7 @@ export type DialogPayload =
   | RulesDialogPayload
   | SimpleDialogPayload
   | ShieldBatteryHealthDialogPayload
+  | StaffNoteDeleteConfirmationDialogPayload
   | StarcraftHealthDialogPayload
   | TermsOfServiceDialogPayload
   | TwitchRemoveLiveStreamConfirmationDialogPayload
