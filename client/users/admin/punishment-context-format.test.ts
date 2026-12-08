@@ -96,17 +96,19 @@ describe('client/users/admin/punishment-context-format', () => {
   test('report reasons and resolutions get staff labels, unknown values pass through', () => {
     expect(reportReasonLabel('abandoning')).toBe('Left the game')
     expect(reportReasonLabel('abusive_chat')).toBe('Abusive chat')
+    expect(reportReasonLabel('cheating')).toBe('Cheating or exploiting')
     expect(reportReasonLabel('spamming' as StoredGameReportReason)).toBe('spamming')
     expect(reportResolutionLabel('duplicate')).toBe('Duplicate')
+    expect(reportResolutionLabel('abusive')).toBe('Abusive report')
     expect(reportResolutionLabel(undefined)).toBe('Pending')
     expect(reportResolutionLabel('escalated' as StoredGameReportResolution)).toBe('escalated')
   })
 
-  test('outcomeTone highlights actioned and pending reports', () => {
+  test('outcomeTone matches the admin report list', () => {
     expect(outcomeTone('actioned')).toBe('positive')
-    expect(outcomeTone('dismissed')).toBe('neutral')
-    expect(outcomeTone('abusive')).toBe('neutral')
-    expect(outcomeTone('duplicate')).toBe('neutral')
+    expect(outcomeTone('duplicate')).toBe('positive')
+    expect(outcomeTone('dismissed')).toBe('muted')
+    expect(outcomeTone('abusive')).toBe('muted')
     expect(outcomeTone(undefined)).toBe('pending')
   })
 
@@ -117,7 +119,7 @@ describe('client/users/admin/punishment-context-format', () => {
         { reason: 'abusive_chat', count: 5 },
         { reason: 'griefing', count: 3 },
       ]),
-    ).toBe('Cheating 6 · Abusive chat 5 · Griefing 3')
+    ).toBe('Cheating or exploiting 6 · Abusive chat 5 · Griefing 3')
     expect(
       resolutionCountsText([
         { resolution: 'actioned', count: 7 },

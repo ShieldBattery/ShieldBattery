@@ -38,6 +38,7 @@ import {
 } from '../styles/typography'
 import { adminGetModerationActions } from '../users/action-creators'
 import {
+  LinkedAccountsView,
   openPunishmentRowBackground,
   PunishmentContextPanel,
   punishmentContextSurface,
@@ -683,15 +684,24 @@ function ActionsList({
   )
 }
 
-/** The kind of context a feed action can show, if it can show one. */
-function contextKindOf(action: ReadonlyDeep<ModerationAction>): PunishmentContextKind | undefined {
+/** What a feed row can expand into, if anything. */
+type RowExpansion =
+  | { kind: 'context'; contextKind: PunishmentContextKind }
+  | { kind: 'linked'; lead: string }
+
+function expansionOf(
+  action: ReadonlyDeep<ModerationAction>,
+  linked: ReadonlyArray<ReadonlyDeep<ModerationAction>>,
+): RowExpansion | undefined {
   switch (action.kind) {
     case ModerationActionKind.Ban:
-      return 'ban'
+      return { kind: 'context', contextKind: 'ban' }
     case ModerationActionKind.Restriction:
-      return 'restriction'
+      return { kind: 'context', contextKind: 'restriction' }
     case ModerationActionKind.Unban:
+      return linked.length ? { kind: 'linked', lead: 'Unbanned together with' } : undefined
     case ModerationActionKind.RestrictionLift:
+      return linked.length ? { kind: 'linked', lead: 'Lifted together with' } : undefined
     case ModerationActionKind.MatchmakingBan:
       return undefined
     default:
@@ -711,15 +721,43 @@ function GroupRows({
   primary: ReadonlyDeep<ModerationAction>
   linked: ReadonlyArray<ReadonlyDeep<ModerationAction>>
   userFilters: UserFilters
-  /** Whether the row's context panel is open. */
+  /** Whether the row's panel is open. */
   expanded: boolean
   /** Whether this is the table's last row. */
   isLast: boolean
   onToggle: () => void
   now: number
 }) {
-  const contextKind = contextKindOf(primary)
-  const isOpen = expanded && contextKind !== undefined
+  const expansion = expansionOf(primary, linked)
+  const isOpen = expanded && expansion !== undefined
+
+  let toggle: ReactNode = null
+  let panel: ReactNode = null
+  if (expansion !== undefined) {
+    switch (expansion.kind) {
+      case 'context':
+        toggle = <PunishmentContextToggle expanded={isOpen} onToggle={onToggle} />
+        if (isOpen) {
+          panel = <PunishmentContextPanel kind={expansion.contextKind} id={primary.id} />
+        }
+        break
+      case 'linked':
+        toggle = (
+          <PunishmentContextToggle
+            expanded={isOpen}
+            onToggle={onToggle}
+            showLabel='Show linked accounts'
+            hideLabel='Hide linked accounts'
+          />
+        )
+        if (isOpen) {
+          panel = <LinkedAccountsView lead={expansion.lead} userIds={linked.map(a => a.userId)} />
+        }
+        break
+      default:
+        expansion satisfies never
+    }
+  }
 
   return (
     <>
@@ -744,17 +782,9 @@ function GroupRows({
         <div>
           <ReasonCell action={primary} />
         </div>
-        <div>
-          {contextKind !== undefined ? (
-            <PunishmentContextToggle expanded={isOpen} onToggle={onToggle} />
-          ) : null}
-        </div>
+        <div>{toggle}</div>
       </TableRow>
-      {isOpen ? (
-        <ContextPanelRow $last={isLast}>
-          <PunishmentContextPanel kind={contextKind} id={primary.id} />
-        </ContextPanelRow>
-      ) : null}
+      {panel ? <ContextPanelRow $last={isLast}>{panel}</ContextPanelRow> : null}
     </>
   )
 }

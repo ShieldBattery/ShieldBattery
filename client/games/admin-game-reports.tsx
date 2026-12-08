@@ -56,6 +56,11 @@ import { UserProfileSubPage } from '../users/user-profile-sub-page'
 import { DenseUsernameFieldSlot, UsernameField } from '../users/username-field'
 import { getGameReplayTimestampUrl, getGameResultsUrl } from './action-creators'
 import {
+  gameReportReasonToLabel,
+  gameReportResolutionToLabel,
+  gameReportResolvedTone,
+} from './game-report-labels'
+import {
   ActivePunishment,
   activePunishmentLabel,
   activePunishments,
@@ -198,23 +203,6 @@ const ResolveSiblingReportsMutation = graphql(/* GraphQL */ `
   }
 `)
 
-function reasonToLabel(reason: GameReportReason): string {
-  switch (reason) {
-    case GameReportReason.Cheating:
-      return 'Cheating or exploiting'
-    case GameReportReason.Abandoning:
-      return 'Left the game'
-    case GameReportReason.Griefing:
-      return 'Griefing'
-    case GameReportReason.AbusiveChat:
-      return 'Abusive chat'
-    case GameReportReason.Other:
-      return 'Other'
-    default:
-      return reason satisfies never
-  }
-}
-
 /** Describes when, in game time, a report filed while its game was being played was made. */
 function ReportedGameTime({
   gameId,
@@ -247,21 +235,6 @@ function ReportedGameTime({
   )
 }
 
-function resolutionToLabel(resolution: GameReportResolution): string {
-  switch (resolution) {
-    case GameReportResolution.Actioned:
-      return 'Actioned'
-    case GameReportResolution.Dismissed:
-      return 'Dismissed'
-    case GameReportResolution.Abusive:
-      return 'Abusive report'
-    case GameReportResolution.Duplicate:
-      return 'Duplicate'
-    default:
-      return resolution satisfies never
-  }
-}
-
 /** "Pending" / the resolution label / "Resolved" for a report's resolved state. */
 function resolvedStatusLabel(
   resolvedAt: unknown,
@@ -270,25 +243,7 @@ function resolvedStatusLabel(
   if (!resolvedAt) {
     return 'Pending'
   }
-  return resolution ? resolutionToLabel(resolution) : 'Resolved'
-}
-
-/**
- * Color tone for a resolved state in the incident overview. Only outcomes that reflect real action
- * (`Actioned`/`Duplicate`) read as positive; `Dismissed`/`Abusive` are muted so they don't look
- * "handled well" at a glance, and anything unresolved stays amber ("still pending").
- */
-function siblingStatusTone(
-  resolvedAt: unknown,
-  resolution: GameReportResolution | null | undefined,
-): 'positive' | 'muted' | 'pending' {
-  if (!resolvedAt) {
-    return 'pending'
-  }
-  return resolution === GameReportResolution.Actioned ||
-    resolution === GameReportResolution.Duplicate
-    ? 'positive'
-    : 'muted'
+  return resolution ? gameReportResolutionToLabel(resolution) : 'Resolved'
 }
 
 const Content = styled.div`
@@ -640,7 +595,7 @@ function AdminGameReportsList() {
           }>
           <SelectOption value='' text='Any reason' />
           {Object.values(GameReportReason).map(r => (
-            <SelectOption key={r} value={r} text={reasonToLabel(r)} />
+            <SelectOption key={r} value={r} text={gameReportReasonToLabel(r)} />
           ))}
         </FilterSelect>
         <FilterSelect
@@ -657,7 +612,7 @@ function AdminGameReportsList() {
           }>
           <SelectOption value='' text='Any resolution' />
           {Object.values(GameReportResolution).map(r => (
-            <SelectOption key={r} value={r} text={resolutionToLabel(r)} />
+            <SelectOption key={r} value={r} text={gameReportResolutionToLabel(r)} />
           ))}
         </FilterSelect>
         <CheckBox
@@ -824,7 +779,7 @@ function GameReportsPage({
                 'Unknown user'
               )}
             </UserCell>
-            <ReasonCell>{reasonToLabel(r.reason)}</ReasonCell>
+            <ReasonCell>{gameReportReasonToLabel(r.reason)}</ReasonCell>
             <DetailsCell>{r.details}</DetailsCell>
             <ResolvedCell>{r.resolvedAt ? <MaterialIcon icon='check' /> : null}</ResolvedCell>
           </TableRow>
@@ -1492,7 +1447,7 @@ function GameReportDetails({
         <SectionCard>
           <ReportHeader>
             <div>
-              <ReasonTitle>{reasonToLabel(report.reason)}</ReasonTitle>
+              <ReasonTitle>{gameReportReasonToLabel(report.reason)}</ReasonTitle>
               <SubmittedAt>
                 Submitted {longTimestampFormat.format(new Date(report.createdAt))}
               </SubmittedAt>
@@ -1565,7 +1520,9 @@ function GameReportDetails({
                 <ResolvedIcon icon='check_circle' size={24} />
                 <div>
                   <ResolvedOutcome>
-                    {report.resolution ? resolutionToLabel(report.resolution) : 'Resolved'}
+                    {report.resolution
+                      ? gameReportResolutionToLabel(report.resolution)
+                      : 'Resolved'}
                   </ResolvedOutcome>
                   <MutedText>
                     Resolved by{' '}
@@ -1667,8 +1624,8 @@ function GameReportDetails({
                       />
                     </SiblingReason>
                   ) : null}
-                  <SiblingReason>{reasonToLabel(s.reason)}</SiblingReason>
-                  <SiblingStatus $tone={siblingStatusTone(s.resolvedAt, s.resolution)}>
+                  <SiblingReason>{gameReportReasonToLabel(s.reason)}</SiblingReason>
+                  <SiblingStatus $tone={gameReportResolvedTone(s.resolvedAt, s.resolution)}>
                     {resolvedStatusLabel(s.resolvedAt, s.resolution)}
                   </SiblingStatus>
                 </SiblingRow>

@@ -12,6 +12,7 @@ import {
 import { apiUrl, urlPath } from '../../../common/urls'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import { getGameResultsUrl } from '../../games/action-creators'
+import { GameReportTone } from '../../games/game-report-labels'
 import { dateTimeFormat, useFormat } from '../../i18n/locale-formats'
 import { MaterialIcon } from '../../icons/material/material-icon'
 import logger from '../../logging/logger'
@@ -30,7 +31,6 @@ import {
   earlierHeading,
   earlierText,
   filedAbusiveReportsUrl,
-  OutcomeTone,
   outcomeTone,
   periodText,
   playersRefundedText,
@@ -222,13 +222,13 @@ const HeaderCell = styled.div`
   color: var(--theme-on-surface-variant);
 `
 
-const outcomeColors: Record<OutcomeTone, string> = {
+const outcomeColors: Record<GameReportTone, string> = {
   positive: 'var(--theme-positive)',
-  neutral: 'var(--theme-on-surface-variant)',
+  muted: 'var(--theme-on-surface-variant)',
   pending: 'var(--theme-amber)',
 }
 
-const OutcomeCell = styled.div<{ $tone: OutcomeTone }>`
+const OutcomeCell = styled.div<{ $tone: GameReportTone }>`
   color: ${props => outcomeColors[props.$tone]};
 `
 
@@ -340,15 +340,7 @@ function LoadedContext({ context }: { context: ReadonlyDeep<PunishmentContext> }
             </Section>
           ) : null}
           {linkedAccounts.length > 0 ? (
-            <Section>
-              <SectionHeading>Linked accounts</SectionHeading>
-              <LinkedAccounts>
-                <span>{togetherWithText(kind)}</span>
-                {linkedAccounts.map(userId => (
-                  <LinkedAccountName key={userId} userId={userId} />
-                ))}
-              </LinkedAccounts>
-            </Section>
+            <LinkedAccountsView lead={togetherWithText(kind)} userIds={linkedAccounts} />
           ) : null}
           {refunds.total > 0 ? (
             <Section>
@@ -461,6 +453,27 @@ function ActorOrFallback({ userId, fallback }: { userId?: SbUserId; fallback: st
         <MutedText>{fallback}</MutedText>
       )}
     </div>
+  )
+}
+
+/** A "Linked accounts" section: a lead-in phrase followed by each account with an admin page link. */
+export function LinkedAccountsView({
+  lead,
+  userIds,
+}: {
+  lead: string
+  userIds: ReadonlyArray<SbUserId>
+}) {
+  return (
+    <Section>
+      <SectionHeading>Linked accounts</SectionHeading>
+      <LinkedAccounts>
+        <span>{lead}</span>
+        {userIds.map(userId => (
+          <LinkedAccountName key={userId} userId={userId} />
+        ))}
+      </LinkedAccounts>
+    </Section>
   )
 }
 
@@ -602,15 +615,19 @@ const ToggleButton = styled(IconButton)`
   margin-block: -14px;
 `
 
-/** The button that opens and closes a punishment's context panel. */
+/** The button that opens and closes a punishment's context panel (or another expandable panel). */
 export function PunishmentContextToggle({
   expanded,
   onToggle,
+  showLabel = 'Show what led up to this',
+  hideLabel = 'Hide what led up to this',
 }: {
   expanded: boolean
   onToggle: () => void
+  showLabel?: string
+  hideLabel?: string
 }) {
-  const label = expanded ? 'Hide what led up to this' : 'Show what led up to this'
+  const label = expanded ? hideLabel : showLabel
   return (
     <ToggleTooltip text={label} position='left' tabIndex={-1}>
       <ToggleButton

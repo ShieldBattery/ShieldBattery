@@ -8,7 +8,13 @@ import {
 import { urlPath } from '../../../common/urls'
 import { RestrictionKind } from '../../../common/users/restrictions'
 import { SbUserId } from '../../../common/users/sb-user-id'
-import { GameReportResolution } from '../../gql/graphql'
+import {
+  gameReportReasonToLabel,
+  gameReportResolutionToLabel,
+  gameReportResolvedTone,
+  GameReportTone,
+} from '../../games/game-report-labels'
+import { GameReportReason, GameReportResolution } from '../../gql/graphql'
 import { restrictionKindToLabel } from './punishment-labels'
 
 /** Formats a time given in ms since the epoch. */
@@ -81,56 +87,55 @@ export function showingNewestText(shown: number, total: number): string {
   return `Showing the newest ${shown} of ${total}`
 }
 
-/** The staff-facing name of a stored report reason. A value this client doesn't know is shown as-is. */
-export function reportReasonLabel(reason: StoredGameReportReason): string {
-  switch (reason) {
-    case 'cheating':
-      return 'Cheating'
-    case 'abandoning':
-      return 'Left the game'
-    case 'griefing':
-      return 'Griefing'
-    case 'abusive_chat':
-      return 'Abusive chat'
-    case 'other':
-      return 'Other'
-    default:
-      return reason satisfies never
-  }
+const REASONS: Record<StoredGameReportReason, GameReportReason> = {
+  cheating: GameReportReason.Cheating,
+  abandoning: GameReportReason.Abandoning,
+  griefing: GameReportReason.Griefing,
+  ['abusive_chat']: GameReportReason.AbusiveChat,
+  other: GameReportReason.Other,
+}
+
+const RESOLUTIONS: Record<StoredGameReportResolution, GameReportResolution> = {
+  actioned: GameReportResolution.Actioned,
+  dismissed: GameReportResolution.Dismissed,
+  abusive: GameReportResolution.Abusive,
+  duplicate: GameReportResolution.Duplicate,
 }
 
 /**
- * The staff-facing name of a stored report resolution, `Pending` for a report that has none. A value
- * this client doesn't know is shown as-is.
+ * The name of a stored report reason as the admin report list shows it. A value this client doesn't
+ * know is shown as-is.
  */
-export function reportResolutionLabel(resolution: StoredGameReportResolution | undefined): string {
-  switch (resolution) {
-    case undefined:
-      return 'Pending'
-    case 'actioned':
-      return 'Actioned'
-    case 'dismissed':
-      return 'Dismissed'
-    case 'duplicate':
-      return 'Duplicate'
-    case 'abusive':
-      return 'Abusive'
-    default:
-      return resolution satisfies never
-  }
+export function reportReasonLabel(reason: StoredGameReportReason): string {
+  const known: GameReportReason | undefined = REASONS[reason]
+  return known !== undefined ? gameReportReasonToLabel(known) : reason
 }
 
-export type OutcomeTone = 'positive' | 'neutral' | 'pending'
+/**
+ * The name of a stored report resolution as the admin report list shows it, `Pending` for a report
+ * that has none. A value this client doesn't know is shown as-is.
+ */
+export function reportResolutionLabel(resolution: StoredGameReportResolution | undefined): string {
+  if (resolution === undefined) {
+    return 'Pending'
+  }
+  const known: GameReportResolution | undefined = RESOLUTIONS[resolution]
+  return known !== undefined ? gameReportResolutionToLabel(known) : resolution
+}
 
-/** How a report's outcome is colored: actioned reports stand out, pending ones ask for attention. */
-export function outcomeTone(resolution: StoredGameReportResolution | undefined): OutcomeTone {
+/**
+ * How a report's outcome is colored, matching the admin report list: actioned and duplicate
+ * reports stand out, dismissed and abusive ones are muted, pending ones ask for attention.
+ */
+export function outcomeTone(resolution: StoredGameReportResolution | undefined): GameReportTone {
   if (resolution === undefined) {
     return 'pending'
   }
-  return resolution === 'actioned' ? 'positive' : 'neutral'
+  const known: GameReportResolution | undefined = RESOLUTIONS[resolution]
+  return gameReportResolvedTone(true, known)
 }
 
-/** Report counts per reason, most frequent first, e.g. `Cheating 6 · Abusive chat 5`. */
+/** Report counts per reason, most frequent first, e.g. `Cheating or exploiting 6 · Abusive chat 5`. */
 export function reasonCountsText(
   byReason: ReadonlyDeep<PunishmentContextReports['byReason']>,
 ): string {
