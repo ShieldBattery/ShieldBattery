@@ -3,11 +3,11 @@ import styled from 'styled-components'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import { openDialog } from '../../dialogs/action-creators'
 import { DialogType } from '../../dialogs/dialog-type'
-import { ReportRole } from '../../games/report-punishments'
 import { GameReportReason } from '../../gql/graphql'
 import { OutlinedButton } from '../../material/button'
 import { useAppDispatch } from '../../redux-hooks'
 import { BodyMedium } from '../../styles/typography'
+import { ReportRole } from '../report-punishments'
 
 const Container = styled.div`
   max-width: 720px;
