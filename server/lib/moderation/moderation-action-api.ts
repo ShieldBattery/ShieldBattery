@@ -17,6 +17,7 @@ import { httpGet } from '../http/route-decorators'
 import { checkAllPermissions } from '../permissions/check-permissions'
 import ensureLoggedIn from '../session/ensure-logged-in'
 import { findUsersById } from '../users/user-model'
+import { joiUserId } from '../users/user-validators'
 import { validateRequest } from '../validation/joi-validator'
 import { getModerationActions, InvalidModerationCursorError } from './moderation-action-models'
 
@@ -50,6 +51,8 @@ export class ModerationActionApi {
         kinds: Joi.string().pattern(KIND_LIST_PATTERN),
         banSource: Joi.string().valid(...ALL_BAN_SOURCES),
         restrictionKind: Joi.string().valid(...ALL_RESTRICTION_KINDS),
+        userId: joiUserId(),
+        moderatorId: joiUserId(),
         cursor: Joi.string().max(128),
       }),
     })
@@ -66,6 +69,8 @@ export class ModerationActionApi {
         kinds,
         banSource: query.banSource,
         restrictionKind: query.restrictionKind,
+        userId: query.userId,
+        moderatorId: query.moderatorId,
         cursor: query.cursor,
         limit: MODERATION_ACTIONS_PAGE_SIZE,
       })

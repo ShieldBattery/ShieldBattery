@@ -28,6 +28,16 @@ const SuggestionAvatar = styled(ConnectedAvatar)`
   height: 24px;
 `
 
+/**
+ * Holds a dense `UsernameField` in a row of filter controls. Fixed to the height of a dense control
+ * so a one-line error under the field overflows below it instead of changing the height of the
+ * whole row of controls.
+ */
+export const DenseUsernameFieldSlot = styled.div`
+  flex: 0 0 200px;
+  height: 40px;
+`
+
 export interface UsernameFieldProps {
   /** The field's label. */
   label: string
