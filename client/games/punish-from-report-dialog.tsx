@@ -43,6 +43,7 @@ import {
   reasonForPickedKind,
   ReportRole,
   resolutionForPunishedRole,
+  resolvesReportByDefault,
 } from './report-punishments'
 
 const BAN = 'ban'
@@ -125,6 +126,7 @@ export function PunishFromReportDialog({
   const canRefundGames = !!useSelfPermissions()?.manageGameReports
   const [submitting, setSubmitting] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string>()
+  const [resolveTouched, setResolveTouched] = useState(false)
 
   const initial = initialPunishment(role, reportReason)
   const { submit, bindCheckable, bindCustom, bindInput, getInputValue, setInputValue, form } =
@@ -138,7 +140,7 @@ export function PunishFromReportDialog({
         banReason: '',
         adminNotes: '',
         refundGames: false,
-        resolveReport: true,
+        resolveReport: resolvesReportByDefault(role, initial.kind),
       },
       { endTime: validateCustomEndTime },
     )
@@ -229,6 +231,7 @@ export function PunishFromReportDialog({
 
   const punishment = getInputValue('punishment')
   const isBan = punishment === BAN
+  const resolveReportProps = bindCheckable('resolveReport')
 
   const buttons = [
     <TextButton label='Cancel' key='cancel' onClick={onCancel} disabled={submitting} />,
@@ -262,6 +265,9 @@ export function PunishFromReportDialog({
               )
             }
             setInputValue('punishment', value)
+            if (!resolveTouched) {
+              setInputValue('resolveReport', resolvesReportByDefault(role, value))
+            }
           }}>
           {RESTRICTION_CHOICES.map(kind => (
             <SelectOption
@@ -323,7 +329,11 @@ export function PunishFromReportDialog({
         )}
         {reportPending ? (
           <CheckBox
-            {...bindCheckable('resolveReport')}
+            {...resolveReportProps}
+            onChange={event => {
+              setResolveTouched(true)
+              resolveReportProps.onChange(event)
+            }}
             label={
               role === 'reported'
                 ? 'Resolve this report as Actioned'

@@ -15,6 +15,7 @@ import {
   punishmentStatus,
   reasonForPickedKind,
   resolutionForPunishedRole,
+  resolvesReportByDefault,
 } from './report-punishments'
 
 const REPORT_ID = '11111111-2222-4333-8444-555555555555'
@@ -137,6 +138,19 @@ describe('client/games/report-punishments', () => {
   test('resolutionForPunishedRole', () => {
     expect(resolutionForPunishedRole('reported')).toBe(GameReportResolution.Actioned)
     expect(resolutionForPunishedRole('reporter')).toBe(GameReportResolution.Abusive)
+  })
+
+  describe('resolvesReportByDefault', () => {
+    test('a reported player is always resolved', () => {
+      expect(resolvesReportByDefault('reported', RestrictionKind.Chat)).toBe(true)
+      expect(resolvesReportByDefault('reported', 'ban')).toBe(true)
+    })
+
+    test('a reporter is resolved only for a reporting restriction', () => {
+      expect(resolvesReportByDefault('reporter', RestrictionKind.Reporting)).toBe(true)
+      expect(resolvesReportByDefault('reporter', RestrictionKind.Chat)).toBe(false)
+      expect(resolvesReportByDefault('reporter', 'ban')).toBe(false)
+    })
   })
 
   test("punishmentsForReport keeps the report's own rows, newest first", () => {

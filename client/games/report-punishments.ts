@@ -90,6 +90,18 @@ export function resolutionForPunishedRole(role: ReportRole): GameReportResolutio
   return role === 'reported' ? GameReportResolution.Actioned : GameReportResolution.Abusive
 }
 
+/**
+ * Whether punishing the player on `role`'s side of a report resolves the report unless the moderator
+ * opts out. A reporter punished with anything but a reporting restriction is being punished for
+ * something other than the report, so the report itself isn't shown to be abusive.
+ */
+export function resolvesReportByDefault(
+  role: ReportRole,
+  punishment: RestrictionKind | 'ban',
+): boolean {
+  return role === 'reported' || punishment === RestrictionKind.Reporting
+}
+
 export interface UserPunishmentHistory {
   bans: ReadonlyDeep<BanHistoryEntryJson[]>
   restrictions: ReadonlyDeep<UserRestrictionHistoryJson[]>
