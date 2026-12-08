@@ -36,14 +36,16 @@ import {
   titleLarge,
 } from '../styles/typography'
 import { adminGetModerationActions } from '../users/action-creators'
+import {
+  formatPunishmentLength,
+  isPermanentEndTime,
+  restrictionKindToLabel,
+} from '../users/admin/punishment-labels'
 import { PunishmentOriginLinks } from '../users/admin/punishment-origin'
 import { ConnectedUsername } from '../users/connected-username'
 import { parseUserIdParam, UserFilterChip } from '../users/user-filter-chip'
 import { UserProfileSubPage } from '../users/user-profile-sub-page'
 import { DenseUsernameFieldSlot, UsernameField } from '../users/username-field'
-
-/** Bans ending after this are effectively permanent (we use the year 9001 for those). */
-const PERMANENT_THRESHOLD = Date.UTC(9000, 0, 1)
 
 const endDateFormat = dateTimeFormat({
   year: 'numeric',
@@ -234,37 +236,6 @@ const LoadMoreRow = styled.div`
   display: flex;
   justify-content: center;
 `
-
-function restrictionKindToLabel(kind: RestrictionKind): string {
-  switch (kind) {
-    case RestrictionKind.Chat:
-      return 'Chat'
-    case RestrictionKind.Reporting:
-      return 'Reporting'
-    case RestrictionKind.Matchmaking:
-      return 'Matchmaking'
-    case RestrictionKind.AvatarUpload:
-      return 'Avatar upload'
-    default:
-      return kind satisfies never
-  }
-}
-
-function formatLength(startTime: number, endTime: number): string {
-  if (endTime >= PERMANENT_THRESHOLD) {
-    return 'Permanent'
-  }
-
-  const minutes = Math.round((endTime - startTime) / (60 * 1000))
-  if (minutes < 60) {
-    return `${minutes}m`
-  }
-  const hours = Math.round(minutes / 60)
-  if (hours < 48) {
-    return `${hours}h`
-  }
-  return `${Math.round(hours / 24)}d`
-}
 
 interface ActionGroup {
   primary: ReadonlyDeep<ModerationAction>
@@ -840,7 +811,7 @@ function EndStatus({
   } else if (endTime > now) {
     return (
       <StatusText $active={true}>
-        {endTime >= PERMANENT_THRESHOLD
+        {isPermanentEndTime(endTime)
           ? 'Active'
           : `Active until ${endDateFormatter.format(endTime)}`}
       </StatusText>
@@ -855,7 +826,7 @@ function ActionCell({ action, now }: { action: ReadonlyDeep<ModerationAction>; n
   let details: ReactNode = null
   switch (action.kind) {
     case ModerationActionKind.Ban:
-      label = `Ban (${formatLength(action.time, action.endTime)})`
+      label = `Ban (${formatPunishmentLength(action.time, action.endTime)})`
       details = (
         <>
           <EndStatus endTime={action.endTime} liftedAt={action.unbannedAt} now={now} />
@@ -869,7 +840,7 @@ function ActionCell({ action, now }: { action: ReadonlyDeep<ModerationAction>; n
     case ModerationActionKind.Restriction:
       label =
         `${restrictionKindToLabel(action.restrictionKind)} restriction ` +
-        `(${formatLength(action.time, action.endTime)})`
+        `(${formatPunishmentLength(action.time, action.endTime)})`
       details = (
         <>
           <EndStatus endTime={action.endTime} liftedAt={action.liftedAt} now={now} />
@@ -881,7 +852,7 @@ function ActionCell({ action, now }: { action: ReadonlyDeep<ModerationAction>; n
       label = `${restrictionKindToLabel(action.restrictionKind)} restriction lifted`
       break
     case ModerationActionKind.MatchmakingBan:
-      label = `Matchmaking timeout (${formatLength(action.time, action.endTime)})`
+      label = `Matchmaking timeout (${formatPunishmentLength(action.time, action.endTime)})`
       details = (
         <SecondaryText>
           Level {action.banLevel}

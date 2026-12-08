@@ -25,7 +25,7 @@ import {
   adminGetStaffNotes,
 } from '../action-creators'
 import { ConnectedUsername } from '../connected-username'
-import { banDateFormat } from './punishments-page'
+import { banDateFormat } from './punishment-form-fields'
 
 interface MutationCallbacks {
   onSuccess: () => void

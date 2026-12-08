@@ -1,5 +1,5 @@
 import { ResultOf } from '@graphql-typed-document-node/core'
-import { useState } from 'react'
+import { ReactNode, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { useMutation, useQuery } from 'urql'
@@ -9,8 +9,15 @@ import { getGameDurationString } from '../../common/games/games'
 import { replayFrameForSeconds } from '../../common/games/replay-timestamp'
 import { urlPath } from '../../common/urls'
 import { SbUserId } from '../../common/users/sb-user-id'
+import {
+  AdminGetBansResponse,
+  AdminGetRestrictionsResponse,
+  banSourceToLabel,
+} from '../../common/users/user-network'
+import { useSelfPermissions, useSelfUser } from '../auth/auth-utils'
 import { openDialog, openSimpleDialog } from '../dialogs/action-creators'
 import { DialogType } from '../dialogs/dialog-type'
+import { ThunkAction } from '../dispatch-registry'
 import { graphql } from '../gql'
 import { GameReportFilter, GameReportReason, GameReportResolution } from '../gql/graphql'
 import { longTimestamp, NarrowDuration } from '../i18n/date-formats'
@@ -25,16 +32,41 @@ import { Select } from '../material/select/select'
 import { TextField } from '../material/text-field'
 import { Tooltip } from '../material/tooltip'
 import { push, replace } from '../navigation/routing'
+import { RequestHandlingSpec } from '../network/abortable-thunk'
 import { LoadingDotsArea } from '../progress/dots'
+import { useNow } from '../react/date-hooks'
 import { useAppDispatch } from '../redux-hooks'
 import { watchReplayFromUrl } from '../replays/action-creators'
 import { ContainerLevel, containerStyles } from '../styles/colors'
 import { selectableTextContainer } from '../styles/text-selection'
-import { bodyLarge, bodyMedium, labelMedium, titleLarge, titleMedium } from '../styles/typography'
+import {
+  bodyLarge,
+  bodyMedium,
+  bodySmall,
+  labelMedium,
+  singleLine,
+  titleLarge,
+  titleMedium,
+} from '../styles/typography'
+import { adminGetUserBanHistory, adminGetUserRestrictions } from '../users/action-creators'
+import { formatPunishmentLength, isPermanentEndTime } from '../users/admin/punishment-labels'
 import { ConnectedUsername } from '../users/connected-username'
 import { parseUserIdParam, UserFilterChip } from '../users/user-filter-chip'
+import { UserProfileSubPage } from '../users/user-profile-sub-page'
 import { DenseUsernameFieldSlot, UsernameField } from '../users/username-field'
 import { getGameReplayTimestampUrl, getGameResultsUrl } from './action-creators'
+import {
+  ActivePunishment,
+  activePunishmentLabel,
+  activePunishments,
+  PunishFromReportOutcome,
+  punishmentKindLabel,
+  punishmentsForReport,
+  punishmentStatus,
+  ReportPunishment,
+  ReportRole,
+  UserPunishmentHistory,
+} from './report-punishments'
 
 const AdminGameReportsListQuery = graphql(/* GraphQL */ `
   query AdminGameReportsList($filter: GameReportFilter, $first: Int, $after: String) {
@@ -928,8 +960,56 @@ const RoleLabel = styled.div`
   text-transform: uppercase;
 `
 
-const SideCardName = styled.div`
+const NameRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+`
+
+const SideCardName = styled(ConnectedUsername)`
   ${titleMedium};
+  ${singleLine};
+  min-width: 0;
+`
+
+const UnknownUserName = styled(MutedText)`
+  ${titleMedium};
+`
+
+const AdminPageLink = styled(Link)`
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  border-radius: 4px;
+
+  &:link,
+  &:visited {
+    color: var(--theme-on-surface-variant);
+    text-decoration: none;
+  }
+
+  &:hover,
+  &:active,
+  &:focus-visible {
+    color: var(--theme-on-surface);
+    background-color: rgb(from var(--theme-on-surface) r g b / 0.08);
+    text-decoration: none;
+  }
+`
+
+const ActivePunishmentText = styled.div`
+  ${bodySmall};
+  color: var(--theme-negative);
+`
+
+const PunishButton = styled(OutlinedButton)`
+  width: 100%;
 `
 
 const StatsGrid = styled.div`
@@ -1003,24 +1083,48 @@ function ReportUserCard({
   user,
   stats,
   highlight,
+  activePunishments,
+  onPunish,
 }: {
   role: string
   statsLabel: string
-  user: { id: SbUserId } | null | undefined
+  user: { id: SbUserId; name: string } | null | undefined
   stats: GameReportUserStats
   /**
    * The credibility signal for this user: prior actioned reports against a reported player, or
    * prior abusive reports from a reporter. Tinted when nonzero.
    */
   highlight: 'actioned' | 'abusive'
+  /** The punishments currently in effect for this user, if the viewer can see them. */
+  activePunishments: ReadonlyArray<ActivePunishment> | undefined
+  /** Opens the punish dialog for this user. The Punish button is hidden when this is undefined. */
+  onPunish: (() => void) | undefined
 }) {
+  const longTimestampFormat = useFormat(longTimestamp)
+
   return (
     <SectionCard>
       <div>
         <RoleLabel>{role}</RoleLabel>
-        <SideCardName>
-          {user ? <ConnectedUsername userId={user.id} /> : <MutedText>Unknown user</MutedText>}
-        </SideCardName>
+        {user ? (
+          <NameRow>
+            <SideCardName userId={user.id} showTooltipForOverflow='top' />
+            <Tooltip text='Open admin page' position='top' tabIndex={-1}>
+              <AdminPageLink
+                href={urlPath`/users/${user.id}/${user.name}/${UserProfileSubPage.Admin}`}
+                aria-label='Open admin page'>
+                <MaterialIcon icon='shield_person' size={20} />
+              </AdminPageLink>
+            </Tooltip>
+          </NameRow>
+        ) : (
+          <UnknownUserName>Unknown user</UnknownUserName>
+        )}
+        {activePunishments?.map(p => (
+          <ActivePunishmentText key={p.kind}>
+            {activePunishmentLabel(p, time => longTimestampFormat.format(time))}
+          </ActivePunishmentText>
+        ))}
       </div>
       <Section>
         <SectionLabel>{statsLabel}</SectionLabel>
@@ -1041,6 +1145,224 @@ function ReportUserCard({
           <Stat label='Duplicate' value={stats.duplicate} />
         </StatsGrid>
       </Section>
+      {onPunish ? <PunishButton label='Punish' onClick={onPunish} /> : null}
+    </SectionCard>
+  )
+}
+
+/** A punishment applied from a report whose resolving of the report afterwards failed. */
+interface PunishResolveFailure {
+  /** The report the failure belongs to. */
+  reportId: string
+  userName: string
+  punishment: PunishFromReportOutcome['punishment']
+}
+
+function punishedText({ userName, punishment }: PunishResolveFailure): string {
+  return `${userName} was ${punishment === 'ban' ? 'banned' : 'restricted'}`
+}
+
+/** The ban and restriction histories of a report's players, by user. */
+type PunishmentHistoriesState =
+  | { status: 'loaded'; byUser: ReadonlyMap<SbUserId, UserPunishmentHistory> }
+  | { status: 'failed'; error: Error }
+
+/**
+ * Loads the ban and restriction histories of a report's players while `enabled`. Returns the
+ * latest result (`undefined` until the first load finishes) and a function that loads them again.
+ * The previous result stays in place while a reload runs.
+ */
+function usePunishmentHistories(
+  reportedUserId: SbUserId | undefined,
+  reporterId: SbUserId | undefined,
+  enabled: boolean,
+): [state: PunishmentHistoriesState | undefined, reload: () => void] {
+  const dispatch = useAppDispatch()
+  const [state, setState] = useState<PunishmentHistoriesState>()
+  const [loadCount, setLoadCount] = useState(0)
+
+  useEffect(() => {
+    const userIds = [reportedUserId, reporterId].filter(id => id !== undefined)
+    if (!enabled || !userIds.length) {
+      return undefined
+    }
+
+    const abortController = new AbortController()
+    const { signal } = abortController
+    // Aborted requests call neither callback, so their promises never settle
+    const request = <T,>(makeThunk: (spec: RequestHandlingSpec<T>) => ThunkAction) =>
+      new Promise<T>((resolve, reject) => {
+        dispatch(makeThunk({ signal, onSuccess: resolve, onError: reject }))
+      })
+
+    Promise.all(
+      userIds.map(async userId => {
+        const [bans, restrictions] = await Promise.all([
+          request<AdminGetBansResponse>(spec => adminGetUserBanHistory(userId, spec)),
+          request<AdminGetRestrictionsResponse>(spec => adminGetUserRestrictions(userId, spec)),
+        ])
+        return [userId, { bans: bans.bans, restrictions: restrictions.restrictions }] as const
+      }),
+    )
+      .then(entries => setState({ status: 'loaded', byUser: new Map(entries) }))
+      .catch((error: Error) => setState({ status: 'failed', error }))
+
+    return () => {
+      abortController.abort()
+    }
+  }, [reportedUserId, reporterId, enabled, loadCount, dispatch])
+
+  return [state, () => setLoadCount(c => c + 1)]
+}
+
+const PunishmentList = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+`
+
+const PunishmentRowRoot = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+`
+
+const PunishmentMainLine = styled.div`
+  ${bodyMedium};
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+`
+
+const PunishmentPlayer = styled.div`
+  width: 112px;
+  flex-shrink: 0;
+  display: flex;
+  min-width: 0;
+`
+
+const PunishmentPlayerName = styled(ConnectedUsername)`
+  ${singleLine};
+  min-width: 0;
+`
+
+const PunishmentWhat = styled.div`
+  ${singleLine};
+  flex: 1 1 auto;
+  min-width: 0;
+`
+
+const PunishmentStatusText = styled.div<{ $active: boolean }>`
+  ${bodySmall};
+  flex-shrink: 0;
+  color: ${props => (props.$active ? 'var(--theme-negative)' : 'var(--theme-on-surface-variant)')};
+`
+
+const SmallErrorText = styled.div`
+  ${bodyMedium};
+  color: var(--theme-error);
+`
+
+function PunishmentActor({ actor, fallback }: { actor: SbUserId | undefined; fallback: string }) {
+  return actor !== undefined ? <ConnectedUsername userId={actor} /> : <>{fallback}</>
+}
+
+function ReportPunishmentRow({ punishment, now }: { punishment: ReportPunishment; now: number }) {
+  const longTimestampFormat = useFormat(longTimestamp)
+  const { entry } = punishment
+  const status = punishmentStatus(punishment, now)
+
+  let statusText: ReactNode
+  switch (status.status) {
+    case 'active':
+      statusText = isPermanentEndTime(status.endTime)
+        ? 'Active'
+        : `Active until ${longTimestampFormat.format(status.endTime)}`
+      break
+    case 'ended':
+      statusText = 'Ended'
+      break
+    case 'lifted':
+      statusText = (
+        <>
+          {punishment.type === 'ban' ? 'Unbanned by ' : 'Lifted by '}
+          <PunishmentActor actor={status.liftedBy} fallback='System' />
+          {status.liftedAt !== undefined ? ` · ${longTimestampFormat.format(status.liftedAt)}` : ''}
+        </>
+      )
+      break
+    default:
+      statusText = status satisfies never
+  }
+
+  return (
+    <PunishmentRowRoot>
+      <PunishmentMainLine>
+        <PunishmentPlayer>
+          <PunishmentPlayerName userId={entry.userId} showTooltipForOverflow='top' />
+        </PunishmentPlayer>
+        <PunishmentWhat>
+          {`${punishmentKindLabel(punishment)} ` +
+            `(${formatPunishmentLength(entry.startTime, entry.endTime)})`}
+        </PunishmentWhat>
+        <PunishmentStatusText $active={status.status === 'active'}>
+          {statusText}
+        </PunishmentStatusText>
+      </PunishmentMainLine>
+      <MutedText>
+        Applied by{' '}
+        {punishment.type === 'ban' ? (
+          <PunishmentActor
+            actor={punishment.entry.bannedBy}
+            fallback={banSourceToLabel(punishment.entry.source)}
+          />
+        ) : (
+          <PunishmentActor actor={punishment.entry.restrictedBy} fallback='System' />
+        )}{' '}
+        · {longTimestampFormat.format(entry.startTime)}
+      </MutedText>
+    </PunishmentRowRoot>
+  )
+}
+
+function ReportPunishmentsCard({
+  reportId,
+  playerIds,
+  histories,
+  now,
+}: {
+  reportId: string
+  playerIds: ReadonlyArray<SbUserId>
+  histories: PunishmentHistoriesState | undefined
+  now: number
+}) {
+  if (!histories) {
+    return null
+  } else if (histories.status === 'failed') {
+    return (
+      <SmallErrorText>
+        {`Couldn't load the punishments for this report: ${histories.error.message}`}
+      </SmallErrorText>
+    )
+  }
+
+  const punishments = punishmentsForReport(
+    reportId,
+    playerIds,
+    Array.from(histories.byUser.values()),
+  )
+  if (!punishments.length) {
+    return null
+  }
+
+  return (
+    <SectionCard>
+      <SectionLabel>Punishments for this report ({punishments.length})</SectionLabel>
+      <PunishmentList>
+        {punishments.map(p => (
+          <ReportPunishmentRow key={`${p.type}|${p.entry.id}`} punishment={p} now={now} />
+        ))}
+      </PunishmentList>
     </SectionCard>
   )
 }
@@ -1053,18 +1375,35 @@ function GameReportDetails({
   onResolve,
   resolvingSiblings,
   onResolveSiblings,
+  canPunish,
+  punishmentHistories,
+  punishResolveFailure,
+  onPunished,
 }: {
   report: AdminGameReport
   resolving: boolean
   onResolve: (resolution: GameReportResolution, notes: string | undefined) => void
   resolvingSiblings: boolean
   onResolveSiblings: (resolution: GameReportResolution) => void
+  /** Whether the viewer can ban and restrict users (and see their punishment histories). */
+  canPunish: boolean
+  punishmentHistories: PunishmentHistoriesState | undefined
+  /** Shown when a punishment went through but resolving the report along with it failed. */
+  punishResolveFailure: PunishResolveFailure | undefined
+  onPunished: (
+    userName: string,
+    outcome: PunishFromReportOutcome,
+    notes: string | undefined,
+  ) => void
 }) {
   const dispatch = useAppDispatch()
+  const selfUser = useSelfUser()
   const longTimestampFormat = useFormat(longTimestamp)
+  const now = useNow(60_000)
   const [notes, setNotes] = useState('')
-  const { game, replay, reporter, siblingReports } = report
+  const { game, replay, reporter, reportedUser, siblingReports } = report
   const pendingSiblings = siblingReports.filter(s => !s.resolvedAt)
+  const playerIds = [reportedUser?.id, reporter?.id].filter(id => id !== undefined)
 
   const onWatchReplay = (fromSeconds?: number) => {
     if (!replay || !game || !IS_ELECTRON) {
@@ -1091,8 +1430,36 @@ function GameReportDetails({
     )
   }
 
-  const resolve = (resolution: GameReportResolution) =>
-    onResolve(resolution, notes.trim() ? notes.trim() : undefined)
+  const trimmedNotes = () => (notes.trim() ? notes.trim() : undefined)
+  const resolve = (resolution: GameReportResolution) => onResolve(resolution, trimmedNotes())
+
+  const punishHandler = (user: { id: SbUserId; name: string } | null, role: ReportRole) => {
+    if (!canPunish || !user || user.id === selfUser?.id) {
+      return undefined
+    }
+    return () => {
+      dispatch(
+        openDialog({
+          type: DialogType.PunishFromReport,
+          initData: {
+            user: { id: user.id, name: user.name },
+            role,
+            gameReportId: report.id,
+            reportReason: report.reason,
+            reportPending: !report.resolvedAt,
+            onPunished: outcome => onPunished(user.name, outcome, trimmedNotes()),
+          },
+        }),
+      )
+    }
+  }
+  const activePunishmentsFor = (userId: SbUserId | undefined) => {
+    if (punishmentHistories?.status !== 'loaded' || userId === undefined) {
+      return undefined
+    }
+    const history = punishmentHistories.byUser.get(userId)
+    return history ? activePunishments(history, now) : undefined
+  }
 
   // Refunds only apply to ranked points, which only matchmaking games award.
   const canRefund = game?.config.__typename === 'GameConfigDataMatchmaking'
@@ -1217,24 +1584,22 @@ function GameReportDetails({
                   <DetailsValue>{report.resolutionNotes}</DetailsValue>
                 </Section>
               ) : null}
-              {reporter || refundButton ? (
-                <ActionRow>
-                  {reporter ? (
-                    <OutlinedButton
-                      label='Restrict this reporter'
-                      iconStart='gavel'
-                      onClick={() =>
-                        push(urlPath`/users/${reporter.id}/${reporter.name}/admin/punishments`)
-                      }
-                    />
-                  ) : null}
-                  {refundButton}
-                </ActionRow>
+              {punishResolveFailure ? (
+                <ErrorText>
+                  {`${punishedText(punishResolveFailure)}. This report had already been ` +
+                    'resolved, so its resolution was left as it is.'}
+                </ErrorText>
               ) : null}
+              {refundButton ? <ActionRow>{refundButton}</ActionRow> : null}
             </>
           ) : (
             <>
               <ResolveTitle>Resolve this report</ResolveTitle>
+              {punishResolveFailure ? (
+                <ErrorText>
+                  {`${punishedText(punishResolveFailure)}, but this report could not be resolved.`}
+                </ErrorText>
+              ) : null}
               <TextField
                 value={notes}
                 onChange={e => setNotes(e.target.value)}
@@ -1272,6 +1637,15 @@ function GameReportDetails({
             </>
           )}
         </SectionCard>
+
+        {canPunish ? (
+          <ReportPunishmentsCard
+            reportId={report.id}
+            playerIds={playerIds}
+            histories={punishmentHistories}
+            now={now}
+          />
+        ) : null}
 
         {siblingReports.length ? (
           <SectionCard>
@@ -1318,9 +1692,11 @@ function GameReportDetails({
         <ReportUserCard
           role='Reported player'
           statsLabel='Reports received'
-          user={report.reportedUser}
+          user={reportedUser}
           stats={report.reportedUserStats}
           highlight='actioned'
+          activePunishments={activePunishmentsFor(reportedUser?.id)}
+          onPunish={punishHandler(reportedUser ?? null, 'reported')}
         />
         <ReportUserCard
           role='Reporter'
@@ -1328,6 +1704,8 @@ function GameReportDetails({
           user={reporter}
           stats={report.reporterStats}
           highlight='abusive'
+          activePunishments={activePunishmentsFor(reporter?.id)}
+          onPunish={punishHandler(reporter ?? null, 'reporter')}
         />
       </CardColumn>
     </DetailsRoot>
@@ -1345,8 +1723,44 @@ function AdminGameReportView({ params: { reportId } }: { params: { reportId: str
     useMutation(ResolveSiblingReportsMutation)
 
   const report = data?.gameReport
+  const canPunish = !!useSelfPermissions()?.banUsers
+  const [punishmentHistories, reloadPunishmentHistories] = usePunishmentHistories(
+    report?.reportedUser?.id,
+    report?.reporter?.id,
+    canPunish,
+  )
+  const [lastPunishResolveFailure, setPunishResolveFailure] = useState<PunishResolveFailure>()
+  // This component stays mounted when navigating between reports, so a failure only counts for the
+  // report it happened on
+  const punishResolveFailure =
+    lastPunishResolveFailure?.reportId === reportId ? lastPunishResolveFailure : undefined
+
+  const onPunished = (
+    userName: string,
+    { punishment, resolveAs }: PunishFromReportOutcome,
+    notes: string | undefined,
+  ) => {
+    reloadPunishmentHistories()
+    if (!resolveAs) {
+      reexecute({ requestPolicy: 'network-only' })
+      return
+    }
+
+    setPunishResolveFailure(undefined)
+    resolveGameReport({ id: reportId, resolution: resolveAs, notes })
+      .then(result => {
+        if (result.error) {
+          // Only the resolve is left to retry: the report's normal resolve buttons do that, and
+          // they can never apply the punishment again.
+          setPunishResolveFailure({ reportId, userName, punishment })
+        }
+        reexecute({ requestPolicy: 'network-only' })
+      })
+      .catch(swallowNonBuiltins)
+  }
 
   const onResolve = (resolution: GameReportResolution, notes: string | undefined) => {
+    setPunishResolveFailure(undefined)
     resolveGameReport({ id: reportId, resolution, notes })
       .then(result => {
         if (!result.error) {
@@ -1373,11 +1787,17 @@ function AdminGameReportView({ params: { reportId } }: { params: { reportId: str
         {fetching ? <LoadingDotsArea /> : null}
         <FilledButton
           label='Refresh'
-          onClick={() => reexecute({ requestPolicy: 'network-only' })}
+          onClick={() => {
+            reexecute({ requestPolicy: 'network-only' })
+            reloadPunishmentHistories()
+          }}
         />
       </HeadlineAndButton>
       {error ? <ErrorText>Error: {error.message}</ErrorText> : null}
-      {resolveError ? <ErrorText>Error resolving: {resolveError.message}</ErrorText> : null}
+      {/* A failed resolve after a punishment is explained in the resolve card instead */}
+      {resolveError && !punishResolveFailure ? (
+        <ErrorText>Error resolving: {resolveError.message}</ErrorText>
+      ) : null}
       {resolveSiblingsError ? (
         <ErrorText>Error resolving pending reports: {resolveSiblingsError.message}</ErrorText>
       ) : null}
@@ -1388,6 +1808,10 @@ function AdminGameReportView({ params: { reportId } }: { params: { reportId: str
           onResolve={onResolve}
           resolvingSiblings={resolvingSiblings}
           onResolveSiblings={onResolveSiblings}
+          canPunish={canPunish}
+          punishmentHistories={punishmentHistories}
+          punishResolveFailure={punishResolveFailure}
+          onPunished={onPunished}
         />
       ) : null}
       {!report && !fetching && !error ? (

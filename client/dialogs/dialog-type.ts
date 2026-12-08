@@ -14,6 +14,8 @@ import {
 } from '../../common/matchmaking'
 import { GameDefaultsPreset } from '../../common/settings/local-settings'
 import { SbUserId } from '../../common/users/sb-user-id'
+import { PunishFromReportOutcome, ReportRole } from '../games/report-punishments'
+import { GameReportReason } from '../gql/graphql'
 
 export enum DialogType {
   AcceptableUse = 'acceptableUse',
@@ -65,6 +67,7 @@ export enum DialogType {
   NewsPostSettings = 'newsPostSettings',
   PostMatch = 'postMatch',
   PrivacyPolicy = 'privacyPolicy',
+  PunishFromReport = 'punishFromReport',
   RefundGamePoints = 'refundGamePoints',
   RemoveUserAvatar = 'removeUserAvatar',
   RenamePlaylist = 'renamePlaylist',
@@ -439,6 +442,19 @@ export type PostMatchDialogPayload = BaseDialogPayload<
   }
 >
 type PrivacyPolicyDialogPayload = BaseDialogPayload<typeof DialogType.PrivacyPolicy>
+type PunishFromReportDialogPayload = BaseDialogPayload<
+  typeof DialogType.PunishFromReport,
+  {
+    user: { id: SbUserId; name: string }
+    role: ReportRole
+    gameReportId: string
+    reportReason: GameReportReason
+    /** Whether the report is still pending, in which case the punishment can also resolve it. */
+    reportPending: boolean
+    /** Called once the punishment has been applied, after the dialog closes. */
+    onPunished: (outcome: PunishFromReportOutcome) => void
+  }
+>
 type RemoveUserAvatarDialogPayload = BaseDialogPayload<
   typeof DialogType.RemoveUserAvatar,
   {
@@ -568,6 +584,7 @@ export type DialogPayload =
   | NewsPostSettingsDialogPayload
   | PostMatchDialogPayload
   | PrivacyPolicyDialogPayload
+  | PunishFromReportDialogPayload
   | RefundGamePointsDialogPayload
   | RemoveUserAvatarDialogPayload
   | RenamePlaylistDialogPayload

@@ -72,12 +72,12 @@ export function PunishmentOriginLinks({ gameId, gameReportId }: PunishmentOrigin
   )
 }
 
-const ChipRoot = styled.div`
+const ChipRoot = styled.div<{ $removable: boolean }>`
   ${labelMedium};
 
   height: 24px;
-  margin: 0 0 16px;
-  padding: 0 4px 0 8px;
+  margin: ${props => (props.$removable ? '0 0 16px' : '0')};
+  padding: ${props => (props.$removable ? '0 4px 0 8px' : '0 8px')};
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -129,7 +129,7 @@ export function PunishmentOriginChip() {
 
   return (
     <div>
-      <ChipRoot data-testid='punishment-origin-chip'>
+      <ChipRoot $removable={true} data-testid='punishment-origin-chip'>
         {label}
         <Tooltip text='Remove' position='top' tabIndex={-1}>
           <RemoveButton type='button' aria-label='Remove origin reference' onClick={clear}>
@@ -137,6 +137,18 @@ export function PunishmentOriginChip() {
           </RemoveButton>
         </Tooltip>
       </ChipRoot>
+    </div>
+  )
+}
+
+/**
+ * A chip telling the moderator that the punishment being filled in will be recorded against a
+ * report, for forms where the report is fixed rather than carried by the URL.
+ */
+export function StaticPunishmentOriginChip() {
+  return (
+    <div>
+      <ChipRoot $removable={false}>Started from report</ChipRoot>
     </div>
   )
 }

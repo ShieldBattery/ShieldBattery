@@ -1,20 +1,14 @@
-import { ReactNode, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
 import { UserGamesRefundSummary } from '../../../common/games/games'
 import { urlPath } from '../../../common/urls'
-import {
-  ADMIN_BAN_REASON_KINDS,
-  BanReasonKind,
-  banReasonKindToLabel,
-  banReasonToStaffLabel,
-} from '../../../common/users/ban-reasons'
+import { banReasonToStaffLabel } from '../../../common/users/ban-reasons'
 import {
   ALL_RESTRICTION_KINDS,
   RESTRICTION_REASONS_BY_KIND,
   RestrictionKind,
-  RestrictionReason,
   restrictionReasonToLabel,
 } from '../../../common/users/restrictions'
 import { SbUser, SelfUserJson } from '../../../common/users/sb-user'
@@ -29,10 +23,8 @@ import { useSelfPermissions, useSelfUser } from '../../auth/auth-utils'
 import { openDialog } from '../../dialogs/action-creators'
 import { DialogType } from '../../dialogs/dialog-type'
 import { useForm, useFormCallbacks } from '../../forms/form-hook'
-import { dateTimeFormat, useFormat } from '../../i18n/locale-formats'
+import { useFormat } from '../../i18n/locale-formats'
 import { FilledButton, OutlinedButton, TextButton } from '../../material/button'
-import { CheckBox } from '../../material/check-box'
-import { DateTimeTextField } from '../../material/datetime-text-field'
 import { SelectOption } from '../../material/select/option'
 import { Select } from '../../material/select/select'
 import { TextField } from '../../material/text-field'
@@ -51,12 +43,23 @@ import {
   adminUnbanUser,
 } from '../action-creators'
 import { ConnectedUsername } from '../connected-username'
+import { PunishmentDuration } from './punishment-durations'
 import {
-  ALL_PUNISHMENT_DURATIONS,
-  presetEndTime,
-  PunishmentDuration,
-  punishmentDurationToLabel,
-} from './punishment-durations'
+  BanFormModel,
+  describeGamesRefund,
+  RestrictionFormModel,
+  toBanRequest,
+  toRestrictionRequest,
+  validateCustomEndTime,
+} from './punishment-form'
+import {
+  AdminNotesField,
+  banDateFormat,
+  BanReasonFields,
+  DurationFields,
+  RefundGamesCheckBox,
+  RestrictionReasonSelect,
+} from './punishment-form-fields'
 import {
   PunishmentOriginChip,
   PunishmentOriginLinks,
@@ -119,13 +122,6 @@ const BanRow = styled.tr<{ $expired?: boolean }>`
       : 'rgb(from var(--theme-on-surface) r g b / var(--theme-disabled-opacity))'};
 `
 
-const RefundGamesHint = styled.div`
-  ${bodyMedium};
-  padding-left: 32px;
-  margin-bottom: 16px;
-  color: var(--theme-on-surface-variant);
-`
-
 const RefundGamesSection = styled.div`
   margin: 24px 0;
 `
@@ -150,39 +146,6 @@ const EmptyState = styled.td`
   color: var(--theme-on-surface-variant);
 `
 
-export const banDateFormat = dateTimeFormat({
-  year: 'numeric',
-  month: 'short',
-  day: '2-digit',
-  hour: 'numeric',
-  minute: '2-digit',
-})
-
-interface DurationFormModel {
-  duration: PunishmentDuration
-  /** Only used when `duration` is `Custom`. */
-  endTime: string
-}
-
-interface BanFormModel extends DurationFormModel {
-  /** The preset reason, or an empty string for a ban given no reason. */
-  reasonKind: BanReasonKind | ''
-  /** Only used when `reasonKind` is `Other`. */
-  reason?: string
-  adminNotes?: string
-  refundGames: boolean
-}
-
-interface UnbanFormModel {
-  reason?: string
-}
-
-interface RestrictionFormModel extends DurationFormModel {
-  kind: RestrictionKind
-  reason?: RestrictionReason
-  adminNotes?: string
-}
-
 const BAN_FORM_DEFAULTS: BanFormModel = {
   duration: PunishmentDuration.OneDay,
   endTime: '',
@@ -190,6 +153,10 @@ const BAN_FORM_DEFAULTS: BanFormModel = {
   reason: '',
   adminNotes: '',
   refundGames: false,
+}
+
+interface UnbanFormModel {
+  reason?: string
 }
 
 const UNBAN_FORM_DEFAULTS: UnbanFormModel = {
@@ -202,82 +169,6 @@ const RESTRICTION_FORM_DEFAULTS: RestrictionFormModel = {
   endTime: '',
   reason: RESTRICTION_REASONS_BY_KIND[RestrictionKind.Chat][0],
   adminNotes: '',
-}
-
-/**
- * Returns the end time (in ms) to submit for a form's chosen duration. Presets are measured from
- * the moment this is called, so it should be called at submit time.
- */
-function resolveEndTime({ duration, endTime }: ReadonlyDeep<DurationFormModel>): number {
-  return duration === PunishmentDuration.Custom
-    ? Date.parse(endTime)
-    : presetEndTime(duration, Date.now())
-}
-
-function validateCustomEndTime(
-  value: string,
-  model: ReadonlyDeep<DurationFormModel>,
-): string | undefined {
-  if (model.duration !== PunishmentDuration.Custom) {
-    return undefined
-  }
-  if (!value || Date.parse(value) <= Date.now()) {
-    return 'End time must be in the future'
-  }
-  return undefined
-}
-
-const DurationRow = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin-bottom: 16px;
-`
-
-const DurationSelect = styled(Select)`
-  width: 200px;
-  flex-shrink: 0;
-`
-
-const DurationEndPreview = styled.div`
-  ${bodyMedium};
-  color: var(--theme-on-surface-variant);
-`
-
-function DurationPicker({
-  duration,
-  onDurationChange,
-  endTimeInput,
-}: {
-  duration: PunishmentDuration
-  onDurationChange: (duration: PunishmentDuration) => void
-  endTimeInput: ReactNode
-}) {
-  const now = useNow(15_000)
-  const banDateFormatter = useFormat(banDateFormat)
-
-  return (
-    <>
-      <DurationRow>
-        <DurationSelect
-          value={duration}
-          onChange={onDurationChange}
-          label='Length'
-          allowErrors={false}
-          tabIndex={0}>
-          {ALL_PUNISHMENT_DURATIONS.map(d => (
-            <SelectOption key={d} value={d} text={punishmentDurationToLabel(d)} />
-          ))}
-        </DurationSelect>
-        {duration !== PunishmentDuration.Custom ? (
-          <DurationEndPreview>
-            Ends {banDateFormatter.format(presetEndTime(duration, now))}
-          </DurationEndPreview>
-        ) : null}
-      </DurationRow>
-      {duration === PunishmentDuration.Custom ? endTimeInput : null}
-    </>
-  )
 }
 
 export interface AdminPunishmentsPageProps {
@@ -404,21 +295,11 @@ function BanHistory({ user, selfUser }: { user: SbUser; selfUser: SelfUserJson }
             model={BAN_FORM_DEFAULTS}
             canRefundGames={canRefundGames}
             onSubmit={model => {
-              const reasonKind = model.reasonKind || undefined
-              const reason = model.reason?.trim()
-              const adminNotes = model.adminNotes?.trim()
               dispatch(
                 adminBanUser(
                   {
                     userId,
-                    endTime: resolveEndTime(model),
-                    reasonKind,
-                    // Only `Other` takes free text: the other presets are shown as their own label
-                    reason:
-                      reasonKind === BanReasonKind.Other && reason?.length
-                        ? reason.slice(0, 500)
-                        : undefined,
-                    adminNotes: adminNotes?.length ? adminNotes.slice(0, 500) : undefined,
+                    ...toBanRequest(model),
                     gameId,
                     gameReportId,
                   },
@@ -523,9 +404,7 @@ function GamesRefundResult({ state }: { state: GamesRefundState }) {
       const { summary } = state
       return (
         <GamesRefundText>
-          {`Refunded points in ${summary.refundedGames} game(s)`}
-          {summary.skippedGames ? `, skipped ${summary.skippedGames} with nothing to refund` : ''}
-          {'.'}
+          {describeGamesRefund(summary)}
           {summary.failedGames ? (
             <GamesRefundFailure>
               {` ${summary.failedGames} game(s) failed to refund; refunding again retries them.`}
@@ -665,11 +544,9 @@ export function BanUserForm({
   canRefundGames: boolean
   onSubmit: (model: ReadonlyDeep<BanFormModel>) => void
 }) {
-  const { t } = useTranslation()
-  const { submit, bindCheckable, bindInput, bindCustom, getInputValue, form } =
-    useForm<BanFormModel>(model, {
-      endTime: validateCustomEndTime,
-    })
+  const { submit, bindCheckable, bindInput, bindCustom, form } = useForm<BanFormModel>(model, {
+    endTime: validateCustomEndTime,
+  })
 
   useFormCallbacks(form, {
     onSubmit,
@@ -678,65 +555,17 @@ export function BanUserForm({
   return (
     <form noValidate={true} onSubmit={submit}>
       <TitleLarge>Ban user</TitleLarge>
-      <DurationPicker
-        duration={getInputValue('duration')}
-        onDurationChange={bindCustom('duration').onChange}
-        endTimeInput={
-          <DateTimeTextField
-            {...bindInput('endTime')}
-            label='End time'
-            floatingLabel={true}
-            inputProps={{ tabIndex: 0 }}
-          />
-        }
-      />
-      <BodyMedium>The reason will be visible to the banned player!</BodyMedium>
-      <Select {...bindCustom('reasonKind')} label='Reason' tabIndex={0}>
-        <SelectOption value='' text='No reason given' />
-        {ADMIN_BAN_REASON_KINDS.map(kind => (
-          <SelectOption key={kind} value={kind} text={banReasonKindToLabel(kind, t)} />
-        ))}
-      </Select>
-      {getInputValue('reasonKind') === BanReasonKind.Other ? (
-        <TextField
-          {...bindInput('reason')}
-          label='Reason shown to the player (optional)'
-          floatingLabel={true}
-          maxLength={500}
-          inputProps={{
-            tabIndex: 0,
-            autoCapitalize: 'off',
-            autoComplete: 'off',
-            autoCorrect: 'off',
-            spellCheck: false,
-          }}
-        />
-      ) : null}
-      <TextField
-        {...bindInput('adminNotes')}
-        label='Admin notes (optional)'
-        floatingLabel={true}
-        maxLength={500}
-        inputProps={{
-          tabIndex: 0,
-          autoCapitalize: 'off',
-          autoComplete: 'off',
-          autoCorrect: 'off',
-          spellCheck: false,
-        }}
-      />
+      <DurationFields duration={bindCustom('duration')} endTime={bindInput('endTime')} />
+      <BanReasonFields reasonKind={bindCustom('reasonKind')} reason={bindInput('reason')} />
+      <AdminNotesField notes={bindInput('adminNotes')} maxLength={500} />
       {canRefundGames ? (
-        <div>
-          <CheckBox
-            {...bindCheckable('refundGames')}
-            label="Also refund points lost in this player's games"
-            inputProps={{ tabIndex: 0 }}
-          />
-          <RefundGamesHint>
-            Runs Refund games (below) once the ban goes through: their opponents and teammates get
-            back the ranked and league points they lost this season.
-          </RefundGamesHint>
-        </div>
+        <RefundGamesCheckBox
+          refundGames={bindCheckable('refundGames')}
+          hint={
+            'Runs Refund games (below) once the ban goes through: their opponents and teammates ' +
+            'get back the ranked and league points they lost this season.'
+          }
+        />
       ) : null}
       <PunishmentOriginChip />
       <FilledButton label='Ban' tabIndex={0} onClick={submit} />
@@ -864,10 +693,7 @@ function RestrictionHistory({ user, selfUser }: { user: SbUser; selfUser: SelfUs
               adminApplyRestriction(
                 {
                   userId,
-                  kind: model.kind,
-                  endTime: resolveEndTime(model),
-                  reason: model.reason,
-                  adminNotes: model.adminNotes?.length ? model.adminNotes.slice(0, 500) : undefined,
+                  ...toRestrictionRequest(model),
                   gameId,
                   gameReportId,
                 },
@@ -1067,7 +893,6 @@ function RestrictUserForm({
   model: RestrictionFormModel
   onSubmit: (model: ReadonlyDeep<RestrictionFormModel>) => void
 }) {
-  const { t } = useTranslation()
   const { submit, bindInput, bindCustom, getInputValue, setInputValue, form } =
     useForm<RestrictionFormModel>(model, {
       endTime: validateCustomEndTime,
@@ -1078,7 +903,6 @@ function RestrictUserForm({
   })
 
   const kind = getInputValue('kind')
-  const reasonOptions = RESTRICTION_REASONS_BY_KIND[kind]
 
   return (
     <form noValidate={true} onSubmit={submit}>
@@ -1098,37 +922,9 @@ function RestrictUserForm({
           <SelectOption key={kind} value={kind} text={kind} />
         ))}
       </Select>
-      <DurationPicker
-        duration={getInputValue('duration')}
-        onDurationChange={bindCustom('duration').onChange}
-        endTimeInput={
-          <DateTimeTextField
-            {...bindInput('endTime')}
-            label='End time'
-            floatingLabel={true}
-            inputProps={{ tabIndex: 0 }}
-          />
-        }
-      />
-      {reasonOptions.length ? (
-        <Select {...bindCustom('reason')} label='Reason' tabIndex={0}>
-          {reasonOptions.map(reason => (
-            <SelectOption key={reason} value={reason} text={restrictionReasonToLabel(reason, t)} />
-          ))}
-        </Select>
-      ) : null}
-      <TextField
-        {...bindInput('adminNotes')}
-        label='Admin notes (optional)'
-        floatingLabel={true}
-        inputProps={{
-          tabIndex: 0,
-          autoCapitalize: 'off',
-          autoComplete: 'off',
-          autoCorrect: 'off',
-          spellCheck: false,
-        }}
-      />
+      <DurationFields duration={bindCustom('duration')} endTime={bindInput('endTime')} />
+      <RestrictionReasonSelect kind={kind} reason={bindCustom('reason')} />
+      <AdminNotesField notes={bindInput('adminNotes')} />
       <PunishmentOriginChip />
       <FilledButton label='Apply restriction' tabIndex={0} onClick={submit} />
     </form>
