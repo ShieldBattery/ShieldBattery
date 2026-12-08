@@ -9,6 +9,7 @@ import { apiUrl, urlPath } from '../../common/urls'
 import { SbPermissions } from '../../common/users/permissions'
 import { SbUser } from '../../common/users/sb-user'
 import { SbUserId } from '../../common/users/sb-user-id'
+import { GetUserStaffActionsResponse } from '../../common/users/staff-actions'
 import {
   AdminApplyRestrictionRequest,
   AdminApplyRestrictionResponse,
@@ -540,6 +541,21 @@ export function adminGetStaffNotes(
     const res = await fetchJson<AdminGetStaffNotesResponse>(apiUrl`admin/users/${userId}/notes`, {
       signal: spec.signal,
     })
+    dispatch({ type: '@users/loadUsers', payload: res.users })
+
+    return res
+  })
+}
+
+export function adminGetUserStaffActions(
+  userId: SbUserId,
+  spec: RequestHandlingSpec<GetUserStaffActionsResponse>,
+): ThunkAction {
+  return abortableThunk(spec, async dispatch => {
+    const res = await fetchJson<GetUserStaffActionsResponse>(
+      apiUrl`admin/users/${userId}/staff-actions`,
+      { signal: spec.signal },
+    )
     dispatch({ type: '@users/loadUsers', payload: res.users })
 
     return res

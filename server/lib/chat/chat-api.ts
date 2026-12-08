@@ -1044,25 +1044,25 @@ export class AdminChatApi {
       }),
     })
 
-    return await this.chatService.renameChannel(channelId, name)
+    return await this.chatService.renameChannel(channelId, name, ctx.session!.user.id)
   }
 
   @httpPost('/:channelId/close')
   async closeChannel(ctx: RouterContext): Promise<EditChannelResponse> {
     const channelId = getValidatedChannelId(ctx)
-    return await this.chatService.closeChannel(channelId)
+    return await this.chatService.closeChannel(channelId, ctx.session!.user.id)
   }
 
   @httpPost('/:channelId/reopen')
   async reopenChannel(ctx: RouterContext): Promise<EditChannelResponse> {
     const channelId = getValidatedChannelId(ctx)
-    return await this.chatService.reopenChannel(channelId)
+    return await this.chatService.reopenChannel(channelId, ctx.session!.user.id)
   }
 
   @httpDelete('/:channelId')
   async deleteChannel(ctx: RouterContext): Promise<void> {
     const channelId = getValidatedChannelId(ctx)
-    await this.chatService.deleteChannel(channelId)
+    await this.chatService.deleteChannel(channelId, ctx.session!.user.id)
     ctx.status = 204
   }
 }

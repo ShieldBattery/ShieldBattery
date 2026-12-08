@@ -4,11 +4,20 @@ import { GameRecord, ReviewRequestErrorCode } from '../../../common/games/games'
 import { MATCHMAKING_SEASON_FINALIZED_TIME_MS } from '../../../common/matchmaking'
 import { asMockedFunction } from '../../../common/testing/mocks'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
+import { StaffActionKind } from '../../../common/users/staff-actions'
+import { DbClient } from '../db'
+import { recordStaffAction } from '../moderation/staff-action-models'
 import { FakeClock } from '../time/testing/fake-clock'
 import { dismissReviewRequest, getGameRecord, setReviewRequested } from './game-models'
 import { ReviewRequestService, ReviewRequestServiceError } from './review-request-service'
 
+const dbClient = {} as DbClient
+
 vi.mock('../admin/admin-report-counts-service', () => ({ AdminReportCountsService: class {} }))
+vi.mock('../db/transaction', () => ({
+  default: vi.fn(async next => await next(dbClient)),
+}))
+vi.mock('../moderation/staff-action-models', () => ({ recordStaffAction: vi.fn() }))
 vi.mock('./game-models', () => ({
   dismissReviewRequest: vi.fn(),
   getGameRecord: vi.fn(),
@@ -24,6 +33,7 @@ const NOW = Number(new Date('2026-10-05T12:00:00.000Z'))
 const PLAYER_A = makeSbUserId(1)
 const PLAYER_B = makeSbUserId(2)
 const OUTSIDER = makeSbUserId(3)
+const ADMIN = makeSbUserId(4)
 
 function makeGame(overrides: Partial<GameRecord> = {}, gameSource = GameSource.Matchmaking) {
   return {
@@ -62,6 +72,7 @@ describe('games/review-request-service', () => {
     getGameRecordMock.mockReset()
     setReviewRequestedMock.mockReset().mockResolvedValue(true)
     dismissReviewRequestMock.mockReset().mockResolvedValue(true)
+    asMockedFunction(recordStaffAction).mockReset()
 
     const clock = new FakeClock()
     clock.setCurrentTime(NOW)
@@ -191,10 +202,28 @@ describe('games/review-request-service', () => {
         makeGame({ disputeRequested: true, disputeReviewed: true }),
       )
 
-      await service.dismissRequest(GAME_ID)
+      await service.dismissRequest({ gameId: GAME_ID, actorId: ADMIN })
 
-      expect(dismissReviewRequestMock).toHaveBeenCalledWith(GAME_ID)
+      expect(dismissReviewRequestMock).toHaveBeenCalledWith(GAME_ID, dbClient)
+      expect(recordStaffAction).toHaveBeenCalledExactlyOnceWith(
+        {
+          kind: StaffActionKind.ReviewRequestDismissal,
+          actorId: ADMIN,
+          gameId: GAME_ID,
+          details: {},
+        },
+        dbClient,
+      )
       expect(refresh).toHaveBeenCalledWith('reviewRequests')
+    })
+
+    test('fails a dismissal whose record could not be written', async () => {
+      asMockedFunction(recordStaffAction).mockRejectedValue(new Error('log write failed'))
+
+      await expect(service.dismissRequest({ gameId: GAME_ID, actorId: ADMIN })).rejects.toThrow(
+        'log write failed',
+      )
+      expect(refresh).not.toHaveBeenCalled()
     })
 
     test('rejects a game with no pending request', async () => {
@@ -202,9 +231,10 @@ describe('games/review-request-service', () => {
       getGameRecordMock.mockResolvedValue(makeGame())
 
       await expectErrorCode(
-        service.dismissRequest(GAME_ID),
+        service.dismissRequest({ gameId: GAME_ID, actorId: ADMIN }),
         ReviewRequestErrorCode.NoPendingRequest,
       )
+      expect(recordStaffAction).not.toHaveBeenCalled()
       expect(refresh).not.toHaveBeenCalled()
     })
 
@@ -212,7 +242,11 @@ describe('games/review-request-service', () => {
       dismissReviewRequestMock.mockResolvedValue(false)
       getGameRecordMock.mockResolvedValue(undefined)
 
-      await expectErrorCode(service.dismissRequest(GAME_ID), ReviewRequestErrorCode.NotFound)
+      await expectErrorCode(
+        service.dismissRequest({ gameId: GAME_ID, actorId: ADMIN }),
+        ReviewRequestErrorCode.NotFound,
+      )
+      expect(recordStaffAction).not.toHaveBeenCalled()
     })
   })
 })

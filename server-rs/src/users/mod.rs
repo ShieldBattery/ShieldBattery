@@ -43,7 +43,10 @@ use crate::state::AppState;
 use crate::telemetry::spawn_with_tracing;
 use crate::twitch::{LiveStream, LiveStreamLoader, TwitchChannel, TwitchChannelLoader};
 use crate::users::auth::{get_stored_credentials, hash_password, validate_credentials};
-use crate::users::permissions::{PermissionsLoader, RequiredPermission, SbPermissions};
+use crate::users::permissions::{
+    PermissionsLoader, RequiredPermission, STAFF_ACTION_KIND_PERMISSION_EDIT, SbPermissions,
+    permission_edit_details,
+};
 
 mod auth;
 pub mod names;
@@ -897,7 +900,55 @@ impl UsersMutation {
         user_id: SbUserId,
         permissions: SbPermissions,
     ) -> Result<SbUser> {
-        sqlx::query!(
+        let Some(actor) = ctx.data::<Option<CurrentUser>>()? else {
+            return Err(graphql_error("UNAUTHORIZED", "Unauthorized"));
+        };
+
+        let db = ctx.data::<PgPool>()?;
+        // The update and its staff action row must land together, so a permission change is never
+        // committed without its record.
+        let mut tx = db.begin().await.wrap_err("Failed to begin transaction")?;
+
+        let previous = sqlx::query!(
+            r#"
+                SELECT edit_permissions, debug, ban_users, manage_leagues, manage_maps,
+                    manage_map_pools, manage_matchmaking, manage_matchmaking_seasons,
+                    manage_matchmaking_times, mass_delete_maps, moderate_chat_channels,
+                    manage_news, manage_bug_reports, manage_game_reports,
+                    manage_restricted_names, manage_signup_codes, manage_live_streams,
+                    use_development_client
+                FROM permissions
+                WHERE user_id = $1
+                FOR UPDATE
+            "#,
+            user_id as _,
+        )
+        .fetch_optional(&mut *tx)
+        .await
+        .wrap_err("Failed to load current permissions")?
+        .map(|r| SbPermissions {
+            id: user_id,
+            edit_permissions: r.edit_permissions,
+            debug: r.debug,
+            use_development_client: r.use_development_client,
+            ban_users: r.ban_users,
+            manage_leagues: r.manage_leagues,
+            manage_maps: r.manage_maps,
+            manage_map_pools: r.manage_map_pools,
+            manage_matchmaking: r.manage_matchmaking,
+            manage_matchmaking_seasons: r.manage_matchmaking_seasons,
+            manage_matchmaking_times: r.manage_matchmaking_times,
+            mass_delete_maps: r.mass_delete_maps,
+            moderate_chat_channels: r.moderate_chat_channels,
+            manage_news: r.manage_news,
+            manage_bug_reports: r.manage_bug_reports,
+            manage_game_reports: r.manage_game_reports,
+            manage_restricted_names: r.manage_restricted_names,
+            manage_signup_codes: r.manage_signup_codes,
+            manage_live_streams: r.manage_live_streams,
+        });
+
+        let updated = sqlx::query!(
             r#"
                 UPDATE permissions
                 SET
@@ -941,8 +992,29 @@ impl UsersMutation {
             permissions.manage_live_streams,
             permissions.use_development_client,
         )
-        .execute(ctx.data::<PgPool>()?)
+        .execute(&mut *tx)
         .await?;
+
+        if updated.rows_affected() > 0
+            && let Some(previous) = previous
+            && let Some(details) = permission_edit_details(&previous, &permissions)
+        {
+            sqlx::query!(
+                r#"
+                    INSERT INTO staff_actions (kind, actor_id, target_user_id, details)
+                    VALUES ($1, $2, $3, $4)
+                "#,
+                STAFF_ACTION_KIND_PERMISSION_EDIT,
+                actor.id as _,
+                user_id as _,
+                details,
+            )
+            .execute(&mut *tx)
+            .await
+            .wrap_err("Failed to record staff action")?;
+        }
+
+        tx.commit().await.wrap_err("Failed to commit transaction")?;
 
         let user = ctx
             .data::<CurrentUserRepo>()?

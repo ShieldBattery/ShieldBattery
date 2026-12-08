@@ -390,8 +390,11 @@ export async function setReviewRequested(gameId: string, requestedAt: Date): Pro
  *
  * @returns whether there was a pending request to dismiss
  */
-export async function dismissReviewRequest(gameId: string): Promise<boolean> {
-  const { client, done } = await db()
+export async function dismissReviewRequest(
+  gameId: string,
+  withClient?: DbClient,
+): Promise<boolean> {
+  const { client, done } = await db(withClient)
   try {
     const result = await client.query(sql`
       UPDATE games

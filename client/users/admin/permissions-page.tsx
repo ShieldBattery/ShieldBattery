@@ -16,6 +16,7 @@ import { useAppDispatch, useAppSelector } from '../../redux-hooks'
 import { useSnackbarController } from '../../snackbars/snackbar-overlay'
 import { bodyLarge, TitleLarge } from '../../styles/typography'
 import { adminSetStaffBadge } from '../action-creators'
+import { PERMISSION_LABELS } from './permission-labels'
 
 const Root = styled.div`
   display: flex;
@@ -231,109 +232,109 @@ function PermissionsEditor({
         <PermissionsGrid>
           <CheckBox
             {...bindCheckable('editPermissions')}
-            label='Edit permissions'
+            label={PERMISSION_LABELS.editPermissions}
             inputProps={inputProps}
             disabled={isSelf || fetching}
           />
           <CheckBox
             {...bindCheckable('debug')}
-            label='Debug'
+            label={PERMISSION_LABELS.debug}
             inputProps={inputProps}
             disabled={fetching}
           />
           <CheckBox
             {...bindCheckable('banUsers')}
-            label='Ban users'
+            label={PERMISSION_LABELS.banUsers}
             inputProps={inputProps}
             disabled={fetching}
           />
           <CheckBox
             {...bindCheckable('useDevelopmentClient')}
-            label='Use development clients'
+            label={PERMISSION_LABELS.useDevelopmentClient}
             inputProps={inputProps}
             disabled={fetching}
           />
           <CheckBox
             {...bindCheckable('manageLeagues')}
-            label='Manage leagues'
+            label={PERMISSION_LABELS.manageLeagues}
             inputProps={inputProps}
             disabled={fetching}
           />
           <CheckBox
             {...bindCheckable('manageMaps')}
-            label='Manage maps'
+            label={PERMISSION_LABELS.manageMaps}
             inputProps={inputProps}
             disabled={fetching}
           />
           <CheckBox
             {...bindCheckable('manageMapPools')}
-            label='Manage matchmaking map pools'
+            label={PERMISSION_LABELS.manageMapPools}
             inputProps={inputProps}
             disabled={fetching}
           />
           <CheckBox
             {...bindCheckable('manageMatchmaking')}
-            label='Manage matchmaking config'
+            label={PERMISSION_LABELS.manageMatchmaking}
             inputProps={inputProps}
             disabled={fetching}
           />
           <CheckBox
             {...bindCheckable('manageMatchmakingTimes')}
-            label='Manage matchmaking times'
+            label={PERMISSION_LABELS.manageMatchmakingTimes}
             inputProps={inputProps}
             disabled={fetching}
           />
           <CheckBox
             {...bindCheckable('manageMatchmakingSeasons')}
-            label='Manage matchmaking seasons'
+            label={PERMISSION_LABELS.manageMatchmakingSeasons}
             inputProps={inputProps}
             disabled={fetching}
           />
           <CheckBox
             {...bindCheckable('massDeleteMaps')}
-            label='Mass delete maps'
+            label={PERMISSION_LABELS.massDeleteMaps}
             inputProps={inputProps}
             disabled={fetching}
           />
           <CheckBox
             {...bindCheckable('moderateChatChannels')}
-            label='Moderate chat channels'
+            label={PERMISSION_LABELS.moderateChatChannels}
             inputProps={inputProps}
             disabled={fetching}
           />
           <CheckBox
             {...bindCheckable('manageNews')}
-            label='Manage news'
+            label={PERMISSION_LABELS.manageNews}
             inputProps={inputProps}
             disabled={fetching}
           />
           <CheckBox
             {...bindCheckable('manageBugReports')}
-            label='Manage bug reports'
+            label={PERMISSION_LABELS.manageBugReports}
             inputProps={inputProps}
             disabled={fetching}
           />
           <CheckBox
             {...bindCheckable('manageGameReports')}
-            label='Manage game reports'
+            label={PERMISSION_LABELS.manageGameReports}
             inputProps={inputProps}
             disabled={fetching}
           />
           <CheckBox
             {...bindCheckable('manageRestrictedNames')}
-            label='Manage restricted names'
+            label={PERMISSION_LABELS.manageRestrictedNames}
             inputProps={inputProps}
             disabled={fetching}
           />
           <CheckBox
             {...bindCheckable('manageSignupCodes')}
-            label='Manage signup codes'
+            label={PERMISSION_LABELS.manageSignupCodes}
             inputProps={inputProps}
             disabled={fetching}
           />
           <CheckBox
             {...bindCheckable('manageLiveStreams')}
-            label='Manage live streams'
+            label={PERMISSION_LABELS.manageLiveStreams}
             inputProps={inputProps}
             disabled={fetching}
           />

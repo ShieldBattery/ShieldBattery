@@ -3775,6 +3775,9 @@
       },
       "punishments": {
         "title": "Sanciones"
+      },
+      "staffActions": {
+        "title": "Acciones de moderación"
       }
     },
     "availability": {

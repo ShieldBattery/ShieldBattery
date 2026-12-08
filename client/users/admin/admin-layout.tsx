@@ -17,11 +17,13 @@ import { AdminNameHistoryPage } from './name-history-page'
 import { AdminNotesPage, useStaffNotes } from './notes-page'
 import { AdminPermissionsPage } from './permissions-page'
 import { AdminPunishmentsPage } from './punishments-page'
+import { AdminStaffActionsPage } from './staff-actions-page'
 
 export enum AdminSubPage {
   Permissions = 'permissions',
   Punishments = 'punishments',
   Notes = 'notes',
+  StaffActions = 'staff-actions',
   IpAddresses = 'ip-addresses',
   LinkedAccounts = 'linked-accounts',
   NameHistory = 'name-history',
@@ -167,6 +169,14 @@ export function AdminUserPageLayout({ user }: AdminUserPageLayoutProps) {
       }
       break
 
+    case AdminSubPage.StaffActions:
+      if (!canBanUsers) {
+        content = <LoadingError>Access denied.</LoadingError>
+      } else {
+        content = <AdminStaffActionsPage user={user} />
+      }
+      break
+
     case AdminSubPage.IpAddresses:
       if (!canBanUsers) {
         content = <LoadingError>Access denied.</LoadingError>
@@ -223,6 +233,14 @@ export function AdminUserPageLayout({ user }: AdminUserPageLayoutProps) {
           active={adminSubPage === AdminSubPage.Notes}
           count={staffNotes.notes?.length}
           testName='notes-button'
+        />
+        <AdminNavItem
+          title={t('users.admin.staffActions.title', 'Staff actions')}
+          icon='history'
+          url={subPageUrl(AdminSubPage.StaffActions)}
+          show={canBanUsers}
+          active={adminSubPage === AdminSubPage.StaffActions}
+          testName='staff-actions-button'
         />
         <AdminNavItem
           title={t('users.admin.ipAddresses.title', 'IP addresses')}

@@ -3,9 +3,12 @@ import { GameSource } from '../../../common/games/configuration'
 import { GameRecord, ReviewRequestErrorCode } from '../../../common/games/games'
 import { MATCHMAKING_SEASON_FINALIZED_TIME_MS } from '../../../common/matchmaking'
 import { SbUserId } from '../../../common/users/sb-user-id'
+import { StaffActionKind } from '../../../common/users/staff-actions'
 import { AdminReportCountsService } from '../admin/admin-report-counts-service'
+import transact from '../db/transaction'
 import { CodedError } from '../errors/coded-error'
 import { MatchmakingSeasonsService } from '../matchmaking/matchmaking-seasons'
+import { recordStaffAction } from '../moderation/staff-action-models'
 import { Clock } from '../time/clock'
 import { dismissReviewRequest, getGameRecord, setReviewRequested } from './game-models'
 
@@ -102,9 +105,28 @@ export class ReviewRequestService {
     return (await getGameRecord(gameId))!
   }
 
-  /** Marks the pending review request for `gameId` as reviewed, leaving the game disputed. */
-  async dismissRequest(gameId: string): Promise<GameRecord> {
-    if (!(await dismissReviewRequest(gameId))) {
+  /**
+   * Marks the pending review request for `gameId` as reviewed, leaving the game disputed. The
+   * dismissal is recorded as a staff action by `actorId`.
+   */
+  async dismissRequest({
+    gameId,
+    actorId,
+  }: {
+    gameId: string
+    actorId: SbUserId
+  }): Promise<GameRecord> {
+    const dismissed = await transact(async client => {
+      const dismissed = await dismissReviewRequest(gameId, client)
+      if (dismissed) {
+        await recordStaffAction(
+          { kind: StaffActionKind.ReviewRequestDismissal, actorId, gameId, details: {} },
+          client,
+        )
+      }
+      return dismissed
+    })
+    if (!dismissed) {
       const game = await getGameRecord(gameId)
       throw new ReviewRequestServiceError(
         game ? ReviewRequestErrorCode.NoPendingRequest : ReviewRequestErrorCode.NotFound,

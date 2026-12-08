@@ -63,6 +63,12 @@ import { SbUser, SelfUser, toSelfUserJson } from '../../../common/users/sb-user'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import { ClientSessionInfo } from '../../../common/users/session'
 import {
+  GetUserStaffActionsResponse,
+  STAFF_ACTIONS_LIST_LIMIT,
+  StaffAction,
+  StaffActionKind,
+} from '../../../common/users/staff-actions'
+import {
   AcceptPoliciesRequest,
   AcceptPoliciesResponse,
   AcceptRulesRequest,
@@ -139,6 +145,7 @@ import {
   getMatchmakingSeasonsByIds,
 } from '../matchmaking/models'
 import { updatePermissions } from '../models/permissions'
+import { getStaffActionsForUser } from '../moderation/staff-action-models'
 import { isElectronClient } from '../network/electron-clients'
 import { serverRsUrl } from '../network/server-rs-requests'
 import { checkAllPermissions, checkAnyPermission } from '../permissions/check-permissions'
@@ -1401,6 +1408,50 @@ export class UserApi {
   }
 }
 
+/**
+ * Returns the IDs of every user `actions` refer to: their actors, their targets, and the users named
+ * in their details.
+ */
+function getStaffActionUserIds(actions: ReadonlyArray<StaffAction>): SbUserId[] {
+  const userIds = new Set<SbUserId>()
+  for (const action of actions) {
+    if (action.actorId !== undefined) {
+      userIds.add(action.actorId)
+    }
+    if (action.targetUserId !== undefined) {
+      userIds.add(action.targetUserId)
+    }
+
+    switch (action.kind) {
+      case StaffActionKind.ChannelUnban:
+        if (action.details.bannedBy !== undefined) {
+          userIds.add(action.details.bannedBy)
+        }
+        break
+      case StaffActionKind.ChannelClose:
+      case StaffActionKind.ChannelOwnershipTransfer:
+        if (action.details.previousOwnerId !== undefined) {
+          userIds.add(action.details.previousOwnerId)
+        }
+        break
+      case StaffActionKind.AvatarRemoval:
+      case StaffActionKind.PermissionEdit:
+      case StaffActionKind.StaffBadgeChange:
+      case StaffActionKind.ChannelKick:
+      case StaffActionKind.ChannelBan:
+      case StaffActionKind.ChatMessageDelete:
+      case StaffActionKind.ReviewRequestDismissal:
+      case StaffActionKind.ChannelRename:
+      case StaffActionKind.ChannelReopen:
+      case StaffActionKind.ChannelDelete:
+        break
+      default:
+        assertUnreachable(action)
+    }
+  }
+  return Array.from(userIds)
+}
+
 /** Staff notes are for anyone who moderates players: those who ban and those who handle reports. */
 const checkStaffNotePermissions = checkAnyPermission('banUsers', 'manageGameReports')
 
@@ -1845,7 +1896,11 @@ export class AdminUserApi {
       throw new UserApiError(UserErrorCode.NotFound, 'user not found')
     }
 
-    const userInfo = await this.userService.updateUserAvatar(params.id, undefined, ctx)
+    const userInfo = await this.userService.removeUserAvatarAsStaff(
+      params.id,
+      ctx.session!.user.id,
+      ctx,
+    )
 
     // NOTE: `userInfo.user` is a `SelfUser` (includes email), so we build the `SbUser` response
     // explicitly rather than reusing it wholesale.
@@ -1872,12 +1927,45 @@ export class AdminUserApi {
       }).required(),
     })
 
-    const user = await this.userService.updateUserStaffBadge(params.id, body.staffBadge, ctx)
+    const user = await this.userService.updateUserStaffBadge(
+      params.id,
+      body.staffBadge,
+      ctx.session!.user.id,
+      ctx,
+    )
     if (!user) {
       throw new UserApiError(UserErrorCode.NotFound, 'user not found')
     }
 
     return { user }
+  }
+
+  @httpGet('/:id/staff-actions')
+  @httpBefore(checkAllPermissions('banUsers'))
+  async getStaffActions(ctx: RouterContext): Promise<GetUserStaffActionsResponse> {
+    const { params } = validateRequest(ctx, {
+      params: Joi.object<{ id: SbUserId }>({
+        id: joiUserId().required(),
+      }).required(),
+    })
+
+    const [user, { actions, total }] = await Promise.all([
+      findUserById(params.id),
+      getStaffActionsForUser(params.id, { limit: STAFF_ACTIONS_LIST_LIMIT }),
+    ])
+    if (!user) {
+      throw new UserApiError(UserErrorCode.NotFound, 'user not found')
+    }
+
+    const otherUserIds = getStaffActionUserIds(actions).filter(id => id !== user.id)
+    const otherUsers = otherUserIds.length ? await findUsersById(otherUserIds) : []
+
+    ctx.set('Cache-Control', 'private, no-store')
+    return {
+      actions,
+      total,
+      users: otherUsers.concat(user),
+    }
   }
 
   @httpGet('/:id/notes')
