@@ -14,7 +14,9 @@ export function BanFormTest() {
         model={{
           duration: PunishmentDuration.OneDay,
           endTime: '',
+          reasonKind: '',
           reason: '',
+          adminNotes: '',
           refundGames: true,
         }}
         canRefundGames={true}

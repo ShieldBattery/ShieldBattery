@@ -5,6 +5,12 @@ import { ReadonlyDeep } from 'type-fest'
 import { UserGamesRefundSummary } from '../../../common/games/games'
 import { urlPath } from '../../../common/urls'
 import {
+  ADMIN_BAN_REASON_KINDS,
+  BanReasonKind,
+  banReasonKindToLabel,
+  banReasonToStaffLabel,
+} from '../../../common/users/ban-reasons'
+import {
   ALL_RESTRICTION_KINDS,
   RESTRICTION_REASONS_BY_KIND,
   RestrictionKind,
@@ -159,7 +165,11 @@ interface DurationFormModel {
 }
 
 interface BanFormModel extends DurationFormModel {
+  /** The preset reason, or an empty string for a ban given no reason. */
+  reasonKind: BanReasonKind | ''
+  /** Only used when `reasonKind` is `Other`. */
   reason?: string
+  adminNotes?: string
   refundGames: boolean
 }
 
@@ -176,7 +186,9 @@ interface RestrictionFormModel extends DurationFormModel {
 const BAN_FORM_DEFAULTS: BanFormModel = {
   duration: PunishmentDuration.OneDay,
   endTime: '',
+  reasonKind: '',
   reason: '',
+  adminNotes: '',
   refundGames: false,
 }
 
@@ -392,12 +404,21 @@ function BanHistory({ user, selfUser }: { user: SbUser; selfUser: SelfUserJson }
             model={BAN_FORM_DEFAULTS}
             canRefundGames={canRefundGames}
             onSubmit={model => {
+              const reasonKind = model.reasonKind || undefined
+              const reason = model.reason?.trim()
+              const adminNotes = model.adminNotes?.trim()
               dispatch(
                 adminBanUser(
                   {
                     userId,
                     endTime: resolveEndTime(model),
-                    reason: model.reason?.length ? model.reason : undefined,
+                    reasonKind,
+                    // Only `Other` takes free text: the other presets are shown as their own label
+                    reason:
+                      reasonKind === BanReasonKind.Other && reason?.length
+                        ? reason.slice(0, 500)
+                        : undefined,
+                    adminNotes: adminNotes?.length ? adminNotes.slice(0, 500) : undefined,
                     gameId,
                     gameReportId,
                   },
@@ -567,6 +588,7 @@ function BanHistoryList({
   banHistory: ReadonlyDeep<BanHistoryEntryJson[]>
   now: number
 }) {
+  const { t } = useTranslation()
   const banDateFormatter = useFormat(banDateFormat)
   return (
     <BanTable>
@@ -576,6 +598,7 @@ function BanHistoryList({
           <TimeCell as='th'>End time</TimeCell>
           <UsernameCell as='th'>Banned by</UsernameCell>
           <th>Reason</th>
+          <th>Admin notes</th>
           <th>Unbanned</th>
           <OriginCell as='th'>Started from</OriginCell>
         </tr>
@@ -598,7 +621,8 @@ function BanHistoryList({
                   </div>
                 ) : null}
               </UsernameCell>
-              <td>{b.reason ?? ''}</td>
+              <td>{banReasonToStaffLabel(b, t) ?? ''}</td>
+              <td>{b.adminNotes ?? ''}</td>
               <td>
                 {b.unbannedBy !== undefined || b.unbannedAt !== undefined ? (
                   <>
@@ -623,7 +647,7 @@ function BanHistoryList({
           ))
         ) : (
           <BanRow>
-            <EmptyState colSpan={6}>No bans found</EmptyState>
+            <EmptyState colSpan={7}>No bans found</EmptyState>
           </BanRow>
         )}
       </tbody>
@@ -641,6 +665,7 @@ export function BanUserForm({
   canRefundGames: boolean
   onSubmit: (model: ReadonlyDeep<BanFormModel>) => void
 }) {
+  const { t } = useTranslation()
   const { submit, bindCheckable, bindInput, bindCustom, getInputValue, form } =
     useForm<BanFormModel>(model, {
       endTime: validateCustomEndTime,
@@ -665,11 +690,33 @@ export function BanUserForm({
           />
         }
       />
-      <BodyMedium>This reason will be visible to the user!</BodyMedium>
+      <BodyMedium>The reason will be visible to the banned player!</BodyMedium>
+      <Select {...bindCustom('reasonKind')} label='Reason' tabIndex={0}>
+        <SelectOption value='' text='No reason given' />
+        {ADMIN_BAN_REASON_KINDS.map(kind => (
+          <SelectOption key={kind} value={kind} text={banReasonKindToLabel(kind, t)} />
+        ))}
+      </Select>
+      {getInputValue('reasonKind') === BanReasonKind.Other ? (
+        <TextField
+          {...bindInput('reason')}
+          label='Reason shown to the player (optional)'
+          floatingLabel={true}
+          maxLength={500}
+          inputProps={{
+            tabIndex: 0,
+            autoCapitalize: 'off',
+            autoComplete: 'off',
+            autoCorrect: 'off',
+            spellCheck: false,
+          }}
+        />
+      ) : null}
       <TextField
-        {...bindInput('reason')}
-        label='Ban reason'
+        {...bindInput('adminNotes')}
+        label='Admin notes (optional)'
         floatingLabel={true}
+        maxLength={500}
         inputProps={{
           tabIndex: 0,
           autoCapitalize: 'off',

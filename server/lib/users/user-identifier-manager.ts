@@ -1,6 +1,7 @@
 import crypto from 'crypto'
 import { injectable } from 'tsyringe'
 import { ReadonlyDeep } from 'type-fest'
+import { BanReasonKind } from '../../../common/users/ban-reasons'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import { BanSource } from '../../../common/users/user-network'
 import { DbClient } from '../db'
@@ -105,6 +106,7 @@ export class UserIdentifierManager {
         targetId: userId,
         endTime,
         reason: 'ban evasion',
+        reasonKind: BanReasonKind.BanEvasion,
         source: BanSource.BanEvasion,
       })
 

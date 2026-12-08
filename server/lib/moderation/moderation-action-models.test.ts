@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { ModerationActionKind } from '../../../common/moderation-actions'
 import { asMockedFunction } from '../../../common/testing/mocks'
+import { BanReasonKind } from '../../../common/users/ban-reasons'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import { BanSource } from '../../../common/users/user-network'
 import { DbClient, withDbClient } from '../db'
@@ -97,7 +98,9 @@ function banRow(id: string, timeUs: number) {
     time_us: String(timeUs),
     end_time: new Date('9001-01-01T00:00:00Z'),
     banned_by: MODERATOR,
-    reason: 'cheating',
+    reason: 'Cheating or exploiting',
+    reason_kind: BanReasonKind.Cheating,
+    admin_notes: 'Confirmed with replays',
     source: BanSource.Admin,
     cascaded_from: null,
     game_id: null,
@@ -124,6 +127,29 @@ beforeEach(() => {
 })
 
 describe('moderation/moderation-action-models/getModerationActions', () => {
+  test('bans carry their reason preset and admin notes', async () => {
+    const banId = '00000000-0000-4000-8000-00000000000a'
+    const queries = mockDb({ [ModerationActionKind.Ban]: [banRow(banId, 1_000_000)] })
+
+    const { actions } = await getModerationActions({
+      kinds: new Set([ModerationActionKind.Ban]),
+      limit: 50,
+    })
+
+    expect(queryFor(queries, ModerationActionKind.Ban).text).toMatch(
+      /b\.reason_kind, b\.admin_notes/,
+    )
+    expect(actions).toEqual([
+      expect.objectContaining({
+        kind: ModerationActionKind.Ban,
+        id: banId,
+        reason: 'Cheating or exploiting',
+        reasonKind: BanReasonKind.Cheating,
+        adminNotes: 'Confirmed with replays',
+      }),
+    ])
+  })
+
   test('with no filters adds no target or actor conditions and still reads matchmaking bans', async () => {
     const queries = mockDb()
 

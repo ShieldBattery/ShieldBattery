@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { asMockedFunction } from '../../../common/testing/mocks'
+import { BanReasonKind } from '../../../common/users/ban-reasons'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import { BanSource } from '../../../common/users/user-network'
 import transact from '../db/transaction'
@@ -183,6 +184,8 @@ describe('ban request cleanup', () => {
     expect(banUsers).toHaveBeenCalledWith(
       expect.objectContaining({
         target: TARGET,
+        reason: REQUEST.reason,
+        reasonKind: BanReasonKind.Other,
         source: BanSource.Automated,
         gameId: GAME_ID,
       }),
@@ -346,6 +349,28 @@ describe('ban request cleanup', () => {
     expect(closeAll).toHaveBeenCalledTimes(2)
   })
 
+  test('ordinary bans store their reason preset and admin notes on every banned account', async () => {
+    await service.enactBan({
+      targetId: TARGET,
+      endTime: REQUEST.endTime,
+      reason: 'Griefing',
+      reasonKind: BanReasonKind.Griefing,
+      adminNotes: 'Reported 3 times',
+      source: BanSource.Admin,
+    })
+
+    expect(banUsers).toHaveBeenCalledWith(
+      expect.objectContaining({
+        users: [CONNECTED, TARGET],
+        target: TARGET,
+        reason: 'Griefing',
+        reasonKind: BanReasonKind.Griefing,
+        adminNotes: 'Reported 3 times',
+      }),
+      dbClient,
+    )
+  })
+
   test('ordinary bans store the resolved origin on every banned account', async () => {
     const gameReportId = '66666666-2222-4333-8444-555555555555'
     asMockedFunction(resolvePunishmentOrigin).mockResolvedValue({ gameId: GAME_ID, gameReportId })
@@ -461,6 +486,8 @@ describe('ban request cleanup', () => {
       expect.objectContaining({
         users: [CONNECTED, TARGET],
         target: TARGET,
+        reason: REQUEST.reason,
+        reasonKind: BanReasonKind.BanEvasion,
         source: BanSource.BanEvasion,
         gameId: GAME_ID,
       }),

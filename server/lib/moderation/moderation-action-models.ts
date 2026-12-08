@@ -1,5 +1,6 @@
 import { MatchmakingBanReason } from '../../../common/matchmaking'
 import { ModerationAction, ModerationActionKind } from '../../../common/moderation-actions'
+import { BanReasonKind } from '../../../common/users/ban-reasons'
 import { RestrictionKind, RestrictionReason } from '../../../common/users/restrictions'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import { BanSource } from '../../../common/users/user-network'
@@ -140,6 +141,8 @@ async function queryBans(
     end_time: Date
     banned_by: SbUserId | null
     reason: string | null
+    reason_kind: BanReasonKind | null
+    admin_notes: string | null
     source: BanSource
     cascaded_from: SbUserId | null
     game_id: string | null
@@ -147,7 +150,7 @@ async function queryBans(
     unbanned_at: Date | null
   }>(sql`
     SELECT b.id, b.user_id, ${microseconds(BAN_START)} AS time_us, ${BAN_END} AS end_time,
-      b.banned_by, b.reason, b.source, b.cascaded_from, b.game_id,
+      b.banned_by, b.reason, b.reason_kind, b.admin_notes, b.source, b.cascaded_from, b.game_id,
       b.game_report_id, b.unbanned_at
     FROM user_bans b
     WHERE ${afterCursor(kind, BAN_START, sql`b.id`, 'uuid', cursor)}
@@ -173,6 +176,8 @@ async function queryBans(
         endTime: Number(row.end_time),
         bannedBy: row.banned_by ?? undefined,
         reason: row.reason ?? undefined,
+        reasonKind: row.reason_kind ?? undefined,
+        adminNotes: row.admin_notes ?? undefined,
         source: row.source,
         cascadedFrom: row.cascaded_from ?? undefined,
         gameId: row.game_id ?? undefined,
