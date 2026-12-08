@@ -1,5 +1,4 @@
-import { debounce } from 'lodash-es'
-import { useEffect, useId, useState } from 'react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled, { css } from 'styled-components'
 import { USERNAME_MAXLENGTH } from '../../common/constants'
@@ -10,7 +9,6 @@ import { whisperServiceErrorToString } from '../../common/whispers'
 import { ConnectedAvatar } from '../avatars/avatar'
 import { ChatHeaderRoot } from '../chat/channel-header'
 import { MaterialIcon } from '../icons/material/material-icon'
-import logger from '../logging/logger'
 import { useAutoFocusRef } from '../material/auto-focus'
 import { MenuItem } from '../material/menu/item'
 import { getMenuItemId, MenuList } from '../material/menu/menu'
@@ -18,10 +16,10 @@ import { Popover, usePopoverController, useRefAnchorPosition } from '../material
 import { TextField } from '../material/text-field'
 import { rankByQuery } from '../messaging/rank-by-query'
 import { MAX_TYPEAHEAD_ROWS } from '../messaging/typeahead'
-import { describeFetchError, isFetchError } from '../network/fetch-errors'
+import { isFetchError } from '../network/fetch-errors'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
 import { titleLarge } from '../styles/typography'
-import { searchUsers } from '../users/action-creators'
+import { useUserNameSearch } from '../users/user-name-search'
 import { navigateToWhisper, startWhisperSessionByName } from './action-creators'
 import { SuggestedPeople } from './suggested-people'
 
@@ -109,66 +107,6 @@ const SuggestionAvatar = styled(ConnectedAvatar)<{ $faded: boolean }>`
       : ''}
 `
 
-/** How long name searches are coalesced for while the user is still typing. */
-const SEARCH_COALESCE_MS = 150
-
-/**
- * Searches the server for users whose name starts with what's typed. The first keystroke searches
- * right away; while typing continues, searches are coalesced so only the latest text is looked up.
- */
-function useNameSearch(query: string): SbUser[] {
-  const dispatch = useAppDispatch()
-  const [results, setResults] = useState<{ query: string; users: SbUser[] }>()
-  const [search] = useState(() => {
-    let abortController: AbortController | undefined
-    const run = debounce(
-      (q: string) => {
-        abortController?.abort()
-        abortController = new AbortController()
-        dispatch(
-          searchUsers(
-            { q },
-            {
-              signal: abortController.signal,
-              onSuccess: users => setResults({ query: q, users }),
-              onError: err => {
-                logger.error(`Error searching for users: ${describeFetchError(err)}`)
-              },
-            },
-          ),
-        )
-      },
-      SEARCH_COALESCE_MS,
-      { leading: true, trailing: true },
-    )
-
-    return {
-      run,
-      cancel: () => {
-        run.cancel()
-        abortController?.abort()
-      },
-    }
-  })
-
-  const trimmed = query.trim()
-  useEffect(() => {
-    if (trimmed.length > 0 && trimmed.length <= USERNAME_MAXLENGTH) {
-      search.run(trimmed)
-    }
-  }, [search, trimmed])
-
-  useEffect(() => () => search.cancel(), [search])
-
-  // Results for text that the current text extends still apply, narrowed down, until the results
-  // for the current text arrive.
-  const lowered = trimmed.toLowerCase()
-  if (!results || !lowered.startsWith(results.query.toLowerCase())) {
-    return []
-  }
-  return results.users.filter(u => u.name.toLowerCase().startsWith(lowered))
-}
-
 /**
  * The people suggested for `query`: the known people (friends and open whispers) that match it,
  * followed by the server's matches. Nothing is suggested before anything is typed; the page lists
@@ -181,7 +119,7 @@ function useSuggestions(query: string): Array<{ user: SbUser; online: boolean | 
   const friendActivityStatus = useAppSelector(s => s.relationships.friendActivityStatus)
   const blocks = useAppSelector(s => s.relationships.blocks)
   const sessions = useAppSelector(s => s.whispers.sessions)
-  const searched = useNameSearch(query)
+  const searched = useUserNameSearch(query)
 
   const isOnline = (id: SbUserId) => {
     if (!friends.has(id)) {

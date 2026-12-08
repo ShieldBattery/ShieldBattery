@@ -3855,6 +3855,10 @@
     },
     "titles": {
       "novice": "Novice"
+    },
+    "usernameField": {
+      "lookupFailed": "Lookup failed",
+      "notFound": "No such player"
     }
   },
   "whispers": {
