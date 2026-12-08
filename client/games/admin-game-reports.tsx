@@ -1,5 +1,5 @@
 import { ResultOf } from '@graphql-typed-document-node/core'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { useMutation, useQuery } from 'urql'
@@ -8,7 +8,7 @@ import swallowNonBuiltins from '../../common/async/swallow-non-builtins'
 import { getGameDurationString } from '../../common/games/games'
 import { replayFrameForSeconds } from '../../common/games/replay-timestamp'
 import { urlPath } from '../../common/urls'
-import { makeSbUserId, SbUserId } from '../../common/users/sb-user-id'
+import { SbUserId } from '../../common/users/sb-user-id'
 import { openDialog, openSimpleDialog } from '../dialogs/action-creators'
 import { DialogType } from '../dialogs/dialog-type'
 import { graphql } from '../gql'
@@ -20,21 +20,20 @@ import logger from '../logging/logger'
 import { FilledButton, IconButton, OutlinedButton } from '../material/button'
 import { Card } from '../material/card'
 import { CheckBox } from '../material/check-box'
-import { FilterChip } from '../material/filter-chip'
 import { SelectOption } from '../material/select/option'
 import { Select } from '../material/select/select'
 import { TextField } from '../material/text-field'
 import { Tooltip } from '../material/tooltip'
 import { push, replace } from '../navigation/routing'
 import { LoadingDotsArea } from '../progress/dots'
-import { useAppDispatch, useAppSelector } from '../redux-hooks'
+import { useAppDispatch } from '../redux-hooks'
 import { watchReplayFromUrl } from '../replays/action-creators'
 import { ContainerLevel, containerStyles } from '../styles/colors'
 import { selectableTextContainer } from '../styles/text-selection'
 import { bodyLarge, bodyMedium, labelMedium, titleLarge, titleMedium } from '../styles/typography'
-import { getBatchUserInfo } from '../users/action-creators'
 import { ConnectedUsername } from '../users/connected-username'
-import { UsernameField } from '../users/username-field'
+import { parseUserIdParam, UserFilterChip } from '../users/user-filter-chip'
+import { DenseUsernameFieldSlot, UsernameField } from '../users/username-field'
 import { getGameReplayTimestampUrl, getGameResultsUrl } from './action-creators'
 
 const AdminGameReportsListQuery = graphql(/* GraphQL */ `
@@ -287,13 +286,6 @@ const FilterBar = styled.div`
   margin-bottom: 16px;
 `
 
-// Fixed to the height of a dense control so a one-line error under the field overflows below it
-// instead of changing the height of the whole row of controls.
-const PlayerFieldSlot = styled.div`
-  flex: 0 0 200px;
-  height: 40px;
-`
-
 const FilterSelect = styled(Select)`
   flex: 0 0 240px;
 `
@@ -495,23 +487,12 @@ const REASON_PARAM = 'reason'
 const RESOLUTION_PARAM = 'resolution'
 const RESOLVED_PARAM = 'resolved'
 
-/** The largest user id the server accepts (ids are 32-bit signed integers). */
-const MAX_USER_ID = 2_147_483_647
-
 interface GameReportListFilters {
   reportedUserId: SbUserId | undefined
   reporterId: SbUserId | undefined
   reason: GameReportReason | undefined
   resolution: GameReportResolution | undefined
   includeResolved: boolean
-}
-
-function parseUserId(value: string | null): SbUserId | undefined {
-  if (!value || !/^[1-9]\d*$/.test(value)) {
-    return undefined
-  }
-  const id = Number(value)
-  return id <= MAX_USER_ID ? makeSbUserId(id) : undefined
 }
 
 function parseEnum<T extends string>(values: Record<string, T>, value: string | null) {
@@ -527,8 +508,8 @@ function filtersFromQuery(query: string): GameReportListFilters {
   const params = new URLSearchParams(query)
   const resolution = parseEnum(GameReportResolution, params.get(RESOLUTION_PARAM))
   return {
-    reportedUserId: parseUserId(params.get(REPORTED_USER_PARAM)),
-    reporterId: parseUserId(params.get(REPORTER_PARAM)),
+    reportedUserId: parseUserIdParam(params.get(REPORTED_USER_PARAM)),
+    reporterId: parseUserIdParam(params.get(REPORTER_PARAM)),
     reason: parseEnum(GameReportReason, params.get(REASON_PARAM)),
     resolution,
     includeResolved: params.get(RESOLVED_PARAM) === 'true' || !!resolution,
@@ -603,20 +584,20 @@ function AdminGameReportsList() {
         <FilledButton label='Refresh' onClick={() => setRefreshToken(t => t + 1)} />
       </HeadlineAndButton>
       <FilterBar>
-        <PlayerFieldSlot>
+        <DenseUsernameFieldSlot>
           <UsernameField
             label='Reported player'
             dense={true}
             onPick={user => updateFiltersInUrl({ reportedUserId: user.id })}
           />
-        </PlayerFieldSlot>
-        <PlayerFieldSlot>
+        </DenseUsernameFieldSlot>
+        <DenseUsernameFieldSlot>
           <UsernameField
             label='Reporter'
             dense={true}
             onPick={user => updateFiltersInUrl({ reporterId: user.id })}
           />
-        </PlayerFieldSlot>
+        </DenseUsernameFieldSlot>
         <FilterSelect
           label='Reason'
           value={reason ?? ''}
@@ -661,14 +642,14 @@ function AdminGameReportsList() {
           }
         />
         {reportedUserId ? (
-          <PlayerFilterChip
+          <UserFilterChip
             prefix='Reported'
             userId={reportedUserId}
             onClear={() => updateFiltersInUrl({ reportedUserId: null })}
           />
         ) : null}
         {reporterId ? (
-          <PlayerFilterChip
+          <UserFilterChip
             prefix='Reporter'
             userId={reporterId}
             onClear={() => updateFiltersInUrl({ reporterId: null })}
@@ -692,32 +673,6 @@ function AdminGameReportsList() {
         />
       </ReportTable>
     </Content>
-  )
-}
-
-function PlayerFilterChip({
-  prefix,
-  userId,
-  onClear,
-}: {
-  prefix: string
-  userId: SbUserId
-  onClear: () => void
-}) {
-  const dispatch = useAppDispatch()
-  const name = useAppSelector(s => s.users.byId.get(userId)?.name)
-
-  useEffect(() => {
-    dispatch(getBatchUserInfo(userId))
-  }, [dispatch, userId])
-
-  return (
-    <FilterChip
-      label={`${prefix}: ${name ?? `#${userId}`}`}
-      selected={true}
-      icon={<MaterialIcon icon='close' size={18} />}
-      onClick={onClear}
-    />
   )
 }
 

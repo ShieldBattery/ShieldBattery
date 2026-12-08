@@ -98,6 +98,16 @@ export interface GetModerationActionsQuery {
   banSource?: BanSource
   /** Only include restrictions and lifts of this kind. Other kinds are unaffected. */
   restrictionKind?: RestrictionKind
+  /**
+   * Only include actions taken on this user: bans, unbans, restrictions and lifts applied to the
+   * account, or that spread from it to linked accounts, and matchmaking bans it triggered.
+   */
+  userId?: SbUserId
+  /**
+   * Only include actions taken by this user. Matchmaking bans have no actor, so none are included
+   * when this is set.
+   */
+  moderatorId?: SbUserId
   /** An opaque cursor from a previous response's `nextCursor`. */
   cursor?: string
 }

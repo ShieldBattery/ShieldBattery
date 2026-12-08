@@ -2,7 +2,7 @@ import { ReactNode, useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
-import { useRoute } from 'wouter'
+import { useRoute, useSearch } from 'wouter'
 import { ModerationAction, ModerationActionKind } from '../../common/moderation-actions'
 import { urlPath } from '../../common/urls'
 import {
@@ -19,7 +19,8 @@ import { FilledButton, IconButton, TextButton } from '../material/button'
 import { FilterChip } from '../material/filter-chip'
 import { SelectableMenuItem } from '../material/menu/selectable-item'
 import { TabItem, Tabs } from '../material/tabs'
-import { push } from '../navigation/routing'
+import { Tooltip } from '../material/tooltip'
+import { push, replace } from '../navigation/routing'
 import { LoadingDotsArea } from '../progress/dots'
 import { useNow } from '../react/date-hooks'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
@@ -36,7 +37,9 @@ import {
 import { adminGetModerationActions } from '../users/action-creators'
 import { PunishmentOriginLinks } from '../users/admin/punishment-origin'
 import { ConnectedUsername } from '../users/connected-username'
+import { parseUserIdParam, UserFilterChip } from '../users/user-filter-chip'
 import { UserProfileSubPage } from '../users/user-profile-sub-page'
+import { DenseUsernameFieldSlot, UsernameField } from '../users/username-field'
 
 /** Bans ending after this are effectively permanent (we use the year 9001 for those). */
 const PERMANENT_THRESHOLD = Date.UTC(9000, 0, 1)
@@ -59,6 +62,13 @@ const Root = styled.div`
 
 const Title = styled.div`
   ${titleLarge};
+`
+
+const UserFilterBar = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
 `
 
 const Filters = styled.div`
@@ -158,6 +168,41 @@ const AccountRow = styled.div`
 const AdminPageButton = styled(IconButton)`
   /* Keeps the 48px touch target from pushing the name below the other cells' first line */
   margin-block: -14px;
+`
+
+const NameRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+`
+
+// Only shown while its row is hovered or it has focus. It stays in the layout while hidden so the
+// table's columns don't change width as the pointer moves over rows.
+const RowFilterButtonSlot = styled(Tooltip)`
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  /* Keeps the button from making its line taller than a line of small text */
+  margin-block: -6px;
+
+  opacity: 0;
+  transition: opacity 100ms linear;
+
+  ${TableRow}:hover &,
+  &:focus-within {
+    opacity: 1;
+  }
+`
+
+const RowFilterButton = styled(IconButton)`
+  width: 28px;
+  min-height: 28px;
+  height: 28px;
+
+  &:focus-visible {
+    outline-offset: -2px;
+  }
 `
 
 const SourceChip = styled.span<{ $automated: boolean }>`
@@ -267,20 +312,71 @@ export enum ModerationTab {
 
 const ALL_MODERATION_TABS: ReadonlyArray<ModerationTab> = Object.values(ModerationTab)
 
+const USER_PARAM = 'userId'
+const MODERATOR_PARAM = 'moderatorId'
+
+/** Narrows the feed to actions on, or by, specific accounts. Kept in the URL's query string. */
+interface UserFilters {
+  /** The account the actions were taken on. */
+  userId?: SbUserId
+  /** The account that took the actions. */
+  moderatorId?: SbUserId
+}
+
+/** Parses the search string into user filters. Ids that aren't valid are treated as absent. */
+function userFiltersFromQuery(query: string): UserFilters {
+  const params = new URLSearchParams(query)
+  return {
+    userId: parseUserIdParam(params.get(USER_PARAM)),
+    moderatorId: parseUserIdParam(params.get(MODERATOR_PARAM)),
+  }
+}
+
+/**
+ * Writes user filter changes into the current URL's query string, replacing the history entry. A
+ * `null` value clears that filter; fields that aren't mentioned are left alone.
+ */
+function updateUserFiltersInUrl(changes: {
+  [K in keyof UserFilters]?: UserFilters[K] | null
+}) {
+  const params = new URLSearchParams(location.search)
+  const setOrDelete = (name: string, value: SbUserId | undefined | null) => {
+    if (value === null) {
+      params.delete(name)
+    } else if (value !== undefined) {
+      params.set(name, String(value))
+    }
+  }
+  setOrDelete(USER_PARAM, changes.userId)
+  setOrDelete(MODERATOR_PARAM, changes.moderatorId)
+  replace({ pathname: location.pathname, search: params.toString() })
+}
+
 export function AdminModerationActions() {
   const [, params] = useRoute<{ tab?: string }>('/admin/moderation-actions/:tab?')
   const tab = ALL_MODERATION_TABS.find(t => t === params?.tab) ?? ModerationTab.Bans
+  const search = useSearch()
+  const { userId, moderatorId } = userFiltersFromQuery(search)
 
   let content: ReactNode
   switch (tab) {
     case ModerationTab.Bans:
-      content = <BansTab />
+      content = <BansTab userId={userId} moderatorId={moderatorId} />
       break
     case ModerationTab.Restrictions:
-      content = <RestrictionsTab />
+      content = <RestrictionsTab userId={userId} moderatorId={moderatorId} />
       break
     case ModerationTab.Matchmaking:
-      content = <ModerationFeed kinds={[ModerationActionKind.MatchmakingBan]} filters={null} />
+      // Matchmaking bans have no actor, so a moderator filter is ignored here (but kept in the URL
+      // for the other tabs)
+      content = (
+        <ModerationFeed
+          kinds={[ModerationActionKind.MatchmakingBan]}
+          userId={userId}
+          showModeratorFilter={false}
+          filters={null}
+        />
+      )
       break
     default:
       content = tab satisfies never
@@ -292,7 +388,9 @@ export function AdminModerationActions() {
         <Title>Moderation actions</Title>
         <Tabs
           activeTab={tab}
-          onChange={(value: ModerationTab) => push(urlPath`/admin/moderation-actions/${value}`)}>
+          onChange={(value: ModerationTab) =>
+            push({ pathname: urlPath`/admin/moderation-actions/${value}`, search })
+          }>
           <TabItem value={ModerationTab.Bans} text='Bans' />
           <TabItem value={ModerationTab.Restrictions} text='Restrictions' />
           <TabItem value={ModerationTab.Matchmaking} text='Matchmaking timeouts' />
@@ -303,7 +401,7 @@ export function AdminModerationActions() {
   )
 }
 
-function BansTab() {
+function BansTab({ userId, moderatorId }: UserFilters) {
   const [showUnbans, setShowUnbans] = useState(true)
   const [banSource, setBanSource] = useState<BanSource>()
 
@@ -315,6 +413,9 @@ function BansTab() {
           : [ModerationActionKind.Ban]
       }
       banSource={banSource}
+      userId={userId}
+      moderatorId={moderatorId}
+      showModeratorFilter={true}
       filters={
         <>
           <FilterChip
@@ -346,7 +447,7 @@ function BansTab() {
   )
 }
 
-function RestrictionsTab() {
+function RestrictionsTab({ userId, moderatorId }: UserFilters) {
   const [showLifts, setShowLifts] = useState(true)
   const [restrictionKind, setRestrictionKind] = useState<RestrictionKind>()
 
@@ -358,6 +459,9 @@ function RestrictionsTab() {
           : [ModerationActionKind.Restriction]
       }
       restrictionKind={restrictionKind}
+      userId={userId}
+      moderatorId={moderatorId}
+      showModeratorFilter={true}
       filters={
         <>
           <FilterChip
@@ -395,11 +499,18 @@ function ModerationFeed({
   kinds,
   banSource,
   restrictionKind,
+  userId,
+  moderatorId,
+  showModeratorFilter,
   filters,
 }: {
   kinds: ReadonlyArray<ModerationActionKind>
   banSource?: BanSource
   restrictionKind?: RestrictionKind
+  userId?: SbUserId
+  moderatorId?: SbUserId
+  /** Whether the feed's kinds record who took them, so they can be filtered by moderator. */
+  showModeratorFilter: boolean
   filters: ReactNode
 }) {
   const dispatch = useAppDispatch()
@@ -418,7 +529,7 @@ function ModerationFeed({
 
     dispatch(
       adminGetModerationActions(
-        { kinds: kindsParam, banSource, restrictionKind, cursor },
+        { kinds: kindsParam, banSource, restrictionKind, userId, moderatorId, cursor },
         {
           signal: abortController.signal,
           onStart: () => {
@@ -453,7 +564,7 @@ function ModerationFeed({
     return () => {
       abortRef.current.abort()
     }
-  }, [kindsParam, banSource, restrictionKind])
+  }, [kindsParam, banSource, restrictionKind, userId, moderatorId])
 
   let content: ReactNode
   if (actions === undefined) {
@@ -461,7 +572,7 @@ function ModerationFeed({
   } else {
     content = (
       <>
-        <ActionsList actions={actions} />
+        <ActionsList actions={actions} userFilters={{ userId, moderatorId }} />
         {nextCursor ? (
           <LoadMoreRow>
             {loadingMore ? (
@@ -477,6 +588,38 @@ function ModerationFeed({
 
   return (
     <>
+      <UserFilterBar>
+        <DenseUsernameFieldSlot>
+          <UsernameField
+            label='Player'
+            dense={true}
+            onPick={user => updateUserFiltersInUrl({ userId: user.id })}
+          />
+        </DenseUsernameFieldSlot>
+        {showModeratorFilter ? (
+          <DenseUsernameFieldSlot>
+            <UsernameField
+              label='Moderator'
+              dense={true}
+              onPick={user => updateUserFiltersInUrl({ moderatorId: user.id })}
+            />
+          </DenseUsernameFieldSlot>
+        ) : null}
+        {userId ? (
+          <UserFilterChip
+            prefix='Player'
+            userId={userId}
+            onClear={() => updateUserFiltersInUrl({ userId: null })}
+          />
+        ) : null}
+        {moderatorId ? (
+          <UserFilterChip
+            prefix='Moderator'
+            userId={moderatorId}
+            onClear={() => updateUserFiltersInUrl({ moderatorId: null })}
+          />
+        ) : null}
+      </UserFilterBar>
       {filters ? <Filters>{filters}</Filters> : null}
       {requestError ? <ErrorText>{requestError.message}</ErrorText> : null}
       {content}
@@ -484,7 +627,13 @@ function ModerationFeed({
   )
 }
 
-function ActionsList({ actions }: { actions: ReadonlyDeep<ModerationAction[]> }) {
+function ActionsList({
+  actions,
+  userFilters,
+}: {
+  actions: ReadonlyDeep<ModerationAction[]>
+  userFilters: UserFilters
+}) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const now = useNow(60_000)
 
@@ -511,6 +660,7 @@ function ActionsList({ actions }: { actions: ReadonlyDeep<ModerationAction[]> })
             key={key}
             primary={primary}
             linked={linked}
+            userFilters={userFilters}
             expanded={isExpanded}
             onToggle={() =>
               setExpanded(prev => {
@@ -534,12 +684,14 @@ function ActionsList({ actions }: { actions: ReadonlyDeep<ModerationAction[]> })
 function GroupRows({
   primary,
   linked,
+  userFilters,
   expanded,
   onToggle,
   now,
 }: {
   primary: ReadonlyDeep<ModerationAction>
   linked: ReadonlyArray<ReadonlyDeep<ModerationAction>>
+  userFilters: UserFilters
   expanded: boolean
   onToggle: () => void
   now: number
@@ -557,7 +709,7 @@ function GroupRows({
         </div>
         <div>
           <CellStack>
-            <AccountLink userId={primary.userId} />
+            <AccountLink userId={primary.userId} userFilters={userFilters} />
             {linked.length ? (
               <TextButton
                 label={`${expanded ? 'Hide' : 'Show'} ${linked.length} linked account${
@@ -570,7 +722,7 @@ function GroupRows({
           </CellStack>
         </div>
         <div>
-          <SourceCell action={primary} />
+          <SourceCell action={primary} userFilters={userFilters} />
         </div>
         <div>
           <ReasonCell action={primary} />
@@ -584,7 +736,7 @@ function GroupRows({
                 <SecondaryText>Linked account</SecondaryText>
               </div>
               <div>
-                <AccountLink userId={action.userId} />
+                <AccountLink userId={action.userId} userFilters={userFilters} />
               </div>
               <div />
               <div />
@@ -595,7 +747,45 @@ function GroupRows({
   )
 }
 
-function AccountLink({ userId }: { userId: SbUserId }) {
+/** A button that narrows the feed to actions involving a name in a row. */
+function RowFilterButtonWithTooltip({
+  tooltip,
+  onFilter,
+}: {
+  tooltip: string
+  onFilter: () => void
+}) {
+  return (
+    <RowFilterButtonSlot text={tooltip} position='top' tabIndex={-1}>
+      <RowFilterButton
+        icon={<MaterialIcon icon='filter_alt' size={18} />}
+        ariaLabel={tooltip}
+        onClick={e => {
+          e.stopPropagation()
+          onFilter()
+        }}
+      />
+    </RowFilterButtonSlot>
+  )
+}
+
+/** A button that filters the feed to actions on `userId`, unless it already is. */
+function TargetFilterButton({
+  userId,
+  userFilters,
+}: {
+  userId: SbUserId
+  userFilters: UserFilters
+}) {
+  return userFilters.userId !== userId ? (
+    <RowFilterButtonWithTooltip
+      tooltip='Show only actions on this player'
+      onFilter={() => updateUserFiltersInUrl({ userId })}
+    />
+  ) : null
+}
+
+function AccountLink({ userId, userFilters }: { userId: SbUserId; userFilters: UserFilters }) {
   const user = useAppSelector(s => s.users.byId.get(userId))
   return (
     <AccountRow>
@@ -607,7 +797,23 @@ function AccountLink({ userId }: { userId: SbUserId }) {
           onClick={() => push(urlPath`/users/${user.id}/${user.name}/${UserProfileSubPage.Admin}`)}
         />
       ) : null}
+      <TargetFilterButton userId={userId} userFilters={userFilters} />
     </AccountRow>
+  )
+}
+
+/** The name of the moderator who took an action, with a button to filter the feed to them. */
+function ActorName({ userId, userFilters }: { userId: SbUserId; userFilters: UserFilters }) {
+  return (
+    <NameRow>
+      <ConnectedUsername userId={userId} />
+      {userFilters.moderatorId !== userId ? (
+        <RowFilterButtonWithTooltip
+          tooltip='Show only actions by this moderator'
+          onFilter={() => updateUserFiltersInUrl({ moderatorId: userId })}
+        />
+      ) : null}
+    </NameRow>
   )
 }
 
@@ -687,21 +893,35 @@ function ActionCell({ action, now }: { action: ReadonlyDeep<ModerationAction>; n
   )
 }
 
-function ActorSource({ actor, fallback }: { actor?: SbUserId; fallback: string }) {
+function ActorSource({
+  actor,
+  fallback,
+  userFilters,
+}: {
+  actor?: SbUserId
+  fallback: string
+  userFilters: UserFilters
+}) {
   return actor !== undefined ? (
-    <ConnectedUsername userId={actor} />
+    <ActorName userId={actor} userFilters={userFilters} />
   ) : (
     <SecondaryText>{fallback}</SecondaryText>
   )
 }
 
-function SourceCell({ action }: { action: ReadonlyDeep<ModerationAction> }) {
+function SourceCell({
+  action,
+  userFilters,
+}: {
+  action: ReadonlyDeep<ModerationAction>
+  userFilters: UserFilters
+}) {
   let main: ReactNode
   switch (action.kind) {
     case ModerationActionKind.Ban:
       main =
         action.source === BanSource.Admin && action.bannedBy !== undefined ? (
-          <ConnectedUsername userId={action.bannedBy} />
+          <ActorName userId={action.bannedBy} userFilters={userFilters} />
         ) : (
           <SourceChip $automated={action.source !== BanSource.Admin}>
             {banSourceToLabel(action.source)}
@@ -711,16 +931,16 @@ function SourceCell({ action }: { action: ReadonlyDeep<ModerationAction> }) {
     case ModerationActionKind.Unban:
       main = (
         <>
-          <ActorSource actor={action.unbannedBy} fallback='System' />
+          <ActorSource actor={action.unbannedBy} fallback='System' userFilters={userFilters} />
           <SecondaryText>{banSourceToLabel(action.banSource)} ban</SecondaryText>
         </>
       )
       break
     case ModerationActionKind.Restriction:
-      main = <ActorSource actor={action.restrictedBy} fallback='System' />
+      main = <ActorSource actor={action.restrictedBy} fallback='System' userFilters={userFilters} />
       break
     case ModerationActionKind.RestrictionLift:
-      main = <ActorSource actor={action.liftedBy} fallback='System' />
+      main = <ActorSource actor={action.liftedBy} fallback='System' userFilters={userFilters} />
       break
     case ModerationActionKind.MatchmakingBan:
       main = <SourceChip $automated={true}>Matchmaking</SourceChip>
@@ -734,9 +954,12 @@ function SourceCell({ action }: { action: ReadonlyDeep<ModerationAction> }) {
     <CellStack>
       {main}
       {linkedTo !== undefined ? (
-        <SecondaryText>
-          Linked to <ConnectedUsername userId={linkedTo} />
-        </SecondaryText>
+        <NameRow>
+          <SecondaryText>
+            Linked to <ConnectedUsername userId={linkedTo} />
+          </SecondaryText>
+          <TargetFilterButton userId={linkedTo} userFilters={userFilters} />
+        </NameRow>
       ) : null}
     </CellStack>
   )

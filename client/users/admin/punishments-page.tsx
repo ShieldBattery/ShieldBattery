@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
 import { UserGamesRefundSummary } from '../../../common/games/games'
+import { urlPath } from '../../../common/urls'
 import {
   ALL_RESTRICTION_KINDS,
   RESTRICTION_REASONS_BY_KIND,
@@ -23,12 +24,13 @@ import { openDialog } from '../../dialogs/action-creators'
 import { DialogType } from '../../dialogs/dialog-type'
 import { useForm, useFormCallbacks } from '../../forms/form-hook'
 import { dateTimeFormat, useFormat } from '../../i18n/locale-formats'
-import { FilledButton, TextButton } from '../../material/button'
+import { FilledButton, OutlinedButton, TextButton } from '../../material/button'
 import { CheckBox } from '../../material/check-box'
 import { DateTimeTextField } from '../../material/datetime-text-field'
 import { SelectOption } from '../../material/select/option'
 import { Select } from '../../material/select/select'
 import { TextField } from '../../material/text-field'
+import { push } from '../../navigation/routing'
 import { LoadingDotsArea } from '../../progress/dots'
 import { useNow } from '../../react/date-hooks'
 import { useAppDispatch } from '../../redux-hooks'
@@ -62,6 +64,14 @@ const AdminSection = styled.div`
 
   border: 1px solid var(--theme-outline-variant);
   border-radius: 4px;
+`
+
+const PageActions = styled.div`
+  margin-bottom: 16px;
+
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 `
 
 const LoadingError = styled.div`
@@ -267,6 +277,12 @@ export function AdminPunishmentsPage({ user }: AdminPunishmentsPageProps) {
 
   return (
     <>
+      <PageActions>
+        <OutlinedButton
+          label='View in moderation feed'
+          onClick={() => push(urlPath`/admin/moderation-actions/bans?userId=${user.id}`)}
+        />
+      </PageActions>
       <AdminAvatarSection user={user} />
       <BanHistory user={user} selfUser={selfUser} />
       <RestrictionHistory user={user} selfUser={selfUser} />

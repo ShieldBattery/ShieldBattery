@@ -360,6 +360,8 @@ export function adminGetModerationActions(
     if (query.kinds !== undefined) params.set('kinds', query.kinds)
     if (query.banSource !== undefined) params.set('banSource', query.banSource)
     if (query.restrictionKind !== undefined) params.set('restrictionKind', query.restrictionKind)
+    if (query.userId !== undefined) params.set('userId', String(query.userId))
+    if (query.moderatorId !== undefined) params.set('moderatorId', String(query.moderatorId))
     if (query.cursor !== undefined) params.set('cursor', query.cursor)
 
     const res = await fetchJson<GetModerationActionsResponse>(
