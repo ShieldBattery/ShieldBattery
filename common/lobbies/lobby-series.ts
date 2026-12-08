@@ -1,3 +1,4 @@
+import { ReconciledResult } from '../games/results'
 import { SbUserId } from '../users/sb-user-id'
 import { LobbySeriesGameJson } from './lobby-network'
 
@@ -62,4 +63,32 @@ export function getWinsByUser(games: ReadonlyArray<LobbySeriesGameJson>): Map<Sb
     }
   }
   return wins
+}
+
+/** A game's result for one player, once it has settled into one a person can be shown. */
+export type LobbySeriesResult = Exclude<ReconciledResult, 'unknown'>
+
+/**
+ * Lists each player's results in a lobby's games, in the order the games were played (the order
+ * `games` has them in, oldest first). A game whose results have not settled, and a player whose
+ * result in it is unknown, add nothing to the list.
+ */
+export function getResultsByUser(
+  games: ReadonlyArray<LobbySeriesGameJson>,
+): Map<SbUserId, LobbySeriesResult[]> {
+  const results = new Map<SbUserId, LobbySeriesResult[]>()
+  for (const game of games) {
+    for (const outcome of game.result?.outcomes ?? []) {
+      if (outcome.result === 'unknown') {
+        continue
+      }
+      const userResults = results.get(outcome.userId)
+      if (userResults) {
+        userResults.push(outcome.result)
+      } else {
+        results.set(outcome.userId, [outcome.result])
+      }
+    }
+  }
+  return results
 }

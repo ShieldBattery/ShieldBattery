@@ -20,6 +20,7 @@ import {
   openSlotCount,
 } from '../../../common/lobbies'
 import { isValidJoinCode } from '../../../common/lobbies/join-code'
+import { BEST_OF_MAX_LENGTH, BestOfHostResult } from '../../../common/lobbies/lobby-best-of'
 import { LobbyMapStatus, LobbyServiceErrorCode } from '../../../common/lobbies/lobby-network'
 import { findSeriesGameWinner } from '../../../common/lobbies/lobby-series'
 import { makeSbLobbyId, SbLobbyId } from '../../../common/lobbies/sb-lobby-id'
@@ -5115,6 +5116,2084 @@ describe('lobbies/lobby-service', () => {
       expect(lobbyService.lobbies.has(id)).toBe(false)
       expect(lobbyService.series.has(id)).toBe(false)
       expect(lobbyService.seriesGameLobbies.has(GAME_ID)).toBe(false)
+    })
+  })
+
+  describe('best-of series', () => {
+    const H = HOST_USER.id
+    const J = JOINER_USER.id
+    const OH = OTHER_HOST_USER.id
+    /** Who plays each game of a lobby with the host on top and the joiner on the bottom. */
+    const PLAYED: [SbUserId[], SbUserId[]] = [[H], [J]]
+
+    /** The record each game reconciles to, once a test has settled it. */
+    let records: Map<string, GameRecord>
+    let gameCount: number
+
+    beforeEach(() => {
+      records = new Map()
+      gameCount = 0
+      loadGameMock.mockImplementation(async request => {
+        loadGameRequests.push(request)
+        gameCount += 1
+        return Result.ok({ gameId: `game-${gameCount}` })
+      })
+      asMockedFunction(getGameRecord).mockImplementation(async gameId => records.get(gameId))
+    })
+
+    function codeError(code: LobbyServiceErrorCode) {
+      return expect.objectContaining({ code })
+    }
+
+    /** Creates a top vs bottom lobby with the host on top and the joiner on the bottom. */
+    async function createTeamLobby() {
+      const { id } = await lobbyService.createLobby({
+        name: 'Best-of lobby',
+        map: BIG_GAME_HUNTERS.id,
+        gameType: GameType.TopVsBottom,
+        gameSubType: 4,
+        allowObservers: true,
+        user: host.user,
+        client: host.client,
+      })
+      await joinLobby(joiner, id)
+      return id
+    }
+
+    function startBestOf(
+      sides: [SbUserId[], SbUserId[]] = [[H], [J]],
+      {
+        length = 3,
+        title,
+        playAll,
+      }: { length?: number | null; title?: string; playAll?: boolean } = {},
+    ) {
+      lobbyService.startBestOf({ client: host.client, length, title, sides, playAll })
+    }
+
+    /** Runs the countdown and launches the lobby's next game, returning its id. */
+    async function launchGame(id: SbLobbyId): Promise<string> {
+      await runCountdown(host)
+      return lobbyService.runStates.get(id)!.gameId
+    }
+
+    /** Ends a game for everyone who played it, regrouping the lobby. */
+    async function endGame(gameId: string, players = [host, joiner]) {
+      for (const player of players) {
+        endGameFor(player, gameId)
+      }
+      await flushAsync()
+    }
+
+    /** Settles a game's results the way reconciliation does once it is done. */
+    async function settle(gameId: string, results: Array<[SbUserId, ReconciledResult]>) {
+      records.set(gameId, {
+        id: gameId,
+        gameLength: 480000,
+        results: results.map(([userId, result]): [SbUserId, ReconciledPlayerResult] => [
+          userId,
+          { result, race: 'p', apm: 100 },
+        ]),
+      } as GameRecord)
+      gameLifecycleEvents.emit('gameReconciled', { gameId })
+      await flushAsync()
+    }
+
+    /** Plays a whole game between `players`, won by `winner` (or by nobody). */
+    async function playGame(id: SbLobbyId, winner?: SbUserId, players = [host, joiner]) {
+      const gameId = await launchGame(id)
+      await endGame(gameId, players)
+      await settle(
+        gameId,
+        players.map(({ user }) => [user.userId, user.userId === winner ? 'win' : 'loss']),
+      )
+      return gameId
+    }
+
+    function bestOfEvents(id: SbLobbyId): any[] {
+      return lobbyPublishes(id).filter(data => String(data?.type).startsWith('bestOf'))
+    }
+
+    function runningBestOf(id: SbLobbyId) {
+      return lobbyService.bestOfs.get(id)!.at(-1)!
+    }
+
+    function lastLoadRequest(): GameLoadRequest {
+      return loadGameRequests.at(-1)!
+    }
+
+    function forceStart() {
+      lobbyService.startCountdown({ client: host.client, force: true })
+    }
+
+    test('starting one refuses a bad length, title, or sides', async () => {
+      const id = await createTeamLobby()
+      const start = (length: number, title: string | undefined, sides: [SbUserId[], SbUserId[]]) =>
+        lobbyService.startBestOf({ client: host.client, lobbyId: id, length, title, sides })
+      const invalid = codeError(LobbyServiceErrorCode.InvalidBestOf)
+
+      for (const length of [0, 100, 101, 1.5, -1]) {
+        expect(() => start(length, undefined, [[H], [J]])).toThrow(invalid)
+      }
+      expect(() => start(3, 'x'.repeat(51), [[H], [J]])).toThrow(invalid)
+      expect(() => start(3, undefined, [[], [J]])).toThrow(invalid)
+      expect(() =>
+        start(3, undefined, [[H, ...[10, 11, 12, 13, 14, 15, 16, 17].map(makeSbUserId)], [J]]),
+      ).toThrow(invalid)
+      expect(() => start(3, undefined, [[H, H], [J]])).toThrow(invalid)
+      expect(() => start(3, undefined, [[H], [J, H]])).toThrow(invalid)
+      // Everyone on a side has to be in the lobby
+      expect(() => start(3, undefined, [[H], [OH]])).toThrow(invalid)
+
+      expect(lobbyService.bestOfs.get(id) ?? []).toEqual([])
+      expect(bestOfEvents(id)).toEqual([])
+    })
+
+    test('starting one tells the lobby, and anyone joining later is handed it', async () => {
+      const id = await createTeamLobby()
+      await joinLobby(lister, id)
+      fakeNydus.publish.mockClear()
+
+      startBestOf([[H], [J, LISTER_USER.id]], { length: 5, title: '  Grand final  ' })
+
+      const expected = {
+        id: expect.any(String),
+        title: 'Grand final',
+        length: 5,
+        sides: [[H], [J, LISTER_USER.id]],
+        games: [],
+      }
+      expect(bestOfEvents(id)).toEqual([{ type: 'bestOfStarted', bestOf: expected }])
+
+      await joinLobby(otherHost, id)
+      expect((await initPayload(otherHost, id)).bestOfs).toEqual([expected])
+    })
+
+    test('a blank title is no title', async () => {
+      const id = await createTeamLobby()
+
+      startBestOf([[H], [J]], { title: '   ' })
+
+      expect(runningBestOf(id)).not.toHaveProperty('title')
+    })
+
+    test("starting one keeps its caster overlay's lines trimmed, and blank ones as none", async () => {
+      const id = await createTeamLobby()
+      const logo = { url: 'https://cdn.example.com/logo.png', fileName: 'brand.svg' }
+
+      lobbyService.startBestOf({
+        client: host.client,
+        length: 3,
+        sides: [[H], [J]],
+        line1: '   ',
+        line2: '  Casters  Alice & Bob  ',
+        logo,
+      })
+
+      expect(runningBestOf(id).overlay).toEqual({ line2: 'Casters  Alice & Bob', logo })
+      expect(bestOfEvents(id)).toEqual([
+        {
+          type: 'bestOfStarted',
+          bestOf: expect.objectContaining({ overlay: { line2: 'Casters  Alice & Bob', logo } }),
+        },
+      ])
+      await launchGame(id)
+      expect(lastLoadRequest().bestOf).toEqual(
+        expect.objectContaining({ lines: ['Casters  Alice & Bob'], logoUrl: logo.url }),
+      )
+    })
+
+    test('a series with no caster overlay has none, and launches without one', async () => {
+      const id = await createTeamLobby()
+
+      lobbyService.startBestOf({
+        client: host.client,
+        length: 3,
+        sides: [[H], [J]],
+        line1: '',
+        line2: ' ',
+      })
+
+      expect(runningBestOf(id)).not.toHaveProperty('overlay')
+      await launchGame(id)
+      expect(lastLoadRequest().bestOf).not.toHaveProperty('lines')
+      expect(lastLoadRequest().bestOf).not.toHaveProperty('logoUrl')
+    })
+
+    test('starting or changing one refuses a caster overlay line over the limit', async () => {
+      const id = await createTeamLobby()
+      const invalid = codeError(LobbyServiceErrorCode.InvalidBestOf)
+      const tooLong = 'x'.repeat(61)
+      const start = (line1?: string, line2?: string) =>
+        lobbyService.startBestOf({
+          client: host.client,
+          length: 3,
+          sides: [[H], [J]],
+          line1,
+          line2,
+        })
+
+      expect(() => start(tooLong)).toThrow(invalid)
+      expect(() => start(undefined, tooLong)).toThrow(invalid)
+      expect(() =>
+        lobbyService.checkStartBestOf({
+          client: host.client,
+          length: 3,
+          sides: [[H], [J]],
+          line1: tooLong,
+        }),
+      ).toThrow(invalid)
+      expect(lobbyService.bestOfs.get(id) ?? []).toEqual([])
+
+      // Trimming happens before the limit applies
+      start(`  ${'x'.repeat(60)}  `)
+      expect(runningBestOf(id).overlay).toEqual({ line1: 'x'.repeat(60) })
+
+      expect(() => lobbyService.updateBestOf({ client: host.client, line2: tooLong })).toThrow(
+        invalid,
+      )
+      expect(runningBestOf(id).overlay).toEqual({ line1: 'x'.repeat(60) })
+    })
+
+    test("starting or changing one refuses a title or line with characters it can't have", async () => {
+      const id = await createTeamLobby()
+      const invalid = codeError(LobbyServiceErrorCode.InvalidBestOf)
+      const cp = (codePoint: number) => String.fromCodePoint(codePoint)
+      const refused = [
+        ['a lone surrogate', `Grand${cp(0xd83c)} final`],
+        ['a control character', `Grand${cp(0x07)} final`],
+        ['a line break', `Grand${cp(0x0a)}final`],
+        ['a bidi override', `Grand${cp(0x202e)} final`],
+      ]
+      const start = (params: { title?: string; line1?: string; line2?: string }) =>
+        lobbyService.startBestOf({ client: host.client, length: 3, sides: [[H], [J]], ...params })
+
+      for (const [what, text] of refused) {
+        expect(() => start({ title: text }), `title with ${what}`).toThrow(invalid)
+        expect(() => start({ line1: text }), `line 1 with ${what}`).toThrow(invalid)
+        expect(() => start({ line2: text }), `line 2 with ${what}`).toThrow(invalid)
+      }
+      expect(lobbyService.bestOfs.get(id) ?? []).toEqual([])
+
+      // A title and lines of emoji are counted in code points, up to their limits
+      expect(() => start({ title: '🏆'.repeat(51) })).toThrow(invalid)
+      expect(() => start({ line1: '🎙'.repeat(61) })).toThrow(invalid)
+      start({ title: '🏆'.repeat(50), line1: '🎙'.repeat(60) })
+      expect(runningBestOf(id).title).toBe('🏆'.repeat(50))
+      expect(runningBestOf(id).overlay).toEqual({ line1: '🎙'.repeat(60) })
+
+      for (const [what, text] of refused) {
+        expect(
+          () => lobbyService.updateBestOf({ client: host.client, title: text }),
+          `new title with ${what}`,
+        ).toThrow(invalid)
+        expect(
+          () => lobbyService.updateBestOf({ client: host.client, line2: text }),
+          `new line 2 with ${what}`,
+        ).toThrow(invalid)
+      }
+      expect(runningBestOf(id).title).toBe('🏆'.repeat(50))
+      expect(runningBestOf(id).overlay).toEqual({ line1: '🎙'.repeat(60) })
+    })
+
+    test("the host can change the caster overlay's lines and logo, leaving the rest", async () => {
+      const id = await createTeamLobby()
+      const logo = { url: 'https://cdn.example.com/a.png', fileName: 'a.png' }
+      lobbyService.startBestOf({
+        client: host.client,
+        length: 3,
+        title: 'Final',
+        sides: [[H], [J]],
+        line1: 'Casters  Alice',
+        line2: 'Observer  Carol',
+      })
+      fakeNydus.publish.mockClear()
+
+      lobbyService.updateBestOf({ client: host.client, line1: '  Casters  Bob ', logo })
+      expect(runningBestOf(id).overlay).toEqual({
+        line1: 'Casters  Bob',
+        line2: 'Observer  Carol',
+        logo,
+      })
+      expect(bestOfEvents(id)).toEqual([
+        {
+          type: 'bestOfUpdated',
+          bestOf: expect.objectContaining({
+            title: 'Final',
+            overlay: { line1: 'Casters  Bob', line2: 'Observer  Carol', logo },
+          }),
+        },
+      ])
+
+      lobbyService.updateBestOf({ client: host.client, line1: null, line2: '' })
+      expect(runningBestOf(id).overlay).toEqual({ logo })
+
+      lobbyService.updateBestOf({ client: host.client, logo: null })
+      expect(runningBestOf(id)).not.toHaveProperty('overlay')
+      expect(runningBestOf(id).title).toBe('Final')
+    })
+
+    test('replacing a logo moves every series showing it to the new one', async () => {
+      const id = await createTeamLobby()
+      const oldLogo = { url: 'https://cdn.example.com/old.png', fileName: 'old.png' }
+      const newLogo = { url: 'https://cdn.example.com/new.png', fileName: 'new.png' }
+      lobbyService.startBestOf({
+        client: host.client,
+        length: 1,
+        sides: [[H], [J]],
+        line1: 'Line',
+        logo: oldLogo,
+      })
+      await playGame(id, H)
+      lobbyService.startBestOf({ client: host.client, length: 3, sides: [[H], [J]], logo: oldLogo })
+      fakeNydus.publish.mockClear()
+
+      lobbyService.replaceBestOfLogo(oldLogo.url, newLogo)
+
+      const [ended, running] = lobbyService.bestOfs.get(id)!
+      expect(ended.overlay).toEqual({ line1: 'Line', logo: newLogo })
+      expect(running.overlay).toEqual({ logo: newLogo })
+      // Only the running one is announced
+      expect(bestOfEvents(id)).toEqual([
+        { type: 'bestOfUpdated', bestOf: expect.objectContaining({ overlay: { logo: newLogo } }) },
+      ])
+
+      lobbyService.replaceBestOfLogo(newLogo.url, undefined)
+      expect(lobbyService.bestOfs.get(id)![0].overlay).toEqual({ line1: 'Line' })
+      expect(runningBestOf(id)).not.toHaveProperty('overlay')
+    })
+
+    test('only one can run at a time', async () => {
+      const id = await createTeamLobby()
+      startBestOf()
+
+      expect(() => startBestOf()).toThrow(codeError(LobbyServiceErrorCode.BestOfAlreadyRunning))
+      expect(lobbyService.bestOfs.get(id)).toHaveLength(1)
+    })
+
+    test('a game launched during one belongs to it, and its load says where it stands', async () => {
+      const id = await createTeamLobby()
+      startBestOf([[H], [J]], { title: 'Final' })
+
+      const first = await playGame(id, J)
+      expect(loadGameRequests[0].bestOf).toEqual({
+        title: 'Final',
+        length: 3,
+        gameNumber: 1,
+        sides: [
+          { players: [H], score: 0 },
+          { players: [J], score: 0 },
+        ],
+      })
+      fakeNydus.publish.mockClear()
+
+      const second = await launchGame(id)
+
+      expect(lastLoadRequest().bestOf).toEqual({
+        title: 'Final',
+        length: 3,
+        gameNumber: 2,
+        sides: [
+          { players: [H], score: 0 },
+          { players: [J], score: 1 },
+        ],
+      })
+      expect(runningBestOf(id).games).toEqual([
+        { gameId: first, players: PLAYED, status: 'won', winner: 1 },
+        { gameId: second, players: PLAYED, status: 'pending' },
+      ])
+      expect(
+        lobbyPublishes(id)
+          .filter(data => data?.type === 'gameStarted' || data?.type === 'bestOfUpdated')
+          .map(data => data.type),
+      ).toEqual(['gameStarted', 'bestOfUpdated'])
+    })
+
+    test('games with no best-of running are left alone', async () => {
+      const id = await createTeamLobby()
+
+      await playGame(id, H)
+      expect(loadGameRequests[0]).not.toHaveProperty('bestOf')
+
+      // A game from before the series whose results settle once it has started doesn't join it
+      const earlier = await launchGame(id)
+      await endGame(earlier)
+      startBestOf()
+      await settle(earlier, [
+        [H, 'win'],
+        [J, 'loss'],
+      ])
+
+      expect(runningBestOf(id).games).toEqual([])
+      expect(bestOfEvents(id).map(event => event.type)).toEqual(['bestOfStarted'])
+    })
+
+    test("a game can't start while the seats don't hold the sides", async () => {
+      const id = await createTeamLobby()
+      startBestOf()
+      const mismatch = codeError(LobbyServiceErrorCode.BestOfRosterMismatch)
+
+      // Someone on neither side is seated as a player
+      await joinLobby(otherHost, id)
+      expect(forceStart).toThrow(mismatch)
+      lobbyService.leaveLobby({ client: otherHost.client })
+
+      // A side's only member observing instead of playing, which a computer doesn't stand in for
+      const seated = lobbyService.lobbies.get(id)!
+      const [joinerTeamIndex, , joinerSlot] = findSlotByUserId(seated, J)
+      const computerSeat = seated.teams[joinerTeamIndex!].slots.find(slot => slot.type === 'open')!
+      lobbyService.addComputer({ client: host.client, slotId: computerSeat.id })
+      lobbyService.makeObserver({ client: host.client, slotId: joinerSlot!.id })
+      expect(forceStart).toThrow(rosterError('Team 2 has nobody seated'))
+      expect(lobbyService.lobbyCountdowns.has(id)).toBe(false)
+
+      // With every person on one team, any split of them between the sides is a game between them
+      const observing = lobbyService.lobbies.get(id)!
+      const [hostTeamIndex] = findSlotByUserId(observing, H)
+      const [, , observerSlot] = findSlotByUserId(observing, J)
+      const topSeat = observing.teams[hostTeamIndex!].slots.find(slot => slot.type === 'open')!
+      lobbyService.moveSlot({
+        client: host.client,
+        fromSlotId: observerSlot!.id,
+        toSlotId: topSeat.id,
+      })
+      forceStart()
+      expect(lobbyService.lobbyCountdowns.has(id)).toBe(true)
+    })
+
+    test("a game can't start with both sides' players on one team of several", async () => {
+      const id = await createTeamLobby()
+      await joinLobby(otherHost, id)
+      await joinLobby(lister, id)
+      const lobby = lobbyService.lobbies.get(id)!
+      const [hostTeamIndex] = findSlotByUserId(lobby, H)
+      const teammate = lobby.teams[hostTeamIndex!].slots.find(
+        slot => slot.type === 'human' && slot.userId !== H,
+      )!.userId!
+      const opponents = [J, OH, LISTER_USER.id].filter(userId => userId !== teammate)
+
+      startBestOf([
+        [H, opponents[0]],
+        [teammate, opponents[1]],
+      ])
+      expect(forceStart).toThrow(codeError(LobbyServiceErrorCode.BestOfRosterMismatch))
+
+      lobbyService.endBestOf({ client: host.client })
+      startBestOf([[H, teammate], opponents])
+      forceStart()
+      expect(lobbyService.lobbyCountdowns.has(id)).toBe(true)
+    })
+
+    test("a game can't start while the one before it has no result", async () => {
+      const id = await createTeamLobby()
+      startBestOf()
+      const first = await launchGame(id)
+      await endGame(first)
+
+      expect(forceStart).toThrow(codeError(LobbyServiceErrorCode.BestOfGamePending))
+
+      await settle(first, [
+        [H, 'win'],
+        [J, 'loss'],
+      ])
+      forceStart()
+      expect(lobbyService.lobbyCountdowns.has(id)).toBe(true)
+    })
+
+    test('a side winning a majority of its games ends it', async () => {
+      const id = await createTeamLobby()
+      startBestOf()
+      const first = await playGame(id, H)
+      const second = await launchGame(id)
+      await endGame(second)
+      fakeNydus.publish.mockClear()
+
+      await settle(second, [
+        [H, 'win'],
+        [J, 'loss'],
+      ])
+
+      expect(lobbyPublishes(id).map(data => data.type)).toEqual([
+        'seriesGameUpdated',
+        'bestOfEnded',
+      ])
+      expect(bestOfEvents(id)).toEqual([
+        {
+          type: 'bestOfEnded',
+          bestOf: expect.objectContaining({
+            games: [
+              { gameId: first, players: PLAYED, status: 'won', winner: 0 },
+              { gameId: second, players: PLAYED, status: 'won', winner: 0 },
+            ],
+            outcome: { kind: 'won', winner: 0 },
+          }),
+        },
+      ])
+
+      // The lobby's games are its own again
+      await launchGame(id)
+      expect(lastLoadRequest()).not.toHaveProperty('bestOf')
+      expect(lobbyService.bestOfs.get(id)![0].games).toHaveLength(2)
+    })
+
+    test('a game neither side (or both) won counts for nobody', async () => {
+      const id = await createTeamLobby()
+      startBestOf()
+      const first = await playGame(id)
+      expect(bestOfEvents(id).at(-1)).toEqual({
+        type: 'bestOfUpdated',
+        bestOf: expect.objectContaining({
+          games: [{ gameId: first, players: PLAYED, status: 'noWinner' }],
+        }),
+      })
+
+      const second = await launchGame(id)
+      await endGame(second)
+      await settle(second, [
+        [H, 'win'],
+        [J, 'win'],
+      ])
+
+      expect(runningBestOf(id).games).toEqual([
+        { gameId: first, players: PLAYED, status: 'noWinner' },
+        { gameId: second, players: PLAYED, status: 'noWinner' },
+      ])
+      expect(runningBestOf(id).outcome).toBeUndefined()
+      // The game is replayed under the same number
+      await launchGame(id)
+      expect(lastLoadRequest().bestOf).toMatchObject({
+        gameNumber: 1,
+        sides: [{ score: 0 }, { score: 0 }],
+      })
+    })
+
+    test('the host can stop counting a game with no result, and the series goes on', async () => {
+      const id = await createTeamLobby()
+      startBestOf()
+      const first = await launchGame(id)
+      await endGame(first)
+      fakeNydus.publish.mockClear()
+
+      const notCounted = { status: 'notCounted' } as const
+      lobbyService.setBestOfGameResult({ client: host.client, gameId: first, result: notCounted })
+
+      expect(bestOfEvents(id)).toEqual([
+        {
+          type: 'bestOfCorrected',
+          bestOf: expect.objectContaining({
+            games: [{ gameId: first, players: PLAYED, status: 'notCounted' }],
+          }),
+          correction: { kind: 'gameResult', gameId: first, result: notCounted },
+        },
+      ])
+      expect(lobbyService.bestOfLaunchSides.has(first)).toBe(false)
+      expect(() =>
+        lobbyService.setBestOfGameResult({
+          client: host.client,
+          gameId: first,
+          result: notCounted,
+        }),
+      ).toThrow(codeError(LobbyServiceErrorCode.InvalidBestOf))
+      expect(() =>
+        lobbyService.setBestOfGameResult({
+          client: host.client,
+          gameId: 'some-other-game',
+          result: notCounted,
+        }),
+      ).toThrow(codeError(LobbyServiceErrorCode.BestOfResultNotFound))
+
+      // A result that turns up afterwards changes nothing
+      fakeNydus.publish.mockClear()
+      await settle(first, [
+        [H, 'win'],
+        [J, 'loss'],
+      ])
+      expect(lobbyService.series.get(id)![0].result).toBeDefined()
+      expect(bestOfEvents(id)).toEqual([])
+      expect(runningBestOf(id).games).toEqual([
+        { gameId: first, players: PLAYED, status: 'notCounted' },
+      ])
+
+      const second = await launchGame(id)
+      expect(lastLoadRequest().bestOf).toMatchObject({ gameNumber: 1 })
+      expect(runningBestOf(id).games).toEqual([
+        { gameId: first, players: PLAYED, status: 'notCounted' },
+        { gameId: second, players: PLAYED, status: 'pending' },
+      ])
+    })
+
+    test('the host can end it early, which stops counting its unsettled games', async () => {
+      const id = await createTeamLobby()
+      startBestOf()
+      const first = await playGame(id, J)
+      const second = await launchGame(id)
+      await endGame(second)
+      fakeNydus.publish.mockClear()
+
+      lobbyService.endBestOf({ client: host.client })
+
+      expect(bestOfEvents(id)).toEqual([
+        {
+          type: 'bestOfEnded',
+          bestOf: expect.objectContaining({
+            games: [
+              { gameId: first, players: PLAYED, status: 'won', winner: 1 },
+              { gameId: second, players: PLAYED, status: 'notCounted' },
+            ],
+            outcome: { kind: 'unfinished' },
+          }),
+        },
+      ])
+
+      const noneRunning = codeError(LobbyServiceErrorCode.NoBestOfRunning)
+      expect(() => lobbyService.endBestOf({ client: host.client })).toThrow(noneRunning)
+      expect(() => lobbyService.updateBestOf({ client: host.client, title: 'x' })).toThrow(
+        noneRunning,
+      )
+
+      // The game it was waiting on no longer holds up the next one, and its result changes nothing
+      fakeNydus.publish.mockClear()
+      await settle(second, [
+        [H, 'win'],
+        [J, 'loss'],
+      ])
+      expect(bestOfEvents(id)).toEqual([])
+      forceStart()
+      expect(lobbyService.lobbyCountdowns.has(id)).toBe(true)
+    })
+
+    test('the host can retitle it and substitute a player, and the score stays with the side', async () => {
+      const id = await createTeamLobby()
+      startBestOf([[H], [J]], { title: 'Final' })
+      await playGame(id, J)
+      fakeNydus.publish.mockClear()
+
+      lobbyService.updateBestOf({ client: host.client, title: 'Grand final' })
+      expect(bestOfEvents(id)).toEqual([
+        {
+          type: 'bestOfUpdated',
+          bestOf: expect.objectContaining({ title: 'Grand final', sides: [[H], [J]] }),
+        },
+      ])
+      lobbyService.updateBestOf({ client: host.client, title: null })
+      expect(runningBestOf(id)).not.toHaveProperty('title')
+      expect(() => lobbyService.updateBestOf({ client: host.client })).toThrow(
+        codeError(LobbyServiceErrorCode.InvalidBestOf),
+      )
+
+      lobbyService.leaveLobby({ client: joiner.client })
+      await joinLobby(otherHost, id)
+      // Someone already on a side can stay on it after leaving, but anyone added must be here
+      lobbyService.updateBestOf({ client: host.client, sides: [[H], [J]] })
+      expect(() =>
+        lobbyService.updateBestOf({ client: host.client, sides: [[H], [LISTER_USER.id]] }),
+      ).toThrow(codeError(LobbyServiceErrorCode.InvalidBestOf))
+      expect(forceStart).toThrow(codeError(LobbyServiceErrorCode.BestOfRosterMismatch))
+
+      lobbyService.updateBestOf({ client: host.client, sides: [[H], [OH]] })
+      expect(runningBestOf(id).sides).toEqual([[H], [OH]])
+      expect(runningBestOf(id).length).toBe(3)
+
+      const second = await launchGame(id)
+      expect(lastLoadRequest().bestOf).toEqual({
+        length: 3,
+        gameNumber: 2,
+        sides: [
+          { players: [H], score: 0 },
+          { players: [OH], score: 1 },
+        ],
+      })
+      await endGame(second, [host, otherHost])
+      await settle(second, [
+        [H, 'loss'],
+        [OH, 'win'],
+      ])
+
+      expect(runningBestOf(id).outcome).toEqual({ kind: 'won', winner: 1 })
+    })
+
+    test('a game counts for the sides it launched with, however they were changed since', async () => {
+      const id = await createTeamLobby()
+      startBestOf()
+      const first = await launchGame(id)
+      await endGame(first)
+
+      lobbyService.updateBestOf({ client: host.client, sides: [[J], [H]] })
+      await settle(first, [
+        [H, 'win'],
+        [J, 'loss'],
+      ])
+
+      expect(runningBestOf(id).games).toEqual([
+        { gameId: first, players: PLAYED, status: 'won', winner: 0 },
+      ])
+    })
+
+    /** Moves a member seated as a player to an observer seat. */
+    function moveToObservers(id: SbLobbyId, userId: SbUserId) {
+      const [, , slot] = findSlotByUserId(lobbyService.lobbies.get(id)!, userId)
+      lobbyService.makeObserver({ client: host.client, slotId: slot!.id })
+    }
+
+    /** Moves an observing member into an open player seat of the team at `teamIndex`. */
+    function moveToTeam(id: SbLobbyId, userId: SbUserId, teamIndex: number) {
+      const lobby = lobbyService.lobbies.get(id)!
+      const [, , slot] = findSlotByUserId(lobby, userId)
+      const seat = lobby.teams[teamIndex].slots.find(s => s.type === 'open')!
+      lobbyService.moveSlot({ client: host.client, fromSlotId: slot!.id, toSlotId: seat.id })
+    }
+
+    function rosterError(message: string) {
+      return expect.objectContaining({ code: LobbyServiceErrorCode.BestOfRosterMismatch, message })
+    }
+
+    test('a side holds up to 8 people, seated or not', async () => {
+      const id = await createTeamLobby()
+      const extras: SbUserId[] = []
+      for (let i = 0; i < 8; i++) {
+        const extra = connectExtra(100 + i)
+        await joinLobby(extra, id)
+        extras.push(extra.user.userId)
+      }
+      // 10 members for 8 seats, so 2 wait on the bench
+      expect(lobbyService.lobbies.get(id)!.bench).toHaveLength(2)
+
+      expect(() => startBestOf([[H, ...extras], [J]])).toThrow(
+        expect.objectContaining({
+          code: LobbyServiceErrorCode.InvalidBestOf,
+          message: 'each side of a best-of needs 1 to 8 players',
+        }),
+      )
+
+      startBestOf([
+        [H, ...extras.slice(0, 7)],
+        [J, extras[7]],
+      ])
+      expect(runningBestOf(id).sides).toEqual([
+        [H, ...extras.slice(0, 7)],
+        [J, extras[7]],
+      ])
+    })
+
+    test('starting one keeps its side names and display names, trimmed', async () => {
+      const id = await createTeamLobby()
+      await joinLobby(lister, id)
+      const L = LISTER_USER.id
+      fakeNydus.publish.mockClear()
+
+      lobbyService.startBestOf({
+        client: host.client,
+        length: 3,
+        sides: [[H, L], [J]],
+        sideNames: ['  Ironclad  ', '   '],
+        displayNames: [
+          { userId: J, name: ' 이영호 ' },
+          { userId: L, name: '' },
+          { userId: H, name: 'Host 🐙' },
+        ],
+      })
+
+      const expected = {
+        id: expect.any(String),
+        length: 3,
+        sides: [[H, L], [J]],
+        sideNames: ['Ironclad', null],
+        // In side order, with the cleared one left out
+        displayNames: [
+          { userId: H, name: 'Host 🐙' },
+          { userId: J, name: '이영호' },
+        ],
+        games: [],
+      }
+      expect(runningBestOf(id)).toEqual(expected)
+      expect(bestOfEvents(id)).toEqual([{ type: 'bestOfStarted', bestOf: expected }])
+    })
+
+    test('a series with no side names or display names has neither', async () => {
+      const id = await createTeamLobby()
+
+      lobbyService.startBestOf({
+        client: host.client,
+        length: 3,
+        sides: [[H], [J]],
+        sideNames: ['', null],
+        displayNames: [{ userId: J, name: '  ' }],
+      })
+
+      expect(runningBestOf(id)).toEqual({
+        id: expect.any(String),
+        length: 3,
+        sides: [[H], [J]],
+        games: [],
+      })
+    })
+
+    test("starting or changing one refuses names it can't use", async () => {
+      const id = await createTeamLobby()
+      const invalid = codeError(LobbyServiceErrorCode.InvalidBestOf)
+      const start = (
+        sideNames?: [string | null, string | null],
+        displayNames?: Array<{ userId: SbUserId; name: string | null }>,
+      ) =>
+        lobbyService.startBestOf({
+          client: host.client,
+          length: 3,
+          sides: [[H], [J]],
+          sideNames,
+          displayNames,
+        })
+
+      expect(() => start(['x'.repeat(25), null])).toThrow(invalid)
+      expect(() => start([null, '팀'.repeat(25)])).toThrow(invalid)
+      expect(() => start(['Two\nlines', null])).toThrow(invalid)
+      // A right-to-left override
+      expect(() => start([`Evil${String.fromCodePoint(0x202e)}x`, null])).toThrow(invalid)
+      expect(() => start(undefined, [{ userId: J, name: 'x'.repeat(17) }])).toThrow(invalid)
+      expect(() => start(undefined, [{ userId: J, name: '🐙'.repeat(17) }])).toThrow(invalid)
+      expect(() => start(undefined, [{ userId: J, name: 'Tab\tname' }])).toThrow(invalid)
+      // Only for someone on a side, and once each
+      expect(() => start(undefined, [{ userId: OH, name: 'Nobody' }])).toThrow(invalid)
+      expect(() =>
+        start(undefined, [
+          { userId: J, name: 'One' },
+          { userId: J, name: 'Two' },
+        ]),
+      ).toThrow(invalid)
+      expect(lobbyService.bestOfs.get(id) ?? []).toEqual([])
+
+      // The limits count code points, after trimming
+      start(
+        [` ${'팀'.repeat(24)} `, '🐙'.repeat(24)],
+        [
+          { userId: H, name: '이영호'.repeat(5) + '이' },
+          { userId: J, name: '🐙'.repeat(16) },
+        ],
+      )
+      expect(runningBestOf(id).sideNames).toEqual(['팀'.repeat(24), '🐙'.repeat(24)])
+      expect(runningBestOf(id).displayNames).toEqual([
+        { userId: H, name: '이영호'.repeat(5) + '이' },
+        { userId: J, name: '🐙'.repeat(16) },
+      ])
+
+      expect(() =>
+        lobbyService.updateBestOf({ client: host.client, sideNames: ['x'.repeat(25), null] }),
+      ).toThrow(invalid)
+      expect(() =>
+        lobbyService.updateBestOf({
+          client: host.client,
+          displayNames: [{ userId: OH, name: 'Nobody' }],
+        }),
+      ).toThrow(invalid)
+      expect(runningBestOf(id).sideNames).toEqual(['팀'.repeat(24), '🐙'.repeat(24)])
+    })
+
+    test('the host can rename the sides and change display names, leaving the rest', async () => {
+      const id = await createTeamLobby()
+      await joinLobby(lister, id)
+      const L = LISTER_USER.id
+      lobbyService.startBestOf({
+        client: host.client,
+        length: 3,
+        title: 'Final',
+        sides: [[H, L], [J]],
+        sideNames: ['Ironclad', 'Zerg Rush'],
+        displayNames: [
+          { userId: H, name: 'Host' },
+          { userId: L, name: 'Lister' },
+        ],
+      })
+      fakeNydus.publish.mockClear()
+
+      // Renaming one side and clearing the other
+      lobbyService.updateBestOf({ client: host.client, sideNames: [' Iron ', ''] })
+      expect(runningBestOf(id)).toEqual(
+        expect.objectContaining({
+          title: 'Final',
+          sideNames: ['Iron', null],
+          displayNames: [
+            { userId: H, name: 'Host' },
+            { userId: L, name: 'Lister' },
+          ],
+        }),
+      )
+      expect(bestOfEvents(id)).toEqual([
+        {
+          type: 'bestOfUpdated',
+          bestOf: expect.objectContaining({ sideNames: ['Iron', null] }),
+        },
+      ])
+
+      // Display names change only for the people listed
+      lobbyService.updateBestOf({
+        client: host.client,
+        displayNames: [
+          { userId: J, name: 'Joiner' },
+          { userId: H, name: null },
+        ],
+      })
+      expect(runningBestOf(id).displayNames).toEqual([
+        { userId: L, name: 'Lister' },
+        { userId: J, name: 'Joiner' },
+      ])
+      expect(runningBestOf(id).sideNames).toEqual(['Iron', null])
+
+      // Someone taken off the sides loses theirs; a change about them in the same request is refused
+      expect(() =>
+        lobbyService.updateBestOf({
+          client: host.client,
+          sides: [[H], [J]],
+          displayNames: [{ userId: L, name: 'Lister' }],
+        }),
+      ).toThrow(codeError(LobbyServiceErrorCode.InvalidBestOf))
+      lobbyService.updateBestOf({ client: host.client, sides: [[H], [J]] })
+      expect(runningBestOf(id).displayNames).toEqual([{ userId: J, name: 'Joiner' }])
+      // Putting them back doesn't bring it back
+      lobbyService.updateBestOf({ client: host.client, sides: [[H, L], [J]] })
+      expect(runningBestOf(id).displayNames).toEqual([{ userId: J, name: 'Joiner' }])
+
+      // Clearing everything leaves neither
+      lobbyService.updateBestOf({
+        client: host.client,
+        sideNames: [null, null],
+        displayNames: [{ userId: J, name: '' }],
+      })
+      expect(runningBestOf(id)).not.toHaveProperty('sideNames')
+      expect(runningBestOf(id)).not.toHaveProperty('displayNames')
+      expect(runningBestOf(id).title).toBe('Final')
+    })
+
+    test('a game starts with side members observing or on the bench', async () => {
+      const id = await createTeamLobby()
+      await joinLobby(lister, id)
+      const L = LISTER_USER.id
+      moveToObservers(id, L)
+      for (let i = 0; i < 6; i++) {
+        await joinLobby(connectExtra(200 + i), id)
+      }
+      // Every player seat is taken, so the next to join waits on the bench
+      const benched = connectExtra(100)
+      await joinLobby(benched, id)
+      const lobby = lobbyService.lobbies.get(id)!
+      expect(lobby.bench.map(b => b.userId)).toEqual([benched.user.userId])
+      const [top, bottom] = lobby.teams
+        .filter(team => !team.isObserver)
+        .map(team => team.slots.filter(slot => slot.type === 'human').map(slot => slot.userId!))
+
+      startBestOf([
+        [...top, benched.user.userId],
+        [L, ...bottom],
+      ])
+      forceStart()
+      expect(lobbyService.lobbyCountdowns.has(id)).toBe(true)
+    })
+
+    describe("a launched game's players", () => {
+      /** Creates a lobby with a series whose second side holds an observing member. */
+      async function createSeriesWithObserver() {
+        const id = await createTeamLobby()
+        await joinLobby(lister, id)
+        const L = LISTER_USER.id
+        moveToObservers(id, L)
+        startBestOf([[H], [J, L]])
+        return { id, L }
+      }
+
+      /** The people seated as players in each player team of a lobby. */
+      function seatedByTeam(id: SbLobbyId): SbUserId[][] {
+        return lobbyService.lobbies
+          .get(id)!
+          .teams.filter(team => !team.isObserver)
+          .map(team => team.slots.filter(slot => slot.type === 'human').map(slot => slot.userId!))
+      }
+
+      /** Plays a game of the series, which its observing member is in as well. */
+      function playSeriesGame(id: SbLobbyId, winner?: SbUserId) {
+        return playGame(id, winner, [host, joiner, lister])
+      }
+
+      /** The players of the series' games, in launch order. */
+      function playersOf(id: SbLobbyId) {
+        return runningBestOf(id).games.map(game => ('players' in game ? game.players : undefined))
+      }
+
+      test('lists only the side members seated as players', async () => {
+        const { id } = await createSeriesWithObserver()
+        fakeNydus.publish.mockClear()
+
+        const first = await launchGame(id)
+
+        expect(runningBestOf(id).games).toEqual([
+          { gameId: first, players: [[H], [J]], status: 'pending' },
+        ])
+        expect(bestOfEvents(id)).toEqual([
+          {
+            type: 'bestOfUpdated',
+            bestOf: expect.objectContaining({
+              games: [{ gameId: first, players: [[H], [J]], status: 'pending' }],
+            }),
+          },
+        ])
+      })
+
+      test('leaves out a side member waiting on the bench', async () => {
+        const id = await createTeamLobby()
+        for (let i = 0; i < 6; i++) {
+          await joinLobby(connectExtra(200 + i), id)
+        }
+        const benched = connectExtra(100)
+        await joinLobby(benched, id)
+        expect(lobbyService.lobbies.get(id)!.bench.map(b => b.userId)).toEqual([
+          benched.user.userId,
+        ])
+        const [top, bottom] = seatedByTeam(id)
+        startBestOf([[...top, benched.user.userId], bottom])
+
+        const first = await launchGame(id)
+
+        expect(runningBestOf(id).games).toEqual([
+          { gameId: first, players: [top, bottom], status: 'pending' },
+        ])
+      })
+
+      test('is unchanged once the result settles, whoever won or if nobody did', async () => {
+        const { id } = await createSeriesWithObserver()
+        const first = await playSeriesGame(id, J)
+        const second = await playSeriesGame(id)
+
+        expect(runningBestOf(id).games).toEqual([
+          { gameId: first, players: [[H], [J]], status: 'won', winner: 1 },
+          { gameId: second, players: [[H], [J]], status: 'noWinner' },
+        ])
+      })
+
+      test('is unchanged when the host sets or discards its result', async () => {
+        const { id } = await createSeriesWithObserver()
+        const first = await playSeriesGame(id, J)
+        const set = (gameId: string, result: BestOfHostResult) =>
+          lobbyService.setBestOfGameResult({ client: host.client, gameId, result })
+        set(first, { status: 'won', winner: 0 })
+
+        // The host can discard a game whose result hasn't settled, and one that has
+        const second = await launchGame(id)
+        await endGame(second, [host, joiner, lister])
+        set(second, { status: 'notCounted' })
+        const third = await playSeriesGame(id, J)
+        set(third, { status: 'notCounted' })
+
+        expect(runningBestOf(id).games).toEqual([
+          { gameId: first, players: [[H], [J]], status: 'won', winner: 0, setByHost: true },
+          { gameId: second, players: [[H], [J]], status: 'notCounted' },
+          { gameId: third, players: [[H], [J]], status: 'notCounted' },
+        ])
+
+        set(second, { status: 'won', winner: 1 })
+        expect(playersOf(id)).toEqual([
+          [[H], [J]],
+          [[H], [J]],
+          [[H], [J]],
+        ])
+      })
+
+      test('is unchanged when ending the series discards a pending game', async () => {
+        const { id } = await createSeriesWithObserver()
+        const first = await launchGame(id)
+        await endGame(first, [host, joiner, lister])
+        lobbyService.endBestOf({ client: host.client })
+
+        expect(runningBestOf(id).games).toEqual([
+          { gameId: first, players: [[H], [J]], status: 'notCounted' },
+        ])
+      })
+
+      test('is unchanged when a correction that ends the series stops counting a pending game', async () => {
+        const { id, L } = await createSeriesWithObserver()
+        await playSeriesGame(id, H)
+        const second = await launchGame(id)
+        await endGame(second, [host, joiner, lister])
+        lobbyService.addBestOfResult({ client: host.client, winner: 0 })
+        startBestOf([[J, L], [H]])
+
+        const [previous] = lobbyService.bestOfs.get(id)!
+        expect(previous.outcome).toEqual({ kind: 'won', winner: 0 })
+        expect(previous.games[1]).toEqual({
+          gameId: second,
+          players: [[H], [J]],
+          status: 'notCounted',
+        })
+      })
+
+      test('is unchanged by the host changing the sides after the launch', async () => {
+        const { id, L } = await createSeriesWithObserver()
+        const first = await launchGame(id)
+        await endGame(first, [host, joiner, lister])
+
+        lobbyService.updateBestOf({ client: host.client, sides: [[J], [H, L]] })
+        expect(playersOf(id)).toEqual([[[H], [J]]])
+
+        await settle(first, [
+          [H, 'win'],
+          [J, 'loss'],
+        ])
+        lobbyService.updateBestOf({ client: host.client, sides: [[H, J], [L]] })
+
+        expect(runningBestOf(id).games).toEqual([
+          // Its winner is the side that held the winner when it launched, not the one that holds
+          // them now
+          { gameId: first, players: [[H], [J]], status: 'won', winner: 0 },
+        ])
+      })
+
+      test('lists the members seated for each game, as the sides stood at its launch', async () => {
+        const { id, L } = await createSeriesWithObserver()
+        const first = await playSeriesGame(id, H)
+
+        const [joinerTeam] = findSlotByUserId(lobbyService.lobbies.get(id)!, J)
+        moveToObservers(id, J)
+        moveToTeam(id, L, joinerTeam!)
+        const second = await launchGame(id)
+
+        expect(runningBestOf(id).games).toEqual([
+          { gameId: first, players: [[H], [J]], status: 'won', winner: 0 },
+          { gameId: second, players: [[H], [L]], status: 'pending' },
+        ])
+      })
+    })
+
+    test('a game is refused while a side has nobody seated, naming the side', async () => {
+      const id = await createTeamLobby()
+      await joinLobby(lister, id)
+      const L = LISTER_USER.id
+      moveToObservers(id, L)
+      const [joinerTeam] = findSlotByUserId(lobbyService.lobbies.get(id)!, J)
+      moveToObservers(id, J)
+      // A computer keeps the game between opposing sides, but plays for neither
+      const computerSeat = lobbyService.lobbies
+        .get(id)!
+        .teams[joinerTeam!].slots.find(slot => slot.type === 'open')!
+      lobbyService.addComputer({ client: host.client, slotId: computerSeat.id })
+
+      lobbyService.startBestOf({
+        client: host.client,
+        length: 3,
+        sides: [[H], [J, L]],
+        sideNames: [null, 'Ironclad'],
+      })
+      expect(forceStart).toThrow(rosterError('Ironclad has nobody seated'))
+      // What the client is told names the side by its index, not its name
+      expect(forceStart).toThrow(
+        expect.objectContaining({ data: { unseatedSides: [1], extra: [], mixedTeams: false } }),
+      )
+
+      lobbyService.updateBestOf({ client: host.client, sideNames: [null, null] })
+      expect(forceStart).toThrow(rosterError('Team 2 has nobody seated'))
+      expect(lobbyService.lobbyCountdowns.has(id)).toBe(false)
+
+      moveToTeam(id, L, joinerTeam!)
+      forceStart()
+      expect(lobbyService.lobbyCountdowns.has(id)).toBe(true)
+    })
+
+    test('a game is refused while someone seated is on neither side', async () => {
+      const id = await createTeamLobby()
+      await joinLobby(lister, id)
+      startBestOf([[H], [J]])
+
+      expect(forceStart).toThrow(
+        rosterError("someone seated as a player isn't on either side of the best-of"),
+      )
+      expect(forceStart).toThrow(
+        expect.objectContaining({
+          data: { unseatedSides: [], extra: [LISTER_USER.id], mixedTeams: false },
+        }),
+      )
+    })
+
+    test("a game's load lists the seated members, the side names and their display names", async () => {
+      const id = await createTeamLobby()
+      await joinLobby(lister, id)
+      const L = LISTER_USER.id
+      moveToObservers(id, L)
+      lobbyService.startBestOf({
+        client: host.client,
+        length: 3,
+        title: 'Final',
+        sides: [[L, H], [J]],
+        sideNames: ['Ironclad', null],
+        displayNames: [
+          { userId: L, name: 'Observing' },
+          { userId: J, name: '이영호' },
+        ],
+      })
+
+      await launchGame(id)
+
+      expect(lastLoadRequest().bestOf).toEqual({
+        title: 'Final',
+        length: 3,
+        gameNumber: 1,
+        sides: [
+          { players: [H], score: 0, name: 'Ironclad' },
+          { players: [J], score: 0 },
+        ],
+        displayNames: [{ userId: J, name: '이영호' }],
+      })
+    })
+
+    test('a win counts for the side whichever of its members played it', async () => {
+      const id = await createTeamLobby()
+      await joinLobby(lister, id)
+      const L = LISTER_USER.id
+      moveToObservers(id, L)
+      startBestOf([[J, L], [H]], { length: 3 })
+
+      const first = await launchGame(id)
+      await endGame(first, [host, joiner, lister])
+      await settle(first, [
+        [H, 'loss'],
+        [J, 'win'],
+      ])
+
+      // The substitute takes the seat of the side's first player
+      const [joinerTeam] = findSlotByUserId(lobbyService.lobbies.get(id)!, J)
+      moveToObservers(id, J)
+      moveToTeam(id, L, joinerTeam!)
+      const second = await launchGame(id)
+      expect(lastLoadRequest().bestOf?.sides.map(side => side.players)).toEqual([[L], [H]])
+      await endGame(second, [host, joiner, lister])
+      await settle(second, [
+        [H, 'loss'],
+        [L, 'win'],
+      ])
+
+      expect(runningBestOf(id).games).toEqual([
+        { gameId: first, players: [[J], [H]], status: 'won', winner: 0 },
+        { gameId: second, players: [[L], [H]], status: 'won', winner: 0 },
+      ])
+      expect(runningBestOf(id).outcome).toEqual({ kind: 'won', winner: 0 })
+    })
+
+    test('another one started after the first ended starts from nothing', async () => {
+      const id = await createTeamLobby()
+      startBestOf([[H], [J]], { length: 1 })
+      await playGame(id, H)
+      expect(runningBestOf(id).outcome).toEqual({ kind: 'won', winner: 0 })
+      fakeNydus.publish.mockClear()
+
+      startBestOf([[J], [H]], { length: 3 })
+
+      const [first, second] = lobbyService.bestOfs.get(id)!
+      expect(first.outcome).toEqual({ kind: 'won', winner: 0 })
+      expect(second.id).not.toBe(first.id)
+      expect(second).toEqual({ id: second.id, length: 3, sides: [[J], [H]], games: [] })
+      expect(bestOfEvents(id)).toEqual([{ type: 'bestOfStarted', bestOf: second }])
+
+      await launchGame(id)
+      expect(lastLoadRequest().bestOf).toEqual({
+        length: 3,
+        gameNumber: 1,
+        sides: [
+          { players: [J], score: 0 },
+          { players: [H], score: 0 },
+        ],
+      })
+
+      await joinLobby(otherHost, id)
+      expect((await initPayload(otherHost, id)).bestOfs).toEqual([
+        expect.objectContaining({ id: first.id, outcome: { kind: 'won', winner: 0 } }),
+        expect.objectContaining({
+          id: second.id,
+          games: [expect.objectContaining({ status: 'pending' })],
+        }),
+      ])
+    })
+
+    test('another one started after the first ended with nothing played holds the next game', async () => {
+      const id = await createTeamLobby()
+      startBestOf()
+      lobbyService.endBestOf({ client: host.client })
+      const ended = runningBestOf(id)
+      expect(ended).toMatchObject({ games: [], outcome: { kind: 'unfinished' } })
+
+      startBestOf()
+      const game = await playGame(id, H)
+
+      const [first, second] = lobbyService.bestOfs.get(id)!
+      expect(first).toEqual(ended)
+      expect(second.id).not.toBe(first.id)
+      expect(second.games).toEqual([{ gameId: game, players: PLAYED, status: 'won', winner: 0 }])
+      expect(second.outcome).toBeUndefined()
+      expect(lobbyService.bestOfs.get(id)).toHaveLength(2)
+    })
+
+    test('another one started after the first ended with its game pending holds the next game', async () => {
+      const id = await createTeamLobby()
+      startBestOf()
+      const pending = await launchGame(id)
+      await endGame(pending)
+      lobbyService.endBestOf({ client: host.client })
+      const ended = runningBestOf(id)
+      expect(ended).toMatchObject({
+        games: [{ gameId: pending, players: PLAYED, status: 'notCounted' }],
+        outcome: { kind: 'unfinished' },
+      })
+
+      startBestOf()
+      const game = await playGame(id, H)
+
+      const [first, second] = lobbyService.bestOfs.get(id)!
+      expect(first).toEqual(ended)
+      expect(second.id).not.toBe(first.id)
+      expect(second.games).toEqual([{ gameId: game, players: PLAYED, status: 'won', winner: 0 }])
+    })
+
+    test('only the host can start or change one', async () => {
+      const id = await createTeamLobby()
+      startBestOf()
+      const notHost = codeError(LobbyServiceErrorCode.NotHost)
+
+      expect(() =>
+        lobbyService.startBestOf({ client: joiner.client, length: 3, sides: [[H], [J]] }),
+      ).toThrow(notHost)
+      expect(() => lobbyService.updateBestOf({ client: joiner.client, title: 'x' })).toThrow(
+        notHost,
+      )
+      expect(() => lobbyService.endBestOf({ client: joiner.client })).toThrow(notHost)
+      expect(() =>
+        lobbyService.setBestOfGameResult({
+          client: joiner.client,
+          gameId: 'g',
+          result: { status: 'notCounted' },
+        }),
+      ).toThrow(notHost)
+      expect(() => lobbyService.addBestOfResult({ client: joiner.client, winner: 1 })).toThrow(
+        notHost,
+      )
+      expect(() =>
+        lobbyService.removeBestOfResult({ client: joiner.client, resultId: 'r' }),
+      ).toThrow(notHost)
+      expect(() => lobbyService.updateBestOf({ client: joiner.client, length: 5 })).toThrow(notHost)
+      expect(runningBestOf(id)).toEqual({
+        id: expect.any(String),
+        length: 3,
+        sides: [[H], [J]],
+        games: [],
+      })
+    })
+
+    test("it can't be started or changed while a game is starting or running", async () => {
+      const id = await createTeamLobby()
+      startBestOf()
+      const attempts = [
+        () => lobbyService.startBestOf({ client: host.client, length: 3, sides: [[H], [J]] }),
+        () => lobbyService.updateBestOf({ client: host.client, title: 'x' }),
+        () => lobbyService.endBestOf({ client: host.client }),
+        () => lobbyService.updateBestOf({ client: host.client, length: 5 }),
+        () =>
+          lobbyService.setBestOfGameResult({
+            client: host.client,
+            gameId: 'game-1',
+            result: { status: 'won', winner: 0 },
+          }),
+        () => lobbyService.addBestOfResult({ client: host.client, winner: 0 }),
+        () => lobbyService.removeBestOfResult({ client: host.client, resultId: 'r' }),
+      ]
+
+      forceStart()
+      for (const attempt of attempts) {
+        expect(attempt).toThrow(codeError(LobbyServiceErrorCode.CountingDown))
+      }
+
+      await advanceClockBy(5000)
+      expect(lobbyService.runStates.has(id)).toBe(true)
+      for (const attempt of attempts) {
+        expect(attempt).toThrow(codeError(LobbyServiceErrorCode.GameInProgress))
+      }
+      expect(runningBestOf(id).games).toEqual([
+        { gameId: 'game-1', players: PLAYED, status: 'pending' },
+      ])
+    })
+
+    test('a closed lobby forgets its best-of series', async () => {
+      const id = await createTeamLobby()
+      startBestOf()
+      const first = await launchGame(id)
+      await endGame(first)
+      expect(lobbyService.bestOfLaunchSides.has(first)).toBe(true)
+
+      lobbyService.leaveLobby({ client: host.client })
+      lobbyService.leaveLobby({ client: joiner.client })
+
+      expect(lobbyService.lobbies.has(id)).toBe(false)
+      expect(lobbyService.bestOfs.has(id)).toBe(false)
+      expect(lobbyService.bestOfLaunchSides.has(first)).toBe(false)
+    })
+
+    describe('lengths and playing every game', () => {
+      test('an even length is won by a majority, or drawn once every game counted', async () => {
+        const id = await createTeamLobby()
+        startBestOf([[H], [J]], { length: 2 })
+        const first = await playGame(id, H)
+        expect(runningBestOf(id).outcome).toBeUndefined()
+        fakeNydus.publish.mockClear()
+
+        const second = await playGame(id, J)
+
+        expect(bestOfEvents(id).map(event => event.type)).toEqual(['bestOfUpdated', 'bestOfEnded'])
+        expect(bestOfEvents(id).at(-1)).toEqual({
+          type: 'bestOfEnded',
+          bestOf: expect.objectContaining({
+            games: [
+              { gameId: first, players: PLAYED, status: 'won', winner: 0 },
+              { gameId: second, players: PLAYED, status: 'won', winner: 1 },
+            ],
+            outcome: { kind: 'drawn' },
+          }),
+        })
+
+        startBestOf([[H], [J]], { length: 4 })
+        await playGame(id, J)
+        await playGame(id, J)
+        await playGame(id, J)
+        expect(runningBestOf(id).outcome).toEqual({ kind: 'won', winner: 1 })
+        expect(runningBestOf(id).games).toHaveLength(3)
+      })
+
+      test('a series that plays every game goes on past a majority', async () => {
+        const id = await createTeamLobby()
+        startBestOf([[H], [J]], { length: 3, playAll: true })
+        expect(runningBestOf(id).playAll).toBe(true)
+
+        await playGame(id, H)
+        await playGame(id, H)
+        expect(runningBestOf(id).outcome).toBeUndefined()
+        const third = await launchGame(id)
+        expect(lastLoadRequest().bestOf).toMatchObject({ length: 3, playAll: true, gameNumber: 3 })
+        await endGame(third)
+        await settle(third, [
+          [H, 'loss'],
+          [J, 'win'],
+        ])
+
+        expect(runningBestOf(id).outcome).toEqual({ kind: 'won', winner: 0 })
+      })
+
+      test('a series that plays every game can end drawn', async () => {
+        const id = await createTeamLobby()
+        startBestOf([[H], [J]], { length: 2, playAll: true })
+        await playGame(id, H)
+        fakeNydus.publish.mockClear()
+
+        await playGame(id, J)
+
+        expect(bestOfEvents(id).at(-1)).toEqual({
+          type: 'bestOfEnded',
+          bestOf: expect.objectContaining({ outcome: { kind: 'drawn' } }),
+        })
+      })
+
+      test('a series that ends at a majority has no play-all setting', async () => {
+        const id = await createTeamLobby()
+        startBestOf([[H], [J]], { playAll: false })
+
+        expect(runningBestOf(id)).not.toHaveProperty('playAll')
+      })
+
+      test('shortening it so a side has a majority ends it at once', async () => {
+        const id = await createTeamLobby()
+        startBestOf([[H], [J]], { length: 5 })
+        await playGame(id, H)
+        await playGame(id, H)
+        fakeNydus.publish.mockClear()
+
+        const updated = lobbyService.updateBestOf({ client: host.client, length: 3 })
+
+        expect(updated).toEqual(
+          expect.objectContaining({ length: 3, outcome: { kind: 'won', winner: 0 } }),
+        )
+        expect(bestOfEvents(id)).toEqual([
+          {
+            type: 'bestOfCorrected',
+            bestOf: updated,
+            correction: { kind: 'format', length: 3, playAll: false },
+          },
+          { type: 'bestOfEnded', bestOf: updated },
+        ])
+        // Over, so its format can't be changed any more
+        expect(() => lobbyService.updateBestOf({ client: host.client, length: 5 })).toThrow(
+          codeError(LobbyServiceErrorCode.NoBestOfRunning),
+        )
+      })
+
+      test('lengthening it, or making it play every game, keeps it running', async () => {
+        const id = await createTeamLobby()
+        startBestOf([[H], [J]], { length: 3 })
+        await playGame(id, H)
+        fakeNydus.publish.mockClear()
+
+        lobbyService.updateBestOf({ client: host.client, length: 6 })
+        lobbyService.updateBestOf({ client: host.client, playAll: true })
+
+        expect(bestOfEvents(id)).toEqual([
+          {
+            type: 'bestOfCorrected',
+            bestOf: expect.objectContaining({ length: 6 }),
+            correction: { kind: 'format', length: 6, playAll: false },
+          },
+          {
+            type: 'bestOfCorrected',
+            bestOf: expect.objectContaining({ length: 6, playAll: true }),
+            correction: { kind: 'format', length: 6, playAll: true },
+          },
+        ])
+        expect(runningBestOf(id).outcome).toBeUndefined()
+        await launchGame(id)
+        expect(lastLoadRequest().bestOf).toMatchObject({ length: 6, playAll: true, gameNumber: 2 })
+      })
+
+      test('no longer playing every game ends it at once when a side has a majority', async () => {
+        const id = await createTeamLobby()
+        startBestOf([[H], [J]], { length: 3, playAll: true })
+        await playGame(id, J)
+        await playGame(id, J)
+        expect(runningBestOf(id).outcome).toBeUndefined()
+        fakeNydus.publish.mockClear()
+
+        lobbyService.updateBestOf({ client: host.client, playAll: false })
+
+        expect(bestOfEvents(id).map(event => event.type)).toEqual([
+          'bestOfCorrected',
+          'bestOfEnded',
+        ])
+        expect(runningBestOf(id)).not.toHaveProperty('playAll')
+        expect(runningBestOf(id).outcome).toEqual({ kind: 'won', winner: 1 })
+      })
+
+      test('a length or play-all setting it already has changes nothing', async () => {
+        const id = await createTeamLobby()
+        startBestOf([[H], [J]], { length: 3 })
+        fakeNydus.publish.mockClear()
+        const invalid = codeError(LobbyServiceErrorCode.InvalidBestOf)
+
+        expect(() => lobbyService.updateBestOf({ client: host.client, length: 3 })).toThrow(invalid)
+        expect(() => lobbyService.updateBestOf({ client: host.client, playAll: false })).toThrow(
+          invalid,
+        )
+        expect(() =>
+          lobbyService.updateBestOf({ client: host.client, length: 3, playAll: false }),
+        ).toThrow(invalid)
+        for (const length of [0, 100, 2.5]) {
+          expect(() => lobbyService.updateBestOf({ client: host.client, length })).toThrow(invalid)
+        }
+        expect(bestOfEvents(id)).toEqual([])
+
+        // Alongside another change, it is only that change
+        lobbyService.updateBestOf({ client: host.client, length: 3, title: 'Final' })
+        expect(bestOfEvents(id)).toEqual([
+          { type: 'bestOfUpdated', bestOf: expect.objectContaining({ title: 'Final', length: 3 }) },
+        ])
+      })
+    })
+
+    describe('with no set length', () => {
+      test('it starts without a length, and its results never end it', async () => {
+        const id = await createTeamLobby()
+        fakeNydus.publish.mockClear()
+
+        startBestOf([[H], [J]], { length: null })
+
+        expect(bestOfEvents(id)).toEqual([
+          {
+            type: 'bestOfStarted',
+            bestOf: { id: expect.any(String), sides: [[H], [J]], games: [] },
+          },
+        ])
+        for (let i = 0; i < 4; i++) {
+          await playGame(id, H)
+        }
+        expect(runningBestOf(id).outcome).toBeUndefined()
+        expect(bestOfEvents(id).map(event => event.type)).not.toContain('bestOfEnded')
+
+        await launchGame(id)
+        expect(lastLoadRequest().bestOf).toEqual({
+          gameNumber: 5,
+          sides: [
+            { players: [H], score: 4 },
+            { players: [J], score: 0 },
+          ],
+        })
+      })
+
+      test('it is refused played to its full length', async () => {
+        const id = await createTeamLobby()
+        const invalid = codeError(LobbyServiceErrorCode.InvalidBestOf)
+
+        expect(() => startBestOf([[H], [J]], { length: null, playAll: true })).toThrow(invalid)
+        expect(lobbyService.bestOfs.get(id) ?? []).toEqual([])
+
+        startBestOf([[H], [J]], { length: 3 })
+        expect(() =>
+          lobbyService.updateBestOf({ client: host.client, length: null, playAll: true }),
+        ).toThrow(invalid)
+        lobbyService.updateBestOf({ client: host.client, length: null })
+        expect(() => lobbyService.updateBestOf({ client: host.client, playAll: true })).toThrow(
+          invalid,
+        )
+        expect(() => lobbyService.updateBestOf({ client: host.client, length: null })).toThrow(
+          invalid,
+        )
+        expect(runningBestOf(id)).not.toHaveProperty('length')
+        expect(runningBestOf(id)).not.toHaveProperty('playAll')
+      })
+
+      test('taking the length away keeps it running and stops it playing every game', async () => {
+        const id = await createTeamLobby()
+        startBestOf([[H], [J]], { length: 3, playAll: true })
+        await playGame(id, H)
+        await playGame(id, H)
+        fakeNydus.publish.mockClear()
+
+        const updated = lobbyService.updateBestOf({ client: host.client, length: null })
+
+        expect(updated).not.toHaveProperty('length')
+        expect(updated).not.toHaveProperty('playAll')
+        expect(updated).not.toHaveProperty('outcome')
+        expect(bestOfEvents(id)).toEqual([
+          {
+            type: 'bestOfCorrected',
+            bestOf: updated,
+            correction: { kind: 'format', length: null, playAll: false },
+          },
+        ])
+      })
+
+      test('giving it a length its results already decide ends it at once', async () => {
+        const id = await createTeamLobby()
+        startBestOf([[H], [J]], { length: null })
+        await playGame(id, J)
+        await playGame(id, J)
+        fakeNydus.publish.mockClear()
+
+        const updated = lobbyService.updateBestOf({ client: host.client, length: 3 })
+
+        expect(updated).toEqual(
+          expect.objectContaining({ length: 3, outcome: { kind: 'won', winner: 1 } }),
+        )
+        expect(bestOfEvents(id)).toEqual([
+          {
+            type: 'bestOfCorrected',
+            bestOf: updated,
+            correction: { kind: 'format', length: 3, playAll: false },
+          },
+          { type: 'bestOfEnded', bestOf: updated },
+        ])
+      })
+
+      test('giving it a length its results do not decide keeps it running', async () => {
+        const id = await createTeamLobby()
+        startBestOf([[H], [J]], { length: null })
+        await playGame(id, J)
+
+        lobbyService.updateBestOf({ client: host.client, length: 5, playAll: true })
+
+        expect(runningBestOf(id)).toEqual(expect.objectContaining({ length: 5, playAll: true }))
+        expect(runningBestOf(id).outcome).toBeUndefined()
+      })
+
+      test('ending it gives it to the side ahead', async () => {
+        const id = await createTeamLobby()
+        startBestOf([[H], [J]], { length: null })
+        await playGame(id, H)
+        await playGame(id, J)
+        await playGame(id, H)
+        fakeNydus.publish.mockClear()
+
+        lobbyService.endBestOf({ client: host.client })
+
+        expect(bestOfEvents(id)).toEqual([
+          {
+            type: 'bestOfEnded',
+            bestOf: expect.objectContaining({ outcome: { kind: 'won', winner: 0 } }),
+          },
+        ])
+      })
+
+      test('ending it level draws it, and ending it with no win leaves it unfinished', async () => {
+        const id = await createTeamLobby()
+        startBestOf([[H], [J]], { length: null })
+        await playGame(id, H)
+        await playGame(id, J)
+        lobbyService.endBestOf({ client: host.client })
+        expect(runningBestOf(id).outcome).toEqual({ kind: 'drawn' })
+
+        startBestOf([[H], [J]], { length: null })
+        await playGame(id)
+        lobbyService.endBestOf({ client: host.client })
+        expect(runningBestOf(id).outcome).toEqual({ kind: 'unfinished' })
+      })
+
+      test('ending it does not count a game still waiting for its result', async () => {
+        const id = await createTeamLobby()
+        startBestOf([[H], [J]], { length: null })
+        await playGame(id, H)
+        await playGame(id, J)
+        const pending = await launchGame(id)
+        await endGame(pending)
+        fakeNydus.publish.mockClear()
+
+        lobbyService.endBestOf({ client: host.client })
+
+        expect(runningBestOf(id).outcome).toEqual({ kind: 'drawn' })
+        expect(runningBestOf(id).games.at(-1)).toEqual({
+          gameId: pending,
+          players: [[H], [J]],
+          status: 'notCounted',
+        })
+
+        // Its result settling later changes nothing
+        fakeNydus.publish.mockClear()
+        await settle(pending, [
+          [H, 'win'],
+          [J, 'loss'],
+        ])
+        expect(bestOfEvents(id)).toEqual([])
+        expect(runningBestOf(id).outcome).toEqual({ kind: 'drawn' })
+      })
+
+      test('a series with a length still ends unfinished, whoever is ahead', async () => {
+        const id = await createTeamLobby()
+        startBestOf([[H], [J]], { length: 5 })
+        await playGame(id, H)
+
+        lobbyService.endBestOf({ client: host.client })
+
+        expect(runningBestOf(id).outcome).toEqual({ kind: 'unfinished' })
+      })
+    })
+
+    describe('corrections', () => {
+      const won = (winner: 0 | 1) => ({ status: 'won', winner }) as const
+
+      function setResult(gameId: string, result: BestOfHostResult) {
+        return lobbyService.setBestOfGameResult({ client: host.client, gameId, result })
+      }
+
+      function addResult(winner: 0 | 1) {
+        return lobbyService.addBestOfResult({ client: host.client, winner })
+      }
+
+      function removeResult(resultId: string) {
+        return lobbyService.removeBestOfResult({ client: host.client, resultId })
+      }
+
+      /** The id of the hand-added result at `index` of the lobby's latest series. */
+      function addedResultId(id: SbLobbyId, index: number): string {
+        const entry = runningBestOf(id).games[index]
+        if (!('resultId' in entry)) {
+          throw new Error(`entry ${index} isn't a hand-added result`)
+        }
+        return entry.resultId
+      }
+
+      test("a pending game's result can be set, and a result that settles later is ignored", async () => {
+        const id = await createTeamLobby()
+        startBestOf()
+        const first = await launchGame(id)
+        await endGame(first)
+        fakeNydus.publish.mockClear()
+
+        const corrected = setResult(first, won(1))
+
+        const expected = {
+          gameId: first,
+          players: PLAYED,
+          status: 'won',
+          winner: 1,
+          setByHost: true,
+        }
+        expect(corrected.games).toEqual([expected])
+        expect(bestOfEvents(id)).toEqual([
+          {
+            type: 'bestOfCorrected',
+            bestOf: corrected,
+            correction: { kind: 'gameResult', gameId: first, result: won(1) },
+          },
+        ])
+        expect(lobbyService.bestOfLaunchSides.has(first)).toBe(false)
+
+        fakeNydus.publish.mockClear()
+        await settle(first, [
+          [H, 'win'],
+          [J, 'loss'],
+        ])
+        expect(bestOfEvents(id)).toEqual([])
+        expect(runningBestOf(id).games).toEqual([expected])
+
+        await launchGame(id)
+        expect(lastLoadRequest().bestOf).toMatchObject({
+          gameNumber: 2,
+          sides: [{ score: 0 }, { score: 1 }],
+        })
+      })
+
+      test("a settled game's result can be changed, but not to the one it counts as", async () => {
+        const id = await createTeamLobby()
+        startBestOf([[H], [J]], { length: 5 })
+        const first = await playGame(id, H)
+        const second = await playGame(id)
+
+        setResult(first, won(1))
+        setResult(second, won(1))
+        expect(runningBestOf(id).games).toEqual([
+          { gameId: first, players: PLAYED, status: 'won', winner: 1, setByHost: true },
+          { gameId: second, players: PLAYED, status: 'won', winner: 1, setByHost: true },
+        ])
+        setResult(first, { status: 'notCounted' })
+        expect(runningBestOf(id).games[0]).toEqual({
+          gameId: first,
+          players: PLAYED,
+          status: 'notCounted',
+        })
+
+        const invalid = codeError(LobbyServiceErrorCode.InvalidBestOf)
+        expect(() => setResult(first, { status: 'notCounted' })).toThrow(invalid)
+        expect(() => setResult(second, won(1))).toThrow(invalid)
+        expect(() => setResult('another-lobbys-game', won(0))).toThrow(
+          codeError(LobbyServiceErrorCode.BestOfResultNotFound),
+        )
+
+        await launchGame(id)
+        expect(lastLoadRequest().bestOf).toMatchObject({
+          gameNumber: 2,
+          sides: [{ score: 0 }, { score: 1 }],
+        })
+      })
+
+      test('a result added by hand counts as a game played, and can be removed', async () => {
+        const id = await createTeamLobby()
+        startBestOf([[H], [J]], { length: 5 })
+        fakeNydus.publish.mockClear()
+
+        const corrected = addResult(0)
+
+        expect(corrected.games).toEqual([
+          { resultId: expect.any(String), status: 'won', winner: 0 },
+        ])
+        expect(bestOfEvents(id)).toEqual([
+          {
+            type: 'bestOfCorrected',
+            bestOf: corrected,
+            correction: { kind: 'resultAdded', winner: 0 },
+          },
+        ])
+
+        // A 1-0 head start makes the first game played game 2
+        const first = await playGame(id, J)
+        expect(loadGameRequests[0].bestOf).toMatchObject({
+          gameNumber: 2,
+          sides: [{ score: 1 }, { score: 0 }],
+        })
+        addResult(1)
+        const ids = [addedResultId(id, 0), addedResultId(id, 2)]
+        expect(new Set(ids).size).toBe(2)
+
+        fakeNydus.publish.mockClear()
+        const removed = removeResult(ids[0])
+        expect(removed.games).toEqual([
+          { gameId: first, players: PLAYED, status: 'won', winner: 1 },
+          { resultId: ids[1], status: 'won', winner: 1 },
+        ])
+        expect(bestOfEvents(id)).toEqual([
+          {
+            type: 'bestOfCorrected',
+            bestOf: removed,
+            correction: { kind: 'resultRemoved', winner: 0 },
+          },
+        ])
+
+        const notFound = codeError(LobbyServiceErrorCode.BestOfResultNotFound)
+        expect(() => removeResult(ids[0])).toThrow(notFound)
+        // A game isn't a hand-added result, nor the other way around
+        expect(() => removeResult(first)).toThrow(notFound)
+        expect(() => setResult(ids[1], won(0))).toThrow(notFound)
+      })
+
+      test('a correction that decides the series ends it after announcing the correction', async () => {
+        const id = await createTeamLobby()
+        startBestOf()
+        await playGame(id, H)
+        fakeNydus.publish.mockClear()
+
+        const corrected = addResult(0)
+
+        expect(corrected.outcome).toEqual({ kind: 'won', winner: 0 })
+        expect(bestOfEvents(id)).toEqual([
+          {
+            type: 'bestOfCorrected',
+            bestOf: corrected,
+            correction: { kind: 'resultAdded', winner: 0 },
+          },
+          { type: 'bestOfEnded', bestOf: corrected },
+        ])
+        await launchGame(id)
+        expect(lastLoadRequest()).not.toHaveProperty('bestOf')
+      })
+
+      test('a correction that decides the series stops counting its pending game', async () => {
+        const id = await createTeamLobby()
+        startBestOf([[H], [J]], { length: 3 })
+        await playGame(id, H)
+        await playGame(id, J)
+        const third = await launchGame(id)
+        await endGame(third)
+        fakeNydus.publish.mockClear()
+
+        const corrected = addResult(0)
+
+        expect(corrected.outcome).toEqual({ kind: 'won', winner: 0 })
+        expect(corrected.games[2]).toEqual({ gameId: third, players: PLAYED, status: 'notCounted' })
+        expect(lobbyService.bestOfLaunchSides.has(third)).toBe(false)
+        expect(bestOfEvents(id)).toEqual([
+          {
+            type: 'bestOfCorrected',
+            bestOf: corrected,
+            correction: { kind: 'resultAdded', winner: 0 },
+          },
+          { type: 'bestOfEnded', bestOf: corrected },
+        ])
+
+        // Its results settling afterwards leave the series as it ended
+        fakeNydus.publish.mockClear()
+        await settle(third, [
+          [H, 'loss'],
+          [J, 'win'],
+        ])
+        expect(lobbyPublishes(id).map(data => data.type)).toEqual(['seriesGameUpdated'])
+        expect(lobbyService.bestOfs.get(id)).toEqual([corrected])
+
+        // Nor does starting another series change it
+        fakeNydus.publish.mockClear()
+        startBestOf()
+        expect(bestOfEvents(id).map(event => event.type)).toEqual(['bestOfStarted'])
+        expect(lobbyService.bestOfs.get(id)![0]).toEqual(corrected)
+      })
+
+      test('a format change that decides the series stops counting its pending game', async () => {
+        const id = await createTeamLobby()
+        startBestOf([[H], [J]], { length: 5 })
+        await playGame(id, H)
+        await playGame(id, H)
+        const third = await launchGame(id)
+        await endGame(third)
+        fakeNydus.publish.mockClear()
+
+        const updated = lobbyService.updateBestOf({ client: host.client, length: 3 })
+
+        expect(updated.outcome).toEqual({ kind: 'won', winner: 0 })
+        expect(updated.games[2]).toEqual({ gameId: third, players: PLAYED, status: 'notCounted' })
+        expect(lobbyService.bestOfLaunchSides.has(third)).toBe(false)
+        expect(bestOfEvents(id)).toEqual([
+          {
+            type: 'bestOfCorrected',
+            bestOf: updated,
+            correction: { kind: 'format', length: 3, playAll: false },
+          },
+          { type: 'bestOfEnded', bestOf: updated },
+        ])
+
+        fakeNydus.publish.mockClear()
+        await settle(third, [
+          [H, 'loss'],
+          [J, 'win'],
+        ])
+        expect(lobbyPublishes(id).map(data => data.type)).toEqual(['seriesGameUpdated'])
+        expect(lobbyService.bestOfs.get(id)).toEqual([updated])
+      })
+
+      test('starting another series leaves the one before as it ended', async () => {
+        const id = await createTeamLobby()
+        startBestOf([[H], [J]], { length: 1 })
+        await playGame(id, H)
+        const previous = lobbyService.bestOfs.get(id)![0]
+        fakeNydus.publish.mockClear()
+
+        startBestOf()
+
+        expect(bestOfEvents(id).map(event => event.type)).toEqual(['bestOfStarted'])
+        expect(lobbyService.bestOfs.get(id)![0]).toBe(previous)
+      })
+
+      test('only a running series can be corrected', async () => {
+        const id = await createTeamLobby()
+        const noneRunning = codeError(LobbyServiceErrorCode.NoBestOfRunning)
+        expect(() => addResult(0)).toThrow(noneRunning)
+        expect(() => setResult('game-1', won(0))).toThrow(noneRunning)
+        expect(() => removeResult('result-1')).toThrow(noneRunning)
+
+        startBestOf([[H], [J]], { length: 3 })
+        addResult(0)
+        const resultId = addedResultId(id, 0)
+        const first = await playGame(id, H)
+        const decided = lobbyService.bestOfs.get(id)![0]
+        expect(decided.outcome).toEqual({ kind: 'won', winner: 0 })
+        fakeNydus.publish.mockClear()
+
+        // Once its results decided it
+        expect(() => setResult(first, won(1))).toThrow(noneRunning)
+        expect(() => addResult(1)).toThrow(noneRunning)
+        expect(() => removeResult(resultId)).toThrow(noneRunning)
+        expect(bestOfEvents(id)).toEqual([])
+        expect(lobbyService.bestOfs.get(id)![0]).toBe(decided)
+
+        // Once the host ended it
+        startBestOf([[H], [J]], { length: null })
+        await playGame(id, J)
+        lobbyService.endBestOf({ client: host.client })
+        expect(() => addResult(0)).toThrow(noneRunning)
+        expect(runningBestOf(id).outcome).toEqual({ kind: 'won', winner: 1 })
+
+        // A game of an earlier series isn't one of the running series' games
+        startBestOf()
+        expect(() => setResult(first, won(0))).toThrow(
+          codeError(LobbyServiceErrorCode.BestOfResultNotFound),
+        )
+        addResult(0)
+        expect(lobbyService.bestOfs.get(id)![0]).toBe(decided)
+        expect(runningBestOf(id).games).toHaveLength(1)
+      })
+
+      test('adding results is refused once the score holds as many wins as a series can', async () => {
+        const id = await createTeamLobby()
+        // Only a series with no set length runs long enough to hold that many
+        startBestOf([[H], [J]], { length: null })
+        for (let i = 0; i < BEST_OF_MAX_LENGTH; i++) {
+          addResult(i % 2 === 0 ? 0 : 1)
+        }
+
+        expect(() => addResult(1)).toThrow(codeError(LobbyServiceErrorCode.InvalidBestOf))
+        expect(runningBestOf(id).games).toHaveLength(BEST_OF_MAX_LENGTH)
+        expect(runningBestOf(id).outcome).toBeUndefined()
+      })
+
+      test('the next game launched carries the corrected score, game number and format', async () => {
+        const id = await createTeamLobby()
+        startBestOf([[H], [J]], { length: 4, playAll: true })
+        const first = await playGame(id, H)
+        addResult(1)
+        addResult(1)
+        setResult(first, { status: 'notCounted' })
+
+        await launchGame(id)
+
+        expect(lastLoadRequest().bestOf).toEqual({
+          length: 4,
+          playAll: true,
+          gameNumber: 3,
+          sides: [
+            { players: [H], score: 0 },
+            { players: [J], score: 2 },
+          ],
+        })
+      })
     })
   })
 })

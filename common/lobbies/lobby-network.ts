@@ -9,6 +9,16 @@ import { RolledOutcome, RolledOutcomeRequest } from '../rolled-outcomes'
 import { SbUser } from '../users/sb-user'
 import { SbUserId } from '../users/sb-user-id'
 import { BenchedUser, Lobby, LobbyState, LobbyVisibility } from './index'
+import {
+  BestOfDisplayName,
+  BestOfDisplayNameChange,
+  BestOfHostResult,
+  BestOfSideIndex,
+  LobbyBestOfJson,
+  LobbyBestOfOverlayJson,
+  LobbyBestOfSideNames,
+  LobbyBestOfSides,
+} from './lobby-best-of'
 import { SbLobbyId } from './sb-lobby-id'
 import { SlotJson, SlotType } from './slot'
 
@@ -49,11 +59,57 @@ export enum LobbyServiceErrorCode {
   AlreadyInSlot = 'AlreadyInSlot',
   AlreadyStarted = 'AlreadyStarted',
   Banned = 'Banned',
+  /** A best-of series was started while another one is still running. */
+  BestOfAlreadyRunning = 'BestOfAlreadyRunning',
+  /** A best-of series' uploaded logo failed the image safety check. */
+  BestOfLogoInappropriate = 'BestOfLogoInappropriate',
+  /**
+   * A best-of series' uploaded logo isn't a PNG, WebP or SVG image that can be read. An SVG has to
+   * be uncompressed UTF-8 text.
+   */
+  BestOfLogoInvalidFormat = 'BestOfLogoInvalidFormat',
+  /**
+   * A best-of series' uploaded PNG or WebP logo is more than `BEST_OF_LOGO_MAX_DIMENSION` pixels on
+   * its longest side, or an SVG logo declares a size too large to draw.
+   */
+  BestOfLogoTooLarge = 'BestOfLogoTooLarge',
+  /**
+   * A best-of series' uploaded SVG logo uses something that is refused for safety: embedded or
+   * linked images, references to anything outside the file, inline `data:` documents, entity or
+   * attribute-list declarations, character references, CSS escapes or imports, stylesheet links,
+   * or a declared text encoding other than UTF-8.
+   */
+  BestOfLogoUnsupportedSvg = 'BestOfLogoUnsupportedSvg',
+  /**
+   * A correction named a game or hand-added result that isn't one of the lobby's running best-of
+   * series.
+   */
+  BestOfResultNotFound = 'BestOfResultNotFound',
+  /**
+   * A game was started while a game of the running best-of series has no settled result yet (nor
+   * one the host set).
+   */
+  BestOfGamePending = 'BestOfGamePending',
+  /**
+   * A game was started while the seats aren't arranged for a game between the running best-of
+   * series' two sides: a side has nobody in a player seat, someone in a player seat is on neither
+   * side, or a team holds players of both sides (see `checkBestOfRoster`). Its response body is a
+   * `BestOfRosterMismatchErrorBody`.
+   */
+  BestOfRosterMismatch = 'BestOfRosterMismatch',
   ChatRestricted = 'ChatRestricted',
   ComputerInObserverSlot = 'ComputerInObserverSlot',
   CountingDown = 'CountingDown',
   ForcedRace = 'ForcedRace',
   GameInProgress = 'GameInProgress',
+  /**
+   * A best-of series' length, title, sides, side names, display names or caster overlay lines
+   * aren't ones it can be played with (its text is checked by `getBestOfTextProblem`), it would be
+   * played to its full length without a set length, a change to it changes nothing (a game set to
+   * the result it already counts as among them), or a hand-added result would take its score to
+   * `BEST_OF_MAX_LENGTH` wins or more.
+   */
+  InvalidBestOf = 'InvalidBestOf',
   InvalidGameSubType = 'InvalidGameSubType',
   InvalidGameType = 'InvalidGameType',
   InvalidMap = 'InvalidMap',
@@ -65,6 +121,8 @@ export enum LobbyServiceErrorCode {
   LobbyFull = 'LobbyFull',
   MapNotDownloaded = 'MapNotDownloaded',
   NoActiveClient = 'NoActiveClient',
+  /** A best-of series action needs one to be running, and none is. */
+  NoBestOfRunning = 'NoBestOfRunning',
   NoLobby = 'NoLobby',
   NotCountingDown = 'NotCountingDown',
   NotEnoughSides = 'NotEnoughSides',
@@ -238,6 +296,184 @@ export interface StartLobbyCountdownRequest extends LobbyClientRequest {
   force?: boolean
 }
 
+/**
+ * The request by the host to start a best-of series. Takes a lobby that has none running, and every
+ * member of either side has to be in the lobby (seated, observing, or on the bench).
+ *
+ * Sent as `multipart/form-data`: this object as JSON in the `series` field, and optionally a logo
+ * file in the `logo` field. Without a logo file and without `deleteLogo`, the series gets the logo
+ * the host last used. Whatever lines and logo the series starts with become the ones the host's next
+ * series starts with.
+ */
+export interface StartLobbyBestOfRequest extends LobbyClientRequest {
+  /**
+   * A whole number of games from 1 to `BEST_OF_MAX_LENGTH`, odd or even, or `null` for a series with
+   * no set length, which runs until the host ends it.
+   */
+  length: number | null
+  /**
+   * When set, the series is played to its full length: it ends only once `length` games have
+   * counted, not as soon as a side has won a majority of them. Refused for a series with no set
+   * length.
+   */
+  playAll?: boolean
+  /**
+   * Trimmed, at most `BEST_OF_TITLE_MAX_LENGTH` characters. An empty title is no title. Like every
+   * text field of a series, refused for what `getBestOfTextProblem` refuses.
+   */
+  title?: string
+  /** Two sides of 1 to `BEST_OF_MAX_SIDE_SIZE` people each, nobody on both. */
+  sides: LobbyBestOfSides
+  /**
+   * The sides' names, in side order. Each is trimmed and at most `BEST_OF_SIDE_NAME_MAX_LENGTH`
+   * characters; `null` or empty means the side has no name. Absent means neither has one.
+   */
+  sideNames?: LobbyBestOfSideNames
+  /**
+   * Display names for people on the sides, each trimmed and at most
+   * `BEST_OF_DISPLAY_NAME_MAX_LENGTH` characters, and given only for someone on a side, once each.
+   * Someone not listed has no display name. Every name given becomes the one the host is remembered
+   * to give that person, and an entry with a `null` or empty name forgets the remembered one.
+   */
+  displayNames?: BestOfDisplayNameChange[]
+  /**
+   * The caster overlay's first text line. Trimmed, at most `BEST_OF_OVERLAY_LINE_MAX_LENGTH`
+   * characters; absent or empty means no first line.
+   */
+  line1?: string
+  /** The caster overlay's second text line, with the same rules as `line1`. */
+  line2?: string
+  /** Starts the series without a logo and forgets the host's last one. Not allowed with a file. */
+  deleteLogo?: boolean
+}
+
+/**
+ * The request by the host to change the running best-of series. Absent fields are left as they are,
+ * and at least one change (a field or a logo file) has to be given; a `length` or `playAll` equal to
+ * the series' own is no change.
+ *
+ * Sent as `multipart/form-data`: this object as JSON in the `changes` field, and optionally a new
+ * logo file in the `logo` field. The lines and logo the series has afterwards become the ones the
+ * host's next series starts with.
+ */
+export interface UpdateLobbyBestOfRequest extends LobbyClientRequest {
+  /**
+   * The new length, with the same rules as when starting one: `null` takes the series' set length
+   * away, which also stops it being played to its full length. A length the results already decide
+   * ends the series at once; taking the length away never does.
+   */
+  length?: number | null
+  /**
+   * Whether the series is played to its full length, as when starting one. Turning it off can end
+   * the series at once, when a side already has a majority. Refused when the series has no set
+   * length after this change.
+   */
+  playAll?: boolean
+  /** The new title; `null` or an empty title clears it. */
+  title?: string | null
+  /**
+   * The new sides, validated the same way as when starting one, except that people already on
+   * either side don't have to still be in the lobby. Games already won stay with the side index.
+   * Someone taken off both sides loses their display name.
+   */
+  sides?: LobbyBestOfSides
+  /**
+   * The sides' new names, in side order, with the same rules as when starting one: `null` or empty
+   * clears a side's name. Both are given whenever either changes.
+   */
+  sideNames?: LobbyBestOfSideNames
+  /**
+   * Changes to display names, with the same rules as when starting one, checked against the sides
+   * as they are after this change. An entry with a name sets or replaces that person's display name
+   * and an entry with a `null` or empty name clears it; people not listed keep theirs. Each entry is
+   * remembered or forgotten as when starting one.
+   */
+  displayNames?: BestOfDisplayNameChange[]
+  /**
+   * The caster overlay's new first text line, trimmed, at most `BEST_OF_OVERLAY_LINE_MAX_LENGTH`
+   * characters; `null` or an empty line clears it.
+   */
+  line1?: string | null
+  /** The caster overlay's new second text line, with the same rules as `line1`. */
+  line2?: string | null
+  /** Removes the series' logo and forgets the host's last one. Not allowed with a file. */
+  deleteLogo?: boolean
+}
+
+/**
+ * The caster overlay a host's next best-of series starts with: the lines and logo their last one
+ * was started or saved with. Empty for someone who has never started one.
+ */
+export type GetRememberedBestOfOverlayResponse = LobbyBestOfOverlayJson
+
+/**
+ * The display names the requesting host last gave each of the asked-for people in a best-of series
+ * they started or changed, for prefilling the series page. People the host has given none to, or
+ * whose display name the host cleared, are left out.
+ */
+export interface GetRememberedBestOfDisplayNamesResponse {
+  displayNames: BestOfDisplayName[]
+}
+
+/**
+ * The body of a request by the host to end the running best-of series before its results decide
+ * it. Its games with no settled result are no longer counted, and it gets the outcome
+ * `getBestOfEndedOutcome` gives.
+ */
+export type EndLobbyBestOfRequest = LobbyClientRequest
+
+/**
+ * The body of a request by the host to set the result of a game of the lobby's running best-of
+ * series, whether the game's own results have settled or not. Results that settle for the game
+ * later change nothing. Setting a game to the result it already counts as is refused.
+ *
+ * Sent as JSON. Answered with a `LobbyBestOfCorrectionResponse`.
+ */
+export interface SetLobbyBestOfGameResultRequest extends LobbyClientRequest {
+  gameId: string
+  result: BestOfHostResult
+}
+
+/**
+ * The body of a request by the host to add a win for a side to the lobby's running best-of series,
+ * with no game behind it. Refused once the series' score adds up to `BEST_OF_MAX_LENGTH` wins.
+ *
+ * Answered with a `LobbyBestOfCorrectionResponse`.
+ */
+export interface AddLobbyBestOfResultRequest extends LobbyClientRequest {
+  winner: BestOfSideIndex
+}
+
+/**
+ * The body of a request by the host to remove a result they added by hand from the lobby's running
+ * best-of series.
+ *
+ * Answered with a `LobbyBestOfCorrectionResponse`.
+ */
+export interface RemoveLobbyBestOfResultRequest extends LobbyClientRequest {
+  resultId: string
+}
+
+/** The response to a correction of a best-of series' results: the series after it. */
+export interface LobbyBestOfCorrectionResponse {
+  bestOf: LobbyBestOfJson
+}
+
+/**
+ * The response body of a game start refused because the seats aren't arranged for a game between
+ * the running best-of series' sides: what `checkBestOfRoster` found, for the client to describe in
+ * its own words. Only facts travel, never a side's name.
+ */
+export interface BestOfRosterMismatchErrorBody {
+  code: LobbyServiceErrorCode.BestOfRosterMismatch
+  /** The sides none of whose members sit in a player seat, in side order. */
+  unseatedSides: BestOfSideIndex[]
+  /** The people seated as players who are on neither side, in seat order. */
+  extra: SbUserId[]
+  /** Whether a team of several holds players of both sides. */
+  mixedTeams: boolean
+}
+
 /** The body of a request that acts on a single slot of a lobby. */
 export interface LobbySlotRequest extends LobbyClientRequest {
   slotId: string
@@ -376,6 +612,10 @@ export type LobbyEvent =
   | LobbyReadyChangeEvent
   | LobbyMapStatusChangeEvent
   | LobbyTeamsShuffledEvent
+  | LobbyBestOfStartedEvent
+  | LobbyBestOfUpdatedEvent
+  | LobbyBestOfCorrectedEvent
+  | LobbyBestOfEndedEvent
 
 /**
  * A slot as shown to a lobby's previewers: its occupancy and just enough about the occupant to
@@ -596,6 +836,8 @@ export interface LobbyInitEvent {
   mapStatuses: LobbyMemberMapStatusJson[]
   /** The games the lobby has played so far, oldest first. */
   series: LobbySeriesGameJson[]
+  /** The best-of series the lobby has played, oldest first. Only the last one can be running. */
+  bestOfs: LobbyBestOfJson[]
 }
 
 export interface LobbyDiffEvent {
@@ -707,6 +949,61 @@ export interface LobbySeriesGameUpdatedEvent {
   type: 'seriesGameUpdated'
   gameId: string
   result: LobbySeriesGameResultJson
+}
+
+/** The host started a best-of series, which is now the lobby's running one. */
+export interface LobbyBestOfStartedEvent {
+  type: 'bestOfStarted'
+  bestOf: LobbyBestOfJson
+}
+
+/**
+ * The running best-of series changed without the host correcting it and without ending: the host
+ * edited its title, sides, names or caster overlay, one of its games launched (published after the
+ * {@link LobbyGameStartedEvent}), or one of its games settled (published after the
+ * {@link LobbySeriesGameUpdatedEvent}) without deciding it. Carries the whole series, which never
+ * has an `outcome`, to replace the one with the same `id`.
+ */
+export interface LobbyBestOfUpdatedEvent {
+  type: 'bestOfUpdated'
+  bestOf: LobbyBestOfJson
+}
+
+/** A correction the host made to a best-of series' results or format. */
+export type LobbyBestOfCorrection =
+  /** The host set the result of one of its games. */
+  | { kind: 'gameResult'; gameId: string; result: BestOfHostResult }
+  /** The host added a win for `winner` with no game behind it. */
+  | { kind: 'resultAdded'; winner: BestOfSideIndex }
+  /** The host removed a win for `winner` they had added by hand. */
+  | { kind: 'resultRemoved'; winner: BestOfSideIndex }
+  /**
+   * The host changed the series' length or whether it is played to its full length. `length` is
+   * `null` when the series now has no set length, and `playAll` is then always false.
+   */
+  | { kind: 'format'; length: number | null; playAll: boolean }
+
+/**
+ * The host corrected the results or format of the running best-of series. Carries the whole series
+ * as it is afterwards, outcome included, to replace the one with the same `id`. When the correction
+ * decides the series, a {@link LobbyBestOfEndedEvent} follows.
+ */
+export interface LobbyBestOfCorrectedEvent {
+  type: 'bestOfCorrected'
+  bestOf: LobbyBestOfJson
+  correction: LobbyBestOfCorrection
+}
+
+/**
+ * The running best-of series ended: its results decided it (published after the
+ * {@link LobbySeriesGameUpdatedEvent} of the deciding game, or after the
+ * {@link LobbyBestOfCorrectedEvent} of the deciding correction), or the host ended it early. Its
+ * games still waiting for their results no longer count, and nothing about the series changes after
+ * this. Carries the whole series with its `outcome` set, to replace the one with the same `id`.
+ */
+export interface LobbyBestOfEndedEvent {
+  type: 'bestOfEnded'
+  bestOf: LobbyBestOfJson
 }
 
 /**

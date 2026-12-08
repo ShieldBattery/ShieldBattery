@@ -7,9 +7,16 @@ import { extendableDeadline } from '../../../common/async/extendable-deadline'
 import { timeoutPromise } from '../../../common/async/timeout-promise'
 import { GameServerRegionId } from '../../../common/game-server-regions'
 import { GameConfig, GameSource } from '../../../common/games/configuration'
-import { GamePlayerRank, GameSetup, PlayerInfo } from '../../../common/games/game-launch-config'
+import {
+  GamePlayerRank,
+  GameSetup,
+  PlayerInfo,
+  SeriesOverlay,
+} from '../../../common/games/game-launch-config'
 import { GameLoaderEvent } from '../../../common/games/game-loader-network'
 import { GameType } from '../../../common/games/game-type'
+import { BestOfLaunchInfo } from '../../../common/lobbies/lobby-best-of'
+import { SlotType } from '../../../common/lobbies/slot'
 import { MapInfo, SbMapId, toMapInfoJson } from '../../../common/maps'
 import { BwTurnRate, BwUserLatency } from '../../../common/network'
 import { urlPath } from '../../../common/urls'
@@ -412,6 +419,11 @@ export interface GameLoadRequest {
    * matchmaking games.
    */
   ranks?: GamePlayerRank[]
+  /**
+   * Where the best-of series the game is part of stood when the game launched. Only provided for
+   * lobby games played as part of one.
+   */
+  bestOf?: BestOfLaunchInfo
   /** An `AbortSignal` that can be used to cancel the loading process midway through. */
   signal?: AbortSignal
 }
@@ -420,12 +432,43 @@ function gameUserPath(gameId: string, userId: SbUserId) {
   return urlPath`/gameLoader/${gameId}/${userId}`
 }
 
+/**
+ * Describes where a best-of series stands for the observer overlay, listing on each side, and
+ * giving display names for, only the members who are seated as human players in the game.
+ */
+function toSeriesOverlay(bestOf: BestOfLaunchInfo, playerInfos: PlayerInfo[]): SeriesOverlay {
+  const seated = new global.Set(
+    playerInfos.filter(p => p.type === SlotType.Human && p.userId).map(p => p.userId!),
+  )
+  const toSide = ({ name, score, players }: BestOfLaunchInfo['sides'][number]) => ({
+    ...(name !== undefined ? { caption: name } : {}),
+    score,
+    players: players.filter(id => seated.has(id)),
+  })
+  const displayNames = (bestOf.displayNames ?? [])
+    .filter(({ userId }) => seated.has(userId))
+    .map(({ userId, name }) => ({ userId, name }))
+  return {
+    ...(bestOf.title !== undefined ? { title: bestOf.title } : {}),
+    format:
+      bestOf.length === undefined
+        ? { kind: 'openEnded' }
+        : { kind: 'bestOf', length: bestOf.length, ...(bestOf.playAll ? { playAll: true } : {}) },
+    gameNumber: bestOf.gameNumber,
+    sides: [toSide(bestOf.sides[0]), toSide(bestOf.sides[1])],
+    ...(displayNames.length ? { displayNames } : {}),
+    ...(bestOf.lines?.length ? { lines: [...bestOf.lines] } : {}),
+    ...(bestOf.logoUrl !== undefined ? { logoUrl: bestOf.logoUrl } : {}),
+  }
+}
+
 /** Returns the `GameSetup` for a game without any user-specific data. */
 function getGeneralGameSetup({
   gameConfig,
   playerInfos,
   users,
   ranks,
+  bestOf,
   map,
   gameId,
   seed,
@@ -436,6 +479,7 @@ function getGeneralGameSetup({
   playerInfos: PlayerInfo[]
   users: SbUser[]
   ranks?: GamePlayerRank[]
+  bestOf?: BestOfLaunchInfo
   map: MapInfo
   gameId: string
   seed: number
@@ -474,6 +518,7 @@ function getGeneralGameSetup({
       slots: playerInfos,
       host,
       ...(host !== lobbyHost && lobbyHost.userId ? { creatorUserId: lobbyHost.userId } : {}),
+      ...(bestOf ? { seriesOverlay: toSeriesOverlay(bestOf, playerInfos) } : {}),
       users,
       seed,
       turnRate,
@@ -625,6 +670,7 @@ export class GameLoader {
     mapId,
     gameConfig,
     ranks,
+    bestOf,
     signal,
     onGameRegistered,
   }: GameLoadRequest): AsyncResult<GameLoadResult, GameLoaderError> {
@@ -659,6 +705,7 @@ export class GameLoader {
           resultCodes,
           playerInfos,
           ranks,
+          bestOf,
         }).onFailure(err => {
           this.maybeCancelLoadingFromSystem(gameId, err)
         })
@@ -1288,6 +1335,7 @@ export class GameLoader {
     resultCodes,
     playerInfos,
     ranks,
+    bestOf,
   }: {
     gameId: string
     mapId: SbMapId
@@ -1295,6 +1343,7 @@ export class GameLoader {
     resultCodes: Map<SbUserId, string>
     playerInfos: PlayerInfo[]
     ranks?: GamePlayerRank[]
+    bestOf?: BestOfLaunchInfo
   }): AsyncResult<void, GameLoaderError> {
     return Result.fromAsync(async () => {
       if (!this.loadingGames.has(gameId)) {
@@ -1440,6 +1489,7 @@ export class GameLoader {
         map,
         gameId,
         ranks,
+        bestOf,
         seed,
         turnRate: chosenTurnRate,
         userLatency: chosenUserLatency,

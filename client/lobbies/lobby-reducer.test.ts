@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { GameType } from '../../common/games/game-type'
 import { BenchedUser, Lobby } from '../../common/lobbies'
+import { LobbyBestOfJson, LobbyBestOfSides } from '../../common/lobbies/lobby-best-of'
 import {
   LobbyLaunchJson,
   LobbyMapStatus,
@@ -25,6 +26,7 @@ import {
   SettingsChangeMessage,
 } from './lobby-message-records'
 import lobbyReducerImport, { CurrentLobbyState, isInLobby } from './lobby-reducer'
+import { groupSessionGames } from './room/best-of-display'
 
 // `immerKeyedReducer` accepts any action with a string `type`. These tests only ever feed it lobby
 // actions, so narrow the parameter to those, both for the extra checking and so that action objects
@@ -142,6 +144,7 @@ function initAction(
     shuffleCount: number
     mapStatuses: LobbyMemberMapStatusJson[]
     series: LobbySeriesGameJson[]
+    bestOfs: LobbyBestOfJson[]
   }> = {},
   lobby: Lobby = LOBBY,
 ): LobbyActions {
@@ -155,8 +158,19 @@ function initAction(
       shuffleCount: extra.shuffleCount ?? 0,
       mapStatuses: extra.mapStatuses ?? [],
       series: extra.series ?? [],
+      bestOfs: extra.bestOfs ?? [],
     },
   }
+}
+
+/** Who played the games of the best-of fixtures. */
+const PLAYERS: LobbyBestOfSides = [[HOST_SLOT.userId!], [SLOT_A.userId!]]
+
+const BEST_OF: LobbyBestOfJson = {
+  id: '1',
+  length: 3,
+  sides: [[HOST_SLOT.userId!], [SLOT_A.userId!]],
+  games: [],
 }
 
 /** Seeds explicit ready marks, including one the host can retain from before their promotion. */
@@ -849,6 +863,7 @@ describe('client/lobbies/lobby-reducer', () => {
         shuffleCount: 0,
         mapStatuses: [],
         series: [],
+        bestOfs: [],
         runState: { gameId: 'game-2', inGameUsers: [HOST_SLOT.userId!], elapsedMs: 0 },
       },
     })
@@ -869,6 +884,7 @@ describe('client/lobbies/lobby-reducer', () => {
           shuffleCount: 0,
           mapStatuses: [],
           series: [],
+          bestOfs: [],
           launch,
         },
       })
@@ -1275,6 +1291,303 @@ describe('client/lobbies/lobby-reducer', () => {
 
     expect(state.readyUserIds).toEqual([])
     expect(state.series).toEqual([])
+  })
+
+  describe('best-of series', () => {
+    test('init seeds the series the lobby has played without announcing them', () => {
+      const ended: LobbyBestOfJson = { ...BEST_OF, outcome: { kind: 'unfinished' } }
+      const state = lobbyReducer(undefined, initAction({ bestOfs: [ended] }))
+
+      expect(state.bestOfs).toEqual([ended])
+      expect(
+        state.chat.some(
+          m =>
+            m.type === LobbyMessageType.LobbyBestOfStarted ||
+            m.type === LobbyMessageType.LobbyBestOfEnded,
+        ),
+      ).toBe(false)
+    })
+
+    test('a started series is added and announced with its id, title, length and sides', () => {
+      let state = lobbyReducer(undefined, initAction())
+
+      state = lobbyReducer(state, {
+        type: '@lobbies/updateBestOfStarted',
+        payload: { type: 'bestOfStarted', bestOf: { ...BEST_OF, title: 'Grand Final' } },
+      })
+
+      expect(state.bestOfs).toEqual([{ ...BEST_OF, title: 'Grand Final' }])
+      expect(state.chat.at(-1)).toMatchObject({
+        type: LobbyMessageType.LobbyBestOfStarted,
+        bestOfId: BEST_OF.id,
+        title: 'Grand Final',
+        length: 3,
+        sides: BEST_OF.sides,
+      })
+    })
+
+    test('a series ended with nothing played and the series after it both stay listed', () => {
+      const emptyEnded: LobbyBestOfJson = { ...BEST_OF, outcome: { kind: 'unfinished' } }
+      const second: LobbyBestOfJson = { ...BEST_OF, id: '2' }
+      const dispatch = (state: CurrentLobbyState, action: LobbyActions) =>
+        lobbyReducer(state, action)
+
+      let state = lobbyReducer(undefined, initAction())
+      state = dispatch(state, {
+        type: '@lobbies/updateBestOfStarted',
+        payload: { type: 'bestOfStarted', bestOf: BEST_OF },
+      })
+      state = dispatch(state, {
+        type: '@lobbies/updateBestOfEnded',
+        payload: { type: 'bestOfEnded', bestOf: emptyEnded },
+      })
+      state = dispatch(state, {
+        type: '@lobbies/updateBestOfStarted',
+        payload: { type: 'bestOfStarted', bestOf: second },
+      })
+      state = dispatch(state, {
+        type: '@lobbies/updateGameStarted',
+        payload: { runState: { gameId: 'game-1', inGameUsers: [], elapsedMs: 0 } },
+      })
+      state = dispatch(state, {
+        type: '@lobbies/updateRegroup',
+        payload: { type: 'regroup', game: { ...SERIES_GAME, gameId: 'game-1' } },
+      })
+      const played: LobbyBestOfJson = {
+        ...second,
+        games: [{ gameId: 'game-1', players: PLAYERS, status: 'won', winner: 0 }],
+      }
+      state = dispatch(state, {
+        type: '@lobbies/updateBestOfUpdated',
+        payload: { type: 'bestOfUpdated', bestOf: played },
+      })
+
+      expect(state.bestOfs).toEqual([emptyEnded, played])
+      expect(groupSessionGames(state.series, state.bestOfs).map(e => e.key)).toEqual([
+        'best-of-1',
+        'best-of-2',
+      ])
+    })
+
+    test('an updated series replaces the one with its id and says nothing', () => {
+      const earlier: LobbyBestOfJson = { ...BEST_OF, id: '0', outcome: { kind: 'unfinished' } }
+      let state = lobbyReducer(undefined, initAction({ bestOfs: [earlier, BEST_OF] }))
+      const chatLength = state.chat.length
+
+      const updated: LobbyBestOfJson = {
+        ...BEST_OF,
+        games: [{ gameId: 'game-1', players: PLAYERS, status: 'pending' }],
+      }
+      state = lobbyReducer(state, {
+        type: '@lobbies/updateBestOfUpdated',
+        payload: { type: 'bestOfUpdated', bestOf: updated },
+      })
+
+      expect(state.bestOfs).toEqual([earlier, updated])
+      expect(state.chat).toHaveLength(chatLength)
+    })
+
+    test('a series won by a side is replaced and announced with its final score', () => {
+      let state = lobbyReducer(undefined, initAction({ bestOfs: [BEST_OF] }))
+
+      const won: LobbyBestOfJson = {
+        ...BEST_OF,
+        games: [
+          { gameId: 'game-1', players: PLAYERS, status: 'won', winner: 1 },
+          { gameId: 'game-2', players: PLAYERS, status: 'noWinner' },
+          { gameId: 'game-3', players: PLAYERS, status: 'won', winner: 0 },
+          { gameId: 'game-4', players: PLAYERS, status: 'won', winner: 1 },
+        ],
+        outcome: { kind: 'won', winner: 1 },
+      }
+      state = lobbyReducer(state, {
+        type: '@lobbies/updateBestOfEnded',
+        payload: { type: 'bestOfEnded', bestOf: won },
+      })
+
+      expect(state.bestOfs).toEqual([won])
+      expect(state.chat.at(-1)).toMatchObject({
+        type: LobbyMessageType.LobbyBestOfEnded,
+        bestOfId: BEST_OF.id,
+        sides: BEST_OF.sides,
+        score: [1, 2],
+        outcome: { kind: 'won', winner: 1 },
+      })
+    })
+
+    test('a series the host ended early is announced with the score it stopped at', () => {
+      let state = lobbyReducer(undefined, initAction({ bestOfs: [BEST_OF] }))
+
+      state = lobbyReducer(state, {
+        type: '@lobbies/updateBestOfEnded',
+        payload: {
+          type: 'bestOfEnded',
+          bestOf: {
+            ...BEST_OF,
+            games: [
+              { gameId: 'game-1', players: PLAYERS, status: 'won', winner: 0 },
+              { gameId: 'game-2', players: PLAYERS, status: 'notCounted' },
+            ],
+            outcome: { kind: 'unfinished' },
+          },
+        },
+      })
+
+      expect(state.chat.at(-1)).toMatchObject({
+        type: LobbyMessageType.LobbyBestOfEnded,
+        score: [1, 0],
+        outcome: { kind: 'unfinished' },
+      })
+    })
+
+    test('a play-all series is announced as one', () => {
+      let state = lobbyReducer(undefined, initAction())
+
+      state = lobbyReducer(state, {
+        type: '@lobbies/updateBestOfStarted',
+        payload: { type: 'bestOfStarted', bestOf: { ...BEST_OF, length: 4, playAll: true } },
+      })
+
+      expect(state.chat.at(-1)).toMatchObject({
+        type: LobbyMessageType.LobbyBestOfStarted,
+        length: 4,
+        playAll: true,
+      })
+    })
+
+    test('a series with no set length is announced without one', () => {
+      let state = lobbyReducer(undefined, initAction())
+      const { length: _, ...openEnded } = BEST_OF
+
+      state = lobbyReducer(state, {
+        type: '@lobbies/updateBestOfStarted',
+        payload: { type: 'bestOfStarted', bestOf: openEnded },
+      })
+
+      expect(state.chat.at(-1)).toMatchObject({ type: LobbyMessageType.LobbyBestOfStarted })
+      expect(state.chat.at(-1)).not.toHaveProperty('length')
+    })
+
+    test('an update to an earlier series replaces it and leaves the running one alone', () => {
+      const earlier: LobbyBestOfJson = {
+        ...BEST_OF,
+        id: '0',
+        games: [{ gameId: 'game-1', players: PLAYERS, status: 'pending' }],
+        outcome: { kind: 'unfinished' },
+      }
+      let state = lobbyReducer(undefined, initAction({ bestOfs: [earlier, BEST_OF] }))
+
+      const settled: LobbyBestOfJson = {
+        ...earlier,
+        games: [{ gameId: 'game-1', players: PLAYERS, status: 'notCounted' }],
+      }
+      state = lobbyReducer(state, {
+        type: '@lobbies/updateBestOfUpdated',
+        payload: { type: 'bestOfUpdated', bestOf: settled },
+      })
+
+      expect(state.bestOfs).toEqual([settled, BEST_OF])
+    })
+
+    test('a drawn series is announced with the score it ended level at', () => {
+      let state = lobbyReducer(undefined, initAction({ bestOfs: [BEST_OF] }))
+
+      state = lobbyReducer(state, {
+        type: '@lobbies/updateBestOfEnded',
+        payload: {
+          type: 'bestOfEnded',
+          bestOf: {
+            ...BEST_OF,
+            length: 2,
+            games: [
+              { gameId: 'game-1', players: PLAYERS, status: 'won', winner: 0 },
+              { resultId: 'r1', status: 'won', winner: 1 },
+            ],
+            outcome: { kind: 'drawn' },
+          },
+        },
+      })
+
+      expect(state.chat.at(-1)).toMatchObject({
+        type: LobbyMessageType.LobbyBestOfEnded,
+        score: [1, 1],
+        outcome: { kind: 'drawn' },
+      })
+    })
+
+    test('a correction replaces the series and is announced with what it changed', () => {
+      const earlier: LobbyBestOfJson = { ...BEST_OF, id: '0', outcome: { kind: 'unfinished' } }
+      let state = lobbyReducer(undefined, initAction({ bestOfs: [earlier, BEST_OF] }))
+      const chatLength = state.chat.length
+
+      // Game 2 is numbered by the wins before it in the corrected series, the added one included.
+      const corrected: LobbyBestOfJson = {
+        ...BEST_OF,
+        games: [
+          { resultId: 'r1', status: 'won', winner: 1 },
+          { gameId: 'game-1', players: PLAYERS, status: 'won', winner: 0, setByHost: true },
+        ],
+      }
+      state = lobbyReducer(state, {
+        type: '@lobbies/updateBestOfCorrected',
+        payload: {
+          type: 'bestOfCorrected',
+          bestOf: corrected,
+          correction: {
+            kind: 'gameResult',
+            gameId: 'game-1',
+            result: { status: 'won', winner: 0 },
+          },
+        },
+      })
+
+      expect(state.bestOfs).toEqual([earlier, corrected])
+      expect(state.chat).toHaveLength(chatLength + 1)
+      expect(state.chat.at(-1)).toMatchObject({
+        type: LobbyMessageType.LobbyBestOfCorrected,
+        bestOfId: BEST_OF.id,
+        sides: BEST_OF.sides,
+        correction: { kind: 'gameResult', gameNumber: 2, result: { status: 'won', winner: 0 } },
+      })
+    })
+
+    test('a correction of a game, a result or the format carries what the line needs', () => {
+      let state = lobbyReducer(undefined, initAction({ bestOfs: [BEST_OF] }))
+
+      for (const correction of [
+        { kind: 'resultAdded', winner: 1 },
+        { kind: 'resultRemoved', winner: 0 },
+        { kind: 'format', length: 4, playAll: true },
+        { kind: 'format', length: null, playAll: false },
+      ] as const) {
+        state = lobbyReducer(state, {
+          type: '@lobbies/updateBestOfCorrected',
+          payload: { type: 'bestOfCorrected', bestOf: BEST_OF, correction },
+        })
+        expect(state.chat.at(-1)).toMatchObject({
+          type: LobbyMessageType.LobbyBestOfCorrected,
+          correction,
+        })
+      }
+    })
+
+    test('series events are ignored when not in a lobby', () => {
+      const state = lobbyReducer(undefined, {
+        type: '@lobbies/updateBestOfStarted',
+        payload: { type: 'bestOfStarted', bestOf: BEST_OF },
+      })
+
+      expect(state.bestOfs).toEqual([])
+      expect(state.chat).toEqual([])
+    })
+
+    test('leaving the lobby forgets its series', () => {
+      let state = lobbyReducer(undefined, initAction({ bestOfs: [BEST_OF] }))
+
+      state = lobbyReducer(state, { type: '@lobbies/updateLeaveSelf' })
+
+      expect(state.bestOfs).toEqual([])
+    })
   })
 
   test('a local message lands in the log without marking an activated lobby unread', () => {
