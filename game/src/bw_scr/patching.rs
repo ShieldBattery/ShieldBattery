@@ -439,20 +439,14 @@ impl BwScr {
                         self.unique_command_user.write(player.into());
                         ids
                     });
-                    // A replay's chat history records each frame once, and a frame's lines are
-                    // all printed by the end of its step: its commands run ahead of it, and BW may
-                    // advance the frame count partway through it.
-                    let replay = game_thread::is_replay();
-                    if replay {
-                        let frame = self.current_game_frame();
-                        self.chat_history.lock().begin_replay_step(frame);
+                    // A replay's chat history matches the lines a pass over a frame prints
+                    // against the ones it already holds, and a frame's pass starts with its step.
+                    if game_thread::is_replay() {
+                        self.chat_history.lock().begin_replay_step();
                     }
                     crate::remembered_buildings::begin_step(self);
                     orig();
                     crate::remembered_buildings::after_step(self);
-                    if replay {
-                        self.chat_history.lock().finish_replay_step();
-                    }
                     #[cfg(debug_assertions)]
                     if let Some((local, command_user)) = local_ids {
                         self.local_unique_player_id.write(local);
