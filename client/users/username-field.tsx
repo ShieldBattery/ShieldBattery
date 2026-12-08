@@ -153,7 +153,8 @@ export function UsernameField({
             ? getMenuItemId(listId, clampedActiveIndex)
             : undefined,
           onClick: event => {
-            // Keeps the click that opens the suggestions from also counting as one outside of them.
+            // Keeps a click in the field from counting as one outside the suggestions, which would
+            // dismiss a list that is already open.
             event.stopPropagation()
             open(event)
           },
@@ -164,6 +165,8 @@ export function UsernameField({
           setError(undefined)
           open(event)
         }}
+        // The suggestions belong to the focused field
+        onBlur={closeList}
         onEnterKeyDown={() => {
           const active = listShowing ? suggestions[clampedActiveIndex] : undefined
           if (active) {
@@ -174,6 +177,8 @@ export function UsernameField({
         }}
       />
 
+      {/* Pressing a row doesn't take focus from the field, so the blur that closes the list
+          doesn't land before the row's click. */}
       {listShowing ? (
         <Popover
           open={listOpen}
@@ -184,23 +189,25 @@ export function UsernameField({
           originY='top'
           // Keep the focus in the field so the user can keep typing.
           focusOnMount={false}>
-          <SuggestionList
-            id={listId}
-            role='listbox'
-            dense={true}
-            virtualFocus={true}
-            $minWidth={fieldWidth}
-            activeIndex={clampedActiveIndex}
-            onActiveIndexChange={setActiveIndex}>
-            {suggestions.map(user => (
-              <MenuItem
-                key={user.id}
-                text={user.name}
-                icon={<SuggestionAvatar userId={user.id} showAvailability={true} />}
-                onClick={() => pick(user)}
-              />
-            ))}
-          </SuggestionList>
+          <div onMouseDown={event => event.preventDefault()}>
+            <SuggestionList
+              id={listId}
+              role='listbox'
+              dense={true}
+              virtualFocus={true}
+              $minWidth={fieldWidth}
+              activeIndex={clampedActiveIndex}
+              onActiveIndexChange={setActiveIndex}>
+              {suggestions.map(user => (
+                <MenuItem
+                  key={user.id}
+                  text={user.name}
+                  icon={<SuggestionAvatar userId={user.id} showAvailability={true} />}
+                  onClick={() => pick(user)}
+                />
+              ))}
+            </SuggestionList>
+          </div>
         </Popover>
       ) : null}
     </>
