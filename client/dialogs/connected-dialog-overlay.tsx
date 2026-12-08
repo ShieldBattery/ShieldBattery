@@ -79,6 +79,9 @@ const ReportGameDialog = React.lazy(async () => ({
 const RulesDialog = React.lazy(async () => ({
   default: (await import('../rules/rules')).RulesDialog,
 }))
+const PunishFromReportDialog = React.lazy(async () => ({
+  default: (await import('../games/punish-from-report-dialog')).PunishFromReportDialog,
+}))
 const RefundGamePointsDialog = React.lazy(async () => ({
   default: (await import('../games/refund-game-points-dialog')).RefundGamePointsDialog,
 }))
@@ -325,6 +328,8 @@ function getDialog(dialogType: DialogType): {
       return { component: PostMatchDialog }
     case DialogType.PrivacyPolicy:
       return { component: PrivacyPolicyDialog }
+    case DialogType.PunishFromReport:
+      return { component: PunishFromReportDialog }
     case DialogType.RemoveUserAvatar:
       return { component: RemoveUserAvatarDialog }
     case DialogType.RenamePlaylist:
