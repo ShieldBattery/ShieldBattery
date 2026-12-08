@@ -22,15 +22,16 @@ export type TimeFormatter = (time: number) => string
 
 /**
  * The line describing the stretch of history a context covers, e.g.
- * `Nov 29, 2026, 1:00 PM – Dec 2, 2026, 3:00 PM · since the previous punishment`.
+ * `Nov 29, 2026, 1:00 PM – Dec 2, 2026, 3:00 PM · since their previous punishment (ones through
+ * linked accounts aside)`.
  */
 export function periodText(
-  { periodStart, startTime }: { periodStart?: number; startTime: number },
+  { periodStart, periodEnd }: { periodStart?: number; periodEnd: number },
   formatDateTime: TimeFormatter,
 ): string {
   return periodStart !== undefined
-    ? `${formatDateTime(periodStart)} – ${formatDateTime(startTime)} · since the previous punishment`
-    : `Everything before ${formatDateTime(startTime)} · no earlier punishment`
+    ? `${formatDateTime(periodStart)} – ${formatDateTime(periodEnd)} · since their previous punishment (ones through linked accounts aside)`
+    : `Everything before ${formatDateTime(periodEnd)} · no earlier punishment of their own`
 }
 
 /** The heading over earlier punishments, e.g. `Earlier bans` or `Earlier chat restrictions`. */

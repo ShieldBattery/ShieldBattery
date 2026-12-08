@@ -107,15 +107,23 @@ export interface PunishmentContext {
   /** When the punishment started, in ms since the epoch. */
   startTime: number
   /**
-   * The start of the subject's previous punishment of any kind, in ms since the epoch. Absent when
-   * the subject had none, in which case the period reaches back to the start of their history. The
-   * period ends at `startTime`.
+   * When the period ends, in ms since the epoch. This is `startTime`, except for a punishment
+   * carried onto a linked account after the origin's punishment had already started, where it is
+   * the start of the origin's punishment.
+   */
+  periodEnd: number
+  /**
+   * The start of the subject's previous punishment of any kind that was applied to the subject
+   * itself rather than through a linked account, in ms since the epoch. Absent when the subject had
+   * none, in which case the period reaches back to the start of their history. The period ends at
+   * `periodEnd`.
    */
   periodStart?: number
   /**
-   * The start of the subject's next punishment of any kind after this one, in ms since the epoch,
-   * if there is one. Refunds are listed up to this time (or up to now when it's absent), since a
-   * refund is made after the punishment it belongs to.
+   * The start of the subject's next punishment of any kind after `periodEnd` that was applied to the
+   * subject itself rather than through a linked account, in ms since the epoch, if there is one.
+   * Refunds are listed up to this time (or up to now when it's absent), since a refund is made
+   * after the punishment it belongs to.
    */
   nextPunishmentStart?: number
   /** The report the punishment was started from, if one was recorded. */

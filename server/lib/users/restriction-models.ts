@@ -535,20 +535,33 @@ export async function getRestrictionById(
   return result.rows.length ? toUserRestriction(result.rows[0]) : undefined
 }
 
-/** Returns when each of the given users' restrictions (of any kind, lifted or not) started. */
+/**
+ * Returns when each of the given users' restrictions (of any kind, lifted or not) started, and the
+ * user a restriction was cascaded from if it was put on the account because of a linked account.
+ */
 export async function getRestrictionStartTimes(
   users: ReadonlyArray<SbUserId>,
   client: DbClient,
-): Promise<Array<{ userId: SbUserId; kind: RestrictionKind; startTime: Date }>> {
-  const result = await client.query<{ user_id: SbUserId; kind: RestrictionKind; start_time: Date }>(
+): Promise<
+  Array<{ userId: SbUserId; kind: RestrictionKind; startTime: Date; cascadedFrom?: SbUserId }>
+> {
+  const result = await client.query<{
+    user_id: SbUserId
+    kind: RestrictionKind
+    start_time: Date
+    cascaded_from: SbUserId | null
+  }>(
     sql`
-      SELECT user_id, kind, start_time FROM user_restrictions WHERE user_id = ANY(${users}::int4[])
+      SELECT user_id, kind, start_time, cascaded_from
+      FROM user_restrictions
+      WHERE user_id = ANY(${users}::int4[])
     `,
   )
   return result.rows.map(row => ({
     userId: row.user_id,
     kind: row.kind,
     startTime: row.start_time,
+    cascadedFrom: row.cascaded_from ?? undefined,
   }))
 }
 

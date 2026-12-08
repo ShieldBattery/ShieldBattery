@@ -220,15 +220,26 @@ export async function getBanById(id: string, client: DbClient): Promise<UserBanR
   return result.rows.length ? toUserBanRow(result.rows[0]) : undefined
 }
 
-/** Returns when each of the given users' bans (lifted or not) started. */
+/**
+ * Returns when each of the given users' bans (lifted or not) started, and the user a ban was
+ * cascaded from if it was put on the account because of a linked account.
+ */
 export async function getBanStartTimes(
   users: ReadonlyArray<SbUserId>,
   client: DbClient,
-): Promise<Array<{ userId: SbUserId; startTime: Date }>> {
-  const result = await client.query<{ user_id: SbUserId; start_time: Date }>(sql`
-    SELECT user_id, start_time FROM user_bans WHERE user_id = ANY(${users}::int4[])
+): Promise<Array<{ userId: SbUserId; startTime: Date; cascadedFrom?: SbUserId }>> {
+  const result = await client.query<{
+    user_id: SbUserId
+    start_time: Date
+    cascaded_from: SbUserId | null
+  }>(sql`
+    SELECT user_id, start_time, cascaded_from FROM user_bans WHERE user_id = ANY(${users}::int4[])
   `)
-  return result.rows.map(row => ({ userId: row.user_id, startTime: row.start_time }))
+  return result.rows.map(row => ({
+    userId: row.user_id,
+    startTime: row.start_time,
+    cascadedFrom: row.cascaded_from ?? undefined,
+  }))
 }
 
 /**

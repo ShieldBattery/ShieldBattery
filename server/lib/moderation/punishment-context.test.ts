@@ -145,6 +145,74 @@ describe('computePunishmentPeriod', () => {
     const result = computePunishmentPeriod({ ...base, kind: 'ban', bans, restrictions: [] })
     expect(result.earlierStartTimes).toEqual([day(7), day(5), day(3), day(1)])
   })
+
+  describe('a restriction carried onto a linked account after the origin was restricted', () => {
+    const carried = {
+      kind: 'restriction' as const,
+      restrictionKind: RestrictionKind.Chat,
+      userId: U2,
+      subjectId: U1,
+      startTime: day(10),
+      restrictions: [
+        { userId: U1, kind: RestrictionKind.Chat, startTime: day(2) },
+        { userId: U1, kind: RestrictionKind.Chat, startTime: day(6) },
+        { userId: U2, kind: RestrictionKind.Chat, startTime: day(10), cascadedFrom: U1 },
+      ],
+    }
+
+    test('ends the period at the origin restriction', () => {
+      const result = computePunishmentPeriod({ ...carried, bans: [] })
+      expect(result.periodEnd).toEqual(day(6))
+      expect(result.periodStart).toEqual(day(2))
+      expect(result.nextPunishmentStart).toBeUndefined()
+      expect(result.earlierStartTimes).toEqual([])
+    })
+
+    test('finds the next punishment after the period end', () => {
+      const result = computePunishmentPeriod({
+        ...carried,
+        bans: [{ userId: U1, startTime: day(8) }],
+      })
+      expect(result.periodEnd).toEqual(day(6))
+      expect(result.nextPunishmentStart).toEqual(day(8))
+    })
+
+    test('ends at the row start when the origin has no own punishment of the same kind', () => {
+      const result = computePunishmentPeriod({
+        ...carried,
+        restrictions: [
+          { userId: U1, kind: RestrictionKind.Reporting, startTime: day(6) },
+          { userId: U1, kind: RestrictionKind.Chat, startTime: day(7), cascadedFrom: U3 },
+          { userId: U1, kind: RestrictionKind.Chat, startTime: day(12) },
+          { userId: U2, kind: RestrictionKind.Chat, startTime: day(10), cascadedFrom: U1 },
+        ],
+        bans: [],
+      })
+      expect(result.periodEnd).toEqual(day(10))
+      expect(result.periodStart).toEqual(day(6))
+      expect(result.nextPunishmentStart).toEqual(day(12))
+    })
+  })
+
+  test('punishments put on the subject through a linked account bound nothing', () => {
+    const result = computePunishmentPeriod({
+      kind: 'ban',
+      userId: U1,
+      subjectId: U1,
+      startTime: day(9),
+      bans: [
+        { userId: U1, startTime: day(1) },
+        { userId: U1, startTime: day(5), cascadedFrom: U2 },
+        { userId: U1, startTime: day(9) },
+        { userId: U1, startTime: day(12), cascadedFrom: U2 },
+      ],
+      restrictions: [{ userId: U1, kind: RestrictionKind.Chat, startTime: day(15) }],
+    })
+    expect(result.periodStart).toEqual(day(1))
+    expect(result.periodEnd).toEqual(day(9))
+    expect(result.nextPunishmentStart).toEqual(day(15))
+    expect(result.earlierStartTimes).toEqual([day(5), day(1)])
+  })
 })
 
 describe('getPunishmentContext', () => {
@@ -335,8 +403,9 @@ describe('getPunishmentContext', () => {
     asMockedFunction(getBanById).mockResolvedValue({ ...banRow, cascadedFrom: U3 })
     asMockedFunction(getBanStartTimes).mockResolvedValue([
       { userId: U3, startTime: day(4) },
+      { userId: U3, startTime: day(10) },
       { userId: U3, startTime: day(20) },
-      { userId: U1, startTime: day(10) },
+      { userId: U1, startTime: day(10), cascadedFrom: U3 },
       ...Array.from({ length: 15 }, (_, i) => ({ userId: U1, startTime: day(1 + (i % 9)) })),
     ])
     asMockedFunction(getBanUsersFromSameAction).mockResolvedValue([U2, U3])
@@ -361,5 +430,33 @@ describe('getPunishmentContext', () => {
     expect(new Set(userIds)).toEqual(
       new Set([U1, U2, U3, report(1).otherUserId, report(1).resolverId]),
     )
+  })
+
+  test('bounds the history queries at the origin restriction for a carried-over restriction', async () => {
+    asMockedFunction(getRestrictionById).mockResolvedValue({
+      ...restrictionRow(RestrictionKind.Reporting, U3),
+      startTime: day(20),
+    })
+    asMockedFunction(getRestrictionStartTimes).mockResolvedValue([
+      { userId: U3, kind: RestrictionKind.Reporting, startTime: day(4) },
+      { userId: U3, kind: RestrictionKind.Reporting, startTime: day(12) },
+      { userId: U2, kind: RestrictionKind.Reporting, startTime: day(20), cascadedFrom: U3 },
+    ])
+
+    const result = await getPunishmentContext({
+      kind: 'restriction',
+      id: ID,
+      includeReportRows: true,
+    })
+
+    const { context } = result!
+    expect(context.startTime).toBe(day(20).getTime())
+    expect(context.periodEnd).toBe(day(12).getTime())
+    expect(context.periodStart).toBe(day(4).getTime())
+    const bounds = expect.objectContaining({ userId: U3, since: day(4), before: day(12) })
+    expect(listReportsAgainstUser).toHaveBeenCalledWith(bounds, client)
+    expect(countReportsAgainstUser).toHaveBeenCalledWith(bounds, client)
+    expect(listAbusiveReportsFiledByUser).toHaveBeenCalledWith(bounds, client)
+    expect(listManualResolutionsForPlayer).toHaveBeenCalledWith(bounds, client)
   })
 })

@@ -28,9 +28,11 @@ import {
 } from '../users/restriction-models'
 
 export interface PunishmentPeriod {
-  /** The start of the subject's latest punishment before `startTime`. */
+  /** The start of the subject's latest own punishment before `periodEnd`. */
   periodStart?: Date
-  /** The start of the subject's earliest punishment after `startTime`. */
+  /** The time the period ends at. */
+  periodEnd: Date
+  /** The start of the subject's earliest own punishment after `periodEnd`. */
   nextPunishmentStart?: Date
   /** Start times of the same-kind punishments `userId` had before `startTime`, newest first. */
   earlierStartTimes: Date[]
@@ -41,9 +43,17 @@ export interface PunishmentPeriod {
  * restrictions of the punished user (`userId`) and of the subject whose history it describes
  * (`subjectId`, which differs from `userId` for a punishment applied through a linked account).
  *
- * The period and next punishment come from the subject's punishments of every kind. Punishments
- * that start at exactly `startTime` are neither earlier nor later. The earlier punishments of the
- * same kind come from `userId` alone.
+ * The period ends at `periodEnd`. For a punishment on the subject itself that is `startTime`. For
+ * one applied through a linked account it is the start of the subject's own latest punishment of
+ * the same kind (same restriction kind, for a restriction) at or before `startTime`, since the
+ * history that led to it is what led up to that punishment even when it was carried onto the linked
+ * account later; it is `startTime` when the subject has no such punishment.
+ *
+ * `periodStart` and `nextPunishmentStart` are the nearest starts strictly before and strictly after
+ * `periodEnd` among the subject's own punishments of every kind. Punishments starting at exactly
+ * `periodEnd` are neither, and punishments the subject only has because of a linked account (those
+ * with `cascadedFrom` set) bound nothing. The earlier punishments of the same kind come from
+ * `userId` alone, linked ones included, and are those before `startTime`.
  *
  * Bans and restrictions are never compared in SQL because their start columns have different time
  * zone semantics; they are read as `Date`s and compared here.
@@ -63,19 +73,36 @@ export function computePunishmentPeriod({
   userId: SbUserId
   subjectId: SbUserId
   startTime: Date
-  bans: ReadonlyArray<{ userId: SbUserId; startTime: Date }>
-  restrictions: ReadonlyArray<{ userId: SbUserId; kind: RestrictionKind; startTime: Date }>
+  bans: ReadonlyArray<{ userId: SbUserId; startTime: Date; cascadedFrom?: SbUserId }>
+  restrictions: ReadonlyArray<{
+    userId: SbUserId
+    kind: RestrictionKind
+    startTime: Date
+    cascadedFrom?: SbUserId
+  }>
 }): PunishmentPeriod {
   const start = startTime.getTime()
 
+  let end = start
+  if (subjectId !== userId) {
+    const sameKindOwn = kind === 'ban' ? bans : restrictions.filter(r => r.kind === restrictionKind)
+    let latest: number | undefined
+    for (const p of sameKindOwn) {
+      if (p.userId !== subjectId || p.cascadedFrom !== undefined) continue
+      const time = p.startTime.getTime()
+      if (time <= start && (latest === undefined || time > latest)) latest = time
+    }
+    if (latest !== undefined) end = latest
+  }
+
   let periodStart: number | undefined
   let nextPunishmentStart: number | undefined
-  const consider = (other: { userId: SbUserId; startTime: Date }) => {
-    if (other.userId !== subjectId) return
+  const consider = (other: { userId: SbUserId; startTime: Date; cascadedFrom?: SbUserId }) => {
+    if (other.userId !== subjectId || other.cascadedFrom !== undefined) return
     const time = other.startTime.getTime()
-    if (time < start) {
+    if (time < end) {
       if (periodStart === undefined || time > periodStart) periodStart = time
-    } else if (time > start) {
+    } else if (time > end) {
       if (nextPunishmentStart === undefined || time < nextPunishmentStart) {
         nextPunishmentStart = time
       }
@@ -95,6 +122,7 @@ export function computePunishmentPeriod({
 
   return {
     periodStart: periodStart !== undefined ? new Date(periodStart) : undefined,
+    periodEnd: new Date(end),
     nextPunishmentStart:
       nextPunishmentStart !== undefined ? new Date(nextPunishmentStart) : undefined,
     earlierStartTimes,
@@ -168,15 +196,16 @@ export async function getPunishmentContext({
 
     const bans = await getBanStartTimes(timelineUsers, client)
     const restrictions = await getRestrictionStartTimes(timelineUsers, client)
-    const { periodStart, nextPunishmentStart, earlierStartTimes } = computePunishmentPeriod({
-      kind,
-      restrictionKind: row.restrictionKind,
-      userId,
-      subjectId,
-      startTime,
-      bans,
-      restrictions,
-    })
+    const { periodStart, periodEnd, nextPunishmentStart, earlierStartTimes } =
+      computePunishmentPeriod({
+        kind,
+        restrictionKind: row.restrictionKind,
+        userId,
+        subjectId,
+        startTime,
+        bans,
+        restrictions,
+      })
 
     const linkedAccounts =
       kind === 'ban'
@@ -187,13 +216,13 @@ export async function getPunishmentContext({
       {
         userId: subjectId,
         since: periodStart,
-        before: startTime,
+        before: periodEnd,
         limit: PUNISHMENT_CONTEXT_REPORT_LIMIT,
       },
       client,
     )
     const reportCounts = await countReportsAgainstUser(
-      { userId: subjectId, since: periodStart, before: startTime },
+      { userId: subjectId, since: periodStart, before: periodEnd },
       client,
     )
 
@@ -203,7 +232,7 @@ export async function getPunishmentContext({
             {
               userId: subjectId,
               since: periodStart,
-              before: startTime,
+              before: periodEnd,
               limit: PUNISHMENT_CONTEXT_REPORT_LIMIT,
             },
             client,
@@ -223,7 +252,7 @@ export async function getPunishmentContext({
       {
         userId: subjectId,
         since: periodStart,
-        before: startTime,
+        before: periodEnd,
         limit: PUNISHMENT_CONTEXT_EVENT_LIMIT,
       },
       client,
@@ -261,6 +290,7 @@ export async function getPunishmentContext({
       subjectId,
       startTime: startTime.getTime(),
       periodStart: periodStart?.getTime(),
+      periodEnd: periodEnd.getTime(),
       nextPunishmentStart: nextPunishmentStart?.getTime(),
       gameReportId: row.gameReportId,
       earlier: {

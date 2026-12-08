@@ -93,6 +93,7 @@ const FULL_BAN: ReadonlyDeep<PunishmentContext> = {
   subjectId: SUBJECT,
   startTime: START,
   periodStart: PERIOD_START,
+  periodEnd: START,
   nextPunishmentStart: START + 24 * HOUR,
   gameReportId: 'report-1',
   earlier: { total: 1, latest: [new Date(2026, 10, 27, 9, 0).getTime()] },
@@ -152,6 +153,12 @@ const LINKED_ROW: ReadonlyDeep<PunishmentContext> = {
   linkedAccounts: [SUBJECT],
 }
 
+const CARRIED_OVER_ROW: ReadonlyDeep<PunishmentContext> = {
+  ...LINKED_ROW,
+  id: 'ban-4',
+  periodEnd: START - 30 * HOUR,
+}
+
 const REPORTING_RESTRICTION: ReadonlyDeep<PunishmentContext> = {
   kind: 'restriction',
   id: 'restriction-1',
@@ -160,6 +167,7 @@ const REPORTING_RESTRICTION: ReadonlyDeep<PunishmentContext> = {
   subjectId: SUBJECT,
   startTime: PERIOD_START,
   periodStart: new Date(2026, 10, 28, 11, 0).getTime(),
+  periodEnd: PERIOD_START,
   earlier: {
     total: 3,
     latest: [new Date(2026, 9, 3).getTime(), new Date(2025, 11, 30).getTime()],
@@ -201,6 +209,7 @@ const EMPTY_PERIOD: ReadonlyDeep<PunishmentContext> = {
   userId: SUBJECT,
   subjectId: SUBJECT,
   startTime: new Date(2026, 11, 3, 10, 0).getTime(),
+  periodEnd: new Date(2026, 11, 3, 10, 0).getTime(),
   earlier: { total: 0, latest: [] },
   linkedAccounts: [],
   reports: { total: 0, byReason: [], byResolution: [], rows: [] },
@@ -221,6 +230,11 @@ const CASES: Array<{
     state: { status: 'loaded', context: NO_REPORT_ACCESS },
   },
   { title: 'Linked row', kind: 'ban', state: { status: 'loaded', context: LINKED_ROW } },
+  {
+    title: 'Carried over to a linked account later',
+    kind: 'ban',
+    state: { status: 'loaded', context: CARRIED_OVER_ROW },
+  },
   {
     title: 'Reporting restriction',
     kind: 'restriction',

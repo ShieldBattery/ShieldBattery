@@ -48,11 +48,11 @@ const PERIOD_START = Date.UTC(2026, 10, 29, 13, 0)
 
 describe('client/users/admin/punishment-context-format', () => {
   test('periodText describes the period since the previous punishment, or all of history', () => {
-    expect(periodText({ periodStart: PERIOD_START, startTime: START }, formatDateTime)).toBe(
-      'Nov 29, 2026, 1:00 PM – Dec 2, 2026, 3:00 PM · since the previous punishment',
+    expect(periodText({ periodStart: PERIOD_START, periodEnd: START }, formatDateTime)).toBe(
+      'Nov 29, 2026, 1:00 PM – Dec 2, 2026, 3:00 PM · since their previous punishment (ones through linked accounts aside)',
     )
-    expect(periodText({ startTime: START }, formatDateTime)).toBe(
-      'Everything before Dec 2, 2026, 3:00 PM · no earlier punishment',
+    expect(periodText({ periodEnd: START }, formatDateTime)).toBe(
+      'Everything before Dec 2, 2026, 3:00 PM · no earlier punishment of their own',
     )
   })
 
