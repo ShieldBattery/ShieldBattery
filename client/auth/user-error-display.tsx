@@ -166,10 +166,11 @@ function UserError({ error }: { error: FetchError }) {
       )
 
     // InappropriateImage and AvatarUploadRestricted are only produced by the avatar upload flow,
-    // which surfaces its own messages (see account-settings.tsx); they never reach this
-    // auth-focused display.
+    // which surfaces its own messages (see account-settings.tsx), and NotAuthor only by the admin
+    // staff notes endpoints; they never reach this auth-focused display.
     case UserErrorCode.InappropriateImage:
     case UserErrorCode.AvatarUploadRestricted:
+    case UserErrorCode.NotAuthor:
     case UserErrorCode.NotAllowedOnSelf:
     case UserErrorCode.NotFound:
       break

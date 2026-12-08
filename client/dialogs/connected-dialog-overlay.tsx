@@ -199,6 +199,9 @@ const StarcraftHealthCheckupDialog = React.lazy(async () => ({
 const RemoveUserAvatarDialog = React.lazy(async () => ({
   default: (await import('../users/remove-user-avatar-dialog')).RemoveUserAvatarDialog,
 }))
+const StaffNoteDeleteConfirmation = React.lazy(async () => ({
+  default: (await import('../users/admin/staff-note-delete-dialog')).StaffNoteDeleteConfirmation,
+}))
 const TwitchRemoveLiveStreamConfirmation = React.lazy(async () => ({
   default: (await import('../twitch/remove-live-stream-dialog')).TwitchRemoveLiveStreamConfirmation,
 }))
@@ -342,6 +345,8 @@ function getDialog(dialogType: DialogType): {
       return { component: SimpleDialog }
     case DialogType.ShieldBatteryHealth:
       return { component: ShieldBatteryHealthDialog }
+    case DialogType.StaffNoteDeleteConfirmation:
+      return { component: StaffNoteDeleteConfirmation }
     case DialogType.StarcraftHealth:
       return { component: StarcraftHealthCheckupDialog }
     case DialogType.TermsOfService:

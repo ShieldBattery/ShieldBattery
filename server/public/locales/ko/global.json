@@ -3643,6 +3643,9 @@
         "usedToken": "이름 변경 토큰 사용됨",
         "userHistory": "이름 변경 기록"
       },
+      "notes": {
+        "title": "메모"
+      },
       "permissions": {
         "title": "권한"
       },

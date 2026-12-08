@@ -106,7 +106,7 @@ export function ConnectedUserProfilePage({
   const user = useAppSelector(s => s.users.byId.get(userId))
   const profile = useAppSelector(s => s.users.idToProfile.get(userId))
   const matchHistory = useAppSelector(s => s.users.idToMatchHistory.get(userId)) ?? []
-  const isAdmin = useHasAnyPermission('editPermissions', 'banUsers')
+  const isAdmin = useHasAnyPermission('editPermissions', 'banUsers', 'manageGameReports')
   const seasons = useAppSelector(s => s.matchmakingSeasons.byId)
 
   const [loadingError, setLoadingError] = useState<Error>()

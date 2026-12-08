@@ -71,6 +71,8 @@ export enum UserErrorCode {
   UnsupportedMachine = 'unsupportedMachine',
   InappropriateImage = 'inappropriateImage',
   AvatarUploadRestricted = 'avatarUploadRestricted',
+  /** The action may only be taken by whoever wrote the thing it acts on (e.g. a staff note). */
+  NotAuthor = 'notAuthor',
 }
 
 /** The data included alongside an `AccountBanned` error when logging in to a banned account. */

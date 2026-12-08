@@ -3643,6 +3643,9 @@
         "usedToken": "已使用改名道具",
         "userHistory": "名称历史"
       },
+      "notes": {
+        "title": "备注"
+      },
       "permissions": {
         "title": "权限"
       },
