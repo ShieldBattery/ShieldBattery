@@ -1,10 +1,8 @@
 import { useTranslation } from 'react-i18next'
-import { SbUserId } from '../../common/users/sb-user-id'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { FilterChip } from '../material/filter-chip'
-import { getUserLocalStorageValue, useUserLocalStorageValue } from '../react/state-hooks'
-
-const SPOILER_FREE_KEY = 'gamesSpoilerFree'
+import { useUserLocalStorageValue } from '../react/state-hooks'
+import { SPOILER_FREE_KEY } from './spoiler-free-setting'
 
 /**
  * Whether the current user wants spoilers hidden, remembered per-user on this device. When on,
@@ -13,19 +11,6 @@ const SPOILER_FREE_KEY = 'gamesSpoilerFree'
  */
 export function useSpoilerFree(): [spoilerFree: boolean, setSpoilerFree: (v: boolean) => void] {
   return useUserLocalStorageValue(SPOILER_FREE_KEY, false)
-}
-
-/**
- * The non-hook counterpart of `useSpoilerFree`, for code outside React components. `userId` is 0
- * when logged out, as in the hook. Anything other than `true` counts as off.
- */
-export function readSpoilerFree(userId: SbUserId | 0): boolean {
-  try {
-    return getUserLocalStorageValue<unknown>(userId, SPOILER_FREE_KEY) === true
-  } catch {
-    // Local storage can be unavailable in some browser contexts.
-    return false
-  }
 }
 
 /** Toggle chip for the spoiler-free setting, shared by every surface that offers the control. */

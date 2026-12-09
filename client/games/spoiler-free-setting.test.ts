@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'vitest'
 import { makeSbUserId } from '../../common/users/sb-user-id'
 import { setUserLocalStorageValue } from '../react/state-hooks'
-import { readSpoilerFree } from './spoiler-free'
+import { readSpoilerFree } from './spoiler-free-setting'
 
 const USER = makeSbUserId(123)
 
