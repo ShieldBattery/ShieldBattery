@@ -35,6 +35,12 @@ describe('normalizeEmailForComparison', () => {
   test('drops subaddresses at providers known to use them', () => {
     expect(normalizeEmailForComparison('Someone+tag@outlook.com')).toBe('someone@outlook.com')
     expect(normalizeEmailForComparison('someone+tag@icloud.com')).toBe('someone@icloud.com')
+    for (const domain of ['proton.me', 'protonmail.com', 'protonmail.ch', 'pm.me']) {
+      expect(normalizeEmailForComparison(`Some.One+tag+more@${domain.toUpperCase()}`)).toBe(
+        `some.one@${domain}`,
+      )
+      expect(normalizeEmailForComparison(`some.one@${domain}`)).toBe(`some.one@${domain}`)
+    }
   })
 
   test('compares the Unicode and xn-- spellings of a domain as one address', () => {
@@ -67,6 +73,7 @@ describe('normalizeEmailForComparison', () => {
 
   test('falls back to the trimmed lowercase address when nothing is left of the local part', () => {
     expect(normalizeEmailForComparison(' +Tag@Gmail.com ')).toBe('+tag@gmail.com')
+    expect(normalizeEmailForComparison(' +Tag@Proton.me ')).toBe('+tag@proton.me')
   })
 })
 
