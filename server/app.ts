@@ -37,6 +37,7 @@ import checkOrigin from './lib/security/check-origin'
 import { cors } from './lib/security/cors'
 import secureHeaders from './lib/security/headers'
 import { jwtSessions, StateWithJwt } from './lib/session/jwt-session-middleware'
+import { TitleJobs } from './lib/titles/title-jobs'
 import { AccountDeletionJob } from './lib/users/account-deletion-job'
 import { IdentifierReconciliationService } from './lib/users/identifier-reconciliation-service'
 import createRoutes from './routes'
@@ -246,6 +247,7 @@ container.resolve(EarlyLeavePenaltyService)
   container.resolve(EvidenceRetentionService)
   container.resolve(StaffActionRetentionJob)
   container.resolve(AccountDeletionJob)
+  container.resolve(TitleJobs)
 
   if (!isDev) {
     if (!process.env.GOOGLE_APPLICATION_CREDENTIALS) {

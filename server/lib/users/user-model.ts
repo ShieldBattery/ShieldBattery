@@ -9,6 +9,7 @@ import {
   RULES_VERSION,
   TERMS_OF_SERVICE_VERSION,
 } from '../../../common/policies/versions'
+import { isTitleId, TitleId } from '../../../common/titles'
 import { SbPermissions } from '../../../common/users/permissions'
 import { SbUser, SelfUser } from '../../../common/users/sb-user'
 import { SbUserId } from '../../../common/users/sb-user-id'
@@ -39,6 +40,8 @@ interface UserInternal {
   avatarPath?: string
   /** Whether this account is marked as speaking for ShieldBattery. */
   staffBadge: boolean
+  /** The title the user displays, if they've equipped one (otherwise they display the default). */
+  title?: TitleId
   emailVerified: boolean
   acceptedUsePolicyVersion: number
   acceptedRulesVersion: number
@@ -81,6 +84,8 @@ function convertUserFromDb(dbUser: DbUser): UserInternal {
     signupIpAddress: dbUser.signup_ip_address ?? undefined,
     avatarPath: dbUser.avatar_path ?? undefined,
     staffBadge: dbUser.staff_badge,
+    // A title that's no longer in the catalog is displayed as the default instead.
+    title: isTitleId(dbUser.title) ? dbUser.title : undefined,
     emailVerified: dbUser.email_verified,
     acceptedPrivacyVersion: dbUser.accepted_privacy_version,
     acceptedTermsVersion: dbUser.accepted_terms_version,
@@ -111,6 +116,7 @@ function convertToExternalSelf(userInternal: UserInternal): SelfUser {
     created: Number(userInternal.created),
     avatarUrl: userInternal.avatarPath ? getUrl(userInternal.avatarPath) : undefined,
     staffBadge: userInternal.staffBadge ? true : undefined,
+    title: userInternal.title,
     loginName: userInternal.loginName,
     email: userInternal.email,
     emailVerified: userInternal.emailVerified,
@@ -137,6 +143,7 @@ function convertToExternal(userInternal: UserInternal): SbUser {
     avatarUrl: userInternal.avatarPath ? getUrl(userInternal.avatarPath) : undefined,
     // Left off the wire entirely for the common case of accounts without the badge.
     staffBadge: userInternal.staffBadge ? true : undefined,
+    title: userInternal.title,
   }
 }
 
@@ -248,6 +255,8 @@ export type UserUpdatables = Omit<
   // The staff badge is managed through `setUserStaffBadge`, which works for any user (the generic
   // update path is only for the currently active one).
   | 'staffBadge'
+  // A title can only be displayed while the user holds it, so it's managed through `setUserTitle`.
+  | 'title'
 >
 
 /**
@@ -389,6 +398,77 @@ export async function setUserStaffBadge(
           previousStaffBadge: row.previous_staff_badge,
         }
       : undefined
+  } finally {
+    done()
+  }
+}
+
+/**
+ * Sets the title a user displays, or clears it (displaying the default one) if `titleId` is
+ * `undefined`.
+ *
+ * @returns whether the title was set (`false` if the user doesn't hold it)
+ */
+export async function setUserTitle(
+  userId: SbUserId,
+  titleId: TitleId | undefined,
+  withClient?: DbClient,
+): Promise<boolean> {
+  const { client, done } = await db(withClient)
+  try {
+    const result = await client.query(sql`
+      UPDATE users
+      SET title = ${titleId ?? null}
+      WHERE id = ${userId}
+        AND (
+          ${titleId ?? null}::text IS NULL
+          OR EXISTS (
+            SELECT 1 FROM user_titles
+            WHERE user_id = ${userId} AND title_id = ${titleId ?? null} AND revoked_at IS NULL
+          )
+        )
+    `)
+    return (result.rowCount ?? 0) > 0
+  } finally {
+    done()
+  }
+}
+
+/**
+ * Stops a user from displaying a particular title, if it's the one they display.
+ *
+ * @returns whether the user was displaying it
+ */
+export async function clearUserTitle(
+  userId: SbUserId,
+  titleId: TitleId,
+  withClient?: DbClient,
+): Promise<boolean> {
+  const { client, done } = await db(withClient)
+  try {
+    const result = await client.query(sql`
+      UPDATE users SET title = NULL WHERE id = ${userId} AND title = ${titleId}
+    `)
+    return (result.rowCount ?? 0) > 0
+  } finally {
+    done()
+  }
+}
+
+/**
+ * Stops every deleted account from displaying a title, returning how many were displaying one. A
+ * deleted account keeps its user row, which is still shown wherever its games and messages are.
+ */
+export async function clearTitlesOfDeletedAccounts(withClient?: DbClient): Promise<number> {
+  const { client, done } = await db(withClient)
+  try {
+    const result = await client.query(sql`
+      UPDATE users u
+      SET title = NULL
+      FROM account_deletions ad
+      WHERE ad.user_id = u.id AND ad.finalized_at IS NOT NULL AND u.title IS NOT NULL
+    `)
+    return result.rowCount ?? 0
   } finally {
     done()
   }

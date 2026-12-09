@@ -20,8 +20,10 @@ import { CommendIcon } from '../games/commend-icon'
 import { SpoilerFreeChip, useSpoilerFree } from '../games/spoiler-free'
 import { graphql } from '../gql'
 import TwitchIcon from '../icons/brands/twitch.svg?react'
+import { MaterialIcon } from '../icons/material/material-icon'
 import { RaceIcon } from '../lobbies/race-icon'
 import { FilledButton, IconButton } from '../material/button'
+import { buttonReset } from '../material/button-reset'
 import { usePopoverController, useRefAnchorPosition } from '../material/popover'
 import { TabItem, Tabs } from '../material/tabs'
 import { Tooltip } from '../material/tooltip'
@@ -41,9 +43,12 @@ import {
   labelSmall,
   singleLine,
   titleLarge,
+  titleMedium,
   TitleMedium,
   titleSmall,
 } from '../styles/typography'
+import { openTitlePicker } from '../titles/action-creators'
+import { UserTitle } from '../titles/user-title'
 import {
   LivePill,
   TWITCH_PURPLE,
@@ -386,6 +391,39 @@ const BottomSpacer = styled.div`
   height: 24px;
 `
 
+/** Kept to the title row's 24px height, which `TopSection`'s fixed height depends on. */
+const ChangeTitleButton = styled.button`
+  ${buttonReset};
+  ${titleMedium};
+  height: 24px;
+  max-width: 100%;
+  padding: 0 6px;
+  margin-left: -6px;
+
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+
+  border-radius: 4px;
+  color: inherit;
+
+  &:hover,
+  &:focus-visible {
+    background-color: rgb(from var(--theme-on-surface) r g b / 0.08);
+  }
+`
+
+const ChangeTitleIcon = styled(MaterialIcon).attrs({ icon: 'edit', size: 16 })`
+  flex-shrink: 0;
+  color: var(--theme-on-surface-variant);
+  opacity: 0;
+
+  ${ChangeTitleButton}:hover &,
+  ${ChangeTitleButton}:focus-visible & {
+    opacity: 1;
+  }
+`
+
 export interface UserProfilePageProps {
   user: SbUser
   profile: UserProfileJson
@@ -406,9 +444,8 @@ export function UserProfilePage({
   seasons,
 }: UserProfilePageProps) {
   const { t } = useTranslation()
+  const dispatch = useAppDispatch()
   const selfUser = useSelfUser()
-  // TODO(tec27): Build the title feature :)
-  const title = t('users.titles.novice', 'Novice')
 
   const [scrollerElem, setScrollerElem] = useState<HTMLDivElement | null>(null)
   // The match history list remembers and restores this container's scroll position itself.
@@ -490,7 +527,19 @@ export function UserProfilePage({
               startingText={t('users.profile.copyLink', 'Copy link to profile')}
             />
           </UsernameRow>
-          <TitleMedium>{title}</TitleMedium>
+          {selfUser?.id === user.id ? (
+            <ChangeTitleButton
+              type='button'
+              title={t('titles.menu.changeTitle', 'Change title')}
+              onClick={() => dispatch(openTitlePicker())}>
+              <UserTitle titleId={user.title} created={user.created} />
+              <ChangeTitleIcon />
+            </ChangeTitleButton>
+          ) : (
+            <TitleMedium>
+              <UserTitle titleId={user.title} created={user.created} showRequirement={true} />
+            </TitleMedium>
+          )}
           <ProfileMetaRow>
             {commendCount !== undefined ? (
               <Tooltip text={commendCountLabel} position='bottom'>

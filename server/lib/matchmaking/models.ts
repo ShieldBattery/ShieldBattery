@@ -368,6 +368,60 @@ export async function getMatchmakingRatingsWithLock(
   return result.rows.map(r => fromDbMatchmakingRating(r))
 }
 
+/** Returns how many matchmaking seasons a user has played at least one rated game in. */
+export async function countSeasonsPlayed(client: DbClient, userId: SbUserId): Promise<number> {
+  const result = await client.query<{ seasons: string }>(sql`
+    SELECT COUNT(DISTINCT season_id) AS seasons
+    FROM matchmaking_ratings
+    WHERE user_id = ${userId} AND num_games_played > 0
+  `)
+  return Number(result.rows[0].seasons)
+}
+
+/** The parts of a rating change that say which division it left the user in. */
+export interface RatingChangePoints {
+  userId: SbUserId
+  matchmakingType: MatchmakingType
+  points: number
+  lifetimeGames: number
+  changeDate: Date
+}
+
+/**
+ * Returns every rating change of the next `userLimit` users (in user ID order) after `afterUserId`
+ * that have any. This is for walking the whole rating history in batches of users.
+ */
+export async function getRatingChangesOfUsersAfter(
+  client: DbClient,
+  afterUserId: SbUserId | undefined,
+  userLimit: number,
+): Promise<RatingChangePoints[]> {
+  const result = await client.query<{
+    user_id: SbUserId
+    matchmaking_type: MatchmakingType
+    points: number
+    lifetime_games: number
+    change_date: Date
+  }>(sql`
+    SELECT user_id, matchmaking_type, points, lifetime_games, change_date
+    FROM matchmaking_rating_changes
+    WHERE user_id IN (
+      SELECT DISTINCT user_id
+      FROM matchmaking_rating_changes
+      WHERE user_id > ${afterUserId ?? 0}
+      ORDER BY user_id
+      LIMIT ${userLimit}
+    )
+  `)
+  return result.rows.map(r => ({
+    userId: r.user_id,
+    matchmakingType: r.matchmaking_type,
+    points: r.points,
+    lifetimeGames: r.lifetime_games,
+    changeDate: r.change_date,
+  }))
+}
+
 /**
  * Updates the matchmaking rating for a particular user. This should only really be used in cases
  * where we either have an explicit lock on the row (see `getMatchmakingRatingsWithLock`) due to the

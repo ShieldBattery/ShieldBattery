@@ -297,6 +297,20 @@ export interface GameUserDepartureEvidence {
   result: ReconciledResult | null
 }
 
+/**
+ * Returns the relay's session frame at the moment it recorded each player's result report for a
+ * game, which is `null` for players it recorded no report for.
+ */
+export async function getRelayReportFrames(
+  client: DbClient,
+  gameId: string,
+): Promise<Map<SbUserId, number | null>> {
+  const result = await client.query<{ user_id: SbUserId; relay_report_frame: number | null }>(sql`
+    SELECT user_id, relay_report_frame FROM games_users WHERE game_id = ${gameId}
+  `)
+  return new Map(result.rows.map(r => [r.user_id, r.relay_report_frame]))
+}
+
 /** Retrieves how each player's participation in a game ended, for every player in it. */
 export async function getDepartureEvidenceForGame(
   gameId: string,

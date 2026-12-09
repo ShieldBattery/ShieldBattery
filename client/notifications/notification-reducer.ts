@@ -1,4 +1,4 @@
-import { Immutable } from 'immer'
+import { castDraft, Immutable } from 'immer'
 import { intersection, union } from '../../common/data-structures/sets'
 import { SbNotification } from '../../common/notifications'
 import { immerKeyedReducer } from '../reducers/keyed-reducer'
@@ -67,7 +67,7 @@ export default immerKeyedReducer(DEFAULT_STATE, {
     for (let i = notifications.length - 1; i >= 0; i--) {
       const n = notifications[i]
 
-      state.byId.set(n.id, n)
+      state.byId.set(n.id, castDraft(n))
       if (!state.idSet.has(n.id)) {
         state.idSet.add(n.id)
         state.orderedIds.unshift(n.id)
@@ -76,7 +76,7 @@ export default immerKeyedReducer(DEFAULT_STATE, {
   },
 
   ['@notifications/add'](state, { payload: { notification } }) {
-    state.byId.set(notification.id, notification)
+    state.byId.set(notification.id, castDraft(notification))
     if (!state.idSet.has(notification.id)) {
       state.idSet.add(notification.id)
       state.orderedIds.unshift(notification.id)
@@ -106,7 +106,7 @@ export default immerKeyedReducer(DEFAULT_STATE, {
     }
 
     state.clearRequests.set(reqId, {
-      byId: clearedIdMap,
+      byId: castDraft(clearedIdMap),
       idSet: clearedIdSet,
       orderedIds: clearedOrderedIds,
     })

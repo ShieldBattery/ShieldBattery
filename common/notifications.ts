@@ -55,6 +55,13 @@ export enum NotificationType {
    * locally, by the client.
    */
   BattleNetLaunchFailed = 'battleNetLaunchFailed',
+  /** This user unlocked one or more titles. */
+  TitleUnlocked = 'titleUnlocked',
+  /**
+   * Titles became available to this user, and they already held some from what they'd done before
+   * that.
+   */
+  TitlesIntroduced = 'titlesIntroduced',
 }
 
 export type SbNotification =
@@ -78,6 +85,8 @@ export type SbNotification =
   | MatchmakingBanNotification
   | LobbyInviteNotification
   | BattleNetLaunchFailedNotification
+  | TitleUnlockedNotification
+  | TitlesIntroducedNotification
 
 export interface BaseNotification {
   /**
@@ -229,6 +238,21 @@ export interface LobbyInviteNotification extends BaseNotification {
   type: NotificationType.LobbyInvite
   lobbyId: SbLobbyId
   from: SbUserId
+}
+
+export interface TitleUnlockedNotification extends BaseNotification {
+  type: NotificationType.TitleUnlocked
+  /**
+   * The titles that were unlocked together. These are plain strings because a client can be older
+   * than the server that sent them, and so not know a title yet (see `getTitleDefinition`).
+   */
+  titleIds: ReadonlyArray<string>
+}
+
+export interface TitlesIntroducedNotification extends BaseNotification {
+  type: NotificationType.TitlesIntroduced
+  /** How many titles the user already held when titles became available to them. */
+  count: number
 }
 
 /**

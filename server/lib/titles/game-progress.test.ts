@@ -1,0 +1,323 @@
+import { describe, expect, test } from 'vitest'
+import { GameType } from '../../../common/games/game-type'
+import { makeMatchupString } from '../../../common/games/matchups'
+import { MS_PER_GAME_FRAME } from '../../../common/games/replay-timestamp'
+import {
+  makeSeasonId,
+  MatchmakingSeason,
+  MatchmakingType,
+  NUM_PLACEMENT_MATCHES,
+} from '../../../common/matchmaking'
+import { LONG_WIN_MIN_MS, QUICK_WIN_MAX_MS } from '../../../common/progress'
+import { TitleDivision } from '../../../common/titles'
+import { makeSbUserId } from '../../../common/users/sb-user-id'
+import {
+  getGameProgress,
+  getPlayedMs,
+  getRatedDivision,
+  getRatedGameProgress,
+  getRecordedGameProgress,
+  ProgressObservations,
+} from './game-progress'
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+const SEASON: MatchmakingSeason = {
+  id: makeSeasonId(1),
+  startDate: new Date('2026-07-01T00:00:00Z'),
+  name: 'Season 1',
+  resetMmr: false,
+  divisionTableVersion: 2,
+}
+
+describe('server/lib/titles/game-progress#getPlayedMs', () => {
+  test("prefers the relay's frame count over the reported length", () => {
+    expect(getPlayedMs(1000, 999999)).toBe(1000 * MS_PER_GAME_FRAME)
+  })
+
+  test('uses a frame count of 0 rather than falling back', () => {
+    expect(getPlayedMs(0, 5000)).toBe(0)
+  })
+
+  test('falls back to the reported length when the frame is null', () => {
+    expect(getPlayedMs(null, 5000)).toBe(5000)
+  })
+
+  test('falls back to the reported length when the frame is undefined', () => {
+    expect(getPlayedMs(undefined, 5000)).toBe(5000)
+  })
+
+  test('is never negative', () => {
+    expect(getPlayedMs(-10, 5000)).toBe(0)
+    expect(getPlayedMs(null, -5000)).toBe(0)
+  })
+})
+
+describe('server/lib/titles/game-progress#getGameProgress', () => {
+  test('gives nothing for a game with an unknown result', () => {
+    expect(
+      getGameProgress({ gameType: GameType.UseMapSettings, result: 'unknown', playedMs: 5000 }),
+    ).toEqual({})
+  })
+
+  test('gives only msPlayed for an ordinary game', () => {
+    expect(getGameProgress({ gameType: GameType.Melee, result: 'loss', playedMs: 5000 })).toEqual({
+      msPlayed: 5000,
+    })
+  })
+
+  test('gives msPlayed only when it is positive', () => {
+    expect(getGameProgress({ gameType: GameType.Melee, result: 'win', playedMs: 0 })).toEqual({})
+  })
+
+  test.each(['win', 'loss', 'draw'] as const)('counts a UMS game that ended in a %s', result => {
+    expect(getGameProgress({ gameType: GameType.UseMapSettings, result, playedMs: 100 })).toEqual({
+      msPlayed: 100,
+      umsGames: 1,
+    })
+  })
+
+  test('counts a free for all win', () => {
+    expect(
+      getGameProgress({ gameType: GameType.FreeForAll, result: 'win', playedMs: 100 }),
+    ).toEqual({ msPlayed: 100, ffaWins: 1 })
+  })
+
+  test('does not count a free for all loss or draw as a win', () => {
+    expect(
+      getGameProgress({ gameType: GameType.FreeForAll, result: 'loss', playedMs: 100 }),
+    ).toEqual({ msPlayed: 100 })
+    expect(
+      getGameProgress({ gameType: GameType.FreeForAll, result: 'draw', playedMs: 100 }),
+    ).toEqual({ msPlayed: 100 })
+  })
+
+  test('does not count a win in another game type as a free for all win', () => {
+    expect(getGameProgress({ gameType: GameType.OneVsOne, result: 'win', playedMs: 100 })).toEqual({
+      msPlayed: 100,
+    })
+  })
+})
+
+describe('server/lib/titles/game-progress#getRecordedGameProgress', () => {
+  test('counts a game for a loss', () => {
+    expect(getRecordedGameProgress('z', 'loss')).toEqual({ gamesPlayed: 1 })
+  })
+
+  test.each([
+    ['p', 'raceWinsP'],
+    ['t', 'raceWinsT'],
+    ['z', 'raceWinsZ'],
+    ['r', 'raceWinsR'],
+  ] as const)('counts a win with %s toward %s', (race, metric) => {
+    expect(getRecordedGameProgress(race, 'win')).toEqual({ gamesPlayed: 1, [metric]: 1 })
+  })
+})
+
+describe('server/lib/titles/game-progress#getRatedDivision', () => {
+  const base = {
+    matchmakingType: MatchmakingType.Match1v1,
+    points: 7600,
+    lifetimeGames: NUM_PLACEMENT_MATCHES,
+    changeDate: new Date(Number(SEASON.startDate) + DAY_MS),
+  }
+
+  test('is undefined while the player is still in placements', () => {
+    expect(
+      getRatedDivision({ ...base, lifetimeGames: NUM_PLACEMENT_MATCHES - 1 }, SEASON, undefined),
+    ).toBeUndefined()
+  })
+
+  test('is a division at exactly the number of placement matches', () => {
+    expect(getRatedDivision(base, SEASON, undefined)).toBe(TitleDivision.Diamond)
+  })
+
+  test('accounts for the bonus pool raising division bounds later in a season', () => {
+    const lateInSeason = new Date(Number(SEASON.startDate) + 70 * DAY_MS)
+    expect(getRatedDivision({ ...base, changeDate: lateInSeason }, SEASON, undefined)).toBe(
+      TitleDivision.Gold,
+    )
+  })
+
+  test('uses the team division bounds for team modes', () => {
+    const solo = getRatedDivision(base, SEASON, undefined)
+    const team = getRatedDivision(
+      { ...base, matchmakingType: MatchmakingType.Match2v2, points: 2000 },
+      SEASON,
+      undefined,
+    )
+    expect(solo).toBe(TitleDivision.Diamond)
+    expect(team).toBe(TitleDivision.Bronze)
+  })
+})
+
+describe('server/lib/titles/game-progress#getRatedGameProgress', () => {
+  const win = {
+    outcome: 'win' as const,
+    playedMs: 10 * 60 * 1000,
+    assignedMatchup: makeMatchupString('p-z'),
+    division: undefined,
+  }
+
+  test.each([
+    [MatchmakingType.Match1v1, 'rankedWins1v1'],
+    [MatchmakingType.Match2v2, 'rankedWins2v2'],
+    [MatchmakingType.Match2v2Bgh, 'rankedWinsBgh'],
+    [MatchmakingType.Match3v3Bgh, 'rankedWinsBgh'],
+  ])('a %s win increments %s', (matchmakingType, metric) => {
+    expect(getRatedGameProgress({ ...win, matchmakingType })).toEqual({ [metric]: 1 })
+  })
+
+  test.each([
+    MatchmakingType.Match2v2Hunters,
+    MatchmakingType.Match3v3Hunters,
+    MatchmakingType.Match1v1Fastest,
+    MatchmakingType.Match2v2Fastest,
+    MatchmakingType.Match3v3Fastest,
+  ])('a %s win increments none of the mode metrics', matchmakingType => {
+    const progress = getRatedGameProgress({ ...win, matchmakingType })
+    expect(progress).not.toHaveProperty('rankedWins1v1')
+    expect(progress).not.toHaveProperty('rankedWins2v2')
+    expect(progress).not.toHaveProperty('rankedWinsBgh')
+  })
+
+  test('a loss yields only the peak division', () => {
+    expect(
+      getRatedGameProgress({
+        ...win,
+        matchmakingType: MatchmakingType.Match1v1,
+        outcome: 'loss',
+        playedMs: 1000,
+        assignedMatchup: makeMatchupString('z-z'),
+        division: TitleDivision.Gold,
+      }),
+    ).toEqual({ peakDivision: TitleDivision.Gold })
+  })
+
+  test('a loss out of placements with no division yields nothing', () => {
+    expect(
+      getRatedGameProgress({ ...win, matchmakingType: MatchmakingType.Match1v1, outcome: 'loss' }),
+    ).toEqual({})
+  })
+
+  test('a win includes the peak division when there is one', () => {
+    expect(
+      getRatedGameProgress({
+        ...win,
+        matchmakingType: MatchmakingType.Match1v1,
+        division: TitleDivision.Silver,
+      }),
+    ).toEqual({ rankedWins1v1: 1, peakDivision: TitleDivision.Silver })
+  })
+
+  describe('quick and long wins', () => {
+    const type = MatchmakingType.Match1v1
+
+    test('a win strictly below the quick limit is a quick win', () => {
+      expect(
+        getRatedGameProgress({ ...win, matchmakingType: type, playedMs: QUICK_WIN_MAX_MS - 1 }),
+      ).toHaveProperty('rankedQuickWins', 1)
+    })
+
+    test('a win at the quick limit is not a quick win', () => {
+      expect(
+        getRatedGameProgress({ ...win, matchmakingType: type, playedMs: QUICK_WIN_MAX_MS }),
+      ).not.toHaveProperty('rankedQuickWins')
+    })
+
+    test('a win with an unknown length of 0 is not a quick win', () => {
+      const progress = getRatedGameProgress({ ...win, matchmakingType: type, playedMs: 0 })
+      expect(progress).not.toHaveProperty('rankedQuickWins')
+      expect(progress).not.toHaveProperty('rankedLongWins')
+    })
+
+    test('a win strictly above the long limit is a long win', () => {
+      expect(
+        getRatedGameProgress({ ...win, matchmakingType: type, playedMs: LONG_WIN_MIN_MS + 1 }),
+      ).toHaveProperty('rankedLongWins', 1)
+    })
+
+    test('a win at the long limit is not a long win', () => {
+      expect(
+        getRatedGameProgress({ ...win, matchmakingType: type, playedMs: LONG_WIN_MIN_MS }),
+      ).not.toHaveProperty('rankedLongWins')
+    })
+
+    test('a game of ordinary length is neither', () => {
+      const progress = getRatedGameProgress({ ...win, matchmakingType: type })
+      expect(progress).not.toHaveProperty('rankedQuickWins')
+      expect(progress).not.toHaveProperty('rankedLongWins')
+    })
+  })
+
+  describe('mirror wins', () => {
+    test.each(['p-p', 't-t', 'z-z'])('a solo %s win is a mirror win', matchup => {
+      expect(
+        getRatedGameProgress({
+          ...win,
+          matchmakingType: MatchmakingType.Match1v1,
+          assignedMatchup: makeMatchupString(matchup),
+        }),
+      ).toHaveProperty('rankedMirrorWins', 1)
+    })
+
+    test('a win against another race is not a mirror win', () => {
+      expect(
+        getRatedGameProgress({ ...win, matchmakingType: MatchmakingType.Match1v1 }),
+      ).not.toHaveProperty('rankedMirrorWins')
+    })
+
+    test('a win with an unknown matchup is not a mirror win', () => {
+      for (const assignedMatchup of [null, undefined]) {
+        expect(
+          getRatedGameProgress({
+            ...win,
+            matchmakingType: MatchmakingType.Match1v1,
+            assignedMatchup,
+          }),
+        ).not.toHaveProperty('rankedMirrorWins')
+      }
+    })
+
+    test('a team mode win is not a mirror win', () => {
+      expect(
+        getRatedGameProgress({
+          ...win,
+          matchmakingType: MatchmakingType.Match2v2,
+          assignedMatchup: makeMatchupString('z-z'),
+        }),
+      ).not.toHaveProperty('rankedMirrorWins')
+    })
+  })
+})
+
+describe('server/lib/titles/game-progress#ProgressObservations', () => {
+  const userA = makeSbUserId(1)
+  const userB = makeSbUserId(2)
+
+  test('adds sum metrics and takes the maximum of max metrics per user', () => {
+    const observations = new ProgressObservations()
+    observations
+      .add(userA, { gamesPlayed: 1, peakDivision: 3 })
+      .add(userA, { gamesPlayed: 2, peakDivision: 2 })
+      .add(userA, { peakDivision: 5 })
+      .add(userB, { gamesPlayed: 4 })
+
+    expect(observations.size).toBe(2)
+    expect(observations.toMap().get(userA)).toEqual({ gamesPlayed: 3, peakDivision: 5 })
+    expect(observations.toMap().get(userB)).toEqual({ gamesPlayed: 4 })
+  })
+
+  test('take returns everything collected and empties it', () => {
+    const observations = new ProgressObservations()
+    observations.add(userA, { chatMessages: 1 })
+
+    const taken = observations.take()
+    expect(taken.get(userA)).toEqual({ chatMessages: 1 })
+    expect(observations.size).toBe(0)
+    expect(observations.take().size).toBe(0)
+
+    observations.add(userA, { chatMessages: 1 })
+    expect(observations.toMap().get(userA)).toEqual({ chatMessages: 1 })
+  })
+})

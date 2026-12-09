@@ -35,7 +35,10 @@ export class AccountDeletionJob {
         // whisper lists in the same pass.
         const removed = await deletedAccountCleanup.sweep()
         if (Object.values(removed).some(count => count > 0)) {
-          logger.info(removed, 'Removed deleted accounts from channels, friends and whispers')
+          logger.info(
+            removed,
+            'Removed deleted accounts from channels, friends, whispers and titles',
+          )
         }
 
         try {

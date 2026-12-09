@@ -75,6 +75,7 @@ import {
 import logger from '../logging/logger'
 import { MatchmakingSeasonsService } from '../matchmaking/matchmaking-seasons'
 import {
+  countSeasonsPlayed,
   getMatchmakingRatingChangesForGame,
   getMatchmakingRatingsWithLock,
   insertMatchmakingRatingChange,
@@ -91,6 +92,7 @@ import {
   getCurrentReportedResults,
   getDepartureTimesForGame,
   getMaxReportedAtForGame,
+  getRelayReportFrames,
   getUserGameRecord,
   setReportedResults,
   setUserLobbyViolationResult,
@@ -100,6 +102,15 @@ import {
 import { checkSessionsAlive, loadConfigFromEnv } from '../netcode-v2/netcode-v2-service'
 import { Redis } from '../redis/redis'
 import { Clock, TimeoutId } from '../time/clock'
+import {
+  getGameProgress,
+  getPlayedMs,
+  getRatedDivision,
+  getRatedGameProgress,
+  getRecordedGameProgress,
+  ProgressObservations,
+} from '../titles/game-progress'
+import { TitleProgressService, TitleUnlocks } from '../titles/title-progress-service'
 import { ClientIdentifierString } from '../users/client-ids'
 import {
   incrementUserStatsCount,
@@ -464,6 +475,8 @@ interface ReconciledResultEffectsOptions {
   onlyUserId?: SbUserId
   /** Leaves every games_users assigned-race/APM field null because the game never started. */
   preserveUnassignedRaces?: boolean
+  /** The game's assigned matchup, if every player's assigned race is known. */
+  assignedMatchup?: MatchupString | null
 }
 
 /** Protects innocent players without awarding wins from a violation alone. */
@@ -512,6 +525,7 @@ export default class GameResultService {
    */
   private readonly desyncGraceRechecks = new Map<string, TimeoutId>()
 
+  // eslint-disable-next-line max-params
   constructor(
     private clientSocketsManager: ClientSocketsManager,
     private typedPublisher: TypedPublisher<GameSubscriptionEvent>,
@@ -521,6 +535,7 @@ export default class GameResultService {
     private clock: Clock,
     private redis: Redis,
     private gameLifecycleEvents: GameLifecycleEvents,
+    private titleProgressService: TitleProgressService,
   ) {
     const jobStartTime = new Date(this.clock.now())
     jobStartTime.setMinutes(jobStartTime.getMinutes() + RECONCILE_INCOMPLETE_RESULTS_MINUTES)
@@ -684,9 +699,9 @@ export default class GameResultService {
     const { userId, identifiers } = violation
     if (gameRecord.results) return { userId, identifiers, applied: false }
 
-    const completed = await transact(async client => {
+    const titleUnlocks = await transact(async client => {
       await client.query(LOBBY_VIOLATION_TRANSACTION_TIMEOUT)
-      if (await lockGameAndCheckReconciled(client, gameId)) return false
+      if (await lockGameAndCheckReconciled(client, gameId)) return undefined
 
       const results = new Map<SbUserId, ReconciledPlayerResult>(
         gameRecord.config.teams.flatMap(team =>
@@ -709,7 +724,7 @@ export default class GameResultService {
       )
 
       await setReconciledResult(client, gameId, protectedResults, null)
-      await this.applyReconciledResultEffects(
+      const effects = await this.applyReconciledResultEffects(
         client,
         gameRecord,
         protectedResults,
@@ -720,10 +735,12 @@ export default class GameResultService {
           ratingResults: protectedResults !== reconciled ? reconciled.results : undefined,
         },
       )
-      return true
+      return effects.titleUnlocks
     })
 
+    const completed = titleUnlocks !== undefined
     if (completed) {
+      this.titleProgressService.announceUnlocks(titleUnlocks)
       try {
         this.gameLifecycleEvents.emit('gameReconciled', { gameId })
         await this.publishReconciledGame(gameId)
@@ -1159,7 +1176,7 @@ export default class GameResultService {
     }
 
     const reconcileDate = new Date(this.clock.now())
-    const committed = await transact(async client => {
+    const titleUnlocks = await transact(async client => {
       // The `gameRecord.results` check at the top of this method ran against a snapshot taken
       // before this transaction began, and multiple triggers (a submission's fire-and-forget
       // reconcile, the relay's known-complete force-reconcile, the desync-grace re-check, and the
@@ -1167,7 +1184,7 @@ export default class GameResultService {
       // whichever transaction commits first wins and every other one backs off without applying
       // additive side effects (win/loss stat counters, rating changes) a second time.
       if (await lockGameAndCheckUnavailableForReconciliation(client, gameId)) {
-        return false
+        return undefined
       }
 
       // Only compute an assigned matchup when we actually know every player's assigned race: skip
@@ -1189,14 +1206,23 @@ export default class GameResultService {
       )
       await setReconciledResult(client, gameId, protectedResults, assignedMatchup)
 
-      await this.applyReconciledResultEffects(client, gameRecord, protectedResults, reconcileDate, {
-        ratingResults: protectedResults !== reconciled ? reconciled.results : undefined,
-      })
+      const effects = await this.applyReconciledResultEffects(
+        client,
+        gameRecord,
+        protectedResults,
+        reconcileDate,
+        {
+          ratingResults: protectedResults !== reconciled ? reconciled.results : undefined,
+          assignedMatchup,
+        },
+      )
 
-      return true
+      return effects.titleUnlocks
     })
 
+    const committed = titleUnlocks !== undefined
     if (committed) {
+      this.titleProgressService.announceUnlocks(titleUnlocks)
       // Announced from here rather than from any one caller: every path that can reconcile a game
       // runs through this method, and the results are only final once the transaction above has
       // committed. Listeners are outside the request this reconcile belongs to, so one of them
@@ -1222,9 +1248,11 @@ export default class GameResultService {
    * ranking-cache refreshes, which need to be the transaction's last statements so that a DB
    * failure after them can't roll back changes the caches already show.
    *
-   * @returns whether matchmaking rating changes were applied, which is false whenever there were
-   *   none to apply: a game with no ratings at stake (a custom game), a still-disputed result, or a
-   *   season that's already finalized.
+   * @returns `ratingsApplied`: whether matchmaking rating changes were applied, which is false
+   *   whenever there were none to apply: a game with no ratings at stake (a custom game), a
+   *   still-disputed result, or a season that's already finalized. `titleUnlocks`: the titles these
+   *   results unlocked, which the caller must pass to `TitleProgressService.announceUnlocks` once
+   *   the transaction has committed.
    */
   private async applyReconciledResultEffects(
     client: DbClient,
@@ -1232,7 +1260,7 @@ export default class GameResultService {
     reconciled: ReconciledResults,
     reconcileDate: Date,
     options: ReconciledResultEffectsOptions = {},
-  ): Promise<{ ratingsApplied: boolean }> {
+  ): Promise<{ ratingsApplied: boolean; titleUnlocks: TitleUnlocks }> {
     const gameId = gameRecord.id
 
     // TODO(tec27): in some cases, we'll be re-reconciling results, and we may need to go back
@@ -1262,6 +1290,15 @@ export default class GameResultService {
     const [season, seasonEnd] = await this.matchmakingSeasonsService.getSeasonForDate(
       gameRecord.startTime,
     )
+
+    // What these results add to each player's progress toward titles. Every `sum` metric is
+    // observed right beside the write it mirrors, so it's counted under exactly the same conditions.
+    const progress = new ProgressObservations()
+    const relayReportFrames = reconciled.disputed
+      ? new Map<SbUserId, number | null>()
+      : await getRelayReportFrames(client, gameId)
+    const getUserPlayedMs = (userId: SbUserId) =>
+      getPlayedMs(relayReportFrames.get(userId), reconciled.time)
 
     const matchmakingRankingChanges: MatchmakingRating[] = []
     const leagueLeaderboardChanges: LeagueUser[] = []
@@ -1417,6 +1454,24 @@ export default class GameResultService {
 
           await updateMatchmakingRating(client, updatedMmr)
           matchmakingRankingChanges.push(updatedMmr)
+
+          progress.add(
+            mmr.userId,
+            getRatedGameProgress({
+              matchmakingType: mmr.matchmakingType,
+              outcome: matchmakingChange.outcome,
+              playedMs: getUserPlayedMs(mmr.userId),
+              assignedMatchup: options.assignedMatchup,
+              division: getRatedDivision(matchmakingChange, season, seasonEnd),
+            }),
+          )
+          if (mmr.numGamesPlayed === 0) {
+            // The user's first rated game of this season in this mode, which is the only time the
+            // number of seasons they've played in can have changed.
+            progress.add(mmr.userId, {
+              rankedSeasons: await countSeasonsPlayed(client, mmr.userId),
+            })
+          }
         }
 
         for (const leagueChange of leagueChanges) {
@@ -1490,6 +1545,9 @@ export default class GameResultService {
 
           await updateLeagueUser(updatedLeagueUser, client)
           leagueLeaderboardChanges.push(updatedLeagueUser)
+          if (winCount) {
+            progress.add(leagueChange.userId, { leagueWins: winCount })
+          }
         }
       }
     }
@@ -1522,8 +1580,30 @@ export default class GameResultService {
         for (const key of countKeys) {
           await incrementUserStatsCount(client, userId, key)
         }
+        progress.add(userId, getRecordedGameProgress(selectedRace, result.result))
       }
     }
+
+    if (!reconciled.disputed) {
+      for (const [userId, result] of resultEntries) {
+        if (options.onlyUserId && userId !== options.onlyUserId) {
+          continue
+        }
+        progress.add(
+          userId,
+          getGameProgress({
+            gameType: gameRecord.config.gameType,
+            result: result.result,
+            playedMs: getUserPlayedMs(userId),
+          }),
+        )
+      }
+    }
+
+    const titleUnlocks = await this.titleProgressService.recordProgressInTransaction(
+      client,
+      progress.toMap(),
+    )
 
     if (matchmakingRankingChanges.length) {
       // NOTE(tec27): This is a best-effort thing, as these leaderboards are basically just a
@@ -1555,7 +1635,7 @@ export default class GameResultService {
       })
     }
 
-    return { ratingsApplied: matchmakingRankingChanges.length > 0 }
+    return { ratingsApplied: matchmakingRankingChanges.length > 0, titleUnlocks }
   }
 
   /**
@@ -1601,7 +1681,7 @@ export default class GameResultService {
     // connection while holding the games row lock.
     const derived = await deriveManualResolutionRaces(gameRecord)
 
-    const { ratingsApplied } = await transact(async client => {
+    const { ratingsApplied, titleUnlocks } = await transact(async client => {
       // Everything this decides on has to be read under the games row lock: two admins can submit a
       // resolution for the same game at once, and the second one must see the first's committed
       // state (no longer disputable) rather than re-applying the additive side effects.
@@ -1669,16 +1749,18 @@ export default class GameResultService {
         resolvedAt,
       )
 
-      const { ratingsApplied } = await this.applyReconciledResultEffects(
+      return await this.applyReconciledResultEffects(
         client,
         gameRecord,
         protectedResults,
         resolvedAt,
-        { ratingResults: protectedResults !== reconciled ? reconciled.results : undefined },
+        {
+          ratingResults: protectedResults !== reconciled ? reconciled.results : undefined,
+          assignedMatchup: derived?.matchup,
+        },
       )
-
-      return { ratingsApplied }
     })
+    this.titleProgressService.announceUnlocks(titleUnlocks)
 
     // Subscribers see the resolved game (and any points that moved with it). The client only opens
     // a post-match dialog for the viewing user's own most recent game, where showing the newly

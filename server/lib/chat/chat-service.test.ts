@@ -1,5 +1,5 @@
 import { NydusServer } from 'nydus'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, Mock, test, vi } from 'vitest'
 import createDeferred from '../../../common/async/deferred'
 import {
   BasicChannelInfo,
@@ -41,6 +41,7 @@ import { rollOutcome } from '../messaging/roll-outcome'
 import { recordStaffAction } from '../moderation/staff-action-models'
 import NotificationService from '../notifications/notification-service'
 import { createFakeNotificationService } from '../notifications/testing/notification-service'
+import { TitleProgressService } from '../titles/title-progress-service'
 import { AvailabilityService } from '../users/availability-service'
 import { MIN_IDENTIFIER_MATCHES } from '../users/client-ids'
 import { RestrictionService } from '../users/restriction-service'
@@ -273,6 +274,7 @@ describe('chat/chat-service', () => {
   let connector: NydusConnector
   let notificationService: NotificationService
   let availabilityService: FakeAvailabilityService
+  let titleProgressService: { queueProgress: Mock }
 
   const shieldBatteryBasicInfo: BasicChannelInfo = {
     id: makeSbChannelId(1),
@@ -534,6 +536,7 @@ describe('chat/chat-service', () => {
     const imageService = new ImageService()
     notificationService = createFakeNotificationService()
     availabilityService = new FakeAvailabilityService()
+    titleProgressService = { queueProgress: vi.fn() }
 
     chatService = new ChatService(
       publisher,
@@ -542,6 +545,7 @@ describe('chat/chat-service', () => {
       mockRestrictionService,
       notificationService,
       availabilityService as any as AvailabilityService,
+      titleProgressService as any as TitleProgressService,
     )
     connector = new NydusConnector(nydus, sessionLookup)
 
@@ -3680,6 +3684,17 @@ describe('chat/chat-service', () => {
         await chatService.sendChatMessage(testChannel.id, user1.id, messageString)
 
         expectItWorks(messageString, [], [])
+      })
+
+      test('queues a chat message toward title progress', async () => {
+        const messageString = 'Hello World!'
+        mockTextMessage(user1, testChannel, messageString, [], [])
+
+        await chatService.sendChatMessage(testChannel.id, user1.id, messageString)
+
+        expect(titleProgressService.queueProgress).toHaveBeenCalledExactlyOnceWith(user1.id, {
+          chatMessages: 1,
+        })
       })
 
       test('works when there are user mentions in a message', async () => {
