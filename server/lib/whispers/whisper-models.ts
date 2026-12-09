@@ -4,7 +4,7 @@ import { RolledOutcome } from '../../../common/rolled-outcomes'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import { WhisperMessageType } from '../../../common/whispers'
 import { HistoryCursor } from '../chat/chat-models'
-import db from '../db'
+import db, { DbClient } from '../db'
 import { sql } from '../db/sql'
 import { Dbify } from '../db/types'
 
@@ -194,6 +194,45 @@ export async function closeWhisperSession(userId: SbUserId, targetId: SbUserId):
       WHERE user_id = ${userId} AND target_user_id = ${targetId};
     `)
     return !!result.rowCount
+  } finally {
+    done()
+  }
+}
+
+/** A whisper session that was closed, identified by the user it belonged to and its target. */
+export interface ClosedWhisperSession {
+  userId: SbUserId
+  targetId: SbUserId
+}
+
+/**
+ * Closes every whisper session that a deleted account has open or that is open with one, returning
+ * the sessions that were closed. The conversations' messages are kept. An account whose deletion is
+ * still pending is not deleted.
+ */
+export async function closeDeletedAccountWhisperSessions(
+  withClient?: DbClient,
+): Promise<ClosedWhisperSession[]> {
+  const { client, done } = await db(withClient)
+  try {
+    // Each side is looked up separately so both can use an index (the primary key for `user_id`,
+    // the `target_user_id` index for the other).
+    const result = await client.query<{ user_id: SbUserId; target_user_id: SbUserId }>(sql`
+      DELETE FROM whisper_sessions ws
+      WHERE (ws.user_id, ws.target_user_id) IN (
+        SELECT s.user_id, s.target_user_id
+        FROM account_deletions ad
+        JOIN whisper_sessions s ON s.user_id = ad.user_id
+        WHERE ad.finalized_at IS NOT NULL
+        UNION
+        SELECT s.user_id, s.target_user_id
+        FROM account_deletions ad
+        JOIN whisper_sessions s ON s.target_user_id = ad.user_id
+        WHERE ad.finalized_at IS NOT NULL
+      )
+      RETURNING ws.user_id, ws.target_user_id;
+    `)
+    return result.rows.map(row => ({ userId: row.user_id, targetId: row.target_user_id }))
   } finally {
     done()
   }

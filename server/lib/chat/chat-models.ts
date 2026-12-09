@@ -92,6 +92,25 @@ export async function getChannelsForUser(userId: SbUserId): Promise<JoinedChanne
 }
 
 /**
+ * Returns the deleted accounts that are still members of any channel. An account whose deletion is
+ * still pending is not deleted.
+ */
+export async function findDeletedAccountsInChannels(withClient?: DbClient): Promise<SbUserId[]> {
+  const { client, done } = await db(withClient)
+  try {
+    const result = await client.query<{ user_id: SbUserId }>(sql`
+      SELECT ad.user_id
+      FROM account_deletions ad
+      WHERE ad.finalized_at IS NOT NULL
+        AND EXISTS (SELECT 1 FROM channel_users cu WHERE cu.user_id = ad.user_id);
+    `)
+    return result.rows.map(row => row.user_id)
+  } finally {
+    done()
+  }
+}
+
+/**
  * Places a user's joined channels in the given order. Channels the user is in but that aren't
  * listed lose their place and sort after the listed ones, in join order; listed channels the user
  * isn't in are ignored. Returns the user's joined channel IDs in their resulting order.

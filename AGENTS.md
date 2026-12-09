@@ -213,6 +213,14 @@ export class LobbyApi {
 - **Errors:** `CodedError` with `makeErrorConverterMiddleware()` for HTTP mapping
 - **Types:** Colocate types with the code that uses them; don't create separate `types.ts` files unless there are circular dependency issues
 - **Standalone functions:** If a class method doesn't use `this`, extract it as a module-level function instead
+- **Deleted accounts:** A deleted account keeps its `users` row (random display name, no email or
+  password) so the games and messages that reference it still resolve, but nobody can ever log in
+  to it again. A feature that stores per-user state other people see (memberships, lists, requests,
+  invites) or lets one user find or contact another must handle that: add a step to
+  `DeletedAccountCleanup.sweep()` (`server/lib/users/deleted-account-cleanup.ts`) that removes
+  deleted accounts from it, and refuse new contact using `isAccountDeleted()`
+  (`server/lib/users/account-deletion-models.ts`). Each sweep step finds every deleted account
+  still present, so a step added later also covers accounts deleted before it existed
 
 ## Server-RS (Rust GraphQL)
 

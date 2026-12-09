@@ -6,6 +6,7 @@ import { SbUser } from '../../../common/users/sb-user'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import { WhisperMessageType, WhisperServiceErrorCode } from '../../../common/whispers'
 import { rollOutcome } from '../messaging/roll-outcome'
+import { isAccountDeleted } from '../users/account-deletion-models'
 import { RestrictionService } from '../users/restriction-service'
 import { findUserById } from '../users/user-model'
 import { RequestSessionLookup } from '../websockets/session-lookup'
@@ -19,6 +20,7 @@ import {
 import { TypedPublisher } from '../websockets/typed-publisher'
 import {
   addMessageToWhisper,
+  closeDeletedAccountWhisperSessions,
   getMessagesForWhisperSession,
   getUnreadWhisperInfo,
   getWhisperConversationsForUser,
@@ -53,6 +55,10 @@ vi.mock('../users/user-model', () => {
 
 vi.mock('../messaging/roll-outcome', () => ({ rollOutcome: vi.fn() }))
 
+vi.mock('../users/account-deletion-models', () => ({
+  isAccountDeleted: vi.fn().mockResolvedValue(false),
+}))
+
 vi.mock('../chat/chat-models', async () => {
   const originalModule =
     await vi.importActual<typeof import('../chat/chat-models')>('../chat/chat-models')
@@ -70,6 +76,7 @@ vi.mock('./whisper-models', () => ({
   startWhisperSession: vi.fn(),
   startWhisperSessionsBothDirections: vi.fn(),
   closeWhisperSession: vi.fn(),
+  closeDeletedAccountWhisperSessions: vi.fn(),
   addMessageToWhisper: vi.fn(),
   getMessagesForWhisperSession: vi
     .fn()
@@ -94,6 +101,7 @@ describe('whispers/whisper-service', () => {
     // would seed this test's in-memory session state.
     asMockedFunction(getWhisperSessionsForUser).mockResolvedValue([])
     asMockedFunction(getUnreadWhisperInfo).mockResolvedValue([])
+    asMockedFunction(isAccountDeleted).mockResolvedValue(false)
 
     nydus = createFakeNydusServer()
     const sessionLookup = new RequestSessionLookup()
@@ -610,6 +618,57 @@ describe('whispers/whisper-service', () => {
       await whisperService.getConversations(user1.id, 25, cursor)
 
       expect(getWhisperConversationsForUser).toHaveBeenCalledWith(user1.id, 25, cursor)
+    })
+  })
+
+  describe('deleted accounts', () => {
+    test("can't have a session started with them", async () => {
+      asMockedFunction(isAccountDeleted).mockImplementation(async id => id === user2.id)
+
+      await expect(whisperService.startWhisperSession(user1.id, user2.id)).rejects.toMatchObject({
+        code: WhisperServiceErrorCode.UserNotFound,
+      })
+      expect(startWhisperSession).not.toHaveBeenCalled()
+    })
+
+    test("can't be whispered", async () => {
+      asMockedFunction(isAccountDeleted).mockImplementation(async id => id === user2.id)
+
+      await expect(
+        whisperService.sendWhisperMessage(user1.id, user2.id, 'hello'),
+      ).rejects.toMatchObject({ code: WhisperServiceErrorCode.UserNotFound })
+      await expect(
+        whisperService.sendOutcome(user1.id, user2.id, { kind: 'flip' }),
+      ).rejects.toMatchObject({ code: WhisperServiceErrorCode.UserNotFound })
+      expect(startWhisperSessionsBothDirections).not.toHaveBeenCalled()
+      expect(addMessageToWhisper).not.toHaveBeenCalled()
+    })
+
+    test('closes the sessions online users have with them', async () => {
+      await whisperService.startWhisperSession(user1.id, user2.id)
+      await whisperService.startWhisperSession(user1.id, user3.id)
+      clearTestLogs(nydus)
+      asMockedFunction(closeDeletedAccountWhisperSessions).mockResolvedValue([
+        { userId: user1.id, targetId: user2.id },
+        // Both of these belong to offline users, whose sessions aren't tracked in memory
+        { userId: user2.id, targetId: user1.id },
+        { userId: user3.id, targetId: user2.id },
+      ])
+
+      await expect(whisperService.closeDeletedAccountSessions()).resolves.toBe(3)
+
+      const fakeNydus = nydus as unknown as FakeNydusServer
+      expect(fakeNydus.publish.mock.calls).toEqual([
+        [getSessionPath(user1.id, user2.id), { action: 'closeSession', target: user2.id }],
+      ])
+      expect(fakeNydus.unsubscribeClient).toHaveBeenCalledWith(
+        expect.anything(),
+        getSessionPath(user1.id, user2.id),
+      )
+      await expect(whisperService.getSessionHistory(user1.id, user2.id)).rejects.toThrow(
+        'Must have a whisper session with this user to retrieve message history',
+      )
+      await expect(whisperService.getSessionHistory(user1.id, user3.id)).resolves.toBeDefined()
     })
   })
 

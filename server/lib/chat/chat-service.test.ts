@@ -2819,6 +2819,94 @@ describe('chat/chat-service', () => {
     })
   })
 
+  describe('removeUserFromAllChannels', () => {
+    const removeUserFromChannelMock = asMockedFunction(removeUserFromChannel)
+
+    test('removes an offline user from each of their channels, passing on ownership', async () => {
+      await joinUserToChannel(
+        user2,
+        testChannel,
+        user2TestChannelEntry,
+        joinUser2TestChannelMessage,
+      )
+      asMockedFunction(getChannelsForUser).mockResolvedValueOnce([
+        { ...user1ShieldBatteryChannelEntry, userId: user3.id },
+        { ...user1TestChannelEntry, userId: user3.id },
+      ])
+      removeUserFromChannelMock
+        .mockResolvedValueOnce({ userWasRemoved: true })
+        .mockResolvedValueOnce({ userWasRemoved: true, newOwnerId: user2.id })
+
+      await expect(chatService.removeUserFromAllChannels(user3.id)).resolves.toBe(2)
+
+      expect(getChannelsForUser).toHaveBeenCalledWith(user3.id)
+      expect(removeUserFromChannelMock).toHaveBeenCalledWith(user3.id, shieldBatteryChannel.id)
+      expect(removeUserFromChannelMock).toHaveBeenCalledWith(user3.id, testChannel.id)
+      expect(deleteInviteLinksCreatedBy).toHaveBeenCalledWith({
+        channelId: shieldBatteryChannel.id,
+        userId: user3.id,
+      })
+      expect(deleteInviteLinksCreatedBy).toHaveBeenCalledWith({
+        channelId: testChannel.id,
+        userId: user3.id,
+      })
+      expect(nydus.publish).toHaveBeenCalledWith(getChannelPath(shieldBatteryChannel.id), {
+        action: 'leave2',
+        userId: user3.id,
+        newOwnerId: undefined,
+        time: SERVER_NOW.getTime(),
+      })
+      expect(client2.publish).toHaveBeenCalledWith(getChannelPath(testChannel.id), {
+        action: 'leave2',
+        userId: user3.id,
+        newOwnerId: user2.id,
+        time: SERVER_NOW.getTime(),
+      })
+    })
+
+    test('unsubscribes an online user from the channels they were removed from', async () => {
+      await joinUserToChannel(
+        user1,
+        testChannel,
+        user1TestChannelEntry,
+        joinUser1TestChannelMessage,
+      )
+      await joinUserToChannel(
+        user2,
+        testChannel,
+        user2TestChannelEntry,
+        joinUser2TestChannelMessage,
+      )
+      asMockedFunction(getChannelsForUser).mockResolvedValueOnce([user1TestChannelEntry])
+      removeUserFromChannelMock.mockResolvedValueOnce({ userWasRemoved: true })
+
+      await chatService.removeUserFromAllChannels(user1.id)
+
+      expect(client2.publish).toHaveBeenCalledWith(getChannelPath(testChannel.id), {
+        action: 'leave2',
+        userId: user1.id,
+        newOwnerId: undefined,
+        time: SERVER_NOW.getTime(),
+      })
+      await expectMessageWasNotReceived(user2, testChannel, client1)
+      expect(client1.unsubscribe).toHaveBeenCalledWith(getChannelUserPath(testChannel.id, user1.id))
+    })
+
+    test("doesn't announce or count a removal another request already made", async () => {
+      asMockedFunction(getChannelsForUser).mockResolvedValueOnce([
+        { ...user1TestChannelEntry, userId: user3.id },
+      ])
+      removeUserFromChannelMock.mockResolvedValueOnce({ userWasRemoved: false })
+
+      await expect(chatService.removeUserFromAllChannels(user3.id)).resolves.toBe(0)
+
+      expect(nydus.publish).not.toHaveBeenCalledWith(
+        getChannelPath(testChannel.id),
+        expect.objectContaining({ action: 'leave2' }),
+      )
+    })
+  })
+
   describe('moderateUser', () => {
     const removeUserFromChannelMock = asMockedFunction(removeUserFromChannel)
 

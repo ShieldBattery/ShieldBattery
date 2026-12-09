@@ -20,6 +20,7 @@ import NotificationService from '../notifications/notification-service'
 import { Clock } from '../time/clock'
 import { UserSocketsGroup, UserSocketsManager } from '../websockets/socket-groups'
 import { TypedPublisher } from '../websockets/typed-publisher'
+import { isAccountDeleted } from './account-deletion-models'
 import { ActivityStatusService, getFriendActivityStatusPath } from './activity-status-service'
 import { AvailabilityService, getAvailabilityPath } from './availability-service'
 import {
@@ -27,6 +28,7 @@ import {
   blockUser,
   countBlocks,
   countFriendsAndRequests,
+  removeDeletedAccountRelationships as dbRemoveDeletedAccountRelationships,
   getRelationshipsForUsers,
   getRelationshipSummaryForUser,
   removeFriend,
@@ -122,6 +124,12 @@ export class UserRelationshipService {
       throw new UserRelationshipServiceError(
         UserRelationshipServiceErrorCode.InvalidSelfAction,
         "Can't send a friend request to yourself",
+      )
+    }
+    if (await isAccountDeleted(toId)) {
+      throw new UserRelationshipServiceError(
+        UserRelationshipServiceErrorCode.NoMatchingEntry,
+        'User not found',
       )
     }
 
@@ -311,17 +319,7 @@ export class UserRelationshipService {
       this.publishDelete(fromId, toId)
       this.publishDelete(toId, fromId)
 
-      try {
-        const notifications = await this.notificationService.retrieveNotifications({
-          userId: toId,
-          data: { type: NotificationType.FriendRequest, from: fromId },
-          visible: true,
-          limit: 1,
-        })
-        await Promise.all(notifications.map(n => this.notificationService.clearById(toId, n.id)))
-      } catch (err) {
-        logger.error({ err }, 'error while removing a friend request notification')
-      }
+      await this.clearFriendRequestNotification(fromId, toId)
     }
   }
 
@@ -400,6 +398,47 @@ export class UserRelationshipService {
       )
     } else {
       this.publishDelete(unblockerId, targetId)
+    }
+  }
+
+  /**
+   * Removes every relationship (friendship, friend request or block, in either direction) that
+   * involves a deleted account, telling the clients of both users of each and clearing the
+   * notification of any friend request that was removed. Returns how many pairs of users had their
+   * relationships removed.
+   */
+  async removeDeletedAccountRelationships(): Promise<number> {
+    const removed = await dbRemoveDeletedAccountRelationships()
+
+    for (const { userLow, userHigh, relationships } of removed) {
+      this.publishDelete(userLow, userHigh)
+      this.publishDelete(userHigh, userLow)
+
+      for (const { kind, fromId, toId } of relationships) {
+        if (kind === UserRelationshipKind.FriendRequest) {
+          await this.clearFriendRequestNotification(fromId, toId)
+        }
+      }
+    }
+
+    return removed.length
+  }
+
+  /**
+   * Clears the notification `toId` got for a friend request from `fromId`. Failures are logged, not
+   * thrown.
+   */
+  private async clearFriendRequestNotification(fromId: SbUserId, toId: SbUserId): Promise<void> {
+    try {
+      const notifications = await this.notificationService.retrieveNotifications({
+        userId: toId,
+        data: { type: NotificationType.FriendRequest, from: fromId },
+        visible: true,
+        limit: 1,
+      })
+      await Promise.all(notifications.map(n => this.notificationService.clearById(toId, n.id)))
+    } catch (err) {
+      logger.error({ err }, 'error while removing a friend request notification')
     }
   }
 

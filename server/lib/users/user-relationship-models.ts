@@ -595,6 +595,55 @@ export async function unblockUser(
   })
 }
 
+/** A row of relationships between two users that was removed. */
+export interface RemovedUserRelationships {
+  userLow: SbUserId
+  userHigh: SbUserId
+  /** What the row held, one entry per direction (e.g. two for a friendship). */
+  relationships: UserRelationship[]
+}
+
+/**
+ * Removes every relationship (friendship, friend request or block, in either direction) that
+ * involves a deleted account, returning what was removed. An account whose deletion is still
+ * pending is not deleted.
+ */
+export async function removeDeletedAccountRelationships(
+  withClient?: DbClient,
+): Promise<RemovedUserRelationships[]> {
+  const { client, done } = await db(withClient)
+  try {
+    // Each side is looked up separately so both can use an index (the primary key for `user_low`,
+    // the `user_high` index for the other).
+    const result = await client.query<DbMutualUserRelationship>(sql`
+      DELETE FROM user_relationships ur
+      WHERE (ur.user_low, ur.user_high) IN (
+        SELECT r.user_low, r.user_high
+        FROM account_deletions ad
+        JOIN user_relationships r ON r.user_low = ad.user_id
+        WHERE ad.finalized_at IS NOT NULL
+        UNION
+        SELECT r.user_low, r.user_high
+        FROM account_deletions ad
+        JOIN user_relationships r ON r.user_high = ad.user_id
+        WHERE ad.finalized_at IS NOT NULL
+      )
+      RETURNING ur.*;
+    `)
+
+    return result.rows.map(r => {
+      const row = convertFromDb(r)
+      return {
+        userLow: row.userLow,
+        userHigh: row.userHigh,
+        relationships: mutualToExternal(row),
+      }
+    })
+  } finally {
+    done()
+  }
+}
+
 /** Returns the relationship(s) between two users, if any. */
 export async function getRelationshipsForUsers(
   userA: SbUserId,

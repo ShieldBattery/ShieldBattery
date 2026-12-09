@@ -32,12 +32,14 @@ import filterChatMessage from '../messaging/filter-chat-message'
 import { outcomeField } from '../messaging/outcome-field'
 import { processMessageContents } from '../messaging/process-chat-message'
 import { rollOutcome } from '../messaging/roll-outcome'
+import { isAccountDeleted } from '../users/account-deletion-models'
 import { RestrictionService } from '../users/restriction-service'
 import { findUserById, findUsersById } from '../users/user-model'
 import { UserSocketsGroup, UserSocketsManager } from '../websockets/socket-groups'
 import { TypedPublisher } from '../websockets/typed-publisher'
 import {
   addMessageToWhisper,
+  closeDeletedAccountWhisperSessions,
   ConversationCursor,
   closeWhisperSession as dbCloseWhisperSession,
   startWhisperSession as dbStartWhisperSession,
@@ -147,7 +149,7 @@ export default class WhisperService {
 
     const [user, target] = await Promise.all([
       this.getUserById(userId),
-      this.getUserById(targetUser),
+      this.getWhisperTargetById(targetUser),
     ])
 
     await this.ensureWhisperSession(user, target)
@@ -159,22 +161,26 @@ export default class WhisperService {
     }
 
     await dbCloseWhisperSession(userId, targetUser)
-    this.userSessions = this.userSessions.update(userId, s => s?.delete(targetUser))
-
-    if (this.sessionUsers.has(targetUser)) {
-      const updated = this.sessionUsers.get(targetUser)!.delete(userId)
-      this.sessionUsers = updated.size
-        ? this.sessionUsers.set(targetUser, updated)
-        : this.sessionUsers.delete(targetUser)
-    }
-
-    this.publisher.publish(getSessionPath(userId, targetUser), {
-      action: 'closeSession',
-      target: targetUser,
-    })
-    this.unsubscribeUserFromWhisperSession(userId, targetUser)
+    this.applyClosedSessionState(userId, targetUser)
 
     return true
+  }
+
+  /**
+   * Closes every whisper session that a deleted account has open or that is open with one, so the
+   * conversation leaves the other user's whisper list. The conversations' messages are kept.
+   * Returns how many sessions were closed.
+   */
+  async closeDeletedAccountSessions(): Promise<number> {
+    const closed = await closeDeletedAccountWhisperSessions()
+    for (const { userId, targetId } of closed) {
+      // Only an online user has their sessions tracked here. An offline user's sessions are loaded
+      // from the database when they connect, where the closed ones are already gone.
+      if (this.userSessions.get(userId)?.has(targetId)) {
+        this.applyClosedSessionState(userId, targetId)
+      }
+    }
+    return closed.length
   }
 
   async sendWhisperMessage(
@@ -223,7 +229,8 @@ export default class WhisperService {
 
   /**
    * Throws unless the user is allowed to whisper the target right now, returning both of their user
-   * infos. Nobody whispers themselves, and a chat-restricted user whispers no one.
+   * infos. Nobody whispers themselves or a deleted account, and a chat-restricted user whispers no
+   * one.
    */
   private async ensureCanWhisper(
     userId: SbUserId,
@@ -247,7 +254,7 @@ export default class WhisperService {
       )
     }
 
-    return await Promise.all([this.getUserById(userId), this.getUserById(targetUser)])
+    return await Promise.all([this.getUserById(userId), this.getWhisperTargetById(targetUser)])
   }
 
   /**
@@ -441,6 +448,19 @@ export default class WhisperService {
     return foundUser
   }
 
+  /**
+   * Returns the user info of someone being whispered. A deleted account can't be whispered, so it's
+   * refused as not found, the same as an account that doesn't exist.
+   */
+  private async getWhisperTargetById(id: SbUserId): Promise<SbUser> {
+    const [target, deleted] = await Promise.all([this.getUserById(id), isAccountDeleted(id)])
+    if (deleted) {
+      throw new WhisperServiceError(WhisperServiceErrorCode.UserNotFound, 'User not found')
+    }
+
+    return target
+  }
+
   unsubscribeUserFromWhisperSession(userId: SbUserId, targetUser: SbUserId) {
     const userSockets = this.userSocketsManager.getById(userId)
     userSockets?.unsubscribe(getSessionPath(userId, targetUser))
@@ -477,6 +497,28 @@ export default class WhisperService {
         }),
       )
     }
+  }
+
+  /**
+   * Updates the in-memory session bookkeeping to reflect that the session `userId` had open with
+   * `targetUser` was closed, tells the user's clients, and unsubscribes them from it. Assumes the
+   * user's sessions are tracked (i.e. the user is online) and the DB row is already gone.
+   */
+  private applyClosedSessionState(userId: SbUserId, targetUser: SbUserId) {
+    this.userSessions = this.userSessions.update(userId, s => s?.delete(targetUser))
+
+    if (this.sessionUsers.has(targetUser)) {
+      const updated = this.sessionUsers.get(targetUser)!.delete(userId)
+      this.sessionUsers = updated.size
+        ? this.sessionUsers.set(targetUser, updated)
+        : this.sessionUsers.delete(targetUser)
+    }
+
+    this.publisher.publish(getSessionPath(userId, targetUser), {
+      action: 'closeSession',
+      target: targetUser,
+    })
+    this.unsubscribeUserFromWhisperSession(userId, targetUser)
   }
 
   private async handleNewUser(userSockets: UserSocketsGroup) {

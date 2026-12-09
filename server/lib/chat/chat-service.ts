@@ -1382,6 +1382,37 @@ export default class ChatService {
       )
     }
 
+    await this.removeLeavingUser(channelId, userSockets.userId, userSockets)
+  }
+
+  /**
+   * Removes a user from every channel they're a member of, the same way leaving each of them would
+   * (passing on ownership, deleting their invite links, and telling the channel), whether or not
+   * the user is online. Returns how many channels the user was removed from.
+   */
+  async removeUserFromAllChannels(userId: SbUserId): Promise<number> {
+    const memberships = await getChannelsForUser(userId)
+    const userSockets = this.userSocketsManager.getById(userId)
+
+    let removedCount = 0
+    for (const { channelId } of memberships) {
+      if (await this.removeLeavingUser(channelId, userId, userSockets)) {
+        removedCount++
+      }
+    }
+    return removedCount
+  }
+
+  /**
+   * Removes a user who is leaving a channel, announcing the leave to the channel if this call is
+   * what removed them, and unsubscribes their sockets (if they're online) from it. Returns whether
+   * this call removed the user.
+   */
+  private async removeLeavingUser(
+    channelId: SbChannelId,
+    userId: SbUserId,
+    userSockets: UserSocketsGroup | undefined,
+  ): Promise<boolean> {
     const { userWasRemoved, newOwnerId } = await this.removeUserFromChannel(channelId, userId)
 
     if (userWasRemoved) {
@@ -1389,12 +1420,16 @@ export default class ChatService {
       // concurrent duplicate leave requests don't each broadcast a "user has left" event.
       this.publisher.publish(getChannelPath(channelId), {
         action: 'leave2',
-        userId: userSockets.userId,
+        userId,
         newOwnerId,
         time: Date.now(),
       })
     }
-    this.unsubscribeUserFromChannel(userSockets, channelId)
+    if (userSockets) {
+      this.unsubscribeUserFromChannel(userSockets, channelId)
+    }
+
+    return userWasRemoved
   }
 
   async moderateUser(

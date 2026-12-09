@@ -615,7 +615,8 @@ export async function findUserByName(name: string): Promise<SbUser | undefined> 
 
 /**
  * Returns up to `limit` users whose name starts with `prefix` (ignoring case), shortest names
- * first so an exact or near-exact match leads. With `channelId`, only members of that channel are
+ * first so an exact or near-exact match leads. Deleted accounts are left out (an account whose
+ * deletion is still pending is not deleted). With `channelId`, only members of that channel are
  * considered.
  */
 export async function findUsersByNamePrefix(
@@ -628,6 +629,10 @@ export async function findUsersByNamePrefix(
     let query = sql`
       SELECT * FROM users
       WHERE name LIKE ${escapeSearchString(prefix) + '%'}
+        AND NOT EXISTS (
+          SELECT 1 FROM account_deletions ad
+          WHERE ad.user_id = users.id AND ad.finalized_at IS NOT NULL
+        )
     `
     if (channelId !== undefined) {
       query = query.append(sql`

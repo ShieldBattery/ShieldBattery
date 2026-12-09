@@ -9,6 +9,7 @@ import {
   MAX_FRIENDS,
   UserRelationship,
   UserRelationshipKind,
+  UserRelationshipServiceErrorCode,
   UserRelationshipSummary,
 } from '../../../common/users/relationships'
 import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
@@ -20,13 +21,21 @@ import { ClientSocketsManager, UserSocketsManager } from '../websockets/socket-g
 import {
   clearTestLogs,
   createFakeNydusServer,
+  FakeNydusServer,
   InspectableNydusClient,
   NydusConnector,
 } from '../websockets/testing/websockets'
 import { TypedPublisher } from '../websockets/typed-publisher'
+import { isAccountDeleted } from './account-deletion-models'
 import { ActivityStatusService, getFriendActivityStatusPath } from './activity-status-service'
+import { getAvailabilityPath } from './availability-service'
 import { createFakeAvailabilityService } from './testing/availability-service'
+import { removeDeletedAccountRelationships } from './user-relationship-models'
 import { getRelationshipsPath, UserRelationshipService } from './user-relationship-service'
+
+vi.mock('./account-deletion-models', () => ({
+  isAccountDeleted: vi.fn().mockResolvedValue(false),
+}))
 
 function clearFakeDb() {
   ;(global as any).__TESTONLY_CLEAR_DB()
@@ -353,6 +362,8 @@ vi.mock('./user-relationship-models', () => {
       return blockerSummary?.blocks?.some(r => r.toId === userId) ?? false
     }),
 
+    removeDeletedAccountRelationships: vi.fn().mockResolvedValue([]),
+
     getRelationshipsForUsers: vi.fn(async (userA: SbUserId, userB: SbUserId) => {
       const summaryA = fakeDb.get(userA)
       const summaryB = fakeDb.get(userB)
@@ -389,6 +400,7 @@ describe('users/user-relationship-service', () => {
     clock.setCurrentTime(Number(new Date('2022-08-31T00:00:00.000Z')))
 
     clearFakeDb()
+    asMockedFunction(isAccountDeleted).mockResolvedValue(false)
 
     activityStatusService = new ActivityStatusService(
       publisher,
@@ -1072,6 +1084,106 @@ describe('users/user-relationship-service', () => {
       await expect(
         userRelationshipService.unblockUser(FROM, TO),
       ).rejects.toThrowErrorMatchingInlineSnapshot(`[Error: Not currently blocking that user]`)
+    })
+  })
+
+  describe('deleted accounts', () => {
+    const DELETED = makeSbUserId(3)
+
+    test("can't be sent a friend request", async () => {
+      asMockedFunction(isAccountDeleted).mockImplementation(async id => id === DELETED)
+
+      await expect(
+        userRelationshipService.sendFriendRequest(makeSbUserId(1), DELETED),
+      ).rejects.toMatchObject({ code: UserRelationshipServiceErrorCode.NoMatchingEntry })
+      expect(notificationService.addNotification).not.toHaveBeenCalled()
+      expect(nydus.publish).not.toHaveBeenCalled()
+    })
+
+    test('have their relationships removed from the other users', async () => {
+      // An actual friendship, so that user 1 is subscribed to the deleted account's presence
+      await userRelationshipService.sendFriendRequest(DELETED, makeSbUserId(1))
+      await userRelationshipService.acceptFriendRequest(makeSbUserId(1), DELETED)
+      await Promise.resolve()
+      asMockedFunction(client1.publish).mockClear()
+      asMockedFunction(client2.publish).mockClear()
+      asMockedFunction(notificationService.clearById).mockClear()
+      clearTestLogs(nydus)
+
+      const createdAt = new Date(clock.now())
+      asMockedFunction(removeDeletedAccountRelationships).mockResolvedValueOnce([
+        {
+          userLow: makeSbUserId(1),
+          userHigh: DELETED,
+          relationships: [
+            {
+              fromId: makeSbUserId(1),
+              toId: DELETED,
+              kind: UserRelationshipKind.Friend,
+              createdAt,
+            },
+            {
+              fromId: DELETED,
+              toId: makeSbUserId(1),
+              kind: UserRelationshipKind.Friend,
+              createdAt,
+            },
+          ],
+        },
+        {
+          userLow: makeSbUserId(2),
+          userHigh: DELETED,
+          relationships: [
+            {
+              fromId: DELETED,
+              toId: makeSbUserId(2),
+              kind: UserRelationshipKind.FriendRequest,
+              createdAt,
+            },
+          ],
+        },
+      ])
+      const notificationId = 'NOTIFICATION_ID'
+      asMockedFunction(notificationService.retrieveNotifications).mockResolvedValueOnce([
+        {
+          userId: makeSbUserId(2),
+          id: notificationId,
+          data: { type: NotificationType.FriendRequest, from: DELETED },
+          read: false,
+          visible: true,
+          createdAt,
+        },
+      ])
+
+      await expect(userRelationshipService.removeDeletedAccountRelationships()).resolves.toBe(2)
+
+      expect(client1.publish).toHaveBeenCalledWith(getRelationshipsPath(makeSbUserId(1)), {
+        type: 'delete',
+        targetUser: DELETED,
+      })
+      expect(client2.publish).toHaveBeenCalledWith(getRelationshipsPath(makeSbUserId(2)), {
+        type: 'delete',
+        targetUser: DELETED,
+      })
+      const fakeNydus = nydus as unknown as FakeNydusServer
+      expect(fakeNydus.unsubscribeClient).toHaveBeenCalledWith(
+        client1,
+        getFriendActivityStatusPath(DELETED),
+      )
+      expect(fakeNydus.unsubscribeClient).toHaveBeenCalledWith(
+        client1,
+        getAvailabilityPath(DELETED),
+      )
+      expect(notificationService.retrieveNotifications).toHaveBeenCalledExactlyOnceWith({
+        userId: makeSbUserId(2),
+        data: { type: NotificationType.FriendRequest, from: DELETED },
+        visible: true,
+        limit: 1,
+      })
+      expect(notificationService.clearById).toHaveBeenCalledExactlyOnceWith(
+        makeSbUserId(2),
+        notificationId,
+      )
     })
   })
 
