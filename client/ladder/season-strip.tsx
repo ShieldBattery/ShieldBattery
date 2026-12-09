@@ -25,9 +25,13 @@ export const SEASON_FINAL_STRETCH_MS = 14 * DAY_MS
 
 /**
  * The most weeks the bar draws as separate segments. Past this the segments get too narrow to read
- * as weeks, so the bar is drawn as one continuous segment instead.
+ * as weeks, so everything before the final two weeks is merged into one segment, and only the final
+ * two weeks keep a segment each.
  */
 export const MAX_WEEK_SEGMENTS = 26
+
+/** The narrowest a final-stretch segment is drawn, so both stay visible on a very long season. */
+const FINAL_SEGMENT_MIN_WIDTH_PX = 6
 
 export enum SeasonPhase {
   Regular = 'regular',
@@ -38,7 +42,10 @@ export enum SeasonPhase {
 }
 
 export interface SeasonProgress {
-  /** The week `nowMs` falls in, starting at 1 and never above `totalWeeks`. */
+  /**
+   * The week `nowMs` falls in, starting at 1 and never above `totalWeeks`. Weeks are counted back
+   * from the season's end, so the first one is shorter if the season isn't a whole number of weeks.
+   */
   week: number
   /** The season's length in weeks, rounded up. */
   totalWeeks: number
@@ -67,7 +74,7 @@ export function getSeasonProgress(startMs: number, endMs: number, nowMs: number)
   }
 
   return {
-    week: Math.min(totalWeeks, Math.floor(elapsedMs / WEEK_MS) + 1),
+    week: Math.min(totalWeeks, Math.max(1, totalWeeks - Math.ceil(remainingMs / WEEK_MS) + 1)),
     totalWeeks,
     progress: clamp01(elapsedMs / lengthMs),
     phase,
@@ -80,31 +87,41 @@ export interface BarSegment {
   weeks: number
   /** How much of the segment has elapsed, from 0 to 1. */
   elapsed: number
-  /** Where in the segment (from 0 to 1) the final stretch begins; 1 if it doesn't reach it. */
-  finalFrom: number
+  /** Whether the segment lies within the last `SEASON_FINAL_STRETCH_MS` of the season. */
+  final: boolean
 }
 
 /**
- * Splits a season into the bar's segments: one per week counted from the start (the last one
- * shorter if the season isn't a whole number of weeks), or a single segment for the whole season
- * if it has more than `MAX_WEEK_SEGMENTS` weeks.
+ * Splits a season into the bar's segments, in chronological order. Weeks are counted back from the
+ * season's end, so a season that isn't a whole number of weeks has a short first segment and the
+ * final two weeks are always two whole segments of their own (or all of the segments, if the season
+ * is shorter than that). A season with more than `MAX_WEEK_SEGMENTS` weeks merges everything before
+ * the final two weeks into one segment.
  */
 export function getBarSegments(startMs: number, endMs: number, nowMs: number): BarSegment[] {
   const lengthMs = Math.max(1, endMs - startMs)
   const totalWeeks = Math.ceil(lengthMs / WEEK_MS)
-  const segmentMs = totalWeeks > MAX_WEEK_SEGMENTS ? lengthMs : WEEK_MS
   const finalStartMs = endMs - SEASON_FINAL_STRETCH_MS
 
-  const segments: BarSegment[] = []
-  for (let segStart = startMs; segStart < endMs; segStart += segmentMs) {
-    const segLength = Math.min(segmentMs, endMs - segStart)
-    segments.push({
-      weeks: segLength / WEEK_MS,
-      elapsed: clamp01((nowMs - segStart) / segLength),
-      finalFrom: clamp01((finalStartMs - segStart) / segLength),
-    })
+  // Each segment's [start, end) in chronological order.
+  const spans: Array<[number, number]> = []
+  if (totalWeeks > MAX_WEEK_SEGMENTS) {
+    spans.push(
+      [startMs, finalStartMs],
+      [finalStartMs, finalStartMs + WEEK_MS],
+      [finalStartMs + WEEK_MS, endMs],
+    )
+  } else {
+    for (let segEnd = endMs; segEnd > startMs; segEnd -= WEEK_MS) {
+      spans.unshift([Math.max(startMs, segEnd - WEEK_MS), segEnd])
+    }
   }
-  return segments
+
+  return spans.map(([segStart, segEnd]) => ({
+    weeks: (segEnd - segStart) / WEEK_MS,
+    elapsed: clamp01((nowMs - segStart) / (segEnd - segStart)),
+    final: segStart >= finalStartMs,
+  }))
 }
 
 export interface FinalStretchSpan {
@@ -119,11 +136,11 @@ export interface FinalStretchSpan {
 
 /**
  * Finds where the final stretch begins along the bar, matching how the segments are laid out: each
- * is sized in proportion to its `weeks`, with a fixed gap between neighbors. If no segment reaches
- * the final stretch, the result is a zero-width span at the bar's end.
+ * is sized in proportion to its `weeks`, with a fixed gap between neighbors. If no segment is
+ * final, the result is a zero-width span at the bar's end.
  */
 export function getFinalStretchSpan(segments: ReadonlyArray<BarSegment>): FinalStretchSpan {
-  const k = segments.findIndex(segment => segment.finalFrom < 1)
+  const k = segments.findIndex(segment => segment.final)
   if (k < 0) {
     return { fraction: 1, gapsBefore: Math.max(0, segments.length - 1) }
   }
@@ -136,7 +153,6 @@ export function getFinalStretchSpan(segments: ReadonlyArray<BarSegment>): FinalS
       weeksBefore += segment.weeks
     }
   })
-  weeksBefore += segments[k].finalFrom * segments[k].weeks
   return { fraction: weeksBefore / totalWeeks, gapsBefore: k }
 }
 
@@ -231,55 +247,40 @@ const FinalStretchZone = styled.div`
   height: 100%;
 `
 
-const Segment = styled.div<{ $current: boolean }>`
+const Segment = styled.div<{ $current: boolean; $final: boolean }>`
   position: relative;
   flex-shrink: 1;
   flex-basis: 0;
-  min-width: 0;
+  min-width: ${props => (props.$final ? `${FINAL_SEGMENT_MIN_WIDTH_PX}px` : '0')};
   height: 8px;
 
-  background-color: ${props =>
-    props.$current
+  background-color: ${props => {
+    if (props.$final) {
+      return 'rgb(from var(--color-blue80) r g b / 0.08)'
+    }
+    return props.$current
       ? 'rgb(from var(--theme-primary) r g b / 0.28)'
-      : 'var(--theme-container-highest)'};
+      : 'var(--theme-container-highest)'
+  }};
+  box-shadow: ${props =>
+    props.$final ? 'inset 0 0 0 1px rgb(from var(--color-blue80) r g b / 0.5)' : 'none'};
   border-radius: 2px;
   overflow: hidden;
 `
 
-const SegmentPart = styled.div`
+const ElapsedFill = styled.div<{ $final: boolean }>`
   position: absolute;
   top: 0;
   bottom: 0;
-`
-
-const FinalStretchTrack = styled(SegmentPart)`
-  right: 0;
-  background-color: rgb(from var(--color-blue80) r g b / 0.08);
-  box-shadow: inset 0 0 0 1px rgb(from var(--color-blue80) r g b / 0.5);
-`
-
-const ElapsedFill = styled(SegmentPart)`
   left: 0;
-  background-color: var(--theme-primary);
-`
-
-const FinalStretchFill = styled(SegmentPart)`
-  background-color: var(--color-blue80);
+  background-color: ${props => (props.$final ? 'var(--color-blue80)' : 'var(--theme-primary)')};
 `
 
 function BarSegmentView({ segment }: { segment: BarSegment }) {
-  const { weeks, elapsed, finalFrom } = segment
+  const { weeks, elapsed, final } = segment
   return (
-    <Segment style={{ flexGrow: weeks }} $current={elapsed > 0 && elapsed < 1}>
-      {finalFrom < 1 ? <FinalStretchTrack style={{ left: `${finalFrom * 100}%` }} /> : null}
-      {Math.min(elapsed, finalFrom) > 0 ? (
-        <ElapsedFill style={{ width: `${Math.min(elapsed, finalFrom) * 100}%` }} />
-      ) : null}
-      {elapsed > finalFrom ? (
-        <FinalStretchFill
-          style={{ left: `${finalFrom * 100}%`, width: `${(elapsed - finalFrom) * 100}%` }}
-        />
-      ) : null}
+    <Segment style={{ flexGrow: weeks }} $current={elapsed > 0 && elapsed < 1} $final={final}>
+      {elapsed > 0 ? <ElapsedFill style={{ width: `${elapsed * 100}%` }} $final={final} /> : null}
     </Segment>
   )
 }
@@ -365,7 +366,8 @@ export interface SeasonStripProps {
 
 /**
  * Shows how far along a season is: its name and week out of the total, a bar with a segment per
- * week, and the time left. The last two weeks are marked on the bar from the start, and the strip
+ * week (counted back from the season's end, so only the first may be short), and the time left. The
+ * last two weeks are two whole segments drawn in their own color from the start, and the strip
  * changes its look once the season enters them and again once the bonus pool freezes.
  */
 export function SeasonStrip({ name, startDate, endDate, className }: SeasonStripProps) {
@@ -381,7 +383,14 @@ export function SeasonStrip({ name, startDate, endDate, className }: SeasonStrip
   )
   const segments = getBarSegments(startDate, endDate, nowMs)
   const finalSpan = getFinalStretchSpan(segments)
-  const finalStretchLeft = `calc((100% - ${(segments.length - 1) * TRACK_GAP_PX}px) * ${finalSpan.fraction} + ${finalSpan.gapsBefore * TRACK_GAP_PX}px)`
+  const finalCount = segments.filter(segment => segment.final).length
+  const proportionalLeft = `calc((100% - ${(segments.length - 1) * TRACK_GAP_PX}px) * ${finalSpan.fraction} + ${finalSpan.gapsBefore * TRACK_GAP_PX}px)`
+  // The final segments have a minimum width, so on a very long season they start before the
+  // proportional position; the zone must start no later than where they actually begin.
+  const finalStretchLeft =
+    finalCount > 0
+      ? `min(${proportionalLeft}, calc(100% - ${finalCount * FINAL_SEGMENT_MIN_WIDTH_PX + (finalCount - 1) * TRACK_GAP_PX}px))`
+      : proportionalLeft
   const ending = phase !== SeasonPhase.Regular
   const exactEnd = longTimestampFormat.format(endDate)
 

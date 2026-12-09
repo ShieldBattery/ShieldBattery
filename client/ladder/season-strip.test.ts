@@ -14,18 +14,20 @@ const WEEK_MS = 7 * DAY_MS
 const START = 1_700_000_000_000
 
 describe('client/ladder/season-strip/getSeasonProgress', () => {
-  test('counts weeks from 1 and rounds the total up', () => {
+  test('counts weeks back from the end and rounds the total up', () => {
     const end = START + 11 * WEEK_MS + 3 * DAY_MS
     expect(getSeasonProgress(START, end, START)).toMatchObject({ week: 1, totalWeeks: 12 })
-    expect(getSeasonProgress(START, end, START + WEEK_MS - 1)).toMatchObject({ week: 1 })
-    expect(getSeasonProgress(START, end, START + WEEK_MS)).toMatchObject({ week: 2 })
-    expect(getSeasonProgress(START, end, START + 11 * WEEK_MS + DAY_MS)).toMatchObject({
-      week: 12,
-    })
+    expect(getSeasonProgress(START, end, START + 3 * DAY_MS - 1)).toMatchObject({ week: 1 })
+    expect(getSeasonProgress(START, end, START + 3 * DAY_MS)).toMatchObject({ week: 2 })
+    expect(getSeasonProgress(START, end, end - WEEK_MS - 1)).toMatchObject({ week: 11 })
+    expect(getSeasonProgress(START, end, end - WEEK_MS)).toMatchObject({ week: 12 })
+    expect(getSeasonProgress(START, end, end)).toMatchObject({ week: 12, totalWeeks: 12 })
   })
 
-  test('never reports a week past the total', () => {
+  test('counts a whole-week season from its start and never reports a week past the total', () => {
     const end = START + 12 * WEEK_MS
+    expect(getSeasonProgress(START, end, START)).toMatchObject({ week: 1, totalWeeks: 12 })
+    expect(getSeasonProgress(START, end, START + WEEK_MS)).toMatchObject({ week: 2 })
     expect(getSeasonProgress(START, end, end - 1)).toMatchObject({ week: 12, totalWeeks: 12 })
     expect(getSeasonProgress(START, end, end)).toMatchObject({ week: 12, progress: 1 })
   })
@@ -46,40 +48,50 @@ describe('client/ladder/season-strip/getSeasonProgress', () => {
     )
   })
 
-  test('splits the bar into weeks with the final stretch marked', () => {
+  test('splits the bar into weeks counted back from the end', () => {
     const end = START + 10 * WEEK_MS + 3 * DAY_MS
-    const segments = getBarSegments(START, end, START + WEEK_MS + 2 * DAY_MS)
+    const segments = getBarSegments(START, end, START + 3 * DAY_MS + DAY_MS)
     expect(segments).toHaveLength(11)
-    expect(segments[0]).toMatchObject({ weeks: 1, elapsed: 1, finalFrom: 1 })
-    expect(segments[1].elapsed).toBeCloseTo(2 / 7)
+    expect(segments[0].weeks).toBeCloseTo(3 / 7)
+    expect(segments[0].elapsed).toBe(1)
+    segments.slice(1).forEach(segment => expect(segment.weeks).toBe(1))
+    expect(segments[1].elapsed).toBeCloseTo(1 / 7)
     expect(segments[2].elapsed).toBe(0)
-    // The final 14 days start 3 days into the ninth week.
-    expect(segments[7].finalFrom).toBe(1)
-    expect(segments[8].finalFrom).toBeCloseTo(3 / 7)
-    expect(segments[9].finalFrom).toBe(0)
-    expect(segments[10].finalFrom).toBe(0)
-    expect(segments[10].weeks).toBeCloseTo(3 / 7)
+    expect(segments.map(segment => segment.final)).toEqual([
+      ...Array<boolean>(9).fill(false),
+      true,
+      true,
+    ])
   })
 
-  test('draws one segment for a season with too many weeks to show', () => {
+  test('merges the weeks before the final two on a season with too many weeks to show', () => {
     const end = START + (MAX_WEEK_SEGMENTS + 1) * WEEK_MS
     const segments = getBarSegments(START, end, START)
-    expect(segments).toHaveLength(1)
-    expect(segments[0].finalFrom).toBeCloseTo(1 - 2 / (MAX_WEEK_SEGMENTS + 1))
+    expect(segments.map(segment => segment.weeks)).toEqual([MAX_WEEK_SEGMENTS - 1, 1, 1])
+    expect(segments.map(segment => segment.final)).toEqual([false, true, true])
+  })
+
+  test('draws a season shorter than the final stretch as all final segments', () => {
+    const end = START + 10 * DAY_MS
+    const segments = getBarSegments(START, end, START)
+    expect(segments).toHaveLength(2)
+    expect(segments[0].weeks).toBeCloseTo(3 / 7)
+    expect(segments[1].weeks).toBe(1)
+    expect(segments.every(segment => segment.final)).toBe(true)
   })
 
   test('finds where the final stretch starts along a multi-week bar', () => {
     const end = START + 10 * WEEK_MS + 3 * DAY_MS
     const span = getFinalStretchSpan(getBarSegments(START, end, START))
-    expect(span.gapsBefore).toBe(8)
+    expect(span.gapsBefore).toBe(9)
     expect(span.fraction).toBeCloseTo((8 + 3 / 7) / (10 + 3 / 7))
   })
 
-  test('finds where the final stretch starts along a single-segment bar', () => {
+  test('finds where the final stretch starts along a merged bar', () => {
     const end = START + (MAX_WEEK_SEGMENTS + 1) * WEEK_MS
     const span = getFinalStretchSpan(getBarSegments(START, end, START))
-    expect(span.gapsBefore).toBe(0)
-    expect(span.fraction).toBeCloseTo(1 - 2 / (MAX_WEEK_SEGMENTS + 1))
+    expect(span.gapsBefore).toBe(1)
+    expect(span.fraction).toBeCloseTo((MAX_WEEK_SEGMENTS - 1) / (MAX_WEEK_SEGMENTS + 1))
   })
 
   test('starts the final stretch at the beginning of a season shorter than it', () => {
