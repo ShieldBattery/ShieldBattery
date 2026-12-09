@@ -1,5 +1,5 @@
 import got from 'got'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import createDeferred from '../../../common/async/deferred'
 import { asMockedFunction } from '../../../common/testing/mocks'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
@@ -318,15 +318,39 @@ test('a held session is replaced before the new one begins, and a late refusal e
   expect(ctx.session).toBeUndefined()
 })
 
-test('a signup that creates a new account does not check for a deletion', async () => {
-  manager.upsertInTransaction.mockResolvedValue(vi.fn())
-  asMockedFunction(createUser).mockImplementation(async options => {
-    await options.completeCreationFn(userId, {} as DbClient, Promise.resolve())
-    return { user, permissions: {}, reused: false } as any
+describe('a signup that creates a new account', () => {
+  beforeEach(() => {
+    manager.upsertInTransaction.mockResolvedValue(vi.fn())
+    asMockedFunction(createUser).mockImplementation(async options => {
+      await options.completeCreationFn(userId, {} as DbClient, Promise.resolve())
+      return { user, permissions: {}, reused: false } as any
+    })
   })
-  await api.createUser(ctx)
-  expect(checkSessionAllowed).not.toHaveBeenCalled()
-  expect(ctx.beginSession).toHaveBeenCalled()
+
+  test('checks for a deletion once, after beginning its session', async () => {
+    await api.createUser(ctx)
+
+    expect(checkSessionAllowed).toHaveBeenCalledExactlyOnceWith(userId)
+    expect(asMockedFunction(ctx.beginSession).mock.invocationCallOrder[0]).toBeLessThan(
+      asMockedFunction(checkSessionAllowed).mock.invocationCallOrder[0],
+    )
+    expect(ctx.deleteSession).not.toHaveBeenCalled()
+  })
+
+  test('ends its session if the account had its deletion requested in the meantime', async () => {
+    asMockedFunction(checkSessionAllowed).mockResolvedValue({
+      kind: 'pending',
+      scheduledFor: new Date(1),
+    })
+
+    await expect(api.createUser(ctx)).rejects.toMatchObject({
+      code: UserErrorCode.AccountPendingDeletion,
+    })
+
+    expect(ctx.beginSession).toHaveBeenCalledOnce()
+    expect(ctx.deleteSession).toHaveBeenCalledOnce()
+    expect(ctx.session).toBeUndefined()
+  })
 })
 
 test('a concurrent completed request can recover after username preflight rejects its new account', async () => {
