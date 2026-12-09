@@ -799,6 +799,15 @@ pub fn replay_start_frame() -> Option<u32> {
     }
 }
 
+/// Whether a replay's setup asks it to start with spoiler-free on, whatever the viewer last left it
+/// at.
+pub fn replay_starts_spoiler_free() -> bool {
+    match SETUP_INFO.get().map(|info| &info.map) {
+        Some(MapInfo::Replay(info)) => info.spoiler_free,
+        Some(MapInfo::Game(_)) | None => false,
+    }
+}
+
 /// Returns map name (Title, or something else the uploader has renamed it to in SB),
 /// without any color chars (Even if the app also filters them out),
 /// or characters illegal in filenames on Windows.

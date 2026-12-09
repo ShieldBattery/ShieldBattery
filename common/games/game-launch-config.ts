@@ -41,6 +41,11 @@ export interface ReplayMapInfo {
   path: string
   /** The frame to seek the replay to as soon as it starts, if not its beginning. */
   startFrame?: number
+  /**
+   * Whether the replay starts with the game's spoiler-free mode on, whatever the viewer last left
+   * it at.
+   */
+  spoilerFree?: boolean
 }
 
 export function isReplayLaunchConfig(config: GameLaunchConfig) {

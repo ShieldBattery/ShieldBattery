@@ -295,6 +295,9 @@ pub struct FrameOutput {
 /// The overlay's per-frame state machine. See the module docs.
 pub struct Shell {
     prefs: PanelPrefs,
+    /// The watcher's own saved `spoiler_free` while spoiler-free is held on for this launch, which
+    /// is what gets saved in place of the live mode. `None` when nothing holds it on.
+    saved_spoiler_free: Option<bool>,
     hotkeys: Hotkeys,
     modals: ModalStack,
     /// The game state the last frame reported, which is what keypresses arriving between frames are
@@ -348,6 +351,7 @@ impl Shell {
     pub fn new() -> Shell {
         Shell {
             prefs: PanelPrefs::default(),
+            saved_spoiler_free: None,
             hotkeys: Hotkeys::defaults(),
             modals: ModalStack::default(),
             host: HostFrame::default(),
@@ -372,8 +376,41 @@ impl Shell {
         &self.prefs
     }
 
+    /// Replaces the prefs with ones the watcher saved. While spoiler-free is held on for the launch
+    /// (see [`Shell::start_spoiler_free`]), the saved prefs' `spoiler_free` is taken as the
+    /// watcher's own choice and the live mode stays as it is, so loading prefs neither lifts the
+    /// hold nor undoes a reveal.
     pub fn set_panel_prefs(&mut self, prefs: PanelPrefs) {
-        self.prefs = prefs;
+        match &mut self.saved_spoiler_free {
+            Some(saved) => {
+                *saved = prefs.spoiler_free;
+                self.prefs = PanelPrefs {
+                    spoiler_free: self.prefs.spoiler_free,
+                    ..prefs
+                };
+            }
+            None => self.prefs = prefs,
+        }
+    }
+
+    /// Turns spoiler-free on for this launch whatever the watcher last left it at, and keeps what
+    /// they left it at (the current value, or whatever prefs are loaded later) as what gets saved.
+    /// Revealing or hiding again from here on only changes the live mode.
+    pub fn start_spoiler_free(&mut self) {
+        if self.saved_spoiler_free.is_none() {
+            self.saved_spoiler_free = Some(self.prefs.spoiler_free);
+        }
+        self.prefs.spoiler_free = true;
+    }
+
+    /// The prefs as they should be saved for the watcher's next game: the live prefs, except that
+    /// where spoiler-free is held on for the launch, `spoiler_free` is the watcher's own saved
+    /// choice rather than the live mode.
+    pub fn panel_prefs_to_save(&self) -> PanelPrefs {
+        PanelPrefs {
+            spoiler_free: self.saved_spoiler_free.unwrap_or(self.prefs.spoiler_free),
+            ..self.prefs
+        }
     }
 
     /// Whether the list of players under the minimap's vision button is open.

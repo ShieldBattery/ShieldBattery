@@ -669,6 +669,9 @@ pub struct ReplayMapInfo {
     pub path: String,
     /// The frame to seek the replay to as soon as it starts, if not its beginning.
     pub start_frame: Option<u32>,
+    /// Whether the replay starts with spoiler-free on, whatever the viewer last left it at.
+    #[serde(default)]
+    pub spoiler_free: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -925,6 +928,29 @@ mod tests {
             auth.endpoint_url("replay"),
             "https://example.org/api/1/games/game-1/replay"
         );
+    }
+
+    #[test]
+    fn replay_map_info_starts_spoiler_free_only_when_asked() {
+        let asked: MapInfo = serde_json::from_value(serde_json::json!({
+            "isReplay": true, "path": "a.rep", "startFrame": 24, "spoilerFree": true,
+        }))
+        .expect("valid replay map info");
+        let MapInfo::Replay(asked) = asked else {
+            panic!("expected a replay");
+        };
+        assert!(asked.spoiler_free);
+        assert_eq!(asked.start_frame, Some(24));
+
+        for json in [
+            serde_json::json!({ "isReplay": true, "path": "a.rep" }),
+            serde_json::json!({ "isReplay": true, "path": "a.rep", "spoilerFree": false }),
+        ] {
+            let MapInfo::Replay(info) = serde_json::from_value(json).expect("valid") else {
+                panic!("expected a replay");
+            };
+            assert!(!info.spoiler_free);
+        }
     }
 
     #[test]
