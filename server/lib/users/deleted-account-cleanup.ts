@@ -4,6 +4,7 @@ import { findDeletedAccountsInChannels } from '../chat/chat-models'
 import ChatService from '../chat/chat-service'
 import { deleteInviteLinksOfDeletedAccounts } from '../chat/invite-link-models'
 import logger from '../logging/logger'
+import NotificationService from '../notifications/notification-service'
 import WhisperService from '../whispers/whisper-service'
 import { UserRelationshipService } from './user-relationship-service'
 
@@ -26,21 +27,25 @@ export interface DeletedAccountSweepCounts {
   inviteLinks: number
   /** How many pairs of users had their relationships with a deleted account removed. */
   relationships: number
+  /** How many friend request notifications from deleted accounts were cleared. */
+  friendRequestNotifications: number
   /** How many whisper sessions of, or with, deleted accounts were closed. */
   whisperSessions: number
 }
 
 /**
  * Removes deleted accounts from the places other users see them: channels (and the invite links
- * into them), friends lists and whisper lists. Each step looks for every deleted account still
- * present there, rather than tracking which accounts were handled already, so a run that failed
- * partway is finished by the next one, and a step added later also covers accounts that were
- * deleted before it existed. A step that fails is logged and doesn't keep the others from running.
+ * into them), friends lists (and friend request notifications) and whisper lists. Each step looks
+ * for every deleted account still present there, rather than tracking which accounts were handled
+ * already, so a run that failed partway is finished by the next one, and a step added later also
+ * covers accounts that were deleted before it existed. A step that fails is logged and doesn't keep
+ * the others from running.
  */
 @singleton()
 export class DeletedAccountCleanup {
   constructor(
     private chatService: ChatService,
+    private notificationService: NotificationService,
     private userRelationshipService: UserRelationshipService,
     private whisperService: WhisperService,
   ) {}
@@ -50,6 +55,7 @@ export class DeletedAccountCleanup {
       channelMemberships: 0,
       inviteLinks: 0,
       relationships: 0,
+      friendRequestNotifications: 0,
       whisperSessions: 0,
     }
 
@@ -77,6 +83,20 @@ export class DeletedAccountCleanup {
     } catch (err) {
       failuresTotalMetric.labels('relationships').inc()
       logger.error({ err }, 'failed to remove relationships of deleted accounts')
+    }
+
+    // The relationship step removes a friend request's row before its notification is cleared, so a
+    // notification left behind by a failure in between can only be found by looking at the
+    // notifications themselves.
+    try {
+      counts.friendRequestNotifications =
+        await this.notificationService.clearFriendRequestsFromDeletedAccounts()
+      removalsTotalMetric
+        .labels('friend_request_notification')
+        .inc(counts.friendRequestNotifications)
+    } catch (err) {
+      failuresTotalMetric.labels('notifications').inc()
+      logger.error({ err }, 'failed to clear friend request notifications of deleted accounts')
     }
 
     try {

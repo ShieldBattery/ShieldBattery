@@ -403,22 +403,15 @@ export class UserRelationshipService {
 
   /**
    * Removes every relationship (friendship, friend request or block, in either direction) that
-   * involves a deleted account, telling the clients of both users of each and clearing the
-   * notification of any friend request that was removed. Returns how many pairs of users had their
-   * relationships removed.
+   * involves a deleted account, telling the clients of both users of each. Returns how many pairs
+   * of users had their relationships removed.
    */
   async removeDeletedAccountRelationships(): Promise<number> {
     const removed = await dbRemoveDeletedAccountRelationships()
 
-    for (const { userLow, userHigh, relationships } of removed) {
+    for (const { userLow, userHigh } of removed) {
       this.publishDelete(userLow, userHigh)
       this.publishDelete(userHigh, userLow)
-
-      for (const { kind, fromId, toId } of relationships) {
-        if (kind === UserRelationshipKind.FriendRequest) {
-          await this.clearFriendRequestNotification(fromId, toId)
-        }
-      }
     }
 
     return removed.length

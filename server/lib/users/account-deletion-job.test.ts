@@ -9,7 +9,13 @@ vi.mock('./account-deletion-service', () => ({ AccountDeletionService: class {} 
 vi.mock('./deleted-account-cleanup', () => ({ DeletedAccountCleanup: class {} }))
 vi.mock('../logging/logger', () => ({ default: { info: vi.fn(), error: vi.fn() } }))
 
-const NO_REMOVALS = { channelMemberships: 0, inviteLinks: 0, relationships: 0, whisperSessions: 0 }
+const NO_REMOVALS = {
+  channelMemberships: 0,
+  inviteLinks: 0,
+  relationships: 0,
+  friendRequestNotifications: 0,
+  whisperSessions: 0,
+}
 
 beforeEach(() => {
   vi.clearAllMocks()

@@ -12,6 +12,7 @@ export class FakeNotificationService implements Omit<
   clearById = vi.fn().mockResolvedValue(undefined)
   clearFirstMatching = vi.fn().mockResolvedValue(undefined)
   clearAllMatching = vi.fn().mockResolvedValue(undefined)
+  clearFriendRequestsFromDeletedAccounts = vi.fn().mockResolvedValue(0)
   markRead = vi.fn().mockResolvedValue(undefined)
 }
 

@@ -9,6 +9,7 @@ import {
   addNotificationForUsers,
   clearBefore,
   clearById,
+  clearFriendRequestsFromDeletedAccounts,
   clearMatching,
   markRead,
   NotificationData,
@@ -165,6 +166,21 @@ export default class NotificationService {
         notificationId: id,
       })
     }
+  }
+
+  /**
+   * Clears every visible friend request notification sent by a deleted account, whichever users they
+   * belong to, and tells each affected user's connected clients. Returns how many were cleared.
+   */
+  async clearFriendRequestsFromDeletedAccounts(): Promise<number> {
+    const cleared = await clearFriendRequestsFromDeletedAccounts()
+    for (const { userId, id } of cleared) {
+      this.publisher.publish(getNotificationsPath(userId), {
+        type: 'clearById',
+        notificationId: id,
+      })
+    }
+    return cleared.length
   }
 
   /**

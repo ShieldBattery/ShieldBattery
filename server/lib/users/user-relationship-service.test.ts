@@ -1143,17 +1143,6 @@ describe('users/user-relationship-service', () => {
           ],
         },
       ])
-      const notificationId = 'NOTIFICATION_ID'
-      asMockedFunction(notificationService.retrieveNotifications).mockResolvedValueOnce([
-        {
-          userId: makeSbUserId(2),
-          id: notificationId,
-          data: { type: NotificationType.FriendRequest, from: DELETED },
-          read: false,
-          visible: true,
-          createdAt,
-        },
-      ])
 
       await expect(userRelationshipService.removeDeletedAccountRelationships()).resolves.toBe(2)
 
@@ -1174,16 +1163,7 @@ describe('users/user-relationship-service', () => {
         client1,
         getAvailabilityPath(DELETED),
       )
-      expect(notificationService.retrieveNotifications).toHaveBeenCalledExactlyOnceWith({
-        userId: makeSbUserId(2),
-        data: { type: NotificationType.FriendRequest, from: DELETED },
-        visible: true,
-        limit: 1,
-      })
-      expect(notificationService.clearById).toHaveBeenCalledExactlyOnceWith(
-        makeSbUserId(2),
-        notificationId,
-      )
+      expect(notificationService.clearById).not.toHaveBeenCalled()
     })
   })
 
