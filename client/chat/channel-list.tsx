@@ -4,7 +4,6 @@ import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { BasicChannelInfo } from '../../common/chat'
 import { urlPath } from '../../common/urls'
-import { useTrackPageView } from '../analytics/analytics'
 import { ConnectedChannelInfoCard } from '../chat/channel-info-card'
 import InfiniteScrollList from '../lists/infinite-scroll-list'
 import { useAutoFocusRef } from '../material/auto-focus'
@@ -66,7 +65,6 @@ const ErrorText = styled.div`
 `
 
 export function ChannelList() {
-  useTrackPageView('/chat/')
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
   const autoFocusRef = useAutoFocusRef<SearchInputHandle>()

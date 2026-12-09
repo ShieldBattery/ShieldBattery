@@ -239,9 +239,6 @@ rootElemPromise
     return { elem, reduxStore }
   })
   .then(({ elem, reduxStore }) => {
-    // Track the initial page load with normal referer info
-    window.fathom?.trackPageview()
-
     const root = createRoot(elem)
     root.render(
       <StrictMode>

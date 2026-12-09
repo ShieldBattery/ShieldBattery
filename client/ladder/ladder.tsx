@@ -30,7 +30,6 @@ import { RaceChar, raceCharToInitial, raceCharToLabel } from '../../common/races
 import { urlPath } from '../../common/urls'
 import { SbUser } from '../../common/users/sb-user'
 import { SbUserId } from '../../common/users/sb-user-id'
-import { useTrackPageView } from '../analytics/analytics'
 import { useSelfUser } from '../auth/auth-utils'
 import { Avatar } from '../avatars/avatar'
 import { useMediaQuery } from '../dom/use-media-query'
@@ -329,7 +328,6 @@ export function Ladder({ matchmakingType: routeType, seasonId }: LadderProps) {
   const matchmakingType =
     routeType ??
     (savedType && ALL_MATCHMAKING_TYPES.includes(savedType) ? savedType : MatchmakingType.Match1v1)
-  useTrackPageView(urlPath`/ladder/${matchmakingType}`)
   const { t } = useTranslation()
   const shortTimestampFormat = useFormat(shortTimestamp)
   const longTimestampFormat = useFormat(longTimestamp)

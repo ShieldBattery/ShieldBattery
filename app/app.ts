@@ -1330,7 +1330,6 @@ function setupCspProtocol(curSession: Session) {
         )
         const result = renderClientShell(template, {
           cspNonce: nonce,
-          analyticsId: process.env.SB_ANALYTICS_ID ?? SB_ANALYTICS_ID,
           reactDevToolsUrl: process.env.SB_REACT_DEV ? 'http://localhost:8097' : undefined,
         })
 
@@ -1370,8 +1369,6 @@ function setupCspProtocol(curSession: Session) {
  * add for them.
  */
 const REFERER_OVERRIDES: ReadonlyArray<[urlPrefix: string, referer: string]> = [
-  // The analytics script 403s without one.
-  ['https://cdn.usefathom.com/', 'shieldbattery://app'],
   // YouTube's embedded player refuses to play without one, and requires it to be an http(s) URL
   // identifying the embedder.
   ['https://www.youtube-nocookie.com/embed/', 'https://shieldbattery.net/'],

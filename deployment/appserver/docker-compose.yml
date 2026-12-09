@@ -48,7 +48,6 @@ services:
       - SB_MAILGUN_KEY
       - SB_MAILGUN_DOMAIN
       - SB_MAILGUN_FROM
-      - SB_ANALYTICS_ID
       - SB_DATADOG_KEY
       - SB_DEEP_LINK_SCHEME
       - SB_DISABLE_CRAWLERS

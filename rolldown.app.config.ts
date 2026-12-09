@@ -31,7 +31,6 @@ const isProd = process.env.NODE_ENV !== 'development'
  */
 const buildEnv: Record<string, string> = isProd ? readEnvFile(path.join(ROOT, '.env-build')) : {}
 
-const analyticsId = process.env.SB_ANALYTICS_ID ?? buildEnv.SB_ANALYTICS_ID ?? ''
 const securityImplPath = process.env.SB_PREBUILD ?? buildEnv.SB_PREBUILD
 
 const output: OutputOptions = {
@@ -64,7 +63,6 @@ const shared: RolldownOptions = {
     // here as well only earns a warning that the two disagree about who owns the setting.
     define: {
       IS_ELECTRON: 'true',
-      SB_ANALYTICS_ID: JSON.stringify(analyticsId),
       // Only the exact member, so the rest of `process.env` stays readable at runtime.
       'process.env.NODE_ENV': JSON.stringify(isProd ? 'production' : 'development'),
     },

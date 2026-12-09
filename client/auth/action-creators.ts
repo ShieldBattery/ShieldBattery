@@ -167,7 +167,6 @@ export function signUp(
       },
       spec.signal,
     )
-    window.fathom?.trackGoal('YTZ0JAUE', 0)
 
     dispatch(initSession(result, CredentialStorageType.Session, true /* wasSignup */))
   })

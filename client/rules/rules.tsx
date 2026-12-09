@@ -5,7 +5,6 @@ import { CommonDialogProps } from '../dialogs/common-dialog-props'
 import { GuidePage } from '../guides/guide-page'
 import { Dialog } from '../material/dialog'
 import { NewsMarkdown } from '../news/news-markdown'
-import { RULES_PATH } from './rules-urls'
 
 function rulesTitle(t: TFunction): string {
   return t('rules.title', 'Platform rules')
@@ -42,7 +41,6 @@ export function RulesPage() {
 
   return (
     <GuidePage
-      path={RULES_PATH}
       title={rulesTitle(t)}
       markdown={getRulesMarkdown(t)}
       copyLinkLabel={t('rules.copyLink', 'Copy link to the rules')}

@@ -1,6 +1,5 @@
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
-import { useTrackPageView } from '../analytics/analytics'
 import { BottomLinks } from '../home/bottom-links'
 import { CopyLinkButton } from '../navigation/copy-link-button'
 import { NewsMarkdown } from '../news/news-markdown'
@@ -49,20 +48,16 @@ const ArticleMarkdown = styled(NewsMarkdown)`
  * render inline when they're served from our public assets.
  */
 export function GuidePage({
-  path,
   title,
   markdown,
   copyLinkLabel,
 }: {
-  /** The guide's own path, for page view tracking. */
-  path: string
   title: string
   markdown: string
   /** Tooltip for the copy link button, for pages that shouldn't call themselves a guide. */
   copyLinkLabel?: string
 }) {
   const { t } = useTranslation()
-  useTrackPageView(path)
 
   return (
     <Root>

@@ -33,7 +33,6 @@ const BUILT_SHELL_PATH = path.join(__dirname, 'index.html')
 export interface ClientShellData {
   /** CSP nonce for this load, which every inline and injected tag must carry. */
   cspNonce: string
-  analyticsId?: string
   /** URL of a running React DevTools standalone instance, if one should be connected to. */
   reactDevToolsUrl?: string
 }
@@ -108,7 +107,7 @@ export async function getClientShellTemplate(devServer?: {
 }
 
 export function renderClientShell(template: string, data: ClientShellData): string {
-  const { cspNonce, analyticsId, reactDevToolsUrl } = data
+  const { cspNonce, reactDevToolsUrl } = data
   const nonceAttr = ` nonce="${escapeAttribute(cspNonce)}"`
 
   // Read by client code (and by styled-components via `__webpack_nonce__`) to nonce the style and
@@ -120,11 +119,6 @@ export function renderClientShell(template: string, data: ClientShellData): stri
   const headScripts = [
     reactDevToolsUrl
       ? `<script src="${escapeAttribute(reactDevToolsUrl)}"${nonceAttr}></script>`
-      : '',
-    analyticsId
-      ? `<script type="text/javascript" defer${nonceAttr} ` +
-        `src="https://cdn.usefathom.com/script.js" ` +
-        `data-site="${escapeAttribute(analyticsId)}" data-auto="false"></script>`
       : '',
   ].join('')
 

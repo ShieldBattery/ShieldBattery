@@ -1,6 +1,5 @@
 import { lazy, useLayoutEffect } from 'react'
 import { useLocation } from 'wouter'
-import { useTrackPageView } from '../analytics/analytics'
 import { OnlyInAppPage } from '../download/only-in-app'
 import { replace } from '../navigation/routing'
 import { encodeViewPathname, parseViewPathname } from './replay-library-urls'
@@ -13,8 +12,6 @@ export function ReplaysRoot() {
   const [pathname] = useLocation()
   const view = parseViewPathname(pathname)
   const canonicalPathname = encodeViewPathname(view)
-
-  useTrackPageView(canonicalPathname)
 
   useLayoutEffect(() => {
     // Malformed subpaths parse as a coarser view than they spell, so the URL is corrected in place

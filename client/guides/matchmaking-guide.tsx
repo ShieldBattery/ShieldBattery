@@ -1,7 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { makePublicAssetUrl } from '../network/server-url'
 import { escapeMarkdownImageText, GuidePage } from './guide-page'
-import { MATCHMAKING_GUIDE_PATH } from './guide-urls'
 
 export function MatchmakingGuidePage() {
   const { t } = useTranslation()
@@ -148,7 +147,6 @@ export function MatchmakingGuidePage() {
 
   return (
     <GuidePage
-      path={MATCHMAKING_GUIDE_PATH}
       title={t('matchmaking.explainer.title', 'How matchmaking works in ShieldBattery')}
       markdown={markdown}
     />

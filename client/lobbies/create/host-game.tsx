@@ -9,7 +9,6 @@ import { GameType, gameTypeToLabel, isTeamType } from '../../../common/games/gam
 import { LobbyVisibility, NUM_RECENT_MAPS } from '../../../common/lobbies'
 import { UpdateLobbyPreferencesRequest } from '../../../common/lobbies/lobby-network'
 import { SbMapId } from '../../../common/maps'
-import { useTrackPageView } from '../../analytics/analytics'
 import { useSelfUser } from '../../auth/auth-utils'
 import { openDialog, openSimpleDialog } from '../../dialogs/action-creators'
 import { DialogType } from '../../dialogs/dialog-type'
@@ -81,8 +80,6 @@ export interface HostGameProps {
  * user's saved lobby preferences.
  */
 export function HostGame(props: HostGameProps) {
-  useTrackPageView('/lobbies/create')
-
   const dispatch = useAppDispatch()
   const hasLoaded = useAppSelector(s => s.lobbyPreferences.hasLoaded)
   const isRequesting = useAppSelector(s => s.lobbyPreferences.isRequesting)

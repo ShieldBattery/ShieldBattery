@@ -39,7 +39,7 @@ function render(overrides: Partial<ClientShellData> = {}): string {
 
 describe('server/lib/client-shell/renderClientShell', () => {
   test('nonces the inline scripts it renders, and only those', () => {
-    const html = render({ analyticsId: 'ANALYTICS', deepLinkScheme: 'shieldbattery' })
+    const html = render({ deepLinkScheme: 'shieldbattery' })
 
     // The build's own tags are external and admitted by origin, so they get no nonce.
     expect(html).toContain('<script type="module" crossorigin src=')
@@ -48,9 +48,7 @@ describe('server/lib/client-shell/renderClientShell', () => {
     expect(html).toContain('window.SB_CSP_NONCE="test-nonce-value"')
     for (const script of html.match(/<script[^>]*>/g) ?? []) {
       const isInline = !script.includes(' src=')
-      // The analytics script is external but from an origin our CSP doesn't list, so it needs one.
-      const needsNonce = isInline || script.includes('usefathom.com')
-      expect(script.includes('nonce="test-nonce-value"')).toBe(needsNonce)
+      expect(script.includes('nonce="test-nonce-value"')).toBe(isInline)
     }
   })
 
@@ -137,27 +135,23 @@ describe('server/lib/client-shell/renderClientShell', () => {
   test('omits optional blocks when their inputs are absent', () => {
     const html = render({
       initData: undefined,
-      analyticsId: undefined,
       assetsOrigin: undefined,
       deepLinkScheme: undefined,
     })
 
     expect(html).not.toContain('_sbInitData')
-    expect(html).not.toContain('usefathom.com')
     expect(html).not.toContain('preconnect')
     expect(html).not.toContain('SB_DEEP_LINK_SCHEME')
   })
 
   test('renders the optional blocks when their inputs are present', () => {
     const html = render({
-      analyticsId: 'ANALYTICS',
       assetsOrigin: 'https://cdn.example.com',
       deepLinkScheme: 'shieldbattery',
       pageMeta: { ...PAGE_META, noindex: true, cardType: 'summary' },
     })
 
     expect(html).toContain('<link rel="preconnect" href="https://cdn.example.com">')
-    expect(html).toContain('data-site="ANALYTICS"')
     expect(html).toContain('<meta name="robots" content="noindex"')
     expect(html).toContain('<meta name="twitter:card" content="summary"')
     expect(html).toContain('window.SB_DEEP_LINK_SCHEME="shieldbattery"')

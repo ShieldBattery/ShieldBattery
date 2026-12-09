@@ -1,6 +1,5 @@
 import { useTranslation } from 'react-i18next'
 import { GuidePage } from './guide-page'
-import { LADDER_GUIDE_PATH } from './guide-urls'
 
 export function LadderGuidePage() {
   const { t } = useTranslation()
@@ -101,7 +100,6 @@ export function LadderGuidePage() {
 
   return (
     <GuidePage
-      path={LADDER_GUIDE_PATH}
       title={t('ladder.explainer.title', 'How the ladder works in ShieldBattery')}
       markdown={markdown}
     />

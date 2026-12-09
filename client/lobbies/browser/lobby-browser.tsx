@@ -8,7 +8,6 @@ import { isLobbySummaryFull } from '../../../common/lobbies/lobby-network'
 import { SbLobbyId } from '../../../common/lobbies/sb-lobby-id'
 import { SbUser } from '../../../common/users/sb-user'
 import { SbUserId } from '../../../common/users/sb-user-id'
-import { useTrackPageView } from '../../analytics/analytics'
 import { openDialog } from '../../dialogs/action-creators'
 import { DialogType } from '../../dialogs/dialog-type'
 import { useKeyListener } from '../../keyboard/key-listener'
@@ -142,7 +141,6 @@ export interface LobbyBrowserProps {
  * while you decide without every lobby's slot layout streaming to everyone.
  */
 export function LobbyBrowser({ onNavigateToCreate }: LobbyBrowserProps) {
-  useTrackPageView('/lobbies')
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
   const isConnected = useAppSelector(s => s.network.isConnected)

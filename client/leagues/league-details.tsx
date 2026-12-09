@@ -16,9 +16,7 @@ import {
 } from '../../common/leagues/leagues'
 import { matchmakingTypeToLabel } from '../../common/matchmaking'
 import { RaceChar, raceCharToLabel } from '../../common/races'
-import { urlPath } from '../../common/urls'
 import { SbUserId } from '../../common/users/sb-user-id'
-import { useTrackPageView } from '../analytics/analytics'
 import { redirectToLogin, useIsLoggedIn, useSelfPermissions, useSelfUser } from '../auth/auth-utils'
 import { ConnectedAvatar } from '../avatars/avatar'
 import { openDialog } from '../dialogs/action-creators'
@@ -137,8 +135,6 @@ export function LeagueDetailsPage() {
   // restore targeting a position inside it clamps toward the top; positions on the Info tab restore
   // normally.
   useScrollMemory(subPage === DetailsSubPage.Games ? null : containerElem)
-
-  useTrackPageView(urlPath`/leagues/${routeId}/${subPage ?? ''}`)
 
   useEffect(() => {
     if (match && leagueName && slug(leagueName) !== slugStr) {

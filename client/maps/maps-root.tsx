@@ -1,7 +1,6 @@
 import { lazy, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { SbMapId } from '../../common/maps'
-import { useTrackPageView } from '../analytics/analytics'
 import { openDialog } from '../dialogs/action-creators'
 import { DialogType } from '../dialogs/dialog-type'
 import { useStableCallback } from '../react/state-hooks'
@@ -14,7 +13,6 @@ const LoadableLocalMaps = lazy(async () => ({
 }))
 
 export function MapsRoot() {
-  useTrackPageView('/maps')
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
 

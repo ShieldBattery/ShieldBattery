@@ -5,7 +5,6 @@ import { ReadonlyDeep } from 'type-fest'
 import { Link } from 'wouter'
 import { ClientLeagueUserJson, LeagueId, LeagueJson } from '../../common/leagues/leagues'
 import { useHasAnyPermission } from '../admin/admin-permissions'
-import { useTrackPageView } from '../analytics/analytics'
 import { openDialog } from '../dialogs/action-creators'
 import { DialogType } from '../dialogs/dialog-type'
 import logger from '../logging/logger'
@@ -44,7 +43,6 @@ const ErrorText = styled.div`
 `
 
 export function LeagueList() {
-  useTrackPageView('/leagues/')
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
   const isAdmin = useHasAnyPermission('manageLeagues')

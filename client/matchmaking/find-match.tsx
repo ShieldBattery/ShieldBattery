@@ -25,8 +25,6 @@ import {
   MapPoolChangeNotice,
 } from '../../common/matchmaking/matchmaking-map-pools'
 import { AssignedRaceChar, RaceChar, raceCharToLabel } from '../../common/races'
-import { urlPath } from '../../common/urls'
-import { useTrackPageView } from '../analytics/analytics'
 import { useSelfUser } from '../auth/auth-utils'
 import { blurFocusOutsidePlayContent, targetKeepsEnterKey } from '../gameplay-activity/play-content'
 import { GuideLink } from '../guides/guide-link'
@@ -1330,7 +1328,6 @@ const ENTER_NUMPAD = 'NumpadEnter'
 
 export function FindMatch() {
   const { t } = useTranslation()
-  useTrackPageView(urlPath`/matchmaking/find`)
   const dispatch = useAppDispatch()
   const selfUser = useSelfUser()!
 
