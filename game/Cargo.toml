@@ -160,7 +160,7 @@ features = ["scr-only"]
 # types so the game DLL shares the transport's dependency versions.
 [dependencies.rally-point-client]
 git = "https://github.com/ShieldBattery/rally-point2.git"
-rev = "48ab0a17ed2d6d39638f3e4fe5c6138e8120bd86"
+rev = "39d4af51dd602c98b7abcadf89c27cf3206b80dd"
 
 [build-dependencies]
 anyhow = "1.0"
