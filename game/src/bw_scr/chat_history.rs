@@ -12,9 +12,10 @@
 //! the rest of the game reads, and the one a replay moves along when it seeks. A replay seek
 //! restores a keyframe from frames already simulated, behind or ahead of where the replay is, and
 //! simulates on from there, printing again every line of the frames it passes. Replays are
-//! deterministic, so those frames print exactly what they printed the first time: the store keeps
-//! the first pass, drops the lines of any frame it has already recorded, and shows only the lines
-//! said up to the frame the replay is at. It is emptied only when the game itself starts over.
+//! deterministic, so those frames print exactly what they printed the first time: the store matches
+//! each line a pass prints against the lines already recorded for its frame, keeps only the ones
+//! that aren't there yet, and shows only the lines said up to the frame the replay is at. It is
+//! emptied only when the game itself starts over.
 
 use std::collections::VecDeque;
 
@@ -88,19 +89,17 @@ pub struct ChatLine {
 
 /// Every line said this game, oldest first.
 ///
-/// A replay's lines are also in frame order: a line is only recorded for a frame past every frame
-/// already recorded, and is stamped with the frame count during that frame's step, which is the
-/// frame itself or, once BW has advanced it, the one after.
+/// A replay's lines are also kept in frame order, whatever order a seek has the replay print them
+/// in.
 #[derive(Default)]
 pub struct ChatHistory {
     lines: VecDeque<ChatLine>,
     generation: u64,
-    /// The last frame of a replay whose logic step has finished, so that every line it prints is
-    /// already here.
-    recorded_through: Option<u32>,
-    /// The frame a replay's logic step in progress started from, which is the frame its lines
-    /// belong to even once BW has advanced the frame count partway through the step.
-    step_from: Option<u32>,
+    /// The lines a replay has printed since its current logic step began. A frame's lines print
+    /// both during its step and after it, while the frame count still names that frame, so this
+    /// covers every line of the frame a pass is on. A pass that prints a line more times than the
+    /// history holds it for that frame is printing a line said again, not one played again.
+    replay_pass: Vec<ChatLine>,
 }
 
 impl ChatHistory {
@@ -135,37 +134,41 @@ impl ChatHistory {
         self.generation = self.generation.wrapping_add(1);
     }
 
-    /// Appends a line a replay printed, unless it belongs to a frame already recorded, which a
-    /// replay prints again only because a seek has it simulate that frame again.
+    /// Records a line a replay printed, unless the history already holds it from an earlier pass
+    /// over its frame, which a replay prints again only because a seek has it simulate that frame
+    /// again. The line goes in among the lines of its frame, so the history stays in frame order
+    /// whichever frame the pass is on.
     pub fn push_replayed(&mut self, line: ChatLine) {
-        let frame = self.step_from.unwrap_or(line.game_frame);
-        if self
-            .recorded_through
-            .is_some_and(|recorded| frame <= recorded)
-        {
+        let printed = 1 + self.replay_pass.iter().filter(|x| **x == line).count();
+        let frame_start = self
+            .lines
+            .partition_point(|x| x.game_frame < line.game_frame);
+        let frame_end = self.len_through(line.game_frame);
+        let recorded = self
+            .lines
+            .range(frame_start..frame_end)
+            .filter(|x| **x == line)
+            .count();
+        self.replay_pass.push(line.clone());
+        if printed <= recorded {
             return;
         }
-        self.push(line);
-    }
-
-    /// Marks the start of a replay's logic step from frame count `frame`.
-    pub fn begin_replay_step(&mut self, frame: u32) {
-        self.step_from = Some(frame);
-    }
-
-    /// Marks the end of the replay logic step [`begin_replay_step`](Self::begin_replay_step)
-    /// started, every line of whose frame has now been recorded.
-    pub fn finish_replay_step(&mut self) {
-        if let Some(frame) = self.step_from.take() {
-            self.recorded_through = Some(self.recorded_through.map_or(frame, |x| x.max(frame)));
+        self.lines.insert(frame_end, line);
+        if self.lines.len() > MAX_LINES {
+            self.lines.pop_front();
         }
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// Marks the start of a replay's logic step, which ends the pass over the frame before it.
+    pub fn begin_replay_step(&mut self) {
+        self.replay_pass.clear();
     }
 
     /// Empties the history, for a game starting over.
     pub fn clear(&mut self) {
         self.lines.clear();
-        self.recorded_through = None;
-        self.step_from = None;
+        self.replay_pass.clear();
         self.generation = self.generation.wrapping_add(1);
     }
 }
@@ -245,15 +248,14 @@ mod tests {
     /// What a replay says during its frames' command handling: each frame and the line said on it.
     const REPLAY_CHAT: [(u32, &str); 4] = [(5, "gl"), (20, "hf"), (20, "again"), (40, "gg")];
 
-    /// Plays the replay's frames `from..to` the way the hooks record them: each frame's lines are
-    /// printed as its commands run, then its logic step runs.
+    /// Plays the replay's frames `from..to` the way SC:R runs them: each frame's logic step runs,
+    /// then its commands print their lines while the frame count still names that frame.
     fn play(history: &mut ChatHistory, from: u32, to: u32) {
         for frame in from..to {
+            history.begin_replay_step();
             for &(_, text) in REPLAY_CHAT.iter().filter(|x| x.0 == frame) {
                 history.push_replayed(line(frame, text));
             }
-            history.begin_replay_step(frame);
-            history.finish_replay_step();
         }
     }
 
@@ -301,21 +303,34 @@ mod tests {
     }
 
     #[test]
-    fn a_line_printed_after_the_frame_count_advanced_belongs_to_its_step() {
+    fn a_line_printed_after_its_frames_step_is_recorded() {
         let mut history = ChatHistory::new();
-        play(&mut history, 0, 10);
-        history.begin_replay_step(10);
-        history.push_replayed(line(11, "late in the step"));
-        history.finish_replay_step();
-        // Back to frame 10: its step prints the line again, and frame 11's commands are new.
-        history.begin_replay_step(10);
-        history.push_replayed(line(11, "late in the step"));
-        history.finish_replay_step();
-        history.push_replayed(line(11, "on frame 11"));
-        assert_eq!(
-            shown(&history, 11),
-            ["gl", "late in the step", "on frame 11"]
-        );
+        play(&mut history, 0, 5);
+        history.begin_replay_step();
+        history.push_replayed(line(5, "during the step"));
+        history.push_replayed(line(5, "after the step"));
+        history.begin_replay_step();
+        assert_eq!(shown(&history, 5), ["during the step", "after the step"]);
+    }
+
+    #[test]
+    fn a_replay_seeking_back_to_the_frame_it_is_on_says_nothing_twice() {
+        let mut history = ChatHistory::new();
+        play(&mut history, 0, 21);
+        // Back to a keyframe at frame 20 straight after frame 20 printed its lines.
+        play(&mut history, 20, 21);
+        assert_eq!(shown(&history, 50), ["gl", "hf", "again"]);
+    }
+
+    #[test]
+    fn a_line_said_twice_on_one_frame_is_kept_twice_and_played_again_twice() {
+        let mut history = ChatHistory::new();
+        for _ in 0..2 {
+            history.begin_replay_step();
+            history.push_replayed(line(7, "gg"));
+            history.push_replayed(line(7, "gg"));
+        }
+        assert_eq!(shown(&history, 7), ["gg", "gg"]);
     }
 
     #[test]
