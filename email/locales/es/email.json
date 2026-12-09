@@ -1,4 +1,19 @@
 {
+  "accountDeletionCanceled": {
+    "intro": "Alguien inició sesión en tu cuenta, <2>{{username}}</2>, así que se canceló su eliminación programada y la cuenta no se eliminará.",
+    "notYou": "Si no fuiste tú, cambia tu contraseña.",
+    "preview": "Alguien inició sesión en tu cuenta, {{username}}, así que se canceló su eliminación programada y la cuenta no se eliminará.",
+    "title": "Se canceló la eliminación de tu cuenta de ShieldBattery"
+  },
+  "accountDeletionScheduled": {
+    "accountLimit": "Eliminar esta cuenta no te permitirá crear una cuenta adicional. Esta cuenta sigue contando para tu límite de cuentas.",
+    "cancel": "Si cambias de opinión, inicia sesión antes de esa fecha y se cancelará la eliminación.",
+    "greeting": "Hola, <1>{{username}}</1>:",
+    "intro": "Recibimos una solicitud para eliminar tu cuenta de ShieldBattery. Se eliminará el <2>{{deletionDate}}</2>.",
+    "notYou": "Si no lo solicitaste, inicia sesión para cancelar la eliminación y luego cambia tu contraseña.",
+    "preview": "Recibimos una solicitud para eliminar tu cuenta de ShieldBattery. Se eliminará el {{deletionDate}}.",
+    "title": "Tu cuenta de ShieldBattery está programada para eliminarse"
+  },
   "common": {
     "footer": "Sigue a <2>@shieldbattery.net</2> en Bluesky.",
     "signatureFrom": "— El equipo de ShieldBattery",

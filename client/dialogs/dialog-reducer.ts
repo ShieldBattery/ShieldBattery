@@ -12,6 +12,12 @@ export interface DialogState<T extends DialogType = DialogType> {
    * sparingly :)
    */
   keepOnTop?: boolean
+  /**
+   * If true, this dialog stays open when the connection to the server is lost. Meant for dialogs
+   * whose content is still true without a connection, such as one explaining why the user was just
+   * logged out.
+   */
+  keepOnDisconnect?: boolean
 }
 
 export interface DialogHistoryState {
@@ -24,7 +30,7 @@ const DEFAULT_DIALOG_HISTORY_STATE: Immutable<DialogHistoryState> = {
 
 export default immerKeyedReducer(DEFAULT_DIALOG_HISTORY_STATE, {
   ['@dialogs/open'](state, action) {
-    const { type, initData, keepOnTop } = action.payload
+    const { type, initData, keepOnTop, keepOnDisconnect } = action.payload
 
     // Close any dialogs of the same type (open effectively brings this dialog type to the front)
     // TODO(tec27): This doesn't feel totally safe to do, especially given that we have fairly
@@ -36,7 +42,7 @@ export default immerKeyedReducer(DEFAULT_DIALOG_HISTORY_STATE, {
       state.history.splice(dialogIndex, 1)
     }
 
-    const dialog: DialogState = { type, initData, id: action.meta.id, keepOnTop }
+    const dialog: DialogState = { type, initData, id: action.meta.id, keepOnTop, keepOnDisconnect }
     if (
       !keepOnTop &&
       state.history.length > 0 &&
@@ -81,7 +87,7 @@ export default immerKeyedReducer(DEFAULT_DIALOG_HISTORY_STATE, {
 
   // TODO(tec27): This doesn't make much sense now, there are plenty of dialogs that don't depend
   // on network state
-  ['@network/disconnect']() {
-    return DEFAULT_DIALOG_HISTORY_STATE
+  ['@network/disconnect'](state) {
+    state.history = state.history.filter(d => d.keepOnDisconnect)
   },
 })

@@ -2,6 +2,7 @@ import * as React from 'react'
 import { useCallback, useId, useRef, useState } from 'react'
 import styled from 'styled-components'
 import { standardEasing } from './curve-constants'
+import { InputError } from './input-error'
 
 const BOX_WIDTH = 18
 const BOX_HEIGHT = 18
@@ -166,6 +167,24 @@ export interface CheckBoxProps {
   className?: string
   inputProps?: React.InputHTMLAttributes<HTMLInputElement>
   ref?: React.Ref<HTMLInputElement>
+}
+
+const CheckBoxError = styled(InputError)`
+  padding-left: 30px;
+  padding-bottom: 4px;
+`
+
+/** A `CheckBox` followed by a validation error, aligned with the box's label, when there is one. */
+export function CheckBoxWithError({
+  errorText,
+  ...checkboxProps
+}: { errorText?: string } & CheckBoxProps) {
+  return (
+    <>
+      <CheckBox {...checkboxProps} />
+      {errorText ? <CheckBoxError error={errorText} /> : null}
+    </>
+  )
 }
 
 export function CheckBox({

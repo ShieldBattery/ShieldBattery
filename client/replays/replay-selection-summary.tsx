@@ -5,7 +5,7 @@ import styled from 'styled-components'
 import { ReplayLibraryEntry, ReplayPlaylist } from '../../common/replays-library'
 import { GameSidePanelRoot, GameSidePanelTitle } from '../games/game-side-panel'
 import { MaterialIcon } from '../icons/material/material-icon'
-import { OutlinedButton } from '../material/button'
+import { DestructiveOutlinedButton, OutlinedButton } from '../material/button'
 import { Divider } from '../material/menu/divider'
 import { DestructiveMenuItem, MenuItem } from '../material/menu/item'
 import { MenuList } from '../material/menu/menu'
@@ -121,10 +121,6 @@ const SummaryActions = styled.div`
   display: flex;
   flex-direction: column;
   gap: 8px;
-`
-
-const DestructiveOutlinedButton = styled(OutlinedButton)`
-  color: var(--theme-negative);
 `
 
 export interface ReplaySelectionSummaryProps {

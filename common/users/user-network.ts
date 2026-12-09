@@ -60,6 +60,11 @@ export enum UserErrorCode {
   InvalidCode = 'invalidCode',
   InvalidCredentials = 'invalidCredentials',
   AccountBanned = 'accountBanned',
+  /**
+   * The credentials were correct, but the account is scheduled for deletion. Logging in requires
+   * explicitly canceling that deletion (see `AccountPendingDeletionErrorData`).
+   */
+  AccountPendingDeletion = 'accountPendingDeletion',
   SessionExpired = 'sessionExpired',
   UsernameTakenOrRestricted = 'usernameTaken',
   MachineBanned = 'machineBanned',

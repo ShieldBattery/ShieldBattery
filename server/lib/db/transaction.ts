@@ -1,7 +1,16 @@
 import db, { DbClient, DbDone } from './index'
 
-export default async function transact<T>(next: (client: DbClient) => Promise<T>): Promise<T> {
-  const { client, done } = await db()
+/**
+ * Runs `next` within a transaction, committing it if `next` resolves and rolling it back if it
+ * rejects. The transaction runs on `withClient` if one is given (which must not already be in a
+ * transaction), so a series of transactions can share one connection. Otherwise it runs on a client
+ * taken from the pool for its duration.
+ */
+export default async function transact<T>(
+  next: (client: DbClient) => Promise<T>,
+  withClient?: DbClient,
+): Promise<T> {
+  const { client, done } = await db(withClient)
   try {
     await client.query('BEGIN')
   } catch (err) {

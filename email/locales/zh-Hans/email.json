@@ -1,4 +1,19 @@
 {
+  "accountDeletionCanceled": {
+    "intro": "有人登录了您的账号 <2>{{username}}</2>，因此原定的删除已取消，此账号不会被删除。",
+    "notYou": "如果这不是您本人的操作，请更改密码。",
+    "preview": "有人登录了您的账号 {{username}}，因此原定的删除已取消，此账号不会被删除。",
+    "title": "您的 ShieldBattery 账号删除已取消"
+  },
+  "accountDeletionScheduled": {
+    "accountLimit": "删除此账号并不能让您额外创建一个账号。此账号仍会计入您的账号上限。",
+    "cancel": "如果您改变主意，请在此之前登录，删除即会取消。",
+    "greeting": "<1>{{username}}</1>，您好：",
+    "intro": "我们收到了删除您 ShieldBattery 账号的请求。此账号将于 <2>{{deletionDate}}</2> 删除。",
+    "notYou": "如果这不是您本人的操作，请登录以取消删除，然后更改密码。",
+    "preview": "我们收到了删除您 ShieldBattery 账号的请求。此账号将于 {{deletionDate}} 删除。",
+    "title": "您的 ShieldBattery 账号将被删除"
+  },
   "common": {
     "footer": "在 Bluesky 上关注 <2>@shieldbattery.net</2>。",
     "signatureFrom": "— ShieldBattery 团队",

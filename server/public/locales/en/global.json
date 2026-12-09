@@ -173,6 +173,11 @@
       "forgotUsername": "Recover username",
       "logIn": "Log in",
       "password": "Password",
+      "pendingDeletion": {
+        "cancelAndLogIn": "Cancel deletion and log in",
+        "goBack": "Go back",
+        "notice": "This account is scheduled for deletion on {{date}}. Logging in will cancel the deletion and keep the account."
+      },
       "rememberMe": "Remember me",
       "title": "Log in to ShieldBattery",
       "username": "Username"
@@ -225,6 +230,7 @@
     },
     "userErrorDisplay": {
       "accountBanned": "This account has been banned.<1><0>Reason:</0><1>{{banReason}}</1></1><2>The ban will expire at {{expireTime}}.</2>",
+      "accountPendingDeletion": "This account is scheduled for deletion.",
       "banWithoutReason": "No reason specified",
       "clientSetupRequired": "Please finish setting up StarCraft in Settings, then try creating your account again.",
       "clientUpdateRequired": "A newer version of ShieldBattery is available. Please update it and try again.",
@@ -3431,6 +3437,25 @@
         "changePasswordButton": "Change password",
         "confirmNewPassword": "Confirm new password",
         "currentPassword": "Current password",
+        "deleteAccount": {
+          "button": "Delete account",
+          "checkEach": "Check each box to confirm you understand:",
+          "confirmButton": "Delete account",
+          "confirmInstructions": "To confirm, type your display name (<1>{{name}}</1>) and enter your password.",
+          "dialogTitle": "Delete your account?",
+          "displayNameError": "Enter your display name exactly as shown",
+          "header": "Delete account",
+          "intro_one": "Your account will be deleted in {{count}} day. You will be logged out everywhere right away. Logging back in before then cancels the deletion.",
+          "intro_other": "Your account will be deleted in {{count}} days. You will be logged out everywhere right away. Logging back in before then cancels the deletion.",
+          "scheduledContent": "Your account will be deleted on {{date}}. To keep it, log in before then. We also sent these details to your email address.",
+          "scheduledTitle": "Account deletion scheduled",
+          "summary_one": "Deleting your account removes your email, password, and profile details. You have {{count}} day after requesting it to change your mind.",
+          "summary_other": "Deleting your account removes your email, password, and profile details. You have {{count}} days after requesting it to change your mind.",
+          "understandsAccountLimit": "Deleting this account will not let you create an extra one. It still counts toward your account limit.",
+          "understandsGamesRemain": "Games you played stay visible to other players under an anonymous name, and replays of those games are not changed.",
+          "understandsPermanent_one": "After {{count}} day this can't be undone. You won't be able to recover this account, its name, or its stats.",
+          "understandsPermanent_other": "After {{count}} days this can't be undone. You won't be able to recover this account, its name, or its stats."
+        },
         "displayName": "Display name",
         "displayNameChangeInfo": "Display names can be changed once every 60 days. Capitalization changes are not affected by name change limits.",
         "displayNameCooldown_one": "You have changed your display name too recently. You can change your display name again in {{count}} day.",

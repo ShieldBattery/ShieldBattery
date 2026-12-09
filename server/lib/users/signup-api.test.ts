@@ -20,14 +20,16 @@ vi.mock('./password-reset-cleanup', () => ({ PasswordResetCleanupJob: class {} }
 vi.mock('./signup-code-cleanup', () => ({ SignupCodeCleanupJob: class {} }))
 vi.mock('./user-identifier-cleanup', () => ({ UserIdentifierCleanupJob: class {} }))
 vi.mock('./user-ips-cleanup', () => ({ UserIpsCleanupJob: class {} }))
-vi.mock('./user-model', () => ({ createUser: vi.fn() }))
+vi.mock('./user-model', () => ({
+  createUser: vi.fn(),
+  hashPassword: async () => 'hashed-password',
+}))
 vi.mock('./ban-models', () => ({ isUserBanned: vi.fn() }))
 vi.mock('./email-bans', () => ({ isEmailBanned: vi.fn() }))
 vi.mock('./email-verification-models', () => ({ addEmailVerificationCode: vi.fn() }))
 vi.mock('./random-code', () => ({ genRandomCode: async () => 'verification-code' }))
 vi.mock('../session/jwt-session-middleware', () => ({ getJwt: async () => 'token' }))
 vi.mock('got', () => ({ default: { post: vi.fn() } }))
-vi.mock('bcrypt', () => ({ default: { hash: async () => 'hashed-password' } }))
 vi.mock('../env/is-dev', () => ({ default: false }))
 
 const signedIds: [number, string][] = [[1, 'ab'.repeat(32)]]

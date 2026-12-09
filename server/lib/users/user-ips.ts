@@ -145,3 +145,19 @@ export async function cleanupOldUserIps(
     done()
   }
 }
+
+/** Removes every IP record of the specified users. */
+export async function deleteUserIps(
+  userIds: ReadonlyArray<SbUserId>,
+  withClient?: DbClient,
+): Promise<void> {
+  const { client, done } = await db(withClient)
+  try {
+    await client.query(sql`
+      DELETE FROM user_ips
+      WHERE user_id = ANY(${userIds})
+    `)
+  } finally {
+    done()
+  }
+}

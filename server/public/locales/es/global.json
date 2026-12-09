@@ -173,6 +173,11 @@
       "forgotUsername": "Recuperar nombre de usuario",
       "logIn": "Entrar",
       "password": "Contraseña",
+      "pendingDeletion": {
+        "cancelAndLogIn": "Cancelar eliminación y entrar",
+        "goBack": "Volver",
+        "notice": "Esta cuenta está programada para eliminarse el {{date}}. Si inicias sesión, se cancelará la eliminación y conservarás la cuenta."
+      },
       "rememberMe": "Recuérdame",
       "title": "Inicia sesión en ShieldBattery",
       "username": "Nombre de usuario"
@@ -225,6 +230,7 @@
     },
     "userErrorDisplay": {
       "accountBanned": "Esta cuenta ha sido baneada.<1><0>Razón:</0><1>{{banReason}}</1></1><2>El baneo expirará en {{expireTime}}.</2>",
+      "accountPendingDeletion": "Esta cuenta está programada para eliminarse.",
       "banWithoutReason": "Sin razón especificada",
       "clientSetupRequired": "Termina de configurar StarCraft en Ajustes y luego vuelve a intentar crear tu cuenta.",
       "clientUpdateRequired": "Hay una nueva versión de ShieldBattery. Actualiza la app y vuelve a intentarlo.",
@@ -3488,6 +3494,28 @@
         "changePasswordButton": "Cambiar la contraseña",
         "confirmNewPassword": "Confirmar nueva contraseña",
         "currentPassword": "Contraseña actual",
+        "deleteAccount": {
+          "button": "Eliminar cuenta",
+          "checkEach": "Marca cada casilla para confirmar que lo entiendes:",
+          "confirmButton": "Eliminar cuenta",
+          "confirmInstructions": "Para confirmar, escribe tu nombre para mostrar (<1>{{name}}</1>) e introduce tu contraseña.",
+          "dialogTitle": "¿Eliminar tu cuenta?",
+          "displayNameError": "Introduce tu nombre para mostrar tal como aparece",
+          "header": "Eliminar cuenta",
+          "intro_one": "Tu cuenta se eliminará en {{count}} día. Tu sesión se cerrará en todas partes de inmediato. Si vuelves a iniciar sesión antes de esa fecha, se cancelará la eliminación.",
+          "intro_many": "Tu cuenta se eliminará en {{count}} de días. Tu sesión se cerrará en todas partes de inmediato. Si vuelves a iniciar sesión antes de esa fecha, se cancelará la eliminación.",
+          "intro_other": "Tu cuenta se eliminará en {{count}} días. Tu sesión se cerrará en todas partes de inmediato. Si vuelves a iniciar sesión antes de esa fecha, se cancelará la eliminación.",
+          "scheduledContent": "Tu cuenta se eliminará el {{date}}. Para conservarla, inicia sesión antes de esa fecha. También enviamos estos detalles a tu correo electrónico.",
+          "scheduledTitle": "Eliminación de cuenta programada",
+          "summary_one": "Eliminar tu cuenta borra tu correo electrónico, tu contraseña y los datos de tu perfil. Después de solicitarlo, tienes {{count}} día para cambiar de opinión.",
+          "summary_many": "Eliminar tu cuenta borra tu correo electrónico, tu contraseña y los datos de tu perfil. Después de solicitarlo, tienes {{count}} de días para cambiar de opinión.",
+          "summary_other": "Eliminar tu cuenta borra tu correo electrónico, tu contraseña y los datos de tu perfil. Después de solicitarlo, tienes {{count}} días para cambiar de opinión.",
+          "understandsAccountLimit": "Eliminar esta cuenta no te permitirá crear una cuenta adicional. Esta cuenta sigue contando para tu límite de cuentas.",
+          "understandsGamesRemain": "Las partidas que jugaste seguirán visibles para otros jugadores con un nombre anónimo, y sus replays no se modificarán.",
+          "understandsPermanent_one": "Después de {{count}} día, esto no se podrá deshacer. No podrás recuperar esta cuenta, su nombre ni sus estadísticas.",
+          "understandsPermanent_many": "Después de {{count}} de días, esto no se podrá deshacer. No podrás recuperar esta cuenta, su nombre ni sus estadísticas.",
+          "understandsPermanent_other": "Después de {{count}} días, esto no se podrá deshacer. No podrás recuperar esta cuenta, su nombre ni sus estadísticas."
+        },
         "displayName": "Nombre para mostrar",
         "displayNameChangeInfo": "Los nombres para mostrar se pueden cambiar una vez cada 60 días. Los cambios de mayúsculas no cuentan para el límite de cambios de nombre.",
         "displayNameCooldown_one": "Has cambiado tu nombre para mostrar demasiado recientemente. Podrás cambiar tu nombre para mostrar de nuevo en {{count}} día.",

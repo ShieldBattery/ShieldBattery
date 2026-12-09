@@ -3,13 +3,19 @@ import { Trans, useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { Link } from 'wouter'
 import { useSearch } from 'wouter/use-browser-location'
+import { AccountPendingDeletionErrorData } from '../../common/users/account-deletion'
+import { UserErrorCode } from '../../common/users/user-network'
 import { useForm, useFormCallbacks } from '../forms/form-hook'
+import { longTimestamp } from '../i18n/date-formats'
 import i18n from '../i18n/i18next'
-import { FilledButton } from '../material/button'
+import { useFormat } from '../i18n/locale-formats'
+import { FilledButton, TextButton } from '../material/button'
 import { CheckBox } from '../material/check-box'
 import { PasswordTextField } from '../material/password-text-field'
 import { TextField } from '../material/text-field'
+import { isFetchError } from '../network/fetch-errors'
 import { useAppDispatch } from '../redux-hooks'
+import { BodyLarge } from '../styles/typography'
 import { logIn } from './action-creators'
 import { passwordValidator, usernameValidator } from './auth-form-validators'
 import { AuthLayout } from './auth-layout'
@@ -72,6 +78,20 @@ const SubmitButton = styled(FilledButton)`
   grid-column: -1;
 `
 
+const PendingDeletionNotice = styled.div`
+  width: 100%;
+  margin-bottom: 16px;
+`
+
+const PendingDeletionActions = styled.div`
+  margin-top: 12px;
+
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+`
+
 interface LoginModel {
   username: string
   password: string
@@ -84,10 +104,20 @@ export function Login() {
 
   const [isLoading, setIsLoading] = useState(false)
   const [lastError, setLastError] = useState<Error>()
+  // Deliberately component state rather than anything in the store: the form's password is only
+  // ever read back out of the form when the user confirms.
+  const [pendingDeletion, setPendingDeletion] = useState<AccountPendingDeletionErrorData>()
+  const cancelDeletionRequestedRef = useRef(false)
+  const longTimestampFormat = useFormat(longTimestamp)
 
   useRedirectAfterLogin()
 
   const abortControllerRef = useRef<AbortController>(undefined)
+
+  const dismissPendingDeletion = () => {
+    cancelDeletionRequestedRef.current = false
+    setPendingDeletion(undefined)
+  }
 
   const search = useSearch()
   const searchParams = new URLSearchParams(search)
@@ -105,6 +135,13 @@ export function Login() {
   )
   useFormCallbacks(form, {
     onSubmit: model => {
+      const cancelDeletion = cancelDeletionRequestedRef.current
+      cancelDeletionRequestedRef.current = false
+      if (pendingDeletion && !cancelDeletion) {
+        // A plain submit must never cancel the deletion without the user having said so
+        return
+      }
+
       setIsLoading(true)
       setLastError(undefined)
 
@@ -118,12 +155,23 @@ export function Login() {
             password: model.password,
             remember: model.rememberMe,
             locale: i18n.language,
+            cancelDeletion,
           },
           {
             onSuccess: () => {},
             onError: err => {
               setIsLoading(false)
-              setLastError(err)
+              const scheduledFor =
+                isFetchError(err) && err.code === UserErrorCode.AccountPendingDeletion
+                  ? (err.body as Partial<AccountPendingDeletionErrorData> | undefined)?.scheduledFor
+                  : undefined
+              if (typeof scheduledFor === 'number') {
+                setLastError(undefined)
+                setPendingDeletion({ scheduledFor })
+              } else {
+                setPendingDeletion(undefined)
+                setLastError(err)
+              }
             },
             signal: abortControllerRef.current.signal,
           },
@@ -132,6 +180,9 @@ export function Login() {
     },
   })
 
+  const usernameProps = bindInput('username')
+  const passwordProps = bindInput('password')
+
   const curUsername = getInputValue('username')
   const signupSearchParams = new URLSearchParams(search)
   if (curUsername) {
@@ -139,13 +190,46 @@ export function Login() {
   }
   const signupSearch = signupSearchParams.toString() ? '?' + signupSearchParams.toString() : ''
 
+  const pendingDeletionNotice = pendingDeletion ? (
+    <PendingDeletionNotice data-testid='pending-deletion-notice'>
+      <BodyLarge>
+        {t('auth.login.pendingDeletion.notice', {
+          defaultValue:
+            'This account is scheduled for deletion on {{date}}. Logging in will cancel the deletion and keep the account.',
+          date: longTimestampFormat.format(pendingDeletion.scheduledFor),
+        })}
+      </BodyLarge>
+      <PendingDeletionActions>
+        <TextButton
+          label={t('auth.login.pendingDeletion.goBack', 'Go back')}
+          onClick={dismissPendingDeletion}
+          disabled={isLoading}
+          testName='pending-deletion-back-button'
+        />
+        <FilledButton
+          label={t('auth.login.pendingDeletion.cancelAndLogIn', 'Cancel deletion and log in')}
+          onClick={() => {
+            cancelDeletionRequestedRef.current = true
+            submit()
+          }}
+          disabled={isLoading}
+          testName='cancel-deletion-button'
+        />
+      </PendingDeletionActions>
+    </PendingDeletionNotice>
+  ) : null
+
   return (
     <AuthLayout title={t('auth.login.title', 'Log in to ShieldBattery')}>
-      {lastError ? <UserErrorDisplay error={lastError} /> : null}
+      {pendingDeletionNotice ?? (lastError ? <UserErrorDisplay error={lastError} /> : null)}
       <SessionRestoreNotice />
       <StyledForm noValidate={true} onSubmit={submit}>
         <UsernameField
-          {...bindInput('username')}
+          {...usernameProps}
+          onChange={event => {
+            dismissPendingDeletion()
+            usernameProps.onChange(event)
+          }}
           label={t('auth.login.username', 'Username')}
           floatingLabel={true}
           inputProps={{
@@ -158,7 +242,11 @@ export function Login() {
           disabled={isLoading}
         />
         <PasswordField
-          {...bindInput('password')}
+          {...passwordProps}
+          onChange={event => {
+            dismissPendingDeletion()
+            passwordProps.onChange(event)
+          }}
           label={t('auth.login.password', 'Password')}
           floatingLabel={true}
           inputProps={{
@@ -183,7 +271,7 @@ export function Login() {
             onClick={submit}
             tabIndex={0}
             testName='submit-button'
-            disabled={isLoading}
+            disabled={isLoading || !!pendingDeletion}
           />
         </RememberAndSubmit>
 

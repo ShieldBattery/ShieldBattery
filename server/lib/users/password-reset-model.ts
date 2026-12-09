@@ -71,3 +71,19 @@ export async function exhaustOldPasswordResetCodes(): Promise<number> {
     done()
   }
 }
+
+/** Deletes every password reset code (and the IP it was requested from) of a user. */
+export async function deletePasswordResetsForUser(
+  userId: SbUserId,
+  withClient?: DbClient,
+): Promise<void> {
+  const { client, done } = await db(withClient)
+  try {
+    await client.query(sql`
+      DELETE FROM password_resets
+      WHERE user_id = ${userId}
+    `)
+  } finally {
+    done()
+  }
+}

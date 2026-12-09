@@ -173,6 +173,11 @@
       "forgotUsername": "아이디 복구하기",
       "logIn": "로그인",
       "password": "비밀번호",
+      "pendingDeletion": {
+        "cancelAndLogIn": "삭제 취소 후 로그인",
+        "goBack": "돌아가기",
+        "notice": "이 계정은 {{date}}에 삭제될 예정입니다. 로그인하면 삭제가 취소되고 계정이 유지됩니다."
+      },
       "rememberMe": "자동 로그인",
       "title": "ShieldBattery에 로그인해",
       "username": "아이디"
@@ -225,6 +230,7 @@
     },
     "userErrorDisplay": {
       "accountBanned": "이 계정은 정지되었습니다.<1><0>사유:</0><1>{{banReason}}</1></1><2>정지는 {{expireTime}}에 만료됩니다.</2>",
+      "accountPendingDeletion": "이 계정은 삭제될 예정입니다.",
       "banWithoutReason": "지정된 이유가 없습니다",
       "clientSetupRequired": "설정에서 스타크래프트 설정을 마친 후 다시 계정을 만들어 주세요.",
       "clientUpdateRequired": "ShieldBattery의 새 버전이 나왔습니다. 업데이트한 후 다시 시도해 주세요.",
@@ -3374,6 +3380,22 @@
         "changePasswordButton": "비밀번호 변경하기",
         "confirmNewPassword": "새 비밀번호 확인",
         "currentPassword": "현재 비밀번호",
+        "deleteAccount": {
+          "button": "계정 삭제",
+          "checkEach": "내용을 이해했다면 각 항목에 체크해 주세요:",
+          "confirmButton": "계정 삭제",
+          "confirmInstructions": "확인을 위해 표시 이름(<1>{{name}}</1>)과 비밀번호를 입력해 주세요.",
+          "dialogTitle": "계정을 삭제하시겠습니까?",
+          "displayNameError": "표시 이름을 보이는 그대로 입력하세요",
+          "header": "계정 삭제",
+          "intro_other": "{{count}}일 후에 계정이 삭제됩니다. 모든 곳에서 즉시 로그아웃됩니다. 그 전에 다시 로그인하면 삭제가 취소됩니다.",
+          "scheduledContent": "{{date}}에 계정이 삭제됩니다. 계정을 유지하려면 그 전에 로그인해 주세요. 이 내용은 이메일로도 보내드렸습니다.",
+          "scheduledTitle": "계정 삭제 예약됨",
+          "summary_other": "계정을 삭제하면 이메일, 비밀번호, 프로필 정보가 삭제됩니다. 요청 후 {{count}}일 동안은 마음을 바꿀 수 있습니다.",
+          "understandsAccountLimit": "이 계정을 삭제해도 계정을 추가로 만들 수 있게 되지는 않습니다. 이 계정은 계속 본인의 계정 한도에 포함됩니다.",
+          "understandsGamesRemain": "플레이한 게임은 익명 이름으로 다른 플레이어에게 계속 표시되며, 해당 게임의 리플레이는 변경되지 않습니다.",
+          "understandsPermanent_other": "{{count}}일이 지나면 되돌릴 수 없습니다. 이 계정과 계정 이름, 통계를 복구할 수 없습니다."
+        },
         "displayName": "표시 이름",
         "displayNameChangeInfo": "표시 이름은 60일에 한 번만 변경할 수 있습니다. 대소문자 변경은 이름 변경 제한에 포함되지 않습니다.",
         "displayNameCooldown_other": "표시 이름을 최근에 변경하셨습니다. {{count}}일 후에 다시 변경할 수 있습니다.",

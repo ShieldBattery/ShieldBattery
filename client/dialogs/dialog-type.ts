@@ -39,6 +39,7 @@ export enum DialogType {
   ChannelUnbanUser = 'channelUnbanUser',
   ChannelUserPermissions = 'channelUserPermissions',
   CreatePlaylist = 'createPlaylist',
+  DeleteAccount = 'deleteAccount',
   DeletePlaylist = 'deletePlaylist',
   DiscordActivityPrompt = 'discordActivityPrompt',
   Download = 'download',
@@ -85,8 +86,8 @@ export enum DialogType {
 }
 
 type BaseDialogPayload<D, DataType = undefined> = DataType extends undefined
-  ? { type: D; initData?: undefined; keepOnTop?: boolean }
-  : { type: D; initData: DataType; keepOnTop?: boolean }
+  ? { type: D; initData?: undefined; keepOnTop?: boolean; keepOnDisconnect?: boolean }
+  : { type: D; initData: DataType; keepOnTop?: boolean; keepOnDisconnect?: boolean }
 
 type AcceptableUseDialogPayload = BaseDialogPayload<typeof DialogType.AcceptableUse>
 type AcceptMatchDialogPayload = BaseDialogPayload<typeof DialogType.AcceptMatch>
@@ -250,6 +251,7 @@ type CreatePlaylistDialogPayload = BaseDialogPayload<
     onCreated: (id: number, name: string) => void
   }
 >
+type DeleteAccountDialogPayload = BaseDialogPayload<typeof DialogType.DeleteAccount>
 type DeletePlaylistDialogPayload = BaseDialogPayload<
   typeof DialogType.DeletePlaylist,
   {
@@ -556,6 +558,7 @@ export type DialogPayload =
   | ChannelTransferOwnershipDialogPayload
   | ChannelUnbanUserDialogPayload
   | CreatePlaylistDialogPayload
+  | DeleteAccountDialogPayload
   | DeletePlaylistDialogPayload
   | DiscordActivityPromptDialogPayload
   | DownloadDialogPayload

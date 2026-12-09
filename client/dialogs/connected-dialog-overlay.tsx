@@ -193,6 +193,9 @@ const ChangeLoginNameDialog = React.lazy(async () => ({
 const ChangePasswordDialog = React.lazy(async () => ({
   default: (await import('../settings/user/account-settings')).ChangePasswordDialog,
 }))
+const DeleteAccountDialog = React.lazy(async () => ({
+  default: (await import('../settings/user/delete-account-dialog')).DeleteAccountDialog,
+}))
 const ShieldBatteryHealthDialog = React.lazy(async () => ({
   default: (await import('../starcraft/shieldbattery-health')).ShieldBatteryHealthDialog,
 }))
@@ -270,6 +273,8 @@ function getDialog(dialogType: DialogType): {
       return { component: ChatCommandHelpDialog }
     case DialogType.CreatePlaylist:
       return { component: CreatePlaylistDialog }
+    case DialogType.DeleteAccount:
+      return { component: DeleteAccountDialog }
     case DialogType.DeletePlaylist:
       return { component: DeletePlaylistDialog }
     case DialogType.DiscordActivityPrompt:

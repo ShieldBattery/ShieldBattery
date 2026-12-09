@@ -1,5 +1,9 @@
 import { TypedIpcRenderer } from '../../common/ipc'
 import { apiUrl, urlPath } from '../../common/urls'
+import {
+  RequestAccountDeletionRequest,
+  RequestAccountDeletionResponse,
+} from '../../common/users/account-deletion'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { ClientSessionInfo } from '../../common/users/session'
 import {
@@ -74,6 +78,24 @@ function clearSessionRefresh() {
   }
 }
 
+/**
+ * Discards everything local that belongs to the logged in session: the auth state, the stored
+ * credentials, the pending refresh, and the atoms that point at the account that was in them.
+ */
+function endLocalSession(
+  dispatch: (action: { type: '@auth/logOut' | '@auth/sessionUnauthorized' }) => void,
+  action: '@auth/logOut' | '@auth/sessionUnauthorized',
+) {
+  dispatch({ type: action })
+  // Who `/reply` answers, and which conversation a whisper with no surface of its own is shown
+  // in, both belong to the account that was in them, so neither may survive into whichever account
+  // logs in next.
+  jotaiStore.set(lastWhisperSenderAtom, undefined)
+  jotaiStore.set(lastChatSurfaceAtom, undefined)
+  CREDENTIAL_STORAGE.store(undefined)
+  clearSessionRefresh()
+}
+
 export function initSession(
   session: ClientSessionInfo,
   storageType = CredentialStorageType.Auto,
@@ -108,12 +130,20 @@ export function logIn(
     password,
     remember,
     locale,
-  }: { username: string; password: string; remember: boolean; locale?: string },
+    cancelDeletion,
+  }: {
+    username: string
+    password: string
+    remember: boolean
+    locale?: string
+    /** Cancels the account's scheduled deletion, if it has one, as part of logging in. */
+    cancelDeletion?: boolean
+  },
   spec: RequestHandlingSpec,
 ): ThunkAction {
   return abortableThunk(spec, async dispatch => {
     const result = await createLoginSession(
-      { username, password, remember: !!remember, locale },
+      { username, password, remember: !!remember, locale, cancelDeletion },
       {
         collectProof: IS_ELECTRON ? collectProof : undefined,
         collectLegacyIds: getExtraSessionData,
@@ -136,14 +166,28 @@ export function logOut(spec: RequestHandlingSpec): ThunkAction {
     await fetchJson<void>(apiUrl`sessions`, {
       method: 'delete',
     })
-    dispatch({ type: '@auth/logOut' })
-    // Who `/reply` answers, and which conversation a whisper with no surface of its own is shown
-    // in, both belong to the account that was in them, so neither may survive into whichever account
-    // logs in next.
-    jotaiStore.set(lastWhisperSenderAtom, undefined)
-    jotaiStore.set(lastChatSurfaceAtom, undefined)
-    CREDENTIAL_STORAGE.store(undefined)
-    clearSessionRefresh()
+    endLocalSession(dispatch, '@auth/logOut')
+  })
+}
+
+/**
+ * Schedules the current user's account for deletion. The server ends every session of the account
+ * (including this one) as part of the request, so on success this tears down the local session
+ * without asking the server to. Resolves with when the account will be deleted, in ms since the
+ * epoch.
+ */
+export function requestAccountDeletion(
+  request: RequestAccountDeletionRequest,
+  spec: RequestHandlingSpec<number>,
+): ThunkAction {
+  return abortableThunk(spec, async dispatch => {
+    const result = await fetchJson<RequestAccountDeletionResponse>(apiUrl`account-deletion`, {
+      method: 'POST',
+      body: JSON.stringify(request),
+      signal: spec.signal,
+    })
+    endLocalSession(dispatch, '@auth/logOut')
+    return result.scheduledFor
   })
 }
 
@@ -202,9 +246,7 @@ export function bootstrapSession(session?: ClientSessionInfo): ThunkAction {
 
 export function revokeSession(): ThunkAction {
   return dispatch => {
-    dispatch({ type: '@auth/sessionUnauthorized' })
-    CREDENTIAL_STORAGE.store(undefined)
-    clearSessionRefresh()
+    endLocalSession(dispatch, '@auth/sessionUnauthorized')
   }
 }
 

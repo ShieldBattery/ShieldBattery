@@ -173,6 +173,11 @@
       "forgotUsername": "找回用户名",
       "logIn": "登录",
       "password": "密码",
+      "pendingDeletion": {
+        "cancelAndLogIn": "取消删除并登录",
+        "goBack": "返回",
+        "notice": "此账号将于 {{date}} 删除。登录将取消删除并保留此账号。"
+      },
       "rememberMe": "自动登录",
       "title": "登录到ShieldBattery",
       "username": "用户名"
@@ -225,6 +230,7 @@
     },
     "userErrorDisplay": {
       "accountBanned": "此账号已被封禁。<1><0>原因：</0><1>{{banReason}}</1></1><2>账号将于{{expireTime}}解封。</2>",
+      "accountPendingDeletion": "此账号正在等待删除。",
       "banWithoutReason": "未说明原因",
       "clientSetupRequired": "请先在设置中完成星际争霸的配置，然后再重新尝试创建账号。",
       "clientUpdateRequired": "ShieldBattery 有新版本了。请更新后重试。",
@@ -3374,6 +3380,22 @@
         "changePasswordButton": "更改密码",
         "confirmNewPassword": "确认新密码",
         "currentPassword": "当前密码",
+        "deleteAccount": {
+          "button": "删除账号",
+          "checkEach": "请勾选每一项，确认您已了解：",
+          "confirmButton": "删除账号",
+          "confirmInstructions": "如需确认，请输入您的显示名（<1>{{name}}</1>）和密码。",
+          "dialogTitle": "确定要删除账号吗？",
+          "displayNameError": "请按所示内容准确输入您的显示名",
+          "header": "删除账号",
+          "intro_other": "您的账号将在 {{count}} 天后删除。所有已登录的地方都会立即登出。在此之前重新登录即可取消删除。",
+          "scheduledContent": "您的账号将于 {{date}} 删除。如需保留，请在此之前登录。我们也已将这些信息发送到您的邮箱。",
+          "scheduledTitle": "账号删除已安排",
+          "summary_other": "删除账号会移除您的邮箱、密码和个人资料信息。提交申请后，您有 {{count}} 天时间可以改变主意。",
+          "understandsAccountLimit": "删除此账号并不能让您额外创建一个账号。此账号仍会计入您的账号上限。",
+          "understandsGamesRemain": "您玩过的游戏仍会以匿名名称对其他玩家可见，这些游戏的录像也不会被更改。",
+          "understandsPermanent_other": "{{count}} 天后将无法撤销。您将无法恢复此账号及其名称和统计数据。"
+        },
         "displayName": "显示名称",
         "displayNameChangeInfo": "显示名每 60 天只能修改一次。仅更改大小写不受限制。",
         "displayNameCooldown_other": "你刚刚修改过显示名，{{count}} 天后才能再次修改。",

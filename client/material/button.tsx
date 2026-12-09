@@ -511,6 +511,11 @@ export const OutlinedButton = styled(FilledButton)`
   }
 `
 
+/** An `OutlinedButton` for actions that destroy something or can't easily be undone. */
+export const DestructiveOutlinedButton = styled(OutlinedButton)`
+  color: var(--theme-negative);
+`
+
 const TextButtonRoot = styled.button<{ $iconSide?: 'start' | 'end' }>`
   ${buttonReset};
   ${fastOutSlowInShort};

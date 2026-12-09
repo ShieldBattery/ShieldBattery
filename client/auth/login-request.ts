@@ -9,6 +9,8 @@ export interface LoginFields {
   password: string
   remember: boolean
   locale?: string
+  /** Cancels the account's scheduled deletion, if it has one, as part of logging in. */
+  cancelDeletion?: boolean
 }
 
 export interface LoginCollection {
@@ -55,6 +57,7 @@ export async function createLoginSession(
     method: 'post',
     body: JSON.stringify({
       ...fields,
+      cancelDeletion: fields.cancelDeletion ? true : undefined,
       ...legacyIds,
       ...attestation,
       ...(collection.developmentClient ? { developmentClient: true } : {}),

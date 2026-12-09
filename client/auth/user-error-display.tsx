@@ -99,6 +99,15 @@ function UserError({ error }: { error: FetchError }) {
         </div>
       )
     }
+    case UserErrorCode.AccountPendingDeletion:
+      return (
+        <span>
+          {t(
+            'auth.userErrorDisplay.accountPendingDeletion',
+            'This account is scheduled for deletion.',
+          )}
+        </span>
+      )
     case UserErrorCode.SessionExpired:
       return <span>{t('auth.userErrorDisplay.sessionExpired', 'Session expired')}</span>
     case UserErrorCode.MachineBanned:

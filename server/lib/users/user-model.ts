@@ -14,6 +14,7 @@ import { SbUser, SelfUser } from '../../../common/users/sb-user'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import db, { DbClient } from '../db'
 import { escapeSearchString } from '../db/escape-search-string'
+import { UNIQUE_VIOLATION } from '../db/pg-error-codes'
 import { sql, sqlConcat, sqlRaw, SqlTemplate } from '../db/sql'
 import transact from '../db/transaction'
 import { Dbify } from '../db/types'
@@ -61,6 +62,14 @@ interface UserPrivate {
 }
 
 type DbUserPrivate = Dbify<UserPrivate>
+
+/** The bcrypt cost factor used for every stored password hash. */
+const PASSWORD_SALT_ROUNDS = 11
+
+/** Hashes a password for storage in `users_private`. */
+export function hashPassword(password: string): Promise<string> {
+  return bcrypt.hash(password, PASSWORD_SALT_ROUNDS)
+}
 
 function convertUserFromDb(dbUser: DbUser): UserInternal {
   return {
@@ -404,6 +413,124 @@ export async function attemptLogin(
 
   const passwordMatches = await bcrypt.compare(password, userPrivate.password)
   return passwordMatches ? convertToExternalSelf(user) : undefined
+}
+
+/** Returns whether `password` is the current password of the user with the specified ID. */
+export async function checkUserPassword(userId: SbUserId, password: string): Promise<boolean> {
+  const userPrivate = await internalGetUserPrivateById(userId)
+  return userPrivate ? await bcrypt.compare(password, userPrivate.password) : false
+}
+
+/** How many placeholder names `anonymizeDeletedUser` tries before giving up. */
+const MAX_PLACEHOLDER_NAME_ATTEMPTS = 5
+
+/**
+ * Replaces the identifying data of a deleted account: its display name becomes a placeholder from
+ * `generateName`, its email `email` (unverified), its avatar is removed and its password is replaced
+ * by `passwordHash`. The login name is left alone, so it stays unavailable to new accounts. The
+ * display name change is recorded in the name change history with "Account deleted" as its reason.
+ *
+ * Must be called within a transaction. Returns the account's previous avatar path (if any) so the
+ * caller can delete the file once the transaction commits, or `undefined` if the user doesn't exist.
+ */
+export async function anonymizeDeletedUser(
+  {
+    userId,
+    generateName,
+    email,
+    passwordHash,
+  }: {
+    userId: SbUserId
+    /** Returns a new placeholder display name each time it is called. */
+    generateName: () => string
+    email: string
+    passwordHash: string
+  },
+  client: DbClient,
+): Promise<{ previousAvatarPath?: string } | undefined> {
+  // Read by the triggers that record name changes, for the rest of this transaction
+  await client.query(sql`SELECT set_config('app.change_reason', ${'Account deleted'}, true)`)
+
+  let row: { previous_avatar_path: string | null } | undefined
+  for (let attempt = 1; ; attempt++) {
+    // A failed statement aborts the whole transaction, so a name collision is rolled back to here
+    // before the next placeholder is tried.
+    await client.query(sql`SAVEPOINT anonymize_deleted_user`)
+    try {
+      // The `old` subquery locks the row and reads the pre-update avatar path in one statement.
+      const result = await client.query<{ previous_avatar_path: string | null }>(sql`
+        UPDATE users AS u
+        SET name = ${generateName()}, email = ${email}, email_verified = false, avatar_path = NULL
+        FROM (SELECT avatar_path FROM users WHERE id = ${userId} FOR UPDATE) AS old
+        WHERE u.id = ${userId}
+        RETURNING old.avatar_path AS previous_avatar_path
+      `)
+      await client.query(sql`RELEASE SAVEPOINT anonymize_deleted_user`)
+      row = result.rows[0]
+      break
+    } catch (err: any) {
+      if (
+        err?.code !== UNIQUE_VIOLATION ||
+        err?.constraint !== 'users_name_key' ||
+        attempt >= MAX_PLACEHOLDER_NAME_ATTEMPTS
+      ) {
+        throw err
+      }
+      await client.query(sql`ROLLBACK TO SAVEPOINT anonymize_deleted_user`)
+    }
+  }
+
+  if (!row) {
+    return undefined
+  }
+
+  await client.query(sql`
+    UPDATE users_private
+    SET password = ${passwordHash}
+    WHERE user_id = ${userId}
+  `)
+
+  return { previousAvatarPath: row.previous_avatar_path ?? undefined }
+}
+
+/** Removes the IP address recorded at signup for each of the specified users. */
+export async function clearSignupIps(
+  userIds: ReadonlyArray<SbUserId>,
+  withClient?: DbClient,
+): Promise<void> {
+  const { client, done } = await db(withClient)
+  try {
+    await client.query(sql`
+      UPDATE users
+      SET signup_ip_address = NULL
+      WHERE id = ANY(${userIds})
+    `)
+  } finally {
+    done()
+  }
+}
+
+/**
+ * Deletes the display name and login name change history (written by the triggers on `users`) of
+ * each of the specified users.
+ */
+export async function deleteNameChangeHistory(
+  userIds: ReadonlyArray<SbUserId>,
+  withClient?: DbClient,
+): Promise<void> {
+  const { client, done } = await db(withClient)
+  try {
+    await client.query(sql`
+      DELETE FROM user_display_name_audit
+      WHERE user_id = ANY(${userIds})
+    `)
+    await client.query(sql`
+      DELETE FROM user_login_name_audit
+      WHERE user_id = ANY(${userIds})
+    `)
+  } finally {
+    done()
+  }
 }
 
 async function internalFindUserById(

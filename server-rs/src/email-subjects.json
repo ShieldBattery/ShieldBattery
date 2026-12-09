@@ -1,4 +1,18 @@
 {
+  "account-deletion-canceled": {
+    "zh-Hans": "您的 ShieldBattery 账号删除已取消",
+    "en": "Your ShieldBattery account deletion was canceled",
+    "ko": "ShieldBattery 계정 삭제가 취소되었습니다",
+    "ru": "Удаление учетной записи ShieldBattery отменено",
+    "es": "Se canceló la eliminación de tu cuenta de ShieldBattery"
+  },
+  "account-deletion-scheduled": {
+    "zh-Hans": "您的 ShieldBattery 账号将被删除",
+    "en": "Your ShieldBattery account is scheduled for deletion",
+    "ko": "ShieldBattery 계정 삭제 예정 안내",
+    "ru": "Удаление учетной записи ShieldBattery запланировано",
+    "es": "Tu cuenta de ShieldBattery está programada para eliminarse"
+  },
   "email-change": {
     "zh-Hans": "ShieldBattery 电子邮箱已更改",
     "en": "ShieldBattery Email Changed",

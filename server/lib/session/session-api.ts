@@ -10,6 +10,7 @@ import {
   USERNAME_MINLENGTH,
   USERNAME_PATTERN,
 } from '../../../common/constants'
+import { AccountPendingDeletionErrorData } from '../../../common/users/account-deletion'
 import {
   ClientAttestationRequest,
   ClientProof,
@@ -28,6 +29,7 @@ import { isElectronClient } from '../network/electron-clients'
 import createThrottle from '../throttle/create-throttle'
 import throttleMiddleware, { throttleByIp } from '../throttle/middleware'
 import { Clock } from '../time/clock'
+import { AccountDeletionService } from '../users/account-deletion-service'
 import { isUserBanned, retrieveBanHistory } from '../users/ban-models'
 import { clientAttestationFailed, isClientAttestationFailure } from '../users/client-attestation'
 import { ClientIdentifierString, joiClientIdentifiers } from '../users/client-ids'
@@ -70,6 +72,8 @@ interface LogInRequestBody {
   attemptId?: string
   proof?: ClientProof
   developmentClient?: boolean
+  /** Cancels the account's pending deletion, if it has one, which is required to log in to it. */
+  cancelDeletion?: boolean
 }
 
 const joiClientProof = () =>
@@ -108,6 +112,7 @@ export class SessionApi {
     private loginAttestation: LoginAttestationService,
     private socketAdmission: SocketAdmission,
     private clock: Clock,
+    private accountDeletionService: AccountDeletionService,
   ) {}
 
   @httpGet('/')
@@ -167,10 +172,20 @@ export class SessionApi {
         attemptId: Joi.string().uuid(),
         proof: joiClientProof(),
         developmentClient: Joi.boolean(),
+        cancelDeletion: Joi.boolean(),
       }).required(),
     })
 
-    const { username, password, remember, locale, attemptId, proof, developmentClient } = body
+    const {
+      username,
+      password,
+      remember,
+      locale,
+      attemptId,
+      proof,
+      developmentClient,
+      cancelDeletion,
+    } = body
     const electron = isElectronClient(ctx)
     let clientClass: SessionClientClass = electron ? 'app' : 'web'
     if (developmentClient) {
@@ -243,6 +258,25 @@ export class SessionApi {
           expiration: Number(banEntry?.endTime),
         } satisfies AccountBannedErrorData,
       })
+    }
+
+    // Checked only once the credentials are known to be correct, so whether an account is scheduled
+    // for deletion is never revealed to anyone else. Banned accounts are reported as banned instead.
+    const deletionCheck = await this.accountDeletionService.checkLogin(user, !!cancelDeletion)
+    if (deletionCheck.kind === 'pending') {
+      this.loginAttemptsTotalMetric.labels('pending_deletion').inc()
+      throw new UserApiError(
+        UserErrorCode.AccountPendingDeletion,
+        'This account is scheduled for deletion',
+        {
+          data: {
+            scheduledFor: Number(deletionCheck.scheduledFor),
+          } satisfies AccountPendingDeletionErrorData,
+        },
+      )
+    } else if (deletionCheck.kind === 'deleted') {
+      this.loginAttemptsTotalMetric.labels('invalid_credentials').inc()
+      throw new UserApiError(UserErrorCode.InvalidCredentials, 'Incorrect username or password')
     }
 
     await ctx.beginSession(user.id, !!remember, clientClass)

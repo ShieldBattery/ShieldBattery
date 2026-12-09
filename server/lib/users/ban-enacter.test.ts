@@ -9,6 +9,7 @@ import { recordReplayViolation } from '../models/game-replay-violations'
 import { getUserGameRecord } from '../models/games-users'
 import { Redis } from '../redis/redis'
 import { DeletedSessionRegistry } from '../session/deleted-sessions'
+import { SessionTerminator } from '../session/session-terminator'
 import { UserSocketsManager } from '../websockets/socket-groups'
 import { BanEnacter } from './ban-enacter'
 import { banUsers, getActiveUserBan, liftUserBans, lockActiveBanUsers } from './ban-models'
@@ -115,9 +116,11 @@ describe('ban request cleanup', () => {
     const client = { sMembers, del: execAsPipeline, multi: () => ({ del, execAsPipeline }) }
     withCommandOptions.mockReturnValue(client)
     service = new BanEnacter(
-      { client: { ...client, withCommandOptions } } as unknown as Redis,
-      { getById: () => ({ closeAll }) } as unknown as UserSocketsManager,
-      { register: vi.fn() } as unknown as DeletedSessionRegistry,
+      new SessionTerminator(
+        { client: { ...client, withCommandOptions } } as unknown as Redis,
+        { getById: () => ({ closeAll }) } as unknown as UserSocketsManager,
+        { register: vi.fn() } as unknown as DeletedSessionRegistry,
+      ),
     )
   })
   afterEach(() => vi.restoreAllMocks())

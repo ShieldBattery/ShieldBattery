@@ -124,3 +124,19 @@ export async function consumeEmailVerificationCode({
     throw err
   }
 }
+
+/** Deletes every email verification code (and the address and IP it was requested with) of a user. */
+export async function deleteEmailVerificationsForUser(
+  userId: SbUserId,
+  withClient?: DbClient,
+): Promise<void> {
+  const { client, done } = await db(withClient)
+  try {
+    await client.query(sql`
+      DELETE FROM email_verifications
+      WHERE user_id = ${userId}
+    `)
+  } finally {
+    done()
+  }
+}

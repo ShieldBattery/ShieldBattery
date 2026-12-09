@@ -10,8 +10,7 @@ import { useForm, useFormCallbacks } from '../forms/form-hook'
 import { composeValidators, requireChecked } from '../forms/validators'
 import i18n from '../i18n/i18next'
 import { FilledButton } from '../material/button'
-import { CheckBox, CheckBoxProps } from '../material/check-box'
-import { InputError } from '../material/input-error'
+import { CheckBoxWithError } from '../material/check-box'
 import { PasswordTextField } from '../material/password-text-field'
 import { TextField } from '../material/text-field'
 import { useAppDispatch } from '../redux-hooks'
@@ -78,23 +77,6 @@ function DialogLink({
 const CheckBoxes = styled.div`
   margin-bottom: 16px;
 `
-
-const CheckBoxError = styled(InputError)`
-  padding-left: 30px;
-  padding-bottom: 4px;
-`
-
-function CheckBoxWithError({
-  errorText,
-  ...checkboxProps
-}: { errorText?: string } & CheckBoxProps) {
-  return (
-    <>
-      <CheckBox {...checkboxProps} />
-      {errorText ? <CheckBoxError error={errorText} /> : null}
-    </>
-  )
-}
 
 interface SignupModel {
   username: string

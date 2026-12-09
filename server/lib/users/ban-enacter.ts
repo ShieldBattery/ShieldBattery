@@ -9,10 +9,7 @@ import transact from '../db/transaction'
 import { getGameRecord, lockGameAndCheckReconciled, lockGameExists } from '../games/game-models'
 import { recordReplayViolation } from '../models/game-replay-violations'
 import { getUserGameRecord } from '../models/games-users'
-import { Redis } from '../redis/redis'
-import { DeletedSessionRegistry } from '../session/deleted-sessions'
-import { sessionKey, userSessionsKey } from '../session/jwt-session-middleware'
-import { UserSocketsManager } from '../websockets/socket-groups'
+import { SessionTerminator } from '../session/session-terminator'
 import {
   banUsers,
   getActiveUserBan,
@@ -52,11 +49,7 @@ async function lockIdentifierModeration(client: DbClient): Promise<void> {
 
 @injectable()
 export class BanEnacter {
-  constructor(
-    private redis: Redis,
-    private userSocketsManager: UserSocketsManager,
-    private deletedSessions: DeletedSessionRegistry,
-  ) {}
+  constructor(private sessionTerminator: SessionTerminator) {}
 
   /**
    * Carries out banning a user, doing all the necessary session manipulation + marking to prevent
@@ -121,7 +114,10 @@ export class BanEnacter {
       return { users, banEntries }
     })
 
-    await this.clearSessions(users)
+    // Ending their sessions forces the banned users to log in again, so a ban doesn't need to be
+    // checked on every operation. This happens after the ban is committed: if it fails partway, the
+    // checks on login and matchmaking still catch the user.
+    await this.sessionTerminator.terminateAllSessions(users)
 
     for (const banEntry of banEntries) {
       if (banEntry.userId === targetId) {
@@ -257,50 +253,16 @@ export class BanEnacter {
       if (!receipt.banId || !receipt.banIds) throw new Error('Missing ban receipt')
       if (!receipt.completedAt) {
         const users = await lockActiveBanUsers(receipt.banIds, client)
-        if (users.length) await this.clearSessions(users, AbortSignal.timeout(4000))
+        if (users.length) {
+          await this.sessionTerminator.terminateAllSessions(users, {
+            signal: AbortSignal.timeout(4000),
+          })
+        }
         await completeBanRequest(request.requestId, client)
       }
       return receipt.banId
     })
     return { status: 'banned', banId }
-  }
-
-  private async clearSessions(users: SbUserId[], signal?: AbortSignal): Promise<void> {
-    // Delete all the active sessions and close any sockets they have open, so that they're forced
-    // to log in again and we don't need to ban check on every operation. This happens after the
-    // ban is committed: if it fails partway, the checks on login and matchmaking still catch the
-    // user.
-    // Commands issued in the same tick are written to Redis as a single pipeline
-    const client = signal
-      ? this.redis.client.withCommandOptions({ abortSignal: signal })
-      : this.redis.client
-    const sessionIdLists = await Promise.all(
-      users.map(userId => client.sMembers(userSessionsKey(userId))),
-    )
-    signal?.throwIfAborted()
-
-    const keys: string[] = []
-    users.forEach((userId, i) => {
-      for (const sessionId of sessionIdLists[i]) {
-        const key = sessionKey(userId, sessionId)
-        this.deletedSessions.register(key)
-        keys.push(key)
-      }
-      keys.push(userSessionsKey(userId))
-    })
-    if (signal) {
-      // A single command preserves cancellation; Redis pipeline commands don't inherit its signal.
-      await client.del(keys)
-      signal.throwIfAborted()
-    } else {
-      const cleanupPipeline = client.multi()
-      for (const key of keys) cleanupPipeline.del(key)
-      await cleanupPipeline.execAsPipeline()
-    }
-
-    for (const userId of users) {
-      this.userSocketsManager.getById(userId)?.closeAll()
-    }
   }
 
   /**

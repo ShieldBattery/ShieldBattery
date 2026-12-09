@@ -1,5 +1,4 @@
 import { RouterContext } from '@koa/router'
-import bcrypt from 'bcrypt'
 import got from 'got'
 import httpErrors from 'http-errors'
 import Joi from 'joi'
@@ -196,6 +195,7 @@ import {
   findUserByName,
   findUsersById,
   findUsersByNamePrefix,
+  hashPassword,
   isUsernameAvailable,
   UserUpdatables,
 } from './user-model'
@@ -320,10 +320,6 @@ function getMatchHistoryViewer(ctx: RouterContext): MatchHistoryViewer {
     userId: ctx.session?.user?.id,
     canSeeUnlistedGames: !!(permissions?.banUsers || permissions?.manageGameReports),
   }
-}
-
-function hashPass(password: string): Promise<string> {
-  return bcrypt.hash(password, 11 /* saltRounds */)
 }
 
 function sendVerificationEmail({
@@ -487,7 +483,7 @@ export class UserApi {
         }
       }
     }
-    const hashedPassword = await hashPass(password)
+    const hashedPassword = await hashPassword(password)
 
     let completeIdentifiers: (() => Promise<void>) | undefined
     let createdUser: { user: SelfUser; permissions: SbPermissions; reused?: boolean } | undefined
@@ -709,7 +705,7 @@ export class UserApi {
         throw new UserApiError(UserErrorCode.InvalidCode, 'Password reset code is invalid')
       }
 
-      await this.userService.updateCurrentUser(userId, { password: await hashPass(password) })
+      await this.userService.updateCurrentUser(userId, { password: await hashPassword(password) })
     })
 
     ctx.status = 204
