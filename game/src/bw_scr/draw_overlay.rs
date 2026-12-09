@@ -2276,14 +2276,7 @@ unsafe fn matchup_player_view(
 ) -> MatchupPlayerView {
     unsafe {
         let game = bw.game;
-        let race = stats::player_race(bw, player_id);
-        // Supply is counted internally at twice what the game shows, because a zergling costs half
-        // of one, so what is used rounds up and what is available divides evenly.
-        let supply_used = game.supply_used(player_id, race.0).wrapping_add(1) / 2;
-        let supply_max = game
-            .supply_provided(player_id, race.0)
-            .min(game.supply_max(player_id, race.0))
-            / 2;
+        let supply = game_stats::supply(game, player_id);
         let color = bw::player_color(
             game,
             bw.main_palette,
@@ -2300,13 +2293,13 @@ unsafe fn matchup_player_view(
             team,
             name: name.into_owned(),
             color: Color32::from_rgb(color[0], color[1], color[2]),
-            race: race.1,
+            race: stats::player_race(bw, player_id),
             random,
             vision: has_player_vision(bw, player_id),
             minerals: game.minerals(player_id),
             gas: game.gas(player_id),
-            supply_used,
-            supply_max,
+            supply_used: supply.used,
+            supply_max: supply.max,
             // Every race's worker is counted, since a dark archon can take another race's.
             workers: [bw_dat::unit::SCV, bw_dat::unit::PROBE, bw_dat::unit::DRONE]
                 .into_iter()
