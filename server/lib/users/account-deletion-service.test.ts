@@ -18,12 +18,12 @@ import {
   findDueAccountDeletions,
   findPurgeableDeletedAccounts,
   getAccountDeletion,
-  lockAccountDeletionRequests,
   lockDuePendingAccountDeletion,
   makePendingAccountDeletionDue,
   markAccountDeletionFinalized,
   markDeletedAccountRecordsPurged,
   scheduleAccountDeletion,
+  withAccountDeletionRequestLock,
 } from './account-deletion-models'
 import {
   AccountDeletionService,
@@ -45,18 +45,29 @@ import {
 } from './user-model'
 import { CacheBehavior, UserService } from './user-service'
 
+const lockClient = { query: vi.fn() }
+let lockHeld = false
 vi.mock('./account-deletion-models', () => ({
   cancelPendingAccountDeletion: vi.fn(),
   countAccountDeletionsByState: vi.fn(),
   findDueAccountDeletions: vi.fn(),
   findPurgeableDeletedAccounts: vi.fn(),
   getAccountDeletion: vi.fn(),
-  lockAccountDeletionRequests: vi.fn(),
   lockDuePendingAccountDeletion: vi.fn(),
   makePendingAccountDeletionDue: vi.fn(),
   markAccountDeletionFinalized: vi.fn(),
   markDeletedAccountRecordsPurged: vi.fn(),
   scheduleAccountDeletion: vi.fn(),
+  withAccountDeletionRequestLock: vi.fn(
+    async (_userId: unknown, run: (client: unknown) => Promise<unknown>) => {
+      lockHeld = true
+      try {
+        return await run(lockClient)
+      } finally {
+        lockHeld = false
+      }
+    },
+  ),
 }))
 vi.mock('./user-model', () => ({
   anonymizeDeletedUser: vi.fn(),
@@ -155,11 +166,10 @@ describe('users/account-deletion-service/AccountDeletionService#requestDeletion'
     const result = await makeService().requestDeletion(USER_ID, 'password')
 
     expect(result).toEqual(scheduledFor)
-    expect(scheduleAccountDeletion).toHaveBeenCalledWith({
-      userId: USER_ID,
-      requestedAt: new Date(NOW),
-      scheduledFor,
-    })
+    expect(scheduleAccountDeletion).toHaveBeenCalledWith(
+      { userId: USER_ID, requestedAt: new Date(NOW), scheduledFor },
+      lockClient,
+    )
     expect(sendMailTemplate).toHaveBeenCalledWith({
       to: USER.email,
       locale: 'en',
@@ -192,7 +202,7 @@ describe('users/account-deletion-service/AccountDeletionService#requestDeletion'
 
     await expect(makeService().requestDeletion(USER_ID, 'password')).rejects.toBe(failure)
 
-    expect(cancelPendingAccountDeletion).toHaveBeenCalledWith(USER_ID)
+    expect(cancelPendingAccountDeletion).toHaveBeenCalledWith(USER_ID, lockClient)
     expect(sendMailTemplate).not.toHaveBeenCalled()
   })
 
@@ -219,19 +229,54 @@ describe('users/account-deletion-service/AccountDeletionService#requestDeletion'
     expect(terminateAllSessions).toHaveBeenCalledWith([USER_ID])
   })
 
-  test('takes the account lock on the transaction client before scheduling anything', async () => {
-    asMockedFunction(scheduleAccountDeletion).mockResolvedValue({
-      deletion: { userId: USER_ID, requestedAt: new Date(NOW), scheduledFor: new Date(NOW) },
-      created: true,
+  test('holds the account lock while scheduling and ending sessions, but not while emailing', async () => {
+    const heldDuring: Record<string, boolean> = {}
+    asMockedFunction(scheduleAccountDeletion).mockImplementation(async () => {
+      heldDuring.schedule = lockHeld
+      return {
+        deletion: { userId: USER_ID, requestedAt: new Date(NOW), scheduledFor: new Date(NOW) },
+        created: true,
+      }
+    })
+    terminateAllSessions.mockImplementation(async () => {
+      heldDuring.endSessions = lockHeld
+    })
+    asMockedFunction(findSelfById).mockImplementation(async () => {
+      heldDuring.emailLookup = lockHeld
+      return USER
+    })
+    asMockedFunction(sendMailTemplate).mockImplementationOnce(async () => {
+      heldDuring.email = lockHeld
     })
 
     await makeService().requestDeletion(USER_ID, 'password')
 
-    expect(transact).toHaveBeenCalledOnce()
-    expect(lockAccountDeletionRequests).toHaveBeenCalledExactlyOnceWith(USER_ID, txClient)
-    expect(asMockedFunction(lockAccountDeletionRequests).mock.invocationCallOrder[0]).toBeLessThan(
-      asMockedFunction(scheduleAccountDeletion).mock.invocationCallOrder[0],
+    expect(withAccountDeletionRequestLock).toHaveBeenCalledExactlyOnceWith(
+      USER_ID,
+      expect.any(Function),
     )
+    expect(heldDuring).toEqual({
+      schedule: true,
+      endSessions: true,
+      emailLookup: false,
+      email: false,
+    })
+  })
+
+  test('uses no connection but the one holding the account lock while it is held', async () => {
+    asMockedFunction(scheduleAccountDeletion).mockResolvedValue({
+      deletion: { userId: USER_ID, requestedAt: new Date(NOW), scheduledFor: new Date(NOW) },
+      created: true,
+    })
+    terminateAllSessions.mockRejectedValue(new Error('Redis is down'))
+
+    await makeService()
+      .requestDeletion(USER_ID, 'password')
+      .catch(() => {})
+
+    expect(transact).not.toHaveBeenCalled()
+    expect(asMockedFunction(scheduleAccountDeletion).mock.calls[0][1]).toBe(lockClient)
+    expect(asMockedFunction(cancelPendingAccountDeletion).mock.calls[0][1]).toBe(lockClient)
   })
 
   test('a wrong password is refused before the account lock is taken', async () => {
@@ -241,8 +286,7 @@ describe('users/account-deletion-service/AccountDeletionService#requestDeletion'
       .requestDeletion(USER_ID, 'wrong-password')
       .catch(() => {})
 
-    expect(transact).not.toHaveBeenCalled()
-    expect(lockAccountDeletionRequests).not.toHaveBeenCalled()
+    expect(withAccountDeletionRequestLock).not.toHaveBeenCalled()
     expect(scheduleAccountDeletion).not.toHaveBeenCalled()
   })
 

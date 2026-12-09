@@ -24,12 +24,12 @@ import {
   findDueAccountDeletions,
   findPurgeableDeletedAccounts,
   getAccountDeletion,
-  lockAccountDeletionRequests,
   lockDuePendingAccountDeletion,
   makePendingAccountDeletionDue,
   markAccountDeletionFinalized,
   markDeletedAccountRecordsPurged,
   scheduleAccountDeletion,
+  withAccountDeletionRequestLock,
 } from './account-deletion-models'
 import { deleteEmailVerificationsForUser } from './email-verification-models'
 import { deletePasswordResetsForUser } from './password-reset-model'
@@ -295,39 +295,48 @@ export class AccountDeletionService {
 
       // Requests for one account are handled one at a time, each from start to finish. If two
       // overlapped they could share one pending deletion, and one of them failing would then take
-      // back a deletion the other had already reported as scheduled. This transaction only holds
-      // that lock: the deletion is stored outside it so that a login sees it immediately.
-      return await transact(async lockClient => {
-        await lockAccountDeletionRequests(userId, lockClient)
+      // back a deletion the other had already reported as scheduled. The connection holding the
+      // lock is not in a transaction, so a login sees the deletion as soon as it is written, before
+      // the account's sessions are ended.
+      const { scheduledFor, created } = await withAccountDeletionRequestLock(
+        userId,
+        async client => {
+          const now = this.clock.now()
+          const { deletion, created } = await scheduleAccountDeletion(
+            {
+              userId,
+              requestedAt: new Date(now),
+              scheduledFor: new Date(now + ACCOUNT_DELETION_GRACE_MILLIS),
+            },
+            client,
+          )
 
-        const now = this.clock.now()
-        const { deletion, created } = await scheduleAccountDeletion({
-          userId,
-          requestedAt: new Date(now),
-          scheduledFor: new Date(now + ACCOUNT_DELETION_GRACE_MILLIS),
-        })
-
-        try {
-          await this.sessionTerminator.terminateAllSessions([userId])
-        } catch (err) {
-          // A session that outlives the request could keep using the account until the day it is
-          // deleted without ever being asked whether to cancel, so a deletion this request stored
-          // isn't left scheduled if its sessions couldn't be ended. The request fails, and can be
-          // made again. A deletion that was already there stays: the request that stored it ended
-          // the account's sessions afterwards.
-          if (created) {
-            await cancelPendingAccountDeletion(userId)
+          try {
+            await this.sessionTerminator.terminateAllSessions([userId])
+          } catch (err) {
+            // A session that outlives the request could keep using the account until the day it
+            // is deleted without ever being asked whether to cancel, so a deletion this request
+            // stored isn't left scheduled if its sessions couldn't be ended. The request fails,
+            // and can be made again. A deletion that was already there stays: the request that
+            // stored it ended the account's sessions afterwards.
+            if (created) {
+              await cancelPendingAccountDeletion(userId, client)
+            }
+            throw err
           }
-          throw err
-        }
 
-        if (created) {
-          await sendScheduledEmail(userId, deletion.scheduledFor)
-        }
+          return { scheduledFor: deletion.scheduledFor, created }
+        },
+      )
 
-        outcome = created ? 'scheduled' : 'already_scheduled'
-        return deletion.scheduledFor
-      })
+      // Sent after the lock is released: it looks the account up and waits on the mail provider,
+      // neither of which should hold up the account's next request or a database connection.
+      if (created) {
+        await sendScheduledEmail(userId, scheduledFor)
+      }
+
+      outcome = created ? 'scheduled' : 'already_scheduled'
+      return scheduledFor
     } finally {
       requestsTotalMetric.labels(outcome).inc()
     }

@@ -6,12 +6,13 @@ import {
   cancelPendingAccountDeletion,
   countAccountDeletionsByState,
   findPurgeableDeletedAccounts,
-  lockAccountDeletionRequests,
   lockDuePendingAccountDeletion,
   scheduleAccountDeletion,
+  withAccountDeletionRequestLock,
 } from './account-deletion-models'
 
 vi.mock('../db', () => ({ default: vi.fn() }))
+vi.mock('../logging/logger', () => ({ default: { error: vi.fn() } }))
 
 const USER_ID = makeSbUserId(7)
 const done = vi.fn()
@@ -100,17 +101,68 @@ test('finalization locks only a pending deletion that is due', async () => {
   expect(values).toEqual([USER_ID, now])
 })
 
-test('deletion requests are serialized per user with a transaction-scoped advisory lock', async () => {
-  query.mockResolvedValueOnce({ rows: [] })
+describe('users/account-deletion-models/withAccountDeletionRequestLock', () => {
+  const LOCK = 'SELECT pg_advisory_lock($1, $2)'
+  const UNLOCK = 'SELECT pg_advisory_unlock($1, $2)'
 
-  await lockAccountDeletionRequests(USER_ID, client)
+  function statements() {
+    return query.mock.calls.map(([q]) => normalized(q.text))
+  }
 
-  expect(query).toHaveBeenCalledOnce()
-  const { text, values } = query.mock.calls[0][0]
-  expect(normalized(text)).toMatch(/^SELECT pg_advisory_xact_lock\(\$1, \$2\)$/)
-  expect(values).toHaveLength(2)
-  expect(values[1]).toBe(USER_ID)
-  expect(db).not.toHaveBeenCalled()
+  test('holds a per-user advisory lock on one connection while the work runs', async () => {
+    query.mockResolvedValue({ rows: [] })
+
+    const result = await withAccountDeletionRequestLock(USER_ID, async lockClient => {
+      expect(lockClient).toBe(client)
+      expect(statements()).toEqual([LOCK])
+      expect(done).not.toHaveBeenCalled()
+      return 'result'
+    })
+
+    expect(result).toBe('result')
+    expect(db).toHaveBeenCalledExactlyOnceWith()
+    expect(statements()).toEqual([LOCK, UNLOCK])
+    const [lockValues, unlockValues] = query.mock.calls.map(([q]) => q.values)
+    expect(lockValues[1]).toBe(USER_ID)
+    expect(unlockValues).toEqual(lockValues)
+    // The connection goes back to the pool for reuse
+    expect(done).toHaveBeenCalledExactlyOnceWith(false)
+  })
+
+  test('releases the lock when the work fails', async () => {
+    query.mockResolvedValue({ rows: [] })
+    const failure = new Error('work failed')
+
+    await expect(
+      withAccountDeletionRequestLock(USER_ID, async () => {
+        throw failure
+      }),
+    ).rejects.toBe(failure)
+
+    expect(statements()).toEqual([LOCK, UNLOCK])
+    expect(done).toHaveBeenCalledExactlyOnceWith(false)
+  })
+
+  test('closes the connection if the lock cannot be released, keeping the result', async () => {
+    query.mockResolvedValueOnce({ rows: [] }).mockRejectedValueOnce(new Error('connection lost'))
+
+    await expect(withAccountDeletionRequestLock(USER_ID, async () => 'result')).resolves.toBe(
+      'result',
+    )
+
+    expect(done).toHaveBeenCalledExactlyOnceWith(true)
+  })
+
+  test('does not run the work if the lock cannot be taken', async () => {
+    const failure = new Error('connection lost')
+    query.mockRejectedValue(failure)
+    const run = vi.fn()
+
+    await expect(withAccountDeletionRequestLock(USER_ID, run)).rejects.toBe(failure)
+
+    expect(run).not.toHaveBeenCalled()
+    expect(done).toHaveBeenCalledExactlyOnceWith(true)
+  })
 })
 
 describe('users/account-deletion-models/findPurgeableDeletedAccounts', () => {

@@ -2,6 +2,7 @@ import { SbUserId } from '../../../common/users/sb-user-id'
 import db, { DbClient } from '../db'
 import { sql } from '../db/sql'
 import { Dbify } from '../db/types'
+import logger from '../logging/logger'
 
 /**
  * A request by a user to delete their own account. Pending until `finalizedAt` is set, after which
@@ -34,14 +35,38 @@ function fromDbAccountDeletion(row: DbAccountDeletion): AccountDeletion {
 const ACCOUNT_DELETION_REQUEST_LOCK = 17328515
 
 /**
- * Waits until no other transaction is handling a deletion request for a user's account, then holds
- * that position until the transaction on `client` ends.
+ * Runs `run` once no other deletion request for a user's account is being handled, keeping any
+ * later ones waiting until it settles. Returns what `run` returns.
+ *
+ * `run` is given the connection that holds the lock and must do all of its database work on it:
+ * checking out a second connection while holding this one can leave every connection in the pool
+ * held by a request that is waiting for another. The connection is not in a transaction, so each
+ * statement `run` makes takes effect, and is seen by other connections, as soon as it completes.
  */
-export async function lockAccountDeletionRequests(
+export async function withAccountDeletionRequestLock<T>(
   userId: SbUserId,
-  client: DbClient,
-): Promise<void> {
-  await client.query(sql`SELECT pg_advisory_xact_lock(${ACCOUNT_DELETION_REQUEST_LOCK}, ${userId})`)
+  run: (client: DbClient) => Promise<T>,
+): Promise<T> {
+  const { client, done } = await db()
+  try {
+    // The lock belongs to the connection rather than to a transaction, so it has to be released
+    // explicitly below.
+    await client.query(sql`SELECT pg_advisory_lock(${ACCOUNT_DELETION_REQUEST_LOCK}, ${userId})`)
+    return await run(client)
+  } finally {
+    let released = false
+    try {
+      await client.query(
+        sql`SELECT pg_advisory_unlock(${ACCOUNT_DELETION_REQUEST_LOCK}, ${userId})`,
+      )
+      released = true
+    } catch (err) {
+      logger.error({ err, userId }, 'failed to release account deletion request lock')
+    }
+    // A connection that may still hold the lock is closed instead of returned to the pool, which
+    // releases the lock. Whatever `run` did stands either way.
+    done(!released)
+  }
 }
 
 /**
