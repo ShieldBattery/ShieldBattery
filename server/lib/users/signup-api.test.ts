@@ -109,6 +109,9 @@ beforeEach(() => {
     beginSession: vi.fn(async () => {
       ctx.session = { user, permissions: {} }
     }),
+    deleteSession: vi.fn(async () => {
+      ctx.session = undefined
+    }),
   }
   asMockedFunction(createUser).mockResolvedValue({ user, permissions: {}, reused: true } as any)
   asMockedFunction(isUserBanned).mockResolvedValue(false)
@@ -254,6 +257,65 @@ test('a repeated signup to a deleted account gets no session', async () => {
     code: UserErrorCode.InvalidCredentials,
   })
   expect(ctx.beginSession).not.toHaveBeenCalled()
+})
+
+test('a repeated signup checks for a deletion before and after beginning its session', async () => {
+  await expect(api.createUser(ctx)).resolves.toMatchObject({ user: { id: userId } })
+
+  expect(checkSessionAllowed).toHaveBeenCalledTimes(2)
+  const [firstCheck, secondCheck] = asMockedFunction(checkSessionAllowed).mock.invocationCallOrder
+  const [beginSession] = asMockedFunction(ctx.beginSession).mock.invocationCallOrder
+  expect(firstCheck).toBeLessThan(beginSession)
+  expect(beginSession).toBeLessThan(secondCheck)
+  expect(ctx.deleteSession).not.toHaveBeenCalled()
+})
+
+test('a deletion requested while a repeated signup begins its session ends that session', async () => {
+  const scheduledFor = new Date('2026-12-23T09:00:00.000Z')
+  asMockedFunction(checkSessionAllowed)
+    .mockResolvedValueOnce({ kind: 'allowed' })
+    .mockResolvedValueOnce({ kind: 'pending', scheduledFor })
+
+  const err = await api.createUser(ctx).catch(e => e)
+
+  expect(err).toMatchObject({ code: UserErrorCode.AccountPendingDeletion })
+  expect(err.data).toEqual({ scheduledFor: Number(scheduledFor) })
+  expect(ctx.beginSession).toHaveBeenCalledOnce()
+  expect(ctx.deleteSession).toHaveBeenCalledOnce()
+  expect(asMockedFunction(ctx.beginSession).mock.invocationCallOrder[0]).toBeLessThan(
+    asMockedFunction(ctx.deleteSession).mock.invocationCallOrder[0],
+  )
+  expect(ctx.session).toBeUndefined()
+})
+
+test('an account deleted while a repeated signup begins its session ends that session', async () => {
+  asMockedFunction(checkSessionAllowed)
+    .mockResolvedValueOnce({ kind: 'allowed' })
+    .mockResolvedValueOnce({ kind: 'deleted' })
+
+  await expect(api.createUser(ctx)).rejects.toMatchObject({
+    code: UserErrorCode.InvalidCredentials,
+  })
+  expect(ctx.deleteSession).toHaveBeenCalledOnce()
+  expect(ctx.session).toBeUndefined()
+})
+
+test('a held session is replaced before the new one begins, and a late refusal ends the new one', async () => {
+  holdOtherSession()
+  asMockedFunction(checkSessionAllowed)
+    .mockResolvedValueOnce({ kind: 'allowed' })
+    .mockResolvedValueOnce({ kind: 'pending', scheduledFor: new Date(1) })
+
+  await expect(api.createUser(ctx)).rejects.toMatchObject({
+    code: UserErrorCode.AccountPendingDeletion,
+  })
+
+  const deletes = asMockedFunction(ctx.deleteSession).mock.invocationCallOrder
+  const [beginSession] = asMockedFunction(ctx.beginSession).mock.invocationCallOrder
+  expect(deletes).toHaveLength(2)
+  expect(deletes[0]).toBeLessThan(beginSession)
+  expect(deletes[1]).toBeGreaterThan(beginSession)
+  expect(ctx.session).toBeUndefined()
 })
 
 test('a signup that creates a new account does not check for a deletion', async () => {

@@ -1,3 +1,4 @@
+import { register } from '@prometheus-io/client'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { TranslationLanguage } from '../../../common/i18n'
 import { asMockedFunction } from '../../../common/testing/mocks'
@@ -13,10 +14,13 @@ import { Clock } from '../time/clock'
 import { deleteTwitchConnection } from '../twitch/twitch-connection-models'
 import {
   cancelPendingAccountDeletion,
+  countAccountDeletionsByState,
   findDueAccountDeletions,
   findPurgeableDeletedAccounts,
   getAccountDeletion,
+  lockAccountDeletionRequests,
   lockDuePendingAccountDeletion,
+  makePendingAccountDeletionDue,
   markAccountDeletionFinalized,
   markDeletedAccountRecordsPurged,
   scheduleAccountDeletion,
@@ -43,10 +47,13 @@ import { CacheBehavior, UserService } from './user-service'
 
 vi.mock('./account-deletion-models', () => ({
   cancelPendingAccountDeletion: vi.fn(),
+  countAccountDeletionsByState: vi.fn(),
   findDueAccountDeletions: vi.fn(),
   findPurgeableDeletedAccounts: vi.fn(),
   getAccountDeletion: vi.fn(),
+  lockAccountDeletionRequests: vi.fn(),
   lockDuePendingAccountDeletion: vi.fn(),
+  makePendingAccountDeletionDue: vi.fn(),
   markAccountDeletionFinalized: vi.fn(),
   markDeletedAccountRecordsPurged: vi.fn(),
   scheduleAccountDeletion: vi.fn(),
@@ -107,6 +114,7 @@ function makeService() {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  register.resetMetrics()
   asMockedFunction(findSelfById).mockResolvedValue(USER)
   asMockedFunction(checkUserPassword).mockResolvedValue(true)
   terminateAllSessions.mockResolvedValue(undefined)
@@ -209,6 +217,51 @@ describe('users/account-deletion-service/AccountDeletionService#requestDeletion'
     expect(await makeService().requestDeletion(USER_ID, 'password')).toEqual(scheduledFor)
     expect(sendMailTemplate).not.toHaveBeenCalled()
     expect(terminateAllSessions).toHaveBeenCalledWith([USER_ID])
+  })
+
+  test('takes the account lock on the transaction client before scheduling anything', async () => {
+    asMockedFunction(scheduleAccountDeletion).mockResolvedValue({
+      deletion: { userId: USER_ID, requestedAt: new Date(NOW), scheduledFor: new Date(NOW) },
+      created: true,
+    })
+
+    await makeService().requestDeletion(USER_ID, 'password')
+
+    expect(transact).toHaveBeenCalledOnce()
+    expect(lockAccountDeletionRequests).toHaveBeenCalledExactlyOnceWith(USER_ID, txClient)
+    expect(asMockedFunction(lockAccountDeletionRequests).mock.invocationCallOrder[0]).toBeLessThan(
+      asMockedFunction(scheduleAccountDeletion).mock.invocationCallOrder[0],
+    )
+  })
+
+  test('a wrong password is refused before the account lock is taken', async () => {
+    asMockedFunction(checkUserPassword).mockResolvedValue(false)
+
+    await makeService()
+      .requestDeletion(USER_ID, 'wrong-password')
+      .catch(() => {})
+
+    expect(transact).not.toHaveBeenCalled()
+    expect(lockAccountDeletionRequests).not.toHaveBeenCalled()
+    expect(scheduleAccountDeletion).not.toHaveBeenCalled()
+  })
+
+  test('an already scheduled deletion is kept when sessions cannot be ended', async () => {
+    const failure = new Error('Redis is down')
+    asMockedFunction(scheduleAccountDeletion).mockResolvedValue({
+      deletion: {
+        userId: USER_ID,
+        requestedAt: new Date(NOW - DAY_MILLIS),
+        scheduledFor: new Date(NOW),
+      },
+      created: false,
+    })
+    terminateAllSessions.mockRejectedValue(failure)
+
+    await expect(makeService().requestDeletion(USER_ID, 'password')).rejects.toBe(failure)
+
+    expect(cancelPendingAccountDeletion).not.toHaveBeenCalled()
+    expect(sendMailTemplate).not.toHaveBeenCalled()
   })
 })
 
@@ -510,6 +563,180 @@ describe('users/account-deletion-service/sessionRefusedError', () => {
   test('a deleted account looks like incorrect credentials', () => {
     expect(sessionRefusedError({ kind: 'deleted' })).toMatchObject({
       code: UserErrorCode.InvalidCredentials,
+    })
+  })
+})
+
+/** Returns a metric's current values as a map from its labels (as `key=value,...`) to its value. */
+async function metricValues(name: string): Promise<Record<string, number>> {
+  const metric = await register.getSingleMetric(name)!.get()
+  return Object.fromEntries(
+    metric.values.map(v => [
+      Object.entries(v.labels)
+        .map(([key, value]) => `${key}=${value}`)
+        .join(','),
+      v.value,
+    ]),
+  )
+}
+
+describe('users/account-deletion-service metrics', () => {
+  const REQUESTS = 'shieldbattery_account_deletion_requests_total'
+  const FINALIZATIONS = 'shieldbattery_account_deletion_finalizations_total'
+  const scheduled = {
+    deletion: { userId: USER_ID, requestedAt: new Date(NOW), scheduledFor: new Date(NOW) },
+  }
+
+  test('counts a new request as scheduled', async () => {
+    asMockedFunction(scheduleAccountDeletion).mockResolvedValue({ ...scheduled, created: true })
+    await makeService().requestDeletion(USER_ID, 'password')
+    expect(await metricValues(REQUESTS)).toEqual({ 'outcome=scheduled': 1 })
+  })
+
+  test('counts a repeated request as already scheduled', async () => {
+    asMockedFunction(scheduleAccountDeletion).mockResolvedValue({ ...scheduled, created: false })
+    await makeService().requestDeletion(USER_ID, 'password')
+    expect(await metricValues(REQUESTS)).toEqual({ 'outcome=already_scheduled': 1 })
+  })
+
+  test('counts a wrong password once, as invalid_password', async () => {
+    asMockedFunction(checkUserPassword).mockResolvedValue(false)
+    await makeService()
+      .requestDeletion(USER_ID, 'wrong')
+      .catch(() => {})
+    expect(await metricValues(REQUESTS)).toEqual({ 'outcome=invalid_password': 1 })
+  })
+
+  test('counts a request whose sessions could not be ended as failed', async () => {
+    asMockedFunction(scheduleAccountDeletion).mockResolvedValue({ ...scheduled, created: true })
+    terminateAllSessions.mockRejectedValue(new Error('Redis is down'))
+    await makeService()
+      .requestDeletion(USER_ID, 'password')
+      .catch(() => {})
+    expect(await metricValues(REQUESTS)).toEqual({ 'outcome=failed': 1 })
+  })
+
+  test('counts a failed request as failed when it did not create the deletion', async () => {
+    asMockedFunction(scheduleAccountDeletion).mockResolvedValue({ ...scheduled, created: false })
+    terminateAllSessions.mockRejectedValue(new Error('Redis is down'))
+    await makeService()
+      .requestDeletion(USER_ID, 'password')
+      .catch(() => {})
+    expect(await metricValues(REQUESTS)).toEqual({ 'outcome=failed': 1 })
+  })
+
+  test('counts a request that fails before anything is scheduled as failed', async () => {
+    asMockedFunction(scheduleAccountDeletion).mockRejectedValue(new Error('Database is down'))
+    await makeService()
+      .requestDeletion(USER_ID, 'password')
+      .catch(() => {})
+    expect(await metricValues(REQUESTS)).toEqual({ 'outcome=failed': 1 })
+  })
+
+  test('counts only logins that actually cancel a deletion', async () => {
+    const pending = { userId: USER_ID, requestedAt: new Date(NOW), scheduledFor: new Date(NOW) }
+    asMockedFunction(getAccountDeletion).mockResolvedValue(pending)
+    asMockedFunction(cancelPendingAccountDeletion).mockResolvedValueOnce(false)
+    await makeService().checkLogin(USER, true)
+    await makeService().checkLogin(USER, false)
+    expect(await metricValues('shieldbattery_account_deletion_cancellations_total')).toEqual({
+      '': 0,
+    })
+
+    asMockedFunction(cancelPendingAccountDeletion).mockResolvedValueOnce(true)
+    await makeService().checkLogin(USER, true)
+    expect(await metricValues('shieldbattery_account_deletion_cancellations_total')).toEqual({
+      '': 1,
+    })
+  })
+
+  test('a failed request that rolls back its deletion is not counted as a cancellation', async () => {
+    asMockedFunction(scheduleAccountDeletion).mockResolvedValue({ ...scheduled, created: true })
+    terminateAllSessions.mockRejectedValue(new Error('Redis is down'))
+    await makeService()
+      .requestDeletion(USER_ID, 'password')
+      .catch(() => {})
+    expect(cancelPendingAccountDeletion).toHaveBeenCalled()
+    expect(await metricValues('shieldbattery_account_deletion_cancellations_total')).toEqual({
+      '': 0,
+    })
+  })
+
+  describe('finalizations', () => {
+    beforeEach(() => {
+      asMockedFunction(findDueAccountDeletions).mockResolvedValue([USER_ID, OTHER_USER_ID])
+      asMockedFunction(anonymizeDeletedUser).mockResolvedValue({})
+      asMockedFunction(lockDuePendingAccountDeletion).mockResolvedValue({
+        userId: USER_ID,
+        requestedAt: new Date(NOW),
+        scheduledFor: new Date(NOW),
+      })
+    })
+
+    test('counts finalized, skipped and failed deletions separately', async () => {
+      asMockedFunction(lockDuePendingAccountDeletion)
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce({
+          userId: OTHER_USER_ID,
+          requestedAt: new Date(NOW),
+          scheduledFor: new Date(NOW),
+        })
+      asMockedFunction(findDueAccountDeletions).mockResolvedValue([
+        USER_ID,
+        OTHER_USER_ID,
+        makeSbUserId(9),
+      ])
+      asMockedFunction(anonymizeDeletedUser)
+        .mockResolvedValueOnce({})
+        .mockRejectedValueOnce(new Error('Avatar storage is down'))
+
+      await makeService().finalizeDueDeletions()
+
+      expect(await metricValues(FINALIZATIONS)).toEqual({
+        'outcome=skipped': 1,
+        'outcome=finalized': 1,
+        'outcome=failed': 1,
+      })
+    })
+
+    test('counts an immediate finalization', async () => {
+      asMockedFunction(makePendingAccountDeletionDue).mockResolvedValue(true)
+      await makeService().finalizeImmediately(USER_ID)
+      expect(await metricValues(FINALIZATIONS)).toEqual({ 'outcome=finalized': 1 })
+    })
+
+    test('does not count an immediate finalization of an account without a pending deletion', async () => {
+      asMockedFunction(makePendingAccountDeletionDue).mockResolvedValue(false)
+      await makeService().finalizeImmediately(USER_ID)
+      expect(await metricValues(FINALIZATIONS)).toEqual({})
+    })
+  })
+
+  test('counts the accounts whose records were purged', async () => {
+    asMockedFunction(findPurgeableDeletedAccounts)
+      .mockResolvedValueOnce([USER_ID, OTHER_USER_ID])
+      .mockResolvedValueOnce([])
+    await makeService().purgeDeletedAccountRecords()
+    await makeService().purgeDeletedAccountRecords()
+    expect(await metricValues('shieldbattery_deleted_account_record_purges_total')).toEqual({
+      '': 2,
+    })
+  })
+
+  test('publishes the state counts from the database as gauges', async () => {
+    asMockedFunction(countAccountDeletionsByState).mockResolvedValue({
+      pending: 3,
+      overdue: 1,
+      deleted: 12,
+    })
+
+    await makeService().updateStateMetrics()
+
+    expect(countAccountDeletionsByState).toHaveBeenCalledWith(new Date(NOW), 2 * 60 * 60 * 1000)
+    expect(await metricValues('shieldbattery_account_deletions')).toEqual({
+      'state=pending': 3,
+      'state=overdue': 1,
+      'state=deleted': 12,
     })
   })
 })

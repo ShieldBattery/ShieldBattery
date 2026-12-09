@@ -1,14 +1,29 @@
+import { Counter } from '@prometheus-io/client'
 import { singleton } from 'tsyringe'
 import { findDeletedAccountsInChannels } from '../chat/chat-models'
 import ChatService from '../chat/chat-service'
+import { deleteInviteLinksOfDeletedAccounts } from '../chat/invite-link-models'
 import logger from '../logging/logger'
 import WhisperService from '../whispers/whisper-service'
 import { UserRelationshipService } from './user-relationship-service'
+
+const removalsTotalMetric = new Counter({
+  name: 'shieldbattery_deleted_account_cleanup_removals_total',
+  labelNames: ['kind'],
+  help: 'Total number of places deleted accounts were removed from, by kind',
+})
+const failuresTotalMetric = new Counter({
+  name: 'shieldbattery_deleted_account_cleanup_failures_total',
+  labelNames: ['step'],
+  help: 'Total number of cleanup steps that failed, by step',
+})
 
 /** What one run of `DeletedAccountCleanup.sweep` removed. */
 export interface DeletedAccountSweepCounts {
   /** How many channel memberships of deleted accounts were removed. */
   channelMemberships: number
+  /** How many channel invite links created by deleted accounts were removed. */
+  inviteLinks: number
   /** How many pairs of users had their relationships with a deleted account removed. */
   relationships: number
   /** How many whisper sessions of, or with, deleted accounts were closed. */
@@ -16,11 +31,11 @@ export interface DeletedAccountSweepCounts {
 }
 
 /**
- * Removes deleted accounts from the places other users see them: channels, friends lists and
- * whisper lists. Each step looks for every deleted account still present there, rather than
- * tracking which accounts were handled already, so a run that failed partway is finished by the
- * next one, and a step added later also covers accounts that were deleted before it existed. A step
- * that fails is logged and doesn't keep the others from running.
+ * Removes deleted accounts from the places other users see them: channels (and the invite links
+ * into them), friends lists and whisper lists. Each step looks for every deleted account still
+ * present there, rather than tracking which accounts were handled already, so a run that failed
+ * partway is finished by the next one, and a step added later also covers accounts that were
+ * deleted before it existed. A step that fails is logged and doesn't keep the others from running.
  */
 @singleton()
 export class DeletedAccountCleanup {
@@ -33,25 +48,42 @@ export class DeletedAccountCleanup {
   async sweep(): Promise<DeletedAccountSweepCounts> {
     const counts: DeletedAccountSweepCounts = {
       channelMemberships: 0,
+      inviteLinks: 0,
       relationships: 0,
       whisperSessions: 0,
     }
 
     try {
       counts.channelMemberships = await this.removeFromChannels()
+      removalsTotalMetric.labels('channel_membership').inc(counts.channelMemberships)
     } catch (err) {
+      failuresTotalMetric.labels('channels').inc()
       logger.error({ err }, 'failed to remove deleted accounts from channels')
+    }
+
+    // Leaving a channel deletes the member's invite links only after the membership is gone, so a
+    // failure in between leaves links that the channel step above can no longer find.
+    try {
+      counts.inviteLinks = await deleteInviteLinksOfDeletedAccounts()
+      removalsTotalMetric.labels('invite_link').inc(counts.inviteLinks)
+    } catch (err) {
+      failuresTotalMetric.labels('invite_links').inc()
+      logger.error({ err }, 'failed to remove invite links of deleted accounts')
     }
 
     try {
       counts.relationships = await this.userRelationshipService.removeDeletedAccountRelationships()
+      removalsTotalMetric.labels('relationship').inc(counts.relationships)
     } catch (err) {
+      failuresTotalMetric.labels('relationships').inc()
       logger.error({ err }, 'failed to remove relationships of deleted accounts')
     }
 
     try {
       counts.whisperSessions = await this.whisperService.closeDeletedAccountSessions()
+      removalsTotalMetric.labels('whisper_session').inc(counts.whisperSessions)
     } catch (err) {
+      failuresTotalMetric.labels('whispers').inc()
       logger.error({ err }, 'failed to close whisper sessions of deleted accounts')
     }
 
@@ -67,6 +99,7 @@ export class DeletedAccountCleanup {
       try {
         removed += await this.chatService.removeUserFromAllChannels(userId)
       } catch (err) {
+        failuresTotalMetric.labels('channels').inc()
         logger.error({ err, userId }, 'failed to remove deleted account from its channels')
       }
     }

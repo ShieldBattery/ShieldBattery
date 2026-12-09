@@ -29,6 +29,21 @@ function fromDbAccountDeletion(row: DbAccountDeletion): AccountDeletion {
   }
 }
 
+// Advisory lock namespace. It must stay distinct from the ones in `identifier-locks.ts`, which are
+// keyed by user ID in the same way.
+const ACCOUNT_DELETION_REQUEST_LOCK = 17328515
+
+/**
+ * Waits until no other transaction is handling a deletion request for a user's account, then holds
+ * that position until the transaction on `client` ends.
+ */
+export async function lockAccountDeletionRequests(
+  userId: SbUserId,
+  client: DbClient,
+): Promise<void> {
+  await client.query(sql`SELECT pg_advisory_xact_lock(${ACCOUNT_DELETION_REQUEST_LOCK}, ${userId})`)
+}
+
 /**
  * Schedules a user's account to be deleted at `scheduledFor`. If the account already has a deletion
  * (pending or finalized), that one is returned unchanged, with `created` false.
@@ -143,6 +158,28 @@ export async function findDueAccountDeletions(
 }
 
 /**
+ * Makes a user's pending account deletion due at `now`, if it wasn't already, returning whether the
+ * account has a pending deletion. This cuts short the grace period the deletion was scheduled with.
+ */
+export async function makePendingAccountDeletionDue(
+  userId: SbUserId,
+  now: Date,
+  withClient?: DbClient,
+): Promise<boolean> {
+  const { client, done } = await db(withClient)
+  try {
+    const result = await client.query(sql`
+      UPDATE account_deletions
+      SET scheduled_for = LEAST(scheduled_for, ${now})
+      WHERE user_id = ${userId} AND finalized_at IS NULL
+    `)
+    return (result.rowCount ?? 0) > 0
+  } finally {
+    done()
+  }
+}
+
+/**
  * Locks a user's pending account deletion for the rest of the current transaction if it is due at
  * `now`, returning it. Returns `undefined` if the account has no pending deletion (it was canceled
  * or already finalized) or has one that isn't due. Once this returns a deletion, it can't be
@@ -235,6 +272,43 @@ export async function markDeletedAccountRecordsPurged(
       SET records_purged_at = ${now}
       WHERE user_id = ANY(${userIds})
     `)
+  } finally {
+    done()
+  }
+}
+
+/** How many accounts are in each state of deletion. */
+export interface AccountDeletionStateCounts {
+  /** Deletions that have been requested and not yet finalized or canceled. */
+  pending: number
+  /** Pending deletions that were due more than the `overdueAfterMillis` given before `now`. */
+  overdue: number
+  /** Accounts whose deletion has been finalized. */
+  deleted: number
+}
+
+/**
+ * Counts accounts by the state of their deletion at `now`. A pending deletion is overdue once its
+ * scheduled time is more than `overdueAfterMillis` in the past.
+ */
+export async function countAccountDeletionsByState(
+  now: Date,
+  overdueAfterMillis: number,
+  withClient?: DbClient,
+): Promise<AccountDeletionStateCounts> {
+  const overdueCutoff = new Date(Number(now) - overdueAfterMillis)
+  const { client, done } = await db(withClient)
+  try {
+    const result = await client.query<{ pending: number; overdue: number; deleted: number }>(sql`
+      SELECT
+        count(*) FILTER (WHERE finalized_at IS NULL)::int AS pending,
+        count(*) FILTER (WHERE finalized_at IS NULL AND scheduled_for < ${overdueCutoff})::int
+          AS overdue,
+        count(*) FILTER (WHERE finalized_at IS NOT NULL)::int AS deleted
+      FROM account_deletions
+    `)
+    const row = result.rows[0]
+    return { pending: row.pending, overdue: row.overdue, deleted: row.deleted }
   } finally {
     done()
   }

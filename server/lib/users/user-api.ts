@@ -561,6 +561,15 @@ export class UserApi {
       await ctx.deleteSession()
     }
     await ctx.beginSession(createdUser.user.id, false, 'app')
+    if (createdUser.reused) {
+      // Checked again now that the session exists, as logging in does: a deletion requested in
+      // between ended only the sessions it found.
+      const deletionRecheck = await checkSessionAllowed(createdUser.user.id)
+      if (deletionRecheck.kind !== 'allowed') {
+        await ctx.deleteSession()
+        throw sessionRefusedError(deletionRecheck)
+      }
+    }
 
     // No need to wait for this, if it fails they can just re-send the email later
     Promise.resolve()

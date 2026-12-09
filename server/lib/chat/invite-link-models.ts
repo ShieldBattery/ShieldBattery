@@ -183,6 +183,24 @@ export async function deleteInviteLinksCreatedBy(
   }
 }
 
+/**
+ * Deletes every invite link that was created by a deleted account, returning how many there were.
+ * An account whose deletion is still pending is not deleted.
+ */
+export async function deleteInviteLinksOfDeletedAccounts(withClient?: DbClient): Promise<number> {
+  const { client, done } = await db(withClient)
+  try {
+    const result = await client.query(sql`
+      DELETE FROM channel_invite_links l
+      USING account_deletions ad
+      WHERE ad.user_id = l.created_by AND ad.finalized_at IS NOT NULL;
+    `)
+    return result.rowCount ?? 0
+  } finally {
+    done()
+  }
+}
+
 /** Deletes every invite link into a particular channel. */
 export async function deleteInviteLinksForChannel(
   channelId: SbChannelId,

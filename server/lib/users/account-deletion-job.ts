@@ -22,18 +22,35 @@ export class AccountDeletionJob {
       'lib/users#accountDeletion',
       JOB_RUN_INTERVAL_MILLIS,
       async () => {
-        await accountDeletionService.finalizeDueDeletions()
+        // Each step is independent of the others, so one that fails is logged and the rest still
+        // run. The metrics in particular must be updated every time: they are what shows that
+        // deletions have stopped being finalized.
+        try {
+          await accountDeletionService.finalizeDueDeletions()
+        } catch (err) {
+          logger.error({ err }, 'failed to finalize due account deletions')
+        }
 
         // Runs right after finalizing so a newly deleted account leaves channels, friends lists and
         // whisper lists in the same pass.
         const removed = await deletedAccountCleanup.sweep()
-        if (removed.channelMemberships || removed.relationships || removed.whisperSessions) {
+        if (Object.values(removed).some(count => count > 0)) {
           logger.info(removed, 'Removed deleted accounts from channels, friends and whispers')
         }
 
-        const purged = await accountDeletionService.purgeDeletedAccountRecords()
-        if (purged > 0) {
-          logger.info(`Removed the name history and IP records of ${purged} deleted accounts`)
+        try {
+          const purged = await accountDeletionService.purgeDeletedAccountRecords()
+          if (purged > 0) {
+            logger.info(`Removed the name history and IP records of ${purged} deleted accounts`)
+          }
+        } catch (err) {
+          logger.error({ err }, 'failed to remove the records of deleted accounts')
+        }
+
+        try {
+          await accountDeletionService.updateStateMetrics()
+        } catch (err) {
+          logger.error({ err }, 'failed to update account deletion metrics')
         }
       },
     )

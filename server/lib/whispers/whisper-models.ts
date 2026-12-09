@@ -514,7 +514,9 @@ export interface WhisperConversationEntry {
 
 /**
  * Returns a page of every whisper conversation `userId` has had, open or closed, newest activity
- * first, along with whether more conversations exist past the page.
+ * first, along with whether more conversations exist past the page. Conversations with deleted
+ * accounts are left out, since nothing more can be said in them (an account whose deletion is still
+ * pending is not deleted).
  */
 export async function getWhisperConversationsForUser(
   userId: SbUserId,
@@ -525,6 +527,11 @@ export async function getWhisperConversationsForUser(
   try {
     // Activity times are compared at millisecond precision, the same precision the cursor carries,
     // with the target ID breaking ties so no conversation is skipped or repeated across pages.
+    //
+    // Deleted partners are filtered with a scalar subquery so each partner costs one primary key
+    // lookup. NOT EXISTS lets the planner hash every deleted account instead, which costs more than
+    // looking up the few partners most users have. A partner with no deletion row and one whose
+    // deletion is still pending both yield NULL, and are kept.
     const result = await client.query<DbWhisperMessage & { target_id: SbUserId }>(sql`
       WITH partners AS (
         SELECT target_id, date_trunc('milliseconds', MAX(sent)) AS last_sent
@@ -535,6 +542,9 @@ export async function getWhisperConversationsForUser(
         ) AS m
         WHERE target_id <> ${userId}::int4
         GROUP BY target_id
+        HAVING (
+          SELECT ad.finalized_at FROM account_deletions ad WHERE ad.user_id = target_id
+        ) IS NULL
       ), page AS (
         SELECT target_id, last_sent
         FROM partners

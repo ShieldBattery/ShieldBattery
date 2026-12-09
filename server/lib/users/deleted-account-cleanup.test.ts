@@ -1,8 +1,10 @@
+import { register } from '@prometheus-io/client'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { asMockedFunction } from '../../../common/testing/mocks'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import { findDeletedAccountsInChannels } from '../chat/chat-models'
 import ChatService from '../chat/chat-service'
+import { deleteInviteLinksOfDeletedAccounts } from '../chat/invite-link-models'
 import logger from '../logging/logger'
 import WhisperService from '../whispers/whisper-service'
 import { DeletedAccountCleanup } from './deleted-account-cleanup'
@@ -11,8 +13,16 @@ import { UserRelationshipService } from './user-relationship-service'
 vi.mock('../logging/logger', () => ({ default: { error: vi.fn() } }))
 vi.mock('../chat/chat-models', () => ({ findDeletedAccountsInChannels: vi.fn() }))
 vi.mock('../chat/chat-service', () => ({ default: class {} }))
+vi.mock('../chat/invite-link-models', () => ({ deleteInviteLinksOfDeletedAccounts: vi.fn() }))
 vi.mock('../whispers/whisper-service', () => ({ default: class {} }))
 vi.mock('./user-relationship-service', () => ({ UserRelationshipService: class {} }))
+
+async function metricValues(name: string): Promise<Record<string, number>> {
+  const metric = await register.getSingleMetric(name)!.get()
+  return Object.fromEntries(
+    metric.values.map(v => [Object.values(v.labels).join(','), v.value] as const),
+  )
+}
 
 const USER_A = makeSbUserId(1)
 const USER_B = makeSbUserId(2)
@@ -25,7 +35,9 @@ describe('users/deleted-account-cleanup', () => {
 
   beforeEach(() => {
     vi.resetAllMocks()
+    register.resetMetrics()
     asMockedFunction(findDeletedAccountsInChannels).mockResolvedValue([])
+    asMockedFunction(deleteInviteLinksOfDeletedAccounts).mockResolvedValue(0)
     chatService.removeUserFromAllChannels.mockResolvedValue(0)
     userRelationshipService.removeDeletedAccountRelationships.mockResolvedValue(0)
     whisperService.closeDeletedAccountSessions.mockResolvedValue(0)
@@ -40,11 +52,13 @@ describe('users/deleted-account-cleanup', () => {
   test('removes deleted accounts from every place and counts what was removed', async () => {
     asMockedFunction(findDeletedAccountsInChannels).mockResolvedValue([USER_A, USER_B])
     chatService.removeUserFromAllChannels.mockResolvedValueOnce(2).mockResolvedValueOnce(1)
+    asMockedFunction(deleteInviteLinksOfDeletedAccounts).mockResolvedValue(6)
     userRelationshipService.removeDeletedAccountRelationships.mockResolvedValue(4)
     whisperService.closeDeletedAccountSessions.mockResolvedValue(5)
 
     await expect(cleanup.sweep()).resolves.toEqual({
       channelMemberships: 3,
+      inviteLinks: 6,
       relationships: 4,
       whisperSessions: 5,
     })
@@ -78,10 +92,54 @@ describe('users/deleted-account-cleanup', () => {
 
     await expect(cleanup.sweep()).resolves.toEqual({
       channelMemberships: 0,
+      inviteLinks: 0,
       relationships: 0,
       whisperSessions: 2,
     })
     expect(logger.error).toHaveBeenCalledTimes(2)
+  })
+
+  test('removes invite links after channel memberships and before relationships', async () => {
+    const order: string[] = []
+    asMockedFunction(findDeletedAccountsInChannels).mockImplementation(async () => {
+      order.push('channels')
+      return []
+    })
+    asMockedFunction(deleteInviteLinksOfDeletedAccounts).mockImplementation(async () => {
+      order.push('inviteLinks')
+      return 0
+    })
+    userRelationshipService.removeDeletedAccountRelationships.mockImplementation(async () => {
+      order.push('relationships')
+      return 0
+    })
+    whisperService.closeDeletedAccountSessions.mockImplementation(async () => {
+      order.push('whispers')
+      return 0
+    })
+
+    await cleanup.sweep()
+
+    expect(order).toEqual(['channels', 'inviteLinks', 'relationships', 'whispers'])
+  })
+
+  test('keeps going when removing invite links fails', async () => {
+    asMockedFunction(deleteInviteLinksOfDeletedAccounts).mockRejectedValue(
+      new Error('links failed'),
+    )
+    userRelationshipService.removeDeletedAccountRelationships.mockResolvedValue(4)
+    whisperService.closeDeletedAccountSessions.mockResolvedValue(2)
+
+    await expect(cleanup.sweep()).resolves.toEqual({
+      channelMemberships: 0,
+      inviteLinks: 0,
+      relationships: 4,
+      whisperSessions: 2,
+    })
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ err: expect.any(Error) }),
+      expect.any(String),
+    )
   })
 
   test('keeps removing other accounts from channels when one fails', async () => {
@@ -97,4 +155,58 @@ describe('users/deleted-account-cleanup', () => {
       expect.any(String),
     )
   })
+
+  /* eslint-disable eslint-core/camelcase */
+  test('counts what was removed, by kind', async () => {
+    asMockedFunction(findDeletedAccountsInChannels).mockResolvedValue([USER_A, USER_B])
+    chatService.removeUserFromAllChannels.mockResolvedValueOnce(2).mockResolvedValueOnce(1)
+    asMockedFunction(deleteInviteLinksOfDeletedAccounts).mockResolvedValue(6)
+    userRelationshipService.removeDeletedAccountRelationships.mockResolvedValue(4)
+    whisperService.closeDeletedAccountSessions.mockResolvedValue(5)
+
+    await cleanup.sweep()
+    await cleanup.sweep()
+
+    expect(await metricValues('shieldbattery_deleted_account_cleanup_removals_total')).toEqual({
+      channel_membership: 3,
+      invite_link: 12,
+      relationship: 8,
+      whisper_session: 10,
+    })
+    expect(await metricValues('shieldbattery_deleted_account_cleanup_failures_total')).toEqual({})
+  })
+
+  test('counts failed steps, by step', async () => {
+    asMockedFunction(findDeletedAccountsInChannels).mockRejectedValue(new Error('channels failed'))
+    asMockedFunction(deleteInviteLinksOfDeletedAccounts).mockRejectedValue(new Error('links'))
+    userRelationshipService.removeDeletedAccountRelationships.mockRejectedValue(new Error('x'))
+    whisperService.closeDeletedAccountSessions.mockRejectedValue(new Error('y'))
+
+    await cleanup.sweep()
+
+    expect(await metricValues('shieldbattery_deleted_account_cleanup_failures_total')).toEqual({
+      channels: 1,
+      invite_links: 1,
+      relationships: 1,
+      whispers: 1,
+    })
+    expect(await metricValues('shieldbattery_deleted_account_cleanup_removals_total')).toEqual({})
+  })
+
+  test('counts a failure removing one account from its channels under channels', async () => {
+    asMockedFunction(findDeletedAccountsInChannels).mockResolvedValue([USER_A, USER_B])
+    chatService.removeUserFromAllChannels
+      .mockRejectedValueOnce(new Error('removal failed'))
+      .mockResolvedValueOnce(3)
+
+    await cleanup.sweep()
+
+    expect(await metricValues('shieldbattery_deleted_account_cleanup_failures_total')).toEqual({
+      channels: 1,
+    })
+    expect(
+      await metricValues('shieldbattery_deleted_account_cleanup_removals_total'),
+    ).toMatchObject({ channel_membership: 3 })
+  })
+  /* eslint-enable eslint-core/camelcase */
 })

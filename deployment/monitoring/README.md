@@ -41,6 +41,10 @@ The chain:
 5. `grafana/dashboards/rally-point.json` is provisioned the same way, reading `rp2_*` series scraped
    via the `rp2_coordinator` job — see `../coordinator/README.md`'s Metrics section for what the
    coordinator's `/metrics` exposes.
+6. `grafana/dashboards/account-deletion.json` tracks self-serve account deletion from the TypeScript
+   `app_server` job: how many deletions are pending, overdue or finished (a database count every
+   host reports, so it is aggregated with `max`), how many were requested, canceled and finalized per
+   day, and the failure counters for finalization and cleanup, which should stay flat at zero.
 
 Editing a dashboard in the Grafana UI works (`allowUiUpdates: true`), but the JSON file on disk wins
 on the next rescan — so **export the JSON back into `grafana/dashboards/` and commit it** to persist a
