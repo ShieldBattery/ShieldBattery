@@ -22,6 +22,10 @@ vi.mock('./password-reset-cleanup', () => ({ PasswordResetCleanupJob: class {} }
 vi.mock('./signup-code-cleanup', () => ({ SignupCodeCleanupJob: class {} }))
 vi.mock('./user-identifier-cleanup', () => ({ UserIdentifierCleanupJob: class {} }))
 vi.mock('./user-ips-cleanup', () => ({ UserIpsCleanupJob: class {} }))
+vi.mock('./account-deletion-service', () => ({
+  checkSessionAllowed: vi.fn(),
+  sessionRefusedError: vi.fn(),
+}))
 
 vi.mock('../chat/chat-models', () => ({ getUserChannelEntryForUser: vi.fn() }))
 

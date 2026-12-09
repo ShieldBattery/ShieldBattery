@@ -83,6 +83,23 @@ export async function getAccountDeletion(
 }
 
 /**
+ * Returns whether a user's account has been deleted for good. An account whose deletion is still
+ * pending is not deleted.
+ */
+export async function isAccountDeleted(userId: SbUserId, withClient?: DbClient): Promise<boolean> {
+  const { client, done } = await db(withClient)
+  try {
+    const result = await client.query(sql`
+      SELECT 1 FROM account_deletions
+      WHERE user_id = ${userId} AND finalized_at IS NOT NULL
+    `)
+    return result.rows.length > 0
+  } finally {
+    done()
+  }
+}
+
+/**
  * Cancels the pending deletion of a user's account, returning whether there was one to cancel. A
  * deletion that has been finalized can't be canceled.
  */
@@ -126,17 +143,23 @@ export async function findDueAccountDeletions(
 }
 
 /**
- * Locks a user's pending account deletion for the rest of the current transaction, returning it, or
- * `undefined` if the account has no pending deletion (it was canceled or already finalized). Once
- * this returns a deletion, it can't be canceled until the transaction ends.
+ * Locks a user's pending account deletion for the rest of the current transaction if it is due at
+ * `now`, returning it. Returns `undefined` if the account has no pending deletion (it was canceled
+ * or already finalized) or has one that isn't due. Once this returns a deletion, it can't be
+ * canceled until the transaction ends.
+ *
+ * The due time is checked on the locked row because the row may not be the one a caller saw
+ * earlier: its owner can cancel that deletion and request another, which gets its own full grace
+ * period.
  */
-export async function lockPendingAccountDeletion(
+export async function lockDuePendingAccountDeletion(
   userId: SbUserId,
+  now: Date,
   client: DbClient,
 ): Promise<AccountDeletion | undefined> {
   const result = await client.query<DbAccountDeletion>(sql`
     SELECT * FROM account_deletions
-    WHERE user_id = ${userId} AND finalized_at IS NULL
+    WHERE user_id = ${userId} AND finalized_at IS NULL AND scheduled_for <= ${now}
     FOR UPDATE
   `)
   return result.rows.length ? fromDbAccountDeletion(result.rows[0]) : undefined

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { TranslationLanguage } from '../../../common/i18n'
 import { asMockedFunction } from '../../../common/testing/mocks'
+import { generateRandomDisplayName } from '../../../common/users/random-display-name'
 import { SelfUser } from '../../../common/users/sb-user'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import { UserErrorCode } from '../../../common/users/user-network'
@@ -15,15 +16,16 @@ import {
   findDueAccountDeletions,
   findPurgeableDeletedAccounts,
   getAccountDeletion,
-  lockPendingAccountDeletion,
+  lockDuePendingAccountDeletion,
   markAccountDeletionFinalized,
   markDeletedAccountRecordsPurged,
   scheduleAccountDeletion,
 } from './account-deletion-models'
 import {
   AccountDeletionService,
+  checkSessionAllowed,
   formatDeletionDate,
-  generateDeletedAccountName,
+  sessionRefusedError,
 } from './account-deletion-service'
 import { deleteEmailVerificationsForUser } from './email-verification-models'
 import { deletePasswordResetsForUser } from './password-reset-model'
@@ -44,7 +46,7 @@ vi.mock('./account-deletion-models', () => ({
   findDueAccountDeletions: vi.fn(),
   findPurgeableDeletedAccounts: vi.fn(),
   getAccountDeletion: vi.fn(),
-  lockPendingAccountDeletion: vi.fn(),
+  lockDuePendingAccountDeletion: vi.fn(),
   markAccountDeletionFinalized: vi.fn(),
   markDeletedAccountRecordsPurged: vi.fn(),
   scheduleAccountDeletion: vi.fn(),
@@ -159,6 +161,33 @@ describe('users/account-deletion-service/AccountDeletionService#requestDeletion'
     expect(terminateAllSessions).toHaveBeenCalledWith([USER_ID])
   })
 
+  test('ends every session before emailing the owner', async () => {
+    asMockedFunction(scheduleAccountDeletion).mockResolvedValue({
+      deletion: { userId: USER_ID, requestedAt: new Date(NOW), scheduledFor: new Date(NOW) },
+      created: true,
+    })
+
+    await makeService().requestDeletion(USER_ID, 'password')
+
+    expect(terminateAllSessions.mock.invocationCallOrder[0]).toBeLessThan(
+      asMockedFunction(sendMailTemplate).mock.invocationCallOrder[0],
+    )
+  })
+
+  test('cancels the deletion and fails if sessions cannot be ended', async () => {
+    const failure = new Error('Redis is down')
+    asMockedFunction(scheduleAccountDeletion).mockResolvedValue({
+      deletion: { userId: USER_ID, requestedAt: new Date(NOW), scheduledFor: new Date(NOW) },
+      created: true,
+    })
+    terminateAllSessions.mockRejectedValue(failure)
+
+    await expect(makeService().requestDeletion(USER_ID, 'password')).rejects.toBe(failure)
+
+    expect(cancelPendingAccountDeletion).toHaveBeenCalledWith(USER_ID)
+    expect(sendMailTemplate).not.toHaveBeenCalled()
+  })
+
   test('an email failure does not fail the request', async () => {
     asMockedFunction(scheduleAccountDeletion).mockResolvedValue({
       deletion: { userId: USER_ID, requestedAt: new Date(NOW), scheduledFor: new Date(NOW) },
@@ -245,12 +274,36 @@ describe('users/account-deletion-service/AccountDeletionService#checkLogin', () 
     expect(await makeService().checkLogin(USER, true)).toEqual({ kind: 'deleted' })
     expect(sendMailTemplate).not.toHaveBeenCalled()
   })
+
+  test('allows accounts whose deletion was canceled between the check and the cancel', async () => {
+    asMockedFunction(getAccountDeletion)
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValueOnce(undefined)
+    asMockedFunction(cancelPendingAccountDeletion).mockResolvedValue(false)
+
+    expect(await makeService().checkLogin(USER, true)).toEqual({ kind: 'allowed' })
+    expect(sendMailTemplate).not.toHaveBeenCalled()
+  })
+
+  test('reports a deletion that was requested again after the cancel found nothing', async () => {
+    const rescheduled = { ...pending, scheduledFor: new Date(NOW + 14 * DAY_MILLIS) }
+    asMockedFunction(getAccountDeletion)
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValueOnce(rescheduled)
+    asMockedFunction(cancelPendingAccountDeletion).mockResolvedValue(false)
+
+    expect(await makeService().checkLogin(USER, true)).toEqual({
+      kind: 'pending',
+      scheduledFor: rescheduled.scheduledFor,
+    })
+    expect(sendMailTemplate).not.toHaveBeenCalled()
+  })
 })
 
 describe('users/account-deletion-service/AccountDeletionService#finalizeDueDeletions', () => {
   beforeEach(() => {
     asMockedFunction(findDueAccountDeletions).mockResolvedValue([USER_ID])
-    asMockedFunction(lockPendingAccountDeletion).mockResolvedValue({
+    asMockedFunction(lockDuePendingAccountDeletion).mockResolvedValue({
       userId: USER_ID,
       requestedAt: new Date(NOW - 14 * DAY_MILLIS),
       scheduledFor: new Date(NOW),
@@ -265,14 +318,14 @@ describe('users/account-deletion-service/AccountDeletionService#finalizeDueDelet
 
     expect(findDueAccountDeletions).toHaveBeenCalledWith(new Date(NOW), 50)
     expect(transact).toHaveBeenCalledWith(expect.any(Function), sharedClient)
-    expect(lockPendingAccountDeletion).toHaveBeenCalledWith(USER_ID, txClient)
+    expect(lockDuePendingAccountDeletion).toHaveBeenCalledWith(USER_ID, new Date(NOW), txClient)
     expect(hashPassword).toHaveBeenCalledWith(expect.stringMatching(/^[A-Za-z0-9+/]{43}=$/))
 
     const [args, client] = asMockedFunction(anonymizeDeletedUser).mock.calls[0]
     expect(client).toBe(txClient)
     expect(args).toEqual({
       userId: USER_ID,
-      generateName: generateDeletedAccountName,
+      generateName: generateRandomDisplayName,
       email: expect.stringMatching(/^[0-9a-f-]{36}@deleted\.invalid$/),
       passwordHash: 'unusable-hash',
     })
@@ -288,8 +341,62 @@ describe('users/account-deletion-service/AccountDeletionService#finalizeDueDelet
     expect(terminateAllSessions).toHaveBeenCalledWith([USER_ID])
   })
 
+  test('removes email records before anonymizing, and the avatar before committing', async () => {
+    let transactionResolved = false
+    asMockedFunction(transact).mockImplementationOnce((async (next: any) => {
+      const result = await next(txClient)
+      transactionResolved = true
+      return result
+    }) as any)
+    let avatarDeletedBeforeCommit = false
+    asMockedFunction(deleteFile).mockImplementationOnce(async () => {
+      await Promise.resolve()
+      avatarDeletedBeforeCommit = !transactionResolved
+    })
+
+    expect(await makeService().finalizeDueDeletions()).toBe(1)
+
+    const order = (fn: unknown) => asMockedFunction(fn as any).mock.invocationCallOrder[0]
+    expect(order(lockDuePendingAccountDeletion)).toBeLessThan(
+      order(deleteEmailVerificationsForUser),
+    )
+    const anonymized = order(anonymizeDeletedUser)
+    expect(order(deleteEmailVerificationsForUser)).toBeLessThan(anonymized)
+    expect(order(deletePasswordResetsForUser)).toBeLessThan(anonymized)
+    expect(order(deleteTwitchConnection)).toBeLessThan(anonymized)
+    expect(anonymized).toBeLessThan(order(markAccountDeletionFinalized))
+    expect(order(markAccountDeletionFinalized)).toBeLessThan(order(deleteFile))
+    expect(avatarDeletedBeforeCommit).toBe(true)
+    expect(order(deleteFile)).toBeLessThan(order(getSelfUserInfo as any))
+  })
+
+  test('a failure deleting the avatar file fails only that account', async () => {
+    asMockedFunction(findDueAccountDeletions).mockResolvedValue([USER_ID, OTHER_USER_ID])
+    asMockedFunction(anonymizeDeletedUser)
+      .mockResolvedValueOnce({ previousAvatarPath: 'avatars/7.png' })
+      .mockResolvedValueOnce({})
+    asMockedFunction(deleteFile).mockRejectedValueOnce(new Error('Disk is gone'))
+
+    expect(await makeService().finalizeDueDeletions()).toBe(1)
+
+    expect(getSelfUserInfo).toHaveBeenCalledExactlyOnceWith(
+      OTHER_USER_ID,
+      CacheBehavior.ForceRefresh,
+    )
+    expect(terminateAllSessions).toHaveBeenCalledExactlyOnceWith([OTHER_USER_ID])
+  })
+
+  test('an avatar file that is already gone does not fail the finalization', async () => {
+    asMockedFunction(deleteFile).mockRejectedValueOnce(
+      Object.assign(new Error('no such file'), { code: 'ENOENT' }),
+    )
+
+    expect(await makeService().finalizeDueDeletions()).toBe(1)
+    expect(getSelfUserInfo).toHaveBeenCalledWith(USER_ID, CacheBehavior.ForceRefresh)
+  })
+
   test('skips deletions that were canceled or finalized in the meantime', async () => {
-    asMockedFunction(lockPendingAccountDeletion).mockResolvedValue(undefined)
+    asMockedFunction(lockDuePendingAccountDeletion).mockResolvedValue(undefined)
 
     expect(await makeService().finalizeDueDeletions()).toBe(0)
     expect(anonymizeDeletedUser).not.toHaveBeenCalled()
@@ -354,17 +461,55 @@ describe('users/account-deletion-service/AccountDeletionService#purgeDeletedAcco
 })
 
 describe('users/account-deletion-service helpers', () => {
-  test('placeholder names match the existing deleted account names', () => {
-    for (let i = 0; i < 20; i++) {
-      expect(generateDeletedAccountName()).toMatch(/^DELETED_[a-z0-9]{7}$/)
-    }
-  })
-
   test('deletion dates are formatted in UTC in the email language', () => {
     const date = new Date('2026-12-23T23:30:00.000Z')
     expect(formatDeletionDate(date, TranslationLanguage.English)).toBe('December 23, 2026 (UTC)')
     expect(formatDeletionDate(date, TranslationLanguage.Spanish)).toBe(
       '23 de diciembre de 2026 (UTC)',
     )
+  })
+})
+
+describe('users/account-deletion-service/checkSessionAllowed', () => {
+  test('allows accounts without a deletion', async () => {
+    asMockedFunction(getAccountDeletion).mockResolvedValue(undefined)
+    expect(await checkSessionAllowed(USER_ID)).toEqual({ kind: 'allowed' })
+  })
+
+  test('reports a pending deletion without canceling it', async () => {
+    const scheduledFor = new Date(NOW + DAY_MILLIS)
+    asMockedFunction(getAccountDeletion).mockResolvedValue({
+      userId: USER_ID,
+      requestedAt: new Date(NOW),
+      scheduledFor,
+    })
+    expect(await checkSessionAllowed(USER_ID)).toEqual({ kind: 'pending', scheduledFor })
+    expect(cancelPendingAccountDeletion).not.toHaveBeenCalled()
+  })
+
+  test('reports a finalized deletion as deleted', async () => {
+    asMockedFunction(getAccountDeletion).mockResolvedValue({
+      userId: USER_ID,
+      requestedAt: new Date(NOW),
+      scheduledFor: new Date(NOW),
+      finalizedAt: new Date(NOW),
+    })
+    expect(await checkSessionAllowed(USER_ID)).toEqual({ kind: 'deleted' })
+  })
+})
+
+describe('users/account-deletion-service/sessionRefusedError', () => {
+  test('a pending deletion carries when the account will be deleted', () => {
+    const scheduledFor = new Date(NOW + DAY_MILLIS)
+    expect(sessionRefusedError({ kind: 'pending', scheduledFor })).toMatchObject({
+      code: UserErrorCode.AccountPendingDeletion,
+      data: { scheduledFor: NOW + DAY_MILLIS },
+    })
+  })
+
+  test('a deleted account looks like incorrect credentials', () => {
+    expect(sessionRefusedError({ kind: 'deleted' })).toMatchObject({
+      code: UserErrorCode.InvalidCredentials,
+    })
   })
 })

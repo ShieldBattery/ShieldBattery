@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'vitest'
-import { isValidUsername } from '../../../common/constants'
+import { isValidUsername } from '../constants'
 import { generateRandomDisplayName } from './random-display-name'
 
-describe('client/users/admin/random-display-name', () => {
+describe('common/users/random-display-name', () => {
   test('generates names that are valid usernames', () => {
     for (let i = 0; i < 2000; i++) {
       const name = generateRandomDisplayName()

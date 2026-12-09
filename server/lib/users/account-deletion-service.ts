@@ -1,7 +1,11 @@
-import { randomBytes, randomInt, randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { singleton } from 'tsyringe'
 import { resolveTranslationLanguage, TranslationLanguage } from '../../../common/i18n'
-import { ACCOUNT_DELETION_GRACE_DAYS } from '../../../common/users/account-deletion'
+import {
+  ACCOUNT_DELETION_GRACE_DAYS,
+  AccountPendingDeletionErrorData,
+} from '../../../common/users/account-deletion'
+import { generateRandomDisplayName } from '../../../common/users/random-display-name'
 import { SelfUser } from '../../../common/users/sb-user'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import { UserErrorCode } from '../../../common/users/user-network'
@@ -18,7 +22,7 @@ import {
   findDueAccountDeletions,
   findPurgeableDeletedAccounts,
   getAccountDeletion,
-  lockPendingAccountDeletion,
+  lockDuePendingAccountDeletion,
   markAccountDeletionFinalized,
   markDeletedAccountRecordsPurged,
   scheduleAccountDeletion,
@@ -53,19 +57,6 @@ const FINALIZE_BATCH_SIZE = 50
 /** How many deleted accounts have their records purged per run of the job. */
 const PURGE_BATCH_SIZE = 500
 
-const DELETED_NAME_PREFIX = 'DELETED_'
-const DELETED_NAME_CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789'
-const DELETED_NAME_RANDOM_LENGTH = 7
-
-/** Returns a placeholder display name for a deleted account, e.g. `DELETED_e43221e`. */
-export function generateDeletedAccountName(): string {
-  let name = DELETED_NAME_PREFIX
-  for (let i = 0; i < DELETED_NAME_RANDOM_LENGTH; i++) {
-    name += DELETED_NAME_CHARS[randomInt(DELETED_NAME_CHARS.length)]
-  }
-  return name
-}
-
 /**
  * Returns an email address for a deleted account. `.invalid` is a reserved TLD, so it can never
  * receive mail, and the random part keeps anyone from naming the account in a password reset.
@@ -83,6 +74,20 @@ export function formatDeletionDate(date: Date, language: TranslationLanguage): s
   return `${formatted} (UTC)`
 }
 
+/**
+ * Deletes a stored file, treating one that is already gone as deleted, so a deletion that is
+ * repeated after an interrupted attempt succeeds.
+ */
+async function deleteStoredFile(path: string): Promise<void> {
+  try {
+    await deleteFile(path)
+  } catch (err: any) {
+    if (err?.code !== 'ENOENT') {
+      throw err
+    }
+  }
+}
+
 /** What an account's deletion means for a login with correct credentials. */
 export type DeletionLoginCheck =
   /** The account has no pending deletion (or had one, which the login canceled). */
@@ -91,6 +96,40 @@ export type DeletionLoginCheck =
   | { kind: 'pending'; scheduledFor: Date }
   /** The account was deleted while the login was being processed. */
   | { kind: 'deleted' }
+
+/**
+ * Returns what the deletion of a user's account, if it has one, means for giving that account a
+ * session. Never cancels anything.
+ */
+export async function checkSessionAllowed(userId: SbUserId): Promise<DeletionLoginCheck> {
+  const deletion = await getAccountDeletion(userId)
+  if (!deletion) {
+    return { kind: 'allowed' }
+  }
+  return deletion.finalizedAt
+    ? { kind: 'deleted' }
+    : { kind: 'pending', scheduledFor: deletion.scheduledFor }
+}
+
+/**
+ * Returns the error that answers a request for a session on an account whose deletion doesn't allow
+ * one.
+ */
+export function sessionRefusedError(
+  check: Exclude<DeletionLoginCheck, { kind: 'allowed' }>,
+): UserApiError {
+  return check.kind === 'pending'
+    ? new UserApiError(
+        UserErrorCode.AccountPendingDeletion,
+        'This account is scheduled for deletion',
+        {
+          data: {
+            scheduledFor: Number(check.scheduledFor),
+          } satisfies AccountPendingDeletionErrorData,
+        },
+      )
+    : new UserApiError(UserErrorCode.InvalidCredentials, 'Incorrect username or password')
+}
 
 /** Sends the email confirming a deletion was scheduled. Failures are logged, not thrown. */
 async function sendScheduledEmail(userId: SbUserId, scheduledFor: Date): Promise<void> {
@@ -128,16 +167,12 @@ async function sendCanceledEmail(user: SelfUser): Promise<void> {
 }
 
 /**
- * Replaces the identifying data of the account of `userId` and removes the records that hold its
- * email address, if its deletion is still pending. Runs as its own transaction on `client`. Returns
- * the account's previous avatar path (to delete once committed), or `undefined` if the deletion was
- * canceled or finalized already.
+ * Finalizes the deletion of the account of `userId` if it is pending and due at `now`: removes the
+ * records that hold its email address, replaces its identifying data and deletes its avatar file.
+ * Runs as its own transaction on `client`. Returns whether the account was finalized, which it
+ * isn't if its deletion was canceled, replaced by a later one, or finalized already.
  */
-async function finalizeDeletion(
-  userId: SbUserId,
-  now: Date,
-  client: DbClient,
-): Promise<{ previousAvatarPath?: string } | undefined> {
+async function finalizeDeletion(userId: SbUserId, now: Date, client: DbClient): Promise<boolean> {
   // Hashing is slow, so it's done before the deletion row is locked. The random password is base64
   // encoded because bcrypt stops reading its input at a NUL byte. It's discarded, so no password can
   // ever match the hash.
@@ -146,14 +181,22 @@ async function finalizeDeletion(
   return await transact(async tx => {
     // Holding this lock keeps a login from canceling the deletion while it is finalized. A login
     // that already canceled it has deleted the row, so nothing is found.
-    if (!(await lockPendingAccountDeletion(userId, tx))) {
-      return undefined
+    if (!(await lockDuePendingAccountDeletion(userId, now, tx))) {
+      return false
     }
+
+    // These go before anything is written to the account's own rows. A password reset or email
+    // verification holds its code's row while it updates the account over a second connection, so
+    // waiting for that row with the account's rows already locked would leave the two waiting on
+    // each other in a way the database can't detect.
+    await deleteEmailVerificationsForUser(userId, tx)
+    await deletePasswordResetsForUser(userId, tx)
+    await deleteTwitchConnection(userId, tx)
 
     const result = await anonymizeDeletedUser(
       {
         userId,
-        generateName: generateDeletedAccountName,
+        generateName: generateRandomDisplayName,
         email: generateDeletedAccountEmail(),
         passwordHash,
       },
@@ -162,12 +205,15 @@ async function finalizeDeletion(
     if (!result) {
       throw new Error(`User ${userId} has a pending account deletion but no account`)
     }
-    await deleteEmailVerificationsForUser(userId, tx)
-    await deletePasswordResetsForUser(userId, tx)
-    await deleteTwitchConnection(userId, tx)
     await markAccountDeletionFinalized(userId, now, tx)
 
-    return result
+    // Once this commits nothing records where the avatar was stored, so the file is deleted first.
+    // If that fails the whole finalization is rolled back and tried again on a later run.
+    if (result.previousAvatarPath) {
+      await deleteStoredFile(result.previousAvatarPath)
+    }
+
+    return true
   }, client)
 }
 
@@ -201,11 +247,20 @@ export class AccountDeletionService {
       requestedAt: new Date(now),
       scheduledFor: new Date(now + ACCOUNT_DELETION_GRACE_MILLIS),
     })
+
+    try {
+      await this.sessionTerminator.terminateAllSessions([userId])
+    } catch (err) {
+      // A session that outlives the request could keep using the account until the day it is
+      // deleted without ever being asked whether to cancel, so a deletion whose sessions couldn't
+      // be ended isn't left scheduled. The request fails, and can be made again.
+      await cancelPendingAccountDeletion(userId)
+      throw err
+    }
+
     if (created) {
       await sendScheduledEmail(userId, deletion.scheduledFor)
     }
-
-    await this.sessionTerminator.terminateAllSessions([userId])
 
     return deletion.scheduledFor
   }
@@ -215,13 +270,9 @@ export class AccountDeletionService {
    * is pending and `cancelDeletion` is set, the deletion is canceled and the login is allowed.
    */
   async checkLogin(user: SelfUser, cancelDeletion: boolean): Promise<DeletionLoginCheck> {
-    const deletion = await getAccountDeletion(user.id)
-    if (!deletion) {
-      return { kind: 'allowed' }
-    } else if (deletion.finalizedAt) {
-      return { kind: 'deleted' }
-    } else if (!cancelDeletion) {
-      return { kind: 'pending', scheduledFor: deletion.scheduledFor }
+    const check = await checkSessionAllowed(user.id)
+    if (check.kind !== 'pending' || !cancelDeletion) {
+      return check
     }
 
     if (await cancelPendingAccountDeletion(user.id)) {
@@ -231,9 +282,7 @@ export class AccountDeletionService {
 
     // Nothing was canceled, so the deletion was either canceled by a concurrent login or finalized
     // since it was read above.
-    return (await getAccountDeletion(user.id))?.finalizedAt
-      ? { kind: 'deleted' }
-      : { kind: 'allowed' }
+    return await checkSessionAllowed(user.id)
   }
 
   /** Finalizes pending deletions that are due, returning how many were finalized. */
@@ -243,13 +292,12 @@ export class AccountDeletionService {
       return 0
     }
 
-    const finalized: Array<{ userId: SbUserId; previousAvatarPath?: string }> = []
+    const finalized: SbUserId[] = []
     await withDbClient(async client => {
       for (const userId of userIds) {
         try {
-          const result = await finalizeDeletion(userId, new Date(this.clock.now()), client)
-          if (result) {
-            finalized.push({ userId, ...result })
+          if (await finalizeDeletion(userId, new Date(this.clock.now()), client)) {
+            finalized.push(userId)
           }
         } catch (err) {
           logger.error({ err, userId }, 'failed to finalize account deletion')
@@ -257,8 +305,8 @@ export class AccountDeletionService {
       }
     })
 
-    for (const { userId, previousAvatarPath } of finalized) {
-      await this.cleanUpFinalizedDeletion(userId, previousAvatarPath)
+    for (const userId of finalized) {
+      await this.cleanUpFinalizedDeletion(userId)
     }
 
     return finalized.length
@@ -288,17 +336,8 @@ export class AccountDeletionService {
   }
 
   /** Best-effort follow-up to a committed finalization. */
-  private async cleanUpFinalizedDeletion(
-    userId: SbUserId,
-    previousAvatarPath: string | undefined,
-  ): Promise<void> {
+  private async cleanUpFinalizedDeletion(userId: SbUserId): Promise<void> {
     logger.info({ userId }, 'finalized account deletion')
-
-    if (previousAvatarPath) {
-      deleteFile(previousAvatarPath).catch(err =>
-        logger.error({ err, userId }, 'error deleting avatar file of deleted account'),
-      )
-    }
 
     try {
       await this.userService.getSelfUserInfo(userId, CacheBehavior.ForceRefresh)

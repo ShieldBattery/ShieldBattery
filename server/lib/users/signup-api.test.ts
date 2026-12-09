@@ -7,6 +7,7 @@ import { UserErrorCode } from '../../../common/users/user-network'
 import { DbClient } from '../db'
 import { SessionReleaseCatalog } from '../netcode-v2/session-release-catalog'
 import { Clock } from '../time/clock'
+import { checkSessionAllowed } from './account-deletion-service'
 import { isUserBanned } from './ban-models'
 import { isEmailBanned } from './email-bans'
 import { SignupProofService, VerifiedSignupRequest } from './signup-proof-service'
@@ -18,11 +19,18 @@ import { createUser } from './user-model'
 vi.mock('../mail/mailer', () => ({ sendMailTemplate: vi.fn() }))
 vi.mock('./password-reset-cleanup', () => ({ PasswordResetCleanupJob: class {} }))
 vi.mock('./signup-code-cleanup', () => ({ SignupCodeCleanupJob: class {} }))
-vi.mock('./user-identifier-cleanup', () => ({ UserIdentifierCleanupJob: class {} }))
+vi.mock('./user-identifier-cleanup', () => ({
+  OLD_BAN_TIME_MILLIS: 0,
+  UserIdentifierCleanupJob: class {},
+}))
 vi.mock('./user-ips-cleanup', () => ({ UserIpsCleanupJob: class {} }))
 vi.mock('./user-model', () => ({
   createUser: vi.fn(),
   hashPassword: async () => 'hashed-password',
+}))
+vi.mock('./account-deletion-service', async importOriginal => ({
+  ...(await importOriginal<typeof import('./account-deletion-service')>()),
+  checkSessionAllowed: vi.fn(),
 }))
 vi.mock('./ban-models', () => ({ isUserBanned: vi.fn() }))
 vi.mock('./email-bans', () => ({ isEmailBanned: vi.fn() }))
@@ -104,6 +112,7 @@ beforeEach(() => {
   }
   asMockedFunction(createUser).mockResolvedValue({ user, permissions: {}, reused: true } as any)
   asMockedFunction(isUserBanned).mockResolvedValue(false)
+  asMockedFunction(checkSessionAllowed).mockResolvedValue({ kind: 'allowed' })
   asMockedFunction(isEmailBanned).mockResolvedValue(false)
   asMockedFunction(got.post).mockReturnValue({ json: async () => ({ allowed: true }) } as any)
 })
@@ -225,6 +234,37 @@ test('completed retries bypass create-only checks but cannot log into a banned a
   expect(got.post).not.toHaveBeenCalled()
   expect(manager.findUsersWithIdentifiers).not.toHaveBeenCalled()
   expect(ctx.beginSession).not.toHaveBeenCalled()
+})
+
+test('a repeated signup to an account scheduled for deletion gets no session', async () => {
+  const scheduledFor = new Date('2026-12-23T09:00:00.000Z')
+  asMockedFunction(checkSessionAllowed).mockResolvedValue({ kind: 'pending', scheduledFor })
+
+  const err = await api.createUser(ctx).catch(e => e)
+
+  expect(err).toMatchObject({ code: UserErrorCode.AccountPendingDeletion })
+  expect(err.data).toEqual({ scheduledFor: Number(scheduledFor) })
+  expect(checkSessionAllowed).toHaveBeenCalledWith(userId)
+  expect(ctx.beginSession).not.toHaveBeenCalled()
+})
+
+test('a repeated signup to a deleted account gets no session', async () => {
+  asMockedFunction(checkSessionAllowed).mockResolvedValue({ kind: 'deleted' })
+  await expect(api.createUser(ctx)).rejects.toMatchObject({
+    code: UserErrorCode.InvalidCredentials,
+  })
+  expect(ctx.beginSession).not.toHaveBeenCalled()
+})
+
+test('a signup that creates a new account does not check for a deletion', async () => {
+  manager.upsertInTransaction.mockResolvedValue(vi.fn())
+  asMockedFunction(createUser).mockImplementation(async options => {
+    await options.completeCreationFn(userId, {} as DbClient, Promise.resolve())
+    return { user, permissions: {}, reused: false } as any
+  })
+  await api.createUser(ctx)
+  expect(checkSessionAllowed).not.toHaveBeenCalled()
+  expect(ctx.beginSession).toHaveBeenCalled()
 })
 
 test('a concurrent completed request can recover after username preflight rejects its new account', async () => {

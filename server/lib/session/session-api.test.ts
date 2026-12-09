@@ -23,7 +23,10 @@ vi.mock('../users/ban-models', () => ({
   retrieveBanHistory: vi.fn(),
 }))
 vi.mock('../users/development-clients', () => ({ authorizeDevelopmentClients: vi.fn() }))
-vi.mock('../users/account-deletion-service', () => ({ AccountDeletionService: class {} }))
+vi.mock('../users/account-deletion-service', async importOriginal => ({
+  ...(await importOriginal<typeof import('../users/account-deletion-service')>()),
+  AccountDeletionService: class {},
+}))
 vi.mock('./jwt-session-middleware', () => ({
   getJwt: async () => 'token',
   SessionError: class extends Error {},
@@ -65,6 +68,9 @@ function createCtx(origin: string, body: Record<string, unknown>) {
     beginSession: vi.fn(async () => {
       result.session = { user, permissions: {} }
     }),
+    deleteSession: vi.fn(async () => {
+      result.session = undefined
+    }),
   }
   return result
 }
@@ -75,7 +81,9 @@ beforeEach(() => {
   manager.banUserIfNeeded.mockResolvedValue(false)
   asMockedFunction(attemptLogin).mockResolvedValue(user as any)
   asMockedFunction(authorizeDevelopmentClients).mockResolvedValue()
-  accountDeletionService.checkLogin.mockResolvedValue({ kind: 'allowed' })
+  accountDeletionService.checkLogin.mockReset().mockResolvedValue({ kind: 'allowed' })
+  asMockedFunction(isUserBanned).mockReset().mockResolvedValue(false)
+  asMockedFunction(retrieveBanHistory).mockReset()
 })
 
 test('app logins check their proof and record only its signed identifiers', async () => {
@@ -130,6 +138,18 @@ test('browser logins create web sessions without being asked for proofs', async 
   await api.startNewSession(ctx)
   expect(loginAttestation.verify).not.toHaveBeenCalled()
   expect(ctx.beginSession).toHaveBeenCalledWith(userId, false, 'web')
+})
+
+test('a successful login checks for a deletion before and after beginning the session', async () => {
+  ctx = createCtx('https://shieldbattery.net', { clientIds: [], cancelDeletion: true })
+  await api.startNewSession(ctx)
+  expect(accountDeletionService.checkLogin).toHaveBeenCalledTimes(2)
+  expect(accountDeletionService.checkLogin).toHaveBeenNthCalledWith(1, user, true)
+  expect(accountDeletionService.checkLogin).toHaveBeenNthCalledWith(2, user, false)
+  expect(accountDeletionService.checkLogin.mock.invocationCallOrder[1]).toBeGreaterThan(
+    ctx.beginSession.mock.invocationCallOrder[0],
+  )
+  expect(ctx.deleteSession).not.toHaveBeenCalled()
 })
 
 test('development builds log in without proofs to accounts allowed to run them', async () => {
@@ -237,17 +257,44 @@ describe('accounts scheduled for deletion', () => {
     expect(ctx.beginSession).toHaveBeenCalledWith(userId, false, 'app')
   })
 
-  test('are reported as banned while banned', async () => {
+  test('are reported ahead of a ban unless the login cancels them', async () => {
     accountDeletionService.checkLogin.mockResolvedValue({ kind: 'pending', scheduledFor })
     asMockedFunction(isUserBanned).mockResolvedValueOnce(true)
     asMockedFunction(retrieveBanHistory).mockResolvedValueOnce([])
     ctx = createCtx('https://shieldbattery.net', { clientIds: [] })
 
     await expect(api.startNewSession(ctx)).rejects.toMatchObject({
+      code: UserErrorCode.AccountPendingDeletion,
+    })
+    expect(accountDeletionService.checkLogin).toHaveBeenCalledWith(user, false)
+    expect(ctx.beginSession).not.toHaveBeenCalled()
+  })
+
+  test('are canceled by a login to a banned account, which is then refused as banned', async () => {
+    asMockedFunction(isUserBanned).mockResolvedValueOnce(true)
+    asMockedFunction(retrieveBanHistory).mockResolvedValueOnce([])
+    ctx = createCtx('https://shieldbattery.net', { clientIds: [], cancelDeletion: true })
+
+    await expect(api.startNewSession(ctx)).rejects.toMatchObject({
       code: UserErrorCode.AccountBanned,
     })
-    expect(accountDeletionService.checkLogin).not.toHaveBeenCalled()
+    expect(accountDeletionService.checkLogin).toHaveBeenCalledExactlyOnceWith(user, true)
     expect(ctx.beginSession).not.toHaveBeenCalled()
+  })
+
+  test('requested while the session is being created end that session', async () => {
+    accountDeletionService.checkLogin
+      .mockResolvedValueOnce({ kind: 'allowed' })
+      .mockResolvedValueOnce({ kind: 'pending', scheduledFor })
+    ctx = createCtx('https://shieldbattery.net', { clientIds: [] })
+
+    const err = await api.startNewSession(ctx).catch(e => e)
+
+    expect(err).toMatchObject({ code: UserErrorCode.AccountPendingDeletion })
+    expect(err.data).toEqual({ scheduledFor: Number(scheduledFor) })
+    expect(ctx.beginSession).toHaveBeenCalled()
+    expect(ctx.deleteSession).toHaveBeenCalledOnce()
+    expect(accountDeletionService.checkLogin).toHaveBeenLastCalledWith(user, false)
   })
 
   test('are never revealed by a wrong password', async () => {

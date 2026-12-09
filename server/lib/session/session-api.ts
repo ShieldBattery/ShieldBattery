@@ -10,7 +10,6 @@ import {
   USERNAME_MINLENGTH,
   USERNAME_PATTERN,
 } from '../../../common/constants'
-import { AccountPendingDeletionErrorData } from '../../../common/users/account-deletion'
 import {
   ClientAttestationRequest,
   ClientProof,
@@ -29,7 +28,11 @@ import { isElectronClient } from '../network/electron-clients'
 import createThrottle from '../throttle/create-throttle'
 import throttleMiddleware, { throttleByIp } from '../throttle/middleware'
 import { Clock } from '../time/clock'
-import { AccountDeletionService } from '../users/account-deletion-service'
+import {
+  AccountDeletionService,
+  DeletionLoginCheck,
+  sessionRefusedError,
+} from '../users/account-deletion-service'
 import { isUserBanned, retrieveBanHistory } from '../users/ban-models'
 import { clientAttestationFailed, isClientAttestationFailure } from '../users/client-attestation'
 import { ClientIdentifierString, joiClientIdentifiers } from '../users/client-ids'
@@ -114,6 +117,14 @@ export class SessionApi {
     private clock: Clock,
     private accountDeletionService: AccountDeletionService,
   ) {}
+
+  /** Counts and refuses a login to an account whose deletion doesn't allow one. */
+  private rejectLoginForDeletion(check: Exclude<DeletionLoginCheck, { kind: 'allowed' }>): never {
+    this.loginAttemptsTotalMetric
+      .labels(check.kind === 'pending' ? 'pending_deletion' : 'invalid_credentials')
+      .inc()
+    throw sessionRefusedError(check)
+  }
 
   @httpGet('/')
   async getCurrentSession(ctx: RouterContext): Promise<ReadonlyDeep<ClientSessionInfo>> {
@@ -234,6 +245,14 @@ export class SessionApi {
       await this.userIdentifierManager.upsert(user.id, verifiedIds ?? body.clientIds)
     }
 
+    // Checked only once the credentials are known to be correct, so whether an account is scheduled
+    // for deletion is never revealed to anyone else. It comes before the ban checks so the owner of
+    // a banned account can still cancel its deletion, even though the login is then refused.
+    const deletionCheck = await this.accountDeletionService.checkLogin(user, !!cancelDeletion)
+    if (deletionCheck.kind !== 'allowed') {
+      this.rejectLoginForDeletion(deletionCheck)
+    }
+
     if (await isUserBanned(user.id)) {
       const banHistory = await retrieveBanHistory(user.id, 1)
       const banEntry = banHistory.length ? banHistory[0] : undefined
@@ -260,26 +279,17 @@ export class SessionApi {
       })
     }
 
-    // Checked only once the credentials are known to be correct, so whether an account is scheduled
-    // for deletion is never revealed to anyone else. Banned accounts are reported as banned instead.
-    const deletionCheck = await this.accountDeletionService.checkLogin(user, !!cancelDeletion)
-    if (deletionCheck.kind === 'pending') {
-      this.loginAttemptsTotalMetric.labels('pending_deletion').inc()
-      throw new UserApiError(
-        UserErrorCode.AccountPendingDeletion,
-        'This account is scheduled for deletion',
-        {
-          data: {
-            scheduledFor: Number(deletionCheck.scheduledFor),
-          } satisfies AccountPendingDeletionErrorData,
-        },
-      )
-    } else if (deletionCheck.kind === 'deleted') {
-      this.loginAttemptsTotalMetric.labels('invalid_credentials').inc()
-      throw new UserApiError(UserErrorCode.InvalidCredentials, 'Incorrect username or password')
-    }
-
     await ctx.beginSession(user.id, !!remember, clientClass)
+
+    // A deletion requested from another of the account's sessions ends every session it finds,
+    // which can't include one that is created after it looked. Checking again now that this session
+    // exists closes that gap: either the request found this session and ended it, or its deletion
+    // is visible here.
+    const deletionRecheck = await this.accountDeletionService.checkLogin(user, false)
+    if (deletionRecheck.kind !== 'allowed') {
+      await ctx.deleteSession()
+      this.rejectLoginForDeletion(deletionRecheck)
+    }
     this.loginAttemptsTotalMetric.labels('success').inc()
     user = ctx.session!.user
     await maybeMigrateSignupIp(user.id, ctx.ip)

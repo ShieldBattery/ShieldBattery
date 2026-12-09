@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { useMutation, useQuery } from 'urql'
 import { getErrorStack } from '../../../common/errors'
+import { generateRandomDisplayName } from '../../../common/users/random-display-name'
 import { SbUser } from '../../../common/users/sb-user'
 import {
   createUsernameAvailabilityValidator,
@@ -33,7 +34,6 @@ import {
   TitleMedium,
 } from '../../styles/typography'
 import { ConnectedUsername } from '../connected-username'
-import { generateRandomDisplayName } from './random-display-name'
 
 const PageRoot = styled.div`
   display: flex;

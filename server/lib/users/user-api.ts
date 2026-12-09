@@ -162,6 +162,7 @@ import { Clock } from '../time/clock'
 import { joiSerialId } from '../validation/joi-serial-id'
 import { validateRequest } from '../validation/joi-validator'
 import { TypedPublisher } from '../websockets/typed-publisher'
+import { checkSessionAllowed, sessionRefusedError } from './account-deletion-service'
 import { BanEnacter } from './ban-enacter'
 import { isUserBanned, retrieveBanHistory } from './ban-models'
 import { joiClientIdentifiers } from './client-ids'
@@ -544,6 +545,14 @@ export class UserApi {
         (await this.userIdManager.banUserIfNeeded(createdUser.user.id)))
     ) {
       throw new UserApiError(UserErrorCode.AccountBanned, 'This account has been banned')
+    }
+    if (createdUser.reused) {
+      // A repeated signup stands in for a login to the account the first one created, so it is
+      // held to the same rule: no session for an account that is being deleted.
+      const deletionCheck = await checkSessionAllowed(createdUser.user.id)
+      if (deletionCheck.kind !== 'allowed') {
+        throw sessionRefusedError(deletionCheck)
+      }
     }
     // A client can sign up while it still holds another account's session. The new account's
     // session replaces it, as logging in does, but only once the account exists so that a refused

@@ -5,7 +5,7 @@ import db from '../db'
 import {
   cancelPendingAccountDeletion,
   findPurgeableDeletedAccounts,
-  lockPendingAccountDeletion,
+  lockDuePendingAccountDeletion,
   scheduleAccountDeletion,
 } from './account-deletion-models'
 
@@ -85,13 +85,17 @@ test('canceling only removes deletions that have not been finalized', async () =
   expect(values).toEqual([USER_ID])
 })
 
-test('finalization locks only a deletion that is still pending', async () => {
+test('finalization locks only a pending deletion that is due', async () => {
+  const now = new Date('2026-12-23T00:00:00Z')
   query.mockResolvedValueOnce({ rows: [] })
 
-  expect(await lockPendingAccountDeletion(USER_ID, client)).toBeUndefined()
-  const text = normalized(query.mock.calls[0][0].text)
-  expect(text).toContain('finalized_at IS NULL')
-  expect(text).toMatch(/FOR UPDATE$/)
+  expect(await lockDuePendingAccountDeletion(USER_ID, now, client)).toBeUndefined()
+  const { text, values } = query.mock.calls[0][0]
+  const sql = normalized(text)
+  expect(sql).toContain('finalized_at IS NULL')
+  expect(sql).toMatch(/scheduled_for <= \$\d/)
+  expect(sql).toMatch(/FOR UPDATE$/)
+  expect(values).toEqual([USER_ID, now])
 })
 
 describe('users/account-deletion-models/findPurgeableDeletedAccounts', () => {

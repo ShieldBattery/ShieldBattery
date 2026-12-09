@@ -1,5 +1,5 @@
-import { USERNAME_MAXLENGTH } from '../../../common/constants'
-import { randomInt, randomItem } from '../../../common/random'
+import { USERNAME_MAXLENGTH } from '../constants'
+import { randomInt, randomItem } from '../random'
 
 const ADJECTIVES: ReadonlyArray<string> = [
   'Burrowed',
