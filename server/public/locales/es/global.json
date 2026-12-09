@@ -3666,6 +3666,12 @@
     }
   },
   "systemBar": {
+    "history": {
+      "back": "Atrás (Alt + ←)",
+      "backLabel": "Atrás",
+      "forward": "Adelante (Alt + →)",
+      "forwardLabel": "Adelante"
+    },
     "support": "Apoyar"
   },
   "twitch": {

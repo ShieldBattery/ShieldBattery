@@ -5,11 +5,12 @@ import { useIsAdmin } from '../admin/admin-permissions'
 import { AdminReportCounts } from '../admin/admin-report-counts'
 import { MaterialIcon } from '../icons/material/material-icon'
 import Lockup from '../logos/lockup-system-bar-24px.svg?react'
-import { IconButton } from '../material/button'
 import { Tooltip } from '../material/tooltip'
 import { push } from '../navigation/routing'
 import { labelLarge, labelMedium } from '../styles/typography'
+import { HistoryButtons } from './history-buttons'
 import { SupportButton } from './support-button'
+import { SystemBarIconButton } from './system-bar-icon-button'
 import { SystemBarRoot, useSystemBarHeight } from './system-bar-placeholder'
 import { SizeLeft, SizeRight, SizeTop, windowControlsWidth } from './window-controls'
 
@@ -29,13 +30,6 @@ const RightSide = styled.div`
 
   display: flex;
   align-items: center;
-`
-
-const StyledIconButton = styled(IconButton)`
-  width: 48px;
-  min-height: 24px;
-  padding: 0;
-  -webkit-app-region: no-drag;
 `
 
 const DevIndicator = styled.div`
@@ -94,6 +88,7 @@ export function SystemBar() {
       <LeftSide>
         <StyledLockup />
         <VersionText />
+        <HistoryButtons />
         {DEV_INDICATOR ? (
           // TODO(tec27): Find a place for this + admin that will show up on the web version too
           <Tooltip text='Go to dev pages' position='bottom' tabIndex={-1}>
@@ -102,7 +97,7 @@ export function SystemBar() {
         ) : null}
         {isAdmin ? (
           <Tooltip text='Admin' position='bottom' tabIndex={-1}>
-            <StyledIconButton
+            <SystemBarIconButton
               ariaLabel='Admin'
               icon={<MaterialIcon icon='admin_panel_settings' size={20} filled={false} />}
               onClick={onAdminClick}

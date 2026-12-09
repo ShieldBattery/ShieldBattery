@@ -3548,6 +3548,12 @@
     }
   },
   "systemBar": {
+    "history": {
+      "back": "后退（Alt + ←）",
+      "backLabel": "后退",
+      "forward": "前进（Alt + →）",
+      "forwardLabel": "前进"
+    },
     "support": "赞助"
   },
   "twitch": {

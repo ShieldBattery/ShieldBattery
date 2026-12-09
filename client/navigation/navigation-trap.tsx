@@ -1,4 +1,9 @@
+import { atom } from 'jotai'
 import React, { useContext, useEffect, useRef } from 'react'
+import { jotaiStore } from '../jotai-store'
+
+/** Whether a navigation trap is currently active. Readable outside of the trap's provider. */
+export const navigationTrapActiveAtom = atom(false)
 
 interface NavigationTrapContext {
   activateTrap(stateKey: string): void
@@ -84,6 +89,7 @@ export function NavigationTrapProvider({ children }: { children: React.ReactNode
           history.pushState(TRAP_STATE_KEY, '')
           history.pushState(stateKey, '')
           currentTrapRef.current = stateKey
+          jotaiStore.set(navigationTrapActiveAtom, true)
         },
         deactivateTrap: (stateKey: string) => {
           if (!IS_ELECTRON) {
@@ -94,6 +100,7 @@ export function NavigationTrapProvider({ children }: { children: React.ReactNode
           }
 
           currentTrapRef.current = undefined
+          jotaiStore.set(navigationTrapActiveAtom, false)
           history.back()
         },
       }}>
