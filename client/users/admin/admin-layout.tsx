@@ -11,6 +11,7 @@ import { LinkButton } from '../../material/link-button'
 import { Tooltip } from '../../material/tooltip'
 import { LoadingDotsArea } from '../../progress/dots'
 import { bodyLarge, labelSmall } from '../../styles/typography'
+import { AccountDeletionNotice } from './account-deletion-notice'
 import { AdminIpAddressesPage } from './ip-addresses-page'
 import { AdminLinkedAccountsPage } from './linked-accounts-page'
 import { AdminNameHistoryPage } from './name-history-page'
@@ -123,6 +124,7 @@ export function AdminUserPageLayout({ user }: AdminUserPageLayoutProps) {
   const canEditPermissions = !!selfPermissions?.editPermissions
   const canBanUsers = !!selfPermissions?.banUsers
   const canViewNotes = canBanUsers || !!selfPermissions?.manageGameReports
+  const canViewAccountDeletion = canViewNotes || canEditPermissions
 
   // Held here rather than in the notes page so the navigation can show the note count on any page
   const staffNotes = useStaffNotes(user.id, canViewNotes)
@@ -268,6 +270,7 @@ export function AdminUserPageLayout({ user }: AdminUserPageLayoutProps) {
         />
       </AdminNavigation>
       <AdminContent>
+        <AccountDeletionNotice userId={user.id} enabled={canViewAccountDeletion} />
         {/*
           Tab pages that load through a suspending query suspend here rather than at a boundary
           above this layout, so only the content area shows a loading state. The tab buttons stay

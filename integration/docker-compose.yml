@@ -37,6 +37,7 @@ services:
       - SB_SESSION_TTL=2592000
       - SB_DISABLE_THROTTLING=true
       - SB_ALLOW_UNSIGNED_SIGNUP=true
+      - SB_ALLOW_IMMEDIATE_ACCOUNT_DELETION=true
       - SB_MAILGUN_KEY=DEADBEEF
       - SB_MAILGUN_DOMAIN=mg.example.org
       - 'SB_MAILGUN_FROM=ShieldBattery <shieldbattery@example.org>'

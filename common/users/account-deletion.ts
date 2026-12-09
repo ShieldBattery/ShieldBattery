@@ -15,6 +15,23 @@ export interface RequestAccountDeletionResponse {
   scheduledFor: number
 }
 
+/** An account's deletion, as shown to staff. All times are in ms since the epoch. */
+export interface AccountDeletionJson {
+  /** When the owner asked for the account to be deleted. */
+  requestedAt: number
+  /** When the deletion is finalized, unless the owner cancels it first. */
+  scheduledFor: number
+  /** When the account was deleted. Unset while the deletion is still pending. */
+  finalizedAt?: number
+  /** When the account's name change history and IP records were removed. */
+  recordsPurgedAt?: number
+}
+
+export interface AdminGetAccountDeletionResponse {
+  /** Unset if the account has no scheduled or finished deletion. */
+  deletion?: AccountDeletionJson
+}
+
 /**
  * The data included alongside an `AccountPendingDeletion` error when logging in to an account that
  * is scheduled for deletion.

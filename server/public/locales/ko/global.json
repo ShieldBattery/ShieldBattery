@@ -3621,6 +3621,17 @@
       "joinLobby": "로비 참가: {{lobbyName}}"
     },
     "admin": {
+      "accountDeletion": {
+        "deleted": {
+          "body": "이 계정은 {{finalizedAt}}에 삭제되었습니다. 표시 이름, 이메일, 비밀번호가 다른 값으로 교체되었으며 아무도 이 계정에 로그인할 수 없습니다.",
+          "recordsPurged": "이름 변경 기록과 IP 기록은 {{recordsPurgedAt}}에 삭제되었습니다.",
+          "title": "삭제된 계정"
+        },
+        "pending": {
+          "body": "이 계정은 {{scheduledFor}}에 삭제될 예정입니다. 계정 소유자가 {{requestedAt}}에 삭제를 요청했습니다. 그 전에 소유자가 로그인하면 삭제가 취소됩니다.",
+          "title": "삭제 예약됨"
+        }
+      },
       "avatar": {
         "description": "이 사용자의 아바타를 영구적으로 삭제합니다. 이 작업은 되돌릴 수 없습니다.",
         "none": "이 사용자는 아바타를 설정하지 않았습니다.",

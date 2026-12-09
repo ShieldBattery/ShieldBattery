@@ -3621,6 +3621,17 @@
       "joinLobby": "加入房间：{{lobbyName}}"
     },
     "admin": {
+      "accountDeletion": {
+        "deleted": {
+          "body": "此账号已于 {{finalizedAt}} 被删除。其显示名、电子邮箱和密码已被替换，任何人都无法登录该账号。",
+          "recordsPurged": "其名称历史和 IP 记录已于 {{recordsPurgedAt}} 被删除。",
+          "title": "已删除的账号"
+        },
+        "pending": {
+          "body": "此账号计划于 {{scheduledFor}} 删除。账号所有者已于 {{requestedAt}} 申请删除。如果所有者在此之前登录，删除将被取消。",
+          "title": "已计划删除"
+        }
+      },
       "avatar": {
         "description": "永久删除此用户的头像。此操作无法撤销。",
         "none": "此用户未设置头像。",

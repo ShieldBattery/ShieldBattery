@@ -6,6 +6,7 @@ import {
   GetModerationActionsResponse,
 } from '../../common/moderation-actions'
 import { apiUrl, urlPath } from '../../common/urls'
+import { AdminGetAccountDeletionResponse } from '../../common/users/account-deletion'
 import { SbPermissions } from '../../common/users/permissions'
 import { SbUser } from '../../common/users/sb-user'
 import { SbUserId } from '../../common/users/sb-user-id'
@@ -530,6 +531,18 @@ export function adminLiftRestriction(
     dispatch({ type: '@users/loadUsers', payload: res.users })
 
     return res
+  })
+}
+
+export function adminGetAccountDeletion(
+  userId: SbUserId,
+  spec: RequestHandlingSpec<AdminGetAccountDeletionResponse>,
+): ThunkAction {
+  return abortableThunk(spec, async () => {
+    return await fetchJson<AdminGetAccountDeletionResponse>(
+      apiUrl`admin/account-deletions/${userId}`,
+      { signal: spec.signal },
+    )
   })
 }
 

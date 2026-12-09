@@ -3749,6 +3749,17 @@
       "joinLobby": "Unirse al lobby: {{lobbyName}}"
     },
     "admin": {
+      "accountDeletion": {
+        "deleted": {
+          "body": "Esta cuenta se eliminó el {{finalizedAt}}. Su nombre para mostrar, su correo electrónico y su contraseña fueron reemplazados, y nadie puede iniciar sesión en ella.",
+          "recordsPurged": "Su historial de nombres y sus registros de IP se eliminaron el {{recordsPurgedAt}}.",
+          "title": "Cuenta eliminada"
+        },
+        "pending": {
+          "body": "Esta cuenta está programada para eliminarse el {{scheduledFor}}. Su propietario solicitó la eliminación el {{requestedAt}}. Si el propietario inicia sesión antes de esa fecha, la eliminación se cancela.",
+          "title": "Eliminación programada"
+        }
+      },
       "avatar": {
         "description": "Elimina permanentemente el avatar de este usuario. No se puede deshacer.",
         "none": "Este usuario no tiene un avatar configurado.",

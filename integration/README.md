@@ -5,3 +5,5 @@ These will run automatically via GitHub actions. If you'd like to run them local
 
 The test app server runs in production mode without client release keys. Its Compose configuration
 sets `SB_ALLOW_UNSIGNED_SIGNUP=true` so setup and browser tests can create accounts.
+It also sets `SB_ALLOW_IMMEDIATE_ACCOUNT_DELETION=true`, which lets tests finalize an account's
+deletion right away instead of waiting out the grace period.

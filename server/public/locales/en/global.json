@@ -3685,6 +3685,17 @@
       "joinLobby": "Join lobby: {{lobbyName}}"
     },
     "admin": {
+      "accountDeletion": {
+        "deleted": {
+          "body": "This account was deleted on {{finalizedAt}}. Its display name, email and password were replaced, and nobody can log in to it.",
+          "recordsPurged": "Its name history and IP records were removed on {{recordsPurgedAt}}.",
+          "title": "Deleted account"
+        },
+        "pending": {
+          "body": "This account is scheduled for deletion on {{scheduledFor}}. Its owner requested the deletion on {{requestedAt}}. If the owner logs in before then, the deletion is canceled.",
+          "title": "Scheduled for deletion"
+        }
+      },
       "avatar": {
         "description": "Permanently remove this user's avatar. This can't be undone.",
         "none": "This user does not have an avatar set.",
