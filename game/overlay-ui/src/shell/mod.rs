@@ -1049,6 +1049,7 @@ impl Shell {
                 self.prefs.matchup_key(modifiers);
                 true
             }
+            Action::FollowSelection => self.observer.follow_selection(&mut self.intents),
             // The bar reports a measurement the game does not keep, so a game whose host has none
             // leaves the key alone rather than moving a preference nothing can act on.
             Action::ToggleMapControl if !self.observer.map_control_available() => false,
@@ -1134,7 +1135,8 @@ mod tests {
             0.0,
         );
         for action in Action::ALL {
-            if action == Action::CycleVision {
+            // Neither has anything to act on in this game: one vision, and nothing selected.
+            if matches!(action, Action::CycleVision | Action::FollowSelection) {
                 continue;
             }
             let chord = shell.hotkeys().chord_for(action).unwrap();
