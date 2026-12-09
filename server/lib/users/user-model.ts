@@ -626,9 +626,11 @@ export async function findUsersByNamePrefix(
 ): Promise<SbUser[]> {
   const { client, done } = await db()
   try {
+    // The match is written on `lower(name::text)` rather than the citext `name` so it can use
+    // `users_lower_name_prefix_index`; matching `name` directly scans every user.
     let query = sql`
       SELECT * FROM users
-      WHERE name LIKE ${escapeSearchString(prefix) + '%'}
+      WHERE lower(name::text) LIKE lower(${escapeSearchString(prefix) + '%'})
         AND NOT EXISTS (
           SELECT 1 FROM account_deletions ad
           WHERE ad.user_id = users.id AND ad.finalized_at IS NOT NULL

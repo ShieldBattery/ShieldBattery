@@ -121,6 +121,14 @@ test('finalizing a deletion removes the account from channels, friends, whispers
       ).conversations.map(c => c.target),
     ).toContain(leaver.id)
     expect((await searchUsers(stayer, leaver.name)).map(u => u.id)).toContain(leaver.id)
+    // The search matches the start of a name without regard to case
+    const partialName = leaver.name.slice(0, -1)
+    expect((await searchUsers(stayer, partialName.toUpperCase())).map(u => u.id)).toContain(
+      leaver.id,
+    )
+    expect((await searchUsers(stayer, partialName.toLowerCase())).map(u => u.id)).toContain(
+      leaver.id,
+    )
 
     // The stayer watches the channel in the app while the deletion happens
     const loginPage = new LoginPage(page)
