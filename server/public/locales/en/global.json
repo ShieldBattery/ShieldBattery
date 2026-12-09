@@ -1630,6 +1630,7 @@
       "daysLeft_one": "<number>{{count}}</number> day left",
       "daysLeft_other": "<number>{{count}}</number> days left",
       "finalStretch": "Final stretch",
+      "finalStretchBarTooltip": "The final two weeks of the season. The bonus pool stops growing in the last week.",
       "finalStretchTooltip": "Less than two weeks remain in this season.",
       "finalWeek": "Final week · Bonus pool frozen",
       "hoursLeft_one": "<number>{{count}}</number> hour left",

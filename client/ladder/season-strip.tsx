@@ -107,6 +107,39 @@ export function getBarSegments(startMs: number, endMs: number, nowMs: number): B
   return segments
 }
 
+export interface FinalStretchSpan {
+  /**
+   * Share of the bar's segment width (the track minus its gaps) that precedes the final stretch,
+   * from 0 to 1.
+   */
+  fraction: number
+  /** How many gaps between segments precede the final stretch. */
+  gapsBefore: number
+}
+
+/**
+ * Finds where the final stretch begins along the bar, matching how the segments are laid out: each
+ * is sized in proportion to its `weeks`, with a fixed gap between neighbors. If no segment reaches
+ * the final stretch, the result is a zero-width span at the bar's end.
+ */
+export function getFinalStretchSpan(segments: ReadonlyArray<BarSegment>): FinalStretchSpan {
+  const k = segments.findIndex(segment => segment.finalFrom < 1)
+  if (k < 0) {
+    return { fraction: 1, gapsBefore: Math.max(0, segments.length - 1) }
+  }
+
+  let totalWeeks = 0
+  let weeksBefore = 0
+  segments.forEach((segment, i) => {
+    totalWeeks += segment.weeks
+    if (i < k) {
+      weeksBefore += segment.weeks
+    }
+  })
+  weeksBefore += segments[k].finalFrom * segments[k].weeks
+  return { fraction: weeksBefore / totalWeeks, gapsBefore: k }
+}
+
 /**
  * Width of the strip below which the bar moves onto a row of its own under the season's name and
  * the time left. Above it, all three share one row.
@@ -170,9 +203,32 @@ const BarArea = styled.div`
   gap: 6px;
 `
 
+/** The space between the bar's segments. */
+const TRACK_GAP_PX = 3
+
+/** Positions the final stretch's hover zone against the bar. */
+const TrackArea = styled.div`
+  position: relative;
+`
+
 const Track = styled.div`
   display: flex;
-  gap: 3px;
+  gap: ${TRACK_GAP_PX}px;
+`
+
+// Spans the final stretch's part of the bar, taller than the bar so it's comfortable to hover. The
+// Tooltip's wrapper is what's placed, so it carries the positioning.
+const FinalStretchTooltip = styled(Tooltip)<{ $left: string }>`
+  position: absolute;
+  top: -4px;
+  right: 0;
+  bottom: -4px;
+  left: ${props => props.$left};
+`
+
+const FinalStretchZone = styled.div`
+  width: 100%;
+  height: 100%;
 `
 
 const Segment = styled.div<{ $current: boolean }>`
@@ -324,6 +380,8 @@ export function SeasonStrip({ name, startDate, endDate, className }: SeasonStrip
     nowMs,
   )
   const segments = getBarSegments(startDate, endDate, nowMs)
+  const finalSpan = getFinalStretchSpan(segments)
+  const finalStretchLeft = `calc((100% - ${(segments.length - 1) * TRACK_GAP_PX}px) * ${finalSpan.fraction} + ${finalSpan.gapsBefore * TRACK_GAP_PX}px)`
   const ending = phase !== SeasonPhase.Regular
   const exactEnd = longTimestampFormat.format(endDate)
 
@@ -398,17 +456,28 @@ export function SeasonStrip({ name, startDate, endDate, className }: SeasonStrip
           <WeekText>{weekText}</WeekText>
         </Info>
         <BarArea>
-          <Track
-            role='progressbar'
-            aria-label={name}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(progress * 100)}
-            aria-valuetext={weekText}>
-            {segments.map((segment, i) => (
-              <BarSegmentView key={i} segment={segment} />
-            ))}
-          </Track>
+          <TrackArea>
+            <Track
+              role='progressbar'
+              aria-label={name}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(progress * 100)}
+              aria-valuetext={weekText}>
+              {segments.map((segment, i) => (
+                <BarSegmentView key={i} segment={segment} />
+              ))}
+            </Track>
+            <FinalStretchTooltip
+              text={t(
+                'ladder.seasonStrip.finalStretchBarTooltip',
+                'The final two weeks of the season. The bonus pool stops growing in the last week.',
+              )}
+              position='top'
+              $left={finalStretchLeft}>
+              <FinalStretchZone />
+            </FinalStretchTooltip>
+          </TrackArea>
           <BarLabels>
             <DateLabel>{shortMonthDayFormat.format(startDate)}</DateLabel>
             {phaseLabel ?? <LabelSpacer />}

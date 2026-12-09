@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 import { MATCHMAKING_BONUS_FREEZE_PERIOD_MS } from '../../common/matchmaking'
 import {
   getBarSegments,
+  getFinalStretchSpan,
   getSeasonProgress,
   MAX_WEEK_SEGMENTS,
   SEASON_FINAL_STRETCH_MS,
@@ -65,5 +66,25 @@ describe('client/ladder/season-strip/getSeasonProgress', () => {
     const segments = getBarSegments(START, end, START)
     expect(segments).toHaveLength(1)
     expect(segments[0].finalFrom).toBeCloseTo(1 - 2 / (MAX_WEEK_SEGMENTS + 1))
+  })
+
+  test('finds where the final stretch starts along a multi-week bar', () => {
+    const end = START + 10 * WEEK_MS + 3 * DAY_MS
+    const span = getFinalStretchSpan(getBarSegments(START, end, START))
+    expect(span.gapsBefore).toBe(8)
+    expect(span.fraction).toBeCloseTo((8 + 3 / 7) / (10 + 3 / 7))
+  })
+
+  test('finds where the final stretch starts along a single-segment bar', () => {
+    const end = START + (MAX_WEEK_SEGMENTS + 1) * WEEK_MS
+    const span = getFinalStretchSpan(getBarSegments(START, end, START))
+    expect(span.gapsBefore).toBe(0)
+    expect(span.fraction).toBeCloseTo(1 - 2 / (MAX_WEEK_SEGMENTS + 1))
+  })
+
+  test('starts the final stretch at the beginning of a season shorter than it', () => {
+    const end = START + 10 * DAY_MS
+    const span = getFinalStretchSpan(getBarSegments(START, end, START))
+    expect(span).toEqual({ fraction: 0, gapsBefore: 0 })
   })
 })
