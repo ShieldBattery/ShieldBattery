@@ -15,6 +15,7 @@ import { OutlinedButton, TextButton } from '../material/button'
 import { LinkButton } from '../material/link-button'
 import { elevationPlus1 } from '../material/shadows'
 import { Tooltip } from '../material/tooltip'
+import { NewsDraftsFeed } from '../news/news-drafts-feed'
 import { NewsFeed } from '../news/news-feed'
 import { localizeUrgentMessage } from '../news/urgent-message'
 import { LoadingDotsArea } from '../progress/dots'
@@ -178,6 +179,7 @@ export function Home() {
           <GridLayout>
             <LeftSection>
               <UrgentMessageView urgentMessage={homeData?.urgentMessage ?? undefined} />
+              <NewsDraftsFeed />
               <NewsFeed query={homeData} hasError={!!homeError} />
             </LeftSection>
             <RightSection>

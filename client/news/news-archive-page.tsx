@@ -3,12 +3,14 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { useQuery } from 'urql'
-import { graphql } from '../gql'
+import { useSelfPermissions } from '../auth/auth-utils'
+import { graphql, useFragment } from '../gql'
 import { useFormat } from '../i18n/locale-formats'
 import { OutlinedButton, useButtonState } from '../material/button'
 import { LinkButton } from '../material/link-button'
 import { Ripple } from '../material/ripple'
 import { LoadingDotsArea } from '../progress/dots'
+import { useNow } from '../react/date-hooks'
 import { CenteredContentContainer } from '../styles/centered-container'
 import { ContainerLevel, containerStyles } from '../styles/colors'
 import {
@@ -19,34 +21,52 @@ import {
   titleSmall,
 } from '../styles/typography'
 import { newsDateFormat } from './news-image'
+import { getPostStatus, PostStatus } from './news-post-status'
+import { NewsPostStatusLabel } from './news-post-status-label'
 import { useLocalizedNewsPost } from './news-post-translations'
 import { urlForNewsPost } from './news-url'
 
-const NewsArchiveQuery = graphql(/* GraphQL */ `
-  query NewsArchive($first: Int, $after: String) {
-    newsPosts(first: $first, after: $after) {
-      edges {
-        node {
-          id
+const NewsArchive_PostsFragment = graphql(/* GraphQL */ `
+  fragment NewsArchive_PostsFragment on NewsPostConnection {
+    edges {
+      node {
+        id
+        title
+        summary
+        translations {
+          language
           title
           summary
-          translations {
-            language
-            title
-            summary
-          }
-          publishedAt
         }
+        publishedAt
       }
-      pageInfo {
-        hasNextPage
-        endCursor
-      }
+    }
+    pageInfo {
+      hasNextPage
+      endCursor
     }
   }
 `)
 
-type NewsArchivePost = ResultOf<typeof NewsArchiveQuery>['newsPosts']['edges'][number]['node']
+const NewsArchiveQuery = graphql(/* GraphQL */ `
+  query NewsArchive($first: Int, $after: String) {
+    newsPosts(first: $first, after: $after) {
+      ...NewsArchive_PostsFragment
+    }
+  }
+`)
+
+// The server rejects `includeUnpublished` for viewers who can't manage news, so only viewers who
+// can get this document.
+const NewsArchiveWithUnpublishedQuery = graphql(/* GraphQL */ `
+  query NewsArchiveWithUnpublished($first: Int, $after: String) {
+    newsPosts(includeUnpublished: true, first: $first, after: $after) {
+      ...NewsArchive_PostsFragment
+    }
+  }
+`)
+
+type NewsArchivePost = ResultOf<typeof NewsArchive_PostsFragment>['edges'][number]['node']
 
 const PAGE_SIZE = 20
 
@@ -97,6 +117,12 @@ const EntryDate = styled.div`
   color: var(--theme-on-surface-variant);
 `
 
+const EntryStatusRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+`
+
 const EntryTitle = styled.div`
   ${titleMedium};
 `
@@ -111,6 +137,8 @@ export function NewsArchivePage() {
   // One `after` cursor per loaded page (the first page has none). We page with cursors rather than
   // growing `first`, because the server clamps `first` to 100.
   const [pageCursors, setPageCursors] = useState<Array<string | null>>([null])
+  const includeUnpublished = !!useSelfPermissions()?.manageNews
+  const now = useNow(60_000)
 
   return (
     <Root>
@@ -120,6 +148,8 @@ export function NewsArchivePage() {
           <NewsArchiveChunk
             key={cursor ?? 'first'}
             after={cursor}
+            includeUnpublished={includeUnpublished}
+            now={now}
             isLastPage={i === pageCursors.length - 1}
             onLoadMore={endCursor => setPageCursors(prev => [...prev, endCursor])}
           />
@@ -131,27 +161,38 @@ export function NewsArchivePage() {
 
 function NewsArchiveChunk({
   after,
+  includeUnpublished,
+  now,
   isLastPage,
   onLoadMore,
 }: {
   after: string | null
+  includeUnpublished: boolean
+  now: number
   isLastPage: boolean
   onLoadMore: (endCursor: string) => void
 }) {
   const { t } = useTranslation()
   const [{ data, fetching, error }] = useQuery({
-    query: NewsArchiveQuery,
+    query: includeUnpublished ? NewsArchiveWithUnpublishedQuery : NewsArchiveQuery,
     variables: { first: PAGE_SIZE, after: after ?? undefined },
     requestPolicy: 'cache-and-network',
   })
 
-  const posts = data?.newsPosts.edges.map(e => e.node) ?? []
-  const pageInfo = data?.newsPosts.pageInfo
+  const connection = useFragment(NewsArchive_PostsFragment, data?.newsPosts)
+  const posts = connection?.edges.map(e => e.node) ?? []
+  const pageInfo = connection?.pageInfo
 
   return (
     <>
       {posts.map(post => (
-        <NewsArchiveEntry key={post.id} post={post} />
+        <NewsArchiveEntry
+          key={post.id}
+          post={post}
+          // A published post is only ever classified by the server: judging it against the local
+          // clock would label it as scheduled for a viewer whose clock runs behind.
+          unpublishedStatus={includeUnpublished ? getPostStatus(post.publishedAt, now) : undefined}
+        />
       ))}
       {fetching && !data ? <LoadingDotsArea /> : null}
       {error ? (
@@ -169,16 +210,31 @@ function NewsArchiveChunk({
   )
 }
 
-function NewsArchiveEntry({ post }: { post: NewsArchivePost }) {
+function NewsArchiveEntry({
+  post,
+  unpublishedStatus,
+}: {
+  post: NewsArchivePost
+  unpublishedStatus?: PostStatus
+}) {
   const [buttonProps, rippleRef] = useButtonState({})
   const newsDateFormatter = useFormat(newsDateFormat)
   const { title, summary } = useLocalizedNewsPost(post)
 
   return (
     <EntryRoot {...buttonProps} href={urlForNewsPost(post.id, post.title)}>
-      <EntryDate>
-        {post.publishedAt ? newsDateFormatter.format(new Date(post.publishedAt)) : ''}
-      </EntryDate>
+      {!unpublishedStatus || unpublishedStatus.kind === 'published' ? (
+        <EntryDate>
+          {post.publishedAt ? newsDateFormatter.format(new Date(post.publishedAt)) : ''}
+        </EntryDate>
+      ) : (
+        <EntryStatusRow>
+          <NewsPostStatusLabel status={unpublishedStatus} />
+          {unpublishedStatus.kind === 'scheduled' ? (
+            <EntryDate>{newsDateFormatter.format(unpublishedStatus.date)}</EntryDate>
+          ) : null}
+        </EntryStatusRow>
+      )}
       <EntryTitle>{title}</EntryTitle>
       <EntrySummary>{summary}</EntrySummary>
       <Ripple ref={rippleRef} />

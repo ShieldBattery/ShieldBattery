@@ -12,11 +12,12 @@ import { push, replace } from '../navigation/routing'
 import { LoadingDotsArea } from '../progress/dots'
 import { useNow } from '../react/date-hooks'
 import { CenteredContentContainer } from '../styles/centered-container'
-import { bodyLarge, headlineLarge, headlineSmall, labelMedium } from '../styles/typography'
+import { bodyLarge, headlineLarge, headlineSmall } from '../styles/typography'
 import { newsDateFormat, NewsImage } from './news-image'
 import { NewsMarkdown } from './news-markdown'
 import { NewsPostAdminMenu } from './news-post-admin-menu'
 import { getPostStatus } from './news-post-status'
+import { DraftLabel } from './news-post-status-label'
 import { useLocalizedNewsPost } from './news-post-translations'
 import { fromRouteNewsPostId, RouteNewsPostId, urlForNewsPost } from './news-url'
 
@@ -131,15 +132,6 @@ const TitleActions = styled.div`
   display: flex;
   align-items: center;
   gap: 8px;
-`
-
-const DraftLabel = styled.div`
-  ${labelMedium};
-  padding: 2px 12px;
-
-  border: 1px solid var(--theme-amber);
-  border-radius: 12px;
-  color: var(--theme-amber);
 `
 
 const PostDate = styled.div`

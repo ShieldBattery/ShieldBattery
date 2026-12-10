@@ -2732,8 +2732,10 @@
     "deleteDialogBody": "Esta noticia se eliminará permanentemente. Esto no se puede deshacer.",
     "deleteDialogTitle": "¿Eliminar \"{{title}}\"?",
     "draft": "Borrador",
+    "draftsAndScheduledTitle": "Borradores y programadas",
     "manageNews": "Gestionar noticias",
     "postDeleted": "Noticia eliminada",
+    "scheduled": "Programada",
     "seeAll": "Ver todas las noticias",
     "unavailable": "Las noticias no están disponibles en este momento."
   },

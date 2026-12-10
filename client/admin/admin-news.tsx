@@ -639,6 +639,14 @@ function NewsPostRow({
           originY='top'>
           <MenuList>
             <MenuItem
+              icon={<MaterialIcon icon='open_in_new' />}
+              text={t('admin.news.viewPost', 'View post')}
+              onClick={() => {
+                closeMenu()
+                push(urlForNewsPost(post.id, post.title))
+              }}
+            />
+            <MenuItem
               icon={<MaterialIcon icon='edit' />}
               text={t('admin.news.action.edit', 'Edit')}
               onClick={() => {
