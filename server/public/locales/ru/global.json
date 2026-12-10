@@ -1363,6 +1363,7 @@
     "buttonWatchReplayFrom": "Смотреть с {{time}}",
     "buttonWatchReplayLoading": "Загрузка…",
     "chatTranscript": {
+      "appOnly": "Лог чата доступен только в приложении ShieldBattery.",
       "copy": "Скопировать лог",
       "draftTitle": "Выбор рас",
       "dropped": "<0>{{name}}</0>: обрыв соединения",
@@ -1373,7 +1374,9 @@
       "left": "<0>{{name}}</0>: выход из игры",
       "leftText": "{{name}}: выход из игры",
       "loadError": "Не удалось загрузить лог чата.",
+      "loading": "Загрузка лога чата…",
       "noReplays": "Для этой игры не загружено ни одного реплея.",
+      "reportedAt": "Жалоба подана на {{time}}",
       "scopeAll": "(ВСЕМ)",
       "scopeTeam": "(КОМАНДЕ)",
       "scopeUnknown": "(?)",

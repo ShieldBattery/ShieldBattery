@@ -1318,6 +1318,7 @@
     "buttonWatchReplayFrom": "从 {{time}} 开始观看",
     "buttonWatchReplayLoading": "加载中…",
     "chatTranscript": {
+      "appOnly": "聊天记录只能在 ShieldBattery 客户端中查看。",
       "copy": "复制记录",
       "draftTitle": "种族选择",
       "dropped": "<0>{{name}}</0> 已掉线",
@@ -1328,7 +1329,9 @@
       "left": "<0>{{name}}</0> 离开了游戏",
       "leftText": "{{name}} 离开了游戏",
       "loadError": "无法加载聊天记录。",
+      "loading": "正在加载聊天记录…",
       "noReplays": "此游戏没有上传任何录像。",
+      "reportedAt": "于 {{time}} 举报",
       "scopeAll": "（全体）",
       "scopeTeam": "（队伍）",
       "scopeUnknown": "（？）",

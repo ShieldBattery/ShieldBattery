@@ -137,6 +137,13 @@ export type NewsPostUpdates = {
   translations?: Array<NewsPostTranslationInput> | null | undefined
 }
 
+export enum ReconciledResult {
+  Draw = 'DRAW',
+  Loss = 'LOSS',
+  Unknown = 'UNKNOWN',
+  Win = 'WIN',
+}
+
 export type ReportGameInput = {
   details?: string | null | undefined
   gameId: string
@@ -586,21 +593,45 @@ export type AdminGameReportQuery = {
     resolver: { id: Types.SbUserId } | null
     game: {
       id: string
+      startTime: string
+      gameLength: number | null
+      results: Array<{ id: Types.SbUserId; result: { result: ReconciledResult } }> | null
+      map: { id: Types.SbMapId; name: string }
       config:
         | {
             __typename: 'GameConfigDataLobby'
+            gameType: Types.GameType
             teams: Array<
               Array<{ isComputer: boolean; user: { id: Types.SbUserId; name: string } | null }>
             >
           }
         | {
             __typename: 'GameConfigDataMatchmaking'
+            gameType: Types.GameType
+            gameSourceExtra:
+              | { matchmakingType: Types.MatchmakingType }
+              | { matchmakingType: Types.MatchmakingType }
+              | { matchmakingType: Types.MatchmakingType }
+              | { matchmakingType: Types.MatchmakingType }
+              | { matchmakingType: Types.MatchmakingType }
+              | { matchmakingType: Types.MatchmakingType }
+              | { matchmakingType: Types.MatchmakingType }
+              | { matchmakingType: Types.MatchmakingType }
+              | { matchmakingType: Types.MatchmakingType }
             teams: Array<
               Array<{ isComputer: boolean; user: { id: Types.SbUserId; name: string } | null }>
             >
           }
     } | null
     replay: { replayFileId: string; hash: string; url: string } | null
+    replays: Array<{
+      replayFileId: string
+      hash: string
+      url: string
+      uploadedByUserId: Types.SbUserId
+      frames: number | null
+    }>
+    draftMessages: Array<{ id: string; userId: Types.SbUserId; sentAt: string; text: string }>
     reporterStats: {
       total: number
       actioned: number
@@ -3594,6 +3625,39 @@ export const AdminGameReportDocument = {
                     kind: 'SelectionSet',
                     selections: [
                       { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'startTime' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'gameLength' } },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'results' },
+                        selectionSet: {
+                          kind: 'SelectionSet',
+                          selections: [
+                            { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                            {
+                              kind: 'Field',
+                              name: { kind: 'Name', value: 'result' },
+                              selectionSet: {
+                                kind: 'SelectionSet',
+                                selections: [
+                                  { kind: 'Field', name: { kind: 'Name', value: 'result' } },
+                                ],
+                              },
+                            },
+                          ],
+                        },
+                      },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'map' },
+                        selectionSet: {
+                          kind: 'SelectionSet',
+                          selections: [
+                            { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                            { kind: 'Field', name: { kind: 'Name', value: 'name' } },
+                          ],
+                        },
+                      },
                       {
                         kind: 'Field',
                         name: { kind: 'Name', value: 'config' },
@@ -3610,6 +3674,7 @@ export const AdminGameReportDocument = {
                               selectionSet: {
                                 kind: 'SelectionSet',
                                 selections: [
+                                  { kind: 'Field', name: { kind: 'Name', value: 'gameType' } },
                                   {
                                     kind: 'Field',
                                     name: { kind: 'Name', value: 'teams' },
@@ -3652,6 +3717,20 @@ export const AdminGameReportDocument = {
                               selectionSet: {
                                 kind: 'SelectionSet',
                                 selections: [
+                                  { kind: 'Field', name: { kind: 'Name', value: 'gameType' } },
+                                  {
+                                    kind: 'Field',
+                                    name: { kind: 'Name', value: 'gameSourceExtra' },
+                                    selectionSet: {
+                                      kind: 'SelectionSet',
+                                      selections: [
+                                        {
+                                          kind: 'Field',
+                                          name: { kind: 'Name', value: 'matchmakingType' },
+                                        },
+                                      ],
+                                    },
+                                  },
                                   {
                                     kind: 'Field',
                                     name: { kind: 'Name', value: 'teams' },
@@ -3700,6 +3779,33 @@ export const AdminGameReportDocument = {
                       { kind: 'Field', name: { kind: 'Name', value: 'replayFileId' } },
                       { kind: 'Field', name: { kind: 'Name', value: 'hash' } },
                       { kind: 'Field', name: { kind: 'Name', value: 'url' } },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'replays' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'replayFileId' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'hash' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'url' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'uploadedByUserId' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'frames' } },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'draftMessages' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'userId' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'sentAt' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'text' } },
                     ],
                   },
                 },

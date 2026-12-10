@@ -99,6 +99,7 @@ import {
   unsubscribeFromGame,
   viewGame,
 } from './action-creators'
+import { getChatSides } from './chat-transcript'
 import { ChatTranscriptSection } from './chat-transcript-display'
 import { CommendIcon } from './commend-icon'
 import { commendBlockedText, GameFeedbackState, useGameRecordFeedback } from './game-feedback'
@@ -1089,7 +1090,7 @@ function SummaryPage({
       {IS_ELECTRON && hasDebugPermission && debugInfo ? (
         <ChatTranscriptSection
           key={gameId}
-          config={game.config}
+          sides={getChatSides(game.config)}
           replays={debugInfo.replays ?? []}
           draftMessages={debugInfo.draftMessages ?? []}
           gameStartTime={game.startTime}

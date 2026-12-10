@@ -1318,6 +1318,7 @@
     "buttonWatchReplayFrom": "{{time}}부터 보기",
     "buttonWatchReplayLoading": "로딩 중…",
     "chatTranscript": {
+      "appOnly": "채팅 기록은 ShieldBattery 앱에서만 볼 수 있습니다.",
       "copy": "기록 복사",
       "draftTitle": "종족 선택",
       "dropped": "<0>{{name}}</0>님의 연결이 끊겼습니다",
@@ -1328,7 +1329,9 @@
       "left": "<0>{{name}}</0>님이 게임을 나갔습니다",
       "leftText": "{{name}}님이 게임을 나갔습니다",
       "loadError": "채팅 기록을 불러오지 못했습니다.",
+      "loading": "채팅 기록을 불러오는 중…",
       "noReplays": "이 게임에 업로드된 리플레이가 없습니다.",
+      "reportedAt": "{{time}}에 신고됨",
       "scopeAll": "(전체)",
       "scopeTeam": "(팀)",
       "scopeUnknown": "(?)",
