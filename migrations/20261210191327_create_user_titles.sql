@@ -1,3 +1,7 @@
+-- Fail instead of waiting for a long time behind another transaction's lock on `users`: while this
+-- waits, every other query on the table waits behind it.
+SET LOCAL lock_timeout = '3s';
+
 -- Titles a user holds (see `TITLES` in common/titles.ts, whose ids are stored in `title_id`). A row
 -- is written once, when the title is earned or granted. Revoking a title keeps its row and sets
 -- `revoked_at`, so a revoked title isn't simply earned again the next time the user's progress is
@@ -22,16 +26,12 @@ CREATE TABLE user_titles (
 --
 -- This takes an exclusive lock on `users` until the migration commits, which blocks every query
 -- that reads the table. Keep this migration to schema changes that finish immediately: anything
--- that reads or writes existing rows belongs in the server (see `history_version` below).
+-- that reads or writes existing rows belongs in the server (see `history_version` below). `users`
+-- is also the only existing table this migration may lock, since waiting for a lock on another one
+-- would keep `users` blocked for as long as the wait lasts.
 ALTER TABLE users
   ADD COLUMN title text,
   ADD CONSTRAINT users_title_fkey FOREIGN KEY (id, title) REFERENCES user_titles (user_id, title_id);
-
--- How long the player was credited with being in the game, in milliseconds of game time, as worked
--- out when the game's results were applied to them. NULL for results applied before this was
--- recorded. It's kept because the evidence it was worked out from isn't all stored, and can change
--- afterwards (a relay report can arrive late), so it couldn't be worked out the same way again.
-ALTER TABLE games_users ADD COLUMN played_ms integer;
 
 -- Running per-user measurements that titles are earned from. `metrics` maps a metric's name (see
 -- `PROGRESS_METRICS` in common/progress.ts) to its value, and a metric that isn't present is 0, so
@@ -41,20 +41,37 @@ CREATE TABLE user_progress (
   metrics jsonb NOT NULL DEFAULT '{}'
 );
 
--- What the server has brought every user's progress and titles up to date with. It compares these
--- with its own values after it starts, and does the work again when they differ.
+-- What the server has brought every user's progress and titles up to date with, and how far it has
+-- got with work of that kind that is still going on. It compares these with its own values after it
+-- starts, and does what is still owed.
 CREATE TABLE title_progress_state (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
   -- The version up to which every user's progress has been derived from the history the database
   -- keeps (games, ratings, chat messages and so on). Each metric is derived starting from some
   -- version, and the server derives the ones that are newer than this. 0 means nothing has been
   -- derived, which is how progress from before metrics were recorded gets filled in.
+  --
+  -- A server build without titles records no progress and leaves this row alone. After one has
+  -- been running, set this to 0 before a build with titles starts again, or what happened in
+  -- between is never counted.
   history_version integer NOT NULL DEFAULT 0,
-  -- A hash of what every user's progress was last checked against in full (the title catalog and
-  -- the history version), or NULL if that has never happened. A title added to the catalog reaches
-  -- the users who already qualify for it through this check.
-  catalog_check_hash text,
-  swept_at timestamptz
+  -- A derivation from history that hasn't finished: the version it is bringing every user up to,
+  -- and the highest user ID it has finished (NULL before the first batch of users). Both are NULL
+  -- when none is going on. The user ID is stored in the same transaction as each batch's progress,
+  -- so a derivation that is interrupted goes on after the last batch that was stored, and no user
+  -- is derived twice.
+  deriving_version integer,
+  derived_through_user_id integer,
+  -- Whether progress has been derived from history since every user was last checked against the
+  -- title catalog. Set when a derivation starts and cleared when a check finishes, so the titles
+  -- derived progress earns are unlocked however the work in between was interrupted.
+  catalog_check_pending boolean NOT NULL DEFAULT false,
+  -- The hash of the title catalog that every user's progress was last checked against in full, or
+  -- NULL if that has never happened. A title added to the catalog reaches the users who already
+  -- qualify for it through this check.
+  catalog_hash text,
+  catalog_checked_at timestamptz,
+  CHECK (deriving_version IS NOT NULL OR derived_through_user_id IS NULL)
 );
 
 INSERT INTO title_progress_state DEFAULT VALUES;

@@ -149,6 +149,25 @@ sudo docker cp uploaded_files/ shieldbattery_app_server_1:/home/node/shieldbatte
 The backed up content will now be present in the correct volume, and can be deleted from the
 location you uploaded it to.
 
+## Rolling back to an older server build
+
+### Builds from before player titles
+
+A server build from before player titles existed records no progress toward titles, and doesn't know
+that it should say so. If one has been running on a database that a build with titles has used, run
+this before starting a build with titles again:
+
+```sql
+UPDATE title_progress_state SET history_version = 0;
+```
+
+The server then works out every user's progress from the database's history again shortly after it
+starts, which counts what happened while the older build was running. Without it, the games played
+and messages sent in between never count toward titles. Chat messages in channels that have been
+deleted since are no longer in the history, so they stop counting.
+
+Rolling back to an older build that does have titles needs no manual step.
+
 ## Further improvements
 
 ### Better startup control

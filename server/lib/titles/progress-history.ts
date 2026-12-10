@@ -27,11 +27,34 @@ import {
 } from './game-progress'
 import { lockUserProgress, replaceUserProgress } from './progress-models'
 
+/** A part of the history the database keeps that some progress metrics are derived from. */
+export type HistorySource =
+  /** Lifetime win/loss records by race (`user_stats`). */
+  | 'lifetimeRecords'
+  /** Every game a player finished, with how long they were in it. */
+  | 'playedGames'
+  /** Rated wins per matchmaking mode, over every season. */
+  | 'ratedWins'
+  /** Every rating change, with its game. */
+  | 'ratingChanges'
+  /** The matchmaking seasons a player has a rating in. */
+  | 'seasonsPlayed'
+  /** Wins that counted in a league. */
+  | 'leagueWins'
+  /** Text messages sent in chat channels. */
+  | 'chatMessages'
+
+/** How a metric is derived from history: in which history version, and from which source. */
+export type MetricHistoryMap = Readonly<
+  Record<ProgressMetric, { version: number; source: HistorySource } | undefined>
+>
+
 /**
- * The history version in which each progress metric is derived from the history the database keeps
- * (`undefined` for a metric history can't produce). The database stores the version it has been
- * brought up to, and a server derives the metrics whose version is newer than that, once, for every
- * user. From then on a metric's stored value is maintained by recording alone.
+ * How each progress metric is derived from the history the database keeps: the history version it
+ * is derived in, and the source that produces it (`undefined` for a metric history can't produce).
+ * The database stores the version it has been brought up to, and a server derives the metrics
+ * whose version is newer than that, once, for every user. From then on a metric's stored value is
+ * maintained by recording alone.
  *
  * History only gives a metric its starting value because it isn't a complete record of what
  * recording counted: chat messages are deleted along with their channel, and how long a player was
@@ -40,44 +63,60 @@ import { lockUserProgress, replaceUserProgress } from './progress-models'
  * counted) and leaves a `max` metric at the larger of the stored and derived values.
  *
  * - To start deriving a metric (a new one, or one that wasn't derived before), give it a version
- *   one higher than the highest in use, and make `deriveProgressBatchFromHistory` produce it. A
- *   metric with a version that isn't produced there would have its stored value set to 0.
+ *   one higher than the highest in use, and name the source whose reader (`HISTORY_READERS`)
+ *   produces it. Only the sources of the metrics being derived are read, so a metric whose source
+ *   doesn't produce it would have its stored value set to 0.
  * - To derive a metric again because how it's derived changed, do the same. Check what that takes
  *   away first: everything the metric's history no longer holds.
  */
-export const METRIC_HISTORY_VERSIONS = {
-  gamesPlayed: 1,
-  msPlayed: 1,
-  umsGames: 1,
-  ffaWins: 1,
-  raceWinsP: 1,
-  raceWinsT: 1,
-  raceWinsZ: 1,
-  raceWinsR: 1,
-  rankedWins1v1: 1,
-  rankedWins2v2: 1,
-  rankedWinsBgh: 1,
-  rankedQuickWins: 1,
-  rankedLongWins: 1,
-  rankedMirrorWins: 1,
-  rankedSeasons: 1,
-  peakDivision: 1,
-  leagueWins: 1,
-  chatMessages: 1,
-} as const satisfies Record<ProgressMetric, number | undefined>
+export const METRIC_HISTORY = {
+  gamesPlayed: { version: 1, source: 'lifetimeRecords' },
+  msPlayed: { version: 1, source: 'playedGames' },
+  umsGames: { version: 1, source: 'playedGames' },
+  ffaWins: { version: 1, source: 'playedGames' },
+  raceWinsP: { version: 1, source: 'lifetimeRecords' },
+  raceWinsT: { version: 1, source: 'lifetimeRecords' },
+  raceWinsZ: { version: 1, source: 'lifetimeRecords' },
+  raceWinsR: { version: 1, source: 'lifetimeRecords' },
+  rankedWins1v1: { version: 1, source: 'ratedWins' },
+  rankedWins2v2: { version: 1, source: 'ratedWins' },
+  rankedWinsBgh: { version: 1, source: 'ratedWins' },
+  rankedQuickWins: { version: 1, source: 'ratingChanges' },
+  rankedLongWins: { version: 1, source: 'ratingChanges' },
+  rankedMirrorWins: { version: 1, source: 'ratingChanges' },
+  rankedSeasons: { version: 1, source: 'seasonsPlayed' },
+  peakDivision: { version: 1, source: 'ratingChanges' },
+  leagueWins: { version: 1, source: 'leagueWins' },
+  chatMessages: { version: 1, source: 'chatMessages' },
+} as const satisfies MetricHistoryMap
 
 /**
  * Returns the metrics that a database brought up to `storedVersion` hasn't had derived from history
- * yet, out of `versions`.
+ * yet, out of `history`.
  */
 export function getMetricsToDerive(
   storedVersion: number,
-  versions: Readonly<Record<ProgressMetric, number | undefined>> = METRIC_HISTORY_VERSIONS,
+  history: MetricHistoryMap = METRIC_HISTORY,
 ): ProgressMetric[] {
-  return (Object.keys(versions) as ProgressMetric[]).filter(metric => {
-    const version = versions[metric]
+  return (Object.keys(history) as ProgressMetric[]).filter(metric => {
+    const version = history[metric]?.version
     return version !== undefined && version > storedVersion
   })
+}
+
+/** Returns the sources that have to be read to derive `metrics`, out of `history`. */
+export function getHistorySources(
+  metrics: ReadonlyArray<ProgressMetric>,
+  history: MetricHistoryMap = METRIC_HISTORY,
+): Set<HistorySource> {
+  const sources = new Set<HistorySource>()
+  for (const metric of metrics) {
+    const source = history[metric]?.source
+    if (source !== undefined) {
+      sources.add(source)
+    }
+  }
+  return sources
 }
 
 /**
@@ -86,7 +125,7 @@ export function getMetricsToDerive(
  */
 export const PROGRESS_HISTORY_VERSION = Math.max(
   0,
-  ...Object.values<number | undefined>(METRIC_HISTORY_VERSIONS).filter(v => v !== undefined),
+  ...Object.values<MetricHistoryMap[ProgressMetric]>(METRIC_HISTORY).map(h => h?.version ?? 0),
 )
 
 /** How many rows of a per-game source are read per statement. */
@@ -279,11 +318,87 @@ async function forEachPage<T>(
   }
 }
 
+/** The users one transaction derives progress for, and what reading their history needs. */
+interface HistoryBatch {
+  /** The batch is every user with an ID in (`afterUserId`, `lastUserId`]. */
+  afterUserId: SbUserId | undefined
+  lastUserId: SbUserId
+  /** Every user in the batch, in ascending order. */
+  userIds: ReadonlyArray<SbUserId>
+  chatMessages: ReadonlyMap<SbUserId, number>
+  getSeasonForDate: SeasonLookup
+}
+
 /**
- * Derives `metrics` from history for a batch of users and stores them (see
- * `METRIC_HISTORY_VERSIONS`). The batch is every user with an ID in (`afterUserId`, `userIds`'s
- * last], which `userIds` must list in ascending order. Must be called in a transaction (at the
- * default READ COMMITTED isolation level).
+ * Reads each source of history for a batch of users, adding the progress it gives them to `into`. A
+ * reader must produce every metric that names its source in `METRIC_HISTORY`.
+ */
+const HISTORY_READERS: Readonly<
+  Record<
+    HistorySource,
+    (client: DbClient, batch: Readonly<HistoryBatch>, into: ProgressObservations) => Promise<void>
+  >
+> = {
+  lifetimeRecords: async (client, { afterUserId, lastUserId }, into) => {
+    for (const record of await getLifetimeRaceRecordsInUserRange(client, afterUserId, lastUserId)) {
+      into.add(record.userId, getLifetimeRecordProgress(record))
+    }
+  },
+  playedGames: async (client, { afterUserId, lastUserId }, into) => {
+    await forEachPage<PlayedGameHistoryRow>(
+      after =>
+        getPlayedGameHistoryPage(client, {
+          afterUserId,
+          lastUserId,
+          after,
+          limit: HISTORY_PAGE_SIZE,
+        }),
+      rows => addPlayedGameHistory(into, rows),
+    )
+  },
+  ratedWins: async (client, { afterUserId, lastUserId }, into) => {
+    for (const { userId, matchmakingType, wins } of await getRatedWinsInUserRange(
+      client,
+      afterUserId,
+      lastUserId,
+    )) {
+      into.add(userId, getRatedWinsProgress(matchmakingType, wins))
+    }
+  },
+  ratingChanges: async (client, { afterUserId, lastUserId, getSeasonForDate }, into) => {
+    await forEachPage<RatingChangeHistoryRow>(
+      after =>
+        getRatingChangeHistoryPage(client, {
+          afterUserId,
+          lastUserId,
+          after,
+          limit: HISTORY_PAGE_SIZE,
+        }),
+      rows => addRatingChangeHistory(into, rows, getSeasonForDate),
+    )
+  },
+  seasonsPlayed: async (client, { userIds }, into) => {
+    for (const [userId, seasons] of await countSeasonsPlayedByUsers(client, userIds)) {
+      into.add(userId, { rankedSeasons: seasons })
+    }
+  },
+  leagueWins: async (client, { afterUserId, lastUserId }, into) => {
+    for (const [userId, wins] of await getLeagueWinsInUserRange(client, afterUserId, lastUserId)) {
+      into.add(userId, { leagueWins: wins })
+    }
+  },
+  chatMessages: async (client, { userIds, chatMessages }, into) => {
+    for (const userId of userIds) {
+      into.add(userId, { chatMessages: chatMessages.get(userId) ?? 0 })
+    }
+  },
+}
+
+/**
+ * Derives `metrics` from history for a batch of users and stores them (see `METRIC_HISTORY`),
+ * reading only the sources those metrics come from. The batch is every user with an ID in
+ * (`afterUserId`, `userIds`'s last], which `userIds` must list in ascending order. Must be called in
+ * a transaction (at the default READ COMMITTED isolation level).
  *
  * This is exact while games are being recorded concurrently. A transaction that applies a game's
  * results writes the rows its progress is derived from (`games_users`, `user_stats`,
@@ -321,52 +436,21 @@ export async function deriveProgressBatchFromHistory(
   if (!userIds.length || !metrics.length) {
     return
   }
-  const lastUserId = userIds[userIds.length - 1]
+  const batch: HistoryBatch = {
+    afterUserId,
+    lastUserId: userIds[userIds.length - 1],
+    userIds,
+    chatMessages,
+    getSeasonForDate,
+  }
 
   // Must come before any read of history, see above.
   const stored = await lockUserProgress(client, userIds)
 
   const derived = new ProgressObservations()
-  for (const record of await getLifetimeRaceRecordsInUserRange(client, afterUserId, lastUserId)) {
-    derived.add(record.userId, getLifetimeRecordProgress(record))
+  for (const source of getHistorySources(metrics)) {
+    await HISTORY_READERS[source](client, batch, derived)
   }
-  for (const { userId, matchmakingType, wins } of await getRatedWinsInUserRange(
-    client,
-    afterUserId,
-    lastUserId,
-  )) {
-    derived.add(userId, getRatedWinsProgress(matchmakingType, wins))
-  }
-  for (const [userId, seasons] of await countSeasonsPlayedByUsers(client, userIds)) {
-    derived.add(userId, { rankedSeasons: seasons })
-  }
-  for (const [userId, wins] of await getLeagueWinsInUserRange(client, afterUserId, lastUserId)) {
-    derived.add(userId, { leagueWins: wins })
-  }
-  for (const userId of userIds) {
-    derived.add(userId, { chatMessages: chatMessages.get(userId) ?? 0 })
-  }
-
-  await forEachPage<PlayedGameHistoryRow>(
-    after =>
-      getPlayedGameHistoryPage(client, {
-        afterUserId,
-        lastUserId,
-        after,
-        limit: HISTORY_PAGE_SIZE,
-      }),
-    rows => addPlayedGameHistory(derived, rows),
-  )
-  await forEachPage<RatingChangeHistoryRow>(
-    after =>
-      getRatingChangeHistoryPage(client, {
-        afterUserId,
-        lastUserId,
-        after,
-        limit: HISTORY_PAGE_SIZE,
-      }),
-    rows => addRatingChangeHistory(derived, rows, getSeasonForDate),
-  )
 
   const derivedByUser = derived.toMap()
   const changed: Array<{ userId: SbUserId; metrics: ProgressValues }> = []

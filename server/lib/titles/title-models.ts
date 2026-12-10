@@ -153,48 +153,126 @@ export async function isTitleRevoked(
   return (result.rowCount ?? 0) > 0
 }
 
-/** What every user's progress and titles have been brought up to date with. */
+/**
+ * What every user's progress and titles have been brought up to date with, and how far work of that
+ * kind that is still going on has got.
+ */
 export interface TitleProgressState {
   /**
    * The version up to which every user's progress has been derived from history, which is 0 if
    * nothing has been.
    */
   historyVersion: number
+  /** A derivation from history that hasn't finished, if there is one. */
+  derivation:
+    | {
+        /** The version it is bringing every user up to. */
+        version: number
+        /** The highest user ID it has finished, or `undefined` if it hasn't finished any. */
+        throughUserId: SbUserId | undefined
+      }
+    | undefined
   /**
-   * The hash of what every user's progress was last checked against in full, or `undefined` if that
-   * has never been done.
+   * Whether progress has been derived from history since every user was last checked against the
+   * title catalog.
    */
-  catalogCheckHash: string | undefined
+  catalogCheckPending: boolean
+  /**
+   * The hash of the title catalog every user's progress was last checked against in full, or
+   * `undefined` if that has never been done.
+   */
+  catalogHash: string | undefined
 }
 
 export async function getTitleProgressState(client: DbClient): Promise<TitleProgressState> {
   const result = await client.query<{
     history_version: number
-    catalog_check_hash: string | null
+    deriving_version: number | null
+    derived_through_user_id: SbUserId | null
+    catalog_check_pending: boolean
+    catalog_hash: string | null
   }>(sql`
-    SELECT history_version, catalog_check_hash FROM title_progress_state
+    SELECT
+      history_version, deriving_version, derived_through_user_id, catalog_check_pending,
+      catalog_hash
+    FROM title_progress_state
   `)
   const row = result.rows[0]
   return {
     historyVersion: row.history_version,
-    catalogCheckHash: row.catalog_check_hash ?? undefined,
+    derivation:
+      row.deriving_version !== null
+        ? {
+            version: row.deriving_version,
+            throughUserId: row.derived_through_user_id ?? undefined,
+          }
+        : undefined,
+    catalogCheckPending: row.catalog_check_pending,
+    catalogHash: row.catalog_hash ?? undefined,
   }
 }
 
-export async function setProgressHistoryVersion(
-  client: DbClient,
-  historyVersion: number,
-): Promise<void> {
+/**
+ * Stores that a derivation of progress from history toward `version` is starting with the first
+ * user, replacing any unfinished one. A catalog check becomes owed in the same statement, so the
+ * titles that derived progress earns can't be missed whatever happens before the derivation ends.
+ */
+export async function beginHistoryDerivation(client: DbClient, version: number): Promise<void> {
   await client.query(sql`
-    UPDATE title_progress_state SET history_version = ${historyVersion}
+    UPDATE title_progress_state
+    SET deriving_version = ${version},
+      derived_through_user_id = NULL,
+      catalog_check_pending = true
   `)
 }
 
-export async function setCatalogCheckHash(
+/**
+ * Stores that the derivation toward `version` has finished every user up to `throughUserId`. Call
+ * this in the transaction that stores those users' derived progress, so the two can't disagree.
+ * Throws if that derivation isn't the one going on.
+ */
+export async function advanceHistoryDerivation(
   client: DbClient,
-  catalogCheckHash: string,
+  version: number,
+  throughUserId: SbUserId,
 ): Promise<void> {
+  const result = await client.query(sql`
+    UPDATE title_progress_state
+    SET derived_through_user_id = ${throughUserId}
+    WHERE deriving_version = ${version}
+  `)
+  if (result.rowCount !== 1) {
+    throw new Error(`no derivation of title progress toward version ${version} is going on`)
+  }
+}
+
+/**
+ * Stores that the derivation toward `version` has finished every user, which brings every user's
+ * progress up to that version. Throws if that derivation isn't the one going on.
+ */
+export async function completeHistoryDerivation(client: DbClient, version: number): Promise<void> {
+  const result = await client.query(sql`
+    UPDATE title_progress_state
+    SET history_version = ${version},
+      deriving_version = NULL,
+      derived_through_user_id = NULL
+    WHERE deriving_version = ${version}
+  `)
+  if (result.rowCount !== 1) {
+    throw new Error(`no derivation of title progress toward version ${version} is going on`)
+  }
+}
+
+/**
+ * Stores that every user's progress has been checked against the title catalog with the hash
+ * `catalogHash`. Only call this once a check that started after the last derivation from history
+ * finished has completed.
+ */
+export async function setCatalogChecked(client: DbClient, catalogHash: string): Promise<void> {
   await client.query(sql`
-    UPDATE title_progress_state SET catalog_check_hash = ${catalogCheckHash}, swept_at = now()
+    UPDATE title_progress_state
+    SET catalog_hash = ${catalogHash},
+      catalog_check_pending = false,
+      catalog_checked_at = now()
   `)
 }

@@ -45,13 +45,16 @@ import {
   addPlayedGameHistory,
   addRatingChangeHistory,
   deriveProgressBatchFromHistory,
+  getHistorySources,
   getLifetimeRecordProgress,
   getMetricsToDerive,
   getPlayedGameHistoryProgress,
   getRatedWinsProgress,
   getRatingChangeHistoryProgress,
+  HistorySource,
   mergeDerivedProgress,
-  METRIC_HISTORY_VERSIONS,
+  METRIC_HISTORY,
+  MetricHistoryMap,
   PROGRESS_HISTORY_VERSION,
 } from './progress-history'
 import { lockUserProgress, replaceUserProgress } from './progress-models'
@@ -163,18 +166,24 @@ describe('server/lib/titles/progress-history#getPlayedGameHistoryProgress', () =
   })
 })
 
-describe('server/lib/titles/progress-history#getMetricsToDerive', () => {
-  // Every metric but these four has no version.
-  const versions: Record<ProgressMetric, number | undefined> = {
+/** Returns a history map in which only the metrics in `entries` are derived. */
+function makeHistoryMap(entries: Partial<MetricHistoryMap>): MetricHistoryMap {
+  return {
     ...(Object.fromEntries(Object.keys(PROGRESS_METRICS).map(m => [m, undefined])) as Record<
       ProgressMetric,
       undefined
     >),
-    gamesPlayed: 1,
-    msPlayed: 1,
-    umsGames: 1,
-    chatMessages: 2,
+    ...entries,
   }
+}
+
+describe('server/lib/titles/progress-history#getMetricsToDerive', () => {
+  const versions = makeHistoryMap({
+    gamesPlayed: { version: 1, source: 'lifetimeRecords' },
+    msPlayed: { version: 1, source: 'playedGames' },
+    umsGames: { version: 1, source: 'playedGames' },
+    chatMessages: { version: 2, source: 'chatMessages' },
+  })
 
   test('gives every metric with a version to a database that has derived nothing', () => {
     expect(getMetricsToDerive(0, versions).sort()).toEqual(
@@ -196,17 +205,40 @@ describe('server/lib/titles/progress-history#getMetricsToDerive', () => {
   })
 
   test('the version a database is brought up to is the newest any metric is derived in', () => {
-    const inUse = Object.values<number | undefined>(METRIC_HISTORY_VERSIONS).filter(
-      v => v !== undefined,
+    const inUse = Object.values<MetricHistoryMap[ProgressMetric]>(METRIC_HISTORY).flatMap(h =>
+      h ? [h.version] : [],
     )
     expect(PROGRESS_HISTORY_VERSION).toBe(Math.max(...inUse))
     expect(getMetricsToDerive(PROGRESS_HISTORY_VERSION)).toEqual([])
   })
 
-  test('every metric states the version it is derived from history in', () => {
-    expect(Object.keys(METRIC_HISTORY_VERSIONS).sort()).toEqual(
-      Object.keys(PROGRESS_METRICS).sort(),
+  test('every metric states how it is derived from history', () => {
+    expect(Object.keys(METRIC_HISTORY).sort()).toEqual(Object.keys(PROGRESS_METRICS).sort())
+  })
+})
+
+describe('server/lib/titles/progress-history#getHistorySources', () => {
+  const history = makeHistoryMap({
+    gamesPlayed: { version: 1, source: 'lifetimeRecords' },
+    raceWinsP: { version: 1, source: 'lifetimeRecords' },
+    umsGames: { version: 2, source: 'playedGames' },
+  })
+
+  test('gives the source of every metric, once each', () => {
+    expect(getHistorySources(['gamesPlayed', 'umsGames', 'raceWinsP'], history)).toEqual(
+      new Set(['lifetimeRecords', 'playedGames']),
     )
+  })
+
+  test('gives nothing for a metric history does not produce', () => {
+    expect(getHistorySources(['chatMessages'], history)).toEqual(new Set())
+    expect(getHistorySources(['chatMessages', 'umsGames'], history)).toEqual(
+      new Set(['playedGames']),
+    )
+  })
+
+  test('gives nothing for no metrics', () => {
+    expect(getHistorySources([], history)).toEqual(new Set())
   })
 })
 
@@ -818,7 +850,11 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
     })
   })
 
-  test('produces every history-derived metric', async () => {
+  /**
+   * Makes every source of history give user1 something, so that deriving every metric gives user1
+   * a positive value for each.
+   */
+  function mockRichHistory() {
     asMockedFunction(getPlayedGameHistoryPage).mockResolvedValue([
       playedRow(user1, 1),
       { ...playedRow(user1, 2), gameType: GameType.UseMapSettings },
@@ -827,17 +863,28 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
       ratingRow(user1, 3),
       { ...ratingRow(user1, 4), gameLengthMs: 70 * MINUTE_MS, changeDate: new Date(2e12) },
     ])
+  }
 
+  /** Derives `metrics` for user1 and user2 and returns what was stored for user1. */
+  async function deriveUser1(
+    metrics: ReadonlyArray<ProgressMetric>,
+    lookUpSeason = getSeasonForDate,
+  ): Promise<ProgressValues> {
     await deriveProgressBatchFromHistory({} as any, {
-      metrics: ALL_DERIVED,
+      metrics,
       afterUserId: undefined,
       userIds: [user1, user2],
       chatMessages: new Map([[user1, 9]]),
-      getSeasonForDate,
+      getSeasonForDate: lookUpSeason,
     })
+    const written = asMockedFunction(replaceUserProgress).mock.calls.at(-1)![1]
+    return written.find(w => w.userId === user1)?.metrics ?? {}
+  }
 
-    const written = asMockedFunction(replaceUserProgress).mock.calls[0][1]
-    const user1Metrics = written.find(w => w.userId === user1)!.metrics
+  test('produces every history-derived metric', async () => {
+    mockRichHistory()
+
+    const user1Metrics = await deriveUser1(ALL_DERIVED)
     expect(ALL_DERIVED.filter(m => !((user1Metrics[m] ?? 0) > 0))).toEqual([])
     expect(user1Metrics).toMatchObject({
       gamesPlayed: 5,
@@ -956,4 +1003,76 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
     expect(getRatingChangeHistoryPage).not.toHaveBeenCalled()
     expect(replaceUserProgress).not.toHaveBeenCalled()
   })
+
+  /** Every model function a source of history is read with. */
+  const READS = {
+    getLifetimeRaceRecordsInUserRange,
+    getPlayedGameHistoryPage,
+    getRatedWinsInUserRange,
+    getRatingChangeHistoryPage,
+    countSeasonsPlayedByUsers,
+    getLeagueWinsInUserRange,
+  }
+  type ReadName = keyof typeof READS
+
+  /** The model functions that read each source of history. */
+  const SOURCE_READS: Readonly<Record<HistorySource, ReadonlyArray<ReadName>>> = {
+    lifetimeRecords: ['getLifetimeRaceRecordsInUserRange'],
+    playedGames: ['getPlayedGameHistoryPage'],
+    ratedWins: ['getRatedWinsInUserRange'],
+    ratingChanges: ['getRatingChangeHistoryPage'],
+    seasonsPlayed: ['countSeasonsPlayedByUsers'],
+    leagueWins: ['getLeagueWinsInUserRange'],
+    // Counted once for every user before any batch, and passed in.
+    chatMessages: [],
+  }
+
+  /** The metrics `METRIC_HISTORY` says `source` produces. */
+  function metricsFrom(source: HistorySource): ProgressMetric[] {
+    return (Object.keys(METRIC_HISTORY) as ProgressMetric[]).filter(
+      m => METRIC_HISTORY[m]?.source === source,
+    )
+  }
+
+  test('every source of history a metric names is listed with the reads it makes', () => {
+    const named = Object.values<MetricHistoryMap[ProgressMetric]>(METRIC_HISTORY).flatMap(h =>
+      h ? [h.source] : [],
+    )
+    expect(named.filter(source => !Object.hasOwn(SOURCE_READS, source))).toEqual([])
+  })
+
+  test.each(Object.keys(SOURCE_READS) as HistorySource[])(
+    'reads only %s to derive the metrics that come from it',
+    async source => {
+      mockRichHistory()
+      const lookUpSeason = vi.fn(getSeasonForDate)
+      const metrics = metricsFrom(source)
+      expect(metrics).not.toEqual([])
+
+      await deriveUser1(metrics, lookUpSeason)
+
+      const called = (Object.keys(READS) as ReadName[]).filter(
+        name => asMockedFunction(READS[name]).mock.calls.length > 0,
+      )
+      expect(called.sort()).toEqual([...SOURCE_READS[source]].sort())
+      // Seasons are only looked up for rating changes.
+      expect(lookUpSeason.mock.calls.length > 0).toBe(source === 'ratingChanges')
+    },
+  )
+
+  test.each(Object.keys(SOURCE_READS) as HistorySource[])(
+    'derives the metrics that come from %s alone to what deriving everything gives them',
+    async source => {
+      mockRichHistory()
+      const everything = await deriveUser1(ALL_DERIVED)
+
+      const metrics = metricsFrom(source)
+      const alone = await deriveUser1(metrics)
+
+      const pick = (values: Readonly<ProgressValues>) =>
+        Object.fromEntries(metrics.map(m => [m, values[m] ?? 0]))
+      expect(pick(alone)).toEqual(pick(everything))
+      expect(Object.values(pick(alone)).every(v => v > 0)).toBe(true)
+    },
+  )
 })
