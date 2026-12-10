@@ -16,7 +16,12 @@ import { CodedError } from '../errors/coded-error'
 import logger from '../logging/logger'
 import NotificationService from '../notifications/notification-service'
 import { isAccountDeleted } from '../users/account-deletion-models'
-import { clearUserTitle, findUserById, setUserTitle } from '../users/user-model'
+import {
+  clearUserTitle,
+  findUserById,
+  lockUserForTitleChange,
+  setUserTitle,
+} from '../users/user-model'
 import { CacheBehavior, UserService } from '../users/user-service'
 import { TypedPublisher } from '../websockets/typed-publisher'
 import { getUserProgress } from './progress-models'
@@ -86,7 +91,10 @@ export class TitleService {
    * @returns the user's updated info
    */
   async equipTitle(userId: SbUserId, titleId: TitleId, ctx?: Koa.Context): Promise<SbUser> {
-    const equipped = await setUserTitle(userId, titleId === DEFAULT_TITLE_ID ? undefined : titleId)
+    const equipped = await transact(async client => {
+      await lockUserForTitleChange(client, userId)
+      return await setUserTitle(client, userId, titleId === DEFAULT_TITLE_ID ? undefined : titleId)
+    })
     if (!equipped) {
       throw new TitleServiceError(TitleServiceErrorCode.NotHeld, "that title isn't held")
     }
@@ -143,9 +151,11 @@ export class TitleService {
     ctx?: Koa.Context,
   ): Promise<AdminUserTitleJson[]> {
     const { revoked, wasEquipped } = await transact(async client => {
-      // Cleared first, since the title can't stop being held while the user row still points at it
-      // being displayed.
-      const wasEquipped = await clearUserTitle(userId, titleId, client)
+      // Without the lock, the user could equip the title between these two statements (or have an
+      // equip in flight that already judged the title as held), and go on displaying a title they
+      // no longer hold.
+      await lockUserForTitleChange(client, userId)
+      const wasEquipped = await clearUserTitle(client, userId, titleId)
       const revoked = await revokeTitle(client, userId, titleId, revokedBy)
       return { revoked, wasEquipped }
     })

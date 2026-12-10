@@ -404,55 +404,76 @@ export async function setUserStaffBadge(
 }
 
 /**
+ * Returns the IDs of up to `limit` users after `afterUserId`, in ID order. This is for walking every
+ * user in batches.
+ */
+export async function getUserIdsAfter(
+  client: DbClient,
+  afterUserId: SbUserId | undefined,
+  limit: number,
+): Promise<SbUserId[]> {
+  const result = await client.query<{ id: SbUserId }>(sql`
+    SELECT id FROM users WHERE id > ${afterUserId ?? 0} ORDER BY id LIMIT ${limit}
+  `)
+  return result.rows.map(r => r.id)
+}
+
+/**
+ * Locks a user's row until the transaction ends. Everything that checks which titles a user holds
+ * and changes the title they display takes this lock before doing either, so for one user those
+ * run one after the other: a statement that reads `user_titles` and writes `users` at once would
+ * otherwise judge the titles by a snapshot taken before it waited for the row.
+ *
+ * @returns whether the user exists
+ */
+export async function lockUserForTitleChange(client: DbClient, userId: SbUserId): Promise<boolean> {
+  const result = await client.query(sql`
+    SELECT 1 FROM users WHERE id = ${userId} FOR NO KEY UPDATE
+  `)
+  return (result.rowCount ?? 0) > 0
+}
+
+/**
  * Sets the title a user displays, or clears it (displaying the default one) if `titleId` is
- * `undefined`.
+ * `undefined`. Must be called in a transaction that holds `lockUserForTitleChange` for the user.
  *
  * @returns whether the title was set (`false` if the user doesn't hold it)
  */
 export async function setUserTitle(
+  client: DbClient,
   userId: SbUserId,
   titleId: TitleId | undefined,
-  withClient?: DbClient,
 ): Promise<boolean> {
-  const { client, done } = await db(withClient)
-  try {
-    const result = await client.query(sql`
-      UPDATE users
-      SET title = ${titleId ?? null}
-      WHERE id = ${userId}
-        AND (
-          ${titleId ?? null}::text IS NULL
-          OR EXISTS (
-            SELECT 1 FROM user_titles
-            WHERE user_id = ${userId} AND title_id = ${titleId ?? null} AND revoked_at IS NULL
-          )
+  const result = await client.query(sql`
+    UPDATE users
+    SET title = ${titleId ?? null}
+    WHERE id = ${userId}
+      AND (
+        ${titleId ?? null}::text IS NULL
+        OR EXISTS (
+          SELECT 1 FROM user_titles
+          WHERE user_id = ${userId} AND title_id = ${titleId ?? null} AND revoked_at IS NULL
         )
-    `)
-    return (result.rowCount ?? 0) > 0
-  } finally {
-    done()
-  }
+      )
+  `)
+  return (result.rowCount ?? 0) > 0
 }
 
 /**
- * Stops a user from displaying a particular title, if it's the one they display.
+ * Stops a user from displaying a particular title, if it's the one they display. Must be called in
+ * a transaction that holds `lockUserForTitleChange` for the user.
  *
  * @returns whether the user was displaying it
  */
 export async function clearUserTitle(
+  client: DbClient,
   userId: SbUserId,
   titleId: TitleId,
-  withClient?: DbClient,
 ): Promise<boolean> {
-  const { client, done } = await db(withClient)
-  try {
-    const result = await client.query(sql`
-      UPDATE users SET title = NULL WHERE id = ${userId} AND title = ${titleId}
-    `)
-    return (result.rowCount ?? 0) > 0
-  } finally {
-    done()
-  }
+  const result = await client.query(sql`
+    UPDATE users SET title = NULL WHERE id = ${userId} AND title = ${titleId}
+  `)
+  return (result.rowCount ?? 0) > 0
 }
 
 /**

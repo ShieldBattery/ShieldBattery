@@ -20,18 +20,32 @@ export interface ProgressChange {
 }
 
 /**
- * Locks the progress rows of the given users until the transaction ends, and returns their
- * progress. Users without a row are left out. Rows are locked in user ID order, so transactions
- * that record progress for some of the same users can't deadlock on these rows.
+ * Makes sure each of the given users has a progress row, creating an empty one where there is none,
+ * and locks all of them until the transaction ends. Returns each user's stored progress; users that
+ * don't exist are left out.
+ *
+ * Rows are created, and then locked, in user ID order, so transactions that lock progress for some
+ * of the same users can't deadlock on these rows. A user that doesn't exist gets no row (rather
+ * than failing the insert), which is why the users are read from `users`.
  */
-async function lockUserProgress(
+export async function lockUserProgress(
   client: DbClient,
   userIds: ReadonlyArray<SbUserId>,
 ): Promise<Map<SbUserId, ProgressValues>> {
+  if (!userIds.length) {
+    return new Map()
+  }
+
+  const sorted = Array.from(userIds).sort((a, b) => a - b)
+  await client.query(sql`
+    INSERT INTO user_progress (user_id)
+    SELECT id FROM users WHERE id = ANY (${sorted}) ORDER BY id
+    ON CONFLICT (user_id) DO NOTHING
+  `)
   const result = await client.query<{ user_id: SbUserId; metrics: ProgressValues }>(sql`
     SELECT user_id, metrics
     FROM user_progress
-    WHERE user_id = ANY (${userIds})
+    WHERE user_id = ANY (${sorted})
     ORDER BY user_id
     FOR UPDATE
   `)
@@ -56,24 +70,12 @@ export async function recordProgressObservations(
   }
 
   const stored = await lockUserProgress(client, userIds)
-  const missing = userIds.filter(id => !stored.has(id))
-  if (missing.length) {
-    await client.query(sql`
-      INSERT INTO user_progress (user_id)
-      SELECT unnest(${missing}::integer[])
-      ON CONFLICT (user_id) DO NOTHING
-    `)
-    for (const [userId, metrics] of await lockUserProgress(client, missing)) {
-      stored.set(userId, metrics)
-    }
-  }
-
   const changes: ProgressChange[] = []
   const patches = []
   for (const userId of userIds) {
     const before = stored.get(userId)
     if (!before) {
-      // The user doesn't exist (anymore), so there was no row to create or lock.
+      // The user doesn't exist, so there was no row to create or lock.
       continue
     }
 
@@ -95,6 +97,27 @@ export async function recordProgressObservations(
   }
 
   return changes
+}
+
+/**
+ * Replaces the stored progress of some users. Must be called in a transaction that holds
+ * `lockUserProgress` for all of them.
+ */
+export async function replaceUserProgress(
+  client: DbClient,
+  progress: ReadonlyArray<{ userId: SbUserId; metrics: Readonly<ProgressValues> }>,
+): Promise<void> {
+  if (!progress.length) {
+    return
+  }
+
+  const values = progress.map(p => sql`(${p.userId}::integer, ${JSON.stringify(p.metrics)}::jsonb)`)
+  await client.query(sql`
+    UPDATE user_progress p
+    SET metrics = v.metrics
+    FROM (VALUES ${sqlConcat(', ', values)}) AS v (user_id, metrics)
+    WHERE p.user_id = v.user_id
+  `)
 }
 
 /** Returns a user's progress, which is empty if none has been recorded for them. */

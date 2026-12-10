@@ -121,7 +121,8 @@ export async function grantTitle(
 
 /**
  * Marks a title a user holds as revoked. The caller is responsible for making sure the user isn't
- * displaying it anymore (see `clearUserTitle`), in the same transaction.
+ * displaying it anymore (see `clearUserTitle`), in the same transaction, while holding
+ * `lockUserForTitleChange` for the user.
  *
  * @returns whether the title was revoked (`false` if the user didn't hold it)
  */
@@ -152,22 +153,39 @@ export async function isTitleRevoked(
   return (result.rowCount ?? 0) > 0
 }
 
-/**
- * Returns the hash of the title catalog every user's progress was last checked against, or
- * `undefined` if that has never been done.
- */
-export async function getSweptCatalogHash(client: DbClient): Promise<string | undefined> {
-  const result = await client.query<{ catalog_hash: string }>(sql`
-    SELECT catalog_hash FROM title_catalog_state
+/** What every user's progress and titles have been brought up to date with. */
+export interface TitleProgressState {
+  /**
+   * The version of the rules every user's progress was last derived from history with, which is 0
+   * if it never has been.
+   */
+  historyVersion: number
+  /**
+   * The hash of the title catalog every user's progress was last checked against, or `undefined`
+   * if that has never been done.
+   */
+  catalogHash: string | undefined
+}
+
+export async function getTitleProgressState(client: DbClient): Promise<TitleProgressState> {
+  const result = await client.query<{ history_version: number; catalog_hash: string | null }>(sql`
+    SELECT history_version, catalog_hash FROM title_progress_state
   `)
-  return result.rows[0]?.catalog_hash
+  const row = result.rows[0]
+  return { historyVersion: row.history_version, catalogHash: row.catalog_hash ?? undefined }
+}
+
+export async function setProgressHistoryVersion(
+  client: DbClient,
+  historyVersion: number,
+): Promise<void> {
+  await client.query(sql`
+    UPDATE title_progress_state SET history_version = ${historyVersion}
+  `)
 }
 
 export async function setSweptCatalogHash(client: DbClient, catalogHash: string): Promise<void> {
   await client.query(sql`
-    INSERT INTO title_catalog_state (singleton, catalog_hash, swept_at)
-    VALUES (true, ${catalogHash}, now())
-    ON CONFLICT (singleton) DO UPDATE
-    SET catalog_hash = EXCLUDED.catalog_hash, swept_at = EXCLUDED.swept_at
+    UPDATE title_progress_state SET catalog_hash = ${catalogHash}, swept_at = now()
   `)
 }

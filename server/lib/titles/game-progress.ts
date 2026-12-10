@@ -1,6 +1,5 @@
 import { GameType } from '../../../common/games/game-type'
 import { MatchupString } from '../../../common/games/matchups'
-import { MS_PER_GAME_FRAME } from '../../../common/games/replay-timestamp'
 import { ReconciledResult } from '../../../common/games/results'
 import {
   getTotalBonusPool,
@@ -20,6 +19,8 @@ import {
 import { RaceChar } from '../../../common/races'
 import { TitleDivision, toTitleDivision } from '../../../common/titles'
 import { SbUserId } from '../../../common/users/sb-user-id'
+import { getPlayerGameTimeMs } from '../games/player-game-time'
+import type { GameUserTimeEvidence } from '../models/games-users'
 
 const MIRROR_MATCHUPS: ReadonlyArray<string> = ['p-p', 't-t', 'z-z']
 
@@ -30,21 +31,104 @@ const RACE_WIN_METRICS: Readonly<Record<RaceChar, ProgressMetric>> = {
   r: 'raceWinsR',
 }
 
+/** What the application of a game's reconciled results means for its players' progress. */
+export interface GameResultsForProgress {
+  gameId: string
+  gameType: GameType
+  gameStartTime: Date
+  /** The game's reconciled length in milliseconds, which is 0 if it isn't known. */
+  gameLengthMs: number
+  /** When these results are being applied. */
+  appliedAt: Date
+  /** The game's assigned matchup, if every player's assigned race is known. */
+  assignedMatchup: MatchupString | null | undefined
+  /** The matchmaking season the game belongs to (the one its start time falls in). */
+  season: Readonly<MatchmakingSeason>
+  seasonEnd: Date | undefined
+  /**
+   * The players whose results count toward progress: every player the results were applied for,
+   * or none while the results are disputed (they count once the dispute is resolved).
+   */
+  players: ReadonlyArray<PlayerResultForProgress>
+}
+
+/** What the application of a game's reconciled results did for one of its players. */
+export interface PlayerResultForProgress {
+  userId: SbUserId
+  result: ReconciledResult
+  /** Set when the game was added to the player's lifetime win/loss record (`user_stats`). */
+  lifetimeRecord?: { selectedRace: RaceChar; result: 'win' | 'loss' }
+  /** Set when the game changed the player's matchmaking rating. */
+  rated?: {
+    matchmakingType: MatchmakingType
+    outcome: 'win' | 'loss'
+    points: number
+    /** How many rated games the player has played in this mode, including this one. */
+    lifetimeGames: number
+    changeDate: Date
+    /** Whether this was the player's first rated game of the season in this mode. */
+    firstGameOfSeason: boolean
+  }
+  /** How many leagues the game counted as a win in for the player. */
+  leagueWins: number
+}
+
 /**
- * Returns how long a player was in a game. The relay's frame count when the player's own result
- * report arrived is preferred, because the relay observed it: it covers only the time that player
- * was in the game, and a client can't inflate it. The game's reported length is the fallback for
- * players the relay recorded no report for.
+ * Returns the progress a game's results give its players.
+ *
+ * @param timeEvidence what the game's record holds about how long each player was in it
+ * @param seasonsPlayed how many matchmaking seasons each player whose `rated.firstGameOfSeason` is
+ *   set has played in, counting this game's
  */
-export function getPlayedMs(
-  relayReportFrame: number | null | undefined,
-  reportedGameLengthMs: number,
-): number {
-  const ms =
-    relayReportFrame !== null && relayReportFrame !== undefined
-      ? relayReportFrame * MS_PER_GAME_FRAME
-      : reportedGameLengthMs
-  return Math.max(0, ms)
+export function getGameResultsProgress(
+  results: Readonly<GameResultsForProgress>,
+  timeEvidence: ReadonlyMap<SbUserId, Readonly<GameUserTimeEvidence>>,
+  seasonsPlayed: ReadonlyMap<SbUserId, number>,
+): ReadonlyMap<SbUserId, Readonly<ProgressValues>> {
+  const progress = new ProgressObservations()
+  for (const { userId, result, lifetimeRecord, rated, leagueWins } of results.players) {
+    const evidence = timeEvidence.get(userId)
+    // A length of 0 means the length isn't known. It's still passed as a bound, which leaves the
+    // time unknown too (0) when the relay recorded no frame, instead of leaving only the wall-clock
+    // bounds, which include loading and however long the results took to be applied.
+    const playedMs =
+      getPlayerGameTimeMs({
+        relayReportFrame: evidence?.relayReportFrame ?? null,
+        departureTime: evidence?.departureTime ?? null,
+        gameStartTime: results.gameStartTime,
+        gameLengthMs: results.gameLengthMs,
+        endedBy: results.appliedAt,
+      }) ?? 0
+
+    if (rated) {
+      progress.add(
+        userId,
+        getRatedGameProgress({
+          matchmakingType: rated.matchmakingType,
+          outcome: rated.outcome,
+          playedMs,
+          assignedMatchup: results.assignedMatchup,
+          division: getRatedDivision(rated, results.season, results.seasonEnd),
+        }),
+      )
+      if (rated.firstGameOfSeason) {
+        // The first rated game of a season in a mode is the only time the number of seasons a
+        // player has played in can have changed.
+        progress.add(userId, { rankedSeasons: seasonsPlayed.get(userId) ?? 0 })
+      }
+    }
+    if (leagueWins > 0) {
+      progress.add(userId, { leagueWins })
+    }
+    if (lifetimeRecord) {
+      progress.add(
+        userId,
+        getRecordedGameProgress(lifetimeRecord.selectedRace, lifetimeRecord.result),
+      )
+    }
+    progress.add(userId, getGameProgress({ gameType: results.gameType, result, playedMs }))
+  }
+  return progress.toMap()
 }
 
 /** Returns the progress any finished game gives a player, whatever kind of game it was. */
@@ -140,17 +224,50 @@ export function getRatedGameProgress({
     return progress
   }
 
-  if (matchmakingType === MatchmakingType.Match1v1) {
-    progress.rankedWins1v1 = 1
-  } else if (matchmakingType === MatchmakingType.Match2v2) {
-    progress.rankedWins2v2 = 1
-  } else if (
-    matchmakingType === MatchmakingType.Match2v2Bgh ||
-    matchmakingType === MatchmakingType.Match3v3Bgh
-  ) {
-    progress.rankedWinsBgh = 1
+  const winsMetric = getRankedWinsMetric(matchmakingType)
+  if (winsMetric) {
+    progress[winsMetric] = 1
   }
+  return { ...progress, ...getRatedWinFeats({ matchmakingType, playedMs, assignedMatchup }) }
+}
 
+/** Returns the metric that counts a player's rated wins in a matchmaking mode, if one does. */
+export function getRankedWinsMetric(
+  matchmakingType: MatchmakingType,
+): 'rankedWins1v1' | 'rankedWins2v2' | 'rankedWinsBgh' | undefined {
+  switch (matchmakingType) {
+    case MatchmakingType.Match1v1:
+      return 'rankedWins1v1'
+    case MatchmakingType.Match2v2:
+      return 'rankedWins2v2'
+    case MatchmakingType.Match2v2Bgh:
+    case MatchmakingType.Match3v3Bgh:
+      return 'rankedWinsBgh'
+    case MatchmakingType.Match1v1Fastest:
+    case MatchmakingType.Match2v2Fastest:
+    case MatchmakingType.Match2v2Hunters:
+    case MatchmakingType.Match3v3Fastest:
+    case MatchmakingType.Match3v3Hunters:
+      return undefined
+    default:
+      matchmakingType satisfies never
+      return undefined
+  }
+}
+
+/** Returns the progress a rated win gives a player for how it was won, in any matchmaking mode. */
+export function getRatedWinFeats({
+  matchmakingType,
+  playedMs,
+  assignedMatchup,
+}: {
+  matchmakingType: MatchmakingType
+  /** How long the player was in the game, which is 0 if it isn't known. */
+  playedMs: number
+  /** The game's assigned matchup, if every player's assigned race is known. */
+  assignedMatchup: MatchupString | null | undefined
+}): ProgressValues {
+  const progress: ProgressValues = {}
   // A length of 0 means the length isn't known, not that the game was over instantly.
   if (playedMs > 0 && playedMs < QUICK_WIN_MAX_MS) {
     progress.rankedQuickWins = 1

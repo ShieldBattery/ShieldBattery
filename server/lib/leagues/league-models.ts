@@ -702,3 +702,21 @@ export async function getUnbannedLeagueUserIds(
     done()
   }
 }
+
+/**
+ * Returns how many league games each user with an ID in (`afterUserId`, `lastUserId`] has won,
+ * summed over every league they're in. Users who aren't in any league are left out.
+ */
+export async function getLeagueWinsInUserRange(
+  client: DbClient,
+  afterUserId: SbUserId | undefined,
+  lastUserId: SbUserId,
+): Promise<Map<SbUserId, number>> {
+  const result = await client.query<{ user_id: SbUserId; wins: string }>(sql`
+    SELECT user_id, SUM(wins) AS wins
+    FROM league_users
+    WHERE user_id > ${afterUserId ?? 0} AND user_id <= ${lastUserId}
+    GROUP BY user_id
+  `)
+  return new Map(result.rows.map(r => [r.user_id, Number(r.wins)]))
+}

@@ -4,7 +4,12 @@ import { asMockedFunction } from '../../../common/testing/mocks'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import NotificationService from '../notifications/notification-service'
 import { isAccountDeleted } from '../users/account-deletion-models'
-import { clearUserTitle, findUserById, setUserTitle } from '../users/user-model'
+import {
+  clearUserTitle,
+  findUserById,
+  lockUserForTitleChange,
+  setUserTitle,
+} from '../users/user-model'
 import { UserService } from '../users/user-service'
 import { TypedPublisher } from '../websockets/typed-publisher'
 import { getUserTitleRecords, grantTitle, isTitleRevoked, revokeTitle } from './title-models'
@@ -13,6 +18,7 @@ import { TitleService, TitleServiceError, TitleServiceErrorCode } from './title-
 vi.mock('../users/user-model', () => ({
   clearUserTitle: vi.fn(),
   findUserById: vi.fn(),
+  lockUserForTitleChange: vi.fn(),
   setUserTitle: vi.fn(),
 }))
 
@@ -93,7 +99,7 @@ describe('server/lib/titles/title-service', () => {
 
       const user = await service.equipTitle(userId, 'gosu')
 
-      expect(setUserTitle).toHaveBeenCalledWith(userId, 'gosu')
+      expect(setUserTitle).toHaveBeenCalledWith(expect.anything(), userId, 'gosu')
       expect(user.title).toBe('gosu')
       expect(publisher.publish).toHaveBeenCalledWith(`/userProfiles/${userId}`, {
         action: 'titleChanged',
@@ -107,7 +113,18 @@ describe('server/lib/titles/title-service', () => {
 
       await service.equipTitle(userId, 'novice')
 
-      expect(setUserTitle).toHaveBeenCalledWith(userId, undefined)
+      expect(setUserTitle).toHaveBeenCalledWith(expect.anything(), userId, undefined)
+    })
+
+    test('locks the user before checking that the title is held', async () => {
+      asMockedFunction(setUserTitle).mockResolvedValue(true)
+
+      await service.equipTitle(userId, 'gosu')
+
+      expect(lockUserForTitleChange).toHaveBeenCalledWith(expect.anything(), userId)
+      expect(asMockedFunction(lockUserForTitleChange).mock.invocationCallOrder[0]).toBeLessThan(
+        asMockedFunction(setUserTitle).mock.invocationCallOrder[0],
+      )
     })
 
     test("updates the acting session when it's the user's own", async () => {
@@ -222,12 +239,24 @@ describe('server/lib/titles/title-service', () => {
 
       await service.revokeTitle(userId, 'gosu', adminId)
 
-      expect(clearUserTitle).toHaveBeenCalledWith(userId, 'gosu', expect.anything())
+      expect(clearUserTitle).toHaveBeenCalledWith(expect.anything(), userId, 'gosu')
       expect(publisher.publish).toHaveBeenCalledTimes(1)
       expect(publisher.publish).toHaveBeenCalledWith(
         `/userProfiles/${userId}`,
         expect.objectContaining({ action: 'titleChanged', userId }),
       )
+    })
+
+    test('locks the user before clearing the displayed title and revoking', async () => {
+      asMockedFunction(clearUserTitle).mockResolvedValue(false)
+      asMockedFunction(revokeTitle).mockResolvedValue(true)
+
+      await service.revokeTitle(userId, 'gosu', adminId)
+
+      const lockOrder = asMockedFunction(lockUserForTitleChange).mock.invocationCallOrder[0]
+      expect(lockUserForTitleChange).toHaveBeenCalledWith(expect.anything(), userId)
+      expect(lockOrder).toBeLessThan(asMockedFunction(clearUserTitle).mock.invocationCallOrder[0])
+      expect(lockOrder).toBeLessThan(asMockedFunction(revokeTitle).mock.invocationCallOrder[0])
     })
 
     test('does not publish when the title was not being displayed', async () => {

@@ -162,7 +162,7 @@ export function AdminPermissionsPage({ user }: AdminPermissionsPageProps) {
 
       <AdminSection>
         <TitleLarge>Titles</TitleLarge>
-        <TitlesEditor userId={user.id} created={user.created} />
+        <TitlesEditor key={user.id} userId={user.id} created={user.created} />
       </AdminSection>
     </Root>
   )

@@ -75,7 +75,6 @@ import {
 import logger from '../logging/logger'
 import { MatchmakingSeasonsService } from '../matchmaking/matchmaking-seasons'
 import {
-  countSeasonsPlayed,
   getMatchmakingRatingChangesForGame,
   getMatchmakingRatingsWithLock,
   insertMatchmakingRatingChange,
@@ -92,7 +91,6 @@ import {
   getCurrentReportedResults,
   getDepartureTimesForGame,
   getMaxReportedAtForGame,
-  getRelayReportFrames,
   getUserGameRecord,
   setReportedResults,
   setUserLobbyViolationResult,
@@ -102,14 +100,7 @@ import {
 import { checkSessionsAlive, loadConfigFromEnv } from '../netcode-v2/netcode-v2-service'
 import { Redis } from '../redis/redis'
 import { Clock, TimeoutId } from '../time/clock'
-import {
-  getGameProgress,
-  getPlayedMs,
-  getRatedDivision,
-  getRatedGameProgress,
-  getRecordedGameProgress,
-  ProgressObservations,
-} from '../titles/game-progress'
+import { PlayerResultForProgress } from '../titles/game-progress'
 import { TitleProgressService, TitleUnlocks } from '../titles/title-progress-service'
 import { ClientIdentifierString } from '../users/client-ids'
 import {
@@ -1291,14 +1282,17 @@ export default class GameResultService {
       gameRecord.startTime,
     )
 
-    // What these results add to each player's progress toward titles. Every `sum` metric is
-    // observed right beside the write it mirrors, so it's counted under exactly the same conditions.
-    const progress = new ProgressObservations()
-    const relayReportFrames = reconciled.disputed
-      ? new Map<SbUserId, number | null>()
-      : await getRelayReportFrames(client, gameId)
-    const getUserPlayedMs = (userId: SbUserId) =>
-      getPlayedMs(relayReportFrames.get(userId), reconciled.time)
+    // What applying these results did for each player, which titles count progress from. Each fact
+    // is noted right beside the write it describes, so progress is counted under exactly the same
+    // conditions as that write. Disputed results count toward nothing until they're resolved.
+    const progressPlayers = new Map<SbUserId, PlayerResultForProgress>()
+    if (!reconciled.disputed) {
+      for (const [userId, result] of resultEntries) {
+        if (!options.onlyUserId || userId === options.onlyUserId) {
+          progressPlayers.set(userId, { userId, result: result.result, leagueWins: 0 })
+        }
+      }
+    }
 
     const matchmakingRankingChanges: MatchmakingRating[] = []
     const leagueLeaderboardChanges: LeagueUser[] = []
@@ -1389,6 +1383,7 @@ export default class GameResultService {
         const selectedRace = idToSelectedRace.get(mmr.userId)!
         const assignedRace = reconciled.results.get(mmr.userId)!.race
         const trackAssignedRandomRace = !options.preserveUnassignedRaces || selectedRace !== 'r'
+        const playerProgress = progressPlayers.get(mmr.userId)!
 
         {
           const winCount = matchmakingChange.outcome === 'win' ? 1 : 0
@@ -1455,22 +1450,13 @@ export default class GameResultService {
           await updateMatchmakingRating(client, updatedMmr)
           matchmakingRankingChanges.push(updatedMmr)
 
-          progress.add(
-            mmr.userId,
-            getRatedGameProgress({
-              matchmakingType: mmr.matchmakingType,
-              outcome: matchmakingChange.outcome,
-              playedMs: getUserPlayedMs(mmr.userId),
-              assignedMatchup: options.assignedMatchup,
-              division: getRatedDivision(matchmakingChange, season, seasonEnd),
-            }),
-          )
-          if (mmr.numGamesPlayed === 0) {
-            // The user's first rated game of this season in this mode, which is the only time the
-            // number of seasons they've played in can have changed.
-            progress.add(mmr.userId, {
-              rankedSeasons: await countSeasonsPlayed(client, mmr.userId),
-            })
+          playerProgress.rated = {
+            matchmakingType: mmr.matchmakingType,
+            outcome: matchmakingChange.outcome,
+            points: matchmakingChange.points,
+            lifetimeGames: matchmakingChange.lifetimeGames,
+            changeDate: matchmakingChange.changeDate,
+            firstGameOfSeason: mmr.numGamesPlayed === 0,
           }
         }
 
@@ -1545,9 +1531,7 @@ export default class GameResultService {
 
           await updateLeagueUser(updatedLeagueUser, client)
           leagueLeaderboardChanges.push(updatedLeagueUser)
-          if (winCount) {
-            progress.add(leagueChange.userId, { leagueWins: winCount })
-          }
+          playerProgress.leagueWins += winCount
         }
       }
     }
@@ -1580,30 +1564,21 @@ export default class GameResultService {
         for (const key of countKeys) {
           await incrementUserStatsCount(client, userId, key)
         }
-        progress.add(userId, getRecordedGameProgress(selectedRace, result.result))
+        progressPlayers.get(userId)!.lifetimeRecord = { selectedRace, result: result.result }
       }
     }
 
-    if (!reconciled.disputed) {
-      for (const [userId, result] of resultEntries) {
-        if (options.onlyUserId && userId !== options.onlyUserId) {
-          continue
-        }
-        progress.add(
-          userId,
-          getGameProgress({
-            gameType: gameRecord.config.gameType,
-            result: result.result,
-            playedMs: getUserPlayedMs(userId),
-          }),
-        )
-      }
-    }
-
-    const titleUnlocks = await this.titleProgressService.recordProgressInTransaction(
-      client,
-      progress.toMap(),
-    )
+    const titleUnlocks = await this.titleProgressService.recordGameResultsInTransaction(client, {
+      gameId,
+      gameType: gameRecord.config.gameType,
+      gameStartTime: gameRecord.startTime,
+      gameLengthMs: reconciled.time,
+      appliedAt: reconcileDate,
+      assignedMatchup: options.assignedMatchup,
+      season,
+      seasonEnd,
+      players: Array.from(progressPlayers.values()),
+    })
 
     if (matchmakingRankingChanges.length) {
       // NOTE(tec27): This is a best-effort thing, as these leaderboards are basically just a

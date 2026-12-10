@@ -10,12 +10,15 @@ import {
 } from '../../../common/matchmaking'
 import { LONG_WIN_MIN_MS, QUICK_WIN_MAX_MS } from '../../../common/progress'
 import { TitleDivision } from '../../../common/titles'
-import { makeSbUserId } from '../../../common/users/sb-user-id'
+import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
 import {
+  GameResultsForProgress,
   getGameProgress,
-  getPlayedMs,
+  getGameResultsProgress,
+  getRankedWinsMetric,
   getRatedDivision,
   getRatedGameProgress,
+  getRatedWinFeats,
   getRecordedGameProgress,
   ProgressObservations,
 } from './game-progress'
@@ -29,29 +32,6 @@ const SEASON: MatchmakingSeason = {
   resetMmr: false,
   divisionTableVersion: 2,
 }
-
-describe('server/lib/titles/game-progress#getPlayedMs', () => {
-  test("prefers the relay's frame count over the reported length", () => {
-    expect(getPlayedMs(1000, 999999)).toBe(1000 * MS_PER_GAME_FRAME)
-  })
-
-  test('uses a frame count of 0 rather than falling back', () => {
-    expect(getPlayedMs(0, 5000)).toBe(0)
-  })
-
-  test('falls back to the reported length when the frame is null', () => {
-    expect(getPlayedMs(null, 5000)).toBe(5000)
-  })
-
-  test('falls back to the reported length when the frame is undefined', () => {
-    expect(getPlayedMs(undefined, 5000)).toBe(5000)
-  })
-
-  test('is never negative', () => {
-    expect(getPlayedMs(-10, 5000)).toBe(0)
-    expect(getPlayedMs(null, -5000)).toBe(0)
-  })
-})
 
 describe('server/lib/titles/game-progress#getGameProgress', () => {
   test('gives nothing for a game with an unknown result', () => {
@@ -288,6 +268,234 @@ describe('server/lib/titles/game-progress#getRatedGameProgress', () => {
         }),
       ).not.toHaveProperty('rankedMirrorWins')
     })
+  })
+})
+
+describe('server/lib/titles/game-progress#getRankedWinsMetric', () => {
+  test.each([
+    [MatchmakingType.Match1v1, 'rankedWins1v1'],
+    [MatchmakingType.Match2v2, 'rankedWins2v2'],
+    [MatchmakingType.Match2v2Bgh, 'rankedWinsBgh'],
+    [MatchmakingType.Match3v3Bgh, 'rankedWinsBgh'],
+    [MatchmakingType.Match1v1Fastest, undefined],
+    [MatchmakingType.Match2v2Fastest, undefined],
+    [MatchmakingType.Match3v3Fastest, undefined],
+    [MatchmakingType.Match2v2Hunters, undefined],
+    [MatchmakingType.Match3v3Hunters, undefined],
+  ])('maps %s to %s', (matchmakingType, metric) => {
+    expect(getRankedWinsMetric(matchmakingType)).toBe(metric)
+  })
+})
+
+describe('server/lib/titles/game-progress#getRatedWinFeats', () => {
+  test('gives feats in a mode that has no wins metric', () => {
+    expect(
+      getRatedWinFeats({
+        matchmakingType: MatchmakingType.Match1v1Fastest,
+        playedMs: QUICK_WIN_MAX_MS - 1,
+        assignedMatchup: makeMatchupString('t-t'),
+      }),
+    ).toEqual({ rankedQuickWins: 1, rankedMirrorWins: 1 })
+  })
+
+  test('gives nothing for an ordinary win against another race', () => {
+    expect(
+      getRatedWinFeats({
+        matchmakingType: MatchmakingType.Match1v1,
+        playedMs: 10 * 60 * 1000,
+        assignedMatchup: makeMatchupString('p-z'),
+      }),
+    ).toEqual({})
+  })
+})
+
+describe('server/lib/titles/game-progress#getGameResultsProgress', () => {
+  const user1 = makeSbUserId(1)
+  const user2 = makeSbUserId(2)
+  const START = new Date(Number(SEASON.startDate) + DAY_MS)
+  const LENGTH_MS = 10 * 60 * 1000
+  const FRAMES = 9_000
+
+  const baseResults: GameResultsForProgress = {
+    gameId: 'some-game',
+    gameType: GameType.OneVsOne,
+    gameStartTime: START,
+    gameLengthMs: LENGTH_MS,
+    appliedAt: new Date(Number(START) + 2 * LENGTH_MS),
+    assignedMatchup: makeMatchupString('p-z'),
+    season: SEASON,
+    seasonEnd: undefined,
+    players: [],
+  }
+
+  const rated = {
+    matchmakingType: MatchmakingType.Match1v1,
+    outcome: 'win' as const,
+    points: 7600,
+    lifetimeGames: NUM_PLACEMENT_MATCHES,
+    changeDate: START,
+    firstGameOfSeason: false,
+  }
+
+  const noEvidence = new Map()
+  const noSeasons = new Map()
+
+  function framesFor(...userIds: SbUserId[]) {
+    return new Map(userIds.map(id => [id, { relayReportFrame: FRAMES, departureTime: null }]))
+  }
+
+  test('gives nothing when no player counts', () => {
+    expect(getGameResultsProgress(baseResults, noEvidence, noSeasons).size).toBe(0)
+  })
+
+  test("gives a player with only a result the game's general progress", () => {
+    const progress = getGameResultsProgress(
+      {
+        ...baseResults,
+        gameType: GameType.FreeForAll,
+        players: [
+          { userId: user1, result: 'win', leagueWins: 0 },
+          { userId: user2, result: 'unknown', leagueWins: 0 },
+        ],
+      },
+      noEvidence,
+      noSeasons,
+    )
+
+    expect(new Map(progress)).toEqual(
+      new Map([
+        [user1, { msPlayed: LENGTH_MS, ffaWins: 1 }],
+        [user2, {}],
+      ]),
+    )
+  })
+
+  test('combines every kind of progress a player made', () => {
+    const progress = getGameResultsProgress(
+      {
+        ...baseResults,
+        players: [
+          {
+            userId: user1,
+            result: 'win',
+            lifetimeRecord: { selectedRace: 'p', result: 'win' },
+            rated: { ...rated, firstGameOfSeason: true },
+            leagueWins: 2,
+          },
+        ],
+      },
+      framesFor(user1),
+      new Map([[user1, 3]]),
+    )
+
+    expect(progress.get(user1)).toEqual({
+      msPlayed: FRAMES * MS_PER_GAME_FRAME,
+      gamesPlayed: 1,
+      raceWinsP: 1,
+      rankedWins1v1: 1,
+      peakDivision: TitleDivision.Diamond,
+      rankedSeasons: 3,
+      leagueWins: 2,
+    })
+  })
+
+  test("observes rankedSeasons only for a player's first rated game of the season", () => {
+    const progress = getGameResultsProgress(
+      {
+        ...baseResults,
+        players: [
+          {
+            userId: user1,
+            result: 'win',
+            rated: { ...rated, firstGameOfSeason: true },
+            leagueWins: 0,
+          },
+          {
+            userId: user2,
+            result: 'loss',
+            rated: { ...rated, outcome: 'loss', firstGameOfSeason: false },
+            leagueWins: 0,
+          },
+        ],
+      },
+      noEvidence,
+      new Map([
+        [user1, 2],
+        [user2, 5],
+      ]),
+    )
+
+    expect(progress.get(user1)).toHaveProperty('rankedSeasons', 2)
+    expect(progress.get(user2)).not.toHaveProperty('rankedSeasons')
+  })
+
+  test('gives no rated progress to a player whose rating was not changed', () => {
+    const progress = getGameResultsProgress(
+      {
+        ...baseResults,
+        players: [
+          {
+            userId: user1,
+            result: 'win',
+            lifetimeRecord: { selectedRace: 't', result: 'win' },
+            leagueWins: 0,
+          },
+        ],
+      },
+      noEvidence,
+      noSeasons,
+    )
+
+    expect(progress.get(user1)).toEqual({ msPlayed: LENGTH_MS, gamesPlayed: 1, raceWinsT: 1 })
+  })
+
+  test('bounds the time of a player with no frame by their earlier departure', () => {
+    const progress = getGameResultsProgress(
+      {
+        ...baseResults,
+        players: [{ userId: user1, result: 'win', rated, leagueWins: 0 }],
+      },
+      new Map([
+        [user1, { relayReportFrame: null, departureTime: new Date(Number(START) + 90_000) }],
+      ]),
+      noSeasons,
+    )
+
+    expect(progress.get(user1)).toHaveProperty('msPlayed', 90_000)
+    expect(progress.get(user1)).toHaveProperty('rankedQuickWins', 1)
+  })
+
+  test('bounds a reported length by the time that had passed when the results were applied', () => {
+    const progress = getGameResultsProgress(
+      {
+        ...baseResults,
+        gameLengthMs: 2 * LONG_WIN_MIN_MS,
+        appliedAt: new Date(Number(START) + LENGTH_MS),
+        players: [{ userId: user1, result: 'win', rated, leagueWins: 0 }],
+      },
+      noEvidence,
+      noSeasons,
+    )
+
+    expect(progress.get(user1)).toHaveProperty('msPlayed', LENGTH_MS)
+    expect(progress.get(user1)).not.toHaveProperty('rankedLongWins')
+  })
+
+  test("leaves the time unknown when the game's length is and there's no frame", () => {
+    const progress = getGameResultsProgress(
+      {
+        ...baseResults,
+        gameLengthMs: 0,
+        players: [{ userId: user1, result: 'win', rated, leagueWins: 0 }],
+      },
+      new Map([
+        [user1, { relayReportFrame: null, departureTime: new Date(Number(START) + 90_000) }],
+      ]),
+      noSeasons,
+    )
+
+    expect(progress.get(user1)).not.toHaveProperty('msPlayed')
+    expect(progress.get(user1)).not.toHaveProperty('rankedQuickWins')
   })
 })
 

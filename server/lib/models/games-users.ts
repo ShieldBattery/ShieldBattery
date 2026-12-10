@@ -1,4 +1,5 @@
 import { ReadonlyDeep } from 'type-fest'
+import { GameType } from '../../../common/games/game-type'
 import { DepartureKind } from '../../../common/games/netcode-v2'
 import {
   GameClientPlayerResult,
@@ -297,18 +298,111 @@ export interface GameUserDepartureEvidence {
   result: ReconciledResult | null
 }
 
-/**
- * Returns the relay's session frame at the moment it recorded each player's result report for a
- * game, which is `null` for players it recorded no report for.
- */
-export async function getRelayReportFrames(
+/** What a game's record holds about how long one of its players was in it. */
+export interface GameUserTimeEvidence {
+  /**
+   * The relay's session frame at the moment it recorded the player's result report, or null if it
+   * recorded none.
+   */
+  relayReportFrame: number | null
+  /** When the player's mid-game departure was recorded, or null if none was. */
+  departureTime: Date | null
+}
+
+/** Returns what a game's record holds about how long each of its players was in it. */
+export async function getTimeEvidenceForGame(
   client: DbClient,
   gameId: string,
-): Promise<Map<SbUserId, number | null>> {
-  const result = await client.query<{ user_id: SbUserId; relay_report_frame: number | null }>(sql`
-    SELECT user_id, relay_report_frame FROM games_users WHERE game_id = ${gameId}
+): Promise<Map<SbUserId, GameUserTimeEvidence>> {
+  const result = await client.query<{
+    user_id: SbUserId
+    relay_report_frame: number | null
+    departure_time: Date | null
+  }>(sql`
+    SELECT user_id, relay_report_frame, departure_time
+    FROM games_users
+    WHERE game_id = ${gameId}
   `)
-  return new Map(result.rows.map(r => [r.user_id, r.relay_report_frame]))
+  return new Map(
+    result.rows.map(r => [
+      r.user_id,
+      { relayReportFrame: r.relay_report_frame, departureTime: r.departure_time },
+    ]),
+  )
+}
+
+/** A player's result in a game whose results count toward progress, with how long they were in it. */
+export interface PlayedGameHistoryRow {
+  userId: SbUserId
+  gameId: string
+  result: 'win' | 'loss' | 'draw'
+  gameType: GameType
+  gameStartTime: Date
+  /** The game's length in milliseconds, if known. */
+  gameLengthMs: number | null
+  relayReportFrame: number | null
+  departureTime: Date | null
+}
+
+/**
+ * Returns up to `limit` results of the users with IDs in (`afterUserId`, `lastUserId`], in primary
+ * key order, starting after the row `after` (if given). This is for reading every game of a range of
+ * users a page at a time.
+ *
+ * Only results that were applied to the player count: a win, loss or draw in a game whose results
+ * are recorded and not disputed. A game with computer players never has its results applied.
+ */
+export async function getPlayedGameHistoryPage(
+  client: DbClient,
+  {
+    afterUserId,
+    lastUserId,
+    after,
+    limit,
+  }: {
+    afterUserId: SbUserId | undefined
+    lastUserId: SbUserId
+    after: Pick<PlayedGameHistoryRow, 'userId' | 'gameId'> | undefined
+    limit: number
+  },
+): Promise<PlayedGameHistoryRow[]> {
+  const afterRow = after
+    ? sql`AND (gu.user_id, gu.game_id) > (${after.userId}::integer, ${after.gameId}::uuid)`
+    : sql``
+  const result = await client.query<{
+    user_id: SbUserId
+    game_id: string
+    result: 'win' | 'loss' | 'draw'
+    game_type: GameType
+    start_time: Date
+    game_length: number | null
+    relay_report_frame: number | null
+    departure_time: Date | null
+  }>(sql`
+    SELECT
+      gu.user_id, gu.game_id, gu.result, g.config ->> 'gameType' AS game_type, g.start_time,
+      g.game_length, gu.relay_report_frame, gu.departure_time
+    FROM games_users gu
+    JOIN games g ON g.id = gu.game_id
+    WHERE gu.user_id > ${afterUserId ?? 0} AND gu.user_id <= ${lastUserId}
+      ${afterRow}
+      AND gu.result IN ('win', 'loss', 'draw')
+      AND g.results IS NOT NULL
+      AND g.disputable IS NOT TRUE
+      AND NOT (g.config -> 'teams' @? '$[*][*] ? (@.isComputer == true)')
+    ORDER BY gu.user_id, gu.game_id
+    LIMIT ${limit}
+  `)
+  return result.rows.map(r => ({
+    userId: r.user_id,
+    gameId: r.game_id,
+    result: r.result,
+    gameType: r.game_type,
+    gameStartTime: r.start_time,
+    gameLengthMs: r.game_length,
+    relayReportFrame: r.relay_report_frame,
+    departureTime: r.departure_time,
+  }))
 }
 
 /** Retrieves how each player's participation in a game ended, for every player in it. */

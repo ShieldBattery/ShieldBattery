@@ -10,19 +10,29 @@ import {
   TitleId,
 } from '../../../common/titles'
 import { SbUserId } from '../../../common/users/sb-user-id'
+import { countTextMessagesByUser } from '../chat/chat-models'
 import { DbClient, withDbClient } from '../db'
 import transact from '../db/transaction'
 import logger from '../logging/logger'
 import { MatchmakingSeasonsService } from '../matchmaking/matchmaking-seasons'
-import { getRatingChangesOfUsersAfter } from '../matchmaking/models'
+import { countSeasonsPlayedByUsers } from '../matchmaking/models'
+import { getTimeEvidenceForGame } from '../models/games-users'
 import { NotificationData } from '../notifications/notification-model'
 import NotificationService from '../notifications/notification-service'
-import { getRatedDivision, ProgressObservations } from './game-progress'
+import { monotonicNow } from '../time/monotonic-now'
+import { getUserIdsAfter } from '../users/user-model'
+import {
+  GameResultsForProgress,
+  getGameResultsProgress,
+  ProgressObservations,
+} from './game-progress'
+import { deriveProgressBatchFromHistory, PROGRESS_HISTORY_VERSION } from './progress-history'
 import { getProgressBatch, recordProgressObservations } from './progress-models'
 import {
   getRecordedTitleIds,
-  getSweptCatalogHash,
+  getTitleProgressState,
   insertEarnedTitles,
+  setProgressHistoryVersion,
   setSweptCatalogHash,
 } from './title-models'
 
@@ -38,6 +48,11 @@ const unlocksTotalMetric = new Counter({
 
 /** How many users are handled per transaction when working through every user. */
 const BATCH_SIZE = 500
+/**
+ * How many users' progress is derived from history per transaction. Their progress rows stay locked
+ * for the whole transaction, which holds up recording any of their games' results until it commits.
+ */
+const HISTORY_BATCH_SIZE = 100
 
 /** The titles some users newly hold, which they haven't been told about yet. */
 export type TitleUnlocks = ReadonlyMap<SbUserId, ReadonlyArray<TitleId>>
@@ -58,16 +73,20 @@ export function getCatalogHash(): string {
  * Records users' progress, and unlocks the titles that progress earns.
  *
  * Anything that wants to count toward titles reports what happened as observations of progress
- * metrics (see common/progress.ts). Recording them also checks the titles that depend on the metrics
- * that changed, in the same transaction, so there is no separate step that could be missed between
- * progress being made and a title being unlocked.
+ * metrics (see common/progress.ts), except for a game's results, which are reported as what applying
+ * them did and turned into observations here (see `recordGameResultsInTransaction`). Recording
+ * observations also checks the titles that depend on the metrics that changed, in the same
+ * transaction, so there is no separate step that could be missed between progress being made and a
+ * title being unlocked.
  *
  * Titles that become earnable some other way (a title is added to the catalog, or metrics are
- * filled in from history) are picked up by `sweepCatalogIfChanged`.
+ * derived from history) are picked up by `bringUpToDate`.
  */
 @singleton()
 export class TitleProgressService {
   private queued = new ProgressObservations()
+  /** Whether progress is being derived from history, which queued progress waits for. */
+  private derivingHistory = false
 
   constructor(
     private notificationService: NotificationService,
@@ -75,33 +94,43 @@ export class TitleProgressService {
   ) {}
 
   /**
-   * Records observations of progress as part of the caller's transaction, so they're recorded if
-   * and only if the rest of that transaction commits. This is what `sum` metrics need to be counted
-   * exactly once.
+   * Records the progress a game's results give its players as part of the caller's transaction (the
+   * one applying those results), so it's recorded if and only if the results are. This is what
+   * `sum` metrics need to be counted exactly once.
    *
-   * A failure here is logged and leaves the caller's transaction usable, with none of these
-   * observations recorded: progress toward titles is never worth failing the caller's own work for.
+   * Everything this does, including the reads the progress depends on, happens inside a savepoint.
+   * A failure is logged and leaves the caller's transaction usable, with none of this progress
+   * recorded: progress toward titles is never worth failing a game's results for.
    *
    * @returns the titles that were unlocked, to be passed to `announceUnlocks` once the transaction
    *   has committed
    */
-  async recordProgressInTransaction(
+  async recordGameResultsInTransaction(
     client: DbClient,
-    observations: ReadonlyMap<SbUserId, Readonly<ProgressValues>>,
+    results: Readonly<GameResultsForProgress>,
   ): Promise<TitleUnlocks> {
-    if (!observations.size) {
+    if (!results.players.length) {
       return NO_UNLOCKS
     }
 
     await client.query('SAVEPOINT title_progress')
     try {
-      const unlocks = await recordAndUnlock(client, observations)
+      const timeEvidence = await getTimeEvidenceForGame(client, results.gameId)
+      const firstSeasonGameUserIds = results.players
+        .filter(p => p.rated?.firstGameOfSeason)
+        .map(p => p.userId)
+      const seasonsPlayed = firstSeasonGameUserIds.length
+        ? await countSeasonsPlayedByUsers(client, firstSeasonGameUserIds)
+        : new Map<SbUserId, number>()
+
+      const observations = getGameResultsProgress(results, timeEvidence, seasonsPlayed)
+      const unlocks = observations.size ? await recordAndUnlock(client, observations) : NO_UNLOCKS
       await client.query('RELEASE SAVEPOINT title_progress')
       return unlocks
     } catch (err) {
       await client.query('ROLLBACK TO SAVEPOINT title_progress')
       failuresTotalMetric.labels('record').inc()
-      logger.error({ err }, 'failed to record title progress')
+      logger.error({ err, gameId: results.gameId }, 'failed to record title progress for a game')
       return NO_UNLOCKS
     }
   }
@@ -147,8 +176,16 @@ export class TitleProgressService {
     this.queued.add(userId, observed)
   }
 
-  /** Records everything `queueProgress` has collected. */
+  /**
+   * Records everything `queueProgress` has collected. Does nothing while progress is being derived
+   * from history (the queue is kept for the next flush), since that sets the queued metrics to
+   * values it counted beforehand and would discard what was recorded in between.
+   */
   async flushQueuedProgress(): Promise<void> {
+    if (this.derivingHistory) {
+      return
+    }
+
     const queued = Array.from(this.queued.take())
     for (let i = 0; i < queued.length; i += BATCH_SIZE) {
       try {
@@ -163,25 +200,87 @@ export class TitleProgressService {
   }
 
   /**
-   * Checks every user's progress against the whole title catalog, if the catalog has changed since
-   * that was last done, and unlocks whatever they've earned. This is what gives a newly added title
-   * to the users who already qualify for it.
+   * Brings every user's progress and titles up to date with this server's rules, doing only what
+   * the database says hasn't been done yet:
    *
-   * The first time this runs, users are told how many titles they already held in a single
-   * notification, rather than about each title.
+   * - If progress was last derived from history with other rules than `PROGRESS_HISTORY_VERSION`
+   *   (or never), derives every user's progress from history again.
+   * - If that happened, or if the title catalog has changed since every user was last checked
+   *   against it, checks every user's progress against the whole catalog and unlocks whatever
+   *   they've earned. This is what gives a newly added title to the users who already qualify.
+   *
+   * Each step's completion is stored only once it has finished, so one that fails partway is done
+   * again in full the next time this runs. The first time the catalog is checked, users are told
+   * how many titles they already held in a single notification, rather than about each title.
    */
-  async sweepCatalogIfChanged(): Promise<void> {
+  async bringUpToDate(): Promise<void> {
+    const state = await withDbClient(client => getTitleProgressState(client))
+
+    const deriveHistory = state.historyVersion !== PROGRESS_HISTORY_VERSION
+    if (deriveHistory) {
+      await this.deriveProgressFromHistory()
+      await withDbClient(client => setProgressHistoryVersion(client, PROGRESS_HISTORY_VERSION))
+    }
+
     const catalogHash = getCatalogHash()
-    const sweptHash = await withDbClient(client => getSweptCatalogHash(client))
-    if (sweptHash === catalogHash) {
-      return
+    if (deriveHistory || state.catalogHash !== catalogHash) {
+      await this.checkCatalog(state.catalogHash === undefined)
+      await withDbClient(client => setSweptCatalogHash(client, catalogHash))
+    }
+  }
+
+  /**
+   * Derives every user's progress from history (see `deriveProgressBatchFromHistory`), a batch of
+   * users per transaction.
+   */
+  private async deriveProgressFromHistory(): Promise<void> {
+    const startTime = monotonicNow()
+    let usersProcessed = 0
+
+    this.derivingHistory = true
+    try {
+      await withDbClient(async client => {
+        // Counted once, before any batch. Queued progress isn't flushed until every batch is done,
+        // so a message queued after this is counted once, on top of the derived value, and one
+        // recorded before it is replaced by the count. A message that was stored but still queued
+        // (or being flushed) when this is counted is counted twice: at most one flush interval's
+        // worth of messages.
+        const chatMessages = await countTextMessagesByUser(client)
+
+        let afterUserId: SbUserId | undefined
+        for (;;) {
+          const userIds = await getUserIdsAfter(client, afterUserId, HISTORY_BATCH_SIZE)
+          if (!userIds.length) {
+            break
+          }
+
+          const batchAfterUserId = afterUserId
+          await transact(
+            txClient =>
+              deriveProgressBatchFromHistory(txClient, {
+                afterUserId: batchAfterUserId,
+                userIds,
+                chatMessages,
+                getSeasonForDate: date => this.matchmakingSeasonsService.getSeasonForDate(date),
+              }),
+            client,
+          )
+          afterUserId = userIds[userIds.length - 1]
+          usersProcessed += userIds.length
+        }
+      })
+    } finally {
+      this.derivingHistory = false
     }
 
-    const isFirstSweep = sweptHash === undefined
-    if (isFirstSweep) {
-      await this.derivePeakDivisions()
-    }
+    logger.info(
+      `Derived the title progress of ${usersProcessed} users from history in ` +
+        `${Math.round(monotonicNow() - startTime)}ms`,
+    )
+  }
 
+  /** Checks every user's progress against the whole title catalog, unlocking what they've earned. */
+  private async checkCatalog(isFirstCheck: boolean): Promise<void> {
     let usersChecked = 0
     let titlesUnlocked = 0
     let afterUserId: SbUserId | undefined
@@ -214,10 +313,9 @@ export class TitleProgressService {
       }
       titlesUnlocked += unlockedInBatch
       unlocksTotalMetric.inc(unlockedInBatch)
-      await this.announceSweptUnlocks(unlocks, isFirstSweep)
+      await this.announceSweptUnlocks(unlocks, isFirstCheck)
     }
 
-    await withDbClient(client => setSweptCatalogHash(client, catalogHash))
     logger.info(
       `Checked ${usersChecked} users against the title catalog and unlocked ${titlesUnlocked} titles`,
     )
@@ -227,10 +325,10 @@ export class TitleProgressService {
    * Notifies the users of one swept batch. Users who'd get an identical notification share a
    * single insert, so a batch costs a handful of statements rather than one per user.
    */
-  private async announceSweptUnlocks(unlocks: TitleUnlocks, isFirstSweep: boolean): Promise<void> {
+  private async announceSweptUnlocks(unlocks: TitleUnlocks, isFirstCheck: boolean): Promise<void> {
     const recipients = new Map<string, { data: NotificationData; userIds: SbUserId[] }>()
     for (const [userId, titleIds] of unlocks) {
-      const data: NotificationData = isFirstSweep
+      const data: NotificationData = isFirstCheck
         ? { type: NotificationType.TitlesIntroduced, count: titleIds.length }
         : { type: NotificationType.TitleUnlocked, titleIds }
       const key = JSON.stringify(data)
@@ -246,39 +344,6 @@ export class TitleProgressService {
         failuresTotalMetric.labels('announce').inc()
         logger.error({ err }, 'failed to notify users about titles unlocked by a catalog check')
       }
-    }
-  }
-
-  /**
-   * Records the highest division every user has reached, from their rating history. `peakDivision`
-   * is otherwise only recorded as rated games finish, so this covers the games from before it was
-   * recorded. It's a `max` metric, so running this again is harmless.
-   */
-  private async derivePeakDivisions(): Promise<void> {
-    let afterUserId: SbUserId | undefined
-    for (;;) {
-      const changes = await withDbClient(client =>
-        getRatingChangesOfUsersAfter(client, afterUserId, BATCH_SIZE),
-      )
-      if (!changes.length) {
-        break
-      }
-
-      const observations = new ProgressObservations()
-      for (const change of changes) {
-        if (afterUserId === undefined || change.userId > afterUserId) {
-          afterUserId = change.userId
-        }
-        const [season, seasonEnd] = await this.matchmakingSeasonsService.getSeasonForDate(
-          change.changeDate,
-        )
-        const division = getRatedDivision(change, season, seasonEnd)
-        if (division !== undefined) {
-          observations.add(change.userId, { peakDivision: division })
-        }
-      }
-
-      await transact(client => recordProgressObservations(client, observations.toMap()))
     }
   }
 }

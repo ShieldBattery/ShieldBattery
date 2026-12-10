@@ -1,36 +1,83 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { GameType } from '../../../common/games/game-type'
+import { MS_PER_GAME_FRAME } from '../../../common/games/replay-timestamp'
 import { makeSeasonId, MatchmakingSeason, MatchmakingType } from '../../../common/matchmaking'
 import { NotificationType } from '../../../common/notifications'
 import { ProgressValues } from '../../../common/progress'
 import { asMockedFunction } from '../../../common/testing/mocks'
-import { TitleDivision, TitleId } from '../../../common/titles'
+import { TitleId } from '../../../common/titles'
 import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
+import { countTextMessagesByUser } from '../chat/chat-models'
+import { getLeagueWinsInUserRange } from '../leagues/league-models'
+import logger from '../logging/logger'
 import { MatchmakingSeasonsService } from '../matchmaking/matchmaking-seasons'
-import { getRatingChangesOfUsersAfter } from '../matchmaking/models'
+import {
+  countSeasonsPlayedByUsers,
+  getRatedWinsInUserRange,
+  getRatingChangeHistoryPage,
+} from '../matchmaking/models'
+import { getPlayedGameHistoryPage, getTimeEvidenceForGame } from '../models/games-users'
 import NotificationService from '../notifications/notification-service'
-import { getProgressBatch, ProgressChange, recordProgressObservations } from './progress-models'
+import { getUserIdsAfter } from '../users/user-model'
+import { getLifetimeRaceRecordsInUserRange } from '../users/user-stats-model'
+import { GameResultsForProgress } from './game-progress'
+import { PROGRESS_HISTORY_VERSION } from './progress-history'
+import {
+  getProgressBatch,
+  lockUserProgress,
+  ProgressChange,
+  recordProgressObservations,
+  replaceUserProgress,
+} from './progress-models'
 import {
   getRecordedTitleIds,
-  getSweptCatalogHash,
+  getTitleProgressState,
   insertEarnedTitles,
+  setProgressHistoryVersion,
   setSweptCatalogHash,
 } from './title-models'
 import { getCatalogHash, TitleProgressService } from './title-progress-service'
 
 vi.mock('./progress-models', () => ({
   getProgressBatch: vi.fn(),
+  lockUserProgress: vi.fn(),
   recordProgressObservations: vi.fn(),
+  replaceUserProgress: vi.fn(),
 }))
 
 vi.mock('./title-models', () => ({
   getRecordedTitleIds: vi.fn(),
-  getSweptCatalogHash: vi.fn(),
+  getTitleProgressState: vi.fn(),
   insertEarnedTitles: vi.fn(),
+  setProgressHistoryVersion: vi.fn(),
   setSweptCatalogHash: vi.fn(),
 }))
 
 vi.mock('../matchmaking/models', () => ({
-  getRatingChangesOfUsersAfter: vi.fn(),
+  countSeasonsPlayedByUsers: vi.fn(),
+  getRatedWinsInUserRange: vi.fn(),
+  getRatingChangeHistoryPage: vi.fn(),
+}))
+
+vi.mock('../models/games-users', () => ({
+  getPlayedGameHistoryPage: vi.fn(),
+  getTimeEvidenceForGame: vi.fn(),
+}))
+
+vi.mock('../chat/chat-models', () => ({
+  countTextMessagesByUser: vi.fn(),
+}))
+
+vi.mock('../leagues/league-models', () => ({
+  getLeagueWinsInUserRange: vi.fn(),
+}))
+
+vi.mock('../users/user-model', () => ({
+  getUserIdsAfter: vi.fn(),
+}))
+
+vi.mock('../users/user-stats-model', () => ({
+  getLifetimeRaceRecordsInUserRange: vi.fn(),
 }))
 
 vi.mock('../db/transaction', () => ({
@@ -92,7 +139,10 @@ describe('server/lib/titles/title-progress-service', () => {
     asMockedFunction(insertEarnedTitles).mockImplementation(insertEverything)
   })
 
-  describe('recordProgressInTransaction', () => {
+  describe('recordGameResultsInTransaction', () => {
+    const START = new Date(Number(SEASON.startDate) + 24 * 60 * 60 * 1000)
+    const FRAMES = 10_000
+
     const change: ProgressChange = {
       userId: user1,
       before: { raceWinsP: 24 },
@@ -100,21 +150,65 @@ describe('server/lib/titles/title-progress-service', () => {
       changed: ['raceWinsP'],
     }
 
+    const rated = {
+      matchmakingType: MatchmakingType.Match1v1,
+      points: 7600,
+      lifetimeGames: 1,
+      changeDate: START,
+    }
+
+    function gameResults(
+      players: GameResultsForProgress['players'] = [
+        {
+          userId: user1,
+          result: 'win',
+          lifetimeRecord: { selectedRace: 'p', result: 'win' },
+          leagueWins: 0,
+        },
+      ],
+    ): GameResultsForProgress {
+      return {
+        gameId: 'some-game',
+        gameType: GameType.OneVsOne,
+        gameStartTime: START,
+        gameLengthMs: 20 * 60 * 1000,
+        appliedAt: new Date(Number(START) + 60 * 60 * 1000),
+        assignedMatchup: null,
+        season: SEASON,
+        seasonEnd: undefined,
+        players,
+      }
+    }
+
+    beforeEach(() => {
+      asMockedFunction(getTimeEvidenceForGame).mockResolvedValue(
+        new Map([
+          [user1, { relayReportFrame: FRAMES, departureTime: null }],
+          [user2, { relayReportFrame: FRAMES, departureTime: null }],
+          [user3, { relayReportFrame: FRAMES, departureTime: null }],
+        ]),
+      )
+      asMockedFunction(countSeasonsPlayedByUsers).mockResolvedValue(new Map())
+    })
+
     test('records inside a savepoint and returns what was inserted', async () => {
       const client = { query: vi.fn() }
       const unlocks = new Map<SbUserId, TitleId[]>([[user1, ['additionalPylons']]])
       asMockedFunction(recordProgressObservations).mockResolvedValue([change])
       asMockedFunction(insertEarnedTitles).mockResolvedValue(unlocks)
-      const observations = new Map<SbUserId, ProgressValues>([[user1, { raceWinsP: 1 }]])
 
-      const result = await service.recordProgressInTransaction(client as any, observations)
+      const result = await service.recordGameResultsInTransaction(client as any, gameResults())
 
       expect(result).toBe(unlocks)
       expect(client.query.mock.calls.map(c => c[0])).toEqual([
         'SAVEPOINT title_progress',
         'RELEASE SAVEPOINT title_progress',
       ])
-      expect(recordProgressObservations).toHaveBeenCalledWith(client, observations)
+      expect(getTimeEvidenceForGame).toHaveBeenCalledWith(client, 'some-game')
+      expect(recordProgressObservations).toHaveBeenCalledWith(
+        client,
+        new Map([[user1, { msPlayed: FRAMES * MS_PER_GAME_FRAME, gamesPlayed: 1, raceWinsP: 1 }]]),
+      )
     })
 
     test('asks to insert exactly the titles newly earned by the change', async () => {
@@ -137,7 +231,7 @@ describe('server/lib/titles/title-progress-service', () => {
         },
       ])
 
-      await service.recordProgressInTransaction(client as any, new Map([[user1, { raceWinsP: 1 }]]))
+      await service.recordGameResultsInTransaction(client as any, gameResults())
 
       expect(insertEarnedTitles).toHaveBeenCalledWith(client, [
         { userId: user1, titleId: 'additionalPylons' },
@@ -146,13 +240,124 @@ describe('server/lib/titles/title-progress-service', () => {
       ])
     })
 
-    test('rolls back to the savepoint, does not throw, and unlocks nothing on failure', async () => {
+    test('bounds the time of a player with no relay frame by their earlier departure', async () => {
+      const client = { query: vi.fn() }
+      asMockedFunction(getTimeEvidenceForGame).mockResolvedValue(
+        new Map([
+          [user1, { relayReportFrame: null, departureTime: new Date(Number(START) + 90_000) }],
+        ]),
+      )
+
+      await service.recordGameResultsInTransaction(client as any, gameResults())
+
+      expect(recordProgressObservations).toHaveBeenCalledWith(
+        client,
+        new Map([[user1, { msPlayed: 90_000, gamesPlayed: 1, raceWinsP: 1 }]]),
+      )
+    })
+
+    test('counts seasons played once, for every player whose first game of the season it was', async () => {
+      const client = { query: vi.fn() }
+      asMockedFunction(countSeasonsPlayedByUsers).mockResolvedValue(
+        new Map([
+          [user1, 3],
+          [user3, 1],
+        ]),
+      )
+
+      await service.recordGameResultsInTransaction(
+        client as any,
+        gameResults([
+          {
+            userId: user1,
+            result: 'win',
+            rated: { ...rated, outcome: 'win', firstGameOfSeason: true },
+            leagueWins: 0,
+          },
+          {
+            userId: user2,
+            result: 'loss',
+            rated: { ...rated, outcome: 'loss', firstGameOfSeason: false },
+            leagueWins: 0,
+          },
+          {
+            userId: user3,
+            result: 'loss',
+            rated: { ...rated, outcome: 'loss', firstGameOfSeason: true },
+            leagueWins: 0,
+          },
+        ]),
+      )
+
+      expect(countSeasonsPlayedByUsers).toHaveBeenCalledExactlyOnceWith(client, [user1, user3])
+      const observations = asMockedFunction(recordProgressObservations).mock.calls[0][1]
+      expect(observations.get(user1)).toHaveProperty('rankedSeasons', 3)
+      expect(observations.get(user2)).not.toHaveProperty('rankedSeasons')
+      expect(observations.get(user3)).toHaveProperty('rankedSeasons', 1)
+    })
+
+    test("doesn't count seasons played when it's no player's first game of the season", async () => {
+      const client = { query: vi.fn() }
+
+      await service.recordGameResultsInTransaction(
+        client as any,
+        gameResults([
+          {
+            userId: user1,
+            result: 'win',
+            rated: { ...rated, outcome: 'win', firstGameOfSeason: false },
+            leagueWins: 0,
+          },
+        ]),
+      )
+
+      expect(countSeasonsPlayedByUsers).not.toHaveBeenCalled()
+      expect(recordProgressObservations).toHaveBeenCalled()
+    })
+
+    test('rolls back to the savepoint, does not throw, and unlocks nothing when recording fails', async () => {
       const client = { query: vi.fn() }
       asMockedFunction(recordProgressObservations).mockRejectedValue(new Error('db is on fire'))
 
-      const result = await service.recordProgressInTransaction(
+      const result = await service.recordGameResultsInTransaction(client as any, gameResults())
+
+      expect(result.size).toBe(0)
+      expect(client.query.mock.calls.map(c => c[0])).toEqual([
+        'SAVEPOINT title_progress',
+        'ROLLBACK TO SAVEPOINT title_progress',
+      ])
+      expect(logger.error).toHaveBeenCalled()
+    })
+
+    test('rolls back to the savepoint, does not throw, and unlocks nothing when reading the time evidence fails', async () => {
+      const client = { query: vi.fn() }
+      asMockedFunction(getTimeEvidenceForGame).mockRejectedValue(new Error('db is on fire'))
+
+      const result = await service.recordGameResultsInTransaction(client as any, gameResults())
+
+      expect(result.size).toBe(0)
+      expect(client.query.mock.calls.map(c => c[0])).toEqual([
+        'SAVEPOINT title_progress',
+        'ROLLBACK TO SAVEPOINT title_progress',
+      ])
+      expect(recordProgressObservations).not.toHaveBeenCalled()
+      expect(logger.error).toHaveBeenCalled()
+    })
+
+    test('rolls back to the savepoint, does not throw, and unlocks nothing when counting seasons fails', async () => {
+      const client = { query: vi.fn() }
+      asMockedFunction(countSeasonsPlayedByUsers).mockRejectedValue(new Error('db is on fire'))
+
+      const result = await service.recordGameResultsInTransaction(
         client as any,
-        new Map([[user1, { gamesPlayed: 1 }]]),
+        gameResults([
+          {
+            userId: user1,
+            result: 'win',
+            rated: { ...rated, outcome: 'win', firstGameOfSeason: true },
+            leagueWins: 0,
+          },
+        ]),
       )
 
       expect(result.size).toBe(0)
@@ -160,16 +365,34 @@ describe('server/lib/titles/title-progress-service', () => {
         'SAVEPOINT title_progress',
         'ROLLBACK TO SAVEPOINT title_progress',
       ])
+      expect(recordProgressObservations).not.toHaveBeenCalled()
+      expect(logger.error).toHaveBeenCalled()
     })
 
-    test('does nothing for an empty set of observations', async () => {
+    test('does nothing when no player counts', async () => {
       const client = { query: vi.fn() }
 
-      const result = await service.recordProgressInTransaction(client as any, new Map())
+      const result = await service.recordGameResultsInTransaction(client as any, gameResults([]))
 
       expect(result.size).toBe(0)
       expect(client.query).not.toHaveBeenCalled()
+      expect(getTimeEvidenceForGame).not.toHaveBeenCalled()
       expect(recordProgressObservations).not.toHaveBeenCalled()
+    })
+
+    test('records nothing, inside the savepoint, when the results give no progress', async () => {
+      const client = { query: vi.fn() }
+
+      const result = await service.recordGameResultsInTransaction(
+        client as any,
+        gameResults([{ userId: user1, result: 'unknown', leagueWins: 0 }]),
+      )
+
+      expect(result.size).toBe(0)
+      expect(client.query.mock.calls.map(c => c[0])).toEqual([
+        'SAVEPOINT title_progress',
+        'RELEASE SAVEPOINT title_progress',
+      ])
     })
   })
 
@@ -262,7 +485,7 @@ describe('server/lib/titles/title-progress-service', () => {
     })
   })
 
-  describe('sweepCatalogIfChanged', () => {
+  describe('bringUpToDate', () => {
     function mockBatches(...batches: Array<Array<{ userId: SbUserId; progress: ProgressValues }>>) {
       const mock = asMockedFunction(getProgressBatch)
       for (const batch of batches) {
@@ -271,59 +494,183 @@ describe('server/lib/titles/title-progress-service', () => {
       mock.mockResolvedValue([])
     }
 
-    test('does nothing when the stored hash equals the catalog hash', async () => {
-      asMockedFunction(getSweptCatalogHash).mockResolvedValue(getCatalogHash())
+    function mockState(historyVersion: number, catalogHash: string | undefined) {
+      asMockedFunction(getTitleProgressState).mockResolvedValue({ historyVersion, catalogHash })
+    }
 
-      await service.sweepCatalogIfChanged()
+    /** Makes a derivation from history find `users` (and nothing else about them). */
+    function mockHistory(...userBatches: SbUserId[][]) {
+      asMockedFunction(countTextMessagesByUser).mockResolvedValue(new Map())
+      for (const batch of userBatches) {
+        asMockedFunction(getUserIdsAfter).mockResolvedValueOnce(batch)
+      }
+      asMockedFunction(getUserIdsAfter).mockResolvedValue([])
+      asMockedFunction(lockUserProgress).mockImplementation(async (_client, userIds) => {
+        return new Map(userIds.map(id => [id, {}]))
+      })
+      asMockedFunction(getLifetimeRaceRecordsInUserRange).mockResolvedValue([])
+      asMockedFunction(getRatedWinsInUserRange).mockResolvedValue([])
+      asMockedFunction(countSeasonsPlayedByUsers).mockResolvedValue(new Map())
+      asMockedFunction(getLeagueWinsInUserRange).mockResolvedValue(new Map())
+      asMockedFunction(getPlayedGameHistoryPage).mockResolvedValue([])
+      asMockedFunction(getRatingChangeHistoryPage).mockResolvedValue([])
+    }
 
+    beforeEach(() => {
+      asMockedFunction(getRecordedTitleIds).mockResolvedValue(new Map())
+      mockBatches()
+      mockHistory()
+    })
+
+    test('does nothing when the history version and catalog hash are both current', async () => {
+      mockState(PROGRESS_HISTORY_VERSION, getCatalogHash())
+
+      await service.bringUpToDate()
+
+      expect(getUserIdsAfter).not.toHaveBeenCalled()
+      expect(lockUserProgress).not.toHaveBeenCalled()
+      expect(setProgressHistoryVersion).not.toHaveBeenCalled()
       expect(getProgressBatch).not.toHaveBeenCalled()
-      expect(getRatingChangesOfUsersAfter).not.toHaveBeenCalled()
       expect(setSweptCatalogHash).not.toHaveBeenCalled()
       expect(notificationService.addNotificationForUsers).not.toHaveBeenCalled()
     })
 
-    describe('the first sweep', () => {
+    describe('when the history version differs', () => {
       beforeEach(() => {
-        asMockedFunction(getSweptCatalogHash).mockResolvedValue(undefined)
-        asMockedFunction(getRecordedTitleIds).mockResolvedValue(new Map())
-        asMockedFunction(getRatingChangesOfUsersAfter).mockResolvedValueOnce([
-          {
-            userId: user1,
-            matchmakingType: MatchmakingType.Match1v1,
-            points: 7600,
-            lifetimeGames: 20,
-            changeDate: new Date(Number(SEASON.startDate) + 24 * 60 * 60 * 1000),
-          },
-          {
-            // Still in placements, so it has no division yet.
-            userId: user2,
-            matchmakingType: MatchmakingType.Match1v1,
-            points: 7600,
-            lifetimeGames: 2,
-            changeDate: new Date(Number(SEASON.startDate) + 24 * 60 * 60 * 1000),
-          },
-        ])
-        asMockedFunction(getRatingChangesOfUsersAfter).mockResolvedValue([])
-        mockBatches()
+        mockState(0, getCatalogHash())
       })
 
-      test('derives peak divisions from rating changes', async () => {
-        await service.sweepCatalogIfChanged()
+      test('derives every batch of users from history, then stores the version', async () => {
+        mockHistory([user1, user2], [user3])
 
-        expect(recordProgressObservations).toHaveBeenCalledTimes(1)
-        const observations = asMockedFunction(recordProgressObservations).mock.calls[0][1]
-        expect(new Map(observations)).toEqual(
-          new Map([[user1, { peakDivision: TitleDivision.Diamond }]]),
+        await service.bringUpToDate()
+
+        expect(asMockedFunction(getUserIdsAfter).mock.calls.map(c => c[1])).toEqual([
+          undefined,
+          user2,
+          user3,
+        ])
+        expect(asMockedFunction(lockUserProgress).mock.calls.map(c => c[1])).toEqual([
+          [user1, user2],
+          [user3],
+        ])
+        expect(countTextMessagesByUser).toHaveBeenCalledTimes(1)
+        expect(setProgressHistoryVersion).toHaveBeenCalledExactlyOnceWith(
+          expect.anything(),
+          PROGRESS_HISTORY_VERSION,
+        )
+        expect(
+          asMockedFunction(setProgressHistoryVersion).mock.invocationCallOrder[0],
+        ).toBeGreaterThan(
+          Math.max(...asMockedFunction(replaceUserProgress).mock.invocationCallOrder),
+        )
+        expect(logger.info).toHaveBeenCalledWith(
+          expect.stringMatching(/^Derived the title progress of 3 users from history in \d+ms$/),
         )
       })
 
-      test('walks rating changes by the last user it saw', async () => {
-        await service.sweepCatalogIfChanged()
+      test('reads history only after the batch is locked', async () => {
+        mockHistory([user1, user2])
 
-        expect(asMockedFunction(getRatingChangesOfUsersAfter).mock.calls.map(c => c[1])).toEqual([
-          undefined,
-          user2,
+        await service.bringUpToDate()
+
+        const lockedAt = asMockedFunction(lockUserProgress).mock.invocationCallOrder[0]
+        const reads = {
+          getLifetimeRaceRecordsInUserRange,
+          getRatedWinsInUserRange,
+          countSeasonsPlayedByUsers,
+          getLeagueWinsInUserRange,
+          getPlayedGameHistoryPage,
+          getRatingChangeHistoryPage,
+        }
+        const firstReads = Object.entries(reads).map(([name, read]) => [
+          name,
+          Math.min(...asMockedFunction(read).mock.invocationCallOrder),
         ])
+        // Every read happened (so its first call isn't Infinity), and after the lock.
+        expect(firstReads.filter(([, at]) => !(Number(at) > lockedAt && at !== Infinity))).toEqual(
+          [],
+        )
+      })
+
+      test('does not store the version or check the catalog when the derivation fails', async () => {
+        mockHistory([user1])
+        asMockedFunction(lockUserProgress).mockRejectedValue(new Error('db is on fire'))
+
+        await expect(service.bringUpToDate()).rejects.toThrow('db is on fire')
+
+        expect(setProgressHistoryVersion).not.toHaveBeenCalled()
+        expect(getProgressBatch).not.toHaveBeenCalled()
+        expect(setSweptCatalogHash).not.toHaveBeenCalled()
+      })
+
+      test('checks the catalog afterwards even though its hash is current', async () => {
+        mockHistory([user1, user2])
+        mockBatches([
+          { userId: user1, progress: { gamesPlayed: 10 } },
+          { userId: user2, progress: { gamesPlayed: 10 } },
+        ])
+
+        await service.bringUpToDate()
+
+        expect(asMockedFunction(getProgressBatch).mock.invocationCallOrder[0]).toBeGreaterThan(
+          asMockedFunction(setProgressHistoryVersion).mock.invocationCallOrder[0],
+        )
+        expect(notificationService.addNotificationForUsers).toHaveBeenCalledExactlyOnceWith({
+          userIds: [user1, user2],
+          data: { type: NotificationType.TitleUnlocked, titleIds: ['freshMeat', 'established'] },
+        })
+        expect(setSweptCatalogHash).toHaveBeenCalledWith(expect.anything(), getCatalogHash())
+      })
+
+      test('holds off flushing queued progress until the derivation is done', async () => {
+        let releaseUsers!: (userIds: SbUserId[]) => void
+        asMockedFunction(getUserIdsAfter).mockReset()
+        asMockedFunction(getUserIdsAfter)
+          .mockReturnValueOnce(new Promise(resolve => (releaseUsers = resolve)))
+          .mockResolvedValue([])
+
+        const bringingUpToDate = service.bringUpToDate()
+        await vi.waitFor(() => expect(getUserIdsAfter).toHaveBeenCalled())
+        service.queueProgress(user1, { chatMessages: 1 })
+        await service.flushQueuedProgress()
+        expect(recordProgressObservations).not.toHaveBeenCalled()
+
+        releaseUsers([user1])
+        await bringingUpToDate
+        await service.flushQueuedProgress()
+
+        expect(recordProgressObservations).toHaveBeenCalledExactlyOnceWith(
+          expect.anything(),
+          new Map([[user1, { chatMessages: 1 }]]),
+        )
+      })
+
+      test('flushes queued progress again after a derivation that failed', async () => {
+        asMockedFunction(countTextMessagesByUser).mockRejectedValue(new Error('db is on fire'))
+
+        await expect(service.bringUpToDate()).rejects.toThrow()
+        service.queueProgress(user1, { chatMessages: 1 })
+        await service.flushQueuedProgress()
+
+        expect(recordProgressObservations).toHaveBeenCalledTimes(1)
+      })
+    })
+
+    test('does not derive history again when only the catalog changed', async () => {
+      mockState(PROGRESS_HISTORY_VERSION, 'an older catalog hash')
+
+      await service.bringUpToDate()
+
+      expect(getUserIdsAfter).not.toHaveBeenCalled()
+      expect(lockUserProgress).not.toHaveBeenCalled()
+      expect(setProgressHistoryVersion).not.toHaveBeenCalled()
+      expect(setSweptCatalogHash).toHaveBeenCalledWith(expect.anything(), getCatalogHash())
+    })
+
+    describe('the first catalog check', () => {
+      beforeEach(() => {
+        mockState(0, undefined)
       })
 
       test('skips titles a user already has a record of', async () => {
@@ -335,7 +682,7 @@ describe('server/lib/titles/title-progress-service', () => {
           new Map([[user1, new Set(['established', 'freshMeat'])]]),
         )
 
-        await service.sweepCatalogIfChanged()
+        await service.bringUpToDate()
 
         expect(insertEarnedTitles).toHaveBeenCalledWith(expect.anything(), [
           { userId: user2, titleId: 'freshMeat' },
@@ -351,7 +698,7 @@ describe('server/lib/titles/title-progress-service', () => {
           { userId: user4, progress: {} },
         ])
 
-        await service.sweepCatalogIfChanged()
+        await service.bringUpToDate()
 
         expect(notificationService.addNotificationForUsers).toHaveBeenCalledTimes(2)
         expect(notificationService.addNotificationForUsers).toHaveBeenCalledWith({
@@ -365,25 +712,15 @@ describe('server/lib/titles/title-progress-service', () => {
       })
 
       test('stores the hash', async () => {
-        await service.sweepCatalogIfChanged()
+        await service.bringUpToDate()
 
         expect(setSweptCatalogHash).toHaveBeenCalledWith(expect.anything(), getCatalogHash())
       })
     })
 
-    describe('a later sweep', () => {
+    describe('a later catalog check', () => {
       beforeEach(() => {
-        asMockedFunction(getSweptCatalogHash).mockResolvedValue('an older catalog hash')
-        asMockedFunction(getRecordedTitleIds).mockResolvedValue(new Map())
-      })
-
-      test('does not derive peak divisions', async () => {
-        mockBatches()
-
-        await service.sweepCatalogIfChanged()
-
-        expect(getRatingChangesOfUsersAfter).not.toHaveBeenCalled()
-        expect(recordProgressObservations).not.toHaveBeenCalled()
+        mockState(PROGRESS_HISTORY_VERSION, 'an older catalog hash')
       })
 
       test('notifies with TitleUnlocked and stores the hash', async () => {
@@ -392,7 +729,7 @@ describe('server/lib/titles/title-progress-service', () => {
           { userId: user2, progress: { gamesPlayed: 10 } },
         ])
 
-        await service.sweepCatalogIfChanged()
+        await service.bringUpToDate()
 
         expect(notificationService.addNotificationForUsers).toHaveBeenCalledTimes(1)
         expect(notificationService.addNotificationForUsers).toHaveBeenCalledWith({
@@ -405,7 +742,7 @@ describe('server/lib/titles/title-progress-service', () => {
       test('does not notify users who unlocked nothing', async () => {
         mockBatches([{ userId: user1, progress: {} }])
 
-        await service.sweepCatalogIfChanged()
+        await service.bringUpToDate()
 
         expect(notificationService.addNotificationForUsers).not.toHaveBeenCalled()
       })

@@ -31,7 +31,6 @@ import {
   updateLeagueUser,
 } from '../leagues/league-models'
 import {
-  countSeasonsPlayed,
   DEFAULT_MATCHMAKING_RATING,
   getMatchmakingRatingChangesForGame,
   getMatchmakingRatingsWithLock,
@@ -44,9 +43,9 @@ import { getGameLobbyViolation, recordGameLobbyViolation } from '../models/game-
 import { getReplayViolationUserIds } from '../models/game-replay-violations'
 import {
   areAllHumansAccountedFor,
+  GameUserTimeEvidence,
   getCurrentReportedResults,
   getDepartureTimesForGame,
-  getRelayReportFrames,
   getUserGameRecord,
   setReportedResults,
   setUserLobbyViolationResult,
@@ -55,6 +54,7 @@ import {
 } from '../models/games-users'
 import { checkSessionsAlive, loadConfigFromEnv } from '../netcode-v2/netcode-v2-service'
 import { FakeClock } from '../time/testing/fake-clock'
+import { GameResultsForProgress, getGameResultsProgress } from '../titles/game-progress'
 import { incrementUserStatsCount, makeCountKeys } from '../users/user-stats-model'
 import { GameLifecycleEvents } from './game-lifecycle-events'
 import {
@@ -102,7 +102,6 @@ vi.mock('../matchmaking/models', async () => {
     await vi.importActual<typeof import('../matchmaking/models')>('../matchmaking/models')
   return {
     ...actual,
-    countSeasonsPlayed: vi.fn(),
     getMatchmakingRatingsWithLock: vi.fn(),
     getMatchmakingRatingChangesForGame: vi.fn(),
     insertMatchmakingRatingChange: vi.fn(),
@@ -149,7 +148,6 @@ vi.mock('../models/games-users', async () => {
     areAllHumansAccountedFor: vi.fn(),
     getCurrentReportedResults: vi.fn(),
     getDepartureTimesForGame: vi.fn(),
-    getRelayReportFrames: vi.fn(),
     getUserGameRecord: vi.fn(),
     setReportedResults: vi.fn(),
     setUserLobbyViolationResult: vi.fn(),
@@ -166,15 +164,13 @@ vi.mock('../models/game-replay-violations', () => ({
 }))
 
 const titleProgressService = {
-  recordProgressInTransaction: vi.fn(),
+  recordGameResultsInTransaction: vi.fn(),
   announceUnlocks: vi.fn(),
 }
 
 beforeEach(() => {
   asMockedFunction(getReplayViolationUserIds).mockResolvedValue([])
-  asMockedFunction(getRelayReportFrames).mockResolvedValue(new Map())
-  asMockedFunction(countSeasonsPlayed).mockResolvedValue(1)
-  titleProgressService.recordProgressInTransaction.mockResolvedValue(new Map())
+  titleProgressService.recordGameResultsInTransaction.mockResolvedValue(new Map())
 })
 
 vi.mock('../models/game-lobby-violations', async () => {
@@ -2382,10 +2378,28 @@ describe('games/game-result-service title progress', () => {
     )
   }
 
-  /** The observations given to the title progress service by its most recent call. */
+  let timeEvidence: Map<SbUserId, GameUserTimeEvidence>
+  let seasonsPlayed: number
+
+  /** The facts given to the title progress service by its most recent call. */
+  function recordedFacts(): GameResultsForProgress {
+    return titleProgressService.recordGameResultsInTransaction.mock.calls.at(-1)![1]
+  }
+
+  /**
+   * The progress the facts given to the title progress service by its most recent call amount to,
+   * with `timeEvidence` as the game's record and every player having played `seasonsPlayed`
+   * seasons.
+   */
   function recordedObservations() {
-    const call = titleProgressService.recordProgressInTransaction.mock.calls.at(-1)!
-    return new Map(call[1] as Map<SbUserId, unknown>)
+    const facts = recordedFacts()
+    return new Map(
+      getGameResultsProgress(
+        facts,
+        timeEvidence,
+        new Map(facts.players.map(p => [p.userId, seasonsPlayed])),
+      ),
+    )
   }
 
   beforeEach(() => {
@@ -2418,13 +2432,12 @@ describe('games/game-result-service title progress', () => {
       assignedMatchup: null,
       manuallyResolved: false,
     }
-    titleProgressService.recordProgressInTransaction.mockResolvedValue(UNLOCKS)
-    asMockedFunction(getRelayReportFrames).mockResolvedValue(
-      new Map([
-        [p1, P1_FRAMES],
-        [p2, P2_FRAMES],
-      ]),
-    )
+    titleProgressService.recordGameResultsInTransaction.mockResolvedValue(UNLOCKS)
+    timeEvidence = new Map([
+      [p1, { relayReportFrame: P1_FRAMES, departureTime: null }],
+      [p2, { relayReportFrame: P2_FRAMES, departureTime: null }],
+    ])
+    seasonsPlayed = 1
     asMockedFunction(getGameRecord).mockImplementation(async () => game)
     asMockedFunction(lockGameAndCheckUnavailableForReconciliation).mockResolvedValue(false)
     asMockedFunction(lockGameAndCheckReconciled).mockResolvedValue(false)
@@ -2470,29 +2483,70 @@ describe('games/game-result-service title progress', () => {
       )
     })
 
+    test('gives the facts of the game and of each player', async () => {
+      await service.forceReconcileGame(GAME_ID)
+
+      const facts = recordedFacts()
+      expect(facts).toMatchObject({
+        gameId: GAME_ID,
+        gameType: game.config.gameType,
+        gameStartTime: game.startTime,
+        // The raw evidence in these reports says the game lasted a minute.
+        gameLengthMs: 60_000,
+        appliedAt: new Date(1_000_000),
+        season: SEASON,
+        seasonEnd: undefined,
+      })
+      expect(facts.players).toEqual([
+        {
+          userId: p1,
+          result: 'win',
+          leagueWins: 0,
+          lifetimeRecord: { selectedRace: 't', result: 'win' },
+          rated: expect.objectContaining({
+            matchmakingType: MatchmakingType.Match1v1,
+            outcome: 'win',
+            firstGameOfSeason: true,
+          }),
+        },
+        {
+          userId: p2,
+          result: 'loss',
+          leagueWins: 0,
+          lifetimeRecord: { selectedRace: 'z', result: 'loss' },
+          rated: expect.objectContaining({
+            matchmakingType: MatchmakingType.Match1v1,
+            outcome: 'loss',
+            firstGameOfSeason: true,
+          }),
+        },
+      ])
+    })
+
     test("observes rankedSeasons only for a player's first game of the season", async () => {
       asMockedFunction(getMatchmakingRatingsWithLock).mockResolvedValue([
         makeMmr(p1),
         makeMmr(p2, 7),
       ])
-      asMockedFunction(countSeasonsPlayed).mockResolvedValue(4)
+      seasonsPlayed = 4
 
       await service.forceReconcileGame(GAME_ID)
 
       const observations = recordedObservations()
       expect(observations.get(p1)).toHaveProperty('rankedSeasons', 4)
       expect(observations.get(p2)).not.toHaveProperty('rankedSeasons')
-      expect(countSeasonsPlayed).toHaveBeenCalledTimes(1)
-      expect(countSeasonsPlayed).toHaveBeenCalledWith(expect.anything(), p1)
     })
 
-    test("uses the game's reported length for a player the relay recorded no report for", async () => {
-      asMockedFunction(getRelayReportFrames).mockResolvedValue(new Map([[p1, null]]))
+    test('bounds the time of a player the relay recorded no frame for by their departure', async () => {
+      timeEvidence = new Map([
+        [p1, { relayReportFrame: null, departureTime: new Date(30_000) }],
+        [p2, { relayReportFrame: null, departureTime: null }],
+      ])
 
       await service.forceReconcileGame(GAME_ID)
 
       // The raw evidence in these reports says the game lasted a minute.
-      expect(recordedObservations().get(p1)).toHaveProperty('msPlayed', 60_000)
+      expect(recordedObservations().get(p1)).toHaveProperty('msPlayed', 30_000)
       expect(recordedObservations().get(p2)).toHaveProperty('msPlayed', 60_000)
     })
 
@@ -2511,8 +2565,7 @@ describe('games/game-result-service title progress', () => {
       await service.forceReconcileGame(GAME_ID)
 
       expect(setReconciledResult).toHaveBeenCalled()
-      expect(recordedObservations().size).toBe(0)
-      expect(getRelayReportFrames).not.toHaveBeenCalled()
+      expect(recordedFacts().players).toEqual([])
     })
   })
 
