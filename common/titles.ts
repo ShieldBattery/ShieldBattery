@@ -42,7 +42,7 @@ export const ALL_TITLE_IDS = [
   'gosu',
   'bonjwa',
   'onTheBoard',
-  'royalRoader',
+  'bracketBuster',
   'contender',
   'leagueMenace',
   'hallOfFamer',
@@ -294,7 +294,7 @@ export const TITLES: ReadonlyArray<TitleDefinition> = [
 
   ...tiers(TitleTrack.League, 'leagueWins', [
     ['onTheBoard', 1],
-    ['royalRoader', 25],
+    ['bracketBuster', 25],
     ['contender', 100],
     ['leagueMenace', 250],
     ['hallOfFamer', 500],
