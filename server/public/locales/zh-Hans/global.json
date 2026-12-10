@@ -1428,6 +1428,7 @@
       "success_other": "已为 {{count}} 名玩家返还积分。",
       "title": "返还游戏积分"
     },
+    "replayViewerCount_other": "已有 {{count}} 名玩家观看",
     "resolveDialog": {
       "errorGeneric": "出了点问题，请重试。",
       "errorInvalidResults": "这些结果对该游戏无效。必须恰好有一支队伍获胜。",
@@ -1623,6 +1624,15 @@
     "pointsHeader": "积分",
     "rankHeader": "排名",
     "season": "赛季",
+    "seasonStrip": {
+      "daysLeft_other": "剩余 <number>{{count}}</number> 天",
+      "finalStretch": "最后冲刺",
+      "finalStretchBarTooltip": "赛季的最后两周。加分池在最后一周停止增长。",
+      "finalStretchTooltip": "本赛季剩余不到两周。",
+      "finalWeek": "最后一周 · 加分池已冻结",
+      "hoursLeft_other": "剩余 <number>{{count}}</number> 小时",
+      "week": "第 {{week}} 周，共 {{total}} 周"
+    },
     "updatedText": "更新时间：{{timestamp}}",
     "winLossHeader": "胜/败"
   },

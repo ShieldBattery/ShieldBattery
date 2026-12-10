@@ -5,7 +5,7 @@ import { MaterialIcon } from '../icons/material/material-icon'
 import { Divider } from '../material/menu/divider'
 import { MenuItem } from '../material/menu/item'
 import { MenuList } from '../material/menu/menu'
-import { navigateToGameResults } from './action-creators'
+import { navigateToGameResults, recordReplayView } from './action-creators'
 import { useGameReplayActions } from './use-game-replay-actions'
 
 /**
@@ -77,6 +77,7 @@ export function GameContextMenuContent({
         text={t('gameDetails.buttonDownloadReplay', 'Download replay')}
         onClick={() => {
           onDismiss()
+          recordReplayView(replayInfo.gameId, 'download')
           const a = document.createElement('a')
           a.href = replayInfo.url
           a.target = '_blank'

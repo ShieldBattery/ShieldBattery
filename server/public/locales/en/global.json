@@ -1444,6 +1444,8 @@
       "success_other": "Refunded points to {{count}} players.",
       "title": "Refund game points"
     },
+    "replayViewerCount_one": "Watched by {{count}} player",
+    "replayViewerCount_other": "Watched by {{count}} players",
     "resolveDialog": {
       "errorGeneric": "Something went wrong. Please try again.",
       "errorInvalidResults": "These results aren't valid for this game. Exactly one team must win.",

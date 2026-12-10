@@ -182,6 +182,15 @@ export interface GameReplayInfo {
   filename: string
 }
 
+/** The ways a player can open a game's replay, as recorded when they do. */
+export type ReplayViewKind = 'watch' | 'download'
+
+export const ALL_REPLAY_VIEW_KINDS: ReadonlyArray<ReplayViewKind> = ['watch', 'download']
+
+export interface RecordReplayViewRequest {
+  kind: ReplayViewKind
+}
+
 export interface GetGameResponse {
   game: GameRecordJson
   /** Can be undefined if the map could not be found (e.g. if it has been deleted). */
@@ -190,6 +199,11 @@ export interface GetGameResponse {
   mmrChanges: PublicMatchmakingRatingChangeJson[]
   /** Replay info for the best replay (if available and user has access). */
   replay?: GameReplayInfo
+  /**
+   * The number of distinct logged-in users who have watched or downloaded this game's replay.
+   * Present only when `replay` is.
+   */
+  replayViewerCount?: number
   debugInfo?: GameDebugInfoJson
   /**
    * Whether the requesting user can ask an admin to review this game's disputed results right now.

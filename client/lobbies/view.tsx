@@ -13,7 +13,7 @@ import { isInParticipatingGame } from '../active-game/game-client-reducer'
 import { useRequireLogin, useSelfUser } from '../auth/auth-utils'
 import { openSimpleDialog } from '../dialogs/action-creators'
 import { ThunkAction } from '../dispatch-registry'
-import { navigateToGameResults, viewGame } from '../games/action-creators'
+import { navigateToGameResults, recordReplayView, viewGame } from '../games/action-creators'
 import { MaterialIcon } from '../icons/material/material-icon'
 import logger from '../logging/logger'
 import { FilledButton } from '../material/button'
@@ -188,6 +188,7 @@ function watchLobbyGameReplay(gameId: string, spec: RequestHandlingSpec<void>): 
             return
           }
 
+          recordReplayView(gameId, 'watch')
           dispatch(watchReplayFromUrl(replayInfo, gameId, spec))
         },
         onError: spec.onError,

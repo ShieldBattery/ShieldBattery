@@ -20,6 +20,7 @@ import {
 } from '../replays/action-creators'
 import { DURATION_LONG } from '../snackbars/snackbar-durations'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
+import { recordReplayView } from './action-creators'
 
 const ipcRenderer = new TypedIpcRenderer()
 
@@ -64,6 +65,7 @@ export function useSaveReplayWithDestination(
       return
     }
 
+    recordReplayView(replayInfo.gameId, 'download')
     dispatch(
       saveReplayToLibrary(replayInfo, destination, {
         signal: lifecycle?.getAbortSignal?.(),

@@ -12,7 +12,10 @@ vi.mock('../../common/ipc', () => ({
   },
 }))
 vi.mock('../logging/logger', () => ({ default: { error: vi.fn() } }))
-vi.mock('../network/fetch', () => ({ fetchJson: vi.fn() }))
+vi.mock('../network/fetch', async importOriginal => ({
+  ...(await importOriginal<typeof import('../network/fetch')>()),
+  fetchJson: vi.fn(),
+}))
 vi.mock('../replays/action-creators', () => ({
   ensureReplayCached: vi.fn(),
   startReplay: vi.fn((args: unknown) => ({ type: 'startReplay', args })),
@@ -26,6 +29,22 @@ const FRESH_REPLAY = {
   hash: 'abc',
   url: 'https://example.org/fresh',
   filename: 'replay',
+}
+
+const VIEW_URL_PART = `games/${GAME_ID}/replay/views`
+
+/** Answers the game fetch with `response` and the replay view request with nothing. */
+function mockGameFetch(response: Partial<GetGameResponse>) {
+  vi.mocked(fetchJson).mockImplementation(((url: string) =>
+    Promise.resolve(url.includes(VIEW_URL_PART) ? undefined : response)) as any)
+}
+
+function gameFetches() {
+  return vi.mocked(fetchJson).mock.calls.filter(([url]) => !String(url).includes(VIEW_URL_PART))
+}
+
+function viewFetches() {
+  return vi.mocked(fetchJson).mock.calls.filter(([url]) => String(url).includes(VIEW_URL_PART))
 }
 
 function runWatch(): Promise<{ dispatched: unknown[]; error: unknown }> {
@@ -45,6 +64,7 @@ describe('client/games/action-creators/watchGameReplay', () => {
   beforeEach(() => {
     mocks.invoke.mockReset()
     vi.mocked(fetchJson).mockReset()
+    vi.mocked(fetchJson).mockResolvedValue(undefined)
     vi.mocked(ensureReplayCached).mockReset()
     vi.mocked(startReplay).mockClear()
   })
@@ -55,7 +75,7 @@ describe('client/games/action-creators/watchGameReplay', () => {
     const { error } = await runWatch()
 
     expect(error).toBeUndefined()
-    expect(fetchJson).not.toHaveBeenCalled()
+    expect(gameFetches()).toHaveLength(0)
     expect(ensureReplayCached).not.toHaveBeenCalled()
     expect(startReplay).toHaveBeenCalledWith({
       path: 'C:/cache/replay-1.rep',
@@ -65,7 +85,7 @@ describe('client/games/action-creators/watchGameReplay', () => {
 
   test('downloads an uncached replay from a freshly fetched URL, since a held one can expire', async () => {
     mocks.invoke.mockResolvedValue(null)
-    vi.mocked(fetchJson).mockResolvedValue({ replay: FRESH_REPLAY } as Partial<GetGameResponse>)
+    mockGameFetch({ replay: FRESH_REPLAY })
     vi.mocked(ensureReplayCached).mockResolvedValue('C:/cache/replay-1.rep')
 
     const { dispatched, error } = await runWatch()
@@ -84,12 +104,42 @@ describe('client/games/action-creators/watchGameReplay', () => {
 
   test('fails when the refetched game no longer has a replay', async () => {
     mocks.invoke.mockResolvedValue(null)
-    vi.mocked(fetchJson).mockResolvedValue({} as Partial<GetGameResponse>)
+    mockGameFetch({})
 
     const { error } = await runWatch()
 
     expect(error).toBeInstanceOf(Error)
     expect(ensureReplayCached).not.toHaveBeenCalled()
     expect(startReplay).not.toHaveBeenCalled()
+  })
+
+  test('records a watch view when the replay is cached', async () => {
+    mocks.invoke.mockResolvedValue('C:/cache/replay-1.rep')
+
+    await runWatch()
+
+    expect(viewFetches()).toHaveLength(1)
+    expect(viewFetches()[0][1]).toMatchObject({ method: 'POST' })
+    expect(String(viewFetches()[0][1]?.body)).toBe('kind=watch')
+  })
+
+  test('records a watch view when the replay has to be downloaded', async () => {
+    mocks.invoke.mockResolvedValue(null)
+    mockGameFetch({ replay: FRESH_REPLAY })
+    vi.mocked(ensureReplayCached).mockResolvedValue('C:/cache/replay-1.rep')
+
+    await runWatch()
+
+    expect(viewFetches()).toHaveLength(1)
+  })
+
+  test('still watches when recording the view fails', async () => {
+    mocks.invoke.mockResolvedValue('C:/cache/replay-1.rep')
+    vi.mocked(fetchJson).mockRejectedValue(new Error('offline'))
+
+    const { error } = await runWatch()
+
+    expect(error).toBeUndefined()
+    expect(startReplay).toHaveBeenCalled()
   })
 })

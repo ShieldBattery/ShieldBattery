@@ -1428,6 +1428,7 @@
       "success_other": "플레이어 {{count}}명의 점수를 복구했습니다.",
       "title": "게임 점수 복구"
     },
+    "replayViewerCount_other": "시청한 플레이어 {{count}}명",
     "resolveDialog": {
       "errorGeneric": "문제가 발생했습니다. 다시 시도해 주세요.",
       "errorInvalidResults": "이 게임에 유효하지 않은 결과입니다. 정확히 한 팀만 승리해야 합니다.",
@@ -1623,6 +1624,15 @@
     "pointsHeader": "점수",
     "rankHeader": "순위",
     "season": "시즌",
+    "seasonStrip": {
+      "daysLeft_other": "<number>{{count}}</number>일 남음",
+      "finalStretch": "막바지",
+      "finalStretchBarTooltip": "시즌의 마지막 2주입니다. 마지막 주에는 보너스 풀이 더 이상 늘어나지 않습니다.",
+      "finalStretchTooltip": "이번 시즌이 2주도 남지 않았습니다.",
+      "finalWeek": "마지막 주 · 보너스 풀 동결",
+      "hoursLeft_other": "<number>{{count}}</number>시간 남음",
+      "week": "{{total}}주 중 {{week}}주 차"
+    },
     "updatedText": "업데이트됨: {{timestamp}}",
     "winLossHeader": "승/패"
   },
