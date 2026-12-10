@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next'
-import { ReactNode, Ref, useEffect, useEffectEvent, useRef, useState } from 'react'
+import { ReactNode, Ref, useEffect, useRef, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
@@ -13,6 +13,7 @@ import { TransInterpolation } from '../i18n/i18next'
 import { MaterialIcon } from '../icons/material/material-icon'
 import logger from '../logging/logger'
 import { IconButton, OutlinedButton } from '../material/button'
+import { buttonReset } from '../material/button-reset'
 import { Tooltip } from '../material/tooltip'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
 import { ContainerLevel, containerStyles } from '../styles/colors'
@@ -128,6 +129,33 @@ const ReportHeader = styled.div`
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+`
+
+const ReportToggle = styled.button`
+  ${buttonReset};
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 32px;
+  /* The negative margin keeps the label aligned with the other section labels. */
+  margin-left: -4px;
+  padding: 0 4px;
+
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  border-radius: 4px;
+  color: inherit;
+  text-align: left;
+
+  &:hover {
+    background-color: rgb(from var(--theme-on-surface) r g b / 0.08);
+  }
+`
+
+const ReportChevron = styled(MaterialIcon)`
+  flex-shrink: 0;
+  color: var(--theme-on-surface-variant);
 `
 
 const ReportScrollArea = styled.div`
@@ -530,10 +558,12 @@ export function ChatTranscriptSection({
 
 /**
  * A game's chat transcript (see `ChatTranscriptSection`) for the view of a report against one of
- * its players, loaded as soon as it's shown. Replays can only be parsed by the app, so on the web
- * this only says so. Loads once per mount: the caller should key it by report so that showing
- * another report starts over, while new props for the same report (e.g. freshly signed replay URLs
- * from a refetch) don't reload it.
+ * its players. It starts collapsed to a header row with the label and a chevron, and nothing is
+ * downloaded or parsed until the first expand, which starts the load. Collapsing and expanding
+ * again keeps the loaded transcript, and a collapse during a load lets it finish. Replays can only
+ * be parsed by the app, so on the web this only says so. The caller should key it by report so that
+ * showing another report starts over, while new props for the same report (e.g. freshly signed
+ * replay URLs from a refetch) don't reload or collapse it.
  */
 export function ReportChatTranscript({
   label,
@@ -544,7 +574,7 @@ export function ReportChatTranscript({
   userNames,
   reportedFrame,
 }: {
-  /** The section's label, shown in a header row alongside the copy button once loaded. */
+  /** The section's label, shown in the header row (as the toggle's text when there's content). */
   label: ReactNode
   sides: ReadonlyArray<ReadonlyArray<SbUserId>>
   replays: ReadonlyArray<ReadonlyDeep<ChatTranscriptReplay>>
@@ -558,22 +588,28 @@ export function ReportChatTranscript({
 }) {
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
-  const [state, setState] = useState<TranscriptState>({ status: 'loading' })
-  // Bumped to load again after a failure.
-  const [loadCount, setLoadCount] = useState(0)
+  const [state, setState] = useState<TranscriptState>({ status: 'idle' })
+  const [expanded, setExpanded] = useState(false)
+  const abortControllerRef = useRef<AbortController>(undefined)
   const scrollAreaRef = useRef<HTMLDivElement>(null)
   const markerRef = useRef<HTMLDivElement>(null)
 
+  useEffect(() => {
+    return () => abortControllerRef.current?.abort()
+  }, [])
+
   const selectedReplays = selectChatTranscriptReplays(sides, replays)
   const hasAnyChatSource = selectedReplays.length > 0 || draftMessages.length > 0
+  const canExpand = IS_ELECTRON && hasAnyChatSource
 
-  const startLoad = useEffectEvent((signal: AbortSignal) => {
-    if (!IS_ELECTRON || !hasAnyChatSource) {
-      return
-    }
+  const startLoad = () => {
+    setState({ status: 'loading' })
+    abortControllerRef.current?.abort()
+    const abortController = new AbortController()
+    abortControllerRef.current = abortController
     dispatch(
       loadGameChatTranscript(sides, selectedReplays, {
-        signal,
+        signal: abortController.signal,
         onSuccess: transcript => setState({ status: 'loaded', transcript }),
         onError: err => {
           logger.error(`Error loading chat transcript: ${getErrorStack(err)}`)
@@ -581,24 +617,26 @@ export function ReportChatTranscript({
         },
       }),
     )
-  })
+  }
 
-  useEffect(() => {
-    const abortController = new AbortController()
-    startLoad(abortController.signal)
-    return () => abortController.abort()
-  }, [loadCount])
+  const onToggle = () => {
+    if (!expanded && state.status === 'idle') {
+      startLoad()
+    }
+    setExpanded(!expanded)
+  }
 
   const loadedTranscript = state.status === 'loaded' ? state.transcript : undefined
+  const showTranscript = expanded && !!loadedTranscript
   useEffect(() => {
     const scrollArea = scrollAreaRef.current
     const marker = markerRef.current
-    if (!loadedTranscript || !scrollArea || !marker) {
+    if (!showTranscript || !scrollArea || !marker) {
       return
     }
     // Scrolls only the transcript's own area, leaving the page where it is.
     scrollArea.scrollTop = marker.offsetTop - (scrollArea.clientHeight - marker.offsetHeight) / 2
-  }, [loadedTranscript])
+  }, [showTranscript, loadedTranscript])
 
   let content: ReactNode
   if (!IS_ELECTRON) {
@@ -616,6 +654,8 @@ export function ReportChatTranscript({
         {t('gameDetails.chatTranscript.noReplays', 'No replays were uploaded for this game.')}
       </ReportStatusText>
     )
+  } else if (!expanded) {
+    content = null
   } else if (state.status === 'loaded') {
     content = (
       <ReportScrollArea ref={scrollAreaRef}>
@@ -636,13 +676,7 @@ export function ReportChatTranscript({
         <ReportStatusText>
           {t('gameDetails.chatTranscript.loadError', 'Failed to load the chat transcript.')}
         </ReportStatusText>
-        <OutlinedButton
-          label={t('common.actions.retry', 'Retry')}
-          onClick={() => {
-            setState({ status: 'loading' })
-            setLoadCount(c => c + 1)
-          }}
-        />
+        <OutlinedButton label={t('common.actions.retry', 'Retry')} onClick={startLoad} />
       </ReportStatusRow>
     )
   } else {
@@ -656,10 +690,17 @@ export function ReportChatTranscript({
   return (
     <>
       <ReportHeader>
-        {label}
-        {IS_ELECTRON && state.status === 'loaded' ? (
+        {canExpand ? (
+          <ReportToggle type='button' aria-expanded={expanded} onClick={onToggle}>
+            {label}
+            <ReportChevron icon={expanded ? 'expand_less' : 'expand_more'} size={20} />
+          </ReportToggle>
+        ) : (
+          label
+        )}
+        {showTranscript ? (
           <CopyTranscriptButton
-            transcript={state.transcript}
+            transcript={loadedTranscript}
             draftMessages={draftMessages}
             gameStartTime={gameStartTime}
             userNames={userNames}

@@ -1,15 +1,12 @@
 import { ResultOf } from '@graphql-typed-document-node/core'
-import { Fragment, ReactNode, useEffect, useState } from 'react'
+import { ReactNode, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { useMutation, useQuery } from 'urql'
 import { Link, Route, Switch, useSearch } from 'wouter'
 import swallowNonBuiltins from '../../common/async/swallow-non-builtins'
-import { gameTypeToLabel, isTeamType } from '../../common/games/game-type'
 import { getGameDurationString } from '../../common/games/games'
 import { replayFrameForSeconds } from '../../common/games/replay-timestamp'
-import { getResultLabel, ReconciledResult } from '../../common/games/results'
-import { matchmakingTypeToLabel } from '../../common/matchmaking'
 import { urlPath } from '../../common/urls'
 import { SbUserId } from '../../common/users/sb-user-id'
 import {
@@ -21,14 +18,8 @@ import { useSelfPermissions, useSelfUser } from '../auth/auth-utils'
 import { openDialog, openSimpleDialog } from '../dialogs/action-creators'
 import { DialogType } from '../dialogs/dialog-type'
 import { ThunkAction } from '../dispatch-registry'
-import { useOverflowingElement } from '../dom/overflowing-element'
 import { graphql } from '../gql'
-import {
-  GameReportFilter,
-  GameReportReason,
-  GameReportResolution,
-  ReconciledResult as GqlReconciledResult,
-} from '../gql/graphql'
+import { GameReportFilter, GameReportReason, GameReportResolution } from '../gql/graphql'
 import { longTimestamp, NarrowDuration } from '../i18n/date-formats'
 import { useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
@@ -136,17 +127,6 @@ const AdminGameReportQuery = graphql(/* GraphQL */ `
       game {
         id
         startTime
-        gameLength
-        results {
-          id
-          result {
-            result
-          }
-        }
-        map {
-          id
-          name
-        }
         config {
           __typename
           ... on GameConfigDataLobby {
@@ -161,9 +141,6 @@ const AdminGameReportQuery = graphql(/* GraphQL */ `
           }
           ... on GameConfigDataMatchmaking {
             gameType
-            gameSourceExtra {
-              matchmakingType
-            }
             teams {
               isComputer
               user {
@@ -1366,143 +1343,10 @@ function ReportPunishmentsCard({
 type AdminGameReport = NonNullable<ResultOf<typeof AdminGameReportQuery>['gameReport']>
 type AdminGameReportGame = NonNullable<AdminGameReport['game']>
 
-function toReconciledResult(result: GqlReconciledResult): ReconciledResult {
-  switch (result) {
-    case GqlReconciledResult.Win:
-      return 'win'
-    case GqlReconciledResult.Loss:
-      return 'loss'
-    case GqlReconciledResult.Draw:
-      return 'draw'
-    case GqlReconciledResult.Unknown:
-      return 'unknown'
-    default:
-      return result satisfies never
-  }
-}
-
-const SummaryGrid = styled.div`
-  ${bodyMedium};
-
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 2px 16px;
-`
-
-const SummaryLabel = styled.div`
-  color: var(--theme-on-surface-variant);
-`
-
-const SummaryCell = styled.div`
-  min-width: 0;
-  display: flex;
-`
-
-const SummaryText = styled.div`
-  ${singleLine};
-  min-width: 0;
-`
-
-/** A summary value on one line, cut off with an ellipsis (and shown whole in a tooltip). */
-function SummaryValue({ text }: { text: string }) {
-  const [ref, isOverflowing] = useOverflowingElement<HTMLDivElement>()
-  return (
-    <SummaryCell>
-      <Tooltip text={text} position='top' disabled={!isOverflowing} tabIndex={-1}>
-        <SummaryText ref={ref}>{text}</SummaryText>
-      </Tooltip>
-    </SummaryCell>
-  )
-}
-
-const SummaryPlayers = styled.div`
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-`
-
-const SummaryPlayer = styled.div`
-  min-width: 0;
-  display: flex;
-  gap: 8px;
-`
-
-const SummaryPlayerName = styled(ConnectedUsername)`
-  ${singleLine};
-  min-width: 0;
-`
-
-const SummaryPlayerResult = styled.div`
-  flex-shrink: 0;
-  color: var(--theme-on-surface-variant);
-`
-
-/** The reported game's map, mode, timing and each player's result. */
-function ReportedGameSummary({ game }: { game: AdminGameReportGame }) {
-  const { t } = useTranslation()
-  const longTimestampFormat = useFormat(longTimestamp)
-  const { config, results } = game
-
-  const mode =
-    config.__typename === 'GameConfigDataMatchmaking'
-      ? t('game.gameSource.ranked', {
-          defaultValue: 'Ranked {{matchmakingType}}',
-          matchmakingType: matchmakingTypeToLabel(config.gameSourceExtra.matchmakingType, t),
-        })
-      : gameTypeToLabel(config.gameType, t)
-
-  const resultsById = new Map(results?.map(r => [r.id, toReconciledResult(r.result.result)]))
-  // Grouped like the game's sides: by team for team game types, otherwise all together.
-  const groups = (isTeamType(config.gameType) ? config.teams : [config.teams.flat()])
-    .map(team => team.filter(p => p.isComputer || p.user))
-    .filter(team => team.length > 0)
-
-  return (
-    <>
-      <SummaryGrid>
-        <SummaryLabel>Map</SummaryLabel>
-        <SummaryValue text={game.map.name} />
-        <SummaryLabel>Mode</SummaryLabel>
-        <SummaryValue text={mode} />
-        <SummaryLabel>Started</SummaryLabel>
-        <SummaryValue text={longTimestampFormat.format(new Date(game.startTime))} />
-        {game.gameLength != null ? (
-          <>
-            <SummaryLabel>Length</SummaryLabel>
-            <SummaryValue text={getGameDurationString(game.gameLength)} />
-          </>
-        ) : null}
-        {groups.map((team, i) => (
-          <Fragment key={i}>
-            <SummaryLabel>{groups.length > 1 ? `Team ${i + 1}` : 'Players'}</SummaryLabel>
-            <SummaryPlayers>
-              {team.map((player, j) => {
-                const result = player.user ? resultsById.get(player.user.id) : undefined
-                return (
-                  <SummaryPlayer key={j}>
-                    {player.user ? (
-                      <SummaryPlayerName userId={player.user.id} showTooltipForOverflow='top' />
-                    ) : (
-                      <SummaryText>Computer</SummaryText>
-                    )}
-                    {result ? (
-                      <SummaryPlayerResult>{getResultLabel(result, t)}</SummaryPlayerResult>
-                    ) : null}
-                  </SummaryPlayer>
-                )
-              })}
-            </SummaryPlayers>
-          </Fragment>
-        ))}
-      </SummaryGrid>
-      {!results ? <MutedText>No results yet.</MutedText> : null}
-    </>
-  )
-}
-
 /**
- * The reported game's chat transcript, built from the replays its players uploaded. The transcript
- * is keyed by report so it loads afresh for each report but not on every refetch of the same one.
+ * The reported game's chat transcript, built from the replays its players uploaded. It starts
+ * collapsed and loads when first expanded. It's keyed by report so each report starts over, while
+ * a refetch of the same one keeps its state.
  */
 function ReportedGameChat({
   report,
@@ -1523,7 +1367,7 @@ function ReportedGameChat({
     <Section>
       <ReportChatTranscript
         key={report.id}
-        label={<SectionLabel>Chat transcript</SectionLabel>}
+        label={<SectionLabel as='span'>Chat transcript</SectionLabel>}
         sides={sides}
         replays={report.replays.map(r => ({
           id: r.replayFileId,
@@ -1694,13 +1538,6 @@ function GameReportDetails({
             <Section>
               <SectionLabel>Details</SectionLabel>
               <DetailsValue>{report.details}</DetailsValue>
-            </Section>
-          ) : null}
-
-          {game ? (
-            <Section>
-              <SectionLabel>Game</SectionLabel>
-              <ReportedGameSummary game={game} />
             </Section>
           ) : null}
 
