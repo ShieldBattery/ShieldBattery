@@ -43,9 +43,9 @@ export const ALL_TITLE_IDS = [
   'bonjwa',
   'onTheBoard',
   'bracketBuster',
-  'contender',
+  'ace',
   'leagueMenace',
-  'hallOfFamer',
+  'finalBoss',
   'loneWolf',
   'dynamicDuo',
   'bigGameHunter',
@@ -295,9 +295,9 @@ export const TITLES: ReadonlyArray<TitleDefinition> = [
   ...tiers(TitleTrack.League, 'leagueWins', [
     ['onTheBoard', 1],
     ['bracketBuster', 25],
-    ['contender', 100],
+    ['ace', 100],
     ['leagueMenace', 250],
-    ['hallOfFamer', 500],
+    ['finalBoss', 500],
   ]),
 
   single('loneWolf', TitleTrack.Mode, atLeast('rankedWins1v1', 100)),
