@@ -51,8 +51,8 @@ export function getTitleName(id: string, t: TFunction, created?: number): string
       return t('titles.names.stimJunkie', 'Stim Junkie')
     case 'spiderMiner':
       return t('titles.names.spiderMiner', 'Spider Miner')
-    case 'mechManiac':
-      return t('titles.names.mechManiac', 'Mech Maniac')
+    case 'siegeMode':
+      return t('titles.names.siegeMode', 'Siege Mode')
     case 'nuclearLaunchDetected':
       return t('titles.names.nuclearLaunchDetected', 'Nuclear Launch Detected')
     case 'magistrate':
@@ -91,8 +91,8 @@ export function getTitleName(id: string, t: TFunction, created?: number): string
       return t('titles.names.bonjwa', 'Bonjwa')
     case 'onTheBoard':
       return t('titles.names.onTheBoard', 'On the Board')
-    case 'bracketBuster':
-      return t('titles.names.bracketBuster', 'Bracket Buster')
+    case 'royalRoader':
+      return t('titles.names.royalRoader', 'Royal Roader')
     case 'contender':
       return t('titles.names.contender', 'Contender')
     case 'leagueMenace':
@@ -113,10 +113,10 @@ export function getTitleName(id: string, t: TFunction, created?: number): string
       return t('titles.names.freshMeat', 'Fresh Meat')
     case 'oneMoreGame':
       return t('titles.names.oneMoreGame', 'One More Game')
-    case 'grinder':
-      return t('titles.names.grinder', 'Grinder')
-    case 'warMachine':
-      return t('titles.names.warMachine', 'War Machine')
+    case 'ladderRat':
+      return t('titles.names.ladderRat', 'Ladder Rat')
+    case 'ggNoRe':
+      return t('titles.names.ggNoRe', 'gg no re')
     case 'broodWarDemigod':
       return t('titles.names.broodWarDemigod', 'Brood War Demigod')
     case 'clockedIn':
@@ -134,8 +134,8 @@ export function getTitleName(id: string, t: TFunction, created?: number): string
       })
     case 'seasonTicketHolder':
       return t('titles.names.seasonTicketHolder', 'Season Ticket Holder')
-    case 'perfectAttendance':
-      return t('titles.names.perfectAttendance', 'Perfect Attendance')
+    case 'oldGuard':
+      return t('titles.names.oldGuard', 'Old Guard')
     case 'cheesemonger':
       return t('titles.names.cheesemonger', 'Cheesemonger')
     case 'minedOut':
