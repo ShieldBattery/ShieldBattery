@@ -235,6 +235,11 @@ export interface GetGamesResponse {
   users: SbUser[]
   hasMoreGames: boolean
   replays: GameReplayInfo[]
+  /**
+   * The matchmaking rating changes of the matchmaking games in `games`, for every player in them.
+   * Games without any change (custom games, unfinished games) have no entries.
+   */
+  mmrChanges: PublicMatchmakingRatingChangeJson[]
 }
 
 /** Events that can be sent when subscribed to changes to a particular game record. */

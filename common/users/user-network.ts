@@ -10,7 +10,12 @@ import { TranslationLanguage } from '../i18n'
 import { Jsonify } from '../json'
 import { LadderPlayer } from '../ladder/ladder'
 import { MapInfoJson } from '../maps'
-import { MatchmakingSeasonJson, MatchmakingType, SeasonId } from '../matchmaking'
+import {
+  MatchmakingSeasonJson,
+  MatchmakingType,
+  PublicMatchmakingRatingChangeJson,
+  SeasonId,
+} from '../matchmaking'
 import { SbPolicyType } from '../policies/policy-type'
 import type { SbPermissions } from '../typeshare'
 import { BanReasonKind } from './ban-reasons'
@@ -99,6 +104,11 @@ export interface GetUserProfileResponse {
     maps: MapInfoJson[]
     users: SbUser[]
     replays: GameReplayInfo[]
+    /**
+     * The matchmaking rating changes of the matchmaking games in `games`, for every player in them.
+     * Games without any change (custom games, unfinished games) have no entries.
+     */
+    mmrChanges: PublicMatchmakingRatingChangeJson[]
   }
   seasons: MatchmakingSeasonJson[]
 }
@@ -132,6 +142,11 @@ export interface GetMatchHistoryResponse {
   users: SbUser[]
   hasMoreGames: boolean
   replays: GameReplayInfo[]
+  /**
+   * The matchmaking rating changes of the matchmaking games in `games`, for every player in them.
+   * Games without any change (custom games, unfinished games) have no entries.
+   */
+  mmrChanges: PublicMatchmakingRatingChangeJson[]
 }
 
 export interface GetUserRankingHistoryResponse {

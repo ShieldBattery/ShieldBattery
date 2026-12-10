@@ -41,7 +41,11 @@ import {
 import { ResultsSubPage } from '../../common/games/results-sub-page'
 import { TypedIpcRenderer } from '../../common/ipc'
 import { getTeamNames } from '../../common/maps'
-import { NUM_PLACEMENT_MATCHES, PublicMatchmakingRatingChangeJson } from '../../common/matchmaking'
+import {
+  MatchmakingDivision,
+  NUM_PLACEMENT_MATCHES,
+  PublicMatchmakingRatingChangeJson,
+} from '../../common/matchmaking'
 import { apiUrl } from '../../common/urls'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { useSelfPermissions, useSelfUser } from '../auth/auth-utils'
@@ -58,6 +62,7 @@ import { RaceIcon } from '../lobbies/race-icon'
 import logger from '../logging/logger'
 import { batchGetMapInfo } from '../maps/action-creators'
 import { ReduxMapThumbnail } from '../maps/map-thumbnail'
+import { PlayerDivisionIcon } from '../matchmaking/rank-icon'
 import { IconButton, OutlinedButton, TextButton, useButtonState } from '../material/button'
 import { buttonReset } from '../material/button-reset'
 import { Card } from '../material/card'
@@ -105,6 +110,7 @@ import { ChatTranscriptSection } from './chat-transcript-display'
 import { CommendIcon } from './commend-icon'
 import { commendBlockedText, GameFeedbackState, useGameRecordFeedback } from './game-feedback'
 import { GameFeedbackMenuProvider } from './game-feedback-menu'
+import { usePreGameDivisions } from './pre-game-divisions'
 import { PunishForGameMenuProvider } from './punish-for-game-menu'
 import { SaveReplayMenuContent } from './save-replay-menu'
 import { SpoilerFreeChip, useSpoilerFree } from './spoiler-free'
@@ -970,6 +976,7 @@ function SummaryPage({
   const mapId = game?.mapId
   const map = useAppSelector(s => (mapId ? s.maps.byId.get(mapId) : undefined))
   const mmrChanges = useAppSelector(s => s.games.mmrChangesById.get(gameId))
+  const divisions = usePreGameDivisions(game)
   const debugInfo = useAppSelector(s => s.games.debugInfoById.get(gameId))
 
   const [configAndResults, teamLabels] = useMemo((): [
@@ -1038,6 +1045,8 @@ function SummaryPage({
   }
 
   const showTeams = isTeamType(game.config.gameType)
+  // Without any division (a custom game, or before seasons load) no space is reserved for one.
+  const reserveDivisionSpace = divisions !== undefined && divisions.size > 0
   const playerListItems = game.config.teams.flatMap((team, i) => {
     const elems = team.map((p, j) => {
       const key = p.isComputer ? `${i}-${j}` : p.id
@@ -1049,6 +1058,8 @@ function SummaryPage({
           result={result}
           raceAssigned={!game.canceledAt}
           mmrChange={!p.isComputer ? mmrChanges?.get(p.id) : undefined}
+          division={!p.isComputer ? divisions?.get(p.id) : undefined}
+          reserveDivisionSpace={reserveDivisionSpace}
           hideOutcome={masked}
         />
       )
@@ -1185,6 +1196,12 @@ const RaceRoot = styled.div`
   height: 32px;
 `
 
+const DIVISION_ICON_SIZE = 32
+
+const StyledPlayerDivisionIcon = styled(PlayerDivisionIcon)`
+  margin-right: 8px;
+`
+
 const StyledRaceIcon = styled(RaceIcon)`
   width: auto;
   height: 100%;
@@ -1260,6 +1277,13 @@ export interface PlayerResultProps {
   result?: ReconciledPlayerResult
   raceAssigned?: boolean
   mmrChange?: ReadonlyDeep<PublicMatchmakingRatingChangeJson>
+  /**
+   * The division the player was in going into the game. Unlike the rating change this reveals
+   * nothing about the game's outcome, so it shows even when `hideOutcome` is set.
+   */
+  division?: MatchmakingDivision
+  /** Leaves an empty space where the division would be, for a player without one. */
+  reserveDivisionSpace?: boolean
   /** Hides the player's result and rating change. */
   hideOutcome?: boolean
 }
@@ -1270,6 +1294,8 @@ export function PlayerResult({
   result,
   raceAssigned = true,
   mmrChange,
+  division,
+  reserveDivisionSpace = false,
   hideOutcome = false,
 }: PlayerResultProps) {
   const { t } = useTranslation()
@@ -1303,6 +1329,11 @@ export function PlayerResult({
       onMouseLeave={onMouseLeave}>
       <Ripple ref={rippleRef} />
       <PlayerResultContainer className={className} {...containerProps}>
+        <StyledPlayerDivisionIcon
+          division={division}
+          size={DIVISION_ICON_SIZE}
+          reserveSpace={reserveDivisionSpace}
+        />
         <RaceRoot>
           <StyledRaceIcon race={raceAssigned ? (result?.race ?? config.race) : config.race} />
           {raceAssigned && result?.race && config.race === 'r' ? (

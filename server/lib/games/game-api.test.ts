@@ -5,13 +5,14 @@ import { GameStatus } from '../../../common/games/game-status'
 import { GameResultErrorCode } from '../../../common/games/results'
 import { RollbackStats } from '../../../common/games/rollback-stats'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
+import { getMatchmakingRatingChangesForGames } from '../matchmaking/models'
 import { insertGameRollbackStats } from '../models/game-rollback-stats'
 import { getUserGameRecord } from '../models/games-users'
 import { recordReplayView } from '../replays/replay-view-models'
 import { FakeClock } from '../time/testing/fake-clock'
 import { GameApi } from './game-api'
 import { GameLifecycleEvents } from './game-lifecycle-events'
-import { getNetcodeV2Session, wasUserInGame } from './game-models'
+import { getGames, getNetcodeV2Session, wasUserInGame } from './game-models'
 import { GameResultServiceError } from './game-result-service'
 
 vi.mock('../models/games-users', async importOriginal => ({
@@ -26,8 +27,23 @@ vi.mock('../replays/replay-view-models', () => ({
   recordReplayView: vi.fn(),
   countReplayViewers: vi.fn(),
 }))
+vi.mock('../maps/map-models', () => ({
+  getMapInfos: vi.fn().mockResolvedValue([]),
+}))
+vi.mock('../matchmaking/models', async importOriginal => ({
+  ...(await importOriginal<typeof import('../matchmaking/models')>()),
+  getMatchmakingRatingChangesForGames: vi.fn().mockResolvedValue([]),
+}))
+vi.mock('../replays/replay-info', () => ({
+  getReplayInfosForGames: vi.fn().mockResolvedValue([]),
+}))
+vi.mock('../users/user-model', async importOriginal => ({
+  ...(await importOriginal<typeof import('../users/user-model')>()),
+  findUsersById: vi.fn().mockResolvedValue([]),
+}))
 vi.mock('./game-models', async importOriginal => ({
   ...(await importOriginal<typeof import('./game-models')>()),
+  getGames: vi.fn(),
   getNetcodeV2Session: vi.fn(),
   wasUserInGame: vi.fn(),
 }))
@@ -730,5 +746,99 @@ describe('games/game-api/GameApi#recordGameReplayView', () => {
 
     expect(err).toHaveProperty('status', 400)
     expect(recordReplayView).not.toHaveBeenCalled()
+  })
+})
+
+function makeListGame(id: string, source: GameSource) {
+  return {
+    id,
+    startTime: new Date(1000),
+    mapId: 'map-1',
+    config: {
+      gameSource: source,
+      gameSourceExtra: source === GameSource.Matchmaking ? { type: 'match-1v1' } : { host: 1 },
+      teams: [
+        [{ id: makeSbUserId(1), isComputer: false }],
+        [{ id: makeSbUserId(2), isComputer: false }],
+      ],
+    },
+  }
+}
+
+function makeRatingChange(gameId: string, userId: number) {
+  return {
+    userId: makeSbUserId(userId),
+    matchmakingType: 'match-1v1',
+    gameId,
+    changeDate: new Date(2000),
+    outcome: 'win',
+    rating: 1500,
+    ratingChange: 10,
+    uncertainty: 1,
+    uncertaintyChange: 0,
+    volatility: 1,
+    volatilityChange: 0,
+    points: 1000,
+    pointsChange: 20,
+    pointsConverged: true,
+    bonusUsed: 0,
+    bonusUsedChange: 0,
+    probability: 0.5,
+    lifetimeGames: 20,
+  }
+}
+
+function makeListApi() {
+  return new GameApi(
+    {} as any,
+    {} as any,
+    {} as any,
+    {} as any,
+    {} as any,
+    {} as any,
+    new GameLifecycleEvents(new FakeClock()),
+    {} as any,
+  )
+}
+
+describe('games/game-api/GameApi#getGamesList', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  const ctx = { request: { query: {} }, log: {} } as any as RouterContext
+
+  test("carries the listed matchmaking games' rating changes without internal fields", async () => {
+    vi.mocked(getGames).mockResolvedValue([
+      makeListGame('ranked-1', GameSource.Matchmaking),
+      makeListGame('custom-1', GameSource.Lobby),
+      makeListGame('ranked-2', GameSource.Matchmaking),
+    ] as any)
+    vi.mocked(getMatchmakingRatingChangesForGames).mockResolvedValue([
+      makeRatingChange('ranked-1', 1),
+      makeRatingChange('ranked-1', 2),
+      makeRatingChange('ranked-2', 1),
+    ] as any)
+
+    const response = await makeListApi().getGamesList(ctx)
+
+    expect(getMatchmakingRatingChangesForGames).toHaveBeenCalledTimes(1)
+    expect(getMatchmakingRatingChangesForGames).toHaveBeenCalledWith(['ranked-1', 'ranked-2'])
+    expect(response.mmrChanges.map(c => [c.gameId, c.userId])).toEqual([
+      ['ranked-1', 1],
+      ['ranked-1', 2],
+      ['ranked-2', 1],
+    ])
+    expect(response.mmrChanges[0]).not.toHaveProperty('uncertainty')
+  })
+
+  test('asks for no rating changes when the list has only custom games', async () => {
+    vi.mocked(getGames).mockResolvedValue([makeListGame('custom-1', GameSource.Lobby)] as any)
+    vi.mocked(getMatchmakingRatingChangesForGames).mockResolvedValue([])
+
+    const response = await makeListApi().getGamesList(ctx)
+
+    expect(getMatchmakingRatingChangesForGames).toHaveBeenCalledWith([])
+    expect(response.mmrChanges).toEqual([])
   })
 })

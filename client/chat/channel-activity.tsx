@@ -5,18 +5,24 @@ import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
 import { useQuery } from 'urql'
 import { SbChannelId } from '../../common/chat'
-import { MatchmakingType, matchmakingTypeToLabel } from '../../common/matchmaking'
+import {
+  MatchmakingDivision,
+  MatchmakingType,
+  matchmakingTypeToLabel,
+} from '../../common/matchmaking'
 import { RaceChar } from '../../common/races'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { useSelfUser } from '../auth/auth-utils'
 import { ConnectedAvatar } from '../avatars/avatar'
 import { AvatarStack } from '../avatars/avatar-stack'
 import { getGameResultsUrl } from '../games/action-creators'
+import { LiveGameRank, useCurrentDivisions } from '../games/live-game-entry'
 import { graphql } from '../gql'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { RaceIcon } from '../lobbies/race-icon'
 import logger from '../logging/logger'
 import { UploadedMapImage } from '../maps/map-image'
+import { PlayerDivisionIcon } from '../matchmaking/rank-icon'
 import { buttonReset } from '../material/button-reset'
 import { EllipsizedText } from '../material/ellipsized-text'
 import { LinkButton } from '../material/link-button'
@@ -80,6 +86,14 @@ const ChannelActivityQuery = graphql(/* GraphQL */ `
           }
         }
       }
+      currentRanks {
+        id
+        userId
+        matchmakingType
+        seasonId
+        points
+        lifetimeGames
+      }
     }
   }
 `)
@@ -109,6 +123,8 @@ export interface GameActivityEntry {
    * 1v1 is a single team of two.
    */
   teams: ReadonlyArray<ReadonlyArray<GameActivityPlayer>>
+  /** The players' current standings, from which their divisions are worked out. */
+  ranks: ReadonlyArray<LiveGameRank>
   matchmakingType: MatchmakingType
   /** When the game started, in unix ms. */
   startTime: number
@@ -186,6 +202,7 @@ export function deriveActivityEntries(
       gameId: game.id,
       members,
       teams,
+      ranks: game.currentRanks,
       matchmakingType: game.config.gameSourceExtra.matchmakingType,
       startTime: new Date(game.startTime).getTime(),
       map: game.map,
@@ -482,22 +499,40 @@ export function ActivityGameEntry({
         </GameText>
         <Chevron icon={expanded ? 'expand_less' : 'chevron_right'} />
       </GameHeader>
-      {expanded ? (
-        <GameDetails>
-          {entry.teams.map((team, i) => (
-            <div key={i}>
-              {i > 0 ? <TeamDivider /> : null}
-              {team.map(player => (
-                <GamePlayerEntry key={player.userId} player={player} />
-              ))}
-            </div>
-          ))}
-          <GameLink href={getGameResultsUrl(entry.gameId)}>
-            {t('chat.activity.viewGame', 'View game')}
-          </GameLink>
-        </GameDetails>
-      ) : null}
+      {expanded ? <ExpandedGameDetails entry={entry} /> : null}
     </GameRoot>
+  )
+}
+
+/**
+ * Everyone playing in an expanded game, by team, and a link to the game. Lives apart from the
+ * collapsed row so that the seasons divisions need are only loaded once a game is opened.
+ */
+function ExpandedGameDetails({ entry }: { entry: GameActivityEntry }) {
+  const { t } = useTranslation()
+  const divisionById = useCurrentDivisions(entry.ranks)
+  // Without any division (before seasons load, or for players with no rank) no space is reserved.
+  const reserveDivisionSpace = divisionById.size > 0
+
+  return (
+    <GameDetails>
+      {entry.teams.map((team, i) => (
+        <div key={i}>
+          {i > 0 ? <TeamDivider /> : null}
+          {team.map(player => (
+            <GamePlayerEntry
+              key={player.userId}
+              player={player}
+              division={divisionById.get(player.userId)}
+              reserveDivisionSpace={reserveDivisionSpace}
+            />
+          ))}
+        </div>
+      ))}
+      <GameLink href={getGameResultsUrl(entry.gameId)}>
+        {t('chat.activity.viewGame', 'View game')}
+      </GameLink>
+    </GameDetails>
   )
 }
 
@@ -522,15 +557,39 @@ const PlayerName = styled(ConnectedUsername)`
   min-width: 0;
 `
 
+const DIVISION_ICON_SIZE = 16
+
+/** The division and race, pushed to the row's end by the name's slack. */
+const PlayerBadges = styled.div`
+  margin-left: auto;
+  flex-shrink: 0;
+
+  display: flex;
+  align-items: center;
+  gap: 4px;
+`
+
 const PlayerRace = styled(RaceIcon)`
   width: 16px;
   height: 16px;
   flex-shrink: 0;
-  margin-left: auto;
 `
 
-/** One player in an expanded game: their name opens their profile and context menu. */
-function GamePlayerEntry({ player }: { player: GameActivityPlayer }) {
+/**
+ * One player in an expanded game: their name opens their profile and context menu, and their
+ * division and race sit at the end of the row.
+ */
+function GamePlayerEntry({
+  player,
+  division,
+  reserveDivisionSpace,
+}: {
+  player: GameActivityPlayer
+  /** The player's current division, if known. */
+  division: MatchmakingDivision | undefined
+  /** Leaves an empty space where the division would be, for a player without one. */
+  reserveDivisionSpace: boolean
+}) {
   const filterClick = useMentionFilterClick()
   const { UserMenu } = useContext(ChatContext)
 
@@ -544,7 +603,14 @@ function GamePlayerEntry({ player }: { player: GameActivityPlayer }) {
         showTooltipForOverflow='top'
         profileSide='left'
       />
-      <PlayerRace race={player.race} />
+      <PlayerBadges>
+        <PlayerDivisionIcon
+          division={division}
+          size={DIVISION_ICON_SIZE}
+          reserveSpace={reserveDivisionSpace}
+        />
+        <PlayerRace race={player.race} />
+      </PlayerBadges>
     </PlayerRoot>
   )
 }

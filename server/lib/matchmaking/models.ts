@@ -722,6 +722,32 @@ export async function getMatchmakingRatingChangesForGame(
 }
 
 /**
+ * Returns the rating changes of every game in `gameIds` in a single query (in no particular order).
+ * Games without rating changes simply contribute nothing.
+ */
+export async function getMatchmakingRatingChangesForGames(
+  gameIds: ReadonlyArray<string>,
+  withClient?: DbClient,
+): Promise<MatchmakingRatingChange[]> {
+  if (gameIds.length === 0) {
+    return []
+  }
+
+  const { client, done } = await db(withClient)
+  try {
+    const result = await client.query<DbMatchmakingRatingChange>(sql`
+      SELECT *
+      FROM matchmaking_rating_changes
+      WHERE game_id = ANY(${gameIds});
+    `)
+
+    return result.rows.map(r => fromDbMatchmakingRatingChange(r))
+  } finally {
+    done()
+  }
+}
+
+/**
  * Returns the ids of the games that started at or after `since` in which `userId` had their
  * matchmaking rating changed, oldest first.
  */
