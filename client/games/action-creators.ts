@@ -1,6 +1,5 @@
 import { ReadonlyDeep } from 'type-fest'
 import {
-  GameReplayDebugInfo,
   GameReplayInfo,
   GetGameResponse,
   GetGamesQueryParams,
@@ -20,7 +19,7 @@ import { clientId } from '../network/client-id'
 import { fetchJson } from '../network/fetch'
 import { RequestCoalescer } from '../network/request-coalescer'
 import { ensureReplayCached, startReplay } from '../replays/action-creators'
-import { buildChatTranscript, ChatTranscript } from './chat-transcript'
+import { buildChatTranscript, ChatTranscript, ChatTranscriptReplay } from './chat-transcript'
 import { buildGameListSearchParams } from './game-filter-url'
 import { toRouteGameId } from './route-game-id'
 
@@ -204,7 +203,7 @@ export function watchGameReplay(
  */
 export function loadGameChatTranscript(
   sides: ReadonlyArray<ReadonlyArray<SbUserId>>,
-  replays: ReadonlyArray<{ side: number; replay: ReadonlyDeep<GameReplayDebugInfo> }>,
+  replays: ReadonlyArray<{ side: number; replay: ReadonlyDeep<ChatTranscriptReplay> }>,
   spec: RequestHandlingSpec<ChatTranscript>,
 ): ThunkAction {
   return abortableThunk(spec, async () => {

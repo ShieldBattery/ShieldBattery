@@ -55,6 +55,8 @@ import { parseUserIdParam, UserFilterChip } from '../users/user-filter-chip'
 import { UserProfileSubPage } from '../users/user-profile-sub-page'
 import { DenseUsernameFieldSlot, UsernameField } from '../users/username-field'
 import { getGameReplayTimestampUrl, getGameResultsUrl } from './action-creators'
+import { getChatSides } from './chat-transcript'
+import { ReportChatTranscript } from './chat-transcript-display'
 import {
   gameReportReasonToLabel,
   gameReportResolutionToLabel,
@@ -124,9 +126,11 @@ const AdminGameReportQuery = graphql(/* GraphQL */ `
       }
       game {
         id
+        startTime
         config {
           __typename
           ... on GameConfigDataLobby {
+            gameType
             teams {
               isComputer
               user {
@@ -136,6 +140,7 @@ const AdminGameReportQuery = graphql(/* GraphQL */ `
             }
           }
           ... on GameConfigDataMatchmaking {
+            gameType
             teams {
               isComputer
               user {
@@ -150,6 +155,19 @@ const AdminGameReportQuery = graphql(/* GraphQL */ `
         replayFileId
         hash
         url
+      }
+      replays {
+        replayFileId
+        hash
+        url
+        uploadedByUserId
+        frames
+      }
+      draftMessages {
+        id
+        userId
+        sentAt
+        text
       }
       reporterStats {
         total
@@ -1323,6 +1341,55 @@ function ReportPunishmentsCard({
 }
 
 type AdminGameReport = NonNullable<ResultOf<typeof AdminGameReportQuery>['gameReport']>
+type AdminGameReportGame = NonNullable<AdminGameReport['game']>
+
+/**
+ * The reported game's chat transcript, built from the replays its players uploaded. It starts
+ * collapsed and loads when first expanded. It's keyed by report so each report starts over, while
+ * a refetch of the same one keeps its state.
+ */
+function ReportedGameChat({
+  report,
+  game,
+}: {
+  report: AdminGameReport
+  game: AdminGameReportGame
+}) {
+  const teams = game.config.teams.map(team =>
+    team.flatMap(p =>
+      p.user ? [{ id: p.user.id, name: p.user.name, isComputer: p.isComputer }] : [],
+    ),
+  )
+  const sides = getChatSides({ gameType: game.config.gameType, teams })
+  const userNames = new Map(teams.flat().map(p => [p.id, p.name]))
+
+  return (
+    <Section>
+      <ReportChatTranscript
+        key={report.id}
+        label={<SectionLabel as='span'>Chat transcript</SectionLabel>}
+        sides={sides}
+        replays={report.replays.map(r => ({
+          id: r.replayFileId,
+          uploadedByUserId: r.uploadedByUserId,
+          url: r.url,
+          hash: r.hash,
+          frames: r.frames ?? null,
+        }))}
+        draftMessages={report.draftMessages.map(m => ({
+          userId: m.userId,
+          sentAt: Date.parse(m.sentAt),
+          text: m.text,
+        }))}
+        gameStartTime={Date.parse(game.startTime)}
+        userNames={userNames}
+        reportedFrame={
+          report.gameTimeSeconds != null ? replayFrameForSeconds(report.gameTimeSeconds) : undefined
+        }
+      />
+    </Section>
+  )
+}
 
 function GameReportDetails({
   report,
@@ -1511,6 +1578,8 @@ function GameReportDetails({
             {!game ? <MutedText>Game record not available.</MutedText> : null}
             {!replay ? <MutedText>No replay available.</MutedText> : null}
           </Section>
+
+          {game ? <ReportedGameChat report={report} game={game} /> : null}
         </SectionCard>
 
         <SectionCard>

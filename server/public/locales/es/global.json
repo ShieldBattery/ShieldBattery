@@ -1348,6 +1348,7 @@
     "buttonWatchReplayFrom": "Ver desde {{time}}",
     "buttonWatchReplayLoading": "Cargando…",
     "chatTranscript": {
+      "appOnly": "La transcripción del chat solo está disponible en la app de ShieldBattery.",
       "copy": "Copiar transcripción",
       "draftTitle": "Selección de razas",
       "dropped": "<0>{{name}}</0> se desconectó",
@@ -1358,7 +1359,9 @@
       "left": "<0>{{name}}</0> salió de la partida",
       "leftText": "{{name}} salió de la partida",
       "loadError": "No se pudo cargar la transcripción del chat.",
+      "loading": "Cargando la transcripción del chat…",
       "noReplays": "No se subió ningún replay de esta partida.",
+      "reportedAt": "Reportado en {{time}}",
       "scopeAll": "(TODOS)",
       "scopeTeam": "(EQUIPO)",
       "scopeUnknown": "(?)",

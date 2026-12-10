@@ -586,21 +586,32 @@ export type AdminGameReportQuery = {
     resolver: { id: Types.SbUserId } | null
     game: {
       id: string
+      startTime: string
       config:
         | {
             __typename: 'GameConfigDataLobby'
+            gameType: Types.GameType
             teams: Array<
               Array<{ isComputer: boolean; user: { id: Types.SbUserId; name: string } | null }>
             >
           }
         | {
             __typename: 'GameConfigDataMatchmaking'
+            gameType: Types.GameType
             teams: Array<
               Array<{ isComputer: boolean; user: { id: Types.SbUserId; name: string } | null }>
             >
           }
     } | null
     replay: { replayFileId: string; hash: string; url: string } | null
+    replays: Array<{
+      replayFileId: string
+      hash: string
+      url: string
+      uploadedByUserId: Types.SbUserId
+      frames: number | null
+    }>
+    draftMessages: Array<{ id: string; userId: Types.SbUserId; sentAt: string; text: string }>
     reporterStats: {
       total: number
       actioned: number
@@ -3594,6 +3605,7 @@ export const AdminGameReportDocument = {
                     kind: 'SelectionSet',
                     selections: [
                       { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'startTime' } },
                       {
                         kind: 'Field',
                         name: { kind: 'Name', value: 'config' },
@@ -3610,6 +3622,7 @@ export const AdminGameReportDocument = {
                               selectionSet: {
                                 kind: 'SelectionSet',
                                 selections: [
+                                  { kind: 'Field', name: { kind: 'Name', value: 'gameType' } },
                                   {
                                     kind: 'Field',
                                     name: { kind: 'Name', value: 'teams' },
@@ -3652,6 +3665,7 @@ export const AdminGameReportDocument = {
                               selectionSet: {
                                 kind: 'SelectionSet',
                                 selections: [
+                                  { kind: 'Field', name: { kind: 'Name', value: 'gameType' } },
                                   {
                                     kind: 'Field',
                                     name: { kind: 'Name', value: 'teams' },
@@ -3700,6 +3714,33 @@ export const AdminGameReportDocument = {
                       { kind: 'Field', name: { kind: 'Name', value: 'replayFileId' } },
                       { kind: 'Field', name: { kind: 'Name', value: 'hash' } },
                       { kind: 'Field', name: { kind: 'Name', value: 'url' } },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'replays' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'replayFileId' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'hash' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'url' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'uploadedByUserId' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'frames' } },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'draftMessages' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'userId' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'sentAt' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'text' } },
                     ],
                   },
                 },

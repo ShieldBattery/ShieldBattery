@@ -8,6 +8,7 @@ import {
   ChatScope,
   ChatTranscriptLine,
   getChatSides,
+  getFrameMarkerIndex,
   selectChatTranscriptReplays,
 } from './chat-transcript'
 
@@ -49,6 +50,32 @@ describe('client/games/chat-transcript/getChatSides', () => {
         teams: [[configPlayer(A1)], [configPlayer(B1)]],
       }),
     ).toEqual([[A1], [B1]])
+  })
+})
+
+describe('client/games/chat-transcript/getFrameMarkerIndex', () => {
+  const frames = [100, 200, 200, 300].map(frame => ({ frame }))
+
+  test('puts a frame before every line first', () => {
+    expect(getFrameMarkerIndex(frames, 50)).toBe(0)
+  })
+
+  test('puts a frame between lines before the first later line', () => {
+    expect(getFrameMarkerIndex(frames, 150)).toBe(1)
+  })
+
+  test("puts a frame equal to lines' frames after all of those lines", () => {
+    expect(getFrameMarkerIndex(frames, 100)).toBe(1)
+    expect(getFrameMarkerIndex(frames, 200)).toBe(3)
+  })
+
+  test('puts a frame after every line last', () => {
+    expect(getFrameMarkerIndex(frames, 300)).toBe(4)
+    expect(getFrameMarkerIndex(frames, 1000)).toBe(4)
+  })
+
+  test('puts any frame at 0 when there are no lines', () => {
+    expect(getFrameMarkerIndex([], 100)).toBe(0)
   })
 })
 

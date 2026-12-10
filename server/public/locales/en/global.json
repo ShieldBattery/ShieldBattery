@@ -1333,6 +1333,7 @@
     "buttonWatchReplayFrom": "Watch from {{time}}",
     "buttonWatchReplayLoading": "Loading…",
     "chatTranscript": {
+      "appOnly": "The chat transcript is only available in the ShieldBattery app.",
       "copy": "Copy transcript",
       "draftTitle": "Draft",
       "dropped": "<0>{{name}}</0> was dropped",
@@ -1343,7 +1344,9 @@
       "left": "<0>{{name}}</0> left the game",
       "leftText": "{{name}} left the game",
       "loadError": "Failed to load the chat transcript.",
+      "loading": "Loading chat transcript…",
       "noReplays": "No replays were uploaded for this game.",
+      "reportedAt": "Reported at {{time}}",
       "scopeAll": "(ALL)",
       "scopeTeam": "(TEAM)",
       "scopeUnknown": "(?)",

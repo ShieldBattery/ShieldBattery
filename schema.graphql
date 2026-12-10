@@ -240,6 +240,20 @@ type GameReport {
 	"""
 	replay: GameReportReplay
 	"""
+	Every replay uploaded for this game, longest first, each with who uploaded it, so the admin
+	UI can build the game's chat transcript from one replay per side. Guarded directly (see
+	`replay`) so the signed URLs aren't reachable off the unguarded `report_game` mutation
+	response. Detail-view only (the list view doesn't select it), so no batching.
+	"""
+	replays: [GameReportReplay!]!
+	"""
+	The chat sent during this game's matchmaking race draft, in the order it was sent. Empty if
+	the game had no draft. Guarded directly (see `replay`): draft chat only ever reached each
+	sender's own team, so a reporter must not be able to read the other team's off the
+	unguarded `report_game` mutation response. Detail-view only, so no batching.
+	"""
+	draftMessages: [GameReportDraftMessage!]!
+	"""
 	Credibility context for the reporter: how their past reports have resolved. Derived stats,
 	not a stored score. Guarded directly (see `replay`) so it isn't reachable off the
 	unguarded `report_game` mutation response. Batched via a DataLoader so a list of reports
@@ -273,6 +287,20 @@ type GameReportConnection {
 	A list of nodes.
 	"""
 	nodes: [GameReport!]!
+}
+
+"""
+A chat message sent during a matchmaking game's race draft. Draft chat only reaches the sender's
+own team.
+"""
+type GameReportDraftMessage {
+	"""
+	Identifies the message: its game and its position in that game's draft.
+	"""
+	id: String!
+	userId: SbUserId!
+	sentAt: DateTime!
+	text: String!
 }
 
 """
@@ -351,6 +379,15 @@ type GameReportReplay {
 	Signed URL for downloading the replay.
 	"""
 	url: String!
+	"""
+	The player whose upload this replay is, per the game's `games_users` row (not the replay
+	file's own uploader, since identical files from several players are stored once).
+	"""
+	uploadedByUserId: SbUserId!
+	"""
+	The replay's length in game frames, from its header. Null if the header didn't have it.
+	"""
+	frames: Int
 }
 
 """

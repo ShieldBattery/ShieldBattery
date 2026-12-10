@@ -42,6 +42,28 @@ export interface ChatTranscript {
   lines: ChatTranscriptLine[]
 }
 
+/** A replay uploaded for a game that a chat transcript can be read from. */
+export interface ChatTranscriptReplay {
+  /** The replay file's id. */
+  id: string
+  /** The player whose upload this is. */
+  uploadedByUserId: SbUserId
+  /** Signed URL for downloading the replay. */
+  url: string
+  /** Hex-encoded SHA-256 of the replay file, used to verify the local cache. */
+  hash: string
+  /** The replay's length in frames, if known. */
+  frames: number | null
+}
+
+/** A chat message sent during a game's race draft, which only reached the sender's own team. */
+export interface ChatTranscriptDraftMessage {
+  userId: SbUserId
+  /** When the message was sent, in milliseconds since the epoch. */
+  sentAt: number
+  text: string
+}
+
 /** One replay's chat and leaves, tagged with the side of the player who recorded it. */
 export interface ChatTranscriptSource {
   /** Index into the sides from {@link getChatSides}. */
@@ -54,7 +76,10 @@ export interface ChatTranscriptSource {
  * configured teams for a team game type, and otherwise every player on their own.
  */
 export function getChatSides(
-  config: ReadonlyDeep<{ gameType: GameType; teams: GameConfigPlayer[][] }>,
+  config: ReadonlyDeep<{
+    gameType: GameType
+    teams: Array<Array<Pick<GameConfigPlayer, 'id' | 'isComputer'>>>
+  }>,
 ): SbUserId[][] {
   const teams = config.teams.map(team => team.filter(p => !p.isComputer).map(p => p.id))
   const sides = isTeamType(config.gameType) ? teams : teams.flat().map(id => [id])
@@ -224,4 +249,16 @@ export function buildChatTranscript(
   // The sort is stable, so a leave on the same frame as a message stays after it.
   const lines = [...messageLines, ...leaves.values()].sort((a, b) => a.frame - b.frame)
   return { players, lines }
+}
+
+/**
+ * Returns the index in a transcript's frame-ordered `lines` that a marker for `frame` goes before:
+ * after every line at or before that frame, so `lines.length` if none is later.
+ */
+export function getFrameMarkerIndex(
+  lines: ReadonlyArray<Pick<ChatTranscriptLine, 'frame'>>,
+  frame: number,
+): number {
+  const index = lines.findIndex(line => line.frame > frame)
+  return index === -1 ? lines.length : index
 }
