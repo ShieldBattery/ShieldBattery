@@ -18,6 +18,11 @@ import { longTimestamp, shortTimestamp } from '../i18n/date-formats'
 import { TransInterpolation } from '../i18n/i18next'
 import { dateTimeFormat, useFormat } from '../i18n/locale-formats'
 import {
+  leagueFromMessageLink,
+  LeagueLinkCard,
+  LeagueLinkTarget,
+} from '../leagues/league-link-card'
+import {
   LOBBY_INVITE_CARD_MAX_AGE_MS,
   lobbyIdFromMessageLink,
   LobbyInviteCard,
@@ -286,6 +291,8 @@ export interface ParsedMessageText {
   channelInviteToken: string | undefined
   /** The channel the first channel link (not a message link) in the text points at, if any. */
   linkedChannelId: SbChannelId | undefined
+  /** The league the first league link in the text points at, if it holds one. */
+  linkedLeague: LeagueLinkTarget | undefined
 }
 
 /**
@@ -310,6 +317,7 @@ export function parseMessageText(
   let linkedUser: UserLinkTarget | undefined
   let channelInviteToken: string | undefined
   let linkedChannelId: SbChannelId | undefined
+  let linkedLeague: LeagueLinkTarget | undefined
   const matches = getAllMatches(text)
   const sortedMatches = Array.from(matches).sort((a, b) => a.index - b.index)
   const jumboEmoji = allowJumboEmoji && isJumboEmojiMessage(text, sortedMatches)
@@ -373,6 +381,10 @@ export function parseMessageText(
         // And only the first channel link gets a channel card.
         linkedChannelId = channelFromMessageLink(match.text)
       }
+      if (linkedLeague === undefined) {
+        // And only the first league link gets a league card.
+        linkedLeague = leagueFromMessageLink(match.text)
+      }
 
       const messageLink = messageLinkFromHref(match.text)
       if (messageLink) {
@@ -410,6 +422,7 @@ export function parseMessageText(
     linkedUser,
     channelInviteToken,
     linkedChannelId,
+    linkedLeague,
   }
 }
 
@@ -473,6 +486,7 @@ export function TextMessage({
   const linkedUser = parsed?.linkedUser
   const channelInviteToken = parsed?.channelInviteToken
   const linkedChannelId = parsed?.linkedChannelId
+  const linkedLeague = parsed?.linkedLeague
 
   // An outcome is always announced as an action line, whatever flag the message carries.
   const isActionLine = emote === true || outcome !== undefined
@@ -495,6 +509,7 @@ export function TextMessage({
         <ChannelInviteCard token={channelInviteToken} />
       ) : undefined}
       {linkedChannelId !== undefined ? <ChannelLinkCard channelId={linkedChannelId} /> : undefined}
+      {linkedLeague !== undefined ? <LeagueLinkCard target={linkedLeague} /> : undefined}
     </>
   ) : undefined
 

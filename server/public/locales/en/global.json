@@ -1753,6 +1753,11 @@
       "error": "Could not remove league membership. Please try again.",
       "success": "League left"
     },
+    "linkCard": {
+      "ended": "Ended {{endDate}}",
+      "title": "League",
+      "view": "View league"
+    },
     "list": {
       "acceptingSignups": "Accepting signups",
       "banned": "Banned",

@@ -1774,8 +1774,13 @@
       "error": "No se pudo abandonar la liga. Inténtalo de nuevo.",
       "success": "Has abandonado la liga"
     },
+    "linkCard": {
+      "ended": "Finalizó {{endDate}}",
+      "title": "Liga",
+      "view": "Ver liga"
+    },
     "list": {
-      "acceptingSignups": "Aceptar registros",
+      "acceptingSignups": "Inscripciones abiertas",
       "banned": "Baneado",
       "currentlyRunning": "Actualmente en ejecución",
       "ends": "Finaliza {{endDate}}",
@@ -1786,7 +1791,7 @@
       "manageLeagues": "Administrar ligas",
       "noLeagues": "Sin ligas coincidentes",
       "pageHeadline": "Ligas",
-      "runningNow": "¡Corriendo ahora!",
+      "runningNow": "¡En curso!",
       "starts": "Comienza {{startDate}}",
       "viewAll": "Ver todas las ligas",
       "viewInfo": "Ver información"

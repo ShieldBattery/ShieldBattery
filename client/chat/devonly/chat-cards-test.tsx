@@ -3,6 +3,7 @@ import { GameConfigPlayer, GameSource, LobbyGameConfig } from '../../../common/g
 import { GameType } from '../../../common/games/game-type'
 import { GameRecordJson } from '../../../common/games/games'
 import { LadderPlayer } from '../../../common/ladder/ladder'
+import { LeagueJson, makeLeagueId } from '../../../common/leagues/leagues'
 import { LobbyPlayerSeatJson, LobbySummaryResponse } from '../../../common/lobbies/lobby-network'
 import { makeSbMapId, MapInfoJson, MapVisibility, Tileset } from '../../../common/maps'
 import {
@@ -17,6 +18,7 @@ import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
 import { UserProfileJson } from '../../../common/users/user-network'
 import { ReduxAction } from '../../action-types'
 import { GameLinkCardContent, GameLinkLoadState } from '../../games/game-link-card'
+import { LeagueLinkCardContent } from '../../leagues/league-link-card'
 import { IsolatedReduxProvider } from '../../lobbies/devonly/isolated-redux'
 import {
   MOCK_LOBBY_SUMMARY,
@@ -748,6 +750,70 @@ function UserRow({ scenario }: { scenario: UserScenario }) {
 }
 
 // ---------------------------------------------------------------------------
+// League card
+// ---------------------------------------------------------------------------
+
+const LEAGUE_NOW = Date.UTC(2026, 11, 10)
+const LEAGUE_DAY = 24 * 60 * 60 * 1000
+
+function makeLeague(overrides: Partial<LeagueJson>): LeagueJson {
+  return {
+    id: makeLeagueId('5eed0000-0000-4000-8000-0000000000a1'),
+    name: 'Winter Brawl',
+    matchmakingType: MatchmakingType.Match1v1,
+    description: 'A dev league.',
+    signupsAfter: LEAGUE_NOW - 30 * LEAGUE_DAY,
+    startAt: LEAGUE_NOW - 3 * LEAGUE_DAY,
+    endAt: LEAGUE_NOW + 4 * LEAGUE_DAY,
+    imagePath: devMapImages(ECLIPSE_HASH).image512Url,
+    ...overrides,
+  }
+}
+
+interface LeagueScenario {
+  label: string
+  league: LeagueJson | undefined
+}
+
+const LEAGUE_SCENARIOS: LeagueScenario[] = [
+  { label: 'Loading', league: undefined },
+  { label: 'Running', league: makeLeague({}) },
+  {
+    label: 'Signups open',
+    league: makeLeague({
+      matchmakingType: MatchmakingType.Match2v2,
+      startAt: LEAGUE_NOW + 2 * LEAGUE_DAY,
+      endAt: LEAGUE_NOW + 30 * LEAGUE_DAY,
+    }),
+  },
+  {
+    label: 'Ended',
+    league: makeLeague({
+      imagePath: devMapImages(BGH_HASH).image512Url,
+      startAt: LEAGUE_NOW - 40 * LEAGUE_DAY,
+      endAt: LEAGUE_NOW - 9 * LEAGUE_DAY,
+    }),
+  },
+  { label: 'No image', league: makeLeague({ imagePath: undefined }) },
+  {
+    label: 'Long name, no image',
+    league: makeLeague({
+      imagePath: undefined,
+      name: 'The Extraordinarily Long Named League of Many Seasons and Even More Brawls',
+    }),
+  },
+]
+
+function LeagueRow({ scenario }: { scenario: LeagueScenario }) {
+  return (
+    <Cell>
+      <RowLabel>{scenario.label}</RowLabel>
+      <LeagueLinkCardContent league={scenario.league} now={LEAGUE_NOW} onClick={() => {}} />
+    </Cell>
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Page
 // ---------------------------------------------------------------------------
 
@@ -829,6 +895,15 @@ export function ChatCardsTest() {
           <Grid>
             {USER_SCENARIOS.map(scenario => (
               <UserRow key={scenario.label} scenario={scenario} />
+            ))}
+          </Grid>
+        </Column>
+
+        <Column>
+          <SectionHeading>League card</SectionHeading>
+          <Grid>
+            {LEAGUE_SCENARIOS.map(scenario => (
+              <LeagueRow key={scenario.label} scenario={scenario} />
             ))}
           </Grid>
         </Column>
