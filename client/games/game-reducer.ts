@@ -1,3 +1,4 @@
+import { Draft } from 'immer'
 import { ReadonlyDeep } from 'type-fest'
 import { GameDebugInfoJson, GameRecordJson, GameReplayInfo } from '../../common/games/games'
 import { PublicMatchmakingRatingChangeJson } from '../../common/matchmaking'
@@ -23,8 +24,32 @@ const DEFAULT_STATE: ReadonlyDeep<GameState> = {
   reviewRequestableIds: new Set(),
 }
 
+/**
+ * Stores the rating changes a games-list response carried, grouped by game. A game gets an entry
+ * only if the payload has at least one change for it: a defined entry means "fully loaded" to
+ * consumers, so a game that merely wasn't covered must stay absent.
+ */
+function applyListMmrChanges(
+  state: Draft<GameState>,
+  mmrChanges: ReadonlyArray<PublicMatchmakingRatingChangeJson>,
+) {
+  const byGame = new Map<string, Map<SbUserId, PublicMatchmakingRatingChangeJson>>()
+  for (const change of mmrChanges) {
+    let forGame = byGame.get(change.gameId)
+    if (!forGame) {
+      forGame = new Map()
+      byGame.set(change.gameId, forGame)
+    }
+    forGame.set(change.userId, change)
+  }
+  for (const [gameId, forGame] of byGame) {
+    state.mmrChangesById.set(gameId, forGame)
+  }
+}
+
 export default immerKeyedReducer(DEFAULT_STATE, {
   ['@users/getUserProfile'](state, { payload: { matchHistory } }) {
+    applyListMmrChanges(state, matchHistory.mmrChanges)
     for (const game of matchHistory.games) {
       state.byId.set(game.id, game)
     }
@@ -33,7 +58,8 @@ export default immerKeyedReducer(DEFAULT_STATE, {
     }
   },
 
-  ['@users/getMatchHistory'](state, { payload: { games, replays } }) {
+  ['@users/getMatchHistory'](state, { payload: { games, replays, mmrChanges } }) {
+    applyListMmrChanges(state, mmrChanges)
     for (const game of games) {
       state.byId.set(game.id, game)
     }
@@ -42,7 +68,8 @@ export default immerKeyedReducer(DEFAULT_STATE, {
     }
   },
 
-  ['@games/getGames'](state, { payload: { games, replays } }) {
+  ['@games/getGames'](state, { payload: { games, replays, mmrChanges } }) {
+    applyListMmrChanges(state, mmrChanges)
     for (const game of games) {
       state.byId.set(game.id, game)
     }
@@ -51,7 +78,8 @@ export default immerKeyedReducer(DEFAULT_STATE, {
     }
   },
 
-  ['@leagues/getLeagueGames'](state, { payload: { games, replays } }) {
+  ['@leagues/getLeagueGames'](state, { payload: { games, replays, mmrChanges } }) {
+    applyListMmrChanges(state, mmrChanges)
     for (const game of games) {
       state.byId.set(game.id, game)
     }

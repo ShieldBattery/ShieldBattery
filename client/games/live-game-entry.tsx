@@ -19,6 +19,7 @@ import { FragmentType, graphql, useFragment } from '../gql'
 import { NarrowDuration } from '../i18n/date-formats'
 import { RaceIcon } from '../lobbies/race-icon'
 import { UploadedMapImage } from '../maps/map-image'
+import { loadMatchmakingSeasons } from '../matchmaking/matchmaking-seasons'
 import { DivisionIcon } from '../matchmaking/rank-icon'
 import { useButtonState } from '../material/button'
 import { LinkButton } from '../material/link-button'
@@ -29,7 +30,6 @@ import { useNow } from '../react/date-hooks'
 import { useAppSelector } from '../redux-hooks'
 import { bodySmall, singleLine, titleSmall } from '../styles/typography'
 import { getGameResultsUrl } from './action-creators'
-import { loadMatchmakingSeasons } from './game-link-card'
 
 /**
  * Shared fragment for the "live games" feed query. Defined here (rather than duplicated in each
@@ -105,6 +105,43 @@ export function getCurrentDivision(
   return pointsToMatchmakingDivision(isSoloType(rank.matchmakingType), rank.points, divisionContext)
 }
 
+/** A player's standing in a live game's mode. */
+export interface LiveGameRank {
+  userId: SbUserId
+  matchmakingType: MatchmakingType
+  seasonId: number
+  points: number
+  lifetimeGames: number
+}
+
+/**
+ * Returns the current division of each player with a rank in a live game. Every rank in a game is
+ * from the season the game started in, whose bonus pool places points into divisions, so the map is
+ * empty until that season is loaded (which this starts, without blocking rendering).
+ */
+export function useCurrentDivisions(
+  ranks: ReadonlyArray<LiveGameRank>,
+): ReadonlyMap<SbUserId, MatchmakingDivision> {
+  const now = useNow(60_000)
+  const seasonId = ranks.length ? makeSeasonId(ranks[0].seasonId) : undefined
+  const season = useAppSelector(s =>
+    seasonId !== undefined ? s.matchmakingSeasons.byId.get(seasonId) : undefined,
+  )
+  const needsSeasons = seasonId !== undefined && season === undefined
+  useEffect(() => {
+    if (needsSeasons) {
+      loadMatchmakingSeasons().catch(swallowNonBuiltins)
+    }
+  }, [needsSeasons])
+
+  const divisionContext = season ? getDivisionContext(new Date(now), season) : undefined
+  return new Map(
+    divisionContext
+      ? ranks.map(rank => [rank.userId, getCurrentDivision(rank, divisionContext)] as const)
+      : [],
+  )
+}
+
 const EntryRoot = styled(LinkButton)`
   position: relative;
   height: 120px;
@@ -158,31 +195,11 @@ export function LiveGameEntry({
   const [buttonProps, rippleRef] = useButtonState({})
   const now = useNow(60_000)
 
-  // Every rank in a game is from the season the game started in.
-  const seasonId = game.currentRanks.length
-    ? makeSeasonId(game.currentRanks[0].seasonId)
-    : undefined
-  const season = useAppSelector(s =>
-    seasonId !== undefined ? s.matchmakingSeasons.byId.get(seasonId) : undefined,
-  )
-  const needsSeasons = seasonId !== undefined && season === undefined
-  useEffect(() => {
-    if (needsSeasons) {
-      loadMatchmakingSeasons().catch(swallowNonBuiltins)
-    }
-  }, [needsSeasons])
+  const divisionById = useCurrentDivisions(game.currentRanks)
 
   if (game.config.__typename !== 'GameConfigDataMatchmaking') {
     return null
   }
-
-  // Divisions are left out until the season (whose bonus pool places points into them) is loaded.
-  const divisionContext = season ? getDivisionContext(new Date(now), season) : undefined
-  const divisionById = new Map<SbUserId, MatchmakingDivision>(
-    divisionContext
-      ? game.currentRanks.map(rank => [rank.userId, getCurrentDivision(rank, divisionContext)])
-      : [],
-  )
 
   const matchmakingType = game.config.gameSourceExtra.matchmakingType
 

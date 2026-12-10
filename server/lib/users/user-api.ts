@@ -820,7 +820,7 @@ export class UserApi {
         NUM_RECENT_GAMES,
         getMatchHistoryViewer(ctx),
       )
-      const { users, maps, replays } = await getGameListSideData({
+      const { users, maps, replays, mmrChanges } = await getGameListSideData({
         games,
         currentUserId: ctx.session?.user?.id,
         replayService: this.replayService,
@@ -832,6 +832,7 @@ export class UserApi {
         maps: maps.map(m => toMapInfoJson(m)),
         users,
         replays,
+        mmrChanges,
       }
     })()
 
@@ -954,7 +955,7 @@ export class UserApi {
       hideShort,
     })
 
-    const { users, maps, replays } = await getGameListSideData({
+    const { users, maps, replays, mmrChanges } = await getGameListSideData({
       games,
       currentUserId: ctx.session?.user?.id,
       replayService: this.replayService,
@@ -967,6 +968,7 @@ export class UserApi {
       users,
       hasMoreGames: games.length >= GET_MATCH_HISTORY_LIMIT,
       replays,
+      mmrChanges,
     }
   }
 

@@ -1,9 +1,11 @@
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { getResultLabel, getResultShortLabel, ReconciledResult } from '../../common/games/results'
+import { MatchmakingDivision } from '../../common/matchmaking'
 import { RaceChar } from '../../common/races'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { RaceIcon } from '../lobbies/race-icon'
+import { PlayerDivisionIcon } from '../matchmaking/rank-icon'
 import { EllipsizedText } from '../material/ellipsized-text'
 import { labelMedium, singleLine, titleSmall } from '../styles/typography'
 import { ConnectedUsername } from '../users/connected-username'
@@ -56,6 +58,12 @@ const PlayerRowName = styled(EllipsizedText)<{ $dimmed?: boolean }>`
 const PlayerRowConnectedName = styled(ConnectedUsername)`
   ${titleSmall};
   ${singleLine};
+`
+
+const PLAYER_DIVISION_ICON_SIZE = 20
+
+const StyledPlayerDivisionIcon = styled(PlayerDivisionIcon)`
+  margin-right: 4px;
 `
 
 const PlayerRaceRoot = styled.div`
@@ -126,12 +134,18 @@ export interface PlayerTeamsDisplayPlayer {
    * win/loss/draw marker ahead of the race icon.
    */
   result?: ReconciledResult
+  /**
+   * The player's matchmaking division, rendered with a tooltip naming it between the result marker
+   * and the race icon. Players without one get an empty space of the same size whenever another
+   * player in the display has one, so races and names stay aligned.
+   */
+  division?: MatchmakingDivision
 }
 
 /**
  * Renders a list of teams (each a list of players) as side-by-side columns, showing each player's
- * race and name. Names render as plain strings by default, or as store-connected, interactive
- * usernames for entries that carry a `userId`.
+ * race and name (and division, when known). Names render as plain strings by default, or as
+ * store-connected, interactive usernames for entries that carry a `userId`.
  */
 export function PlayerTeamsDisplay({
   teams,
@@ -143,6 +157,7 @@ export function PlayerTeamsDisplay({
   className?: string
 }) {
   const { t } = useTranslation()
+  const reserveDivisionSpace = teams.some(team => team.some(p => p.division !== undefined))
 
   return (
     <PlayerTeamsRoot className={className}>
@@ -163,9 +178,14 @@ export function PlayerTeamsDisplay({
                     {getResultShortLabel(player.result, t)}
                   </PlayerResultChip>
                 ) : null}
+                <StyledPlayerDivisionIcon
+                  division={player.division}
+                  size={PLAYER_DIVISION_ICON_SIZE}
+                  reserveSpace={reserveDivisionSpace}
+                />
                 <PlayerRace race={player.race} isRandom={player.isRandom} />
                 {player.userId !== undefined ? (
-                  <PlayerRowConnectedName userId={player.userId} />
+                  <PlayerRowConnectedName userId={player.userId} showTooltipForOverflow='top' />
                 ) : (
                   <PlayerRowName text={player.name} $dimmed={player.nameColor === 'dimmed'} />
                 )}

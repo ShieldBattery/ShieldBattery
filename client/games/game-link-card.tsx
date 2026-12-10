@@ -18,12 +18,8 @@ import { ReconciledPlayerResult } from '../../common/games/results'
 import { ResultsSubPage } from '../../common/games/results-sub-page'
 import { MapInfoJson } from '../../common/maps'
 import {
-  getDivisionBeforeRatingChange,
-  getDivisionContext,
-  GetMatchmakingSeasonsResponse,
   MatchmakingDivision,
   matchmakingDivisionToLabel,
-  MatchmakingSeasonJson,
   matchmakingTypeToLabel,
 } from '../../common/matchmaking'
 import { apiUrl } from '../../common/urls'
@@ -33,6 +29,7 @@ import { longTimestamp, narrowDuration } from '../i18n/date-formats'
 import { useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { RaceIcon } from '../lobbies/race-icon'
+import { findSeasonAt, loadMatchmakingSeasons } from '../matchmaking/matchmaking-seasons'
 import { DivisionIcon } from '../matchmaking/rank-icon'
 import {
   BackdropCard,
@@ -57,6 +54,7 @@ import { useAppSelector } from '../redux-hooks'
 import { bodySmall, labelMedium, singleLine, titleMedium, titleSmall } from '../styles/typography'
 import { ConnectedUsername } from '../users/connected-username'
 import { navigateToGameResults } from './action-creators'
+import { getPreGameDivisions } from './pre-game-divisions'
 import { PlayerResultMarker } from './result-chip'
 import { useGameReplayActions } from './use-game-replay-actions'
 
@@ -106,7 +104,6 @@ const gamesLoadedForLink = new Set<string>()
 export function resetGameLinkFetchesForTesting() {
   gameLinkFetches.clear()
   gamesLoadedForLink.clear()
-  seasonsFetch = undefined
   gameFetchBudget.reset()
 }
 
@@ -150,45 +147,6 @@ export function loadGameForLink(gameId: string): Promise<GameLinkFailure | undef
   )
   gameLinkFetches.set(gameId, promise)
   return promise
-}
-
-/**
- * The fetch of every matchmaking season, shared by every card that needs one. A success stays cached
- * for the session, so a game that falls in no season can't make each card refetch the list; a
- * failure is evicted so a later card retries.
- */
-let seasonsFetch: Promise<void> | undefined
-
-/**
- * Loads every matchmaking season into the Redux store, for placing a ranked game's players into the
- * divisions they were in when it was played. Resolves once the fetch settles, whether or not it
- * succeeded.
- */
-export function loadMatchmakingSeasons(): Promise<void> {
-  if (!seasonsFetch) {
-    seasonsFetch = fetchJson<GetMatchmakingSeasonsResponse>(apiUrl`matchmaking/seasons`).then(
-      payload => {
-        globalDispatch({ type: '@matchmaking/getMatchmakingSeasons', payload })
-      },
-      () => {
-        seasonsFetch = undefined
-      },
-    )
-  }
-  return seasonsFetch
-}
-
-/** Returns the season that was running at `time`, if it's among `seasons`. */
-export function findSeasonAt(
-  seasons: Iterable<ReadonlyDeep<MatchmakingSeasonJson>>,
-  time: number,
-): ReadonlyDeep<MatchmakingSeasonJson> | undefined {
-  for (const season of seasons) {
-    if (season.startDate <= time && (season.endDate === undefined || time < season.endDate)) {
-      return season
-    }
-  }
-  return undefined
 }
 
 /**
@@ -294,18 +252,8 @@ function useGameLinkState(gameId: string): GameLinkLoadState | undefined {
       return undefined
     }
 
-    const divisionContext =
-      isRanked && season ? getDivisionContext(new Date(game.startTime), season) : undefined
     const divisionById =
-      mmrChanges && divisionContext
-        ? new Map(
-            Array.from(
-              mmrChanges.values(),
-              change =>
-                [change.userId, getDivisionBeforeRatingChange(change, divisionContext)] as const,
-            ),
-          )
-        : undefined
+      mmrChanges && season ? getPreGameDivisions(game, mmrChanges.values(), season) : undefined
     return { status: 'loaded', game, map, divisionById }
   }
   return undefined

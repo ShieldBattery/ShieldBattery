@@ -499,7 +499,7 @@ export class GameApi {
       hideShort,
     })
 
-    const { users, maps, replays } = await getGameListSideData({
+    const { users, maps, replays, mmrChanges } = await getGameListSideData({
       games,
       currentUserId: ctx.session?.user?.id,
       replayService: this.replayService,
@@ -512,6 +512,7 @@ export class GameApi {
       users,
       hasMoreGames: games.length >= GET_GAMES_LIMIT,
       replays,
+      mmrChanges,
     }
   }
 

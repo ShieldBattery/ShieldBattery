@@ -540,6 +540,14 @@ export type ChannelActivityQuery = {
             Array<{ race: Types.RaceChar; user: { id: Types.SbUserId; name: string } | null }>
           >
         }
+    currentRanks: Array<{
+      id: string
+      userId: Types.SbUserId
+      matchmakingType: Types.MatchmakingType
+      seasonId: number
+      points: number
+      lifetimeGames: number
+    }>
   }>
 }
 
@@ -3465,6 +3473,21 @@ export const ChannelActivityDocument = {
                           ],
                         },
                       },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'currentRanks' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'userId' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'matchmakingType' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'seasonId' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'points' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'lifetimeGames' } },
                     ],
                   },
                 },

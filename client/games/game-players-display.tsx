@@ -11,6 +11,7 @@ import { SbUserId } from '../../common/users/sb-user-id'
 import { useAppSelector } from '../redux-hooks'
 import { RootState } from '../root-reducer'
 import { PlayerTeamsDisplay, PlayerTeamsDisplayPlayer } from './player-teams-display'
+import { usePreGameDivisions } from './pre-game-divisions'
 
 function usePlayersSelector(game: Immutable<GameRecordJson>) {
   return useCallback(
@@ -138,6 +139,7 @@ export function GamePlayersDisplay({
   showTeamLabels = true,
   showPlayerResults = false,
   interactiveNames = false,
+  showDivisions = false,
   className,
 }: {
   game: ReadonlyDeep<GameRecordJson>
@@ -155,10 +157,16 @@ export function GamePlayersDisplay({
    * Computer opponents always render as plain text.
    */
   interactiveNames?: boolean
+  /**
+   * When true, each human player of a matchmaking game shows the division they were in going into
+   * it, once the game's rating changes and season are in the store.
+   */
+  showDivisions?: boolean
   className?: string
 }) {
   const { t } = useTranslation()
 
+  const preGameDivisions = usePreGameDivisions(showDivisions ? game : undefined)
   const players = useAppSelector(usePlayersSelector(game), areUsersEqual)
   const nameById = new Map<SbUserId, string>(players.map(p => [p.id, p.name]))
 
@@ -181,6 +189,7 @@ export function GamePlayersDisplay({
         : (nameById.get(player.id) ?? t('game.playerName.unknown', 'Unknown player')),
       userId: interactiveNames && !player.isComputer ? player.id : undefined,
       result: showPlayerResults ? playerResult?.result : undefined,
+      division: player.isComputer ? undefined : preGameDivisions?.get(player.id),
     }
   }
 

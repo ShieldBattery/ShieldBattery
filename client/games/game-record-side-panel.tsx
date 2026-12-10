@@ -225,6 +225,7 @@ function GameRecordSidePanelContent({
             showTeamLabels={true}
             showPlayerResults={!spoilerFree}
             interactiveNames={true}
+            showDivisions={true}
           />
         </GameFeedbackMenuProvider>
       </GameSidePanelSection>

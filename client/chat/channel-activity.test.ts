@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { makeSbMapId } from '../../common/maps'
 import { MatchmakingType } from '../../common/matchmaking'
-import { makeSbUserId } from '../../common/users/sb-user-id'
+import { makeSbUserId, SbUserId } from '../../common/users/sb-user-id'
 import { deriveActivityEntries, getUnsettledPlayerIds } from './channel-activity'
 
 const [flash, bisu, jaedong, stork, outsider, self, snow] = [1, 2, 3, 4, 5, 6, 7].map(makeSbUserId)
@@ -39,6 +39,14 @@ function mapFile(id: string) {
 function game(id: string, minutesAgo: number, teams: number[][], type = MatchmakingType.Match1v1) {
   return {
     id,
+    currentRanks: [] as Array<{
+      id: string
+      userId: SbUserId
+      matchmakingType: MatchmakingType
+      seasonId: number
+      points: number
+      lifetimeGames: number
+    }>,
     startTime: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
     map: { id: makeSbMapId(`map-${id}`), name: `map${id}`, mapFile: mapFile(`file-${id}`) },
     config: {
@@ -126,6 +134,27 @@ describe('client/chat/channel-activity', () => {
       [outsider, bisu],
       [jaedong, outsider],
     ])
+  })
+
+  test('carries the live ranks of a listed game', () => {
+    const rank = {
+      id: 'rank-1',
+      userId: flash,
+      matchmakingType: MatchmakingType.Match1v1,
+      seasonId: 4,
+      points: 1200,
+      lifetimeGames: 30,
+    }
+    const { games } = deriveActivityEntries(
+      {
+        liveStreams: [],
+        liveGames: [{ ...game('g', 5, [[flash], [outsider]]), currentRanks: [rank] }],
+      },
+      members,
+      undefined,
+    )
+
+    expect(games[0].ranks).toEqual([rank])
   })
 
   test('lists streams and games as separate groups', () => {
