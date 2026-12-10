@@ -13,6 +13,7 @@ import { TitleDivision } from '../../../common/titles'
 import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
 import {
   GameResultsForProgress,
+  getCreditedPlayTimes,
   getGameProgress,
   getGameResultsProgress,
   getRankedWinsMetric,
@@ -309,12 +310,98 @@ describe('server/lib/titles/game-progress#getRatedWinFeats', () => {
   })
 })
 
+describe('server/lib/titles/game-progress#getCreditedPlayTimes', () => {
+  const user1 = makeSbUserId(1)
+  const user2 = makeSbUserId(2)
+  const START = new Date(Number(SEASON.startDate) + DAY_MS)
+  const LENGTH_MS = 10 * 60 * 1000
+
+  const baseResults: GameResultsForProgress = {
+    gameId: 'some-game',
+    gameType: GameType.OneVsOne,
+    gameStartTime: START,
+    gameLengthMs: LENGTH_MS,
+    appliedAt: new Date(Number(START) + 2 * LENGTH_MS),
+    assignedMatchup: makeMatchupString('p-z'),
+    season: SEASON,
+    seasonEnd: undefined,
+    players: [
+      { userId: user1, result: 'win', leagueWins: 0 },
+      { userId: user2, result: 'loss', leagueWins: 0 },
+    ],
+  }
+
+  test("uses the relay's frame over every bound", () => {
+    expect(
+      getCreditedPlayTimes(
+        { ...baseResults, gameLengthMs: 60_000 },
+        new Map([
+          [user1, { relayReportFrame: 9_000, departureTime: new Date(Number(START) + 30_000) }],
+        ]),
+      ).get(user1),
+    ).toBe(9_000 * MS_PER_GAME_FRAME)
+  })
+
+  test("credits the game's length to a player with no other evidence", () => {
+    expect(new Map(getCreditedPlayTimes(baseResults, new Map()))).toEqual(
+      new Map([
+        [user1, LENGTH_MS],
+        [user2, LENGTH_MS],
+      ]),
+    )
+  })
+
+  test('bounds the time of a player with no frame by their earlier departure', () => {
+    const credited = getCreditedPlayTimes(
+      baseResults,
+      new Map([
+        [user1, { relayReportFrame: null, departureTime: new Date(Number(START) + 90_000) }],
+      ]),
+    )
+
+    expect(credited.get(user1)).toBe(90_000)
+    expect(credited.get(user2)).toBe(LENGTH_MS)
+  })
+
+  test('bounds a reported length by the time that had passed when the results were applied', () => {
+    expect(
+      getCreditedPlayTimes(
+        {
+          ...baseResults,
+          gameLengthMs: 2 * LONG_WIN_MIN_MS,
+          appliedAt: new Date(Number(START) + LENGTH_MS),
+        },
+        new Map(),
+      ).get(user1),
+    ).toBe(LENGTH_MS)
+  })
+
+  test("credits 0 when the game's length is unknown and there's no frame", () => {
+    expect(
+      getCreditedPlayTimes(
+        { ...baseResults, gameLengthMs: 0 },
+        new Map([
+          [user1, { relayReportFrame: null, departureTime: new Date(Number(START) + 90_000) }],
+        ]),
+      ).get(user1),
+    ).toBe(0)
+  })
+
+  test('gives no entry to a user who is not one of the players', () => {
+    const credited = getCreditedPlayTimes(
+      { ...baseResults, players: [{ userId: user1, result: 'win', leagueWins: 0 }] },
+      new Map([[user2, { relayReportFrame: 9_000, departureTime: null }]]),
+    )
+
+    expect([...credited.keys()]).toEqual([user1])
+  })
+})
+
 describe('server/lib/titles/game-progress#getGameResultsProgress', () => {
   const user1 = makeSbUserId(1)
   const user2 = makeSbUserId(2)
   const START = new Date(Number(SEASON.startDate) + DAY_MS)
   const LENGTH_MS = 10 * 60 * 1000
-  const FRAMES = 9_000
 
   const baseResults: GameResultsForProgress = {
     gameId: 'some-game',
@@ -337,15 +424,15 @@ describe('server/lib/titles/game-progress#getGameResultsProgress', () => {
     firstGameOfSeason: false,
   }
 
-  const noEvidence = new Map()
+  const noPlayedMs = new Map<SbUserId, number>()
   const noSeasons = new Map()
 
-  function framesFor(...userIds: SbUserId[]) {
-    return new Map(userIds.map(id => [id, { relayReportFrame: FRAMES, departureTime: null }]))
+  function playedMsFor(...entries: Array<[SbUserId, number]>) {
+    return new Map<SbUserId, number>(entries)
   }
 
   test('gives nothing when no player counts', () => {
-    expect(getGameResultsProgress(baseResults, noEvidence, noSeasons).size).toBe(0)
+    expect(getGameResultsProgress(baseResults, noPlayedMs, noSeasons).size).toBe(0)
   })
 
   test("gives a player with only a result the game's general progress", () => {
@@ -358,7 +445,7 @@ describe('server/lib/titles/game-progress#getGameResultsProgress', () => {
           { userId: user2, result: 'unknown', leagueWins: 0 },
         ],
       },
-      noEvidence,
+      playedMsFor([user1, LENGTH_MS], [user2, LENGTH_MS]),
       noSeasons,
     )
 
@@ -384,12 +471,12 @@ describe('server/lib/titles/game-progress#getGameResultsProgress', () => {
           },
         ],
       },
-      framesFor(user1),
+      playedMsFor([user1, LENGTH_MS]),
       new Map([[user1, 3]]),
     )
 
     expect(progress.get(user1)).toEqual({
-      msPlayed: FRAMES * MS_PER_GAME_FRAME,
+      msPlayed: LENGTH_MS,
       gamesPlayed: 1,
       raceWinsP: 1,
       rankedWins1v1: 1,
@@ -418,7 +505,7 @@ describe('server/lib/titles/game-progress#getGameResultsProgress', () => {
           },
         ],
       },
-      noEvidence,
+      noPlayedMs,
       new Map([
         [user1, 2],
         [user2, 5],
@@ -442,60 +529,45 @@ describe('server/lib/titles/game-progress#getGameResultsProgress', () => {
           },
         ],
       },
-      noEvidence,
+      playedMsFor([user1, LENGTH_MS]),
       noSeasons,
     )
 
     expect(progress.get(user1)).toEqual({ msPlayed: LENGTH_MS, gamesPlayed: 1, raceWinsT: 1 })
   })
 
-  test('bounds the time of a player with no frame by their earlier departure', () => {
+  test("judges quick and long wins by each player's credited time, not the game's length", () => {
     const progress = getGameResultsProgress(
       {
         ...baseResults,
-        players: [{ userId: user1, result: 'win', rated, leagueWins: 0 }],
+        players: [
+          { userId: user1, result: 'win', rated, leagueWins: 0 },
+          { userId: user2, result: 'win', rated, leagueWins: 0 },
+        ],
       },
-      new Map([
-        [user1, { relayReportFrame: null, departureTime: new Date(Number(START) + 90_000) }],
-      ]),
+      playedMsFor([user1, QUICK_WIN_MAX_MS - 1], [user2, LONG_WIN_MIN_MS + 1]),
       noSeasons,
     )
 
-    expect(progress.get(user1)).toHaveProperty('msPlayed', 90_000)
+    expect(progress.get(user1)).toHaveProperty('msPlayed', QUICK_WIN_MAX_MS - 1)
     expect(progress.get(user1)).toHaveProperty('rankedQuickWins', 1)
+    expect(progress.get(user2)).toHaveProperty('msPlayed', LONG_WIN_MIN_MS + 1)
+    expect(progress.get(user2)).toHaveProperty('rankedLongWins', 1)
   })
 
-  test('bounds a reported length by the time that had passed when the results were applied', () => {
+  test('treats a player without a credited time as having an unknown time', () => {
     const progress = getGameResultsProgress(
       {
         ...baseResults,
-        gameLengthMs: 2 * LONG_WIN_MIN_MS,
-        appliedAt: new Date(Number(START) + LENGTH_MS),
         players: [{ userId: user1, result: 'win', rated, leagueWins: 0 }],
       },
-      noEvidence,
-      noSeasons,
-    )
-
-    expect(progress.get(user1)).toHaveProperty('msPlayed', LENGTH_MS)
-    expect(progress.get(user1)).not.toHaveProperty('rankedLongWins')
-  })
-
-  test("leaves the time unknown when the game's length is and there's no frame", () => {
-    const progress = getGameResultsProgress(
-      {
-        ...baseResults,
-        gameLengthMs: 0,
-        players: [{ userId: user1, result: 'win', rated, leagueWins: 0 }],
-      },
-      new Map([
-        [user1, { relayReportFrame: null, departureTime: new Date(Number(START) + 90_000) }],
-      ]),
+      noPlayedMs,
       noSeasons,
     )
 
     expect(progress.get(user1)).not.toHaveProperty('msPlayed')
     expect(progress.get(user1)).not.toHaveProperty('rankedQuickWins')
+    expect(progress.get(user1)).not.toHaveProperty('rankedLongWins')
   })
 })
 

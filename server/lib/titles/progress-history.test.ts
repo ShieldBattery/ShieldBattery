@@ -10,9 +10,11 @@ import {
 } from '../../../common/matchmaking'
 import {
   combineProgress,
+  LONG_WIN_MIN_MS,
   PROGRESS_METRICS,
   ProgressMetric,
   ProgressValues,
+  QUICK_WIN_MAX_MS,
 } from '../../../common/progress'
 import { asMockedFunction } from '../../../common/testing/mocks'
 import { TitleDivision } from '../../../common/titles'
@@ -34,6 +36,7 @@ import { FakeClock } from '../time/testing/fake-clock'
 import { getLifetimeRaceRecordsInUserRange } from '../users/user-stats-model'
 import {
   GameResultsForProgress,
+  getCreditedPlayTimes,
   getGameResultsProgress,
   PlayerResultForProgress,
   ProgressObservations,
@@ -43,10 +46,13 @@ import {
   addRatingChangeHistory,
   deriveProgressBatchFromHistory,
   getLifetimeRecordProgress,
+  getMetricsToDerive,
   getPlayedGameHistoryProgress,
   getRatedWinsProgress,
+  getRatingChangeHistoryProgress,
   mergeDerivedProgress,
-  METRICS_DERIVED_FROM_HISTORY,
+  METRIC_HISTORY_VERSIONS,
+  PROGRESS_HISTORY_VERSION,
 } from './progress-history'
 import { lockUserProgress, replaceUserProgress } from './progress-models'
 
@@ -138,6 +144,7 @@ describe('server/lib/titles/progress-history#getPlayedGameHistoryProgress', () =
     gameType: GameType.Melee,
     gameStartTime: SEASON_A.startDate,
     gameLengthMs: null,
+    playedMs: null,
     relayReportFrame: null,
     departureTime: new Date(Number(SEASON_A.startDate) + 5 * MINUTE_MS),
   }
@@ -156,42 +163,111 @@ describe('server/lib/titles/progress-history#getPlayedGameHistoryProgress', () =
   })
 })
 
+describe('server/lib/titles/progress-history#getMetricsToDerive', () => {
+  // Every metric but these four has no version.
+  const versions: Record<ProgressMetric, number | undefined> = {
+    ...(Object.fromEntries(Object.keys(PROGRESS_METRICS).map(m => [m, undefined])) as Record<
+      ProgressMetric,
+      undefined
+    >),
+    gamesPlayed: 1,
+    msPlayed: 1,
+    umsGames: 1,
+    chatMessages: 2,
+  }
+
+  test('gives every metric with a version to a database that has derived nothing', () => {
+    expect(getMetricsToDerive(0, versions).sort()).toEqual(
+      ['chatMessages', 'gamesPlayed', 'msPlayed', 'umsGames'].sort(),
+    )
+  })
+
+  test('gives only the metrics with a newer version than the stored one', () => {
+    expect(getMetricsToDerive(1, versions)).toEqual(['chatMessages'])
+  })
+
+  test('gives nothing to a database at the newest version', () => {
+    expect(getMetricsToDerive(2, versions)).toEqual([])
+  })
+
+  test('never gives a metric without a version', () => {
+    expect(getMetricsToDerive(0, versions)).not.toContain('leagueWins')
+    expect(getMetricsToDerive(-1, versions)).not.toContain('leagueWins')
+  })
+
+  test('the version a database is brought up to is the newest any metric is derived in', () => {
+    const inUse = Object.values<number | undefined>(METRIC_HISTORY_VERSIONS).filter(
+      v => v !== undefined,
+    )
+    expect(PROGRESS_HISTORY_VERSION).toBe(Math.max(...inUse))
+    expect(getMetricsToDerive(PROGRESS_HISTORY_VERSION)).toEqual([])
+  })
+
+  test('every metric states the version it is derived from history in', () => {
+    expect(Object.keys(METRIC_HISTORY_VERSIONS).sort()).toEqual(
+      Object.keys(PROGRESS_METRICS).sort(),
+    )
+  })
+})
+
 describe('server/lib/titles/progress-history#mergeDerivedProgress', () => {
+  const ALL_METRICS = Object.keys(PROGRESS_METRICS) as ProgressMetric[]
+
   test('sets sum metrics to the derived value', () => {
-    expect(mergeDerivedProgress({ gamesPlayed: 10 }, { gamesPlayed: 4 })).toEqual({
+    expect(mergeDerivedProgress({ gamesPlayed: 10 }, { gamesPlayed: 4 }, ALL_METRICS)).toEqual({
       gamesPlayed: 4,
     })
-    expect(mergeDerivedProgress({ gamesPlayed: 4 }, { gamesPlayed: 10 })).toEqual({
+    expect(mergeDerivedProgress({ gamesPlayed: 4 }, { gamesPlayed: 10 }, ALL_METRICS)).toEqual({
       gamesPlayed: 10,
     })
   })
 
   test('removes a sum metric that derives to 0', () => {
-    expect(mergeDerivedProgress({ gamesPlayed: 10, chatMessages: 3 }, { chatMessages: 3 })).toEqual(
-      { chatMessages: 3 },
-    )
+    expect(
+      mergeDerivedProgress({ gamesPlayed: 10, chatMessages: 3 }, { chatMessages: 3 }, ALL_METRICS),
+    ).toEqual({ chatMessages: 3 })
   })
 
   test('never lowers a max metric', () => {
-    expect(mergeDerivedProgress({ peakDivision: 5 }, { peakDivision: 3 })).toEqual({
+    expect(mergeDerivedProgress({ peakDivision: 5 }, { peakDivision: 3 }, ALL_METRICS)).toEqual({
       peakDivision: 5,
     })
-    expect(mergeDerivedProgress({ peakDivision: 5 }, {})).toEqual({ peakDivision: 5 })
-    expect(mergeDerivedProgress({ peakDivision: 3 }, { peakDivision: 5 })).toEqual({
+    expect(mergeDerivedProgress({ peakDivision: 5 }, {}, ALL_METRICS)).toEqual({ peakDivision: 5 })
+    expect(mergeDerivedProgress({ peakDivision: 3 }, { peakDivision: 5 }, ALL_METRICS)).toEqual({
       peakDivision: 5,
     })
-    expect(mergeDerivedProgress({}, { rankedSeasons: 2 })).toEqual({ rankedSeasons: 2 })
+    expect(mergeDerivedProgress({}, { rankedSeasons: 2 }, ALL_METRICS)).toEqual({
+      rankedSeasons: 2,
+    })
   })
 
-  test('leaves keys that are not history-derived metrics as they are', () => {
+  test('leaves keys that are not metrics as they are', () => {
     const stored = { gamesPlayed: 1, someRetiredMetric: 7 } as ProgressValues
-    expect(mergeDerivedProgress(stored, {})).toEqual({ someRetiredMetric: 7 })
+    expect(mergeDerivedProgress(stored, {}, ALL_METRICS)).toEqual({ someRetiredMetric: 7 })
   })
 
-  test('every metric states whether it is derived from history', () => {
-    expect(Object.keys(METRICS_DERIVED_FROM_HISTORY).sort()).toEqual(
-      Object.keys(PROGRESS_METRICS).sort(),
-    )
+  test('keeps every metric that is not being derived as stored, whatever was derived for it', () => {
+    const stored: ProgressValues = { gamesPlayed: 10, ffaWins: 3, peakDivision: 5 }
+    const derived: ProgressValues = { gamesPlayed: 2, peakDivision: 7, umsGames: 4, msPlayed: 9 }
+
+    expect(mergeDerivedProgress(stored, derived, ['umsGames', 'peakDivision'])).toEqual({
+      gamesPlayed: 10,
+      ffaWins: 3,
+      peakDivision: 7,
+      umsGames: 4,
+    })
+    expect(mergeDerivedProgress(stored, { peakDivision: 2 }, ['umsGames'])).toEqual(stored)
+    expect(mergeDerivedProgress(stored, derived, [])).toEqual(stored)
+  })
+
+  test("keeps a count of messages that includes ones history doesn't hold", () => {
+    // 500 messages were counted as they were sent, but history only holds 120 of them.
+    const stored: ProgressValues = { chatMessages: 500 }
+    const derived: ProgressValues = { chatMessages: 120 }
+
+    expect(mergeDerivedProgress(stored, derived, ['gamesPlayed'])).toEqual({ chatMessages: 500 })
+    // Deriving the metric again replaces what was counted with what history holds.
+    expect(mergeDerivedProgress(stored, derived, ['chatMessages'])).toEqual({ chatMessages: 120 })
   })
 })
 
@@ -215,10 +291,17 @@ interface RecordedGame {
   }>
 }
 
+/**
+ * Returns the progress recording a game's results observes, and the time it credits each player
+ * with (which is stored alongside the game's history rows).
+ */
 async function recordLive(
   game: RecordedGame,
   seasons: MatchmakingSeasonsService,
-): Promise<ReadonlyMap<SbUserId, Readonly<ProgressValues>>> {
+): Promise<{
+  progress: ReadonlyMap<SbUserId, Readonly<ProgressValues>>
+  playedMsByUser: ReadonlyMap<SbUserId, number>
+}> {
   const [season, seasonEnd] = await seasons.getSeasonForDate(game.start)
   const results: GameResultsForProgress = {
     gameId: game.id,
@@ -252,10 +335,18 @@ async function recordLive(
       { relayReportFrame: p.relayReportFrame ?? null, departureTime: p.departureTime ?? null },
     ]),
   )
-  return getGameResultsProgress(results, evidence, new Map())
+  const playedMsByUser = getCreditedPlayTimes(results, evidence)
+  return { progress: getGameResultsProgress(results, playedMsByUser, new Map()), playedMsByUser }
 }
 
-function playedGameRows(game: RecordedGame): PlayedGameHistoryRow[] {
+/**
+ * Returns the rows a game leaves in `games_users`. `playedMsByUser` is the time stored for each
+ * player when the results were applied, or `undefined` for a game whose credited time wasn't stored.
+ */
+function playedGameRows(
+  game: RecordedGame,
+  playedMsByUser?: ReadonlyMap<SbUserId, number>,
+): PlayedGameHistoryRow[] {
   return game.players.map(p => ({
     userId: p.userId,
     gameId: game.id,
@@ -263,12 +354,17 @@ function playedGameRows(game: RecordedGame): PlayedGameHistoryRow[] {
     gameType: game.gameType,
     gameStartTime: game.start,
     gameLengthMs: game.lengthMs,
+    playedMs: playedMsByUser?.get(p.userId) ?? null,
     relayReportFrame: p.relayReportFrame ?? null,
     departureTime: p.departureTime ?? null,
   }))
 }
 
-function ratingChangeRows(game: RecordedGame): RatingChangeHistoryRow[] {
+/** Returns the rating changes a game leaves. `playedMsByUser` is as for `playedGameRows`. */
+function ratingChangeRows(
+  game: RecordedGame,
+  playedMsByUser?: ReadonlyMap<SbUserId, number>,
+): RatingChangeHistoryRow[] {
   return game.players.flatMap(p =>
     p.rated && p.result !== 'draw'
       ? [
@@ -283,6 +379,7 @@ function ratingChangeRows(game: RecordedGame): RatingChangeHistoryRow[] {
             gameStartTime: game.start,
             gameLengthMs: game.lengthMs,
             assignedMatchup: game.matchup !== null ? makeMatchupString(game.matchup) : null,
+            playedMs: playedMsByUser?.get(p.userId) ?? null,
             relayReportFrame: p.relayReportFrame ?? null,
             departureTime: p.departureTime ?? null,
           },
@@ -473,22 +570,31 @@ describe('server/lib/titles/progress-history: history matches what recording res
     },
   ]
 
-  test('every per-row metric comes out the same for every user', async () => {
+  test.each([
+    ['with the time credited when the results were applied', true],
+    // Every game in the fixture had its results applied after its reported length had passed, so
+    // the evidence alone gives the same time recording credited.
+    ["for games whose credited time wasn't stored", false],
+  ])('every per-row metric comes out the same for every user, %s', async (_, storeTime) => {
     const seasons = makeSeasonsService()
 
     const live = new Map<SbUserId, ProgressValues>()
+    const playedRows: PlayedGameHistoryRow[] = []
+    const ratingRows: RatingChangeHistoryRow[] = []
     for (const game of games) {
-      for (const [userId, observed] of await recordLive(game, seasons)) {
+      const { progress, playedMsByUser } = await recordLive(game, seasons)
+      for (const [userId, observed] of progress) {
         const total = live.get(userId) ?? {}
         live.set(userId, { ...total, ...combineProgress(total, observed) })
       }
+      const stored = storeTime ? playedMsByUser : undefined
+      playedRows.push(...playedGameRows(game, stored))
+      ratingRows.push(...ratingChangeRows(game, stored))
     }
 
     const history = new ProgressObservations()
-    addPlayedGameHistory(history, games.flatMap(playedGameRows))
-    await addRatingChangeHistory(history, games.flatMap(ratingChangeRows), date =>
-      seasons.getSeasonForDate(date),
-    )
+    addPlayedGameHistory(history, playedRows)
+    await addRatingChangeHistory(history, ratingRows, date => seasons.getSeasonForDate(date))
 
     const pick = (values: Readonly<ProgressValues> | undefined) =>
       Object.fromEntries(PER_ROW_METRICS.map(m => [m, values?.[m] ?? 0]))
@@ -520,7 +626,7 @@ describe('server/lib/titles/progress-history: history matches what recording res
     await addRatingChangeHistory(history, ratingChangeRows(game), date =>
       seasons.getSeasonForDate(date),
     )
-    const live = await recordLive(game, seasons)
+    const { progress: live } = await recordLive(game, seasons)
 
     expect(history.toMap().get(user5)?.peakDivision).toBe(TitleDivision.Silver)
     expect(live.get(user5)?.peakDivision).toBe(TitleDivision.Silver)
@@ -534,10 +640,84 @@ describe('server/lib/titles/progress-history: history matches what recording res
   })
 })
 
+describe('server/lib/titles/progress-history: time credited when results were applied', () => {
+  const START = new Date(Number(SEASON_A.startDate) + 20 * DAY_MS)
+  const APPLIED_AT = new Date(Number(START) + 5 * MINUTE_MS)
+
+  // A player the relay recorded no report for and no departure of, in a game reported as 6 minutes
+  // long whose results were applied 5 minutes after it started.
+  const game: RecordedGame = {
+    id: 'cutShort',
+    gameType: GameType.Melee,
+    start: START,
+    lengthMs: 6 * MINUTE_MS,
+    appliedAt: APPLIED_AT,
+    matchup: null,
+    players: [{ userId: user1, result: 'loss' }],
+  }
+
+  test('history gives what recording credited when that was stored', async () => {
+    const { progress, playedMsByUser } = await recordLive(game, makeSeasonsService())
+    // The time that had passed when the results were applied bounds the reported length.
+    expect(playedMsByUser.get(user1)).toBe(5 * MINUTE_MS)
+    expect(progress.get(user1)).toEqual({ msPlayed: 5 * MINUTE_MS })
+
+    const [row] = playedGameRows(game, playedMsByUser)
+    expect(row.playedMs).toBe(5 * MINUTE_MS)
+    expect(getPlayedGameHistoryProgress(row)).toEqual({ msPlayed: 5 * MINUTE_MS })
+  })
+
+  test("history works the time out from the evidence for a game whose credited time wasn't stored", () => {
+    // The row doesn't hold when the game's results were applied, so the reported length is the
+    // only bound left.
+    const [row] = playedGameRows(game)
+    expect(getPlayedGameHistoryProgress(row)).toEqual({ msPlayed: 6 * MINUTE_MS })
+  })
+
+  test('a stored time of 0 is used rather than worked out again', () => {
+    const [row] = playedGameRows({
+      ...game,
+      players: [{ userId: user1, result: 'loss', relayReportFrame: 1000 }],
+    })
+    expect(getPlayedGameHistoryProgress(row)).toEqual({ msPlayed: 1000 * MS_PER_GAME_FRAME })
+    expect(getPlayedGameHistoryProgress({ ...row, playedMs: 0 })).toEqual({})
+  })
+
+  test('a rating change judges quick and long wins by the stored time over the evidence', () => {
+    const [row] = ratingChangeRows({
+      ...game,
+      lengthMs: 2 * LONG_WIN_MIN_MS,
+      appliedAt: new Date(Number(START) + 3 * LONG_WIN_MIN_MS),
+      matchup: 'p-z',
+      players: [
+        {
+          userId: user1,
+          result: 'win',
+          relayReportFrame: Math.round((LONG_WIN_MIN_MS + MINUTE_MS) / MS_PER_GAME_FRAME),
+          rated: { points: 7600, lifetimeGames: NUM_PLACEMENT_MATCHES + 5 },
+        },
+      ],
+    })
+    expect(getRatingChangeHistoryProgress(row, SEASON_A, undefined)).toHaveProperty(
+      'rankedLongWins',
+      1,
+    )
+
+    const fromStored = getRatingChangeHistoryProgress(
+      { ...row, playedMs: QUICK_WIN_MAX_MS - 1 },
+      SEASON_A,
+      undefined,
+    )
+    expect(fromStored).toHaveProperty('rankedQuickWins', 1)
+    expect(fromStored).not.toHaveProperty('rankedLongWins')
+  })
+})
+
 describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', () => {
   const seasons = makeSeasonsService()
   const getSeasonForDate = (date: Date) => seasons.getSeasonForDate(date)
   const midA = new Date(Number(SEASON_A.startDate) + 20 * DAY_MS)
+  const ALL_DERIVED = getMetricsToDerive(0)
 
   function playedRow(userId: SbUserId, gameNumber: number): PlayedGameHistoryRow {
     return {
@@ -547,6 +727,7 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
       gameType: GameType.FreeForAll,
       gameStartTime: midA,
       gameLengthMs: 1000,
+      playedMs: null,
       relayReportFrame: null,
       departureTime: null,
     }
@@ -564,6 +745,7 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
       gameStartTime: midA,
       gameLengthMs: 2 * MINUTE_MS,
       assignedMatchup: makeMatchupString('z-z'),
+      playedMs: null,
       relayReportFrame: null,
       departureTime: null,
     }
@@ -616,6 +798,7 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
   test('reads each batch source for the range of users the batch covers', async () => {
     const client = {} as any
     await deriveProgressBatchFromHistory(client, {
+      metrics: ALL_DERIVED,
       afterUserId: undefined,
       userIds: [user1, user2],
       chatMessages: new Map(),
@@ -646,6 +829,7 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
     ])
 
     await deriveProgressBatchFromHistory({} as any, {
+      metrics: ALL_DERIVED,
       afterUserId: undefined,
       userIds: [user1, user2],
       chatMessages: new Map([[user1, 9]]),
@@ -654,10 +838,7 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
 
     const written = asMockedFunction(replaceUserProgress).mock.calls[0][1]
     const user1Metrics = written.find(w => w.userId === user1)!.metrics
-    const derivedMetrics = (Object.keys(METRICS_DERIVED_FROM_HISTORY) as ProgressMetric[]).filter(
-      m => METRICS_DERIVED_FROM_HISTORY[m],
-    )
-    expect(derivedMetrics.filter(m => !((user1Metrics[m] ?? 0) > 0))).toEqual([])
+    expect(ALL_DERIVED.filter(m => !((user1Metrics[m] ?? 0) > 0))).toEqual([])
     expect(user1Metrics).toMatchObject({
       gamesPlayed: 5,
       rankedWins1v1: 3,
@@ -696,6 +877,7 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
     )
 
     await deriveProgressBatchFromHistory({} as any, {
+      metrics: ALL_DERIVED,
       afterUserId: undefined,
       userIds: [user1, user2],
       chatMessages: new Map([[user2, 5]]),
@@ -712,6 +894,7 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
       .mockResolvedValueOnce([playedRow(user2, 1)])
 
     await deriveProgressBatchFromHistory({} as any, {
+      metrics: ALL_DERIVED,
       afterUserId: undefined,
       userIds: [user1, user2],
       chatMessages: new Map(),
@@ -723,5 +906,54 @@ describe('server/lib/titles/progress-history#deriveProgressBatchFromHistory', ()
     const written = asMockedFunction(replaceUserProgress).mock.calls[0][1]
     expect(written.find(w => w.userId === user1)?.metrics.ffaWins).toBe(5000)
     expect(written.find(w => w.userId === user2)?.metrics.ffaWins).toBe(1)
+  })
+
+  test('changes only the metrics it is given', async () => {
+    asMockedFunction(lockUserProgress).mockResolvedValue(
+      new Map([
+        [user1, { gamesPlayed: 40, ffaWins: 7, chatMessages: 500, peakDivision: 2 }],
+        [user2, { gamesPlayed: 1, chatMessages: 5 }],
+      ]),
+    )
+    asMockedFunction(getPlayedGameHistoryPage).mockResolvedValue([
+      { ...playedRow(user1, 1), gameType: GameType.UseMapSettings },
+      { ...playedRow(user1, 2), gameType: GameType.UseMapSettings },
+      playedRow(user1, 3),
+    ])
+    asMockedFunction(getRatingChangeHistoryPage).mockResolvedValue([ratingRow(user1, 4)])
+
+    await deriveProgressBatchFromHistory({} as any, {
+      metrics: ['umsGames'],
+      afterUserId: undefined,
+      userIds: [user1, user2],
+      chatMessages: new Map([[user1, 120]]),
+      getSeasonForDate,
+    })
+
+    expect(replaceUserProgress).toHaveBeenCalledExactlyOnceWith(expect.anything(), [
+      {
+        userId: user1,
+        metrics: { gamesPlayed: 40, ffaWins: 7, chatMessages: 500, peakDivision: 2, umsGames: 2 },
+      },
+    ])
+  })
+
+  test('does nothing when given no metrics', async () => {
+    await deriveProgressBatchFromHistory({} as any, {
+      metrics: [],
+      afterUserId: undefined,
+      userIds: [user1, user2],
+      chatMessages: new Map([[user1, 9]]),
+      getSeasonForDate,
+    })
+
+    expect(lockUserProgress).not.toHaveBeenCalled()
+    expect(getLifetimeRaceRecordsInUserRange).not.toHaveBeenCalled()
+    expect(getRatedWinsInUserRange).not.toHaveBeenCalled()
+    expect(countSeasonsPlayedByUsers).not.toHaveBeenCalled()
+    expect(getLeagueWinsInUserRange).not.toHaveBeenCalled()
+    expect(getPlayedGameHistoryPage).not.toHaveBeenCalled()
+    expect(getRatingChangeHistoryPage).not.toHaveBeenCalled()
+    expect(replaceUserProgress).not.toHaveBeenCalled()
   })
 })

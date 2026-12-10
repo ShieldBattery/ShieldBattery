@@ -156,23 +156,29 @@ export async function isTitleRevoked(
 /** What every user's progress and titles have been brought up to date with. */
 export interface TitleProgressState {
   /**
-   * The version of the rules every user's progress was last derived from history with, which is 0
-   * if it never has been.
+   * The version up to which every user's progress has been derived from history, which is 0 if
+   * nothing has been.
    */
   historyVersion: number
   /**
-   * The hash of the title catalog every user's progress was last checked against, or `undefined`
-   * if that has never been done.
+   * The hash of what every user's progress was last checked against in full, or `undefined` if that
+   * has never been done.
    */
-  catalogHash: string | undefined
+  catalogCheckHash: string | undefined
 }
 
 export async function getTitleProgressState(client: DbClient): Promise<TitleProgressState> {
-  const result = await client.query<{ history_version: number; catalog_hash: string | null }>(sql`
-    SELECT history_version, catalog_hash FROM title_progress_state
+  const result = await client.query<{
+    history_version: number
+    catalog_check_hash: string | null
+  }>(sql`
+    SELECT history_version, catalog_check_hash FROM title_progress_state
   `)
   const row = result.rows[0]
-  return { historyVersion: row.history_version, catalogHash: row.catalog_hash ?? undefined }
+  return {
+    historyVersion: row.history_version,
+    catalogCheckHash: row.catalog_check_hash ?? undefined,
+  }
 }
 
 export async function setProgressHistoryVersion(
@@ -184,8 +190,11 @@ export async function setProgressHistoryVersion(
   `)
 }
 
-export async function setSweptCatalogHash(client: DbClient, catalogHash: string): Promise<void> {
+export async function setCatalogCheckHash(
+  client: DbClient,
+  catalogCheckHash: string,
+): Promise<void> {
   await client.query(sql`
-    UPDATE title_progress_state SET catalog_hash = ${catalogHash}, swept_at = now()
+    UPDATE title_progress_state SET catalog_check_hash = ${catalogCheckHash}, swept_at = now()
   `)
 }

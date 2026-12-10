@@ -427,6 +427,11 @@ export interface RatingChangeHistoryRow {
   /** The game's length in milliseconds, if known. */
   gameLengthMs: number | null
   assignedMatchup: MatchupString | null
+  /**
+   * How long the user was credited with being in the game when its results were applied, or null if
+   * that wasn't stored.
+   */
+  playedMs: number | null
   /** See `GameUserTimeEvidence`. */
   relayReportFrame: number | null
   /** See `GameUserTimeEvidence`. */
@@ -467,13 +472,14 @@ export async function getRatingChangeHistoryPage(
     start_time: Date
     game_length: number | null
     assigned_matchup: MatchupString | null
+    played_ms: number | null
     relay_report_frame: number | null
     departure_time: Date | null
   }>(sql`
     SELECT
       c.user_id, c.matchmaking_type, c.game_id, c.change_date, c.outcome, c.points,
-      c.lifetime_games, g.start_time, g.game_length, g.assigned_matchup, gu.relay_report_frame,
-      gu.departure_time
+      c.lifetime_games, g.start_time, g.game_length, g.assigned_matchup, gu.played_ms,
+      gu.relay_report_frame, gu.departure_time
     FROM matchmaking_rating_changes c
     JOIN games g ON g.id = c.game_id
     LEFT JOIN games_users gu ON gu.user_id = c.user_id AND gu.game_id = c.game_id
@@ -493,6 +499,7 @@ export async function getRatingChangeHistoryPage(
     gameStartTime: r.start_time,
     gameLengthMs: r.game_length,
     assignedMatchup: r.assigned_matchup,
+    playedMs: r.played_ms,
     relayReportFrame: r.relay_report_frame,
     departureTime: r.departure_time,
   }))

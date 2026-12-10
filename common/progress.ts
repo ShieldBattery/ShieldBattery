@@ -13,7 +13,7 @@ export type ProgressMetricKind = 'sum' | 'max'
  * Every per-user progress metric, and how its observations combine. Metrics are stored by name
  * (`user_progress.metrics`), so a name must never be reused for a different measurement. Adding a
  * metric needs no database change: one that has never been recorded counts as 0. The server also
- * needs to know whether a metric is derived from history (`METRICS_DERIVED_FROM_HISTORY`).
+ * needs to know whether a metric is derived from history (`METRIC_HISTORY_VERSIONS`).
  */
 export const PROGRESS_METRICS = {
   /** Non-UMS games with a win or a loss, which is the total a profile shows. */

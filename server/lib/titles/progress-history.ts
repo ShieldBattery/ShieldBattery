@@ -28,46 +28,66 @@ import {
 import { lockUserProgress, replaceUserProgress } from './progress-models'
 
 /**
- * The version of the rules for deriving progress from history. Increase it whenever how any
- * metric is derived from history changes (a metric becomes derived from history, or the rule for
- * one changes), so that every user's progress is derived again after the server next starts.
+ * The history version in which each progress metric is derived from the history the database keeps
+ * (`undefined` for a metric history can't produce). The database stores the version it has been
+ * brought up to, and a server derives the metrics whose version is newer than that, once, for every
+ * user. From then on a metric's stored value is maintained by recording alone.
+ *
+ * History only gives a metric its starting value because it isn't a complete record of what
+ * recording counted: chat messages are deleted along with their channel, and how long a player was
+ * in a game is only known exactly for games whose results were applied while it was being stored.
+ * Deriving a metric sets a `sum` metric to what history holds (replacing whatever recording has
+ * counted) and leaves a `max` metric at the larger of the stored and derived values.
+ *
+ * - To start deriving a metric (a new one, or one that wasn't derived before), give it a version
+ *   one higher than the highest in use, and make `deriveProgressBatchFromHistory` produce it. A
+ *   metric with a version that isn't produced there would have its stored value set to 0.
+ * - To derive a metric again because how it's derived changed, do the same. Check what that takes
+ *   away first: everything the metric's history no longer holds.
  */
-export const PROGRESS_HISTORY_VERSION = 1
+export const METRIC_HISTORY_VERSIONS = {
+  gamesPlayed: 1,
+  msPlayed: 1,
+  umsGames: 1,
+  ffaWins: 1,
+  raceWinsP: 1,
+  raceWinsT: 1,
+  raceWinsZ: 1,
+  raceWinsR: 1,
+  rankedWins1v1: 1,
+  rankedWins2v2: 1,
+  rankedWinsBgh: 1,
+  rankedQuickWins: 1,
+  rankedLongWins: 1,
+  rankedMirrorWins: 1,
+  rankedSeasons: 1,
+  peakDivision: 1,
+  leagueWins: 1,
+  chatMessages: 1,
+} as const satisfies Record<ProgressMetric, number | undefined>
 
 /**
- * Whether each progress metric is derived from the history the database keeps. A history-derived
- * metric is an aggregate over rows the database keeps, which recording only maintains
- * incrementally, so deriving it again lands on the same value whenever it's done: a `sum` metric is
- * set to the derived value and a `max` metric keeps the larger of the stored and derived values.
- * Metrics that aren't history-derived are left as they are.
- *
- * A metric marked as history-derived must be produced by `deriveProgressBatchFromHistory`, or its
- * stored value would be set to 0.
+ * Returns the metrics that a database brought up to `storedVersion` hasn't had derived from history
+ * yet, out of `versions`.
  */
-export const METRICS_DERIVED_FROM_HISTORY = {
-  gamesPlayed: true,
-  msPlayed: true,
-  umsGames: true,
-  ffaWins: true,
-  raceWinsP: true,
-  raceWinsT: true,
-  raceWinsZ: true,
-  raceWinsR: true,
-  rankedWins1v1: true,
-  rankedWins2v2: true,
-  rankedWinsBgh: true,
-  rankedQuickWins: true,
-  rankedLongWins: true,
-  rankedMirrorWins: true,
-  rankedSeasons: true,
-  peakDivision: true,
-  leagueWins: true,
-  chatMessages: true,
-} as const satisfies Record<ProgressMetric, boolean>
+export function getMetricsToDerive(
+  storedVersion: number,
+  versions: Readonly<Record<ProgressMetric, number | undefined>> = METRIC_HISTORY_VERSIONS,
+): ProgressMetric[] {
+  return (Object.keys(versions) as ProgressMetric[]).filter(metric => {
+    const version = versions[metric]
+    return version !== undefined && version > storedVersion
+  })
+}
 
-const HISTORY_DERIVED_METRICS = (
-  Object.keys(METRICS_DERIVED_FROM_HISTORY) as ProgressMetric[]
-).filter(m => METRICS_DERIVED_FROM_HISTORY[m])
+/**
+ * The history version this server brings a database up to: the newest version any metric is derived
+ * in.
+ */
+export const PROGRESS_HISTORY_VERSION = Math.max(
+  0,
+  ...Object.values<number | undefined>(METRIC_HISTORY_VERSIONS).filter(v => v !== undefined),
+)
 
 /** How many rows of a per-game source are read per statement. */
 const HISTORY_PAGE_SIZE = 5000
@@ -106,18 +126,47 @@ export function getRatedWinsProgress(
   return metric && wins > 0 ? { [metric]: wins } : {}
 }
 
-/** Returns the progress a game a player finished gives them, from what its records hold. */
-export function getPlayedGameHistoryProgress(row: Readonly<PlayedGameHistoryRow>): ProgressValues {
+/**
+ * Returns how long a player was in a game, in milliseconds of game time (0 if it isn't known), from
+ * what its records hold. That is what they were credited with when its results were applied, where
+ * that was stored. For older games it's worked out from the evidence the records still hold, which
+ * can come out higher than what would have been credited at the time.
+ *
+ * @param endedBy a time the player's part in the game was certainly over by, if one is known
+ */
+function getHistoryPlayedMs(
+  row: Readonly<
+    Pick<
+      PlayedGameHistoryRow,
+      'playedMs' | 'relayReportFrame' | 'departureTime' | 'gameStartTime' | 'gameLengthMs'
+    >
+  >,
+  endedBy?: Date,
+): number {
+  if (row.playedMs !== null) {
+    return row.playedMs
+  }
+
   // A length of 0 stands for an unknown one, as it does when results are applied (see
-  // `getGameResultsProgress`).
-  const playedMs =
+  // `getCreditedPlayTimes`).
+  return (
     getPlayerGameTimeMs({
       relayReportFrame: row.relayReportFrame,
       departureTime: row.departureTime,
       gameStartTime: row.gameStartTime,
       gameLengthMs: row.gameLengthMs ?? 0,
+      endedBy,
     }) ?? 0
-  return getGameProgress({ gameType: row.gameType, result: row.result, playedMs })
+  )
+}
+
+/** Returns the progress a game a player finished gives them, from what its records hold. */
+export function getPlayedGameHistoryProgress(row: Readonly<PlayedGameHistoryRow>): ProgressValues {
+  return getGameProgress({
+    gameType: row.gameType,
+    result: row.result,
+    playedMs: getHistoryPlayedMs(row),
+  })
 }
 
 /**
@@ -139,21 +188,13 @@ export function getRatingChangeHistoryProgress(
     return progress
   }
 
-  // The change was made when the game's results were applied, by which time the player's part in
-  // the game was certainly over.
-  const playedMs =
-    getPlayerGameTimeMs({
-      relayReportFrame: row.relayReportFrame,
-      departureTime: row.departureTime,
-      gameStartTime: row.gameStartTime,
-      gameLengthMs: row.gameLengthMs ?? 0,
-      endedBy: row.changeDate,
-    }) ?? 0
   return {
     ...progress,
     ...getRatedWinFeats({
       matchmakingType: row.matchmakingType,
-      playedMs,
+      // The change was made when the game's results were applied, by which time the player's part
+      // in the game was certainly over.
+      playedMs: getHistoryPlayedMs(row, row.changeDate),
       assignedMatchup: row.assignedMatchup,
     }),
   }
@@ -182,17 +223,18 @@ export async function addRatingChangeHistory(
 }
 
 /**
- * Returns a user's progress with the values derived from history merged into what's stored: each
- * history-derived `sum` metric is set to its derived value, each history-derived `max` metric keeps
- * the larger of the two, and everything else is kept as stored. A metric whose value is 0 is left
- * out.
+ * Returns a user's progress with the values of `metrics` derived from history merged into what's
+ * stored: each of those that is a `sum` metric is set to its derived value, each that is a `max`
+ * metric keeps the larger of the two, and every other metric is kept as stored. A metric whose
+ * value is 0 is left out.
  */
 export function mergeDerivedProgress(
   stored: Readonly<ProgressValues>,
   derived: Readonly<ProgressValues>,
+  metrics: ReadonlyArray<ProgressMetric>,
 ): ProgressValues {
   const merged: ProgressValues = { ...stored }
-  for (const metric of HISTORY_DERIVED_METRICS) {
+  for (const metric of metrics) {
     const kind: ProgressMetricKind = PROGRESS_METRICS[metric]
     let value: number
     switch (kind) {
@@ -238,10 +280,10 @@ async function forEachPage<T>(
 }
 
 /**
- * Derives the progress of a batch of users from history and stores it (see
- * `METRICS_DERIVED_FROM_HISTORY`). The batch is every user with an ID in (`afterUserId`,
- * `userIds`'s last], which `userIds` must list in ascending order. Must be called in a transaction
- * (at the default READ COMMITTED isolation level).
+ * Derives `metrics` from history for a batch of users and stores them (see
+ * `METRIC_HISTORY_VERSIONS`). The batch is every user with an ID in (`afterUserId`, `userIds`'s
+ * last], which `userIds` must list in ascending order. Must be called in a transaction (at the
+ * default READ COMMITTED isolation level).
  *
  * This is exact while games are being recorded concurrently. A transaction that applies a game's
  * results writes the rows its progress is derived from (`games_users`, `user_stats`,
@@ -257,23 +299,26 @@ async function forEachPage<T>(
  * Either way, each game is counted exactly once.
  *
  * @param chatMessages how many text messages each user has sent, which is counted once for every
- *   user rather than per batch (there's no index to find a user's messages by)
+ *   user rather than per batch (there's no index to find a user's messages by). Only used if
+ *   `metrics` includes `chatMessages`.
  */
 export async function deriveProgressBatchFromHistory(
   client: DbClient,
   {
+    metrics,
     afterUserId,
     userIds,
     chatMessages,
     getSeasonForDate,
   }: {
+    metrics: ReadonlyArray<ProgressMetric>
     afterUserId: SbUserId | undefined
     userIds: ReadonlyArray<SbUserId>
     chatMessages: ReadonlyMap<SbUserId, number>
     getSeasonForDate: SeasonLookup
   },
 ): Promise<void> {
-  if (!userIds.length) {
+  if (!userIds.length || !metrics.length) {
     return
   }
   const lastUserId = userIds[userIds.length - 1]
@@ -326,7 +371,7 @@ export async function deriveProgressBatchFromHistory(
   const derivedByUser = derived.toMap()
   const changed: Array<{ userId: SbUserId; metrics: ProgressValues }> = []
   for (const [userId, before] of stored) {
-    const after = mergeDerivedProgress(before, derivedByUser.get(userId) ?? {})
+    const after = mergeDerivedProgress(before, derivedByUser.get(userId) ?? {}, metrics)
     if (!hasSameValues(before, after)) {
       changed.push({ userId, metrics: after })
     }

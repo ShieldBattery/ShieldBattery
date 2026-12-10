@@ -54,7 +54,11 @@ import {
 } from '../models/games-users'
 import { checkSessionsAlive, loadConfigFromEnv } from '../netcode-v2/netcode-v2-service'
 import { FakeClock } from '../time/testing/fake-clock'
-import { GameResultsForProgress, getGameResultsProgress } from '../titles/game-progress'
+import {
+  GameResultsForProgress,
+  getCreditedPlayTimes,
+  getGameResultsProgress,
+} from '../titles/game-progress'
 import { incrementUserStatsCount, makeCountKeys } from '../users/user-stats-model'
 import { GameLifecycleEvents } from './game-lifecycle-events'
 import {
@@ -2396,7 +2400,7 @@ describe('games/game-result-service title progress', () => {
     return new Map(
       getGameResultsProgress(
         facts,
-        timeEvidence,
+        getCreditedPlayTimes(facts, timeEvidence),
         new Map(facts.players.map(p => [p.userId, seasonsPlayed])),
       ),
     )

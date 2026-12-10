@@ -74,31 +74,51 @@ export interface PlayerResultForProgress {
 }
 
 /**
- * Returns the progress a game's results give its players.
+ * Returns how long each of a game's players is credited with being in it, in milliseconds of game
+ * time, which is 0 where that isn't known. This depends on when the results are being applied and
+ * on what the game's record holds at that moment, so the same game can give another answer later.
  *
  * @param timeEvidence what the game's record holds about how long each player was in it
+ */
+export function getCreditedPlayTimes(
+  results: Readonly<GameResultsForProgress>,
+  timeEvidence: ReadonlyMap<SbUserId, Readonly<GameUserTimeEvidence>>,
+): Map<SbUserId, number> {
+  return new Map(
+    results.players.map(({ userId }) => {
+      const evidence = timeEvidence.get(userId)
+      // A length of 0 means the length isn't known. It's still passed as a bound, which leaves the
+      // time unknown too (0) when the relay recorded no frame, instead of leaving only the
+      // wall-clock bounds, which include loading and however long the results took to be applied.
+      const playedMs =
+        getPlayerGameTimeMs({
+          relayReportFrame: evidence?.relayReportFrame ?? null,
+          departureTime: evidence?.departureTime ?? null,
+          gameStartTime: results.gameStartTime,
+          gameLengthMs: results.gameLengthMs,
+          endedBy: results.appliedAt,
+        }) ?? 0
+      return [userId, playedMs]
+    }),
+  )
+}
+
+/**
+ * Returns the progress a game's results give its players.
+ *
+ * @param playedMsByUser how long each player is credited with being in the game (see
+ *   `getCreditedPlayTimes`)
  * @param seasonsPlayed how many matchmaking seasons each player whose `rated.firstGameOfSeason` is
  *   set has played in, counting this game's
  */
 export function getGameResultsProgress(
   results: Readonly<GameResultsForProgress>,
-  timeEvidence: ReadonlyMap<SbUserId, Readonly<GameUserTimeEvidence>>,
+  playedMsByUser: ReadonlyMap<SbUserId, number>,
   seasonsPlayed: ReadonlyMap<SbUserId, number>,
 ): ReadonlyMap<SbUserId, Readonly<ProgressValues>> {
   const progress = new ProgressObservations()
   for (const { userId, result, lifetimeRecord, rated, leagueWins } of results.players) {
-    const evidence = timeEvidence.get(userId)
-    // A length of 0 means the length isn't known. It's still passed as a bound, which leaves the
-    // time unknown too (0) when the relay recorded no frame, instead of leaving only the wall-clock
-    // bounds, which include loading and however long the results took to be applied.
-    const playedMs =
-      getPlayerGameTimeMs({
-        relayReportFrame: evidence?.relayReportFrame ?? null,
-        departureTime: evidence?.departureTime ?? null,
-        gameStartTime: results.gameStartTime,
-        gameLengthMs: results.gameLengthMs,
-        endedBy: results.appliedAt,
-      }) ?? 0
+    const playedMs = playedMsByUser.get(userId) ?? 0
 
     if (rated) {
       progress.add(

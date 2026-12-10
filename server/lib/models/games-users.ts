@@ -331,6 +331,32 @@ export async function getTimeEvidenceForGame(
   )
 }
 
+/**
+ * Stores how long each of some players was credited with being in a game, in milliseconds of game
+ * time. This is stored when a game's results are applied because it can't be worked out again
+ * later: when the results were applied isn't kept for every game, and a relay's report of a player
+ * can still arrive afterwards.
+ */
+export async function setCreditedPlayTimes(
+  client: DbClient,
+  gameId: string,
+  playedMsByUser: ReadonlyMap<SbUserId, number>,
+): Promise<void> {
+  if (!playedMsByUser.size) {
+    return
+  }
+
+  await client.query(sql`
+    UPDATE games_users gu
+    SET played_ms = credited.played_ms
+    FROM unnest(
+      ${Array.from(playedMsByUser.keys())}::integer[],
+      ${Array.from(playedMsByUser.values())}::integer[]
+    ) AS credited (user_id, played_ms)
+    WHERE gu.game_id = ${gameId} AND gu.user_id = credited.user_id
+  `)
+}
+
 /** A player's result in a game whose results count toward progress, with how long they were in it. */
 export interface PlayedGameHistoryRow {
   userId: SbUserId
@@ -340,6 +366,11 @@ export interface PlayedGameHistoryRow {
   gameStartTime: Date
   /** The game's length in milliseconds, if known. */
   gameLengthMs: number | null
+  /**
+   * How long the player was credited with being in the game when its results were applied (see
+   * `setCreditedPlayTimes`), or null if that wasn't stored.
+   */
+  playedMs: number | null
   relayReportFrame: number | null
   departureTime: Date | null
 }
@@ -376,12 +407,13 @@ export async function getPlayedGameHistoryPage(
     game_type: GameType
     start_time: Date
     game_length: number | null
+    played_ms: number | null
     relay_report_frame: number | null
     departure_time: Date | null
   }>(sql`
     SELECT
       gu.user_id, gu.game_id, gu.result, g.config ->> 'gameType' AS game_type, g.start_time,
-      g.game_length, gu.relay_report_frame, gu.departure_time
+      g.game_length, gu.played_ms, gu.relay_report_frame, gu.departure_time
     FROM games_users gu
     JOIN games g ON g.id = gu.game_id
     WHERE gu.user_id > ${afterUserId ?? 0} AND gu.user_id <= ${lastUserId}
@@ -400,6 +432,7 @@ export async function getPlayedGameHistoryPage(
     gameType: r.game_type,
     gameStartTime: r.start_time,
     gameLengthMs: r.game_length,
+    playedMs: r.played_ms,
     relayReportFrame: r.relay_report_frame,
     departureTime: r.departure_time,
   }))

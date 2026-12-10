@@ -27,6 +27,12 @@ ALTER TABLE users
   ADD COLUMN title text,
   ADD CONSTRAINT users_title_fkey FOREIGN KEY (id, title) REFERENCES user_titles (user_id, title_id);
 
+-- How long the player was credited with being in the game, in milliseconds of game time, as worked
+-- out when the game's results were applied to them. NULL for results applied before this was
+-- recorded. It's kept because the evidence it was worked out from isn't all stored, and can change
+-- afterwards (a relay report can arrive late), so it couldn't be worked out the same way again.
+ALTER TABLE games_users ADD COLUMN played_ms integer;
+
 -- Running per-user measurements that titles are earned from. `metrics` maps a metric's name (see
 -- `PROGRESS_METRICS` in common/progress.ts) to its value, and a metric that isn't present is 0, so
 -- new metrics can be added without changing this table.
@@ -39,14 +45,15 @@ CREATE TABLE user_progress (
 -- with its own values after it starts, and does the work again when they differ.
 CREATE TABLE title_progress_state (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-  -- The version of the rules for deriving progress from the history the database keeps (games,
-  -- ratings, chat messages and so on) that every user's progress was last derived with. 0 means it
-  -- has never been derived, which is how progress from before metrics were recorded gets filled in.
+  -- The version up to which every user's progress has been derived from the history the database
+  -- keeps (games, ratings, chat messages and so on). Each metric is derived starting from some
+  -- version, and the server derives the ones that are newer than this. 0 means nothing has been
+  -- derived, which is how progress from before metrics were recorded gets filled in.
   history_version integer NOT NULL DEFAULT 0,
-  -- The hash of the title catalog that every user's progress was last checked against in full, or
-  -- NULL if that has never happened. A title added to the catalog reaches the users who already
-  -- qualify for it through this check.
-  catalog_hash text,
+  -- A hash of what every user's progress was last checked against in full (the title catalog and
+  -- the history version), or NULL if that has never happened. A title added to the catalog reaches
+  -- the users who already qualify for it through this check.
+  catalog_check_hash text,
   swept_at timestamptz
 );
 

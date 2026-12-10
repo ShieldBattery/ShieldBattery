@@ -16,12 +16,20 @@ import {
   getRatedWinsInUserRange,
   getRatingChangeHistoryPage,
 } from '../matchmaking/models'
-import { getPlayedGameHistoryPage, getTimeEvidenceForGame } from '../models/games-users'
+import {
+  getPlayedGameHistoryPage,
+  getTimeEvidenceForGame,
+  setCreditedPlayTimes,
+} from '../models/games-users'
 import NotificationService from '../notifications/notification-service'
 import { getUserIdsAfter } from '../users/user-model'
 import { getLifetimeRaceRecordsInUserRange } from '../users/user-stats-model'
 import { GameResultsForProgress } from './game-progress'
-import { PROGRESS_HISTORY_VERSION } from './progress-history'
+import {
+  deriveProgressBatchFromHistory,
+  getMetricsToDerive,
+  PROGRESS_HISTORY_VERSION,
+} from './progress-history'
 import {
   getProgressBatch,
   lockUserProgress,
@@ -33,10 +41,10 @@ import {
   getRecordedTitleIds,
   getTitleProgressState,
   insertEarnedTitles,
+  setCatalogCheckHash,
   setProgressHistoryVersion,
-  setSweptCatalogHash,
 } from './title-models'
-import { getCatalogHash, TitleProgressService } from './title-progress-service'
+import { getCatalogCheckHash, TitleProgressService } from './title-progress-service'
 
 vi.mock('./progress-models', () => ({
   getProgressBatch: vi.fn(),
@@ -45,12 +53,21 @@ vi.mock('./progress-models', () => ({
   replaceUserProgress: vi.fn(),
 }))
 
+// Runs the real derivation (against the mocked models below), so its calls can be inspected.
+vi.mock('./progress-history', async importOriginal => {
+  const actual = await importOriginal<typeof import('./progress-history')>()
+  return {
+    ...actual,
+    deriveProgressBatchFromHistory: vi.fn(actual.deriveProgressBatchFromHistory),
+  }
+})
+
 vi.mock('./title-models', () => ({
   getRecordedTitleIds: vi.fn(),
   getTitleProgressState: vi.fn(),
   insertEarnedTitles: vi.fn(),
+  setCatalogCheckHash: vi.fn(),
   setProgressHistoryVersion: vi.fn(),
-  setSweptCatalogHash: vi.fn(),
 }))
 
 vi.mock('../matchmaking/models', () => ({
@@ -62,6 +79,7 @@ vi.mock('../matchmaking/models', () => ({
 vi.mock('../models/games-users', () => ({
   getPlayedGameHistoryPage: vi.fn(),
   getTimeEvidenceForGame: vi.fn(),
+  setCreditedPlayTimes: vi.fn(),
 }))
 
 vi.mock('../chat/chat-models', () => ({
@@ -369,6 +387,48 @@ describe('server/lib/titles/title-progress-service', () => {
       expect(logger.error).toHaveBeenCalled()
     })
 
+    test("stores each player's credited time inside the savepoint", async () => {
+      const client = { query: vi.fn() }
+
+      await service.recordGameResultsInTransaction(client as any, {
+        ...gameResults([
+          { userId: user1, result: 'win', leagueWins: 0 },
+          { userId: user4, result: 'loss', leagueWins: 0 },
+        ]),
+        // With no known length, a player the relay recorded no frame for has no known time.
+        gameLengthMs: 0,
+      })
+
+      expect(setCreditedPlayTimes).toHaveBeenCalledExactlyOnceWith(
+        client,
+        'some-game',
+        new Map([
+          [user1, FRAMES * MS_PER_GAME_FRAME],
+          [user4, 0],
+        ]),
+      )
+      const [savepointAt, releaseAt] = client.query.mock.invocationCallOrder
+      const storedAt = asMockedFunction(setCreditedPlayTimes).mock.invocationCallOrder[0]
+      expect(storedAt).toBeGreaterThan(savepointAt)
+      expect(storedAt).toBeLessThan(releaseAt)
+    })
+
+    test('rolls back to the savepoint, does not throw, and unlocks nothing when storing the credited times fails', async () => {
+      const client = { query: vi.fn() }
+      asMockedFunction(setCreditedPlayTimes).mockRejectedValue(new Error('db is on fire'))
+
+      const result = await service.recordGameResultsInTransaction(client as any, gameResults())
+
+      expect(result.size).toBe(0)
+      expect(client.query.mock.calls.map(c => c[0])).toEqual([
+        'SAVEPOINT title_progress',
+        'ROLLBACK TO SAVEPOINT title_progress',
+      ])
+      expect(recordProgressObservations).not.toHaveBeenCalled()
+      expect(insertEarnedTitles).not.toHaveBeenCalled()
+      expect(logger.error).toHaveBeenCalled()
+    })
+
     test('does nothing when no player counts', async () => {
       const client = { query: vi.fn() }
 
@@ -494,8 +554,11 @@ describe('server/lib/titles/title-progress-service', () => {
       mock.mockResolvedValue([])
     }
 
-    function mockState(historyVersion: number, catalogHash: string | undefined) {
-      asMockedFunction(getTitleProgressState).mockResolvedValue({ historyVersion, catalogHash })
+    function mockState(historyVersion: number, catalogCheckHash: string | undefined) {
+      asMockedFunction(getTitleProgressState).mockResolvedValue({
+        historyVersion,
+        catalogCheckHash,
+      })
     }
 
     /** Makes a derivation from history find `users` (and nothing else about them). */
@@ -523,7 +586,7 @@ describe('server/lib/titles/title-progress-service', () => {
     })
 
     test('does nothing when the history version and catalog hash are both current', async () => {
-      mockState(PROGRESS_HISTORY_VERSION, getCatalogHash())
+      mockState(PROGRESS_HISTORY_VERSION, getCatalogCheckHash())
 
       await service.bringUpToDate()
 
@@ -531,13 +594,13 @@ describe('server/lib/titles/title-progress-service', () => {
       expect(lockUserProgress).not.toHaveBeenCalled()
       expect(setProgressHistoryVersion).not.toHaveBeenCalled()
       expect(getProgressBatch).not.toHaveBeenCalled()
-      expect(setSweptCatalogHash).not.toHaveBeenCalled()
+      expect(setCatalogCheckHash).not.toHaveBeenCalled()
       expect(notificationService.addNotificationForUsers).not.toHaveBeenCalled()
     })
 
     describe('when the history version differs', () => {
       beforeEach(() => {
-        mockState(0, getCatalogHash())
+        mockState(0, 'a hash from before the derivation')
       })
 
       test('derives every batch of users from history, then stores the version', async () => {
@@ -555,6 +618,9 @@ describe('server/lib/titles/title-progress-service', () => {
           [user3],
         ])
         expect(countTextMessagesByUser).toHaveBeenCalledTimes(1)
+        expect(
+          asMockedFunction(deriveProgressBatchFromHistory).mock.calls.map(c => c[1].metrics),
+        ).toEqual([getMetricsToDerive(0), getMetricsToDerive(0)])
         expect(setProgressHistoryVersion).toHaveBeenCalledExactlyOnceWith(
           expect.anything(),
           PROGRESS_HISTORY_VERSION,
@@ -565,7 +631,7 @@ describe('server/lib/titles/title-progress-service', () => {
           Math.max(...asMockedFunction(replaceUserProgress).mock.invocationCallOrder),
         )
         expect(logger.info).toHaveBeenCalledWith(
-          expect.stringMatching(/^Derived the title progress of 3 users from history in \d+ms$/),
+          expect.stringMatching(/^Derived the title progress of 3 users from history in \d+ms\b/),
         )
       })
 
@@ -601,10 +667,10 @@ describe('server/lib/titles/title-progress-service', () => {
 
         expect(setProgressHistoryVersion).not.toHaveBeenCalled()
         expect(getProgressBatch).not.toHaveBeenCalled()
-        expect(setSweptCatalogHash).not.toHaveBeenCalled()
+        expect(setCatalogCheckHash).not.toHaveBeenCalled()
       })
 
-      test('checks the catalog afterwards even though its hash is current', async () => {
+      test('checks the catalog after deriving, then stores the hash', async () => {
         mockHistory([user1, user2])
         mockBatches([
           { userId: user1, progress: { gamesPlayed: 10 } },
@@ -620,7 +686,40 @@ describe('server/lib/titles/title-progress-service', () => {
           userIds: [user1, user2],
           data: { type: NotificationType.TitleUnlocked, titleIds: ['freshMeat', 'established'] },
         })
-        expect(setSweptCatalogHash).toHaveBeenCalledWith(expect.anything(), getCatalogHash())
+        expect(setCatalogCheckHash).toHaveBeenCalledWith(expect.anything(), getCatalogCheckHash())
+      })
+
+      test('still owes the catalog check after one that failed, without deriving again', async () => {
+        mockState(0, undefined)
+        mockHistory([user1])
+        asMockedFunction(getProgressBatch).mockRejectedValueOnce(new Error('db is on fire'))
+
+        await expect(service.bringUpToDate()).rejects.toThrow('db is on fire')
+        expect(deriveProgressBatchFromHistory).toHaveBeenCalledTimes(1)
+        expect(setProgressHistoryVersion).toHaveBeenCalledExactlyOnceWith(
+          expect.anything(),
+          PROGRESS_HISTORY_VERSION,
+        )
+        expect(setCatalogCheckHash).not.toHaveBeenCalled()
+
+        // The next run, with what the database holds after the first.
+        vi.clearAllMocks()
+        mockState(PROGRESS_HISTORY_VERSION, undefined)
+        mockBatches([{ userId: user1, progress: { gamesPlayed: 10 } }])
+
+        await service.bringUpToDate()
+
+        expect(countTextMessagesByUser).not.toHaveBeenCalled()
+        expect(deriveProgressBatchFromHistory).not.toHaveBeenCalled()
+        expect(setProgressHistoryVersion).not.toHaveBeenCalled()
+        expect(notificationService.addNotificationForUsers).toHaveBeenCalledExactlyOnceWith({
+          userIds: [user1],
+          data: { type: NotificationType.TitlesIntroduced, count: 2 },
+        })
+        expect(setCatalogCheckHash).toHaveBeenCalledExactlyOnceWith(
+          expect.anything(),
+          getCatalogCheckHash(),
+        )
       })
 
       test('holds off flushing queued progress until the derivation is done', async () => {
@@ -662,10 +761,11 @@ describe('server/lib/titles/title-progress-service', () => {
 
       await service.bringUpToDate()
 
+      expect(deriveProgressBatchFromHistory).not.toHaveBeenCalled()
       expect(getUserIdsAfter).not.toHaveBeenCalled()
       expect(lockUserProgress).not.toHaveBeenCalled()
       expect(setProgressHistoryVersion).not.toHaveBeenCalled()
-      expect(setSweptCatalogHash).toHaveBeenCalledWith(expect.anything(), getCatalogHash())
+      expect(setCatalogCheckHash).toHaveBeenCalledWith(expect.anything(), getCatalogCheckHash())
     })
 
     describe('the first catalog check', () => {
@@ -714,7 +814,7 @@ describe('server/lib/titles/title-progress-service', () => {
       test('stores the hash', async () => {
         await service.bringUpToDate()
 
-        expect(setSweptCatalogHash).toHaveBeenCalledWith(expect.anything(), getCatalogHash())
+        expect(setCatalogCheckHash).toHaveBeenCalledWith(expect.anything(), getCatalogCheckHash())
       })
     })
 
@@ -736,7 +836,7 @@ describe('server/lib/titles/title-progress-service', () => {
           userIds: [user1, user2],
           data: { type: NotificationType.TitleUnlocked, titleIds: ['freshMeat', 'established'] },
         })
-        expect(setSweptCatalogHash).toHaveBeenCalledWith(expect.anything(), getCatalogHash())
+        expect(setCatalogCheckHash).toHaveBeenCalledWith(expect.anything(), getCatalogCheckHash())
       })
 
       test('does not notify users who unlocked nothing', async () => {

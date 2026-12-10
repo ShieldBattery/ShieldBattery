@@ -2,7 +2,7 @@ import { Counter } from '@prometheus-io/client'
 import { createHash } from 'node:crypto'
 import { singleton } from 'tsyringe'
 import { NotificationType } from '../../../common/notifications'
-import { ProgressValues } from '../../../common/progress'
+import { ProgressMetric, ProgressValues } from '../../../common/progress'
 import {
   EARNED_TITLES,
   getEarnedTitleIds,
@@ -16,24 +16,29 @@ import transact from '../db/transaction'
 import logger from '../logging/logger'
 import { MatchmakingSeasonsService } from '../matchmaking/matchmaking-seasons'
 import { countSeasonsPlayedByUsers } from '../matchmaking/models'
-import { getTimeEvidenceForGame } from '../models/games-users'
+import { getTimeEvidenceForGame, setCreditedPlayTimes } from '../models/games-users'
 import { NotificationData } from '../notifications/notification-model'
 import NotificationService from '../notifications/notification-service'
 import { monotonicNow } from '../time/monotonic-now'
 import { getUserIdsAfter } from '../users/user-model'
 import {
   GameResultsForProgress,
+  getCreditedPlayTimes,
   getGameResultsProgress,
   ProgressObservations,
 } from './game-progress'
-import { deriveProgressBatchFromHistory, PROGRESS_HISTORY_VERSION } from './progress-history'
+import {
+  deriveProgressBatchFromHistory,
+  getMetricsToDerive,
+  PROGRESS_HISTORY_VERSION,
+} from './progress-history'
 import { getProgressBatch, recordProgressObservations } from './progress-models'
 import {
   getRecordedTitleIds,
   getTitleProgressState,
   insertEarnedTitles,
+  setCatalogCheckHash,
   setProgressHistoryVersion,
-  setSweptCatalogHash,
 } from './title-models'
 
 const failuresTotalMetric = new Counter({
@@ -60,12 +65,19 @@ export type TitleUnlocks = ReadonlyMap<SbUserId, ReadonlyArray<TitleId>>
 const NO_UNLOCKS: TitleUnlocks = new Map()
 
 /**
- * Returns a value that changes whenever a title could become earned by progress that was recorded
- * before the change: a title is added, or an existing one's requirement changes.
+ * Returns a value that changes whenever users can have earned titles without recording having
+ * unlocked them, which is when every user needs to be checked against the whole catalog: a title is
+ * added or an existing one's requirement changes, or progress is derived from history (the history
+ * version changes).
  */
-export function getCatalogHash(): string {
+export function getCatalogCheckHash(): string {
   return createHash('sha256')
-    .update(JSON.stringify(EARNED_TITLES.map(t => [t.id, t.requirement])))
+    .update(
+      JSON.stringify({
+        historyVersion: PROGRESS_HISTORY_VERSION,
+        titles: EARNED_TITLES.map(t => [t.id, t.requirement]),
+      }),
+    )
     .digest('hex')
 }
 
@@ -123,7 +135,10 @@ export class TitleProgressService {
         ? await countSeasonsPlayedByUsers(client, firstSeasonGameUserIds)
         : new Map<SbUserId, number>()
 
-      const observations = getGameResultsProgress(results, timeEvidence, seasonsPlayed)
+      const playedMsByUser = getCreditedPlayTimes(results, timeEvidence)
+      await setCreditedPlayTimes(client, results.gameId, playedMsByUser)
+
+      const observations = getGameResultsProgress(results, playedMsByUser, seasonsPlayed)
       const unlocks = observations.size ? await recordAndUnlock(client, observations) : NO_UNLOCKS
       await client.query('RELEASE SAVEPOINT title_progress')
       return unlocks
@@ -203,39 +218,49 @@ export class TitleProgressService {
    * Brings every user's progress and titles up to date with this server's rules, doing only what
    * the database says hasn't been done yet:
    *
-   * - If progress was last derived from history with other rules than `PROGRESS_HISTORY_VERSION`
-   *   (or never), derives every user's progress from history again.
-   * - If that happened, or if the title catalog has changed since every user was last checked
-   *   against it, checks every user's progress against the whole catalog and unlocks whatever
-   *   they've earned. This is what gives a newly added title to the users who already qualify.
+   * - If the database's progress is at an older history version than `PROGRESS_HISTORY_VERSION`,
+   *   derives the metrics that are newer than it from history, for every user.
+   * - If the hash of what every user was last checked against has changed (see
+   *   `getCatalogCheckHash`), checks every user's progress against the whole catalog and unlocks
+   *   whatever they've earned. This is what gives a newly added title to the users who already
+   *   qualify, and what unlocks the titles that progress derived from history earns.
    *
    * Each step's completion is stored only once it has finished, so one that fails partway is done
-   * again in full the next time this runs. The first time the catalog is checked, users are told
-   * how many titles they already held in a single notification, rather than about each title.
+   * again in full the next time this runs. The two are stored separately, and the hash covers the
+   * history version, so a check that fails after progress was derived is still owed afterwards,
+   * without deriving again. The first time the catalog is checked, users are told how many titles
+   * they already held in a single notification, rather than about each title.
    */
   async bringUpToDate(): Promise<void> {
     const state = await withDbClient(client => getTitleProgressState(client))
 
-    const deriveHistory = state.historyVersion !== PROGRESS_HISTORY_VERSION
-    if (deriveHistory) {
-      await this.deriveProgressFromHistory()
+    const metricsToDerive = getMetricsToDerive(state.historyVersion)
+    if (metricsToDerive.length) {
+      await this.deriveProgressFromHistory(metricsToDerive)
+    }
+    // The stored version is lowered too, which happens when an older server takes over from a newer
+    // one. That server may not record the metrics later versions derive, so those are derived again
+    // once a newer server is back, at the cost of whatever their history doesn't hold. Leaving the
+    // version alone would instead lose everything such a metric should have counted in between.
+    if (state.historyVersion !== PROGRESS_HISTORY_VERSION) {
       await withDbClient(client => setProgressHistoryVersion(client, PROGRESS_HISTORY_VERSION))
     }
 
-    const catalogHash = getCatalogHash()
-    if (deriveHistory || state.catalogHash !== catalogHash) {
-      await this.checkCatalog(state.catalogHash === undefined)
-      await withDbClient(client => setSweptCatalogHash(client, catalogHash))
+    const catalogCheckHash = getCatalogCheckHash()
+    if (state.catalogCheckHash !== catalogCheckHash) {
+      await this.checkCatalog(state.catalogCheckHash === undefined)
+      await withDbClient(client => setCatalogCheckHash(client, catalogCheckHash))
     }
   }
 
   /**
-   * Derives every user's progress from history (see `deriveProgressBatchFromHistory`), a batch of
-   * users per transaction.
+   * Derives `metrics` from history for every user (see `deriveProgressBatchFromHistory`), a batch
+   * of users per transaction.
    */
-  private async deriveProgressFromHistory(): Promise<void> {
+  private async deriveProgressFromHistory(metrics: ReadonlyArray<ProgressMetric>): Promise<void> {
     const startTime = monotonicNow()
     let usersProcessed = 0
+    let slowestBatchMs = 0
 
     this.derivingHistory = true
     try {
@@ -245,7 +270,9 @@ export class TitleProgressService {
         // recorded before it is replaced by the count. A message that was stored but still queued
         // (or being flushed) when this is counted is counted twice: at most one flush interval's
         // worth of messages.
-        const chatMessages = await countTextMessagesByUser(client)
+        const chatMessages = metrics.includes('chatMessages')
+          ? await countTextMessagesByUser(client)
+          : new Map<SbUserId, number>()
 
         let afterUserId: SbUserId | undefined
         for (;;) {
@@ -254,10 +281,12 @@ export class TitleProgressService {
             break
           }
 
+          const batchStartTime = monotonicNow()
           const batchAfterUserId = afterUserId
           await transact(
             txClient =>
               deriveProgressBatchFromHistory(txClient, {
+                metrics,
                 afterUserId: batchAfterUserId,
                 userIds,
                 chatMessages,
@@ -265,6 +294,7 @@ export class TitleProgressService {
               }),
             client,
           )
+          slowestBatchMs = Math.max(slowestBatchMs, monotonicNow() - batchStartTime)
           afterUserId = userIds[userIds.length - 1]
           usersProcessed += userIds.length
         }
@@ -273,9 +303,12 @@ export class TitleProgressService {
       this.derivingHistory = false
     }
 
+    // A batch's users can't have a game's results applied until its transaction commits, so the
+    // slowest batch is the longest any game's results were held up.
     logger.info(
       `Derived the title progress of ${usersProcessed} users from history in ` +
-        `${Math.round(monotonicNow() - startTime)}ms`,
+        `${Math.round(monotonicNow() - startTime)}ms (${metrics.length} metrics, slowest batch of ` +
+        `up to ${HISTORY_BATCH_SIZE} users: ${Math.round(slowestBatchMs)}ms)`,
     )
   }
 
