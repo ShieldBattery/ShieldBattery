@@ -47,7 +47,7 @@ import {
   useMatchmakingTypeShortcuts,
 } from '../matchmaking/matchmaking-type-nav'
 import { LadderPlayerIcon } from '../matchmaking/rank-icon'
-import { SeasonEndDate, useUpcomingSeasonEnd } from '../matchmaking/season-end-date'
+import { useUpcomingSeasonEnd } from '../matchmaking/season-end-date'
 import { IconButton, useButtonState } from '../material/button'
 import { buttonReset } from '../material/button-reset'
 import { LinkButton } from '../material/link-button'
@@ -89,6 +89,7 @@ import {
   searchCurrentSeasonRankings,
   searchPreviousSeasonRankings,
 } from './action-creators'
+import { SeasonStrip } from './season-strip'
 
 /**
  * Viewport width below which the 224px mode rail is dropped in favor of a strip of Mode/Season
@@ -224,16 +225,22 @@ const ContentHeader = styled.div`
   padding: 16px 24px 12px;
 
   display: flex;
+  flex-direction: column;
+  gap: 12px;
+
+  @container ladder-content (width < ${NARROW_LAYOUT_BELOW_PX}px) {
+    padding: 12px 16px;
+  }
+`
+
+const HeaderRow = styled.div`
+  display: flex;
   align-items: center;
   gap: 16px;
 
   @container ladder-content (width < ${STACKED_LAYOUT_BELOW_PX}px) {
     flex-wrap: wrap;
     row-gap: 12px;
-  }
-
-  @container ladder-content (width < ${NARROW_LAYOUT_BELOW_PX}px) {
-    padding: 12px 16px;
   }
 `
 
@@ -530,10 +537,11 @@ export function Ladder({ matchmakingType: routeType, seasonId }: LadderProps) {
   const season = activeSeasonId ? seasons.get(activeSeasonId) : undefined
 
   const seasonEnd = useUpcomingSeasonEnd(season?.id === currentSeasonId ? season : undefined)
+  const showSeasonStrip = season !== undefined && seasonEnd !== undefined
 
   const subtitleSegments = [
-    season ? <span key='season'>{season.name}</span> : null,
-    seasonEnd !== undefined ? <SeasonEndDate key='seasonEnd' endDate={seasonEnd} /> : null,
+    // The season strip names the season itself.
+    season && !showSeasonStrip ? <span key='season'>{season.name}</span> : null,
     <span key='players'>
       {t('ladder.playerCount', '{{total}} players', { total: rankingsData.totalCount })}
     </span>,
@@ -590,54 +598,62 @@ export function Ladder({ matchmakingType: routeType, seasonId }: LadderProps) {
       )}
       <LadderContentColumn>
         <ContentHeader>
-          <ModeHeading>
-            <ModeTitle>{matchmakingTypeToLabel(matchmakingType, t)}</ModeTitle>
-            <ModeSubtitle>
-              {subtitleSegments.flatMap((segment, i) => (i > 0 ? [' · ', segment] : [segment]))}
-            </ModeSubtitle>
-          </ModeHeading>
-          <HeaderSpacer />
-          <HeaderSearchInput
-            ref={searchInputRef}
-            searchQuery={searchQuery}
-            onSearchChange={onSearchChange}
-          />
-          <DivisionSelect
-            dense={true}
-            label={t('ladder.division', 'Division')}
-            value={(filteredDivision || 'all') as DivisionFilter}
-            onChange={setFilteredDivision}
-            allowErrors={false}>
-            <SelectOption value={DivisionFilter.All} text={t('ladder.divisionGroup.all', 'All')} />
-            <SelectOption
-              value={DivisionFilter.Champion}
-              text={t('ladder.divisionGroup.champion', 'Champion')}
+          <HeaderRow>
+            <ModeHeading>
+              <ModeTitle>{matchmakingTypeToLabel(matchmakingType, t)}</ModeTitle>
+              <ModeSubtitle>
+                {subtitleSegments.flatMap((segment, i) => (i > 0 ? [' · ', segment] : [segment]))}
+              </ModeSubtitle>
+            </ModeHeading>
+            <HeaderSpacer />
+            <HeaderSearchInput
+              ref={searchInputRef}
+              searchQuery={searchQuery}
+              onSearchChange={onSearchChange}
             />
-            <SelectOption
-              value={DivisionFilter.Diamond}
-              text={t('ladder.divisionGroup.diamond', 'Diamond')}
-            />
-            <SelectOption
-              value={DivisionFilter.Platinum}
-              text={t('ladder.divisionGroup.platinum', 'Platinum')}
-            />
-            <SelectOption
-              value={DivisionFilter.Gold}
-              text={t('ladder.divisionGroup.gold', 'Gold')}
-            />
-            <SelectOption
-              value={DivisionFilter.Silver}
-              text={t('ladder.divisionGroup.silver', 'Silver')}
-            />
-            <SelectOption
-              value={DivisionFilter.Bronze}
-              text={t('ladder.divisionGroup.bronze', 'Bronze')}
-            />
-            <SelectOption
-              value={DivisionFilter.Unrated}
-              text={t('ladder.divisionGroup.unrated', 'Unrated')}
-            />
-          </DivisionSelect>
+            <DivisionSelect
+              dense={true}
+              label={t('ladder.division', 'Division')}
+              value={(filteredDivision || 'all') as DivisionFilter}
+              onChange={setFilteredDivision}
+              allowErrors={false}>
+              <SelectOption
+                value={DivisionFilter.All}
+                text={t('ladder.divisionGroup.all', 'All')}
+              />
+              <SelectOption
+                value={DivisionFilter.Champion}
+                text={t('ladder.divisionGroup.champion', 'Champion')}
+              />
+              <SelectOption
+                value={DivisionFilter.Diamond}
+                text={t('ladder.divisionGroup.diamond', 'Diamond')}
+              />
+              <SelectOption
+                value={DivisionFilter.Platinum}
+                text={t('ladder.divisionGroup.platinum', 'Platinum')}
+              />
+              <SelectOption
+                value={DivisionFilter.Gold}
+                text={t('ladder.divisionGroup.gold', 'Gold')}
+              />
+              <SelectOption
+                value={DivisionFilter.Silver}
+                text={t('ladder.divisionGroup.silver', 'Silver')}
+              />
+              <SelectOption
+                value={DivisionFilter.Bronze}
+                text={t('ladder.divisionGroup.bronze', 'Bronze')}
+              />
+              <SelectOption
+                value={DivisionFilter.Unrated}
+                text={t('ladder.divisionGroup.unrated', 'Unrated')}
+              />
+            </DivisionSelect>
+          </HeaderRow>
+          {showSeasonStrip ? (
+            <SeasonStrip name={season.name} startDate={season.startDate} endDate={seasonEnd} />
+          ) : null}
           <ScrollDivider $show={!isAtTop} $showAt='bottom' />
         </ContentHeader>
         <ContentBody>
