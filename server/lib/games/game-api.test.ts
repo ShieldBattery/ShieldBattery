@@ -1,11 +1,13 @@
 import { RouterContext } from '@koa/router'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { GameSource } from '../../../common/games/configuration'
 import { GameStatus } from '../../../common/games/game-status'
 import { GameResultErrorCode } from '../../../common/games/results'
 import { RollbackStats } from '../../../common/games/rollback-stats'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import { insertGameRollbackStats } from '../models/game-rollback-stats'
 import { getUserGameRecord } from '../models/games-users'
+import { recordReplayView } from '../replays/replay-view-models'
 import { FakeClock } from '../time/testing/fake-clock'
 import { GameApi } from './game-api'
 import { GameLifecycleEvents } from './game-lifecycle-events'
@@ -19,6 +21,10 @@ vi.mock('../models/games-users', async importOriginal => ({
 vi.mock('../models/game-rollback-stats', async importOriginal => ({
   ...(await importOriginal<typeof import('../models/game-rollback-stats')>()),
   insertGameRollbackStats: vi.fn(),
+}))
+vi.mock('../replays/replay-view-models', () => ({
+  recordReplayView: vi.fn(),
+  countReplayViewers: vi.fn(),
 }))
 vi.mock('./game-models', async importOriginal => ({
   ...(await importOriginal<typeof import('./game-models')>()),
@@ -610,5 +616,119 @@ describe('games/game-api/GameApi#submitRollbackStats', () => {
 
     expect(insertGameRollbackStats).toHaveBeenCalled()
     expect(ctx.status).toBe(204)
+  })
+})
+
+/** A game whose replay is open to anyone (a matchmaking game) or only to participants (unlisted). */
+function makeReplayViewGame(kind: 'matchmaking' | 'unlisted') {
+  return {
+    config:
+      kind === 'matchmaking'
+        ? { gameSource: GameSource.Matchmaking, teams: [[{ id: 1 }], [{ id: 2 }]] }
+        : {
+            gameSource: GameSource.Lobby,
+            gameSourceExtra: { host: 1, visibility: 'unlisted' },
+            teams: [[{ id: 1 }], [{ id: 2 }]],
+          },
+  }
+}
+
+function makeReplayViewCtx(userId: number | undefined, body: Record<string, unknown>) {
+  return {
+    params: { gameId: 'game-1' },
+    request: { body },
+    session: userId !== undefined ? { user: { id: makeSbUserId(userId) } } : undefined,
+  } as any as RouterContext
+}
+
+function makeReplayViewApi(game: ReturnType<typeof makeReplayViewGame>) {
+  const gameResultService = { retrieveGame: vi.fn().mockResolvedValue(game) }
+  return new GameApi(
+    gameResultService as any,
+    {} as any,
+    {} as any,
+    {} as any,
+    {} as any,
+    {} as any,
+    new GameLifecycleEvents(new FakeClock()),
+    {} as any,
+  )
+}
+
+describe('games/game-api/GameApi#recordGameReplayView', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  test('writes exactly one row per request', async () => {
+    const api = makeReplayViewApi(makeReplayViewGame('matchmaking'))
+    const ctx = makeReplayViewCtx(5, { kind: 'watch' })
+
+    await api.recordGameReplayView(ctx)
+
+    expect(recordReplayView).toHaveBeenCalledTimes(1)
+    expect(recordReplayView).toHaveBeenCalledWith({
+      gameId: 'game-1',
+      userId: 5,
+      kind: 'watch',
+    })
+    expect(ctx.status).toBe(204)
+  })
+
+  test('records a logged-out caller without a user', async () => {
+    const api = makeReplayViewApi(makeReplayViewGame('matchmaking'))
+    const ctx = makeReplayViewCtx(undefined, { kind: 'download' })
+
+    await api.recordGameReplayView(ctx)
+
+    expect(recordReplayView).toHaveBeenCalledWith({
+      gameId: 'game-1',
+      userId: undefined,
+      kind: 'download',
+    })
+    expect(ctx.status).toBe(204)
+  })
+
+  test('refuses a caller who cannot access the replay, writing nothing', async () => {
+    const api = makeReplayViewApi(makeReplayViewGame('unlisted'))
+
+    const outsider = await api
+      .recordGameReplayView(makeReplayViewCtx(99, { kind: 'watch' }))
+      .catch(e => e)
+    const loggedOut = await api
+      .recordGameReplayView(makeReplayViewCtx(undefined, { kind: 'watch' }))
+      .catch(e => e)
+
+    expect(outsider).toHaveProperty('status', 403)
+    expect(loggedOut).toHaveProperty('status', 403)
+    expect(recordReplayView).not.toHaveBeenCalled()
+  })
+
+  test('records a participant of an unlisted game', async () => {
+    const api = makeReplayViewApi(makeReplayViewGame('unlisted'))
+
+    await api.recordGameReplayView(makeReplayViewCtx(2, { kind: 'watch' }))
+
+    expect(recordReplayView).toHaveBeenCalledTimes(1)
+  })
+
+  test('rejects an invalid kind', async () => {
+    const api = makeReplayViewApi(makeReplayViewGame('matchmaking'))
+
+    const err = await api
+      .recordGameReplayView(makeReplayViewCtx(5, { kind: 'stream' }))
+      .catch(e => e)
+
+    expect(err).toHaveProperty('status', 400)
+    expect(recordReplayView).not.toHaveBeenCalled()
+  })
+
+  test('rejects a missing kind', async () => {
+    const api = makeReplayViewApi(makeReplayViewGame('matchmaking'))
+
+    const err = await api.recordGameReplayView(makeReplayViewCtx(5, {})).catch(e => e)
+
+    expect(err).toHaveProperty('status', 400)
+    expect(recordReplayView).not.toHaveBeenCalled()
   })
 })

@@ -94,6 +94,7 @@ import {
   dismissGameReviewRequest,
   getGameDeepLink,
   navigateToGameResults,
+  recordReplayView,
   requestGameReview,
   subscribeToGame,
   unsubscribeFromGame,
@@ -432,6 +433,7 @@ export function ConnectedGameResultsPage({
   const onWatchReplay = (fromSeconds?: number) => {
     if (!replayInfo || !IS_ELECTRON) return
 
+    recordReplayView(gameId, 'watch')
     setIsDownloadingReplay(true)
 
     dispatch(
@@ -768,6 +770,7 @@ export function ConnectedGameResultsPage({
             label={t('gameDetails.buttonDownloadReplay', 'Download replay')}
             iconStart='download'
             onClick={() => {
+              recordReplayView(gameId, 'download')
               const a = document.createElement('a')
               a.href = replayInfo.url
               a.target = '_blank'

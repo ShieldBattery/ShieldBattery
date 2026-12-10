@@ -10,7 +10,7 @@ import { MenuItem } from '../material/menu/item'
 import { getServerOrigin } from '../network/server-url'
 import { useAppSelector } from '../redux-hooks'
 import { labelMedium } from '../styles/typography'
-import { getGameResultsUrl } from './action-creators'
+import { getGameResultsUrl, recordReplayView } from './action-creators'
 import { useGameRecordFeedback } from './game-feedback'
 import { GameFeedbackMenuProvider } from './game-feedback-menu'
 import { GamePlayersDisplay } from './game-players-display'
@@ -184,6 +184,7 @@ function GameRecordSidePanelContent({
                 text={t('gameDetails.buttonDownloadReplay', 'Download replay')}
                 onClick={() => {
                   closeMenu()
+                  recordReplayView(replayInfo.gameId, 'download')
                   const a = document.createElement('a')
                   a.href = replayInfo.url
                   a.target = '_blank'

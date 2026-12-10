@@ -1680,6 +1680,21 @@
     "pointsHeader": "Очки",
     "rankHeader": "Ранг",
     "season": "Сезон",
+    "seasonStrip": {
+      "daysLeft_one": "Остался <number>{{count}}</number> день",
+      "daysLeft_few": "Осталось <number>{{count}}</number> дня",
+      "daysLeft_many": "Осталось <number>{{count}}</number> дней",
+      "daysLeft_other": "Осталось <number>{{count}}</number> дня",
+      "finalStretch": "Финишная прямая",
+      "finalStretchBarTooltip": "Последние две недели сезона. В последнюю неделю бонусный пул перестаёт расти.",
+      "finalStretchTooltip": "До конца сезона осталось меньше двух недель.",
+      "finalWeek": "Последняя неделя · Бонусный пул заморожен",
+      "hoursLeft_one": "Остался <number>{{count}}</number> час",
+      "hoursLeft_few": "Осталось <number>{{count}}</number> часа",
+      "hoursLeft_many": "Осталось <number>{{count}}</number> часов",
+      "hoursLeft_other": "Осталось <number>{{count}}</number> часа",
+      "week": "Неделя {{week}} из {{total}}"
+    },
     "updatedText": "Обновлено: {{timestamp}}",
     "winLossHeader": "Победы/Поражения"
   },

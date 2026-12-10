@@ -9,6 +9,7 @@ import { decodeMatchup } from '../../../common/games/game-filters'
 import { GameStatus } from '../../../common/games/game-status'
 import { GameType } from '../../../common/games/game-type'
 import {
+  ALL_REPLAY_VIEW_KINDS,
   GameDebugInfo,
   GamePointsRefundErrorCode,
   GameReplayInfo,
@@ -20,6 +21,7 @@ import {
   ManuallyResolveGameResponse,
   NullifyGamePointsRequest,
   NullifyGamePointsResponse,
+  RecordReplayViewRequest,
   ReviewRequestErrorCode,
   ReviewRequestResponse,
   toGameDebugInfoJson,
@@ -61,6 +63,7 @@ import { canUserAccessReplay } from '../replays/replay-access'
 import { generateReplayFilename } from '../replays/replay-filenames'
 import { getAllReplaysForGame, getBestReplayForGame } from '../replays/replay-models'
 import { ReplayService } from '../replays/replay-service'
+import { countReplayViewers, recordReplayView } from '../replays/replay-view-models'
 import ensureLoggedIn from '../session/ensure-logged-in'
 import createThrottle from '../throttle/create-throttle'
 import throttleMiddleware, {
@@ -128,6 +131,14 @@ const reviewRequestThrottle = createThrottle('gameReviewRequest', {
   rate: 10,
   burst: 20,
   window: 60 * 60 * 1000,
+})
+
+// Views are recorded once per click on a replay action, so a person working through a list of games
+// stays well under this.
+const replayViewThrottle = createThrottle('gameReplayViews', {
+  rate: 20,
+  burst: 40,
+  window: 60000,
 })
 
 /** The most pending review requests listed for admins at once. */
@@ -532,6 +543,7 @@ export class GameApi {
     const canAccessReplay = canUserAccessReplay(game, currentUserId)
 
     let replay: GameReplayInfo | undefined
+    let replayViewerCount: number | undefined
     if (canAccessReplay) {
       try {
         const bestReplay = await getBestReplayForGame(gameId)
@@ -547,6 +559,15 @@ export class GameApi {
         }
       } catch (err) {
         ctx.log.error({ err }, 'Error retrieving replay info for game')
+      }
+
+      // The count is a nicety, so failing to get it must not cost the response its replay.
+      if (replay) {
+        try {
+          replayViewerCount = await countReplayViewers(gameId)
+        } catch (err) {
+          ctx.log.error({ err }, 'Error counting replay viewers for game')
+        }
       }
     }
 
@@ -608,6 +629,7 @@ export class GameApi {
       users: Array.from(users.values()),
       mmrChanges: mmrChanges.map(m => toPublicMatchmakingRatingChangeJson(m)),
       replay,
+      replayViewerCount,
       debugInfo: debugInfo ? toGameDebugInfoJson(debugInfo) : undefined,
       canRequestReview,
     }
@@ -894,6 +916,35 @@ export class GameApi {
       gameId,
       userId,
     })
+
+    ctx.status = 204
+  }
+
+  // Replay files come straight from the CDN, so this explicit request is the only way a watch or
+  // download is seen. It's open to logged-out callers (recorded without a user) and refused for
+  // games whose replay the caller couldn't have been offered.
+  @httpPost('/:gameId/replay/views')
+  @httpBefore(throttleMiddleware(replayViewThrottle, throttleByUserOrIp))
+  async recordGameReplayView(ctx: RouterContext): Promise<void> {
+    const {
+      params: { gameId },
+      body: { kind },
+    } = validateRequest(ctx, {
+      params: GAME_ID_PARAM,
+      body: Joi.object<RecordReplayViewRequest>({
+        kind: Joi.string()
+          .valid(...ALL_REPLAY_VIEW_KINDS)
+          .required(),
+      }).required(),
+    })
+
+    const game = await this.gameResultService.retrieveGame(gameId)
+    const userId = ctx.session?.user?.id
+    if (!canUserAccessReplay(game, userId)) {
+      throw new httpErrors.Forbidden("You don't have access to this game's replay")
+    }
+
+    await recordReplayView({ gameId, userId, kind })
 
     ctx.status = 204
   }

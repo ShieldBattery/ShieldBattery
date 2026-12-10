@@ -1661,6 +1661,19 @@
     "pointsHeader": "Puntos",
     "rankHeader": "Rango",
     "season": "Temporada",
+    "seasonStrip": {
+      "daysLeft_one": "Queda <number>{{count}}</number> día",
+      "daysLeft_many": "Quedan <number>{{count}}</number> días",
+      "daysLeft_other": "Quedan <number>{{count}}</number> días",
+      "finalStretch": "Recta final",
+      "finalStretchBarTooltip": "Las dos últimas semanas de la temporada. El bono acumulado deja de crecer en la última semana.",
+      "finalStretchTooltip": "Quedan menos de dos semanas de esta temporada.",
+      "finalWeek": "Última semana · Bono acumulado congelado",
+      "hoursLeft_one": "Queda <number>{{count}}</number> hora",
+      "hoursLeft_many": "Quedan <number>{{count}}</number> horas",
+      "hoursLeft_other": "Quedan <number>{{count}}</number> horas",
+      "week": "Semana {{week}} de {{total}}"
+    },
     "updatedText": "Actualizado: {{timestamp}}",
     "winLossHeader": "Victoria/derrota"
   },

@@ -1623,6 +1623,15 @@
     "pointsHeader": "积分",
     "rankHeader": "排名",
     "season": "赛季",
+    "seasonStrip": {
+      "daysLeft_other": "剩余 <number>{{count}}</number> 天",
+      "finalStretch": "最后冲刺",
+      "finalStretchBarTooltip": "赛季的最后两周。加分池在最后一周停止增长。",
+      "finalStretchTooltip": "本赛季剩余不到两周。",
+      "finalWeek": "最后一周 · 加分池已冻结",
+      "hoursLeft_other": "剩余 <number>{{count}}</number> 小时",
+      "week": "第 {{week}} 周，共 {{total}} 周"
+    },
     "updatedText": "更新时间：{{timestamp}}",
     "winLossHeader": "胜/败"
   },
