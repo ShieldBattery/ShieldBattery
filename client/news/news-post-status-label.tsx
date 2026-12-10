@@ -3,7 +3,7 @@ import styled from 'styled-components'
 import { labelMedium } from '../styles/typography'
 import { PostStatus } from './news-post-status'
 
-export const DraftLabel = styled.div`
+const DraftLabel = styled.div`
   ${labelMedium};
   padding: 2px 12px;
 

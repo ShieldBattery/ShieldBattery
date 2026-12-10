@@ -17,7 +17,7 @@ import { newsDateFormat, NewsImage } from './news-image'
 import { NewsMarkdown } from './news-markdown'
 import { NewsPostAdminMenu } from './news-post-admin-menu'
 import { getPostStatus } from './news-post-status'
-import { DraftLabel } from './news-post-status-label'
+import { NewsPostStatusLabel } from './news-post-status-label'
 import { useLocalizedNewsPost } from './news-post-translations'
 import { fromRouteNewsPostId, RouteNewsPostId, urlForNewsPost } from './news-url'
 
@@ -229,7 +229,7 @@ export function NewsPostPage({ params }: { params: { id: string; '*'?: string } 
       </HeaderImageContainer>
       <Content>
         <TitleRow>
-          {status.kind !== 'published' ? <DraftLabel>{t('news.draft', 'Draft')}</DraftLabel> : null}
+          <NewsPostStatusLabel status={status} />
           <TitleAndActions $hasAdminMenu={!!perms?.manageNews}>
             <Title data-testid='news-post-title'>{localizedPost.title}</Title>
             <TitleActions>
