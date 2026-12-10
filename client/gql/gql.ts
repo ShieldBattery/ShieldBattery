@@ -49,7 +49,10 @@ type Documents = {
   '\n  fragment Leagues_LeagueBadgeFragment on League {\n    name\n    translations {\n      language\n      name\n    }\n    badgeUrl\n  }\n': typeof types.Leagues_LeagueBadgeFragmentFragmentDoc
   '\n  fragment Leagues_HomeFeedFragment on Query {\n    activeLeagues {\n      id\n      ...Leagues_HomeFeedEntryFragment\n    }\n\n    futureLeagues {\n      id\n      ...Leagues_HomeFeedEntryFragment\n    }\n  }\n': typeof types.Leagues_HomeFeedFragmentFragmentDoc
   '\n  fragment Leagues_HomeFeedEntryFragment on League {\n    id\n    name\n    translations {\n      language\n      name\n    }\n    matchmakingType\n    startAt\n    endAt\n    ...Leagues_LeagueBadgeFragment\n  }\n': typeof types.Leagues_HomeFeedEntryFragmentFragmentDoc
-  '\n  query NewsArchive($first: Int, $after: String) {\n    newsPosts(first: $first, after: $after) {\n      edges {\n        node {\n          id\n          title\n          summary\n          translations {\n            language\n            title\n            summary\n          }\n          publishedAt\n        }\n      }\n      pageInfo {\n        hasNextPage\n        endCursor\n      }\n    }\n  }\n': typeof types.NewsArchiveDocument
+  '\n  fragment NewsArchive_PostsFragment on NewsPostConnection {\n    edges {\n      node {\n        id\n        title\n        summary\n        translations {\n          language\n          title\n          summary\n        }\n        publishedAt\n      }\n    }\n    pageInfo {\n      hasNextPage\n      endCursor\n    }\n  }\n': typeof types.NewsArchive_PostsFragmentFragmentDoc
+  '\n  query NewsArchive($first: Int, $after: String) {\n    newsPosts(first: $first, after: $after) {\n      ...NewsArchive_PostsFragment\n    }\n  }\n': typeof types.NewsArchiveDocument
+  '\n  query NewsArchiveWithUnpublished($first: Int, $after: String) {\n    newsPosts(includeUnpublished: true, first: $first, after: $after) {\n      ...NewsArchive_PostsFragment\n    }\n  }\n': typeof types.NewsArchiveWithUnpublishedDocument
+  '\n  query NewsDraftsFeed {\n    newsPosts(includeUnpublished: true, first: 10) {\n      edges {\n        node {\n          id\n          title\n          translations {\n            language\n            title\n          }\n          publishedAt\n        }\n      }\n    }\n  }\n': typeof types.NewsDraftsFeedDocument
   '\n  fragment News_HomeFeedFragment on Query {\n    newsPosts(first: 10) {\n      edges {\n        node {\n          id\n          title\n          summary\n          translations {\n            language\n            title\n            summary\n          }\n          publishedAt\n          coverImageUrl\n          coverImageSmallUrl\n        }\n      }\n    }\n  }\n': typeof types.News_HomeFeedFragmentFragmentDoc
   '\n  mutation NewsUpdatePost($id: UUID!, $updates: NewsPostUpdates!) {\n    newsUpdatePost(id: $id, updates: $updates) {\n      id\n      title\n      summary\n      content\n      translations {\n        language\n        title\n        summary\n        content\n      }\n      publishedAt\n      updatedAt\n      coverImagePath\n      coverImageUrl\n      coverImageSmallUrl\n    }\n  }\n': typeof types.NewsUpdatePostDocument
   '\n  mutation NewsDeletePost($id: UUID!) {\n    newsDeletePost(id: $id)\n  }\n': typeof types.NewsDeletePostDocument
@@ -151,8 +154,14 @@ const documents: Documents = {
     types.Leagues_HomeFeedFragmentFragmentDoc,
   '\n  fragment Leagues_HomeFeedEntryFragment on League {\n    id\n    name\n    translations {\n      language\n      name\n    }\n    matchmakingType\n    startAt\n    endAt\n    ...Leagues_LeagueBadgeFragment\n  }\n':
     types.Leagues_HomeFeedEntryFragmentFragmentDoc,
-  '\n  query NewsArchive($first: Int, $after: String) {\n    newsPosts(first: $first, after: $after) {\n      edges {\n        node {\n          id\n          title\n          summary\n          translations {\n            language\n            title\n            summary\n          }\n          publishedAt\n        }\n      }\n      pageInfo {\n        hasNextPage\n        endCursor\n      }\n    }\n  }\n':
+  '\n  fragment NewsArchive_PostsFragment on NewsPostConnection {\n    edges {\n      node {\n        id\n        title\n        summary\n        translations {\n          language\n          title\n          summary\n        }\n        publishedAt\n      }\n    }\n    pageInfo {\n      hasNextPage\n      endCursor\n    }\n  }\n':
+    types.NewsArchive_PostsFragmentFragmentDoc,
+  '\n  query NewsArchive($first: Int, $after: String) {\n    newsPosts(first: $first, after: $after) {\n      ...NewsArchive_PostsFragment\n    }\n  }\n':
     types.NewsArchiveDocument,
+  '\n  query NewsArchiveWithUnpublished($first: Int, $after: String) {\n    newsPosts(includeUnpublished: true, first: $first, after: $after) {\n      ...NewsArchive_PostsFragment\n    }\n  }\n':
+    types.NewsArchiveWithUnpublishedDocument,
+  '\n  query NewsDraftsFeed {\n    newsPosts(includeUnpublished: true, first: 10) {\n      edges {\n        node {\n          id\n          title\n          translations {\n            language\n            title\n          }\n          publishedAt\n        }\n      }\n    }\n  }\n':
+    types.NewsDraftsFeedDocument,
   '\n  fragment News_HomeFeedFragment on Query {\n    newsPosts(first: 10) {\n      edges {\n        node {\n          id\n          title\n          summary\n          translations {\n            language\n            title\n            summary\n          }\n          publishedAt\n          coverImageUrl\n          coverImageSmallUrl\n        }\n      }\n    }\n  }\n':
     types.News_HomeFeedFragmentFragmentDoc,
   '\n  mutation NewsUpdatePost($id: UUID!, $updates: NewsPostUpdates!) {\n    newsUpdatePost(id: $id, updates: $updates) {\n      id\n      title\n      summary\n      content\n      translations {\n        language\n        title\n        summary\n        content\n      }\n      publishedAt\n      updatedAt\n      coverImagePath\n      coverImageUrl\n      coverImageSmallUrl\n    }\n  }\n':
@@ -440,8 +449,26 @@ export function graphql(
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
 export function graphql(
-  source: '\n  query NewsArchive($first: Int, $after: String) {\n    newsPosts(first: $first, after: $after) {\n      edges {\n        node {\n          id\n          title\n          summary\n          translations {\n            language\n            title\n            summary\n          }\n          publishedAt\n        }\n      }\n      pageInfo {\n        hasNextPage\n        endCursor\n      }\n    }\n  }\n',
-): (typeof documents)['\n  query NewsArchive($first: Int, $after: String) {\n    newsPosts(first: $first, after: $after) {\n      edges {\n        node {\n          id\n          title\n          summary\n          translations {\n            language\n            title\n            summary\n          }\n          publishedAt\n        }\n      }\n      pageInfo {\n        hasNextPage\n        endCursor\n      }\n    }\n  }\n']
+  source: '\n  fragment NewsArchive_PostsFragment on NewsPostConnection {\n    edges {\n      node {\n        id\n        title\n        summary\n        translations {\n          language\n          title\n          summary\n        }\n        publishedAt\n      }\n    }\n    pageInfo {\n      hasNextPage\n      endCursor\n    }\n  }\n',
+): (typeof documents)['\n  fragment NewsArchive_PostsFragment on NewsPostConnection {\n    edges {\n      node {\n        id\n        title\n        summary\n        translations {\n          language\n          title\n          summary\n        }\n        publishedAt\n      }\n    }\n    pageInfo {\n      hasNextPage\n      endCursor\n    }\n  }\n']
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(
+  source: '\n  query NewsArchive($first: Int, $after: String) {\n    newsPosts(first: $first, after: $after) {\n      ...NewsArchive_PostsFragment\n    }\n  }\n',
+): (typeof documents)['\n  query NewsArchive($first: Int, $after: String) {\n    newsPosts(first: $first, after: $after) {\n      ...NewsArchive_PostsFragment\n    }\n  }\n']
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(
+  source: '\n  query NewsArchiveWithUnpublished($first: Int, $after: String) {\n    newsPosts(includeUnpublished: true, first: $first, after: $after) {\n      ...NewsArchive_PostsFragment\n    }\n  }\n',
+): (typeof documents)['\n  query NewsArchiveWithUnpublished($first: Int, $after: String) {\n    newsPosts(includeUnpublished: true, first: $first, after: $after) {\n      ...NewsArchive_PostsFragment\n    }\n  }\n']
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(
+  source: '\n  query NewsDraftsFeed {\n    newsPosts(includeUnpublished: true, first: 10) {\n      edges {\n        node {\n          id\n          title\n          translations {\n            language\n            title\n          }\n          publishedAt\n        }\n      }\n    }\n  }\n',
+): (typeof documents)['\n  query NewsDraftsFeed {\n    newsPosts(includeUnpublished: true, first: 10) {\n      edges {\n        node {\n          id\n          title\n          translations {\n            language\n            title\n          }\n          publishedAt\n        }\n      }\n    }\n  }\n']
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */

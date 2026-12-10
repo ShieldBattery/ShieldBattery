@@ -2642,8 +2642,10 @@
     "deleteDialogBody": "该新闻将被永久删除。此操作无法撤销。",
     "deleteDialogTitle": "确定删除“{{title}}”吗？",
     "draft": "草稿",
+    "draftsAndScheduledTitle": "草稿与定时发布",
     "manageNews": "管理新闻",
     "postDeleted": "新闻已删除",
+    "scheduled": "已定时",
     "seeAll": "查看所有新闻",
     "unavailable": "新闻暂时不可用。"
   },

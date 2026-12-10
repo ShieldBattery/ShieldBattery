@@ -12,11 +12,12 @@ import { push, replace } from '../navigation/routing'
 import { LoadingDotsArea } from '../progress/dots'
 import { useNow } from '../react/date-hooks'
 import { CenteredContentContainer } from '../styles/centered-container'
-import { bodyLarge, headlineLarge, headlineSmall, labelMedium } from '../styles/typography'
+import { bodyLarge, headlineLarge, headlineSmall } from '../styles/typography'
 import { newsDateFormat, NewsImage } from './news-image'
 import { NewsMarkdown } from './news-markdown'
 import { NewsPostAdminMenu } from './news-post-admin-menu'
 import { getPostStatus } from './news-post-status'
+import { NewsPostStatusLabel } from './news-post-status-label'
 import { useLocalizedNewsPost } from './news-post-translations'
 import { fromRouteNewsPostId, RouteNewsPostId, urlForNewsPost } from './news-url'
 
@@ -133,15 +134,6 @@ const TitleActions = styled.div`
   gap: 8px;
 `
 
-const DraftLabel = styled.div`
-  ${labelMedium};
-  padding: 2px 12px;
-
-  border: 1px solid var(--theme-amber);
-  border-radius: 12px;
-  color: var(--theme-amber);
-`
-
 const PostDate = styled.div`
   ${headlineSmall};
   color: var(--theme-on-surface-variant);
@@ -237,7 +229,7 @@ export function NewsPostPage({ params }: { params: { id: string; '*'?: string } 
       </HeaderImageContainer>
       <Content>
         <TitleRow>
-          {status.kind !== 'published' ? <DraftLabel>{t('news.draft', 'Draft')}</DraftLabel> : null}
+          <NewsPostStatusLabel status={status} />
           <TitleAndActions $hasAdminMenu={!!perms?.manageNews}>
             <Title data-testid='news-post-title'>{localizedPost.title}</Title>
             <TitleActions>

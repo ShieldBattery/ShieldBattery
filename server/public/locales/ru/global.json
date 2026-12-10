@@ -2777,8 +2777,10 @@
     "deleteDialogBody": "Эта новость будет удалена навсегда. Это действие нельзя отменить.",
     "deleteDialogTitle": "Удалить «{{title}}»?",
     "draft": "Черновик",
+    "draftsAndScheduledTitle": "Черновики и запланированные",
     "manageNews": "Управление новостями",
     "postDeleted": "Новость удалена",
+    "scheduled": "Запланировано",
     "seeAll": "Все новости",
     "unavailable": "Новости сейчас недоступны."
   },
