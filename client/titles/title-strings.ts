@@ -91,8 +91,8 @@ export function getTitleName(id: string, t: TFunction, created?: number): string
       return t('titles.names.bonjwa', 'Bonjwa')
     case 'onTheBoard':
       return t('titles.names.onTheBoard', 'On the Board')
-    case 'bracketBuster':
-      return t('titles.names.bracketBuster', 'Bracket Buster')
+    case 'upAndComer':
+      return t('titles.names.upAndComer', 'Up-and-Comer')
     case 'ace':
       return t('titles.names.ace', 'Ace')
     case 'leagueMenace':
