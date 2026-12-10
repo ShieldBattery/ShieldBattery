@@ -1732,6 +1732,11 @@
       "error": "无法退出联赛，请重试。",
       "success": "已退出联赛"
     },
+    "linkCard": {
+      "ended": "已于{{endDate}}结束",
+      "title": "联赛",
+      "view": "查看联赛"
+    },
     "list": {
       "acceptingSignups": "接受报名",
       "banned": "已封禁",

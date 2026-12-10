@@ -9,6 +9,7 @@ import { makeSbUserId } from '../../common/users/sb-user-id'
 import { channelInviteTokenFromMessageLink } from '../chat/channel-invite-card'
 import createStore from '../create-store'
 import { gameFromMessageLink, GameLinkTarget } from '../games/game-link-card'
+import { LeagueLinkTarget } from '../leagues/league-link-card'
 import { LOBBY_INVITE_CARD_MAX_AGE_MS, lobbyIdFromMessageLink } from '../lobbies/lobby-invite-card'
 import { NavigationAvailableContext } from '../navigation/navigation-available'
 import { userFromMessageLink, UserLinkTarget } from '../users/user-card'
@@ -65,6 +66,16 @@ vi.mock('../chat/channel-link-card', async importOriginal => {
   }
 })
 
+vi.mock('../leagues/league-link-card', async importOriginal => {
+  const actual = await importOriginal<typeof import('../leagues/league-link-card')>()
+  return {
+    ...actual,
+    LeagueLinkCard: ({ target }: { target: LeagueLinkTarget }) => (
+      <div data-testid='league-link-card'>{`${target.leagueId} ${target.subPage ?? ''}`}</div>
+    ),
+  }
+})
+
 vi.mock('../users/user-card', async importOriginal => {
   const actual = await importOriginal<typeof import('../users/user-card')>()
   return {
@@ -80,6 +91,8 @@ const userId = makeSbUserId(2)
 const LOBBY_ID = encodePrettyId('5eed0000-0000-0000-0000-000000000042')
 const GAME_ID = '9a3e0000-0000-0000-0000-000000000077'
 const ROUTE_GAME_ID = encodePrettyId(GAME_ID)
+const LEAGUE_ID = '5eed0000-0000-4000-8000-0000000000a1'
+const ROUTE_LEAGUE_ID = encodePrettyId(LEAGUE_ID)
 
 describe('client/messaging/common-message-layout/TextMessage', () => {
   beforeEach(() => {
@@ -581,6 +594,70 @@ describe('client/messaging/common-message-layout/TextMessage', () => {
       expect(screen.queryByTestId('game-link-card')).toBeNull()
       expect(screen.queryByTestId('user-link-card')).toBeNull()
       expect(screen.queryByTestId('channel-invite-card')).toBeNull()
+    })
+  })
+
+  describe('league links', () => {
+    test('message with a league link renders exactly one league card and keeps the link', () => {
+      const link = `https://shieldbattery.net/leagues/${ROUTE_LEAGUE_ID}/summer-brawl/leaderboard`
+      doRender(`join up: ${link}`)
+
+      expect(screen.getByTestId('league-link-card').textContent).toBe(`${LEAGUE_ID} leaderboard`)
+      expect(screen.getByRole('link', { name: link })).toBeTruthy()
+    })
+
+    test('a league link with a placeholder slug renders the card for its id', () => {
+      doRender(`https://shieldbattery.net/leagues/${ROUTE_LEAGUE_ID}/_`)
+      expect(screen.getByTestId('league-link-card').textContent).toBe(`${LEAGUE_ID} `)
+    })
+
+    test('message with multiple league links renders only the first league card', () => {
+      doRender(
+        `https://shieldbattery.net/leagues/${ROUTE_LEAGUE_ID}/a/games or ` +
+          `https://shieldbattery.net/leagues/${encodePrettyId('5eed0000-0000-4000-8000-0000000000a2')}/b`,
+      )
+
+      expect(screen.getAllByTestId('league-link-card')).toHaveLength(1)
+      expect(screen.getByTestId('league-link-card').textContent).toBe(`${LEAGUE_ID} games`)
+    })
+
+    test('a league link and a game link in one message render both cards', () => {
+      doRender(
+        `https://shieldbattery.net/leagues/${ROUTE_LEAGUE_ID}/summer-brawl and ` +
+          `https://shieldbattery.net/games/${ROUTE_GAME_ID}`,
+      )
+
+      expect(screen.getAllByTestId('league-link-card')).toHaveLength(1)
+      expect(screen.getAllByTestId('game-link-card')).toHaveLength(1)
+    })
+
+    test('the leagues list, the admin area and bad ids render no league card', () => {
+      for (const path of ['/leagues/', '/leagues/admin/add', '/leagues/not-an-id/x']) {
+        doRender(`https://shieldbattery.net${path}`)
+        expect(screen.queryByTestId('league-link-card')).toBeNull()
+        cleanup()
+      }
+    })
+
+    test('a league-shaped path on a foreign origin renders no league card', () => {
+      doRender(`https://example.com/leagues/${ROUTE_LEAGUE_ID}`)
+      expect(screen.queryByTestId('league-link-card')).toBeNull()
+    })
+
+    test('a league link renders no league card where navigation is unavailable', () => {
+      doRender(`https://shieldbattery.net/leagues/${ROUTE_LEAGUE_ID}`, {
+        navigationAvailable: false,
+      })
+      expect(screen.queryByTestId('league-link-card')).toBeNull()
+    })
+
+    test('a league link renders no other kind of link card', () => {
+      doRender(`https://shieldbattery.net/leagues/${ROUTE_LEAGUE_ID}`)
+      expect(screen.queryByTestId('lobby-invite-card')).toBeNull()
+      expect(screen.queryByTestId('game-link-card')).toBeNull()
+      expect(screen.queryByTestId('user-link-card')).toBeNull()
+      expect(screen.queryByTestId('channel-invite-card')).toBeNull()
+      expect(screen.queryByTestId('channel-link-card')).toBeNull()
     })
   })
 
