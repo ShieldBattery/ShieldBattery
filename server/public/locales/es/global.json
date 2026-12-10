@@ -1460,9 +1460,6 @@
       "success_other": "Se devolvieron puntos a {{count}} jugadores.",
       "title": "Devolver puntos de la partida"
     },
-    "replayViewerCount_one": "Visto por {{count}} jugador",
-    "replayViewerCount_many": "Visto por {{count}} jugadores",
-    "replayViewerCount_other": "Visto por {{count}} jugadores",
     "resolveDialog": {
       "errorGeneric": "Algo salió mal. Inténtalo de nuevo.",
       "errorInvalidResults": "Estos resultados no son válidos para esta partida. Debe ganar exactamente un equipo.",

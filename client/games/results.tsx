@@ -61,7 +61,6 @@ import { ReduxMapThumbnail } from '../maps/map-thumbnail'
 import { IconButton, OutlinedButton, TextButton, useButtonState } from '../material/button'
 import { buttonReset } from '../material/button-reset'
 import { Card } from '../material/card'
-import { EllipsizedText } from '../material/ellipsized-text'
 import { Popover, usePopoverController, useRefAnchorPosition } from '../material/popover'
 import { Ripple } from '../material/ripple'
 import { elevationPlus1 } from '../material/shadows'
@@ -136,16 +135,6 @@ const ButtonBar = styled.div`
 // sitting at the top.
 const SpoilerFreeChipSlot = styled.div`
   align-self: center;
-`
-
-// Like the chip, this is shorter than the buttons beside it, so it centers itself in the bar. When
-// the bar runs out of room it's the count that gives way, ahead of the buttons.
-const ReplayViewerCount = styled(EllipsizedText)`
-  ${bodyMedium};
-  min-width: 0;
-  flex-shrink: 100;
-  align-self: center;
-  color: var(--theme-on-surface-variant);
 `
 
 const ButtonSpacer = styled.div`
@@ -286,7 +275,6 @@ export function ConnectedGameResultsPage({
   const canRequestReview = useAppSelector(s => s.games.reviewRequestableIds.has(gameId))
   const snackbarController = useSnackbarController()
   const replayInfo = useAppSelector(s => s.games.replayInfoById.get(gameId))
-  const replayViewerCount = useAppSelector(s => s.games.replayViewerCountById.get(gameId))
   const [loadingError, setLoadingError] = useState<Error>()
   const [isLoading, setIsLoading] = useState(!game)
   const cancelLoadRef = useRef(new AbortController())
@@ -803,15 +791,6 @@ export function ConnectedGameResultsPage({
             iconStart='gavel'
             disabled={isUpdatingReviewRequest}
             onClick={onRequestReview}
-          />
-        ) : null}
-        {replayInfo && replayViewerCount ? (
-          <ReplayViewerCount
-            text={t('gameDetails.replayViewerCount', {
-              defaultValue: 'Watched by {{count}} players',
-              defaultValue_one: 'Watched by {{count}} player',
-              count: replayViewerCount,
-            })}
           />
         ) : null}
         <ButtonSpacer />

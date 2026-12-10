@@ -1428,7 +1428,6 @@
       "success_other": "已为 {{count}} 名玩家返还积分。",
       "title": "返还游戏积分"
     },
-    "replayViewerCount_other": "已有 {{count}} 名玩家观看",
     "resolveDialog": {
       "errorGeneric": "出了点问题，请重试。",
       "errorInvalidResults": "这些结果对该游戏无效。必须恰好有一支队伍获胜。",

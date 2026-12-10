@@ -1476,10 +1476,6 @@
       "success_other": "Очки возвращены {{count}} игрока.",
       "title": "Вернуть очки за игру"
     },
-    "replayViewerCount_one": "Посмотрел {{count}} игрок",
-    "replayViewerCount_few": "Посмотрели {{count}} игрока",
-    "replayViewerCount_many": "Посмотрели {{count}} игроков",
-    "replayViewerCount_other": "Посмотрели {{count}} игрока",
     "resolveDialog": {
       "errorGeneric": "Что-то пошло не так. Попробуйте ещё раз.",
       "errorInvalidResults": "Эти результаты недопустимы для этой игры. Победить должна ровно одна команда.",

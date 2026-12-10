@@ -1428,7 +1428,6 @@
       "success_other": "플레이어 {{count}}명의 점수를 복구했습니다.",
       "title": "게임 점수 복구"
     },
-    "replayViewerCount_other": "시청한 플레이어 {{count}}명",
     "resolveDialog": {
       "errorGeneric": "문제가 발생했습니다. 다시 시도해 주세요.",
       "errorInvalidResults": "이 게임에 유효하지 않은 결과입니다. 정확히 한 팀만 승리해야 합니다.",
