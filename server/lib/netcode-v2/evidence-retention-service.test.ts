@@ -58,7 +58,7 @@ test('passes failures to the scheduler so its normal job error reporting applies
   await expect(run()).rejects.toBe(error)
 })
 
-test('expires each ingestion table 7 days after receipt as its own job', async () => {
+test('expires each ingestion table 2 days after receipt as its own job', async () => {
   const now = vi.fn(() => Date.UTC(2026, 9, 24))
   const { scheduleImmediateJob } = setup(now)
   expect(scheduleImmediateJob).toHaveBeenCalledTimes(3)
@@ -74,13 +74,13 @@ test('expires each ingestion table 7 days after receipt as its own job', async (
   )
   const runs = scheduleImmediateJob.mock.calls.map(call => call[2] as () => Promise<void>)
   await Promise.all(runs.map(run => run()))
-  expect(deleteExpiredGameSessionEvidence).toHaveBeenLastCalledWith(new Date(Date.UTC(2026, 9, 17)))
+  expect(deleteExpiredGameSessionEvidence).toHaveBeenLastCalledWith(new Date(Date.UTC(2026, 9, 22)))
   expect(deleteExpiredGameSessionPeriodicEvidence).toHaveBeenLastCalledWith(
-    new Date(Date.UTC(2026, 9, 17)),
+    new Date(Date.UTC(2026, 9, 22)),
   )
   now.mockReturnValue(Date.UTC(2026, 9, 25))
   await Promise.all(runs.map(run => run()))
-  expect(deleteExpiredGameSessionEvidence).toHaveBeenLastCalledWith(new Date(Date.UTC(2026, 9, 18)))
+  expect(deleteExpiredGameSessionEvidence).toHaveBeenLastCalledWith(new Date(Date.UTC(2026, 9, 23)))
 })
 
 test('a failing ingestion job does not affect the other jobs', async () => {

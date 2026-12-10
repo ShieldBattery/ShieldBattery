@@ -6,7 +6,7 @@ import { deleteExpiredGameSessionPeriodicEvidence } from '../models/game-session
 import { Clock } from '../time/clock'
 
 const CHANGES_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
-const INGESTION_RETENTION_MS = 7 * 24 * 60 * 60 * 1000
+const INGESTION_RETENTION_MS = 2 * 24 * 60 * 60 * 1000
 const CLEANUP_INTERVAL_MS = 60 * 1000
 
 /**
@@ -15,8 +15,10 @@ const CLEANUP_INTERVAL_MS = 60 * 1000
  * The change feed is the durable copy that consumers read, so it is kept long enough for a
  * consumer to recover from an extended outage. The ingestion tables only need to outlive repeated
  * or late deliveries of the same observation, which they use to ignore duplicates and refuse
- * conflicting ones, and the recent-coverage reads; those stop within hours of a game. Deleting an
- * ingestion row does not touch the feed's copy.
+ * conflicting ones, and the recent-coverage reads. Deliveries stop within hours of a game and the
+ * coverage reads look back one day, so the ingestion tables keep two days: every row holds a second
+ * copy of an observation the feed already has. Deleting an ingestion row does not touch the feed's
+ * copy.
  *
  * Each table is expired by its own job so that a failure deleting from one cannot skip the others.
  */
