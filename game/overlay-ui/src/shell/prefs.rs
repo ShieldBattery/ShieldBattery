@@ -707,6 +707,93 @@ mod tests {
         assert!(!observing.panel_prefs().spoiler_free);
     }
 
+    fn saved_prefs(spoiler_free: bool) -> PanelPrefs {
+        PanelPrefs {
+            spoiler_free,
+            ..PanelPrefs::default()
+        }
+    }
+
+    #[test]
+    fn a_held_spoiler_free_launch_is_on_over_loaded_prefs_in_either_order() {
+        let mut forced_first = spectating_shell();
+        forced_first.start_spoiler_free();
+        forced_first.set_panel_prefs(saved_prefs(false));
+        assert!(forced_first.panel_prefs().spoiler_free);
+        assert!(!forced_first.panel_prefs_to_save().spoiler_free);
+
+        let mut loaded_first = spectating_shell();
+        loaded_first.set_panel_prefs(saved_prefs(false));
+        loaded_first.start_spoiler_free();
+        assert!(loaded_first.panel_prefs().spoiler_free);
+        assert!(!loaded_first.panel_prefs_to_save().spoiler_free);
+    }
+
+    #[test]
+    fn revealing_in_a_held_spoiler_free_launch_saves_nothing_new() {
+        let mut shell = spectating_shell();
+        shell.set_panel_prefs(saved_prefs(false));
+        shell.start_spoiler_free();
+        let saved = shell.panel_prefs_to_save();
+
+        assert!(shell.key_pressed(Key::L, Modifiers::NONE));
+        assert!(!shell.panel_prefs().spoiler_free);
+        assert_eq!(shell.panel_prefs_to_save(), saved);
+        assert!(shell.key_pressed(Key::L, Modifiers::NONE));
+        assert!(shell.panel_prefs().spoiler_free);
+        assert_eq!(shell.panel_prefs_to_save(), saved);
+    }
+
+    #[test]
+    fn a_reveal_in_a_held_launch_saves_a_watcher_choice_of_spoiler_free_on() {
+        let mut shell = spectating_shell();
+        shell.set_panel_prefs(saved_prefs(true));
+        shell.start_spoiler_free();
+        assert!(shell.key_pressed(Key::L, Modifiers::NONE));
+        assert!(!shell.panel_prefs().spoiler_free);
+        assert!(shell.panel_prefs_to_save().spoiler_free);
+    }
+
+    #[test]
+    fn other_prefs_changed_in_a_held_launch_are_saved_with_the_watchers_choice() {
+        let mut shell = spectating_shell();
+        shell.set_panel_prefs(saved_prefs(false));
+        shell.start_spoiler_free();
+        let timeline = shell.panel_prefs().timeline;
+        assert!(shell.key_pressed(Key::T, Modifiers::NONE));
+
+        let to_save = shell.panel_prefs_to_save();
+        assert_ne!(to_save.timeline, timeline);
+        assert!(!to_save.spoiler_free);
+        assert!(shell.panel_prefs().spoiler_free);
+    }
+
+    #[test]
+    fn loading_prefs_again_in_a_held_launch_keeps_the_hold_and_a_reveal() {
+        let mut shell = spectating_shell();
+        shell.start_spoiler_free();
+        shell.set_panel_prefs(saved_prefs(false));
+        assert!(shell.panel_prefs().spoiler_free);
+
+        shell.set_panel_prefs(saved_prefs(true));
+        assert!(shell.panel_prefs().spoiler_free);
+        assert!(shell.panel_prefs_to_save().spoiler_free);
+
+        assert!(shell.key_pressed(Key::L, Modifiers::NONE));
+        shell.set_panel_prefs(saved_prefs(false));
+        assert!(!shell.panel_prefs().spoiler_free);
+        assert!(!shell.panel_prefs_to_save().spoiler_free);
+    }
+
+    #[test]
+    fn without_a_hold_the_prefs_to_save_are_the_live_prefs() {
+        let mut shell = spectating_shell();
+        shell.set_panel_prefs(saved_prefs(false));
+        assert!(shell.key_pressed(Key::L, Modifiers::NONE));
+        assert!(shell.panel_prefs().spoiler_free);
+        assert_eq!(shell.panel_prefs_to_save(), *shell.panel_prefs());
+    }
+
     #[test]
     fn playback_controls_hidden_under_their_old_name_stay_hidden() {
         let saved: PanelPrefs = serde_json::from_str(r#"{"transport":false}"#).unwrap();

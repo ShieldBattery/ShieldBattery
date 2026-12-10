@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { FilterChip } from '../material/filter-chip'
 import { useUserLocalStorageValue } from '../react/state-hooks'
+import { SPOILER_FREE_KEY } from './spoiler-free-setting'
 
 /**
  * Whether the current user wants spoilers hidden, remembered per-user on this device. When on,
@@ -9,7 +10,7 @@ import { useUserLocalStorageValue } from '../react/state-hooks'
  * information.
  */
 export function useSpoilerFree(): [spoilerFree: boolean, setSpoilerFree: (v: boolean) => void] {
-  return useUserLocalStorageValue('gamesSpoilerFree', false)
+  return useUserLocalStorageValue(SPOILER_FREE_KEY, false)
 }
 
 /** Toggle chip for the spoiler-free setting, shared by every surface that offers the control. */

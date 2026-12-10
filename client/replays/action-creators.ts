@@ -13,6 +13,7 @@ import { openDialog, openSimpleDialog } from '../dialogs/action-creators'
 import { DialogType } from '../dialogs/dialog-type'
 import { ThunkAction } from '../dispatch-registry'
 import { watchedReplayAtom } from '../games/game-atoms'
+import { readSpoilerFree } from '../games/spoiler-free-setting'
 import i18n from '../i18n/i18next'
 import { jotaiStore } from '../jotai-store'
 import logger from '../logging/logger'
@@ -55,7 +56,12 @@ async function setGameConfig(
     setup: {
       gameId: nanoid(),
       name: replay.name,
-      map: { isReplay: true, path: replay.path, startFrame: replay.startFrame },
+      map: {
+        isReplay: true,
+        path: replay.path,
+        startFrame: replay.startFrame,
+        spoilerFree: readSpoilerFree(user?.id ?? 0),
+      },
       gameType: GameType.Melee,
       gameSubType: 0,
       slots,

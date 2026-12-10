@@ -31,6 +31,7 @@ use crate::bw_scr::replay_playback::{PlaybackState, ReplayCommand};
 use crate::bw_scr::scr;
 use crate::bw_scr::stat_txt::StatTxt;
 use crate::bw_scr::{BwCursorType, DialogList, console, dialog_hook, hotkey_presses};
+use crate::game_thread;
 use crate::netcode_v2::{self, DisconnectStatus, LoadingConnectivity, NetStatsStatus};
 
 pub use self::alliances::AllianceRules;
@@ -130,6 +131,9 @@ pub struct OverlayState {
     replay_ui_values: ReplayUiValues,
     player_vision_was_auto_disabled: [bool; 8],
     replay_start_handled: bool,
+    /// Whether the replay's request to start spoiler-free has been looked at. Latches once the
+    /// game's setup is known, so it is applied at most once and never over a later reveal.
+    spoiler_free_launch_applied: bool,
     draw_layer: u16,
     dialog_debug_inspect_children: bool,
     was_loading: bool,
@@ -607,6 +611,7 @@ impl OverlayState {
             },
             player_vision_was_auto_disabled: [false; 8],
             replay_start_handled: false,
+            spoiler_free_launch_applied: false,
             draw_layer: OVERLAY_DRAW_LAYER,
             dialog_debug_inspect_children: false,
             was_loading: false,
@@ -667,6 +672,12 @@ impl OverlayState {
         if let Some(panels) = observer_panels.lock().take() {
             self.shell.set_panel_prefs(panels);
             self.saved_observer_panels = Some(panels);
+        }
+        if !self.spoiler_free_launch_applied && setup_info.is_some() {
+            self.spoiler_free_launch_applied = true;
+            if game_thread::replay_starts_spoiler_free() {
+                self.shell.start_spoiler_free();
+            }
         }
         // BW seems to use different render target sizes depending on SD/HD/4k
         // sprites; with 1280x960 for SD, 1920x1080 for lowres HD, and
@@ -1016,7 +1027,7 @@ impl OverlayState {
             }
         }
         self.let_out_look_at(bw.game.frame_count());
-        let prefs = *self.shell.panel_prefs();
+        let prefs = self.shell.panel_prefs_to_save();
         let observer_panels_changed = (self.saved_observer_panels != Some(prefs)).then(|| {
             self.saved_observer_panels = Some(prefs);
             prefs
