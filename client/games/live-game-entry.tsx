@@ -8,7 +8,6 @@ import {
   isSoloType,
   makeSeasonId,
   MatchmakingDivision,
-  matchmakingDivisionToLabel,
   MatchmakingType,
   matchmakingTypeToLabel,
   NUM_PLACEMENT_MATCHES,
@@ -20,12 +19,11 @@ import { NarrowDuration } from '../i18n/date-formats'
 import { RaceIcon } from '../lobbies/race-icon'
 import { UploadedMapImage } from '../maps/map-image'
 import { loadMatchmakingSeasons } from '../matchmaking/matchmaking-seasons'
-import { DivisionIcon } from '../matchmaking/rank-icon'
+import { DivisionIconWithTooltip } from '../matchmaking/rank-icon'
 import { useButtonState } from '../material/button'
 import { LinkButton } from '../material/link-button'
 import { Ripple } from '../material/ripple'
 import { elevationPlus1 } from '../material/shadows'
-import { Tooltip } from '../material/tooltip'
 import { useNow } from '../react/date-hooks'
 import { useAppSelector } from '../redux-hooks'
 import { bodySmall, singleLine, titleSmall } from '../styles/typography'
@@ -268,16 +266,6 @@ const PlayerName = styled.div`
   margin-top: 1px;
 `
 
-const PlayerDivisionTooltip = styled(Tooltip)`
-  flex-shrink: 0;
-  height: 100%;
-`
-
-const PlayerDivision = styled(DivisionIcon)`
-  width: 24px;
-  height: 24px;
-`
-
 const PlayerRace = styled(RaceIcon)`
   flex-grow: 0;
   flex-shrink: 0;
@@ -294,19 +282,11 @@ function PlayerDisplay({
   /** The player's current division in the game's mode, if known. */
   division?: MatchmakingDivision
 }) {
-  const { t } = useTranslation()
   const player = useFragment(LiveGames_FeedEntryPlayersFragment, query)
 
   return (
     <PlayerRoot>
-      {division !== undefined ? (
-        <PlayerDivisionTooltip
-          text={matchmakingDivisionToLabel(division, t)}
-          position='top'
-          tabIndex={-1}>
-          <PlayerDivision division={division} size={24} />
-        </PlayerDivisionTooltip>
-      ) : null}
+      {division !== undefined ? <DivisionIconWithTooltip division={division} size={24} /> : null}
       <PlayerRace race={player.race} />
       <PlayerName>{player.user!.name}</PlayerName>
     </PlayerRoot>
