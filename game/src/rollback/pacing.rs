@@ -63,6 +63,19 @@
 //! the stall was this client's alone, and that much of the hold is undone at once so the client
 //! catches up; if they arrive on time, the session waited too (the clock may not even have existed
 //! yet to record it), and the hold stands.
+//!
+//! A stop from before this client's pacing started is the other exception. A report carries the
+//! clock's stopped time since the session began, and the pacing only starts once this client steps
+//! past the lockstep start: if the session waited there (a player lost its relay for a while, or
+//! its turns were slow to arrive), the tick the schedule starts from came that much later, so the
+//! schedule already has the stop in it. Moving it later by the stop again would leave this client
+//! that far ahead of its own schedule, holding every other frame back while it waited to be caught
+//! up; its turns would then leave at half the clock's rate, the clock would stop for each one, and
+//! every one of those stops would move the schedule later still. The relay can't measure a client
+//! more than its slack behind the clock as later than that, so only the capped corrections would
+//! ever bring it back, with the whole session at half speed for minutes meanwhile. So the first
+//! report's stopped time counts only if the clock could have stopped for that long since the
+//! pacing started ([`Pacing::take_report`]).
 
 use std::time::{Duration, Instant};
 
@@ -121,6 +134,9 @@ pub struct ReportOutcome {
     /// How much the session clock stopped since the report before, which moved the schedule
     /// later by that much less any time this client held still for, in microseconds.
     pub stopped_us: i64,
+    /// How long the session clock had stopped for before the pacing started, in microseconds:
+    /// time the schedule started with, which didn't move it.
+    pub stopped_before_us: i64,
     /// How far a provisional hold through a stall of this client's own was undone, in
     /// microseconds.
     pub hold_undone_us: i64,
@@ -145,6 +161,10 @@ pub struct Pacing {
     /// microseconds: a rise in the lead not taken up yet, or below 0 one taken up against a later
     /// schedule ahead of its slew.
     frame_lag_us: i64,
+    /// The tick the schedule was started from.
+    started: Instant,
+    /// Whether a report has been taken in yet.
+    reported: bool,
     /// The session clock's stopped time as of the newest report.
     pause_us: u64,
     /// Time this client held its schedule still while stalled at its prediction limit, not yet
@@ -198,6 +218,8 @@ impl Pacing {
             send_zero,
             slewing_us: 0,
             frame_lag_us: 0,
+            started: tick_start,
+            reported: false,
             pause_us: 0,
             hold: Duration::ZERO,
             last_tick: tick_start,
@@ -332,6 +354,27 @@ impl Pacing {
     }
 
     fn take_report(&mut self, report: &LeadReport, newest_sent: u64, outcome: &mut ReportOutcome) {
+        if !self.reported {
+            self.reported = true;
+            let since_start = self.last_tick.saturating_duration_since(self.started);
+            if Duration::from_micros(report.pause_us) > since_start {
+                // The clock has been stopped for longer than this schedule has existed, so it
+                // stopped while the session was still in its lockstep start, and the schedule
+                // started from a tick that had waited through it. Whatever part of the stop came
+                // after that tick isn't known: leaving it out leaves this client's turns early by
+                // at most the time since, which the reports that follow measure and correct like
+                // any other error, where counting a stop the schedule already has leaves them late
+                // by more than the relay can measure.
+                outcome.stopped_before_us = i64::try_from(report.pause_us).unwrap_or(i64::MAX);
+                self.pause_us = report.pause_us;
+                // Turns due before the clock stopped were measured against deadlines the stop
+                // never moved, as late as the stop was long, and say nothing about this schedule.
+                // Those are the turns up to where the clock stood, some steps past the newest turn
+                // every player had sent by then; how many is the relay's choice, so a whole window
+                // is allowed for it on top of the one a report covers.
+                self.trust_from = self.trust_from.max(newest_sent + 2 * REPORT_WINDOW_TURNS);
+            }
+        }
         if report.pause_us > self.pause_us {
             // The session clock stopped: every later deadline moved by exactly that much, part
             // of which this client may already have held still for. The report's figures are
@@ -664,6 +707,98 @@ mod tests {
         let counts = pacing.take_counts();
         assert_eq!(counts.corrections, 2);
         assert_eq!(counts.corrected_us, -2 * MAX_CORRECTION_US);
+    }
+
+    #[test]
+    fn a_stop_from_before_the_pacing_started_does_not_move_the_schedule() {
+        // The session waited 25 s in its lockstep start for a player who had lost their relay, and
+        // the tick this schedule starts from is the one that got past it.
+        let start = Instant::now();
+        let mut pacing = Pacing::new(24, 8, start);
+        let base = pacing.send_zero;
+        let at = run(&mut pacing, start, 3, 32);
+        let _ = pacing.tick(at, false, 35);
+        // The first report carries the whole stop, and turns due before it that arrived after it.
+        let outcome = pacing.on_report(
+            &LeadReport {
+                samples: 6,
+                ..report(34, 25_970_000, 25_861_000)
+            },
+            35,
+        );
+        assert_eq!(pacing.send_zero, base, "the schedule started with the stop");
+        assert_eq!(pacing.pause_us(), 25_861_000);
+        assert_eq!(
+            outcome,
+            ReportOutcome {
+                stopped_before_us: 25_861_000,
+                ..ReportOutcome::default()
+            },
+        );
+        assert_eq!(pacing.take_counts(), PacingCounts::default());
+        // Reports still covering turns from around the stop don't count either.
+        pacing.on_report(&report(60, 25_970_000, 25_861_000), 62);
+        pacing.on_report(&report(82, 25_970_000, 25_861_000), 84);
+        assert_eq!(pacing.send_zero, base);
+        assert!(!pacing.settled);
+        // The first one past them finds what the schedule is really off by, and moves it by all
+        // of that: five steps at once and the rest slewed.
+        pacing.on_report(&report(83, 221_000, 25_861_000), 85);
+        assert_eq!(pacing.send_zero, base - STEP * 5);
+        assert_eq!(pacing.slewing_us, -14_000);
+        assert!(pacing.settled);
+    }
+
+    #[test]
+    fn a_stop_after_one_from_before_the_pacing_started_moves_the_schedule() {
+        let start = Instant::now();
+        let mut pacing = Pacing::new(24, 8, start);
+        let base = pacing.send_zero;
+        let at = run(&mut pacing, start, 3, 32);
+        let _ = pacing.tick(at, false, 35);
+        pacing.on_report(
+            &LeadReport {
+                samples: 0,
+                ..report(0, 0, 25_861_000)
+            },
+            35,
+        );
+        // The clock stops for another 40 ms: only that moves the schedule.
+        let outcome = pacing.on_report(
+            &LeadReport {
+                samples: 0,
+                ..report(0, 0, 25_901_000)
+            },
+            36,
+        );
+        assert_eq!(outcome.stopped_us, 40_000);
+        assert_eq!(outcome.stopped_before_us, 0);
+        assert_eq!(pacing.send_zero, base + 40 * MS);
+    }
+
+    #[test]
+    fn a_first_report_whose_stop_fits_in_the_time_since_the_pacing_started_moves_the_schedule() {
+        // The clock stopped for 150 ms waiting on the player furthest behind as the start ended,
+        // and the first report comes half a second into the pacing.
+        let start = Instant::now();
+        let mut pacing = Pacing::new(24, 6, start);
+        let base = pacing.send_zero;
+        let at = run(&mut pacing, start, 12, 30);
+        let _ = pacing.tick(at, false, 42);
+        let outcome = pacing.on_report(
+            &LeadReport {
+                samples: 12,
+                ..report(35, 10_000, 150_000)
+            },
+            42,
+        );
+        assert_eq!(outcome.stopped_us, 150_000);
+        assert_eq!(outcome.stopped_before_us, 0);
+        assert_eq!(pacing.send_zero, base + 150 * MS);
+        assert_eq!(
+            pacing.trust_from, 0,
+            "its figures count as any first report's do"
+        );
     }
 
     #[test]

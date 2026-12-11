@@ -128,6 +128,7 @@ impl TickPacer {
             // that move frames, stop the clock or settle the pacing are the events.
             if outcome.whole_steps != 0
                 || outcome.stopped_us != 0
+                || outcome.stopped_before_us != 0
                 || outcome.hold_undone_us != 0
                 || outcome.settled
             {
@@ -141,7 +142,7 @@ impl TickPacer {
                     format_args!(
                         "report through {} ({} turns, median {:+.1} ms, p90 {:+.1} ms): moved \
                          {:+.1} ms ({} steps at once, {} lead frames folded in), clock stopped \
-                         {:+.1} ms, hold undone {:.1} ms{}",
+                         {:+.1} ms, hold undone {:.1} ms{}{}",
                         report.through_step,
                         report.samples,
                         ms(report.median_us.into()),
@@ -151,6 +152,14 @@ impl TickPacer {
                         folded,
                         ms(outcome.stopped_us),
                         ms(outcome.hold_undone_us),
+                        if outcome.stopped_before_us != 0 {
+                            format!(
+                                ", clock had stopped {:.1} ms before pacing started",
+                                ms(outcome.stopped_before_us),
+                            )
+                        } else {
+                            String::new()
+                        },
                         match settled {
                             Some(after) => format!(", settled {after} ms after pacing started"),
                             None => String::new(),
@@ -540,5 +549,32 @@ mod tests {
             held += u32::from(harness.tick(None).held_back);
         }
         assert_eq!(held, 3, "three whole steps later, three frames held back");
+    }
+
+    #[test]
+    fn a_stop_from_before_the_pacing_started_holds_no_frames_back() {
+        let mut harness = Harness::new();
+        for _ in 0..3 {
+            harness.tick(None);
+        }
+        // The session waited 25 s in its lockstep start. The relay's first report carries the
+        // stop, and turns that were due before it.
+        let report = LeadReport {
+            through_step: 34,
+            median_us: 25_970_000,
+            p90_us: 25_970_000,
+            samples: 6,
+            pause_us: 25_861_000,
+        };
+        let ticked = harness.tick(Some(&report));
+        assert_eq!((ticked.steps, ticked.held_back), (1, false));
+        for tick in 0..200 {
+            let ticked = harness.tick(None);
+            assert_eq!(
+                (ticked.steps, ticked.held_back),
+                (1, false),
+                "tick {tick}: {ticked:?}"
+            );
+        }
     }
 }
