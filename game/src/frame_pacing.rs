@@ -65,7 +65,7 @@ use winapi::um::winuser::IsIconic;
 
 use crate::bw_scr::BwScr;
 
-pub use self::present_stats::track_swap_chains_from;
+pub use self::present_stats::{track_swap_chains_from, wait_for_swap_chain_watch};
 use self::vblank::{Fit, VblankClock};
 
 const ENV_VAR: &str = "SB_FRAME_PACE";
@@ -261,7 +261,8 @@ pub fn configure(setting: Option<&str>, vsync: bool) {
         if vsync { "on" } else { "off" }
     );
     // Installed whatever the mode: it logs which GPU the game renders on, and a mode switched on
-    // mid-game needs the swap chain SC:R made at startup.
+    // mid-game needs the swap chain SC:R made at startup. This only starts it, on a thread of its
+    // own, as it makes a DXGI factory; SC:R's renderer setup waits for it to finish.
     present_stats::install();
     *CONFIG.lock() = Config { mode, vsync };
 }

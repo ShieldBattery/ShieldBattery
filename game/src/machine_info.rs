@@ -6,8 +6,9 @@
 //! lists only carry file names, as full paths contain the Windows user name.
 //!
 //! Everything here makes calls that take the loader lock or load driver DLLs, so none of it may run
-//! while the DLL is being injected. It runs on Tokio's blocking pool once the async runtime is up,
-//! which also keeps the DXGI and registry calls off the game's main thread.
+//! while the DLL is being injected. It runs once the async runtime is up, on Tokio's blocking pool
+//! apart from the GPU listing (see [`log_system`]), which also keeps the DXGI and registry calls off
+//! the game's main thread.
 
 use std::collections::BTreeMap;
 use std::ffi::CStr;
@@ -94,12 +95,16 @@ pub fn log_modules_loaded_since_startup() {
 fn log_system() {
     info!("Machine: {}", describe_windows(system_version()));
     info!("Machine: {}", describe_cpu_and_memory());
-    // When the game has to make the first DXGI factory, the GPUs can't be listed until it has, so
-    // they're logged on a thread of their own rather than holding up the module listing.
-    if crate::dxgi::game_goes_first() {
-        crate::async_handle().spawn_blocking(log_gpus_and_monitors);
-    } else {
-        log_gpus_and_monitors();
+    // Listing the GPUs makes a DXGI factory, which can block inside Windows for seconds or queue
+    // behind another factory creation that does, and when the game has to make the first factory
+    // the listing waits for that as well. It gets a thread of its own rather than one of the
+    // blocking pool's, so that it holds up neither the module listing nor the async runtime's
+    // shutdown, which waits for every blocking pool task, when the game is told to quit.
+    let spawned = std::thread::Builder::new()
+        .name("machine info gpus".into())
+        .spawn(log_gpus_and_monitors);
+    if let Err(e) = spawned {
+        info!("Machine: GPUs and monitors unknown, couldn't start a thread to list them: {e}");
     }
 }
 

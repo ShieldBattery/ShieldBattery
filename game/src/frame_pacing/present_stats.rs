@@ -20,7 +20,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use winapi::Interface;
 use winapi::shared::dxgi::{
     DXGI_ADAPTER_DESC, DXGI_FRAME_STATISTICS, DXGI_OUTPUT_DESC, DXGI_SWAP_CHAIN_DESC, IDXGIAdapter,
@@ -93,15 +93,140 @@ type Create = unsafe extern "system" fn(
     *mut *mut IDXGISwapChain,
 ) -> HRESULT;
 
-/// Starts watching for the swap chain SC:R makes. Called while the DLL patches the game, before
-/// SC:R sets up its renderer. When the game makes the first DXGI factory itself (see
-/// [`crate::dxgi::game_goes_first`]), the methods are replaced on that factory's table instead, by
-/// [`track_swap_chains_from`].
+/// How long the game's main thread waits for [`install`] to finish before going on to set up SC:R's
+/// renderer anyway. Making a DXGI factory takes milliseconds on a healthy machine, but can block
+/// inside Windows for many seconds.
+const INSTALL_WAIT: Duration = Duration::from_secs(5);
+
+static INSTALL: InstallGate = InstallGate::new();
+
+/// Starts watching for the swap chain SC:R makes, once per process; later calls do nothing.
+///
+/// The methods are replaced on the table of a DXGI factory the DLL makes, on a thread of its own:
+/// making the factory can block inside Windows for seconds, and the caller has to stay
+/// responsive. Only a swap chain made after the methods are replaced is tracked, so the game's
+/// main thread holds off setting up SC:R's renderer until they are (see
+/// [`wait_for_swap_chain_watch`]).
+///
+/// When the game makes the first DXGI factory itself (see [`crate::dxgi::game_goes_first`]), the
+/// methods are replaced on that factory's table instead, by [`track_swap_chains_from`], and there
+/// is nothing to wait for.
 pub fn install() {
-    if crate::dxgi::game_goes_first() {
+    if crate::dxgi::game_goes_first() || !INSTALL.start() {
         return;
     }
-    INSTALLED.get_or_init(|| unsafe { replace_creation_methods() });
+    let spawned = std::thread::Builder::new()
+        .name("frame statistics install".into())
+        .spawn(|| {
+            let started = Instant::now();
+            INSTALLED.get_or_init(|| unsafe { replace_creation_methods() });
+            if INSTALL.finish() {
+                warn!(
+                    "Frame statistics: making a DXGI factory took {} ms, longer than the game \
+                     waited before setting up its renderer; a swap chain it made in that time \
+                     isn't tracked",
+                    started.elapsed().as_millis()
+                );
+            }
+        });
+    if let Err(e) = spawned {
+        warn!(
+            "Frame statistics: couldn't start a thread to make a DXGI factory ({e}), not tracking \
+             when frames are shown"
+        );
+        INSTALL.finish();
+    }
+}
+
+/// Waits up to [`INSTALL_WAIT`] for [`install`] to have replaced the swap chain creation methods,
+/// returning right away if it hasn't been started. Called on the game's main thread just before it
+/// goes on to set up SC:R's renderer, so that the swap chain SC:R makes there is caught.
+pub fn wait_for_swap_chain_watch() {
+    let started = Instant::now();
+    let still_running = {
+        let _idle = crate::stall_watch::idle();
+        INSTALL.wait(INSTALL_WAIT)
+    };
+    if still_running {
+        warn!(
+            "Frame statistics: DXGI is still making a factory after {} s, setting up the game's \
+             renderer without waiting longer",
+            INSTALL_WAIT.as_secs()
+        );
+    } else if started.elapsed() >= Duration::from_millis(100) {
+        info!(
+            "Frame statistics: waited {} ms for DXGI to make a factory before setting up the \
+             game's renderer",
+            started.elapsed().as_millis()
+        );
+    }
+}
+
+/// How far [`install`] has come.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Install {
+    NotStarted,
+    /// `waited_out` is whether a wait for it ended at its timeout, letting the game set up its
+    /// renderer before the methods were replaced.
+    Running {
+        waited_out: bool,
+    },
+    Done,
+}
+
+/// Lets the game's main thread wait, with a bound, for an install running on another thread.
+struct InstallGate {
+    state: Mutex<Install>,
+    finished: Condvar,
+}
+
+impl InstallGate {
+    const fn new() -> InstallGate {
+        InstallGate {
+            state: Mutex::new(Install::NotStarted),
+            finished: Condvar::new(),
+        }
+    }
+
+    /// Marks the install as running. Returns whether this call started it, which only the first
+    /// does.
+    fn start(&self) -> bool {
+        let mut state = self.state.lock();
+        if *state != Install::NotStarted {
+            return false;
+        }
+        *state = Install::Running { waited_out: false };
+        true
+    }
+
+    /// Marks the install as done and wakes any wait for it. Returns whether a wait for it had
+    /// already ended at its timeout.
+    fn finish(&self) -> bool {
+        let mut state = self.state.lock();
+        let waited_out = *state == Install::Running { waited_out: true };
+        *state = Install::Done;
+        drop(state);
+        self.finished.notify_all();
+        waited_out
+    }
+
+    /// Waits up to `timeout` for a running install to finish. Returns whether it is still
+    /// running, which [`InstallGate::finish`] then reports.
+    fn wait(&self, timeout: Duration) -> bool {
+        let mut state = self.state.lock();
+        self.finished.wait_while_for(
+            &mut state,
+            |state| matches!(state, Install::Running { .. }),
+            timeout,
+        );
+        match &mut *state {
+            Install::Running { waited_out } => {
+                *waited_out = true;
+                true
+            }
+            Install::NotStarted | Install::Done => false,
+        }
+    }
 }
 
 /// Starts watching for the swap chain SC:R makes from `factory`, a DXGI factory the game made.
@@ -179,7 +304,10 @@ unsafe fn replace(slot: *mut usize, function: usize, original: &AtomicUsize) {
             return;
         }
         original.store(current, Ordering::Release);
-        slot.write(function);
+        // [`install`] can replace an entry while the game's thread calls through the table, so the
+        // entry is written with a release store: a call that reads the replacement also sees
+        // `original`.
+        AtomicUsize::from_ptr(slot).store(function, Ordering::Release);
         VirtualProtect(
             slot.cast(),
             size_of::<usize>(),
@@ -584,6 +712,55 @@ fn instant_of_qpc(qpc: i64) -> Option<Instant> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn install_starts_once() {
+        let gate = InstallGate::new();
+        assert!(gate.start());
+        assert!(!gate.start());
+        assert!(!gate.finish());
+        assert!(!gate.start());
+    }
+
+    #[test]
+    fn waiting_for_an_install_never_started_returns_at_once() {
+        let gate = InstallGate::new();
+        let start = Instant::now();
+        assert!(!gate.wait(Duration::from_secs(30)));
+        assert!(start.elapsed() < Duration::from_secs(30));
+        // Nothing waited it out, so an install started afterwards finishes quietly.
+        assert!(gate.start());
+        assert!(!gate.finish());
+    }
+
+    #[test]
+    fn a_wait_ends_when_the_install_finishes() {
+        let gate = InstallGate::new();
+        assert!(gate.start());
+        let start = Instant::now();
+        std::thread::scope(|scope| {
+            let finisher = scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(20));
+                gate.finish()
+            });
+            assert!(!gate.wait(Duration::from_secs(30)));
+            assert!(!finisher.join().unwrap());
+        });
+        assert!(start.elapsed() < Duration::from_secs(30));
+        // Once done, there's nothing left to wait for.
+        assert!(!gate.wait(Duration::ZERO));
+    }
+
+    #[test]
+    fn an_install_finishing_after_its_wait_says_so() {
+        let gate = InstallGate::new();
+        assert!(gate.start());
+        let start = Instant::now();
+        assert!(gate.wait(Duration::from_millis(20)));
+        assert!(start.elapsed() >= Duration::from_millis(20));
+        assert!(gate.finish());
+        assert!(!gate.wait(Duration::ZERO));
+    }
 
     #[test]
     fn adapter_relations() {

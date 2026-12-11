@@ -438,6 +438,10 @@ unsafe extern "C" fn scr_init(image: *mut u8) {
     unsafe {
         bw.post_async_init();
     }
+    // SC:R sets up its renderer, swap chain included, once this returns. Watching for that swap
+    // chain takes a DXGI factory, which another thread has been making since the settings arrived
+    // and may not have finished.
+    frame_pacing::wait_for_swap_chain_watch();
 }
 
 static SELF_HANDLE: AtomicUsize = AtomicUsize::new(0);
