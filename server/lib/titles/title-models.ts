@@ -184,7 +184,25 @@ export interface TitleProgressState {
   catalogHash: string | undefined
 }
 
-export async function getTitleProgressState(client: DbClient): Promise<TitleProgressState> {
+/**
+ * Stores that a server that records the metrics up to `version`, and none that are newer, is the
+ * one recording progress, and returns the state that leaves. A server must do this before it can
+ * record (or fail to record) anything, and again whenever it reads the state to act on it. It
+ * changes nothing if that server was already the one recording.
+ *
+ * In one statement:
+ *
+ * - A stored version above `version` is lowered to it. Whatever happens while this server runs is
+ *   missing from the metrics it doesn't record, so the stored version must stop covering them
+ *   before anything can happen: a newer server then derives them from history again when it takes
+ *   over, at the cost of whatever their history doesn't hold.
+ * - An unfinished derivation toward another version is dropped along with what it finished, so a
+ *   server only ever continues a derivation that no other server has recorded during.
+ */
+export async function takeOverTitleProgress(
+  client: DbClient,
+  version: number,
+): Promise<TitleProgressState> {
   const result = await client.query<{
     history_version: number
     deriving_version: number | null
@@ -192,10 +210,19 @@ export async function getTitleProgressState(client: DbClient): Promise<TitleProg
     catalog_check_pending: boolean
     catalog_hash: string | null
   }>(sql`
-    SELECT
+    UPDATE title_progress_state
+    SET history_version = LEAST(history_version, ${version}),
+      deriving_version = CASE
+        WHEN deriving_version = ${version} AND history_version < ${version}
+        THEN deriving_version
+      END,
+      derived_through_user_id = CASE
+        WHEN deriving_version = ${version} AND history_version < ${version}
+        THEN derived_through_user_id
+      END
+    RETURNING
       history_version, deriving_version, derived_through_user_id, catalog_check_pending,
       catalog_hash
-    FROM title_progress_state
   `)
   const row = result.rows[0]
   return {
@@ -214,8 +241,8 @@ export async function getTitleProgressState(client: DbClient): Promise<TitleProg
 
 /**
  * Stores that a derivation of progress from history toward `version` is starting with the first
- * user, replacing any unfinished one. A catalog check becomes owed in the same statement, so the
- * titles that derived progress earns can't be missed whatever happens before the derivation ends.
+ * user. A catalog check becomes owed in the same statement, so the titles that derived progress
+ * earns can't be missed whatever happens before the derivation ends.
  */
 export async function beginHistoryDerivation(client: DbClient, version: number): Promise<void> {
   await client.query(sql`

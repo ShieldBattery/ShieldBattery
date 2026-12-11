@@ -154,19 +154,26 @@ location you uploaded it to.
 ### Builds from before player titles
 
 A server build from before player titles existed records no progress toward titles, and doesn't know
-that it should say so. If one has been running on a database that a build with titles has used, run
-this before starting a build with titles again:
+that it should say so. If one runs on a database that a build with titles has used, run this once
+the build with titles has stopped, and before a build with titles starts again:
 
 ```sql
-UPDATE title_progress_state SET history_version = 0;
+UPDATE title_progress_state
+SET history_version = 0,
+    deriving_version = NULL,
+    derived_through_user_id = NULL;
 ```
+
+Run all of it, even if `history_version` is already 0: the other two columns are where an
+interrupted first run left off, and leaving them makes the next one skip the users it had finished.
 
 The server then works out every user's progress from the database's history again shortly after it
 starts, which counts what happened while the older build was running. Without it, the games played
 and messages sent in between never count toward titles. Chat messages in channels that have been
 deleted since are no longer in the history, so they stop counting.
 
-Rolling back to an older build that does have titles needs no manual step.
+Rolling back to an older build that does have titles needs no manual step: every build with titles
+stores that it has taken over before it accepts connections.
 
 ## Further improvements
 

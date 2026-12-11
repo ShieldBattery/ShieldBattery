@@ -1,9 +1,9 @@
-import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { GameType } from '../../../common/games/game-type'
 import { MS_PER_GAME_FRAME } from '../../../common/games/replay-timestamp'
 import { makeSeasonId, MatchmakingSeason, MatchmakingType } from '../../../common/matchmaking'
 import { NotificationType } from '../../../common/notifications'
-import { ProgressValues } from '../../../common/progress'
+import { ProgressMetric, ProgressValues } from '../../../common/progress'
 import { asMockedFunction } from '../../../common/testing/mocks'
 import { TitleId } from '../../../common/titles'
 import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
@@ -29,6 +29,7 @@ import { GameResultsForProgress } from './game-progress'
 import {
   deriveProgressBatchFromHistory,
   getMetricsToDerive,
+  MetricHistoryMap,
   PROGRESS_HISTORY_VERSION,
 } from './progress-history'
 import {
@@ -42,12 +43,18 @@ import {
   beginHistoryDerivation,
   completeHistoryDerivation,
   getRecordedTitleIds,
-  getTitleProgressState,
   insertEarnedTitles,
   setCatalogChecked,
+  takeOverTitleProgress,
   TitleProgressState,
 } from './title-models'
 import { getCatalogHash, TitleProgressService } from './title-progress-service'
+
+/**
+ * The history version of the server build a test is running, when that isn't this build's.
+ * `PROGRESS_HISTORY_VERSION` returns it while it is set.
+ */
+const testBuild = vi.hoisted(() => ({ version: undefined as number | undefined }))
 
 vi.mock('./progress-models', () => ({
   getProgressBatch: vi.fn(),
@@ -62,6 +69,9 @@ vi.mock('./progress-history', async importOriginal => {
   const actual = await importOriginal<typeof import('./progress-history')>()
   return {
     ...actual,
+    get PROGRESS_HISTORY_VERSION() {
+      return testBuild.version ?? actual.PROGRESS_HISTORY_VERSION
+    },
     deriveProgressBatchFromHistory: vi.fn(actual.deriveProgressBatchFromHistory),
     getMetricsToDerive: vi.fn(actual.getMetricsToDerive),
   }
@@ -72,9 +82,9 @@ vi.mock('./title-models', () => ({
   beginHistoryDerivation: vi.fn(),
   completeHistoryDerivation: vi.fn(),
   getRecordedTitleIds: vi.fn(),
-  getTitleProgressState: vi.fn(),
   insertEarnedTitles: vi.fn(),
   setCatalogChecked: vi.fn(),
+  takeOverTitleProgress: vi.fn(),
 }))
 
 vi.mock('../matchmaking/models', () => ({
@@ -140,6 +150,151 @@ function insertEverything(
   return Promise.resolve(result)
 }
 
+/**
+ * Returns the state that `takeOverTitleProgress(client, version)` leaves the stored `state` in,
+ * mirroring its statement in title-models.ts: both conditions are evaluated on the row before it
+ * changes.
+ */
+function takeOver(state: Readonly<TitleProgressState>, version: number): TitleProgressState {
+  const keepsDerivation = state.derivation?.version === version && state.historyVersion < version
+  return {
+    historyVersion: Math.min(state.historyVersion, version),
+    derivation: keepsDerivation && state.derivation ? { ...state.derivation } : undefined,
+    catalogCheckPending: state.catalogCheckPending,
+    catalogHash: state.catalogHash,
+  }
+}
+
+function copyState(state: Readonly<TitleProgressState>): TitleProgressState {
+  return { ...state, derivation: state.derivation && { ...state.derivation } }
+}
+
+/** A write that has committed to a `FakeTitleProgressDb`, and the run it was made in. */
+type Commit = { run: number } & (
+  | { kind: 'derive'; userIds: SbUserId[]; metrics: ProgressMetric[] }
+  | { kind: 'begin' | 'advance' | 'complete' | 'checked' }
+)
+
+/**
+ * Stands in for the database the title progress models work against: the `title_progress_state`
+ * row, the users a derivation goes through, and a log of every write that has committed. A
+ * transaction's writes only survive if its callback resolves, and any step can be made to fail.
+ */
+class FakeTitleProgressDb {
+  /** Every write that has committed, in order. */
+  readonly commits: Commit[] = []
+  /** The run that writes are logged as made in. */
+  run = 0
+  /** The step to fail, and which of its calls in the current run to fail, until it has failed. */
+  failure: { step: string; call: number } | undefined
+  /** How many times each step has been called in the current run. */
+  calls = new Map<string, number>()
+
+  constructor(
+    /** Stands in for the `title_progress_state` row. */
+    public stored: TitleProgressState,
+    /** The batches `getUserIdsAfter` serves, in order. */
+    private readonly userBatches: ReadonlyArray<SbUserId[]>,
+  ) {}
+
+  /** Starts a new run: writes are logged as made in it, and calls are counted from 0 again. */
+  startRun(): void {
+    this.run += 1
+    this.calls = new Map()
+  }
+
+  /** Makes the mocked models read and write this database. */
+  install(): void {
+    asMockedFunction(transact).mockImplementation(async (next: any) => {
+      const before = copyState(this.stored)
+      const committed = this.commits.length
+      try {
+        return await next({ query: vi.fn() })
+      } catch (err) {
+        this.stored = before
+        this.commits.length = committed
+        throw err
+      }
+    })
+
+    // These mirror the statements in title-models.ts.
+    asMockedFunction(takeOverTitleProgress).mockImplementation(async (_client, version) => {
+      this.maybeFail('takeOverTitleProgress')
+      this.stored = takeOver(this.stored, version)
+      return copyState(this.stored)
+    })
+    asMockedFunction(beginHistoryDerivation).mockImplementation(async (_client, version) => {
+      this.maybeFail('beginHistoryDerivation')
+      this.stored.derivation = { version, throughUserId: undefined }
+      this.stored.catalogCheckPending = true
+      this.commits.push({ run: this.run, kind: 'begin' })
+    })
+    asMockedFunction(advanceHistoryDerivation).mockImplementation(
+      async (_client, version, throughUserId) => {
+        this.maybeFail('advanceHistoryDerivation')
+        if (this.stored.derivation?.version !== version) {
+          throw new Error(`no derivation toward version ${version} is going on`)
+        }
+        this.stored.derivation.throughUserId = throughUserId
+        this.commits.push({ run: this.run, kind: 'advance' })
+      },
+    )
+    asMockedFunction(completeHistoryDerivation).mockImplementation(async (_client, version) => {
+      this.maybeFail('completeHistoryDerivation')
+      if (this.stored.derivation?.version !== version) {
+        throw new Error(`no derivation toward version ${version} is going on`)
+      }
+      this.stored.historyVersion = version
+      this.stored.derivation = undefined
+      this.commits.push({ run: this.run, kind: 'complete' })
+    })
+    asMockedFunction(setCatalogChecked).mockImplementation(async (_client, catalogHash) => {
+      this.maybeFail('setCatalogChecked')
+      this.stored.catalogHash = catalogHash
+      this.stored.catalogCheckPending = false
+      this.commits.push({ run: this.run, kind: 'checked' })
+    })
+
+    asMockedFunction(countTextMessagesByUser).mockImplementation(async () => {
+      this.maybeFail('countTextMessagesByUser')
+      return new Map()
+    })
+    asMockedFunction(getUserIdsAfter).mockImplementation(
+      async (_client, afterUserId) =>
+        this.userBatches.find(batch => afterUserId === undefined || batch[0] > afterUserId) ?? [],
+    )
+    asMockedFunction(deriveProgressBatchFromHistory).mockImplementation(
+      async (_client, { metrics, userIds }) => {
+        this.maybeFail('deriveProgressBatchFromHistory')
+        this.commits.push({
+          run: this.run,
+          kind: 'derive',
+          userIds: [...userIds],
+          metrics: [...metrics],
+        })
+      },
+    )
+    asMockedFunction(getProgressBatch).mockImplementation(async (_client, afterUserId) => {
+      this.maybeFail('getProgressBatch')
+      return afterUserId === undefined ? [{ userId: user1, progress: { gamesPlayed: 10 } }] : []
+    })
+    asMockedFunction(insertEarnedTitles).mockImplementation(async (client, titles) => {
+      this.maybeFail('insertEarnedTitles')
+      return await insertEverything(client, titles)
+    })
+  }
+
+  /** Fails the current call to `step` if it is the one `failure` names. */
+  private maybeFail(step: string) {
+    const call = (this.calls.get(step) ?? 0) + 1
+    this.calls.set(step, call)
+    if (this.failure?.step === step && this.failure.call === call) {
+      this.failure = undefined
+      throw new Error(`${step} failed`)
+    }
+  }
+}
+
 describe('server/lib/titles/title-progress-service', () => {
   let notificationService: {
     addNotification: ReturnType<typeof vi.fn>
@@ -148,17 +303,23 @@ describe('server/lib/titles/title-progress-service', () => {
   let seasonsService: { getSeasonForDate: ReturnType<typeof vi.fn> }
   let service: TitleProgressService
 
+  /** Constructs a service the way a server that is starting does. */
+  function startServer(): TitleProgressService {
+    return new TitleProgressService(
+      notificationService as unknown as NotificationService,
+      seasonsService as unknown as MatchmakingSeasonsService,
+    )
+  }
+
   beforeEach(() => {
     vi.resetAllMocks()
+    testBuild.version = undefined
     notificationService = {
       addNotification: vi.fn().mockResolvedValue(undefined),
       addNotificationForUsers: vi.fn().mockResolvedValue(undefined),
     }
     seasonsService = { getSeasonForDate: vi.fn().mockResolvedValue([SEASON, undefined]) }
-    service = new TitleProgressService(
-      notificationService as unknown as NotificationService,
-      seasonsService as unknown as MatchmakingSeasonsService,
-    )
+    service = startServer()
 
     asMockedFunction(recordProgressObservations).mockResolvedValue([])
     asMockedFunction(insertEarnedTitles).mockImplementation(insertEverything)
@@ -552,6 +713,38 @@ describe('server/lib/titles/title-progress-service', () => {
     })
   })
 
+  describe('initialize', () => {
+    test('takes over title progress for this version and does nothing else', async () => {
+      // Owes both a derivation and a catalog check, which are left to `bringUpToDate`.
+      asMockedFunction(takeOverTitleProgress).mockResolvedValue({
+        historyVersion: 0,
+        derivation: undefined,
+        catalogCheckPending: true,
+        catalogHash: undefined,
+      })
+
+      await service.initialize()
+
+      expect(takeOverTitleProgress).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        PROGRESS_HISTORY_VERSION,
+      )
+      expect(beginHistoryDerivation).not.toHaveBeenCalled()
+      expect(getUserIdsAfter).not.toHaveBeenCalled()
+      expect(deriveProgressBatchFromHistory).not.toHaveBeenCalled()
+      expect(advanceHistoryDerivation).not.toHaveBeenCalled()
+      expect(completeHistoryDerivation).not.toHaveBeenCalled()
+      expect(getProgressBatch).not.toHaveBeenCalled()
+      expect(setCatalogChecked).not.toHaveBeenCalled()
+    })
+
+    test('rejects when taking over fails', async () => {
+      asMockedFunction(takeOverTitleProgress).mockRejectedValue(new Error('db is on fire'))
+
+      await expect(service.initialize()).rejects.toThrow('db is on fire')
+    })
+  })
+
   describe('bringUpToDate', () => {
     function mockBatches(...batches: Array<Array<{ userId: SbUserId; progress: ProgressValues }>>) {
       const mock = asMockedFunction(getProgressBatch)
@@ -561,18 +754,22 @@ describe('server/lib/titles/title-progress-service', () => {
       mock.mockResolvedValue([])
     }
 
+    /** Makes `takeOverTitleProgress` act on a database that holds this state. */
     function mockState(
       historyVersion: number,
       catalogHash: string | undefined,
       rest: Partial<Pick<TitleProgressState, 'derivation' | 'catalogCheckPending'>> = {},
     ) {
-      asMockedFunction(getTitleProgressState).mockResolvedValue({
+      const stored: TitleProgressState = {
         historyVersion,
         derivation: undefined,
         catalogCheckPending: false,
         catalogHash,
         ...rest,
-      })
+      }
+      asMockedFunction(takeOverTitleProgress).mockImplementation(async (_client, version) =>
+        takeOver(stored, version),
+      )
     }
 
     /** Makes a derivation from history find `users` (and nothing else about them). */
@@ -851,6 +1048,10 @@ describe('server/lib/titles/title-progress-service', () => {
 
       await service.bringUpToDate()
 
+      expect(takeOverTitleProgress).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        PROGRESS_HISTORY_VERSION,
+      )
       expect(beginHistoryDerivation).toHaveBeenCalledExactlyOnceWith(
         expect.anything(),
         PROGRESS_HISTORY_VERSION,
@@ -868,43 +1069,42 @@ describe('server/lib/titles/title-progress-service', () => {
       )
     })
 
-    test('abandons an unfinished derivation toward another version when nothing is owed to derive', async () => {
+    test('does nothing else when the take-over drops an unfinished derivation toward another version and the stored version is current', async () => {
       mockState(PROGRESS_HISTORY_VERSION, getCatalogHash(), {
         derivation: { version: PROGRESS_HISTORY_VERSION + 1, throughUserId: user2 },
       })
 
       await service.bringUpToDate()
 
-      expect(beginHistoryDerivation).toHaveBeenCalledExactlyOnceWith(
+      expect(takeOverTitleProgress).toHaveBeenCalledExactlyOnceWith(
         expect.anything(),
         PROGRESS_HISTORY_VERSION,
       )
+      expect(beginHistoryDerivation).not.toHaveBeenCalled()
       expect(getUserIdsAfter).not.toHaveBeenCalled()
       expect(deriveProgressBatchFromHistory).not.toHaveBeenCalled()
-      expect(completeHistoryDerivation).toHaveBeenCalledExactlyOnceWith(
-        expect.anything(),
-        PROGRESS_HISTORY_VERSION,
-      )
-      expect(getProgressBatch).toHaveBeenCalled()
-      expect(setCatalogChecked).toHaveBeenCalledWith(expect.anything(), getCatalogHash())
+      expect(advanceHistoryDerivation).not.toHaveBeenCalled()
+      expect(completeHistoryDerivation).not.toHaveBeenCalled()
+      expect(getProgressBatch).not.toHaveBeenCalled()
+      expect(setCatalogChecked).not.toHaveBeenCalled()
     })
 
-    test("lowers a stored version above this server's without deriving anything", async () => {
+    test("leaves lowering a stored version above this server's to the take-over, deriving nothing", async () => {
       mockState(PROGRESS_HISTORY_VERSION + 1, getCatalogHash())
 
       await service.bringUpToDate()
 
-      expect(beginHistoryDerivation).toHaveBeenCalledExactlyOnceWith(
+      expect(takeOverTitleProgress).toHaveBeenCalledExactlyOnceWith(
         expect.anything(),
         PROGRESS_HISTORY_VERSION,
       )
+      expect(beginHistoryDerivation).not.toHaveBeenCalled()
+      expect(getUserIdsAfter).not.toHaveBeenCalled()
       expect(deriveProgressBatchFromHistory).not.toHaveBeenCalled()
-      expect(completeHistoryDerivation).toHaveBeenCalledExactlyOnceWith(
-        expect.anything(),
-        PROGRESS_HISTORY_VERSION,
-      )
-      expect(getProgressBatch).toHaveBeenCalled()
-      expect(setCatalogChecked).toHaveBeenCalledWith(expect.anything(), getCatalogHash())
+      expect(advanceHistoryDerivation).not.toHaveBeenCalled()
+      expect(completeHistoryDerivation).not.toHaveBeenCalled()
+      expect(getProgressBatch).not.toHaveBeenCalled()
+      expect(setCatalogChecked).not.toHaveBeenCalled()
     })
 
     test('shares one run between calls made while it is going on', async () => {
@@ -921,13 +1121,13 @@ describe('server/lib/titles/title-progress-service', () => {
       releaseUsers([user1])
       await expect(Promise.all([first, second])).resolves.toEqual([undefined, undefined])
 
-      expect(getTitleProgressState).toHaveBeenCalledTimes(1)
+      expect(takeOverTitleProgress).toHaveBeenCalledTimes(1)
       expect(deriveProgressBatchFromHistory).toHaveBeenCalledTimes(1)
       expect(setCatalogChecked).toHaveBeenCalledTimes(1)
 
       await service.bringUpToDate()
 
-      expect(getTitleProgressState).toHaveBeenCalledTimes(2)
+      expect(takeOverTitleProgress).toHaveBeenCalledTimes(2)
     })
 
     test('counts chat messages only when a metric derived from them is being derived', async () => {
@@ -1033,131 +1233,31 @@ describe('server/lib/titles/title-progress-service', () => {
       /** The batches `getUserIdsAfter` serves, in order. */
       const USER_BATCHES = [ALL_USERS.slice(0, 3), ALL_USERS.slice(3, 5), ALL_USERS.slice(5)]
 
-      /** Returns the batch of users that follows `afterUserId`, as `getUserIdsAfter` would. */
-      function getUserBatchAfter(afterUserId: SbUserId | undefined): SbUserId[] {
-        return USER_BATCHES.find(batch => afterUserId === undefined || batch[0] > afterUserId) ?? []
-      }
-
-      /** A write that has committed, and the run it was made in. */
-      type Commit = { run: number } & (
-        | { kind: 'derive'; userIds: SbUserId[] }
-        | { kind: 'begin' | 'advance' | 'complete' | 'checked' }
-      )
-
-      /** Stands in for the `title_progress_state` row. */
-      let stored: TitleProgressState
-      /** Every write that has committed, in order. */
-      let commits: Commit[]
-      let run: number
-      /** The step to fail, and which of its calls to fail, until it has failed once. */
-      let failure: { step: string; call: number } | undefined
-      let calls: Map<string, number>
-
-      /** Fails the current call to `step` if it is the one `failure` names. */
-      function maybeFail(step: string) {
-        const call = (calls.get(step) ?? 0) + 1
-        calls.set(step, call)
-        if (failure?.step === step && failure.call === call) {
-          failure = undefined
-          throw new Error(`${step} failed`)
-        }
-      }
-
-      function copyState(state: Readonly<TitleProgressState>): TitleProgressState {
-        return { ...state, derivation: state.derivation && { ...state.derivation } }
-      }
+      let db: FakeTitleProgressDb
 
       beforeEach(() => {
-        stored = {
-          historyVersion: 0,
-          derivation: undefined,
-          catalogCheckPending: false,
-          catalogHash: initialCatalogHash,
-        }
-        commits = []
-        run = 0
-        failure = undefined
-        calls = new Map()
-
-        // A transaction's writes only survive if its callback resolves.
-        asMockedFunction(transact).mockImplementation(async (next: any) => {
-          const before = copyState(stored)
-          const committed = commits.length
-          try {
-            return await next({ query: vi.fn() })
-          } catch (err) {
-            stored = before
-            commits.length = committed
-            throw err
-          }
-        })
-
-        // These mirror the statements in title-models.ts.
-        asMockedFunction(getTitleProgressState).mockImplementation(async () => {
-          maybeFail('getTitleProgressState')
-          return copyState(stored)
-        })
-        asMockedFunction(beginHistoryDerivation).mockImplementation(async (_client, version) => {
-          maybeFail('beginHistoryDerivation')
-          stored.derivation = { version, throughUserId: undefined }
-          stored.catalogCheckPending = true
-          commits.push({ run, kind: 'begin' })
-        })
-        asMockedFunction(advanceHistoryDerivation).mockImplementation(
-          async (_client, version, throughUserId) => {
-            maybeFail('advanceHistoryDerivation')
-            if (stored.derivation?.version !== version) {
-              throw new Error(`no derivation toward version ${version} is going on`)
-            }
-            stored.derivation.throughUserId = throughUserId
-            commits.push({ run, kind: 'advance' })
+        db = new FakeTitleProgressDb(
+          {
+            historyVersion: 0,
+            derivation: undefined,
+            catalogCheckPending: false,
+            catalogHash: initialCatalogHash,
           },
+          USER_BATCHES,
         )
-        asMockedFunction(completeHistoryDerivation).mockImplementation(async (_client, version) => {
-          maybeFail('completeHistoryDerivation')
-          if (stored.derivation?.version !== version) {
-            throw new Error(`no derivation toward version ${version} is going on`)
-          }
-          stored.historyVersion = version
-          stored.derivation = undefined
-          commits.push({ run, kind: 'complete' })
-        })
-        asMockedFunction(setCatalogChecked).mockImplementation(async (_client, catalogHash) => {
-          maybeFail('setCatalogChecked')
-          stored.catalogHash = catalogHash
-          stored.catalogCheckPending = false
-          commits.push({ run, kind: 'checked' })
-        })
-
-        asMockedFunction(countTextMessagesByUser).mockImplementation(async () => {
-          maybeFail('countTextMessagesByUser')
-          return new Map()
-        })
-        asMockedFunction(getUserIdsAfter).mockImplementation(async (_client, afterUserId) =>
-          getUserBatchAfter(afterUserId),
-        )
-        asMockedFunction(deriveProgressBatchFromHistory).mockImplementation(
-          async (_client, { userIds }) => {
-            maybeFail('deriveProgressBatchFromHistory')
-            commits.push({ run, kind: 'derive', userIds: [...userIds] })
-          },
-        )
-        asMockedFunction(getProgressBatch).mockImplementation(async (_client, afterUserId) => {
-          maybeFail('getProgressBatch')
-          return afterUserId === undefined ? [{ userId: user1, progress: { gamesPlayed: 10 } }] : []
-        })
-        asMockedFunction(insertEarnedTitles).mockImplementation(async (client, titles) => {
-          maybeFail('insertEarnedTitles')
-          return await insertEverything(client, titles)
-        })
+        db.install()
       })
 
-      /** Runs `bringUpToDate` as a run of its own, returning whether it finished. */
+      /**
+       * Starts the server again and runs `bringUpToDate` once, as a run of its own, returning
+       * whether both finished.
+       */
       async function runOnce(): Promise<boolean> {
-        run += 1
-        calls = new Map()
+        db.startRun()
         try {
-          await service.bringUpToDate()
+          const server = startServer()
+          await server.initialize()
+          await server.bringUpToDate()
           return true
         } catch {
           return false
@@ -1165,7 +1265,9 @@ describe('server/lib/titles/title-progress-service', () => {
       }
 
       const steps: Array<[step: string, call: number]> = [
-        ['getTitleProgressState', 1],
+        // The first call is made by `initialize`, the second by `bringUpToDate`.
+        ['takeOverTitleProgress', 1],
+        ['takeOverTitleProgress', 2],
         ['beginHistoryDerivation', 1],
         ['countTextMessagesByUser', 1],
         ...USER_BATCHES.map((_, i): [string, number] => ['deriveProgressBatchFromHistory', i + 1]),
@@ -1179,33 +1281,204 @@ describe('server/lib/titles/title-progress-service', () => {
       test.each(steps)(
         'the next run does exactly what is left when %s fails on call %i',
         async (step, call) => {
-          failure = { step, call }
+          db.failure = { step, call }
           expect(await runOnce()).toBe(false)
           // The failure was reached, so this case tests what it names.
-          expect(failure).toBeUndefined()
+          expect(db.failure).toBeUndefined()
 
           expect(await runOnce()).toBe(true)
 
-          const derived = commits.flatMap(c => (c.kind === 'derive' ? c.userIds : []))
+          const derived = db.commits.flatMap(c => (c.kind === 'derive' ? c.userIds : []))
           expect(derived.sort((a, b) => a - b)).toEqual(ALL_USERS)
-          expect(stored).toEqual({
+          expect(db.stored).toEqual({
             historyVersion: PROGRESS_HISTORY_VERSION,
             derivation: undefined,
             catalogCheckPending: false,
             catalogHash: getCatalogHash(),
           })
-          const lastDerive = commits.findLastIndex(c => c.kind === 'derive')
-          const lastChecked = commits.findLastIndex(c => c.kind === 'checked')
+          const lastDerive = db.commits.findLastIndex(c => c.kind === 'derive')
+          const lastChecked = db.commits.findLastIndex(c => c.kind === 'checked')
           expect(lastChecked).toBeGreaterThan(lastDerive)
-          expect(commits[lastChecked].run).toBe(2)
+          expect(db.commits[lastChecked].run).toBe(2)
 
-          const committedBefore = commits.length
+          const committedBefore = db.commits.length
           expect(await runOnce()).toBe(true)
-          expect(commits.length).toBe(committedBefore)
-          expect(calls.get('getTitleProgressState')).toBe(1)
-          expect([...calls.keys()]).toEqual(['getTitleProgressState'])
+          expect(db.commits.length).toBe(committedBefore)
+          expect(Object.fromEntries(db.calls)).toEqual({ takeOverTitleProgress: 2 })
         },
       )
+    })
+
+    describe('switching between server builds', () => {
+      const OLDER = 1
+      const NEWER = 2
+      /**
+       * How the metrics these tests use are derived from history. A build only derives (and
+       * records) the ones whose version is at most its own.
+       */
+      const TEST_HISTORY = {
+        gamesPlayed: { version: OLDER, source: 'lifetimeRecords' },
+        chatMessages: { version: NEWER, source: 'chatMessages' },
+      } as const satisfies Partial<MetricHistoryMap>
+      const ALL_USERS = [1, 2, 3, 4, 5].map(makeSbUserId)
+      /** The batches `getUserIdsAfter` serves, in order. */
+      const USER_BATCHES = [ALL_USERS.slice(0, 2), ALL_USERS.slice(2, 4), ALL_USERS.slice(4)]
+      /** What the database holds once the newer build has brought everything up to date. */
+      const UP_TO_DATE: TitleProgressState = {
+        historyVersion: NEWER,
+        derivation: undefined,
+        catalogCheckPending: false,
+        catalogHash: getCatalogHash(),
+      }
+      /** Interrupts a derivation once it has stored its first batch of users. */
+      const AFTER_FIRST_BATCH = { step: 'deriveProgressBatchFromHistory', call: 2 }
+
+      let db: FakeTitleProgressDb
+      let actualGetMetricsToDerive: typeof getMetricsToDerive
+
+      /** Returns how the build with history version `version` derives metrics from history. */
+      function getBuildHistory(version: number): MetricHistoryMap {
+        return Object.fromEntries(
+          Object.entries(TEST_HISTORY).filter(([, history]) => history.version <= version),
+        ) as MetricHistoryMap
+      }
+
+      beforeAll(async () => {
+        const actual =
+          await vi.importActual<typeof import('./progress-history')>('./progress-history')
+        actualGetMetricsToDerive = actual.getMetricsToDerive
+      })
+
+      beforeEach(() => {
+        db = new FakeTitleProgressDb(
+          {
+            historyVersion: 0,
+            derivation: undefined,
+            catalogCheckPending: false,
+            catalogHash: undefined,
+          },
+          USER_BATCHES,
+        )
+        db.install()
+        asMockedFunction(getMetricsToDerive).mockImplementation(storedVersion =>
+          actualGetMetricsToDerive(storedVersion, getBuildHistory(PROGRESS_HISTORY_VERSION)),
+        )
+      })
+
+      /** Starts a server of the build with history version `version`, as a run of its own. */
+      async function bootBuild(version: number): Promise<TitleProgressService> {
+        testBuild.version = version
+        db.startRun()
+        const server = startServer()
+        await server.initialize()
+        return server
+      }
+
+      /**
+       * Runs `bringUpToDate` on `server`, failing the call `failure` names if one is given, and
+       * returns whether it finished. Expects the failure to have been reached.
+       */
+      async function bringUpToDate(
+        server: TitleProgressService,
+        failure?: FakeTitleProgressDb['failure'],
+      ): Promise<boolean> {
+        db.failure = failure
+        const finished = await server.bringUpToDate().then(
+          () => true,
+          () => false,
+        )
+        expect(db.failure).toBeUndefined()
+        return finished
+      }
+
+      /** Starts a server of the build with history version `version` and brings it up to date. */
+      async function runBuild(version: number): Promise<void> {
+        expect(await bringUpToDate(await bootBuild(version))).toBe(true)
+      }
+
+      /**
+       * Expects run `run` to have derived exactly `metrics` for every user, once each, starting
+       * from the first user, followed by a catalog check, leaving everything up to date with the
+       * newer build.
+       */
+      function expectDerivedForEveryUser(run: number, metrics: ProgressMetric[]) {
+        expect(db.commits.filter(c => c.run === run && c.kind === 'derive')).toEqual(
+          USER_BATCHES.map(userIds => ({ run, kind: 'derive', userIds, metrics })),
+        )
+        const lastDerive = db.commits.findLastIndex(c => c.kind === 'derive')
+        const lastChecked = db.commits.findLastIndex(c => c.kind === 'checked')
+        expect(lastChecked).toBeGreaterThan(lastDerive)
+        expect(db.commits[lastChecked].run).toBe(run)
+        expect(db.stored).toEqual(UP_TO_DATE)
+      }
+
+      test.each<
+        [description: string, olderRun: { failure: FakeTitleProgressDb['failure'] } | undefined]
+      >([
+        ['is replaced before it runs bringUpToDate', undefined],
+        ['finishes bringUpToDate', { failure: undefined }],
+        // The first call is made by `initialize`.
+        [
+          'fails at takeOverTitleProgress in bringUpToDate',
+          { failure: { step: 'takeOverTitleProgress', call: 2 } },
+        ],
+      ])(
+        'the newer build derives its newer metric again after an older build that %s',
+        async (_, olderRun) => {
+          await runBuild(NEWER)
+          expect(db.stored).toEqual(UP_TO_DATE)
+
+          const olderServer = await bootBuild(OLDER)
+          expect(db.stored).toEqual({ ...UP_TO_DATE, historyVersion: OLDER })
+          const olderFinished =
+            olderRun !== undefined && (await bringUpToDate(olderServer, olderRun.failure))
+          expect(olderFinished).toBe(olderRun !== undefined && !olderRun.failure)
+          expect(db.commits.filter(c => c.run === 2)).toEqual([])
+          // The take-over is the only step the older build reaches, so the cases above fail it at
+          // every step it reaches.
+          expect(Object.fromEntries(db.calls)).toEqual({ takeOverTitleProgress: olderRun ? 2 : 1 })
+
+          await runBuild(NEWER)
+          expectDerivedForEveryUser(3, ['chatMessages'])
+        },
+      )
+
+      test('a build that restarts after bringing everything up to date derives nothing again', async () => {
+        await runBuild(NEWER)
+        expectDerivedForEveryUser(1, ['gamesPlayed', 'chatMessages'])
+
+        await runBuild(NEWER)
+
+        expect(db.commits.filter(c => c.run === 2)).toEqual([])
+        expect(db.stored).toEqual(UP_TO_DATE)
+      })
+
+      test.each<[description: string, olderRuns: boolean, metrics: ProgressMetric[]]>([
+        ['finishes bringUpToDate', true, ['chatMessages']],
+        ['is replaced before it runs bringUpToDate', false, ['gamesPlayed', 'chatMessages']],
+      ])(
+        'the newer build derives from the first user again after its interrupted derivation was dropped by an older build that %s',
+        async (_, olderRuns, metrics) => {
+          expect(await bringUpToDate(await bootBuild(NEWER), AFTER_FIRST_BATCH)).toBe(false)
+          expect(db.stored.derivation).toEqual({ version: NEWER, throughUserId: ALL_USERS[1] })
+
+          const olderServer = await bootBuild(OLDER)
+          const olderFinished = olderRuns && (await bringUpToDate(olderServer))
+          expect(olderFinished).toBe(olderRuns)
+
+          await runBuild(NEWER)
+          expectDerivedForEveryUser(3, metrics)
+        },
+      )
+
+      test("the newer build derives every metric from the first user after an older build's derivation was interrupted", async () => {
+        expect(await bringUpToDate(await bootBuild(OLDER), AFTER_FIRST_BATCH)).toBe(false)
+        expect(db.stored.derivation).toEqual({ version: OLDER, throughUserId: ALL_USERS[1] })
+
+        await runBuild(NEWER)
+
+        expectDerivedForEveryUser(2, ['gamesPlayed', 'chatMessages'])
+      })
     })
   })
 })

@@ -39,9 +39,9 @@ import {
   beginHistoryDerivation,
   completeHistoryDerivation,
   getRecordedTitleIds,
-  getTitleProgressState,
   insertEarnedTitles,
   setCatalogChecked,
+  takeOverTitleProgress,
 } from './title-models'
 
 const failuresTotalMetric = new Counter({
@@ -213,10 +213,21 @@ export class TitleProgressService {
   }
 
   /**
+   * Stores that this server is the one recording progress from here on (see
+   * `takeOverTitleProgress`). This must have finished before the server can record anything, which
+   * means before it accepts connections: the stored state has to stop vouching for the metrics this
+   * server doesn't record before something happens that they would have counted, however soon the
+   * server is replaced again.
+   */
+  async initialize(): Promise<void> {
+    await withDbClient(client => takeOverTitleProgress(client, PROGRESS_HISTORY_VERSION))
+  }
+
+  /**
    * Brings every user's progress and titles up to date with this server's rules, doing only what
    * the database says is still owed:
    *
-   * - If the database's progress isn't at `PROGRESS_HISTORY_VERSION`, derives the metrics that are
+   * - If the database's progress is below `PROGRESS_HISTORY_VERSION`, derives the metrics that are
    *   newer than its version from history, for every user.
    * - If progress was derived from history, or the title catalog changed, since every user was last
    *   checked against the catalog, checks every user's progress against the whole catalog and
@@ -243,32 +254,24 @@ export class TitleProgressService {
   }
 
   private async doBringUpToDate(): Promise<void> {
-    const state = await withDbClient(client => getTitleProgressState(client))
     const version = PROGRESS_HISTORY_VERSION
+    // The state this returns is never above this server's version, and only holds an unfinished
+    // derivation if it is toward this server's version.
+    const state = await withDbClient(client => takeOverTitleProgress(client, version))
 
-    // An unfinished derivation toward another version was started by a different server build. It
-    // is abandoned along with what it finished: the users it got to are derived again from the
-    // start, for this build's version.
-    //
-    // The stored version is lowered too, which happens when an older build takes over from a newer
-    // one. That build may not record the metrics later versions derive, so those are derived again
-    // once a newer build is back, at the cost of whatever their history doesn't hold. Leaving the
-    // version alone would instead lose everything such a metric should have counted in between.
-    const derivationOwed = state.historyVersion !== version || state.derivation !== undefined
+    const derivationOwed = state.historyVersion < version
     if (derivationOwed) {
-      let afterUserId: SbUserId | undefined
-      if (state.derivation?.version === version) {
-        afterUserId = state.derivation.throughUserId
-      } else {
+      if (!state.derivation) {
         await withDbClient(client => beginHistoryDerivation(client, version))
       }
 
-      // The stored version only changes when a derivation completes, so one that is continued
-      // derives the same metrics it started with.
-      const metrics = getMetricsToDerive(state.historyVersion)
-      if (metrics.length) {
-        await this.deriveProgressFromHistory(version, metrics, afterUserId)
-      }
+      // The stored version stays the same for as long as a derivation toward this server's version
+      // is unfinished, so one that is continued derives the same metrics it started with.
+      await this.deriveProgressFromHistory(
+        version,
+        getMetricsToDerive(state.historyVersion),
+        state.derivation?.throughUserId,
+      )
       await withDbClient(client => completeHistoryDerivation(client, version))
     }
 

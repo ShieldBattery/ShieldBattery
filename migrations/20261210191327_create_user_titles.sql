@@ -42,8 +42,8 @@ CREATE TABLE user_progress (
 );
 
 -- What the server has brought every user's progress and titles up to date with, and how far it has
--- got with work of that kind that is still going on. It compares these with its own values after it
--- starts, and does what is still owed.
+-- got with work of that kind that is still going on. It compares these with its own values and does
+-- what is still owed.
 CREATE TABLE title_progress_state (
   singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
   -- The version up to which every user's progress has been derived from the history the database
@@ -51,15 +51,18 @@ CREATE TABLE title_progress_state (
   -- version, and the server derives the ones that are newer than this. 0 means nothing has been
   -- derived, which is how progress from before metrics were recorded gets filled in.
   --
+  -- A server only records the metrics up to its own version, so it lowers this to that version
+  -- before it accepts connections: a later server then derives the newer metrics again.
+  --
   -- A server build without titles records no progress and leaves this row alone. After one has
-  -- been running, set this to 0 before a build with titles starts again, or what happened in
-  -- between is never counted.
+  -- run, reset this row by hand before a build with titles starts again, or what happened in
+  -- between is never counted (see "Rolling back to an older server build" in docs/DEPLOYMENT.md).
   history_version integer NOT NULL DEFAULT 0,
   -- A derivation from history that hasn't finished: the version it is bringing every user up to,
   -- and the highest user ID it has finished (NULL before the first batch of users). Both are NULL
   -- when none is going on. The user ID is stored in the same transaction as each batch's progress,
   -- so a derivation that is interrupted goes on after the last batch that was stored, and no user
-  -- is derived twice.
+  -- is derived twice. A server drops a derivation toward any version but its own.
   deriving_version integer,
   derived_through_user_id integer,
   -- Whether progress has been derived from history since every user was last checked against the

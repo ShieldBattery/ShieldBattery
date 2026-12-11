@@ -38,6 +38,7 @@ import { cors } from './lib/security/cors'
 import secureHeaders from './lib/security/headers'
 import { jwtSessions, StateWithJwt } from './lib/session/jwt-session-middleware'
 import { TitleJobs } from './lib/titles/title-jobs'
+import { TitleProgressService } from './lib/titles/title-progress-service'
 import { AccountDeletionJob } from './lib/users/account-deletion-job'
 import { IdentifierReconciliationService } from './lib/users/identifier-reconciliation-service'
 import createRoutes from './routes'
@@ -242,6 +243,8 @@ container.resolve(EarlyLeavePenaltyService)
 // Wrapping this in IIFE so we can use top-level `await` (until we move to ESM and can use it
 // natively)
 ;(async () => {
+  // Must finish before anything can be recorded toward titles, so before the server listens.
+  await container.resolve(TitleProgressService).initialize()
   await container.resolve(SessionReleaseCatalog).initialize()
   container.resolve(EvidenceRecoveryService)
   container.resolve(EvidenceRetentionService)
