@@ -117,7 +117,7 @@ export enum Announcer {
   Yongjun = 'Yongjun',
   Jungmin = 'Jungmin',
   UmJeonKim = 'UmJeonKim',
-  Jini = 'Jini',
+  Jini = 'HeyJini',
 }
 
 export const ALL_ANNOUNCERS: Readonly<Announcer[]> = Object.values(Announcer)

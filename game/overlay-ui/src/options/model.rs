@@ -349,7 +349,7 @@ pub const ANNOUNCERS: &[NamedChoice] = &[
         name: "Um, Jeon, Kim Trio",
     },
     NamedChoice {
-        id: "Jini",
+        id: "HeyJini",
         name: "Hey Jini",
     },
 ];
@@ -1021,7 +1021,7 @@ mod tests {
     #[test]
     fn list_choices_are_found_by_the_games_own_id() {
         assert_eq!(index_of(CONSOLE_SKINS, "KRC_Gold"), 5);
-        assert_eq!(index_of(ANNOUNCERS, "Jini"), 5);
+        assert_eq!(index_of(ANNOUNCERS, "HeyJini"), 5);
         assert_eq!(index_of(UNIT_SKINS, ""), 0);
         assert_eq!(index_of(UNIT_SKINS, "a-skin-from-a-later-patch"), 0);
     }

@@ -809,7 +809,7 @@ mod tests {
             "gameSubtitlesOn": true,
             "cinematicSubtitlesOn": true,
             "originalVoiceOversOn": true,
-            "selectedAnnouncer": "Jini",
+            "selectedAnnouncer": "HeyJini",
             "displayMode": 2,
             "gamma": 140,
             "fpsLimitOn": true,

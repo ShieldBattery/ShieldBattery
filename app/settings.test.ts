@@ -45,7 +45,7 @@ async function createManager(
   sbSettings: Record<string, unknown>,
   blizzardSettings?: Record<string, unknown>,
 ) {
-  await writeFile(sbPath, JSON.stringify({ version: 6, ...sbSettings }))
+  await writeFile(sbPath, JSON.stringify({ version: 7, ...sbSettings }))
   if (blizzardSettings) {
     await writeFile(blizzardPath, JSON.stringify(blizzardSettings))
   }
@@ -112,22 +112,38 @@ describe('ScrSettingsManager', () => {
       mouseSensitivity: 15,
     })
 
-    expect(await manager.get()).toEqual({ version: 6, selectedSkin: '', mouseSensitivity: 15 })
+    expect(await manager.get()).toEqual({ version: 7, selectedSkin: '', mouseSensitivity: 15 })
     expect(JSON.parse(await readFile(sbPath, { encoding: 'utf8' }))).toEqual({
-      version: 6,
+      version: 7,
       selectedSkin: '',
       mouseSensitivity: 15,
     })
   })
 
+  test('loading migrates the legacy Hey Jini announcer id', async () => {
+    await writeFile(
+      sbPath,
+      JSON.stringify({ version: 6, selectedAnnouncer: 'Jini', mouseSensitivity: 15 }),
+    )
+    const manager = new ScrSettingsManager(sbPath, blizzardPath, gamePath)
+    await manager.untilInitialized()
+
+    const expected = { version: 7, selectedAnnouncer: 'HeyJini', mouseSensitivity: 15 }
+    expect(await manager.get()).toEqual(expected)
+    expect(JSON.parse(await readFile(sbPath, { encoding: 'utf8' }))).toEqual(expected)
+  })
+
   test('reading back the game settings file ignores unusable values', async () => {
-    const manager = await createManager({ selectedAnnouncer: 'Jini', mouseSensitivity: 15 })
+    const manager = await createManager({ selectedAnnouncer: 'HeyJini', mouseSensitivity: 15 })
     await manager.writeGameSettingsFile()
 
     await editGameFile({ selectedAnnouncer: '', MouseSensitivity: 30 })
     await manager.syncWithGameSettingsFile()
 
-    expect(await manager.get()).toMatchObject({ selectedAnnouncer: 'Jini', mouseSensitivity: 30 })
+    expect(await manager.get()).toMatchObject({
+      selectedAnnouncer: 'HeyJini',
+      mouseSensitivity: 30,
+    })
   })
 
   test('changes made before a game launched yield to what the game wrote', async () => {

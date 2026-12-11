@@ -6,7 +6,12 @@ import { ConditionalKeys } from 'type-fest'
 import swallowNonBuiltins from '../common/async/swallow-non-builtins'
 import { timeoutPromise } from '../common/async/timeout-promise'
 import { DEV_INDICATOR } from '../common/flags'
-import { SCR_GAMMA_DEFAULT, SCR_GAMMA_MAX, SCR_GAMMA_MIN } from '../common/settings/blizz-settings'
+import {
+  Announcer,
+  SCR_GAMMA_DEFAULT,
+  SCR_GAMMA_MAX,
+  SCR_GAMMA_MIN,
+} from '../common/settings/blizz-settings'
 import { DEFAULT_LOCAL_SETTINGS } from '../common/settings/default-settings'
 import {
   BlizzardScrSettings,
@@ -29,7 +34,7 @@ import log from './logger'
 import { applyLaunchOverrides, dropLaunchOverriddenSettings } from './scr-launch-overrides'
 
 const VERSION = 34
-const SCR_VERSION = 6
+const SCR_VERSION = 7
 
 /**
  * The `ffaColorPreset` value of the removed `Classic` preset. Settings files written before version
@@ -761,6 +766,13 @@ export class ScrSettingsManager extends SettingsManager<ScrSettings> {
       const blizzSettings = fromBlizzardToSb(this.blizzardSettings)
       newSettings.gamma = normalizeGamma(blizzSettings.gamma)
       newSettings.version = 6
+    }
+    if (newSettings.version < 7) {
+      // The game's id for the Hey Jini announcer pack is `HeyJini`; `Jini` is not an id it accepts.
+      if ((newSettings.selectedAnnouncer as string | undefined) === 'Jini') {
+        newSettings.selectedAnnouncer = Announcer.Jini
+      }
+      newSettings.version = 7
     }
 
     newSettings.version = SCR_VERSION
