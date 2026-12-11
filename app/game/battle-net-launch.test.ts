@@ -1,8 +1,11 @@
-import { describe, expect, it, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  CatcherProcess,
   delayUntilBattleNetSeesExit,
   executableFromCommand,
   failureForOutcome,
+  waitForCatcher,
 } from './battle-net-launch'
 
 vi.mock('@shieldbattery/windows-registry', () => ({
@@ -61,5 +64,97 @@ describe('app/game/battle-net-launch/failureForOutcome', () => {
     expect(failureForOutcome(5)).toBe('failed')
     // No exit code: the catcher couldn't be run, or was killed as hung.
     expect(failureForOutcome(undefined)).toBe('failed')
+  })
+})
+
+describe('app/game/battle-net-launch/waitForCatcher', () => {
+  class FakeCatcher extends EventEmitter implements CatcherProcess {
+    stdout = new EventEmitter()
+    kill = vi.fn(() => true)
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('resolves once the process has exited and its output has closed', async () => {
+    const child = new FakeCatcher()
+    const result = waitForCatcher(child, 60_000)
+    child.stdout.emit('data', Buffer.from('caught: reached the decoy 900 ms after the launch\n'))
+    child.emit('exit', 0)
+    child.stdout.emit('close')
+
+    await expect(result).resolves.toEqual({
+      code: 0,
+      output: 'caught: reached the decoy 900 ms after the launch',
+    })
+    expect(child.kill).not.toHaveBeenCalled()
+  })
+
+  it('resolves at once on exit when the output closed first', async () => {
+    const child = new FakeCatcher()
+    const result = waitForCatcher(child, 60_000)
+    child.stdout.emit('data', 'timed-out: nothing reached the decoy')
+    child.stdout.emit('close')
+    child.emit('exit', 3)
+
+    await expect(result).resolves.toEqual({
+      code: 3,
+      output: 'timed-out: nothing reached the decoy',
+    })
+  })
+
+  it("doesn't wait for an output pipe that another process keeps open", async () => {
+    const child = new FakeCatcher()
+    let resolved = false
+    const result = waitForCatcher(child, 60_000).then(r => {
+      resolved = true
+      return r
+    })
+    child.stdout.emit('data', 'timed-out: nothing reached the decoy')
+    child.emit('exit', 3)
+
+    await vi.advanceTimersByTimeAsync(999)
+    expect(resolved).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    await expect(result).resolves.toEqual({
+      code: 3,
+      output: 'timed-out: nothing reached the decoy',
+    })
+    expect(child.kill).not.toHaveBeenCalled()
+  })
+
+  it('keeps output that arrives between the exit and the close', async () => {
+    const child = new FakeCatcher()
+    const result = waitForCatcher(child, 60_000)
+    child.emit('exit', 0)
+    child.stdout.emit('data', 'caught: late read')
+    child.stdout.emit('close')
+
+    await expect(result).resolves.toEqual({ code: 0, output: 'caught: late read' })
+  })
+
+  it('kills a catcher that outlasts the timeout and reports no exit code', async () => {
+    const child = new FakeCatcher()
+    const result = waitForCatcher(child, 60_000)
+    child.stdout.emit('data', 'closed: 1 running StarCraft.exe (pids 42)\n')
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    await expect(result).resolves.toEqual({
+      code: undefined,
+      output: 'closed: 1 running StarCraft.exe (pids 42)',
+    })
+    expect(child.kill).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports a catcher that could not be started', async () => {
+    const child = new FakeCatcher()
+    const result = waitForCatcher(child, 60_000)
+    child.emit('error', new Error('spawn ENOENT'))
+
+    await expect(result).resolves.toEqual({ code: undefined, output: 'spawn ENOENT' })
   })
 })

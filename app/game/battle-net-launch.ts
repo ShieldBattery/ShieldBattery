@@ -1,5 +1,6 @@
 import { DEFAULT_VALUE, HKCR, HKLM, WindowsRegistry } from '@shieldbattery/windows-registry'
-import { execFile } from 'node:child_process'
+import { spawn } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { promises as fsPromises } from 'node:fs'
 import path from 'node:path'
 import { BattleNetLaunchFailure } from '../../common/games/battle-net-launch'
@@ -20,9 +21,11 @@ enum CatchOutcome {
 
 /**
  * How long Battle.net gets to launch StarCraft. A running, signed-in Battle.net launches it within
- * about a second; one that isn't running yet has to start up first.
+ * a couple of seconds; one that isn't running yet has to start up and sign in first, and rarely
+ * launches the game at all. Everyone else in the game waits in the loading screen for as long as
+ * this takes, and all of it comes out of the time the server allows for loading.
  */
-const CATCH_TIMEOUT_MS = 30_000
+const CATCH_TIMEOUT_MS = 20_000
 /**
  * How long the catcher may spend closing copies of StarCraft that are running when it starts,
  * before it waits for Battle.net to notice they're gone.
@@ -30,6 +33,11 @@ const CATCH_TIMEOUT_MS = 30_000
 const CLOSE_STARCRAFT_ALLOWANCE_MS = 15_000
 /** Extra time, after everything the catcher may wait for, before it is killed as hung. */
 const CATCHER_KILL_GRACE_MS = 10_000
+/**
+ * How long the catcher's output may keep arriving after its process has exited. What it wrote is
+ * already in the pipe by then, so this only covers the reads still in flight.
+ */
+const CATCHER_OUTPUT_DRAIN_MS = 1_000
 /**
  * How long Battle.net may keep treating StarCraft as running after its process exits. Battle.net
  * notices exits on a poll (seen taking up to about 7 seconds), and silently refuses to launch the
@@ -115,34 +123,81 @@ export async function findBattleNetExe(): Promise<string | undefined> {
   return undefined
 }
 
+/** The parts of a spawned catcher process that `waitForCatcher` uses. */
+export interface CatcherProcess extends EventEmitter {
+  stdout: EventEmitter
+  kill(): boolean
+}
+
+/**
+ * Resolves with a catcher process's exit code and what it wrote to stdout. The code is undefined if
+ * it couldn't be started or had to be killed after `timeoutMs`, and the output then says which.
+ *
+ * The result is ready when the process exits, not when its stdout closes: the pipe stays open for
+ * as long as any process holds a copy of its handle, and the Battle.net the catcher starts can
+ * outlive it by hours.
+ */
+export function waitForCatcher(
+  child: CatcherProcess,
+  timeoutMs: number,
+): Promise<{ code: number | undefined; output: string }> {
+  return new Promise(resolve => {
+    let output = ''
+    let outputEnded = false
+    let settled = false
+    let drainTimer: ReturnType<typeof setTimeout> | undefined
+    const finish = (code: number | undefined, fallbackOutput: string) => {
+      if (settled) {
+        return
+      }
+      settled = true
+      clearTimeout(killTimer)
+      clearTimeout(drainTimer)
+      resolve({ code, output: output.trim() || fallbackOutput })
+    }
+    const killTimer = setTimeout(() => {
+      child.kill()
+      finish(undefined, `the catcher was still running after ${timeoutMs} ms`)
+    }, timeoutMs)
+
+    child.stdout.on('data', (chunk: Buffer | string) => {
+      output += chunk.toString()
+    })
+    child.stdout.once('close', () => {
+      outputEnded = true
+    })
+    child.on('error', (err: Error) => {
+      finish(undefined, err.message)
+    })
+    child.on('exit', (exitCode: number | null) => {
+      const code = exitCode ?? undefined
+      const fallbackOutput = 'the catcher wrote nothing'
+      if (outputEnded) {
+        finish(code, fallbackOutput)
+        return
+      }
+      child.stdout.once('close', () => finish(code, fallbackOutput))
+      drainTimer = setTimeout(() => finish(code, fallbackOutput), CATCHER_OUTPUT_DRAIN_MS)
+    })
+  })
+}
+
 function runCatcher(
   catcherPath: string,
   battleNetPath: string,
 ): Promise<{ code: number | undefined; output: string }> {
-  return new Promise(resolve => {
-    execFile(
-      catcherPath,
-      [battleNetPath, String(CATCH_TIMEOUT_MS), String(BATTLE_NET_SEES_EXIT_MS)],
-      {
-        windowsHide: true,
-        timeout:
-          CLOSE_STARCRAFT_ALLOWANCE_MS +
-          BATTLE_NET_SEES_EXIT_MS +
-          CATCH_TIMEOUT_MS +
-          CATCHER_KILL_GRACE_MS,
-      },
-      (err, stdout) => {
-        const output = stdout.trim()
-        if (!err) {
-          resolve({ code: CatchOutcome.Caught, output })
-        } else {
-          // A non-zero exit has a numeric code; a failure to start or a kill has a string one.
-          const code = typeof err.code === 'number' ? err.code : undefined
-          resolve({ code, output: output || err.message })
-        }
-      },
-    )
-  })
+  const child = spawn(
+    catcherPath,
+    [battleNetPath, String(CATCH_TIMEOUT_MS), String(BATTLE_NET_SEES_EXIT_MS)],
+    { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] },
+  )
+  return waitForCatcher(
+    child,
+    CLOSE_STARCRAFT_ALLOWANCE_MS +
+      BATTLE_NET_SEES_EXIT_MS +
+      CATCH_TIMEOUT_MS +
+      CATCHER_KILL_GRACE_MS,
+  )
 }
 
 /**

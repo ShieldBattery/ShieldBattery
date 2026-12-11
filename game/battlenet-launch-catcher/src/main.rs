@@ -35,7 +35,7 @@
 #![windows_subsystem = "windows"]
 
 use std::cell::Cell;
-use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
@@ -43,8 +43,9 @@ use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_INVALID_PARAMETER, GetLastError, HWND,
-    INVALID_HANDLE_VALUE, LPARAM, LRESULT, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
+    ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_INVALID_PARAMETER, GetLastError,
+    HANDLE_FLAG_INHERIT, HWND, INVALID_HANDLE_VALUE, LPARAM, LRESULT, SetHandleInformation,
+    WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -101,6 +102,8 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Outcome {
+    keep_std_handles_out_of_child_processes();
+
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (battle_net, timeout_ms, close_wait_ms) = match args.as_slice() {
         [path, timeout, close_wait] => match (timeout.parse::<u32>(), close_wait.parse::<u32>()) {
@@ -199,6 +202,29 @@ fn setup_failed(what: &str) -> Outcome {
     let error = unsafe { GetLastError() };
     println!("setup-failed: {what} failed with error {error}");
     Outcome::SetupFailed
+}
+
+/// Stops processes this program starts from inheriting its standard handles.
+///
+/// A process is started with every inheritable handle of its parent, whatever it is given as its
+/// own standard handles. This program's stdout is a pipe its parent reads to the end, and the
+/// Battle.net it starts can keep running as the user's launcher for hours: a copy of the pipe in
+/// that process would keep the parent from ever seeing the pipe close.
+fn keep_std_handles_out_of_child_processes() {
+    let handles: [RawHandle; 3] = [
+        std::io::stdin().as_raw_handle(),
+        std::io::stdout().as_raw_handle(),
+        std::io::stderr().as_raw_handle(),
+    ];
+    for handle in handles {
+        if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+            continue;
+        }
+        // SAFETY: `handle` is one of this process's standard handles, which stay open for its
+        // whole life. A failure leaves the handle inheritable, which costs the parent time but
+        // not correctness, so it isn't reported.
+        unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+    }
 }
 
 /// Returns the process IDs of every running StarCraft.exe. A failure to list processes counts as
@@ -356,8 +382,8 @@ fn start_battle_net(path: &Path) -> std::io::Result<()> {
     let mut command = Command::new(path);
     command
         .raw_arg(r#"--exec="launch S1""#)
-        // Inheriting this program's stdout pipe would keep it open for as long as Battle.net
-        // runs, so the parent reading it would never see it close.
+        // Battle.net gets no standard handles of its own. This program's are kept from it by
+        // `keep_std_handles_out_of_child_processes`.
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
