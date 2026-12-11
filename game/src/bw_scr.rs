@@ -2841,16 +2841,20 @@ impl BwScr {
     /// A frozen copy of `unit`'s sprite and images, as SC:R's own fog sprite of it holds them.
     ///
     /// SC:R draws the copy at elevation 4, with each image's draw function back to its images.dat
-    /// default (a cloaked building is remembered uncloaked) and its iscript cleared. The images the
-    /// UI links onto sprites from pools of its own (selection circles, health bars and building
-    /// placement overlays) are left out, along with the sprite flags saying it shows them: nothing
-    /// selects a fog sprite.
+    /// default (a cloaked building is remembered uncloaked) and its iscript cleared.
     pub(crate) unsafe fn remembered_look(&self, unit: Unit) -> RememberedLook {
         unsafe { self.copy_unit_sprite(unit, true) }
     }
 
-    /// A copy of `unit`'s sprite and images, either exactly as they are or, `like_fog_sprite`, as
+    /// A copy of `unit`'s sprite and images, either as they are or, `like_fog_sprite`, as
     /// [`Self::remembered_look`] describes.
+    ///
+    /// Either way the images the UI links onto sprites from pools of its own (selection circles,
+    /// health bars and building placement overlays) are left out, along with the sprite flags
+    /// saying it shows them, as SC:R leaves them out of its own fog sprites. A fog sprite made
+    /// from a copy that kept them would hold them as images of the pool fog sprites come from,
+    /// and SC:R, going by the flags and the image ids, would free those to the UI's pools when it
+    /// takes the fog sprite away.
     unsafe fn copy_unit_sprite(&self, unit: Unit, like_fog_sprite: bool) -> RememberedLook {
         /// images.dat's field for an image's draw function.
         const IMAGES_DAT_DRAWFUNC: u32 = 5;
@@ -2864,15 +2868,15 @@ impl BwScr {
                 last_image: null_mut(),
                 ..std::ptr::read(in_sprite)
             };
+            sprite.flags &= !SPRITE_SELECTION_VISUALS;
             if like_fog_sprite {
                 sprite.elevation_level = 4;
-                sprite.flags &= !SPRITE_SELECTION_VISUALS;
             }
             let mut images = SmallVec::new();
             let mut main_image = None;
             let mut in_image = (*in_sprite).first_image;
             while !in_image.is_null() {
-                if !like_fog_sprite || !self.is_ui_image(in_image) {
+                if !self.is_ui_image(in_image) {
                     if in_image == (*in_sprite).main_image {
                         main_image = Some(images.len());
                     }
