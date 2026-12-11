@@ -94,8 +94,9 @@ export interface GameNetworkStatus {
  * Why a game failed to launch, for the failures a player can fix themselves:
  *
  * - `verification`: the game's files couldn't be verified
+ * - `gameConnection`: the app has no local connection for the game to talk to it through
  */
-export type GameLaunchErrorKind = 'verification'
+export type GameLaunchErrorKind = 'verification' | 'gameConnection'
 
 export interface ReportedGameStatus {
   id: string

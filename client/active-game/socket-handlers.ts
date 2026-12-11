@@ -25,6 +25,7 @@ import { isFetchError } from '../network/fetch-errors'
 import { makeServerUrl } from '../network/server-url'
 import { addLocalNotification } from '../notifications/action-creators'
 import { blockUser, unblockUser } from '../social/action-creators'
+import { gameConnectionAvailable } from '../starcraft/health-state'
 import { updateActiveGame } from './wait-for-active-game'
 
 type EventToActionMap = {
@@ -112,6 +113,13 @@ export default function ({
       })
 
       updateActiveGame(status)
+
+      if (status.state === 'error' && status.launchErrorKind === 'gameConnection') {
+        // The app can't host the connection games need, so every game (replays included) fails the
+        // same way until it's fixed: record that, so the gate and its dialog explain it.
+        jotaiStore.set(gameConnectionAvailable, false)
+        dispatch(openDialog({ type: DialogType.ShieldBatteryHealth }))
+      }
 
       if (status.isReplay) {
         // Don't report replay status to the server (because it will error out and result in us

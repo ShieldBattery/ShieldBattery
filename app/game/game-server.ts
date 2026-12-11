@@ -1,6 +1,5 @@
 import { app, screen } from 'electron'
 import http from 'http'
-import { AddressInfo } from 'net'
 import { container } from 'tsyringe'
 import { WebSocket, WebSocketServer } from 'ws'
 import { IN_GAME_REPORT_REASONS } from '../../common/ipc'
@@ -10,6 +9,7 @@ import log from '../logger'
 import { LocalSettingsManager, ScrSettingsManager } from '../settings'
 import { ActiveGameManager, gameDirectory } from './active-game-manager'
 import { readInGameSettingsChange } from './in-game-settings'
+import { listenWithRetry } from './listen-with-retry'
 import { watchGameConnection } from './watch-game-connection'
 
 interface AuthorizeInfo {
@@ -273,30 +273,25 @@ export default function createGameServer(
   localSettings: LocalSettingsManager,
   scrSettings: ScrSettingsManager,
 ) {
-  const httpServer = http
-    .createServer((req, res) => {
-      res.writeHead(418)
-      res.end('life of lively 2 live 2 life of full life thx 2 shieldbattery\n')
-    })
-    .listen(0, '127.0.0.1')
+  const httpServer = http.createServer((req, res) => {
+    res.writeHead(418)
+    res.end('life of lively 2 live 2 life of full life thx 2 shieldbattery\n')
+  })
 
   const wsServer = new WebSocketServer({
     server: httpServer,
     verifyClient: authorize,
   })
 
-  httpServer.on('listening', () => {
-    const { port } = httpServer.address() as AddressInfo
-    if (port === AGENT_FALLBACK_PORT) {
-      log.verbose(`Game server got port ${port}, which the game refuses to connect to, retrying`)
-      httpServer.close(() => httpServer.listen(0, '127.0.0.1'))
-      return
-    }
-    log.verbose('Game server listening on port ' + port)
-    container.resolve(ActiveGameManager).setServerPort(port)
-  })
-
   const gameServer = new GameServer(wsServer, localSettings, scrSettings)
+
+  const activeGameManager = container.resolve(ActiveGameManager)
+  listenWithRetry(httpServer, {
+    host: '127.0.0.1',
+    unusablePort: AGENT_FALLBACK_PORT,
+    onListening: port => activeGameManager.setServerPort(port),
+    onStopped: () => activeGameManager.setServerPort(undefined),
+  })
 
   return gameServer
 }

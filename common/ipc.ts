@@ -455,6 +455,11 @@ interface IpcInvokeables {
   settingsOverwriteBlizzardFile: () => void
 
   shieldbatteryCheckFiles: () => Promise<ShieldBatteryFileResult[]>
+  /**
+   * Whether the app's local game server is listening, i.e. whether a launched game has anything to
+   * connect back to.
+   */
+  shieldbatteryCheckGameConnection: () => Promise<boolean>
 
   /**
    * Runs the Twitch OAuth authorization flow in a dedicated desktop window (the renderer can't open

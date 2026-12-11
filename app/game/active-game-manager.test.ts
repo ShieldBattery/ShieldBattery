@@ -65,6 +65,7 @@ function makeManagerWithSettings() {
     syncWithGameSettingsFile: vi.fn(async () => {}),
   }
   const manager = new ActiveGameManager({} as any, localSettings as any, scrSettings as any)
+  manager.setServerPort(1234)
   return { manager, localSettings, scrSettings }
 }
 
@@ -78,11 +79,13 @@ function makeConnectableManager(mapStore: object = {}): ActiveGameManager {
     get: async () => ({ starcraftPath: 'StarCraft' }),
   })
   const scrSettings = { get: async () => ({}), syncWithGameSettingsFile: vi.fn(async () => {}) }
-  return new ActiveGameManager(
+  const manager = new ActiveGameManager(
     { getPath: () => 'map.scx', ...mapStore } as any,
     localSettings as any,
     scrSettings as any,
   )
+  manager.setServerPort(1234)
+  return manager
 }
 
 function configFor(gameId: string): GameLaunchConfig {
@@ -116,11 +119,12 @@ describe('ActiveGameManager packaged launch checks', () => {
     vi.restoreAllMocks()
   })
 
-  function launch() {
+  function launch(serverPort: number | null = 1234) {
     const localSettings = Object.assign(new EventEmitter(), {
       get: async () => ({ starcraftPath: 'C:\\StarCraft', launch32Bit: false }),
     })
     const manager = new ActiveGameManager({} as any, localSettings as any, {} as any)
+    manager.setServerPort(serverPort ?? undefined)
     const statuses: Array<{ state: string; extra?: unknown }> = []
     manager.on('gameStatus', status => statuses.push(status))
     manager.setGameConfig(configFor('launch-check'))
@@ -160,6 +164,19 @@ describe('ActiveGameManager packaged launch checks', () => {
     )
     expect(manager.getStatus()).toBeNull()
     expect(checkStarcraftPath).toHaveBeenCalledOnce()
+  })
+
+  it('fails a launch immediately when the game server has no port', async () => {
+    const { manager, statuses } = launch(null)
+    expect(manager.isGameServerAvailable()).toBe(false)
+    await vi.waitFor(() =>
+      expect(statuses).toContainEqual(
+        expect.objectContaining({ state: 'error', launchErrorKind: 'gameConnection' }),
+      ),
+    )
+    expect(manager.getStatus()).toBeNull()
+    expect(checkStarcraftPath).not.toHaveBeenCalled()
+    expect(verifyGame).not.toHaveBeenCalled()
   })
 
   it('allows unpackaged DLLs even when electron-is-dev is false', async () => {

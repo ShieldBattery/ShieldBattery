@@ -278,7 +278,8 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
    * the ring's capacity eviction.
    */
   private pendingNetcodeV2Keys = new NetcodeV2KeyRing()
-  private serverPort = 0
+  /** The port of the game server games connect back to, or `undefined` while it isn't listening. */
+  private serverPort: number | undefined = undefined
   /** FIFO queues of pending `debugQueryState` requests, keyed by game ID. */
   private pendingDebugQueries = new Map<string, PendingDebugReply<GameDebugState>[]>()
   /** FIFO queues of pending `debugScreenshot` requests, keyed by game ID. */
@@ -322,8 +323,14 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     }
   }
 
-  setServerPort(port: number) {
+  /** Sets the port the game server listens on, or `undefined` when it isn't listening. */
+  setServerPort(port: number | undefined) {
     this.serverPort = port
+  }
+
+  /** Whether games have a game server to connect back to. */
+  isGameServerAvailable(): boolean {
+    return this.serverPort !== undefined
   }
 
   clearGameConfig(gameId: string) {
@@ -1372,11 +1379,19 @@ async function applyDevGameEnv() {
 async function doLaunch(
   gameId: string,
   attempt: number,
-  serverPort: number,
+  serverPort: number | undefined,
   localSettings: LocalSettingsManager,
   scrSettings: ScrSettingsManager,
   waitForRunningGamesToExit: () => Promise<void>,
 ) {
+  if (serverPort === undefined) {
+    // A game launched without a port would retry a connection to nothing until it gave up, which
+    // the server counts as the player failing to load.
+    throw new GameLaunchError(
+      'gameConnection',
+      'The game server is not listening, so the game has nothing to connect to',
+    )
+  }
   const settings = await localSettings.get()
   const injectPath = settings.launch32Bit ? injectPath32 : injectPath64
   try {

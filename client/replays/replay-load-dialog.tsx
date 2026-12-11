@@ -60,6 +60,11 @@ export function ReplayLoadDialog({ onCancel, gameId, close }: ReplayLoadDialogPr
           )
           return
         }
+        if (err instanceof ActiveGameError && err.launchErrorKind === 'gameConnection') {
+          // The health dialog opened for this failure explains it.
+          close()
+          return
+        }
         setError(isAbortError(err) ? new Error('Timed out waiting for game to load') : err)
       },
     )

@@ -6,7 +6,12 @@ import { CheckBox } from '../../material/check-box'
 import { CenteredContentContainer } from '../../styles/centered-container'
 import { TitleMedium } from '../../styles/typography'
 import { GameVerificationFailedDialog } from '../game-verification-failed-dialog'
-import { shieldBatteryFilesState, starcraftPathValid, starcraftVersionValid } from '../health-state'
+import {
+  gameConnectionAvailable,
+  shieldBatteryFilesState,
+  starcraftPathValid,
+  starcraftVersionValid,
+} from '../health-state'
 import { ShieldBatteryHealthDialog } from '../shieldbattery-health'
 import { StarcraftHealthCheckupDialog } from '../starcraft-health'
 
@@ -71,6 +76,7 @@ function StarcraftContent() {
 
 function ShieldBatteryContent() {
   const [files, setFiles] = useAtom(shieldBatteryFilesState)
+  const [connectionAvailable, setConnectionAvailable] = useAtom(gameConnectionAvailable)
   const [shown, setShown] = useState(false)
 
   return (
@@ -85,6 +91,11 @@ function ShieldBatteryContent() {
         label='shieldbattery.dll'
         checked={files.main}
         onChange={e => setFiles({ ...files, main: e.target.checked })}
+      />
+      <CheckBox
+        label='Game connection available'
+        checked={connectionAvailable}
+        onChange={e => setConnectionAvailable(e.target.checked)}
       />
       <FilledButton
         label='Show ShieldBattery Health Dialog'

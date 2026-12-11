@@ -1233,6 +1233,9 @@ function setupIpc(localSettings: LocalSettingsManager, scrSettings: ScrSettingsM
   ipcMain.handle('replayParseChat', (event, replayPath) => parseReplayChat(replayPath))
 
   ipcMain.handle('shieldbatteryCheckFiles', () => checkShieldBatteryFiles())
+  ipcMain.handle('shieldbatteryCheckGameConnection', () =>
+    Promise.resolve(activeGameManager.isGameServerAvailable()),
+  )
 
   const gameServerRegionList = container.resolve(GameServerRegionList)
   const regionLatencyManager = container.resolve(RegionLatencyManager)
