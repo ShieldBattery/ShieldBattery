@@ -243,8 +243,8 @@ container.resolve(EarlyLeavePenaltyService)
 // Wrapping this in IIFE so we can use top-level `await` (until we move to ESM and can use it
 // natively)
 ;(async () => {
-  // Must finish before anything can be recorded toward titles, so before the server listens.
-  await container.resolve(TitleProgressService).initialize()
+  // Must finish before anything that counts toward titles can happen, so before the server listens.
+  await container.resolve(TitleProgressService).takeOver()
   await container.resolve(SessionReleaseCatalog).initialize()
   container.resolve(EvidenceRecoveryService)
   container.resolve(EvidenceRetentionService)

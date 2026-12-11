@@ -173,8 +173,9 @@ export interface TitleProgressState {
       }
     | undefined
   /**
-   * Whether progress has been derived from history since every user was last checked against the
-   * title catalog.
+   * Whether every user still has to be checked against the title catalog: progress has been
+   * derived from history, or a server with a different catalog has been recording, since the last
+   * check that finished.
    */
   catalogCheckPending: boolean
   /**
@@ -185,10 +186,11 @@ export interface TitleProgressState {
 }
 
 /**
- * Stores that a server that records the metrics up to `version`, and none that are newer, is the
- * one recording progress, and returns the state that leaves. A server must do this before it can
- * record (or fail to record) anything, and again whenever it reads the state to act on it. It
- * changes nothing if that server was already the one recording.
+ * Stores that a server with these rules is the one recording progress, and returns the state that
+ * leaves: it records the metrics up to `version` and none that are newer, and unlocks the titles of
+ * the catalog with the hash `catalogHash`. A server must do this before anything it does (or fails
+ * to do) about progress can be committed, and again whenever it reads the state to act on it. It
+ * changes nothing if a server with the same rules was already the one recording.
  *
  * In one statement:
  *
@@ -198,10 +200,14 @@ export interface TitleProgressState {
  *   over, at the cost of whatever their history doesn't hold.
  * - An unfinished derivation toward another version is dropped along with what it finished, so a
  *   server only ever continues a derivation that no other server has recorded during.
+ * - A catalog check becomes owed if every user was last checked against a different catalog.
+ *   Recording only unlocks a title as its requirement is crossed, so a user who crosses one while
+ *   this server runs holds only what this server's catalog gives for it: the check stays owed until
+ *   one finishes, including for a server with the stored catalog that takes over again before then.
  */
 export async function takeOverTitleProgress(
   client: DbClient,
-  version: number,
+  { version, catalogHash }: { version: number; catalogHash: string },
 ): Promise<TitleProgressState> {
   const result = await client.query<{
     history_version: number
@@ -219,7 +225,8 @@ export async function takeOverTitleProgress(
       derived_through_user_id = CASE
         WHEN deriving_version = ${version} AND history_version < ${version}
         THEN derived_through_user_id
-      END
+      END,
+      catalog_check_pending = catalog_check_pending OR catalog_hash IS DISTINCT FROM ${catalogHash}
     RETURNING
       history_version, deriving_version, derived_through_user_id, catalog_check_pending,
       catalog_hash
@@ -292,8 +299,8 @@ export async function completeHistoryDerivation(client: DbClient, version: numbe
 
 /**
  * Stores that every user's progress has been checked against the title catalog with the hash
- * `catalogHash`. Only call this once a check that started after the last derivation from history
- * finished has completed.
+ * `catalogHash`. Only call this once a check has completed that started after the last derivation
+ * from history finished, and after the server making it took over.
  */
 export async function setCatalogChecked(client: DbClient, catalogHash: string): Promise<void> {
   await client.query(sql`

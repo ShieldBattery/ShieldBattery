@@ -42,6 +42,7 @@ import {
   insertEarnedTitles,
   setCatalogChecked,
   takeOverTitleProgress,
+  TitleProgressState,
 } from './title-models'
 
 const failuresTotalMetric = new Counter({
@@ -92,6 +93,8 @@ export function getCatalogHash(): string {
  */
 @singleton()
 export class TitleProgressService {
+  /** This server's take-over, once it has started and unless it failed (see `takeOver`). */
+  private takenOver: Promise<void> | undefined
   private queued = new ProgressObservations()
   /** Whether progress is being derived from history, which queued progress waits for. */
   private derivingHistory = false
@@ -104,13 +107,38 @@ export class TitleProgressService {
   ) {}
 
   /**
+   * Stores that this server is the one recording progress from here on (see
+   * `takeOverTitleProgress`), the first time it is called, and resolves once that is stored. A call
+   * that fails is made again by the next one.
+   *
+   * The stored state has to stop vouching for what this server doesn't record, or unlock, before
+   * something happens that a server with other rules would have counted, however soon this server
+   * is replaced again. So a server must wait for this before it accepts connections, and a game's
+   * results wait for it before they can commit (see `recordGameResultsInTransaction`), which covers
+   * the work a server starts on its own.
+   */
+  takeOver(): Promise<void> {
+    this.takenOver ??= withDbClient(async client => {
+      await takeOverAsThisServer(client)
+    }).catch(err => {
+      this.takenOver = undefined
+      throw err
+    })
+    return this.takenOver
+  }
+
+  /**
    * Records the progress a game's results give its players as part of the caller's transaction (the
    * one applying those results), so it's recorded if and only if the results are. This is what
    * `sum` metrics need to be counted exactly once.
    *
-   * Everything this does, including the reads the progress depends on, happens inside a savepoint.
-   * A failure is logged and leaves the caller's transaction usable, with none of this progress
-   * recorded: progress toward titles is never worth failing a game's results for.
+   * Everything this records, including the reads the progress depends on, happens inside a
+   * savepoint. A failure there is logged and leaves the caller's transaction usable, with none of
+   * this progress recorded: progress toward titles is never worth failing a game's results for.
+   *
+   * Before that, this waits for `takeOver`, so no game's results commit before it has. It rejects
+   * if the take-over fails, which only happens to a server that is failing to start: once a server
+   * has taken over, this never waits or rejects.
    *
    * @returns the titles that were unlocked, to be passed to `announceUnlocks` once the transaction
    *   has committed
@@ -119,6 +147,8 @@ export class TitleProgressService {
     client: DbClient,
     results: Readonly<GameResultsForProgress>,
   ): Promise<TitleUnlocks> {
+    await this.takeOver()
+
     if (!results.players.length) {
       return NO_UNLOCKS
     }
@@ -213,26 +243,16 @@ export class TitleProgressService {
   }
 
   /**
-   * Stores that this server is the one recording progress from here on (see
-   * `takeOverTitleProgress`). This must have finished before the server can record anything, which
-   * means before it accepts connections: the stored state has to stop vouching for the metrics this
-   * server doesn't record before something happens that they would have counted, however soon the
-   * server is replaced again.
-   */
-  async initialize(): Promise<void> {
-    await withDbClient(client => takeOverTitleProgress(client, PROGRESS_HISTORY_VERSION))
-  }
-
-  /**
    * Brings every user's progress and titles up to date with this server's rules, doing only what
    * the database says is still owed:
    *
    * - If the database's progress is below `PROGRESS_HISTORY_VERSION`, derives the metrics that are
    *   newer than its version from history, for every user.
-   * - If progress was derived from history, or the title catalog changed, since every user was last
-   *   checked against the catalog, checks every user's progress against the whole catalog and
-   *   unlocks whatever they've earned. This is what gives a newly added title to the users who
-   *   already qualify, and what unlocks the titles that derived progress earns.
+   * - If progress was derived from history, or a server with a different title catalog has been
+   *   recording, since every user was last checked against this server's catalog, checks every
+   *   user's progress against the whole catalog and unlocks whatever they've earned. This is what
+   *   gives a newly added title to the users who already qualify, and what unlocks the titles that
+   *   derived progress earns.
    *
    * Every step stores what it has finished in the same statement or transaction as the work, so
    * this can stop anywhere (a failure, or the server stopping) and the next run does exactly what
@@ -255,9 +275,10 @@ export class TitleProgressService {
 
   private async doBringUpToDate(): Promise<void> {
     const version = PROGRESS_HISTORY_VERSION
-    // The state this returns is never above this server's version, and only holds an unfinished
-    // derivation if it is toward this server's version.
-    const state = await withDbClient(client => takeOverTitleProgress(client, version))
+    // The state this returns is never above this server's version, only holds an unfinished
+    // derivation if it is toward this server's version, and owes a catalog check if every user was
+    // last checked against a catalog other than this server's.
+    const state = await withDbClient(client => takeOverAsThisServer(client))
 
     const derivationOwed = state.historyVersion < version
     if (derivationOwed) {
@@ -275,10 +296,9 @@ export class TitleProgressService {
       await withDbClient(client => completeHistoryDerivation(client, version))
     }
 
-    const catalogHash = getCatalogHash()
-    if (derivationOwed || state.catalogCheckPending || state.catalogHash !== catalogHash) {
+    if (derivationOwed || state.catalogCheckPending) {
       await this.checkCatalog(state.catalogHash === undefined)
-      await withDbClient(client => setCatalogChecked(client, catalogHash))
+      await withDbClient(client => setCatalogChecked(client, getCatalogHash()))
     }
   }
 
@@ -415,6 +435,14 @@ export class TitleProgressService {
       }
     }
   }
+}
+
+/** Takes over title progress (see `takeOverTitleProgress`) with this server's rules. */
+function takeOverAsThisServer(client: DbClient): Promise<TitleProgressState> {
+  return takeOverTitleProgress(client, {
+    version: PROGRESS_HISTORY_VERSION,
+    catalogHash: getCatalogHash(),
+  })
 }
 
 /** Records observations and unlocks the titles they newly earn. Must be called in a transaction. */

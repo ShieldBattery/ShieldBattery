@@ -149,6 +149,14 @@ sudo docker cp uploaded_files/ shieldbattery_app_server_1:/home/node/shieldbatte
 The backed up content will now be present in the correct volume, and can be deleted from the
 location you uploaded it to.
 
+## Only one app server at a time
+
+Run one `app_server` at a time, and stop it before starting a different build, which is what the
+compose file does. Besides everything the server keeps in memory, progress toward player titles
+depends on it: a build only counts what its own rules know about, and a newer build fills in the
+rest from the database's history once, shortly after it starts. Anything an older build still
+records after that is missing from what the newer build counts, and nothing notices.
+
 ## Rolling back to an older server build
 
 ### Builds from before player titles

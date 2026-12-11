@@ -65,9 +65,10 @@ CREATE TABLE title_progress_state (
   -- is derived twice. A server drops a derivation toward any version but its own.
   deriving_version integer,
   derived_through_user_id integer,
-  -- Whether progress has been derived from history since every user was last checked against the
-  -- title catalog. Set when a derivation starts and cleared when a check finishes, so the titles
-  -- derived progress earns are unlocked however the work in between was interrupted.
+  -- Whether every user still has to be checked against the title catalog. Set when a derivation
+  -- starts, and when a server whose catalog differs from `catalog_hash` starts; cleared when a
+  -- check finishes. So the titles that derived progress earns, and the ones that a server with
+  -- another catalog didn't unlock, are unlocked however the work in between was interrupted.
   catalog_check_pending boolean NOT NULL DEFAULT false,
   -- The hash of the title catalog that every user's progress was last checked against in full, or
   -- NULL if that has never happened. A title added to the catalog reaches the users who already
