@@ -10,8 +10,8 @@ const IDENTIFIER_RECORD_BYTES = 33
 const MAX_IDENTIFIERS = 8
 /** The most a report's single length byte can count. */
 const MAX_REPORT_BYTES = 255
-/** A version 3 envelope with every identifier and the longest report. */
-const MAX_BODY_BYTES = 4 + MAX_IDENTIFIERS * IDENTIFIER_RECORD_BYTES + 1 + MAX_REPORT_BYTES
+/** A version 4 envelope with every identifier and both reports at their longest. */
+const MAX_BODY_BYTES = 4 + MAX_IDENTIFIERS * IDENTIFIER_RECORD_BYTES + 2 * (1 + MAX_REPORT_BYTES)
 /** The longest base64 encoding of a client proof body. */
 export const MAX_ENCODED_BODY_LENGTH = Math.ceil(MAX_BODY_BYTES / 3) * 4
 
@@ -71,12 +71,13 @@ export interface IdentifierEnvelope {
  * - Version 2: `u8 version, u16le mask, u8 count`, then `count` (at most 8) identifier records.
  * - Version 3: version 2, then `u8 reportLength` (1 to 255) and that many report bytes. Report byte
  *   0 is the machine's support status (0 is supported); the remaining bytes are reserved.
+ * - Version 4: version 3, then a second `u8 length` (1 to 255) and that many reserved bytes.
  *
  * Each identifier record is a `u8 kind` and a 32 byte hash, in ascending kind order. Versions 1 and
  * 2 count as supported.
  */
 export function parseIdentifierEnvelope(body: Buffer): IdentifierEnvelope {
-  if (body.length < 3 || body[0] < 1 || body[0] > 3) invalidProof()
+  if (body.length < 3 || body[0] < 1 || body[0] > 4) invalidProof()
   const format = body[0]
   const headerLength = format === 1 ? 3 : 4
   if (body.length < headerLength) invalidProof()
@@ -86,10 +87,13 @@ export function parseIdentifierEnvelope(body: Buffer): IdentifierEnvelope {
   const identifiersEnd = headerLength + count * IDENTIFIER_RECORD_BYTES
 
   let machineSupported = true
-  if (format === 3) {
-    if (body.length <= identifiersEnd) invalidProof()
-    const reportLength = body[identifiersEnd]
-    if (reportLength < 1 || body.length !== identifiersEnd + 1 + reportLength) invalidProof()
+  if (format >= 3) {
+    let end = identifiersEnd
+    for (let reports = format - 2; reports > 0; reports -= 1) {
+      if (body.length <= end || body[end] < 1) invalidProof()
+      end += 1 + body[end]
+    }
+    if (body.length !== end) invalidProof()
     machineSupported = body[identifiersEnd + 1] === 0
   } else if (body.length !== identifiersEnd) {
     invalidProof()

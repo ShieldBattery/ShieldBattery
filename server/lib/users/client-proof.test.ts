@@ -6,7 +6,12 @@ import { TestClientKey } from './testing/client-proofs'
 const invalid = expect.objectContaining({ status: 400, message: 'Invalid client request' })
 const ALL_KINDS = [1, 2, 3, 4, 5, 6, 8, 9]
 
-function envelope(format: 1 | 2 | 3, kinds: readonly number[], report?: Buffer): Buffer {
+function envelope(
+  format: 1 | 2 | 3 | 4,
+  kinds: readonly number[],
+  report?: Buffer,
+  second?: Buffer,
+): Buffer {
   const mask = kinds.reduce((value, kind) => value | (1 << (kind - 1)), 0)
   const header =
     format === 1
@@ -16,6 +21,7 @@ function envelope(format: 1 | 2 | 3, kinds: readonly number[], report?: Buffer):
     header,
     ...kinds.map(kind => Buffer.concat([Buffer.from([kind]), Buffer.alloc(32, kind)])),
     ...(report ? [Buffer.from([report.length]), report] : []),
+    ...(second ? [Buffer.from([second.length]), second] : []),
   ])
 }
 
@@ -108,13 +114,57 @@ describe('parseIdentifierEnvelope', () => {
     expect(() => parseIdentifierEnvelope(tooMany)).toThrow(invalid)
   })
 
+  test.each([
+    [1, 1],
+    [255, 255],
+    [124, 1],
+  ])('version 4 accepts reports of %i and %i bytes', (first, second) => {
+    const body = envelope(4, ALL_KINDS, Buffer.alloc(first), randomBytes(second))
+    expect(parseIdentifierEnvelope(body)).toEqual({
+      identifiers: identifiersFor(ALL_KINDS),
+      machineSupported: true,
+    })
+  })
+
+  test('version 4 reads the support status from the first report', () => {
+    expect(
+      parseIdentifierEnvelope(envelope(4, [1, 2], Buffer.from([1]), Buffer.alloc(8)))
+        .machineSupported,
+    ).toBe(false)
+    expect(
+      parseIdentifierEnvelope(envelope(4, [1, 2], Buffer.from([0]), Buffer.alloc(8, 0xff)))
+        .machineSupported,
+    ).toBe(true)
+  })
+
+  test('version 4 rejects a missing or empty second report', () => {
+    expect(() => parseIdentifierEnvelope(envelope(4, [1], Buffer.alloc(3)))).toThrow(invalid)
+    expect(() =>
+      parseIdentifierEnvelope(envelope(4, [1], Buffer.alloc(3), Buffer.alloc(0))),
+    ).toThrow(invalid)
+  })
+
+  test('version 4 rejects truncated envelopes and trailing bytes', () => {
+    const body = envelope(4, [1, 8, 9], Buffer.alloc(255), Buffer.alloc(203))
+    for (let end = 0; end < body.length; end += 1) {
+      expect(() => parseIdentifierEnvelope(body.subarray(0, end))).toThrow(invalid)
+    }
+    expect(() => parseIdentifierEnvelope(Buffer.concat([body, Buffer.from([0])]))).toThrow(invalid)
+  })
+
+  test('version 3 rejects a second report', () => {
+    expect(() =>
+      parseIdentifierEnvelope(envelope(3, [1], Buffer.alloc(3), Buffer.alloc(3))),
+    ).toThrow(invalid)
+  })
+
   test('versions 1 and 2 reject a trailing report', () => {
     for (const format of [1, 2] as const) {
       expect(() => parseIdentifierEnvelope(envelope(format, [1], Buffer.alloc(1)))).toThrow(invalid)
     }
   })
 
-  test.each([0, 4, 255])('rejects version %i', format => {
+  test.each([0, 5, 255])('rejects version %i', format => {
     const body = envelope(3, [1], Buffer.alloc(1))
     body[0] = format
     expect(() => parseIdentifierEnvelope(body)).toThrow(invalid)
@@ -135,14 +185,14 @@ describe('verifyClientProof', () => {
     )
   }
 
-  test('accepts the largest version 3 envelope', () => {
-    const body = envelope(3, ALL_KINDS, Buffer.alloc(255))
-    expect(body.length).toBe(524)
+  test('accepts the largest version 4 envelope', () => {
+    const body = envelope(4, ALL_KINDS, Buffer.alloc(255), Buffer.alloc(255))
+    expect(body.length).toBe(780)
     expect(body.toString('base64')).toHaveLength(MAX_ENCODED_BODY_LENGTH)
     expect(verify(body)).toEqual(body)
   })
 
-  test('rejects bodies larger than the largest version 3 envelope', () => {
-    expect(() => verify(Buffer.alloc(525))).toThrow(invalid)
+  test('rejects bodies larger than the largest version 4 envelope', () => {
+    expect(() => verify(Buffer.alloc(781))).toThrow(invalid)
   })
 })

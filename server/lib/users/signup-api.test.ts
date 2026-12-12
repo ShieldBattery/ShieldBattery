@@ -179,7 +179,7 @@ test('accepts a full native identifier envelope through request validation', asy
 })
 
 test('rejects proof bodies longer than any identifier envelope', async () => {
-  ctx.request.body.proof.body = Buffer.alloc(526).toString('base64')
+  ctx.request.body.proof.body = Buffer.alloc(781).toString('base64')
   await expect(api.createUser(ctx)).rejects.toMatchObject({ status: 400 })
   expect(service.verify).not.toHaveBeenCalled()
 })
