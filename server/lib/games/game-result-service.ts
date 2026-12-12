@@ -22,6 +22,7 @@ import {
   ALL_GAME_CLIENT_END_CAUSES,
   ALL_GAME_CLIENT_LOSE_TYPES,
   ALL_GAME_CLIENT_RESULTS,
+  GamePlayerStats,
   GameResultErrorCode,
   RawGameResultsReport,
   ReconciledPlayerResult,
@@ -91,8 +92,10 @@ import {
   areAllHumansAccountedFor,
   getCurrentReportedResults,
   getDepartureTimesForGame,
+  getGamePlayerStats,
   getMaxReportedAtForGame,
   getUserGameRecord,
+  setGamePlayerStats,
   setReportedResults,
   setUserLobbyViolationResult,
   setUserReconciledResult,
@@ -114,6 +117,7 @@ import { ClientSocketsManager } from '../websockets/socket-groups'
 import { TypedPublisher } from '../websockets/typed-publisher'
 import { GameLifecycleEvents } from './game-lifecycle-events'
 import { getGameRecord } from './game-models'
+import { selectPlayerStats } from './player-stats'
 import { computeCorroboratedVictors, deriveResultSubmission } from './raw-results'
 
 export class GameResultServiceError extends CodedError<GameResultErrorCode> {}
@@ -236,6 +240,10 @@ function validateMatchmakingResolution(
  * uncorroborated quit-victory in someone else's capture can be stripped while a genuine
  * winner-who-quit's victory is preserved.
  *
+ * A diverged reporter's report gives no APM, not even its reporter's own: nothing from a diverged
+ * client's report is stored for display, so the APM a game's results record for that player stays
+ * in step with the stats stored for them (see `selectPlayerStats`).
+ *
  * Throws on a digested report. Those are only stored for games that reconciled before clients sent
  * raw reports, and a reconciled game never reconciles again, so one turning up here means the game's
  * stored state is inconsistent.
@@ -243,6 +251,7 @@ function validateMatchmakingResolution(
 function digestStoredReports(
   config: GameConfig,
   storedResults: ReadonlyArray<StoredResultReport | null>,
+  divergedReporters: ReadonlySet<SbUserId>,
 ): Array<ResultSubmission | null> {
   const rawReports = storedResults.map(stored => {
     if (stored?.kind === 'legacy') {
@@ -253,11 +262,22 @@ function digestStoredReports(
 
   const isUms = config.gameType === GameType.UseMapSettings
   const corroboratedVictors = computeCorroboratedVictors(rawReports)
-  return rawReports.map(stored =>
-    stored
-      ? deriveResultSubmission(stored.raw, stored.reporter, { isUms, corroboratedVictors })
-      : null,
-  )
+  return rawReports.map(stored => {
+    if (!stored) {
+      return null
+    }
+    const submission = deriveResultSubmission(stored.raw, stored.reporter, {
+      isUms,
+      corroboratedVictors,
+    })
+    if (!divergedReporters.has(stored.reporter)) {
+      return submission
+    }
+    return {
+      ...submission,
+      playerResults: submission.playerResults.map(([id, result]) => [id, { ...result, apm: 0 }]),
+    }
+  })
 }
 
 /**
@@ -355,51 +375,76 @@ export function isResultsExempt(config: GameConfig): boolean {
   return config.resultsExempt ?? false
 }
 
+/** The fields of a player's row that every report version has. */
+const RAW_PLAYER_FIELDS = {
+  userId: joiUserId().allow(null).required(),
+  bwPlayerId: Joi.number().integer().min(0).max(7).required(),
+  // Players and observers share the 12-slot storm id space, so a *player* can hold any storm id
+  // when observers sort ahead of them in the roster
+  stormId: Joi.number().integer().min(0).max(11).allow(null).required(),
+  race: Joi.string().valid('p', 't', 'z').required(),
+  victoryState: Joi.valid(...ALL_GAME_CLIENT_RESULTS).required(),
+  alliances: Joi.array()
+    .length(8)
+    .items(Joi.valid(...ALL_GAME_CLIENT_ALLIANCE_STATES))
+    .required(),
+}
+
+/** The most a stat can be: game clients send each one as an unsigned 32-bit number. */
+const MAX_PLAYER_STAT = 0xffff_ffff
+
+const PLAYER_STAT = Joi.number().integer().min(0).max(MAX_PLAYER_STAT).required()
+
+/** A player's numbers from the game, which a version 3 report adds to each player's row. */
+const RAW_PLAYER_STATS_FIELDS = {
+  unitsProduced: PLAYER_STAT,
+  unitsKilled: PLAYER_STAT,
+  unitsLost: PLAYER_STAT,
+  mineralsGathered: PLAYER_STAT,
+  gasGathered: PLAYER_STAT,
+  workerKills: PLAYER_STAT,
+  workerLosses: PLAYER_STAT,
+  apm: Joi.number().integer().min(0).max(MAX_PLAYER_STAT).allow(null).required(),
+}
+
+function rawReportSchema(version: 2 | 3, playerSchema: Joi.ObjectSchema) {
+  return Joi.object({
+    version: Joi.valid(version).required(),
+    userId: joiUserId().required(),
+    resultCode: Joi.string().required(),
+    time: Joi.number().min(0).required(),
+    players: Joi.array().items(playerSchema).max(8).required(),
+    netPlayers: Joi.array()
+      .items(
+        Joi.object({
+          stormId: Joi.number().integer().min(0).max(11).required(),
+          wasDropped: Joi.boolean().required(),
+          hasQuit: Joi.boolean().required(),
+        }),
+      )
+      // One row per storm id in the session — 8 players + 4 observers
+      .max(12)
+      .required(),
+    localPlayerLoseType: Joi.string()
+      .valid(...ALL_GAME_CLIENT_LOSE_TYPES)
+      .allow(null)
+      .required(),
+    endCause: Joi.string().valid(...ALL_GAME_CLIENT_END_CAUSES),
+  })
+}
+
 /**
  * Validates a game result submission body: undigested BW evidence the server derives verdicts from.
  * Used by the netcode-v2 webhook, which decodes a relay-forwarded report and validates it against
- * this schema before treating it as a submission.
+ * this schema before treating it as a submission. Each report version has its own exact shape, so
+ * a version 2 report carrying stats and a version 3 report missing them are both refused.
  */
-export const SUBMIT_GAME_RESULTS_REQUEST_SCHEMA = Joi.object<RawGameResultsReport>({
-  version: Joi.valid(2).required(),
-  userId: joiUserId().required(),
-  resultCode: Joi.string().required(),
-  time: Joi.number().min(0).required(),
-  players: Joi.array()
-    .items(
-      Joi.object({
-        userId: joiUserId().allow(null).required(),
-        bwPlayerId: Joi.number().integer().min(0).max(7).required(),
-        // Players and observers share the 12-slot storm id space, so a *player* can hold any
-        // storm id when observers sort ahead of them in the roster
-        stormId: Joi.number().integer().min(0).max(11).allow(null).required(),
-        race: Joi.string().valid('p', 't', 'z').required(),
-        victoryState: Joi.valid(...ALL_GAME_CLIENT_RESULTS).required(),
-        alliances: Joi.array()
-          .length(8)
-          .items(Joi.valid(...ALL_GAME_CLIENT_ALLIANCE_STATES))
-          .required(),
-      }),
-    )
-    .max(8)
-    .required(),
-  netPlayers: Joi.array()
-    .items(
-      Joi.object({
-        stormId: Joi.number().integer().min(0).max(11).required(),
-        wasDropped: Joi.boolean().required(),
-        hasQuit: Joi.boolean().required(),
-      }),
-    )
-    // One row per storm id in the session — 8 players + 4 observers
-    .max(12)
-    .required(),
-  localPlayerLoseType: Joi.string()
-    .valid(...ALL_GAME_CLIENT_LOSE_TYPES)
-    .allow(null)
-    .required(),
-  endCause: Joi.string().valid(...ALL_GAME_CLIENT_END_CAUSES),
-}).required()
+export const SUBMIT_GAME_RESULTS_REQUEST_SCHEMA = Joi.alternatives()
+  .conditional(Joi.object({ version: Joi.valid(3).required() }).unknown(), {
+    then: rawReportSchema(3, Joi.object({ ...RAW_PLAYER_FIELDS, ...RAW_PLAYER_STATS_FIELDS })),
+    otherwise: rawReportSchema(2, Joi.object(RAW_PLAYER_FIELDS)),
+  })
+  .required()
 
 /**
  * Whether every required (non-diverged) human has actually submitted a result report, checked by
@@ -755,6 +800,20 @@ export default class GameResultService {
     return await getMatchmakingRatingChangesForGame(gameRecord.id)
   }
 
+  /**
+   * Each player's numbers from the game, or `undefined` while the game's results aren't set (other
+   * players' numbers are only shown once the game is over for everyone).
+   */
+  async retrievePlayerStats(
+    gameRecord: Readonly<GameRecord>,
+  ): Promise<Array<[SbUserId, GamePlayerStats]> | undefined> {
+    if (!gameRecord.results) {
+      return undefined
+    }
+
+    return await getGamePlayerStats(gameRecord.id)
+  }
+
   async retrieveLeagueUserChanges(gameRecord: Readonly<GameRecord>): Promise<LeagueUserChange[]> {
     if (gameRecord.config.gameSource !== GameSource.Matchmaking || !gameRecord.results) {
       return []
@@ -782,11 +841,15 @@ export default class GameResultService {
       async () => {
         const game = await this.retrieveGame(gameId)
         if (game) {
-          const mmrChanges = await this.retrieveMatchmakingRatingChanges(game)
+          const [mmrChanges, playerStats] = await Promise.all([
+            this.retrieveMatchmakingRatingChanges(game),
+            this.retrievePlayerStats(game),
+          ])
           return {
             type: 'update',
             game: toGameRecordJson(game),
             mmrChanges: mmrChanges.map(m => toPublicMatchmakingRatingChangeJson(m)),
+            playerStats,
           }
         } else {
           return undefined
@@ -863,14 +926,24 @@ export default class GameResultService {
       }
     }
 
-    const reportedResults: StoredRawGameResults = {
-      version: 2,
-      time: report.time,
-      players: report.players,
-      netPlayers: report.netPlayers,
-      localPlayerLoseType: report.localPlayerLoseType,
-      endCause: report.endCause,
-    }
+    const reportedResults: StoredRawGameResults =
+      report.version === 3
+        ? {
+            version: 3,
+            time: report.time,
+            players: report.players,
+            netPlayers: report.netPlayers,
+            localPlayerLoseType: report.localPlayerLoseType,
+            endCause: report.endCause,
+          }
+        : {
+            version: 2,
+            time: report.time,
+            players: report.players,
+            netPlayers: report.netPlayers,
+            localPlayerLoseType: report.localPlayerLoseType,
+            endCause: report.endCause,
+          }
 
     const recorded = await setReportedResults({
       userId,
@@ -1048,7 +1121,6 @@ export default class GameResultService {
 
     const gameId = gameRecord.id
     const storedResults = await getCurrentReportedResults(gameId)
-    const currentResults = digestStoredReports(gameRecord.config, storedResults)
     const humans = gameRecord.config.teams.flatMap(t => t.filter(p => !p.isComputer).map(p => p.id))
     const desyncEvents = await getDesyncEventsForGame(gameId)
 
@@ -1061,6 +1133,7 @@ export default class GameResultService {
       desyncEvents.flatMap(e => e.divergedUserIds).filter(id => humanSet.has(id)),
     )
     const hasNoMajorityEvent = desyncEvents.some(e => e.noMajority)
+    const currentResults = digestStoredReports(gameRecord.config, storedResults, divergedUnion)
 
     // Every human who submitted *any* report, keyed by identity (not count) — a diverged player's
     // report is discarded later by the desync policy, so counting it here would let it satisfy the
@@ -1105,6 +1178,13 @@ export default class GameResultService {
       ),
     })
     let reconciled = policyReconciled
+    // A diverged client simulated a game that didn't happen, whatever the policy made of its
+    // verdicts, so none of its numbers are kept.
+    const playerStats = selectPlayerStats({
+      humans,
+      reports: storedResults,
+      excludedReporters: divergedUnion,
+    })
 
     if (outcome.kind === 'lobby-disputed') {
       logger.info(`game ${gameId} had ${outcome.eventCount} relay desync event(s); forcing dispute`)
@@ -1199,6 +1279,7 @@ export default class GameResultService {
         await getReplayViolationUserIds(client, gameId),
       )
       await setReconciledResult(client, gameId, protectedResults, assignedMatchup)
+      await setGamePlayerStats(client, gameId, playerStats)
 
       const effects = await this.applyReconciledResultEffects(
         client,
@@ -1767,10 +1848,11 @@ export default class GameResultService {
    */
   private async publishReconciledGame(gameId: string): Promise<void> {
     const game = await this.retrieveGame(gameId)
-    const [mmrChanges, leagueUserChanges, season] = await Promise.all([
+    const [mmrChanges, leagueUserChanges, season, playerStats] = await Promise.all([
       this.retrieveMatchmakingRatingChanges(game),
       this.retrieveLeagueUserChanges(game),
       this.matchmakingSeasonsService.getSeasonForDate(game.startTime).then(([s]) => s),
+      this.retrievePlayerStats(game),
     ])
 
     let leagues: League[] = []
@@ -1784,6 +1866,7 @@ export default class GameResultService {
       type: 'update',
       game: gameJson,
       mmrChanges: mmrChanges.map(m => toPublicMatchmakingRatingChangeJson(m)),
+      playerStats,
     })
 
     if (mmrChanges.length) {

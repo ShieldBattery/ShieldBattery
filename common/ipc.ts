@@ -15,7 +15,7 @@ import { GameDebugInputEvent, GameDebugScreenshot, GameDebugState } from './game
 import { GameLaunchConfig } from './games/game-launch-config'
 import { GraphicsDeviceLostInfo, ReportedGameStatus } from './games/game-status'
 import { NetcodeV2ServerSetup } from './games/netcode-v2'
-import { GameClientPlayerResult } from './games/results'
+import { LocalGamePlayerResult } from './games/results'
 import { SbLobbyId } from './lobbies/sb-lobby-id'
 import {
   LocalMapFolder,
@@ -522,7 +522,7 @@ interface IpcMainSendables {
   activeGameReplaySaved: (gameId: string, replayPath: string) => void
   activeGameResult: (data: {
     gameId: string
-    result: Record<string, GameClientPlayerResult>
+    result: Record<string, LocalGamePlayerResult>
     time: number
   }) => void
   /**
