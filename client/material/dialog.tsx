@@ -166,6 +166,19 @@ const Actions = styled.div<{ $showDivider?: boolean }>`
   }
 `
 
+/**
+ * Lays out a dialog's buttons when it has more than one filled or outlined button: 8px apart, and
+ * inset from the dialog's edge by the same 24px as its content. Wrap the buttons in one of these
+ * as the dialog's only `buttons` entry.
+ */
+export const DialogButtonRow = styled.div`
+  padding: 8px 20px 12px 0;
+
+  display: flex;
+  align-items: center;
+  gap: 8px;
+`
+
 const TabsContainer = styled.div<{ $showDivider?: boolean }>`
   position: relative;
   padding: 0 24px 8px;

@@ -1079,10 +1079,6 @@
       "restartNow": "지금 재시작"
     }
   },
-  "comingSoon": {
-    "headline": "이 기능은 곧 제공됩니다!",
-    "subtitle": "ShieldBattery의 개발 자금 지원하기"
-  },
   "common": {
     "actions": {
       "accept": "수락",
@@ -1320,14 +1316,11 @@
     "buttonDownloadReplay": "리플레이 다운로드",
     "buttonOpenInApp": "ShieldBattery에서 열기",
     "buttonRefundPoints": "점수 복구",
-    "buttonReplaySaved": "라이브러리에 있음",
     "buttonReport": "신고",
     "buttonRequestReview": "검토 요청",
     "buttonResolveResults": "결과 확정",
     "buttonSaveReplay": "리플레이 저장",
-    "buttonSaveReplayLoading": "저장 중…",
     "buttonWatchReplay": "리플레이 보기",
-    "buttonWatchReplayFrom": "{{time}}부터 보기",
     "buttonWatchReplayLoading": "로딩 중…",
     "chatTranscript": {
       "appOnly": "채팅 기록은 ShieldBattery 앱에서만 볼 수 있습니다.",
@@ -1417,15 +1410,16 @@
     "disputeNoticeReviewDismissed": "관리자가 이 게임을 검토했으며 결과를 그대로 유지했습니다.",
     "disputeNoticeReviewPending": "관리자에게 이 게임의 검토를 요청했습니다.",
     "errorLoading": "이 게임을 불러오는 중 문제가 발생했습니다.",
+    "eyebrowCustomGame": "사용자 게임 · {{gameType}}",
     "headlineCanceled": "게임 취소됨",
     "headlineDefault": "결과",
     "headlineDefeat": "패배!",
     "headlineDraw": "무승부!",
     "headlineInProgress": "진행 중…",
     "headlineVictory": "승리!",
-    "infoDate": "날짜",
-    "infoDuration": "기간",
-    "infoGameType": "유형",
+    "menuDownloadFile": "파일 다운로드",
+    "menuSaveReplay": "리플레이 저장…",
+    "noReplays": "이 게임에는 업로드된 리플레이가 없습니다.",
     "notFound": "게임을 찾을 수 없습니다.",
     "refundPoints": {
       "errorAlreadyRefunded": "이 게임의 점수는 이미 복구되었습니다.",
@@ -1461,7 +1455,9 @@
     "saveReplayAddedToBookmarks": "북마크에 추가했습니다",
     "saveReplayAddedToPlaylist": "{{name}}에 추가했습니다",
     "saveReplayAlreadySaved": "이 게임의 리플레이는 이미 라이브러리에 있습니다",
+    "saveReplayDialogTitle": "리플레이 저장",
     "saveReplayError": "리플레이를 저장하는 중 문제가 발생했습니다",
+    "saveReplayLoadError": "리플레이 라이브러리를 읽을 수 없습니다",
     "saveReplayMenuBookmarks": "북마크",
     "saveReplayMenuLibrary": "라이브러리",
     "saveReplaySavedToBookmarks": "북마크에 저장했습니다",
@@ -1469,10 +1465,11 @@
     "saveReplaySuccess": "리플레이를 라이브러리에 저장했습니다",
     "saveReplayUndoError": "실행 취소 중 문제가 발생했습니다",
     "saveReplayUndoneBookmarks": "북마크에서 제거했습니다",
+    "saveReplayUndoneChanges": "변경 사항을 되돌렸습니다",
     "saveReplayUndoneLibrary": "리플레이를 라이브러리에서 제거했습니다",
     "saveReplayUndonePlaylist": "{{name}}에서 제거했습니다",
+    "saveReplayUpdated": "리플레이를 업데이트했습니다",
     "statusDisputed": "결과 불일치",
-    "statusFinal": "마지막",
     "statusLive": "라이브",
     "statusManuallyResolved": "수동 확정됨",
     "statusReviewRequested": "검토 요청됨",
@@ -1482,9 +1479,10 @@
       "pointsBonus": "보너스",
       "rp": "RP"
     },
-    "tabBuildOrders": "빌드 오더",
-    "tabStats": "스탯",
-    "tabSummary": "요약"
+    "viewCount_other": "{{count}}회 조회",
+    "watchFromDialogStartAt": "{{time}}부터 시작",
+    "watchFromDialogTitle": "리플레이 보기",
+    "watchFromDialogWatch": "리플레이 보기"
   },
   "gameplayActivity": {
     "lobby": {

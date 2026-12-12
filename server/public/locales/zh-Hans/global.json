@@ -1079,10 +1079,6 @@
       "restartNow": "立即重启"
     }
   },
-  "comingSoon": {
-    "headline": "此功能将在不久后推出！",
-    "subtitle": "赞助ShieldBattery开发组"
-  },
   "common": {
     "actions": {
       "accept": "接受",
@@ -1320,14 +1316,11 @@
     "buttonDownloadReplay": "下载录像",
     "buttonOpenInApp": "在 ShieldBattery 中打开",
     "buttonRefundPoints": "返还积分",
-    "buttonReplaySaved": "已在录像库",
     "buttonReport": "举报",
     "buttonRequestReview": "请求复核",
     "buttonResolveResults": "判定结果",
     "buttonSaveReplay": "保存录像",
-    "buttonSaveReplayLoading": "保存中…",
     "buttonWatchReplay": "观看录像",
-    "buttonWatchReplayFrom": "从 {{time}} 开始观看",
     "buttonWatchReplayLoading": "加载中…",
     "chatTranscript": {
       "appOnly": "聊天记录只能在 ShieldBattery 客户端中查看。",
@@ -1417,15 +1410,16 @@
     "disputeNoticeReviewDismissed": "管理员已复核此游戏，并维持原有结果。",
     "disputeNoticeReviewPending": "已请管理员复核此游戏。",
     "errorLoading": "加载该游戏时遇到了问题。",
+    "eyebrowCustomGame": "自定义游戏 · {{gameType}}",
     "headlineCanceled": "游戏已取消",
     "headlineDefault": "结果",
     "headlineDefeat": "战败！",
     "headlineDraw": "平局！",
     "headlineInProgress": "进行中……",
     "headlineVictory": "胜利！",
-    "infoDate": "日期",
-    "infoDuration": "时长",
-    "infoGameType": "游戏类型",
+    "menuDownloadFile": "下载文件",
+    "menuSaveReplay": "保存录像…",
+    "noReplays": "此游戏没有上传录像。",
     "notFound": "未找到该游戏。",
     "refundPoints": {
       "errorAlreadyRefunded": "该游戏的积分已经返还过了。",
@@ -1461,7 +1455,9 @@
     "saveReplayAddedToBookmarks": "已添加到书签",
     "saveReplayAddedToPlaylist": "已添加到“{{name}}”",
     "saveReplayAlreadySaved": "该游戏的录像已在您的录像库中",
+    "saveReplayDialogTitle": "保存录像",
     "saveReplayError": "保存录像时出现问题",
+    "saveReplayLoadError": "无法读取您的录像库",
     "saveReplayMenuBookmarks": "书签",
     "saveReplayMenuLibrary": "录像库",
     "saveReplaySavedToBookmarks": "已保存到书签",
@@ -1469,10 +1465,11 @@
     "saveReplaySuccess": "录像已保存到您的录像库",
     "saveReplayUndoError": "撤销时出现问题",
     "saveReplayUndoneBookmarks": "已从书签中移除",
+    "saveReplayUndoneChanges": "已撤销更改",
     "saveReplayUndoneLibrary": "录像已从您的录像库中移除",
     "saveReplayUndonePlaylist": "已从“{{name}}”中移除",
+    "saveReplayUpdated": "录像已更新",
     "statusDisputed": "有争议",
-    "statusFinal": "最终",
     "statusLive": "直播中",
     "statusManuallyResolved": "已手动判定",
     "statusReviewRequested": "已请求复核",
@@ -1482,9 +1479,10 @@
       "pointsBonus": "奖励分",
       "rp": "RP"
     },
-    "tabBuildOrders": "开局建造顺序",
-    "tabStats": "统计数据",
-    "tabSummary": "概要"
+    "viewCount_other": "{{count}} 次观看",
+    "watchFromDialogStartAt": "从 {{time}} 开始",
+    "watchFromDialogTitle": "观看录像",
+    "watchFromDialogWatch": "观看录像"
   },
   "gameplayActivity": {
     "lobby": {

@@ -1092,10 +1092,6 @@
       "restartNow": "Restart now"
     }
   },
-  "comingSoon": {
-    "headline": "This feature is coming soon!",
-    "subtitle": "Help fund ShieldBattery's development"
-  },
   "common": {
     "actions": {
       "accept": "Accept",
@@ -1335,14 +1331,11 @@
     "buttonDownloadReplay": "Download replay",
     "buttonOpenInApp": "Open in ShieldBattery",
     "buttonRefundPoints": "Refund points",
-    "buttonReplaySaved": "In library",
     "buttonReport": "Report",
     "buttonRequestReview": "Request review",
     "buttonResolveResults": "Resolve results",
     "buttonSaveReplay": "Save replay",
-    "buttonSaveReplayLoading": "Saving…",
     "buttonWatchReplay": "Watch replay",
-    "buttonWatchReplayFrom": "Watch from {{time}}",
     "buttonWatchReplayLoading": "Loading…",
     "chatTranscript": {
       "appOnly": "The chat transcript is only available in the ShieldBattery app.",
@@ -1432,15 +1425,16 @@
     "disputeNoticeReviewDismissed": "An admin reviewed this game and left its results as they were.",
     "disputeNoticeReviewPending": "An admin has been asked to review this game.",
     "errorLoading": "There was a problem loading this game.",
+    "eyebrowCustomGame": "Custom game · {{gameType}}",
     "headlineCanceled": "Game canceled",
     "headlineDefault": "Results",
     "headlineDefeat": "Defeat!",
     "headlineDraw": "Draw!",
     "headlineInProgress": "In progress…",
     "headlineVictory": "Victory!",
-    "infoDate": "Date",
-    "infoDuration": "Duration",
-    "infoGameType": "Type",
+    "menuDownloadFile": "Download file",
+    "menuSaveReplay": "Save replay…",
+    "noReplays": "No replays were uploaded for this game.",
     "notFound": "This game could not be found.",
     "refundPoints": {
       "errorAlreadyRefunded": "This game's points have already been refunded.",
@@ -1477,7 +1471,9 @@
     "saveReplayAddedToBookmarks": "Added to your bookmarks",
     "saveReplayAddedToPlaylist": "Added to {{name}}",
     "saveReplayAlreadySaved": "This game's replay is already in your library",
+    "saveReplayDialogTitle": "Save replay",
     "saveReplayError": "There was a problem saving the replay",
+    "saveReplayLoadError": "Couldn't read your replay library",
     "saveReplayMenuBookmarks": "Bookmarks",
     "saveReplayMenuLibrary": "Library",
     "saveReplaySavedToBookmarks": "Saved to your bookmarks",
@@ -1485,10 +1481,11 @@
     "saveReplaySuccess": "Replay saved to your library",
     "saveReplayUndoError": "There was a problem undoing that",
     "saveReplayUndoneBookmarks": "Removed from your bookmarks",
+    "saveReplayUndoneChanges": "Changes undone",
     "saveReplayUndoneLibrary": "Replay removed from your library",
     "saveReplayUndonePlaylist": "Removed from {{name}}",
+    "saveReplayUpdated": "Replay updated",
     "statusDisputed": "Disputed",
-    "statusFinal": "Final",
     "statusLive": "Live",
     "statusManuallyResolved": "Manually resolved",
     "statusReviewRequested": "Review requested",
@@ -1498,9 +1495,11 @@
       "pointsBonus": "Bonus",
       "rp": "RP"
     },
-    "tabBuildOrders": "Build orders",
-    "tabStats": "Stats",
-    "tabSummary": "Summary"
+    "viewCount_one": "{{count}} view",
+    "viewCount_other": "{{count}} views",
+    "watchFromDialogStartAt": "Start at {{time}}",
+    "watchFromDialogTitle": "Watch replay",
+    "watchFromDialogWatch": "Watch replay"
   },
   "gameplayActivity": {
     "lobby": {
