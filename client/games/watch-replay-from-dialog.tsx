@@ -32,7 +32,7 @@ export function WatchReplayFromDialog({
     <DialogButtonRow key='buttons'>
       <OutlinedButton label={t('common.actions.cancel', 'Cancel')} onClick={onCancel} />
       <FilledButton
-        label={t('gameDetails.watchFromDialogWatch', 'Watch replay')}
+        label={t('gameDetails.buttonWatchReplay', 'Watch replay')}
         onClick={() => {
           close()
           onWatch(startAtTime ? timestampSeconds : undefined)

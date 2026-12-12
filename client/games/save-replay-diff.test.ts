@@ -4,6 +4,7 @@ import {
   hasSaveReplayChanges,
   invertSaveReplayDiff,
   SaveReplayPlacement,
+  startingSaveReplayPlacement,
 } from './save-replay-diff'
 
 function placement(
@@ -118,5 +119,29 @@ describe('client/games/save-replay-diff/invertSaveReplayDiff', () => {
   test('an empty diff stays empty', () => {
     const diff = diffSaveReplayPlacement(placement(true), placement(true))
     expect(hasSaveReplayChanges(invertSaveReplayDiff(diff))).toBe(false)
+  })
+})
+
+describe('client/games/save-replay-diff/startingSaveReplayPlacement', () => {
+  test('checks Library for a replay that is not in the library, so it can be saved at once', () => {
+    const initial = placement(false)
+    const start = startingSaveReplayPlacement(initial)
+    expect(start).toEqual(placement(true))
+    expect(diffSaveReplayPlacement(initial, start).saveToLibrary).toBe(true)
+  })
+
+  test('starts a replay that is in the library where it is, with nothing to save', () => {
+    const initial = placement(true, true, [4])
+    const start = startingSaveReplayPlacement(initial)
+    expect(start).toEqual(initial)
+    expect(hasSaveReplayChanges(diffSaveReplayPlacement(initial, start))).toBe(false)
+  })
+
+  test('unchecking Library again leaves nothing to save', () => {
+    const initial = placement(false)
+    const start = startingSaveReplayPlacement(initial)
+    expect(
+      hasSaveReplayChanges(diffSaveReplayPlacement(initial, { ...start, inLibrary: false })),
+    ).toBe(false)
   })
 })

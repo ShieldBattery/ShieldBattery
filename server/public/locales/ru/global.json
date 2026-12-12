@@ -1532,8 +1532,7 @@
     "viewCount_many": "{{count}} просмотров",
     "viewCount_other": "{{count}} просмотра",
     "watchFromDialogStartAt": "Начать с {{time}}",
-    "watchFromDialogTitle": "Смотреть реплей",
-    "watchFromDialogWatch": "Смотреть реплей"
+    "watchFromDialogTitle": "Смотреть реплей"
   },
   "gameplayActivity": {
     "lobby": {

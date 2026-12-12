@@ -30,6 +30,7 @@ import {
   invertSaveReplayDiff,
   SaveReplayDiff,
   SaveReplayPlacement,
+  startingSaveReplayPlacement,
 } from './save-replay-diff'
 import { getSaveReplayMessage, getUndoneMessage, showSaveReplaySnackbar } from './save-replay-menu'
 
@@ -235,7 +236,7 @@ export function SaveReplayDialog({ replayInfo, onCancel, close }: SaveReplayDial
   const applyLoaded = (result: LoadedPlacement) => {
     setLoaded(result)
     setPlaylists(result.playlists)
-    setNext(result.initial)
+    setNext(startingSaveReplayPlacement(result.initial))
   }
 
   useEffect(() => {

@@ -1515,8 +1515,7 @@
     "viewCount_many": "{{count}} de visualizaciones",
     "viewCount_other": "{{count}} visualizaciones",
     "watchFromDialogStartAt": "Empezar en {{time}}",
-    "watchFromDialogTitle": "Ver replay",
-    "watchFromDialogWatch": "Ver replay"
+    "watchFromDialogTitle": "Ver replay"
   },
   "gameplayActivity": {
     "lobby": {

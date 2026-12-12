@@ -33,6 +33,7 @@ import {
   NetcodeV2RehomeRequest,
   NetcodeV2RehomeResponse,
 } from '../../../common/games/netcode-v2'
+import { canUserAccessReplay } from '../../../common/games/replay-access'
 import {
   GameResultErrorCode,
   isRawStoredGameResults,
@@ -59,7 +60,6 @@ import { insertGameRollbackStats } from '../models/game-rollback-stats'
 import { getGameReportedResults, getUserGameRecord } from '../models/games-users'
 import { NetcodeV2Service } from '../netcode-v2/netcode-v2-service'
 import { checkAllPermissions } from '../permissions/check-permissions'
-import { canUserAccessReplay } from '../replays/replay-access'
 import { generateReplayFilename } from '../replays/replay-filenames'
 import { getAllReplaysForGame, getBestReplayForGame } from '../replays/replay-models'
 import { ReplayService } from '../replays/replay-service'

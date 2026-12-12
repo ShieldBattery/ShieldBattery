@@ -7,7 +7,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'r
 import { Trans, useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
-import { useSearch } from 'wouter/use-browser-location'
+import { useHistoryState, useSearch } from 'wouter/use-browser-location'
 import { assertUnreachable } from '../../common/assert-unreachable'
 import { getErrorStack } from '../../common/errors'
 import { GameConfigPlayer, GameSource } from '../../common/games/configuration'
@@ -97,8 +97,13 @@ import { CommendIcon } from './commend-icon'
 import { getDisputeNotice, requestGameReviewWithFeedback } from './game-disputes'
 import { commendBlockedText, GameFeedbackState, useGameRecordFeedback } from './game-feedback'
 import { GameFeedbackMenuProvider } from './game-feedback-menu'
+import {
+  linkedTimeOfferKey,
+  wasLinkedTimeOffered,
+  withLinkedTimeOffered,
+} from './linked-time-offer'
 import { PunishForGameMenuProvider } from './punish-for-game-menu'
-import { isReplayOpenToViewer } from './replay-access'
+import { isReplayKnownMissing } from './replay-absence'
 import { ResultsActionBar, ResultsActionBarProps } from './results-action-bar'
 import { GameResultsBanner, HeadlineTone } from './results-banner'
 import { getResultsMenuGroups, ResultsMenuItemKind } from './results-menu'
@@ -126,6 +131,12 @@ const DisputeNoticeIcon = styled(MaterialIcon)`
   flex-shrink: 0;
   color: var(--theme-amber);
 `
+
+/**
+ * How long after a game's results reach its open page to fetch the game again, giving the replay
+ * upload that follows the results a moment to land.
+ */
+const RESULTS_REFETCH_DELAY_MS = 5000
 
 export interface ConnectedGameResultsPageProps {
   gameId: string
@@ -158,7 +169,9 @@ export function ConnectedGameResultsPage({ gameId }: ConnectedGameResultsPagePro
   const cancelLoadRef = useRef(new AbortController())
   const [isDownloadingReplay, setIsDownloadingReplay] = useState(false)
   const [isUpdatingReviewRequest, setIsUpdatingReviewRequest] = useState(false)
-  const offeredLinkedTimeRef = useRef<string>(undefined)
+  // The page instance is reused across game navigations, so the time is kept with its game.
+  const [lastFetch, setLastFetch] = useState<{ gameId: string; time: number }>()
+  const lastFetchedAt = lastFetch?.gameId === gameId ? lastFetch.time : undefined
 
   const results = game?.results
   const resultsExempt = !!game?.config.resultsExempt
@@ -187,6 +200,7 @@ export function ConnectedGameResultsPage({ gameId }: ConnectedGameResultsPagePro
         onSuccess: () => {
           setLoadingError(undefined)
           setIsLoading(false)
+          setLastFetch({ gameId, time: Date.now() })
         },
         onError: err => {
           setLoadingError(err)
@@ -200,6 +214,55 @@ export function ConnectedGameResultsPage({ gameId }: ConnectedGameResultsPagePro
       setIsLoading(false)
     }
   }, [gameId, dispatch])
+
+  // Results that reach the open page (over its subscription, or with the matchmaking results) come
+  // without the replay, which is uploaded after them, so the record is fetched again a little later.
+  // Only a game the page had loaded without results counts: loading a game that already has them
+  // brings the replay along.
+  const awaitingResults = !!game && !isLoading && !results && !resultsExempt
+  const [resultsArrival, setResultsArrival] = useState({
+    gameId,
+    awaitingResults,
+    arrived: false,
+  })
+  if (resultsArrival.gameId !== gameId || resultsArrival.awaitingResults !== awaitingResults) {
+    setResultsArrival({
+      gameId,
+      awaitingResults,
+      arrived:
+        resultsArrival.gameId === gameId &&
+        (resultsArrival.arrived || (resultsArrival.awaitingResults && !!results)),
+    })
+  }
+  const resultsArrived = resultsArrival.gameId === gameId && resultsArrival.arrived
+
+  useEffect(() => {
+    if (!resultsArrived) {
+      return undefined
+    }
+
+    // Kept off `isLoading` so the page doesn't dim for it, and separate from the main load's abort
+    // controller so neither cancels the other.
+    const abortController = new AbortController()
+    const timeout = setTimeout(() => {
+      dispatch(
+        viewGame(gameId, {
+          signal: abortController.signal,
+          onSuccess: () => {
+            setLastFetch({ gameId, time: Date.now() })
+          },
+          onError: err => {
+            logger.error(`Error refetching a game after its results arrived: ${getErrorStack(err)}`)
+          },
+        }),
+      )
+    }, RESULTS_REFETCH_DELAY_MS)
+
+    return () => {
+      clearTimeout(timeout)
+      abortController.abort()
+    }
+  }, [dispatch, gameId, resultsArrived])
 
   useEffect(() => {
     // At the moment the only time a game will really change is when it doesn't have results yet, so
@@ -308,18 +371,24 @@ export function ConnectedGameResultsPage({ gameId }: ConnectedGameResultsPagePro
 
   const hasReplay = !!replayInfo
   const hasLoadedGame = !!game
+  // Changes whenever another history entry becomes current, including a new entry for this same
+  // URL, which gets the offer again.
+  const historyState: unknown = useHistoryState()
   useEffect(() => {
     if (!IS_ELECTRON || !hasLoadedGame || !hasReplay || startTimestamp === undefined) {
       return
     }
 
-    // The page instance is reused across navigations and the game record refreshes while it is
-    // open, so the offer is remembered per link instead of per render.
-    const offerKey = `${gameId}:${startTimestamp}`
-    if (offeredLinkedTimeRef.current === offerKey) {
+    const offerKey = linkedTimeOfferKey(gameId, startTimestamp)
+    if (wasLinkedTimeOffered(historyState, offerKey)) {
       return
     }
-    offeredLinkedTimeRef.current = offerKey
+    const offeredState = withLinkedTimeOffered(historyState, offerKey)
+    if (!offeredState) {
+      // An overlay's entry is current, so the offer waits until the page's own entry is again.
+      return
+    }
+    history.replaceState(offeredState, '')
 
     dispatch(
       openDialog({
@@ -327,7 +396,15 @@ export function ConnectedGameResultsPage({ gameId }: ConnectedGameResultsPagePro
         initData: { timestampSeconds: startTimestamp, onWatch: watchFromLinkedTime },
       }),
     )
-  }, [dispatch, gameId, hasLoadedGame, hasReplay, startTimestamp, watchFromLinkedTime])
+  }, [
+    dispatch,
+    gameId,
+    hasLoadedGame,
+    hasReplay,
+    historyState,
+    startTimestamp,
+    watchFromLinkedTime,
+  ])
 
   const feedback = useGameRecordFeedback(gameId, game)
   const canReport = feedback.candidates.length > 0
@@ -527,11 +604,8 @@ export function ConnectedGameResultsPage({ gameId }: ConnectedGameResultsPagePro
         showNoReplayNotice={
           !!game &&
           !isLoading &&
-          !isLive &&
-          !game.canceledAt &&
-          !hasReplay &&
           !loadingError &&
-          isReplayOpenToViewer(game, selfUser?.id)
+          isReplayKnownMissing({ game, hasReplay, lastFetchedAt, viewerId: selfUser?.id })
         }
       />
     </Container>

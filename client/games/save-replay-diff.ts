@@ -7,6 +7,15 @@ export interface SaveReplayPlacement {
   playlistIds: ReadonlySet<number>
 }
 
+/**
+ * The placement the save dialog starts out with for a replay at `initial`: where the replay is now,
+ * with the library checked for a replay that isn't in it yet, since that is what opening the dialog
+ * asks for.
+ */
+export function startingSaveReplayPlacement(initial: SaveReplayPlacement): SaveReplayPlacement {
+  return initial.inLibrary ? initial : { ...initial, inLibrary: true }
+}
+
 /** What saving has to do to take a replay from one placement to another. */
 export interface SaveReplayDiff {
   /** The file has to be downloaded into the library. */

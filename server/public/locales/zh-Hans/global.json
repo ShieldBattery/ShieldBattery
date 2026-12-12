@@ -1481,8 +1481,7 @@
     },
     "viewCount_other": "{{count}} 次观看",
     "watchFromDialogStartAt": "从 {{time}} 开始",
-    "watchFromDialogTitle": "观看录像",
-    "watchFromDialogWatch": "观看录像"
+    "watchFromDialogTitle": "观看录像"
   },
   "gameplayActivity": {
     "lobby": {

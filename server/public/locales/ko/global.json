@@ -1481,8 +1481,7 @@
     },
     "viewCount_other": "{{count}}회 조회",
     "watchFromDialogStartAt": "{{time}}부터 시작",
-    "watchFromDialogTitle": "리플레이 보기",
-    "watchFromDialogWatch": "리플레이 보기"
+    "watchFromDialogTitle": "리플레이 보기"
   },
   "gameplayActivity": {
     "lobby": {
