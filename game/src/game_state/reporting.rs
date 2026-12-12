@@ -37,7 +37,7 @@ pub(super) async fn send_game_result(
     // results-exempt. The replay upload below runs for every game type; it has no relay analogue
     // and always stays on HTTP.
     let report = RawGameResultsReport {
-        version: 2,
+        version: 3,
         user_id: server_auth.user_id,
         result_code: &server_auth.result_code,
         time: results.time_ms,
