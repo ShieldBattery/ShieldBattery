@@ -32,6 +32,21 @@ export class NotificationApi {
     }
   }
 
+  @httpPost('/:notificationId/clear')
+  async clearNotification(ctx: RouterContext): Promise<void> {
+    const {
+      params: { notificationId },
+    } = validateRequest(ctx, {
+      params: Joi.object<{ notificationId: string }>({
+        notificationId: Joi.string().guid().required(),
+      }),
+    })
+
+    await this.notificationService.clearById(ctx.session!.user.id, notificationId)
+
+    ctx.status = 204
+  }
+
   @httpPost('/read')
   async markNotificationsRead(ctx: RouterContext): Promise<void> {
     const { body } = validateRequest(ctx, {

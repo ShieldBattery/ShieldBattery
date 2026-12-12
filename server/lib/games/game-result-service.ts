@@ -31,10 +31,12 @@ import {
 import { League, toClientLeagueUserChangeJson, toLeagueJson } from '../../../common/leagues/leagues'
 import {
   MATCHMAKING_SEASON_FINALIZED_TIME_MS,
+  MatchmakingResult,
   MatchmakingType,
   toMatchmakingSeasonJson,
   toPublicMatchmakingRatingChangeJson,
 } from '../../../common/matchmaking'
+import { MatchmakingResultOutcome, NotificationType } from '../../../common/notifications'
 import { AssignedRaceChar, RaceChar } from '../../../common/races'
 import { urlPath } from '../../../common/urls'
 import { SbUserId } from '../../../common/users/sb-user-id'
@@ -73,6 +75,7 @@ import {
   updateLeagueUser,
 } from '../leagues/league-models'
 import logger from '../logging/logger'
+import { getMapInfos } from '../maps/map-models'
 import { MatchmakingSeasonsService } from '../matchmaking/matchmaking-seasons'
 import {
   getMatchmakingRatingChangesForGame,
@@ -98,6 +101,7 @@ import {
   StoredResultReport,
 } from '../models/games-users'
 import { checkSessionsAlive, loadConfigFromEnv } from '../netcode-v2/netcode-v2-service'
+import NotificationService from '../notifications/notification-service'
 import { Redis } from '../redis/redis'
 import { Clock, TimeoutId } from '../time/clock'
 import { ClientIdentifierString } from '../users/client-ids'
@@ -504,6 +508,26 @@ function makeLobbyViolationCountKeys(
   return makeCountKeys(selectedRace, selectedRace, result)
 }
 
+/**
+ * The outcome a player is told about. While a game is disputable and no rating has moved, some
+ * players' stored results can still be wins or losses that the dispute may overturn, so nobody is
+ * told one. Otherwise a rating change decides, and without one (e.g. a game played after its season
+ * was finalized) the stored result does; a result that never resolved to a winner is disputed.
+ */
+function getResultNotificationOutcome(
+  disputable: boolean,
+  result: ReconciledResult,
+  ratedOutcome: MatchmakingResult | undefined,
+): MatchmakingResultOutcome {
+  if (ratedOutcome) {
+    return ratedOutcome
+  }
+  if (disputable) {
+    return 'disputed'
+  }
+  return result === 'win' || result === 'loss' ? result : 'disputed'
+}
+
 @singleton()
 export default class GameResultService {
   /**
@@ -512,6 +536,7 @@ export default class GameResultService {
    */
   private readonly desyncGraceRechecks = new Map<string, TimeoutId>()
 
+  // eslint-disable-next-line max-params
   constructor(
     private clientSocketsManager: ClientSocketsManager,
     private typedPublisher: TypedPublisher<GameSubscriptionEvent>,
@@ -521,6 +546,7 @@ export default class GameResultService {
     private clock: Clock,
     private redis: Redis,
     private gameLifecycleEvents: GameLifecycleEvents,
+    private notificationService: NotificationService,
   ) {
     const jobStartTime = new Date(this.clock.now())
     jobStartTime.setMinutes(jobStartTime.getMinutes() + RECONCILE_INCOMPLETE_RESULTS_MINUTES)
@@ -1742,6 +1768,48 @@ export default class GameResultService {
         )
       }
     }
+
+    try {
+      await this.storeResultNotifications(game, mmrChanges)
+    } catch (err) {
+      logger.error({ err, gameId }, 'failed to store result notifications')
+    }
+  }
+
+  /**
+   * Stores a notification of how a matchmaking game ended for each human in it, so a player whose
+   * client isn't showing them the result when it lands (or isn't connected) still gets it. A game
+   * that was canceled before it was played has no result to tell anyone about.
+   */
+  private async storeResultNotifications(
+    game: Readonly<GameRecord>,
+    mmrChanges: ReadonlyArray<MatchmakingRatingChange>,
+  ): Promise<void> {
+    if (game.config.gameSource !== GameSource.Matchmaking || game.canceledAt || !game.results) {
+      return
+    }
+
+    const [map] = await getMapInfos([game.mapId])
+    const changesByUser = new Map(mmrChanges.map(c => [c.userId, c]))
+    const matchmakingType = game.config.gameSourceExtra.type
+
+    await this.notificationService.recordGameResults(
+      game.id,
+      game.results.map(([userId, { result }]) => {
+        const change = changesByUser.get(userId)
+        return {
+          userId,
+          data: {
+            type: NotificationType.MatchmakingResult,
+            gameId: game.id,
+            matchmakingType,
+            mapName: map?.name ?? '',
+            outcome: getResultNotificationOutcome(game.disputable, result, change?.outcome),
+            ...(change ? { pointsChange: change.pointsChange } : {}),
+          },
+        }
+      }),
+    )
   }
 
   static getGameSubPath(gameId: string) {

@@ -2530,6 +2530,13 @@
       "title": "比赛结果",
       "watchReplay": "观看录像"
     },
+    "resultNotification": {
+      "defeat": "战败",
+      "disputed": "有争议",
+      "modeOnMap": "{{map}}上的{{mode}}",
+      "points_other": "{{delta}}分",
+      "victory": "胜利"
+    },
     "season": {
       "endsOn": "{{date}} 结束"
     },

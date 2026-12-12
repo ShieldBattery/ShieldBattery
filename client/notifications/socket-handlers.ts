@@ -3,6 +3,8 @@ import { NotificationEvent, NotificationType, SbNotification } from '../../commo
 import { UserAvailability } from '../../common/users/availability'
 import { audioManager, AvailableSound } from '../audio/audio-manager'
 import { dispatch, Dispatchable } from '../dispatch-registry'
+import { consumeNotification } from './action-creators'
+import { isConsumedByOpenView } from './consumed-notifications'
 
 /**
  * Sounds to play when receiving an `add` for a notification of a particular type. If a type is not
@@ -37,9 +39,17 @@ type EventToActionMap = {
 
 const eventToAction: EventToActionMap = {
   serverInit: event => (dispatch, getState) => {
-    const notifications = IS_ELECTRON
-      ? event.notifications
-      : event.notifications.filter(n => !ELECTRON_ONLY_NOTIFICATION_TYPES.has(n.type))
+    const notifications = (
+      IS_ELECTRON
+        ? event.notifications
+        : event.notifications.filter(n => !ELECTRON_ONLY_NOTIFICATION_TYPES.has(n.type))
+    ).filter(n => {
+      const consumed = isConsumedByOpenView(n, getState())
+      if (consumed) {
+        dispatch(consumeNotification(n.id))
+      }
+      return !consumed
+    })
 
     dispatch({
       type: '@notifications/serverInit',
@@ -63,6 +73,10 @@ const eventToAction: EventToActionMap = {
     const { notification } = event
 
     if (!IS_ELECTRON && ELECTRON_ONLY_NOTIFICATION_TYPES.has(notification.type)) {
+      return
+    }
+    if (isConsumedByOpenView(notification, getState())) {
+      dispatch(consumeNotification(notification.id))
       return
     }
     if (Object.hasOwn(NOTIFICATION_SOUNDS, notification.type)) {

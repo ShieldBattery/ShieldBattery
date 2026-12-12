@@ -19,6 +19,7 @@ import {
 import { makeLeagueId } from '../../../common/leagues/leagues'
 import { makeSbMapId } from '../../../common/maps'
 import { makeSeasonId, MatchmakingSeason, MatchmakingType } from '../../../common/matchmaking'
+import { NotificationType } from '../../../common/notifications'
 import { AssignedRaceChar } from '../../../common/races'
 import { asMockedFunction } from '../../../common/testing/mocks'
 import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
@@ -30,6 +31,7 @@ import {
   getLeagueUserChangesForGame,
   updateLeagueUser,
 } from '../leagues/league-models'
+import { getMapInfos } from '../maps/map-models'
 import {
   DEFAULT_MATCHMAKING_RATING,
   getMatchmakingRatingChangesForGame,
@@ -119,6 +121,10 @@ vi.mock('../leagues/league-models', async () => {
     updateLeagueUser: vi.fn(),
   }
 })
+
+vi.mock('../maps/map-models', () => ({
+  getMapInfos: vi.fn().mockResolvedValue([]),
+}))
 
 vi.mock('../ladder/rankings', async () => {
   const actual = await vi.importActual<typeof import('../ladder/rankings')>('../ladder/rankings')
@@ -446,6 +452,7 @@ describe('games/game-result-service/GameResultService#maybeScheduleKnownComplete
       clock,
       {} as any,
       new GameLifecycleEvents(new FakeClock()),
+      {} as any,
     )
 
     // `maybeReconcileResults` and `publishReconciledGame` are exercised by their own tests
@@ -584,6 +591,7 @@ describe('games/game-result-service/GameResultService#forceReconcileGame', () =>
       clock,
       {} as any,
       gameLifecycleEvents,
+      {} as any,
     )
 
     maybeReconcileResults = vi.spyOn(service as any, 'maybeReconcileResults')
@@ -706,6 +714,7 @@ describe('games/game-result-service/GameResultService#submitGameResults', () => 
       clock,
       {} as any,
       gameLifecycleEvents,
+      {} as any,
     )
 
     // The reconcile/publish chain this kicks off fire-and-forget is exercised by
@@ -852,6 +861,7 @@ describe('games/game-result-service/GameResultService periodic sweep — netcode
       clock,
       {} as any,
       new GameLifecycleEvents(new FakeClock()),
+      {} as any,
     )
 
     forceReconcileGame = vi.spyOn(service, 'forceReconcileGame').mockResolvedValue(undefined)
@@ -994,6 +1004,7 @@ describe('games/game-result-service/GameResultService#maybeReconcileResults', ()
       clock,
       {} as any,
       new GameLifecycleEvents(new FakeClock()),
+      {} as any,
     )
   })
 
@@ -1102,6 +1113,7 @@ describe('games/game-result-service/GameResultService lobby violations', () => {
       new FakeClock(),
       {} as any,
       new GameLifecycleEvents(new FakeClock()),
+      {} as any,
     )
     vi.spyOn(service as any, 'publishReconciledGame').mockResolvedValue(undefined)
     asMockedFunction(recordGameLobbyViolation).mockResolvedValue({ inserted: true, userId: p1 })
@@ -1464,6 +1476,7 @@ describe('games/game-result-service/GameResultService#resolveGameManually', () =
       clock,
       {} as any,
       new GameLifecycleEvents(new FakeClock()),
+      {} as any,
     )
     // Publishing is covered by the reconcile path's own callers; here we only care that a committed
     // resolution triggers it.
@@ -2115,6 +2128,7 @@ describe('games/game-result-service replay violations', () => {
       clock,
       {} as any,
       new GameLifecycleEvents(new FakeClock()),
+      { recordGameResults: vi.fn() } as any,
     )
     game = {
       id: GAME_ID,
@@ -2316,5 +2330,209 @@ describe('games/game-result-service replay violations', () => {
     )
     expect(insertMatchmakingRatingChange).not.toHaveBeenCalled()
     expect(incrementUserStatsCount).not.toHaveBeenCalled()
+  })
+})
+
+describe('games/game-result-service/GameResultService result notifications', () => {
+  const GAME_ID = 'game-notify-1'
+  const SEASON: MatchmakingSeason = {
+    id: makeSeasonId(1),
+    name: 'Season 1',
+    startDate: new Date(0),
+    resetMmr: true,
+    divisionTableVersion: 2,
+  }
+
+  let service: GameResultService
+  let recordGameResults: ReturnType<typeof vi.fn>
+  let publish: ReturnType<typeof vi.fn>
+
+  function makeGame(overrides: Partial<GameRecord> = {}): GameRecord {
+    return {
+      id: GAME_ID,
+      startTime: new Date(0),
+      mapId: makeSbMapId('1'),
+      config: matchmakingConfig(DEFAULT_TEAMS),
+      disputable: false,
+      disputeRequested: false,
+      disputeReviewed: false,
+      gameLength: 60_000,
+      results: [
+        [p1, { result: 'win', race: 't', apm: 100 }],
+        [p2, { result: 'loss', race: 'z', apm: 100 }],
+      ],
+      selectedMatchup: null,
+      assignedMatchup: null,
+      manuallyResolved: false,
+      ...overrides,
+    }
+  }
+
+  function makeChange(userId: SbUserId, outcome: 'win' | 'loss', pointsChange: number) {
+    return {
+      userId,
+      matchmakingType: MatchmakingType.Match1v1,
+      gameId: GAME_ID,
+      changeDate: new Date(0),
+      outcome,
+      rating: 1500,
+      ratingChange: 0,
+      points: 100,
+      pointsChange,
+      bonusUsed: 0,
+      bonusUsedChange: 0,
+      lifetimeGames: 20,
+    }
+  }
+
+  function publishGame(game: GameRecord, changes: ReturnType<typeof makeChange>[] = []) {
+    asMockedFunction(getGameRecord).mockResolvedValue(game)
+    asMockedFunction(getMatchmakingRatingChangesForGame).mockResolvedValue(changes as any)
+    return (service as any).publishReconciledGame(GAME_ID) as Promise<void>
+  }
+
+  function recordedEntries(call = 0) {
+    return recordGameResults.mock.calls[call][1] as Array<{ userId: SbUserId; data: any }>
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    recordGameResults = vi.fn().mockResolvedValue(undefined)
+    publish = vi.fn()
+    service = new GameResultService(
+      { on: vi.fn() } as any,
+      { publish } as any,
+      { publish: vi.fn() } as any,
+      { scheduleJob: vi.fn(), scheduleImmediateJob: vi.fn(), unscheduleJob: vi.fn() } as any,
+      { getSeasonForDate: vi.fn().mockResolvedValue([SEASON, undefined]) } as any,
+      new FakeClock(),
+      {} as any,
+      new GameLifecycleEvents(new FakeClock()),
+      { recordGameResults } as any,
+    )
+    asMockedFunction(getLeagueUserChangesForGame).mockResolvedValue([])
+    asMockedFunction(getMapInfos).mockResolvedValue([{ name: 'Fighting Spirit' } as any])
+  })
+
+  test('a reconciled 1v1 stores one notification per human with their outcome and points', async () => {
+    await publishGame(makeGame(), [makeChange(p1, 'win', 18), makeChange(p2, 'loss', -16)])
+
+    expect(recordGameResults).toHaveBeenCalledOnce()
+    expect(recordGameResults.mock.calls[0][0]).toBe(GAME_ID)
+    expect(recordedEntries()).toEqual([
+      {
+        userId: p1,
+        data: {
+          type: NotificationType.MatchmakingResult,
+          gameId: GAME_ID,
+          matchmakingType: MatchmakingType.Match1v1,
+          mapName: 'Fighting Spirit',
+          outcome: 'win',
+          pointsChange: 18,
+        },
+      },
+      {
+        userId: p2,
+        data: {
+          type: NotificationType.MatchmakingResult,
+          gameId: GAME_ID,
+          matchmakingType: MatchmakingType.Match1v1,
+          mapName: 'Fighting Spirit',
+          outcome: 'loss',
+          pointsChange: -16,
+        },
+      },
+    ])
+  })
+
+  test('a disputed game stores a disputed notification with no points for each human', async () => {
+    await publishGame(
+      makeGame({
+        disputable: true,
+        results: [
+          [p1, { result: 'unknown', race: 't', apm: 0 }],
+          [p2, { result: 'unknown', race: 'z', apm: 0 }],
+        ],
+      }),
+    )
+
+    expect(recordedEntries().map(e => [e.userId, e.data.outcome])).toEqual([
+      [p1, 'disputed'],
+      [p2, 'disputed'],
+    ])
+    for (const { data } of recordedEntries()) {
+      expect(data).not.toHaveProperty('pointsChange')
+    }
+  })
+
+  test('a manually resolved dispute stores the resolved outcome in place of the disputed one', async () => {
+    await publishGame(
+      makeGame({
+        disputable: true,
+        results: [
+          [p1, { result: 'unknown', race: 't', apm: 0 }],
+          [p2, { result: 'unknown', race: 'z', apm: 0 }],
+        ],
+      }),
+    )
+    await publishGame(makeGame({ disputable: true, manuallyResolved: true }), [
+      makeChange(p1, 'win', 18),
+      makeChange(p2, 'loss', -16),
+    ])
+
+    expect(recordGameResults).toHaveBeenCalledTimes(2)
+    expect(recordedEntries(1).map(e => [e.userId, e.data.outcome, e.data.pointsChange])).toEqual([
+      [p1, 'win', 18],
+      [p2, 'loss', -16],
+    ])
+  })
+
+  test('a disputable game with partly known results tells nobody a winner', async () => {
+    await publishGame(makeGame({ disputable: true }))
+
+    expect(recordedEntries().map(e => [e.data.outcome, e.data.pointsChange])).toEqual([
+      ['disputed', undefined],
+      ['disputed', undefined],
+    ])
+  })
+
+  test('publishing the same result again hands over identical notifications', async () => {
+    const changes = [makeChange(p1, 'win', 18), makeChange(p2, 'loss', -16)]
+    await publishGame(makeGame(), changes)
+    await publishGame(makeGame(), changes)
+
+    expect(recordedEntries(1)).toEqual(recordedEntries(0))
+  })
+
+  test('a result with no points still reports its outcome', async () => {
+    await publishGame(makeGame())
+
+    expect(recordedEntries().map(e => [e.data.outcome, e.data.pointsChange])).toEqual([
+      ['win', undefined],
+      ['loss', undefined],
+    ])
+  })
+
+  test('stores nothing for a lobby game', async () => {
+    await publishGame(makeGame({ config: lobbyConfig() }))
+
+    expect(recordGameResults).not.toHaveBeenCalled()
+  })
+
+  test('stores nothing for a game that was canceled', async () => {
+    await publishGame(makeGame({ canceledAt: new Date(1000), cancellationReason: 'gameAnomaly' }))
+
+    expect(recordGameResults).not.toHaveBeenCalled()
+  })
+
+  test('still publishes the game update when storing the notifications fails', async () => {
+    recordGameResults.mockRejectedValue(new Error('db down'))
+
+    await expect(publishGame(makeGame())).resolves.toBeUndefined()
+
+    expect(publish).toHaveBeenCalledWith(
+      `/games/${GAME_ID}`,
+      expect.objectContaining({ type: 'update' }),
+    )
   })
 })

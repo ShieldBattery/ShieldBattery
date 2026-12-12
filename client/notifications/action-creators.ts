@@ -8,6 +8,7 @@ import {
 import { apiUrl } from '../../common/urls'
 import { ThunkAction } from '../dispatch-registry'
 import i18n from '../i18n/i18next'
+import logger from '../logging/logger'
 import { fetchJson } from '../network/fetch'
 import { externalShowSnackbar } from '../snackbars/snackbar-controller-registry'
 import {
@@ -110,6 +111,21 @@ export function markNotificationsRead(notificationIds: ReadonlyArray<string>): T
       }),
       meta: { notificationIds },
     })
+  }
+}
+
+/**
+ * Clears a server-stored notification on the server without displaying it, for one that only
+ * repeats what the player is already looking at. A failure is only logged: the notification then
+ * shows up the next time the client connects.
+ */
+export function consumeNotification(notificationId: string): ThunkAction {
+  return () => {
+    fetchJson<void>(apiUrl`notifications/${notificationId}/clear`, { method: 'post' }).catch(
+      err => {
+        logger.error(`Error clearing consumed notification ${notificationId}: ${err?.stack ?? err}`)
+      },
+    )
   }
 }
 
