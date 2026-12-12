@@ -13,6 +13,7 @@ export class FakeNotificationService implements Omit<
   clearFirstMatching = vi.fn().mockResolvedValue(undefined)
   clearAllMatching = vi.fn().mockResolvedValue(undefined)
   clearFriendRequestsFromDeletedAccounts = vi.fn().mockResolvedValue(0)
+  recordGameResults = vi.fn().mockResolvedValue(undefined)
   markRead = vi.fn().mockResolvedValue(undefined)
 }
 

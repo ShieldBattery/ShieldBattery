@@ -20,6 +20,7 @@ import { LeagueStartNotificationUi } from '../leagues/league-start-notification-
 import { LobbyInviteNotificationUi } from '../lobbies/lobby-invite-notification-ui'
 import { logger } from '../logging/logger'
 import { MatchmakingBanNotificationUi } from '../matchmaking/matchmaking-ban-notification-ui'
+import { MatchmakingResultNotificationUi } from '../matchmaking/matchmaking-result-notification-ui'
 import { PolicyUpdateNotificationUi } from '../policies/policy-update-notification-ui'
 import { RulesUpdateNotificationUi } from '../rules/rules-update-notification-ui'
 import {
@@ -53,6 +54,7 @@ export function notificationHasUi(notification: SbNotification) {
     case NotificationType.MatchmakingBan:
     case NotificationType.LobbyInvite:
     case NotificationType.BattleNetLaunchFailed:
+    case NotificationType.MatchmakingResult:
       return true
     case NotificationType.PartyInvite:
       return false
@@ -246,6 +248,16 @@ export function NotificationUi({ notification, showDivider, ref }: NotificationU
           showDivider={showDivider}
           read={notification.read}
           reason={notification.reason}
+        />
+      )
+    case NotificationType.MatchmakingResult:
+      return (
+        <MatchmakingResultNotificationUi
+          ref={ref}
+          notificationId={notification.id}
+          showDivider={showDivider}
+          read={notification.read}
+          notification={notification}
         />
       )
     default:

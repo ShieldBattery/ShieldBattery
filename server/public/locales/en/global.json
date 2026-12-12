@@ -2575,6 +2575,14 @@
       "title": "Match results",
       "watchReplay": "Watch replay"
     },
+    "resultNotification": {
+      "defeat": "Defeat",
+      "disputed": "Disputed",
+      "modeOnMap": "{{mode}} on {{map}}",
+      "points_one": "{{delta}} point",
+      "points_other": "{{delta}} points",
+      "victory": "Victory"
+    },
     "season": {
       "endsOn": "Ends {{date}}"
     },

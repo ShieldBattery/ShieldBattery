@@ -2620,6 +2620,15 @@
       "title": "Resultados del partido",
       "watchReplay": "Ver replay"
     },
+    "resultNotification": {
+      "defeat": "Derrota",
+      "disputed": "En disputa",
+      "modeOnMap": "{{mode}} en {{map}}",
+      "points_one": "{{delta}} punto",
+      "points_many": "{{delta}} de puntos",
+      "points_other": "{{delta}} puntos",
+      "victory": "Victoria"
+    },
     "season": {
       "endsOn": "Termina el {{date}}"
     },

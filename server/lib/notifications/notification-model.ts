@@ -6,12 +6,14 @@ import {
   LeagueBanNotification,
   LeagueStartNotification,
   LeagueUnbanNotification,
+  MatchmakingResultNotification,
   NotificationType,
 } from '../../../common/notifications'
 import { RestrictionKind, RestrictionReason } from '../../../common/users/restrictions'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import db from '../db/index'
 import { sql, sqlConcat, sqlRaw } from '../db/sql'
+import transact from '../db/transaction'
 import { Dbify } from '../db/types'
 
 export interface BaseNotificationData {
@@ -40,6 +42,7 @@ export type NotificationData =
   | GamePointsRefundedNotificationData
   | MatchmakingBanNotificationData
   | LobbyInviteNotificationData
+  | MatchmakingResultNotificationData
 
 export interface FriendRequestNotificationData extends BaseNotificationData {
   type: NotificationType.FriendRequest
@@ -167,6 +170,17 @@ export interface LobbyInviteNotificationData extends BaseNotificationData {
 
 type LobbyInviteSearchNotificationData = MakeSearchable<LobbyInviteNotificationData>
 
+export interface MatchmakingResultNotificationData extends BaseNotificationData {
+  type: NotificationType.MatchmakingResult
+  gameId: MatchmakingResultNotification['gameId']
+  matchmakingType: MatchmakingResultNotification['matchmakingType']
+  mapName: MatchmakingResultNotification['mapName']
+  outcome: MatchmakingResultNotification['outcome']
+  pointsChange?: MatchmakingResultNotification['pointsChange']
+}
+
+type MatchmakingResultSearchNotificationData = MakeSearchable<MatchmakingResultNotificationData>
+
 /**
  * Notification data type that can be used to retrieve notifications by.
  */
@@ -187,6 +201,7 @@ export type SearchNotificationData =
   | GamePointsRefundedSearchNotificationData
   | MatchmakingBanSearchNotificationData
   | LobbyInviteSearchNotificationData
+  | MatchmakingResultSearchNotificationData
   | Record<string, never>
 
 export interface Notification {
@@ -412,4 +427,94 @@ export async function clearFriendRequestsFromDeletedAccounts(): Promise<
   } finally {
     done()
   }
+}
+
+/** Advisory lock namespace that serializes result notification writes for one game. */
+const GAME_RESULT_NOTIFICATIONS_LOCK = 17328516
+
+/**
+ * Brings the stored result notifications for one game in line with `entries`, a notification's data
+ * for each of the game's players. A player who already has a notification with the same data (seen
+ * or not) is left alone, so publishing a game's result again adds nothing. A player whose result
+ * changed (a dispute that was resolved) has their visible notifications for the game cleared and a
+ * new one added. Returns what was added and cleared so the players' clients can be told.
+ *
+ * Concurrent calls for one game are serialized, so they can't both decide a player has none.
+ * The lookup's literal type string must match the predicate of the partial index that serves it.
+ */
+export async function recordGameResultNotifications(
+  gameId: string,
+  entries: ReadonlyArray<{ userId: SbUserId; data: MatchmakingResultNotificationData }>,
+): Promise<{ added: Notification[]; cleared: Array<{ id: string; userId: SbUserId }> }> {
+  if (!entries.length) {
+    return { added: [], cleared: [] }
+  }
+
+  return transact(async client => {
+    await client.query(
+      sql`SELECT pg_advisory_xact_lock(${GAME_RESULT_NOTIFICATIONS_LOCK}, hashtext(${gameId}));`,
+    )
+
+    const existing = await client.query<DbNotification>(sql`
+      SELECT id, user_id, read, visible, created_at, data
+      FROM notifications
+      WHERE user_id = ANY(${entries.map(e => e.userId)})
+        AND data->>'type' = 'matchmakingResult'
+        AND data->>'gameId' = ${gameId};
+    `)
+    const existingByUser = Map.groupBy(existing.rows, row => row.user_id)
+
+    const toAdd: Array<(typeof entries)[number]> = []
+    const toClear: string[] = []
+    const cleared: Array<{ id: string; userId: SbUserId }> = []
+    for (const entry of entries) {
+      const rows = existingByUser.get(entry.userId) ?? []
+      if (
+        rows.some(row => isSameResult(row.data as MatchmakingResultNotificationData, entry.data))
+      ) {
+        continue
+      }
+
+      toAdd.push(entry)
+      for (const row of rows) {
+        if (row.visible) {
+          toClear.push(row.id)
+          cleared.push({ id: row.id, userId: row.user_id })
+        }
+      }
+    }
+
+    if (toClear.length) {
+      await client.query(sql`
+        UPDATE notifications
+        SET visible = false
+        WHERE id = ANY(${toClear});
+      `)
+    }
+
+    let added: Notification[] = []
+    if (toAdd.length) {
+      const createdAt = new Date()
+      const result = await client.query<DbNotification>(sql`
+        INSERT INTO notifications (user_id, created_at, data)
+        VALUES ${sqlConcat(
+          ', ',
+          toAdd.map(e => sql`(${e.userId}, ${createdAt}, ${e.data})`),
+        )}
+        RETURNING *;
+      `)
+      added = result.rows.map(n => fromDbNotification(n))
+    }
+
+    return { added, cleared }
+  })
+}
+
+function isSameResult(a: MatchmakingResultNotificationData, b: MatchmakingResultNotificationData) {
+  return (
+    a.matchmakingType === b.matchmakingType &&
+    a.mapName === b.mapName &&
+    a.outcome === b.outcome &&
+    a.pointsChange === b.pointsChange
+  )
 }

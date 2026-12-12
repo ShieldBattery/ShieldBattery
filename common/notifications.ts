@@ -2,7 +2,7 @@ import { SbChannelId } from './chat'
 import { BattleNetLaunchFailure } from './games/battle-net-launch'
 import { TranslationLanguage } from './i18n'
 import { SbLobbyId } from './lobbies/sb-lobby-id'
-import { MatchmakingBanReason } from './matchmaking'
+import { MatchmakingBanReason, MatchmakingType } from './matchmaking'
 import { SbPolicyType } from './policies/policy-type'
 import { RestrictionKind, RestrictionReason } from './users/restrictions'
 import { SbUserId } from './users/sb-user-id'
@@ -55,6 +55,8 @@ export enum NotificationType {
    * locally, by the client.
    */
   BattleNetLaunchFailed = 'battleNetLaunchFailed',
+  /** A matchmaking game the user played was reconciled, or its dispute was resolved. */
+  MatchmakingResult = 'matchmakingResult',
 }
 
 export type SbNotification =
@@ -78,6 +80,7 @@ export type SbNotification =
   | MatchmakingBanNotification
   | LobbyInviteNotification
   | BattleNetLaunchFailedNotification
+  | MatchmakingResultNotification
 
 export interface BaseNotification {
   /**
@@ -240,6 +243,25 @@ export interface LobbyInviteNotification extends BaseNotification {
 export interface BattleNetLaunchFailedNotification extends BaseNotification {
   type: NotificationType.BattleNetLaunchFailed
   reason: BattleNetLaunchFailure
+}
+
+/** How a matchmaking game ended for one player. */
+export type MatchmakingResultOutcome = 'win' | 'loss' | 'disputed'
+
+/**
+ * Tells a player how a matchmaking game they played ended. It is stored by the server for every
+ * human in the game, so a result that landed while the player had nothing open for it (or no
+ * connected client at all) still reaches them. A client that is already showing the player that
+ * game's result consumes the notification instead of displaying it.
+ */
+export interface MatchmakingResultNotification extends BaseNotification {
+  type: NotificationType.MatchmakingResult
+  gameId: string
+  matchmakingType: MatchmakingType
+  mapName: string
+  outcome: MatchmakingResultOutcome
+  /** The change in the player's ranked points. Absent when no points moved (e.g. a dispute). */
+  pointsChange?: number
 }
 
 export type NotificationEvent =

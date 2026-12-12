@@ -2530,6 +2530,13 @@
       "title": "경기 결과",
       "watchReplay": "리플레이 보기"
     },
+    "resultNotification": {
+      "defeat": "패배",
+      "disputed": "결과 불일치",
+      "modeOnMap": "{{map}}에서 {{mode}}",
+      "points_other": "{{delta}}점",
+      "victory": "승리"
+    },
     "season": {
       "endsOn": "{{date}} 종료"
     },

@@ -12,7 +12,9 @@ import {
   clearFriendRequestsFromDeletedAccounts,
   clearMatching,
   markRead,
+  MatchmakingResultNotificationData,
   NotificationData,
+  recordGameResultNotifications,
   retrieveNotifications,
   SearchNotificationData,
 } from './notification-model'
@@ -99,6 +101,37 @@ export default class NotificationService {
     const notifications = await addNotificationForUsers(notificationProps)
 
     for (const notification of notifications) {
+      this.publisher.publish(getNotificationsPath(notification.userId), {
+        type: 'add',
+        notification: {
+          id: notification.id,
+          read: notification.read,
+          createdAt: Number(notification.createdAt),
+          ...notification.data,
+        },
+      })
+    }
+  }
+
+  /**
+   * Stores a game's result notification for each of the given players and notifies their connected
+   * clients. A player who already has the same notification for the game gets nothing new, and one
+   * whose earlier notification for it differs has that one cleared first (see
+   * `recordGameResultNotifications`).
+   */
+  async recordGameResults(
+    gameId: string,
+    entries: ReadonlyArray<{ userId: SbUserId; data: MatchmakingResultNotificationData }>,
+  ) {
+    const { added, cleared } = await recordGameResultNotifications(gameId, entries)
+
+    for (const { userId, id } of cleared) {
+      this.publisher.publish(getNotificationsPath(userId), {
+        type: 'clearById',
+        notificationId: id,
+      })
+    }
+    for (const notification of added) {
       this.publisher.publish(getNotificationsPath(notification.userId), {
         type: 'add',
         notification: {

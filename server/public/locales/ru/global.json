@@ -2665,6 +2665,16 @@
       "title": "Результаты матча",
       "watchReplay": "Посмотреть реплей"
     },
+    "resultNotification": {
+      "defeat": "Поражение",
+      "disputed": "Спорный результат",
+      "modeOnMap": "{{mode}} на карте {{map}}",
+      "points_one": "{{delta}} очко",
+      "points_few": "{{delta}} очка",
+      "points_many": "{{delta}} очков",
+      "points_other": "{{delta}} очка",
+      "victory": "Победа"
+    },
     "season": {
       "endsOn": "Закончится {{date}}"
     },
