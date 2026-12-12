@@ -529,10 +529,11 @@ export class GameApi {
     const usersToRetrieve = game.config.teams.flatMap(t =>
       t.filter(p => !p.isComputer).map(p => p.id),
     )
-    const [mapArray, users, mmrChanges, canRequestReview] = await Promise.all([
+    const [mapArray, users, mmrChanges, playerStats, canRequestReview] = await Promise.all([
       getMapInfos([game.mapId]),
       findUsersByIdAsMap(usersToRetrieve),
       this.gameResultService.retrieveMatchmakingRatingChanges(game),
+      this.gameResultService.retrievePlayerStats(game),
       this.reviewRequestService.canRequestReview(game, ctx.session?.user?.id),
     ])
 
@@ -628,6 +629,7 @@ export class GameApi {
       map: mapArray.length ? toMapInfoJson(mapArray[0]) : undefined,
       users: Array.from(users.values()),
       mmrChanges: mmrChanges.map(m => toPublicMatchmakingRatingChangeJson(m)),
+      playerStats,
       replay,
       replayViewerCount,
       debugInfo: debugInfo ? toGameDebugInfoJson(debugInfo) : undefined,

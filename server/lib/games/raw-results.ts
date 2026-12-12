@@ -7,6 +7,7 @@ import {
 import { SbUserId } from '../../../common/users/sb-user-id'
 import logger from '../logging/logger'
 import type { StoredRawResultReport } from '../models/games-users'
+import { storedApm } from './player-stats'
 import { ResultSubmission } from './results'
 
 /** Reused empty default so a caller that omits `corroboratedVictors` allocates nothing. */
@@ -72,7 +73,10 @@ export function deriveResultSubmission(
     })
 
     if (p.userId !== null) {
-      results.set(p.userId, { result: p.victoryState, race: p.race, apm: 0 })
+      // Only the reporter's own client counted a player's actions over the time that player
+      // played, so the reporter's own row is the one APM figure a report contributes.
+      const apm = p.userId === reporterUserId && 'apm' in p ? storedApm(p.apm ?? 0) : 0
+      results.set(p.userId, { result: p.victoryState, race: p.race, apm })
     }
   }
 

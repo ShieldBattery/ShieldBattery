@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_repr::{Deserialize_repr, Serialize_repr};
 
 use crate::bw;
-use crate::bw::players::{AllianceState, AssignedRace, PlayerLoseType, VictoryState};
+use crate::bw::players::{AllianceState, AssignedRace, PlayerLoseType, PlayerStats, VictoryState};
 use crate::bw::{BwGameType, LobbyOptions};
 use crate::team_colors::{Color, TeamColorConfig, TeamColorUsage, parse_hex_color};
 
@@ -310,7 +310,9 @@ pub enum UmsLobbyRace {
 pub struct GamePlayerResult {
     pub result: VictoryState,
     pub race: AssignedRace,
+    /// The player's actions per minute, or 0 for a game too short to say.
     pub apm: u32,
+    pub stats: PlayerStats,
 }
 
 #[derive(Debug, Copy, Clone, Serialize)]
@@ -382,6 +384,8 @@ pub struct RawPlayerResult {
     pub race: AssignedRace,
     pub victory_state: VictoryState,
     pub alliances: [AllianceState; 8],
+    #[serde(flatten)]
+    pub stats: PlayerStats,
 }
 
 /// A single storm player's raw network status at the end of the game.

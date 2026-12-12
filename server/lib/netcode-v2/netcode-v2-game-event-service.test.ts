@@ -104,8 +104,10 @@ function makeDesyncNotification(
   }
 }
 
+type RawGameResultsReportV2 = Extract<RawGameResultsReport, { version: 2 }>
+
 /** The report `encodeResultPayload` encodes, before its overrides. */
-function makeRawReport(overrides: Partial<RawGameResultsReport> = {}): RawGameResultsReport {
+function makeRawReport(overrides: Partial<RawGameResultsReportV2> = {}): RawGameResultsReportV2 {
   return {
     version: 2,
     userId: makeSbUserId(42),
@@ -128,7 +130,7 @@ function makeRawReport(overrides: Partial<RawGameResultsReport> = {}): RawGameRe
 }
 
 /** base64-encodes a `RawGameResultsReport` the way the DLL's opaque relay payload would be. */
-function encodeResultPayload(overrides: Partial<RawGameResultsReport> = {}): string {
+function encodeResultPayload(overrides: Partial<RawGameResultsReportV2> = {}): string {
   return Buffer.from(JSON.stringify(makeRawReport(overrides)), 'utf8').toString('base64')
 }
 

@@ -1,5 +1,5 @@
 import { GameRecordUpdate, GetGameResponse, GetGamesResponse } from '../../common/games/games'
-import { GameClientPlayerResult } from '../../common/games/results'
+import { LocalGamePlayerResult } from '../../common/games/results'
 
 export type GamesActions = DeliverLocalResults | GetGameRecord | GetGames | GameUpdate
 
@@ -7,7 +7,7 @@ export interface DeliverLocalResults {
   type: '@games/deliverLocalResults'
   payload: {
     gameId: string
-    result: Record<string, GameClientPlayerResult>
+    result: Record<string, LocalGamePlayerResult>
     time: number
   }
   error?: false

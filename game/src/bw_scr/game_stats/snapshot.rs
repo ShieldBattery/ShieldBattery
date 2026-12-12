@@ -4,9 +4,11 @@
 //! done with one is plain arithmetic that a test can feed made-up moments to.
 
 use bw_dat::{Game, TechId, Unit, UnitArray, UnitId, UpgradeId, order};
+use smallvec::SmallVec;
 
 use super::{MAX_PLAYERS, MapVision, TECH_COUNT, TimelineSubject, UNIT_ID_COUNT, UPGRADE_COUNT};
 use crate::bw;
+use crate::bw::players::PlayerTotals;
 use crate::bw::unit::UnitIterator;
 
 /// Which of the game's score tables hold the units a player made, and the unit trade.
@@ -237,22 +239,13 @@ pub unsafe fn read_snapshot(
         .enumerate()
     {
         let unit_id = UnitId(id as u16);
-        let worker = unit_id.is_worker();
         for (player, (completed, existing)) in completed.iter_mut().zip(existing).enumerate() {
             *completed = game.completed_count(player as u8, unit_id);
             *existing = game.unit_count(player as u8, unit_id);
-            if worker {
-                let snapshot = &mut players[player];
-                snapshot.worker_kills = snapshot
-                    .worker_kills
-                    .saturating_add(game.unit_kills(player as u8, unit_id));
-                snapshot.worker_losses = snapshot
-                    .worker_losses
-                    .saturating_add(game.unit_deaths(player as u8, unit_id));
-            }
         }
     }
 
+    let workers = worker_ids();
     for (player, snapshot) in players.iter_mut().enumerate() {
         let id = player as u8;
         snapshot.gathered_minerals = bw::gathered_minerals(game, id);
@@ -260,6 +253,7 @@ pub unsafe fn read_snapshot(
         snapshot.supply_used = supply_used(game, id);
         snapshot.units_killed = game.score(SCORE_UNITS_KILLED, id);
         snapshot.units_lost = game.score(SCORE_UNITS_LOST, id);
+        (snapshot.worker_kills, snapshot.worker_losses) = worker_trade(game, id, &workers);
         snapshot.kills_score = game.score(SCORE_KILLS, id);
         snapshot.razings_score = game.score(SCORE_RAZINGS, id);
         snapshot.start = start_position(game, id);
@@ -288,6 +282,46 @@ pub unsafe fn read_snapshot(
         vision: tile_flags.map(MapVision::read),
         roster: read_roster(units),
     }
+}
+
+/// Every player's running totals as the game state holds them now, for the result report.
+///
+/// Reads only the score tables, the gathered totals and the per-kind kill and death tables, so it
+/// is cheap enough to run after every simulated step.
+pub(crate) fn player_totals(game: Game) -> [PlayerTotals; MAX_PLAYERS] {
+    let workers = worker_ids();
+    std::array::from_fn(|player| {
+        let id = player as u8;
+        let (worker_kills, worker_losses) = worker_trade(game, id, &workers);
+        PlayerTotals {
+            units_produced: game.score(SCORE_UNITS_PRODUCED, id),
+            units_killed: game.score(SCORE_UNITS_KILLED, id),
+            units_lost: game.score(SCORE_UNITS_LOST, id),
+            minerals_gathered: bw::gathered_minerals(game, id),
+            gas_gathered: bw::gathered_gas(game, id),
+            worker_kills,
+            worker_losses,
+        }
+    })
+}
+
+/// Every kind of unit the game counts as a worker.
+fn worker_ids() -> SmallVec<[UnitId; 4]> {
+    (0..UNIT_ID_COUNT.min(UnitId::entry_amount()))
+        .map(|id| UnitId(id as u16))
+        .filter(|id| id.is_worker())
+        .collect()
+}
+
+/// How many workers a player has killed and lost, summed over the kinds in `workers` from the
+/// game's per-kind kill and death tables.
+fn worker_trade(game: Game, player: u8, workers: &[UnitId]) -> (u32, u32) {
+    workers.iter().fold((0u32, 0u32), |(kills, losses), &id| {
+        (
+            kills.saturating_add(game.unit_kills(player, id)),
+            losses.saturating_add(game.unit_deaths(player, id)),
+        )
+    })
 }
 
 /// Every unit alive, sorted by unique id.

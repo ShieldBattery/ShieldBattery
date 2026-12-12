@@ -27,7 +27,7 @@ import {
   statusToString,
 } from '../../common/games/game-status'
 import { NetcodeV2ServerSetup, NetcodeV2Setup } from '../../common/games/netcode-v2'
-import { GameClientPlayerResult } from '../../common/games/results'
+import { LocalGamePlayerResult } from '../../common/games/results'
 import { GameBlockRequestFailure, InGameReportRequest, InGameReportResult } from '../../common/ipc'
 import { SlotType } from '../../common/lobbies/slot'
 import { DEFAULT_LOCAL_SETTINGS } from '../../common/settings/default-settings'
@@ -134,7 +134,7 @@ interface ActiveGameInfo {
    * The results of the game delivered once our local process has completed.
    */
   result?: {
-    result: Record<SbUserId, GameClientPlayerResult>
+    result: Record<SbUserId, LocalGamePlayerResult>
     /** How long the game was played, in milliseconds. */
     time: number
   }
@@ -207,7 +207,7 @@ export type ActiveGameManagerEvents = {
     info: {
       gameId: string
       /** A mapping of player user ID -> result. */
-      result: Record<SbUserId, GameClientPlayerResult>
+      result: Record<SbUserId, LocalGamePlayerResult>
       /** The time the game took in milliseconds. */
       time: number
     },
@@ -1106,7 +1106,7 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
 
   handleGameResult(
     gameId: string,
-    result: Record<SbUserId, GameClientPlayerResult>,
+    result: Record<SbUserId, LocalGamePlayerResult>,
     time: number,
     tempReplayPath?: string,
   ) {

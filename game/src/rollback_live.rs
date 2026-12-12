@@ -699,14 +699,7 @@ pub unsafe fn run_game_logic_step(
             }
             let game = bw.game();
             if !game.is_null() {
-                game_end::record_outcome(
-                    step.frame,
-                    game_end::Outcome {
-                        victory_state: (*game).victory_state,
-                        alliances: (*game).alliances,
-                        player_was_dropped: (*game).player_was_dropped,
-                    },
-                );
+                game_end::record_outcome(step.frame, game_end::Outcome::read(game));
             }
             if hash_reports::is_report_position(step.frame) {
                 let mut units = hash_reports::unit_buffer();

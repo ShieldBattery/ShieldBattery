@@ -138,8 +138,35 @@ pub struct PlayerResult {
     pub victory_state: VictoryState,
     pub race: AssignedRace,
     pub alliances: [AllianceState; 8],
-    /// The player's actions per minute over the game, or 0 for a game too short to say.
-    pub apm: u32,
+    pub stats: PlayerStats,
+}
+
+/// A player's running totals as the game state keeps them: what they made, the unit and worker
+/// trade, and everything they gathered. All of it is simulation state, so a game that rolls back
+/// reports the totals of its newest confirmed frame.
+#[derive(Debug, Copy, Clone, Default, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerTotals {
+    pub units_produced: u32,
+    pub units_killed: u32,
+    pub units_lost: u32,
+    pub minerals_gathered: u32,
+    pub gas_gathered: u32,
+    pub worker_kills: u32,
+    pub worker_losses: u32,
+}
+
+/// A player's numbers from the game as it ended.
+#[derive(Debug, Copy, Clone, Default, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerStats {
+    #[serde(flatten)]
+    pub totals: PlayerTotals,
+    /// The player's actions per minute over every frame this client counted, or `None` before a
+    /// whole second of the game was counted. The same count of frames divides every player's
+    /// actions, so another client's figure for a player who left early is lower than the one that
+    /// player's own client counted.
+    pub apm: Option<u32>,
 }
 
 impl PlayerResult {

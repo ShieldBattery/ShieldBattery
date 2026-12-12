@@ -2,6 +2,7 @@ import { ReadonlyDeep } from 'type-fest'
 import { DepartureKind } from '../../../common/games/netcode-v2'
 import {
   GameClientPlayerResult,
+  GamePlayerStats,
   ReconciledPlayerResult,
   ReconciledResult,
   StoredGameResults,
@@ -354,6 +355,47 @@ export async function setUserReconciledResult(
     WHERE user_id = ${userId} AND game_id = ${gameId}
   `)
 }
+/**
+ * Stores each player's numbers from a game. Intended to run in the transaction that reconciles the
+ * game, so they're written once, alongside its results. A player who already has numbers keeps them.
+ */
+export async function setGamePlayerStats(
+  client: DbClient,
+  gameId: string,
+  stats: ReadonlyMap<SbUserId, ReadonlyDeep<GamePlayerStats>>,
+): Promise<void> {
+  if (!stats.size) {
+    return
+  }
+
+  const records = Array.from(stats, ([userId, playerStats]) => ({ userId, stats: playerStats }))
+  await client.query(sql`
+    UPDATE games_users AS gu
+    SET stats = s.stats
+    FROM jsonb_to_recordset(${JSON.stringify(records)}::jsonb) AS s("userId" integer, stats jsonb)
+    WHERE gu.game_id = ${gameId} AND gu.user_id = s."userId" AND gu.stats IS NULL
+  `)
+}
+
+/** Retrieves the numbers stored for each player of a game who has them. */
+export async function getGamePlayerStats(
+  gameId: string,
+): Promise<Array<[SbUserId, GamePlayerStats]>> {
+  const { client, done } = await db()
+
+  try {
+    const result = await client.query<{ user_id: SbUserId; stats: GamePlayerStats }>(sql`
+      SELECT user_id, stats
+      FROM games_users
+      WHERE game_id = ${gameId} AND stats IS NOT NULL
+      ORDER BY user_id
+    `)
+    return result.rows.map(row => [row.user_id, row.stats])
+  } finally {
+    done()
+  }
+}
+
 /**
  * Persists a pre-load lobby-policy outcome without claiming a race that StarCraft never assigned.
  */

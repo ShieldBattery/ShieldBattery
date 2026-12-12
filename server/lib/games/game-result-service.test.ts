@@ -6,14 +6,16 @@ import {
   MatchmakingGameConfig,
 } from '../../../common/games/configuration'
 import { GameType } from '../../../common/games/game-type'
-import { GameRecord } from '../../../common/games/games'
+import { GameRecord, GameRecordUpdate } from '../../../common/games/games'
 import { makeMatchupString } from '../../../common/games/matchups'
 import {
   GameClientAllianceState,
   GameClientResult,
+  GamePlayerStats,
   GameResultErrorCode,
   RawGameResultsReport,
   ReconciledPlayerResult,
+  ReportedPlayerStats,
   StoredRawGameResults,
 } from '../../../common/games/results'
 import { makeLeagueId } from '../../../common/leagues/leagues'
@@ -45,7 +47,9 @@ import {
   areAllHumansAccountedFor,
   getCurrentReportedResults,
   getDepartureTimesForGame,
+  getGamePlayerStats,
   getUserGameRecord,
+  setGamePlayerStats,
   setReportedResults,
   setUserLobbyViolationResult,
   setUserReconciledResult,
@@ -75,6 +79,7 @@ import GameResultService, {
   SUBMIT_GAME_RESULTS_REQUEST_SCHEMA,
   usedNetcodeV2,
 } from './game-result-service'
+import { MAX_STORED_APM } from './player-stats'
 
 vi.mock('./game-models', async () => {
   const actual = await vi.importActual<typeof import('./game-models')>('./game-models')
@@ -146,7 +151,9 @@ vi.mock('../models/games-users', async () => {
     areAllHumansAccountedFor: vi.fn(),
     getCurrentReportedResults: vi.fn(),
     getDepartureTimesForGame: vi.fn(),
+    getGamePlayerStats: vi.fn(),
     getUserGameRecord: vi.fn(),
+    setGamePlayerStats: vi.fn(),
     setReportedResults: vi.fn(),
     setUserLobbyViolationResult: vi.fn(),
     setUserReconciledResult: vi.fn(),
@@ -241,6 +248,45 @@ function rawStoredReport(
   players: ReadonlyArray<[SbUserId, AssignedRaceChar, GameClientResult]>,
 ): StoredResultReport {
   return { kind: 'raw', reporter, raw: rawEvidence(players) }
+}
+
+/** A player's reported numbers, with the given units produced and APM and the rest filled in. */
+function reportedStats(unitsProduced: number, apm: number | null): ReportedPlayerStats {
+  return {
+    unitsProduced,
+    unitsKilled: 1,
+    unitsLost: 2,
+    mineralsGathered: 3,
+    gasGathered: 4,
+    workerKills: 5,
+    workerLosses: 6,
+    apm,
+  }
+}
+
+/** A version 3 stored report of a 1v1 p1 won, with the given numbers for each player. */
+function v3StoredReport(
+  reporter: SbUserId,
+  time: number,
+  stats: ReadonlyMap<SbUserId, { unitsProduced: number; apm: number | null }>,
+): StoredResultReport {
+  const raw = rawEvidence([
+    [p1, 't', GameClientResult.Victory],
+    [p2, 'z', GameClientResult.Defeat],
+  ])
+  return {
+    kind: 'raw',
+    reporter,
+    raw: {
+      ...raw,
+      version: 3,
+      time,
+      players: raw.players.map(p => ({
+        ...p,
+        ...reportedStats(stats.get(p.userId!)!.unitsProduced, stats.get(p.userId!)!.apm),
+      })),
+    },
+  }
 }
 
 function matchmakingConfig(
@@ -719,6 +765,50 @@ describe('games/game-result-service/GameResultService#submitGameResults', () => 
     asMockedFunction(getGameRecord).mockResolvedValue(makeGameRecord())
   })
 
+  test('stores each version of report in its own form', async () => {
+    asMockedFunction(getUserGameRecord).mockResolvedValue({
+      userId: p1,
+      gameId: GAME_ID,
+      resultCode: 'abc123abc123',
+      reportedResults: null,
+    } as any)
+    asMockedFunction(setReportedResults).mockResolvedValue(true)
+
+    const v2 = makeReport()
+    await service.submitGameResults({ gameId: GAME_ID, report: v2, logger: loggerStub as any })
+    expect(asMockedFunction(setReportedResults).mock.calls[0][0].reportedResults).toEqual({
+      version: 2,
+      time: v2.time,
+      players: v2.players,
+      netPlayers: v2.netPlayers,
+      localPlayerLoseType: null,
+    })
+
+    const v3: RawGameResultsReport = {
+      ...v2,
+      version: 3,
+      players: v2.players.map(p => ({
+        ...p,
+        unitsProduced: 40,
+        unitsKilled: 12,
+        unitsLost: 9,
+        mineralsGathered: 8050,
+        gasGathered: 1200,
+        workerKills: 4,
+        workerLosses: 2,
+        apm: p.userId === p1 ? 187 : null,
+      })),
+    }
+    await service.submitGameResults({ gameId: GAME_ID, report: v3, logger: loggerStub as any })
+    expect(asMockedFunction(setReportedResults).mock.calls[1][0].reportedResults).toEqual({
+      version: 3,
+      time: v3.time,
+      players: v3.players,
+      netPlayers: v3.netPlayers,
+      localPlayerLoseType: null,
+    })
+  })
+
   test('emits userGameEnded exactly once once the report is stored', async () => {
     asMockedFunction(getUserGameRecord).mockResolvedValue({
       userId: p1,
@@ -938,6 +1028,108 @@ describe('SUBMIT_GAME_RESULTS_REQUEST_SCHEMA', () => {
     expect(error).toBeDefined()
   })
 
+  const playerStats = (apm: number | null) => ({
+    unitsProduced: 40,
+    unitsKilled: 12,
+    unitsLost: 9,
+    mineralsGathered: 8050,
+    gasGathered: 1200,
+    workerKills: 4,
+    workerLosses: 2,
+    apm,
+  })
+
+  const v3Report = (apm: number | null = 187) => {
+    const report = rawReport(2)
+    return {
+      ...report,
+      version: 3,
+      players: report.players.map(p => ({ ...p, ...playerStats(apm) })),
+    }
+  }
+
+  test('accepts a version 2 report, which has no stats', () => {
+    const { error } = SUBMIT_GAME_RESULTS_REQUEST_SCHEMA.validate(rawReport(2))
+    expect(error).toBeUndefined()
+  })
+
+  test("accepts a version 3 report with every player's stats", () => {
+    const { error, value } = SUBMIT_GAME_RESULTS_REQUEST_SCHEMA.validate(v3Report())
+    expect(error).toBeUndefined()
+    expect(value.players[0]).toMatchObject(playerStats(187))
+  })
+
+  test('accepts a version 3 report whose APM is null', () => {
+    const { error } = SUBMIT_GAME_RESULTS_REQUEST_SCHEMA.validate(v3Report(null))
+    expect(error).toBeUndefined()
+  })
+
+  test('rejects a version 3 report missing stats', () => {
+    const report = v3Report()
+    const { workerKills: _, ...withoutWorkerKills } = report.players[0]
+    const { error } = SUBMIT_GAME_RESULTS_REQUEST_SCHEMA.validate({
+      ...report,
+      players: [withoutWorkerKills],
+    })
+    expect(error).toBeDefined()
+    expect(
+      SUBMIT_GAME_RESULTS_REQUEST_SCHEMA.validate({ ...rawReport(2), version: 3 }).error,
+    ).toBeDefined()
+  })
+
+  test('rejects stats that are negative or fractional', () => {
+    const report = v3Report()
+    for (const bad of [{ unitsLost: -1 }, { gasGathered: 1.5 }, { apm: -3 }]) {
+      const { error } = SUBMIT_GAME_RESULTS_REQUEST_SCHEMA.validate({
+        ...report,
+        players: [{ ...report.players[0], ...bad }],
+      })
+      expect(error).toBeDefined()
+    }
+  })
+
+  test('accepts every stat at the most the game client can send', () => {
+    const report = v3Report(0xffff_ffff)
+    const widest = Object.fromEntries(Object.keys(playerStats(0)).map(key => [key, 0xffff_ffff]))
+    const { error } = SUBMIT_GAME_RESULTS_REQUEST_SCHEMA.validate({
+      ...report,
+      players: [{ ...report.players[0], ...widest }],
+    })
+    expect(error).toBeUndefined()
+  })
+
+  test('rejects a stat above the most the game client can send', () => {
+    const report = v3Report()
+    for (const bad of [{ unitsProduced: 0x1_0000_0000 }, { apm: 0x1_0000_0000 }]) {
+      const { error } = SUBMIT_GAME_RESULTS_REQUEST_SCHEMA.validate({
+        ...report,
+        players: [{ ...report.players[0], ...bad }],
+      })
+      expect(error).toBeDefined()
+    }
+  })
+
+  test('rejects a version 2 report carrying stats', () => {
+    const { error } = SUBMIT_GAME_RESULTS_REQUEST_SCHEMA.validate({ ...v3Report(), version: 2 })
+    expect(error).toBeDefined()
+  })
+
+  test('rejects unknown keys and unknown versions', () => {
+    expect(
+      SUBMIT_GAME_RESULTS_REQUEST_SCHEMA.validate({ ...v3Report(), extra: true }).error,
+    ).toBeDefined()
+    const report = v3Report()
+    expect(
+      SUBMIT_GAME_RESULTS_REQUEST_SCHEMA.validate({
+        ...report,
+        players: [{ ...report.players[0], buildingsRazed: 3 }],
+      }).error,
+    ).toBeDefined()
+    expect(
+      SUBMIT_GAME_RESULTS_REQUEST_SCHEMA.validate({ ...rawReport(2), version: 4 }).error,
+    ).toBeDefined()
+  })
+
   test('rejects a digested report of per-player verdicts', () => {
     const { error } = SUBMIT_GAME_RESULTS_REQUEST_SCHEMA.validate({
       userId: makeSbUserId(1),
@@ -1025,6 +1217,113 @@ describe('games/game-result-service/GameResultService#maybeReconcileResults', ()
     const second = await (service as any).maybeReconcileResults(staleRecord)
     expect(second).toBe(false)
     expect(asMockedFunction(incrementUserStatsCount).mock.calls.length).toBe(statsCallsAfterFirst)
+  })
+
+  function mockReconcile(reports: StoredResultReport[]) {
+    asMockedFunction(lockGameAndCheckUnavailableForReconciliation).mockResolvedValue(false)
+    asMockedFunction(setReconciledResult).mockResolvedValue(undefined)
+    asMockedFunction(getCurrentReportedResults).mockResolvedValue(reports)
+    asMockedFunction(getDesyncEventsForGame).mockResolvedValue([])
+    asMockedFunction(setUserReconciledResult).mockResolvedValue(undefined as any)
+    asMockedFunction(incrementUserStatsCount).mockResolvedValue(undefined as any)
+  }
+
+  test('a game reported only in version 2 reconciles and stores no stats', async () => {
+    mockReconcile([report(p1), report(p2)])
+
+    await expect((service as any).maybeReconcileResults(makeLobbyGameRecord())).resolves.toBe(true)
+
+    const [, , reconciled] = asMockedFunction(setReconciledResult).mock.calls[0]
+    expect(reconciled.results.get(p1)).toEqual({ result: 'win', race: 't', apm: 0 })
+    expect(reconciled.results.get(p2)).toEqual({ result: 'loss', race: 'z', apm: 0 })
+    expect(setGamePlayerStats).toHaveBeenCalledWith(expect.anything(), GAME_ID, new Map())
+  })
+
+  test("stores totals from the longest report and APM from each player's own report", async () => {
+    mockReconcile([
+      // p2 left early: their own client counted their actions over the time they played.
+      v3StoredReport(
+        p2,
+        60_000,
+        new Map([
+          [p1, { unitsProduced: 10, apm: 110 }],
+          [p2, { unitsProduced: 8, apm: 240 }],
+        ]),
+      ),
+      v3StoredReport(
+        p1,
+        120_000,
+        new Map([
+          [p1, { unitsProduced: 25, apm: 150 }],
+          [p2, { unitsProduced: 9, apm: 120 }],
+        ]),
+      ),
+    ])
+
+    await expect((service as any).maybeReconcileResults(makeLobbyGameRecord())).resolves.toBe(true)
+
+    const [, , stats] = asMockedFunction(setGamePlayerStats).mock.calls[0]
+    expect(stats.get(p1)).toMatchObject({ version: 1, time: 120_000, unitsProduced: 25, apm: 150 })
+    expect(stats.get(p2)).toMatchObject({ version: 1, time: 120_000, unitsProduced: 9, apm: 240 })
+    // The existing APM columns take the same figure: each player's own report's.
+    const [, , reconciled] = asMockedFunction(setReconciledResult).mock.calls[0]
+    expect(reconciled.results.get(p1)!.apm).toBe(150)
+    expect(reconciled.results.get(p2)!.apm).toBe(240)
+  })
+
+  test('an APM too large for the database is stored cut down, and the game reconciles', async () => {
+    mockReconcile([
+      v3StoredReport(
+        p1,
+        120_000,
+        new Map([
+          [p1, { unitsProduced: 25, apm: 2_147_483_648 }],
+          [p2, { unitsProduced: 9, apm: 120 }],
+        ]),
+      ),
+      v3StoredReport(
+        p2,
+        120_000,
+        new Map([
+          [p1, { unitsProduced: 25, apm: 150 }],
+          [p2, { unitsProduced: 9, apm: 0xffff_ffff }],
+        ]),
+      ),
+    ])
+
+    await expect((service as any).maybeReconcileResults(makeLobbyGameRecord())).resolves.toBe(true)
+
+    const [, , reconciled] = asMockedFunction(setReconciledResult).mock.calls[0]
+    expect(reconciled.results.get(p1)!.apm).toBe(MAX_STORED_APM)
+    expect(reconciled.results.get(p2)!.apm).toBe(MAX_STORED_APM)
+    expect(setUserReconciledResult).toHaveBeenCalledTimes(2)
+    for (const [, , , result] of asMockedFunction(setUserReconciledResult).mock.calls) {
+      expect(result.apm).toBeLessThanOrEqual(MAX_STORED_APM)
+    }
+    const [, , stats] = asMockedFunction(setGamePlayerStats).mock.calls[0]
+    expect(stats.get(p1)!.apm).toBe(MAX_STORED_APM)
+    expect(stats.get(p2)!.apm).toBe(MAX_STORED_APM)
+  })
+
+  test('a player without a version 3 report of their own gets totals but no APM', async () => {
+    mockReconcile([
+      report(p2),
+      v3StoredReport(
+        p1,
+        120_000,
+        new Map([
+          [p1, { unitsProduced: 25, apm: 150 }],
+          [p2, { unitsProduced: 9, apm: 120 }],
+        ]),
+      ),
+    ])
+
+    await expect((service as any).maybeReconcileResults(makeLobbyGameRecord())).resolves.toBe(true)
+
+    const [, , stats] = asMockedFunction(setGamePlayerStats).mock.calls[0]
+    expect(stats.get(p2)).toMatchObject({ time: 120_000, unitsProduced: 9, apm: null })
+    const [, , reconciled] = asMockedFunction(setReconciledResult).mock.calls[0]
+    expect(reconciled.results.get(p2)!.apm).toBe(0)
   })
 
   test('refuses to reconcile from a digested report', async () => {
@@ -2316,5 +2615,194 @@ describe('games/game-result-service replay violations', () => {
     )
     expect(insertMatchmakingRatingChange).not.toHaveBeenCalled()
     expect(incrementUserStatsCount).not.toHaveBeenCalled()
+  })
+})
+
+describe('games/game-result-service player stats around desyncs', () => {
+  const GAME_ID = 'player-stats-desync'
+  const SEASON: MatchmakingSeason = {
+    id: makeSeasonId(1),
+    name: 'Season 1',
+    startDate: new Date(0),
+    resetMmr: true,
+    divisionTableVersion: 2,
+  }
+  let service: GameResultService
+  let game: GameRecord
+
+  /**
+   * p2's client diverged and ran far longer than p1's, so its report is the longest and would win
+   * if it counted.
+   */
+  const reports = () => [
+    v3StoredReport(
+      p1,
+      120_000,
+      new Map([
+        [p1, { unitsProduced: 25, apm: 150 }],
+        [p2, { unitsProduced: 9, apm: 80 }],
+      ]),
+    ),
+    v3StoredReport(
+      p2,
+      900_000,
+      new Map([
+        [p1, { unitsProduced: 99, apm: 60 }],
+        [p2, { unitsProduced: 99, apm: 240 }],
+      ]),
+    ),
+  ]
+
+  const divergedEvent = (divergedUserIds: SbUserId[], noMajority = false) => ({
+    gameId: GAME_ID,
+    syncOrdinal: 1,
+    detectedAt: new Date(0),
+    gameFrame: 100,
+    noMajority,
+    divergedUserIds,
+  })
+
+  function expectStatsFromP1Only() {
+    const [, , stats] = asMockedFunction(setGamePlayerStats).mock.calls.at(-1)!
+    expect(stats.get(p1)).toMatchObject({ time: 120_000, unitsProduced: 25, apm: 150 })
+    expect(stats.get(p2)).toMatchObject({ time: 120_000, unitsProduced: 9, apm: null })
+    // The diverged player's own report gives no APM anywhere else either.
+    const [, , reconciled] = asMockedFunction(setReconciledResult).mock.calls.at(-1)!
+    expect(reconciled.results.get(p1)!.apm).toBe(150)
+    expect(reconciled.results.get(p2)!.apm).toBe(0)
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    const clock = new FakeClock()
+    clock.setCurrentTime(1_000_000)
+    service = new GameResultService(
+      { on: vi.fn() } as any,
+      { publish: vi.fn() } as any,
+      { publish: vi.fn() } as any,
+      { scheduleJob: vi.fn(), scheduleImmediateJob: vi.fn(), unscheduleJob: vi.fn() } as any,
+      { getSeasonForDate: vi.fn().mockResolvedValue([SEASON, undefined]) } as any,
+      clock,
+      {} as any,
+      new GameLifecycleEvents(new FakeClock()),
+    )
+    game = {
+      id: GAME_ID,
+      startTime: new Date(0),
+      mapId: makeSbMapId('1'),
+      config: matchmakingConfig(DEFAULT_TEAMS),
+      disputable: false,
+      disputeRequested: false,
+      disputeReviewed: false,
+      gameLength: null,
+      results: null,
+      selectedMatchup: null,
+      assignedMatchup: null,
+      manuallyResolved: false,
+    }
+    asMockedFunction(getGameRecord).mockImplementation(async () => game)
+    asMockedFunction(lockGameAndCheckUnavailableForReconciliation).mockResolvedValue(false)
+    asMockedFunction(setReconciledResult).mockResolvedValue(undefined)
+    asMockedFunction(getCurrentReportedResults).mockResolvedValue(reports())
+    asMockedFunction(getDepartureTimesForGame).mockResolvedValue(new Map())
+    asMockedFunction(getMatchmakingRatingChangesForGame).mockResolvedValue([])
+    asMockedFunction(getLeagueUserChangesForGame).mockResolvedValue([])
+    asMockedFunction(getActiveLeaguesForUsersWithLock).mockResolvedValue(new Map())
+    asMockedFunction(updateRankings).mockResolvedValue(undefined)
+    asMockedFunction(updateLeaderboards).mockResolvedValue(undefined)
+    asMockedFunction(getGamePlayerStats).mockResolvedValue([])
+    asMockedFunction(getMatchmakingRatingsWithLock).mockResolvedValue(
+      [p1, p2].map(userId => ({
+        ...DEFAULT_MATCHMAKING_RATING,
+        userId,
+        matchmakingType: MatchmakingType.Match1v1,
+        seasonId: SEASON.id,
+      })),
+    )
+  })
+
+  test('a majority-discard game takes no numbers from the diverged report', async () => {
+    asMockedFunction(getDesyncEventsForGame).mockResolvedValue([divergedEvent([p2])])
+
+    await service.forceReconcileGame(GAME_ID)
+
+    expect(setReconciledResult).toHaveBeenCalled()
+    expectStatsFromP1Only()
+  })
+
+  test('a lobby game disputed for a desync takes no numbers from the diverged report', async () => {
+    game = { ...game, config: lobbyConfig({ lockedAlliances: true }) }
+    asMockedFunction(getDesyncEventsForGame).mockResolvedValue([divergedEvent([p2])])
+
+    await service.forceReconcileGame(GAME_ID)
+
+    const [, , reconciled] = asMockedFunction(setReconciledResult).mock.calls.at(-1)!
+    expect(reconciled.disputed).toBe(true)
+    expectStatsFromP1Only()
+  })
+
+  test('a voided game takes no numbers from the diverged report', async () => {
+    asMockedFunction(getDesyncEventsForGame).mockResolvedValue([
+      divergedEvent([p2]),
+      { ...divergedEvent([], true), syncOrdinal: 2 },
+    ])
+
+    await service.forceReconcileGame(GAME_ID)
+
+    const [, , reconciled] = asMockedFunction(setReconciledResult).mock.calls.at(-1)!
+    expect(Array.from(reconciled.results.values(), r => r.result)).toEqual(['unknown', 'unknown'])
+    expectStatsFromP1Only()
+  })
+
+  test('a game whose every player diverged stores no numbers', async () => {
+    asMockedFunction(getDesyncEventsForGame).mockResolvedValue([divergedEvent([p1, p2])])
+
+    await service.forceReconcileGame(GAME_ID)
+
+    expect(setReconciledResult).toHaveBeenCalled()
+    expect(setGamePlayerStats).toHaveBeenCalledWith(expect.anything(), GAME_ID, new Map())
+  })
+
+  test('player stats are withheld until the game has results', async () => {
+    const stored: Array<[SbUserId, GamePlayerStats]> = [
+      [p1, { version: 1, time: 120_000, ...reportedStats(25, 150) }],
+    ]
+    asMockedFunction(getGamePlayerStats).mockResolvedValue(stored)
+
+    await expect(service.retrievePlayerStats(game)).resolves.toBeUndefined()
+    expect(getGamePlayerStats).not.toHaveBeenCalled()
+
+    const withResults: GameRecord = {
+      ...game,
+      results: [[p1, { result: 'win', race: 't', apm: 150 }]],
+    }
+    await expect(service.retrievePlayerStats(withResults)).resolves.toEqual(stored)
+  })
+
+  test("the game subscription's updates carry player stats only once the game has results", async () => {
+    const subscribe = vi.fn()
+    const clientSocketsManager = { on: vi.fn(), getById: vi.fn().mockReturnValue({ subscribe }) }
+    service = new GameResultService(
+      clientSocketsManager as any,
+      { publish: vi.fn() } as any,
+      { publish: vi.fn() } as any,
+      { scheduleJob: vi.fn(), scheduleImmediateJob: vi.fn(), unscheduleJob: vi.fn() } as any,
+      { getSeasonForDate: vi.fn().mockResolvedValue([SEASON, undefined]) } as any,
+      new FakeClock(),
+      {} as any,
+      new GameLifecycleEvents(new FakeClock()),
+    )
+    const stored: Array<[SbUserId, GamePlayerStats]> = [
+      [p1, { version: 1, time: 120_000, ...reportedStats(25, 150) }],
+    ]
+    asMockedFunction(getGamePlayerStats).mockResolvedValue(stored)
+
+    await service.subscribeToGame(p1, 'client', GAME_ID)
+    const initialData = subscribe.mock.calls[0][1] as () => Promise<GameRecordUpdate>
+
+    expect((await initialData()).playerStats).toBeUndefined()
+
+    game = { ...game, results: [[p1, { result: 'win', race: 't', apm: 150 }]] }
+    expect((await initialData()).playerStats).toEqual(stored)
   })
 })
