@@ -2,7 +2,7 @@ import { Immutable } from 'immer'
 import { ReadonlyDeep } from 'type-fest'
 import swallowNonBuiltins from '../../common/async/swallow-non-builtins'
 import { getErrorStack } from '../../common/errors'
-import { GameConfig, GameSource } from '../../common/games/configuration'
+import { GetGameResponse } from '../../common/games/games'
 import { TypedIpcRenderer } from '../../common/ipc'
 import {
   AcceptMatchRequest,
@@ -23,6 +23,7 @@ import {
 import { GetMatchmakingMapPoolResponse } from '../../common/matchmaking/matchmaking-map-pools'
 import { RaceChar } from '../../common/races'
 import { apiUrl, urlPath } from '../../common/urls'
+import { SbUserId } from '../../common/users/sb-user-id'
 import { closeDialog, openDialog, openSimpleDialog } from '../dialogs/action-creators'
 import { DialogType } from '../dialogs/dialog-type'
 import { ThunkAction } from '../dispatch-registry'
@@ -43,7 +44,13 @@ import {
   updateLockedPickAtom,
   updateProvisionalPickAtom,
 } from './draft-atoms'
-import { clearMatchmakingState, findMatchSelectionAtom, hasAcceptedAtom } from './matchmaking-atoms'
+import {
+  clearMatchmakingState,
+  FindMatchSelection,
+  findMatchSelectionAtom,
+  hasAcceptedAtom,
+} from './matchmaking-atoms'
+import { setPostGameViewerStanding } from './post-game-atoms'
 import { orderMatchmakingTypes, planMatchmakingQueue } from './preference-validation'
 
 const ipcRenderer = new TypedIpcRenderer()
@@ -257,37 +264,54 @@ export function queueForMatchmaking(
 }
 
 /**
- * Queues for matchmaking after a completed game, searching the same set of modes as the user's
- * most recent search rather than just the mode that game happened to match into.
+ * The modes searching again after a game queues for: the same set of modes as the user's most
+ * recent search rather than just the mode that game happened to match into. That's the selection
+ * the find-match screen shows for its mode checkboxes: the modes toggled this session if that
+ * selection belongs to `selfId`, otherwise the server-persisted selection from the most recent
+ * search. Disabled modes are dropped because the server rejects the entire request if any requested
+ * mode is disabled, and `gameType` is searched if nothing else is left.
  */
-export function searchAgainFromGame(gameConfig: ReadonlyDeep<GameConfig>): ThunkAction {
-  return (dispatch, getState) => {
-    if (gameConfig.gameSource !== GameSource.Matchmaking) {
-      return
-    }
+export function getSearchAgainTypes({
+  gameType,
+  selfId,
+  sessionSelection,
+  isSelectedType,
+  isEnabledType,
+}: {
+  gameType: MatchmakingType
+  selfId: SbUserId | undefined
+  sessionSelection: Readonly<FindMatchSelection> | undefined
+  isSelectedType: (type: MatchmakingType) => boolean
+  isEnabledType: (type: MatchmakingType) => boolean
+}): MatchmakingType[] {
+  const selectedTypes: Iterable<MatchmakingType> =
+    sessionSelection && sessionSelection.userId === selfId
+      ? sessionSelection.types
+      : ALL_MATCHMAKING_TYPES.filter(isSelectedType)
 
+  const types = Array.from(selectedTypes).filter(isEnabledType)
+  return types.length ? orderMatchmakingTypes(types) : [gameType]
+}
+
+/**
+ * Queues for matchmaking after a completed game of `gameType`, searching the modes
+ * `getSearchAgainTypes` picks.
+ */
+export function searchAgainFromGame(gameType: MatchmakingType): ThunkAction {
+  return (dispatch, getState) => {
     const {
       auth,
       matchmakingPreferences: { byType },
       matchmakingStatus,
     } = getState()
 
-    // The same derivation the find-match screen uses for its mode checkboxes: the modes toggled
-    // this session if that selection belongs to this user, otherwise the server-persisted
-    // selection from the most recent search. Disabled modes are dropped because the server
-    // rejects the entire request if any requested mode is disabled.
-    const sessionSelection = jotaiStore.get(findMatchSelectionAtom)
-    const selectedTypes: Iterable<MatchmakingType> =
-      sessionSelection && sessionSelection.userId === auth.self?.user.id
-        ? sessionSelection.types
-        : ALL_MATCHMAKING_TYPES.filter(type => byType.get(type)?.selected)
-
-    let types = Array.from(selectedTypes).filter(
-      type => matchmakingStatus.byType.get(type)?.enabled,
-    )
-    if (!types.length) {
-      types = [gameConfig.gameSourceExtra.type]
-    }
+    const types = getSearchAgainTypes({
+      gameType,
+      selfId: auth.self?.user.id,
+      sessionSelection: jotaiStore.get(findMatchSelectionAtom),
+      isSelectedType: type => !!byType.get(type)?.selected,
+      isEnabledType: type => !!matchmakingStatus.byType.get(type)?.enabled,
+    })
 
     dispatch(
       queueForMatchmaking(types, {
@@ -309,6 +333,22 @@ export function searchAgainFromGame(gameConfig: ReadonlyDeep<GameConfig>): Thunk
       }),
     )
   }
+}
+
+/**
+ * Fetches the record of the post-game screen's game, which fills in its result, the rating changes
+ * and the user's league changes once the game has them.
+ */
+export function loadPostGameRecord(gameId: string, spec: RequestHandlingSpec): ThunkAction {
+  return abortableThunk(spec, async dispatch => {
+    const response = await fetchJson<GetGameResponse>(apiUrl`games/${gameId}`, {
+      signal: spec.signal,
+    })
+    dispatch({ type: '@games/getGameRecord', payload: response })
+    if (response.viewerStanding) {
+      setPostGameViewerStanding(jotaiStore, gameId, response.viewerStanding)
+    }
+  })
 }
 
 export function cancelFindMatch(spec: RequestHandlingSpec<void>): ThunkAction {

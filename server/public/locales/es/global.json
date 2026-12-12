@@ -2611,13 +2611,34 @@
       "warningDescription": "Si se repite, recibirás baneos de emparejamiento.",
       "warningTitle": "Advertencia de emparejamiento"
     },
-    "postMatchDialog": {
-      "leagues": "Ligas",
-      "matchmaking": "Emparejamiento",
-      "points": "Puntos",
-      "rating": "Clasificación",
-      "searchAgain": "Busca de nuevo",
-      "title": "Resultados del partido",
+    "postGame": {
+      "bonusSplit": "Base {{base}} · Bono {{bonus}}",
+      "confirming": "Confirmando resultado…",
+      "demoted": "Descenso a <1>{{division}}</1>",
+      "feedbackFor": "Valoración de {{user}}",
+      "fullDetails": "Ver detalles",
+      "leftAt": "Saliste en el {{time}}",
+      "mmr": "MMR",
+      "mode": "Clasificatoria {{mode}}",
+      "noResult": "Te avisaremos si llega un resultado.",
+      "outcome": {
+        "defeat": "Derrota",
+        "disputed": "En disputa",
+        "draw": "Empate",
+        "inProgress": "En curso",
+        "noResult": "Sin resultado",
+        "victory": "Victoria"
+      },
+      "pending": "Pendiente",
+      "placed": "Posicionado en <1>{{division}}</1>",
+      "placementMatch": "Partida de posicionamiento {{match}} de {{total}}",
+      "pointsLabel_one": "punto",
+      "pointsLabel_many": "puntos",
+      "pointsLabel_other": "puntos",
+      "promoted": "Ascenso a <1>{{division}}</1>",
+      "savingReplay": "Guardando replay…",
+      "searchAgain": "Buscar de nuevo",
+      "versus": "vs",
       "watchReplay": "Ver replay"
     },
     "season": {

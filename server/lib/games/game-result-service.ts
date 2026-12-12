@@ -11,6 +11,7 @@ import {
   GameSubscriptionEvent,
   MatchmakingResultsEvent,
   toGameRecordJson,
+  ViewerGameStanding,
 } from '../../../common/games/games'
 import {
   computeMatchupString,
@@ -751,6 +752,41 @@ export default class GameResultService {
     }
 
     return await getLeagueUserChangesForGame(gameRecord.id)
+  }
+
+  /**
+   * Retrieves what a matchmaking game's results changed about `userId`'s leagues, along with the
+   * game's season. Returns `undefined` unless `userId` played in the game and it has results.
+   */
+  async retrieveViewerStanding(
+    gameRecord: Readonly<GameRecord>,
+    userId: SbUserId | undefined,
+  ): Promise<ViewerGameStanding | undefined> {
+    if (
+      userId === undefined ||
+      gameRecord.config.gameSource !== GameSource.Matchmaking ||
+      !gameRecord.results ||
+      !gameRecord.config.teams.some(team => team.some(p => !p.isComputer && p.id === userId))
+    ) {
+      return undefined
+    }
+
+    const [leagueChanges, [season]] = await Promise.all([
+      this.retrieveLeagueUserChanges(gameRecord).then(changes =>
+        changes.filter(c => c.userId === userId),
+      ),
+      this.matchmakingSeasonsService.getSeasonForDate(gameRecord.startTime),
+    ])
+    const leagues =
+      leagueChanges.length > 0
+        ? await getLeaguesById(Array.from(new Set(leagueChanges.map(c => c.leagueId))))
+        : []
+
+    return {
+      leagueChanges: leagueChanges.map(c => toClientLeagueUserChangeJson(c)),
+      leagues: leagues.map(l => toLeagueJson(l)),
+      season: toMatchmakingSeasonJson(season),
+    }
   }
 
   async subscribeToGame(userId: SbUserId, clientId: string, gameId: string): Promise<void> {

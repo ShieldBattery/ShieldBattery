@@ -2566,13 +2566,33 @@
       "warningDescription": "Repeat violations lead to matchmaking bans.",
       "warningTitle": "Matchmaking warning"
     },
-    "postMatchDialog": {
-      "leagues": "Leagues",
-      "matchmaking": "Matchmaking",
-      "points": "Points",
-      "rating": "Rating",
+    "postGame": {
+      "bonusSplit": "Base {{base}} · Bonus {{bonus}}",
+      "confirming": "Confirming result…",
+      "demoted": "Demoted to <1>{{division}}</1>",
+      "feedbackFor": "Feedback for {{user}}",
+      "fullDetails": "Full details",
+      "leftAt": "Left at {{time}}",
+      "mmr": "MMR",
+      "mode": "Ranked {{mode}}",
+      "noResult": "You'll be notified if a result comes in.",
+      "outcome": {
+        "defeat": "Defeat",
+        "disputed": "Disputed",
+        "draw": "Draw",
+        "inProgress": "In progress",
+        "noResult": "No result",
+        "victory": "Victory"
+      },
+      "pending": "Pending",
+      "placed": "Placed in <1>{{division}}</1>",
+      "placementMatch": "Placement match {{match}} of {{total}}",
+      "pointsLabel_one": "point",
+      "pointsLabel_other": "points",
+      "promoted": "Promoted to <1>{{division}}</1>",
+      "savingReplay": "Saving replay…",
       "searchAgain": "Search again",
-      "title": "Match results",
+      "versus": "vs",
       "watchReplay": "Watch replay"
     },
     "season": {

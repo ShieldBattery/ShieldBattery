@@ -27,6 +27,7 @@ import { updateLeaderboards } from '../leagues/leaderboard'
 import {
   ActiveLeagueUser,
   getActiveLeaguesForUsersWithLock,
+  getLeaguesById,
   getLeagueUserChangesForGame,
   updateLeagueUser,
 } from '../leagues/league-models'
@@ -114,6 +115,7 @@ vi.mock('../leagues/league-models', async () => {
   return {
     ...actual,
     getActiveLeaguesForUsersWithLock: vi.fn(),
+    getLeaguesById: vi.fn(),
     getLeagueUserChangesForGame: vi.fn(),
     insertLeagueUserChange: vi.fn(),
     updateLeagueUser: vi.fn(),
@@ -2316,5 +2318,115 @@ describe('games/game-result-service replay violations', () => {
     )
     expect(insertMatchmakingRatingChange).not.toHaveBeenCalled()
     expect(incrementUserStatsCount).not.toHaveBeenCalled()
+  })
+})
+
+describe('games/game-result-service/GameResultService#retrieveViewerStanding', () => {
+  const SEASON: MatchmakingSeason = {
+    id: makeSeasonId(3),
+    name: 'Season 3',
+    startDate: new Date(0),
+    resetMmr: true,
+    divisionTableVersion: 2,
+  }
+  const LEAGUE_ID = makeLeagueId('league-1')
+  let service: GameResultService
+
+  function makeGame(overrides: Partial<GameRecord> = {}): GameRecord {
+    return {
+      id: 'viewer-standing-game',
+      startTime: new Date(5_000),
+      mapId: makeSbMapId('1'),
+      config: matchmakingConfig(DEFAULT_TEAMS),
+      disputable: false,
+      disputeRequested: false,
+      disputeReviewed: false,
+      gameLength: 60_000,
+      results: [
+        [p1, { result: 'win', race: 't', apm: 0 }],
+        [p2, { result: 'loss', race: 'z', apm: 0 }],
+      ],
+      selectedMatchup: null,
+      assignedMatchup: null,
+      manuallyResolved: false,
+      ...overrides,
+    }
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    service = new GameResultService(
+      { on: vi.fn() } as any,
+      { publish: vi.fn() } as any,
+      { publish: vi.fn() } as any,
+      { scheduleJob: vi.fn(), scheduleImmediateJob: vi.fn(), unscheduleJob: vi.fn() } as any,
+      { getSeasonForDate: vi.fn().mockResolvedValue([SEASON, undefined]) } as any,
+      new FakeClock(),
+      {} as any,
+      new GameLifecycleEvents(new FakeClock()),
+    )
+    asMockedFunction(getLeagueUserChangesForGame).mockResolvedValue([
+      {
+        userId: p1,
+        leagueId: LEAGUE_ID,
+        gameId: 'viewer-standing-game',
+        changeDate: new Date(70_000),
+        outcome: 'win',
+        points: 120,
+        pointsChange: 20,
+        pointsConverged: false,
+      },
+      {
+        userId: p2,
+        leagueId: LEAGUE_ID,
+        gameId: 'viewer-standing-game',
+        changeDate: new Date(70_000),
+        outcome: 'loss',
+        points: 80,
+        pointsChange: -10,
+        pointsConverged: false,
+      },
+    ])
+    asMockedFunction(getLeaguesById).mockResolvedValue([
+      {
+        id: LEAGUE_ID,
+        name: 'League',
+        matchmakingType: MatchmakingType.Match1v1,
+        description: 'A league',
+        signupsAfter: new Date(0),
+        startAt: new Date(0),
+        endAt: new Date(1_000_000),
+      },
+    ])
+  })
+
+  test("returns only the viewer's own league changes, with their leagues and the season", async () => {
+    const standing = await service.retrieveViewerStanding(makeGame(), p1)
+
+    expect(standing?.leagueChanges.map(c => [c.userId, c.pointsChange])).toEqual([[p1, 20]])
+    expect(standing?.leagues.map(l => l.id)).toEqual([LEAGUE_ID])
+    expect(standing?.season.id).toBe(SEASON.id)
+  })
+
+  test('returns nothing for a viewer who did not play in the game', async () => {
+    expect(await service.retrieveViewerStanding(makeGame(), p3)).toBeUndefined()
+    expect(await service.retrieveViewerStanding(makeGame(), undefined)).toBeUndefined()
+  })
+
+  test('returns nothing for a game without results', async () => {
+    expect(await service.retrieveViewerStanding(makeGame({ results: null }), p1)).toBeUndefined()
+  })
+
+  test('skips the league lookup when the viewer has no league changes', async () => {
+    asMockedFunction(getLeagueUserChangesForGame).mockResolvedValue([])
+
+    const standing = await service.retrieveViewerStanding(makeGame(), p1)
+
+    expect(standing).toEqual({
+      leagueChanges: [],
+      leagues: [],
+      season: expect.objectContaining({ id: SEASON.id }),
+    })
+    expect(getLeaguesById).not.toHaveBeenCalled()
   })
 })

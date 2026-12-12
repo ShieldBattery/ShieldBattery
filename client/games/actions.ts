@@ -1,17 +1,6 @@
 import { GameRecordUpdate, GetGameResponse, GetGamesResponse } from '../../common/games/games'
-import { GameClientPlayerResult } from '../../common/games/results'
 
-export type GamesActions = DeliverLocalResults | GetGameRecord | GetGames | GameUpdate
-
-export interface DeliverLocalResults {
-  type: '@games/deliverLocalResults'
-  payload: {
-    gameId: string
-    result: Record<string, GameClientPlayerResult>
-    time: number
-  }
-  error?: false
-}
+export type GamesActions = GetGameRecord | GetGames | GameUpdate
 
 export interface GetGameRecord {
   type: '@games/getGameRecord'
