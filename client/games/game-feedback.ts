@@ -158,9 +158,17 @@ export interface GameFeedbackState {
    */
   candidates: ReadonlyArray<SbUserId>
   commendAvailability: (userId: SbUserId) => CommendAvailability
+  /**
+   * The feedback the current user has given `userId` in this game, if any. A commend counts from
+   * the moment it's submitted.
+   */
+  givenFeedback: (userId: SbUserId) => GivenGameFeedback | undefined
   /** Commends `userId` right away (optimistically) and shows a snackbar either way. */
   commend: (userId: SbUserId, name: string) => void
 }
+
+/** Feedback the current user gave another player in a game. */
+export type GivenGameFeedback = 'commend' | 'report'
 
 /**
  * The current user's commend/report state for a game, for the players in `otherPlayerIds` (the
@@ -224,9 +232,12 @@ export function useGameFeedback(
     return () => clearTimeout(timeout)
   }, [nextChange, reexecuteQuery])
 
-  const given = new Set<SbUserId>(submittedCommends)
+  const given = new Map<SbUserId, GivenGameFeedback>()
   for (const g of feedback?.given ?? []) {
-    given.add(g.userId)
+    given.set(g.userId, g.kind === GameFeedbackKind.Commend ? 'commend' : 'report')
+  }
+  for (const id of submittedCommends) {
+    given.set(id, 'commend')
   }
   const isOpen = closesAt !== undefined && now < closesAt
   const candidates = isOpen ? otherPlayerIds.filter(id => !given.has(id)) : []
@@ -321,7 +332,9 @@ export function useGameFeedback(
       .catch(swallowNonBuiltins)
   }
 
-  return { candidates, commendAvailability, commend }
+  const givenFeedback = (userId: SbUserId) => given.get(userId)
+
+  return { candidates, commendAvailability, givenFeedback, commend }
 }
 
 /**
