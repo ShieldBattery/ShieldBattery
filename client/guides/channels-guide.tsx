@@ -2,7 +2,6 @@ import { useTranslation } from 'react-i18next'
 import { getServerOrigin } from '../network/server-url'
 import { RULES_PATH } from '../rules/rules-urls'
 import { GuidePage } from './guide-page'
-import { CHANNELS_GUIDE_PATH } from './guide-urls'
 
 export function ChannelsGuidePage() {
   const { t } = useTranslation()
@@ -109,7 +108,6 @@ export function ChannelsGuidePage() {
 
   return (
     <GuidePage
-      path={CHANNELS_GUIDE_PATH}
       title={t('chat.explainer.title', 'How channels and moderation work')}
       markdown={markdown}
     />
