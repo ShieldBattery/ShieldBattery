@@ -2547,7 +2547,8 @@
       "savingReplay": "正在保存录像…",
       "searchAgain": "重新匹配",
       "versus": "vs",
-      "watchReplay": "观看录像"
+      "watchReplay": "观看录像",
+      "you": "我"
     },
     "season": {
       "endsOn": "{{date}} 结束"

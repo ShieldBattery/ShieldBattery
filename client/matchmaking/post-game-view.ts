@@ -18,6 +18,16 @@ import {
 import { PostGamePlayer, PostGameState } from './post-game-atoms'
 
 /**
+ * Whether the game's record says its results are under dispute. The `canRequestReview` flag only
+ * comes with a fetched record, so the record needs fetching again when this turns true.
+ */
+export function isPostGameRecordDisputed(
+  game: ReadonlyDeep<Pick<GameRecordJson, 'disputable' | 'canceledAt'>> | undefined,
+): boolean {
+  return !!game?.disputable && !game.canceledAt
+}
+
+/**
  * How the game went for the user, as far as the screen knows:
  *
  * - `inProgress`: they left a team game that their team is still playing

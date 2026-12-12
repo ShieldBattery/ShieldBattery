@@ -21,6 +21,7 @@ import {
   getPostGameSides,
   getPostGameStanding,
   getStandingChange,
+  isPostGameRecordDisputed,
   splitLeagueCells,
 } from './post-game-view'
 
@@ -96,6 +97,18 @@ function makeChange(
     ...overrides,
   }
 }
+
+describe('client/matchmaking/post-game-view/isPostGameRecordDisputed', () => {
+  test('is false until the record turns disputable, then true', () => {
+    expect(isPostGameRecordDisputed(undefined)).toBe(false)
+    expect(isPostGameRecordDisputed(makeGame())).toBe(false)
+    expect(isPostGameRecordDisputed(makeGame({ disputable: true }))).toBe(true)
+  })
+
+  test('is false for a canceled game', () => {
+    expect(isPostGameRecordDisputed(makeGame({ disputable: true, canceledAt: 1000 }))).toBe(false)
+  })
+})
 
 describe('client/matchmaking/post-game-view/getPostGameOutcome', () => {
   test('uses the local result until the server has one', () => {

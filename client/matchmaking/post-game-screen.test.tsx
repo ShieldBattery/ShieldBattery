@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import i18next from 'i18next'
 import { LazyMotion } from 'motion/react'
 import { StrictMode } from 'react'
@@ -251,6 +251,34 @@ describe('client/matchmaking/post-game-screen/PostGameScreen', () => {
       })
     }
     expect(audioManager.playSound).toHaveBeenCalledTimes(1)
+  })
+
+  test('the reveal waits for the window to be visible', () => {
+    vi.mocked(audioManager.playSound).mockClear()
+    const setVisibility = (state: 'hidden' | 'visible') => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
+      Object.defineProperty(document, 'hidden', { configurable: true, value: state === 'hidden' })
+    }
+    setVisibility('hidden')
+    try {
+      const onRevealPlayed = vi.fn()
+      renderScreen({
+        onRevealPlayed,
+        standing: { kind: 'changed', standing: getStandingChange(CHANGE, SEASON, []) },
+      })
+      expect(audioManager.playSound).not.toHaveBeenCalled()
+      expect(onRevealPlayed).not.toHaveBeenCalled()
+
+      setVisibility('visible')
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+      expect(audioManager.playSound).toHaveBeenCalledTimes(1)
+      expect(audioManager.playSound).toHaveBeenCalledWith(AvailableSound.PointReveal)
+      expect(onRevealPlayed).toHaveBeenCalled()
+    } finally {
+      setVisibility('visible')
+    }
   })
 
   test('a reveal stopped before its numbers finish plays again to the end', async () => {

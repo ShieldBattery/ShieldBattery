@@ -37,9 +37,10 @@ const Root = styled.div<{ $disabled?: boolean }>`
   display: inline-flex;
   padding: 2px;
 
-  border: 1px solid var(--theme-grey-blue-container);
+  /* A group can set its own backdrop and outline, e.g. to sit on a translucent card. */
+  border: 1px solid var(--sb-segment-group-border-color, var(--theme-grey-blue-container));
   border-radius: 6px;
-  background-color: var(--theme-surface);
+  background-color: var(--sb-segment-group-background, var(--theme-surface));
   opacity: ${props => (props.$disabled ? 'var(--theme-disabled-opacity)' : '1')};
 `
 

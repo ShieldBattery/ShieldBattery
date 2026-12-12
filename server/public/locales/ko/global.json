@@ -2547,7 +2547,8 @@
       "savingReplay": "리플레이 저장 중…",
       "searchAgain": "다시 검색",
       "versus": "vs",
-      "watchReplay": "리플레이 보기"
+      "watchReplay": "리플레이 보기",
+      "you": "나"
     },
     "season": {
       "endsOn": "{{date}} 종료"

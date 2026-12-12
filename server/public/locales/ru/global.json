@@ -2685,7 +2685,8 @@
       "savingReplay": "Сохранение реплея…",
       "searchAgain": "Искать снова",
       "versus": "vs",
-      "watchReplay": "Посмотреть реплей"
+      "watchReplay": "Посмотреть реплей",
+      "you": "Вы"
     },
     "season": {
       "endsOn": "Закончится {{date}}"

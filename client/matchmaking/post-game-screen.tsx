@@ -23,7 +23,9 @@ import {
   bodyLarge,
   bodyMedium,
   displayLarge,
+  displayMedium,
   labelMedium,
+  labelSmall,
   singleLine,
   titleLarge,
   titleMedium,
@@ -97,9 +99,9 @@ const Backdrop = styled.div`
     background: radial-gradient(
       ellipse at center,
       rgb(16 21 30) 0%,
-      rgb(16 21 30 / 0.95) 50%,
-      rgb(16 21 30 / 0.74) 80%,
-      rgb(16 21 30 / 0.5) 100%
+      rgb(16 21 30 / 0.8) 45%,
+      rgb(16 21 30 / 0.35) 75%,
+      transparent 100%
     );
   }
 `
@@ -132,7 +134,7 @@ const Header = styled.div`
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
 `
 
 const Eyebrow = styled.div`
@@ -144,34 +146,40 @@ const Eyebrow = styled.div`
 
 const Outcome = styled.div<{ $outcome: PostGameOutcome }>`
   ${displayLarge};
-  font-size: 92px;
-  line-height: 92px;
-  letter-spacing: 7px;
   text-transform: uppercase;
   text-align: center;
 
-  color: ${props => {
+  ${props => {
     switch (props.$outcome) {
       case 'victory':
-        return 'var(--theme-positive)'
       case 'defeat':
-        return 'var(--theme-negative)'
-      default:
-        return 'var(--theme-on-surface-variant)'
-    }
-  }};
-  ${props =>
-    props.$outcome === 'victory' || props.$outcome === 'defeat'
-      ? css`
-          text-shadow: 0 0 32px color-mix(in srgb, currentColor 40%, transparent);
-        `
-      : ''}
+        return css`
+          font-size: 92px;
+          line-height: 92px;
+          letter-spacing: 7px;
+          color: ${
+            props.$outcome === 'victory' ? 'var(--theme-positive)' : 'var(--theme-negative)'
+          };
+          text-shadow: 0 2px 4px rgb(0 0 0 / 0.6);
 
-  ${SHORT_WINDOW_QUERY} {
-    font-size: 59px;
-    line-height: 60px;
-    letter-spacing: 4px;
-  }
+          ${SHORT_WINDOW_QUERY} {
+            font-size: 59px;
+            line-height: 60px;
+          }
+        `
+      default:
+        return css`
+          line-height: 60px;
+          letter-spacing: 4.5px;
+          color: var(--theme-on-surface-variant);
+
+          ${SHORT_WINDOW_QUERY} {
+            ${displayMedium};
+            letter-spacing: 5.6px;
+          }
+        `
+    }
+  }}
 `
 
 const MatchLine = styled.div`
@@ -233,11 +241,15 @@ const VersusLabel = styled.div`
   color: var(--theme-on-surface-variant);
 `
 
-const PlayerRowRoot = styled.div<{ $mirrored: boolean; $self: boolean; $large: boolean }>`
+const PlayerRowRoot = styled.div<{
+  $mirrored: boolean
+  $self: boolean
+  $large: boolean
+}>`
   ${props => (props.$large ? titleLarge : titleMedium)};
   min-width: 0;
-  height: 40px;
-  padding-inline: 8px;
+  height: ${props => (props.$large ? '40px' : '44px')};
+  padding-inline: ${props => (props.$large ? '0' : '8px')};
 
   display: flex;
   flex-direction: ${props => (props.$mirrored ? 'row-reverse' : 'row')};
@@ -245,7 +257,8 @@ const PlayerRowRoot = styled.div<{ $mirrored: boolean; $self: boolean; $large: b
   gap: 8px;
 
   border-radius: 4px;
-  background-color: ${props => (props.$self ? 'var(--theme-container-highest)' : 'transparent')};
+  background-color: ${props =>
+    props.$self && !props.$large ? 'var(--theme-container-highest)' : 'transparent'};
 
   ${SHORT_WINDOW_QUERY} {
     height: 32px;
@@ -284,16 +297,50 @@ const RowSpacer = styled.div`
   flex-grow: 1;
 `
 
-/** Holds the feedback pair, so every row's name ends in the same place whether it has one. */
-const FeedbackSlot = styled.div`
-  width: 90px;
+/**
+ * Holds the feedback pair (or the "You" chip), so every row's name ends in the same place whether
+ * it has one. `$align` is which end of the slot its content sits at.
+ */
+const FeedbackSlot = styled.div<{ $align: 'start' | 'end' }>`
+  width: 86px;
   flex-shrink: 0;
   display: flex;
-  justify-content: center;
+  align-items: center;
+  justify-content: ${props => (props.$align === 'start' ? 'flex-start' : 'flex-end')};
+
+  ${SHORT_WINDOW_QUERY} {
+    width: 80px;
+  }
+`
+
+const SelfChip = styled.span`
+  ${labelSmall};
+  padding: 0 6px;
+
+  border-radius: 4px;
+  background-color: var(--theme-grey-blue-container);
+  color: var(--theme-on-surface-variant);
 `
 
 const StyledFeedbackGroup = styled(SegmentedButtonGroup)`
-  --sb-segment-height: 32px;
+  --sb-segment-group-background: transparent;
+  --sb-segment-group-border-color: var(--theme-outline);
+  --sb-segment-height: 36px;
+
+  ${SHORT_WINDOW_QUERY} {
+    --sb-segment-height: 26px;
+
+    & button {
+      min-width: 36px;
+      padding-inline: 0;
+    }
+
+    & button > :first-child {
+      width: 18px;
+      height: 18px;
+      font-size: 18px;
+    }
+  }
 `
 
 const FilledFlagIcon = styledWithAttrs(MaterialIcon, { icon: 'flag', size: 20 })``
@@ -466,10 +513,12 @@ function MatchLineSide({
 
 function FeedbackPair({
   player,
+  align,
   feedback,
   onReport,
 }: {
   player: ReadonlyDeep<PostGamePlayer>
+  align: 'start' | 'end'
   feedback: GameFeedbackState
   onReport: (userId: SbUserId) => void
 }) {
@@ -478,7 +527,7 @@ function FeedbackPair({
   const given = feedback.givenFeedback(player.userId)
   const isCandidate = feedback.candidates.includes(player.userId)
   if (!given && !isCandidate) {
-    return <FeedbackSlot />
+    return <FeedbackSlot $align={align} />
   }
 
   const commendBlocked = given
@@ -491,7 +540,7 @@ function FeedbackPair({
       )
 
   return (
-    <FeedbackSlot>
+    <FeedbackSlot $align={align}>
       <StyledFeedbackGroup<GivenGameFeedback | undefined>
         ariaLabel={t('matchmaking.postGame.feedbackFor', {
           defaultValue: 'Feedback for {{user}}',
@@ -544,7 +593,11 @@ function PlayerRow({
   feedback: GameFeedbackState
   onReport: (userId: SbUserId) => void
 }) {
+  const { t } = useTranslation()
   const [nameRef, isNameOverflowing] = useOverflowingElement<HTMLDivElement>()
+  // A team row's feedback slot is at the row's inner end, so the pair sits flush against it. A
+  // 1v1 header's slot is right beside the name instead, on the side the content is packed to.
+  const slotAlign = large === mirrored ? 'end' : 'start'
   return (
     <PlayerRowRoot $mirrored={mirrored} $self={isSelf} $large={large}>
       {player.division ? <PlayerBadge division={player.division} size={44} /> : null}
@@ -556,11 +609,13 @@ function PlayerRow({
         tabIndex={isNameOverflowing ? 0 : -1}>
         <PlayerName ref={nameRef}>{player.name}</PlayerName>
       </PlayerNameTooltip>
-      <RowSpacer />
+      {large ? null : <RowSpacer />}
       {isSelf ? (
-        <FeedbackSlot />
+        <FeedbackSlot $align={slotAlign}>
+          {large ? <SelfChip>{t('matchmaking.postGame.you', 'You')}</SelfChip> : null}
+        </FeedbackSlot>
       ) : (
-        <FeedbackPair player={player} feedback={feedback} onReport={onReport} />
+        <FeedbackPair player={player} align={slotAlign} feedback={feedback} onReport={onReport} />
       )}
     </PlayerRowRoot>
   )
@@ -737,7 +792,6 @@ export function PostGameScreen({
               </NoResultText>
               <OutlinedButton
                 label={t('navigation.leftNav.reportBug', 'Report a bug')}
-                iconStart='bug_report'
                 onClick={onReportBug}
               />
             </NoResultBody>

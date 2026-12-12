@@ -2593,7 +2593,8 @@
       "savingReplay": "Saving replay…",
       "searchAgain": "Search again",
       "versus": "vs",
-      "watchReplay": "Watch replay"
+      "watchReplay": "Watch replay",
+      "you": "You"
     },
     "season": {
       "endsOn": "Ends {{date}}"

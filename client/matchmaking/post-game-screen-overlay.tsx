@@ -45,7 +45,12 @@ import {
   useIsPostGameScreenOpen,
 } from './post-game-atoms'
 import { PostGameScreen, PostGameSearchStatus } from './post-game-screen'
-import { getPostGameLengthMs, getPostGameOutcome, getPostGameStanding } from './post-game-view'
+import {
+  getPostGameLengthMs,
+  getPostGameOutcome,
+  getPostGameStanding,
+  isPostGameRecordDisputed,
+} from './post-game-view'
 import { useAcceptMatch } from './use-accept-match'
 
 const ESCAPE = 'Escape'
@@ -203,6 +208,24 @@ function ConnectedPostGameScreen() {
     )
     return () => abortController.abort()
   }, [needsViewerStanding, isConnected, gameId, dispatch])
+
+  // The update that marks a game disputed doesn't say whether the user can ask for a review, so
+  // the record is fetched once more when it turns disputed.
+  const isDisputed = isPostGameRecordDisputed(game)
+  useEffect(() => {
+    if (!isDisputed || !isConnected) {
+      return undefined
+    }
+    const abortController = new AbortController()
+    dispatch(
+      loadPostGameRecord(gameId, {
+        signal: abortController.signal,
+        onSuccess: () => {},
+        onError: () => {},
+      }),
+    )
+    return () => abortController.abort()
+  }, [isDisputed, isConnected, gameId, dispatch])
 
   const outcome = getPostGameOutcome(postGame, game)
   const standing = getPostGameStanding({

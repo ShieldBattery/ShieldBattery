@@ -3,7 +3,6 @@ import {
   AnimationPlaybackControls,
   MotionValue,
   useMotionValue,
-  usePageInView,
   useReducedMotion,
   useTransform,
 } from 'motion/react'
@@ -21,6 +20,7 @@ import {
   NUM_PLACEMENT_MATCHES,
 } from '../../common/matchmaking'
 import { audioManager, AvailableSound, FadeableSound } from '../audio/audio-manager'
+import { useIsDocumentVisible } from '../dom/document-visibility'
 import { TransInterpolation } from '../i18n/i18next'
 import { numberFormat, useFormat } from '../i18n/locale-formats'
 import { LeagueBadge } from '../leagues/league-badge'
@@ -49,7 +49,7 @@ const StripRoot = styled.div<{ $hasLeagues: boolean }>`
   grid-template-columns: ${props =>
     props.$hasLeagues ? '104px minmax(0, 1fr) auto auto' : '104px minmax(0, 1fr) 168px'};
   align-items: center;
-  column-gap: 24px;
+  column-gap: 16px;
 
   ${SHORT_WINDOW_QUERY} {
     padding-top: 12px;
@@ -95,7 +95,7 @@ const BarTrack = styled.div`
   border-radius: 4px;
   overflow: hidden;
 
-  background-color: var(--theme-container-highest);
+  background-color: var(--theme-grey-blue-container);
 `
 
 const BarFill = styled(m.div)`
@@ -142,7 +142,7 @@ const Pip = styled.div<{ $on: boolean }>`
   height: 8px;
   border-radius: 4px;
   background-color: ${props =>
-    props.$on ? 'var(--theme-amber)' : 'var(--theme-container-highest)'};
+    props.$on ? 'var(--theme-amber)' : 'var(--theme-grey-blue-container)'};
 `
 
 const Numbers = styled.div`
@@ -150,7 +150,7 @@ const Numbers = styled.div`
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 4px;
+  gap: 2px;
 `
 
 const PointsLine = styled.div`
@@ -162,7 +162,6 @@ const PointsLine = styled.div`
 
 const PointsValue = styled(m.span)<{ $sign: number }>`
   ${displaySmall};
-  font-feature-settings: 'tnum' on;
   color: ${props => {
     if (props.$sign > 0) return 'var(--theme-positive)'
     if (props.$sign < 0) return 'var(--theme-negative)'
@@ -227,14 +226,15 @@ const LeagueCellBadge = styled(LeagueBadge)`
 `
 
 const OverflowPill = styled.div`
-  ${labelMedium};
+  ${titleSmall};
   height: 100%;
-  padding-inline: 8px;
+  padding-inline: 6px;
   display: flex;
   align-items: center;
 
   border: 1px solid var(--theme-outline);
-  border-radius: 9999px;
+  border-radius: 6px;
+  color: var(--theme-on-surface-variant);
 `
 
 const OverflowList = styled.div`
@@ -431,7 +431,7 @@ function StandingChanged({
   const signedFormat = useSignedFormat()
   const zeroSignedFormat = useZeroSignedFormat()
   const reducedMotion = useReducedMotion()
-  const pageInView = usePageInView()
+  const pageInView = useIsDocumentVisible()
   const [shouldAnimate] = useState(() => !revealPlayed && !reducedMotion)
 
   const { change, steps } = standing
