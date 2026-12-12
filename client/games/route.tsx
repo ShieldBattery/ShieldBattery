@@ -1,7 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { useRoute } from 'wouter'
-import { ALL_RESULTS_SUB_PAGES, ResultsSubPage } from '../../common/games/results-sub-page'
 import { CenteredContentContainer } from '../styles/centered-container'
 import { bodyLarge } from '../styles/typography'
 import { GameList } from './game-list'
@@ -40,9 +39,5 @@ export function GamesRouteComponent() {
     )
   }
 
-  const subPage = ALL_RESULTS_SUB_PAGES.includes(params.subPage as ResultsSubPage)
-    ? (params.subPage as ResultsSubPage)
-    : undefined
-
-  return <ConnectedGameResultsPage gameId={gameId} subPage={subPage} />
+  return <ConnectedGameResultsPage gameId={gameId} />
 }

@@ -1118,10 +1118,6 @@
       "restartNow": "Перезапустить сейчас"
     }
   },
-  "comingSoon": {
-    "headline": "Эта функция скоро появится!",
-    "subtitle": "Помогите профинансировать разработку ShieldBattery"
-  },
   "common": {
     "actions": {
       "accept": "Принять",
@@ -1365,14 +1361,11 @@
     "buttonDownloadReplay": "Скачать реплей",
     "buttonOpenInApp": "Открыть в ShieldBattery",
     "buttonRefundPoints": "Вернуть очки",
-    "buttonReplaySaved": "В библиотеке",
     "buttonReport": "Пожаловаться",
     "buttonRequestReview": "Запросить проверку",
     "buttonResolveResults": "Разрешить спор",
     "buttonSaveReplay": "Сохранить реплей",
-    "buttonSaveReplayLoading": "Сохранение…",
     "buttonWatchReplay": "Смотреть реплей",
-    "buttonWatchReplayFrom": "Смотреть с {{time}}",
     "buttonWatchReplayLoading": "Загрузка…",
     "chatTranscript": {
       "appOnly": "Лог чата доступен только в приложении ShieldBattery.",
@@ -1462,15 +1455,16 @@
     "disputeNoticeReviewDismissed": "Администратор проверил эту игру и оставил результаты без изменений.",
     "disputeNoticeReviewPending": "Администратора попросили проверить эту игру.",
     "errorLoading": "Не удалось загрузить эту игру.",
+    "eyebrowCustomGame": "Пользовательская игра · {{gameType}}",
     "headlineCanceled": "Игра отменена",
     "headlineDefault": "Результаты",
     "headlineDefeat": "Поражение!",
     "headlineDraw": "Ничья!",
     "headlineInProgress": "В процессе…",
     "headlineVictory": "Победа!",
-    "infoDate": "Дата",
-    "infoDuration": "Продолжительность",
-    "infoGameType": "Тип",
+    "menuDownloadFile": "Скачать файл",
+    "menuSaveReplay": "Сохранить реплей…",
+    "noReplays": "Для этой игры не загружено ни одного реплея.",
     "notFound": "Не удалось найти эту игру.",
     "refundPoints": {
       "errorAlreadyRefunded": "Очки за эту игру уже возвращены.",
@@ -1509,7 +1503,9 @@
     "saveReplayAddedToBookmarks": "Добавлено в закладки",
     "saveReplayAddedToPlaylist": "Добавлено в {{name}}",
     "saveReplayAlreadySaved": "Реплей этой игры уже есть в вашей библиотеке",
+    "saveReplayDialogTitle": "Сохранить реплей",
     "saveReplayError": "Не удалось сохранить реплей",
+    "saveReplayLoadError": "Не удалось прочитать вашу библиотеку реплеев",
     "saveReplayMenuBookmarks": "Закладки",
     "saveReplayMenuLibrary": "Библиотека",
     "saveReplaySavedToBookmarks": "Сохранено в закладки",
@@ -1517,10 +1513,11 @@
     "saveReplaySuccess": "Реплей сохранён в вашу библиотеку",
     "saveReplayUndoError": "Не удалось отменить действие",
     "saveReplayUndoneBookmarks": "Убрано из закладок",
+    "saveReplayUndoneChanges": "Изменения отменены",
     "saveReplayUndoneLibrary": "Реплей удалён из вашей библиотеки",
     "saveReplayUndonePlaylist": "Убрано из {{name}}",
+    "saveReplayUpdated": "Реплей обновлён",
     "statusDisputed": "Спорные результаты",
-    "statusFinal": "Финал",
     "statusLive": "В реальном времени",
     "statusManuallyResolved": "Решено вручную",
     "statusReviewRequested": "Запрошена проверка",
@@ -1530,9 +1527,13 @@
       "pointsBonus": "Бонусные очки",
       "rp": "RP"
     },
-    "tabBuildOrders": "Билд ордеры",
-    "tabStats": "Статистика",
-    "tabSummary": "Итоги"
+    "viewCount_one": "{{count}} просмотр",
+    "viewCount_few": "{{count}} просмотра",
+    "viewCount_many": "{{count}} просмотров",
+    "viewCount_other": "{{count}} просмотра",
+    "watchFromDialogStartAt": "Начать с {{time}}",
+    "watchFromDialogTitle": "Смотреть реплей",
+    "watchFromDialogWatch": "Смотреть реплей"
   },
   "gameplayActivity": {
     "lobby": {
