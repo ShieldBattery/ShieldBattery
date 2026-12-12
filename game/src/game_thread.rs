@@ -25,13 +25,14 @@ use crate::app_messages::{
 };
 use crate::bw::players::{
     AllianceState, AssignedRace, BwPlayerId, FinalNetworkStatus, PlayerLoseType, PlayerResult,
-    StormPlayerId, VictoryState,
+    PlayerStats, StormPlayerId, VictoryState,
 };
 use crate::bw::{Bw, BwGameType, get_bw};
 use crate::bw_scr::BwScr;
 use crate::forge::TRACK_WINDOW_POS;
 use crate::game_thread::lobby_init::LobbyInitCompleter;
 use crate::replay::{self, LogicFix};
+use crate::rollback::game_end::{self, Outcome};
 use crate::{bw, forge};
 
 lazy_static! {
@@ -439,28 +440,18 @@ pub struct GameThreadResults {
     pub replay_path: Option<PathBuf>,
 }
 
-/// Who won and lost, the alliances and who was dropped, as a result report reads them: the
-/// game's current ones, except in a game that rolls back, which has simulated past its newest
-/// confirmed frame on predictions and reports that frame's instead.
-unsafe fn reported_outcome(game: *mut bw::Game) -> ([u8; 8], [[u8; 12]; 12], [u8; 8]) {
-    if let Some(x) = crate::rollback::game_end::confirmed_outcome() {
-        return (x.victory_state, x.alliances, x.player_was_dropped);
-    }
-    unsafe {
-        (
-            (*game).victory_state,
-            (*game).alliances,
-            (*game).player_was_dropped,
-        )
-    }
-}
-
 unsafe fn game_results() -> GameThreadResults {
     unsafe {
         let bw = get_bw();
         let game = bw.game();
         let players = bw.players();
-        let (victory_states, all_alliances, player_was_dropped) = reported_outcome(game);
+        let outcome = game_end::reported_outcome(|| Outcome::read(game));
+        let Outcome {
+            victory_state: victory_states,
+            alliances: all_alliances,
+            player_was_dropped,
+            ..
+        } = outcome;
 
         let read_player_result = |id: BwPlayerId| {
             let victory_state = VictoryState::from_game(victory_states[id.0 as usize])
@@ -490,7 +481,12 @@ unsafe fn game_results() -> GameThreadResults {
                 victory_state,
                 race,
                 alliances,
-                apm: bw.average_apm(id.0).unwrap_or(0),
+                // The action counters are never rolled back and count each turn once, so they are
+                // read as they stand rather than from the confirmed frame.
+                stats: PlayerStats {
+                    totals: outcome.player_totals(id.0),
+                    apm: bw.average_apm(id.0),
+                },
             }
         };
 
@@ -549,8 +545,7 @@ unsafe fn game_results() -> GameThreadResults {
             player_results,
             network_results,
             local_player_lose_type: (*game).player_lose_type.try_into().ok(),
-            // Assuming fastest speed
-            time: Duration::from_millis(((*game).frame_count as u64).saturating_mul(42)),
+            time: outcome.game_length(),
             replay_path,
         }
     }

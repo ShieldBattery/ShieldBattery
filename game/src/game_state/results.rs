@@ -5,7 +5,7 @@ use crate::app_messages::{
     GamePlayerResult, GameResults, NetworkStallInfo, RawNetPlayer, RawPlayerResult, SbUser,
     SbUserId,
 };
-use crate::bw::players::{AllianceState, BwPlayerId, PlayerLoseType, VictoryState};
+use crate::bw::players::{AllianceState, BwPlayerId, PlayerLoseType, PlayerStats, VictoryState};
 use crate::game_thread::GameThreadResults;
 
 use super::JoinedPlayer;
@@ -38,7 +38,8 @@ pub(super) fn build(
 }
 
 /// Builds the raw per-player evidence rows for the server report. A player row is a human when its
-/// BW id belongs to a joined player, otherwise it is a computer (no user id / storm id).
+/// BW id belongs to a joined player, otherwise it is a computer (no user id / storm id, and no APM:
+/// a computer sends no commands, so the game's figure for it is no measure of anything).
 fn build_raw_players(
     game_thread_results: &GameThreadResults,
     joined_players: &[JoinedPlayer],
@@ -60,6 +61,10 @@ fn build_raw_players(
                 race: result.race,
                 victory_state: result.victory_state,
                 alliances: result.alliances,
+                stats: PlayerStats {
+                    apm: result.stats.apm.filter(|_| human.is_some()),
+                    ..result.stats
+                },
             }
         })
         .collect::<Vec<_>>();
@@ -101,7 +106,8 @@ fn determine_game_results(
                         GamePlayerResult {
                             result: r.victory_state,
                             race: r.race,
-                            apm: r.apm,
+                            apm: r.stats.apm.unwrap_or(0),
+                            stats: r.stats,
                         },
                     )
                 })

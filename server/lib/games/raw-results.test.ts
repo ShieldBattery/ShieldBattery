@@ -105,6 +105,66 @@ const R = (result: GameClientResult, race: AssignedRaceChar): GameClientPlayerRe
 })
 
 describe('games/raw-results/deriveResultSubmission', () => {
+  test("takes APM from the reporter's own row only", () => {
+    const stats = (apm: number | null) => ({
+      unitsProduced: 1,
+      unitsKilled: 1,
+      unitsLost: 1,
+      mineralsGathered: 1,
+      gasGathered: 1,
+      workerKills: 1,
+      workerLosses: 1,
+      apm,
+    })
+    const raw: StoredRawGameResults = {
+      ...report({ players: [], netPlayers: netPlayers(3) }),
+      version: 3,
+      players: [
+        {
+          ...player({
+            userId: 1,
+            bwPlayerId: 0,
+            stormId: 0,
+            race: 'z',
+            victoryState: Victory,
+            alliances: alliances(),
+          }),
+          ...stats(180),
+        },
+        {
+          ...player({
+            userId: 77,
+            bwPlayerId: 1,
+            stormId: 1,
+            race: 'p',
+            victoryState: Defeat,
+            alliances: alliances(),
+          }),
+          ...stats(95),
+        },
+        {
+          ...player({
+            userId: null,
+            bwPlayerId: 2,
+            stormId: null,
+            race: 't',
+            victoryState: Defeat,
+            alliances: alliances(),
+          }),
+          ...stats(null),
+        },
+      ],
+    }
+
+    expect(verdicts(raw)).toEqual({
+      1: { result: Victory, race: 'z', apm: 180 },
+      77: { result: Defeat, race: 'p', apm: 0 },
+    })
+    // A report whose reporter's own APM is unknown contributes 0, as a version 2 report does
+    const unknownApm = { ...raw, players: raw.players.map(p => ({ ...p, apm: null })) }
+    expect(verdicts(unknownApm)[1].apm).toBe(0)
+  })
+
   test('1v1 opponent leaves', () => {
     const raw = report({
       players: [
