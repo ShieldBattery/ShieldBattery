@@ -209,6 +209,7 @@
       "reporting": {
         "notification": "Your account has been restricted from reporting players."
       },
+      "viewGame": "View game",
       "viewRules": "View rules"
     },
     "sessionRestore": {

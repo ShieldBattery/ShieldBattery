@@ -6,6 +6,7 @@ import {
 } from '../../common/users/restrictions'
 import { openDialog } from '../dialogs/action-creators'
 import { DialogType } from '../dialogs/dialog-type'
+import { navigateToGameResults } from '../games/action-creators'
 import { longTimestamp } from '../i18n/date-formats'
 import { useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
@@ -26,6 +27,7 @@ export interface UserRestrictedNotificationUiProps {
   kind: RestrictionKind
   endTime: number
   reason?: RestrictionReason
+  gameId?: string
 }
 
 function kindToIcon(kind: RestrictionKind): string {
@@ -50,6 +52,7 @@ export function UserRestrictedNotificationUi({
   kind,
   endTime,
   reason,
+  gameId,
 }: UserRestrictedNotificationUiProps) {
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
@@ -114,6 +117,15 @@ export function UserRestrictedNotificationUi({
           label={t('auth.restriction.viewRules', 'View rules')}
           onClick={() => dispatch(openDialog({ type: DialogType.Rules }))}
         />,
+        ...(gameId !== undefined
+          ? [
+              <TextButton
+                key='game'
+                label={t('auth.restriction.viewGame', 'View game')}
+                onClick={() => navigateToGameResults(gameId)}
+              />,
+            ]
+          : []),
       ]}
     />
   )

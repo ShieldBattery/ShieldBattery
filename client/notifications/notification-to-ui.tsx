@@ -118,6 +118,7 @@ export function NotificationUi({ notification, showDivider, ref }: NotificationU
           kind={notification.kind}
           endTime={notification.endTime}
           reason={notification.reason}
+          gameId={notification.gameId}
         />
       )
     case NotificationType.LeagueBan:

@@ -321,13 +321,16 @@ export function MatchDialogsTest() {
         ])}
       </ControlsCard>
       <ControlsCard>
-        <BodyMedium>Matchmaking restriction notifications (with and without a reason).</BodyMedium>
+        <BodyMedium>
+          Matchmaking restriction notifications (with a reason and game link, and without either).
+        </BodyMedium>
         <UserRestrictedNotificationUi
           showDivider={true}
           read={false}
           kind={RestrictionKind.Matchmaking}
           endTime={BAN_END_TIME}
           reason={RestrictionReason.Cheating}
+          gameId='11111111-2222-4333-8444-555555555555'
         />
         <UserRestrictedNotificationUi
           showDivider={true}

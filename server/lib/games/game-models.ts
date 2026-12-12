@@ -123,6 +123,36 @@ export async function wasUserInGame(gameId: string, userId: SbUserId): Promise<b
 }
 
 /**
+ * Returns the subset of `userIds` that took part in a game, as a player or an observer (the same
+ * notion as `wasUserInGame`, for many users in one query).
+ */
+export async function findUsersInGame(
+  gameId: string,
+  userIds: ReadonlyArray<SbUserId>,
+): Promise<SbUserId[]> {
+  if (!userIds.length) {
+    return []
+  }
+
+  const { client, done } = await db()
+  try {
+    const result = await client.query<{ user_id: SbUserId }>(sql`
+      SELECT u.id AS user_id
+      FROM games g
+      CROSS JOIN unnest(${userIds}::int4[]) AS u(id)
+      WHERE g.id = ${gameId}
+        AND (
+          EXISTS (SELECT 1 FROM games_users gu WHERE gu.game_id = g.id AND gu.user_id = u.id)
+          OR g.config->'observers' @> jsonb_build_array(u.id)
+        )
+    `)
+    return result.rows.map(r => r.user_id)
+  } finally {
+    done()
+  }
+}
+
+/**
  * Returns whether a game exists, locking its row against deletion until the transaction ends so a
  * reference to it stored by the same transaction can't be invalidated before it commits.
  */
