@@ -88,6 +88,12 @@ const RefundGamePointsDialog = React.lazy(async () => ({
 const ResolveGameResultsDialog = React.lazy(async () => ({
   default: (await import('../games/resolve-game-dialog')).ResolveGameResultsDialog,
 }))
+const SaveReplayDialog = React.lazy(async () => ({
+  default: (await import('../games/save-replay-dialog')).SaveReplayDialog,
+}))
+const WatchReplayFromDialog = React.lazy(async () => ({
+  default: (await import('../games/watch-replay-from-dialog')).WatchReplayFromDialog,
+}))
 const LeagueExplainerDialog = React.lazy(async () => ({
   default: (await import('../leagues/league-explainer')).LeagueExplainerDialog,
 }))
@@ -351,6 +357,8 @@ function getDialog(dialogType: DialogType): {
       return { component: ResolveGameResultsDialog }
     case DialogType.Rules:
       return { component: RulesDialog }
+    case DialogType.SaveReplay:
+      return { component: SaveReplayDialog }
     case DialogType.Simple:
       return { component: SimpleDialog }
     case DialogType.ShieldBatteryHealth:
@@ -363,6 +371,8 @@ function getDialog(dialogType: DialogType): {
       return { component: TermsOfServiceDialog }
     case DialogType.TwitchRemoveLiveStreamConfirmation:
       return { component: TwitchRemoveLiveStreamConfirmation }
+    case DialogType.WatchReplayFrom:
+      return { component: WatchReplayFromDialog }
     default:
       return dialogType satisfies never
   }

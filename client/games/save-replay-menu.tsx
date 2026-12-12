@@ -13,48 +13,67 @@ import { Divider } from '../material/menu/divider'
 import { MenuItem } from '../material/menu/item'
 import { MenuList } from '../material/menu/menu'
 import { useAppDispatch } from '../redux-hooks'
-import {
-  SaveReplayDestination,
-  SaveReplayResult,
-  saveReplayToLibrary,
-} from '../replays/action-creators'
+import { SaveReplayDestination, saveReplayToLibrary } from '../replays/action-creators'
 import { DURATION_LONG } from '../snackbars/snackbar-durations'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import { recordReplayView } from './action-creators'
 
 const ipcRenderer = new TypedIpcRenderer()
 
-/** Optional hooks into a save-and-organize attempt's lifecycle, for callers that track their own
- * loading/saved UI state alongside the snackbar this already shows (e.g. the results page's
- * "Saving…" button state). */
-export interface SaveReplayLifecycleCallbacks {
-  /**
-   * Called synchronously right before dispatching, to obtain the abort signal for this attempt --
-   * letting the caller cancel a still-pending previous attempt (e.g. one left over from before
-   * navigating to a different game) first. Omit for an attempt that's never aborted.
-   */
-  getAbortSignal?: () => AbortSignal | undefined
-  /** Called when the save/organize request starts. */
-  onSaveStart?: () => void
-  /** Called once the request settles -- with its result on success, or `undefined` on failure. */
-  onSaveSettled?: (result: SaveReplayResult | undefined) => void
-  /**
-   * Called after a successful Undo that removed the replay from the library (i.e. a fresh save
-   * was reversed by deleting its file). Not called for undos that only remove a bookmark/playlist
-   * flag from a replay that remains in the library.
-   */
-  onUndone?: () => void
+/**
+ * Shows a snackbar describing a replay save, with an Undo action when there is something to
+ * reverse. The action dismisses the snackbar the moment it is clicked, so it can't be pressed again
+ * while (or after) the undo runs; a follow-up snackbar then reports what the undo did.
+ */
+export function showSaveReplaySnackbar(
+  snackbarController: ReturnType<typeof useSnackbarController>,
+  t: TFunction,
+  {
+    message,
+    undo,
+    undoneMessage,
+  }: { message: string; undo?: () => Promise<void>; undoneMessage: string },
+) {
+  if (!undo) {
+    snackbarController.showSnackbar(message, DURATION_LONG)
+    return
+  }
+
+  const dismissSnackbar = new AbortController()
+  let undone = false
+  const onUndo = () => {
+    if (undone) {
+      return
+    }
+    undone = true
+    dismissSnackbar.abort()
+
+    undo()
+      .then(() => {
+        snackbarController.showSnackbar(undoneMessage)
+      })
+      .catch(err => {
+        logger.error(`Error undoing replay save: ${getErrorStack(err)}`)
+        snackbarController.showSnackbar(
+          t('gameDetails.saveReplayUndoError', 'There was a problem undoing that'),
+        )
+      })
+  }
+
+  snackbarController.showSnackbar(message, DURATION_LONG, {
+    signal: dismissSnackbar.signal,
+    action: { label: t('common.actions.undo', 'Undo'), onClick: onUndo },
+  })
 }
 
 /**
  * Runs `saveReplayToLibrary` for `replayInfo` against a chosen destination and shows a snackbar
  * naming where the replay landed, offering Undo when the save/organize can be sensibly reversed.
- * Shared by every "Save replay" surface (the games list context menu, the side panel, the results
- * page) so the destination-to-message mapping lives in one place.
+ * Shared by the "Save replay" destination menus (the games list context menu and the side panel) so
+ * the destination-to-message mapping lives in one place.
  */
 export function useSaveReplayWithDestination(
   replayInfo: GameReplayInfo | undefined,
-  lifecycle?: SaveReplayLifecycleCallbacks,
 ): (destination: SaveReplayDestination) => void {
   const dispatch = useAppDispatch()
   const { t } = useTranslation()
@@ -68,63 +87,18 @@ export function useSaveReplayWithDestination(
     recordReplayView(replayInfo.gameId, 'download')
     dispatch(
       saveReplayToLibrary(replayInfo, destination, {
-        signal: lifecycle?.getAbortSignal?.(),
-        onStart: lifecycle?.onSaveStart,
         onSuccess: result => {
-          const runUndo = result.undo
-          let onUndo: (() => void) | undefined
-          if (runUndo) {
-            // Dismisses the actionable snackbar the moment Undo is clicked, so the button can't
-            // be pressed again while (or after) the undo runs; a follow-up snackbar then reports
-            // what the undo did.
-            const dismissSnackbar = new AbortController()
-            let undone = false
-            onUndo = () => {
-              if (undone) {
-                return
-              }
-              undone = true
-              dismissSnackbar.abort()
-
-              runUndo()
-                .then(() => {
-                  snackbarController.showSnackbar(
-                    getUndoneMessage(destination, result.alreadySaved, t),
-                  )
-                  if (!result.alreadySaved) {
-                    lifecycle?.onUndone?.()
-                  }
-                })
-                .catch(err => {
-                  logger.error(`Error undoing replay save: ${getErrorStack(err)}`)
-                  snackbarController.showSnackbar(
-                    t('gameDetails.saveReplayUndoError', 'There was a problem undoing that'),
-                  )
-                })
-            }
-
-            snackbarController.showSnackbar(
-              getSaveReplayMessage(destination, result.alreadySaved, result.organized, t),
-              DURATION_LONG,
-              {
-                signal: dismissSnackbar.signal,
-                action: { label: t('common.actions.undo', 'Undo'), onClick: onUndo },
-              },
-            )
-          } else {
-            snackbarController.showSnackbar(
-              getSaveReplayMessage(destination, result.alreadySaved, result.organized, t),
-              DURATION_LONG,
-            )
-          }
-          lifecycle?.onSaveSettled?.(result)
+          showSaveReplaySnackbar(snackbarController, t, {
+            message: getSaveReplayMessage(destination, result.alreadySaved, result.organized, t),
+            undo: result.undo,
+            undoneMessage: getUndoneMessage(destination, result.alreadySaved, t),
+          })
         },
         onError: err => {
           logger.error(`Error saving replay: ${getErrorStack(err)}`)
           snackbarController.showSnackbar(
             t('gameDetails.saveReplayError', 'There was a problem saving the replay'),
           )
-          lifecycle?.onSaveSettled?.(undefined)
         },
       }),
     )
@@ -136,7 +110,7 @@ export function useSaveReplayWithDestination(
  * reads as removal from the library regardless of the picked destination; a flag-only undo (the
  * replay was already in the library) names just the bookmark/playlist that was removed.
  */
-function getUndoneMessage(
+export function getUndoneMessage(
   destination: SaveReplayDestination,
   alreadySaved: boolean,
   t: TFunction,
@@ -156,7 +130,7 @@ function getUndoneMessage(
   return t('gameDetails.saveReplayUndoneLibrary', 'Replay removed from your library')
 }
 
-function getSaveReplayMessage(
+export function getSaveReplayMessage(
   destination: SaveReplayDestination,
   alreadySaved: boolean,
   organized: boolean,
@@ -200,14 +174,13 @@ function getSaveReplayMessage(
 export function SaveReplayMenuContent({
   replayInfo,
   onDismiss,
-  ...lifecycle
 }: {
   replayInfo: GameReplayInfo
   onDismiss: () => void
-} & SaveReplayLifecycleCallbacks) {
+}) {
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
-  const saveWithDestination = useSaveReplayWithDestination(replayInfo, lifecycle)
+  const saveWithDestination = useSaveReplayWithDestination(replayInfo)
   const [playlists, setPlaylists] = useState<ReplayPlaylist[]>([])
 
   useEffect(() => {

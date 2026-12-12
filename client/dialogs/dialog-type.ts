@@ -1,5 +1,5 @@
 import { ChannelPermissions, SbChannelId } from '../../common/chat'
-import { GameRecordJson } from '../../common/games/games'
+import { GameRecordJson, GameReplayInfo } from '../../common/games/games'
 import { TranslationLanguage } from '../../common/i18n'
 import { ClientLeagueUserChangeJson, LeagueId, LeagueJson } from '../../common/leagues/leagues'
 import { SbLobbyId } from '../../common/lobbies/sb-lobby-id'
@@ -77,12 +77,14 @@ export enum DialogType {
   ReportGame = 'reportGame',
   ResolveGameResults = 'resolveGameResults',
   Rules = 'rules',
+  SaveReplay = 'saveReplay',
   Simple = 'simple',
   ShieldBatteryHealth = 'shieldBatteryHealth',
   StaffNoteDeleteConfirmation = 'staffNoteDeleteConfirmation',
   StarcraftHealth = 'starcraftHealth',
   TermsOfService = 'termsOfService',
   TwitchRemoveLiveStreamConfirmation = 'twitchRemoveLiveStreamConfirmation',
+  WatchReplayFrom = 'watchReplayFrom',
 }
 
 type BaseDialogPayload<D, DataType = undefined> = DataType extends undefined
@@ -508,6 +510,12 @@ type ResolveGameResultsDialogPayload = BaseDialogPayload<
     gameId: string
   }
 >
+type SaveReplayDialogPayload = BaseDialogPayload<
+  typeof DialogType.SaveReplay,
+  {
+    replayInfo: GameReplayInfo
+  }
+>
 type SimpleDialogPayload = BaseDialogPayload<
   typeof DialogType.Simple,
   {
@@ -533,6 +541,15 @@ type TwitchRemoveLiveStreamConfirmationDialogPayload = BaseDialogPayload<
     name: string
     /** Performs the removal (and its own undo snackbar) once the user confirms. */
     onConfirm: () => void
+  }
+>
+type WatchReplayFromDialogPayload = BaseDialogPayload<
+  typeof DialogType.WatchReplayFrom,
+  {
+    /** The game time the link points at, in seconds. */
+    timestampSeconds: number
+    /** Called with the time to start at, or `undefined` to start from the beginning. */
+    onWatch: (fromSeconds: number | undefined) => void
   }
 >
 
@@ -596,9 +613,11 @@ export type DialogPayload =
   | ReportGameDialogPayload
   | ResolveGameResultsDialogPayload
   | RulesDialogPayload
+  | SaveReplayDialogPayload
   | SimpleDialogPayload
   | ShieldBatteryHealthDialogPayload
   | StaffNoteDeleteConfirmationDialogPayload
   | StarcraftHealthDialogPayload
   | TermsOfServiceDialogPayload
   | TwitchRemoveLiveStreamConfirmationDialogPayload
+  | WatchReplayFromDialogPayload
