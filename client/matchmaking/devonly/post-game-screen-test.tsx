@@ -417,6 +417,7 @@ function buildScenario(scenario: Scenario) {
           season: SEASON,
         }
       : undefined,
+    exitedNormally: true,
     revealPlayed: false,
   }
 

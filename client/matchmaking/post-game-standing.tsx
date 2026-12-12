@@ -470,6 +470,13 @@ function StandingChanged({
 
     const { steps, label } = getRevealSteps()
     const run = async () => {
+      // An effect run that is cleaned up synchronously (as React's development double-invocation
+      // of mount effects does) must not start a sound or animations, so the run waits a microtask
+      // to learn whether it was canceled.
+      await Promise.resolve()
+      if (canceled) {
+        return
+      }
       pointsDelta.jump(0)
       mmrDelta.jump(0)
       barPoints.jump(steps[0]?.from ?? 0)

@@ -56,6 +56,7 @@ function makePostGame(overrides: Partial<PostGameState> = {}): PostGameState {
       { userId: SELF, name: 'self', race: 'p', teamId: 0 },
       { userId: OPPONENT, name: 'opponent', race: 'z', teamId: 0 },
     ],
+    exitedNormally: true,
     revealPlayed: false,
     ...overrides,
   }

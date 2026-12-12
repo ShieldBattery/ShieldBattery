@@ -635,6 +635,7 @@ describe('client/matchmaking/socket-handlers/matchmaking results', () => {
       mapName: 'Map',
       selfId: makeSbUserId(1),
       players: [],
+      exitedNormally: true,
       revealPlayed: false,
     })
 

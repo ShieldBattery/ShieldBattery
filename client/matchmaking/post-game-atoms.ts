@@ -41,6 +41,11 @@ export interface PostGameState {
   players: ReadonlyArray<PostGamePlayer>
   /** The user's standing in the match's mode going into the game, if it was known then. */
   preGameStanding?: PreGameStanding
+  /**
+   * Whether the game process exited normally (`finished`) rather than going away unexpectedly
+   * (`unknown`, e.g. a crash). Only a normal exit leaves a replay still to be saved.
+   */
+  exitedNormally: boolean
   /** What the game process reported about how the game ended, if it reported anything. */
   localResult?: LocalGameResult
   /** The user's league changes and the game's season, once the game has results. */
@@ -125,6 +130,7 @@ export function maybeOpenPostGameScreen(
     selfId,
     players,
     preGameStanding: game.preGameStanding,
+    exitedNormally: status.state === 'finished',
     localResult: localResult?.gameId === game.gameId ? localResult : undefined,
     revealPlayed: false,
   })

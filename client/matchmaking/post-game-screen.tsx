@@ -53,7 +53,10 @@ export interface PostGameScreenProps {
   disputeNotice?: string
   canRequestReview: boolean
   isRequestingReview: boolean
-  /** Whether the game's replay file has been saved, so it can be watched. */
+  /**
+   * Whether the game's replay file has been saved, so it can be watched. Until then, the screen
+   * shows it as still saving, unless the game process didn't exit normally.
+   */
   hasReplay: boolean
   feedback: GameFeedbackState
   searchStatus: PostGameSearchStatus
@@ -702,6 +705,7 @@ export function PostGameScreen({
   const [ownSide, otherSide] = getPostGameSides(postGame)
   const isOneVsOne = ownSide.length === 1 && otherSide.length === 1
   const isNoResult = outcome === 'noResult'
+  const showReplayButton = !isNoResult && (hasReplay || postGame.exitedNormally)
   let cardWidth = isOneVsOne ? 720 : 960
   // The actions keep a 1v1's width under a team game's wider card
   let actionsWidth = 720
@@ -839,7 +843,7 @@ export function PostGameScreen({
               />
             )}
           </SearchColumn>
-          {isNoResult ? null : (
+          {showReplayButton ? (
             <WatchButton
               label={
                 hasReplay
@@ -850,7 +854,7 @@ export function PostGameScreen({
               disabled={!hasReplay}
               onClick={onWatchReplay}
             />
-          )}
+          ) : null}
           <SecondaryButton
             label={t('matchmaking.postGame.fullDetails', 'Full details')}
             iconEnd='arrow_forward'

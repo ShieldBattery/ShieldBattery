@@ -103,6 +103,7 @@ describe('client/matchmaking/post-game-atoms/maybeOpenPostGameScreen', () => {
         },
       ],
       preGameStanding: GAME.preGameStanding,
+      exitedNormally: true,
       localResult: undefined,
       revealPlayed: false,
     })
@@ -111,6 +112,7 @@ describe('client/matchmaking/post-game-atoms/maybeOpenPostGameScreen', () => {
   test('opens when the game process went away without a result', () => {
     store.set(participatingGameAtom, GAME)
     expect(maybeOpenPostGameScreen(store, { ...FINISHED, state: 'unknown' }, SELF)).toBe(true)
+    expect(store.get(postGameAtom)?.exitedNormally).toBe(false)
   })
 
   test('takes the local result that arrived before the exit', () => {

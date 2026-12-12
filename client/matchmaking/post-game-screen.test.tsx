@@ -45,6 +45,7 @@ const POST_GAME: PostGameState = {
     { userId: SELF, name: 'self', race: 'p', teamId: 0, division: MatchmakingDivision.Gold2 },
     { userId: OPPONENT, name: 'opponent', race: 'z', teamId: 0 },
   ],
+  exitedNormally: true,
   revealPlayed: false,
 }
 
@@ -156,6 +157,16 @@ describe('client/matchmaking/post-game-screen/PostGameScreen', () => {
     expect(screen.getByText('Watch replay').closest('button')?.disabled).toBe(false)
   })
 
+  test('a game process that exited unexpectedly shows no replay button until a replay is known', () => {
+    const crashed = { ...POST_GAME, exitedNormally: false }
+    const { rerender } = renderScreen({ postGame: crashed })
+    expect(screen.queryByText('Watch replay')).toBeNull()
+    expect(screen.queryByText('Saving replay…')).toBeNull()
+
+    rerender({ postGame: crashed, hasReplay: true })
+    expect(screen.getByText('Watch replay').closest('button')?.disabled).toBe(false)
+  })
+
   test('a game left early shows the time the user left and a pending standing', () => {
     renderScreen({
       outcome: 'inProgress',
@@ -230,11 +241,12 @@ describe('client/matchmaking/post-game-screen/PostGameScreen', () => {
     expect(onRevealPlayed).toHaveBeenCalled()
   })
 
-  test('the reveal starts once, however often the standing is rebuilt', () => {
+  test('the reveal starts once, however often the standing is rebuilt', async () => {
     vi.mocked(audioManager.playSound).mockClear()
     const { rerender } = renderScreen({
       standing: { kind: 'changed', standing: getStandingChange(CHANGE, SEASON, []) },
     })
+    await act(async () => {})
     expect(audioManager.playSound).toHaveBeenCalledTimes(1)
     expect(audioManager.playSound).toHaveBeenCalledWith(AvailableSound.PointReveal)
 
@@ -253,7 +265,28 @@ describe('client/matchmaking/post-game-screen/PostGameScreen', () => {
     expect(audioManager.playSound).toHaveBeenCalledTimes(1)
   })
 
-  test('the reveal waits for the window to be visible', () => {
+  test('the reveal plays its sound once under StrictMode', async () => {
+    vi.mocked(audioManager.playSound).mockClear()
+    render(
+      <StrictMode>
+        <LazyMotion features={domMax}>
+          <PostGameStandingStrip
+            standing={{
+              kind: 'changed',
+              standing: getStandingChange(CHANGE, SEASON, []),
+            }}
+            revealPlayed={false}
+            onRevealPlayed={vi.fn()}
+          />
+        </LazyMotion>
+      </StrictMode>,
+    )
+    await act(async () => {})
+    expect(audioManager.playSound).toHaveBeenCalledTimes(1)
+    expect(audioManager.playSound).toHaveBeenCalledWith(AvailableSound.PointReveal)
+  })
+
+  test('the reveal waits for the window to be visible', async () => {
     vi.mocked(audioManager.playSound).mockClear()
     const setVisibility = (state: 'hidden' | 'visible') => {
       Object.defineProperty(document, 'visibilityState', { configurable: true, value: state })
@@ -270,7 +303,7 @@ describe('client/matchmaking/post-game-screen/PostGameScreen', () => {
       expect(onRevealPlayed).not.toHaveBeenCalled()
 
       setVisibility('visible')
-      act(() => {
+      await act(async () => {
         document.dispatchEvent(new Event('visibilitychange'))
       })
       expect(audioManager.playSound).toHaveBeenCalledTimes(1)

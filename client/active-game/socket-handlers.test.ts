@@ -102,6 +102,7 @@ describe('client/active-game/socket-handlers/post-game screen', () => {
     sendStatus({ id: 'game-1', state: 'finished' })
 
     expect(jotaiStore.get(postGameAtom)?.gameId).toBe('game-1')
+    expect(jotaiStore.get(postGameAtom)?.exitedNormally).toBe(true)
     expect(history.state).toBe(postGameHistoryState('game-1'))
 
     const pushState = vi.spyOn(history, 'pushState')
@@ -115,6 +116,7 @@ describe('client/active-game/socket-handlers/post-game screen', () => {
     sendStatus({ id: 'game-1', state: 'playing' })
     sendStatus({ id: 'game-1', state: 'unknown' })
     expect(jotaiStore.get(postGameAtom)?.gameId).toBe('game-1')
+    expect(jotaiStore.get(postGameAtom)?.exitedNormally).toBe(false)
   })
 
   test("is discarded once the next game reaches playing, and opens for that game's exit", () => {
