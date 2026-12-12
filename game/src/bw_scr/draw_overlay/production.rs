@@ -571,13 +571,16 @@ enum Research {
 }
 
 /// What a kind of unit can be given by research beyond the upgrades it fights with: the spells and
-/// abilities it has to have researched, then the upgrades to its speed, range, sight, energy or
-/// capacity, each run in the order the research buildings offer them.
+/// abilities it has to have researched, then the upgrades to its speed, range, sight, energy,
+/// capacity or scarabs, each run in the order the research buildings offer them.
 ///
-/// Left out is everything the selection panel's upgrade chips already show: armor (Chitinous
-/// Plating among it, which the armor chip counts), shields, weapon damage (Scarab Damage among it,
-/// which the scarab chip's card counts), and Spider Mines, whose count chip only appears once they
-/// are researched. So is every technology a melee game hands out from the start, which would read
+/// Scarab Damage is listed although the scarab chip's card counts it: it is one level researched
+/// once, like Reaver Capacity beside it, and the chip shows how many scarabs are loaded, not
+/// whether they hit harder, so it reads as research rather than as an upgrade level.
+///
+/// Left out is everything else the selection panel's upgrade chips already show: armor (Chitinous
+/// Plating among it, which the armor chip counts), shields, the weapon damage upgrades, and Spider
+/// Mines, whose count chip only appears once they are researched. So is every technology a melee game hands out from the start, which would read
 /// as research on every unit that has it. Heroes come with their technologies and are left out too:
 /// what their owner has researched says nothing about them.
 fn unit_research(id: UnitId) -> &'static [Research] {
@@ -649,7 +652,10 @@ fn unit_research(id: UnitId) -> &'static [Research] {
             Tech(tech::MAELSTROM),
             Upgrade(upgrade::ARGUS_TALISMAN),
         ],
-        unit::REAVER => &[Upgrade(upgrade::REAVER_CAPACITY)],
+        unit::REAVER => &[
+            Upgrade(upgrade::SCARAB_DAMAGE),
+            Upgrade(upgrade::REAVER_CAPACITY),
+        ],
         unit::SHUTTLE => &[Upgrade(upgrade::GRAVITIC_DRIVE)],
         unit::OBSERVER => &[
             Upgrade(upgrade::SENSOR_ARRAY),
@@ -1123,6 +1129,32 @@ mod tests {
     }
 
     #[test]
+    fn reaver_research_lists_scarab_damage_before_capacity() {
+        use bw_dat::upgrade;
+
+        let mut game: Box<bw::Game> = unsafe { Box::new(std::mem::zeroed()) };
+        let game = unsafe { Game::from_ptr(&raw mut *game) };
+        let mut raw: bw::Unit = unsafe { std::mem::zeroed() };
+        raw.unit_id = unit::REAVER.0;
+        raw.player = 3;
+        let reaver = unsafe { Unit::from_ptr(&raw mut raw).unwrap() };
+
+        game.set_upgrade_level(3, upgrade::SCARAB_DAMAGE, 1);
+        assert_eq!(
+            researched_for(reaver, game),
+            [Production::Upgrade(upgrade::SCARAB_DAMAGE)]
+        );
+        game.set_upgrade_level(3, upgrade::REAVER_CAPACITY, 1);
+        assert_eq!(
+            researched_for(reaver, game),
+            [
+                Production::Upgrade(upgrade::SCARAB_DAMAGE),
+                Production::Upgrade(upgrade::REAVER_CAPACITY),
+            ]
+        );
+    }
+
+    #[test]
     fn research_leaves_out_what_the_upgrade_chips_already_show() {
         use bw_dat::upgrade;
 
@@ -1145,7 +1177,6 @@ mod tests {
             upgrade::PROTOSS_GROUND_WEAPONS,
             upgrade::PROTOSS_AIR_WEAPONS,
             upgrade::PLASMA_SHIELDS,
-            upgrade::SCARAB_DAMAGE,
             upgrade::CHITINOUS_PLATING,
         ];
         // What a melee game starts every player with.
