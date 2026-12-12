@@ -10,10 +10,13 @@ import { CommendReceivedNotification, NotificationType } from '../../common/noti
 import { apiUrl } from '../../common/urls'
 import { sendReplayDiagnosticReport } from '../bugs/action-creators'
 import { dispatch } from '../dispatch-registry'
+import { jotaiStore } from '../jotai-store'
 import logger from '../logging/logger'
+import { updatePostGameLocalResult } from '../matchmaking/post-game-atoms'
 import { fetchJson } from '../network/fetch'
 import { isFetchError } from '../network/fetch-errors'
 import { addLocalNotification } from '../notifications/action-creators'
+import { localGameResultAtom } from './game-atoms'
 
 export default function ({
   ipcRenderer,
@@ -39,14 +42,8 @@ export default function ({
 
   ipcRenderer
     .on('activeGameResult', (event, { gameId, result, time }) => {
-      dispatch({
-        type: '@games/deliverLocalResults',
-        payload: {
-          gameId,
-          result,
-          time,
-        },
-      })
+      jotaiStore.set(localGameResultAtom, { gameId, results: result, timeMs: time })
+      updatePostGameLocalResult(jotaiStore, gameId)
     })
     .on('activeGameResendReplay', (_, request) => {
       const ATTEMPTS = 10

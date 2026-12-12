@@ -1,10 +1,12 @@
 import { NydusClient, RouteInfo } from 'nydus-client'
+import { ReadonlyDeep } from 'type-fest'
 import swallowNonBuiltins from '../../common/async/swallow-non-builtins'
 import { getErrorStack } from '../../common/errors'
 import { GameLaunchConfig, isReplayMapInfo } from '../../common/games/game-launch-config'
 import { GameLoaderEvent } from '../../common/games/game-loader-network'
 import { stringToStatus } from '../../common/games/game-status'
 import { TypedIpcRenderer } from '../../common/ipc'
+import { MatchmakingType } from '../../common/matchmaking'
 import { BattleNetLaunchFailedNotification, NotificationType } from '../../common/notifications'
 import { apiUrl } from '../../common/urls'
 import { UserRelationshipServiceErrorCode } from '../../common/users/relationships'
@@ -14,12 +16,17 @@ import { dispatch, Dispatchable } from '../dispatch-registry'
 import {
   addRecentReplayPathAtom,
   gameLoadingStatusAtom,
-  lastGameAtom,
   participatingGameAtom,
+  PreGameStanding,
 } from '../games/game-atoms'
 import i18n from '../i18n/i18next'
 import { jotaiStore } from '../jotai-store'
 import logger from '../logging/logger'
+import {
+  discardPostGameScreenForGame,
+  maybeOpenPostGameScreen,
+} from '../matchmaking/post-game-atoms'
+import { SelfRankState } from '../matchmaking/self-rank-reducer'
 import { fetchJson } from '../network/fetch'
 import { isFetchError } from '../network/fetch-errors'
 import { makeServerUrl } from '../network/server-url'
@@ -27,6 +34,21 @@ import { addLocalNotification } from '../notifications/action-creators'
 import { blockUser, unblockUser } from '../social/action-creators'
 import { gameConnectionAvailable } from '../starcraft/health-state'
 import { updateActiveGame } from './wait-for-active-game'
+
+/**
+ * The current user's standing in `matchmakingType` as this client knows it, for showing where they
+ * stood before a game's results move it.
+ */
+function getPreGameStanding(
+  selfRank: ReadonlyDeep<SelfRankState>,
+  matchmakingType: MatchmakingType | undefined,
+): PreGameStanding | undefined {
+  const rank = matchmakingType ? selfRank.byType.get(matchmakingType) : undefined
+  const season = selfRank.currentSeason
+  return rank && season
+    ? { points: rank.points, lifetimeGames: rank.lifetimeGames, season }
+    : undefined
+}
 
 type EventToActionMap = {
   [E in GameLoaderEvent['type']]: (
@@ -57,7 +79,14 @@ export default function ({
             ? undefined
             : (setup.map.image1024Url ?? setup.map.image512Url),
           matchmakingType: setup.matchmakingType,
-          slots: setup.slots.map(({ userId, race, type }) => ({ userId, race, type })),
+          slots: setup.slots.map(({ userId, race, type, teamId }) => ({
+            userId,
+            race,
+            type,
+            teamId,
+          })),
+          userNames: new Map(setup.users.map(u => [u.id, u.name])),
+          ranks: setup.ranks,
         })
 
         // This must reach the app synchronously: the server sends the game's netcode v2 setup right
@@ -144,11 +173,23 @@ export default function ({
       }
 
       if (status.state === 'playing') {
-        jotaiStore.set(lastGameAtom, { id: status.id })
-        const game = jotaiStore.get(participatingGameAtom)
-        if (game?.gameId === status.id && game.playingSince === undefined) {
-          jotaiStore.set(participatingGameAtom, { ...game, playingSince: Date.now() })
-        }
+        discardPostGameScreenForGame(jotaiStore, status.id)
+        dispatch((_, getState) => {
+          const game = jotaiStore.get(participatingGameAtom)
+          if (game?.gameId === status.id && game.playingSince === undefined) {
+            jotaiStore.set(participatingGameAtom, {
+              ...game,
+              playingSince: Date.now(),
+              preGameStanding: getPreGameStanding(getState().selfRank, game.matchmakingType),
+            })
+          }
+        })
+      }
+
+      if (status.state === 'finished' || status.state === 'unknown') {
+        dispatch((_, getState) => {
+          maybeOpenPostGameScreen(jotaiStore, status, getState().auth.self?.user.id)
+        })
       }
 
       // A networked game's load completion reaches the server over the relay path, from the
