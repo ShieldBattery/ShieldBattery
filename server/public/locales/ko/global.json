@@ -3592,6 +3592,12 @@
     }
   },
   "systemBar": {
+    "history": {
+      "back": "뒤로 (Alt + ←)",
+      "backLabel": "뒤로",
+      "forward": "앞으로 (Alt + →)",
+      "forwardLabel": "앞으로"
+    },
     "support": "후원하기"
   },
   "twitch": {

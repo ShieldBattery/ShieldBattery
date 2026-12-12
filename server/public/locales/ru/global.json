@@ -3784,6 +3784,12 @@
     }
   },
   "systemBar": {
+    "history": {
+      "back": "Назад (Alt + ←)",
+      "backLabel": "Назад",
+      "forward": "Вперёд (Alt + →)",
+      "forwardLabel": "Вперёд"
+    },
     "support": "Поддержать"
   },
   "twitch": {

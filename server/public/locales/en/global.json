@@ -3656,6 +3656,12 @@
     }
   },
   "systemBar": {
+    "history": {
+      "back": "Back (Alt + Left)",
+      "backLabel": "Back",
+      "forward": "Forward (Alt + Right)",
+      "forwardLabel": "Forward"
+    },
     "support": "Support"
   },
   "twitch": {
