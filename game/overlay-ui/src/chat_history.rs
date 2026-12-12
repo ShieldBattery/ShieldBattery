@@ -132,6 +132,9 @@ pub struct ChatLineView {
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct ChatHistoryView {
     pub lines: Vec<ChatLineView>,
+    /// The game's players with the colors they are on the map, for a line that names one of them
+    /// in their own color (a ping on a unit names its owner that way).
+    pub players: Vec<text::NamedPlayerColor>,
 }
 
 /// Renders the chat history and returns whether the player asked for it to close.
@@ -228,7 +231,7 @@ fn draw_lines(ui: &mut Ui, view: &ChatHistoryView) {
                 ui.spacing_mut().item_spacing.y = LINE_GAP;
                 let tag_height = widgets::tag_height(ui);
                 for line in &view.lines {
-                    draw_line(ui, line, tag_height);
+                    draw_line(ui, line, &view.players, tag_height);
                 }
             });
         });
@@ -238,8 +241,13 @@ fn draw_lines(ui: &mut Ui, view: &ChatHistoryView) {
 ///
 /// The tag and the stamp are centered on the first row of the words, whichever of the three is
 /// tallest, so the three read as one line even though each is set in its own face and size.
-fn draw_line(ui: &mut Ui, line: &ChatLineView, tag_height: f32) {
-    let words = words_galley(ui, line);
+fn draw_line(
+    ui: &mut Ui,
+    line: &ChatLineView,
+    players: &[text::NamedPlayerColor],
+    tag_height: f32,
+) {
+    let words = words_galley(ui, line, players);
     let first_row = words.rows.first().map_or(0.0, |row| row.height());
     let row_height = first_row.max(tag_height);
     ui.horizontal_top(|ui| {
@@ -286,18 +294,25 @@ fn slot(ui: &mut Ui, width: f32, height: f32, add: impl FnOnce(&mut Ui)) {
 }
 
 /// Lays out the words of a line: the sender's name in their color, then what they said, wrapped
-/// as one paragraph so a wrapped message continues under its name.
-fn words_galley(ui: &Ui, line: &ChatLineView) -> Arc<Galley> {
+/// as one paragraph so a wrapped message continues under its name. A player the message names in
+/// their own color is drawn in that color.
+fn words_galley(ui: &Ui, line: &ChatLineView, players: &[text::NamedPlayerColor]) -> Arc<Galley> {
     let mut job = LayoutJob::default();
     job.wrap.max_width = MESSAGE_WIDTH;
     match &line.kind {
         ChatLineKindView::Player { name, color, .. } => {
             let name_spec = text::player_name(LINE_SIZE).with_color(*color);
             job.append(name, 0.0, name_spec.format());
-            text::append_bw_colored(&mut job, &message_spec(), &line.text, NAME_GAP);
+            text::append_bw_colored_naming(
+                &mut job,
+                &message_spec(),
+                &line.text,
+                NAME_GAP,
+                players,
+            );
         }
         ChatLineKindView::System => {
-            text::append_bw_colored(&mut job, &system_spec(), &line.text, 0.0);
+            text::append_bw_colored_naming(&mut job, &system_spec(), &line.text, 0.0, players);
         }
     }
     ui.ctx().fonts_mut(|fonts| fonts.layout_job(job))
@@ -422,6 +437,7 @@ mod tests {
                     text: "player-b has left the game.".to_string(),
                 },
             ],
+            players: Vec::new(),
         };
         assert_eq!(settled_width(&ctx, &busy), baseline);
     }

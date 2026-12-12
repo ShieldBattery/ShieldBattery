@@ -71,6 +71,7 @@ mod bw_hash_table;
 mod bw_vector;
 mod chat;
 mod chat_history;
+mod chat_name_colors;
 mod client_sprite_pool;
 mod cloaked_unit_drawing;
 mod console;
@@ -91,6 +92,7 @@ mod monitors;
 mod network;
 mod patching;
 mod pe_image;
+mod pings;
 mod rendering;
 mod replay_playback;
 mod replay_save;
@@ -459,6 +461,10 @@ pub struct BwScr {
     /// The function that shows a line of game information text (a player leaving or being
     /// eliminated), or `None` if analysis could not find it.
     show_game_message: Option<VirtualAddress>,
+    /// What drawing a player named in a chat line in their exact color takes (see
+    /// [`chat_name_colors`]), or `None` if analysis could not find it, which leaves those names in
+    /// the nearest of BW's own text colors.
+    player_name_colors: Option<PlayerNameColors>,
     /// The function that recalls one of the local player's control groups, or `None` if analysis
     /// could not find it. Hooked so that a recall selects what a group change still on its way to
     /// the simulation leaves the group holding (see [`BwScr::recall_selection_hotkey`]).
@@ -619,6 +625,11 @@ pub struct BwScr {
     /// Filled where the chat renders rather than where it arrives, so it holds exactly what the
     /// player saw.
     chat_history: Mutex<chat_history::ChatHistory>,
+    /// The pings the game has run whose pins are still up.
+    pings: Mutex<pings::PingStore>,
+    /// The line the print hook last showed a ping as, for the chat history, which records a
+    /// player's line once the game has shown it.
+    ping_status_line: Mutex<Option<String>>,
     /// How replay playback is running, tracked off the command stream rather than read out of the
     /// game's own globals.
     replay_playback: Mutex<replay_playback::ReplayPlayback>,
@@ -879,6 +890,15 @@ struct MinimapDrawHooks {
     draw_minimap_main_player_units: VirtualAddress,
 }
 
+/// The text drawing function and color table that [`chat_name_colors`] works through.
+struct PlayerNameColors {
+    /// Lays out and draws a line of text, reading its color codes as it goes.
+    /// `cdecl(x, y, text, ..)` with eight arguments on both architectures.
+    layout_draw_text: VirtualAddress,
+    /// BW's text color rows, `[[u8; 8]; 24]` of `main_palette` indices.
+    tfontgam: Value<*mut u8>,
+}
+
 /// RAII guard for a temporary `rgb_colors` / `use_rgb_colors` swap. Holds the array's contents and
 /// the switch from just before the swap and restores both on drop, after the bracketed native call
 /// has read the swapped-in state. Created only by [`BwScr::swap_rgb_colors`], which validated the
@@ -898,6 +918,19 @@ impl Drop for RgbColorSwap {
         unsafe {
             *self.rgb_ptr = self.saved_rgb;
             self.use_rgb_colors.write(self.saved_use_rgb);
+        }
+    }
+}
+
+/// Slot `unique_player` of `players`' name as the overlay and the lines the DLL prints show it,
+/// with a placeholder for the slots the game left nameless.
+unsafe fn player_display_name(players: *mut bw::Player, unique_player: u8) -> String {
+    unsafe {
+        let name = bw::player_name(players.add(unique_player as usize));
+        if name.is_empty() {
+            format!("Player {}", unique_player + 1)
+        } else {
+            name.into_owned()
         }
     }
 }
@@ -1411,6 +1444,177 @@ impl BwScr {
         }
     }
 
+    /// Sends a `kind` ping at `point` on the map to the local player's allies, which observers see
+    /// as well, and shows it here. A game with no netcode v2 session has nobody to send it to, so
+    /// there it is only shown, and recorded in the replay.
+    unsafe fn send_ping(&self, request: &draw_overlay::PingRequest) {
+        unsafe {
+            let kind = request.kind;
+            // A ping on a unit names it, for the line that says what the unit is doing.
+            let target = match request.on_view {
+                true => self.ping_target_unit(request.point),
+                false => None,
+            };
+            let text = pings::encode(&pings::Ping {
+                kind,
+                point: request.point,
+                target,
+            });
+            if self.send_chat_message(netcode_v2::ChatTarget::Allies, &text) {
+                return;
+            }
+            let local_storm = StormPlayerId(self.local_storm_id.resolve() as u8);
+            if !self.inject_chat_message(local_storm, netcode_v2::ChatTarget::Allies, &text) {
+                debug!("Ping {kind:?} not shown; local storm id unresolved");
+            }
+        }
+    }
+
+    /// The unique id of the player's unit drawn at `point` that the local player can see, the
+    /// smallest one where several overlap. Neutral units (minerals, geysers, critters) are not
+    /// anyone's to talk about.
+    unsafe fn ping_target_unit(&self, point: bw::Point) -> Option<u32> {
+        unsafe {
+            let viewer = self.local_player_id.resolve() as u8;
+            if BwPlayerId(viewer).is_observer() {
+                return None;
+            }
+            let units = self.unit_array()?;
+            let (unit, _) = self
+                .active_units()
+                .filter(|unit| {
+                    unit.player() < 8
+                        && unit.is_visible_to(viewer)
+                        && !unit.is_invisible_hidden_to(viewer)
+                })
+                .filter_map(|unit| {
+                    let at = unit.position();
+                    let size = unit.id().dimensions();
+                    let (x, y) = (i32::from(point.x), i32::from(point.y));
+                    let (left, top) = (
+                        i32::from(at.x) - i32::from(size.left),
+                        i32::from(at.y) - i32::from(size.top),
+                    );
+                    let (right, bottom) = (
+                        i32::from(at.x) + i32::from(size.right),
+                        i32::from(at.y) + i32::from(size.bottom),
+                    );
+                    let inside = (left..=right).contains(&x) && (top..=bottom).contains(&y);
+                    inside.then(|| (unit, (right - left) * (bottom - top)))
+                })
+                .min_by_key(|&(_, area)| area)?;
+            Some(units.to_unique_id(unit))
+        }
+    }
+
+    /// `player`'s name for a printed line, in the color they are on this client's map (which
+    /// carries any team colors this client shows), and with the line's own color back after it.
+    /// The text holds the nearest of BW's player color codes, which [`chat_name_colors`] draws as
+    /// the player's exact color.
+    unsafe fn player_name_in_their_color(&self, player: u8) -> String {
+        unsafe {
+            use overlay_ui::kit::text::{BW_DEFAULT_COLOR_CODE, nearest_bw_chat_color_code};
+            let name = self.player_display_name(player);
+            let game = self.game();
+            if game.is_null() {
+                return name;
+            }
+            let [r, g, b] = bw::player_color(
+                bw_dat::Game::from_ptr(game),
+                self.main_palette.resolve(),
+                self.use_rgb_colors.resolve(),
+                self.rgb_colors.resolve(),
+                player,
+            );
+            let code = nearest_bw_chat_color_code(egui::Color32::from_rgb(r, g, b));
+            format!("{code}{name}{BW_DEFAULT_COLOR_CODE}")
+        }
+    }
+
+    /// For text about to be drawn that names a player as [`Self::player_name_in_their_color`]
+    /// writes it, gives the color code it names them with that player's current color until the
+    /// returned swap is dropped. `None` for any other text.
+    unsafe fn player_name_color_swap(
+        &self,
+        text: *const u8,
+    ) -> Option<chat_name_colors::PaletteEntrySwap> {
+        unsafe {
+            use overlay_ui::kit::text::BW_PLAYER_COLOR_CODES;
+            let colors = self.player_name_colors.as_ref()?;
+            if text.is_null() {
+                return None;
+            }
+            let bytes = CStr::from_ptr(text.cast()).to_bytes();
+            // Most text names no player, and the names are only worth reading for text that has a
+            // code that could start one.
+            if !bytes.iter().any(|b| BW_PLAYER_COLOR_CODES.contains(b)) {
+                return None;
+            }
+            let game = self.game();
+            let tfontgam = colors.tfontgam.resolve();
+            let main_palette = self.main_palette.resolve();
+            if game.is_null() || tfontgam.is_null() || main_palette.is_null() {
+                return None;
+            }
+            let names = (0..8)
+                .map(|player| self.player_display_name(player).into_bytes())
+                .collect::<Vec<_>>();
+            let (code, player) = chat_name_colors::find_named_player(bytes, &names)?;
+            let rgb = bw::player_color(
+                bw_dat::Game::from_ptr(game),
+                main_palette,
+                self.use_rgb_colors.resolve(),
+                self.rgb_colors.resolve(),
+                player as u8,
+            );
+            chat_name_colors::PaletteEntrySwap::new(tfontgam, main_palette, code, rgb)
+        }
+    }
+
+    /// What a ping on the unit with unique id `target` says about it, as
+    /// `unique_player` who sent it knows it: whose unit it is and what, with its health while
+    /// the sender can see it, or for a building of the sender's own, what it is working on and
+    /// how far along that is. `None` once the unit is gone or out of the sender's sight.
+    unsafe fn ping_status_line(&self, unique_player: u8, target: u32) -> Option<String> {
+        unsafe {
+            if BwPlayerId(unique_player).is_observer() {
+                return None;
+            }
+            let viewer = self.command_game_player(unique_player);
+            let unit = self.unit_array()?.get_by_unique_id(target)?;
+            let owner = unit.player();
+            if owner >= 8 || !unit.is_visible_to(viewer) || unit.is_invisible_hidden_to(viewer) {
+                return None;
+            }
+            let stat_txt = self.stat_txt?;
+            let name = stat_txt.unit_name(unit.id())?;
+            let owner = self.player_name_in_their_color(owner);
+            // Only a player's own buildings show what they are making, in the game as here.
+            let work = match unit.player() == viewer {
+                true => draw_overlay::building_work(unit, stat_txt),
+                false => None,
+            };
+            Some(match work {
+                Some((work, progress)) => overlay_ui::tr!(
+                    "pings.buildingWork",
+                    "{{owner}}'s {{unit}} - {{work}} ({{progress}}%)",
+                    owner = owner,
+                    unit = name,
+                    work = work,
+                    progress = (progress * 100.0).floor() as u32,
+                ),
+                None => overlay_ui::tr!(
+                    "pings.unitHealth",
+                    "{{owner}}'s {{unit}} ({{health}}%)",
+                    owner = owner,
+                    unit = name,
+                    // A unit that is still alive is never shown at 0%.
+                    health = unit.hp_percent().clamp(1, 100),
+                ),
+            })
+        }
+    }
+
     /// Injects the local echo of this client's own chat messages that
     /// [`send_chat_message`](Self::send_chat_message) left for the next step.
     unsafe fn apply_local_chat_echoes(&self) {
@@ -1525,6 +1729,7 @@ impl BwScr {
                 .store(injection as u8, Ordering::Relaxed);
             self.chat_observer_tag
                 .store(observer_tag as u8, Ordering::Relaxed);
+            self.ping_status_line.lock().take();
             let injected = self.process_injected_game_command(&record, storm_player, recorded);
             self.chat_observer_tag
                 .store(chat::ObserverChatTag::None as u8, Ordering::Relaxed);
@@ -1554,8 +1759,18 @@ impl BwScr {
                     })
                 });
             }
-            if first_shown && !suppressed {
-                self.record_chat_history_line(sender_id, unique_player, own, target, text);
+            // A ping goes in the log as the line the print hook showed it as, not as the tag it
+            // was sent as.
+            let ping_line = self.ping_status_line.lock().take();
+            let line = match pings::decode(text.as_bytes()) {
+                None => Some(text),
+                Some(_) => ping_line.as_deref(),
+            };
+            if first_shown
+                && !suppressed
+                && let Some(line) = line
+            {
+                self.record_chat_history_line(sender_id, unique_player, own, target, line);
             }
             injected
         }
@@ -1727,14 +1942,7 @@ impl BwScr {
     /// A `players[]` slot's name as the overlay should show it, with a placeholder for the slots
     /// the game left nameless.
     unsafe fn player_display_name(&self, unique_player: u8) -> String {
-        unsafe {
-            let name = bw::player_name(self.players().add(unique_player as usize));
-            if name.is_empty() {
-                format!("Player {}", unique_player + 1)
-            } else {
-                name.into_owned()
-            }
-        }
+        unsafe { player_display_name(self.players(), unique_player) }
     }
 
     /// The frame the game is on, or 0 before there is a game to ask.
@@ -6717,6 +6925,7 @@ mod hooks {
         !0 => UpdateGameCursor();
         !0 => StepMenuCursorAnimation();
         !0 => PrintText(*const i8, u32, u32);
+        !0 => LayoutDrawText(usize, usize, *const u8, usize, usize, usize, usize, usize);
         !0 => NetPlayerCount() -> u32;
         // Picks the palette index closest to an RGB color; the first argument is the
         // `[[u8; 4]; 256]` palette. Hooked to keep it from reading the tileset color-cycling table

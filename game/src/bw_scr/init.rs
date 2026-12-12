@@ -27,11 +27,11 @@ use crate::windows;
 use super::client_sprite_pool::{ClientSpritePool, ClientSpritePoolAnalysis};
 use super::{
     BottomOverpan, BwInitError, BwScr, ChatInjection, ClickFeedback, GrabPan, LinkedList,
-    MinimapDrawHooks, ObserverUiCallbacks, PaletteColorLookup, PlacementOverlayPools, PylonAuras,
-    RenderState, RendererState, SendPtr, SkinTable, SoftwareCursor, UnitCostCache, Value, chat,
-    chat_history, draw_inject, draw_overlay, game_locale, game_settings, hotkey_presses, pe_image,
-    replay_playback, replay_save, replay_vision_choice, resolve_operand, sound,
-    sprite_coordinate_decoder, stat_txt, tick_gates,
+    MinimapDrawHooks, ObserverUiCallbacks, PaletteColorLookup, PlacementOverlayPools,
+    PlayerNameColors, PylonAuras, RenderState, RendererState, SendPtr, SkinTable, SoftwareCursor,
+    UnitCostCache, Value, chat, chat_history, draw_inject, draw_overlay, game_locale,
+    game_settings, hotkey_presses, pe_image, pings, replay_playback, replay_save,
+    replay_vision_choice, resolve_operand, sound, sprite_coordinate_decoder, stat_txt, tick_gates,
 };
 
 impl BwScr {
@@ -645,6 +645,19 @@ impl BwScr {
             .open_defeat_mission_dialog()
             .zip(analysis.open_victory_mission_dialog());
         let show_game_message = analysis.show_game_message();
+        let player_name_colors = match (analysis.layout_draw_text(), analysis.tfontgam()) {
+            (Some(layout_draw_text), Some(tfontgam)) => Some(PlayerNameColors {
+                layout_draw_text,
+                tfontgam: Value::new(ctx, tfontgam),
+            }),
+            _ => {
+                warn!(
+                    "Could not find layout_draw_text/tfontgam; players named in chat keep the \
+                    nearest text color instead of their own"
+                );
+                None
+            }
+        };
         let activate_selection_hotkey = analysis.activate_selection_hotkey();
         let center_and_activate_selection_hotkey = analysis.center_and_activate_selection_hotkey();
         if activate_selection_hotkey.is_none() || center_and_activate_selection_hotkey.is_none() {
@@ -924,6 +937,7 @@ impl BwScr {
             pylon_auras,
             mission_dialog_openers,
             show_game_message,
+            player_name_colors,
             activate_selection_hotkey,
             center_and_activate_selection_hotkey,
             set_follow_unit,
@@ -994,6 +1008,8 @@ impl BwScr {
             chat_shown_while_stalled: Mutex::new(Vec::new()),
             chat_manager: Mutex::new(chat::ChatManager::new()),
             chat_history: Mutex::new(chat_history::ChatHistory::new()),
+            pings: Mutex::new(pings::PingStore::default()),
+            ping_status_line: Mutex::new(None),
             replay_playback: Mutex::new(replay_playback::ReplayPlayback::new()),
             replay_vision_choice: Mutex::new(replay_vision_choice::ReplayVisionChoice::new()),
             options: Mutex::new(overlay_ui::options::OptionsView::default()),

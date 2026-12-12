@@ -1,0 +1,14 @@
+The map ping sounds (ping-*.wav) are mixed from sound effects by Kenney Vleugels (www.kenney.nl):
+
+  ping-attack.wav     drawKnife1 (RPG Audio) into impactMetal_light_002 (Impact Sounds)
+  ping-attention.wav  impactGlass_light_000 (Impact Sounds), reversed into itself
+  ping-help.wav       glass_002 (Interface Sounds), raised in pitch and doubled
+  ping-warning.wav    twoTone1 (Digital Audio), raised in pitch and doubled
+
+ping-move.wav is synthesized (a reversed cymbal swell into a crash) and uses no Kenney recording.
+
+Kenney's sounds are released under Creative Commons Zero (CC0):
+http://creativecommons.org/publicdomain/zero/1.0/
+
+  You may use these assets in personal and commercial projects.
+  Credit (Kenney or www.kenney.nl) would be nice but is not mandatory.

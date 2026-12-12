@@ -376,6 +376,16 @@
     "verticalSync": "Vertical sync",
     "verticalSyncWindowed": "Avoid vertical sync in a bordered window, where it adds a lot of input delay."
   },
+  "pings": {
+    "attack": "Attack",
+    "attention": "Attention",
+    "buildingWork": "{{owner}}'s {{unit}} - {{work}} ({{progress}}%)",
+    "help": "Help",
+    "line": "{{ping}} - {{subject}}",
+    "move": "Move",
+    "unitHealth": "{{owner}}'s {{unit}} ({{health}}%)",
+    "warning": "Warning"
+  },
   "playbackControls": {
     "backMinutes_one": "Back {{count}} minute",
     "backMinutes_other": "Back {{count}} minutes",

@@ -1,7 +1,7 @@
 //! Installation of gameplay and platform hooks.
 
 use std::borrow::Cow;
-use std::ffi::CStr;
+use std::ffi::{CStr, CString};
 use std::ptr::null;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
@@ -28,9 +28,10 @@ use super::{
     BwScr, ChatInjection, SNP_INITIALIZED, chat, check_documents_starcraft_path_accessibility,
     connect_hook, copy_file_hook, create_dxgi_factory_hook, create_dxgi_factory1_hook,
     create_dxgi_factory2_hook, create_event_hook, create_file_hook, dialog_hook, file_hook, game,
-    get_file_attributes_hook, get_system_time_precise_as_file_time_hook, load_snp_list_hook,
-    log_time, native_sync_disabled, rollback_resimulating, rollback_step, scr, sdf_cache,
-    sh_get_folder_path_w_hook, shell_execute_hook, step_game_logic_hook, tick_gates,
+    game_player_id_for_slot, get_file_attributes_hook, get_system_time_precise_as_file_time_hook,
+    load_snp_list_hook, log_time, native_sync_disabled, pings, rollback_resimulating,
+    rollback_step, scr, sdf_cache, sh_get_folder_path_w_hook, shell_execute_hook,
+    step_game_logic_hook, tick_gates,
 };
 
 impl BwScr {
@@ -182,6 +183,7 @@ impl BwScr {
                     }
                     let mut sync_seen = false;
                     let mut alliance_or_vision_seen = false;
+                    let mut pings_seen = Vec::new();
                     // New scope for mutex locks (Not necessarily needed but avoiding calling back to
                     // BW with mutexes locked is generally a good pattern to follow IMO)
                     {
@@ -233,6 +235,14 @@ impl BwScr {
                                         replay {is_replay}): {command:02x?}"
                                     );
                                 }
+                                // Left in for the game to run, which records it in the replay;
+                                // the print hook keeps the line itself off screen.
+                                [commands::id::CHAT, _sender, text @ ..] => {
+                                    let text = text.split(|&b| b == 0).next().unwrap_or(&[]);
+                                    if let Some(ping) = pings::decode(text) {
+                                        pings_seen.push(ping);
+                                    }
+                                }
                                 _ => (),
                             }
                         }
@@ -241,6 +251,27 @@ impl BwScr {
                             && let Some(step) = rollback_step
                         {
                             apm.counted_turn(apm_player, step);
+                        }
+                    }
+                    // A step simulated again runs its pings again, which are already up.
+                    if !pings_seen.is_empty() && !rollback_resimulating() {
+                        let sender = unique_command_user as u8;
+                        let muted = !is_replay
+                            && self
+                                .chat_manager
+                                .lock()
+                                .is_sender_filtered(game_player_id_for_slot(sender) as u32);
+                        if !muted {
+                            let frame = (*self.game()).frame_count;
+                            let mut store = self.pings.lock();
+                            for ping in pings_seen {
+                                store.push(pings::ReceivedPing {
+                                    kind: ping.kind,
+                                    point: ping.point,
+                                    player: sender,
+                                    frame,
+                                });
+                            }
                         }
                     }
 
@@ -1371,13 +1402,44 @@ impl BwScr {
                     if text.is_null() {
                         return;
                     }
+                    let original = CStr::from_ptr(text);
+                    // A ping's chat line is shown as the ping's name, and for a ping on a unit,
+                    // what it says about the unit, after the sender's name the game puts in
+                    // front of it.
+                    let status_line;
+                    let mut text = text;
+                    if let Some((start, ping)) = pings::find(original.to_bytes()) {
+                        let sender = u8::try_from(player).ok().filter(|&p| p < 8);
+                        let status = ping
+                            .target
+                            .zip(sender)
+                            .and_then(|(target, sender)| self.ping_status_line(sender, target));
+                        let line = match status {
+                            Some(status) => overlay_ui::tr!(
+                                "pings.line",
+                                "{{ping}} - {{subject}}",
+                                ping = ping.kind.label(),
+                                subject = status,
+                            ),
+                            None => ping.kind.label(),
+                        };
+                        let mut shown = original.to_bytes()[..start].to_vec();
+                        shown.extend_from_slice(line.as_bytes());
+                        let Ok(shown) = CString::new(shown) else {
+                            return;
+                        };
+                        status_line = shown;
+                        text = status_line.as_ptr();
+                        *self.ping_status_line.lock() = Some(line);
+                    }
                     let injection = self.chat_injection.load(Ordering::Relaxed);
                     // A frame the rollback engine re-simulates prints its lines again each time.
                     // Chat shown while stalled belongs to no frame yet: it is matched against
-                    // re-simulations once the stalled step records it.
+                    // re-simulations once the stalled step records it. A ping's line is matched
+                    // by the ping, since what it says about its unit can differ between runs.
                     if injection != ChatInjection::ShowWhileStalled as u8 {
                         use crate::rollback::announcements::{Kind, key, should_announce};
-                        let bytes = CStr::from_ptr(text).to_bytes();
+                        let bytes = original.to_bytes();
                         if !should_announce(Kind::PlayerText, key((bytes, player))) {
                             return;
                         }
@@ -1409,6 +1471,18 @@ impl BwScr {
                 },
                 address,
             );
+
+            if let Some(colors) = &self.player_name_colors {
+                exe.hook_closure_address(
+                    LayoutDrawText,
+                    move |x, y, text, a, b, c, d, e, orig| {
+                        // Dropped after the draw, which has read the swapped color by then.
+                        let _swap = self.player_name_color_swap(text);
+                        orig(x, y, text, a, b, c, d, e)
+                    },
+                    colors.layout_draw_text.0 as usize - base,
+                );
+            }
 
             let address = self.net_player_count_addr.0 as usize - base;
             exe.hook_closure_address(
