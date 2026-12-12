@@ -2521,13 +2521,32 @@
       "warningDescription": "반복해서 위반하면 매치메이킹이 금지됩니다.",
       "warningTitle": "매치메이킹 경고"
     },
-    "postMatchDialog": {
-      "leagues": "리그",
-      "matchmaking": "매치메이킹",
-      "points": "점수",
-      "rating": "레이팅",
+    "postGame": {
+      "bonusSplit": "기본 {{base}} · 보너스 {{bonus}}",
+      "confirming": "결과 확인 중…",
+      "demoted": "<1>{{division}}</1> 강등",
+      "feedbackFor": "{{user}} 평가",
+      "fullDetails": "자세히 보기",
+      "leftAt": "{{time}}에 나감",
+      "mmr": "MMR",
+      "mode": "{{mode}} 래더",
+      "noResult": "결과가 나오면 알려 드리겠습니다.",
+      "outcome": {
+        "defeat": "패배",
+        "disputed": "결과 불일치",
+        "draw": "무승부",
+        "inProgress": "진행 중",
+        "noResult": "결과 없음",
+        "victory": "승리"
+      },
+      "pending": "대기 중",
+      "placed": "<1>{{division}}</1> 배치",
+      "placementMatch": "배치전 {{match}}/{{total}}",
+      "pointsLabel_other": "점",
+      "promoted": "<1>{{division}}</1> 승급",
+      "savingReplay": "리플레이 저장 중…",
       "searchAgain": "다시 검색",
-      "title": "경기 결과",
+      "versus": "vs",
       "watchReplay": "리플레이 보기"
     },
     "season": {

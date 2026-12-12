@@ -12,7 +12,6 @@ import { closeDialog, openDialog, openSimpleDialog } from '../dialogs/action-cre
 import { DialogType } from '../dialogs/dialog-type'
 import { dispatch, Dispatchable } from '../dispatch-registry'
 import windowFocus from '../dom/window-focus'
-import { lastGameAtom } from '../games/game-atoms'
 import i18n from '../i18n/i18next'
 import { jotaiStore } from '../jotai-store'
 import logger from '../logging/logger'
@@ -39,6 +38,7 @@ import {
   launchingMatchmakingTypeAtom,
   matchLaunchingAtom,
 } from './matchmaking-atoms'
+import { setPostGameViewerStanding } from './post-game-atoms'
 
 const ipcRenderer = new TypedIpcRenderer()
 
@@ -73,9 +73,6 @@ export const eventToAction: EventToActionMap = {
       hasAccepted: event.hasAccepted,
     })
 
-    // We clear out this state so that we don't e.g. show the user a dialog about their previous
-    // match that prevents them from accepting the new match.
-    jotaiStore.set(lastGameAtom, undefined)
     // Notices about a previous match falling apart are stale once a new one is found, and one left
     // open would sit under the accept dialog and then over the draft screen.
     dispatch(closeDialog(DialogType.MatchCanceled))
@@ -407,24 +404,10 @@ export default function registerModule({ siteSocket }: { siteSocket: NydusClient
     (_route: RouteInfo, event: MatchmakingResultsEvent) => {
       // Every game's results move the player's standing, not only those of the last game played.
       dispatch({ type: '@matchmaking/resultsReceived', payload: event })
-
-      dispatch((dispatch, getState) => {
-        const lastGame = jotaiStore.get(lastGameAtom)
-
-        if (event.game.id === lastGame?.id) {
-          dispatch(
-            openDialog({
-              type: DialogType.PostMatch,
-              initData: {
-                game: event.game,
-                mmrChange: event.mmrChange,
-                leagueChanges: event.leagueChanges,
-                leagues: event.leagues,
-                season: event.season,
-              },
-            }),
-          )
-        }
+      setPostGameViewerStanding(jotaiStore, event.game.id, {
+        leagueChanges: event.leagueChanges,
+        leagues: event.leagues,
+        season: event.season,
       })
     },
   )

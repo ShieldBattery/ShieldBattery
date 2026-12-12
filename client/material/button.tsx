@@ -350,13 +350,14 @@ function ButtonIcon({ icon, atEnd }: { icon: React.ReactNode; atEnd?: boolean })
   )
 }
 
-const FilledButtonRoot = styled.button<{ $hasIcon: boolean }>`
+const FilledButtonRoot = styled.button<{ $hasIconStart: boolean; $hasIconEnd: boolean }>`
   ${buttonReset};
   ${fastOutSlowInShort};
 
   min-width: 88px;
   min-height: 40px;
-  padding-inline: ${props => (props.$hasIcon ? '16px 24px' : '24px')};
+  padding-inline: ${props => (props.$hasIconStart ? '16px' : '24px')}
+    ${props => (props.$hasIconEnd ? '16px' : '24px')};
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -396,6 +397,8 @@ export interface FilledButtonProps {
    * sized to 20px for normally sized buttons.
    */
   iconStart?: React.ReactNode
+  /** An optional icon to place at the ending edge of the button, treated like `iconStart`. */
+  iconEnd?: React.ReactNode
   className?: string
   disabled?: boolean
   onBlur?: React.FocusEventHandler
@@ -420,6 +423,7 @@ export interface FilledButtonProps {
 export function FilledButton({
   label,
   iconStart,
+  iconEnd,
   className,
   disabled,
   onBlur,
@@ -448,7 +452,8 @@ export function FilledButton({
   return (
     <FilledButtonRoot
       as={styledAs}
-      $hasIcon={!!iconStart}
+      $hasIconStart={!!iconStart}
+      $hasIconEnd={!!iconEnd}
       ref={ref}
       className={className}
       tabIndex={tabIndex}
@@ -461,6 +466,7 @@ export function FilledButton({
       <Label>
         {iconStart ? <ButtonIcon icon={iconStart} /> : null}
         {label}
+        {iconEnd ? <ButtonIcon icon={iconEnd} atEnd={true} /> : null}
       </Label>
       <Ripple ref={rippleRef} disabled={disabled} />
     </FilledButtonRoot>

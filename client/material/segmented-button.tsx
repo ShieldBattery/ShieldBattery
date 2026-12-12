@@ -1,21 +1,35 @@
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
-import styled from 'styled-components'
+import styled, { css } from 'styled-components'
 import { labelLarge } from '../styles/typography'
 import { useButtonState } from './button'
 import { buttonReset } from './button-reset'
 import { fastOutSlowInShort } from './curves'
 import { Ripple } from './ripple'
+import { Tooltip } from './tooltip'
 
 /** One choice in a `SegmentedButtonGroup`. */
 export interface Segment<T> {
   value: T
+  /** The segment's text. For an icon segment, its accessible name and tooltip instead. */
   label: string
+  /** Shows this icon in place of the label, which then names the segment in a tooltip. */
+  icon?: React.ReactNode
   /**
    * Whether this choice turns something off. Selected, it's filled with a quiet neutral rather than
    * the primary color, so a row of groups shows at a glance which things are in use.
    */
   neutral?: boolean
+  /**
+   * The color this segment's content takes when it is selected or hovered. Selected, the segment is
+   * then filled with the neutral color rather than the primary one, so the content color carries
+   * which choice was made.
+   */
+  color?: string
+  /** Text for the segment's tooltip, in place of the label (e.g. why the segment is disabled). */
+  tooltip?: string
+  /** Disables just this segment. */
+  disabled?: boolean
   testName?: string
 }
 
@@ -29,71 +43,125 @@ const Root = styled.div<{ $disabled?: boolean }>`
   opacity: ${props => (props.$disabled ? 'var(--theme-disabled-opacity)' : '1')};
 `
 
-const SegmentRoot = styled.button<{ $selected: boolean; $neutral: boolean }>`
+const SegmentTooltip = styled(Tooltip)`
+  display: flex;
+`
+
+function segmentRestColor({ $selected, $neutral }: { $selected: boolean; $neutral: boolean }) {
+  if (!$selected) {
+    return 'var(--theme-on-surface-variant)'
+  }
+  return $neutral ? 'var(--sb-segment-color, var(--theme-on-surface))' : 'var(--theme-on-primary)'
+}
+
+const SegmentRoot = styled.button<{
+  $selected: boolean
+  $neutral: boolean
+  $iconOnly: boolean
+  $first: boolean
+  $last: boolean
+  $dimmed: boolean
+}>`
   ${buttonReset};
   ${fastOutSlowInShort};
   ${labelLarge};
 
   position: relative;
-  min-width: 64px;
-  height: 36px;
-  padding-inline: 12px;
+  min-width: ${props => (props.$iconOnly ? '40px' : '64px')};
+  /* A group can set a shorter height where it has less room, e.g. in a dense list row. */
+  height: var(--sb-segment-height, 36px);
+  padding-inline: ${props => (props.$iconOnly ? '10px' : '12px')};
+
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 
   /* Only the group's outer corners are rounded, so neighboring segments meet flush. */
   border-radius: 0;
+  border-start-start-radius: ${props => (props.$first ? '4px' : '0')};
+  border-end-start-radius: ${props => (props.$first ? '4px' : '0')};
+  border-start-end-radius: ${props => (props.$last ? '4px' : '0')};
+  border-end-end-radius: ${props => (props.$last ? '4px' : '0')};
   contain: content;
-
-  &:first-child {
-    border-start-start-radius: 4px;
-    border-end-start-radius: 4px;
-  }
-
-  &:last-child {
-    border-start-end-radius: 4px;
-    border-end-end-radius: 4px;
-  }
 
   background-color: ${props => {
     if (!props.$selected) return 'transparent'
     return props.$neutral ? 'var(--theme-grey-blue-container)' : 'var(--theme-primary)'
   }};
-  color: ${props => {
-    if (!props.$selected) return 'var(--theme-on-surface-variant)'
-    return props.$neutral ? 'var(--theme-on-surface)' : 'var(--theme-on-primary)'
-  }};
+  color: ${segmentRestColor};
+
+  &:not(:disabled):hover,
+  &:not(:disabled):focus-visible {
+    color: var(--sb-segment-color, ${segmentRestColor});
+  }
 
   &:disabled {
     pointer-events: none;
   }
+
+  ${props =>
+    props.$dimmed
+      ? css`
+          & > * {
+            opacity: var(--theme-disabled-opacity);
+          }
+        `
+      : ''}
 `
 
 function SegmentButton<T>({
   segment,
   selected,
   disabled,
+  first,
+  last,
   onSelect,
 }: {
   segment: Segment<T>
   selected: boolean
   disabled?: boolean
+  first: boolean
+  last: boolean
   onSelect: (value: T) => void
 }) {
+  const isDisabled = disabled || segment.disabled
   const [buttonProps, rippleRef] = useButtonState({
-    disabled,
+    disabled: isDisabled,
     onClick: () => onSelect(segment.value),
   })
 
-  return (
+  const iconOnly = segment.icon !== undefined
+  const button = (
     <SegmentRoot
       type='button'
       aria-pressed={selected}
+      aria-label={iconOnly ? segment.label : undefined}
       $selected={selected}
-      $neutral={!!segment.neutral}
+      $neutral={!!segment.neutral || segment.color !== undefined}
+      $iconOnly={iconOnly}
+      $first={first}
+      $last={last}
+      $dimmed={!!segment.disabled && !disabled && !selected}
+      style={
+        segment.color !== undefined
+          ? ({ '--sb-segment-color': segment.color } as React.CSSProperties)
+          : undefined
+      }
       data-testid={segment.testName}
       {...buttonProps}>
-      {segment.label}
-      <Ripple ref={rippleRef} disabled={disabled} />
+      {iconOnly ? segment.icon : segment.label}
+      <Ripple ref={rippleRef} disabled={isDisabled} />
     </SegmentRoot>
+  )
+
+  if (!iconOnly && segment.tooltip === undefined) {
+    return button
+  }
+
+  return (
+    <SegmentTooltip text={segment.tooltip ?? segment.label} position='top' tabIndex={-1}>
+      {button}
+    </SegmentTooltip>
   )
 }
 
@@ -115,6 +183,8 @@ export interface SegmentedButtonGroupProps<T> {
 /**
  * A short row of mutually exclusive choices, all visible at once, with the selected one filled.
  * Suits a setting with two to four short options, where a select would hide them behind a click.
+ * Segments can also be icons (named by a tooltip), and `value` can match no segment at all, for a
+ * choice that hasn't been made yet.
  */
 export function SegmentedButtonGroup<T>({
   segments,
@@ -141,6 +211,8 @@ export function SegmentedButtonGroup<T>({
           segment={segment}
           selected={compareValues(segment.value, value)}
           disabled={disabled}
+          first={i === 0}
+          last={i === segments.length - 1}
           onSelect={onChange}
         />
       ))}

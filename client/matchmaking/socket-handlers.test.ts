@@ -1,14 +1,15 @@
 import { NydusClient, RouteInfo } from 'nydus-client'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { ReportedGameStatus } from '../../common/games/game-status'
+import { GameType } from '../../common/games/game-type'
 import { MatchmakingType } from '../../common/matchmaking'
 import { DEFAULT_ACCOUNT_SETTINGS } from '../../common/settings/account-settings'
 import { asMockedFunction } from '../../common/testing/mocks'
+import { makeSbUserId } from '../../common/users/sb-user-id'
 import { ReduxAction } from '../action-types'
 import dialogReducer from '../dialogs/dialog-reducer'
 import { DialogType } from '../dialogs/dialog-type'
 import { DispatchFunction, registerDispatch } from '../dispatch-registry'
-import { lastGameAtom } from '../games/game-atoms'
 import { jotaiStore } from '../jotai-store'
 import { RootState } from '../root-reducer'
 import { externalShowSnackbar } from '../snackbars/snackbar-controller-registry'
@@ -22,6 +23,7 @@ import {
   launchingMatchmakingTypeAtom,
   matchLaunchingAtom,
 } from './matchmaking-atoms'
+import { postGameAtom } from './post-game-atoms'
 import registerModule, { eventToAction } from './socket-handlers'
 
 vi.mock('../audio/audio-manager', () => ({
@@ -602,7 +604,6 @@ describe('client/matchmaking/socket-handlers/removedByBan', () => {
 
 describe('client/matchmaking/socket-handlers/matchmaking results', () => {
   test('passes on results for a game other than the last one played', () => {
-    jotaiStore.set(lastGameAtom, undefined)
     const dispatched = vi.fn()
     registerDispatch(dispatched)
 
@@ -618,5 +619,36 @@ describe('client/matchmaking/socket-handlers/matchmaking results', () => {
       type: '@matchmaking/resultsReceived',
       payload: event,
     })
+  })
+
+  test("fills in the league changes of the post-game screen's game", () => {
+    registerDispatch(vi.fn())
+    const registerRoute = vi.fn()
+    registerModule({ siteSocket: { registerRoute } as unknown as NydusClient })
+    const [, receive] = registerRoute.mock.calls.find(
+      ([path]) => path === '/matchmaking-results/:userId',
+    )!
+    jotaiStore.set(postGameAtom, {
+      gameId: 'game-1',
+      gameType: GameType.OneVsOne,
+      matchmakingType: MatchmakingType.Match1v1,
+      mapName: 'Map',
+      selfId: makeSbUserId(1),
+      players: [],
+      revealPlayed: false,
+    })
+
+    const season = { id: 1, name: 'Season', startDate: 0, resetMmr: false }
+    receive({} as RouteInfo, { game: { id: 'game-2' }, leagueChanges: [], leagues: [], season })
+    expect(jotaiStore.get(postGameAtom)?.viewerStanding).toBeUndefined()
+
+    receive({} as RouteInfo, { game: { id: 'game-1' }, leagueChanges: [], leagues: [], season })
+    expect(jotaiStore.get(postGameAtom)?.viewerStanding).toEqual({
+      leagueChanges: [],
+      leagues: [],
+      season,
+    })
+
+    jotaiStore.set(postGameAtom, undefined)
   })
 })

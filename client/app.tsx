@@ -27,6 +27,7 @@ import { logger } from './logging/logger'
 import { MainLayout, MainLayoutContent, MainLayoutLoadingDotsArea } from './main-layout'
 import { AcceptMatchCountdownSounds } from './matchmaking/accept-match-sounds'
 import { DraftScreenOverlay } from './matchmaking/draft-screen-overlay'
+import { PostGameScreenOverlay } from './matchmaking/post-game-screen-overlay'
 import { zIndexSettings } from './material/zindex'
 import { UnreadTraySync } from './messaging/unread-tray-sync'
 import { NavigationTrapProvider } from './navigation/navigation-trap'
@@ -289,6 +290,8 @@ const AppContent = React.memo(() => {
       {IS_ELECTRON ? <DiscordActivityFirstRunPrompt /> : null}
       {IS_ELECTRON ? <DiscordActivitySync /> : null}
       <LazyConnectedSettings />
+      {/* Mounted before the draft screen so a draft started from it draws on top. */}
+      <PostGameScreenOverlay />
       <DraftScreenOverlay />
       <ConnectedDialogOverlay />
     </>

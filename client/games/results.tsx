@@ -18,7 +18,6 @@ import {
   GameReplayDebugInfo,
   getGameDurationString,
   getGameTypeLabel,
-  ReviewRequestErrorCode,
 } from '../../common/games/games'
 import {
   NetcodeV2FlightBlobInfo,
@@ -95,7 +94,6 @@ import {
   getGameDeepLink,
   navigateToGameResults,
   recordReplayView,
-  requestGameReview,
   subscribeToGame,
   unsubscribeFromGame,
   viewGame,
@@ -103,6 +101,7 @@ import {
 import { getChatSides } from './chat-transcript'
 import { ChatTranscriptSection } from './chat-transcript-display'
 import { CommendIcon } from './commend-icon'
+import { getDisputeNotice, requestGameReviewWithFeedback } from './game-disputes'
 import { commendBlockedText, GameFeedbackState, useGameRecordFeedback } from './game-feedback'
 import { GameFeedbackMenuProvider } from './game-feedback-menu'
 import { PunishForGameMenuProvider } from './punish-for-game-menu'
@@ -514,38 +513,11 @@ export function ConnectedGameResultsPage({
   const isDisputed = !!game?.disputable && !game.canceledAt
   const showDisputeState = isDisputed && (selfIsParticipant || canManageGameReports)
   const isReviewPending = isDisputed && game.disputeRequested && !game.disputeReviewed
-  const isReviewDismissed = isDisputed && game.disputeRequested && game.disputeReviewed
   // The flag is as of the last fetch, so the game's own state (which socket updates can change) is
   // checked too.
   const showRequestReview = canRequestReview && isDisputed && !game.disputeRequested
 
-  let disputeNotice: string | undefined
-  if (showDisputeState) {
-    const effectsNotice =
-      game.config.gameSource === GameSource.Matchmaking
-        ? t(
-            'gameDetails.disputeNoticeMatchmaking',
-            "The players' reported results didn't agree, so no rating, points or win/loss " +
-              'changes were applied.',
-          )
-        : t(
-            'gameDetails.disputeNoticeCustom',
-            "The players' reported results didn't agree, so no win/loss changes were applied.",
-          )
-    let reviewNotice: string | undefined
-    if (isReviewPending) {
-      reviewNotice = t(
-        'gameDetails.disputeNoticeReviewPending',
-        'An admin has been asked to review this game.',
-      )
-    } else if (isReviewDismissed) {
-      reviewNotice = t(
-        'gameDetails.disputeNoticeReviewDismissed',
-        'An admin reviewed this game and left its results as they were.',
-      )
-    }
-    disputeNotice = reviewNotice ? `${effectsNotice} ${reviewNotice}` : effectsNotice
-  }
+  const disputeNotice = showDisputeState ? getDisputeNotice(game, t) : undefined
 
   const onRequestReview = () => {
     if (isUpdatingReviewRequest) {
@@ -553,51 +525,10 @@ export function ConnectedGameResultsPage({
     }
 
     dispatch(
-      requestGameReview(gameId, {
+      requestGameReviewWithFeedback(gameId, {
+        snackbarController,
         onStart: () => setIsUpdatingReviewRequest(true),
-        onSuccess: () => {
-          setIsUpdatingReviewRequest(false)
-          snackbarController.showSnackbar(
-            t('gameDetails.reviewRequested', 'Review requested. An admin will look at this game.'),
-          )
-        },
-        onError: err => {
-          setIsUpdatingReviewRequest(false)
-          // Whatever went wrong, the game may have changed underneath the page (another player
-          // requested a review first, or an admin resolved it), so show its current state.
-          dispatch(viewGame(gameId, { onSuccess: () => {}, onError: () => {} }))
-
-          const code = isFetchError(err) ? err.code : undefined
-          let message: string
-          if (code === ReviewRequestErrorCode.AlreadyRequested) {
-            message = t(
-              'gameDetails.reviewRequestErrorAlreadyRequested',
-              'A review of this game has already been requested.',
-            )
-          } else if (code === ReviewRequestErrorCode.NotDisputed) {
-            message = t(
-              'gameDetails.reviewRequestErrorNotDisputed',
-              "This game's results are no longer disputed.",
-            )
-          } else if (code === ReviewRequestErrorCode.SeasonFinalized) {
-            message = t(
-              'gameDetails.reviewRequestErrorSeasonFinalized',
-              "This game's season has been finalized, so its results can no longer be reviewed.",
-            )
-          } else {
-            logger.error(`Error requesting a game review: ${getErrorStack(err)}`)
-            message = t(
-              'gameDetails.reviewRequestErrorGeneric',
-              'Something went wrong while requesting a review. Please try again later.',
-            )
-          }
-          dispatch(
-            openSimpleDialog(
-              t('gameDetails.reviewRequestErrorTitle', "Couldn't request a review"),
-              message,
-            ),
-          )
-        },
+        onDone: () => setIsUpdatingReviewRequest(false),
       }),
     )
   }
@@ -1174,6 +1105,7 @@ const ResultsFeedbackContext = React.createContext<ResultsFeedbackContextValue>(
   feedback: {
     candidates: [],
     commendAvailability: () => ({ kind: 'available' }),
+    givenFeedback: () => undefined,
     commend: () => {},
   },
   onReport: () => {},

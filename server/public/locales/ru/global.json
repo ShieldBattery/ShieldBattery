@@ -2656,13 +2656,35 @@
       "warningDescription": "Повторные нарушения ведут к бану в матчмейкинге.",
       "warningTitle": "Предупреждение в матчмейкинге"
     },
-    "postMatchDialog": {
-      "leagues": "Лиги",
-      "matchmaking": "Матчмейкинг",
-      "points": "Очки",
-      "rating": "Рейтинг",
+    "postGame": {
+      "bonusSplit": "База {{base}} · Бонус {{bonus}}",
+      "confirming": "Подтверждение результата…",
+      "demoted": "Понижение: <1>{{division}}</1>",
+      "feedbackFor": "Отзыв об игроке {{user}}",
+      "fullDetails": "Подробнее",
+      "leftAt": "Вышли на {{time}}",
+      "mmr": "MMR",
+      "mode": "Рейтинговый {{mode}}",
+      "noResult": "Мы сообщим Вам, если результат появится.",
+      "outcome": {
+        "defeat": "Поражение",
+        "disputed": "Спорный результат",
+        "draw": "Ничья",
+        "inProgress": "Идёт игра",
+        "noResult": "Нет результата",
+        "victory": "Победа"
+      },
+      "pending": "Ожидание",
+      "placed": "Распределение: <1>{{division}}</1>",
+      "placementMatch": "Калибровочный матч {{match}} из {{total}}",
+      "pointsLabel_one": "очко",
+      "pointsLabel_few": "очка",
+      "pointsLabel_many": "очков",
+      "pointsLabel_other": "очка",
+      "promoted": "Повышение: <1>{{division}}</1>",
+      "savingReplay": "Сохранение реплея…",
       "searchAgain": "Искать снова",
-      "title": "Результаты матча",
+      "versus": "vs",
       "watchReplay": "Посмотреть реплей"
     },
     "season": {

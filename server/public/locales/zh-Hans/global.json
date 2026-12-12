@@ -2521,13 +2521,32 @@
       "warningDescription": "多次违规将导致被禁止匹配。",
       "warningTitle": "匹配警告"
     },
-    "postMatchDialog": {
-      "leagues": "联赛",
-      "matchmaking": "匹配",
-      "points": "积分",
-      "rating": "评分",
+    "postGame": {
+      "bonusSplit": "基础 {{base}} · 加分 {{bonus}}",
+      "confirming": "正在确认结果…",
+      "demoted": "降级至<1>{{division}}</1>",
+      "feedbackFor": "对 {{user}} 的评价",
+      "fullDetails": "完整详情",
+      "leftAt": "于 {{time}} 离开",
+      "mmr": "MMR",
+      "mode": "{{mode}}排位",
+      "noResult": "如果有结果，我们会通知您。",
+      "outcome": {
+        "defeat": "战败",
+        "disputed": "有争议",
+        "draw": "平局",
+        "inProgress": "进行中",
+        "noResult": "无结果",
+        "victory": "胜利"
+      },
+      "pending": "待定",
+      "placed": "定级为<1>{{division}}</1>",
+      "placementMatch": "定级赛 {{match}}/{{total}}",
+      "pointsLabel_other": "积分",
+      "promoted": "晋级至<1>{{division}}</1>",
+      "savingReplay": "正在保存录像…",
       "searchAgain": "重新匹配",
-      "title": "比赛结果",
+      "versus": "vs",
       "watchReplay": "观看录像"
     },
     "season": {

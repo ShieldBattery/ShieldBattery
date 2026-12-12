@@ -26,6 +26,7 @@ import {
   isMatchmakingAtom,
   matchLaunchingAtom,
 } from '../matchmaking/matchmaking-atoms'
+import { useIsPostGameScreenOpen } from '../matchmaking/post-game-atoms'
 import { useAcceptCountdown } from '../matchmaking/use-accept-countdown'
 import { useAcceptMatch } from '../matchmaking/use-accept-match'
 import { FilledButton, IconButton, OutlinedButton, TextButton } from '../material/button'
@@ -83,6 +84,8 @@ export function GameplayActivityWidget() {
   const inDraft = useAtomValue(isInDraftAtom)
   const isConnected = useAtomValue(isConnectedAtom)
   const isMatchLaunching = useAtomValue(matchLaunchingAtom)
+  // The post-game screen shows the search status itself while it's open
+  const postGameOpen = useIsPostGameScreenOpen()
 
   const [onLobbyRoute] = useRoute('/lobbies/:lobbyId/*?')
 
@@ -145,7 +148,7 @@ export function GameplayActivityWidget() {
   let widget: React.ReactNode | undefined
   if (isConnected && inLobby && !onLobbyRoute) {
     widget = <LobbyWidget key='lobby' ref={widgetRef} onDragStart={onDragStart} />
-  } else if (isConnected && isMatchmaking && !inDraft && !isMatchLaunching) {
+  } else if (isConnected && isMatchmaking && !inDraft && !isMatchLaunching && !postGameOpen) {
     widget = <MatchmakingWidget key='matchmaking' ref={widgetRef} onDragStart={onDragStart} />
   }
 
