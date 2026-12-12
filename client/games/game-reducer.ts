@@ -12,6 +12,11 @@ export interface GameState {
   debugInfoById: Map<string, GameDebugInfoJson>
   /** A map of game ID -> replay info (if available and user has access). */
   replayInfoById: Map<string, GameReplayInfo>
+  /**
+   * A map of game ID -> how many distinct logged-in users have watched or downloaded the game's
+   * replay, as of the last time the game was fetched. Only present for games with a replay.
+   */
+  replayViewerCountById: Map<string, number>
   /** Game IDs the current user could ask an admin to review, as of their last fetch. */
   reviewRequestableIds: Set<string>
 }
@@ -21,6 +26,7 @@ const DEFAULT_STATE: ReadonlyDeep<GameState> = {
   mmrChangesById: new Map(),
   debugInfoById: new Map(),
   replayInfoById: new Map(),
+  replayViewerCountById: new Map(),
   reviewRequestableIds: new Set(),
 }
 
@@ -90,7 +96,7 @@ export default immerKeyedReducer(DEFAULT_STATE, {
 
   ['@games/getGameRecord'](
     state,
-    { payload: { game, mmrChanges, replay, debugInfo, canRequestReview } },
+    { payload: { game, mmrChanges, replay, replayViewerCount, debugInfo, canRequestReview } },
   ) {
     setGame(state, game)
     if (canRequestReview) {
@@ -101,6 +107,11 @@ export default immerKeyedReducer(DEFAULT_STATE, {
     setMmrChanges(state, game.id, mmrChanges)
     if (replay) {
       state.replayInfoById.set(replay.gameId, replay)
+    }
+    if (replayViewerCount !== undefined) {
+      state.replayViewerCountById.set(game.id, replayViewerCount)
+    } else {
+      state.replayViewerCountById.delete(game.id)
     }
     if (debugInfo) {
       state.debugInfoById.set(game.id, debugInfo)

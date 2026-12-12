@@ -1,11 +1,12 @@
+import { ReadonlyDeep } from 'type-fest'
 import { describe, expect, test } from 'vitest'
-import { GameConfig, GameSource } from '../../../common/games/configuration'
-import { GameType } from '../../../common/games/game-type'
-import { GameRecord } from '../../../common/games/games'
-import { LobbyVisibility } from '../../../common/lobbies/lobby-visibility'
-import { makeSbMapId } from '../../../common/maps'
-import { MatchmakingType } from '../../../common/matchmaking'
-import { makeSbUserId } from '../../../common/users/sb-user-id'
+import { LobbyVisibility } from '../lobbies/lobby-visibility'
+import { makeSbMapId } from '../maps'
+import { MatchmakingType } from '../matchmaking'
+import { makeSbUserId } from '../users/sb-user-id'
+import { GameConfig, GameSource } from './configuration'
+import { GameType } from './game-type'
+import { GameRecord, GameRecordJson, toGameRecordJson } from './games'
 import { canUserAccessReplay } from './replay-access'
 
 const USER = makeSbUserId(1)
@@ -71,7 +72,7 @@ function lobbyConfig({
   }
 }
 
-describe('canUserAccessReplay', () => {
+describe('common/games/replay-access/canUserAccessReplay', () => {
   test('matchmaking games are accessible to a logged-in user', () => {
     const game = makeGameRecord(matchmakingConfig())
     expect(canUserAccessReplay(game, makeSbUserId(999))).toBe(true)
@@ -108,6 +109,11 @@ describe('canUserAccessReplay', () => {
     expect(canUserAccessReplay(game, makeSbUserId(999))).toBe(false)
   })
 
+  test('unlisted lobby games are not accessible to a non-participant when others observed', () => {
+    const game = makeGameRecord(lobbyConfig({ visibility: 'unlisted', observers: [OTHER_USER] }))
+    expect(canUserAccessReplay(game, makeSbUserId(999))).toBe(false)
+  })
+
   test('unlisted lobby games are not accessible without a user', () => {
     const game = makeGameRecord(lobbyConfig({ visibility: 'unlisted' }))
     expect(canUserAccessReplay(game, undefined)).toBe(false)
@@ -134,5 +140,17 @@ describe('canUserAccessReplay', () => {
     // Computers are always assigned id 0, so a non-participant with that same id must not be
     // granted access via the computer's slot.
     expect(canUserAccessReplay(game, makeSbUserId(0))).toBe(false)
+  })
+
+  test('the JSON form of a game record follows the same rule', () => {
+    const listed: ReadonlyDeep<GameRecordJson> = toGameRecordJson(
+      makeGameRecord(lobbyConfig({ visibility: 'listed' })),
+    )
+    const unlisted: ReadonlyDeep<GameRecordJson> = toGameRecordJson(
+      makeGameRecord(lobbyConfig({ visibility: 'unlisted' })),
+    )
+    expect(canUserAccessReplay(listed, undefined)).toBe(true)
+    expect(canUserAccessReplay(unlisted, USER)).toBe(true)
+    expect(canUserAccessReplay(unlisted, makeSbUserId(999))).toBe(false)
   })
 })
