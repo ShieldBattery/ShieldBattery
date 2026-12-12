@@ -40,7 +40,7 @@ pub fn build_end_card_view(
     let ranks = stats.map_or(StatRanks::default(), |own| StatRanks::of(&own, &others));
     // A race the game itself does not know is left off the card rather than drawn as a guess.
     let race = (player < MAX_PLAYERS)
-        .then(|| player_race(bw, player).1)
+        .then(|| player_race(bw, player))
         .filter(|&race| race != RaceView::Random);
     EndCardView {
         result,

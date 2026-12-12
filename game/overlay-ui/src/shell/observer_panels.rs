@@ -229,6 +229,17 @@ impl ObserverPanels {
         true
     }
 
+    /// Has the game's view follow the first selected unit, or let go of it if it already follows
+    /// that one, as SC:R's `Ctrl+C` does. With nothing selected there is nothing to follow, and the
+    /// key stays the game's.
+    pub(super) fn follow_selection(&mut self, intents: &mut Vec<Intent>) -> bool {
+        if !self.has_selection {
+            return false;
+        }
+        intents.push(Intent::FollowSelectedUnit(0));
+        true
+    }
+
     /// Whether the last observer frame carried a map-control measurement.
     pub(super) fn map_control_available(&self) -> bool {
         self.map_control_available
@@ -1120,6 +1131,32 @@ mod tests {
         );
         assert!(dock_column(&output).is_none());
         assert!(dock_rect(&output).is_none());
+    }
+
+    #[test]
+    fn space_follows_the_selected_unit_and_is_the_games_without_one() {
+        let ctx = fresh_ctx();
+        let mut shell = spectating_shell();
+        let screen = egui::vec2(1920.0, 1080.0);
+        run_watched_frame_at(&mut shell, &ctx, &replay(), &empty_game(), screen, 0.0);
+        assert!(!shell.key_pressed(Key::Space, Modifiers::NONE));
+        assert!(
+            !shell
+                .pending_intents()
+                .iter()
+                .any(|intent| matches!(intent, Intent::FollowSelectedUnit(_)))
+        );
+
+        let game = with_a_selection(empty_game());
+        run_watched_frame_at(&mut shell, &ctx, &replay(), &game, screen, 1.0);
+        assert!(shell.key_pressed(Key::Space, Modifiers::NONE));
+        assert!(
+            shell
+                .pending_intents()
+                .contains(&Intent::FollowSelectedUnit(0))
+        );
+        // Ctrl+C is the game's own follow key, and Space with a modifier is not this one.
+        assert!(!shell.key_pressed(Key::Space, Modifiers::CTRL));
     }
 
     #[test]

@@ -378,7 +378,7 @@ fn player_view(
 fn chosen_race(bw: &BwVars, setup: Option<&GameSetupInfo>, player_id: u8) -> RaceView {
     match stats::picked_random(bw, setup, player_id) {
         true => RaceView::Random,
-        false => stats::player_race(bw, player_id).1,
+        false => stats::player_race(bw, player_id),
     }
 }
 
