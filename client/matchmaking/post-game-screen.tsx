@@ -390,10 +390,6 @@ const SearchColumn = styled.div`
 
 const actionHeight = css`
   min-height: 48px;
-
-  ${SHORT_WINDOW_QUERY} {
-    min-height: 40px;
-  }
 `
 
 const SearchButton = styled(FilledButton)`
