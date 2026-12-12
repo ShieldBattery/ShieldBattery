@@ -3574,6 +3574,9 @@
     },
     "shieldbatteryHealth": {
       "bottomContents": "가능하다면 이 파일들이 오탐(false positive)이라고 백신 업체에 신고해 주세요. 그래야 다른 사용자들에게도 이런 문제가 생기지 않을 거예요!",
+      "checkAgain": "다시 확인",
+      "connectionRestart": "컴퓨터를 다시 시작해 보세요. 그래도 해결되지 않으면 로컬 연결을 필터링하는 보안 또는 네트워크 소프트웨어가 있는지 확인해 주세요.",
+      "connectionUnavailable": "ShieldBattery가 게임과 통신하는 데 사용하는 로컬 연결을 열지 못했습니다. 이 문제가 해결될 때까지 게임을 시작할 수 없습니다.",
       "middleContents": "이런 문제는 보통 설치된 백신 프로그램이 오탐(false positive)으로 잘못 판단해 파일에 조치를 취했을 때 발생합니다. 예외 목록에 해당 파일들을 추가하거나, 격리 해제 처리해야 할 수도 있어요. 또는 ShieldBattery를 다시 설치해 보는 것도 방법입니다.",
       "noProblems": "이제 로컬 설치에 문제가 없습니다.",
       "rescanFiles": "파일 다시 검사",

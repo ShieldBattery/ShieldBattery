@@ -3574,6 +3574,9 @@
     },
     "shieldbatteryHealth": {
       "bottomContents": "如果可以的话，向您的杀毒软件供应商报告这些误报可以避免其他用户遭遇同样的问题！",
+      "checkAgain": "重新检查",
+      "connectionRestart": "请尝试重启电脑。如果仍未解决，请检查是否有安全软件或网络软件在过滤本地连接。",
+      "connectionUnavailable": "ShieldBattery 无法打开用于与游戏通信的本地连接，因此在问题解决之前无法开始游戏。",
       "middleContents": "这通常是由于杀毒软件误报导致的。您可能需要将这些文件添加到信任区，或者让软件将它们移出隔离区。您也可以尝试重新安装ShieldBattery。",
       "noProblems": "您的本地安装现在没有问题了。",
       "rescanFiles": "重新扫描文件",
