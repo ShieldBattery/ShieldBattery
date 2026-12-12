@@ -409,11 +409,13 @@ const WatchButton = styled(SecondaryButton)`
   min-width: 176px;
 `
 
-const SearchCaption = styled.div`
+const SearchCaption = styled.div<{ $hidden?: boolean }>`
   ${labelMedium};
   ${singleLine};
   max-width: 100%;
+  min-height: 1lh;
   color: var(--theme-on-surface-variant);
+  visibility: ${props => (props.$hidden ? 'hidden' : 'visible')};
 `
 
 const SearchStatusRoot = styled.div`
@@ -452,7 +454,7 @@ const SearchCancelButton = styled(OutlinedButton)`
   flex-shrink: 0;
   min-width: 0;
   min-height: 32px;
-  padding-inline: 12px;
+  padding-inline: 16px;
 
   border-color: var(--theme-on-surface-variant);
   color: var(--theme-on-primary-container);
@@ -825,15 +827,12 @@ export function PostGameScreen({
         <Actions $width={actionsWidth}>
           <SearchColumn>
             {searchStatus.kind === 'idle' ? (
-              <>
-                <SearchButton
-                  label={t('matchmaking.postGame.searchAgain', 'Search again')}
-                  iconStart={<SizedSearchAgainIcon />}
-                  onClick={onSearchAgain}
-                  testName='post-game-search-again'
-                />
-                <SearchCaption>{searchCaption}</SearchCaption>
-              </>
+              <SearchButton
+                label={t('matchmaking.postGame.searchAgain', 'Search again')}
+                iconStart={<SizedSearchAgainIcon />}
+                onClick={onSearchAgain}
+                testName='post-game-search-again'
+              />
             ) : (
               <SearchStatus
                 status={searchStatus}
@@ -842,6 +841,11 @@ export function PostGameScreen({
                 onReadyUp={onReadyUp}
               />
             )}
+            <SearchCaption
+              $hidden={searchStatus.kind !== 'idle'}
+              aria-hidden={searchStatus.kind !== 'idle'}>
+              {searchCaption}
+            </SearchCaption>
           </SearchColumn>
           {showReplayButton ? (
             <WatchButton

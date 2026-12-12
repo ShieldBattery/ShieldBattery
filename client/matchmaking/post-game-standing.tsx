@@ -224,6 +224,14 @@ const LeagueCellBadge = styled(LeagueBadge)`
   }
 `
 
+const OverflowTooltip = styled(Tooltip)`
+  && {
+    display: flex;
+    align-items: stretch;
+  }
+  justify-self: start;
+`
+
 const OverflowPill = styled.div`
   ${titleSmall};
   height: 100%;
@@ -381,7 +389,7 @@ function LeagueCells({ leagues }: { leagues: StandingChange['leagues'] }) {
         <LeagueCell key={league.id} league={league} pointsChange={pointsChange} />
       ))}
       {overflow.length ? (
-        <Tooltip
+        <OverflowTooltip
           position='top'
           tabIndex={0}
           text={
@@ -395,7 +403,7 @@ function LeagueCells({ leagues }: { leagues: StandingChange['leagues'] }) {
             </OverflowList>
           }>
           <OverflowPill>+{overflow.length}</OverflowPill>
-        </Tooltip>
+        </OverflowTooltip>
       ) : null}
     </Leagues>
   )

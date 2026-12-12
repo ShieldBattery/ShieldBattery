@@ -136,7 +136,7 @@ describe('client/matchmaking/post-game-screen/PostGameScreen', () => {
 
     rerender({ searchStatus: { kind: 'searching' } })
     expect(screen.queryByTestId('post-game-search-again')).toBeNull()
-    expect(screen.queryByText('1v1 · 2v2')).toBeNull()
+    expect(screen.getByText('1v1 · 2v2').getAttribute('aria-hidden')).toBe('true')
     expect(screen.getByTestId('post-game-search-status')).toBeTruthy()
 
     fireEvent.click(screen.getByText('Cancel'))

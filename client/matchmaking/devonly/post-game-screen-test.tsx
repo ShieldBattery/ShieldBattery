@@ -31,8 +31,8 @@ import { DialogType } from '../../dialogs/dialog-type'
 import { useExternalElement } from '../../dom/use-external-element-ref'
 import { getDisputeNotice } from '../../games/game-disputes'
 import { GameFeedbackState, GivenGameFeedback } from '../../games/game-feedback'
+import { FightingSpirit } from '../../maps/devonly/maps-for-testing'
 import { push } from '../../navigation/routing'
-import { makePublicAssetUrl } from '../../network/server-url'
 import { useAppDispatch } from '../../redux-hooks'
 import { TitleMedium } from '../../styles/typography'
 import { PostGamePlayer, PostGameState } from '../post-game-atoms'
@@ -395,7 +395,7 @@ function buildScenario(scenario: Scenario) {
     gameType,
     matchmakingType: scenario.type,
     mapName: 'Fighting Spirit',
-    mapImageUrl: makePublicAssetUrl('images/map-placeholder.jpg'),
+    mapImageUrl: FightingSpirit.image1024Url,
     selfId: SELF,
     players,
     preGameStanding: before ? { ...before, season: SEASON } : undefined,
