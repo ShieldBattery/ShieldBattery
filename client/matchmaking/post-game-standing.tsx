@@ -14,7 +14,6 @@ import { ReadonlyDeep } from 'type-fest'
 import { getErrorStack } from '../../common/errors'
 import { LeagueJson } from '../../common/leagues/leagues'
 import {
-  getDivisionColor,
   MatchmakingDivision,
   matchmakingDivisionToLabel,
   NUM_PLACEMENT_MATCHES,
@@ -104,7 +103,7 @@ const BarFill = styled(m.div)`
   bottom: 0;
   left: 0;
 
-  background-color: var(--sb-division-color);
+  background-color: var(--theme-amber);
 `
 
 const BarSegment = styled(m.div)<{ $gain: boolean }>`
@@ -278,8 +277,7 @@ function DivisionBar({ step, points }: { step: DivisionBarStep; points: MotionVa
 
   return (
     <>
-      <BarTrack
-        style={{ '--sb-division-color': getDivisionColor(step.division) } as React.CSSProperties}>
+      <BarTrack>
         <BarFill style={{ width: fillWidth }} />
         <BarSegment
           $gain={step.to >= step.from}
