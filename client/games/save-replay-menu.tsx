@@ -209,7 +209,7 @@ export function SaveReplayMenuContent({
   return (
     <MenuList dense={true}>
       <MenuItem
-        icon={<MaterialIcon icon='save' />}
+        icon={<MaterialIcon icon='movie' />}
         text={t('gameDetails.saveReplayMenuLibrary', 'Library')}
         onClick={() => runSave({ kind: 'library' })}
       />

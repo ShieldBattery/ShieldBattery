@@ -396,7 +396,7 @@ export function SaveReplayDialog({ replayInfo, onCancel, close }: SaveReplayDial
     content = (
       <Rows>
         <DestinationItem
-          icon='save'
+          icon='movie'
           name={t('gameDetails.saveReplayMenuLibrary', 'Library')}
           checked={libraryChecked}
           disabled={libraryLocked}
