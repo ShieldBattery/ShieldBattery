@@ -1,0 +1,817 @@
+import React from 'react'
+import { useTranslation } from 'react-i18next'
+import styled, { css } from 'styled-components'
+import { ReadonlyDeep } from 'type-fest'
+import { getGameDurationString } from '../../common/games/games'
+import { matchmakingTypeToLabel } from '../../common/matchmaking'
+import { SbUserId } from '../../common/users/sb-user-id'
+import { useOverflowingElement } from '../dom/overflowing-element'
+import { CommendIcon } from '../games/commend-icon'
+import { commendBlockedText, GameFeedbackState, GivenGameFeedback } from '../games/game-feedback'
+import { shortTimestamp } from '../i18n/date-formats'
+import { useFormat } from '../i18n/locale-formats'
+import { MaterialIcon } from '../icons/material/material-icon'
+import SearchAgainIcon from '../icons/shieldbattery/ic_satellite_dish_black_36px.svg?react'
+import { RaceIcon } from '../lobbies/race-icon'
+import { FilledButton, OutlinedButton } from '../material/button'
+import { LabeledCloseButton } from '../material/labeled-close-button'
+import { SegmentedButtonGroup } from '../material/segmented-button'
+import { Tooltip } from '../material/tooltip'
+import { getRaceColor } from '../styles/colors'
+import { styledWithAttrs } from '../styles/styled-with-attrs'
+import {
+  bodyLarge,
+  bodyMedium,
+  displayLarge,
+  labelMedium,
+  singleLine,
+  titleLarge,
+  titleMedium,
+  titleSmall,
+} from '../styles/typography'
+import { ElapsedTime } from './elapsed-time'
+import { PostGamePlayer, PostGameState } from './post-game-atoms'
+import { PostGameStandingStrip, SHORT_WINDOW_QUERY } from './post-game-standing'
+import { getPostGameSides, PostGameOutcome, PostGameStanding } from './post-game-view'
+import { DivisionIcon } from './rank-icon'
+
+/** Where a search started from the screen stands. */
+export type PostGameSearchStatus =
+  | { kind: 'idle' }
+  | { kind: 'searching'; startTime?: number }
+  | { kind: 'found'; accepted: boolean }
+
+export interface PostGameScreenProps {
+  postGame: ReadonlyDeep<PostGameState>
+  outcome: PostGameOutcome
+  standing: PostGameStanding
+  /** The game's length to show, if known. */
+  gameLengthMs?: number
+  /** What a disputed game's results changed. */
+  disputeNotice?: string
+  canRequestReview: boolean
+  isRequestingReview: boolean
+  /** Whether the game's replay file has been saved, so it can be watched. */
+  hasReplay: boolean
+  feedback: GameFeedbackState
+  searchStatus: PostGameSearchStatus
+  /** The modes Search again queues for, as a caption. */
+  searchCaption: string
+  /** Whether the ready-up request for a found match is in flight. */
+  readyUpInProgress?: boolean
+  onClose: () => void
+  onSearchAgain: () => void
+  onCancelSearch: () => void
+  onReadyUp: () => void
+  onWatchReplay: () => void
+  onFullDetails: () => void
+  onReport: (userId: SbUserId) => void
+  onRequestReview: () => void
+  onReportBug: () => void
+  onRevealPlayed: () => void
+}
+
+const Root = styled.div`
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  background-color: var(--theme-surface);
+`
+
+const Backdrop = styled.div`
+  position: absolute;
+  inset: 0;
+
+  background-position: center;
+  background-size: cover;
+
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(
+      ellipse at center,
+      rgb(16 21 30) 0%,
+      rgb(16 21 30 / 0.95) 50%,
+      rgb(16 21 30 / 0.74) 80%,
+      rgb(16 21 30 / 0.5) 100%
+    );
+  }
+`
+
+const Column = styled.div`
+  position: relative;
+  width: 100%;
+  max-height: 100%;
+  padding: 16px 24px;
+
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+
+  ${SHORT_WINDOW_QUERY} {
+    padding-block: 12px;
+    gap: 12px;
+  }
+`
+
+const CloseButton = styled(LabeledCloseButton)`
+  position: absolute;
+  top: 16px;
+  right: 16px;
+`
+
+const Header = styled.div`
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+`
+
+const Eyebrow = styled.div`
+  ${labelMedium};
+  color: var(--theme-amber);
+  letter-spacing: 1.6px;
+  text-transform: uppercase;
+`
+
+const Outcome = styled.div<{ $outcome: PostGameOutcome }>`
+  ${displayLarge};
+  font-size: 92px;
+  line-height: 92px;
+  letter-spacing: 7px;
+  text-transform: uppercase;
+  text-align: center;
+
+  color: ${props => {
+    switch (props.$outcome) {
+      case 'victory':
+        return 'var(--theme-positive)'
+      case 'defeat':
+        return 'var(--theme-negative)'
+      default:
+        return 'var(--theme-on-surface-variant)'
+    }
+  }};
+  ${props =>
+    props.$outcome === 'victory' || props.$outcome === 'defeat'
+      ? css`
+          text-shadow: 0 0 32px color-mix(in srgb, currentColor 40%, transparent);
+        `
+      : ''}
+
+  ${SHORT_WINDOW_QUERY} {
+    font-size: 59px;
+    line-height: 60px;
+    letter-spacing: 4px;
+  }
+`
+
+const MatchLine = styled.div`
+  ${bodyMedium};
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: 8px;
+
+  color: var(--theme-on-surface-variant);
+`
+
+const MatchLinePlayer = styled.span`
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+`
+
+const MatchLineRaceIcon = styled(RaceIcon)`
+  width: 20px;
+  height: 20px;
+`
+
+const MapName = styled.span`
+  ${titleSmall};
+  color: var(--theme-on-surface);
+`
+
+const Card = styled.div<{ $width: number }>`
+  width: min(${props => props.$width}px, 100%);
+  padding: 24px;
+
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+
+  background-color: rgb(from var(--theme-container-high) r g b / 0.92);
+  border-radius: 8px;
+
+  ${SHORT_WINDOW_QUERY} {
+    padding: 16px 24px;
+    gap: 12px;
+  }
+`
+
+const VersusHead = styled.div`
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 16px;
+`
+
+const VersusLabel = styled.div`
+  ${labelMedium};
+  letter-spacing: 1.6px;
+  text-transform: uppercase;
+  color: var(--theme-on-surface-variant);
+`
+
+const PlayerRowRoot = styled.div<{ $mirrored: boolean; $self: boolean; $large: boolean }>`
+  ${props => (props.$large ? titleLarge : titleMedium)};
+  min-width: 0;
+  height: 40px;
+  padding-inline: 8px;
+
+  display: flex;
+  flex-direction: ${props => (props.$mirrored ? 'row-reverse' : 'row')};
+  align-items: center;
+  gap: 8px;
+
+  border-radius: 4px;
+  background-color: ${props => (props.$self ? 'var(--theme-container-highest)' : 'transparent')};
+
+  ${SHORT_WINDOW_QUERY} {
+    height: 32px;
+    ${props =>
+      props.$large
+        ? css`
+            font-size: 22px;
+            line-height: 28px;
+          `
+        : ''}
+  }
+`
+
+const PlayerBadge = styled(DivisionIcon)`
+  width: 1.4em;
+  height: 1.4em;
+  flex-shrink: 0;
+`
+
+const PlayerRace = styled(RaceIcon)`
+  width: 1.2em;
+  height: 1.2em;
+  flex-shrink: 0;
+`
+
+const PlayerNameTooltip = styled(Tooltip)`
+  min-width: 0;
+`
+
+const PlayerName = styled.div`
+  ${singleLine};
+  min-width: 0;
+`
+
+const RowSpacer = styled.div`
+  flex-grow: 1;
+`
+
+/** Holds the feedback pair, so every row's name ends in the same place whether it has one. */
+const FeedbackSlot = styled.div`
+  width: 90px;
+  flex-shrink: 0;
+  display: flex;
+  justify-content: center;
+`
+
+const StyledFeedbackGroup = styled(SegmentedButtonGroup)`
+  --sb-segment-height: 32px;
+`
+
+const FilledFlagIcon = styledWithAttrs(MaterialIcon, { icon: 'flag', size: 20 })``
+
+const TeamColumns = styled.div`
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: 32px;
+`
+
+const TeamSide = styled.div`
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+`
+
+const NoResultText = styled.div`
+  ${bodyLarge};
+`
+
+const NoResultBody = styled.div`
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+`
+
+const Actions = styled.div<{ $width: number }>`
+  width: min(${props => props.$width}px, 100%);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: start;
+  column-gap: 12px;
+`
+
+const SearchColumn = styled.div`
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+`
+
+const actionHeight = css`
+  min-height: 48px;
+
+  ${SHORT_WINDOW_QUERY} {
+    min-height: 40px;
+  }
+`
+
+const SearchButton = styled(FilledButton)`
+  ${actionHeight};
+  width: 100%;
+`
+
+const SecondaryButton = styled(OutlinedButton)`
+  ${actionHeight};
+`
+
+const WatchButton = styled(SecondaryButton)`
+  min-width: 176px;
+`
+
+const SearchCaption = styled.div`
+  ${labelMedium};
+  ${singleLine};
+  max-width: 100%;
+  color: var(--theme-on-surface-variant);
+`
+
+const SearchStatusRoot = styled.div`
+  ${actionHeight};
+  width: 100%;
+  padding-inline: 16px 8px;
+
+  display: flex;
+  align-items: center;
+  gap: 10px;
+
+  border-radius: 6px;
+  background-color: var(--theme-primary-container);
+  color: var(--theme-on-primary-container);
+`
+
+const SearchStatusTextTooltip = styled(Tooltip)`
+  min-width: 0;
+  flex-grow: 1;
+`
+
+const SearchStatusText = styled.div`
+  ${titleSmall};
+  ${singleLine};
+  min-width: 0;
+`
+
+const SearchElapsed = styled(ElapsedTime)`
+  ${titleSmall};
+  flex-shrink: 0;
+  color: var(--theme-on-surface-variant);
+  font-feature-settings: 'tnum' on;
+`
+
+const SearchCancelButton = styled(OutlinedButton)`
+  flex-shrink: 0;
+  min-width: 0;
+  min-height: 32px;
+  padding-inline: 12px;
+
+  border-color: var(--theme-on-surface-variant);
+  color: var(--theme-on-primary-container);
+`
+
+const SizedSearchAgainIcon = styled(SearchAgainIcon)`
+  width: 20px;
+  height: auto;
+`
+
+function OutcomeHeadline({ outcome }: { outcome: PostGameOutcome }) {
+  const { t } = useTranslation()
+  let text: string
+  switch (outcome) {
+    case 'victory':
+      text = t('matchmaking.postGame.outcome.victory', 'Victory')
+      break
+    case 'defeat':
+      text = t('matchmaking.postGame.outcome.defeat', 'Defeat')
+      break
+    case 'draw':
+      text = t('matchmaking.postGame.outcome.draw', 'Draw')
+      break
+    case 'inProgress':
+      text = t('matchmaking.postGame.outcome.inProgress', 'In progress')
+      break
+    case 'disputed':
+      text = t('matchmaking.postGame.outcome.disputed', 'Disputed')
+      break
+    case 'noResult':
+      text = t('matchmaking.postGame.outcome.noResult', 'No result')
+      break
+    default:
+      text = outcome satisfies never
+  }
+  return <Outcome $outcome={outcome}>{text}</Outcome>
+}
+
+function MatchLineSide({
+  players,
+  showNames,
+}: {
+  players: ReadonlyArray<ReadonlyDeep<PostGamePlayer>>
+  showNames: boolean
+}) {
+  return (
+    <MatchLinePlayer>
+      {players.map(p =>
+        showNames ? (
+          <MatchLinePlayer key={p.userId} style={{ color: getRaceColor(p.race) }}>
+            <MatchLineRaceIcon race={p.race} />
+            {p.name}
+          </MatchLinePlayer>
+        ) : (
+          <MatchLineRaceIcon key={p.userId} race={p.race} ariaLabel={p.name} />
+        ),
+      )}
+    </MatchLinePlayer>
+  )
+}
+
+function FeedbackPair({
+  player,
+  feedback,
+  onReport,
+}: {
+  player: ReadonlyDeep<PostGamePlayer>
+  feedback: GameFeedbackState
+  onReport: (userId: SbUserId) => void
+}) {
+  const { t } = useTranslation()
+  const shortTimestampFormat = useFormat(shortTimestamp)
+  const given = feedback.givenFeedback(player.userId)
+  const isCandidate = feedback.candidates.includes(player.userId)
+  if (!given && !isCandidate) {
+    return <FeedbackSlot />
+  }
+
+  const commendBlocked = given
+    ? undefined
+    : commendBlockedText(
+        feedback.commendAvailability(player.userId),
+        player.name,
+        t,
+        shortTimestampFormat,
+      )
+
+  return (
+    <FeedbackSlot>
+      <StyledFeedbackGroup<GivenGameFeedback | undefined>
+        ariaLabel={t('matchmaking.postGame.feedbackFor', {
+          defaultValue: 'Feedback for {{user}}',
+          user: player.name,
+        })}
+        value={given}
+        onChange={value => {
+          if (value === 'commend') {
+            feedback.commend(player.userId, player.name)
+          } else if (value === 'report') {
+            onReport(player.userId)
+          }
+        }}
+        segments={[
+          {
+            value: 'commend',
+            label: t('gameCommend.action', 'Commend'),
+            icon: <CommendIcon size={20} />,
+            color: 'var(--theme-amber)',
+            tooltip: commendBlocked,
+            disabled: !!given || !!commendBlocked,
+            testName: 'post-game-commend',
+          },
+          {
+            value: 'report',
+            label: t('gameReport.action', 'Report'),
+            icon: <FilledFlagIcon />,
+            color: 'var(--theme-negative)',
+            disabled: !!given,
+            testName: 'post-game-report',
+          },
+        ]}
+      />
+    </FeedbackSlot>
+  )
+}
+
+function PlayerRow({
+  player,
+  isSelf,
+  mirrored,
+  large,
+  feedback,
+  onReport,
+}: {
+  player: ReadonlyDeep<PostGamePlayer>
+  isSelf: boolean
+  mirrored: boolean
+  large: boolean
+  feedback: GameFeedbackState
+  onReport: (userId: SbUserId) => void
+}) {
+  const [nameRef, isNameOverflowing] = useOverflowingElement<HTMLDivElement>()
+  return (
+    <PlayerRowRoot $mirrored={mirrored} $self={isSelf} $large={large}>
+      {player.division ? <PlayerBadge division={player.division} size={44} /> : null}
+      <PlayerRace race={player.race} />
+      <PlayerNameTooltip
+        text={player.name}
+        position='top'
+        disabled={!isNameOverflowing}
+        tabIndex={isNameOverflowing ? 0 : -1}>
+        <PlayerName ref={nameRef}>{player.name}</PlayerName>
+      </PlayerNameTooltip>
+      <RowSpacer />
+      {isSelf ? (
+        <FeedbackSlot />
+      ) : (
+        <FeedbackPair player={player} feedback={feedback} onReport={onReport} />
+      )}
+    </PlayerRowRoot>
+  )
+}
+
+function SearchStatus({
+  status,
+  readyUpInProgress,
+  onCancelSearch,
+  onReadyUp,
+}: {
+  status: Exclude<PostGameSearchStatus, { kind: 'idle' }>
+  readyUpInProgress: boolean
+  onCancelSearch: () => void
+  onReadyUp: () => void
+}) {
+  const { t } = useTranslation()
+  const [textRef, isTextOverflowing] = useOverflowingElement<HTMLDivElement>()
+  if (status.kind === 'found') {
+    return (
+      <SearchStatusRoot>
+        <SearchStatusText>
+          {status.accepted
+            ? t('gameplayActivity.matchmaking.waitingForPlayers', 'Waiting for other players…')
+            : t('gameplayActivity.matchmaking.matchFound', 'Match found!')}
+        </SearchStatusText>
+        {status.accepted ? null : (
+          <FilledButton
+            label={t('matchmaking.acceptMatch.readyUp', 'Ready up')}
+            disabled={readyUpInProgress}
+            onClick={onReadyUp}
+          />
+        )}
+      </SearchStatusRoot>
+    )
+  }
+
+  const searchingText = t('gameplayActivity.matchmaking.searching', 'Searching for a match…')
+  return (
+    <SearchStatusRoot data-testid='post-game-search-status'>
+      <SizedSearchAgainIcon />
+      <SearchStatusTextTooltip
+        text={searchingText}
+        position='top'
+        disabled={!isTextOverflowing}
+        tabIndex={isTextOverflowing ? 0 : -1}>
+        <SearchStatusText ref={textRef}>{searchingText}</SearchStatusText>
+      </SearchStatusTextTooltip>
+      {status.startTime !== undefined ? <SearchElapsed startTimeMs={status.startTime} /> : null}
+      <SearchCancelButton label={t('common.actions.cancel', 'Cancel')} onClick={onCancelSearch} />
+    </SearchStatusRoot>
+  )
+}
+
+/**
+ * The screen shown over the whole app after a matchmaking game: how it went, what it did to the
+ * user's standing, the other players (to commend or report), and what to do next.
+ */
+export function PostGameScreen({
+  postGame,
+  outcome,
+  standing,
+  gameLengthMs,
+  disputeNotice,
+  canRequestReview,
+  isRequestingReview,
+  hasReplay,
+  feedback,
+  searchStatus,
+  searchCaption,
+  readyUpInProgress = false,
+  onClose,
+  onSearchAgain,
+  onCancelSearch,
+  onReadyUp,
+  onWatchReplay,
+  onFullDetails,
+  onReport,
+  onRequestReview,
+  onReportBug,
+  onRevealPlayed,
+}: PostGameScreenProps) {
+  const { t } = useTranslation()
+  const [ownSide, otherSide] = getPostGameSides(postGame)
+  const isOneVsOne = ownSide.length === 1 && otherSide.length === 1
+  const isNoResult = outcome === 'noResult'
+  let cardWidth = isOneVsOne ? 720 : 960
+  // The actions keep a 1v1's width under a team game's wider card
+  let actionsWidth = 720
+  if (isNoResult) {
+    cardWidth = 560
+    actionsWidth = 560
+  }
+
+  let lengthText: string | undefined
+  if (gameLengthMs !== undefined) {
+    const length = getGameDurationString(gameLengthMs)
+    lengthText =
+      outcome === 'inProgress'
+        ? t('matchmaking.postGame.leftAt', { defaultValue: 'Left at {{time}}', time: length })
+        : length
+  }
+
+  const renderRow = (player: ReadonlyDeep<PostGamePlayer>, mirrored: boolean) => (
+    <PlayerRow
+      key={player.userId}
+      player={player}
+      isSelf={player.userId === postGame.selfId}
+      mirrored={mirrored}
+      large={isOneVsOne}
+      feedback={feedback}
+      onReport={onReport}
+    />
+  )
+
+  let players: React.ReactNode
+  if (isOneVsOne) {
+    players = (
+      <VersusHead>
+        {renderRow(ownSide[0], false)}
+        <VersusLabel>{t('matchmaking.postGame.versus', 'vs')}</VersusLabel>
+        {renderRow(otherSide[0], true)}
+      </VersusHead>
+    )
+  } else {
+    players = (
+      <TeamColumns>
+        <TeamSide>{ownSide.map(p => renderRow(p, false))}</TeamSide>
+        <TeamSide>{otherSide.map(p => renderRow(p, true))}</TeamSide>
+      </TeamColumns>
+    )
+  }
+
+  return (
+    <Root data-testid='post-game-screen'>
+      <Backdrop
+        style={
+          postGame.mapImageUrl ? { backgroundImage: `url(${postGame.mapImageUrl})` } : undefined
+        }
+      />
+      <Column>
+        <Header>
+          <Eyebrow>
+            {t('matchmaking.postGame.mode', {
+              defaultValue: 'Ranked {{mode}}',
+              mode: matchmakingTypeToLabel(postGame.matchmakingType, t),
+            })}
+          </Eyebrow>
+          <OutcomeHeadline outcome={outcome} />
+          <MatchLine>
+            <MatchLineSide players={ownSide} showNames={isOneVsOne} />
+            <span>{t('matchmaking.postGame.versus', 'vs')}</span>
+            <MatchLineSide players={otherSide} showNames={isOneVsOne} />
+            {postGame.mapName ? (
+              <>
+                <span aria-hidden={true}>·</span>
+                <MapName>{postGame.mapName}</MapName>
+              </>
+            ) : null}
+            {lengthText && !isNoResult ? (
+              <>
+                <span aria-hidden={true}>·</span>
+                <span>{lengthText}</span>
+              </>
+            ) : null}
+          </MatchLine>
+        </Header>
+
+        <Card $width={cardWidth}>
+          {isNoResult ? (
+            <NoResultBody>
+              <NoResultText>
+                {t('matchmaking.postGame.noResult', "You'll be notified if a result comes in.")}
+              </NoResultText>
+              <OutlinedButton
+                label={t('navigation.leftNav.reportBug', 'Report a bug')}
+                iconStart='bug_report'
+                onClick={onReportBug}
+              />
+            </NoResultBody>
+          ) : (
+            <>
+              {players}
+              <PostGameStandingStrip
+                standing={standing}
+                disputeNotice={disputeNotice}
+                disputeAction={
+                  canRequestReview ? (
+                    <OutlinedButton
+                      label={t('gameDetails.buttonRequestReview', 'Request review')}
+                      iconStart='gavel'
+                      disabled={isRequestingReview}
+                      onClick={onRequestReview}
+                    />
+                  ) : undefined
+                }
+                revealPlayed={postGame.revealPlayed}
+                onRevealPlayed={onRevealPlayed}
+              />
+            </>
+          )}
+        </Card>
+
+        <Actions $width={actionsWidth}>
+          <SearchColumn>
+            {searchStatus.kind === 'idle' ? (
+              <>
+                <SearchButton
+                  label={t('matchmaking.postGame.searchAgain', 'Search again')}
+                  iconStart={<SizedSearchAgainIcon />}
+                  onClick={onSearchAgain}
+                  testName='post-game-search-again'
+                />
+                <SearchCaption>{searchCaption}</SearchCaption>
+              </>
+            ) : (
+              <SearchStatus
+                status={searchStatus}
+                readyUpInProgress={readyUpInProgress}
+                onCancelSearch={onCancelSearch}
+                onReadyUp={onReadyUp}
+              />
+            )}
+          </SearchColumn>
+          {isNoResult ? null : (
+            <WatchButton
+              label={
+                hasReplay
+                  ? t('matchmaking.postGame.watchReplay', 'Watch replay')
+                  : t('matchmaking.postGame.savingReplay', 'Saving replay…')
+              }
+              iconStart='videocam'
+              disabled={!hasReplay}
+              onClick={onWatchReplay}
+            />
+          )}
+          <SecondaryButton
+            label={t('matchmaking.postGame.fullDetails', 'Full details')}
+            iconEnd='arrow_forward'
+            onClick={onFullDetails}
+            testName='post-game-full-details'
+          />
+        </Actions>
+      </Column>
+
+      <CloseButton
+        label={t('common.actions.close', 'Close')}
+        onClick={onClose}
+        filled={true}
+        testName='post-game-close'
+      />
+    </Root>
+  )
+}
