@@ -54,6 +54,7 @@ use crate::bw::{self, Bw, FowSpriteIterator, LobbyOptions, SnpFunctions};
 use crate::bw::{UserLatency, commands};
 use crate::bw_scr::draw_inject::warn_once;
 use crate::bw_scr::game_stats::GameStats;
+pub(crate) use crate::bw_scr::game_stats::player_totals;
 use crate::game_state::JoinedPlayer;
 use crate::game_thread::{self, send_game_msg_to_async};
 use crate::netcode_v2;

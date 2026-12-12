@@ -21,7 +21,7 @@ import {
 } from './game-filters'
 import { MatchupString } from './matchups'
 import { NetcodeV2RelayEvent, NetcodeV2RequestedRegion } from './netcode-v2'
-import { GameClientPlayerResult, ReconciledPlayerResult } from './results'
+import { GameClientPlayerResult, GamePlayerStats, ReconciledPlayerResult } from './results'
 
 export const GET_GAMES_LIMIT = 40
 
@@ -197,6 +197,11 @@ export interface GetGameResponse {
   map: MapInfoJson | undefined
   users: SbUser[]
   mmrChanges: PublicMatchmakingRatingChangeJson[]
+  /**
+   * Each player's numbers from the game, for players the game's reports had numbers for. Present
+   * only once the game's results are set.
+   */
+  playerStats?: Array<[SbUserId, GamePlayerStats]>
   /** Replay info for the best replay (if available and user has access). */
   replay?: GameReplayInfo
   /**
@@ -244,6 +249,8 @@ export interface GameRecordUpdate {
   type: 'update'
   game: GameRecordJson
   mmrChanges: PublicMatchmakingRatingChangeJson[]
+  /** See `GetGameResponse.playerStats`. */
+  playerStats?: Array<[SbUserId, GamePlayerStats]>
 }
 
 export interface MatchmakingResultsEvent {
