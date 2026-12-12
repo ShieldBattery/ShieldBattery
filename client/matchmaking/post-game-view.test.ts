@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest'
 import { GameType } from '../../common/games/game-type'
 import { GameRecordJson } from '../../common/games/games'
-import { GameClientPlayerResult, GameClientResult } from '../../common/games/results'
+import { GameClientResult, LocalGamePlayerResult } from '../../common/games/results'
 import { LeagueJson, makeLeagueId } from '../../common/leagues/leagues'
 import {
   getAllDivisionsWithBounds,
@@ -40,8 +40,22 @@ const SEASON: MatchmakingSeasonJson = {
 const AT = new Date(Date.UTC(2026, 0, 1))
 const DIVISIONS = getAllDivisionsWithBounds(true, getDivisionContext(AT, SEASON))
 
-function local(result: GameClientResult): GameClientPlayerResult {
-  return { result, race: 'p', apm: 100 }
+function local(result: GameClientResult): LocalGamePlayerResult {
+  return {
+    result,
+    race: 'p',
+    apm: 100,
+    stats: {
+      unitsProduced: 0,
+      unitsKilled: 0,
+      unitsLost: 0,
+      mineralsGathered: 0,
+      gasGathered: 0,
+      workerKills: 0,
+      workerLosses: 0,
+      apm: 100,
+    },
+  }
 }
 
 function makePostGame(overrides: Partial<PostGameState> = {}): PostGameState {
@@ -58,6 +72,7 @@ function makePostGame(overrides: Partial<PostGameState> = {}): PostGameState {
     ],
     exitedNormally: true,
     revealPlayed: false,
+    statsRevealPlayed: false,
     ...overrides,
   }
 }

@@ -637,6 +637,7 @@ describe('client/matchmaking/socket-handlers/matchmaking results', () => {
       players: [],
       exitedNormally: true,
       revealPlayed: false,
+      statsRevealPlayed: false,
     })
 
     const season = { id: 1, name: 'Season', startDate: 0, resetMmr: false }

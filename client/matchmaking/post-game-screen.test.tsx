@@ -1,10 +1,11 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import i18next from 'i18next'
 import { LazyMotion } from 'motion/react'
 import { StrictMode } from 'react'
 import { initReactI18next } from 'react-i18next'
 import { beforeAll, describe, expect, test, vi } from 'vitest'
 import { GameType } from '../../common/games/game-type'
+import { GameClientResult, LocalGamePlayerResult } from '../../common/games/results'
 import {
   makeSeasonId,
   MatchmakingDivision,
@@ -19,6 +20,7 @@ import { domMax } from '../motion-features'
 import { PostGameState } from './post-game-atoms'
 import { PostGameScreen, PostGameScreenProps } from './post-game-screen'
 import { PostGameStandingStrip } from './post-game-standing'
+import { getPostGamePlayerRatings, getPostGameStats } from './post-game-stats'
 import { getStandingChange } from './post-game-view'
 
 vi.mock('../audio/audio-manager', () => ({
@@ -47,6 +49,63 @@ const POST_GAME: PostGameState = {
   ],
   exitedNormally: true,
   revealPlayed: false,
+  statsRevealPlayed: false,
+}
+
+function local(result: GameClientResult, unitsProduced: number): LocalGamePlayerResult {
+  return {
+    result,
+    race: 'p',
+    apm: 150,
+    stats: {
+      unitsProduced,
+      unitsKilled: 5,
+      unitsLost: 7,
+      mineralsGathered: 1000,
+      gasGathered: 500,
+      workerKills: 0,
+      workerLosses: 0,
+      apm: 150,
+    },
+  }
+}
+
+const TEAMMATE = makeSbUserId(3)
+const OPPONENT_2 = makeSbUserId(4)
+
+/** A 2v2 that was over for everyone when the user's game process reported. */
+const TEAM_POST_GAME: PostGameState = {
+  ...POST_GAME,
+  gameType: GameType.TopVsBottom,
+  matchmakingType: MatchmakingType.Match2v2,
+  players: [
+    { userId: SELF, name: 'self', race: 'p', teamId: 0, rating: 1500 },
+    { userId: TEAMMATE, name: 'teammate', race: 't', teamId: 0 },
+    { userId: OPPONENT, name: 'opponent', race: 'z', teamId: 1, rating: 1600 },
+    { userId: OPPONENT_2, name: 'opponent 2', race: 'z', teamId: 1, rating: 1700 },
+  ],
+  localResult: {
+    gameId: 'game',
+    timeMs: 1000,
+    results: {
+      [SELF]: local(GameClientResult.Victory, 10),
+      [TEAMMATE]: local(GameClientResult.Victory, 11),
+      [OPPONENT]: local(GameClientResult.Defeat, 12),
+      [OPPONENT_2]: local(GameClientResult.Defeat, 13),
+    },
+  },
+}
+
+function statsFor(
+  postGame: PostGameState,
+  outcome: Parameters<typeof getPostGameStats>[0]['outcome'],
+) {
+  return getPostGameStats({
+    postGame,
+    outcome,
+    storedStats: undefined,
+    ratings: getPostGamePlayerRatings(postGame, undefined),
+  })
 }
 
 const SEASON: MatchmakingSeasonJson = {
@@ -88,6 +147,7 @@ function renderScreen(props: Partial<PostGameScreenProps> = {}) {
     isRequestingReview: false,
     hasReplay: false,
     feedback: NO_FEEDBACK,
+    stats: { kind: 'none' },
     searchStatus: { kind: 'idle' },
     searchCaption: '1v1 · 2v2',
     onClose: vi.fn(),
@@ -100,6 +160,7 @@ function renderScreen(props: Partial<PostGameScreenProps> = {}) {
     onRequestReview: vi.fn(),
     onReportBug: vi.fn(),
     onRevealPlayed: vi.fn(),
+    onStatsRevealPlayed: vi.fn(),
     ...props,
   }
   const result = render(
@@ -336,5 +397,107 @@ describe('client/matchmaking/post-game-screen/PostGameScreen', () => {
       </StrictMode>,
     )
     await waitFor(() => expect(screen.getByText('-15')).toBeTruthy(), { timeout: 3000 })
+  })
+
+  test('without any numbers, shows no stat bars', () => {
+    renderScreen()
+    expect(screen.queryAllByRole('img', { name: /^Units produced/ })).toHaveLength(0)
+  })
+
+  test("compares a 1v1's players under their names", () => {
+    const postGame: PostGameState = {
+      ...POST_GAME,
+      players: [
+        { ...POST_GAME.players[0], rating: 1500 },
+        { ...POST_GAME.players[1], rating: 1550 },
+      ],
+      localResult: {
+        gameId: 'game',
+        timeMs: 1000,
+        results: {
+          [SELF]: local(GameClientResult.Victory, 10),
+          [OPPONENT]: local(GameClientResult.Defeat, 20),
+        },
+      },
+    }
+    renderScreen({ postGame, stats: statsFor(postGame, 'victory') })
+    expect(screen.getByRole('img', { name: 'Units produced: 10 to 20' })).toBeTruthy()
+    expect(screen.getByRole('img', { name: 'APM: 150 to 150' })).toBeTruthy()
+    expect(screen.getByRole('img', { name: 'MMR: 1,500 to 1,550' })).toBeTruthy()
+  })
+
+  test("compares a team game's sides, and hovering a player shows their own numbers", () => {
+    renderScreen({ postGame: TEAM_POST_GAME, stats: statsFor(TEAM_POST_GAME, 'victory') })
+    expect(screen.getByText('Team totals')).toBeTruthy()
+    const bar = screen.getByRole('img', { name: 'Units produced: 21 to 25' })
+    const ownNumber = within(bar).getByTestId('stat-bar-number-a')
+    const otherNumber = within(bar).getByTestId('stat-bar-number-b')
+    expect(ownNumber.textContent).toBe('21')
+
+    const teammateRow = screen
+      .getByText('teammate')
+      .closest<HTMLElement>('[data-testid="post-game-player-row"]')!
+    fireEvent.pointerEnter(teammateRow)
+    expect(ownNumber.textContent).toBe('11')
+    expect(otherNumber.textContent).toBe('25')
+    // The teammate is in placement matches, so has no MMR of their own
+    const mmrBar = screen.getByRole('img', { name: 'Average MMR: 1,500 to 1,650' })
+    expect(within(mmrBar).getByTestId('stat-bar-number-a').textContent).toBe('—')
+
+    fireEvent.pointerLeave(teammateRow)
+    expect(ownNumber.textContent).toBe('21')
+    expect(within(mmrBar).getByTestId('stat-bar-number-a').textContent).toBe('1,500')
+  })
+
+  test('a team game left early lists the own numbers and compares nothing', () => {
+    const postGame: PostGameState = {
+      ...TEAM_POST_GAME,
+      localResult: {
+        gameId: 'game',
+        timeMs: 1000,
+        results: {
+          [SELF]: local(GameClientResult.Defeat, 10),
+          [TEAMMATE]: local(GameClientResult.Playing, 11),
+          [OPPONENT]: local(GameClientResult.Playing, 12),
+          [OPPONENT_2]: local(GameClientResult.Playing, 13),
+        },
+      },
+    }
+    renderScreen({
+      postGame,
+      outcome: 'inProgress',
+      standing: { kind: 'pending', before: { division: MatchmakingDivision.Gold2 } },
+      stats: statsFor(postGame, 'inProgress'),
+    })
+    const ownStats = screen.getByTestId('post-game-own-stats')
+    expect(within(ownStats).getByText('Your stats')).toBeTruthy()
+    expect(within(ownStats).getByText('Units lost')).toBeTruthy()
+    expect(within(ownStats).getByText('10')).toBeTruthy()
+    expect(screen.queryAllByRole('img', { name: /^Units produced/ })).toHaveLength(0)
+    expect(screen.queryByText('Team totals')).toBeNull()
+  })
+
+  test('leaves out the MMR bar when a side has no rated player', () => {
+    const postGame: PostGameState = {
+      ...TEAM_POST_GAME,
+      players: TEAM_POST_GAME.players.map(p => (p.teamId === 1 ? { ...p, rating: undefined } : p)),
+    }
+    renderScreen({ postGame, stats: statsFor(postGame, 'victory') })
+    expect(screen.getByRole('img', { name: 'Average APM: 150 to 150' })).toBeTruthy()
+    expect(screen.queryAllByRole('img', { name: /MMR/ })).toHaveLength(0)
+  })
+
+  test("a team game's own numbers show as a list whatever its outcome", () => {
+    const postGame: PostGameState = {
+      ...TEAM_POST_GAME,
+      localResult: {
+        gameId: 'game',
+        timeMs: 1000,
+        results: { [SELF]: local(GameClientResult.Defeat, 10) },
+      },
+    }
+    renderScreen({ postGame, outcome: 'defeat', stats: statsFor(postGame, 'defeat') })
+    expect(screen.getByTestId('post-game-own-stats')).toBeTruthy()
+    expect(screen.queryAllByRole('img', { name: /^Units produced/ })).toHaveLength(0)
   })
 })
