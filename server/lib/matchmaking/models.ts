@@ -1,4 +1,5 @@
 import { GameDraftMessage } from '../../../common/games/games'
+import { MatchupString } from '../../../common/games/matchups'
 import {
   CURRENT_DIVISION_TABLE_VERSION,
   MATCHMAKING_SEASON_FINALIZED_TIME_MS,
@@ -366,6 +367,142 @@ export async function getMatchmakingRatingsWithLock(
     FOR UPDATE;
   `)
   return result.rows.map(r => fromDbMatchmakingRating(r))
+}
+
+/**
+ * Returns how many matchmaking seasons each of some users has played at least one rated game in.
+ * Users who have played none are left out.
+ */
+export async function countSeasonsPlayedByUsers(
+  client: DbClient,
+  userIds: ReadonlyArray<SbUserId>,
+): Promise<Map<SbUserId, number>> {
+  const result = await client.query<{ user_id: SbUserId; seasons: string }>(sql`
+    SELECT user_id, COUNT(DISTINCT season_id) AS seasons
+    FROM matchmaking_ratings
+    WHERE user_id = ANY(${userIds}) AND num_games_played > 0
+    GROUP BY user_id
+  `)
+  return new Map(result.rows.map(r => [r.user_id, Number(r.seasons)]))
+}
+
+/**
+ * Returns each user's rated wins in each matchmaking mode, summed over every season, for the users
+ * with IDs in (`afterUserId`, `lastUserId`]. Users without any ratings are left out.
+ */
+export async function getRatedWinsInUserRange(
+  client: DbClient,
+  afterUserId: SbUserId | undefined,
+  lastUserId: SbUserId,
+): Promise<Array<{ userId: SbUserId; matchmakingType: MatchmakingType; wins: number }>> {
+  const result = await client.query<{
+    user_id: SbUserId
+    matchmaking_type: MatchmakingType
+    wins: string
+  }>(sql`
+    SELECT user_id, matchmaking_type, COALESCE(SUM(wins), 0) AS wins
+    FROM matchmaking_ratings
+    WHERE user_id > ${afterUserId ?? 0} AND user_id <= ${lastUserId}
+    GROUP BY user_id, matchmaking_type
+  `)
+  return result.rows.map(r => ({
+    userId: r.user_id,
+    matchmakingType: r.matchmaking_type,
+    wins: Number(r.wins),
+  }))
+}
+
+/** A rating change, with what its game's record holds about how long the user was in the game. */
+export interface RatingChangeHistoryRow {
+  userId: SbUserId
+  matchmakingType: MatchmakingType
+  gameId: string
+  /** When the change was made, which is when the game's results were applied. */
+  changeDate: Date
+  outcome: MatchmakingResult
+  points: number
+  /** How many rated games the user had played in this mode, including this one. */
+  lifetimeGames: number
+  gameStartTime: Date
+  /** The game's length in milliseconds, if known. */
+  gameLengthMs: number | null
+  assignedMatchup: MatchupString | null
+  /**
+   * How long the user was credited with being in the game when its results were applied, or null if
+   * that wasn't stored.
+   */
+  playedMs: number | null
+  /** See `GameUserTimeEvidence`. */
+  relayReportFrame: number | null
+  /** See `GameUserTimeEvidence`. */
+  departureTime: Date | null
+}
+
+/**
+ * Returns up to `limit` rating changes of the users with IDs in (`afterUserId`, `lastUserId`], in
+ * primary key order, starting after the change `after` (if given). This is for reading every rating
+ * change of a range of users a page at a time.
+ */
+export async function getRatingChangeHistoryPage(
+  client: DbClient,
+  {
+    afterUserId,
+    lastUserId,
+    after,
+    limit,
+  }: {
+    afterUserId: SbUserId | undefined
+    lastUserId: SbUserId
+    after: Pick<RatingChangeHistoryRow, 'userId' | 'matchmakingType' | 'gameId'> | undefined
+    limit: number
+  },
+): Promise<RatingChangeHistoryRow[]> {
+  const afterRow = after
+    ? sql`AND (c.user_id, c.matchmaking_type, c.game_id) >
+        (${after.userId}::integer, ${after.matchmakingType}::matchmaking_type, ${after.gameId}::uuid)`
+    : sql``
+  const result = await client.query<{
+    user_id: SbUserId
+    matchmaking_type: MatchmakingType
+    game_id: string
+    change_date: Date
+    outcome: MatchmakingResult
+    points: number | null
+    lifetime_games: number | null
+    start_time: Date
+    game_length: number | null
+    assigned_matchup: MatchupString | null
+    played_ms: number | null
+    relay_report_frame: number | null
+    departure_time: Date | null
+  }>(sql`
+    SELECT
+      c.user_id, c.matchmaking_type, c.game_id, c.change_date, c.outcome, c.points,
+      c.lifetime_games, g.start_time, g.game_length, g.assigned_matchup, gu.played_ms,
+      gu.relay_report_frame, gu.departure_time
+    FROM matchmaking_rating_changes c
+    JOIN games g ON g.id = c.game_id
+    LEFT JOIN games_users gu ON gu.user_id = c.user_id AND gu.game_id = c.game_id
+    WHERE c.user_id > ${afterUserId ?? 0} AND c.user_id <= ${lastUserId}
+      ${afterRow}
+    ORDER BY c.user_id, c.matchmaking_type, c.game_id
+    LIMIT ${limit}
+  `)
+  return result.rows.map(r => ({
+    userId: r.user_id,
+    matchmakingType: r.matchmaking_type,
+    gameId: r.game_id,
+    changeDate: r.change_date,
+    outcome: r.outcome,
+    points: r.points ?? 0,
+    lifetimeGames: r.lifetime_games ?? 0,
+    gameStartTime: r.start_time,
+    gameLengthMs: r.game_length,
+    assignedMatchup: r.assigned_matchup,
+    playedMs: r.played_ms,
+    relayReportFrame: r.relay_report_frame,
+    departureTime: r.departure_time,
+  }))
 }
 
 /**

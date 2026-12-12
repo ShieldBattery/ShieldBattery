@@ -30,6 +30,13 @@ export interface SbUser {
    * Absent (rather than `false`) for the common case of accounts without it.
    */
   staffBadge?: boolean
+  /**
+   * The id of the title the user has chosen to display under their name (see `TITLES` in
+   * common/titles.ts), absent for users displaying the default one. This is a plain string because
+   * a client can be older than the server that sent it, and so not know the title yet: look it up
+   * with `getTitleDefinition` and handle it being missing.
+   */
+  title?: string
 }
 
 /** Information about the current user. */
@@ -72,6 +79,7 @@ export function toSelfUserJson(user: SelfUser): SelfUserJson {
     created: user.created,
     avatarUrl: user.avatarUrl,
     staffBadge: user.staffBadge,
+    title: user.title,
     loginName: user.loginName,
     email: user.email,
     emailVerified: user.emailVerified,
@@ -93,6 +101,7 @@ export function fromSelfUserJson(userJson: SelfUserJson): SelfUser {
     created: userJson.created,
     avatarUrl: userJson.avatarUrl,
     staffBadge: userJson.staffBadge,
+    title: userJson.title,
     loginName: userJson.loginName,
     email: userJson.email,
     emailVerified: userJson.emailVerified,

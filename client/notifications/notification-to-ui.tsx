@@ -26,6 +26,10 @@ import {
   FriendRequestNotificationUi,
   FriendStartNotificationUi,
 } from '../social/relationship-notifications'
+import {
+  TitlesIntroducedNotificationUi,
+  TitleUnlockedNotificationUi,
+} from '../titles/title-notification-ui'
 
 /**
  * Returns whether we have a renderable UI for a particular notification. If we don't,
@@ -53,6 +57,8 @@ export function notificationHasUi(notification: SbNotification) {
     case NotificationType.MatchmakingBan:
     case NotificationType.LobbyInvite:
     case NotificationType.BattleNetLaunchFailed:
+    case NotificationType.TitleUnlocked:
+    case NotificationType.TitlesIntroduced:
       return true
     case NotificationType.PartyInvite:
       return false
@@ -246,6 +252,24 @@ export function NotificationUi({ notification, showDivider, ref }: NotificationU
           showDivider={showDivider}
           read={notification.read}
           reason={notification.reason}
+        />
+      )
+    case NotificationType.TitleUnlocked:
+      return (
+        <TitleUnlockedNotificationUi
+          ref={ref}
+          showDivider={showDivider}
+          read={notification.read}
+          titleIds={notification.titleIds}
+        />
+      )
+    case NotificationType.TitlesIntroduced:
+      return (
+        <TitlesIntroducedNotificationUi
+          ref={ref}
+          showDivider={showDivider}
+          read={notification.read}
+          count={notification.count}
         />
       )
     default:

@@ -8,6 +8,7 @@ import {
   LeagueUnbanNotification,
   NotificationType,
 } from '../../../common/notifications'
+import { TitleId } from '../../../common/titles'
 import { RestrictionKind, RestrictionReason } from '../../../common/users/restrictions'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import db from '../db/index'
@@ -40,6 +41,8 @@ export type NotificationData =
   | GamePointsRefundedNotificationData
   | MatchmakingBanNotificationData
   | LobbyInviteNotificationData
+  | TitleUnlockedNotificationData
+  | TitlesIntroducedNotificationData
 
 export interface FriendRequestNotificationData extends BaseNotificationData {
   type: NotificationType.FriendRequest
@@ -167,6 +170,20 @@ export interface LobbyInviteNotificationData extends BaseNotificationData {
 
 type LobbyInviteSearchNotificationData = MakeSearchable<LobbyInviteNotificationData>
 
+export interface TitleUnlockedNotificationData extends BaseNotificationData {
+  type: NotificationType.TitleUnlocked
+  titleIds: ReadonlyArray<TitleId>
+}
+
+type TitleUnlockedSearchNotificationData = MakeSearchable<TitleUnlockedNotificationData>
+
+export interface TitlesIntroducedNotificationData extends BaseNotificationData {
+  type: NotificationType.TitlesIntroduced
+  count: number
+}
+
+type TitlesIntroducedSearchNotificationData = MakeSearchable<TitlesIntroducedNotificationData>
+
 /**
  * Notification data type that can be used to retrieve notifications by.
  */
@@ -187,6 +204,8 @@ export type SearchNotificationData =
   | GamePointsRefundedSearchNotificationData
   | MatchmakingBanSearchNotificationData
   | LobbyInviteSearchNotificationData
+  | TitleUnlockedSearchNotificationData
+  | TitlesIntroducedSearchNotificationData
   | Record<string, never>
 
 export interface Notification {

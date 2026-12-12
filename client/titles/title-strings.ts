@@ -1,0 +1,415 @@
+import { TFunction } from 'i18next'
+import { ProgressMetric } from '../../common/progress'
+import { isTitleId, TitleDefinition, TitleDivision, TitleId } from '../../common/titles'
+import { listFormat, numberFormat } from '../i18n/locale-formats'
+
+const HOUR_MS = 60 * 60 * 1000
+
+const countFormat = numberFormat()
+const requirementListFormat = listFormat({ type: 'conjunction' })
+
+/**
+ * Returns the display name of a title, or an empty string for an id this build doesn't know.
+ * `created` is the holder's account creation timestamp, which the `established` title shows the
+ * year of.
+ */
+export function getTitleName(id: string, t: TFunction, created?: number): string {
+  if (!isTitleId(id)) {
+    return ''
+  }
+
+  switch (id) {
+    case 'novice':
+      return t('users.titles.novice', 'Novice')
+    case 'additionalPylons':
+      return t('titles.names.additionalPylons', 'Additional Pylons')
+    case 'enTaroAdun':
+      return t('titles.names.enTaroAdun', 'En Taro Adun')
+    case 'stormCaller':
+      return t('titles.names.stormCaller', 'Storm Caller')
+    case 'powerOverwhelming':
+      return t('titles.names.powerOverwhelming', 'Power Overwhelming')
+    case 'khalasChosen':
+      return t('titles.names.khalasChosen', "Khala's Chosen")
+    case 'executor':
+      return t('titles.names.executor', 'Executor')
+    case 'spawnMoreOverlords':
+      return t('titles.names.spawnMoreOverlords', 'Spawn More Overlords')
+    case 'lingFlood':
+      return t('titles.names.lingFlood', 'Ling Flood')
+    case 'mutaStacker':
+      return t('titles.names.mutaStacker', 'Muta Stacker')
+    case 'darkSwarm':
+      return t('titles.names.darkSwarm', 'Dark Swarm')
+    case 'hiveMind':
+      return t('titles.names.hiveMind', 'Hive Mind')
+    case 'cerebrate':
+      return t('titles.names.cerebrate', 'Cerebrate')
+    case 'supplyBlocked':
+      return t('titles.names.supplyBlocked', 'Supply Blocked')
+    case 'stimJunkie':
+      return t('titles.names.stimJunkie', 'Stim Junkie')
+    case 'spiderMiner':
+      return t('titles.names.spiderMiner', 'Spider Miner')
+    case 'siegeMode':
+      return t('titles.names.siegeMode', 'Siege Mode')
+    case 'nuclearLaunchDetected':
+      return t('titles.names.nuclearLaunchDetected', 'Nuclear Launch Detected')
+    case 'magistrate':
+      return t('titles.names.magistrate', 'Magistrate')
+    case 'coinFlip':
+      return t('titles.names.coinFlip', 'Coin Flip')
+    case 'wildcard':
+      return t('titles.names.wildcard', 'Wildcard')
+    case 'identityCrisis':
+      return t('titles.names.identityCrisis', 'Identity Crisis')
+    case 'agentOfChaos':
+      return t('titles.names.agentOfChaos', 'Agent of Chaos')
+    case 'chimera':
+      return t('titles.names.chimera', 'Chimera')
+    case 'xelNaga':
+      return t('titles.names.xelNaga', "Xel'Naga")
+    case 'dabbler':
+      return t('titles.names.dabbler', 'Dabbler')
+    case 'offRacer':
+      return t('titles.names.offRacer', 'Off-Racer')
+    case 'tripleThreat':
+      return t('titles.names.tripleThreat', 'Triple Threat')
+    case 'triumvirate':
+      return t('titles.names.triumvirate', 'Triumvirate')
+    case 'bronzeAge':
+      return t('titles.names.bronzeAge', 'Bronze Age')
+    case 'silverBullet':
+      return t('titles.names.silverBullet', 'Silver Bullet')
+    case 'goldStandard':
+      return t('titles.names.goldStandard', 'Gold Standard')
+    case 'wentPlatinum':
+      return t('titles.names.wentPlatinum', 'Went Platinum')
+    case 'gosu':
+      return t('titles.names.gosu', 'Gosu')
+    case 'bonjwa':
+      return t('titles.names.bonjwa', 'Bonjwa')
+    case 'onTheBoard':
+      return t('titles.names.onTheBoard', 'On the Board')
+    case 'upAndComer':
+      return t('titles.names.upAndComer', 'Up-and-Comer')
+    case 'ace':
+      return t('titles.names.ace', 'Ace')
+    case 'leagueMenace':
+      return t('titles.names.leagueMenace', 'League Menace')
+    case 'finalBoss':
+      return t('titles.names.finalBoss', 'Final Boss')
+    case 'loneWolf':
+      return t('titles.names.loneWolf', 'Lone Wolf')
+    case 'dynamicDuo':
+      return t('titles.names.dynamicDuo', 'Dynamic Duo')
+    case 'bigGameHunter':
+      return t('titles.names.bigGameHunter', 'Big Game Hunter')
+    case 'freeForAllStar':
+      return t('titles.names.freeForAllStar', 'Free-for-All-Star')
+    case 'funMapFanatic':
+      return t('titles.names.funMapFanatic', 'Fun Map Fanatic')
+    case 'freshMeat':
+      return t('titles.names.freshMeat', 'Fresh Meat')
+    case 'oneMoreGame':
+      return t('titles.names.oneMoreGame', 'One More Game')
+    case 'ladderRat':
+      return t('titles.names.ladderRat', 'Ladder Rat')
+    case 'ggNoRe':
+      return t('titles.names.ggNoRe', 'gg no re')
+    case 'broodWarDemigod':
+      return t('titles.names.broodWarDemigod', 'Brood War Demigod')
+    case 'clockedIn':
+      return t('titles.names.clockedIn', 'Clocked In')
+    case 'overtime':
+      return t('titles.names.overtime', 'Overtime')
+    case 'noLifer':
+      return t('titles.names.noLifer', 'No-Lifer')
+    case 'touchGrass':
+      return t('titles.names.touchGrass', 'Touch Grass')
+    case 'established':
+      return t('titles.names.established', {
+        defaultValue: 'Est. {{year}}',
+        year: new Date(created ?? Date.now()).getFullYear(),
+      })
+    case 'seasonTicketHolder':
+      return t('titles.names.seasonTicketHolder', 'Season Ticket Holder')
+    case 'oldGuard':
+      return t('titles.names.oldGuard', 'Old Guard')
+    case 'cheesemonger':
+      return t('titles.names.cheesemonger', 'Cheesemonger')
+    case 'minedOut':
+      return t('titles.names.minedOut', 'Mined Out')
+    case 'siblingRivalry':
+      return t('titles.names.siblingRivalry', 'Sibling Rivalry')
+    case 'keyboardWarrior':
+      return t('titles.names.keyboardWarrior', 'Keyboard Warrior')
+    case 'leagueChampion':
+      return t('titles.names.leagueChampion', 'League Champion')
+    case 'exterminator':
+      return t('titles.names.exterminator', 'Exterminator')
+    case 'playByPlay':
+      return t('titles.names.playByPlay', 'Play-by-Play')
+    case 'administrator':
+      return t('titles.names.administrator', 'Administrator')
+    case 'moderator':
+      return t('titles.names.moderator', 'Moderator')
+    case 'developer':
+      return t('titles.names.developer', 'Developer')
+    default:
+      id satisfies never
+      return ''
+  }
+}
+
+/** Whether `value` is a `TitleDivision`, which `peakDivision` progress values should always be. */
+export function isTitleDivision(value: number): value is TitleDivision {
+  return Number.isInteger(value) && value >= TitleDivision.Bronze && value <= TitleDivision.Champion
+}
+
+export function getDivisionName(division: TitleDivision, t: TFunction): string {
+  switch (division) {
+    case TitleDivision.Bronze:
+      return t('titles.divisions.bronze', 'Bronze')
+    case TitleDivision.Silver:
+      return t('titles.divisions.silver', 'Silver')
+    case TitleDivision.Gold:
+      return t('titles.divisions.gold', 'Gold')
+    case TitleDivision.Platinum:
+      return t('titles.divisions.platinum', 'Platinum')
+    case TitleDivision.Diamond:
+      return t('titles.divisions.diamond', 'Diamond')
+    case TitleDivision.Champion:
+      return t('titles.divisions.champion', 'Champion')
+    default:
+      division satisfies never
+      return ''
+  }
+}
+
+function getDivisionRequirement(division: TitleDivision, t: TFunction): string {
+  switch (division) {
+    case TitleDivision.Bronze:
+      return t('titles.requirements.reachBronze', 'Reach Bronze in any ranked mode')
+    case TitleDivision.Silver:
+      return t('titles.requirements.reachSilver', 'Reach Silver in any ranked mode')
+    case TitleDivision.Gold:
+      return t('titles.requirements.reachGold', 'Reach Gold in any ranked mode')
+    case TitleDivision.Platinum:
+      return t('titles.requirements.reachPlatinum', 'Reach Platinum in any ranked mode')
+    case TitleDivision.Diamond:
+      return t('titles.requirements.reachDiamond', 'Reach Diamond in any ranked mode')
+    case TitleDivision.Champion:
+      return t('titles.requirements.reachChampion', 'Reach Champion in any ranked mode')
+    default:
+      division satisfies never
+      return ''
+  }
+}
+
+function getGrantedRequirement(id: TitleId, t: TFunction): string {
+  switch (id) {
+    case 'leagueChampion':
+      return t('titles.requirements.leagueChampion', 'Won a ShieldBattery league')
+    case 'exterminator':
+      return t('titles.requirements.exterminator', 'Reported a bug that got fixed')
+    case 'playByPlay':
+      return t('titles.requirements.playByPlay', 'Casts ShieldBattery games and events')
+    case 'administrator':
+      return t('titles.requirements.administrator', 'A ShieldBattery administrator')
+    case 'moderator':
+      return t('titles.requirements.moderator', 'A ShieldBattery moderator')
+    case 'developer':
+      return t('titles.requirements.developer', 'A ShieldBattery developer')
+    default:
+      return t('titles.requirements.granted', 'Awarded by ShieldBattery staff')
+  }
+}
+
+/** Returns a description of reaching `value` in `metric`. */
+function getMetricRequirement(
+  metric: ProgressMetric,
+  value: number,
+  t: TFunction,
+  locale: string,
+): string {
+  const count = value
+  const number = countFormat.forLocale(locale).format(value)
+  switch (metric) {
+    case 'raceWinsP':
+      return t('titles.requirements.winsAsProtoss', {
+        defaultValue: 'Win {{number}} games as Protoss',
+        defaultValue_one: 'Win {{number}} game as Protoss',
+        count,
+        number,
+      })
+    case 'raceWinsZ':
+      return t('titles.requirements.winsAsZerg', {
+        defaultValue: 'Win {{number}} games as Zerg',
+        defaultValue_one: 'Win {{number}} game as Zerg',
+        count,
+        number,
+      })
+    case 'raceWinsT':
+      return t('titles.requirements.winsAsTerran', {
+        defaultValue: 'Win {{number}} games as Terran',
+        defaultValue_one: 'Win {{number}} game as Terran',
+        count,
+        number,
+      })
+    case 'raceWinsR':
+      return t('titles.requirements.winsAsRandom', {
+        defaultValue: 'Win {{number}} games as Random',
+        defaultValue_one: 'Win {{number}} game as Random',
+        count,
+        number,
+      })
+    case 'peakDivision':
+      return isTitleDivision(value) ? getDivisionRequirement(value, t) : ''
+    case 'leagueWins':
+      return t('titles.requirements.leagueWins', {
+        defaultValue: 'Win {{number}} league games',
+        defaultValue_one: 'Win {{number}} league game',
+        count,
+        number,
+      })
+    case 'rankedWins1v1':
+      return t('titles.requirements.winsIn1v1', {
+        defaultValue: 'Win {{number}} games in 1v1',
+        defaultValue_one: 'Win {{number}} game in 1v1',
+        count,
+        number,
+      })
+    case 'rankedWins2v2':
+      return t('titles.requirements.winsIn2v2', {
+        defaultValue: 'Win {{number}} games in 2v2',
+        defaultValue_one: 'Win {{number}} game in 2v2',
+        count,
+        number,
+      })
+    case 'rankedWinsBgh':
+      return t('titles.requirements.winsInBgh', {
+        defaultValue: 'Win {{number}} games in 2v2 or 3v3 BGH',
+        defaultValue_one: 'Win {{number}} game in 2v2 or 3v3 BGH',
+        count,
+        number,
+      })
+    case 'ffaWins':
+      return t('titles.requirements.ffaWins', {
+        defaultValue: 'Win {{number}} Free for all games',
+        defaultValue_one: 'Win {{number}} Free for all game',
+        count,
+        number,
+      })
+    case 'umsGames':
+      return t('titles.requirements.umsGames', {
+        defaultValue: 'Complete {{number}} Use map settings games',
+        defaultValue_one: 'Complete {{number}} Use map settings game',
+        count,
+        number,
+      })
+    case 'gamesPlayed':
+      return t('titles.requirements.gamesPlayed', {
+        defaultValue: 'Play {{number}} games',
+        defaultValue_one: 'Play {{number}} game',
+        count,
+        number,
+      })
+    case 'msPlayed': {
+      const hours = value / HOUR_MS
+      return t('titles.requirements.hoursPlayed', {
+        defaultValue: 'Spend {{number}} hours in game',
+        defaultValue_one: 'Spend {{number}} hour in game',
+        count: hours,
+        number: countFormat.forLocale(locale).format(hours),
+      })
+    }
+    case 'rankedSeasons':
+      return t('titles.requirements.rankedSeasons', {
+        defaultValue: 'Play ranked in {{number}} seasons',
+        defaultValue_one: 'Play ranked in {{number}} season',
+        count,
+        number,
+      })
+    case 'rankedQuickWins':
+      return t('titles.requirements.rankedQuickWins', {
+        defaultValue: 'Win {{number}} ranked games that end in under 4 minutes',
+        defaultValue_one: 'Win {{number}} ranked game that ends in under 4 minutes',
+        count,
+        number,
+      })
+    case 'rankedLongWins':
+      return t('titles.requirements.rankedLongWins', {
+        defaultValue: 'Win {{number}} ranked games lasting over 60 minutes',
+        defaultValue_one: 'Win {{number}} ranked game lasting over 60 minutes',
+        count,
+        number,
+      })
+    case 'rankedMirrorWins':
+      return t('titles.requirements.rankedMirrorWins', {
+        defaultValue: 'Win {{number}} ranked mirror matchups',
+        defaultValue_one: 'Win {{number}} ranked mirror matchup',
+        count,
+        number,
+      })
+    case 'chatMessages':
+      return t('titles.requirements.chatMessages', {
+        defaultValue: 'Send {{number}} chat messages',
+        defaultValue_one: 'Send {{number}} chat message',
+        count,
+        number,
+      })
+    default:
+      metric satisfies never
+      return ''
+  }
+}
+
+const EVERY_RACE_WIN_METRICS: ReadonlySet<ProgressMetric> = new Set([
+  'raceWinsP',
+  'raceWinsT',
+  'raceWinsZ',
+])
+
+function isEveryRaceWins(metrics: ReadonlyArray<ProgressMetric>): boolean {
+  return (
+    metrics.length === EVERY_RACE_WIN_METRICS.size &&
+    metrics.every(m => EVERY_RACE_WIN_METRICS.has(m))
+  )
+}
+
+/** Returns a description of what it takes to unlock a title. */
+export function getTitleRequirement(
+  definition: TitleDefinition,
+  t: TFunction,
+  locale: string,
+): string {
+  if (definition.id === 'established') {
+    return t('titles.requirements.established', 'Play your first game. Shows the year you joined.')
+  }
+
+  const { requirement } = definition
+  switch (requirement.kind) {
+    case 'default':
+      return t('titles.requirements.novice', 'Everyone starts here')
+    case 'granted':
+      return getGrantedRequirement(definition.id, t)
+    case 'atLeast':
+      return getMetricRequirement(requirement.metric, requirement.value, t, locale)
+    case 'eachAtLeast':
+      if (isEveryRaceWins(requirement.metrics)) {
+        return t('titles.requirements.winsEveryRace', {
+          defaultValue: 'Win {{number}} games with each of Protoss, Terran, and Zerg',
+          defaultValue_one: 'Win {{number}} game with each of Protoss, Terran, and Zerg',
+          count: requirement.value,
+          number: countFormat.forLocale(locale).format(requirement.value),
+        })
+      }
+      return requirementListFormat
+        .forLocale(locale)
+        .format(requirement.metrics.map(m => getMetricRequirement(m, requirement.value, t, locale)))
+    default:
+      requirement satisfies never
+      return ''
+  }
+}

@@ -64,6 +64,36 @@ export async function getUserStats(userId: SbUserId): Promise<UserStats> {
   }
 }
 
+/** A user's lifetime wins and losses with each selected race. */
+export type LifetimeRaceRecord = Pick<
+  UserStats,
+  'userId' | 'pWins' | 'pLosses' | 'tWins' | 'tLosses' | 'zWins' | 'zLosses' | 'rWins' | 'rLosses'
+>
+
+/** Returns the lifetime record of each user with an ID in (`afterUserId`, `lastUserId`]. */
+export async function getLifetimeRaceRecordsInUserRange(
+  client: DbClient,
+  afterUserId: SbUserId | undefined,
+  lastUserId: SbUserId,
+): Promise<LifetimeRaceRecord[]> {
+  const result = await client.query<Dbify<LifetimeRaceRecord>>(sql`
+    SELECT user_id, p_wins, p_losses, t_wins, t_losses, z_wins, z_losses, r_wins, r_losses
+    FROM user_stats
+    WHERE user_id > ${afterUserId ?? 0} AND user_id <= ${lastUserId}
+  `)
+  return result.rows.map(r => ({
+    userId: r.user_id,
+    pWins: r.p_wins,
+    pLosses: r.p_losses,
+    tWins: r.t_wins,
+    tLosses: r.t_losses,
+    zWins: r.z_wins,
+    zLosses: r.z_losses,
+    rWins: r.r_wins,
+    rLosses: r.r_losses,
+  }))
+}
+
 export type UserStatsCountKey = keyof Omit<DbUserStats, 'user_id'>
 
 /**

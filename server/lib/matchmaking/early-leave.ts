@@ -1,5 +1,4 @@
 import { DepartureKind } from '../../../common/games/netcode-v2'
-import { MS_PER_GAME_FRAME } from '../../../common/games/replay-timestamp'
 import {
   GameClientResult,
   isRawStoredGameResults,
@@ -8,6 +7,7 @@ import {
   StoredRawGameResults,
 } from '../../../common/games/results'
 import { SbUserId } from '../../../common/users/sb-user-id'
+import { getPlayerGameTimeMs } from '../games/player-game-time'
 
 /**
  * How much game time a matchmaking game has to have run before a player can abandon it without a
@@ -65,27 +65,22 @@ function isAbandoner(player: EarlyLeavePlayer, reconciled: boolean): boolean {
 }
 
 /**
- * The game time at which a player left, in milliseconds. The relay's frame for their report is
- * exact. Without one, the time is bounded from above by both the game's length and the wall-clock
- * time from the game's start to the departure (which includes loading), so the smaller is used.
+ * The game time at which a player left, in milliseconds (see `getPlayerGameTimeMs`). A player with
+ * no evidence of when they left is treated as having left after any threshold.
  */
 function getLeaveTime(
   player: EarlyLeavePlayer,
   gameLengthMs: number | null,
   gameStartTime: Date,
 ): number {
-  if (player.relayReportFrame !== null) {
-    return player.relayReportFrame * MS_PER_GAME_FRAME
-  }
-
-  const bounds: number[] = []
-  if (gameLengthMs !== null) {
-    bounds.push(gameLengthMs)
-  }
-  if (player.departureTime) {
-    bounds.push(Number(player.departureTime) - Number(gameStartTime))
-  }
-  return bounds.length ? Math.min(...bounds) : Infinity
+  return (
+    getPlayerGameTimeMs({
+      relayReportFrame: player.relayReportFrame,
+      departureTime: player.departureTime,
+      gameStartTime,
+      gameLengthMs,
+    }) ?? Infinity
+  )
 }
 
 /**
