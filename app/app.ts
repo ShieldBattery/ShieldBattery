@@ -36,7 +36,7 @@ import { APP_ROOT } from './app-paths'
 import { checkShieldBatteryFiles } from './check-shieldbattery-files'
 import { getClientShellTemplate, renderClientShell } from './client-shell'
 import currentSession from './current-session'
-import { findNewestDesyncUnitTable } from './desync-unit-tables'
+import { findNewestDesyncTables } from './desync-evidence-tables'
 import { logCrashDumps, logMachineInfo, startLocalCrashReporter } from './diagnostics'
 import { DiscordPresence, isDiscordRunning } from './discord-presence'
 import { logElevationStatus } from './elevation'
@@ -1135,15 +1135,14 @@ function setupIpc(localSettings: LocalSettingsManager, scrSettings: ScrSettingsM
     }
 
     try {
-      const unitTable = await findNewestDesyncUnitTable(logsDir)
-      if (unitTable) {
-        const name = path.basename(unitTable)
+      for (const table of await findNewestDesyncTables(logsDir)) {
+        const name = path.basename(table)
         const filePath = path.join(tempDir, name)
-        await copyFile(unitTable, filePath)
+        await copyFile(table, filePath)
         collectedFiles.push({ name, filePath })
       }
     } catch (err) {
-      logger.warning('Error copying desync unit table: ' + getErrorStack(err))
+      logger.warning('Error copying desync evidence tables: ' + getErrorStack(err))
     }
 
     if (options?.replayPath) {

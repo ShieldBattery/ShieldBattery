@@ -59,7 +59,7 @@ Everything here lives in this skill's directory; data goes to `.claude-scratch/r
 | `clean-stop.sh` | After killing a runner: kill its Electron/games (only those), rerun unfinished games |
 | `pin-dlls.sh` | Build both arches (`bench-dll` profile) and pin them for the soak |
 | `diff-dumps.py` | Diff two processes' `SB_ROLLBACK_DUMP_FRAME` dumps, pointers normalized |
-| `desync-diff.mjs` | Find where a live game's log leaves plain playback; diff two unit tables |
+| `desync-diff.mjs` | Find where a live game's log leaves plain playback; diff two unit or bullet tables |
 
 ## Setup
 
@@ -233,7 +233,9 @@ that showed it) and confirm the soak reports a mismatch.
 
 A client the relay evicts for a desync logs the last 64 confirmed report positions (every 8th turn)
 with their hash components, in one `Desync evidence` block, and writes the units at the newest one
-to `desync-units-<game id>.csv` next to the game log; bug reports include the newest such table. A
+to `desync-units-<game id>.csv` next to the game log, plus every bullet at each of the last 16
+positions, with its sprite and linked images, to `desync-bullets-<game id>.csv`; bug reports include
+the newest of each. A
 game that ends normally logs the same block at debug level, and the `Sync probe:` lines of a game
 that rolls back are its confirmed report positions, every 240. All of it describes confirmed state,
 which plain playback of the game's replay reproduces frame for frame. To find where a live game
@@ -256,6 +258,18 @@ each unit):
 `node $S/desync-diff.mjs --units desync-units-<game id>.csv desync-units-<game id>-frame-<frame>.csv`.
 Live positions count turns, which can run ahead of frames (a paused game takes turns without
 advancing frames), so the comparison goes by frame.
+
+For the bullets, run the replay plainly with `SB_DESYNC_BULLETS_FRAMES=<first>-<last>` (debug DLL)
+to write the same table for a range of frames to
+`desync-bullets-<game id>-frames-<first>-<last>.csv` next to the game log (position == frame
+there), and compare by frame:
+`node $S/desync-diff.mjs --bullets desync-bullets-<game id>.csv desync-bullets-<game id>-frames-<first>-<last>.csv`.
+Each position gets a summary line, then the bullets only one side has (with their sprite and
+images) and the sprite/image differences of matching bullets. It also lists anomalies in the live
+table (a sprite outside the `sim` pool, a foreign image, selection bits, a flash timer); give it the
+live table alone for just that. A bullet in state 5 (Dying) stays in the list until its sprite has
+no images left, so for a bullet one side holds longer, read the images column: a non-`sim` pool, a
+non-`own` parent, or a script position behind the other side's.
 
 ## Winding down
 

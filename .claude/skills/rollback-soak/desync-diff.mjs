@@ -11,6 +11,13 @@
 //     Compares two desync-units-*.csv tables (an eviction's and a plain playback's from
 //     SB_DESYNC_UNITS_FRAME=<frame>): the order the units were hashed in, then each unit.
 //
+//   node desync-diff.mjs --bullets <live bullet table> [<plain bullet table>]
+//     Compares two desync-bullets-*.csv tables (an eviction's and a plain playback's from
+//     SB_DESYNC_BULLETS_FRAMES=<first>-<last>), by frame: one summary line per live position, then
+//     for differing positions the bullets only one side has (with their sprite and images) and the
+//     sprite/image differences of the bullets both have. Also lists anomalies in the live table
+//     (sprites outside the sim pool, foreign images, selection bits), with or without a plain table.
+//
 // A game log keeps several launches, and each side reads one of them, named on its first output
 // line. The live log's is the last launch, or the one --game names. A plain playback is a launch
 // of its own with its own game id, so the plain log's is the one --plain-game names, else the one
@@ -34,7 +41,8 @@ function usage() {
   console.error(
     'usage: node desync-diff.mjs <live game log> <plain probe CSV or game log>\n' +
       '           [--game <id>] [--plain-game <id>]\n' +
-      '       node desync-diff.mjs --units <unit table> <unit table>',
+      '       node desync-diff.mjs --units <unit table> <unit table>\n' +
+      '       node desync-diff.mjs --bullets <live bullet table> [<plain bullet table>]',
   )
   process.exit(2)
 }
@@ -268,10 +276,219 @@ function compareUnitTables(fileA, fileB) {
   process.exit(differing || orderDiffers ? 1 : 0)
 }
 
+// Positions of a desync-bullets-*.csv table: each `# Position` line's frame and bullets hash, and
+// the bullets under it with their `images` cell split into image objects.
+function readBulletTable(file) {
+  const positions = []
+  let header
+  let current
+  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+    if (!line) continue
+    const m = /^# Position (\d+) frame (\d+): .*\bbullets (\d+)\/([0-9a-f]{16})/.exec(line)
+    if (m) {
+      current = {
+        position: Number(m[1]),
+        frame: Number(m[2]),
+        count: m[3],
+        hash: m[4],
+        bullets: [],
+      }
+      positions.push(current)
+      continue
+    }
+    if (line.startsWith('#')) continue
+    const cols = line.split(',')
+    if (!header) {
+      header = cols
+      continue
+    }
+    if (!current) continue
+    const bullet = Object.fromEntries(header.map((name, i) => [name, cols[i]]))
+    bullet.imageList = (bullet.images ?? '')
+      .split(' ')
+      .filter(Boolean)
+      .map(cell => {
+        const [slot, imageId, drawfunc, flags, script, animation, pos, wait, parent] =
+          cell.split('/')
+        const pool = slot.split(':')[0]
+        return { slot, pool, imageId, drawfunc, flags, script, animation, pos, wait, parent }
+      })
+    current.bullets.push(bullet)
+  }
+  return positions
+}
+
+function bulletSummary(b) {
+  const x = Number(b.exact_x) / 256
+  const y = Number(b.exact_y) / 256
+  return (
+    `index ${b.index} weapon ${b.weapon_id} player ${b.player} state ${b.state} ` +
+    `at ${x.toFixed(1)},${y.toFixed(1)} target ${b.target_x},${b.target_y} unit ${b.target_unit}`
+  )
+}
+
+function spriteLines(b, indent) {
+  const lines = [
+    `${indent}sprite ${b.sprite} id ${b.sprite_id} flags ${b.sprite_flags} ` +
+      `mask ${b.sprite_visibility_mask} flash ${b.sprite_flash_timer} images ${b.image_count}`,
+  ]
+  for (const image of b.imageList) {
+    lines.push(
+      `${indent}  ${image.slot} id ${image.imageId} drawfunc ${image.drawfunc} ` +
+        `iscript ${image.script}/${image.animation}/${image.pos} wait ${image.wait} ` +
+        `parent ${image.parent}`,
+    )
+  }
+  return lines
+}
+
+// Groups a position's bullets by bullet_hash, in list order within each hash.
+function groupByHash(bullets) {
+  const groups = new Map()
+  for (const b of bullets) {
+    if (!groups.has(b.bullet_hash)) groups.set(b.bullet_hash, [])
+    groups.get(b.bullet_hash).push(b)
+  }
+  return groups
+}
+
+// The image fields two in-sync clients agree on (slot indexes and flags are local).
+function imageKey(image) {
+  return (
+    `${image.pool} id ${image.imageId} drawfunc ${image.drawfunc} ` +
+    `iscript ${image.script}/${image.animation}/${image.pos} wait ${image.wait} ` +
+    `parent ${image.parent === 'own' ? 'own' : 'foreign'}`
+  )
+}
+
+function spriteDifferences(a, b) {
+  const out = []
+  if (a.image_count !== b.image_count) {
+    out.push(`image_count ${a.image_count} vs ${b.image_count}`)
+  }
+  const images = Math.max(a.imageList.length, b.imageList.length)
+  for (let i = 0; i < images; i++) {
+    const x = a.imageList[i] && imageKey(a.imageList[i])
+    const y = b.imageList[i] && imageKey(b.imageList[i])
+    if (x !== y) out.push(`image ${i}: ${x ?? 'none'} vs ${y ?? 'none'}`)
+  }
+  return out
+}
+
+function bulletAnomalies(bullets) {
+  const out = []
+  for (const b of bullets) {
+    const found = []
+    if (!b.sprite.startsWith('sim:')) found.push(`sprite ${b.sprite}`)
+    if (Number.parseInt(b.sprite_flags, 16) & 0xf) found.push(`selection bits ${b.sprite_flags}`)
+    if (Number(b.sprite_flash_timer) !== 0) found.push(`flash timer ${b.sprite_flash_timer}`)
+    if (Number(b.image_count) > 4) found.push(`${b.image_count} images (4 listed)`)
+    for (const image of b.imageList) {
+      if (image.pool !== 'sim') found.push(`image ${image.slot} in pool ${image.pool}`)
+      if (image.parent !== 'own') found.push(`image ${image.slot} parent ${image.parent}`)
+    }
+    if (found.length) out.push(`  ${bulletSummary(b)}: ${found.join('; ')}`)
+  }
+  return out
+}
+
+function compareBulletPositions(live, plain) {
+  const liveGroups = groupByHash(live.bullets)
+  const plainGroups = groupByHash(plain.bullets)
+  const lines = []
+  const only = (side, b) => {
+    lines.push(`  only in ${side}: ${bulletSummary(b)}`)
+    lines.push(...spriteLines(b, '    '))
+  }
+  for (const [hash, group] of liveGroups) {
+    const other = plainGroups.get(hash) ?? []
+    group.slice(other.length).forEach(b => only('live', b))
+    group.slice(0, other.length).forEach((b, i) => {
+      const diffs = spriteDifferences(b, other[i])
+      if (diffs.length) {
+        lines.push(`  bullet ${b.index} (live) / ${other[i].index} (plain) sprite differs:`)
+        diffs.forEach(d => lines.push(`    ${d}`))
+      }
+    })
+  }
+  for (const [hash, group] of plainGroups) {
+    const other = liveGroups.get(hash) ?? []
+    group.slice(other.length).forEach(b => only('plain', b))
+  }
+  return lines
+}
+
+function compareBulletTables(liveFile, plainFile) {
+  const live = readBulletTable(liveFile)
+  if (live.length === 0) {
+    console.log(`${liveFile}: no positions`)
+    process.exit(1)
+  }
+  const plainByFrame = plainFile
+    ? new Map(readBulletTable(plainFile).map(position => [position.frame, position]))
+    : undefined
+  let matched = 0
+  let differing = 0
+  let anomalous = 0
+  const missing = []
+  for (const position of live) {
+    const name = `position ${position.position} (frame ${position.frame})`
+    const anomalies = bulletAnomalies(position.bullets)
+    if (anomalies.length) anomalous++
+    const plain = plainByFrame?.get(position.frame)
+    let details = []
+    if (plainByFrame && !plain) {
+      missing.push(position.frame)
+    } else if (plain) {
+      matched++
+      const agree = position.hash === plain.hash
+      console.log(
+        `${name}: bullets ${position.count}/${position.hash} live, ` +
+          `${plain.count}/${plain.hash} plain (position ${plain.position}): ` +
+          (agree ? 'agree' : 'DIFFER'),
+      )
+      details = compareBulletPositions(position, plain)
+      if (details.length || !agree) differing++
+      if (!agree && details.length === 0) {
+        details = ['  no bullet or sprite difference found; the bullets differ in list order']
+      }
+    } else {
+      console.log(`${name}: bullets ${position.count}/${position.hash}`)
+    }
+    if (details.length) {
+      console.log(`  differences at ${name}:`)
+      details.forEach(line => console.log(line))
+    }
+    if (anomalies.length) {
+      console.log(`  anomalies at ${name}:`)
+      anomalies.forEach(line => console.log(line))
+    }
+  }
+  if (plainByFrame) {
+    if (missing.length) {
+      console.log(`live frames with no plain table frame: ${missing.join(', ')}`)
+    }
+    if (matched === 0) {
+      console.log('No live frame is in the plain table')
+      process.exit(1)
+    }
+  }
+  console.log(
+    `${live.length} live positions` +
+      (plainByFrame ? `, ${matched} compared, ${differing} differing` : '') +
+      `, ${anomalous} with anomalies` +
+      (differing === 0 && anomalous === 0 ? ': nothing differs and no anomalies' : ''),
+  )
+  process.exit(differing || anomalous ? 1 : 0)
+}
+
 const args = process.argv.slice(2)
 if (args[0] === '--units') {
   if (args.length !== 3) usage()
   compareUnitTables(args[1], args[2])
+} else if (args[0] === '--bullets') {
+  if (args.length !== 2 && args.length !== 3) usage()
+  compareBulletTables(args[1], args[2])
 } else {
   const options = new Map()
   const files = []
