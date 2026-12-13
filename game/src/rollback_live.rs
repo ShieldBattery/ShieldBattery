@@ -711,7 +711,10 @@ pub unsafe fn run_game_logic_step(
             if hash_reports::is_report_position(step.frame) {
                 let mut units = hash_reports::unit_buffer();
                 if let Some(probe) = bw.rollback_sync_probe(Some(&mut units)) {
-                    hash_reports::record(step.frame, probe, units);
+                    let mut bullets = hash_reports::bullet_buffer();
+                    crate::rollback::bullet_evidence::collect(bw, &mut bullets);
+                    debug_assert_eq!(bullets.len(), probe.hash.bullet_count as usize);
+                    hash_reports::record(step.frame, probe, units, bullets);
                 }
             }
             ret

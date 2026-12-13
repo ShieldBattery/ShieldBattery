@@ -73,6 +73,12 @@ pub(super) fn is_private_sprite_index(index: usize) -> bool {
     (SPRITE_TAIL_START + 1..SPRITE_POOL_CAPACITY).contains(&index)
 }
 
+/// Whether `index` is an image pool index in the private tail, past every index a shared record
+/// can have.
+pub(super) fn is_private_image_index(index: usize) -> bool {
+    (IMAGE_TAIL_START + 1..IMAGE_POOL_CAPACITY).contains(&index)
+}
+
 /// What the reserved first record of a private tail holds: the private free list's ends.
 #[repr(C)]
 struct ListHeads<T> {
@@ -231,6 +237,18 @@ impl ClientSpritePool {
             game_logged: AtomicBool::new(false),
             #[cfg(debug_assertions)]
             high_water: (AtomicUsize::new(0), AtomicUsize::new(0)),
+        }
+    }
+
+    /// The sprite and image pool vectors, each `None` where the analysis did not find it.
+    pub(super) unsafe fn pool_vectors(
+        &self,
+    ) -> (Option<*mut scr::BwVector>, Option<*mut scr::BwVector>) {
+        unsafe {
+            (
+                self.analysis.sprites.as_ref().map(|x| x.resolve()),
+                self.analysis.images.as_ref().map(|x| x.resolve()),
+            )
         }
     }
 

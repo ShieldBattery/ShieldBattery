@@ -1,11 +1,17 @@
 //! What a client keeps of its own simulation so that its log alone can show whether, when and
 //! where it stopped agreeing with its peers: the component hashes of its newest confirmed report
 //! positions, logged when the relay evicts it for a desync (and at debug level when a game ends
-//! normally, for comparison), and a table of every unit at the newest confirmed report position,
+//! normally, for comparison), a table of every unit at the newest confirmed report position, and
+//! a table of every bullet, with its sprite and images, at each of the newest few. Both tables are
 //! written next to the game log on an eviction.
 //!
-//! Both describe confirmed state only, which every client reaches and plain replay playback
-//! reproduces frame for frame, so either can be diffed against a replay of the game.
+//! All of it describes confirmed state only, which every client reaches and plain replay playback
+//! reproduces frame for frame, so any of it can be diffed against a replay of the game.
+//!
+//! The relay evicts for a position a few positions back by the time the client hears of it, and a
+//! simulation can disagree at one position and agree again at the next. The hashes are too small
+//! to say what differed and the newest position's units no longer show it, so the bullets are kept
+//! for several positions.
 
 use std::collections::VecDeque;
 use std::fmt::{self, Write as _};
@@ -13,6 +19,7 @@ use std::path::{Path, PathBuf};
 
 use parking_lot::Mutex;
 
+use crate::rollback::bullet_evidence::{self, BulletEvidence};
 use crate::rollback::state_hash::{StateHash, UnitRecord};
 
 /// The sync probe is logged at frames, or in a game that rolls back at report positions, that
@@ -22,14 +29,22 @@ const SYNC_PROBE_INTERVAL: u32 = 240;
 /// How many of the newest confirmed report positions the evidence keeps.
 const CONFIRMED_KEPT: usize = 64;
 
-/// The unit tables kept in the logs directory, newest first; older ones are deleted when a new
-/// one is written.
-const UNIT_TABLES_KEPT: usize = 3;
+/// How many of the newest confirmed report positions the evidence keeps the bullets of.
+const BULLET_POSITIONS_KEPT: usize = 16;
+
+/// The tables of each kind kept in the logs directory, newest first; older ones are deleted when
+/// a new one is written.
+const TABLES_KEPT: usize = 3;
 
 /// A unit table stops taking rows once it is this large, and says so on its last line.
 const MAX_UNIT_TABLE_BYTES: usize = 512 * 1024;
 
+/// A bullet table leaves out its oldest positions to stay under this size.
+const MAX_BULLET_TABLE_BYTES: usize = 512 * 1024;
+
 const UNIT_TABLE_PREFIX: &str = "desync-units-";
+
+const BULLET_TABLE_PREFIX: &str = "desync-bullets-";
 
 const UNIT_TABLE_COLUMNS: &str = "index,unit_id,player,minor_unique_index,exact_x,exact_y,\
     hitpoints,shields,energy,current_speed,order,order_state,order_timer,order_target_x,\
@@ -75,11 +90,19 @@ struct UnitTable {
     units: Vec<UnitRecord>,
 }
 
+struct BulletTable {
+    position: u32,
+    hash: StateHash,
+    bullets: Vec<BulletEvidence>,
+}
+
 struct Evidence {
     /// The newest confirmed report positions, oldest first.
     confirmed: VecDeque<ConfirmedReport>,
     /// The units at the newest confirmed report position.
     table: Option<UnitTable>,
+    /// The bullets at the newest confirmed report positions, oldest first.
+    bullet_tables: VecDeque<BulletTable>,
     /// Whether an eviction has logged the evidence already.
     eviction_logged: bool,
 }
@@ -87,17 +110,19 @@ struct Evidence {
 static EVIDENCE: Mutex<Evidence> = Mutex::new(Evidence {
     confirmed: VecDeque::new(),
     table: None,
+    bullet_tables: VecDeque::new(),
     eviction_logged: false,
 });
 
-/// Takes in the confirmed report position `position`: the probe its step read and the units its
-/// state hash covered. Logs the probe when the position is a probe point. Returns the unit buffer
-/// of the table this one replaces, for reuse.
+/// Takes in the confirmed report position `position`: the probe its step read and the units and
+/// bullets its state hash covered. Logs the probe when the position is a probe point. Returns the
+/// unit buffer and the bullet buffer of the tables these replace, for reuse.
 pub(super) fn confirm(
     position: u32,
     probe: &SyncProbe,
     units: Vec<UnitRecord>,
-) -> Option<Vec<UnitRecord>> {
+    bullets: Vec<BulletEvidence>,
+) -> (Option<Vec<UnitRecord>>, Option<Vec<BulletEvidence>>) {
     if is_sync_probe_point(position) {
         debug!("Sync probe: {probe} position {position}");
     }
@@ -109,24 +134,38 @@ pub(super) fn confirm(
         position,
         hash: probe.hash,
     });
-    let replaced = evidence.table.replace(UnitTable {
+    let replaced_units = evidence.table.replace(UnitTable {
         position,
         hash: probe.hash,
         units,
     });
-    replaced.map(|table| table.units)
+    let replaced_bullets = match evidence.bullet_tables.len() == BULLET_POSITIONS_KEPT {
+        true => evidence.bullet_tables.pop_front(),
+        false => None,
+    };
+    evidence.bullet_tables.push_back(BulletTable {
+        position,
+        hash: probe.hash,
+        bullets,
+    });
+    (
+        replaced_units.map(|table| table.units),
+        replaced_bullets.map(|table| table.bullets),
+    )
 }
 
 pub(super) fn reset() {
     let mut evidence = EVIDENCE.lock();
     evidence.confirmed.clear();
     evidence.table = None;
+    evidence.bullet_tables.clear();
     evidence.eviction_logged = false;
 }
 
-/// Logs the evidence and writes the unit table, for a client the relay evicted for a desync.
+/// Logs the evidence and writes the unit table and the bullet table, for a client the relay
+/// evicted for a desync.
 pub(crate) fn on_desync_eviction() {
-    let (block, table) = {
+    let (block, table, bullet_table) = {
         let mut evidence = EVIDENCE.lock();
         evidence.eviction_logged = true;
         let table = evidence.table.as_ref().map(|table| {
@@ -140,15 +179,28 @@ pub(crate) fn on_desync_eviction() {
                 &table.units,
             )
         });
-        (evidence_block(&evidence.confirmed), table)
+        let bullet_table = (!evidence.bullet_tables.is_empty()).then(|| {
+            bullet_table_text(
+                &format!(
+                    "# Bullets at the last confirmed report positions of game {}, oldest first",
+                    crate::parse_args().game_id,
+                ),
+                evidence
+                    .bullet_tables
+                    .iter()
+                    .map(|table| (table.position, &table.hash, table.bullets.as_slice())),
+            )
+        });
+        (evidence_block(&evidence.confirmed), table, bullet_table)
     };
     warn!("Evicted for a desync. {block}");
+    let game_id = &crate::parse_args().game_id;
     match table {
-        Some(table) => {
-            let name = format!("{UNIT_TABLE_PREFIX}{}.csv", crate::parse_args().game_id);
-            write_unit_table(&name, &table);
-        }
+        Some(table) => write_table(UNIT_TABLE_PREFIX, &format!("{game_id}.csv"), &table),
         None => warn!("No confirmed report position has a unit table to write"),
+    }
+    if let Some(table) = bullet_table {
+        write_table(BULLET_TABLE_PREFIX, &format!("{game_id}.csv"), &table);
     }
 }
 
@@ -232,23 +284,71 @@ fn unit_table_text(header: &str, units: &[UnitRecord]) -> String {
     text
 }
 
+/// The bullets of several positions as CSV under `header`, one row per bullet in list order, each
+/// position under a `#` line of its own with its frame and state hash. `positions` come oldest
+/// first; the oldest are left out as needed to stay under [`MAX_BULLET_TABLE_BYTES`].
+fn bullet_table_text<'a>(
+    header: &str,
+    positions: impl DoubleEndedIterator<Item = (u32, &'a StateHash, &'a [BulletEvidence])>,
+) -> String {
+    let mut sections = Vec::new();
+    let mut size = 0;
+    let mut left_out = 0;
+    for (position, hash, bullets) in positions.rev() {
+        if left_out != 0 {
+            left_out += 1;
+            continue;
+        }
+        let mut section = String::with_capacity(bullets.len() * 200 + 256);
+        let _ = writeln!(
+            section,
+            "# Position {position} frame {}: {hash}",
+            hash.frame
+        );
+        bullet_evidence::write_rows(&mut section, position, hash.frame, bullets);
+        // The newest position is always written, however large.
+        if !sections.is_empty() && size + section.len() > MAX_BULLET_TABLE_BYTES {
+            left_out += 1;
+            continue;
+        }
+        size += section.len();
+        sections.push(section);
+    }
+    let mut text = String::with_capacity(size + 512);
+    let _ = writeln!(text, "{header}");
+    if left_out != 0 {
+        let _ = writeln!(
+            text,
+            "# Left out the {left_out} oldest positions to keep this small"
+        );
+    }
+    let _ = writeln!(text, "{}", bullet_evidence::TABLE_COLUMNS);
+    for section in sections.iter().rev() {
+        text.push_str(section);
+    }
+    text
+}
+
 fn logs_dir() -> PathBuf {
     crate::parse_args().user_data_path.join("logs")
 }
 
-/// Writes a unit table named `name` into the logs directory, then deletes all but the newest
-/// [`UNIT_TABLES_KEPT`] tables there.
-fn write_unit_table(name: &str, text: &str) {
+/// Writes a table named `prefix` followed by `name` into the logs directory, then deletes all but
+/// the newest [`TABLES_KEPT`] tables with that prefix there.
+fn write_table(prefix: &str, name: &str, text: &str) {
     let dir = logs_dir();
-    let path = dir.join(name);
+    let path = dir.join(format!("{prefix}{name}"));
     match std::fs::write(&path, text) {
-        Ok(()) => info!("Wrote the unit table to {}", path.display()),
-        Err(e) => error!("Couldn't write the unit table to {}: {e}", path.display()),
+        Ok(()) => info!("Wrote the desync evidence table {}", path.display()),
+        Err(e) => error!(
+            "Couldn't write the desync evidence table {}: {e}",
+            path.display()
+        ),
     }
-    delete_old_unit_tables(&dir);
+    delete_old_tables(&dir, prefix);
 }
 
-fn delete_old_unit_tables(dir: &Path) {
+fn delete_old_tables(dir: &Path, prefix: &str) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -257,14 +357,17 @@ fn delete_old_unit_tables(dir: &Path) {
         .filter(|entry| {
             let name = entry.file_name();
             let name = name.to_string_lossy();
-            name.starts_with(UNIT_TABLE_PREFIX) && name.ends_with(".csv")
+            name.starts_with(prefix) && name.ends_with(".csv")
         })
         .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
         .collect();
     tables.sort_by_key(|&(modified, _)| std::cmp::Reverse(modified));
-    for (_, path) in tables.into_iter().skip(UNIT_TABLES_KEPT) {
+    for (_, path) in tables.into_iter().skip(TABLES_KEPT) {
         if let Err(e) = std::fs::remove_file(&path) {
-            warn!("Couldn't delete the old unit table {}: {e}", path.display());
+            warn!(
+                "Couldn't delete the old desync evidence table {}: {e}",
+                path.display()
+            );
         }
     }
 }
@@ -305,8 +408,58 @@ pub(crate) unsafe fn write_requested_unit_table(bw: &crate::bw_scr::BwScr, frame
         ),
         &units,
     );
-    write_unit_table(
-        &format!("{UNIT_TABLE_PREFIX}{game_id}-frame-{frame}.csv"),
+    write_table(
+        UNIT_TABLE_PREFIX,
+        &format!("{game_id}-frame-{frame}.csv"),
+        &text,
+    );
+}
+
+/// Environment variable that makes plain playback write the bullet table of a range of frames, in
+/// the format an eviction writes it, so the two can be compared position by position:
+/// `SB_DESYNC_BULLETS_FRAMES=<first>-<last>`.
+#[cfg(debug_assertions)]
+const BULLETS_FRAMES_ENV_VAR: &str = "SB_DESYNC_BULLETS_FRAMES";
+
+/// Adds frame `frame` to the bullet table [`BULLETS_FRAMES_ENV_VAR`] asks for, if it is one of the
+/// frames asked for, and writes the table as it stands, so a replay that ends inside the range
+/// still leaves the frames it reached. Called with the state at the start of each logic step.
+#[cfg(debug_assertions)]
+pub(crate) unsafe fn write_requested_bullet_tables(bw: &crate::bw_scr::BwScr, frame: u32) {
+    use std::sync::OnceLock;
+    static REQUESTED: OnceLock<Option<(u32, u32)>> = OnceLock::new();
+    static FRAMES: Mutex<Vec<(u32, StateHash, Vec<BulletEvidence>)>> = Mutex::new(Vec::new());
+    let requested = REQUESTED.get_or_init(|| {
+        let spec = std::env::var(BULLETS_FRAMES_ENV_VAR).ok()?;
+        let range = spec
+            .split_once('-')
+            .and_then(|(first, last)| Some((first.parse().ok()?, last.parse().ok()?)));
+        if range.is_none() {
+            error!("{BULLETS_FRAMES_ENV_VAR}={spec:?} is not <first>-<last>; ignoring it");
+        }
+        range
+    });
+    let Some((first, last)) = *requested else {
+        return;
+    };
+    let mut frames = FRAMES.lock();
+    if frame < first || frame > last || frames.iter().any(|x| x.0 == frame) {
+        return;
+    }
+    let Some(probe) = (unsafe { bw.rollback_sync_probe(None) }) else {
+        return;
+    };
+    let mut bullets = Vec::new();
+    unsafe { bullet_evidence::collect(bw, &mut bullets) };
+    frames.push((frame, probe.hash, bullets));
+    let game_id = &crate::parse_args().game_id;
+    let text = bullet_table_text(
+        &format!("# Bullets at frames {first} to {last} of game {game_id}, oldest first"),
+        frames.iter().map(|x| (x.0, &x.1, x.2.as_slice())),
+    );
+    write_table(
+        BULLET_TABLE_PREFIX,
+        &format!("{game_id}-frames-{first}-{last}.csv"),
         &text,
     );
 }
@@ -327,6 +480,45 @@ mod tests {
             bullet_count: 0,
             bullets: 5,
         }
+    }
+
+    #[test]
+    fn the_bullet_table_lists_positions_oldest_first_and_leaves_out_the_oldest_when_large() {
+        let (old, new) = (hash(8, 1), hash(16, 2));
+        let few = vec![BulletEvidence::default(); 2];
+        let text = bullet_table_text(
+            "# Header",
+            [(8, &old, few.as_slice()), (16, &new, few.as_slice())].into_iter(),
+        );
+        let lines = text.lines().collect::<Vec<_>>();
+        assert_eq!(lines[0], "# Header");
+        assert_eq!(lines[1], bullet_evidence::TABLE_COLUMNS);
+        assert_eq!(lines[2], format!("# Position 8 frame 8: {old}"));
+        assert!(lines[3].starts_with("8,8,0,") && lines[4].starts_with("8,8,1,"));
+        assert_eq!(lines[5], format!("# Position 16 frame 16: {new}"));
+        assert!(lines[6].starts_with("16,16,0,") && lines[7].starts_with("16,16,1,"));
+        assert_eq!(lines.len(), 8);
+
+        // Each of these positions alone is over half the limit: only the newest fits, and it
+        // would be written even if it were over the limit by itself.
+        let many = vec![BulletEvidence::default(); MAX_BULLET_TABLE_BYTES / 100];
+        let text = bullet_table_text(
+            "# Header",
+            [
+                (8, &old, many.as_slice()),
+                (16, &new, many.as_slice()),
+                (24, &new, many.as_slice()),
+            ]
+            .into_iter(),
+        );
+        let lines = text.lines().collect::<Vec<_>>();
+        assert_eq!(
+            lines[1],
+            "# Left out the 2 oldest positions to keep this small"
+        );
+        assert_eq!(lines[2], bullet_evidence::TABLE_COLUMNS);
+        assert!(lines[3].starts_with("# Position 24 "));
+        assert_eq!(lines.len(), 4 + many.len());
     }
 
     #[test]

@@ -102,6 +102,7 @@ pub(crate) mod sent_group_changes;
 mod shader_replaces;
 mod skin_map;
 mod sound;
+pub(crate) mod sprite_image_pools;
 mod sprite_unit_map;
 mod stat_txt;
 mod terrain_color;
@@ -7016,6 +7017,8 @@ unsafe fn step_game_logic_hook(
             }
             #[cfg(debug_assertions)]
             crate::rollback::desync_evidence::write_requested_unit_table(bw, frame);
+            #[cfg(debug_assertions)]
+            crate::rollback::desync_evidence::write_requested_bullet_tables(bw, frame);
         }
     }
     #[cfg(debug_assertions)]

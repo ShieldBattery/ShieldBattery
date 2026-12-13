@@ -86,6 +86,20 @@ impl SelectionState {
         }
     }
 
+    /// The static selection circle and health bar pools, each with how many images it holds;
+    /// null and empty where analysis did not find them.
+    pub(super) unsafe fn visual_image_pools(&self) -> [(*mut bw::Image, usize); 2] {
+        unsafe {
+            match &self.selection_visual_pools {
+                Some(pools) => [
+                    (pools.circles.resolve(), SELECTION_CIRCLE_POOL_LEN),
+                    (pools.hp_bars.resolve(), HP_BAR_POOL_LEN),
+                ],
+                None => [(null_mut(), 0); 2],
+            }
+        }
+    }
+
     unsafe fn rebuild_visuals(&self) {
         unsafe {
             if let Some(visuals) = &self.selection_visuals {
@@ -304,6 +318,16 @@ impl PlacementOverlayPools {
                 Value::new(ctx, last_free_rect),
             ],
         })
+    }
+
+    /// Each pool's images with how many it holds, placement images before their footprints.
+    pub(super) unsafe fn image_pools(&self) -> [(*mut bw::Image, usize); 2] {
+        unsafe {
+            [
+                (self.images.resolve(), PLACEMENT_POOL_LEN),
+                (self.rects.resolve(), PLACEMENT_POOL_LEN),
+            ]
+        }
     }
 
     /// Each pool's images with the first and last entries of its free list, placement images

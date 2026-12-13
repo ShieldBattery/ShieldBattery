@@ -12,7 +12,7 @@ use crate::bw_scr::BwScr;
 
 /// Upper bound on the entries one object list is walked for, against a list whose links have
 /// been overwritten.
-const MAX_LIST_ENTRIES: usize = 0x10000;
+pub(super) const MAX_LIST_ENTRIES: usize = 0x10000;
 
 /// The synced simulation state hashed one part at a time, equal on two clients exactly when their
 /// simulations agree on what it covers: the economy, supply and research of every player, the RNG,
@@ -144,6 +144,62 @@ impl FlingyRecord {
         hasher.write_u8(self.facing_direction);
         hasher.write_u8(self.movement_direction);
         self.move_target.hash_into(hasher);
+    }
+}
+
+/// Everything the state hash covers of one bullet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct BulletRecord {
+    pub flingy: FlingyRecord,
+    pub player: u8,
+    pub state: u8,
+    pub order_timer: u8,
+    pub weapon_id: u8,
+    pub death_timer: u8,
+    pub flags: u8,
+    pub bounces_remaining: u8,
+    pub target: TargetRecord,
+    /// The unit that fired it, identified by [`unit_identity`].
+    pub parent: u32,
+}
+
+impl BulletRecord {
+    pub(super) unsafe fn read(bullet: &bw::Bullet) -> BulletRecord {
+        unsafe {
+            BulletRecord {
+                flingy: FlingyRecord::read(&bullet.flingy),
+                player: bullet.player,
+                state: bullet.state,
+                order_timer: bullet.order_timer,
+                weapon_id: bullet.weapon_id,
+                death_timer: bullet.death_timer,
+                flags: bullet.flags,
+                bounces_remaining: bullet.bounces_remaining,
+                target: TargetRecord::read(&bullet.target),
+                parent: unit_identity(bullet.parent),
+            }
+        }
+    }
+
+    fn hash_into(&self, hasher: &mut impl Hasher) {
+        self.flingy.hash_into(hasher);
+        hasher.write_u8(self.player);
+        hasher.write_u8(self.state);
+        hasher.write_u8(self.order_timer);
+        hasher.write_u8(self.weapon_id);
+        hasher.write_u8(self.death_timer);
+        hasher.write_u8(self.flags);
+        hasher.write_u8(self.bounces_remaining);
+        self.target.hash_into(hasher);
+        hasher.write_u32(self.parent);
+    }
+
+    /// What this bullet alone hashes to, so one bullet's difference between two runs shows up
+    /// without comparing every field.
+    pub fn hash(&self) -> u64 {
+        let mut hasher = FxHasher64::default();
+        self.hash_into(&mut hasher);
+        hasher.finish()
     }
 }
 
@@ -329,16 +385,7 @@ unsafe fn hash_state(
         let mut bullet_count = 0;
         while !bullet.is_null() && bullet_count < MAX_LIST_ENTRIES {
             let b = &*bullet;
-            FlingyRecord::read(&b.flingy).hash_into(&mut hasher);
-            hasher.write_u8(b.player);
-            hasher.write_u8(b.state);
-            hasher.write_u8(b.order_timer);
-            hasher.write_u8(b.weapon_id);
-            hasher.write_u8(b.death_timer);
-            hasher.write_u8(b.flags);
-            hasher.write_u8(b.bounces_remaining);
-            TargetRecord::read(&b.target).hash_into(&mut hasher);
-            hasher.write_u32(unit_identity(b.parent));
+            BulletRecord::read(b).hash_into(&mut hasher);
             bullet = b.flingy.next as *const bw::Bullet;
             bullet_count += 1;
         }
