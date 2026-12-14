@@ -1,9 +1,11 @@
+import type { TFunction } from 'i18next'
 import { ReadonlyDeep } from 'type-fest'
 import { GameConfig, GameSource } from '../../common/games/configuration'
 import { GameType, isTeamType } from '../../common/games/game-type'
 import { GameRecordJson } from '../../common/games/games'
 import { getTeamsFromConfig } from '../../common/games/matchups'
 import { ReconciledPlayerResult, ReconciledResult } from '../../common/games/results'
+import { getTeamNames, MapInfoJson } from '../../common/maps'
 import {
   MatchmakingDivision,
   NUM_PLACEMENT_MATCHES,
@@ -167,4 +169,27 @@ export function getRosterTeams(
       }
     }),
   )
+}
+
+/** Returns the names of a game's teams, as its type and map name them. */
+export function getRosterTeamNames(
+  game: ReadonlyDeep<GameRecordJson>,
+  map: ReadonlyDeep<MapInfoJson> | undefined,
+  t: TFunction,
+): string[] {
+  const numberedName = (i: number) =>
+    t('game.teamName.number', { defaultValue: 'Team {{teamNumber}}', teamNumber: i + 1 })
+  if (game.config.gameSource === GameSource.Matchmaking || !map) {
+    return game.config.teams.map((_, i) => numberedName(i))
+  }
+
+  const names = getTeamNames(
+    {
+      gameType: game.config.gameType,
+      gameSubType: game.config.gameSubType,
+      umsForces: map.mapData.umsForces,
+    },
+    t,
+  )
+  return game.config.teams.map((_, i) => names[i] ?? numberedName(i))
 }
