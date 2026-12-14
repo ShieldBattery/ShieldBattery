@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::app_messages::{GameEndCause, RawGameResultsReport};
+use crate::app_messages::{GameEndCause, GameResultsMessage, RawGameResultsReport};
 use crate::bw::BwGameType;
 use crate::bw::players::{
     AllianceState, AssignedRace, FinalNetworkStatus, PlayerLoseType, PlayerResult, PlayerStats,
@@ -111,6 +111,7 @@ fn results_1v1_opponent_leaves() {
             local_player_lose_type: None,
             time: Duration::from_millis(27270),
             replay_path: None,
+            player_colors: None,
         },
         &[local, opponent],
         &local_user,
@@ -201,6 +202,7 @@ fn results_1v1_self_leaves() {
             local_player_lose_type: None,
             time: Duration::from_millis(27270),
             replay_path: None,
+            player_colors: None,
         },
         &[local, opponent],
         &local_user,
@@ -293,6 +295,7 @@ fn results_1v1_self_all_buildings_killed() {
             local_player_lose_type: None,
             time: Duration::from_millis(27270),
             replay_path: None,
+            player_colors: None,
         },
         &[local, opponent],
         &local_user,
@@ -389,6 +392,7 @@ fn results_1v1_opponent_dropped() {
             local_player_lose_type: Some(PlayerLoseType::TargetedDisconnect),
             time: Duration::from_millis(27270),
             replay_path: None,
+            player_colors: None,
         },
         &[local, opponent],
         &local_user,
@@ -521,6 +525,7 @@ fn results_2v2_victory_ally_left() {
             local_player_lose_type: None,
             time: Duration::from_millis(27270),
             replay_path: None,
+            player_colors: None,
         },
         &[local, ally, opponent1, opponent2],
         &local_user,
@@ -667,6 +672,7 @@ fn results_2v2_left_with_ally_still_playing() {
             local_player_lose_type: None,
             time: Duration::from_millis(27270),
             replay_path: None,
+            player_colors: None,
         },
         &[local, ally, opponent1, opponent2],
         &local_user,
@@ -814,6 +820,7 @@ fn results_2v2_left_while_eliminated_opponent_watches() {
             local_player_lose_type: None,
             time: Duration::from_millis(27270),
             replay_path: None,
+            player_colors: None,
         },
         &[eliminated, eliminated_ally, local, ally],
         &local_user,
@@ -964,6 +971,7 @@ fn results_2v2_loss() {
             local_player_lose_type: None,
             time: Duration::from_millis(27270),
             replay_path: None,
+            player_colors: None,
         },
         &[local, ally, opponent1, opponent2],
         &local_user,
@@ -1109,6 +1117,7 @@ fn results_2v2_nonsymmetric_allies() {
             local_player_lose_type: None,
             time: Duration::from_millis(27270),
             replay_path: None,
+            player_colors: None,
         },
         &[local, ally, opponent1, opponent2],
         &local_user,
@@ -1267,6 +1276,7 @@ fn results_2v2_self_disconnect() {
             local_player_lose_type: Some(PlayerLoseType::MassDisconnect),
             time: Duration::from_millis(27270),
             replay_path: None,
+            player_colors: None,
         },
         &[local, ally, opponent1, opponent2],
         &local_user,
@@ -1424,6 +1434,7 @@ fn results_2v2_with_dropped_player() {
             local_player_lose_type: None,
             time: Duration::from_millis(27270),
             replay_path: None,
+            player_colors: None,
         },
         &[local, ally, opponent1, opponent2],
         &local_user,
@@ -1554,6 +1565,7 @@ fn results_ums_game() {
             local_player_lose_type: None,
             time: Duration::from_millis(27270),
             replay_path: None,
+            player_colors: None,
         },
         &[local, opponent, third],
         &local_user,
@@ -1710,6 +1722,7 @@ fn results_with_allied_computers() {
             local_player_lose_type: None,
             time: Duration::from_millis(27270),
             replay_path: None,
+            player_colors: None,
         },
         &[local, opponent1, opponent2],
         &local_user,
@@ -1812,6 +1825,7 @@ fn results_with_unallied_computers() {
             local_player_lose_type: None,
             time: Duration::from_millis(27270),
             replay_path: None,
+            player_colors: None,
         },
         &[local],
         &local_user,
@@ -2043,6 +2057,7 @@ fn every_player_keeps_their_stats() {
         local_player_lose_type: None,
         time: Duration::from_millis(60_000),
         replay_path: None,
+        player_colors: None,
     };
 
     let raw = build_raw_players(&game_results, std::slice::from_ref(&local));
@@ -2066,4 +2081,109 @@ fn every_player_keeps_their_stats() {
             }
         )])
     );
+}
+
+#[test]
+fn player_colors_map_slot_colors_to_players() {
+    let local_user = SbUser {
+        id: 1.into(),
+        name: "local".to_string(),
+        avatar_url: None,
+    };
+    let joined = [
+        JoinedPlayer {
+            name: local_user.name.clone(),
+            storm_id: StormPlayerId(0),
+            player_id: Some(BwPlayerId(2)),
+            sb_user_id: local_user.id,
+        },
+        JoinedPlayer {
+            name: "opponent".to_string(),
+            storm_id: StormPlayerId(1),
+            player_id: Some(BwPlayerId(5)),
+            sb_user_id: 77.into(),
+        },
+        JoinedPlayer {
+            name: "observer".to_string(),
+            storm_id: StormPlayerId(2),
+            player_id: Some(BwPlayerId(0x80)),
+            sb_user_id: 88.into(),
+        },
+        JoinedPlayer {
+            name: "unplaced".to_string(),
+            storm_id: StormPlayerId(3),
+            player_id: None,
+            sb_user_id: 99.into(),
+        },
+    ];
+    let player = |victory_state| PlayerResult {
+        victory_state,
+        race: AssignedRace::Zerg,
+        alliances: [AllianceState::Unallied; 8],
+        stats: PlayerStats::default(),
+    };
+    let game_results = |player_colors| GameThreadResults {
+        game_type: BwGameType::melee(),
+        player_results: HashMap::from([
+            (BwPlayerId(2), player(VictoryState::Victory)),
+            (BwPlayerId(5), player(VictoryState::Defeat)),
+        ]),
+        network_results: make_standard_network_results(4),
+        local_player_lose_type: None,
+        time: Duration::from_millis(60_000),
+        replay_path: None,
+        player_colors,
+    };
+    let stalls = NetworkStallInfo {
+        count: 0,
+        min: 0,
+        max: 0,
+        median: 0,
+    };
+
+    let mut slot_colors = [[0.0, 0.0, 0.0, 1.0]; 8];
+    slot_colors[2] = [1.0, 0.0, 0.0, 1.0];
+    slot_colors[5] = [
+        0x2c as f32 / 255.0,
+        0xb4 as f32 / 255.0,
+        0x94 as f32 / 255.0,
+        1.0,
+    ];
+    let built = build(
+        game_results(Some(slot_colors)),
+        &joined,
+        &local_user,
+        stalls,
+    );
+    assert_eq!(
+        built.player_colors,
+        HashMap::from([
+            (local_user.id, "#ff0000".to_string()),
+            (77.into(), "#2cb494".to_string()),
+        ])
+    );
+    let message = GameResultsMessage {
+        time: built.time_ms,
+        results: &built.results,
+        network_stalls: &built.network_stalls,
+        player_colors: &built.player_colors,
+        temp_replay_path: None,
+    };
+    let json = serde_json::to_value(&message).unwrap();
+    assert_eq!(
+        json["playerColors"],
+        serde_json::json!({ "1": "#ff0000", "77": "#2cb494" })
+    );
+
+    let built = build(game_results(None), &joined, &local_user, stalls);
+    assert!(built.player_colors.is_empty());
+    let message = GameResultsMessage {
+        time: built.time_ms,
+        results: &built.results,
+        network_stalls: &built.network_stalls,
+        player_colors: &built.player_colors,
+        temp_replay_path: None,
+    };
+    let json = serde_json::to_value(&message).unwrap();
+    assert_eq!(json["playerColors"], serde_json::json!({}));
 }

@@ -36,6 +36,7 @@ import { GameFeedbackState, GivenGameFeedback } from '../../games/game-feedback'
 import { GameStat, getGameStatLabel } from '../../games/game-stats'
 import { StatBars, StatPlayerId } from '../../games/stat-bars'
 import { FightingSpirit } from '../../maps/devonly/maps-for-testing'
+import { CheckBox } from '../../material/check-box'
 import { push } from '../../navigation/routing'
 import { useAppDispatch } from '../../redux-hooks'
 import { labelMedium, TitleMedium } from '../../styles/typography'
@@ -48,6 +49,18 @@ import { getPostGameLengthMs, getPostGameOutcome, getPostGameStanding } from '..
 const BASE_URL = '/dev/matchmaking/post-game-screen'
 const GAME_ID = 'dev-post-game'
 const SELF = makeSbUserId(1)
+
+/** Realistic in-game player colours, by player index. */
+const PLAYER_COLORS = [
+  '#f40404',
+  '#0c48cc',
+  '#2cb494',
+  '#88409c',
+  '#f88c14',
+  '#703014',
+  '#cce0d0',
+  '#fcfc38',
+]
 
 const SEASON: MatchmakingSeasonJson = {
   id: makeSeasonId(1),
@@ -530,7 +543,7 @@ function toClientResult(result: ReconciledResult): GameClientResult {
 }
 
 /** Builds what the screen would know about `scenario`'s game, as the app does it. */
-function buildScenario(scenario: Scenario) {
+function buildScenario(scenario: Scenario, showColors: boolean) {
   const before = scenario.before
   const selfInPlacement = !!before && before.lifetimeGames < 5
   const players: PostGamePlayer[] = scenario.players.map((p, i) => ({
@@ -548,6 +561,12 @@ function buildScenario(scenario: Scenario) {
   const gameLengthMs = 14 * 60_000 + 32_000
 
   const localResults: Record<string, LocalGamePlayerResult> = {}
+  const playerColors: Record<string, string> = {}
+  if (showColors) {
+    scenario.players.forEach((_, i) => {
+      playerColors[String(makeSbUserId(i + 1))] = PLAYER_COLORS[i % PLAYER_COLORS.length]
+    })
+  }
   if (scenario.localOutcome) {
     scenario.players.forEach((p, i) => {
       const stats = toStats(scenario.localStats?.[i] ?? p.stats)
@@ -656,7 +675,12 @@ function buildScenario(scenario: Scenario) {
     players,
     preGameStanding: before ? { ...before, season: SEASON } : undefined,
     localResult: scenario.localOutcome
-      ? { gameId: GAME_ID, results: localResults, timeMs: gameLengthMs - 284_000 }
+      ? {
+          gameId: GAME_ID,
+          results: localResults,
+          timeMs: gameLengthMs - 284_000,
+          playerColors,
+        }
       : undefined,
     viewerStanding: change
       ? {
@@ -688,13 +712,13 @@ const ListRoot = styled.div`
   gap: 8px;
 `
 
-function ScenarioScreen({ scenario }: { scenario: Scenario }) {
+function ScenarioScreen({ scenario, showColors }: { scenario: Scenario; showColors: boolean }) {
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
   const portalElem = useExternalElement()
-  const [initial] = useState(() => buildScenario(scenario))
+  const [initial] = useState(() => buildScenario(scenario, showColors))
   const [later] = useState(() =>
-    scenario.later ? buildScenario({ ...scenario, ...scenario.later }) : undefined,
+    scenario.later ? buildScenario({ ...scenario, ...scenario.later }, showColors) : undefined,
   )
   const [hasChanged, setHasChanged] = useState(false)
   const { postGame, game, change, storedStats, mmrChanges } = hasChanged && later ? later : initial
@@ -890,17 +914,29 @@ function FreeForAllBarsDemo() {
 export function PostGameScreenTest() {
   const params = useParams<{ scenario?: string }>()
   const scenario = SCENARIOS.find(s => s.key === params.scenario)
+  const [showColors, setShowColors] = useState(true)
 
   return (
     <ListRoot>
       <TitleMedium>Post-game screen scenarios</TitleMedium>
+      <CheckBox
+        label='Game reports player colours'
+        checked={showColors}
+        onChange={() => setShowColors(!showColors)}
+      />
       {SCENARIOS.map(s => (
         <Link key={s.key} href={`${BASE_URL}/${s.key}`}>
           {s.label}
         </Link>
       ))}
       <Link href={`${BASE_URL}/${FFA_KEY}`}>Free-for-all stat bars (8 players)</Link>
-      {scenario ? <ScenarioScreen key={scenario.key} scenario={scenario} /> : null}
+      {scenario ? (
+        <ScenarioScreen
+          key={`${scenario.key}-${showColors}`}
+          scenario={scenario}
+          showColors={showColors}
+        />
+      ) : null}
       {params.scenario === FFA_KEY ? <FreeForAllBarsDemo /> : null}
     </ListRoot>
   )

@@ -87,6 +87,7 @@ const TEAM_POST_GAME: PostGameState = {
   localResult: {
     gameId: 'game',
     timeMs: 1000,
+    playerColors: {},
     results: {
       [SELF]: local(GameClientResult.Victory, 10),
       [TEAMMATE]: local(GameClientResult.Victory, 11),
@@ -414,6 +415,7 @@ describe('client/matchmaking/post-game-screen/PostGameScreen', () => {
       localResult: {
         gameId: 'game',
         timeMs: 1000,
+        playerColors: {},
         results: {
           [SELF]: local(GameClientResult.Victory, 10),
           [OPPONENT]: local(GameClientResult.Defeat, 20),
@@ -455,6 +457,7 @@ describe('client/matchmaking/post-game-screen/PostGameScreen', () => {
       localResult: {
         gameId: 'game',
         timeMs: 1000,
+        playerColors: {},
         results: {
           [SELF]: local(GameClientResult.Defeat, 10),
           [TEAMMATE]: local(GameClientResult.Playing, 11),
@@ -493,11 +496,65 @@ describe('client/matchmaking/post-game-screen/PostGameScreen', () => {
       localResult: {
         gameId: 'game',
         timeMs: 1000,
+        playerColors: {},
         results: { [SELF]: local(GameClientResult.Defeat, 10) },
       },
     }
     renderScreen({ postGame, outcome: 'defeat', stats: statsFor(postGame, 'defeat') })
     expect(screen.getByTestId('post-game-own-stats')).toBeTruthy()
     expect(screen.queryAllByRole('img', { name: /^Units produced/ })).toHaveLength(0)
+  })
+
+  describe('player colours', () => {
+    const COLORS = {
+      [SELF]: '#f40404',
+      [TEAMMATE]: '#0c48cc',
+      [OPPONENT]: '#2cb494',
+      [OPPONENT_2]: '#88409c',
+    }
+
+    function withColors(playerColors: Record<string, string>): PostGameState {
+      return { ...TEAM_POST_GAME, localResult: { ...TEAM_POST_GAME.localResult!, playerColors } }
+    }
+
+    function rowOf(name: string) {
+      return screen
+        .getAllByText(name)[0]
+        .closest<HTMLElement>('[data-testid="post-game-player-row"]')!
+    }
+
+    test("shows each player's colour at the start of their row", () => {
+      renderScreen({ postGame: withColors(COLORS) })
+      const expected: Array<[string, string]> = [
+        ['self', COLORS[SELF]],
+        ['teammate', COLORS[TEAMMATE]],
+        ['opponent', COLORS[OPPONENT]],
+        ['opponent 2', COLORS[OPPONENT_2]],
+      ]
+      expected.forEach(([name, color]) => {
+        const swatch = within(rowOf(name)).getByTestId('post-game-player-color')
+        expect(swatch.style.getPropertyValue('--sb-player-color')).toBe(color)
+        expect(swatch.getAttribute('aria-hidden')).toBe('true')
+        expect(rowOf(name).firstElementChild).toBe(swatch)
+      })
+      expect(screen.getAllByTestId('post-game-player-color')).toHaveLength(4)
+    })
+
+    test('shows no swatch for a player without a colour', () => {
+      renderScreen({ postGame: withColors({ [SELF]: COLORS[SELF] }) })
+      expect(within(rowOf('self')).getByTestId('post-game-player-color')).toBeTruthy()
+      expect(within(rowOf('opponent')).queryByTestId('post-game-player-color')).toBeNull()
+      expect(screen.getAllByTestId('post-game-player-color')).toHaveLength(1)
+    })
+
+    test('shows no swatches when the game reported no colours', () => {
+      renderScreen({ postGame: withColors({}) })
+      expect(screen.queryByTestId('post-game-player-color')).toBeNull()
+    })
+
+    test('shows no swatches without a local result', () => {
+      renderScreen({ postGame: { ...TEAM_POST_GAME, localResult: undefined } })
+      expect(screen.queryByTestId('post-game-player-color')).toBeNull()
+    })
   })
 })

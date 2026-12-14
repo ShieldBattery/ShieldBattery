@@ -21,6 +21,7 @@ pub(super) async fn send_game_result(
         time: results.time_ms,
         results: &results.results,
         network_stalls: &results.network_stalls,
+        player_colors: &results.player_colors,
         temp_replay_path: results.replay_path.as_ref().and_then(|p| p.to_str()),
     };
     let _ = app_socket::send_message(ws_send, "/game/result", &results_message).await;

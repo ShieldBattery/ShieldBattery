@@ -34,6 +34,20 @@ pub fn parse_hex_color(s: &str) -> Option<Color> {
     ])
 }
 
+/// Formats a [`Color`] as a lowercase `#rrggbb` string, the inverse of [`parse_hex_color`]. Each
+/// channel is clamped to `0.0..=1.0` and rounded to the nearest of 256 steps (NaN reads as 0); alpha
+/// is ignored.
+pub fn format_hex_color(color: Color) -> String {
+    // A float-to-int `as` cast maps NaN to 0.
+    let channel = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!(
+        "#{:02x}{:02x}{:02x}",
+        channel(color[0]),
+        channel(color[1]),
+        channel(color[2])
+    )
+}
+
 /// Controls whether team-vs-FFA semantics apply, chosen once per game.
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -719,6 +733,36 @@ mod tests {
         assert_eq!(parse_hex_color("#2CB4944"), None);
         assert_eq!(parse_hex_color("#GGGGGG"), None);
         assert_eq!(parse_hex_color(""), None);
+    }
+
+    #[test]
+    fn format_hex_color_inverts_parse_hex_color() {
+        assert_eq!(format_hex_color([0.0, 0.0, 0.0, 1.0]), "#000000");
+        assert_eq!(format_hex_color([1.0, 1.0, 1.0, 1.0]), "#ffffff");
+        // Alpha plays no part.
+        assert_eq!(format_hex_color([1.0, 0.0, 0.0, 0.0]), "#ff0000");
+        for hex in [
+            "#2cb494", "#000000", "#ffffff", "#0a0b0c", "#f0e1d2", "#7f8081",
+        ] {
+            let parsed = parse_hex_color(hex).unwrap();
+            assert_eq!(format_hex_color(parsed), hex);
+        }
+        // Uppercase input formats back as lowercase.
+        assert_eq!(
+            format_hex_color(parse_hex_color("#ABCDEF").unwrap()),
+            "#abcdef"
+        );
+        // Values between steps round to the nearest one.
+        assert_eq!(format_hex_color([0.5, 0.0, 0.0, 1.0]), "#800000");
+    }
+
+    #[test]
+    fn format_hex_color_clamps_out_of_range_channels() {
+        assert_eq!(format_hex_color([-1.0, 2.0, 1.0001, 1.0]), "#00ffff");
+        assert_eq!(
+            format_hex_color([f32::NEG_INFINITY, f32::INFINITY, f32::NAN, f32::NAN]),
+            "#00ff00"
+        );
     }
 
     #[test]

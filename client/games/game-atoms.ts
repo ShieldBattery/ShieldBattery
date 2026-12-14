@@ -58,6 +58,12 @@ export interface LocalGameResult {
   results: Readonly<Record<string, LocalGamePlayerResult>>
   /** How long the game had run when the result was reported, in milliseconds of game time. */
   timeMs: number
+  /**
+   * Each player's unit colour as `#rrggbb`, keyed by their user ID. These are per viewer: each
+   * client's own game decides the colours, so they exist only on this client and are never sent to
+   * or stored on the server. Empty when the game didn't report any.
+   */
+  playerColors: Readonly<Record<string, string>>
 }
 
 /** The result the most recent game process reported for its game, if any. */

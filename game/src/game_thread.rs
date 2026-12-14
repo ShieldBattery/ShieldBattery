@@ -33,6 +33,7 @@ use crate::forge::TRACK_WINDOW_POS;
 use crate::game_thread::lobby_init::LobbyInitCompleter;
 use crate::replay::{self, LogicFix};
 use crate::rollback::game_end::{self, Outcome};
+use crate::team_colors::Color;
 use crate::{bw, forge};
 
 lazy_static! {
@@ -159,7 +160,8 @@ pub enum GameThreadMessage {
     /// considered invalid and updated to match this mapping.
     PlayersRandomized([Option<BwPlayerId>; bw::MAX_STORM_PLAYERS]),
     GameStarting,
-    Results(GameThreadResults),
+    /// Boxed because it is large and sent once per game.
+    Results(Box<GameThreadResults>),
     NetworkStall(Duration),
     ReplaySaved(PathBuf),
     /// The local user blocked or unblocked a player with an in-game chat command; the app saves it.
@@ -425,7 +427,7 @@ pub fn send_game_results() {
         // live v2 session.
         crate::netcode_v2::with_turn_state(|s| s.expect_result_report());
         let results = unsafe { game_results() };
-        send_game_msg_to_async(GameThreadMessage::Results(results));
+        send_game_msg_to_async(GameThreadMessage::Results(Box::new(results)));
     }
 }
 
@@ -441,6 +443,9 @@ pub struct GameThreadResults {
     /// Path to a temporary replay file that was saved for upload purposes.
     /// This file should be cleaned up after upload completes.
     pub replay_path: Option<PathBuf>,
+    /// The color each player slot's units were drawn in for the local viewer when the results
+    /// were read, indexed by BW player id. `None` when unknown (units drawn from palette indexes).
+    pub player_colors: Option<[Color; 8]>,
 }
 
 unsafe fn game_results() -> GameThreadResults {
@@ -534,6 +539,8 @@ unsafe fn game_results() -> GameThreadResults {
             })
             .collect::<HashMap<_, _>>();
 
+        let player_colors = bw.player_unit_colors();
+
         // The replay is only ever uploaded (by us, or by the app's retry) for a game the server
         // issued a result code for. Replay playback and untracked games have nothing to upload, so
         // don't ask BW to write a file nobody will read.
@@ -550,6 +557,7 @@ unsafe fn game_results() -> GameThreadResults {
             local_player_lose_type: (*game).player_lose_type.try_into().ok(),
             time: outcome.game_length(),
             replay_path,
+            player_colors,
         }
     }
 }

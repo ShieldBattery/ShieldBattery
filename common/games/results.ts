@@ -31,6 +31,32 @@ export interface GameClientPlayerResult {
 }
 
 /**
+ * Reads a game process's report of each player's unit colour, keeping only the entries that are a
+ * positive integer user ID mapped to a `#rrggbb` string. The colours end up in CSS, so nothing else
+ * may pass through.
+ */
+export function sanitizePlayerColors(value: unknown): Record<string, string> {
+  const result: Record<string, string> = {}
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return result
+  }
+  for (const [key, color] of Object.entries(value)) {
+    const id = Number(key)
+    if (
+      /^\d+$/.test(key) &&
+      Number.isSafeInteger(id) &&
+      id > 0 &&
+      String(id) === key &&
+      typeof color === 'string' &&
+      /^#[0-9a-f]{6}$/i.test(color)
+    ) {
+      result[key] = color
+    }
+  }
+  return result
+}
+
+/**
  * A player's numbers from a game as one game client read them when it ended. They're display only:
  * nothing about a game's outcome or anyone's rating is derived from them.
  */

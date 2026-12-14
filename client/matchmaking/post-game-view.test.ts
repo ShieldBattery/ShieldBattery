@@ -132,6 +132,7 @@ describe('client/matchmaking/post-game-view/getPostGameOutcome', () => {
       localResult: {
         gameId: 'game',
         timeMs: 1000,
+        playerColors: {},
         results: {
           [SELF]: local(GameClientResult.Victory),
           [OPPONENT]: local(GameClientResult.Defeat),
@@ -147,6 +148,7 @@ describe('client/matchmaking/post-game-view/getPostGameOutcome', () => {
       localResult: {
         gameId: 'game',
         timeMs: 1000,
+        playerColors: {},
         results: { [SELF]: local(GameClientResult.Defeat) },
       },
     })
@@ -187,6 +189,7 @@ describe('client/matchmaking/post-game-view/getPostGameOutcome', () => {
       localResult: {
         gameId: 'game',
         timeMs: 1000,
+        playerColors: {},
         results: {
           [SELF]: local(GameClientResult.Defeat),
           [TEAMMATE]: local(GameClientResult.Playing),
@@ -213,6 +216,7 @@ describe('client/matchmaking/post-game-view/getPostGameOutcome', () => {
       localResult: {
         gameId: 'game',
         timeMs: 1000,
+        playerColors: {},
         results: {
           [SELF]: local(GameClientResult.Disconnected),
           [TEAMMATE]: local(GameClientResult.Defeat),
@@ -228,6 +232,7 @@ describe('client/matchmaking/post-game-view/getPostGameOutcome', () => {
       localResult: {
         gameId: 'game',
         timeMs: 1000,
+        playerColors: {},
         results: {
           [SELF]: local(GameClientResult.Defeat),
           [OPPONENT]: local(GameClientResult.Playing),
@@ -442,7 +447,9 @@ describe('client/matchmaking/post-game-view/misc', () => {
   })
 
   test("uses the server's game length once the game has results", () => {
-    const postGame = makePostGame({ localResult: { gameId: 'game', timeMs: 500, results: {} } })
+    const postGame = makePostGame({
+      localResult: { gameId: 'game', timeMs: 500, results: {}, playerColors: {} },
+    })
     expect(getPostGameLengthMs(postGame, makeGame())).toBe(500)
     expect(
       getPostGameLengthMs(

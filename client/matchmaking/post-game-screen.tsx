@@ -87,6 +87,12 @@ export interface PostGameScreenProps {
   onStatsRevealPlayed: () => void
 }
 
+/**
+ * The width of a 1v1's card, which gives each side of its header room for a color swatch, rank
+ * badge, race icon and feedback slot around the player's name.
+ */
+const ONE_VS_ONE_CARD_WIDTH = 792
+
 const Root = styled.div`
   position: absolute;
   inset: 0;
@@ -120,11 +126,24 @@ const Backdrop = styled.div`
   }
 `
 
+/**
+ * The window width at or below which a team game's card gives its rosters more room: the stat bars
+ * narrow and the card comes closer to the window's edges, so each roster row fits a 16-character
+ * name between the color swatch, rank badge and race icon and the feedback pair. Rows are larger
+ * in windows that aren't short, so those need more width.
+ */
+const NARROW_WINDOW_QUERY =
+  '@media (max-width: 1250px), (max-width: 1320px) and (min-height: 801px)'
+
 const Column = styled.div`
   position: relative;
   width: 100%;
   max-height: 100%;
   padding: 16px 24px;
+
+  ${NARROW_WINDOW_QUERY} {
+    padding-inline: 16px;
+  }
 
   display: flex;
   flex-direction: column;
@@ -255,14 +274,6 @@ const VersusLabel = styled.div`
   color: var(--theme-on-surface-variant);
 `
 
-/**
- * The window width at or below which a team game's stat bars narrow, so the rosters beside them
- * keep room for a 16-character name next to the feedback pair. Rows are larger in windows that
- * aren't short, so those need more width.
- */
-const NARROW_WINDOW_QUERY =
-  '@media (max-width: 1250px), (max-width: 1320px) and (min-height: 801px)'
-
 /** Tightens the stat bars in short windows. */
 const shortWindowStatBars = css`
   ${SHORT_WINDOW_QUERY} {
@@ -312,6 +323,16 @@ const PlayerRowRoot = styled.div<{
     outline-offset: -2px;
   }
 
+  /* A team row's feedback slot (its last child) sits at the row's inner end, away from the name */
+  ${props =>
+    props.$large
+      ? ''
+      : css`
+          & > :last-child {
+            margin-${props.$mirrored ? 'right' : 'left'}: auto;
+          }
+        `}
+
   ${props =>
     props.$flanking
       ? css`
@@ -344,6 +365,19 @@ const PlayerBadge = styled(DivisionIcon)`
   flex-shrink: 0;
 `
 
+/** A swatch of a player's unit colour, scaled with the row's font size. */
+const PlayerColorSwatch = styled.div<{ $mirrored: boolean }>`
+  width: round(0.7em, 1px);
+  height: round(0.7em, 1px);
+  flex-shrink: 0;
+  margin-${props => (props.$mirrored ? 'left' : 'right')}: round(0.4em, 1px);
+
+  border-radius: 2px;
+  background-color: var(--sb-player-color);
+  outline: 1px solid rgb(255 255 255 / 0.24);
+  outline-offset: -1px;
+`
+
 const PlayerRace = styled(RaceIcon)`
   width: 1.2em;
   height: 1.2em;
@@ -357,10 +391,6 @@ const PlayerNameTooltip = styled(Tooltip)`
 const PlayerName = styled.div`
   ${singleLine};
   min-width: 0;
-`
-
-const RowSpacer = styled.div`
-  flex-grow: 1;
 `
 
 /**
@@ -443,13 +473,13 @@ const OneVsOneBody = styled.div`
  */
 const Flanked = styled.div`
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 476px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 456px minmax(0, 1fr);
   align-items: start;
   column-gap: 20px;
 
   ${NARROW_WINDOW_QUERY} {
     grid-template-columns: minmax(0, 1fr) 268px minmax(0, 1fr);
-    column-gap: 12px;
+    column-gap: 8px;
 
     /* Narrow bars have no room for the larger numbers, whatever the window's height */
     --sb-stat-bar-number-size: 16px;
@@ -799,6 +829,7 @@ function updateRowHighlight(
 
 function PlayerRow({
   player,
+  color,
   isSelf,
   mirrored,
   large,
@@ -808,6 +839,8 @@ function PlayerRow({
   onReport,
 }: {
   player: ReadonlyDeep<PostGamePlayer>
+  /** The player's unit colour in the local game as `#rrggbb`, if the game reported one. */
+  color?: string
   isSelf: boolean
   mirrored: boolean
   large: boolean
@@ -843,6 +876,14 @@ function PlayerRow({
             }
           : undefined
       }>
+      {color ? (
+        <PlayerColorSwatch
+          $mirrored={mirrored}
+          aria-hidden={true}
+          data-testid='post-game-player-color'
+          style={{ '--sb-player-color': color } as React.CSSProperties}
+        />
+      ) : null}
       {player.division ? <PlayerBadge division={player.division} size={44} /> : null}
       <PlayerRace race={player.race} />
       <PlayerNameTooltip
@@ -852,7 +893,6 @@ function PlayerRow({
         tabIndex={isNameOverflowing ? 0 : -1}>
         <PlayerName ref={nameRef}>{player.name}</PlayerName>
       </PlayerNameTooltip>
-      {large ? null : <RowSpacer />}
       {isSelf ? (
         <FeedbackSlot $align={slotAlign}>
           {large ? <SelfChip>{t('matchmaking.postGame.you', 'You')}</SelfChip> : null}
@@ -992,12 +1032,12 @@ export function PostGameScreen({
   const isNoResult = outcome === 'noResult'
   const showReplayButton = !isNoResult && (hasReplay || postGame.exitedNormally)
   const isFlanked = !isOneVsOne && stats.kind !== 'none'
-  let cardWidth = isOneVsOne ? 720 : 960
+  let cardWidth = isOneVsOne ? ONE_VS_ONE_CARD_WIDTH : 960
   if (isFlanked) {
     cardWidth = 1280
   }
   // The actions keep a 1v1's width under a team game's wider card
-  let actionsWidth = 720
+  let actionsWidth = ONE_VS_ONE_CARD_WIDTH
   if (isNoResult) {
     cardWidth = 560
     actionsWidth = 560
@@ -1019,6 +1059,7 @@ export function PostGameScreen({
     <PlayerRow
       key={player.userId}
       player={player}
+      color={postGame.localResult?.playerColors[String(player.userId)]}
       isSelf={player.userId === postGame.selfId}
       mirrored={mirrored}
       large={isOneVsOne}
