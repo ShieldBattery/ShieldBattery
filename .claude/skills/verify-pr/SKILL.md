@@ -135,13 +135,15 @@ skill's lobby flow; the DLL-rebuild and finish/outcome steps below apply to both
    - App log (`app-<session>.0.log`; prod → `app.0.log`): `Game status updated to 'configuring'` →
      `'playing'`.
 4. Decisive finish — three paths:
-   - **Human graceful leave (reliable, needs a person at the keyboard).** Ask the user to leave the
-     match *through the in-game menu* (F10 / Menu → Quit/Leave Game → Yes) on the loser's window —
-     **not** by closing the window / Alt-F4 / killing the process. A graceful leave ends the game
+   - **Graceful leave through the in-game menu (reliable).** Post the menu keys to the loser's
+     game over the debug surface (`pressKey` F10, `E`, `Q`; see verify-app's "Ending games"), or
+     ask the user to leave the match *through the in-game menu* (F10 / Menu → Quit/Leave Game →
+     Yes) on the loser's window. Closing the window, Alt-F4 or killing the process does **not**
+     count. A graceful leave ends the game
      normally on the opponent's side (no dropped-player dialog to hang on), so both DLLs report a
      decisive result → clean winner-up/loser-down MMR. This is the way to get a real MMR delta in
      this env (works for both 1v1 and 2v2). For **2v2**, the whole losing *team* must
-     leave: have the user leave both of one team's windows.
+     leave: leave both of one team's games, one after the other.
    - **Debug-tooling drop (unattended, netcode-v2 debug builds).** The debug DLL exposes a
      game-control surface over CDP — `window.__sbDebugGame.forceUnsyncedLeave(gameId, slot)`
      injects a **local, non-consensus** drop of `slot` on the calling client only (it deliberately

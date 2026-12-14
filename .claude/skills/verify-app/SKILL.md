@@ -351,15 +351,33 @@ calls time out with "it may not be a debug build"): `queryGameState(gameId)`,
 `{type:'mouseMove',x,y}`, `{type:'mouseButton',x,y,button:'left'|'right',down}` and
 `{type:'wait',ms}` to the game window, with `pressKey(gameId, vkey)` and
 `click(gameId, x, y, button = 'left')` as helpers. Coordinates are game-window client pixels, as in
-the `screenshot`. Limits that are easy to mistake for a broken build:
+the `screenshot`. Posted input reaches both our overlay UI and SC:R's own input, also while the game
+is in the background, so a game can be played for real with nobody at the mouse:
 
-- Posted **clicks and drags reach our overlay UI, not SC:R's own input** (unit selection, the
-  minimap, native buttons such as alliances) while the game is in the background. A click that
-  selects nothing proves nothing. Use overlay elements and log lines, or a `--foreground` launch
-  with the user at the mouse.
-- Posted **keys do work** (F10 opens the menu; menu hotkeys follow).
+- **Selecting and ordering units works.** A drag-select (button down, two or three `mouseMove`s
+  with short waits, button up) selects units, a click selects a building, a click on a wireframe in
+  the selection panel narrows to that unit, and a right-click issues the default order (e.g. gather
+  on a mineral field). Check the result with a `screenshot`: the selection panel and command card
+  show what is selected.
+- **Minimap clicks work.** A unit hotkey followed by a left-click on the minimap targets that map
+  position (`A` then a minimap click is an attack-move across the map).
+- **Keys work**: F10 opens the menu and its hotkeys follow; unit and building hotkeys issue commands
+  (a selected command center + `S` trains an SCV; a hatchery + `S` then `D` morphs a drone).
+- **Building placement is the exception.** The placement preview follows the *real* cursor, not the
+  posted coordinates, and its top-left tile sits at the cursor. To place a building, move the real
+  cursor over the game window (`SetCursorPos` at `ClientToScreen` of the client point) onto the
+  target's top-left tile, post the left click at the same point, and restore the cursor straight
+  away. That takes the user's cursor for about half a second, so keep it to what the test needs
+  (e.g. one refinery for a non-zero gas number).
 - Posted modifiers don't change the game's key state, so shifted combos can't be driven, and hover
   tooltips don't render from a posted mouse move.
+
+Getting real numbers out of a game (kills, losses, production, resources): the camera starts on the
+player's town hall with the workers beside it, so at 1920x1080 a box from about (600,250) to
+(1400,720) grabs them. Sending one side's workers to attack-move into an enemy base produces kills
+within a minute, and eight workers destroy an idle player's only town hall in about 40 s, which
+eliminates that player with a real Defeat end card. Read each player's start position off the
+minimap in their own `screenshot`.
 
 **`crash(gameId, 'accessViolation' | 'stackOverflow')`** kills the game with that fault to exercise
 the crash handler: expect `[CRASH]` lines in the game log, a fresh non-empty `latest_crash.dmp` in
@@ -386,9 +404,15 @@ The ways to end a game differ in ways that matter; pick deliberately:
   the caller's own slot is `turnState.localSlot` in `queryGameState`. With other humans in the game
   it usually ends it as a voided desync (no win/loss, no MMR). Against only computers it does not
   end the game at all.
-- **A real, scored finish** needs a graceful leave through the in-game menu. With humans that means
-  a person at the keyboard (verify-pr T4). Against computers, posting the menu keys has worked
-  unattended: `pressKey` F10, then `E`, then `Q`, reached `finished`.
+- **A real, scored finish** needs a graceful leave through the in-game menu, and posting the menu
+  keys does that unattended, against computers and against other humans: on the leaving client
+  `pressKey` F10, then `E`, then `Q`, about 1.5 s apart, reaches `finished`. In a team game the
+  whole losing team leaves this way, one client after the other. The winners then sit on the
+  victory dialog at `hasResult`: `pressKey` `O` dismisses it and they reach `finished` too. A
+  player who was eliminated in play gets the end card with "Leave game": `pressKey` `E`.
+- **A crashed or killed opponent** leaves the survivors on a "TimeOut" dialog. Poll
+  `queryGameState(gameId).turnState.disconnect.rows` until a row has `dropUnlocked` (about 45 s),
+  then `requestDrop(gameId, row.slot)` on each survivor; the game carries on without that player.
 
 **`409 AlreadyInActivity` on the next lobby or queue** means the server still has that account in
 its previous game. It has shown up after hard-killing games whose results never reconciled, which is
