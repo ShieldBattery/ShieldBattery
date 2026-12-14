@@ -3,15 +3,13 @@ import { Transition } from 'motion/react'
 import * as m from 'motion/react-m'
 import prettyBytes from 'pretty-bytes'
 import * as React from 'react'
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
 import { useHistoryState, useSearch } from 'wouter/use-browser-location'
-import { assertUnreachable } from '../../common/assert-unreachable'
 import { getErrorStack } from '../../common/errors'
-import { GameConfigPlayer, GameSource } from '../../common/games/configuration'
-import { isTeamType } from '../../common/games/game-type'
+import { GameSource } from '../../common/games/configuration'
 import {
   GameDebugInfoJson,
   GameRecordJson,
@@ -30,35 +28,22 @@ import {
   REPLAY_TIMESTAMP_PARAM,
   replayFrameForSeconds,
 } from '../../common/games/replay-timestamp'
-import {
-  GameClientResult,
-  getResultLabel,
-  ReconciledPlayerResult,
-  ReconciledResult,
-} from '../../common/games/results'
-import { getTeamNames } from '../../common/maps'
-import { NUM_PLACEMENT_MATCHES, PublicMatchmakingRatingChangeJson } from '../../common/matchmaking'
+import { GameClientResult } from '../../common/games/results'
 import { apiUrl } from '../../common/urls'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { useSelfPermissions, useSelfUser } from '../auth/auth-utils'
-import { Avatar } from '../avatars/avatar'
-import ComputerAvatar from '../avatars/computer-avatar'
 import { openDialog, openSimpleDialog } from '../dialogs/action-creators'
 import { DialogType } from '../dialogs/dialog-type'
-import { useContextMenu } from '../dom/use-context-menu'
-import { longTimestamp, longTimestampWithSeconds, shortTimestamp } from '../i18n/date-formats'
+import { longTimestamp, longTimestampWithSeconds } from '../i18n/date-formats'
 import { useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { RaceIcon } from '../lobbies/race-icon'
 import logger from '../logging/logger'
 import { batchGetMapInfo } from '../maps/action-creators'
 import { ReduxMapThumbnail } from '../maps/map-thumbnail'
-import { IconButton, OutlinedButton, useButtonState } from '../material/button'
-import { buttonReset } from '../material/button-reset'
-import { Card } from '../material/card'
-import { Ripple } from '../material/ripple'
+import { IconButton, OutlinedButton } from '../material/button'
 import { elevationPlus1 } from '../material/shadows'
-import { Tooltip, TooltipContent, TooltipPosition } from '../material/tooltip'
+import { Tooltip } from '../material/tooltip'
 import { replace } from '../navigation/routing'
 import { fetchJson } from '../network/fetch'
 import { isFetchError } from '../network/fetch-errors'
@@ -74,14 +59,11 @@ import {
   bodyLarge,
   bodyMedium,
   labelMedium,
-  singleLine,
   titleLarge,
   titleMedium,
   titleSmall,
 } from '../styles/typography'
-import { navigateToUserProfile } from '../users/action-creators'
 import { ConnectedUsername } from '../users/connected-username'
-import { ConnectedUserContextMenu } from '../users/user-context-menu'
 import {
   dismissGameReviewRequest,
   getGameDeepLink,
@@ -93,9 +75,8 @@ import {
 } from './action-creators'
 import { getChatSides } from './chat-transcript'
 import { ChatTranscriptSection } from './chat-transcript-display'
-import { CommendIcon } from './commend-icon'
 import { getDisputeNotice, requestGameReviewWithFeedback } from './game-disputes'
-import { commendBlockedText, GameFeedbackState, useGameRecordFeedback } from './game-feedback'
+import { GameFeedbackState, useGameRecordFeedback } from './game-feedback'
 import { GameFeedbackMenuProvider } from './game-feedback-menu'
 import {
   linkedTimeOfferKey,
@@ -107,6 +88,7 @@ import { isReplayKnownMissing } from './replay-absence'
 import { ResultsActionBar, ResultsActionBarProps } from './results-action-bar'
 import { GameResultsBanner, HeadlineTone } from './results-banner'
 import { getResultsMenuGroups, ResultsMenuItemKind } from './results-menu'
+import { ConnectedResultsRoster } from './results-roster'
 import { useSpoilerFree } from './spoiler-free'
 
 const Container = styled(CenteredContentContainer)`
@@ -407,8 +389,7 @@ export function ConnectedGameResultsPage({ gameId }: ConnectedGameResultsPagePro
   ])
 
   const feedback = useGameRecordFeedback(gameId, game)
-  const canReport = feedback.candidates.length > 0
-  const openReportDialog = (initialReportedUserId?: SbUserId) => {
+  const openReportDialog = (initialReportedUserId: SbUserId) => {
     dispatch(
       openDialog({
         type: DialogType.ReportGame,
@@ -583,8 +564,6 @@ export function ConnectedGameResultsPage({ gameId }: ConnectedGameResultsPagePro
         showRequestReview={showRequestReview}
         requestReviewDisabled={isUpdatingReviewRequest}
         onRequestReview={onRequestReview}
-        showReport={canReport}
-        onReport={() => openReportDialog()}
         menuGroups={menuGroups}
         disabledMenuItems={isUpdatingReviewRequest ? DISABLED_WHILE_UPDATING : NO_DISABLED_ITEMS}
         onMenuItem={onMenuItem}
@@ -598,6 +577,7 @@ export function ConnectedGameResultsPage({ gameId }: ConnectedGameResultsPagePro
         game={game}
         loadingError={loadingError}
         isLoading={isLoading}
+        selfId={selfUser?.id}
         feedback={feedback}
         onReport={openReportDialog}
         masked={masked}
@@ -631,17 +611,19 @@ const SummaryRoot = styled.div<{ $isLoading?: boolean }>`
   display: grid;
   grid-auto-flow: row;
   grid-auto-rows: max-content;
-  grid-template-columns: repeat(8, 1fr);
+  /* The map narrows in small windows, leaving the players' tables room for their names */
+  grid-template-columns: minmax(0, 1fr) clamp(240px, 28%, 320px);
   grid-gap: 24px 24px;
+  align-items: start;
 
   opacity: ${props => (props.$isLoading ? 0.6 : 1)};
   transition: opacity linear 100ms;
 `
 
-const MAP_SIZE = ((960 - 48 - 24) / 8) * 3
+const MAP_SIZE = 320
 
 const MapContainer = styled.div`
-  grid-column: 6 / 9;
+  min-width: 0;
   height: auto;
 
   text-align: center;
@@ -653,7 +635,7 @@ const StyledMapThumbnail = styled(ReduxMapThumbnail)`
 `
 
 const PlayerListContainer = styled.div`
-  grid-column: 1 / 6;
+  min-width: 0;
 
   display: flex;
   flex-direction: column;
@@ -672,28 +654,12 @@ const NoReplayNotice = styled.div`
   color: var(--theme-on-surface-variant);
 `
 
-const PlayerListCard = styled(Card)`
-  padding: 8px;
-`
-
-const TeamLabel = styled.div`
-  ${labelMedium};
-  ${singleLine};
-
-  height: 24px;
-  line-height: 24px;
-  margin: 0 8px;
-
-  color: var(--theme-on-surface-variant);
-`
-
-type ConfigAndResult = [config: GameConfigPlayer, result: ReconciledPlayerResult | undefined]
-
 function SummaryPage({
   gameId,
   game,
   loadingError,
   isLoading,
+  selfId,
   feedback,
   onReport,
   masked,
@@ -703,6 +669,7 @@ function SummaryPage({
   game?: ReadonlyDeep<GameRecordJson>
   loadingError?: Error
   isLoading: boolean
+  selfId: SbUserId | undefined
   feedback: GameFeedbackState
   onReport: (userId: SbUserId) => void
   /** Hides the outcome and everything derived from it. */
@@ -716,55 +683,7 @@ function SummaryPage({
 
   const mapId = game?.mapId
   const map = useAppSelector(s => (mapId ? s.maps.byId.get(mapId) : undefined))
-  const mmrChanges = useAppSelector(s => s.games.mmrChangesById.get(gameId))
   const debugInfo = useAppSelector(s => s.games.debugInfoById.get(gameId))
-
-  const [configAndResults, teamLabels] = useMemo((): [
-    Map<SbUserId | string, ConfigAndResult>,
-    string[],
-  ] => {
-    const result = new Map<SbUserId | string, ConfigAndResult>()
-
-    if (!game) {
-      return [result, []]
-    }
-
-    const teamLabels =
-      isTeamType(game.config.gameType) && map
-        ? getTeamNames(
-            {
-              gameType: game.config.gameType,
-              gameSubType: game.config.gameSubType,
-              umsForces: map.mapData.umsForces,
-            },
-            t,
-          )
-        : []
-
-    for (let i = 0; i < game.config.teams.length; i++) {
-      const team = game.config.teams[i]
-      for (let j = 0; j < team.length; j++) {
-        const p = team[j]
-        // Computers annoyingly have no unique ID, so we create one here :(
-        const key = p.isComputer ? `${i}-${j}` : p.id
-        result.set(key, [p, undefined])
-      }
-    }
-
-    if (game.results) {
-      for (const [id, r] of game.results) {
-        // Results and the player config are written separately, so a result can reference a user
-        // the config doesn't list (e.g. inconsistent/corrupted rows) -- drop those rather than
-        // taking down the whole page.
-        const entry = result.get(id)
-        if (entry) {
-          entry[1] = r
-        }
-      }
-    }
-
-    return [result, teamLabels]
-  }, [game, map, t])
 
   useEffect(() => {
     if (mapId) {
@@ -784,49 +703,22 @@ function SummaryPage({
     return <LoadingDotsArea />
   }
 
-  const showTeams = isTeamType(game.config.gameType)
-  const playerListItems = game.config.teams.flatMap((team, i) => {
-    const elems = team.map((p, j) => {
-      const key = p.isComputer ? `${i}-${j}` : p.id
-      const [config, result] = configAndResults.get(key)!
-      return (
-        <PlayerResult
-          key={String(key)}
-          config={config}
-          result={result}
-          raceAssigned={!game.canceledAt}
-          mmrChange={!p.isComputer ? mmrChanges?.get(p.id) : undefined}
-          hideOutcome={masked}
-        />
-      )
-    })
-
-    if (showTeams) {
-      elems.unshift(
-        <TeamLabel key={`team-${i}`}>
-          {teamLabels.length > i
-            ? teamLabels[i]
-            : t('game.teamName.number', {
-                defaultValue: 'Team {{teamNumber}}',
-                teamNumber: i + 1,
-              })}
-        </TeamLabel>,
-      )
-    }
-
-    return elems
-  })
-
   return (
     <SummaryRoot $isLoading={isLoading}>
       <PlayerListContainer>
-        <ResultsFeedbackContext.Provider value={{ feedback, onReport }}>
-          <GameFeedbackMenuProvider gameId={gameId} feedback={feedback}>
-            <PunishForGameMenuProvider gameId={gameId}>
-              <PlayerListCard>{playerListItems}</PlayerListCard>
-            </PunishForGameMenuProvider>
-          </GameFeedbackMenuProvider>
-        </ResultsFeedbackContext.Provider>
+        <GameFeedbackMenuProvider gameId={gameId} feedback={feedback}>
+          <PunishForGameMenuProvider gameId={gameId}>
+            <ConnectedResultsRoster
+              gameId={gameId}
+              game={game}
+              map={map}
+              masked={masked}
+              selfId={selfId}
+              feedback={feedback}
+              onReport={onReport}
+            />
+          </PunishForGameMenuProvider>
+        </GameFeedbackMenuProvider>
         {showNoReplayNotice ? (
           <NoReplayNotice>
             <MaterialIcon icon='info' size={20} />
@@ -859,369 +751,11 @@ function SummaryPage({
   )
 }
 
-const PlayerResultRow = styled.div`
-  position: relative;
-  width: 100%;
-  display: flex;
-  align-items: center;
-
-  & + ${TeamLabel} {
-    margin-top: 16px;
-  }
-`
-
-const PlayerResultContainer = styled.button`
-  ${buttonReset};
-
-  height: 56px;
-  padding: 8px;
-  flex: 1 1 auto;
-  min-width: 0;
-
-  display: flex;
-  align-items: center;
-  cursor: pointer;
-  text-align: left;
-`
-
-/**
- * Commend and report buttons at the end of a row. The column is reserved on every row while any
- * player can still be commended or reported, so the other columns line up; the buttons themselves
- * appear on hover or keyboard focus.
- */
-const FeedbackActions = styled.div`
-  width: 92px;
-  flex-shrink: 0;
-  padding-left: 12px;
-
-  display: flex;
-
-  opacity: 0;
-  transition: opacity 150ms ease-out;
-
-  ${PlayerResultRow}:hover &, ${PlayerResultRow}:focus-within & {
-    opacity: 1;
-  }
-`
-
-const FeedbackButton = styled(IconButton)`
-  width: 40px;
-  min-height: 40px;
-`
-
-const CommendButton = styled(FeedbackButton)`
-  color: var(--theme-amber);
-`
-
-const ReportButton = styled(FeedbackButton)`
-  color: var(--theme-negative);
-`
-
-interface ResultsFeedbackContextValue {
-  feedback: GameFeedbackState
-  onReport: (userId: SbUserId) => void
-}
-
-/** The current user's commend/report state for the game whose results are shown. */
-const ResultsFeedbackContext = React.createContext<ResultsFeedbackContextValue>({
-  feedback: {
-    candidates: [],
-    commendAvailability: () => ({ kind: 'available' }),
-    givenFeedback: () => undefined,
-    commend: () => {},
-  },
-  onReport: () => {},
-})
-
-const RaceRoot = styled.div`
-  position: relative;
-  width: auto;
-  height: 32px;
-`
-
 const StyledRaceIcon = styled(RaceIcon)`
   width: auto;
   height: 100%;
   aspect-ratio: 1;
 `
-
-const SelectedRandomIcon = styled(RaceIcon)`
-  position: absolute;
-  bottom: 0;
-  right: 0;
-
-  && {
-    width: 20px;
-    height: 20px;
-  }
-
-  & > * {
-    text-shadow: 0 0 2px rgba(0, 0, 0, 0.7);
-  }
-`
-
-const PlayerAvatar = styled(Avatar)`
-  width: 40px;
-  height: 40px;
-  margin-left: 8px;
-`
-
-const StyledComputerAvatar = styled(ComputerAvatar).attrs({ size: 40 })`
-  width: 40px;
-  height: 40px;
-  margin-left: 8px;
-  color: var(--theme-on-surface-variant);
-`
-
-const PlayerName = styled.div`
-  ${titleLarge};
-  ${singleLine};
-  margin-left: 16px;
-  margin-right: 8px;
-  flex-grow: 1;
-`
-
-const MmrChangeColumn = styled.div`
-  width: 136px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-`
-
-const GameResultColumn = styled.div`
-  width: 72px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-`
-
-const StyledGameResultText = styled(GameResultText)`
-  ${bodyMedium};
-  ${singleLine};
-  width: 100%;
-  text-align: right;
-`
-
-const StyledPointsChangeText = styled(MmrChangeText)`
-  ${bodyMedium};
-  ${singleLine};
-  text-align: right;
-`
-
-export interface PlayerResultProps {
-  className?: string
-  config: GameConfigPlayer
-  result?: ReconciledPlayerResult
-  raceAssigned?: boolean
-  mmrChange?: ReadonlyDeep<PublicMatchmakingRatingChangeJson>
-  /** Hides the player's result and rating change. */
-  hideOutcome?: boolean
-}
-
-export function PlayerResult({
-  className,
-  config,
-  result,
-  raceAssigned = true,
-  mmrChange,
-  hideOutcome = false,
-}: PlayerResultProps) {
-  const { t } = useTranslation()
-  const { feedback, onReport } = useContext(ResultsFeedbackContext)
-  const shortTimestampFormat = useFormat(shortTimestamp)
-  // Reserved on every row while any player can still be commended or reported, so columns align
-  const showFeedbackColumn = feedback.candidates.length > 0
-  const user = useAppSelector(s => (config.isComputer ? undefined : s.users.byId.get(config.id)))
-  const [buttonProps, rippleRef] = useButtonState({
-    onClick: () => user && navigateToUserProfile(user.id, user.name),
-  })
-  const { onContextMenu, contextMenuPopoverProps } = useContextMenu()
-
-  const isCandidate = !config.isComputer && feedback.candidates.includes(config.id)
-  const name = user?.name ?? ''
-  const commendAvailability = isCandidate ? feedback.commendAvailability(config.id) : undefined
-  const commendBlocked = commendAvailability
-    ? commendBlockedText(commendAvailability, name, t, shortTimestampFormat)
-    : undefined
-  const commendLabel = t('gameCommend.action', 'Commend')
-  const reportLabel = t('gameReport.action', 'Report')
-
-  // Hover is tracked on the whole row (and the ripple spans it) so the highlight stays lit behind
-  // the feedback buttons and while hovering them
-  const { onMouseEnter, onMouseLeave, ...containerProps } = buttonProps
-
-  const row = (
-    <PlayerResultRow
-      onContextMenu={config.isComputer ? undefined : onContextMenu}
-      onMouseEnter={onMouseEnter}
-      onMouseLeave={onMouseLeave}>
-      <Ripple ref={rippleRef} />
-      <PlayerResultContainer className={className} {...containerProps}>
-        <RaceRoot>
-          <StyledRaceIcon race={raceAssigned ? (result?.race ?? config.race) : config.race} />
-          {raceAssigned && result?.race && config.race === 'r' ? (
-            <SelectedRandomIcon race='r' />
-          ) : null}
-        </RaceRoot>
-        {config.isComputer ? (
-          <StyledComputerAvatar />
-        ) : (
-          <PlayerAvatar user={user?.name ?? ''} image={user?.avatarUrl} />
-        )}
-        <PlayerName>
-          {config.isComputer ? t('game.playerName.computer', 'Computer') : (user?.name ?? '')}
-        </PlayerName>
-        {mmrChange && !hideOutcome ? (
-          <MmrChangeColumn>
-            <StyledPointsChangeText change={mmrChange} />
-          </MmrChangeColumn>
-        ) : undefined}
-        {hideOutcome ? null : (
-          <GameResultColumn>
-            <StyledGameResultText result={result?.result ?? 'unknown'} />
-          </GameResultColumn>
-        )}
-      </PlayerResultContainer>
-      {showFeedbackColumn ? (
-        <FeedbackActions>
-          {isCandidate ? (
-            <>
-              <Tooltip
-                text={commendBlocked ?? commendLabel}
-                position='top'
-                tabIndex={commendBlocked ? 0 : -1}>
-                <CommendButton
-                  icon={<CommendIcon />}
-                  ariaLabel={commendBlocked ?? commendLabel}
-                  disabled={!!commendBlocked}
-                  onClick={() => feedback.commend(config.id, name)}
-                />
-              </Tooltip>
-              <Tooltip text={reportLabel} position='top' tabIndex={-1}>
-                <ReportButton
-                  icon={<MaterialIcon icon='flag' />}
-                  ariaLabel={reportLabel}
-                  onClick={() => onReport(config.id)}
-                />
-              </Tooltip>
-            </>
-          ) : null}
-        </FeedbackActions>
-      ) : null}
-    </PlayerResultRow>
-  )
-
-  if (config.isComputer) {
-    return row
-  }
-
-  return (
-    <>
-      <ConnectedUserContextMenu userId={config.id} popoverProps={contextMenuPopoverProps} />
-      {row}
-    </>
-  )
-}
-
-export interface GameResultTextProps {
-  className?: string
-  result: ReconciledResult
-}
-
-const PositiveText = styled.span`
-  color: var(--theme-positive);
-`
-
-const NegativeText = styled.span`
-  color: var(--theme-negative);
-`
-
-export function GameResultText({ className, result }: GameResultTextProps) {
-  const { t } = useTranslation()
-
-  const resultLabel = getResultLabel(result, t)
-  switch (result) {
-    case 'win':
-      return <PositiveText className={className}>{resultLabel}</PositiveText>
-    case 'loss':
-      return <NegativeText className={className}>{resultLabel}</NegativeText>
-    case 'draw':
-      return <span className={className}>{resultLabel}</span>
-    case 'unknown':
-      return <span className={className}>—</span>
-    default:
-      return assertUnreachable(result)
-  }
-}
-
-function MmrChangeText({
-  className,
-  change,
-}: {
-  className?: string
-  change: PublicMatchmakingRatingChangeJson
-}) {
-  const { t } = useTranslation()
-
-  const roundPoints = Math.round(change.points)
-  const roundChange = Math.round(change.pointsChange)
-  const changeWithoutBonus = Math.round(change.pointsChange - change.bonusUsedChange)
-  const bonusChange = Math.round(change.bonusUsedChange)
-
-  const PointsOverview = useCallback(
-    (props: { $position: TooltipPosition }) => (
-      <TooltipContent
-        $position={props.$position}
-        style={
-          {
-            '--theme-positive': 'var(--theme-positive-invert)',
-            '--theme-negative': 'var(--theme-negative-invert)',
-          } as any
-        }>
-        <div>
-          <div>
-            {t('gameDetails.summary.pointsBase', 'Base')}:{' '}
-            <NumberDelta delta={changeWithoutBonus} />
-          </div>
-          <div>
-            {t('gameDetails.summary.pointsBonus', 'Bonus')}: <NumberDelta delta={bonusChange} />
-          </div>
-        </div>
-      </TooltipContent>
-    ),
-    [t, changeWithoutBonus, bonusChange],
-  )
-
-  const roundRating = Math.round(change.rating)
-  const ratingChange = Math.round(change.ratingChange)
-
-  return (
-    <>
-      {/* Ratings (and rating changes) are zeroed by the server until placements complete, so the
-          MMR portion is meaningless (and misleading) to show until then. */}
-      {change.lifetimeGames >= NUM_PLACEMENT_MATCHES ? (
-        <span>
-          {roundRating} {t('gameDetails.summary.mmr', 'MMR')} (<NumberDelta delta={ratingChange} />)
-        </span>
-      ) : null}
-      <Tooltip className={className} text={''} ContentComponent={PointsOverview} position={'right'}>
-        <span>
-          {roundPoints} {t('gameDetails.summary.rp', 'RP')} (<NumberDelta delta={roundChange} />)
-        </span>
-      </Tooltip>
-    </>
-  )
-}
-
-function NumberDelta({ className, delta }: { className?: string; delta: number }) {
-  if (delta === 0) {
-    return <span className={className}>+0</span>
-  } else if (delta > 0) {
-    return <PositiveText className={className}>+{delta}</PositiveText>
-  } else {
-    return <NegativeText className={className}>{delta}</NegativeText>
-  }
-}
 
 const DebugInfoSection = styled(m.div)`
   grid-column: 1 / -1;
