@@ -60,8 +60,6 @@ export interface ResultsActionBarProps {
   showRequestReview: boolean
   requestReviewDisabled: boolean
   onRequestReview: () => void
-  showReport: boolean
-  onReport: () => void
   /** The overflow menu's groups of actions; the menu is not shown when there are none. */
   menuGroups: ResultsMenuItemKind[][]
   disabledMenuItems: ReadonlySet<ResultsMenuItemKind>
@@ -80,8 +78,6 @@ export function ResultsActionBar({
   showRequestReview,
   requestReviewDisabled,
   onRequestReview,
-  showReport,
-  onReport,
   menuGroups,
   disabledMenuItems,
   onMenuItem,
@@ -143,13 +139,6 @@ export function ResultsActionBar({
           iconStart='gavel'
           disabled={requestReviewDisabled}
           onClick={onRequestReview}
-        />
-      ) : null}
-      {showReport ? (
-        <OutlinedButton
-          label={t('gameDetails.buttonReport', 'Report')}
-          iconStart='flag'
-          onClick={onReport}
         />
       ) : null}
       {menuGroups.length > 0 ? (

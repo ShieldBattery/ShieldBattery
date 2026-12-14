@@ -1344,7 +1344,6 @@
     "buttonDownloadReplay": "Download replay",
     "buttonOpenInApp": "Open in ShieldBattery",
     "buttonRefundPoints": "Refund points",
-    "buttonReport": "Report",
     "buttonRequestReview": "Request review",
     "buttonResolveResults": "Resolve results",
     "buttonSaveReplay": "Save replay",
@@ -1481,6 +1480,12 @@
     "reviewRequestErrorNotDisputed": "This game's results are no longer disputed.",
     "reviewRequestErrorSeasonFinalized": "This game's season has been finalized, so its results can no longer be reviewed.",
     "reviewRequestErrorTitle": "Couldn't request a review",
+    "roster": {
+      "players": "Players",
+      "points": "Points",
+      "result": "Result",
+      "versus": "vs"
+    },
     "saveReplayAddedToBookmarks": "Added to your bookmarks",
     "saveReplayAddedToPlaylist": "Added to {{name}}",
     "saveReplayAlreadySaved": "This game's replay is already in your library",
@@ -1505,8 +1510,7 @@
     "summary": {
       "mmr": "MMR",
       "pointsBase": "Base",
-      "pointsBonus": "Bonus",
-      "rp": "RP"
+      "pointsBonus": "Bonus"
     },
     "viewCount_one": "{{count}} view",
     "viewCount_other": "{{count}} views",
