@@ -400,6 +400,26 @@ describe('client/matchmaking/post-game-screen/PostGameScreen', () => {
     await waitFor(() => expect(screen.getByText('-15')).toBeTruthy(), { timeout: 3000 })
   })
 
+  test('the division bar shows fractional division bounds as whole points', () => {
+    // Silver 1 tops out at a bonus-pool share, so its upper bound is fractional mid-season
+    const change = { ...CHANGE, points: 2886, pointsChange: 24, changeDate: Date.UTC(2026, 0, 11) }
+    const standing = getStandingChange(change, SEASON, [])
+    const high = standing.steps[0].high
+    expect(Number.isInteger(high)).toBe(false)
+
+    render(
+      <LazyMotion features={domMax}>
+        <PostGameStandingStrip
+          standing={{ kind: 'changed', standing }}
+          revealPlayed={true}
+          onRevealPlayed={vi.fn()}
+        />
+      </LazyMotion>,
+    )
+    expect(screen.getByText(Math.round(high).toLocaleString('en-US'))).toBeTruthy()
+    expect(screen.queryByText(high.toLocaleString('en-US'))).toBeNull()
+  })
+
   test('without any numbers, shows no stat bars', () => {
     renderScreen()
     expect(screen.queryAllByRole('img', { name: /^Units produced/ })).toHaveLength(0)
