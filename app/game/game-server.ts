@@ -139,6 +139,9 @@ export class GameServer {
       case '/game/replaySaved':
         this.activeGameManager.handleReplaySaved(gameId, payload.path)
         break
+      case '/game/watchReplayRequested':
+        this.activeGameManager.handleWatchReplayRequested(gameId)
+        break
       case '/game/setUserBlocked':
         {
           const { userId, blocked } = payload

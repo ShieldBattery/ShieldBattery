@@ -111,7 +111,7 @@ const GLYPH_SIZE: f32 = 16.0;
 /// The gap between the summary and the buttons.
 const ACTIONS_GAP: f32 = 38.0;
 
-/// The size of one of the buttons, and the gap between the two.
+/// The size of one of the buttons, and the gap between neighbouring ones.
 const BUTTON_WIDTH: f32 = 240.0;
 const BUTTON_HEIGHT: f32 = 44.0;
 const BUTTON_GAP: f32 = 12.0;
@@ -123,18 +123,22 @@ const BUTTON_TRACKING: f32 = 1.8;
 /// The keys the card's buttons answer to, as their keycaps name them. Leaving shows `E`, SC:R's End
 /// Mission key and the one the overlay leaves with everywhere; carrying on after a victory shows
 /// SC:R's `C` (Continue Playing). A defeat has no carrying on: SC:R's defeat popup offers only its
-/// OK. See [`key_choice`] for every key that answers.
+/// OK. Watching the replay is the overlay's own and takes `R`, which no SC:R end-of-game popup
+/// uses. See [`key_choice`] for every key that answers.
 pub const LEAVE_KEY: &str = "E";
 pub const KEEP_PLAYING_KEY: &str = "C";
+pub const WATCH_REPLAY_KEY: &str = "R";
 
 /// What `key` chooses on either card. Leaving answers to every key SC:R leaves a game with: `E`
 /// (End Mission), `O` (its defeat popup's OK), `V` (its victory popup's ending button outside a
 /// multiplayer game), `Q` (Quit Mission) and `X` (Exit Program). Carrying on after a victory also
 /// answers to `B`, the key of the observer button SC:R's defeat popup keeps hidden. A watcher's card
-/// has nothing to carry on with: the game they were watching is over.
-pub fn key_choice(key: Key, result: GameResult) -> Option<EndCardChoice> {
+/// has nothing to carry on with: the game they were watching is over. `R` watches the replay on a
+/// card that offers it (see [`render_end_card`]).
+pub fn key_choice(key: Key, result: GameResult, offers_replay: bool) -> Option<EndCardChoice> {
     match (key, result) {
         (Key::E | Key::V | Key::O | Key::Q | Key::X, _) => Some(EndCardChoice::Leave),
+        (Key::R, _) if offers_replay => Some(EndCardChoice::WatchReplay),
         (Key::C | Key::B, GameResult::Victory) => Some(EndCardChoice::KeepPlaying),
         _ => None,
     }
@@ -265,6 +269,8 @@ pub struct EndCardView {
 pub enum EndCardChoice {
     /// End the game and go back to the app.
     Leave,
+    /// End the game the way leaving does, and have the app play its replay once it has closed.
+    WatchReplay,
     /// Put the card away and keep playing on the map.
     KeepPlaying,
 }
@@ -290,6 +296,7 @@ pub fn render_end_card(
     ctx: &Context,
     view: &EndCardView,
     key_choice: Option<EndCardChoice>,
+    offers_replay: bool,
 ) -> EndCardResponse {
     let id = Id::new("sb_end_card");
     let cells = stat_cells(view.stats.as_ref(), view.ranks);
@@ -340,7 +347,7 @@ pub fn render_end_card(
                 top: center.y + BAND_HEIGHT / 2.0 + CLOCK_GAP,
             };
             let record_rect = record.draw(view, &cells);
-            let (choice, actions_rect) = record.draw_actions(view.result, settled);
+            let (choice, actions_rect) = record.draw_actions(view.result, offers_replay, settled);
             // A deeper pool of the darkness under the record, so its small type holds up over
             // whatever the game had on screen there; laid under it and the banner once its extent
             // is known.
@@ -1168,11 +1175,17 @@ impl Record<'_> {
         rect
     }
 
-    /// The ways on from here, each marked with its key: leaving, and after a victory carrying on,
-    /// with the key that takes the gentler one. A defeated player can only leave, as SC:R's own
-    /// defeat popup offers nothing else. Returns what was chosen and the rect the buttons and the
-    /// note under them take up once they are in.
-    fn draw_actions(&mut self, result: GameResult, settled: bool) -> (Option<EndCardChoice>, Rect) {
+    /// The ways on from here, each marked with its key: leaving, watching the replay where the card
+    /// offers it, and after a victory carrying on, with the key that takes the gentler one. A
+    /// defeated player cannot carry on, as SC:R's own defeat popup offers nothing but leaving.
+    /// Returns what was chosen and the rect the buttons and the note under them take up once they
+    /// are in.
+    fn draw_actions(
+        &mut self,
+        result: GameResult,
+        offers_replay: bool,
+        settled: bool,
+    ) -> (Option<EndCardChoice>, Rect) {
         self.top += ACTIONS_GAP;
         let shown = ease_out(self.timeline.buttons().progress(self.t));
         let mut buttons = vec![(
@@ -1181,6 +1194,14 @@ impl Record<'_> {
             LEAVE_KEY,
             EndCardChoice::Leave,
         )];
+        if offers_replay {
+            buttons.push((
+                tr!("endCard.watchReplay", "Watch replay"),
+                ButtonPlate::standard(),
+                WATCH_REPLAY_KEY,
+                EndCardChoice::WatchReplay,
+            ));
+        }
         if result == GameResult::Victory {
             buttons.push((
                 tr!("endCard.keepPlaying", "Keep playing"),
@@ -1536,7 +1557,7 @@ mod tests {
         };
         let mut choice = None;
         let mut output = ctx.run_ui(raw, |_| {
-            choice = render_end_card(ctx, &view(), None).choice;
+            choice = render_end_card(ctx, &view(), None, true).choice;
         });
         output.textures_delta.clear();
         choice
@@ -1553,17 +1574,26 @@ mod tests {
         ctx
     }
 
-    /// Where the Leave button sits once the card has landed, found by clicking down the middle of
-    /// its column until something answers, which keeps the test free of the layout's numbers.
+    /// Where the button for `choice` sits once the card has landed, found by clicking down the
+    /// middle of each column a row of two or three buttons can put one in until it answers, which
+    /// keeps the test free of the row's order and of the layout's other numbers.
+    fn button_for(choice: EndCardChoice) -> egui::Pos2 {
+        let step = BUTTON_WIDTH + BUTTON_GAP;
+        let columns = [-step, -step / 2.0, 0.0, step / 2.0, step].map(|offset| 960.0 + offset);
+        columns
+            .into_iter()
+            .flat_map(|x| (540..1080).step_by(6).map(move |y| pos2(x, y as f32)))
+            .find(|&pos| run_pass(&settled_ctx(), LANDED + 0.01, Some(pos)) == Some(choice))
+            .unwrap_or_else(|| panic!("the card has a button for {choice:?}"))
+    }
+
     fn leave_button() -> egui::Pos2 {
-        let x = 960.0 - (BUTTON_WIDTH + BUTTON_GAP) / 2.0;
-        (540..1080)
-            .step_by(6)
-            .map(|y| pos2(x, y as f32))
-            .find(|&pos| {
-                run_pass(&settled_ctx(), LANDED + 0.01, Some(pos)) == Some(EndCardChoice::Leave)
-            })
-            .expect("the card has a Leave button")
+        button_for(EndCardChoice::Leave)
+    }
+
+    #[test]
+    fn a_card_that_offers_the_replay_has_a_button_for_it() {
+        button_for(EndCardChoice::WatchReplay);
     }
 
     #[test]
@@ -1609,7 +1639,7 @@ mod tests {
             ..Default::default()
         };
         let _ = ctx.run_ui(raw, |_| {
-            rect = render_end_card(&ctx, &view(), None).rect;
+            rect = render_end_card(&ctx, &view(), None, true).rect;
         });
         // SC:R's console takes the bottom quarter of the screen.
         assert!(rect.bottom() < 1080.0 * 0.75, "{rect:?}");

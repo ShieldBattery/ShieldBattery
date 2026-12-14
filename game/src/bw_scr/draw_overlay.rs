@@ -1424,6 +1424,11 @@ impl OverlayState {
                     self.out_state.leave_game = true;
                 }
             }
+            // The replay is saved as the game closes, and only the app can start another game, so
+            // the ask goes to it and the game leaves through the `EndMission` right behind it.
+            Intent::WatchReplayAfterGame => game_thread::send_game_msg_to_async(
+                game_thread::GameThreadMessage::WatchReplayRequested,
+            ),
             Intent::OpenGameMenu => dialog_hook::open_game_menu(bw.dialogs.first()),
             Intent::OpenObjectives => dialog_hook::open_objectives(bw.dialogs.first()),
             Intent::Seek(frame) => {

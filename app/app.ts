@@ -985,6 +985,9 @@ function setupIpc(localSettings: LocalSettingsManager, scrSettings: ScrSettingsM
     .on('replaySaved', (gameId, replayPath) => {
       TypedIpcSender.from(mainWindow?.webContents).send('activeGameReplaySaved', gameId, replayPath)
     })
+    .on('watchReplayRequested', gameId => {
+      TypedIpcSender.from(mainWindow?.webContents).send('activeGameWatchReplayRequested', gameId)
+    })
     .on('resendReplay', request => {
       // Pass to renderer process since its network stack is more reliable
       TypedIpcSender.from(mainWindow?.webContents).send('activeGameResendReplay', request)

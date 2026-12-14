@@ -361,6 +361,8 @@ pub(super) struct ModalOutcome {
     pub(super) ask_to_leave: bool,
     /// The result dialog whose End Mission the player asked for.
     pub(super) end_mission: Option<NativeDialog>,
+    /// Whether the player asked to watch the game's replay once it has closed.
+    pub(super) watch_replay: bool,
     /// Whether the player asked for the alliances screen.
     pub(super) open_alliances: bool,
     /// Whether the player asked for the alliance changes they made to be applied.
@@ -396,6 +398,12 @@ pub(super) struct ModalContext<'a> {
     pub(super) alliances_menu: Option<AlliancesMenu>,
     /// The alliance changes made on the alliances screen and not yet applied.
     pub(super) alliances_draft: &'a AlliancesDraft,
+}
+
+/// Whether an end-of-game card in this mode offers to watch the game's replay. A game played or
+/// watched live has one saved as it closes; a replay is already the thing being watched.
+pub(super) fn offers_replay(mode: Mode) -> bool {
+    mode != Mode::Replay
 }
 
 /// Draws the modal `id` and reports what the player did with it.
@@ -482,13 +490,18 @@ pub(super) fn draw_modal(
                 .end_card
                 .filter(|view| view.result == result)
                 .unwrap_or(&fallback);
-            let card = render_end_card(ctx, view, shell.end_card_key);
+            let card = render_end_card(ctx, view, shell.end_card_key, offers_replay(host.mode));
             hit_rects.push(HitRect::new(card.rect));
+            let leaves = matches!(
+                card.choice,
+                Some(EndCardChoice::Leave | EndCardChoice::WatchReplay)
+            );
             ModalOutcome {
                 dismissed: card.choice == Some(EndCardChoice::KeepPlaying),
-                end_mission: (card.choice == Some(EndCardChoice::Leave))
+                end_mission: leaves
                     .then(|| id.policy().native_dialogs.first().copied())
                     .flatten(),
+                watch_replay: card.choice == Some(EndCardChoice::WatchReplay),
                 ..ModalOutcome::default()
             }
         }
@@ -874,12 +887,25 @@ mod tests {
         run_frame_at(&mut shell, &ctx, None, 3.0);
         // The game being watched is over: there is no carrying on, only leaving.
         assert_eq!(
-            crate::end_card::key_choice(Key::C, GameResult::GameOver),
+            crate::end_card::key_choice(Key::C, GameResult::GameOver, true),
             None
         );
         assert_eq!(
-            crate::end_card::key_choice(Key::E, GameResult::GameOver),
+            crate::end_card::key_choice(Key::E, GameResult::GameOver, true),
             Some(EndCardChoice::Leave)
+        );
+        // A live game's watcher gets its replay too; a replay's own card has none to offer.
+        assert_eq!(
+            crate::end_card::key_choice(
+                Key::R,
+                GameResult::GameOver,
+                offers_replay(Mode::Observing)
+            ),
+            Some(EndCardChoice::WatchReplay)
+        );
+        assert_eq!(
+            crate::end_card::key_choice(Key::R, GameResult::GameOver, offers_replay(Mode::Replay)),
+            None
         );
     }
 }
