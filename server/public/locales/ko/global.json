@@ -3013,7 +3013,6 @@
       "leftAt": "{{time}}에 나감",
       "mmr": "MMR",
       "mode": "{{mode}} 래더",
-      "noResult": "결과가 나오면 알려 드리겠습니다.",
       "outcome": {
         "defeat": "패배",
         "disputed": "결과 불일치",

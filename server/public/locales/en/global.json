@@ -3086,7 +3086,6 @@
       "leftAt": "Left at {{time}}",
       "mmr": "MMR",
       "mode": "Ranked {{mode}}",
-      "noResult": "You'll be notified if a result comes in.",
       "outcome": {
         "defeat": "Defeat",
         "disputed": "Disputed",
