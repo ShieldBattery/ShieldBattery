@@ -209,6 +209,7 @@
       "reporting": {
         "notification": "你的账户已被限制举报玩家。"
       },
+      "viewGame": "查看游戏",
       "viewRules": "查看规则"
     },
     "sessionRestore": {

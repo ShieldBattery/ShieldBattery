@@ -209,6 +209,7 @@
       "reporting": {
         "notification": "플레이어 신고가 제한되었습니다."
       },
+      "viewGame": "게임 보기",
       "viewRules": "규칙 보기"
     },
     "sessionRestore": {

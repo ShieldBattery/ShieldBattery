@@ -209,6 +209,7 @@
       "reporting": {
         "notification": "Tu cuenta ha sido restringida para reportar jugadores."
       },
+      "viewGame": "Ver partida",
       "viewRules": "Ver reglas"
     },
     "sessionRestore": {

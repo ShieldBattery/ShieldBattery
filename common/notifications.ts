@@ -129,6 +129,8 @@ export interface UserRestrictedNotification extends BaseNotification {
   kind: RestrictionKind
   endTime: number
   reason?: RestrictionReason
+  /** The game the restriction came from, only set if the restricted user took part in it. */
+  gameId?: string
 }
 
 export interface LeagueBanNotification extends BaseNotification {

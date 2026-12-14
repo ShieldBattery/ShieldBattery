@@ -11,6 +11,7 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
+import { usePathname } from 'wouter/use-browser-location'
 import { HotkeyProp, IconButton, useButtonHotkey } from '../material/button'
 import { Popover, useElemAnchorPosition, usePopoverController } from '../material/popover'
 import { Tooltip } from '../material/tooltip'
@@ -106,6 +107,23 @@ export function NotificationsButton({ icon }: { icon: React.ReactNode }) {
     }
     lastDialogCount.current = dialogCount
   }, [dialogCount])
+
+  // A notification's action can navigate to another page, and the app bar stays mounted across
+  // pages, so the list would otherwise stay open on top of the destination. Close the list
+  // whenever the page changes.
+  const pathname = usePathname()
+  const lastPathname = useRef(pathname)
+  const onPathnameChanged = useEffectEvent(() => {
+    if (activityBarOpen) {
+      onDismiss()
+    }
+  })
+  useEffect(() => {
+    if (pathname !== lastPathname.current) {
+      onPathnameChanged()
+    }
+    lastPathname.current = pathname
+  }, [pathname])
 
   // The list is newest-first and grows at the top, so every open starts there rather than wherever
   // a previous one was left. The popover usually mounts fresh (and so is already at the top), but

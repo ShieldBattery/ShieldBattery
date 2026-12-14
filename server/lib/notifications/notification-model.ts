@@ -68,6 +68,7 @@ export interface UserRestrictedNotificationData extends BaseNotificationData {
   kind: RestrictionKind
   endTime: number
   reason?: RestrictionReason
+  gameId?: string
 }
 
 type UserRestrictedSearchNotificationData = MakeSearchable<UserRestrictedNotificationData>
