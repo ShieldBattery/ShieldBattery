@@ -536,6 +536,11 @@ interface IpcMainSendables {
     gameId: string
     result: Record<string, LocalGamePlayerResult>
     time: number
+    /**
+     * Each player's unit colour in the local viewer's game as `#rrggbb`, keyed by user ID. Empty
+     * when the game didn't report any.
+     */
+    playerColors: Record<string, string>
   }) => void
   /**
    * Used if uploading a replay from the game fails for some reason. We pass this off to the

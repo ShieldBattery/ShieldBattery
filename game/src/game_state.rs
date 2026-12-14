@@ -1269,7 +1269,7 @@ impl GameState {
             }
             Results(results) => {
                 if let InitState::Started(ref mut state) = self.init_state {
-                    state.received_results(results);
+                    state.received_results(*results);
                 } else {
                     warn!("Received results before init was started");
                 }

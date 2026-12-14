@@ -124,6 +124,7 @@ describe('client/matchmaking/post-game-atoms/maybeOpenPostGameScreen', () => {
     const localResult = {
       gameId: 'game-1',
       timeMs: 5000,
+      playerColors: {},
       results: {
         [SELF]: {
           result: GameClientResult.Victory,
@@ -224,7 +225,7 @@ describe('client/matchmaking/post-game-atoms/lifecycle', () => {
 
   test('picks up a local result that arrives after it opened', () => {
     open()
-    const localResult = { gameId: 'game-1', timeMs: 5000, results: {} }
+    const localResult = { gameId: 'game-1', timeMs: 5000, playerColors: {}, results: {} }
     store.set(localGameResultAtom, localResult)
     updatePostGameLocalResult(store, 'game-1')
     expect(store.get(postGameAtom)?.localResult).toBe(localResult)
