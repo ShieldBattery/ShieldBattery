@@ -2,7 +2,15 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { GameConfigPlayer, GameSource } from '../../common/games/configuration'
 import { GameType } from '../../common/games/game-type'
 import { GameRecordJson } from '../../common/games/games'
-import { makeSeasonId, MatchmakingSeasonJson } from '../../common/matchmaking'
+import {
+  getDivisionBeforeRatingChange,
+  getDivisionContext,
+  makeSeasonId,
+  MatchmakingDivision,
+  MatchmakingSeasonJson,
+  MatchmakingType,
+  PublicMatchmakingRatingChangeJson,
+} from '../../common/matchmaking'
 import { asMockedFunction } from '../../common/testing/mocks'
 import { makeSbUserId } from '../../common/users/sb-user-id'
 import { dispatch } from '../dispatch-registry'
@@ -11,6 +19,7 @@ import { FetchError } from '../network/fetch-errors'
 import {
   collapseMatchupSide,
   findSeasonAt,
+  getDivisionsBeforeGame,
   getMatchupColumns,
   getMatchupHeight,
   getVersusSides,
@@ -278,5 +287,78 @@ describe('client/games/game-link-card/findSeasonAt', () => {
   test('finds nothing before the first season or when its season is missing', () => {
     expect(findSeasonAt(SEASONS, 500)).toBeUndefined()
     expect(findSeasonAt([season(3, 3000)], 2500)).toBeUndefined()
+  })
+})
+
+describe('client/games/game-link-card/getDivisionsBeforeGame', () => {
+  const SEASON: MatchmakingSeasonJson = {
+    id: makeSeasonId(1),
+    name: 'Season 1',
+    startDate: 1000,
+    resetMmr: false,
+    divisionTableVersion: 2,
+  }
+
+  function change(
+    id: number,
+    points: number,
+    pointsChange: number,
+    lifetimeGames: number,
+  ): PublicMatchmakingRatingChangeJson {
+    return {
+      userId: makeSbUserId(id),
+      matchmakingType: MatchmakingType.Match2v2,
+      gameId: 'game',
+      changeDate: 2000,
+      outcome: pointsChange >= 0 ? 'win' : 'loss',
+      rating: lifetimeGames < 5 ? 0 : 1500,
+      ratingChange: lifetimeGames < 5 ? 0 : 10,
+      points,
+      pointsChange,
+      bonusUsed: 0,
+      bonusUsedChange: 0,
+      lifetimeGames,
+    }
+  }
+
+  function rankedGame(): GameRecordJson {
+    const game = makeGame(GameType.TopVsBottom, [players(1, 2), players(3, 4)])
+    return {
+      ...game,
+      startTime: 1500,
+      config: { ...game.config, gameSource: GameSource.Matchmaking },
+    } as unknown as GameRecordJson
+  }
+
+  const CHANGES = new Map(
+    [change(1, 900, 120, 20), change(2, 4600, 40, 30), change(3, 400, 38, 3)].map(
+      c => [c.userId, c] as const,
+    ),
+  )
+
+  test('places each player with a rating change in the division they went into the game in', () => {
+    const divisions = getDivisionsBeforeGame(rankedGame(), SEASON, CHANGES)!
+    const context = getDivisionContext(new Date(1500), SEASON)
+    expect(divisions.get(makeSbUserId(1))).toBe(
+      getDivisionBeforeRatingChange(CHANGES.get(makeSbUserId(1))!, context),
+    )
+    expect(divisions.get(makeSbUserId(2))).toBe(
+      getDivisionBeforeRatingChange(CHANGES.get(makeSbUserId(2))!, context),
+    )
+    expect(divisions.get(makeSbUserId(1))).not.toBe(divisions.get(makeSbUserId(2)))
+    expect(divisions.get(makeSbUserId(3))).toBe(MatchmakingDivision.Unrated)
+    expect(divisions.has(makeSbUserId(4))).toBe(false)
+  })
+
+  test('has nothing without the season, the rating changes, or for an unranked game', () => {
+    expect(getDivisionsBeforeGame(rankedGame(), undefined, CHANGES)).toBeUndefined()
+    expect(getDivisionsBeforeGame(rankedGame(), SEASON, undefined)).toBeUndefined()
+    expect(
+      getDivisionsBeforeGame(
+        makeGame(GameType.TopVsBottom, [players(1, 2), players(3, 4)]),
+        SEASON,
+        CHANGES,
+      ),
+    ).toBeUndefined()
   })
 })

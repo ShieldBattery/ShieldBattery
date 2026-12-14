@@ -1374,7 +1374,6 @@
     "buttonDownloadReplay": "Скачать реплей",
     "buttonOpenInApp": "Открыть в ShieldBattery",
     "buttonRefundPoints": "Вернуть очки",
-    "buttonReport": "Пожаловаться",
     "buttonRequestReview": "Запросить проверку",
     "buttonResolveResults": "Разрешить спор",
     "buttonSaveReplay": "Сохранить реплей",
@@ -1513,6 +1512,12 @@
     "reviewRequestErrorNotDisputed": "Результаты этой игры больше не оспариваются.",
     "reviewRequestErrorSeasonFinalized": "Сезон этой игры уже подведён, поэтому её результаты больше нельзя проверить.",
     "reviewRequestErrorTitle": "Не удалось запросить проверку",
+    "roster": {
+      "players": "Игроки",
+      "points": "Очки",
+      "result": "Результат",
+      "versus": "vs"
+    },
     "saveReplayAddedToBookmarks": "Добавлено в закладки",
     "saveReplayAddedToPlaylist": "Добавлено в {{name}}",
     "saveReplayAlreadySaved": "Реплей этой игры уже есть в вашей библиотеке",
@@ -1537,8 +1542,7 @@
     "summary": {
       "mmr": "MMR",
       "pointsBase": "Базовые очки",
-      "pointsBonus": "Бонусные очки",
-      "rp": "RP"
+      "pointsBonus": "Бонусные очки"
     },
     "viewCount_one": "{{count}} просмотр",
     "viewCount_few": "{{count}} просмотра",
