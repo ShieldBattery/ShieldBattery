@@ -33,10 +33,15 @@ function build(
     results?: boolean
     canceled?: boolean
     selfId?: number
+    gameType?: GameType
   } = {},
 ) {
   const game = {
-    config: { gameSource: GameSource.Lobby, gameType: GameType.TopVsBottom, teams },
+    config: {
+      gameSource: GameSource.Lobby,
+      gameType: opts.gameType ?? GameType.TopVsBottom,
+      teams,
+    },
     results: opts.results === false ? null : [],
     canceledAt: opts.canceled ? 1 : undefined,
     disputable: false,
@@ -108,6 +113,51 @@ describe('client/games/results-stat-bars-model', () => {
       undefined,
       undefined,
     ])
+  })
+
+  describe('side order', () => {
+    const sideIds = (result: ReturnType<typeof build>) =>
+      result?.layout === 'twoSided' ? result.sides.map(s => s.players.map(p => p.id)) : undefined
+
+    test('a 1v1 puts the viewer first when they are second in a single team', () => {
+      const result = build([[human(1), human(2)]], { gameType: GameType.OneVsOne, selfId: 2 })
+      expect(sideIds(result)).toEqual([[id(2)], [id(1)]])
+    })
+
+    test('a 1v1 puts the viewer first when they are second of two teams', () => {
+      const result = build([[human(1)], [human(2)]], { gameType: GameType.OneVsOne, selfId: 2 })
+      expect(sideIds(result)).toEqual([[id(2)], [id(1)]])
+    })
+
+    test('a 1v1 stays in config order for the first player, a non-participant or no viewer', () => {
+      const teams = [[human(1)], [human(2)]]
+      for (const selfId of [1, 9, undefined]) {
+        expect(sideIds(build(teams, { gameType: GameType.OneVsOne, selfId }))).toEqual([
+          [id(1)],
+          [id(2)],
+        ])
+      }
+    })
+
+    test('a two-player melee stays in config order', () => {
+      const result = build([[human(1), human(2)]], { gameType: GameType.Melee, selfId: 2 })
+      expect(sideIds(result)).toEqual([[id(1)], [id(2)]])
+    })
+
+    test('a team game stays in config order', () => {
+      const result = build(
+        [
+          [human(1), human(2)],
+          [human(3), human(4)],
+        ],
+        { selfId: 3 },
+      )
+      expect(sideIds(result)).toEqual([
+        [id(1), id(2)],
+        [id(3), id(4)],
+      ])
+      expect(result?.layout === 'twoSided' && result.sides.map(s => s.teamIndex)).toEqual([0, 1])
+    })
   })
 
   test('a 3-player melee is per player, with unitsLost and no averages', () => {

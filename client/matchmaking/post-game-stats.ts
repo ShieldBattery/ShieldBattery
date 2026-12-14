@@ -2,7 +2,7 @@ import { ReadonlyDeep } from 'type-fest'
 import { ReportedPlayerStats } from '../../common/games/results'
 import { NUM_PLACEMENT_MATCHES, PublicMatchmakingRatingChangeJson } from '../../common/matchmaking'
 import { SbUserId } from '../../common/users/sb-user-id'
-import { GameStat } from '../games/game-stats'
+import { GameStatRow } from '../games/game-stats'
 import { PostGameState } from './post-game-atoms'
 import { getPostGameOutcome, getPostGameSides, PostGameOutcome } from './post-game-view'
 
@@ -57,18 +57,6 @@ export function getPostGamePlayerRatings(
   return ratings
 }
 
-/** One stat the screen compares the sides on. */
-export interface PostGameStatRow {
-  stat: GameStat
-  /** Whether a side's figure is the average of its players' values, rather than their sum. */
-  average: boolean
-  /**
-   * Each player's value: `null` for a player whose numbers have no value for the stat, and no entry
-   * for a player whose numbers aren't known (yet).
-   */
-  values: ReadonlyMap<SbUserId, number | null>
-}
-
 /**
  * The numbers the screen shows:
  *
@@ -80,7 +68,7 @@ export interface PostGameStatRow {
 export type PostGameStats =
   | { kind: 'none' }
   | { kind: 'own'; stats: ReadonlyDeep<ReportedPlayerStats> }
-  | { kind: 'compare'; rows: ReadonlyArray<PostGameStatRow> }
+  | { kind: 'compare'; rows: ReadonlyArray<GameStatRow> }
 
 const COMPARED_STATS = ['unitsProduced', 'unitsKilled', 'mineralsGathered', 'gasGathered'] as const
 
@@ -118,7 +106,7 @@ export function getPostGameStats({
     return own ? { kind: 'own', stats: own } : { kind: 'none' }
   }
 
-  const rows: PostGameStatRow[] = []
+  const rows: GameStatRow[] = []
   for (const stat of [...COMPARED_STATS, 'apm'] as const) {
     const values = new Map<SbUserId, number | null>()
     for (const { userId } of players) {

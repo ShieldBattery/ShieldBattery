@@ -3,23 +3,14 @@ import { GameRecordJson } from '../../common/games/games'
 import { getTeamsFromConfig } from '../../common/games/matchups'
 import { GamePlayerStats } from '../../common/games/results'
 import { SbUserId } from '../../common/users/sb-user-id'
-import { GameStat } from './game-stats'
-import { RosterPlayer } from './results-roster-model'
+import { GameStat, GameStatRow } from './game-stats'
+import { getRosterLayout, RosterPlayer } from './results-roster-model'
 
 /** A player shown in the stat bars' header. */
 export interface StatBarsPlayer {
   id: SbUserId
   name: string
   race: RosterPlayer['race']
-}
-
-/** One stat compared in the bars. */
-export interface ResultsStatRow {
-  stat: GameStat
-  /** Whether a side's figure is the average of its players' values, rather than their sum. */
-  average: boolean
-  /** Each player's value, `null` for a player whose numbers have no value for the stat. */
-  values: ReadonlyMap<SbUserId, number | null>
 }
 
 /** One side of a two-sided comparison. */
@@ -39,17 +30,18 @@ export interface StatBarsSide {
 export type ResultsStatBars =
   | {
       layout: 'twoSided'
+      /** In config order, except that a one on one has the viewer's side first. */
       sides: readonly [StatBarsSide, StatBarsSide]
       /** Whether a side is made up of several players, which makes the header name the teams. */
       hasTeams: boolean
-      rows: ReadonlyArray<ResultsStatRow>
+      rows: ReadonlyArray<GameStatRow>
     }
   | {
       layout: 'perPlayer'
       players: ReadonlyArray<StatBarsPlayer>
       /** The logged-in user, if they played in the game. */
       viewer?: SbUserId
-      rows: ReadonlyArray<ResultsStatRow>
+      rows: ReadonlyArray<GameStatRow>
     }
 
 function toStatBarsPlayer(player: RosterPlayer, id: SbUserId): StatBarsPlayer {
@@ -61,7 +53,7 @@ function makeRow(
   average: boolean,
   players: ReadonlyArray<StatBarsPlayer>,
   stats: ReadonlyMap<SbUserId, ReadonlyDeep<GamePlayerStats>>,
-): ResultsStatRow {
+): GameStatRow {
   const values = new Map<SbUserId, number | null>()
   for (const { id } of players) {
     const playerStats = stats.get(id)
@@ -77,6 +69,9 @@ function makeRow(
  * for a game without results, a canceled one, one whose outcome is masked, and one in which any
  * player (a computer included) has no stored numbers, since the totals of a partial roster would
  * mislead. `rosterTeams` are the game's players as the roster shows them, in its config's teams.
+ *
+ * The sides of a two-sided game are in config order, except that in a one on one, whose roster
+ * shows the viewer's own side first, the viewer's side comes first too.
  */
 export function getResultsStatBars({
   game,
@@ -117,6 +112,14 @@ export function getResultsStatBars({
       teamIndex: hasTeams && !splitFromOneTeam ? nonEmptyTeams[i] : undefined,
       players: toPlayers(ids as SbUserId[]),
     })) as [StatBarsSide, StatBarsSide]
+    // A one on one's roster puts the viewer's own side first, so the bars do as well
+    if (
+      selfId !== undefined &&
+      getRosterLayout(game.config) === 'oneVsOne' &&
+      sides[1].players[0].id === selfId
+    ) {
+      sides.reverse()
+    }
     const players = sides.flatMap(side => side.players)
     const averageApm = hasTeams
     return {

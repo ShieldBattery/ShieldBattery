@@ -1,4 +1,3 @@
-import { TFunction } from 'i18next'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
@@ -12,15 +11,14 @@ import { elevationPlus1 } from '../material/shadows'
 import { Tooltip } from '../material/tooltip'
 import { useAppSelector } from '../redux-hooks'
 import { labelMedium, singleLine, titleSmall } from '../styles/typography'
-import { getGameStatLabel } from './game-stats'
+import { toStatBarRows } from './game-stats'
 import { getRosterTeamNames, getRosterTeams } from './results-roster-model'
 import {
   getResultsStatBars,
   ResultsStatBars as ResultsStatBarsModel,
-  ResultsStatRow,
   StatBarsPlayer,
 } from './results-stat-bars-model'
-import { StatBarRow, StatBars } from './stat-bars'
+import { StatBars, updateStatHighlight } from './stat-bars'
 
 const Card = styled.div`
   ${elevationPlus1};
@@ -157,26 +155,6 @@ function PlayerChip({
   )
 }
 
-/**
- * Returns which player is singled out once `id`'s chip gains (`on`) or loses a hover or focus,
- * given that `current` was singled out by it before.
- */
-function updateHighlight(current: SbUserId | undefined, id: SbUserId, on: boolean) {
-  if (on) {
-    return id
-  }
-  return current === id ? undefined : current
-}
-
-function toBarRows(rows: ReadonlyArray<ResultsStatRow>, t: TFunction): StatBarRow[] {
-  return rows.map(row => ({
-    key: row.stat,
-    label: getGameStatLabel(row.stat, t, row.average),
-    combine: row.average ? 'average' : 'sum',
-    values: row.values,
-  }))
-}
-
 export interface ResultsStatBarsProps {
   stats: ResultsStatBarsModel
   /** The names of the game's teams, by their index in its config. */
@@ -196,11 +174,11 @@ export function ResultsStatBars({ stats, teamNames, className }: ResultsStatBars
 
   const highlightingFor = (id: SbUserId): ChipHighlighting => ({
     highlighted: id === highlightedId,
-    onHoverChange: on => setHoveredId(current => updateHighlight(current, id, on)),
-    onFocusChange: on => setFocusedId(current => updateHighlight(current, id, on)),
+    onHoverChange: on => setHoveredId(current => updateStatHighlight(current, id, on)),
+    onFocusChange: on => setFocusedId(current => updateStatHighlight(current, id, on)),
   })
 
-  const rows = toBarRows(stats.rows, t)
+  const rows = toStatBarRows(stats.rows, t)
 
   if (stats.layout === 'perPlayer') {
     return (
