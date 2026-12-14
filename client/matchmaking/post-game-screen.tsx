@@ -1,4 +1,5 @@
-import React from 'react'
+import { TFunction } from 'i18next'
+import React, { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled, { css } from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
@@ -8,8 +9,10 @@ import { SbUserId } from '../../common/users/sb-user-id'
 import { useOverflowingElement } from '../dom/overflowing-element'
 import { CommendIcon } from '../games/commend-icon'
 import { commendBlockedText, GameFeedbackState, GivenGameFeedback } from '../games/game-feedback'
+import { GameStat, getGameStatLabel } from '../games/game-stats'
+import { StatBarRow, StatBars } from '../games/stat-bars'
 import { shortTimestamp } from '../i18n/date-formats'
-import { useFormat } from '../i18n/locale-formats'
+import { numberFormat, useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
 import SearchAgainIcon from '../icons/shieldbattery/ic_satellite_dish_black_36px.svg?react'
 import { RaceIcon } from '../lobbies/race-icon'
@@ -33,6 +36,7 @@ import {
 import { ElapsedTime } from './elapsed-time'
 import { PostGamePlayer, PostGameState } from './post-game-atoms'
 import { PostGameStandingStrip, SHORT_WINDOW_QUERY } from './post-game-standing'
+import { PostGameStatRow, PostGameStats } from './post-game-stats'
 import { getPostGameSides, PostGameOutcome, PostGameStanding } from './post-game-view'
 import { DivisionIcon } from './rank-icon'
 
@@ -58,6 +62,13 @@ export interface PostGameScreenProps {
    */
   hasReplay: boolean
   feedback: GameFeedbackState
+  /** The players' numbers from the game to show. */
+  stats: PostGameStats
+  /**
+   * A player whose numbers the stat bars single out while no player is hovered or focused. Players
+   * are otherwise singled out by hovering or focusing their row.
+   */
+  pinnedHighlightId?: SbUserId
   searchStatus: PostGameSearchStatus
   /** The modes Search again queues for, as a caption. */
   searchCaption: string
@@ -73,6 +84,7 @@ export interface PostGameScreenProps {
   onRequestReview: () => void
   onReportBug: () => void
   onRevealPlayed: () => void
+  onStatsRevealPlayed: () => void
 }
 
 const Root = styled.div`
@@ -243,12 +255,33 @@ const VersusLabel = styled.div`
   color: var(--theme-on-surface-variant);
 `
 
+/**
+ * The window width at or below which a team game's stat bars narrow, so the rosters beside them
+ * keep room for a 16-character name next to the feedback pair. Rows are larger in windows that
+ * aren't short, so those need more width.
+ */
+const NARROW_WINDOW_QUERY =
+  '@media (max-width: 1250px), (max-width: 1320px) and (min-height: 801px)'
+
+/** Tightens the stat bars in short windows. */
+const shortWindowStatBars = css`
+  ${SHORT_WINDOW_QUERY} {
+    --sb-stat-bar-height: 28px;
+    --sb-stat-bars-gap: 6px;
+    --sb-stat-bar-number-size: 16px;
+    --sb-stat-bar-inset: 10px;
+  }
+`
+
 const PlayerRowRoot = styled.div<{
   $mirrored: boolean
   $self: boolean
   $large: boolean
+  $flanking: boolean
+  $highlighted: boolean
 }>`
   ${props => (props.$large ? titleLarge : titleMedium)};
+  position: relative;
   min-width: 0;
   height: ${props => (props.$large ? '40px' : '44px')};
   padding-inline: ${props => (props.$large ? '0' : '8px')};
@@ -262,15 +295,46 @@ const PlayerRowRoot = styled.div<{
   background-color: ${props =>
     props.$self && !props.$large ? 'var(--theme-container-highest)' : 'transparent'};
 
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+
+    border-radius: inherit;
+    background-color: var(--theme-on-surface);
+    opacity: ${props => (props.$highlighted ? 0.08 : 0)};
+    pointer-events: none;
+    transition: opacity 150ms;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--theme-primary);
+    outline-offset: -2px;
+  }
+
+  ${props =>
+    props.$flanking
+      ? css`
+          ${NARROW_WINDOW_QUERY} {
+            gap: 6px;
+          }
+        `
+      : ''}
+
   ${SHORT_WINDOW_QUERY} {
     height: 32px;
-    ${props =>
-      props.$large
-        ? css`
-            font-size: 22px;
-            line-height: 28px;
-          `
-        : ''}
+    ${props => {
+      if (props.$large) {
+        return css`
+          font-size: 22px;
+          line-height: 28px;
+        `
+      } else if (props.$flanking) {
+        return titleSmall
+      } else {
+        return ''
+      }
+    }}
   }
 `
 
@@ -358,6 +422,142 @@ const TeamSide = styled.div`
   display: flex;
   flex-direction: column;
   gap: 4px;
+`
+
+const OneVsOneBody = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+
+  ${SHORT_WINDOW_QUERY} {
+    gap: 8px;
+  }
+
+  ${shortWindowStatBars};
+`
+
+/**
+ * A team game's players flanking the stats between them: the user's team on the left, the other
+ * team mirrored on the right. The rosters' rows and the stats' rows share one rhythm, so each
+ * roster row sits level with a bar.
+ */
+const Flanked = styled.div`
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 476px minmax(0, 1fr);
+  align-items: start;
+  column-gap: 20px;
+
+  ${NARROW_WINDOW_QUERY} {
+    grid-template-columns: minmax(0, 1fr) 268px minmax(0, 1fr);
+    column-gap: 12px;
+
+    /* Narrow bars have no room for the larger numbers, whatever the window's height */
+    --sb-stat-bar-number-size: 16px;
+    --sb-stat-bar-inset: 10px;
+  }
+
+  ${shortWindowStatBars};
+`
+
+const FlankingSide = styled.div`
+  min-width: 0;
+  /** Puts the first row level with the first stats row, under the stats' title. */
+  padding-top: 34px;
+
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+
+  ${SHORT_WINDOW_QUERY} {
+    padding-top: 26px;
+  }
+`
+
+const FlankedMiddle = styled.div`
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sb-stat-bars-gap, 10px);
+`
+
+const statsTitle = css`
+  ${labelMedium};
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  letter-spacing: 1.6px;
+  text-transform: uppercase;
+  color: var(--theme-on-surface-variant);
+`
+
+const TeamTotalsTitle = styled.div`
+  ${statsTitle};
+  height: 32px;
+  /** Centres each bar on the roster row beside it. */
+  margin-bottom: -4px;
+
+  ${SHORT_WINDOW_QUERY} {
+    height: 24px;
+    margin-bottom: -2px;
+  }
+`
+
+const OwnStatsRoot = styled.div`
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+
+  border-radius: 8px;
+  background-color: var(--theme-container-low);
+
+  ${SHORT_WINDOW_QUERY} {
+    padding: 8px 12px;
+  }
+`
+
+const OwnStatsTitle = styled.div`
+  ${statsTitle};
+  height: 24px;
+  /** Centres each row on the roster row beside it. */
+  margin-bottom: -3px;
+
+  ${SHORT_WINDOW_QUERY} {
+    height: 20px;
+  }
+`
+
+const OwnStatsRow = styled.div`
+  height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+
+  & + & {
+    border-top: 1px solid rgb(from var(--theme-outline-variant) r g b / 0.5);
+  }
+
+  ${SHORT_WINDOW_QUERY} {
+    height: 34px;
+  }
+`
+
+const OwnStatsLabel = styled.span`
+  ${bodyMedium};
+  ${singleLine};
+  min-width: 0;
+  color: var(--theme-on-surface-variant);
+`
+
+const OwnStatsValue = styled.span`
+  ${titleMedium};
+  font-feature-settings: 'tnum' on;
+  white-space: nowrap;
+
+  ${SHORT_WINDOW_QUERY} {
+    ${titleSmall};
+  }
 `
 
 const NoResultBody = styled.div`
@@ -575,11 +775,35 @@ function FeedbackPair({
   )
 }
 
+/** Lets a row single out its player's numbers while it's hovered or has focus. */
+interface RowHighlighting {
+  highlighted: boolean
+  onHoverChange: (hovered: boolean) => void
+  onFocusChange: (focused: boolean) => void
+}
+
+/**
+ * Returns which player is singled out once `userId`'s row gains (`on`) or loses a hover or focus,
+ * given that `current` was singled out by it before.
+ */
+function updateRowHighlight(
+  current: SbUserId | undefined,
+  userId: SbUserId,
+  on: boolean,
+): SbUserId | undefined {
+  if (on) {
+    return userId
+  }
+  return current === userId ? undefined : current
+}
+
 function PlayerRow({
   player,
   isSelf,
   mirrored,
   large,
+  flanking = false,
+  highlighting,
   feedback,
   onReport,
 }: {
@@ -587,6 +811,9 @@ function PlayerRow({
   isSelf: boolean
   mirrored: boolean
   large: boolean
+  /** Whether the row is in a roster beside the stats. */
+  flanking?: boolean
+  highlighting?: RowHighlighting
   feedback: GameFeedbackState
   onReport: (userId: SbUserId) => void
 }) {
@@ -596,7 +823,26 @@ function PlayerRow({
   // 1v1 header's slot is right beside the name instead, on the side the content is packed to.
   const slotAlign = large === mirrored ? 'end' : 'start'
   return (
-    <PlayerRowRoot $mirrored={mirrored} $self={isSelf} $large={large}>
+    <PlayerRowRoot
+      $mirrored={mirrored}
+      $self={isSelf}
+      $large={large}
+      $flanking={flanking}
+      $highlighted={!!highlighting?.highlighted}
+      data-testid='post-game-player-row'
+      tabIndex={highlighting ? 0 : undefined}
+      onPointerEnter={highlighting ? () => highlighting.onHoverChange(true) : undefined}
+      onPointerLeave={highlighting ? () => highlighting.onHoverChange(false) : undefined}
+      onFocus={highlighting ? () => highlighting.onFocusChange(true) : undefined}
+      onBlur={
+        highlighting
+          ? event => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                highlighting.onFocusChange(false)
+              }
+            }
+          : undefined
+      }>
       {player.division ? <PlayerBadge division={player.division} size={44} /> : null}
       <PlayerRace race={player.race} />
       <PlayerNameTooltip
@@ -616,6 +862,46 @@ function PlayerRow({
       )}
     </PlayerRowRoot>
   )
+}
+
+const ownStatsNumberFormat = numberFormat({ maximumFractionDigits: 0 })
+
+const OWN_STATS: ReadonlyArray<Exclude<GameStat, 'mmr'>> = [
+  'unitsProduced',
+  'unitsKilled',
+  'unitsLost',
+  'mineralsGathered',
+  'gasGathered',
+  'apm',
+]
+
+/** The user's own numbers, while their team plays on without them. */
+function OwnStats({ stats }: { stats: Extract<PostGameStats, { kind: 'own' }>['stats'] }) {
+  const { t } = useTranslation()
+  const format = useFormat(ownStatsNumberFormat)
+  return (
+    <OwnStatsRoot data-testid='post-game-own-stats'>
+      <OwnStatsTitle>{t('matchmaking.postGame.yourStats', 'Your stats')}</OwnStatsTitle>
+      {OWN_STATS.map(stat => {
+        const value = stats[stat]
+        return (
+          <OwnStatsRow key={stat}>
+            <OwnStatsLabel>{getGameStatLabel(stat, t)}</OwnStatsLabel>
+            <OwnStatsValue>{value !== null ? format.format(value) : '—'}</OwnStatsValue>
+          </OwnStatsRow>
+        )
+      })}
+    </OwnStatsRoot>
+  )
+}
+
+function toStatBarRows(rows: ReadonlyArray<PostGameStatRow>, t: TFunction): StatBarRow[] {
+  return rows.map(row => ({
+    key: row.stat,
+    label: getGameStatLabel(row.stat, t, row.average),
+    combine: row.average ? 'average' : 'sum',
+    values: row.values,
+  }))
 }
 
 function SearchStatus({
@@ -694,13 +980,22 @@ export function PostGameScreen({
   onRequestReview,
   onReportBug,
   onRevealPlayed,
+  onStatsRevealPlayed,
+  stats,
+  pinnedHighlightId,
 }: PostGameScreenProps) {
   const { t } = useTranslation()
+  const [hoveredId, setHoveredId] = useState<SbUserId>()
+  const [focusedId, setFocusedId] = useState<SbUserId>()
   const [ownSide, otherSide] = getPostGameSides(postGame)
   const isOneVsOne = ownSide.length === 1 && otherSide.length === 1
   const isNoResult = outcome === 'noResult'
   const showReplayButton = !isNoResult && (hasReplay || postGame.exitedNormally)
+  const isFlanked = !isOneVsOne && stats.kind !== 'none'
   let cardWidth = isOneVsOne ? 720 : 960
+  if (isFlanked) {
+    cardWidth = 1280
+  }
   // The actions keep a 1v1's width under a team game's wider card
   let actionsWidth = 720
   if (isNoResult) {
@@ -717,6 +1012,9 @@ export function PostGameScreen({
         : length
   }
 
+  const highlightedId = hoveredId ?? focusedId ?? pinnedHighlightId
+  const canHighlight = isFlanked && stats.kind === 'compare'
+
   const renderRow = (player: ReadonlyDeep<PostGamePlayer>, mirrored: boolean) => (
     <PlayerRow
       key={player.userId}
@@ -724,19 +1022,66 @@ export function PostGameScreen({
       isSelf={player.userId === postGame.selfId}
       mirrored={mirrored}
       large={isOneVsOne}
+      flanking={isFlanked}
+      highlighting={
+        canHighlight
+          ? {
+              highlighted: player.userId === highlightedId,
+              onHoverChange: hovered =>
+                setHoveredId(id => updateRowHighlight(id, player.userId, hovered)),
+              onFocusChange: focused =>
+                setFocusedId(id => updateRowHighlight(id, player.userId, focused)),
+            }
+          : undefined
+      }
       feedback={feedback}
       onReport={onReport}
     />
   )
 
+  const statBars =
+    stats.kind === 'compare' ? (
+      <StatBars
+        variant='twoSided'
+        sides={[ownSide.map(p => p.userId), otherSide.map(p => p.userId)]}
+        rows={toStatBarRows(stats.rows, t)}
+        highlightedPlayer={canHighlight ? highlightedId : undefined}
+        revealPlayed={postGame.statsRevealPlayed}
+        onRevealPlayed={onStatsRevealPlayed}
+      />
+    ) : undefined
+
   let players: React.ReactNode
   if (isOneVsOne) {
-    players = (
+    const versusHead = (
       <VersusHead>
         {renderRow(ownSide[0], false)}
         <VersusLabel>{t('matchmaking.postGame.versus', 'vs')}</VersusLabel>
         {renderRow(otherSide[0], true)}
       </VersusHead>
+    )
+    players = statBars ? (
+      <OneVsOneBody>
+        {versusHead}
+        {statBars}
+      </OneVsOneBody>
+    ) : (
+      versusHead
+    )
+  } else if (isFlanked) {
+    players = (
+      <Flanked>
+        <FlankingSide>{ownSide.map(p => renderRow(p, false))}</FlankingSide>
+        {stats.kind === 'own' ? (
+          <OwnStats stats={stats.stats} />
+        ) : (
+          <FlankedMiddle>
+            <TeamTotalsTitle>{t('matchmaking.postGame.teamTotals', 'Team totals')}</TeamTotalsTitle>
+            {statBars}
+          </FlankedMiddle>
+        )}
+        <FlankingSide>{otherSide.map(p => renderRow(p, true))}</FlankingSide>
+      </Flanked>
     )
   } else {
     players = (

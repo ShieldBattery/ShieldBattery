@@ -3,7 +3,7 @@ import { atomWithImmer } from 'jotai-immer'
 import { GamePlayerRank, PlayerInfo } from '../../common/games/game-launch-config'
 import { GameLoadingStatus } from '../../common/games/game-loader-network'
 import { GameType } from '../../common/games/game-type'
-import { GameClientPlayerResult } from '../../common/games/results'
+import { LocalGamePlayerResult } from '../../common/games/results'
 import { MatchmakingSeasonJson, MatchmakingType } from '../../common/matchmaking'
 import { SbUserId } from '../../common/users/sb-user-id'
 
@@ -54,8 +54,8 @@ export const participatingGameAtom = atom<ParticipatingGameInfo | undefined>(und
 /** What a game process reported about how its game ended, from this client's point of view. */
 export interface LocalGameResult {
   gameId: string
-  /** Each player's result, keyed by their user ID. */
-  results: Readonly<Record<string, GameClientPlayerResult>>
+  /** Each player's result and numbers from the game, keyed by their user ID. */
+  results: Readonly<Record<string, LocalGamePlayerResult>>
   /** How long the game had run when the result was reported, in milliseconds of game time. */
   timeMs: number
 }

@@ -41,10 +41,12 @@ import {
 import {
   closePostGameScreen,
   markPostGameRevealPlayed,
+  markPostGameStatsRevealPlayed,
   postGameAtom,
   useIsPostGameScreenOpen,
 } from './post-game-atoms'
 import { PostGameScreen, PostGameSearchStatus } from './post-game-screen'
+import { getPostGamePlayerRatings, getPostGameStats } from './post-game-stats'
 import {
   getPostGameLengthMs,
   getPostGameOutcome,
@@ -154,7 +156,9 @@ function ConnectedPostGameScreen() {
   const isConnected = useAtomValue(isConnectedAtom)
 
   const game = useAppSelector(s => s.games.byId.get(gameId))
-  const mmrChange = useAppSelector(s => s.games.mmrChangesById.get(gameId)?.get(postGame.selfId))
+  const mmrChanges = useAppSelector(s => s.games.mmrChangesById.get(gameId))
+  const mmrChange = mmrChanges?.get(postGame.selfId)
+  const storedStats = useAppSelector(s => s.games.playerStatsById.get(gameId))
   const canRequestReview = useAppSelector(s => s.games.reviewRequestableIds.has(gameId))
   const currentSeason = useAppSelector(s => s.selfRank.currentSeason)
   const preferencesByType = useAppSelector(s => s.matchmakingPreferences.byType)
@@ -237,6 +241,13 @@ function ConnectedPostGameScreen() {
     at: openedAt,
   })
 
+  const stats = getPostGameStats({
+    postGame,
+    outcome,
+    storedStats,
+    ratings: getPostGamePlayerRatings(postGame, mmrChanges),
+  })
+
   const searchTypes = getSearchAgainTypes({
     gameType: matchmakingType,
     selfId: selfUser?.id,
@@ -260,6 +271,7 @@ function ConnectedPostGameScreen() {
         isRequestingReview={isRequestingReview}
         hasReplay={!!replayPath}
         feedback={feedback}
+        stats={stats}
         searchStatus={searchStatus}
         searchCaption={searchCaption}
         readyUpInProgress={acceptInProgress}
@@ -299,6 +311,7 @@ function ConnectedPostGameScreen() {
         }}
         onReportBug={() => dispatch(openDialog({ type: DialogType.BugReport }))}
         onRevealPlayed={() => markPostGameRevealPlayed(jotaiStore, gameId)}
+        onStatsRevealPlayed={() => markPostGameStatsRevealPlayed(jotaiStore, gameId)}
       />
     </PostGameScreenLayer>
   )

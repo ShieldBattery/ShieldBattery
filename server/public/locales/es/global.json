@@ -1307,6 +1307,19 @@
       "win": "Victoria",
       "winShort": "V"
     },
+    "stats": {
+      "apm": "APM",
+      "averageApm": "APM promedio",
+      "averageMmr": "MMR promedio",
+      "byPlayer": "{{stat}}: {{values}}",
+      "comparison": "{{stat}}: {{first}} contra {{second}}",
+      "gasGathered": "Gas extraído",
+      "mineralsGathered": "Minerales extraídos",
+      "mmr": "MMR",
+      "unitsKilled": "Unidades eliminadas",
+      "unitsLost": "Unidades perdidas",
+      "unitsProduced": "Unidades producidas"
+    },
     "teamName": {
       "bottom": "Abajo",
       "number": "Equipo {{teamNumber}}",
@@ -3176,9 +3189,11 @@
       "promoted": "Ascenso a <1>{{division}}</1>",
       "savingReplay": "Guardando replay…",
       "searchAgain": "Buscar de nuevo",
+      "teamTotals": "Totales por equipo",
       "versus": "vs",
       "watchReplay": "Ver replay",
-      "you": "Tú"
+      "you": "Tú",
+      "yourStats": "Tus estadísticas"
     },
     "season": {
       "endsOn": "Termina el {{date}}"
