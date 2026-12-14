@@ -1293,6 +1293,19 @@
       "win": "Win",
       "winShort": "W"
     },
+    "stats": {
+      "apm": "APM",
+      "averageApm": "Average APM",
+      "averageMmr": "Average MMR",
+      "byPlayer": "{{stat}}: {{values}}",
+      "comparison": "{{stat}}: {{first}} to {{second}}",
+      "gasGathered": "Gas gathered",
+      "mineralsGathered": "Minerals gathered",
+      "mmr": "MMR",
+      "unitsKilled": "Units killed",
+      "unitsLost": "Units lost",
+      "unitsProduced": "Units produced"
+    },
     "teamName": {
       "bottom": "Bottom",
       "number": "Team {{teamNumber}}",
@@ -2589,9 +2602,11 @@
       "promoted": "Promoted to <1>{{division}}</1>",
       "savingReplay": "Saving replay…",
       "searchAgain": "Search again",
+      "teamTotals": "Team totals",
       "versus": "vs",
       "watchReplay": "Watch replay",
-      "you": "You"
+      "you": "You",
+      "yourStats": "Your stats"
     },
     "season": {
       "endsOn": "Ends {{date}}"

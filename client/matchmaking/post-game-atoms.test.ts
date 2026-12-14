@@ -19,6 +19,7 @@ import {
   closePostGameScreen,
   discardPostGameScreenForGame,
   markPostGameRevealPlayed,
+  markPostGameStatsRevealPlayed,
   maybeOpenPostGameScreen,
   postGameAtom,
   postGameHistoryState,
@@ -52,7 +53,7 @@ const GAME: ParticipatingGameInfo = {
     [OPPONENT, 'opponent'],
   ]),
   ranks: [
-    { userId: SELF, division: MatchmakingDivision.Gold2 },
+    { userId: SELF, division: MatchmakingDivision.Gold2, rating: 1560 },
     { userId: OPPONENT, division: MatchmakingDivision.Gold3 },
   ],
   playingSince: 1000,
@@ -93,6 +94,7 @@ describe('client/matchmaking/post-game-atoms/maybeOpenPostGameScreen', () => {
           race: 'p',
           teamId: 0,
           division: MatchmakingDivision.Gold2,
+          rating: 1560,
         },
         {
           userId: OPPONENT,
@@ -100,12 +102,14 @@ describe('client/matchmaking/post-game-atoms/maybeOpenPostGameScreen', () => {
           race: 'z',
           teamId: 0,
           division: MatchmakingDivision.Gold3,
+          rating: undefined,
         },
       ],
       preGameStanding: GAME.preGameStanding,
       exitedNormally: true,
       localResult: undefined,
       revealPlayed: false,
+      statsRevealPlayed: false,
     })
   })
 
@@ -120,7 +124,23 @@ describe('client/matchmaking/post-game-atoms/maybeOpenPostGameScreen', () => {
     const localResult = {
       gameId: 'game-1',
       timeMs: 5000,
-      results: { [SELF]: { result: GameClientResult.Victory, race: 'p' as const, apm: 10 } },
+      results: {
+        [SELF]: {
+          result: GameClientResult.Victory,
+          race: 'p' as const,
+          apm: 10,
+          stats: {
+            unitsProduced: 1,
+            unitsKilled: 2,
+            unitsLost: 3,
+            mineralsGathered: 4,
+            gasGathered: 5,
+            workerKills: 6,
+            workerLosses: 7,
+            apm: 10,
+          },
+        },
+      },
     }
     store.set(localGameResultAtom, localResult)
 
@@ -150,12 +170,14 @@ describe('client/matchmaking/post-game-atoms/maybeOpenPostGameScreen', () => {
     store.set(participatingGameAtom, GAME)
     maybeOpenPostGameScreen(store, FINISHED, SELF)
     markPostGameRevealPlayed(store, 'game-1')
+    markPostGameStatsRevealPlayed(store, 'game-1')
     const pushState = vi.spyOn(history, 'pushState')
 
     expect(maybeOpenPostGameScreen(store, { ...FINISHED, state: 'unknown' }, SELF)).toBe(false)
 
     expect(pushState).not.toHaveBeenCalled()
     expect(store.get(postGameAtom)?.revealPlayed).toBe(true)
+    expect(store.get(postGameAtom)?.statsRevealPlayed).toBe(true)
   })
 
   test("replaces an earlier game's screen entry rather than adding one after it", () => {
@@ -220,6 +242,16 @@ describe('client/matchmaking/post-game-atoms/lifecycle', () => {
 
     setPostGameViewerStanding(store, 'game-1', viewerStanding)
     expect(store.get(postGameAtom)?.viewerStanding).toBe(viewerStanding)
+  })
+
+  test('records the stat bars filling only for its own game, apart from the standing', () => {
+    open()
+    markPostGameStatsRevealPlayed(store, 'game-2')
+    expect(store.get(postGameAtom)?.statsRevealPlayed).toBe(false)
+
+    markPostGameStatsRevealPlayed(store, 'game-1')
+    expect(store.get(postGameAtom)?.statsRevealPlayed).toBe(true)
+    expect(store.get(postGameAtom)?.revealPlayed).toBe(false)
   })
 
   test('closing moves back past its history entry, and only from it', () => {

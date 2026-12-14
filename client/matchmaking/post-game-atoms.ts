@@ -25,6 +25,11 @@ export interface PostGamePlayer {
   teamId: number
   /** The player's division in the match's mode going into the game, if known. */
   division?: MatchmakingDivision
+  /**
+   * The player's MMR in the match's mode going into the game, if known. Not set while they were in
+   * placement matches.
+   */
+  rating?: number
 }
 
 /**
@@ -55,6 +60,11 @@ export interface PostGameState {
    * through history shows the final values straight away.
    */
   revealPlayed: boolean
+  /**
+   * Whether the stat bars have filled. They fill once per game, so a screen reopened through
+   * history shows them filled straight away.
+   */
+  statsRevealPlayed: boolean
 }
 
 /**
@@ -105,7 +115,7 @@ export function maybeOpenPostGameScreen(
     return false
   }
 
-  const divisions = new Map(game.ranks?.map(r => [r.userId, r.division]))
+  const ranks = new Map(game.ranks?.map(r => [r.userId, r]))
   const players: PostGamePlayer[] = []
   for (const slot of game.slots) {
     if (slot.type !== SlotType.Human || slot.userId === undefined) {
@@ -116,7 +126,8 @@ export function maybeOpenPostGameScreen(
       name: game.userNames?.get(slot.userId) ?? '',
       race: slot.race ?? 'r',
       teamId: slot.teamId ?? 0,
-      division: divisions.get(slot.userId),
+      division: ranks.get(slot.userId)?.division,
+      rating: ranks.get(slot.userId)?.rating,
     })
   }
 
@@ -133,6 +144,7 @@ export function maybeOpenPostGameScreen(
     exitedNormally: status.state === 'finished',
     localResult: localResult?.gameId === game.gameId ? localResult : undefined,
     revealPlayed: false,
+    statsRevealPlayed: false,
   })
   // An entry left over from an earlier game's screen would only show nothing, so it gets reused
   // rather than left in history
@@ -185,6 +197,14 @@ export function markPostGameRevealPlayed(store: JotaiStore, gameId: string) {
   const postGame = store.get(postGameAtom)
   if (postGame?.gameId === gameId && !postGame.revealPlayed) {
     store.set(postGameAtom, { ...postGame, revealPlayed: true })
+  }
+}
+
+/** Records that the stat bars have filled for the post-game screen of `gameId`. */
+export function markPostGameStatsRevealPlayed(store: JotaiStore, gameId: string) {
+  const postGame = store.get(postGameAtom)
+  if (postGame?.gameId === gameId && !postGame.statsRevealPlayed) {
+    store.set(postGameAtom, { ...postGame, statsRevealPlayed: true })
   }
 }
 
