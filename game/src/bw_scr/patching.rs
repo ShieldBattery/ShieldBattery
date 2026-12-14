@@ -668,26 +668,23 @@ impl BwScr {
                     // size mode can be used to properly have these changes trigger only on
                     // sd-hd switch. But there isn't analysis for it right now, so hoping that it
                     // isn't needed.
-                    self.resize_view(|| {
-                        let old_width = self.game_screen_width_bwpx.resolve();
-                        let old_x = self.screen_x.resolve();
-                        orig(zoom);
-                        let new_width = self.game_screen_width_bwpx.resolve();
-                        if old_width != new_width {
-                            let new_x = (|| {
-                                let diff = (new_width as i32).checked_sub(old_width as i32)?;
-                                (old_x as i32).checked_sub(diff / 2)
-                            })();
-                            if let Some(new_x) = new_x {
-                                let max_x =
-                                    self.map_width_pixels.resolve().saturating_sub(new_width)
-                                        as i32;
-                                let new_x = new_x.clamp(0, max_x) as u32;
-                                let y = self.screen_y.resolve();
-                                (self.move_screen)(new_x, y);
-                            }
+                    let old_width = self.game_screen_width_bwpx.resolve();
+                    let old_x = self.screen_x.resolve();
+                    self.resize_view(|| orig(zoom));
+                    let new_width = self.game_screen_width_bwpx.resolve();
+                    if old_width != new_width {
+                        let new_x = (|| {
+                            let diff = (new_width as i32).checked_sub(old_width as i32)?;
+                            (old_x as i32).checked_sub(diff / 2)
+                        })();
+                        if let Some(new_x) = new_x {
+                            let max_x =
+                                self.map_width_pixels.resolve().saturating_sub(new_width) as i32;
+                            let new_x = new_x.clamp(0, max_x) as u32;
+                            let y = self.screen_y.resolve();
+                            self.resize_view(|| (self.move_screen)(new_x, y));
                         }
-                    });
+                    }
                 },
                 address,
             );
