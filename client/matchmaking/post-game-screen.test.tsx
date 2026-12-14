@@ -180,7 +180,8 @@ describe('client/matchmaking/post-game-screen/PostGameScreen', () => {
 
   test('a game with no result offers to report a bug and leaves out the replay', () => {
     const { props } = renderScreen({ outcome: 'noResult', standing: { kind: 'none' } })
-    expect(screen.getByText("You'll be notified if a result comes in.")).toBeTruthy()
+    expect(screen.getByText('No result')).toBeTruthy()
+    expect(screen.queryByText("You'll be notified if a result comes in.")).toBeNull()
     expect(screen.queryByText('Saving replay…')).toBeNull()
     fireEvent.click(screen.getByText('Report a bug'))
     expect(props.onReportBug).toHaveBeenCalledTimes(1)

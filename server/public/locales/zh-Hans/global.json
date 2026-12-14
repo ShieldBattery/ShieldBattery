@@ -2527,7 +2527,6 @@
       "leftAt": "于 {{time}} 离开",
       "mmr": "MMR",
       "mode": "{{mode}}排位",
-      "noResult": "如果有结果，我们会通知您。",
       "outcome": {
         "defeat": "战败",
         "disputed": "有争议",
