@@ -210,6 +210,11 @@ export type ActiveGameManagerEvents = {
       result: Record<SbUserId, LocalGamePlayerResult>
       /** The time the game took in milliseconds. */
       time: number
+      /**
+       * Each player's unit colour in the local game as `#rrggbb`, keyed by user ID. Only the
+       * renderer gets these; they are never part of what's reported to the server.
+       */
+      playerColors: Record<string, string>
     },
   ]
   gameStatus: [statusInfo: ReportedGameStatus]
@@ -1109,6 +1114,7 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     result: Record<SbUserId, LocalGamePlayerResult>,
     time: number,
     tempReplayPath?: string,
+    playerColors: Record<string, string> = {},
   ) {
     const game = this.gameFor(gameId)
     if (!game) {
@@ -1121,7 +1127,7 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     game.tempReplayPath = tempReplayPath
     this.setStatus(game, GameStatus.HasResult)
 
-    this.emit('gameResult', { gameId, result, time })
+    this.emit('gameResult', { gameId, result, time, playerColors })
   }
 
   handleGameFinished(gameId: string) {

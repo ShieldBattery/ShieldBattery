@@ -357,6 +357,10 @@ pub struct GameResults {
     /// Path to the temporary replay file saved for upload.
     /// This file should be cleaned up after upload completes.
     pub replay_path: Option<PathBuf>,
+    /// The `#rrggbb` color each player's units were drawn in for the local viewer when the results
+    /// were read, for every non-observer player. Empty when the colors are unknown. Sent only to the
+    /// app, never in the server report.
+    pub player_colors: HashMap<SbUserId, String>,
 }
 
 /// Version of GameResults that gets sent to the Electron app via websocket.
@@ -367,6 +371,8 @@ pub struct GameResultsMessage<'a> {
     pub time: u64,
     pub results: &'a HashMap<SbUserId, GamePlayerResult>,
     pub network_stalls: &'a NetworkStallInfo,
+    /// See [`GameResults::player_colors`].
+    pub player_colors: &'a HashMap<SbUserId, String>,
     /// Path to the temporary replay file saved for upload.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub temp_replay_path: Option<&'a str>,
