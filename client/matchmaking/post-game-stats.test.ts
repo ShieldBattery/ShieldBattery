@@ -56,6 +56,7 @@ function makeOneVsOne(overrides: Partial<PostGameState> = {}): PostGameState {
     localResult: {
       gameId: 'game',
       timeMs: 1000,
+      playerColors: {},
       results: {
         [SELF]: local(GameClientResult.Victory, numbers(10)),
         [OPPONENT]: local(GameClientResult.Defeat, numbers(20)),
@@ -90,6 +91,7 @@ function makeTwoVsTwo(
     localResult: {
       gameId: 'game',
       timeMs: 1000,
+      playerColors: {},
       results: localResults as Record<string, LocalGamePlayerResult>,
     },
   })
@@ -389,6 +391,7 @@ describe('client/matchmaking/post-game-stats/getPostGameStats', () => {
       localResult: {
         gameId: 'game',
         timeMs: 1000,
+        playerColors: {},
         results: { [SELF]: local(GameClientResult.Victory, numbers(10)) },
       },
     })

@@ -41,8 +41,13 @@ export default function ({
   }
 
   ipcRenderer
-    .on('activeGameResult', (event, { gameId, result, time }) => {
-      jotaiStore.set(localGameResultAtom, { gameId, results: result, timeMs: time })
+    .on('activeGameResult', (event, { gameId, result, time, playerColors }) => {
+      jotaiStore.set(localGameResultAtom, {
+        gameId,
+        results: result,
+        timeMs: time,
+        playerColors,
+      })
       updatePostGameLocalResult(jotaiStore, gameId)
     })
     .on('activeGameResendReplay', (_, request) => {
