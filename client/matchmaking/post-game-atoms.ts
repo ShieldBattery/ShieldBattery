@@ -1,5 +1,6 @@
 import { atom, useAtomValue } from 'jotai'
 import { useHistoryState } from 'wouter/use-browser-location'
+import { GamePlayerRank } from '../../common/games/game-launch-config'
 import { ReportedGameStatus } from '../../common/games/game-status'
 import { GameType } from '../../common/games/game-type'
 import { ViewerGameStanding } from '../../common/games/games'
@@ -16,6 +17,17 @@ import {
 import { JotaiStore } from '../jotai-store'
 import { pushCurrentWithState, replaceCurrentWithState } from '../navigation/routing'
 
+/**
+ * The division to show for a player's rank. A rank without a rating means the player is still in
+ * placement matches, so they show as unrated.
+ */
+function getDisplayDivision(rank: GamePlayerRank | undefined): MatchmakingDivision | undefined {
+  if (!rank) {
+    return undefined
+  }
+  return rank.rating === undefined ? MatchmakingDivision.Unrated : rank.division
+}
+
 /** A human player in the game a post-game screen is for. */
 export interface PostGamePlayer {
   userId: SbUserId
@@ -23,7 +35,11 @@ export interface PostGamePlayer {
   /** The race the player chose for the game (which may be random). */
   race: RaceChar
   teamId: number
-  /** The player's division in the match's mode going into the game, if known. */
+  /**
+   * The player's division in the match's mode going into the game, if known. `Unrated` while they
+   * were still in placement matches (their rank has no rating), even though the ladder already
+   * gives them a division; not set when the game has no rank for them.
+   */
   division?: MatchmakingDivision
   /**
    * The player's MMR in the match's mode going into the game, if known. Not set while they were in
@@ -126,7 +142,7 @@ export function maybeOpenPostGameScreen(
       name: game.userNames?.get(slot.userId) ?? '',
       race: slot.race ?? 'r',
       teamId: slot.teamId ?? 0,
-      division: ranks.get(slot.userId)?.division,
+      division: getDisplayDivision(ranks.get(slot.userId)),
       rating: ranks.get(slot.userId)?.rating,
     })
   }

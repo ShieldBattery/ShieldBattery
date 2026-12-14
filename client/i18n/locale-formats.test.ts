@@ -5,6 +5,7 @@ import {
   dateTimeFormat,
   getFormatLocale,
   relativeTimeFormat,
+  roundDelta,
   useFormat,
   useFormatLocale,
 } from './locale-formats'
@@ -88,5 +89,23 @@ describe('useFormat', () => {
 
     expect(locale.current).toBe(getFormatLocale('ru'))
     expect(result.current.format(date)).toBe('сентябрь')
+  })
+})
+
+describe('roundDelta', () => {
+  test.each([
+    [-0.03, 0],
+    [-0.5, 0],
+    [0.4, 0],
+    [-0.6, -1],
+    [12.5, 13],
+    [0, 0],
+  ])('rounds %s to %s', (input, expected) => {
+    expect(Object.is(roundDelta(input), expected)).toBe(true)
+  })
+
+  test('signed formats print a tiny negative change like zero', () => {
+    const format = new Intl.NumberFormat('en', { signDisplay: 'always' })
+    expect(format.format(roundDelta(-0.0348))).toBe(format.format(0))
   })
 })

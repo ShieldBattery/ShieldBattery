@@ -101,7 +101,7 @@ describe('client/matchmaking/post-game-atoms/maybeOpenPostGameScreen', () => {
           name: 'opponent',
           race: 'z',
           teamId: 0,
-          division: MatchmakingDivision.Gold3,
+          division: MatchmakingDivision.Unrated,
           rating: undefined,
         },
       ],
@@ -111,6 +111,26 @@ describe('client/matchmaking/post-game-atoms/maybeOpenPostGameScreen', () => {
       revealPlayed: false,
       statsRevealPlayed: false,
     })
+  })
+
+  test('shows a player in placements as unrated and a player without a rank with no division', () => {
+    store.set(participatingGameAtom, {
+      ...GAME,
+      ranks: [
+        { userId: SELF, division: MatchmakingDivision.Bronze1, rating: 1100 },
+        { userId: OPPONENT, division: MatchmakingDivision.Bronze1 },
+      ],
+    })
+    maybeOpenPostGameScreen(store, FINISHED, SELF)
+    expect(store.get(postGameAtom)?.players.map(p => p.division)).toEqual([
+      MatchmakingDivision.Bronze1,
+      MatchmakingDivision.Unrated,
+    ])
+
+    const other = createStore()
+    other.set(participatingGameAtom, { ...GAME, ranks: [] })
+    maybeOpenPostGameScreen(other, FINISHED, SELF)
+    expect(other.get(postGameAtom)?.players.map(p => p.division)).toEqual([undefined, undefined])
   })
 
   test('opens when the game process went away without a result', () => {

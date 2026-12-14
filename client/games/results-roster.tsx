@@ -16,7 +16,7 @@ import { Avatar } from '../avatars/avatar'
 import ComputerAvatar from '../avatars/computer-avatar'
 import { useOverflowingElement } from '../dom/overflowing-element'
 import { useContextMenu } from '../dom/use-context-menu'
-import { numberFormat, useFormat } from '../i18n/locale-formats'
+import { numberFormat, roundDelta, useFormat } from '../i18n/locale-formats'
 import { RaceIcon } from '../lobbies/race-icon'
 import { PlacementPips } from '../matchmaking/placement-pips'
 import { DivisionIcon } from '../matchmaking/rank-icon'
@@ -421,11 +421,11 @@ function NumberWithDelta({
 }) {
   const format = useFormat(plainNumberFormat)
   const signedFormat = useFormat(signedNumberFormat)
-  const roundDelta = Math.round(delta)
+  const roundedDelta = roundDelta(delta)
   return (
     <>
       <NumberText $large={large}>{format.format(Math.round(value))}</NumberText>
-      <DeltaText $sign={Math.sign(roundDelta)}>{signedFormat.format(roundDelta)}</DeltaText>
+      <DeltaText $sign={Math.sign(roundedDelta)}>{signedFormat.format(roundedDelta)}</DeltaText>
     </>
   )
 }
@@ -474,8 +474,8 @@ function PointsCell({
 }) {
   const { t } = useTranslation()
   const signedFormat = useFormat(signedNumberFormat)
-  const base = Math.round(change.pointsChange - change.bonusUsedChange)
-  const bonus = Math.round(change.bonusUsedChange)
+  const base = roundDelta(change.pointsChange - change.bonusUsedChange)
+  const bonus = roundDelta(change.bonusUsedChange)
   return (
     <PointsTooltip
       text={

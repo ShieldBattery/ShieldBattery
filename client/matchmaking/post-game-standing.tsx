@@ -21,7 +21,7 @@ import {
 import { audioManager, AvailableSound, FadeableSound } from '../audio/audio-manager'
 import { useIsDocumentVisible } from '../dom/document-visibility'
 import { TransInterpolation } from '../i18n/i18next'
-import { numberFormat, useFormat } from '../i18n/locale-formats'
+import { numberFormat, roundDelta, useFormat } from '../i18n/locale-formats'
 import { LeagueBadge } from '../leagues/league-badge'
 import { useLocalizedLeague } from '../leagues/use-localized-league'
 import logger from '../logging/logger'
@@ -348,7 +348,7 @@ function LeagueCell({
     <Tooltip text={localized.name} position='top' tabIndex={0}>
       <LeagueCellRoot>
         <LeagueCellBadge leagueName={localized.name} badgeUrl={league.badgePath} />
-        {format.format(Math.round(pointsChange))}
+        {format.format(roundDelta(pointsChange))}
       </LeagueCellRoot>
     </Tooltip>
   )
@@ -375,7 +375,7 @@ function LeagueCells({ leagues }: { leagues: StandingChange['leagues'] }) {
               {overflow.map(({ league, pointsChange }) => (
                 <React.Fragment key={league.id}>
                   <OverflowLeagueName league={league} />
-                  <span>{format.format(Math.round(pointsChange))}</span>
+                  <span>{format.format(roundDelta(pointsChange))}</span>
                 </React.Fragment>
               ))}
             </OverflowList>
@@ -426,8 +426,8 @@ function StandingChanged({
   const barPoints = useMotionValue(
     shouldAnimate ? (steps[0]?.from ?? 0) : (steps[lastStep]?.to ?? 0),
   )
-  const pointsText = useTransform(pointsDelta, v => zeroSignedFormat.format(Math.round(v)))
-  const mmrText = useTransform(mmrDelta, v => signedFormat.format(Math.round(v)))
+  const pointsText = useTransform(pointsDelta, v => zeroSignedFormat.format(roundDelta(v)))
+  const mmrText = useTransform(mmrDelta, v => signedFormat.format(roundDelta(v)))
 
   const markPlayed = useEffectEvent(onRevealPlayed)
   // The standing gets rebuilt (with new object identities) whenever the screen's state or the
@@ -599,7 +599,7 @@ function StandingChanged({
     bar = <DivisionBar key={stepIndex} step={step} points={barPoints} />
   }
 
-  const roundedPoints = Math.round(change.pointsChange)
+  const roundedPoints = roundDelta(change.pointsChange)
   const pointsLine = (
     <PointsLine>
       <PointsValue $sign={roundedPoints}>{pointsText}</PointsValue>
@@ -627,8 +627,8 @@ function StandingChanged({
             tabIndex={0}
             text={t('matchmaking.postGame.bonusSplit', {
               defaultValue: 'Base {{base}} · Bonus {{bonus}}',
-              base: zeroSignedFormat.format(Math.round(standing.bonusSplit.base)),
-              bonus: zeroSignedFormat.format(Math.round(standing.bonusSplit.bonus)),
+              base: zeroSignedFormat.format(roundDelta(standing.bonusSplit.base)),
+              bonus: zeroSignedFormat.format(roundDelta(standing.bonusSplit.bonus)),
             })}>
             {pointsLine}
           </Tooltip>
