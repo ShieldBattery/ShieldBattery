@@ -28,11 +28,9 @@ import {
   tilesetToName,
 } from '../../common/maps'
 import { matchmakingTypeToLabel } from '../../common/matchmaking'
-import { urlPath } from '../../common/urls'
 import { RestrictionKind } from '../../common/users/restrictions'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { useHasAnyPermission } from '../admin/admin-permissions'
-import { useTrackPageView } from '../analytics/analytics'
 import { useSelfUser } from '../auth/auth-utils'
 import { FragmentType, graphql, useFragment } from '../gql'
 import { MapDelistedKind, MapKind, MapOwnerKind } from '../gql/graphql'
@@ -202,7 +200,6 @@ export function MapPageRoute() {
   const subPage = ALL_MAP_PAGE_SUB_PAGES.includes(params?.subPage as MapPageSubPage)
     ? (params?.subPage as MapPageSubPage)
     : undefined
-  useTrackPageView(subPage ? urlPath`/maps/:id/${subPage}` : '/maps/:id')
 
   if (!match) {
     return null

@@ -7,7 +7,6 @@ import { useLocationProperty } from 'wouter/use-browser-location'
 import { MapCatalogTab, urlForMapCatalog, urlForMapCollections } from '../../common/map-url'
 import { filterColorCodes } from '../../common/maps'
 import { urlPath } from '../../common/urls'
-import { useTrackPageView } from '../analytics/analytics'
 import { useSelfUser } from '../auth/auth-utils'
 import { Avatar } from '../avatars/avatar'
 import { FragmentType, graphql, useFragment } from '../gql'
@@ -497,7 +496,6 @@ const MakerVerified = styled.div`
 
 /** The route for the map browser's front page: `/maps`. */
 export function MapDiscoverRoute() {
-  useTrackPageView('/maps')
   return <MapDiscover />
 }
 

@@ -15,7 +15,6 @@ import {
 } from '../../common/map-url'
 import { filterColorCodes, SbMapId, Tileset, tilesetToName } from '../../common/maps'
 import { useHasAnyPermission } from '../admin/admin-permissions'
-import { useTrackPageView } from '../analytics/analytics'
 import { useOverflowingElement } from '../dom/overflowing-element'
 import { FragmentType, graphql, useFragment } from '../gql'
 import { MapChange, MapStartLocationChangeKind } from '../gql/graphql'
@@ -385,7 +384,6 @@ const NotFoundText = styled.div`
 export function MapComparePageRoute() {
   const { t } = useTranslation()
   const [match, params] = useRoute(`/maps/${MAP_COMPARE_SEGMENT}/:a?/:b?`)
-  useTrackPageView(`/maps/${MAP_COMPARE_SEGMENT}`)
 
   const a = match && params.a ? mapFileIdFromSegment(params.a) : undefined
   const b = match && params.b ? mapFileIdFromSegment(params.b) : undefined

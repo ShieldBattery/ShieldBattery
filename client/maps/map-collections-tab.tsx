@@ -4,7 +4,6 @@ import styled from 'styled-components'
 import { useQuery } from 'urql'
 import { useLocationProperty } from 'wouter/use-browser-location'
 import { MapCatalogTab } from '../../common/map-url'
-import { useTrackPageView } from '../analytics/analytics'
 import { useSelfUser } from '../auth/auth-utils'
 import { graphql } from '../gql'
 import { LoadErrorRow } from '../lists/load-error-row'
@@ -72,7 +71,6 @@ const TopRow = styled.div`
 
 /** The route for the catalog's Collections tab: `/maps/collections`. */
 export function MapCollectionsRoute() {
-  useTrackPageView('/maps/collections')
   return <MapCollectionsTab />
 }
 

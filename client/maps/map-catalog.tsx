@@ -5,7 +5,6 @@ import { Trans, useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { useLocationProperty } from 'wouter/use-browser-location'
 import { MapCatalogTab, urlForMapCatalog, urlForMapCompare } from '../../common/map-url'
-import { useTrackPageView } from '../analytics/analytics'
 import { redirectToLogin, useSelfUser } from '../auth/auth-utils'
 import { FileDropZone } from '../file-browser/file-drop-zone'
 import { MaterialIcon } from '../icons/material/material-icon'
@@ -439,7 +438,6 @@ export function useCatalogDensity() {
 
 /** The route for the catalog's tabs that list maps: `/maps/:tab`. */
 export function MapCatalogRoute({ tab }: { tab: MapCatalogTab }) {
-  useTrackPageView(`/maps/${tab}`)
   return <MapCatalog key={tab} tab={tab} />
 }
 

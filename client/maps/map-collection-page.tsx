@@ -17,7 +17,6 @@ import {
 import { filterColorCodes, makeMapCollectionId, MapCollectionId, SbMapId } from '../../common/maps'
 import { hasVetoes, MatchmakingType, matchmakingTypeToLabel } from '../../common/matchmaking'
 import { useHasAnyPermission } from '../admin/admin-permissions'
-import { useTrackPageView } from '../analytics/analytics'
 import { useSelfUser } from '../auth/auth-utils'
 import { FragmentType, graphql, useFragment } from '../gql'
 import { MapCollectionKind, MapCollectionPageQuery, MapFilter } from '../gql/graphql'
@@ -243,7 +242,6 @@ const NotFoundText = styled.div`
 export function MapCollectionPageRoute() {
   const { t } = useTranslation()
   const [match, params] = useRoute(`/maps/${MAP_COLLECTIONS_SEGMENT}/:id/:slug?`)
-  useTrackPageView(`/maps/${MAP_COLLECTIONS_SEGMENT}/:id`)
 
   if (!match) {
     return null
