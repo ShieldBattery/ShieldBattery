@@ -3,10 +3,9 @@ import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import styled, { css } from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
-import { GameSource } from '../../common/games/configuration'
 import { GameRecordJson } from '../../common/games/games'
 import { getResultLabel, ReconciledResult } from '../../common/games/results'
-import { getTeamNames, MapInfoJson } from '../../common/maps'
+import { MapInfoJson } from '../../common/maps'
 import {
   matchmakingDivisionToLabel,
   NUM_PLACEMENT_MATCHES,
@@ -50,6 +49,7 @@ import {
   getPlacementMatch,
   getRosterColumns,
   getRosterLayout,
+  getRosterTeamNames,
   getRosterTeams,
   getTeamResult,
   hasRankBadgeColumn,
@@ -946,29 +946,6 @@ export function ResultsRoster({
       )}
     </RosterCard>
   )
-}
-
-/** Returns the names of a game's teams, as its type and map name them. */
-function getRosterTeamNames(
-  game: ReadonlyDeep<GameRecordJson>,
-  map: ReadonlyDeep<MapInfoJson> | undefined,
-  t: TFunction,
-): string[] {
-  const numberedName = (i: number) =>
-    t('game.teamName.number', { defaultValue: 'Team {{teamNumber}}', teamNumber: i + 1 })
-  if (game.config.gameSource === GameSource.Matchmaking || !map) {
-    return game.config.teams.map((_, i) => numberedName(i))
-  }
-
-  const names = getTeamNames(
-    {
-      gameType: game.config.gameType,
-      gameSubType: game.config.gameSubType,
-      umsForces: map.mapData.umsForces,
-    },
-    t,
-  )
-  return game.config.teams.map((_, i) => names[i] ?? numberedName(i))
 }
 
 /**

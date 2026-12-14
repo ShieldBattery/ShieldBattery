@@ -7,6 +7,7 @@ import {
   RefundTeamGameTest,
 } from './refund-game-points-test'
 import { ResultsRosterTest } from './results-roster-test'
+import { ResultsStatBarsTest } from './results-stat-bars-test'
 
 export function DevGames() {
   return (
@@ -17,6 +18,7 @@ export function DevGames() {
       <Route path='/dev/games/punish-report' component={PunishDialogTest} />
       <Route path='/dev/games/game-time' component={GameTimeTest} />
       <Route path='/dev/games/results-roster/:scenario?' component={ResultsRosterTest} />
+      <Route path='/dev/games/results-stat-bars/:scenario?' component={ResultsStatBarsTest} />
       <Route>
         <ul>
           <li>
@@ -24,6 +26,9 @@ export function DevGames() {
           </li>
           <li>
             <Link href='/dev/games/results-roster'>Results page roster</Link>
+          </li>
+          <li>
+            <Link href='/dev/games/results-stat-bars'>Results page stat bars</Link>
           </li>
           <li>
             <Link href='/dev/games/refund-results'>Refund points (from a game's results)</Link>
