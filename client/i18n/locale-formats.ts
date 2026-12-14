@@ -108,6 +108,15 @@ export function numberFormat(options?: Intl.NumberFormatOptions) {
   return new LocaleFormat(locale => new Intl.NumberFormat(locale, options))
 }
 
+/**
+ * Rounds a change to a whole number for display by a signed number format. A small negative change
+ * rounds to negative zero, which signed formats print as "-0" instead of what an exact zero prints,
+ * so negative zero is normalized to zero.
+ */
+export function roundDelta(value: number): number {
+  return Math.round(value) + 0
+}
+
 export function listFormat(options: Intl.ListFormatOptions) {
   return new LocaleFormat(locale => new Intl.ListFormat(locale, options))
 }
