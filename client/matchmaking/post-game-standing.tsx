@@ -27,6 +27,7 @@ import { useLocalizedLeague } from '../leagues/use-localized-league'
 import logger from '../logging/logger'
 import { Tooltip } from '../material/tooltip'
 import { bodyMedium, displaySmall, labelMedium, singleLine, titleSmall } from '../styles/typography'
+import { PlacementPips } from './placement-pips'
 import {
   DivisionBarStep,
   getBarFraction,
@@ -129,19 +130,6 @@ const Scale = styled.div`
 
 const ScaleCurrent = styled(m.span)`
   color: var(--theme-on-surface);
-`
-
-const Pips = styled.div`
-  display: grid;
-  grid-template-columns: repeat(${NUM_PLACEMENT_MATCHES}, 1fr);
-  gap: 4px;
-`
-
-const Pip = styled.div<{ $on: boolean }>`
-  height: 8px;
-  border-radius: 4px;
-  background-color: ${props =>
-    props.$on ? 'var(--theme-amber)' : 'var(--theme-grey-blue-container)'};
 `
 
 const Numbers = styled.div`
@@ -298,16 +286,6 @@ function DivisionBar({ step, points }: { step: DivisionBarStep; points: MotionVa
         <span>{format.format(step.high)}</span>
       </Scale>
     </>
-  )
-}
-
-function PlacementPips({ filled }: { filled: number }) {
-  return (
-    <Pips>
-      {Array.from({ length: NUM_PLACEMENT_MATCHES }, (_, i) => (
-        <Pip key={i} $on={i < filled} />
-      ))}
-    </Pips>
   )
 }
 

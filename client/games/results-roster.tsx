@@ -19,6 +19,7 @@ import { useOverflowingElement } from '../dom/overflowing-element'
 import { useContextMenu } from '../dom/use-context-menu'
 import { numberFormat, useFormat } from '../i18n/locale-formats'
 import { RaceIcon } from '../lobbies/race-icon'
+import { PlacementPips } from '../matchmaking/placement-pips'
 import { DivisionIcon } from '../matchmaking/rank-icon'
 import { useButtonState } from '../material/button'
 import { buttonReset } from '../material/button-reset'
@@ -500,18 +501,8 @@ const PlacementTooltip = styled(Tooltip)`
   max-width: 100%;
 `
 
-const PlacementPips = styled.div`
+const RosterPlacementPips = styled(PlacementPips)`
   width: 100%;
-  display: grid;
-  grid-template-columns: repeat(${NUM_PLACEMENT_MATCHES}, minmax(0, 1fr));
-  gap: 4px;
-`
-
-const PlacementPip = styled.div<{ $filled: boolean }>`
-  height: 8px;
-  border-radius: 4px;
-  background-color: ${props =>
-    props.$filled ? 'var(--theme-amber)' : 'var(--theme-grey-blue-container)'};
 `
 
 /**
@@ -538,11 +529,7 @@ function MmrCell({
     return (
       <NumberCellRoot $align={align}>
         <PlacementTooltip text={label} position='bottom' tabIndex={-1}>
-          <PlacementPips role='img' aria-label={label}>
-            {Array.from({ length: NUM_PLACEMENT_MATCHES }, (_, i) => (
-              <PlacementPip key={i} $filled={i < placementMatch} />
-            ))}
-          </PlacementPips>
+          <RosterPlacementPips filled={placementMatch} label={label} />
         </PlacementTooltip>
       </NumberCellRoot>
     )
