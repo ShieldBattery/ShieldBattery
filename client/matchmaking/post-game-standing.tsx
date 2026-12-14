@@ -281,9 +281,9 @@ function DivisionBar({ step, points }: { step: DivisionBarStep; points: MotionVa
         />
       </BarTrack>
       <Scale>
-        <span>{format.format(step.low)}</span>
+        <span>{format.format(Math.round(step.low))}</span>
         <ScaleCurrent>{current}</ScaleCurrent>
-        <span>{format.format(step.high)}</span>
+        <span>{format.format(Math.round(step.high))}</span>
       </Scale>
     </>
   )
