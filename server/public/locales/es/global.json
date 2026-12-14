@@ -2619,7 +2619,6 @@
       "leftAt": "Saliste en el {{time}}",
       "mmr": "MMR",
       "mode": "Clasificatoria {{mode}}",
-      "noResult": "Te avisaremos si llega un resultado.",
       "outcome": {
         "defeat": "Derrota",
         "disputed": "En disputa",

@@ -20,7 +20,6 @@ import { Tooltip } from '../material/tooltip'
 import { getRaceColor } from '../styles/colors'
 import { styledWithAttrs } from '../styles/styled-with-attrs'
 import {
-  bodyLarge,
   bodyMedium,
   displayLarge,
   displayMedium,
@@ -361,15 +360,10 @@ const TeamSide = styled.div`
   gap: 4px;
 `
 
-const NoResultText = styled.div`
-  ${bodyLarge};
-`
-
 const NoResultBody = styled.div`
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 16px;
 `
 
 const Actions = styled.div<{ $width: number }>`
@@ -789,9 +783,6 @@ export function PostGameScreen({
         <Card $width={cardWidth}>
           {isNoResult ? (
             <NoResultBody>
-              <NoResultText>
-                {t('matchmaking.postGame.noResult', "You'll be notified if a result comes in.")}
-              </NoResultText>
               <OutlinedButton
                 label={t('navigation.leftNav.reportBug', 'Report a bug')}
                 onClick={onReportBug}
