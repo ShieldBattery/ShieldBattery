@@ -263,6 +263,19 @@ const THREE_VS_THREE: DevPlayer[] = [
   },
 ]
 
+/** The 3v3's players after a long game, with six-digit mineral totals per team. */
+const THREE_VS_THREE_LONG: DevPlayer[] = THREE_VS_THREE.map((p, i) => ({
+  ...p,
+  stats: [
+    p.stats[0] * 4,
+    p.stats[1] * 4,
+    p.stats[2] * 4,
+    [36_400, 39_800, 33_100, 37_200, 34_600, 38_900][i],
+    [12_300, 13_900, 11_200, 12_700, 11_600, 13_400][i],
+    p.stats[5],
+  ],
+}))
+
 /** A 1v1 whose numbers sit at the ends of what a bar has to show. */
 const EXTREMES: DevPlayer[] = [
   { ...ONE_VS_ONE[0], rating: 1546, stats: [0, 100, 0, 5000, 0, null] },
@@ -461,6 +474,16 @@ const SCENARIOS: Scenario[] = [
     label: '3v3',
     type: MatchmakingType.Match3v3Hunters,
     players: THREE_VS_THREE,
+    localOutcome: 'win',
+    server: 'results',
+    before: { points: divisionPoints(MatchmakingType.Match3v3Hunters, 9, 330), lifetimeGames: 40 },
+    change: { pointsChange: 22, ratingChange: 14 },
+  },
+  {
+    key: '3v3-long',
+    label: '3v3 after a long game (six-digit mineral totals)',
+    type: MatchmakingType.Match3v3Hunters,
+    players: THREE_VS_THREE_LONG,
     localOutcome: 'win',
     server: 'results',
     before: { points: divisionPoints(MatchmakingType.Match3v3Hunters, 9, 330), lifetimeGames: 40 },

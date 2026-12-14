@@ -4,7 +4,9 @@ import { useEffect, useEffectEvent, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled, { css } from 'styled-components'
 import { useIsDocumentVisible } from '../dom/document-visibility'
+import { useOverflowingElement } from '../dom/overflowing-element'
 import { listFormat, numberFormat, useFormat } from '../i18n/locale-formats'
+import { Tooltip } from '../material/tooltip'
 import { labelMedium, singleLine, titleMedium } from '../styles/typography'
 
 /** Identifies a player in a set of stat bars. */
@@ -219,32 +221,99 @@ const Share = styled.div<{ $side: 'a' | 'b'; $lit: boolean }>`
   transition: opacity 150ms;
 `
 
-const SideNumber = styled(m.span)`
+/** How a side's number is set, shared with the spacers that reserve room for it. */
+const sideNumberType = css`
   ${titleMedium};
+  font-size: var(--sb-stat-bar-number-size, 18px);
+  font-feature-settings: 'tnum' on;
+  white-space: nowrap;
+`
+
+const SideNumber = styled(m.span)`
+  ${sideNumberType};
   position: relative;
   padding-inline: var(--sb-stat-bar-inset, 12px);
 
-  font-size: var(--sb-stat-bar-number-size, 18px);
-  font-feature-settings: 'tnum' on;
   color: var(--theme-on-surface);
-  white-space: nowrap;
 `
 
 const SideNumberText = styled.span<{ $trailing: boolean }>`
   opacity: ${props => (props.$trailing ? 0.7 : 1)};
 `
 
-const BarLabel = styled.span`
-  ${labelMedium};
-  ${singleLine};
+/**
+ * Lays the label out between the sides' numbers. The side columns are the same width (each is as
+ * wide as the wider of the two numbers, plus its spacing), so the label stays centred on the bar
+ * and takes only the room between the numbers.
+ */
+const BarLabelLayer = styled.div`
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
 
-  color: var(--theme-on-surface);
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr);
+  align-items: center;
   pointer-events: none;
 `
+
+/** Takes up the room a side's number needs, without showing anything. */
+const NumberSpacer = styled.span<{ $side: 'a' | 'b' }>`
+  ${sideNumberType};
+  display: grid;
+  justify-items: ${props => (props.$side === 'a' ? 'start' : 'end')};
+  ${props =>
+    props.$side === 'a'
+      ? 'padding-left: var(--sb-stat-bar-inset, 12px); padding-right: 4px;'
+      : 'padding-right: var(--sb-stat-bar-inset, 12px); padding-left: 4px;'}
+
+  visibility: hidden;
+
+  & > * {
+    grid-area: 1 / 1;
+  }
+`
+
+const BarLabelTooltip = styled(Tooltip)`
+  display: block;
+  min-width: 0;
+`
+
+const BarLabelText = styled.span`
+  ${labelMedium};
+  ${singleLine};
+  display: block;
+
+  color: var(--theme-on-surface);
+  text-align: center;
+  pointer-events: auto;
+`
+
+function BarLabel({ label, textA, textB }: { label: string; textA?: string; textB?: string }) {
+  const [labelRef, isLabelOverflowing] = useOverflowingElement<HTMLSpanElement>()
+  const spacerTexts = (
+    <>
+      <span>{textA}</span>
+      <span>{textB}</span>
+    </>
+  )
+  return (
+    <BarLabelLayer>
+      <NumberSpacer $side='a' aria-hidden>
+        {spacerTexts}
+      </NumberSpacer>
+      <BarLabelTooltip
+        text={label}
+        position='top'
+        disabled={!isLabelOverflowing}
+        tabIndex={isLabelOverflowing ? 0 : -1}>
+        <BarLabelText ref={labelRef}>{label}</BarLabelText>
+      </BarLabelTooltip>
+      <NumberSpacer $side='b' aria-hidden>
+        {spacerTexts}
+      </NumberSpacer>
+    </BarLabelLayer>
+  )
+}
 
 interface SideView {
   figure: StatSideFigure
@@ -403,7 +472,7 @@ function TwoSidedBar({
           reveal={reveal}
         />
       </SlotB>
-      <BarLabel>{row.label}</BarLabel>
+      <BarLabel label={row.label} textA={viewA.text} textB={viewB.text} />
     </Bar>
   )
 }

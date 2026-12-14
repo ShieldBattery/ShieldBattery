@@ -450,6 +450,10 @@ const Flanked = styled.div`
   ${NARROW_WINDOW_QUERY} {
     grid-template-columns: minmax(0, 1fr) 268px minmax(0, 1fr);
     column-gap: 12px;
+
+    /* Narrow bars have no room for the larger numbers, whatever the window's height */
+    --sb-stat-bar-number-size: 16px;
+    --sb-stat-bar-inset: 10px;
   }
 
   ${shortWindowStatBars};
