@@ -89,6 +89,7 @@ import { ResultsActionBar, ResultsActionBarProps } from './results-action-bar'
 import { GameResultsBanner, HeadlineTone } from './results-banner'
 import { getResultsMenuGroups, ResultsMenuItemKind } from './results-menu'
 import { ConnectedResultsRoster } from './results-roster'
+import { ConnectedResultsStatBars } from './results-stat-bars'
 import { useSpoilerFree } from './spoiler-free'
 
 const Container = styled(CenteredContentContainer)`
@@ -719,6 +720,13 @@ function SummaryPage({
             />
           </PunishForGameMenuProvider>
         </GameFeedbackMenuProvider>
+        <ConnectedResultsStatBars
+          gameId={gameId}
+          game={game}
+          map={map}
+          masked={masked}
+          selfId={selfId}
+        />
         {showNoReplayNotice ? (
           <NoReplayNotice>
             <MaterialIcon icon='info' size={20} />

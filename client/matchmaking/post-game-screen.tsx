@@ -1,4 +1,3 @@
-import { TFunction } from 'i18next'
 import React, { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled, { css } from 'styled-components'
@@ -9,8 +8,8 @@ import { SbUserId } from '../../common/users/sb-user-id'
 import { useOverflowingElement } from '../dom/overflowing-element'
 import { GameFeedbackState } from '../games/game-feedback'
 import { GameFeedbackPair } from '../games/game-feedback-pair'
-import { GameStat, getGameStatLabel } from '../games/game-stats'
-import { StatBarRow, StatBars } from '../games/stat-bars'
+import { GameStat, getGameStatLabel, toStatBarRows } from '../games/game-stats'
+import { StatBars, updateStatHighlight } from '../games/stat-bars'
 import { numberFormat, useFormat } from '../i18n/locale-formats'
 import SearchAgainIcon from '../icons/shieldbattery/ic_satellite_dish_black_36px.svg?react'
 import { RaceIcon } from '../lobbies/race-icon'
@@ -32,7 +31,7 @@ import {
 import { ElapsedTime } from './elapsed-time'
 import { PostGamePlayer, PostGameState } from './post-game-atoms'
 import { PostGameStandingStrip, SHORT_WINDOW_QUERY } from './post-game-standing'
-import { PostGameStatRow, PostGameStats } from './post-game-stats'
+import { PostGameStats } from './post-game-stats'
 import { getPostGameSides, PostGameOutcome, PostGameStanding } from './post-game-view'
 import { DivisionIcon } from './rank-icon'
 
@@ -757,21 +756,6 @@ interface RowHighlighting {
   onFocusChange: (focused: boolean) => void
 }
 
-/**
- * Returns which player is singled out once `userId`'s row gains (`on`) or loses a hover or focus,
- * given that `current` was singled out by it before.
- */
-function updateRowHighlight(
-  current: SbUserId | undefined,
-  userId: SbUserId,
-  on: boolean,
-): SbUserId | undefined {
-  if (on) {
-    return userId
-  }
-  return current === userId ? undefined : current
-}
-
 function PlayerRow({
   player,
   color,
@@ -878,15 +862,6 @@ function OwnStats({ stats }: { stats: Extract<PostGameStats, { kind: 'own' }>['s
       })}
     </OwnStatsRoot>
   )
-}
-
-function toStatBarRows(rows: ReadonlyArray<PostGameStatRow>, t: TFunction): StatBarRow[] {
-  return rows.map(row => ({
-    key: row.stat,
-    label: getGameStatLabel(row.stat, t, row.average),
-    combine: row.average ? 'average' : 'sum',
-    values: row.values,
-  }))
 }
 
 function SearchStatus({
@@ -1014,9 +989,9 @@ export function PostGameScreen({
           ? {
               highlighted: player.userId === highlightedId,
               onHoverChange: hovered =>
-                setHoveredId(id => updateRowHighlight(id, player.userId, hovered)),
+                setHoveredId(id => updateStatHighlight(id, player.userId, hovered)),
               onFocusChange: focused =>
-                setFocusedId(id => updateRowHighlight(id, player.userId, focused)),
+                setFocusedId(id => updateStatHighlight(id, player.userId, focused)),
             }
           : undefined
       }

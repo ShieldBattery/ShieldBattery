@@ -12,6 +12,21 @@ import { labelMedium, singleLine, titleMedium } from '../styles/typography'
 /** Identifies a player in a set of stat bars. */
 export type StatPlayerId = string | number
 
+/**
+ * Returns which player is singled out once `id`'s header entry (a chip or row) gains (`on`) or
+ * loses a hover or focus, given that `current` was singled out by it before.
+ */
+export function updateStatHighlight<T extends StatPlayerId>(
+  current: T | undefined,
+  id: T,
+  on: boolean,
+): T | undefined {
+  if (on) {
+    return id
+  }
+  return current === id ? undefined : current
+}
+
 /** One stat, as a bar. */
 export interface StatBarRow {
   /** Identifies the row among the others. */
