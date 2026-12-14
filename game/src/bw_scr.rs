@@ -2426,7 +2426,9 @@ impl BwScr {
     ///
     /// Following ends once the unit is gone or out of sight inside something, and once the view is
     /// anywhere but where following it left the view the frame before: the watcher (or something
-    /// they asked for) has moved it, and following on would pull it straight back.
+    /// they asked for) has moved it, and following on would pull it straight back. Zooming, and
+    /// anything else that resizes the view, shifts it too but doesn't end following (see
+    /// [`Self::resize_view`]).
     unsafe fn follow_unit(&self) {
         unsafe {
             let mut followed = self.followed_unit.lock();
@@ -2442,12 +2444,29 @@ impl BwScr {
                 .get_by_unique_id(follow.unique_id)
                 .filter(|unit| !unit.is_hidden());
             match unit {
-                Some(unit) if follow.left_screen_at.is_none_or(|left| left == screen) => {
+                Some(unit) if follow.has_view(screen) => {
                     self.center_screen(&unit.position());
                     follow.left_screen_at =
                         Some((self.screen_x.resolve(), self.screen_y.resolve()));
                 }
                 _ => *followed = None,
+            }
+        }
+    }
+
+    /// Runs `resize`, which changes how much of the map the view shows or how far it may scroll,
+    /// without ending a watcher's unit follow.
+    ///
+    /// The view's position is its top left corner, so the game moves it to keep the center in place
+    /// as the view grows or shrinks, and to keep it inside new bounds. Everything that does either has
+    /// to go through here, or [`Self::follow_unit`] takes that for the watcher moving the view.
+    unsafe fn resize_view(&self, resize: impl FnOnce()) {
+        unsafe {
+            let before = (self.screen_x.resolve(), self.screen_y.resolve());
+            resize();
+            let after = (self.screen_x.resolve(), self.screen_y.resolve());
+            if let Some(follow) = self.followed_unit.lock().as_mut() {
+                follow.view_resized(before, after);
             }
         }
     }
@@ -5782,6 +5801,22 @@ struct FollowedUnit {
     left_screen_at: Option<(u32, u32)>,
 }
 
+impl FollowedUnit {
+    /// Whether the view, now at `screen`, is still where following the unit left it. Following that
+    /// has yet to move the view has it wherever it is.
+    fn has_view(&self, screen: (u32, u32)) -> bool {
+        self.left_screen_at.is_none_or(|left| left == screen)
+    }
+
+    /// Takes a resize having moved the view from `before` to `after` as following's own doing. A view
+    /// the watcher had already moved away stays moved away.
+    fn view_resized(&mut self, before: (u32, u32), after: (u32, u32)) {
+        if self.left_screen_at == Some(before) {
+            self.left_screen_at = Some(after);
+        }
+    }
+}
+
 /// Follows the unit with `unique_id`, or stops following if it is the unit already followed, so
 /// a second right click on the followed unit lets go of it.
 fn toggle_follow(followed: &mut Option<FollowedUnit>, unique_id: u32) {
@@ -7264,6 +7299,43 @@ mod tests {
 
         toggle_follow(&mut followed, 9);
         assert!(followed.is_none());
+    }
+
+    #[test]
+    fn resizing_the_view_keeps_following() {
+        let mut follow = FollowedUnit {
+            unique_id: 7,
+            left_screen_at: Some((1000, 800)),
+        };
+        // A zoom out, over two frames that each move the corner out from the center.
+        follow.view_resized((1000, 800), (960, 776));
+        assert!(follow.has_view((960, 776)));
+        follow.view_resized((960, 776), (920, 752));
+        assert!(follow.has_view((920, 752)));
+        assert!(!follow.has_view((1000, 800)));
+    }
+
+    #[test]
+    fn moving_the_view_ends_following_through_a_resize() {
+        let mut follow = FollowedUnit {
+            unique_id: 7,
+            left_screen_at: Some((1000, 800)),
+        };
+        assert!(!follow.has_view((1020, 800)));
+        // The watcher scrolled right, and the view was resized before the next frame's follow.
+        follow.view_resized((1020, 800), (980, 776));
+        assert!(!follow.has_view((980, 776)));
+    }
+
+    #[test]
+    fn resizing_the_view_before_following_has_moved_it_leaves_it_to_follow() {
+        let mut follow = FollowedUnit {
+            unique_id: 7,
+            left_screen_at: None,
+        };
+        follow.view_resized((1000, 800), (960, 776));
+        assert_eq!(follow.left_screen_at, None);
+        assert!(follow.has_view((960, 776)));
     }
 
     #[test]

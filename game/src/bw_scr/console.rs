@@ -138,15 +138,17 @@ impl BwScr {
         unsafe {
             if let Some(ratio) = self.game_screen_height_ratio {
                 ratio.write(value);
-                let old_y = self.screen_y.resolve();
-                (self.update_game_screen_size)(self.zoom.resolve());
+                self.resize_view(|| {
+                    let old_y = self.screen_y.resolve();
+                    (self.update_game_screen_size)(self.zoom.resolve());
 
-                // Keep screen Y same as it was so that extra space is added/removed at bottom
-                // where the console is.
-                let max_y = self.screen_max_y().unwrap_or(0);
-                let y = old_y.min(max_y);
-                let x = self.screen_x.resolve();
-                (self.move_screen)(x, y);
+                    // Keep screen Y same as it was so that extra space is added/removed at bottom
+                    // where the console is.
+                    let max_y = self.screen_max_y().unwrap_or(0);
+                    let y = old_y.min(max_y);
+                    let x = self.screen_x.resolve();
+                    (self.move_screen)(x, y);
+                });
             }
         }
     }
