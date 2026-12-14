@@ -1278,6 +1278,19 @@
       "win": "胜利",
       "winShort": "胜"
     },
+    "stats": {
+      "apm": "APM",
+      "averageApm": "平均 APM",
+      "averageMmr": "平均 MMR",
+      "byPlayer": "{{stat}}：{{values}}",
+      "comparison": "{{stat}}：{{first}} 对 {{second}}",
+      "gasGathered": "采集瓦斯",
+      "mineralsGathered": "采集晶矿",
+      "mmr": "MMR",
+      "unitsKilled": "消灭单位",
+      "unitsLost": "损失单位",
+      "unitsProduced": "生产单位"
+    },
     "teamName": {
       "bottom": "下方队",
       "number": "{{teamNumber}}队",
@@ -2542,9 +2555,11 @@
       "promoted": "晋级至<1>{{division}}</1>",
       "savingReplay": "正在保存录像…",
       "searchAgain": "重新匹配",
+      "teamTotals": "队伍总计",
       "versus": "vs",
       "watchReplay": "观看录像",
-      "you": "我"
+      "you": "我",
+      "yourStats": "您的数据"
     },
     "season": {
       "endsOn": "{{date}} 结束"

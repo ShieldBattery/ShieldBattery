@@ -1278,6 +1278,19 @@
       "win": "승리",
       "winShort": "W"
     },
+    "stats": {
+      "apm": "APM",
+      "averageApm": "평균 APM",
+      "averageMmr": "평균 MMR",
+      "byPlayer": "{{stat}}: {{values}}",
+      "comparison": "{{stat}}: {{first}} 대 {{second}}",
+      "gasGathered": "채취한 가스",
+      "mineralsGathered": "채취한 미네랄",
+      "mmr": "MMR",
+      "unitsKilled": "처치한 유닛",
+      "unitsLost": "잃은 유닛",
+      "unitsProduced": "생산한 유닛"
+    },
     "teamName": {
       "bottom": "원정팀",
       "number": "{{teamNumber}} 팀",
@@ -2542,9 +2555,11 @@
       "promoted": "<1>{{division}}</1> 승급",
       "savingReplay": "리플레이 저장 중…",
       "searchAgain": "다시 검색",
+      "teamTotals": "팀 합계",
       "versus": "vs",
       "watchReplay": "리플레이 보기",
-      "you": "나"
+      "you": "나",
+      "yourStats": "내 기록"
     },
     "season": {
       "endsOn": "{{date}} 종료"
