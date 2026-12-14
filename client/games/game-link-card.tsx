@@ -25,6 +25,7 @@ import {
   matchmakingDivisionToLabel,
   MatchmakingSeasonJson,
   matchmakingTypeToLabel,
+  PublicMatchmakingRatingChangeJson,
 } from '../../common/matchmaking'
 import { apiUrl } from '../../common/urls'
 import { SbUserId } from '../../common/users/sb-user-id'
@@ -192,6 +193,68 @@ export function findSeasonAt(
 }
 
 /**
+ * Reads the season a ranked game was played in from the Redux store, loading every season (see
+ * {@link loadMatchmakingSeasons}) when the store lacks it. `loading` is true until that fetch
+ * settles; after it, `season` stays undefined if the fetch failed or the game predates every
+ * season. Unranked games (and an undefined `game`) have no season and never load anything.
+ */
+export function useGameSeason(game: ReadonlyDeep<GameRecordJson> | undefined): {
+  season: ReadonlyDeep<MatchmakingSeasonJson> | undefined
+  loading: boolean
+} {
+  const isRanked = game?.config.gameSource === GameSource.Matchmaking
+  const season = useAppSelector(s =>
+    game && isRanked ? findSeasonAt(s.matchmakingSeasons.byId.values(), game.startTime) : undefined,
+  )
+  const needsSeasons = isRanked && season === undefined
+  const gameId = game?.id
+  const [seasonsSettledFor, setSeasonsSettledFor] = useState<string>()
+
+  useEffect(() => {
+    if (!needsSeasons || gameId === undefined) {
+      return undefined
+    }
+
+    let canceled = false
+    loadMatchmakingSeasons()
+      .then(() => {
+        if (!canceled) {
+          setSeasonsSettledFor(gameId)
+        }
+      })
+      .catch(swallowNonBuiltins)
+
+    return () => {
+      canceled = true
+    }
+  }, [gameId, needsSeasons])
+
+  return { season, loading: needsSeasons && seasonsSettledFor !== gameId }
+}
+
+/**
+ * Returns the division each player with a rating change was in going into a ranked game, given the
+ * season it was played in. Undefined for an unranked game, or without the season or rating changes.
+ */
+export function getDivisionsBeforeGame(
+  game: ReadonlyDeep<Pick<GameRecordJson, 'config' | 'startTime'>>,
+  season: ReadonlyDeep<MatchmakingSeasonJson> | undefined,
+  ratingChanges: ReadonlyMap<SbUserId, ReadonlyDeep<PublicMatchmakingRatingChangeJson>> | undefined,
+): ReadonlyMap<SbUserId, MatchmakingDivision> | undefined {
+  if (game.config.gameSource !== GameSource.Matchmaking || !season || !ratingChanges) {
+    return undefined
+  }
+
+  const context = getDivisionContext(new Date(game.startTime), season)
+  return new Map(
+    Array.from(
+      ratingChanges.values(),
+      change => [change.userId, getDivisionBeforeRatingChange(change, context)] as const,
+    ),
+  )
+}
+
+/**
  * The load state of a game link card: the game's data once it's in the store, or why it can't be
  * shown.
  */
@@ -228,14 +291,12 @@ function useGameLinkState(gameId: string): GameLinkLoadState | undefined {
   )
   const mmrChanges = useAppSelector(s => s.games.mmrChangesById.get(gameId))
   const isRanked = game?.config.gameSource === GameSource.Matchmaking
-  const season = useAppSelector(s =>
-    game && isRanked ? findSeasonAt(s.matchmakingSeasons.byId.values(), game.startTime) : undefined,
-  )
+  // The card goes without ranks if the seasons fetch failed, or if the game predates every season.
+  const { season, loading: seasonLoading } = useGameSeason(game)
   // A game whose link fetch already succeeded counts as known even if some detail is still missing
   // (e.g. a since-deleted account), since fetching it again wouldn't return that detail either.
   const detailsKnown =
     hasLoadedGameForLink(gameId) || (playersKnown && (!isRanked || mmrChanges !== undefined))
-  const needsSeasons = isRanked && season === undefined
   // How this card's own fetch ended. A successful fetch counts as loaded even if some detail is
   // still missing afterwards (e.g. a since-deleted account), so the card never waits on something
   // the server didn't return.
@@ -262,50 +323,16 @@ function useGameLinkState(gameId: string): GameLinkLoadState | undefined {
     }
   }, [gameId, detailsKnown])
 
-  // Whether this card's seasons fetch has settled. The card goes without ranks if it failed, or if
-  // the game predates every season.
-  const [seasonsSettledFor, setSeasonsSettledFor] = useState<string>()
-
-  useEffect(() => {
-    if (!needsSeasons) {
-      return undefined
-    }
-
-    let canceled = false
-    loadMatchmakingSeasons()
-      .then(() => {
-        if (!canceled) {
-          setSeasonsSettledFor(gameId)
-        }
-      })
-      .catch(swallowNonBuiltins)
-
-    return () => {
-      canceled = true
-    }
-  }, [gameId, needsSeasons])
-
   const ownResult = settled?.gameId === gameId ? settled : undefined
   if (ownResult?.failure) {
     return { status: ownResult.failure }
   }
   if (game && (detailsKnown || ownResult)) {
-    if (needsSeasons && seasonsSettledFor !== gameId) {
+    if (seasonLoading) {
       return undefined
     }
 
-    const divisionContext =
-      isRanked && season ? getDivisionContext(new Date(game.startTime), season) : undefined
-    const divisionById =
-      mmrChanges && divisionContext
-        ? new Map(
-            Array.from(
-              mmrChanges.values(),
-              change =>
-                [change.userId, getDivisionBeforeRatingChange(change, divisionContext)] as const,
-            ),
-          )
-        : undefined
+    const divisionById = getDivisionsBeforeGame(game, season, mmrChanges)
     return { status: 'loaded', game, map, divisionById }
   }
   return undefined

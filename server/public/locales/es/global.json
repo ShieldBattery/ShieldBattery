@@ -1358,7 +1358,6 @@
     "buttonDownloadReplay": "Descargar replay",
     "buttonOpenInApp": "Abrir en ShieldBattery",
     "buttonRefundPoints": "Devolver puntos",
-    "buttonReport": "Reportar",
     "buttonRequestReview": "Solicitar revisión",
     "buttonResolveResults": "Resolver resultados",
     "buttonSaveReplay": "Guardar replay",
@@ -1499,6 +1498,12 @@
     "reviewRequestErrorNotDisputed": "Los resultados de esta partida ya no están en disputa.",
     "reviewRequestErrorSeasonFinalized": "La temporada de esta partida ya terminó, así que sus resultados ya no se pueden revisar.",
     "reviewRequestErrorTitle": "No se pudo solicitar la revisión",
+    "roster": {
+      "players": "Jugadores",
+      "points": "Puntos",
+      "result": "Resultado",
+      "versus": "vs"
+    },
     "saveReplayAddedToBookmarks": "Añadido a tus marcadores",
     "saveReplayAddedToPlaylist": "Añadido a {{name}}",
     "saveReplayAlreadySaved": "El replay de esta partida ya está en tu biblioteca",
@@ -1523,8 +1528,7 @@
     "summary": {
       "mmr": "MMR",
       "pointsBase": "Base",
-      "pointsBonus": "Bono",
-      "rp": "RP"
+      "pointsBonus": "Bono"
     },
     "viewCount_one": "{{count}} visualización",
     "viewCount_many": "{{count}} de visualizaciones",

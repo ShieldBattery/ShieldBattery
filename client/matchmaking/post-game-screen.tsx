@@ -7,21 +7,17 @@ import { getGameDurationString } from '../../common/games/games'
 import { matchmakingTypeToLabel } from '../../common/matchmaking'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { useOverflowingElement } from '../dom/overflowing-element'
-import { CommendIcon } from '../games/commend-icon'
-import { commendBlockedText, GameFeedbackState, GivenGameFeedback } from '../games/game-feedback'
+import { GameFeedbackState } from '../games/game-feedback'
+import { GameFeedbackPair } from '../games/game-feedback-pair'
 import { GameStat, getGameStatLabel } from '../games/game-stats'
 import { StatBarRow, StatBars } from '../games/stat-bars'
-import { shortTimestamp } from '../i18n/date-formats'
 import { numberFormat, useFormat } from '../i18n/locale-formats'
-import { MaterialIcon } from '../icons/material/material-icon'
 import SearchAgainIcon from '../icons/shieldbattery/ic_satellite_dish_black_36px.svg?react'
 import { RaceIcon } from '../lobbies/race-icon'
 import { FilledButton, OutlinedButton } from '../material/button'
 import { LabeledCloseButton } from '../material/labeled-close-button'
-import { SegmentedButtonGroup } from '../material/segmented-button'
 import { Tooltip } from '../material/tooltip'
 import { getRaceColor } from '../styles/colors'
-import { styledWithAttrs } from '../styles/styled-with-attrs'
 import {
   bodyMedium,
   displayLarge,
@@ -418,11 +414,7 @@ const SelfChip = styled.span`
   color: var(--theme-on-surface-variant);
 `
 
-const StyledFeedbackGroup = styled(SegmentedButtonGroup)`
-  --sb-segment-group-background: transparent;
-  --sb-segment-group-border-color: var(--theme-outline);
-  --sb-segment-height: 36px;
-
+const StyledFeedbackPair = styled(GameFeedbackPair)`
   ${SHORT_WINDOW_QUERY} {
     --sb-segment-height: 26px;
 
@@ -438,8 +430,6 @@ const StyledFeedbackGroup = styled(SegmentedButtonGroup)`
     }
   }
 `
-
-const FilledFlagIcon = styledWithAttrs(MaterialIcon, { icon: 'flag', size: 20 })``
 
 const TeamColumns = styled.div`
   display: grid;
@@ -747,59 +737,14 @@ function FeedbackPair({
   feedback: GameFeedbackState
   onReport: (userId: SbUserId) => void
 }) {
-  const { t } = useTranslation()
-  const shortTimestampFormat = useFormat(shortTimestamp)
-  const given = feedback.givenFeedback(player.userId)
-  const isCandidate = feedback.candidates.includes(player.userId)
-  if (!given && !isCandidate) {
-    return <FeedbackSlot $align={align} />
-  }
-
-  const commendBlocked = given
-    ? undefined
-    : commendBlockedText(
-        feedback.commendAvailability(player.userId),
-        player.name,
-        t,
-        shortTimestampFormat,
-      )
-
   return (
     <FeedbackSlot $align={align}>
-      <StyledFeedbackGroup<GivenGameFeedback | undefined>
-        ariaLabel={t('matchmaking.postGame.feedbackFor', {
-          defaultValue: 'Feedback for {{user}}',
-          user: player.name,
-        })}
-        value={given}
-        onChange={value => {
-          if (value === 'commend') {
-            feedback.commend(player.userId, player.name)
-          } else if (value === 'report') {
-            onReport(player.userId)
-          }
-        }}
-        segments={[
-          {
-            value: 'commend',
-            label: t('gameCommend.action', 'Commend'),
-            icon: <CommendIcon size={20} />,
-            iconOnly: true,
-            color: 'var(--theme-amber)',
-            tooltip: commendBlocked,
-            disabled: !!given || !!commendBlocked,
-            testName: 'post-game-commend',
-          },
-          {
-            value: 'report',
-            label: t('gameReport.action', 'Report'),
-            icon: <FilledFlagIcon />,
-            iconOnly: true,
-            color: 'var(--theme-negative)',
-            disabled: !!given,
-            testName: 'post-game-report',
-          },
-        ]}
+      <StyledFeedbackPair
+        userId={player.userId}
+        name={player.name}
+        feedback={feedback}
+        onReport={onReport}
+        testNamePrefix='post-game'
       />
     </FeedbackSlot>
   )

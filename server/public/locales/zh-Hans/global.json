@@ -1328,7 +1328,6 @@
     "buttonDownloadReplay": "下载录像",
     "buttonOpenInApp": "在 ShieldBattery 中打开",
     "buttonRefundPoints": "返还积分",
-    "buttonReport": "举报",
     "buttonRequestReview": "请求复核",
     "buttonResolveResults": "判定结果",
     "buttonSaveReplay": "保存录像",
@@ -1467,6 +1466,12 @@
     "reviewRequestErrorNotDisputed": "此游戏的结果已不再有争议。",
     "reviewRequestErrorSeasonFinalized": "此游戏所在赛季已结算，结果无法再复核。",
     "reviewRequestErrorTitle": "无法请求复核",
+    "roster": {
+      "players": "玩家",
+      "points": "积分",
+      "result": "结果",
+      "versus": "vs"
+    },
     "saveReplayAddedToBookmarks": "已添加到书签",
     "saveReplayAddedToPlaylist": "已添加到“{{name}}”",
     "saveReplayAlreadySaved": "该游戏的录像已在您的录像库中",
@@ -1491,8 +1496,7 @@
     "summary": {
       "mmr": "MMR",
       "pointsBase": "基础",
-      "pointsBonus": "奖励分",
-      "rp": "RP"
+      "pointsBonus": "奖励分"
     },
     "viewCount_other": "{{count}} 次观看",
     "watchFromDialogStartAt": "从 {{time}} 开始",
