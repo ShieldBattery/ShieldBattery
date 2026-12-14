@@ -17,6 +17,11 @@ export interface RatingChartSeason {
   id: number
   name: string
   startDate: number
+  /**
+   * When the season is scheduled to end, if known. The bonus pool freezes for the period before
+   * it, so the bands stop growing then, matching where players are actually placed.
+   */
+  endDate?: number
   resetMmr: boolean
   divisionTableVersion: DivisionTableVersion
 }
@@ -116,10 +121,12 @@ export function buildSeasonBands(
 
     const nextStart = seasons[i + 1]?.startDate
     const at = Math.min(now, nextStart ?? now)
+    // A season with no scheduled end is bounded by the one that replaced it, if any.
+    const end = season.endDate ?? nextStart
     const pool = getTotalBonusPool(
       new Date(at),
       new Date(season.startDate),
-      nextStart !== undefined ? new Date(nextStart) : undefined,
+      end !== undefined ? new Date(end) : undefined,
     )
 
     groups.push({

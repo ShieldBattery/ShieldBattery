@@ -114,6 +114,7 @@ export function UserProfileStats({
       id: s.id,
       name: s.name,
       startDate: s.startDate,
+      endDate: s.endDate,
       resetMmr: s.resetMmr,
       divisionTableVersion: s.divisionTableVersion,
     }))
