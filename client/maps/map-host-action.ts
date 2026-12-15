@@ -9,25 +9,37 @@ import { isInLobby } from '../lobbies/lobby-reducer'
 import { navigateToLobby } from '../lobbies/lobby-url'
 import { push } from '../navigation/routing'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
+import { openSandboxSetupDialog } from '../sandbox/action-creators'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 
 /**
- * Returns a function that opens the Create lobby screen at `url` (with its search params). Outside
- * the app it offers the download instead, and a logged out viewer is sent to log in.
+ * Returns a function that runs `action` for something only a logged in user can do in the app.
+ * Outside the app it offers the download instead, and a logged out viewer is sent to log in.
  */
-function useOpenCreateLobby(): (url: string) => void {
+function useAppOnlyAction<T>(action: (arg: T) => void): (arg: T) => void {
   const dispatch = useAppDispatch()
   const selfUser = useSelfUser()
 
-  return url => {
+  return arg => {
     if (!IS_ELECTRON) {
       dispatch(openDialog({ type: DialogType.Download }))
     } else if (!selfUser) {
       redirectToLogin(push)
     } else {
-      push(url)
+      action(arg)
     }
   }
+}
+
+/** Returns a function that opens the Create lobby screen at `url` (with its search params). */
+function useOpenCreateLobby(): (url: string) => void {
+  return useAppOnlyAction(push)
+}
+
+/** Returns a function that opens the setup of a sandbox game on a map file. */
+export function useMapTryAction(): (mapId: SbMapId) => void {
+  const dispatch = useAppDispatch()
+  return useAppOnlyAction((mapId: SbMapId) => dispatch(openSandboxSetupDialog(mapId)))
 }
 
 /**

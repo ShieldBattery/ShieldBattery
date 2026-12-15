@@ -239,6 +239,9 @@ const ReplayInfoDialog = React.lazy(async () => ({
 const ReplayLoadDialog = React.lazy(async () => ({
   default: (await import('../replays/replay-load-dialog')).ReplayLoadDialog,
 }))
+const SandboxSetupDialog = React.lazy(async () => ({
+  default: (await import('../sandbox/sandbox-setup-dialog')).SandboxSetupDialog,
+}))
 const BattleNetSettingsCopyDialog = React.lazy(async () => ({
   default: (await import('../settings/game/battle-net-copy-dialog')).BattleNetSettingsCopyDialog,
 }))
@@ -472,6 +475,8 @@ function getDialog(dialogType: DialogType): {
       return { component: ResolveGameResultsDialog }
     case DialogType.Rules:
       return { component: RulesDialog }
+    case DialogType.SandboxSetup:
+      return { component: SandboxSetupDialog }
     case DialogType.Simple:
       return { component: SimpleDialog }
     case DialogType.ShieldBatteryHealth:

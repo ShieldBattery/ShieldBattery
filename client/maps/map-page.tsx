@@ -50,7 +50,6 @@ import { push, replace } from '../navigation/routing'
 import { makeServerUrl } from '../network/server-url'
 import { LoadingDotsArea } from '../progress/dots'
 import { useAppDispatch } from '../redux-hooks'
-import { startSandboxGameForMapId } from '../sandbox/action-creators'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import { CenteredContentContainer } from '../styles/centered-container'
 import {
@@ -87,7 +86,7 @@ import { DescriptionForm, NameForm } from './map-edit-forms'
 import { correctedMapPageUrl, SelectedFileState, urlForMapFile } from './map-family-files'
 import { useToggleMapFavorite } from './map-favorites'
 import { featuredChipText } from './map-feature-weeks'
-import { useMapHostAction } from './map-host-action'
+import { useMapHostAction, useMapTryAction } from './map-host-action'
 import { MapFileImage } from './map-image'
 import { claimMenuState } from './map-owner'
 import {
@@ -1261,6 +1260,7 @@ function MapActions({
   const selfUser = useSelfUser()
   const canManageMaps = useHasAnyPermission('manageMaps')
   const { isLobbyHost, play } = useMapHostAction()
+  const tryMap = useMapTryAction()
 
   const [toggleFavorite, favoritePending] = useToggleMapFavorite()
   const unpublish = useUnpublishMap()
@@ -1587,14 +1587,12 @@ function MapActions({
           onClick={() => play(map.id)}
         />
       )}
-      {IS_ELECTRON && import.meta.env.DEV ? (
-        <OutlinedButton
-          label='Try map'
-          iconStart='science'
-          testName='try-map-button'
-          onClick={() => dispatch(startSandboxGameForMapId(map.id))}
-        />
-      ) : null}
+      <OutlinedButton
+        label={t('maps.page.tryMap', 'Try map')}
+        iconStart='science'
+        testName='try-map-button'
+        onClick={() => tryMap(map.id)}
+      />
       {!map.listed && selfUser && (map.inLibrary || canManageMaps) ? (
         <OutlinedButton
           label={t('maps.publish.button', 'Publish')}

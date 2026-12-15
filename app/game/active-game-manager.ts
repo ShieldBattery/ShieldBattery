@@ -27,6 +27,7 @@ import {
   GameNetworkStatus,
   GameStatus,
   GraphicsDeviceLostInfo,
+  MAP_DOWNLOAD_FAILED_MESSAGE,
   ReportedGameStatus,
   statusToString,
 } from '../../common/games/game-status'
@@ -575,7 +576,7 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
       }
       log.error(`Couldn't download the map for game ${game.id}: ${getErrorStack(err)}`)
       this.sendQuit(game.id, game.processConnected === true)
-      this.setStatus(game, GameStatus.Error, new Error(`Map download failed`))
+      this.setStatus(game, GameStatus.Error, new Error(MAP_DOWNLOAD_FAILED_MESSAGE))
       this.activeGame = null
     }
     this.mapStore.downloadMap(map.hash, map.mapData.format, map.mapUrl).then(outcome => {

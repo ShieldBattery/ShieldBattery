@@ -43,13 +43,24 @@ const Container = styled.div`
   }
 `
 
-const Surface = styled(m.div)<{ $isTopDialog?: boolean }>`
+const Surface = styled(m.div)<{
+  $isTopDialog?: boolean
+  $fixedSize?: { width: number; height: number }
+}>`
   ${elevationPlus3};
   ${containerStyles(ContainerLevel.Normal)};
 
-  width: calc(100% - 160px);
-  max-width: 768px;
-  max-height: calc(100% - 160px);
+  ${props =>
+    props.$fixedSize
+      ? css`
+          width: ${props.$fixedSize.width}px;
+          height: ${props.$fixedSize.height}px;
+        `
+      : css`
+          width: calc(100% - 160px);
+          max-width: 768px;
+          max-height: calc(100% - 160px);
+        `}
   flex-grow: 0;
   flex-shrink: 0;
   position: relative;
@@ -111,7 +122,7 @@ export const Title = styled.div`
   padding: 24px 24px 20px;
 `
 
-const Overline = styled.div`
+export const Overline = styled.div`
   ${labelMedium};
   margin-bottom: 4px;
 
@@ -214,6 +225,11 @@ export interface DialogProps {
    */
   bare?: boolean
   /**
+   * A size (in pixels) the dialog keeps whatever its content, instead of fitting its content within
+   * the window. The content must fit itself to it.
+   */
+  fixedSize?: { width: number; height: number }
+  /**
    * Optional short line shown directly above the title as an amber uppercase eyebrow (e.g. the
    * matchmaking mode for a match dialog). Rendered in the title bar rather than the body, so it
    * stays visible and unclipped regardless of body scrolling.
@@ -222,7 +238,11 @@ export interface DialogProps {
   showCloseButton?: boolean
   style?: React.CSSProperties
   tabs?: React.ReactNode
-  title: React.ReactNode
+  /**
+   * The dialog's title. Left out (along with `overline`, `titleAction` and the close button), the
+   * dialog has no title bar, and its content names it.
+   */
+  title?: React.ReactNode
   titleAction?: React.ReactNode
   onCancel?: () => void
   alwaysHasTopDivider?: boolean
@@ -235,6 +255,7 @@ export function Dialog({
   className,
   fullBleed = false,
   bare = false,
+  fixedSize,
   overline,
   showCloseButton = false,
   style,
@@ -293,8 +314,9 @@ export function Dialog({
         animate='animate'
         exit='exit'
         transition={dialogTransition}
-        $isTopDialog={dialogContext.isTopDialog}>
-        {!bare ? (
+        $isTopDialog={dialogContext.isTopDialog}
+        $fixedSize={fixedSize}>
+        {!bare && (title !== undefined || overline || titleAction || closeButton) ? (
           <TitleBar $fullBleed={fullBleed} $showDivider={!isAtTop && !tabs}>
             <Title>
               {overline ? <Overline>{overline}</Overline> : null}

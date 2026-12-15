@@ -107,6 +107,9 @@ export interface GraphicsDeviceLostInfo {
   gpus: string[]
 }
 
+/** The message of the `error` status a game gets when its map couldn't be downloaded. */
+export const MAP_DOWNLOAD_FAILED_MESSAGE = 'Map download failed'
+
 export interface ReportedGameStatus {
   id: string
   state: GameStatusString

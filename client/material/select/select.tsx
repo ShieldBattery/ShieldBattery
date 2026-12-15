@@ -8,6 +8,7 @@ import { assignRef } from '../../react/refs'
 import { useValueAsRef } from '../../react/state-hooks'
 import { buttonReset } from '../button-reset'
 import { standardEasing } from '../curve-constants'
+import { EllipsizedText } from '../ellipsized-text'
 import { InputBase } from '../input-base'
 import { InputError } from '../input-error'
 import { FloatingLabel } from '../input-floating-label'
@@ -84,6 +85,9 @@ const StateLayer = styled.div<{ $opened?: boolean }>`
 const DisplayValue = styled(InputBase)`
   display: flex;
   align-items: center;
+  min-width: 0;
+  /* Keeps a long value clear of the dropdown icon. */
+  padding-right: ${props => (props.$dense ? '40px' : '44px')};
 `
 
 const Icon = styled.span<{
@@ -321,7 +325,8 @@ export function Select({
           </FloatingLabel>
         ) : null}
         <DisplayValue as='span' $floatingLabel={!!label} $dense={dense}>
-          {displayValue}
+          {/* A value too long for the field ends in an ellipsis, with all of it in a tooltip. */}
+          {displayValue !== undefined ? <EllipsizedText text={displayValue} /> : null}
         </DisplayValue>
         <Icon $opened={opened} $focused={focused} $disabled={disabled} $dense={dense}>
           <MaterialIcon icon='arrow_drop_down' />
