@@ -4,7 +4,7 @@ import { PlayerInfo } from '../../common/games/game-launch-config'
 import { GameType } from '../../common/games/game-type'
 import { TypedIpcRenderer } from '../../common/ipc'
 import { SlotType } from '../../common/lobbies/slot'
-import { MapForce, MapInfoJson } from '../../common/maps'
+import { MapForce, MapInfoJson, SbMapId } from '../../common/maps'
 import { RaceChar } from '../../common/races'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { isInParticipatingGame } from '../active-game/game-client-reducer'
@@ -14,6 +14,7 @@ import { participatingGameAtom } from '../games/game-atoms'
 import i18n from '../i18n/i18next'
 import { jotaiStore } from '../jotai-store'
 import logger from '../logging/logger'
+import { getMapInfo } from '../maps/action-creators'
 import { makeServerUrl } from '../network/server-url'
 import { ensureRelationshipsLoaded } from '../social/action-creators'
 import { healthChecked } from '../starcraft/health-checked'
@@ -121,6 +122,38 @@ function umsSlots(
     }),
   )
   return { human: human!, slots }
+}
+
+/**
+ * Loads the info of the map file `mapId` and starts a sandbox game on it (see `startSandboxGame`).
+ * Shows a dialog if the file's info can't be loaded.
+ */
+export function startSandboxGameForMapId(
+  mapId: SbMapId,
+  options: SandboxOptions = {},
+): ThunkAction {
+  return (dispatch, getState) => {
+    const showError = () =>
+      dispatch(
+        openSimpleDialog("Can't start sandbox game", "The map's information could not be loaded."),
+      )
+    dispatch(
+      getMapInfo(mapId, {
+        onSuccess: () => {
+          const mapInfo = getState().maps.byId.get(mapId)
+          if (mapInfo) {
+            dispatch(startSandboxGame(mapInfo, options))
+          } else {
+            showError()
+          }
+        },
+        onError: err => {
+          logger.error(`Error loading map [${mapId}] for a sandbox game: ${err?.stack ?? err}`)
+          showError()
+        },
+      }),
+    )
+  }
 }
 
 /**
