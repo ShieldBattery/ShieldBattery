@@ -6456,6 +6456,13 @@ fn copy_file_hook(
         if !is_copying_lastreplay {
             return orig(src_name, dest_name, fail_if_exist);
         }
+        // A sandbox game saved no replay, so LastReplay.rep is an earlier game's, or gone where
+        // SC:R's own autosave removed it before the save was skipped.
+        if game_thread::is_sandbox() {
+            debug!("Not copying LastReplay.rep to the autosave folder after a sandbox game");
+            SetLastError(winapi::shared::winerror::ERROR_FILE_NOT_FOUND);
+            return 0;
+        }
         if replay_save::last_save_skipped() {
             // SC:R treats a failed copy as a missing autosave and carries on.
             warn!("Not copying LastReplay.rep to the autosave folder: it holds an earlier game");

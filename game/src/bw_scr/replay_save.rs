@@ -10,6 +10,9 @@
 //! When `LastReplay.rep` itself can't be replaced (a file another program locked down, say), the
 //! autosave is written to a file of its own next to it, which SC:R's copy into its autosave folder
 //! is then made from.
+//!
+//! A sandbox game saves no replay at all: its autosave is skipped before `LastReplay.rep` is
+//! touched, so that file keeps the replay of the last game that saved one.
 
 use std::ffi::{CStr, CString};
 use std::fs;
@@ -32,7 +35,8 @@ use crate::windows::winapi_str;
 /// Size of the path buffer SC:R passes to `build_replay_file_path`.
 const REPLAY_PATH_BUFFER_SIZE: usize = 0x104;
 
-/// The value SC:R's own "couldn't replace the existing replay" branch returns.
+/// The value SC:R's own "couldn't replace the existing replay" branch returns, after which it saves
+/// nothing. Returned for every autosave the hook skips.
 const REPLACE_FAILED: i32 = -1;
 
 /// Set while the replay file on disk is not the one from the most recent `save_replay_by_name`
@@ -122,15 +126,24 @@ pub fn remove_replay_file(path: &Path) -> io::Result<RemovedReplayFile> {
 /// Hook body for `save_replay_by_name`: clears an existing replay file out of the way itself, and
 /// when that can't be done, reports the failure to the log and returns without calling the
 /// original, which would raise a modal error dialog.
+///
+/// For a sandbox game (`is_sandbox`) it returns without calling the original or touching the
+/// existing file, which then still holds the last game that saved a replay.
 pub unsafe fn save_replay_by_name_hook(
     autosave: &ReplayAutosave,
     name: *const i8,
     replace_existing: u8,
+    is_sandbox: bool,
     orig: unsafe extern "C" fn(*const i8, u8) -> i32,
 ) -> i32 {
     unsafe {
         LAST_SAVE_SKIPPED.store(false, Ordering::Relaxed);
         *FALLBACK_SAVE.lock() = None;
+        if is_sandbox {
+            debug!("Not saving a replay of a sandbox game");
+            LAST_SAVE_SKIPPED.store(true, Ordering::Relaxed);
+            return REPLACE_FAILED;
+        }
         if replace_existing == 0 {
             return orig(name, replace_existing);
         }
@@ -466,6 +479,60 @@ mod tests {
 
         assert!(path.exists(), "{error}");
         drop(handle);
+    }
+
+    /// Where [`build_test_replay_path`] says a replay named anything goes.
+    static TEST_REPLAY_PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
+    /// How many times [`counting_save`] has been called.
+    static SAVES: AtomicU32 = AtomicU32::new(0);
+
+    unsafe extern "C" fn build_test_replay_path(_name: *const i8, out: *mut u8, size: u32) -> u8 {
+        let path = TEST_REPLAY_PATH.lock().clone().unwrap();
+        let path = path.to_str().unwrap().as_bytes();
+        if path.len() >= size as usize {
+            return 0;
+        }
+        unsafe {
+            std::ptr::copy_nonoverlapping(path.as_ptr(), out, path.len());
+            *out.add(path.len()) = 0;
+        }
+        1
+    }
+
+    unsafe extern "C" fn counting_save(_name: *const i8, _replace_existing: u8) -> i32 {
+        SAVES.fetch_add(1, Ordering::Relaxed);
+        1
+    }
+
+    #[test]
+    fn a_sandbox_autosave_leaves_the_last_replay_alone() {
+        let dir = TempDir::new();
+        let path = dir.join("LastReplay.rep");
+        fs::write(&path, b"previous game").unwrap();
+        *TEST_REPLAY_PATH.lock() = Some(path.clone());
+        let autosave = ReplayAutosave {
+            save_replay_by_name: VirtualAddress(0),
+            build_replay_file_path: build_test_replay_path,
+        };
+        let name = c"LastReplay";
+
+        let result =
+            unsafe { save_replay_by_name_hook(&autosave, name.as_ptr(), 1, true, counting_save) };
+
+        assert_eq!(result, REPLACE_FAILED);
+        assert_eq!(SAVES.load(Ordering::Relaxed), 0);
+        assert_eq!(fs::read(&path).unwrap(), b"previous game");
+        // SC:R's copy into its autosave folder is refused while this is set.
+        assert!(last_save_skipped());
+        assert_eq!(fallback_save(), None);
+
+        // The next game that isn't a sandbox one saves as usual.
+        let result =
+            unsafe { save_replay_by_name_hook(&autosave, name.as_ptr(), 1, false, counting_save) };
+
+        assert_eq!(result, 1);
+        assert_eq!(SAVES.load(Ordering::Relaxed), 1);
+        assert!(!last_save_skipped());
     }
 
     /// A command-length table with only the ids these tests use: hotkey (0x13, 3 bytes), leave

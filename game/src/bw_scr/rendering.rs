@@ -703,7 +703,8 @@ impl BwScr {
 
             // SC:R autosaves the replay from inside the multiplayer game teardown and replaces the
             // existing file without clearing a read-only attribute, then reports a failed replace
-            // with a modal dialog. Clear the file out of the way here and log a failure instead.
+            // with a modal dialog. Clear the file out of the way here and log a failure instead. A
+            // sandbox game's autosave is skipped outright.
             if let Some(autosave) = self.replay_autosave.as_ref() {
                 let address = autosave.save_replay_by_name.0 as usize - base;
                 exe.hook_closure_address(
@@ -725,6 +726,7 @@ impl BwScr {
                             autosave,
                             name,
                             replace_existing,
+                            game_thread::is_sandbox(),
                             orig,
                         )
                     },

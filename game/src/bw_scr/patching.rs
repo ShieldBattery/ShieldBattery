@@ -843,10 +843,18 @@ impl BwScr {
             // the wrapper that builds the full path) and `BwScr::save_replay`. The team-color
             // feature may have a local-only palette in `rgb_colors`, which SC:R would otherwise
             // serialize into the replay, so the real colors are put back for the span of the save.
+            //
+            // A sandbox game saves no replay, so it writes nothing here. That covers SC:R's own
+            // autosave too when its wrapper couldn't be hooked (see `replay_save`). Nothing is
+            // written, but success is reported, so no caller takes a path meant for a failed save.
             let address = self.save_replay as usize - base;
             exe.hook_closure_address(
                 SaveReplay,
                 move |path, orig| {
+                    if game_thread::is_sandbox() {
+                        debug!("Not writing a replay file in a sandbox game");
+                        return 1;
+                    }
                     let _colors = self.begin_replay_save_colors();
                     orig(path)
                 },
