@@ -50,6 +50,7 @@ import { push, replace } from '../navigation/routing'
 import { makeServerUrl } from '../network/server-url'
 import { LoadingDotsArea } from '../progress/dots'
 import { useAppDispatch } from '../redux-hooks'
+import { SandboxPage } from '../sandbox/sandbox-page'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import { CenteredContentContainer } from '../styles/centered-container'
 import {
@@ -86,7 +87,7 @@ import { DescriptionForm, NameForm } from './map-edit-forms'
 import { correctedMapPageUrl, SelectedFileState, urlForMapFile } from './map-family-files'
 import { useToggleMapFavorite } from './map-favorites'
 import { featuredChipText } from './map-feature-weeks'
-import { useMapHostAction, useMapTryAction } from './map-host-action'
+import { useMapHostAction, useOpenSandbox } from './map-host-action'
 import { MapFileImage } from './map-image'
 import { claimMenuState } from './map-owner'
 import {
@@ -193,10 +194,18 @@ function MapNotFound() {
   )
 }
 
+/**
+ * Sub-pages a map page has here. A sandbox game can only be played in the app, so elsewhere its
+ * setup isn't a sub-page, and the page corrects its URL to the map's own.
+ */
+const SUB_PAGES = IS_ELECTRON
+  ? ALL_MAP_PAGE_SUB_PAGES
+  : ALL_MAP_PAGE_SUB_PAGES.filter(p => p !== MapPageSubPage.Sandbox)
+
 /** The route for a map's page: `/maps/:id/:slug?/:subPage?`, with an optional `file` param. */
 export function MapPageRoute() {
   const [match, params] = useRoute('/maps/:id/:slug?/:subPage?')
-  const subPage = ALL_MAP_PAGE_SUB_PAGES.includes(params?.subPage as MapPageSubPage)
+  const subPage = SUB_PAGES.includes(params?.subPage as MapPageSubPage)
     ? (params?.subPage as MapPageSubPage)
     : undefined
 
@@ -327,6 +336,14 @@ export function MapPage({ pageId, subPage, correctUrl = true }: MapPageProps) {
       ) : (
         <LoadingDotsArea />
       )
+  } else if (subPage === MapPageSubPage.Sandbox) {
+    content = (
+      <SandboxPage
+        mapId={file.id}
+        backUrl={urlForMapFile(family, file.id)}
+        scrollParent={scroller}
+      />
+    )
   } else if (subPage === MapPageSubPage.Games) {
     content = (
       <MapGamesPage
@@ -1260,7 +1277,7 @@ function MapActions({
   const selfUser = useSelfUser()
   const canManageMaps = useHasAnyPermission('manageMaps')
   const { isLobbyHost, play } = useMapHostAction()
-  const tryMap = useMapTryAction()
+  const openSandbox = useOpenSandbox()
 
   const [toggleFavorite, favoritePending] = useToggleMapFavorite()
   const unpublish = useUnpublishMap()
@@ -1588,10 +1605,10 @@ function MapActions({
         />
       )}
       <OutlinedButton
-        label={t('maps.page.tryMap', 'Try map')}
+        label={t('maps.page.sandbox', 'Sandbox')}
         iconStart='science'
-        testName='try-map-button'
-        onClick={() => tryMap(map.id)}
+        testName='sandbox-button'
+        onClick={() => openSandbox(urlForMapFile(family, map.id, MapPageSubPage.Sandbox))}
       />
       {!map.listed && selfUser && (map.inLibrary || canManageMaps) ? (
         <OutlinedButton

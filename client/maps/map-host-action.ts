@@ -9,7 +9,6 @@ import { isInLobby } from '../lobbies/lobby-reducer'
 import { navigateToLobby } from '../lobbies/lobby-url'
 import { push } from '../navigation/routing'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
-import { openSandboxSetupDialog } from '../sandbox/action-creators'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 
 /**
@@ -36,10 +35,9 @@ function useOpenCreateLobby(): (url: string) => void {
   return useAppOnlyAction(push)
 }
 
-/** Returns a function that opens the setup of a sandbox game on a map file. */
-export function useMapTryAction(): (mapId: SbMapId) => void {
-  const dispatch = useAppDispatch()
-  return useAppOnlyAction((mapId: SbMapId) => dispatch(openSandboxSetupDialog(mapId)))
+/** Returns a function that opens the page setting up a sandbox game at `url`. */
+export function useOpenSandbox(): (url: string) => void {
+  return useAppOnlyAction(push)
 }
 
 /**

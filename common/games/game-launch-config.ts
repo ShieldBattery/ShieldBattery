@@ -72,6 +72,42 @@ export function isReplayMapInfo(map: MapInfoJson | ReplayMapInfo): map is Replay
   return (map as ReplayMapInfo).isReplay
 }
 
+/** A cheat a sandbox game can start with turned on. */
+export type SandboxCheat =
+  | 'revealMap'
+  | 'invincible'
+  | 'fastBuild'
+  | 'noSupplyLimit'
+  | 'noTechRequirements'
+  | 'unlimitedEnergy'
+
+export const ALL_SANDBOX_CHEATS: ReadonlyArray<SandboxCheat> = [
+  'revealMap',
+  'invincible',
+  'fastBuild',
+  'noSupplyLimit',
+  'noTechRequirements',
+  'unlimitedEnergy',
+]
+
+/**
+ * How a sandbox game (see {@link GameSetup.isSandbox}) starts, beyond what the rest of its setup
+ * says. Everything left out starts the way any game would.
+ */
+export interface SandboxOptions {
+  /**
+   * Start locations picked for players, for games not played under the map's own settings. `slot`
+   * is an index into `GameSetup.slots`; `location` is the player slot (0-7) the map placed the
+   * start location for (`MapStartLocation.slot`). A player left out starts where the game's own
+   * shuffle puts them.
+   */
+  startLocations?: Array<{ slot: number; location: number }>
+  /** Minerals and gas the local user starts with. Left out, the game's usual amounts. */
+  resources?: number
+  /** Cheats that are on from the first frame. */
+  cheats?: SandboxCheat[]
+}
+
 export interface GameSetup {
   /**
    * The id of the game, used by the server to identify it for sending commands and receiving
@@ -140,16 +176,8 @@ export interface GameSetup {
    * of such a game, so nothing about it is reported to the server.
    */
   isSandbox?: boolean
-  /**
-   * In a sandbox melee game, the start location the local user starts at: the player slot (0-7)
-   * the map placed it for. Left out, the game's own shuffle decides. Not used in other games.
-   */
-  startLocation?: number
-  /**
-   * In a sandbox melee game with one computer opponent, the start location that computer starts at:
-   * the player slot (0-7) the map placed it for. Left out, the game's own shuffle decides.
-   */
-  computerStartLocation?: number
+  /** How a sandbox game starts. Only read when `isSandbox` is set. */
+  sandboxOptions?: SandboxOptions
   /**
    * Whether this game uses netcode v2 (rally-point2). When set, each client must generate a
    * per-session keypair and submit its public key to the server during loading; the server

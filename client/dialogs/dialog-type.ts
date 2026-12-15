@@ -103,7 +103,6 @@ export enum DialogType {
   ReportGame = 'reportGame',
   ResolveGameResults = 'resolveGameResults',
   Rules = 'rules',
-  SandboxSetup = 'sandboxSetup',
   Simple = 'simple',
   ShieldBatteryHealth = 'shieldBatteryHealth',
   StaffNoteDeleteConfirmation = 'staffNoteDeleteConfirmation',
@@ -766,13 +765,6 @@ type ReportGameDialogPayload = BaseDialogPayload<
   }
 >
 type RulesDialogPayload = BaseDialogPayload<typeof DialogType.Rules>
-type SandboxSetupDialogPayload = BaseDialogPayload<
-  typeof DialogType.SandboxSetup,
-  {
-    /** The map file to start the sandbox game on. */
-    mapId: SbMapId
-  }
->
 type RefundGamePointsDialogPayload = BaseDialogPayload<
   typeof DialogType.RefundGamePoints,
   {
@@ -907,7 +899,6 @@ export type DialogPayload =
   | ReportGameDialogPayload
   | ResolveGameResultsDialogPayload
   | RulesDialogPayload
-  | SandboxSetupDialogPayload
   | SimpleDialogPayload
   | ShieldBatteryHealthDialogPayload
   | StaffNoteDeleteConfirmationDialogPayload

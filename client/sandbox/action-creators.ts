@@ -1,17 +1,21 @@
 import { nanoid } from 'nanoid'
 import { ReadonlyDeep } from 'type-fest'
 import { isAbortError, raceAbort } from '../../common/async/abort-signals'
-import { PlayerInfo } from '../../common/games/game-launch-config'
+import swallowNonBuiltins from '../../common/async/swallow-non-builtins'
+import {
+  GameSetup,
+  PlayerInfo,
+  SandboxCheat,
+  SandboxOptions,
+} from '../../common/games/game-launch-config'
 import { GameType } from '../../common/games/game-type'
 import { TypedIpcRenderer } from '../../common/ipc'
 import { SlotType } from '../../common/lobbies/slot'
-import { MapForce, MapInfoJson, SbMapId } from '../../common/maps'
+import { MapForce, MapInfoJson } from '../../common/maps'
 import { RaceChar } from '../../common/races'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { GameClientState, isInParticipatingGame } from '../active-game/game-client-reducer'
 import { waitForActiveGame } from '../active-game/wait-for-active-game'
-import { openDialog, openSimpleDialog } from '../dialogs/action-creators'
-import { DialogType } from '../dialogs/dialog-type'
 import { ThunkAction } from '../dispatch-registry'
 import { participatingGameAtom } from '../games/game-atoms'
 import i18n from '../i18n/i18next'
@@ -19,37 +23,67 @@ import { jotaiStore } from '../jotai-store'
 import { abortableThunk, RequestHandlingSpec } from '../network/abortable-thunk'
 import { makeServerUrl } from '../network/server-url'
 import { ensureRelationshipsLoaded } from '../social/action-creators'
-import { healthChecked } from '../starcraft/health-checked'
 
 const ipcRenderer = new TypedIpcRenderer()
 
 /** How long a sandbox game may take to go from its launch to playing before it counts as failed. */
 const START_TIMEOUT_MS = 60 * 1000
 
-/** How a sandbox game is set up. Everything left out takes its default. */
-export interface SandboxOptions {
-  /** The local user's race, where the map doesn't force one. Defaults to Terran. */
-  race?: RaceChar
+/** A computer opponent in a melee sandbox game. */
+export interface SandboxComputer {
+  race: RaceChar
   /**
-   * Play under the map's own settings (Use Map Settings): its forces, forced races, computer
-   * players and triggers. Otherwise the game is melee.
+   * The start location the computer starts at: the player slot (0-7) the map placed it for
+   * (`MapStartLocation.slot`). Left out, the game's own shuffle decides.
    */
-  useMapSettings?: boolean
-  /**
-   * Under map settings, the map player slot (0-7) the local user takes, which must be one of the
-   * map's human slots. Defaults to the first of them.
-   */
-  umsPlayerId?: number
-  /** In a melee game, the start location (the player slot 0-7 it was placed for) to start at. */
   startLocation?: number
-  /** In a melee game, the races of the computer opponents to add. */
-  computers?: RaceChar[]
-  /**
-   * In a melee game with one computer opponent, the start location (the player slot 0-7 it was
-   * placed for) that computer starts at.
-   */
-  computerStartLocation?: number
 }
+
+/**
+ * How the players of a melee sandbox game with computers are teamed up: everyone for themselves
+ * (alliances can still be changed in game), or the local user alone against all the computers.
+ */
+export type SandboxTeams = 'freeForAll' | 'versusComputers'
+
+/** What the local user starts with, under any rules. */
+interface SandboxConditions {
+  /** Minerals and gas the local user starts with. Left out, the game's usual amounts. */
+  resources?: number
+  /** Cheats that are on from the first frame. */
+  cheats: ReadonlyArray<SandboxCheat>
+}
+
+/** How a sandbox game is set up. */
+export type SandboxSetup = SandboxConditions &
+  (
+    | {
+        /** A melee game against any number of computers (none included). */
+        rules: 'melee'
+        /** The local user's race. */
+        race: RaceChar
+        /**
+         * The start location the local user starts at: the player slot (0-7) the map placed it for
+         * (`MapStartLocation.slot`). Left out, the game's own shuffle decides.
+         */
+        startLocation?: number
+        computers: ReadonlyArray<SandboxComputer>
+        teams: SandboxTeams
+      }
+    | {
+        /**
+         * Played under the map's own settings (Use Map Settings): its forces, forced races, computer
+         * players and triggers.
+         */
+        rules: 'map'
+        /** The local user's race, where the slot they take doesn't force one. */
+        race: RaceChar
+        /**
+         * The map player slot (0-7) the local user takes, which must be one of the map's human slots.
+         * Defaults to the first of them.
+         */
+        umsPlayerId?: number
+      }
+  )
 
 /**
  * Returns whether the user takes part in a game other than a sandbox game. A sandbox game can't be
@@ -59,54 +93,47 @@ export function isInNonSandboxGame(gameClient: ReadonlyDeep<GameClientState>): b
   return isInParticipatingGame(gameClient) && !gameClient.status?.isSandbox
 }
 
-/** Opens the dialog explaining that a sandbox game can't be started while in another game. */
-export function openSandboxBlockedDialog() {
-  return openSimpleDialog(
-    i18n.t('sandbox.blocked.title', "Can't start a sandbox"),
-    i18n.t('sandbox.blocked.body', "A sandbox can't be started while you're in a game."),
-  )
-}
-
 /**
- * Opens the dialog that sets up a sandbox game on the map file `mapId`, unless one can't be started
- * right now, in which case a dialog explaining why opens instead.
+ * Lays out a melee sandbox game's slots the way a lobby of its game type has them: the local user
+ * first, then a computer per entry of `computers`. Free for all is a Free For All game, in which
+ * every player fights every other (a Melee game allies its computers with each other), and the
+ * user against the computers is a Top vs Bottom game with the user alone on the top team.
  */
-export function openSandboxSetupDialog(mapId: SbMapId): ThunkAction {
-  return (dispatch, getState) => {
-    if (isInNonSandboxGame(getState().gameClient)) {
-      dispatch(openSandboxBlockedDialog())
-      return
-    }
-    healthChecked(() =>
-      dispatch(openDialog({ type: DialogType.SandboxSetup, initData: { mapId } })),
-    )()
-  }
-}
-
-/**
- * Lays out a melee sandbox game's slots: the local user first, then a computer per race in
- * `computers`, all on one team the way a melee lobby has them.
- */
-function meleeSlots(userId: SbUserId, race: RaceChar, computers: ReadonlyArray<RaceChar>) {
+function meleeSlots(
+  userId: SbUserId,
+  race: RaceChar,
+  computers: ReadonlyArray<SandboxComputer>,
+  teams: SandboxTeams,
+) {
+  const versus = teams === 'versusComputers' && computers.length > 0
+  // Team games number their teams from 1, as their lobbies do; a Free For All game's one team is 0.
+  const userTeam = versus ? 1 : 0
+  const computerTeam = versus ? 2 : 0
   const human: PlayerInfo = {
     id: nanoid(),
     type: SlotType.Human,
     typeId: 6,
     race,
-    teamId: 0,
+    teamId: userTeam,
     userId,
   }
   const slots: PlayerInfo[] = [
     human,
-    ...computers.map((computerRace): PlayerInfo => ({
+    ...computers.map((computer): PlayerInfo => ({
       id: nanoid(),
       type: SlotType.Computer,
       typeId: 0,
-      race: computerRace,
-      teamId: 0,
+      race: computer.race,
+      teamId: computerTeam,
     })),
   ]
-  return { human, slots }
+  return {
+    human,
+    slots,
+    gameType: versus ? GameType.TopVsBottom : GameType.FreeForAll,
+    // A Top vs Bottom game's sub-type is the size of its top team.
+    gameSubType: versus ? 1 : 0,
+  }
 }
 
 /**
@@ -163,7 +190,37 @@ function umsSlots(
       }
     }),
   )
-  return { human: human!, slots }
+  return { human: human!, slots, gameType: GameType.UseMapSettings, gameSubType: 0 }
+}
+
+/**
+ * Returns the launch's sandbox options for `sandbox`. A melee game's slots are laid out by
+ * {@link meleeSlots}: the user first, then the computers in order, which is what the start
+ * locations' slot indexes refer to.
+ */
+function sandboxOptionsFor(sandbox: SandboxSetup): SandboxOptions {
+  const options: SandboxOptions = {}
+  if (sandbox.rules === 'melee') {
+    const startLocations: Array<{ slot: number; location: number }> = []
+    if (sandbox.startLocation !== undefined) {
+      startLocations.push({ slot: 0, location: sandbox.startLocation })
+    }
+    sandbox.computers.forEach((computer, i) => {
+      if (computer.startLocation !== undefined) {
+        startLocations.push({ slot: i + 1, location: computer.startLocation })
+      }
+    })
+    if (startLocations.length) {
+      options.startLocations = startLocations
+    }
+  }
+  if (sandbox.resources !== undefined) {
+    options.resources = sandbox.resources
+  }
+  if (sandbox.cheats.length) {
+    options.cheats = Array.from(sandbox.cheats)
+  }
+  return options
 }
 
 /**
@@ -173,16 +230,21 @@ function umsSlots(
  *
  * Succeeds once the game is playing. Fails with an `ActiveGameError` if the game reported an error,
  * an `ActiveGameQuitError` if the app quit it before it got that far, or another error if it
- * couldn't be launched or took too long.
+ * couldn't be launched or took too long. Aborting `spec.signal` before then quits the game that's
+ * being launched.
  */
 export function startSandboxGame(
   map: ReadonlyDeep<MapInfoJson>,
-  options: SandboxOptions,
+  sandbox: SandboxSetup,
   spec: RequestHandlingSpec<void>,
 ): ThunkAction {
   return abortableThunk(spec, async (dispatch, getState) => {
+    const signal = spec.signal ?? new AbortController().signal
     // The block list resets on reconnect, so make sure it's loaded before reading it.
-    await new Promise<void>(resolve => dispatch(ensureRelationshipsLoaded(resolve)))
+    await raceAbort(
+      signal,
+      new Promise<void>(resolve => dispatch(ensureRelationshipsLoaded(resolve))),
+    )
     const {
       auth: { self },
       relationships,
@@ -191,32 +253,34 @@ export function startSandboxGame(
       throw new Error('Not logged in')
     }
 
-    const race = options.race ?? 't'
-    const layout = options.useMapSettings
-      ? umsSlots(map.mapData.umsForces, self.user.id, race, options.umsPlayerId)
-      : meleeSlots(self.user.id, race, options.computers ?? [])
+    const layout =
+      sandbox.rules === 'map'
+        ? umsSlots(map.mapData.umsForces, self.user.id, sandbox.race, sandbox.umsPlayerId)
+        : meleeSlots(self.user.id, sandbox.race, sandbox.computers, sandbox.teams)
     if (!layout) {
       throw new Error('The map has no player slot a person can take under its own settings')
     }
-    const { human, slots } = layout
+    const { human, slots, gameType, gameSubType } = layout
     const localUser = { id: self.user.id, name: self.user.name, created: self.user.created }
-    const setup = {
+    const setup: GameSetup = {
       // The game process requires game ids to be UUIDs.
       gameId: crypto.randomUUID(),
       name: map.name,
       map: map as MapInfoJson,
-      gameType: options.useMapSettings ? GameType.UseMapSettings : GameType.Melee,
-      gameSubType: 0,
+      gameType,
+      gameSubType,
       slots,
       host: human,
       users: [localUser],
       seed: Math.floor(Math.random() * 0x7fffffff),
       isSandbox: true,
-      startLocation: options.useMapSettings ? undefined : options.startLocation,
-      computerStartLocation:
-        options.useMapSettings || options.computers?.length !== 1
-          ? undefined
-          : options.computerStartLocation,
+      sandboxOptions: sandboxOptionsFor(sandbox),
+    }
+
+    const forgetGame = () => {
+      if (jotaiStore.get(participatingGameAtom)?.gameId === setup.gameId) {
+        jotaiStore.set(participatingGameAtom, undefined)
+      }
     }
 
     jotaiStore.set(participatingGameAtom, {
@@ -243,16 +307,22 @@ export function startSandboxGame(
         language: i18n.language,
       })
     } catch (err) {
-      if (jotaiStore.get(participatingGameAtom)?.gameId === setup.gameId) {
-        jotaiStore.set(participatingGameAtom, undefined)
-      }
+      forgetGame()
       throw err
     }
 
+    const timeout = AbortSignal.timeout(START_TIMEOUT_MS)
     try {
-      await raceAbort(AbortSignal.timeout(START_TIMEOUT_MS), waitForActiveGame(setup.gameId))
+      await raceAbort(AbortSignal.any([signal, timeout]), waitForActiveGame(setup.gameId))
     } catch (err) {
-      throw isAbortError(err) ? new Error('Timed out waiting for the sandbox game to start') : err
+      if (isAbortError(err)) {
+        // Whether it was given up on or took too long, a game that's still launching would only
+        // open later, after it no longer counts.
+        ipcRenderer.invoke('activeGameClearConfig', setup.gameId)?.catch(swallowNonBuiltins)
+        forgetGame()
+        throw signal.aborted ? err : new Error('Timed out waiting for the sandbox game to start')
+      }
+      throw err
     }
   })
 }

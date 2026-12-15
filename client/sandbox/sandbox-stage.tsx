@@ -1,6 +1,5 @@
 import * as React from 'react'
 import { useState } from 'react'
-import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
 import { MapInfoJson } from '../../common/maps'
@@ -8,6 +7,7 @@ import { RaceChar } from '../../common/races'
 import { RaceButton, RacePickerSize, StyledRaceIcon } from '../lobbies/race-picker'
 import { MapInfoImage } from '../maps/map-image'
 import { Tooltip } from '../material/tooltip'
+import { ContainerLevel, containerStyles } from '../styles/colors'
 import { LabelMedium, labelMedium } from '../styles/typography'
 import {
   FREE_LOCATION_SIZE,
@@ -18,37 +18,30 @@ import {
   stageMapBox,
   TOKEN_SIZE,
 } from './stage-layout'
-import { NamedStartLocation, startLocationLabel } from './start-locations'
+
+/** The size of a token for one of the map's own computer slots, which sits behind the players. */
+const MAP_COMPUTER_TOKEN_SIZE = 32
 
 const Root = styled.div<{ $size: number }>`
+  ${containerStyles(ContainerLevel.Low)};
   position: relative;
   flex: 0 0 auto;
   width: ${props => props.$size}px;
   height: ${props => props.$size}px;
   overflow: hidden;
 
-  background-color: var(--theme-container-low);
-
-  /* Divides the stage from the controls beside it. */
-  &::after {
-    position: absolute;
-    top: 0;
-    right: 0;
-    width: 1px;
-    height: 100%;
-
-    background-color: var(--theme-outline-variant);
-    content: '';
-  }
+  border: 1px solid var(--theme-outline-variant);
+  border-radius: 8px;
 `
 
-const ImageLayer = styled.div`
+const Layer = styled.div`
   position: absolute;
   inset: 0;
 `
 
 const FreeLocationSpot = styled.div`
   position: absolute;
+  z-index: 1;
   width: ${FREE_LOCATION_SIZE}px;
   height: ${FREE_LOCATION_SIZE}px;
 `
@@ -87,11 +80,12 @@ const FreeLocation = styled.button`
   }
 `
 
-const Token = styled(RaceButton)`
+const Token = styled(RaceButton)<{ $mapComputer?: boolean; $activePlayer?: boolean }>`
   && {
     position: absolute;
-    width: ${TOKEN_SIZE}px;
-    height: ${TOKEN_SIZE}px;
+    z-index: 2;
+    width: ${props => (props.$mapComputer ? MAP_COMPUTER_TOKEN_SIZE : TOKEN_SIZE)}px;
+    height: ${props => (props.$mapComputer ? MAP_COMPUTER_TOKEN_SIZE : TOKEN_SIZE)}px;
     margin: 0;
 
     display: flex;
@@ -99,16 +93,24 @@ const Token = styled(RaceButton)`
     justify-content: center;
 
     background-color: var(--theme-container-lowest);
+    opacity: ${props => (props.$mapComputer ? 0.6 : 1)};
+    outline: ${props => (props.$activePlayer ? '2px solid var(--theme-amber)' : 'none')};
+    outline-offset: 2px;
   }
 
-  &:focus-visible {
+  & svg {
+    width: ${props => (props.$mapComputer ? '26px' : '32px')};
+    height: ${props => (props.$mapComputer ? '26px' : '32px')};
+  }
+
+  &&:focus-visible {
     outline: 3px solid var(--theme-grey-blue);
-    outline-offset: 2px;
   }
 `
 
 const TokenLabel = styled(LabelMedium)`
   position: absolute;
+  z-index: 2;
   padding: 2px 8px;
 
   border: 1px solid var(--theme-outline-variant);
@@ -122,41 +124,54 @@ const TokenLabel = styled(LabelMedium)`
 /** The size of a token's label before it has been measured. */
 const ESTIMATED_LABEL_SIZE = { width: 72, height: 22 }
 
-/** A side (the local user or the computer) placed at one of the map's start locations. */
-export interface StagePick {
-  slot: number
-  race: RaceChar
-  label: string
-}
+/** Something shown at a point of the map, given in map pixels. */
+export type StageMark =
+  | {
+      /** A start location nobody is at: a numbered circle that does something when clicked. */
+      kind: 'free'
+      key: string
+      x: number
+      y: number
+      /** The short text in the circle (a clock hour or a number). */
+      label: string
+      /** The circle's tooltip, which also names it for assistive tech. */
+      tooltip: string
+      onClick: () => void
+    }
+  | {
+      /** A player at a start location: their race, and their name on a label beside it. */
+      kind: 'token'
+      key: string
+      x: number
+      y: number
+      race: RaceChar
+      /** The player's name. Left out for one of the map's own computer slots. */
+      name?: string
+      /** Whether this is the player the stage places next, who is ringed. */
+      active?: boolean
+      /**
+       * Whether this is one of the map's own computer slots, which is smaller, faded and does
+       * nothing when clicked.
+       */
+      mapComputer?: boolean
+      ariaLabel: string
+      onClick?: () => void
+    }
 
 export interface SandboxStageProps {
   map: ReadonlyDeep<MapInfoJson>
-  /** The map's start locations to show, or none to show the map alone. */
-  locations: ReadonlyArray<NamedStartLocation>
-  /** The sides placed at a start location. */
-  picks: ReadonlyArray<StagePick>
+  marks: ReadonlyArray<StageMark>
+  /** The stage's width and height, its 1px border included. */
   size: number
   disabled?: boolean
-  /** Called with the slot of a start location that was clicked. */
-  onLocationClick: (slot: number) => void
-  /** Returns the tooltip for a free start location, which also names it for assistive tech. */
-  locationTooltip: (location: NamedStartLocation) => string
 }
 
 /**
- * The map, square, with its start locations on it: a numbered circle for each free one and the
- * race of the side placed at each picked one. Everything on it is pushed apart so nothing overlaps.
+ * The map in a square frame, letterboxed if it isn't square, with marks at points of it: free start
+ * locations as numbered circles and players as race tokens. Everything on it is pushed apart so
+ * nothing overlaps.
  */
-export function SandboxStage({
-  map,
-  locations,
-  picks,
-  size,
-  disabled,
-  onLocationClick,
-  locationTooltip,
-}: SandboxStageProps) {
-  const { t } = useTranslation()
+export function SandboxStage({ map, marks, size, disabled }: SandboxStageProps) {
   const [labelSizes, setLabelSizes] = useState<
     ReadonlyMap<string, { width: number; height: number }>
   >(new Map())
@@ -175,30 +190,34 @@ export function SandboxStage({
     }
   }
 
+  // Marks are laid out inside the frame's border.
+  const area = size - 2
   const { width, height } = map.mapData
-  const box = stageMapBox(width, height, size)
-  const items: StageItem[] = locations.map(location => {
-    const { x, y } = mapPointToStage(box, width, height, location)
-    const pick = picks.find(p => p.slot === location.slot)
-    if (!pick) {
-      return { kind: 'free', key: String(location.slot), x, y }
+  const box = stageMapBox(width, height, area)
+  const items: StageItem[] = marks.map(mark => {
+    const { x, y } = mapPointToStage(box, width, height, mark)
+    if (mark.kind === 'free') {
+      return { kind: 'free', key: mark.key, x, y }
     }
-    const labelSize = labelSizes.get(pick.label) ?? ESTIMATED_LABEL_SIZE
+    // A map computer's smaller token keeps the clearance of a full one.
+    const labelSize = mark.name
+      ? (labelSizes.get(mark.name) ?? ESTIMATED_LABEL_SIZE)
+      : { width: 0, height: 0 }
     return {
       kind: 'token',
-      key: String(location.slot),
+      key: mark.key,
       x,
       y,
       labelWidth: labelSize.width,
       labelHeight: labelSize.height,
-      labelAbove: isTokenLabelAbove(box, y),
+      labelAbove: isTokenLabelAbove(y, area),
     }
   })
-  const placed = new Map(layOutStage(items, size).map(p => [p.key, p]))
+  const placed = new Map(layOutStage(items, area).map(p => [p.key, p]))
 
   return (
     <Root $size={size}>
-      <ImageLayer>
+      <Layer>
         <MapInfoImage
           map={{
             ...map,
@@ -207,61 +226,63 @@ export function SandboxStage({
           }}
           showSpawns={true}
           forceAspectRatio={1}
-          size={size}
+          size={1024}
           loading='eager'
         />
-      </ImageLayer>
-      {locations.map(location => {
-        const at = placed.get(String(location.slot))!
-        const pick = picks.find(p => p.slot === location.slot)
-        if (!pick) {
-          const tooltip = locationTooltip(location)
-          return (
-            <FreeLocationSpot
-              key={location.slot}
-              style={{ left: at.x - FREE_LOCATION_SIZE / 2, top: at.y - FREE_LOCATION_SIZE / 2 }}>
-              <Tooltip text={tooltip} tabIndex={-1} disabled={disabled}>
-                <FreeLocation
-                  type='button'
-                  aria-label={tooltip}
-                  disabled={disabled}
-                  onClick={() => onLocationClick(location.slot)}>
-                  {startLocationLabel(location)}
-                </FreeLocation>
-              </Tooltip>
-            </FreeLocationSpot>
-          )
-        }
+      </Layer>
+      <Layer>
+        {marks.map(mark => {
+          const at = placed.get(mark.key)!
+          if (mark.kind === 'free') {
+            return (
+              <FreeLocationSpot
+                key={mark.key}
+                style={{ left: at.x - FREE_LOCATION_SIZE / 2, top: at.y - FREE_LOCATION_SIZE / 2 }}>
+                <Tooltip text={mark.tooltip} tabIndex={-1} disabled={disabled}>
+                  <FreeLocation
+                    type='button'
+                    aria-label={mark.tooltip}
+                    disabled={disabled}
+                    onClick={mark.onClick}>
+                    {mark.label}
+                  </FreeLocation>
+                </Tooltip>
+              </FreeLocationSpot>
+            )
+          }
 
-        return (
-          <React.Fragment key={location.slot}>
-            <Token
-              type='button'
-              aria-label={t('sandbox.setup.pickedLocation', '{{side}}: start location {{label}}', {
-                side: pick.label,
-                label: startLocationLabel(location),
-              })}
-              $size={RacePickerSize.Medium}
-              $race={pick.race}
-              $active={true}
-              $allowInteraction={true}
-              disabled={disabled}
-              style={{ left: at.x - TOKEN_SIZE / 2, top: at.y - TOKEN_SIZE / 2 }}
-              onClick={() => onLocationClick(location.slot)}>
-              <StyledRaceIcon
-                race={pick.race}
-                applyRaceColor={false}
+          const tokenSize = mark.mapComputer ? MAP_COMPUTER_TOKEN_SIZE : TOKEN_SIZE
+          return (
+            <React.Fragment key={mark.key}>
+              <Token
+                type='button'
+                aria-label={mark.ariaLabel}
                 $size={RacePickerSize.Medium}
-              />
-            </Token>
-            <TokenLabel
-              ref={elem => measureLabel(pick.label, elem)}
-              style={{ left: at.label!.left, top: at.label!.top }}>
-              {pick.label}
-            </TokenLabel>
-          </React.Fragment>
-        )
-      })}
+                $race={mark.race}
+                $active={true}
+                $allowInteraction={true}
+                $mapComputer={mark.mapComputer}
+                $activePlayer={mark.active}
+                disabled={disabled || !mark.onClick}
+                style={{ left: at.x - tokenSize / 2, top: at.y - tokenSize / 2 }}
+                onClick={mark.onClick}>
+                <StyledRaceIcon
+                  race={mark.race}
+                  applyRaceColor={false}
+                  $size={RacePickerSize.Medium}
+                />
+              </Token>
+              {mark.name ? (
+                <TokenLabel
+                  ref={elem => measureLabel(mark.name!, elem)}
+                  style={{ left: at.label!.left, top: at.label!.top }}>
+                  {mark.name}
+                </TokenLabel>
+              ) : null}
+            </React.Fragment>
+          )
+        })}
+      </Layer>
     </Root>
   )
 }
