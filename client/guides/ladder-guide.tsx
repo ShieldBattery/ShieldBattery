@@ -8,26 +8,26 @@ export function LadderGuidePage() {
     t(
       'ladder.explainer.intro',
       'Players often ask:\n\n*“Why do ranks use points? Why not just use ' +
-        'MMR?”*\n\nShieldBattery tracks two numbers for every player in every mode: a **rating ' +
-        '(MMR)** and **points**. They do different jobs. This guide explains each one, how your ' +
+        'MMR?”*\n\nShieldBattery tracks two numbers for every player in every mode: **MMR** ' +
+        'and **points**. They do different jobs. This guide explains each one, how your ' +
         'rank and division are worked out, and why we keep the two separate.',
     ),
     t(
       'ladder.explainer.rating',
-      '## Rating (MMR)\n\nEvery player has a separate **matchmaking rating (MMR)** for each ' +
-        'mode. We use **Glicko-2**, a well-known rating system that tracks three things for ' +
-        'each player:\n\n* **Rating:** our best guess at your skill. New players start at ' +
-        '1500.\n* **Uncertainty:** how confident we are in that guess. It’s high when you’re ' +
-        'new and gets smaller as you play.\n* **Volatility:** how consistent your results ' +
-        'are.\n\nAfter each game, your rating moves based on how surprising the result was. ' +
-        'Beating someone much stronger moves it a lot, and beating someone much weaker barely ' +
-        'moves it. When uncertainty is high, it moves faster, so new players reach the right ' +
-        'level quickly.\n\nIf you don’t play for two weeks or more, your uncertainty goes up a ' +
-        'bit. That lets your rating move more fluidly if your skill changed while you were ' +
-        'away. Your rating itself doesn’t drop just because you took a break.\n\nIn team games, ' +
-        'your result is compared against the average rating of the other team.\n\nYour MMR is ' +
-        'what the matchmaker uses to find you fair games. MMR becomes visible once you’ve ' +
-        'finished **5 placement games** in a mode.',
+      '## MMR\n\nEvery player has a separate **MMR** (matchmaking rating) for each mode. We ' +
+        'work it out with **Glicko-2**, a well-known system that tracks three things for each ' +
+        'player:\n\n* **Rating:** our best guess at your skill, and the number shown as your ' +
+        'MMR. New players start at 1500.\n* **Uncertainty:** how confident we are in that ' +
+        'guess. It’s high when you’re new and gets smaller as you play.\n* **Volatility:** how ' +
+        'consistent your results are.\n\nAfter each game, your MMR moves based on how ' +
+        'surprising the result was. Beating someone much stronger moves it a lot, and beating ' +
+        'someone much weaker barely moves it. When uncertainty is high, it moves faster, so new ' +
+        'players reach the right level quickly.\n\nIf you don’t play for two weeks or more, ' +
+        'your uncertainty goes up a bit. That lets your MMR move more fluidly if your skill ' +
+        'changed while you were away. Your MMR itself doesn’t drop just because you took a ' +
+        'break.\n\nIn team games, your result is compared against the average MMR of the other ' +
+        'team.\n\nYour MMR is what the matchmaker uses to find you fair games. MMR becomes ' +
+        'visible once you’ve finished **5 placement games** in a mode.',
     ),
     t(
       'ladder.explainer.points',
@@ -78,7 +78,7 @@ export function LadderGuidePage() {
         'MMR and matchmaking is a mess for weeks while it relearns everyone. (On the rare ' +
         'occasions we do reset MMR, it’s to fix something bigger, not because a new season ' +
         'started.)\n\n**Ranks should reward playing the season.** With MMR alone, a strong ' +
-        'player could play a handful of games, reach a high rating, and then stop to protect ' +
+        'player could play a handful of games, reach a high MMR, and then stop to protect ' +
         'it. With points, your position comes from actually playing this season. The bonus pool ' +
         'also makes sure that taking time off doesn’t mean you can’t catch up.\n\n**Points are ' +
         'easier to understand.** A win always moves you up. Your bonus cushions losses. You can ' +

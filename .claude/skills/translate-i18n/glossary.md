@@ -60,6 +60,10 @@ would actually talk — while staying clear and readable. Keep the register cons
 - Preserve `{{interpolations}}` and `<0>…</0>` Trans tags **exactly** (enforced by the apply step).
 - Keep widely-understood gaming acronyms as-is unless `terms/` localizes them: **MMR**, **APM**,
   **FPS**, **UMS**. Spell out / localize others where natural.
+- A player's matchmaking skill number is **MMR** in every language, as a label and in running text.
+  Don't render it with the local word for "rating" (评分, 레이팅, рейтинг, clasificación). That word
+  is used only where the ladder guide spells the acronym out and as the name of the Glicko-2
+  component in the same guide.
 - Match capitalization conventions of the target language, not English title case.
 - **Race initials** (single-character race tags like T / P / Z / ?) use the `Race initial` rows in
   `terms/`, which match the tags SC:R's own alliance dialog shows. Random is `?` everywhere, never a

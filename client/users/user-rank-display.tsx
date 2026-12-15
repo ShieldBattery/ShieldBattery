@@ -144,7 +144,7 @@ export function UserRankDisplay({
                 <>&mdash;</>
               )}
             </RankDisplayInfoValue>
-            <RankDisplayInfoLabel>{t('users.profile.rating', 'Rating')}</RankDisplayInfoLabel>
+            <RankDisplayInfoLabel>{t('users.profile.rating', 'MMR')}</RankDisplayInfoLabel>
           </RankDisplayInfoEntry>
         </RankDisplayInfoRow>
       </RankDisplayInfo>

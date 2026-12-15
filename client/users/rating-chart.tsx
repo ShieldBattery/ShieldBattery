@@ -68,10 +68,7 @@ export function RatingChart({
     return (
       <EmptyChart>
         {points.length
-          ? t(
-              'users.profile.stats.ratingInPlacements',
-              'Rating is hidden during placement matches.',
-            )
+          ? t('users.profile.stats.ratingInPlacements', 'MMR is hidden during placement matches.')
           : t('users.profile.stats.noGamesInRange', 'No games in this range')}
       </EmptyChart>
     )
@@ -148,7 +145,7 @@ export function RatingChart({
               Math.round(Number(value)),
               metric === 'points'
                 ? t('users.profile.stats.points', 'Points')
-                : t('users.profile.stats.rating', 'Rating'),
+                : t('users.profile.stats.rating', 'MMR'),
             ]}
           />
           {showSeasonBoundaries
