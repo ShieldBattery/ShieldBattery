@@ -53,7 +53,7 @@ export function MatchmakingGuidePage() {
         'seconds of waiting. Put simply, each flaw in a match costs a set number of seconds. A ' +
         'match can start once the players’ time in queue overcomes the downsides of the ' +
         'proposed match.\n\nThose downsides include:\n\n* **Skill spread.** How far apart ' +
-        'everyone’s ratings (MMR) are. This is the biggest factor, and the queue time penalty ' +
+        'everyone’s MMRs are. This is the biggest factor, and the queue time penalty ' +
         'increases rapidly as the gap gets wider.\n* **Balance.** How likely one side is to ' +
         'win. A 50/50 match costs nothing, while a match one side is heavily expected to win ' +
         'costs more queue time.\n* **Latency.** Your connection only matters once it’s bad ' +
@@ -74,12 +74,12 @@ export function MatchmakingGuidePage() {
       'matchmaking.explainer.qualityExample',
       'Arbiter has been waiting the longest, so every match with Arbiter in it gets a boost. ' +
         'Several of those matches are ready to go, including one with you. But Arbiter, Reaver, ' +
-        'Valkyrie and Goliath are all close to each other in rating, so the match with just ' +
+        'Valkyrie and Goliath are all close to each other in MMR, so the match with just ' +
         'those four has the lowest skill cost and starts first. That leaves only you and ' +
         'Defiler, which isn’t enough for a 2v2, so every other match is skipped. You both stay ' +
         'in the queue for the next search, and your wait keeps counting.\n\nTo give a rough ' +
         'sense of scale, here’s how long a 1v1 needs before it can start under our standard ' +
-        'tuning, assuming good connections:\n\n* **Ratings about 100 apart:** almost ' +
+        'tuning, assuming good connections:\n\n* **MMRs about 100 apart:** almost ' +
         'immediately\n* **About 200 apart:** around a minute and a half\n* **About 300 apart:** ' +
         'around three and a half minutes\n* **About 400 apart:** around six and a half ' +
         'minutes\n\nWe adjust these settings over time as we learn more, so treat the numbers ' +
@@ -96,8 +96,8 @@ export function MatchmakingGuidePage() {
     ),
     t(
       'matchmaking.explainer.newPlayers',
-      '## New and Returning Players\n\nEvery player has a separate rating for each mode, and ' +
-        'that rating comes with an **uncertainty**, which says how sure the system is about ' +
+      '## New and Returning Players\n\nEvery player has a separate MMR for each mode, and ' +
+        'that MMR comes with an **uncertainty**, which says how sure the system is about ' +
         'your skill. While that uncertainty is high (when you’re new, or coming back after a ' +
         'break), the matchmaker uses a cautious estimate of your skill. You’ll start out ' +
         'against a range of opponents, and the system settles in quickly as you play.',
@@ -114,7 +114,7 @@ export function MatchmakingGuidePage() {
       'matchmaking.explainer.whyNotMe',
       '## So Why Did A Game Start Without Me?\n\nPutting it together, here are the usual ' +
         'reasons:\n\n* **The players in it were a better fit for each other than for you.** ' +
-        'Their ratings were closer to each other’s, or their connections to each other were ' +
+        'Their MMRs were closer to each other’s, or their connections to each other were ' +
         'better. The matchmaker always takes the best available match first.\n* **Someone in ' +
         'that match had waited longer.** Their wait time let a match form that wasn’t ready yet ' +
         'with you in it.\n* **It was a different mode.** Players can queue for several modes at ' +

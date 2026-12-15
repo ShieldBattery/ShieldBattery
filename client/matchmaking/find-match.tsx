@@ -716,7 +716,7 @@ export function ModeStats({ stats, t }: ModeStatsProps) {
       </StatCell>
 
       <StatCell>
-        <StatLabel>{t('matchmaking.findMatch.rating', 'Rating')}</StatLabel>
+        <StatLabel>{t('matchmaking.findMatch.rating', 'MMR')}</StatLabel>
         {unranked ? (
           <StatUnrankedValue aria-label={t('matchmaking.findMatch.unratedText', 'Unrated')}>
             —

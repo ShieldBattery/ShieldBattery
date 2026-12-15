@@ -525,7 +525,7 @@ export function ConnectedGameResultsPage({
       game.config.gameSource === GameSource.Matchmaking
         ? t(
             'gameDetails.disputeNoticeMatchmaking',
-            "The players' reported results didn't agree, so no rating, points or win/loss " +
+            "The players' reported results didn't agree, so no MMR, points or win/loss " +
               'changes were applied.',
           )
         : t(
