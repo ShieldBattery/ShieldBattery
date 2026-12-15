@@ -12,7 +12,9 @@
 //! between logic steps, where the sandbox carries out everything the player asks for.
 //!
 //! Putting a state back keeps what is the player's rather than the simulation's: where the camera
-//! is, the cheat flags they turned on, and whether the game is paused. The local selection becomes
+//! is and whether the game is paused. Which cheats are on afterwards is the sandbox's to decide
+//! (see [`super`]), whatever cheat flags a state held. The start is taken after the game's starting
+//! conditions are applied, so it holds the resources they gave. The local selection becomes
 //! the selection the restored simulation holds for the player, since that is what the commands
 //! they give next act on. The player's own turns still waiting to run were made against the state
 //! that was replaced, so they run as keep-alives instead, and the control group changes they were
@@ -470,23 +472,35 @@ pub(super) unsafe fn save(bw: &BwScr) {
     }
 }
 
-/// Puts the state in `slot` back. Putting back the saved state or the start first keeps the state
-/// it replaces, for an Undo to put back; an Undo is undone by nothing.
-pub(super) unsafe fn restore(bw: &BwScr, slot: Slot) {
+/// What putting a state back did besides, once it has.
+#[derive(Copy, Clone, Debug)]
+pub(super) struct RestoreDone {
+    /// Whether the state it replaced is now the one an Undo puts back.
+    pub undo_replaced: bool,
+}
+
+/// Puts the state in `slot` back, returning `None` if it couldn't. Putting back the saved state or
+/// the start first keeps the state it replaces, for an Undo to put back; an Undo is undone by
+/// nothing.
+pub(super) unsafe fn restore(bw: &BwScr, slot: Slot) -> Option<RestoreDone> {
     unsafe {
         let mut states = STATES.lock();
         let Some(from) = bw.rollback_frame_count() else {
             debug!("Sandbox: restore {}: no game", slot.describe());
-            return;
+            return None;
         };
         let has_state = match slot {
             Slot::Saved => states.saved.is_some(),
             Slot::Start => states.start.is_some(),
             Slot::Undo => states.undo.is_some(),
         };
+        let mut undo_replaced = false;
         if slot != Slot::Undo && has_state {
             match states.capture(bw, from) {
-                Ok(state) => states.undo = Some(state),
+                Ok(state) => {
+                    states.undo = Some(state);
+                    undo_replaced = true;
+                }
                 Err(refused) => debug!(
                     "Sandbox: couldn't keep frame {from} for an undo: {}",
                     refused.describe()
@@ -519,12 +533,14 @@ pub(super) unsafe fn restore(bw: &BwScr, slot: Slot) {
                     restored.neutralized_turns,
                     probe(bw),
                 );
+                Some(RestoreDone { undo_replaced })
             }
             Err(reason) => {
                 debug!(
                     "Sandbox: couldn't restore {} at frame {from}: {reason}",
                     slot.describe()
                 );
+                None
             }
         }
     }

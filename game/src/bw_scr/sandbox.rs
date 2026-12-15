@@ -1,12 +1,18 @@
 //! Powers over a sandbox game, which the local player plays alone: setting the cheat flags, adding
 //! resources, creating units, killing the selected ones or those in an area, saving the whole
 //! simulation to put it back later ([`state`]), showing the whole map ([`reveal`]), and pausing the
-//! simulation or changing its speed ([`pace`]).
+//! simulation or changing its speed ([`pace`]). The game can start with some of the cheats on and
+//! with other resources than usual ([`conditions`]), and its players at start locations its setup
+//! picked ([`start`]).
 //!
 //! The overlay's sandbox controls only queue what the player asks for. Everything queued is carried
 //! out at one fixed point, the start of a logic step before it simulates its frame, so every power
 //! changes the simulation between frames and in the order it was asked for. While the simulation
-//! is paused, that point is each time the game loop calls for a logic step that doesn't run.
+//! is paused, that point is each time the game loop calls for a logic step that doesn't run. The
+//! starting conditions are applied at that point too, at the first logic step.
+//!
+//! The cheats the player has on outlast putting back a saved state, but a reset to the start puts
+//! back the cheats the game started with, and an Undo of that reset the cheats it replaced.
 //!
 //! The game can clear the cheat flags after they are written, so the flags the player turned on are
 //! kept as a wanted mask and written into the game again on both sides of every logic step. Each
@@ -29,13 +35,15 @@ use crate::bw::unit::Unit;
 use crate::bw::{self, Bw};
 use crate::game_thread;
 
+pub(super) mod conditions;
 mod pace;
 mod reveal;
 mod start;
 mod state;
 
+use conditions::CheatSetting;
 pub(super) use start::create_starting_units;
-use start::log_starting_town_halls;
+use start::log_starting_players;
 
 pub use pace::{SPEEDS, Speed};
 pub use state::StatePanel;
@@ -89,9 +97,9 @@ pub enum SandboxAction {
     SaveState,
     /// Puts back the state saved last.
     RestoreState,
-    /// Puts back the state the game started from.
+    /// Puts back the state the game started from, and the cheats it started with.
     ResetToStart,
-    /// Puts back the state the last restore replaced.
+    /// Puts back the state the last restore replaced, and the cheats a reset replaced.
     Undo,
     /// Shows the local player the whole map (`true`) or only what they see again.
     SetRevealMap(bool),
@@ -107,6 +115,10 @@ static PENDING: Mutex<Vec<SandboxAction>> = Mutex::new(Vec::new());
 
 /// The cheat flags the player has turned on, which every logic step writes into the game again.
 static WANTED_CHEAT_FLAGS: AtomicU32 = AtomicU32::new(0);
+
+/// The cheats a reset to the start replaced, while the state it replaced is the one an Undo puts
+/// back.
+static UNDO_CHEATS: Mutex<Option<CheatSetting>> = Mutex::new(None);
 
 static CHEAT_FLAG_WATCH: Mutex<CheatFlagWatch> = Mutex::new(CheatFlagWatch {
     written: None,
@@ -146,7 +158,8 @@ pub(super) unsafe fn apply_pending(bw: &BwScr) {
     }
     unsafe {
         watch_cheat_flags(bw, ResetSeen::BetweenSteps);
-        log_starting_town_halls(bw);
+        apply_starting_conditions(bw);
+        log_starting_players(bw);
         state::capture_start_if_due(bw);
         let actions = mem::take(&mut *PENDING.lock());
         for action in actions {
@@ -187,12 +200,62 @@ pub(super) fn map_revealed() -> bool {
     game_thread::is_sandbox() && reveal::is_revealed()
 }
 
-/// Forgets the states saved in the previous game, and puts the map's reveal, the pause and the
-/// speed back as a game starts.
+/// Forgets the states saved in the previous game, and puts the cheats, the map's reveal, the pause
+/// and the speed back as a game starts, which applies its starting conditions again.
 pub(super) fn reset_for_game_init() {
     state::reset_for_game_init();
     reveal::reset_for_game_init();
     pace::reset_for_game_init();
+    conditions::reset_for_game_init();
+    WANTED_CHEAT_FLAGS.store(0, Ordering::Relaxed);
+    *UNDO_CHEATS.lock() = None;
+}
+
+/// Applies the game's starting conditions (see [`conditions`]), the first time it is called with a
+/// local player to apply them to. It writes the local player's resources and turns the cheats on
+/// the way the controls' own switches do; none of the simulation's functions, which draw from the
+/// synced RNG, are called.
+unsafe fn apply_starting_conditions(bw: &BwScr) {
+    unsafe {
+        let local = game_and_local_player(bw);
+        let Some(conditions) = conditions::take_due(local.is_some()) else {
+            return;
+        };
+        if let (Some(amount), Some((game, player))) = (conditions.resources, local) {
+            game.set_minerals(player, amount);
+            game.set_gas(player, amount);
+        }
+        if conditions.cheats != CheatSetting::default() {
+            set_cheats(bw, conditions.cheats);
+        }
+        debug!(
+            "Sandbox: starting conditions applied: {conditions:?}; local player {:?} has {:?} \
+             minerals and gas, cheat flags wanted {:#010x}, map revealed {}",
+            local.map(|x| x.1),
+            local.map(|(game, player)| (game.minerals(player), game.gas(player))),
+            WANTED_CHEAT_FLAGS.load(Ordering::Relaxed),
+            reveal::is_revealed(),
+        );
+    }
+}
+
+/// The cheats on now.
+fn cheat_setting() -> CheatSetting {
+    CheatSetting {
+        flags: WANTED_CHEAT_FLAGS.load(Ordering::Relaxed),
+        reveal_map: reveal::is_revealed(),
+    }
+}
+
+/// Turns on exactly the cheats of `cheats`, turning the others off.
+unsafe fn set_cheats(bw: &BwScr, cheats: CheatSetting) {
+    unsafe {
+        WANTED_CHEAT_FLAGS.store(cheats.flags, Ordering::Relaxed);
+        keep_wanted_cheat_flags(bw);
+        if reveal::is_revealed() != cheats.reveal_map {
+            reveal::set(bw, cheats.reveal_map);
+        }
+    }
 }
 
 #[derive(Copy, Clone)]
@@ -236,8 +299,8 @@ unsafe fn watch_cheat_flags(bw: &BwScr, seen: ResetSeen) {
 }
 
 /// Takes out of the cheat flags any the sandbox sets that the player doesn't want, then adds the
-/// wanted ones. The flags a restored state holds are those of when it was saved; the player's
-/// choice of flags outlasts the simulation going back to a state from before they made it.
+/// wanted ones. The flags a restored state holds are those of when it was saved; the wanted flags
+/// are what is kept once the simulation goes back to a state from before they were chosen.
 unsafe fn keep_wanted_cheat_flags(bw: &BwScr) {
     let Some(flags) = bw.sandbox.cheat_flags else {
         return;
@@ -424,17 +487,38 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
             }
             SandboxAction::SaveState => state::save(bw),
             SandboxAction::RestoreState => {
-                state::restore(bw, state::Slot::Saved);
+                let restored = state::restore(bw, state::Slot::Saved);
+                // A load leaves the cheats as they are, so an Undo of it has none to put back.
+                if restored.is_some_and(|x| x.undo_replaced) {
+                    *UNDO_CHEATS.lock() = None;
+                }
                 keep_wanted_cheat_flags(bw);
                 reveal::after_restore(bw);
             }
             SandboxAction::ResetToStart => {
-                state::restore(bw, state::Slot::Start);
+                let before = cheat_setting();
+                if let Some(restored) = state::restore(bw, state::Slot::Start) {
+                    if restored.undo_replaced {
+                        *UNDO_CHEATS.lock() = Some(before);
+                    }
+                    let start = conditions::starting_cheats();
+                    set_cheats(bw, start);
+                    debug!("Sandbox: reset the cheats from {before:?} to the start's {start:?}");
+                }
                 keep_wanted_cheat_flags(bw);
                 reveal::after_restore(bw);
             }
             SandboxAction::Undo => {
-                state::restore(bw, state::Slot::Undo);
+                let restored = state::restore(bw, state::Slot::Undo);
+                let replaced = restored.and_then(|_| UNDO_CHEATS.lock().take());
+                if let Some(cheats) = replaced {
+                    let before = cheat_setting();
+                    set_cheats(bw, cheats);
+                    debug!(
+                        "Sandbox: put back the cheats {cheats:?} a reset replaced, in place of \
+                         {before:?}"
+                    );
+                }
                 keep_wanted_cheat_flags(bw);
                 reveal::after_restore(bw);
             }
@@ -602,13 +686,19 @@ pub(super) unsafe fn panel_state(bw: &BwScr) -> Option<PanelState> {
         return None;
     }
     let (speed, paused) = pace::panel();
+    // The starting cheats show as on from the first frame drawn, even one drawn before the first
+    // logic step turns them on.
+    let pending = match bw.first_game_logic_frame_done.load(Ordering::Relaxed) {
+        true => CheatSetting::default(),
+        false => conditions::cheats_pending(),
+    };
     Some(PanelState {
-        map_revealed: reveal::is_revealed(),
+        map_revealed: reveal::is_revealed() || pending.reveal_map,
         speed,
         can_change_speed: bw.next_game_step_tick.is_some(),
         paused,
         has_cheat_flags: bw.sandbox.cheat_flags.is_some(),
-        wanted_cheat_flags: WANTED_CHEAT_FLAGS.load(Ordering::Relaxed),
+        wanted_cheat_flags: WANTED_CHEAT_FLAGS.load(Ordering::Relaxed) | pending.flags,
         can_spawn: bw.sandbox.unit_creation.is_some(),
         can_kill: bw.sandbox.kill_unit.is_some(),
         state: state::panel(),
@@ -642,7 +732,7 @@ pub(super) struct SandboxEngine {
     /// `kill_unit(this = unit)`.
     kill_unit: Option<Thiscall<unsafe extern "C" fn(*mut bw::Unit)>>,
     /// `create_starting_units()`, which makes every player's starting units of a melee game at
-    /// their start locations. Hooked to start the local player at the start location they picked.
+    /// their start locations. Hooked to start the players at the start locations the setup picked.
     pub(super) create_starting_units: Option<scr_analysis::VirtualAddress>,
 }
 

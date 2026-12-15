@@ -702,7 +702,7 @@ impl SandboxUi {
         let reset_note = unavailable_note.unwrap_or_else(|| {
             tr!(
                 "sandbox.resetNote",
-                "Back to the first frame of the game. Your cheats stay on."
+                "Back to the first frame of the game, with the cheats it started with."
             )
         });
         hint(
@@ -1671,7 +1671,8 @@ fn cheats_panel(
                     .with_color(theme::TEXT_DIM)
                     .job(&tr!(
                         "sandbox.cheatsFoot",
-                        "Cheats stay on after Load and Reset."
+                        "Cheats stay on after Load. Reset brings back the ones the game started \
+                         with."
                     )),
             );
         },

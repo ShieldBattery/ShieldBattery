@@ -2178,6 +2178,30 @@ mod tests {
     }
 
     #[test]
+    fn a_sandbox_setup_carries_its_options() {
+        assert!(v2_setup_info().sandbox_options.start_locations.is_empty());
+
+        let mut json = v2_setup_info_json();
+        json["isSandbox"] = serde_json::json!(true);
+        json["sandboxOptions"] = serde_json::json!({
+            "startLocations": [{ "slot": 1, "location": 4 }],
+            "cheats": ["invincible"],
+        });
+        let info: GameSetupInfo = serde_json::from_value(json).expect("valid GameSetupInfo");
+        let options = &info.sandbox_options;
+        assert_eq!(options.start_locations.len(), 1);
+        assert_eq!(
+            (
+                options.start_locations[0].slot,
+                options.start_locations[0].location
+            ),
+            (1, 4)
+        );
+        assert_eq!(options.resources, None);
+        assert_eq!(options.cheats, ["invincible"]);
+    }
+
+    #[test]
     fn only_a_ums_game_on_an_eud_map_runs_eud_triggers() {
         let mut info = v2_setup_info();
         assert!(!info.runs_eud_triggers());

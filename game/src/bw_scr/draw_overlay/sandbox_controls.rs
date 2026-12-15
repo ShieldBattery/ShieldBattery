@@ -32,15 +32,7 @@ pub(super) fn build_view(
             .as_ref()
             .map(|_| StateUnavailable::NotSupported)
     };
-    let cheats = Cheat::ALL
-        .into_iter()
-        .filter_map(|cheat| match cheat_flag(cheat) {
-            None => Some((cheat, state.map_revealed)),
-            Some(bit) => state
-                .has_cheat_flags
-                .then_some((cheat, state.wanted_cheat_flags & bit != 0)),
-        })
-        .collect();
+    let cheats = cheat_switches(state);
     let units = spawn_units(|unit_id| {
         let id = UnitId(unit_id);
         // SAFETY: The overlay is built in the game's draw, on its main thread.
@@ -89,6 +81,20 @@ pub(super) fn build_view(
         nothing_left: state.nothing_left,
         unit_points,
     }
+}
+
+/// The cheats the controls offer, and whether each is on: every one the sandbox carries out itself,
+/// and those it sets as cheat flags where the flags were found.
+fn cheat_switches(state: &PanelState) -> Vec<(Cheat, bool)> {
+    Cheat::ALL
+        .into_iter()
+        .filter_map(|cheat| match cheat_flag(cheat) {
+            None => Some((cheat, state.map_revealed)),
+            Some(bit) => state
+                .has_cheat_flags
+                .then_some((cheat, state.wanted_cheat_flags & bit != 0)),
+        })
+        .collect()
 }
 
 /// How many of the overlay's points one map pixel of `view` takes on `screen`. The game's view is
@@ -183,6 +189,68 @@ mod tests {
     use egui::vec2;
 
     use super::*;
+    use crate::app_messages::SandboxOptions;
+    use crate::bw_scr::sandbox::StatePanel;
+    use crate::bw_scr::sandbox::conditions::StartingConditions;
+
+    /// The panel's state as a game starting with `options` has it once they are applied.
+    fn starting_panel(options: SandboxOptions, has_cheat_flags: bool) -> PanelState {
+        let (conditions, _) = StartingConditions::of(&options);
+        PanelState {
+            has_cheat_flags,
+            wanted_cheat_flags: conditions.cheats.flags,
+            can_spawn: true,
+            can_kill: true,
+            state: StatePanel::default(),
+            map_revealed: conditions.cheats.reveal_map,
+            speed: SPEEDS[1],
+            can_change_speed: true,
+            paused: false,
+            nothing_left: false,
+            local_race: None,
+        }
+    }
+
+    #[test]
+    fn the_starting_cheats_show_as_on() {
+        let options = SandboxOptions {
+            cheats: vec![
+                "revealMap".into(),
+                "invincible".into(),
+                "noTechRequirements".into(),
+            ],
+            ..SandboxOptions::default()
+        };
+        let switches = cheat_switches(&starting_panel(options, true));
+        assert_eq!(
+            switches,
+            [
+                (Cheat::RevealMap, true),
+                (Cheat::Invincible, true),
+                (Cheat::FastBuild, false),
+                (Cheat::NoSupplyLimit, false),
+                (Cheat::NoTechRequirements, true),
+                (Cheat::UnlimitedEnergy, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn with_no_starting_cheats_every_switch_is_off() {
+        let switches = cheat_switches(&starting_panel(SandboxOptions::default(), true));
+        assert_eq!(switches.len(), Cheat::ALL.len());
+        assert!(switches.iter().all(|&(_, on)| !on), "{switches:?}");
+    }
+
+    #[test]
+    fn without_the_cheat_flags_only_the_reveal_is_offered() {
+        let options = SandboxOptions {
+            cheats: vec!["revealMap".into(), "fastBuild".into()],
+            ..SandboxOptions::default()
+        };
+        let switches = cheat_switches(&starting_panel(options, false));
+        assert_eq!(switches, [(Cheat::RevealMap, true)]);
+    }
 
     #[test]
     fn a_screen_point_and_its_map_pixel_go_back_and_forth() {

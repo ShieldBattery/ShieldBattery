@@ -823,7 +823,7 @@ impl BwScr {
                 },
                 address,
             );
-            // Starts a sandbox game's local player at the start location they picked.
+            // Starts a sandbox game's players at the start locations its setup picked.
             if let Some(address) = self.sandbox.create_starting_units {
                 exe.hook_closure_address(
                     CreateStartingUnits,

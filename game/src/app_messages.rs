@@ -554,12 +554,36 @@ pub struct GameSetupInfo {
     pub is_chat_restricted: Option<bool>,
     /// A game the local user plays alone to try a map out, which the server has no record of.
     pub is_sandbox: Option<bool>,
-    /// In a sandbox melee game, the start location the local player starts at: the player slot
-    /// (0-7) the map placed it for. `None` leaves it to the game's own shuffle.
-    pub start_location: Option<u8>,
-    /// In a sandbox melee game with a computer opponent, the start location that computer starts
-    /// at, numbered as `start_location` is. `None` leaves it to the game's own shuffle.
-    pub computer_start_location: Option<u8>,
+    /// How a sandbox game starts. Only read when `is_sandbox` is set.
+    #[serde(default)]
+    pub sandbox_options: SandboxOptions,
+}
+
+/// How a sandbox game starts: where its players start, and what the local player starts with.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxOptions {
+    /// The start locations picked for some of the setup's players, in a game that isn't played
+    /// under the map's own settings. A player with none starts where the game's own shuffle puts
+    /// them.
+    #[serde(default)]
+    pub start_locations: Vec<SandboxStartLocation>,
+    /// The minerals and gas the local player starts with. `None` leaves the game's usual amounts.
+    pub resources: Option<u32>,
+    /// The names of the cheats that are on from the first frame. A name this build doesn't know is
+    /// left as it is here, so that it can be skipped with a warning instead of failing the setup.
+    #[serde(default)]
+    pub cheats: Vec<String>,
+}
+
+/// The start location picked for one player of a sandbox game.
+#[derive(Copy, Clone, Debug, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxStartLocation {
+    /// The player's index into [`GameSetupInfo::slots`].
+    pub slot: u32,
+    /// The player slot (0-7) the map placed the start location for.
+    pub location: u32,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -1015,6 +1039,41 @@ mod tests {
             };
             assert!(!info.spoiler_free);
         }
+    }
+
+    #[test]
+    fn sandbox_options_read_every_field() {
+        let options: SandboxOptions = serde_json::from_value(serde_json::json!({
+            "startLocations": [{ "slot": 0, "location": 3 }, { "slot": 2, "location": 1 }],
+            "resources": 5000,
+            "cheats": ["revealMap", "fastBuild", "summonDragons"],
+        }))
+        .expect("valid sandbox options");
+        assert_eq!(
+            options.start_locations,
+            [
+                SandboxStartLocation {
+                    slot: 0,
+                    location: 3
+                },
+                SandboxStartLocation {
+                    slot: 2,
+                    location: 1
+                },
+            ]
+        );
+        assert_eq!(options.resources, Some(5000));
+        // A cheat this build doesn't know is kept by name, for the game to skip.
+        assert_eq!(options.cheats, ["revealMap", "fastBuild", "summonDragons"]);
+    }
+
+    #[test]
+    fn sandbox_options_leave_out_what_is_not_sent() {
+        let options: SandboxOptions =
+            serde_json::from_value(serde_json::json!({})).expect("valid sandbox options");
+        assert!(options.start_locations.is_empty());
+        assert_eq!(options.resources, None);
+        assert!(options.cheats.is_empty());
     }
 
     #[test]
