@@ -13,6 +13,7 @@
 //! armed, the notice of the last state change, and whether the whole thing is hidden.
 
 mod icons;
+pub mod loading;
 mod map;
 
 use egui::epaint::Shadow;

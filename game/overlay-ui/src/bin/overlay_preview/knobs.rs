@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::host_knobs;
 use crate::scenarios::{
     self, ScenarioKind, alliances, chat_history, disconnect, kitchen_sink, net_quality, netstat,
-    observer, playback_controls,
+    observer, playback_controls, sandbox_loading,
 };
 use crate::virtual_screen::{ResolutionPreset, ScaleMode};
 
@@ -84,6 +84,7 @@ pub struct Knobs {
     pub kitchen_sink: kitchen_sink::Knobs,
     pub netstat: netstat::Knobs,
     pub observer: observer::Knobs,
+    pub sandbox_loading: sandbox_loading::Knobs,
     pub shell: scenarios::shell::Knobs,
     pub playback_controls: playback_controls::Knobs,
 }
