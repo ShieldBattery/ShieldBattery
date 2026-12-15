@@ -224,10 +224,6 @@ const ContentHeader = styled.div`
   flex-shrink: 0;
   padding: 16px 24px 12px;
 
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-
   @container ladder-content (width < ${NARROW_LAYOUT_BELOW_PX}px) {
     padding: 12px 16px;
   }
@@ -651,9 +647,6 @@ export function Ladder({ matchmakingType: routeType, seasonId }: LadderProps) {
               />
             </DivisionSelect>
           </HeaderRow>
-          {showSeasonStrip ? (
-            <SeasonStrip name={season.name} startDate={season.startDate} endDate={seasonEnd} />
-          ) : null}
           <ScrollDivider $show={!isAtTop} $showAt='bottom' />
         </ContentHeader>
         <ContentBody>
@@ -667,6 +660,15 @@ export function Ladder({ matchmakingType: routeType, seasonId }: LadderProps) {
               filteredDivision={(filteredDivision || 'all') as DivisionFilter}
               selfUserId={selfUser?.id}
               topNode={topNode}
+              seasonStrip={
+                showSeasonStrip ? (
+                  <SeasonStrip
+                    name={season.name}
+                    startDate={season.startDate}
+                    endDate={seasonEnd}
+                  />
+                ) : undefined
+              }
               bottomNode={bottomNode}
             />
           ) : (
@@ -748,6 +750,15 @@ const TableContainer = styled.div`
   @container ladder-content (width < ${NARROW_LAYOUT_BELOW_PX}px) {
     padding: 0 0 16px 16px;
   }
+`
+
+/**
+ * Holds the season strip at the top of the rankings' scrolling content. The space under the strip
+ * is padding rather than a margin so that it adds to the podium's top margin instead of collapsing
+ * into it.
+ */
+const SeasonStripArea = styled.div`
+  padding-bottom: 12px;
 `
 
 const Podium = styled.div`
@@ -1270,6 +1281,8 @@ export interface LadderTableProps {
   filteredDivision: DivisionFilter
   selfUserId?: SbUserId
   topNode?: React.ReactNode
+  /** Content shown at the top of the scrolling area, above the podium and the table. */
+  seasonStrip?: React.ReactNode
   bottomNode?: React.ReactNode
 }
 
@@ -1291,6 +1304,7 @@ export function LadderTable(props: LadderTableProps) {
     filteredDivision,
     selfUserId,
     topNode,
+    seasonStrip,
     bottomNode,
   } = props
   const [isHeaderUnstuck, , topHeaderNode, bottomHeaderNode] = useScrollIndicatorState({
@@ -1426,6 +1440,7 @@ export function LadderTable(props: LadderTableProps) {
     <>
       <TableContainer ref={setContainerElem}>
         {topNode}
+        {seasonStrip ? <SeasonStripArea>{seasonStrip}</SeasonStripArea> : null}
         {showPodium && players ? (
           <Podium>
             <SpotlightPlayer
