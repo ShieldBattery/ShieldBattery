@@ -436,7 +436,6 @@ impl BwScr {
                                         self.map_width_pixels.resolve(),
                                         self.map_height_pixels.resolve(),
                                     ),
-                                    #[cfg(debug_assertions)]
                                     sandbox: super::sandbox::panel_state(self),
                                 },
                                 apm,
@@ -859,14 +858,11 @@ impl BwScr {
                         self.map_height_pixels.resolve() as f32,
                     ];
                     let fog_style = fog_style::fog_style();
-                    #[cfg(debug_assertions)]
                     let reveal_map = if super::sandbox::map_revealed() {
                         1.0
                     } else {
                         0.0
                     };
-                    #[cfg(not(debug_assertions))]
-                    let reveal_map = 0.0;
                     let tileset = (*self.game()).tileset;
                     let bottom_edge = if is_replay_or_obs
                         && !is_ums

@@ -557,6 +557,9 @@ pub struct GameSetupInfo {
     /// In a sandbox melee game, the start location the local player starts at: the player slot
     /// (0-7) the map placed it for. `None` leaves it to the game's own shuffle.
     pub start_location: Option<u8>,
+    /// In a sandbox melee game with a computer opponent, the start location that computer starts
+    /// at, numbered as `start_location` is. `None` leaves it to the game's own shuffle.
+    pub computer_start_location: Option<u8>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

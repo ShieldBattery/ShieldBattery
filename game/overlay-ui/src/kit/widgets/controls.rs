@@ -96,6 +96,22 @@ pub fn segmented(ui: &mut Ui, selected: &mut usize, labels: &[&str]) -> Response
 /// whatever it sits in. It gives up its padding first and elides its labels second, in that order
 /// because which chip is lit is what the row is read for at a glance, and that survives both.
 pub fn segmented_sized(ui: &mut Ui, selected: &mut usize, labels: &[&str], size: Vec2) -> Response {
+    segmented_row(ui, selected, labels, size, false)
+}
+
+/// The same row in exactly `size`, its chips all one width: for rows stacked in a form, whose
+/// chips line up in columns down it.
+pub fn segmented_even(ui: &mut Ui, selected: &mut usize, labels: &[&str], size: Vec2) -> Response {
+    segmented_row(ui, selected, labels, size, true)
+}
+
+fn segmented_row(
+    ui: &mut Ui,
+    selected: &mut usize,
+    labels: &[&str],
+    size: Vec2,
+    even: bool,
+) -> Response {
     let (rect, mut response) = ui.allocate_exact_size(size, Sense::hover());
     if labels.is_empty() {
         return response;
@@ -115,13 +131,17 @@ pub fn segmented_sized(ui: &mut Ui, selected: &mut usize, labels: &[&str], size:
     // Whatever the labels did not need is shared out evenly, so the chips fill the width they were
     // given rather than leaving a ragged tail inside someone else's column.
     let slack = (room - fitted.iter().sum::<f32>()).max(0.0) / count as f32;
+    let cell = (size.x - gaps) / count as f32;
 
     let lit = spec.clone().with_color(BLUE99);
     let unlit = spec.with_color(GREY_BLUE70);
     let corner_radius = theme::radius(theme::RADIUS_CHIP);
     let mut left = rect.left();
     for (index, label) in labels.iter().enumerate() {
-        let width = fitted[index] + slack + pad_x * 2.0;
+        let (width, room) = match even {
+            true => (cell, (cell - SEGMENT_PAD_X_MIN * 2.0).max(0.0)),
+            false => (fitted[index] + slack + pad_x * 2.0, fitted[index] + slack),
+        };
         let chip = Rect::from_min_size(pos2(left, rect.top()), vec2(width, size.y));
         left = chip.right() + SEGMENT_GAP;
         let chip_response = ui.interact(chip, response.id.with(index), Sense::click());
@@ -154,7 +174,7 @@ pub fn segmented_sized(ui: &mut Ui, selected: &mut usize, labels: &[&str], size:
         state_overlay(ui, &chip_response, chip, corner_radius);
         focus_ring(ui, &chip_response, chip, corner_radius);
         let spec = if active { &lit } else { &unlit };
-        let galley = spec.layout(ui.ctx(), spec.job_truncated(label, fitted[index] + slack));
+        let galley = spec.layout(ui.ctx(), spec.job_truncated(label, room));
         text::paint(ui.painter(), chip.center() - galley.size() * 0.5, galley);
     }
     response

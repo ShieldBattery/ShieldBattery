@@ -401,6 +401,7 @@ pub fn render(
         observer: observer_view.as_ref(),
         options: options_view.as_ref(),
         option_lists: option_lists.as_ref(),
+        sandbox: None,
     };
 
     // The game draws its own minimap under the overlay and tells the shell where it is, in every

@@ -1,9 +1,9 @@
 //! Powers over a sandbox game, which the local player plays alone: setting the cheat flags, adding
-//! resources, creating units, killing the selected ones, saving the whole simulation to put it
-//! back later ([`state`]), showing the whole map ([`reveal`]), and pausing the simulation or
-//! changing its speed ([`pace`]).
+//! resources, creating units, killing the selected ones or those in an area, saving the whole
+//! simulation to put it back later ([`state`]), showing the whole map ([`reveal`]), and pausing the
+//! simulation or changing its speed ([`pace`]).
 //!
-//! The overlay's Sandbox panel only queues what the player asks for. Everything queued is carried
+//! The overlay's sandbox controls only queue what the player asks for. Everything queued is carried
 //! out at one fixed point, the start of a logic step before it simulates its frame, so every power
 //! changes the simulation between frames and in the order it was asked for. While the simulation
 //! is paused, that point is each time the game loop calls for a logic step that doesn't run.
@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use bw_dat::UnitId;
+use overlay_ui::sandbox::{Cheat, SpawnOwner};
 use parking_lot::Mutex;
 use scr_analysis::{Analysis, scarf};
 
@@ -37,40 +38,25 @@ pub(super) use start::create_starting_units;
 use start::log_starting_town_halls;
 
 pub use pace::{SPEEDS, Speed};
-pub use state::{SavedSummary, StatePanel};
+pub use state::StatePanel;
 
-/// The cheat flags the panel can toggle, with the bit each sets in the cheat flags global. The bits
-/// are the ones BWAPI gives for Brood War 1.16.1; each is shown next to its name so that a bit that
-/// means something else in this game build is plain to see.
-pub const CHEAT_FLAGS: [(&str, u32); 8] = [
-    ("Black Sheep Wall", 0x1),
-    ("Operation CWAL", 0x2),
-    ("Power Overwhelming", 0x4),
-    ("Staying Alive", 0x100),
-    ("The Gathering", 0x800),
-    ("Modify the Phase Variance", 0x2000),
-    ("War Ain't What It Used to Be", 0x4000),
-    ("Food for Thought", 0x20000),
-];
-
-/// The unit types the panel can create.
-pub const SPAWNABLE_UNITS: [(&str, UnitId); 9] = [
-    ("Marine", bw_dat::unit::MARINE),
-    ("SCV", bw_dat::unit::SCV),
-    ("Siege Tank", bw_dat::unit::SIEGE_TANK_TANK),
-    ("Zergling", bw_dat::unit::ZERGLING),
-    ("Hydralisk", bw_dat::unit::HYDRALISK),
-    ("Zealot", bw_dat::unit::ZEALOT),
-    ("Dragoon", bw_dat::unit::DRAGOON),
-    ("Photon Cannon", bw_dat::unit::PHOTON_CANNON),
-    ("Missile Turret", bw_dat::unit::MISSILE_TURRET),
-];
-
-/// How many of a unit type the panel can create at once.
-pub const SPAWN_COUNTS: [u32; 3] = [1, 5, 12];
-
-/// How much of each resource one press of a resource button adds.
-pub const RESOURCE_GRANT: u32 = 10_000;
+/// The bit a cheat sets in the cheat flags global, or `None` for one the sandbox carries out
+/// itself. The bits are the ones BWAPI gives for Brood War 1.16.1.
+pub fn cheat_flag(cheat: Cheat) -> Option<u32> {
+    match cheat {
+        Cheat::RevealMap => None,
+        // Operation CWAL.
+        Cheat::FastBuild => Some(0x2),
+        // Power Overwhelming.
+        Cheat::Invincible => Some(0x4),
+        // The Gathering.
+        Cheat::UnlimitedEnergy => Some(0x800),
+        // Modify the Phase Variance.
+        Cheat::NoTechRequirements => Some(0x2000),
+        // Food for Thought.
+        Cheat::NoSupplyLimit => Some(0x20000),
+    }
+}
 
 /// Something the player asked of a sandbox game.
 #[derive(Clone, Debug)]
@@ -80,23 +66,33 @@ pub enum SandboxAction {
     SetCheatFlag { bit: u32, on: bool },
     /// Adds to the local player's minerals and gas.
     AddResources { minerals: u32, gas: u32 },
-    /// Creates `count` finished units of `unit_id` for `player`, spread out around the map pixel
+    /// Creates `count` finished units of `unit_id` for `owner`, spread out around the map pixel
     /// `(x, y)`.
     SpawnUnits {
         unit_id: UnitId,
-        player: u8,
+        owner: SpawnOwner,
         count: u32,
         x: i32,
         y: i32,
     },
     /// Kills every unit the local player has selected.
     KillSelection,
+    /// Kills every unit, whoever owns it, standing inside the map pixels from `(left, top)` to
+    /// `(right, bottom)`.
+    KillInArea {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    },
     /// Saves the simulation's state, in place of the one saved before.
     SaveState,
     /// Puts back the state saved last.
     RestoreState,
     /// Puts back the state the game started from.
     ResetToStart,
+    /// Puts back the state the last restore replaced.
+    Undo,
     /// Shows the local player the whole map (`true`) or only what they see again.
     SetRevealMap(bool),
     /// Sets the speed the simulation runs at.
@@ -136,12 +132,6 @@ struct CheatFlagWatch {
 /// Queues `action` to be carried out before the next frame is simulated.
 pub fn queue(action: SandboxAction) {
     PENDING.lock().push(action);
-}
-
-/// How many actions are waiting for the next frame. More than none for longer than a frame means
-/// the game loop isn't calling for logic steps, which a paused sandbox game still has it do.
-pub fn pending_count() -> usize {
-    PENDING.lock().len()
 }
 
 /// Carries out every queued action, in the order they were queued, then writes the wanted cheat
@@ -245,7 +235,7 @@ unsafe fn watch_cheat_flags(bw: &BwScr, seen: ResetSeen) {
     }
 }
 
-/// Takes out of the cheat flags any the panel sets that the player doesn't want, then adds the
+/// Takes out of the cheat flags any the sandbox sets that the player doesn't want, then adds the
 /// wanted ones. The flags a restored state holds are those of when it was saved; the player's
 /// choice of flags outlasts the simulation going back to a state from before they made it.
 unsafe fn keep_wanted_cheat_flags(bw: &BwScr) {
@@ -259,9 +249,12 @@ unsafe fn keep_wanted_cheat_flags(bw: &BwScr) {
     }
 }
 
-/// Every cheat flag the panel can set.
+/// Every cheat flag the sandbox can set.
 fn panel_cheat_flags() -> u32 {
-    CHEAT_FLAGS.iter().fold(0, |flags, &(_, bit)| flags | bit)
+    Cheat::ALL
+        .into_iter()
+        .filter_map(cheat_flag)
+        .fold(0, |flags, bit| flags | bit)
 }
 
 /// Adds the wanted cheat flags to the game's, if any are wanted.
@@ -323,11 +316,15 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
             }
             SandboxAction::SpawnUnits {
                 unit_id,
-                player,
+                owner,
                 count,
                 x,
                 y,
             } => {
+                let Some(player) = spawn_player(bw, owner) else {
+                    debug!("Sandbox: spawn for {owner:?}: no local player");
+                    return;
+                };
                 let asked = format!(
                     "spawn {count} of unit {:#x} for player {player} around ({x}, {y})",
                     unit_id.0,
@@ -396,6 +393,35 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                     selected.len(),
                 );
             }
+            SandboxAction::KillInArea {
+                left,
+                top,
+                right,
+                bottom,
+            } => {
+                let Some(kill_unit) = bw.sandbox.kill_unit else {
+                    debug!("Sandbox: kill in area: kill_unit unavailable");
+                    return;
+                };
+                let inside: Vec<Unit> = bw
+                    .active_units()
+                    .filter(|unit| {
+                        let position = unit.position();
+                        (left..=right).contains(&i32::from(position.x))
+                            && (top..=bottom).contains(&i32::from(position.y))
+                            && !unit.is_dying()
+                    })
+                    .collect();
+                let rng = SyncedRngEnabled::new(&bw.enable_rng);
+                for &unit in &inside {
+                    kill_unit.call1(*unit);
+                }
+                drop(rng);
+                debug!(
+                    "Sandbox: kill in ({left}, {top})-({right}, {bottom}): killed {} units",
+                    inside.len(),
+                );
+            }
             SandboxAction::SaveState => state::save(bw),
             SandboxAction::RestoreState => {
                 state::restore(bw, state::Slot::Saved);
@@ -404,6 +430,11 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
             }
             SandboxAction::ResetToStart => {
                 state::restore(bw, state::Slot::Start);
+                keep_wanted_cheat_flags(bw);
+                reveal::after_restore(bw);
+            }
+            SandboxAction::Undo => {
+                state::restore(bw, state::Slot::Undo);
                 keep_wanted_cheat_flags(bw);
                 reveal::after_restore(bw);
             }
@@ -442,6 +473,39 @@ impl Drop for SyncedRngEnabled<'_> {
     fn drop(&mut self) {
         unsafe { self.enable.write(self.previous) };
     }
+}
+
+/// The player whose units a spawn for `owner` makes, or `None` without a local player to go by.
+unsafe fn spawn_player(bw: &BwScr, owner: SpawnOwner) -> Option<u8> {
+    unsafe {
+        let local = u8::try_from(bw.local_player_id.resolve())
+            .ok()
+            .filter(|&player| player < 8)?;
+        Some(match owner {
+            SpawnOwner::You => local,
+            SpawnOwner::Neutral => NEUTRAL_PLAYER,
+            SpawnOwner::Enemy => enemy_player(bw.players(), local),
+        })
+    }
+}
+
+/// The player id the map's neutral units belong to.
+const NEUTRAL_PLAYER: u8 = 11;
+
+/// The player type of a slot the game's AI plays.
+const COMPUTER_PLAYER_TYPE: u8 = 1;
+
+/// The player an enemy unit is made for: the game's first computer player, which is at war with the
+/// local player from the start, or in a game without one the first slot the local player isn't in.
+/// An empty slot's player is at war with everyone, and owns no units the game would act for.
+unsafe fn enemy_player(players: *mut bw::Player, local: u8) -> u8 {
+    let others = || (0..8u8).filter(move |&player| player != local);
+    others()
+        .find(|&player| unsafe {
+            (*players.add(usize::from(player))).player_type == COMPUTER_PLAYER_TYPE
+        })
+        .or_else(|| others().next())
+        .unwrap_or(local)
 }
 
 /// The game, and the local player's id when it is one of the eight players that hold resources.
@@ -506,16 +570,12 @@ fn snap_to_tiles(value: i32, tile: i32) -> i32 {
     (value + tile / 2).div_euclid(tile) * tile
 }
 
-/// What the panel shows of a sandbox game's powers for one frame.
+/// What the overlay's sandbox controls show of a sandbox game's powers for one frame.
 pub struct PanelState {
-    /// The cheat flags' raw value, or `None` where the analysis could not find them.
-    pub cheat_flags: Option<u32>,
+    /// Whether cheat flags can be set: the analysis found them.
+    pub has_cheat_flags: bool,
     /// The cheat flags the player has turned on, which are written into the game every step.
     pub wanted_cheat_flags: u32,
-    /// How many times a logic step changed the cheat flags written before it.
-    pub resets_during_steps: u32,
-    /// How many times the cheat flags were found changed between one logic step and the next.
-    pub resets_between_steps: u32,
     /// Whether units can be created: all three of the functions that do it were found.
     pub can_spawn: bool,
     /// Whether units can be killed: `kill_unit` was found.
@@ -530,31 +590,48 @@ pub struct PanelState {
     pub can_change_speed: bool,
     /// Whether the simulation is paused.
     pub paused: bool,
+    /// Whether the local player has no unit left on the map.
+    pub nothing_left: bool,
+    /// The local player's race, as the game numbers races.
+    pub local_race: Option<u8>,
 }
 
-/// The panel's view of the sandbox powers, or `None` outside a sandbox game.
+/// The sandbox controls' view of the sandbox powers, or `None` outside a sandbox game.
 pub(super) unsafe fn panel_state(bw: &BwScr) -> Option<PanelState> {
     if !game_thread::is_sandbox() {
         return None;
     }
-    let watch = CHEAT_FLAG_WATCH.lock();
     let (speed, paused) = pace::panel();
     Some(PanelState {
         map_revealed: reveal::is_revealed(),
         speed,
         can_change_speed: bw.next_game_step_tick.is_some(),
         paused,
-        cheat_flags: bw
-            .sandbox
-            .cheat_flags
-            .map(|flags| unsafe { flags.resolve() }),
+        has_cheat_flags: bw.sandbox.cheat_flags.is_some(),
         wanted_cheat_flags: WANTED_CHEAT_FLAGS.load(Ordering::Relaxed),
-        resets_during_steps: watch.resets_during_steps,
-        resets_between_steps: watch.resets_between_steps,
         can_spawn: bw.sandbox.unit_creation.is_some(),
         can_kill: bw.sandbox.kill_unit.is_some(),
         state: state::panel(),
+        nothing_left: nothing_left(bw),
+        local_race: unsafe {
+            u8::try_from(bw.local_player_id.resolve())
+                .ok()
+                .filter(|&player| player < 8)
+                .map(|player| (*bw.players().add(usize::from(player))).race)
+        },
     })
+}
+
+/// Whether the local player has nothing left on the map, once the game has made their starting
+/// units.
+unsafe fn nothing_left(bw: &BwScr) -> bool {
+    unsafe {
+        let Some((_, local)) = game_and_local_player(bw) else {
+            return false;
+        };
+        bw.first_game_logic_frame_done.load(Ordering::Relaxed)
+            && !bw.active_units().any(|unit| unit.player() == local)
+    }
 }
 
 /// The engine function and global pointers the powers act through, each `None` where the analysis
@@ -652,7 +729,9 @@ impl SandboxEngine {
 
 #[cfg(test)]
 mod test {
-    use super::{CHEAT_FLAGS, panel_cheat_flags, skin_selector, spawn_positions};
+    use overlay_ui::sandbox::Cheat;
+
+    use super::{cheat_flag, panel_cheat_flags, skin_selector, spawn_positions};
 
     const MAP: (u32, u32) = (4096, 4096);
 
@@ -664,12 +743,9 @@ mod test {
     }
 
     #[test]
-    fn the_panel_cheat_flags_are_every_bit_it_lists() {
-        let flags = panel_cheat_flags();
-        assert_eq!(flags.count_ones() as usize, CHEAT_FLAGS.len());
-        for (_, bit) in CHEAT_FLAGS {
-            assert_ne!(flags & bit, 0);
-        }
+    fn every_flag_cheat_has_its_own_bit() {
+        let bits: Vec<u32> = Cheat::ALL.into_iter().filter_map(cheat_flag).collect();
+        assert_eq!(panel_cheat_flags().count_ones() as usize, bits.len());
     }
 
     #[test]

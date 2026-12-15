@@ -1,14 +1,16 @@
-//! Starting a melee sandbox game at the start location the player picked.
+//! Starting a melee sandbox game at the start locations the player picked, for themselves and for
+//! their computer opponent.
 //!
 //! The game decides who starts where by shuffling the players over the player ids as it starts:
 //! player id `n` gets the start location the map placed for player slot `n`, kept in
 //! `Game::start_position`. Once the map is loaded and the view is on the local player's start
 //! location, every player id's starting units are made at its start location, before the first
 //! frame. Just before they are, the local player's start location is swapped with the one picked,
-//! so their town hall and workers start there, and the view is moved after them. Whichever player
-//! the shuffle had put at the picked location starts at the local player's instead. Nothing but the
-//! positions changes: who is which player id, the races, and every draw the shuffle made from the
-//! synced RNG stay as the game decided them.
+//! then the computer's with the one picked for it, so their town halls and workers start there, and
+//! the view is moved after the local player. Whichever player the shuffle had put at a picked
+//! location starts where the player moved there started instead. Where both picked the same
+//! location, the local player gets it. Nothing but the positions changes: who is which player id,
+//! the races, and every draw the shuffle made from the synced RNG stay as the game decided them.
 //!
 //! The swap is made only for a sandbox game's own simulation. A replay of the game is played
 //! back without it, so its players start where the shuffle put them.
@@ -51,13 +53,18 @@ pub(in crate::bw_scr) unsafe fn create_starting_units(
     }
 }
 
-/// Swaps the local player's start location with the one the sandbox game's setup picked, returning
-/// where the local player's start location was and where it is now if it moved.
+/// Moves the local player and their computer opponent to the start locations the sandbox game's
+/// setup picked for them, returning where the local player's start location was and where it is now
+/// if it moved.
 unsafe fn move_to_picked_start(bw: &BwScr) -> Option<([u16; 2], [u16; 2])> {
     if !game_thread::is_sandbox() || game_thread::is_replay() || game_thread::is_ums() {
         return None;
     }
-    let picked = game_thread::setup_info().and_then(|x| x.start_location)?;
+    let setup = game_thread::setup_info()?;
+    let (local_pick, computer_pick) = (setup.start_location, setup.computer_start_location);
+    if local_pick.is_none() && computer_pick.is_none() {
+        return None;
+    }
     unsafe {
         let game = bw.game();
         if game.is_null() {
@@ -65,35 +72,49 @@ unsafe fn move_to_picked_start(bw: &BwScr) -> Option<([u16; 2], [u16; 2])> {
         }
         let players = std::slice::from_raw_parts(bw.players(), 8);
         let local = bw.local_player_id.resolve();
+        let positions = &mut (*game).start_position;
         debug!(
-            "Sandbox start: local player {local}, picked start location {picked}, start positions \
-             {:?}, player types {:?}",
-            (*game).start_position,
+            "Sandbox start: local player {local}, picked start locations {local_pick:?} and \
+             {computer_pick:?} for the computer, start positions {positions:?}, player types {:?}",
             players.iter().map(|x| x.player_type).collect::<Vec<_>>(),
         );
-        let positions = &mut (*game).start_position;
         let Some(local) = usize::try_from(local).ok().filter(|&x| x < positions.len()) else {
             warn!("Sandbox start: the local player {local} has no start location to move");
             return None;
         };
+        let computer = players
+            .iter()
+            .position(|player| player.player_type == COMPUTER_PLAYER_TYPE);
+        let original = *positions;
         let from = positions[local];
-        let picked = usize::from(picked);
-        match swapped_start(positions, local, picked) {
-            Ok(()) => {
-                debug!(
-                    "Sandbox start: player {local} starts at {:?}; player {picked} (type {}) at \
-                     {:?}",
-                    positions[local], players[picked].player_type, positions[picked],
+        if let Some(pick) = local_pick
+            && let Err(reason) = move_player_to(positions, &original, local, usize::from(pick))
+        {
+            warn!("Sandbox start: not moving player {local}: {reason}");
+        }
+        match (computer, computer_pick) {
+            (_, None) => (),
+            (None, Some(_)) => warn!("Sandbox start: no computer player to move"),
+            (Some(_), Some(pick)) if Some(pick) == local_pick => {
+                warn!(
+                    "Sandbox start: start location {pick} was picked for both; the local player has it"
                 );
-                Some((from, positions[local]))
             }
-            Err(reason) => {
-                warn!("Sandbox start: not moving player {local}: {reason}");
-                None
+            (Some(computer), Some(pick)) => {
+                if let Err(reason) =
+                    move_player_to(positions, &original, computer, usize::from(pick))
+                {
+                    warn!("Sandbox start: not moving computer player {computer}: {reason}");
+                }
             }
         }
+        debug!("Sandbox start: start positions now {positions:?}");
+        (positions[local] != from).then_some((from, positions[local]))
     }
 }
+
+/// The player type of a slot the game's AI plays.
+const COMPUTER_PLAYER_TYPE: u8 = 1;
 
 /// Logs where every player's town halls are, how many units each player has and where the view
 /// is, once per game at its first logic step, so where each player really started can be read from
@@ -129,30 +150,50 @@ pub(in crate::bw_scr) unsafe fn log_starting_town_halls(bw: &BwScr) {
     }
 }
 
-/// Swaps the start locations of player ids `local` and `picked`, refusing a picked location the map
-/// doesn't have. A player slot the map placed no start location for is left at the map's origin.
-fn swapped_start(positions: &mut [[u16; 2]; 8], local: usize, picked: usize) -> Result<(), String> {
-    match positions.get(picked) {
-        None => Err(format!("start location {picked} is not a player slot")),
-        Some(&[0, 0]) => Err(format!("the map has no start location {picked}")),
-        Some(_) => {
-            positions.swap(local, picked);
-            Ok(())
-        }
+/// Moves player id `player` to the start location the map placed for player slot `location`, as
+/// `original` has the start locations before any were moved, swapping with whoever is there now.
+/// Refuses a location the map doesn't have: a player slot the map placed no start location for is
+/// left at the map's origin.
+fn move_player_to(
+    positions: &mut [[u16; 2]; 8],
+    original: &[[u16; 2]; 8],
+    player: usize,
+    location: usize,
+) -> Result<(), String> {
+    let target = match original.get(location) {
+        None => return Err(format!("start location {location} is not a player slot")),
+        Some(&[0, 0]) => return Err(format!("the map has no start location {location}")),
+        Some(&target) => target,
+    };
+    if player >= positions.len() {
+        return Err(format!("player {player} has no start location"));
     }
+    let holder = positions
+        .iter()
+        .position(|&position| position == target)
+        .ok_or_else(|| format!("nobody starts at start location {location}"))?;
+    positions.swap(player, holder);
+    Ok(())
 }
 
 #[cfg(test)]
 mod test {
     use super::*;
 
-    #[test]
-    fn swaps_with_the_picked_location() {
+    fn map() -> [[u16; 2]; 8] {
         let mut positions = [[0u16; 2]; 8];
         positions[0] = [100, 200];
         positions[1] = [300, 400];
         positions[2] = [500, 600];
-        swapped_start(&mut positions, 1, 2).unwrap();
+        positions[3] = [700, 800];
+        positions
+    }
+
+    #[test]
+    fn swaps_with_the_picked_location() {
+        let original = map();
+        let mut positions = original;
+        move_player_to(&mut positions, &original, 1, 2).unwrap();
         assert_eq!(positions[1], [500, 600]);
         assert_eq!(positions[2], [300, 400]);
         assert_eq!(positions[0], [100, 200]);
@@ -160,10 +201,37 @@ mod test {
 
     #[test]
     fn refuses_a_location_the_map_has_not() {
-        let mut positions = [[0u16; 2]; 8];
-        positions[0] = [100, 200];
-        assert!(swapped_start(&mut positions, 0, 3).is_err());
-        assert!(swapped_start(&mut positions, 0, 8).is_err());
-        assert_eq!(positions[0], [100, 200]);
+        let original = map();
+        let mut positions = original;
+        assert!(move_player_to(&mut positions, &original, 0, 5).is_err());
+        assert!(move_player_to(&mut positions, &original, 0, 8).is_err());
+        assert_eq!(positions, original);
+    }
+
+    #[test]
+    fn both_players_reach_their_picks() {
+        let original = map();
+        let mut positions = original;
+        // The local player is player 0, the computer player 1; they pick 2 and 3.
+        move_player_to(&mut positions, &original, 0, 2).unwrap();
+        move_player_to(&mut positions, &original, 1, 3).unwrap();
+        assert_eq!(positions[0], original[2]);
+        assert_eq!(positions[1], original[3]);
+        let mut sorted = positions;
+        sorted.sort();
+        let mut expected = original;
+        expected.sort();
+        assert_eq!(sorted, expected);
+    }
+
+    #[test]
+    fn the_computer_can_take_the_local_players_shuffled_location() {
+        let original = map();
+        let mut positions = original;
+        // The computer, player 1, picks where the shuffle put the local player 0, who picked 2.
+        move_player_to(&mut positions, &original, 0, 2).unwrap();
+        move_player_to(&mut positions, &original, 1, 0).unwrap();
+        assert_eq!(positions[0], original[2]);
+        assert_eq!(positions[1], original[0]);
     }
 }

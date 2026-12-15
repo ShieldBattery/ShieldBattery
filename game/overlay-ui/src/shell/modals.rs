@@ -9,7 +9,7 @@ use crate::alliances::{AlliancesAction, AlliancesDraft, AlliancesMenu, render_al
 use crate::chat_history::{ChatHistoryView, render_chat_history_view};
 use crate::disconnect::render_disconnect_view;
 use crate::end_card::{EndCardChoice, EndCardView, GameResult, StatRanks, render_end_card};
-use crate::game_menu::{leave_asks_first, render_game_menu, render_leave_confirm};
+use crate::game_menu::{SandboxMenu, leave_asks_first, render_game_menu, render_leave_confirm};
 use crate::options::{
     OptionsLists, OptionsOutcome, OptionsSection, OptionsView, SettingChange, render_options_view,
 };
@@ -377,6 +377,8 @@ pub(super) struct ModalOutcome {
     pub(super) abandoned: bool,
     /// Whether the player asked for the options screen.
     pub(super) open_options: bool,
+    /// Whether the player asked for a sandbox game to go back to its start.
+    pub(super) sandbox_reset: bool,
     /// The page of the options screen they moved to.
     pub(super) options_section: Option<OptionsSection>,
     /// Settings they moved, in the order they moved them.
@@ -426,14 +428,21 @@ pub(super) fn draw_modal(
             }
         }
         ModalId::GameMenu => {
+            let sandbox = host.sandbox.then(|| SandboxMenu {
+                can_reset: views
+                    .sandbox
+                    .is_some_and(|view| view.state_unavailable.is_none()),
+            });
             let dialog = render_game_menu(
                 ctx,
                 host.game_seconds,
                 host.mode == Mode::Playing,
                 host.pause_control,
+                sandbox,
             );
             hit_rects.push(HitRect::new(dialog.response.rect));
-            let asks_first = leave_asks_first(host.mode == Mode::Replay);
+            // Nobody else is in a sandbox game for a slip of the hand to walk out on.
+            let asks_first = leave_asks_first(host.mode == Mode::Replay) && !host.sandbox;
             ModalOutcome {
                 dismissed: dialog.inner.return_to_game || dialog.scrim_clicked,
                 open_options: dialog.inner.open_options,
@@ -442,6 +451,7 @@ pub(super) fn draw_modal(
                 set_paused: dialog.inner.set_paused,
                 quit: dialog.inner.leave && !asks_first,
                 ask_to_leave: dialog.inner.leave && asks_first,
+                sandbox_reset: dialog.inner.reset,
                 ..ModalOutcome::default()
             }
         }

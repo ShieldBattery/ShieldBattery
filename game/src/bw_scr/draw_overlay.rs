@@ -13,6 +13,7 @@ use overlay_ui::net_quality::NetQualityView;
 use overlay_ui::observer::{MatchupPlayerView, MatchupView};
 use overlay_ui::options::{OptionsLists, OptionsView, SettingChange};
 use overlay_ui::playback_controls::{self, PlaybackView};
+use overlay_ui::sandbox::SandboxCommand;
 use overlay_ui::shell::{
     DisconnectSurface, FrameOutput, HostFrame, InputCapture, Intent, ModalId, Mode, NativeDialog,
     PanelPrefs, PauseControl, Shell, Views, hotkeys,
@@ -60,8 +61,7 @@ mod netstat;
 pub mod options;
 mod production;
 mod resource_icons;
-#[cfg(debug_assertions)]
-mod sandbox_panel;
+mod sandbox_controls;
 mod stats;
 mod wireframe;
 
@@ -102,9 +102,6 @@ pub struct OverlayState {
     /// bottom edge to the minimap's top, as last seen. Kept while the minimap is hidden: the other
     /// bottom panels still stand in that band.
     bottom_band_share: f32,
-    /// The Sandbox panel's spawn choices.
-    #[cfg(debug_assertions)]
-    sandbox_panel: sandbox_panel::SandboxPanel,
     /// What the end-of-game card reports, read once as the card comes up and kept while it is on
     /// the stack: it is about the game as it was decided, and the numbers behind it keep moving for
     /// as long as the player keeps playing.
@@ -400,8 +397,7 @@ pub struct BwVars {
     pub map_view: MapView,
     /// The map's size, in map pixels.
     pub map_size: (u32, u32),
-    /// What the Sandbox panel shows, or `None` outside a sandbox game.
-    #[cfg(debug_assertions)]
+    /// The state of a sandbox game's powers, or `None` outside a sandbox game.
     pub sandbox: Option<crate::bw_scr::sandbox::PanelState>,
 }
 
@@ -687,8 +683,6 @@ impl OverlayState {
             alliances: AlliancesState::default(),
             resource_icons: None,
             bottom_band_share: 0.0,
-            #[cfg(debug_assertions)]
-            sandbox_panel: sandbox_panel::SandboxPanel::new(),
         }
     }
 
@@ -877,8 +871,16 @@ impl OverlayState {
                 bw.replay
                     .map_or(FASTEST_GAME_SPEED, |replay| replay.game_speed),
             ),
-            pause_control: bw.pause_control,
+            // A sandbox game pauses with its own controls, which keep the game's pauses unspent.
+            pause_control: match &bw.sandbox {
+                Some(sandbox) => Some(match sandbox.paused {
+                    true => PauseControl::Resume,
+                    false => PauseControl::Pause { left: None },
+                }),
+                None => bw.pause_control,
+            },
             minimap_rect: self.minimap_place(bw).map(|place| place.rect),
+            sandbox: bw.sandbox.is_some(),
         };
         if let Some(minimap) = host_frame.minimap_rect {
             let screen = self.ctx.viewport_rect();
@@ -1013,6 +1015,15 @@ impl OverlayState {
             lists.brightness_fullscreen_only = brightness_fullscreen_only;
             *option_lists.lock() = option_lists_view.clone();
         }
+        let sandbox_view = bw.sandbox.as_ref().map(|state| {
+            sandbox_controls::build_view(
+                bw,
+                state,
+                setup_info,
+                self.shell.sandbox_removing(),
+                self.ctx.viewport_rect(),
+            )
+        });
         let mut views = Views {
             disconnect: (!disconnect_view.is_empty()).then(|| DisconnectSurface {
                 view: &disconnect_view,
@@ -1027,6 +1038,7 @@ impl OverlayState {
             observer: observer_view.as_ref().map(ObserverViewCache::view),
             options: Some(&options_view),
             option_lists: Some(&option_lists_view),
+            sandbox: sandbox_view.as_ref(),
         };
         // Left at its default on a frame the shell doesn't draw, which is a frame that takes none
         // of the player's input and asks nothing of the game.
@@ -1073,24 +1085,9 @@ impl OverlayState {
                         );
                     }
                 }
-                // Hiding the sandbox panel hides the "Debug" window along with it.
-                #[cfg(debug_assertions)]
-                let debug_ui_hidden = self.sandbox_panel.is_hidden();
-                #[cfg(not(debug_assertions))]
-                let debug_ui_hidden = false;
-                if self.show_debug_ui && !debug_ui_hidden {
+                // Hiding a sandbox game's controls hides the "Debug" window along with them.
+                if self.show_debug_ui && !self.shell.sandbox_hidden() {
                     self.add_debug_ui(bw, &ctx);
-                    #[cfg(debug_assertions)]
-                    if let Some(state) = &bw.sandbox {
-                        let response = self.sandbox_panel.show(
-                            &ctx,
-                            bw,
-                            state,
-                            self.window_size,
-                            self.screen_size,
-                        );
-                        self.force_add_ui_rect(&response, true);
-                    }
                 }
             } else {
                 self.was_loading = true;
@@ -1527,6 +1524,14 @@ impl OverlayState {
             // given up on, so no other player can be told through the game and the session's own
             // leave handling speaks for it.
             Intent::LeaveGame | Intent::AbandonGame => self.out_state.leave_game = true,
+            // A sandbox game has nobody else in it to tell, so leaving one just ends its loop.
+            Intent::Sandbox(SandboxCommand::Leave) => self.out_state.leave_game = true,
+            Intent::Sandbox(command) => {
+                let screen = self.ctx.viewport_rect();
+                if let Some(action) = sandbox_controls::action_for(command, bw, screen) {
+                    crate::bw_scr::sandbox::queue(action);
+                }
+            }
             Intent::QuitGame => dialog_hook::begin_quit(bw.dialogs.first()),
             Intent::SetPaused(paused) => {
                 dialog_hook::set_paused(bw.dialogs.first(), paused, bw.pause_control)
@@ -1965,11 +1970,19 @@ impl OverlayState {
                     let is_syskey = matches!(msg, WM_SYSKEYDOWN | WM_SYSKEYUP);
                     let pressed = matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN);
                     let vkey = wparam as i32;
-                    // Scroll Lock shows and hides the sandbox panel, and the game never sees it.
-                    #[cfg(debug_assertions)]
-                    if vkey == VK_SCROLL && crate::game_thread::is_sandbox() {
+                    // In a sandbox game Scroll Lock shows and hides its controls and Pause pauses it
+                    // with them, and the game sees neither: its own pause would spend one of the
+                    // player's pauses.
+                    if matches!(vkey, VK_SCROLL | VK_PAUSE) && crate::game_thread::is_sandbox() {
                         if pressed && lparam & (1 << 30) == 0 {
-                            self.sandbox_panel.toggle_hidden();
+                            match vkey {
+                                VK_SCROLL => {
+                                    self.shell.sandbox_hide_key();
+                                }
+                                _ => {
+                                    self.shell.sandbox_pause_key();
+                                }
+                            }
                         }
                         return Some(0);
                     }

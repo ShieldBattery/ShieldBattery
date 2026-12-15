@@ -932,7 +932,7 @@ fn draw_jump_row(
         }
         if index == half {
             let show_play = !view.playing();
-            let play = play_pause_button(ui, show_play);
+            let play = play_pause_button(ui, show_play, PLAY_SIZE);
             let title = || match show_play {
                 true => tr!("playbackControls.play", "Play"),
                 false => tr!("playbackControls.pause", "Pause"),
@@ -1050,13 +1050,13 @@ fn clock_text(seconds: u64) -> String {
 
 /// Which way an end of the speed stepper moves playback along the ladder.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
-enum SpeedArrow {
+pub(crate) enum SpeedArrow {
     Slower,
     Faster,
 }
 
 /// Side of the square a stepper's arrow is drawn in, which its 24-unit grid is scaled to.
-const ARROW_SIZE: f32 = 20.0;
+pub(crate) const ARROW_SIZE: f32 = 20.0;
 
 /// One end of the speed stepper, drawn as Material Symbols' double arrow pointing the way it moves
 /// playback: up the ladder for faster, down it for slower. Stroked rather than typed, so no font has
@@ -1114,7 +1114,7 @@ fn stepper_button(ui: &mut Ui, arrow: SpeedArrow, steps: bool) -> Response {
 /// independently at a fractional scale can come out with different weights. The square is put on
 /// whole pixels and the gap between the chevrons is a whole number of them, so the second is the
 /// first moved over and the two always match, as the pause control's bars do.
-fn paint_speed_arrow(ui: &Ui, square: Rect, arrow: SpeedArrow, color: Color32) {
+pub(crate) fn paint_speed_arrow(ui: &Ui, square: Rect, arrow: SpeedArrow, color: Color32) {
     let pixels_per_point = ui.ctx().pixels_per_point();
     let snap = |points: f32| (points * pixels_per_point).round().max(1.0) / pixels_per_point;
     let square = square.round_to_pixels(pixels_per_point);
@@ -1140,9 +1140,10 @@ fn paint_speed_arrow(ui: &Ui, square: Rect, arrow: SpeedArrow, color: Color32) {
 /// The control that stops and starts playback, drawn rather than typed so no font has to carry the
 /// glyphs. It shows what a click would do: a triangle while there is nothing playing, stopped or
 /// run out, and two bars while it is running. Filled rather than outlined, because it is the one
-/// control on the plate a viewer reaches for without looking.
-fn play_pause_button(ui: &mut Ui, show_play: bool) -> Response {
-    let (rect, response) = ui.allocate_exact_size(PLAY_SIZE, Sense::click());
+/// control on the plate a viewer reaches for without looking. `size` is the plate's own, or the
+/// taller one a bar of full-height controls gives it.
+pub(crate) fn play_pause_button(ui: &mut Ui, show_play: bool, size: Vec2) -> Response {
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     if !ui.is_rect_visible(rect) {
         return response;
     }

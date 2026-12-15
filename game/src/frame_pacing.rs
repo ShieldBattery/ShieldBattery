@@ -324,7 +324,6 @@ pub fn tick_clock_elapsed() -> Duration {
 
 /// The first tick [`tick_count`] reads once [`tick_clock_elapsed`] has reached `elapsed`: BW
 /// comparing that tick against [`tick_count`] finds it come due no sooner than `elapsed`.
-#[cfg(debug_assertions)]
 pub fn tick_at_or_after(elapsed: Duration) -> u32 {
     let millis = elapsed.as_micros().div_ceil(1000) as u32;
     millis.wrapping_add(tick_clock().base)

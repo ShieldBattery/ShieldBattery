@@ -71,7 +71,7 @@ impl Speed {
         }
     }
 
-    /// The speed as the panel and the log show it.
+    /// The speed as the log shows it.
     pub fn label(self) -> &'static str {
         match self {
             Speed::Half => "0.5x",

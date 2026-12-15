@@ -504,7 +504,6 @@ impl GameStats {
 
     /// Forgets every sample and event from after `frame`, for a simulation put back to the state
     /// it had on `frame`, which may play on from there differently than it did the first time.
-    #[cfg(debug_assertions)]
     pub fn rewind_to(&mut self, frame: u32) {
         self.forget_from(frame.saturating_add(1));
         self.generation += 1;

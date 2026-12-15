@@ -99,7 +99,6 @@ mod replay_playback;
 mod replay_save;
 mod replay_skins;
 mod replay_vision_choice;
-#[cfg(debug_assertions)]
 mod sandbox;
 mod sdf_cache;
 mod selection;
@@ -454,7 +453,6 @@ pub struct BwScr {
     #[cfg(debug_assertions)]
     engine_free: VirtualAddress,
     /// What a sandbox game's powers act through.
-    #[cfg(debug_assertions)]
     sandbox: sandbox::SandboxEngine,
     /// The observer UI's entry points for notifications from the simulation, or `None` if analysis
     /// could not find all of them.
@@ -3313,7 +3311,6 @@ impl BwScr {
         crate::replay_seek::reset_for_game_init();
         crate::remembered_buildings::reset_for_game_init();
         crate::rollback_live::reset_for_game_init();
-        #[cfg(debug_assertions)]
         sandbox::reset_for_game_init();
         sent_group_changes::reset();
         crate::frame_timing::reset();
@@ -7154,7 +7151,6 @@ unsafe fn step_game_logic_hook(
     }
     #[cfg(debug_assertions)]
     crate::forced_crash::on_step();
-    #[cfg(debug_assertions)]
     sandbox::apply_pending(bw);
     #[cfg(debug_assertions)]
     if !game_thread::is_replay() {
@@ -7200,7 +7196,6 @@ unsafe fn step_game_logic_hook(
 
 /// Runs the logic steps one call of `step_game_logic` comes to: one, or in a sandbox game as many
 /// as its pause and speed call for, each followed by the sandbox's after-step pass.
-#[cfg(debug_assertions)]
 unsafe fn run_game_logic_steps(
     bw: &'static BwScr,
     param: usize,
@@ -7213,16 +7208,6 @@ unsafe fn run_game_logic_steps(
             ret
         })
     }
-}
-
-/// Runs the logic step one call of `step_game_logic` comes to.
-#[cfg(not(debug_assertions))]
-unsafe fn run_game_logic_steps(
-    bw: &'static BwScr,
-    param: usize,
-    orig: unsafe extern "C" fn(usize) -> usize,
-) -> usize {
-    unsafe { step_game_logic_hook(bw, param, orig) }
 }
 
 /// The frame the step in progress produces during a rollback tick, and whether it re-simulates a

@@ -33,6 +33,7 @@ pub mod netstat;
 pub mod observer;
 pub mod options;
 pub mod playback_controls;
+pub mod sandbox;
 pub mod setting_toast;
 pub mod shell;
 pub mod straight_alpha;

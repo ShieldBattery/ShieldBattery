@@ -1459,7 +1459,6 @@ impl TurnState {
     /// one they would now run on. The count of turns in flight stays as it is, so the pipe keeps
     /// its depth. A game that predicts inputs keeps its turns by step instead, and has none
     /// replaced.
-    #[cfg(debug_assertions)]
     pub fn neutralize_queued_local_turns(&mut self) -> usize {
         if self.inputs.is_some() {
             return 0;
