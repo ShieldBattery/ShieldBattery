@@ -659,21 +659,16 @@ impl BwScr {
                     // So we just implement the same algorithm but do aspect ratio fix first and
                     // right edge limiting second.
                     //
-                    // Worth noting that update_game_screen_size is called for other cases than
-                    // sd-hd switch, but I *think* that if we limit our changes to trigger only
-                    // when game_screen_width_bwpx has changed, it won't break the other use cases.
-                    // (Not sure what the other use cases are)
-                    //
-                    // If the above doesn't work, reading a global value that selects the screen
-                    // size mode can be used to properly have these changes trigger only on
-                    // sd-hd switch. But there isn't analysis for it right now, so hoping that it
-                    // isn't needed.
+                    // update_game_screen_size also takes every step of a zoom, which changes the
+                    // width as well but moves the view differently, so only a resize that keeps
+                    // the zoom gets the fix (see `is_aspect_switch`).
                     self.resize_view(|| {
+                        let old_zoom = self.zoom.resolve();
                         let old_width = self.game_screen_width_bwpx.resolve();
                         let old_x = self.screen_x.resolve();
                         orig(zoom);
                         let new_width = self.game_screen_width_bwpx.resolve();
-                        if old_width != new_width {
+                        if is_aspect_switch(old_zoom, zoom, old_width, new_width) {
                             let new_x = (|| {
                                 let diff = (new_width as i32).checked_sub(old_width as i32)?;
                                 (old_x as i32).checked_sub(diff / 2)
@@ -1620,5 +1615,37 @@ unsafe fn hook_game_dxgi_factory_creation(patcher: &mut whack::Patcher) {
                 "CreateDXGIFactory", DxgiCreateFactory, create_dxgi_factory_hook;
             );
         }
+    }
+}
+
+/// Whether `update_game_screen_size(zoom)`, with the zoom at `old_zoom` before it, changed the
+/// view's width from `old_width` to `new_width` without zooming: a switch between SD and HD or 4:3
+/// and 16:9.
+///
+/// A zoom step changes the width too, but there the game keeps the map point under the pointer in
+/// place, which moving the view to keep its center would undo.
+fn is_aspect_switch(old_zoom: f32, zoom: f32, old_width: u32, new_width: u32) -> bool {
+    old_width != new_width && zoom == old_zoom
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_resize_that_keeps_the_zoom_is_an_aspect_switch() {
+        // 4:3 to 16:9 at the default zoom, and back while zoomed out.
+        assert!(is_aspect_switch(1.0, 1.0, 640, 853));
+        assert!(is_aspect_switch(0.8, 0.8, 1066, 800));
+        // The console being shown or hidden keeps the width.
+        assert!(!is_aspect_switch(1.0, 1.0, 853, 853));
+    }
+
+    #[test]
+    fn a_zoom_step_is_not_an_aspect_switch() {
+        // Each step of a wheel zoom changes the width with the zoom, and the game moves the view
+        // to keep the map point under the pointer in place, which a centering fix would undo.
+        assert!(!is_aspect_switch(1.0, 0.95, 853, 898));
+        assert!(!is_aspect_switch(0.8, 0.85, 1066, 1004));
     }
 }
