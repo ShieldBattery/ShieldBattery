@@ -1,7 +1,11 @@
 import {
+  CreateSupportCardSetupResponse,
   CreateSupportCheckoutSessionRequest,
   CreateSupportCheckoutSessionResponse,
   GetSupportStatusResponse,
+  SaveSupportCardRequest,
+  SaveSupportCardResponse,
+  UpdateSupportAmountRequest,
 } from '../../common/support/support'
 import { apiUrl } from '../../common/urls'
 import type { ThunkAction } from '../dispatch-registry'
@@ -24,6 +28,69 @@ export function createSupportCheckoutSession(
     return await fetchJson<CreateSupportCheckoutSessionResponse>(apiUrl`support/checkout-session`, {
       method: 'POST',
       body: encodeBodyAsParams<CreateSupportCheckoutSessionRequest>(request),
+      signal: spec.signal,
+    })
+  })
+}
+
+/** Changes the amount of the user's monthly support, starting with its next payment. */
+export function updateSupportAmount(
+  request: UpdateSupportAmountRequest,
+  spec: RequestHandlingSpec<GetSupportStatusResponse>,
+): ThunkAction {
+  return abortableThunk(spec, async () => {
+    return await fetchJson<GetSupportStatusResponse>(apiUrl`support/subscription/amount`, {
+      method: 'POST',
+      body: encodeBodyAsParams<UpdateSupportAmountRequest>(request),
+      signal: spec.signal,
+    })
+  })
+}
+
+/** Ends the user's monthly support when its current paid month runs out. */
+export function cancelSupport(spec: RequestHandlingSpec<GetSupportStatusResponse>): ThunkAction {
+  return abortableThunk(spec, async () => {
+    return await fetchJson<GetSupportStatusResponse>(apiUrl`support/subscription/cancel`, {
+      method: 'POST',
+      signal: spec.signal,
+    })
+  })
+}
+
+/** Keeps monthly support that was set to end renewing as before. */
+export function resumeSupport(spec: RequestHandlingSpec<GetSupportStatusResponse>): ThunkAction {
+  return abortableThunk(spec, async () => {
+    return await fetchJson<GetSupportStatusResponse>(apiUrl`support/subscription/resume`, {
+      method: 'POST',
+      signal: spec.signal,
+    })
+  })
+}
+
+/** Starts collecting a new card for the user's monthly support. */
+export function createSupportCardSetup(
+  spec: RequestHandlingSpec<CreateSupportCardSetupResponse>,
+): ThunkAction {
+  return abortableThunk(spec, async () => {
+    return await fetchJson<CreateSupportCardSetupResponse>(
+      apiUrl`support/subscription/card-setup`,
+      {
+        method: 'POST',
+        signal: spec.signal,
+      },
+    )
+  })
+}
+
+/** Makes the card collected by a confirmed card setup the one monthly support is paid with. */
+export function saveSupportCard(
+  request: SaveSupportCardRequest,
+  spec: RequestHandlingSpec<SaveSupportCardResponse>,
+): ThunkAction {
+  return abortableThunk(spec, async () => {
+    return await fetchJson<SaveSupportCardResponse>(apiUrl`support/subscription/card`, {
+      method: 'POST',
+      body: encodeBodyAsParams<SaveSupportCardRequest>(request),
       signal: spec.signal,
     })
   })

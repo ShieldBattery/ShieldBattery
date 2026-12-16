@@ -3669,6 +3669,22 @@
     }
   },
   "support": {
+    "cancel": {
+      "confirm": "Cancel support",
+      "error": "Your monthly support couldn't be canceled. Try again.",
+      "keep": "Keep supporting",
+      "text": "You won't be charged again.",
+      "textPastDue": "Your monthly support ends now, and the payment that didn't go through won't be tried again.",
+      "textWithDate": "You won't be charged again. Your support keeps running until {{date}}, the end of the month you've already paid for.",
+      "title": "Cancel monthly support?"
+    },
+    "changeAmount": {
+      "current": "You pay {{amount}} a month now.",
+      "error": "The amount couldn't be changed. Try again.",
+      "fromDate": "You pay {{amount}} a month from {{date}}.",
+      "fromNextPayment": "You pay {{amount}} a month from your next payment.",
+      "title": "Change monthly amount"
+    },
     "checkout": {
       "monthlyTitle": "Monthly support",
       "oneTimeTitle": "One-time support",
@@ -3726,6 +3742,34 @@
       "sumMonthly": "Each month",
       "sumOneTime": "Total"
     },
+    "renewalFailedNotification": {
+      "retryLabel": "We'll try again on:",
+      "text": "Your {{amount}} monthly support payment didn't go through. Update your card to keep supporting ShieldBattery.",
+      "updateCard": "Update card"
+    },
+    "subscription": {
+      "amount": "Amount",
+      "amountPerMonth": "{{amount}} a month",
+      "cancel": "Cancel monthly support",
+      "card": "Card",
+      "cardEnding": "{{brand}} ending in {{last4}}",
+      "cardExpired": "Expired",
+      "changeAmount": "Change amount",
+      "ending": "Your monthly support won't renew.",
+      "endingOn": "Your monthly support ends on {{date}}. It won't renew.",
+      "months_one": "{{count}} month",
+      "months_other": "{{count}} months",
+      "moreActions": "More actions",
+      "nextPayment": "Next payment",
+      "nextTry": "Next try",
+      "paymentFailed": "Your last payment didn't go through. Update your card to keep supporting.",
+      "paymentFailedRetry": "Your last payment didn't go through. We'll try again on {{date}}, or you can update your card now.",
+      "resume": "Keep monthly support",
+      "resumeError": "Your monthly support couldn't be resumed.",
+      "since": "since {{date}}",
+      "title": "Monthly support",
+      "updateCard": "Update card"
+    },
     "thanks": {
       "monthly": "You're now supporting ShieldBattery with {{amount}} a month. Your next payment is on {{date}}.",
       "oneTime": "Your {{amount}} payment went through.",
@@ -3736,6 +3780,14 @@
     "unavailable": {
       "text": "Support isn't available right now.",
       "tryAgain": "Try again"
+    },
+    "updateCard": {
+      "loadError": "The card form couldn't be loaded. Try again later.",
+      "retryFailed": "Your card was saved, but the payment we tried again with it didn't go through.",
+      "save": "Save card",
+      "saveError": "Your card couldn't be saved. Try again.",
+      "text": "Your monthly support is paid with this card from now on. If a payment failed, we try it again with this card right away.",
+      "title": "Update card"
     },
     "uses": {
       "contentText": "We want to work with artists on sounds, images and video for ShieldBattery.",

@@ -1,6 +1,7 @@
 import { singleton } from 'tsyringe'
 import { NotificationEvent, NotificationServerInitEvent } from '../../../common/notifications'
 import { SbUserId } from '../../../common/users/sb-user-id'
+import { DbClient } from '../db'
 import logger from '../logging/logger'
 import { ClientSocketsManager } from '../websockets/socket-groups'
 import { TypedPublisher } from '../websockets/typed-publisher'
@@ -12,6 +13,7 @@ import {
   clearFriendRequestsFromDeletedAccounts,
   clearMatching,
   markRead,
+  Notification,
   NotificationData,
   retrieveNotifications,
   SearchNotificationData,
@@ -74,9 +76,29 @@ export default class NotificationService {
     data: NotificationData
     createdAt?: Date
   }) {
-    const notification = await addNotification(notificationProps)
+    this.publishAdded(await addNotification(notificationProps))
+  }
 
-    this.publisher.publish(getNotificationsPath(notificationProps.userId), {
+  /**
+   * Saves a new notification for a particular user on `client`, without telling the user's
+   * connected clients about it. When `client` is in a transaction, pass the result to
+   * `publishAdded` once that transaction commits, so clients never see a notification that was
+   * rolled back.
+   */
+  async saveNotification(
+    notificationProps: {
+      userId: SbUserId
+      data: NotificationData
+      createdAt?: Date
+    },
+    client: DbClient,
+  ): Promise<Notification> {
+    return await addNotification(notificationProps, client)
+  }
+
+  /** Tells all of a notification's user's connected clients that it was added. */
+  publishAdded(notification: Notification) {
+    this.publisher.publish(getNotificationsPath(notification.userId), {
       type: 'add',
       notification: {
         id: notification.id,
@@ -99,15 +121,7 @@ export default class NotificationService {
     const notifications = await addNotificationForUsers(notificationProps)
 
     for (const notification of notifications) {
-      this.publisher.publish(getNotificationsPath(notification.userId), {
-        type: 'add',
-        notification: {
-          id: notification.id,
-          read: notification.read,
-          createdAt: Number(notification.createdAt),
-          ...notification.data,
-        },
-      })
+      this.publishAdded(notification)
     }
   }
 

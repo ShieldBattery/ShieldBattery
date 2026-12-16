@@ -16,6 +16,7 @@ import { deleteFile } from '../files'
 import logger from '../logging/logger'
 import { sendMailTemplate } from '../mail/mailer'
 import { SessionTerminator } from '../session/session-terminator'
+import { SupportService } from '../support/support-service'
 import { Clock } from '../time/clock'
 import { deleteTwitchConnection } from '../twitch/twitch-connection-models'
 import {
@@ -279,11 +280,13 @@ export class AccountDeletionService {
     private clock: Clock,
     private sessionTerminator: SessionTerminator,
     private userService: UserService,
+    private supportService: SupportService,
   ) {}
 
   /**
    * Schedules the deletion of a user's account, after checking that `password` is the account's
-   * password, and ends all of the user's sessions. Returns when the account will be deleted.
+   * password, stops the account's monthly support from renewing, and ends all of the user's
+   * sessions. Returns when the account will be deleted.
    */
   async requestDeletion(userId: SbUserId, password: string): Promise<Date> {
     let outcome = 'failed'
@@ -292,6 +295,12 @@ export class AccountDeletionService {
         outcome = 'invalid_password'
         throw new UserApiError(UserErrorCode.InvalidCredentials, 'Incorrect password')
       }
+
+      // Once the deletion is scheduled nobody can log in to cancel the subscription without also
+      // canceling the deletion, so a renewal during the grace period would charge an account its
+      // owner chose to delete. Done before scheduling, and outside the account lock since it calls
+      // Stripe: if it fails nothing is scheduled, and the request can be made again.
+      await this.supportService.stopRenewal(userId)
 
       // Requests for one account are handled one at a time, each from start to finish. If two
       // overlapped they could share one pending deletion, and one of them failing would then take

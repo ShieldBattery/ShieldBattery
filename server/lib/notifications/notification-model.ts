@@ -10,7 +10,7 @@ import {
 } from '../../../common/notifications'
 import { RestrictionKind, RestrictionReason } from '../../../common/users/restrictions'
 import { SbUserId } from '../../../common/users/sb-user-id'
-import db from '../db/index'
+import db, { DbClient } from '../db/index'
 import { sql, sqlConcat, sqlRaw } from '../db/sql'
 import { Dbify } from '../db/types'
 
@@ -39,6 +39,7 @@ export type NotificationData =
   | GameReportActionedNotificationData
   | GamePointsRefundedNotificationData
   | MatchmakingBanNotificationData
+  | SupportRenewalFailedNotificationData
   | LobbyInviteNotificationData
 
 export interface FriendRequestNotificationData extends BaseNotificationData {
@@ -160,6 +161,16 @@ export interface MatchmakingBanNotificationData extends BaseNotificationData {
 
 type MatchmakingBanSearchNotificationData = MakeSearchable<MatchmakingBanNotificationData>
 
+export interface SupportRenewalFailedNotificationData extends BaseNotificationData {
+  type: NotificationType.SupportRenewalFailed
+  amountCents: number
+  /** When Stripe retries the payment, in epoch milliseconds, if it will. */
+  retryAt?: number
+}
+
+type SupportRenewalFailedSearchNotificationData =
+  MakeSearchable<SupportRenewalFailedNotificationData>
+
 export interface LobbyInviteNotificationData extends BaseNotificationData {
   type: NotificationType.LobbyInvite
   from: SbUserId
@@ -187,6 +198,7 @@ export type SearchNotificationData =
   | GameReportActionedSearchNotificationData
   | GamePointsRefundedSearchNotificationData
   | MatchmakingBanSearchNotificationData
+  | SupportRenewalFailedSearchNotificationData
   | LobbyInviteSearchNotificationData
   | Record<string, never>
 
@@ -254,16 +266,19 @@ export async function retrieveNotifications({
  * Creates a new notification with the given data and persists it to the DB. Notifications are
  * created as unread, but visible by default.
  */
-export async function addNotification({
-  userId,
-  data,
-  createdAt = new Date(),
-}: {
-  userId: SbUserId
-  data: NotificationData
-  createdAt?: Date
-}): Promise<Notification> {
-  const { client, done } = await db()
+export async function addNotification(
+  {
+    userId,
+    data,
+    createdAt = new Date(),
+  }: {
+    userId: SbUserId
+    data: NotificationData
+    createdAt?: Date
+  },
+  withClient?: DbClient,
+): Promise<Notification> {
+  const { client, done } = await db(withClient)
   try {
     const result = await client.query<DbNotification>(sql`
       INSERT INTO notifications (user_id, created_at, data)

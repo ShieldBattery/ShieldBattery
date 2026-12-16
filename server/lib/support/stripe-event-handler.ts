@@ -1,9 +1,11 @@
 import Stripe from 'stripe'
+import { NotificationType } from '../../../common/notifications'
 import { SupportPaymentStatus, SupportSubscriptionStatus } from '../../../common/support/support'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import { DbClient } from '../db'
 import transact from '../db/transaction'
 import log from '../logging/logger'
+import NotificationService from '../notifications/notification-service'
 import {
   applySupportPaymentRefund,
   findUserIdForStripeCustomer,
@@ -19,6 +21,7 @@ const HANDLED_EVENT_TYPES: ReadonlySet<Stripe.Event.Type> = new Set<Stripe.Event
   'checkout.session.completed',
   'checkout.session.async_payment_succeeded',
   'invoice.paid',
+  'invoice.payment_failed',
   'customer.subscription.created',
   'customer.subscription.updated',
   'customer.subscription.deleted',
@@ -43,10 +46,18 @@ function toDate(epochSeconds: number): Date {
  * and marked processed, since retrying won't make them resolvable. Database and Stripe API errors
  * are thrown, so the webhook fails and Stripe delivers the event again later.
  */
-export async function handleStripeEvent(stripe: Stripe, event: Stripe.Event): Promise<void> {
+export async function handleStripeEvent(
+  stripe: Stripe,
+  event: Stripe.Event,
+  notificationService: NotificationService,
+): Promise<void> {
   if (!HANDLED_EVENT_TYPES.has(event.type)) {
     return
   }
+
+  // Things to tell users' clients about once the transaction commits. Nothing is told for an event
+  // whose transaction rolls back, since its writes didn't happen.
+  const afterCommit: Array<() => void> = []
 
   // Stripe is called while the transaction is open: the event id's row lock keeps a concurrent
   // delivery of the same event from calling Stripe and writing too, and subscription events need
@@ -65,6 +76,9 @@ export async function handleStripeEvent(stripe: Stripe, event: Stripe.Event): Pr
       case 'invoice.paid':
         await handleInvoicePaid(stripe, event, client)
         break
+      case 'invoice.payment_failed':
+        await handleInvoicePaymentFailed(stripe, event, client, notificationService, afterCommit)
+        break
       case 'customer.subscription.created':
       case 'customer.subscription.updated':
       case 'customer.subscription.deleted':
@@ -78,6 +92,10 @@ export async function handleStripeEvent(stripe: Stripe, event: Stripe.Event): Pr
         break
     }
   })
+
+  for (const fn of afterCommit) {
+    fn()
+  }
 }
 
 async function findUserForCustomer(
@@ -248,6 +266,50 @@ async function handleInvoicePaid(stripe: Stripe, event: Stripe.InvoicePaidEvent,
   )
 }
 
+async function handleInvoicePaymentFailed(
+  stripe: Stripe,
+  event: Stripe.InvoicePaymentFailedEvent,
+  client: DbClient,
+  notificationService: NotificationService,
+  afterCommit: Array<() => void>,
+) {
+  const invoice = event.data.object
+  const subscriptionId = idOf(invoice.parent?.subscription_details?.subscription)
+  if (!subscriptionId) {
+    return
+  }
+
+  // Each failed attempt moves the subscription's next retry
+  await syncSubscription(stripe, subscriptionId, client)
+
+  // A failed first payment happens while the user is in checkout, which tells them itself. A
+  // renewal is retried several times, and only its first failure is worth telling the user about.
+  if (invoice.billing_reason !== 'subscription_cycle' || invoice.attempt_count !== 1) {
+    return
+  }
+  const userId = await findUserForCustomer(
+    invoice.customer,
+    { eventId: event.id, objectId: invoice.id },
+    client,
+  )
+  if (userId === undefined) {
+    return
+  }
+
+  const notification = await notificationService.saveNotification(
+    {
+      userId,
+      data: {
+        type: NotificationType.SupportRenewalFailed,
+        amountCents: invoice.amount_due,
+        retryAt: invoice.next_payment_attempt ? invoice.next_payment_attempt * 1000 : undefined,
+      },
+    },
+    client,
+  )
+  afterCommit.push(() => notificationService.publishAdded(notification))
+}
+
 /**
  * Stores a subscription's current state as read from Stripe.
  *
@@ -256,11 +318,13 @@ async function handleInvoicePaid(stripe: Stripe, event: Stripe.InvoicePaidEvent,
  * state, and reading and storing under a per-subscription lock makes the last writer also the
  * last reader, so an older read can never overwrite a newer one.
  */
-async function syncSubscription(stripe: Stripe, subscriptionId: string, client: DbClient) {
+export async function syncSubscription(stripe: Stripe, subscriptionId: string, client: DbClient) {
   await lockSupportSubscription(subscriptionId, client)
   let subscription: Stripe.Subscription
   try {
-    subscription = await stripe.subscriptions.retrieve(subscriptionId)
+    subscription = await stripe.subscriptions.retrieve(subscriptionId, {
+      expand: ['default_payment_method', 'latest_invoice'],
+    })
   } catch (err) {
     if (err instanceof Stripe.errors.StripeError && err.statusCode === 404) {
       log.warn({ subscriptionId }, 'ignoring event for a subscription Stripe no longer has')
@@ -287,6 +351,23 @@ async function syncSubscription(stripe: Stripe, subscriptionId: string, client: 
     ? Math.max(...items.map(item => item.current_period_end))
     : undefined
 
+  const paymentMethod = subscription.default_payment_method
+  const card =
+    paymentMethod && typeof paymentMethod !== 'string' && paymentMethod.type === 'card'
+      ? paymentMethod.card
+      : undefined
+
+  // An open invoice that has been attempted is a failed payment that Stripe may still retry
+  const latestInvoice = subscription.latest_invoice
+  const retryAt =
+    latestInvoice &&
+    typeof latestInvoice !== 'string' &&
+    latestInvoice.status === 'open' &&
+    latestInvoice.attempt_count > 0 &&
+    latestInvoice.next_payment_attempt
+      ? toDate(latestInvoice.next_payment_attempt)
+      : undefined
+
   await upsertSupportSubscription(
     {
       stripeSubscriptionId: subscription.id,
@@ -299,6 +380,11 @@ async function syncSubscription(stripe: Stripe, subscriptionId: string, client: 
       canceledAt: subscription.canceled_at ? toDate(subscription.canceled_at) : undefined,
       endedAt: subscription.ended_at ? toDate(subscription.ended_at) : undefined,
       createdAt: toDate(subscription.created),
+      cardBrand: card?.brand,
+      cardLast4: card?.last4,
+      cardExpMonth: card?.exp_month,
+      cardExpYear: card?.exp_year,
+      retryAt,
     },
     client,
   )
