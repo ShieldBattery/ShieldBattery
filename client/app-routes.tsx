@@ -87,6 +87,9 @@ const ReplaysRoot = React.lazy(async () => ({
 const ProfileRouteComponent = React.lazy(async () => ({
   default: (await import('./users/route')).ProfileRouteComponent,
 }))
+const SupportPage = React.lazy(async () => ({
+  default: (await import('./support/support-page')).SupportPage,
+}))
 const WhisperRouteComponent = React.lazy(async () => ({
   default: (await import('./whispers/route')).WhisperRouteComponent,
 }))
@@ -137,6 +140,7 @@ export function AppRoutes({
       <Route path='/replays/*?' component={ReplaysRoot} />
       <Route path={RULES_PATH} component={RulesPage} />
       <Route path='/static-news/:id' component={StaticNewsRedirect} />
+      <Route path='/support' component={SupportPage} />
       <Route path='/users/*?' component={ProfileRouteComponent} />
       <Route path='/whispers/*?' component={WhisperRouteComponent} />
       <Route component={Home} />

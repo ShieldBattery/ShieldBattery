@@ -88,6 +88,12 @@ const ROUTES: ReadonlyArray<RouteDefinition> = [
   ),
   staticRoute('/news', 'ShieldBattery News', 'The latest news and updates from ShieldBattery.'),
   staticRoute(
+    '/support',
+    'Support ShieldBattery',
+    'ShieldBattery is built by a team of volunteers who want Brood War to be played for years to ' +
+      'come. Your support pays for our servers and helps us keep making ShieldBattery better.',
+  ),
+  staticRoute(
     '/live',
     'ShieldBattery Live Streams',
     'Watch ShieldBattery players streaming StarCraft: Brood War live right now.',
