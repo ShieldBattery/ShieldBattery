@@ -122,4 +122,10 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
   **Supporter (the badge and every mention of it)→赞助者** (爱发电-style backer word; 支持者 reads as a
   fan with no paying implied; tooltip “ShieldBattery 赞助者”). badge→徽章 (in-file), card→**银行卡**
   (Stripe’s word; “{{brand}}（尾号 {{last4}}）”), charge→扣款, receipt→收据, renew→续订.
+- **Funding goals (`admin.fundingGoals.*`, and the Support page's goal card):** funding goal→**赞助目标**
+  (reuses 赞助; never 筹款/募捐, which read as charity); "goal" alone→**目标** (新建目标, 结束目标);
+  Monthly goal→**每月目标**; the dated kind→**阶段性**; statuses 进行中 / **即将开始** (not the news
+  chip 已定时, which is about publishing) / 已结束. contributions (payments counted toward a
+  goal)→**笔赞助** (“{{count}} 笔赞助”). raised→**已筹得** (the 众筹 verb), target→**目标金额**, the
+  Support page→**赞助页面**. A date placeholder ending in 日 takes 起 with no space (“{{date}}起”).
 - **Battle.net launch (`settings.game.starcraft.*BattleNet*`):** PC bang→**网吧**, the Battle.net app→**Battle.net 客户端** (the settings pages keep Battle.net in Latin script; 客户端 is what players call the launcher, as in the landing FAQ's 战网客户端).

@@ -8,6 +8,75 @@
     }
   },
   "admin": {
+    "fundingGoals": {
+      "delete": {
+        "body": "该目标尚未开始，还没有人看到过。此操作无法撤销。",
+        "title": "要删除“{{title}}”吗？"
+      },
+      "end": {
+        "confirm": "结束目标",
+        "datedBody_other": "目标将立即结束，不会退款。赞助页面会在 {{count}} 天内继续显示最终总额。",
+        "done": "目标已结束",
+        "monthlyBody": "目标将立即结束，并从赞助页面移除。不会退款，每月赞助也会照常续订。",
+        "title": "要结束“{{title}}”吗？"
+      },
+      "error": {
+        "alreadyStarted": "该目标已开始，无法更改开始时间。",
+        "ended": "该目标已结束，无法更改。",
+        "generic": "出了点问题，请重试。",
+        "invalidEndTime": "结束时间必须在将来，并且晚于开始时间。",
+        "notFound": "该目标已不存在。",
+        "overlap": "该时间段内已有同类目标在进行。请先结束它，或选择其他时间。"
+      },
+      "form": {
+        "description": "描述",
+        "descriptionTooLong_other": "最多 {{count}} 个字符",
+        "editTitle": "编辑目标",
+        "endInvalid": "请选择晚于开始时间的将来时间",
+        "ends": "结束时间（可选）",
+        "kind": "类型",
+        "kindDated": "阶段性：进行期间的单次赞助计入",
+        "kindMonthly": "每月：每月赞助的月度总额",
+        "newTitle": "新建目标",
+        "schedule": "定时开始",
+        "start": "启动目标",
+        "startLocked": "目标开始后无法更改。",
+        "startRequired": "请选择开始时间",
+        "starts": "开始时间",
+        "targetDated": "目标金额（可选）",
+        "targetDatedHelper": "留空则只显示已筹得的金额。",
+        "targetInvalid": "请输入美元金额",
+        "targetMonthly": "每月目标金额",
+        "targetMonthlyHelper": "统计当前已付清的每月赞助。",
+        "targetRequired": "请输入每月金额",
+        "title": "标题",
+        "titleRequired": "请输入标题",
+        "titleTooLong_other": "最多 {{count}} 个字符"
+      },
+      "list": {
+        "actions": "目标操作",
+        "edit": "编辑",
+        "empty": "还没有赞助目标。",
+        "end": "结束目标",
+        "from": "{{date}}起",
+        "goal": "目标",
+        "raised": "已筹得",
+        "raisedOf": "{{raised}} / {{target}}",
+        "raisedOfMonthly": "每月 {{raised}} / {{target}}",
+        "runs": "时间",
+        "since": "{{date}}起",
+        "status": "状态"
+      },
+      "loadError": "无法加载赞助目标，请重试。",
+      "new": "新建目标",
+      "note": "一个阶段性目标和每月目标可以同时进行。付款、退款和争议请在 Stripe 后台处理。",
+      "status": {
+        "ended": "已结束",
+        "running": "进行中",
+        "scheduled": "即将开始"
+      },
+      "title": "赞助目标"
+    },
     "news": {
       "action": {
         "delete": "删除",

@@ -8,6 +8,81 @@
     }
   },
   "admin": {
+    "fundingGoals": {
+      "delete": {
+        "body": "La meta aún no ha empezado, así que nadie la ha visto. Esto no se puede deshacer.",
+        "title": "¿Eliminar “{{title}}”?"
+      },
+      "end": {
+        "confirm": "Finalizar meta",
+        "datedBody_one": "La meta termina ahora y no se reembolsa nada. La página de Apoyo muestra su total final durante {{count}} día.",
+        "datedBody_many": "La meta termina ahora y no se reembolsa nada. La página de Apoyo muestra su total final durante {{count}} de días.",
+        "datedBody_other": "La meta termina ahora y no se reembolsa nada. La página de Apoyo muestra su total final durante {{count}} días.",
+        "done": "Meta finalizada",
+        "monthlyBody": "La meta termina ahora y sale de la página de Apoyo. No se reembolsa nada, y el apoyo mensual se sigue renovando.",
+        "title": "¿Finalizar “{{title}}”?"
+      },
+      "error": {
+        "alreadyStarted": "Esta meta ya empezó, así que su inicio no se puede cambiar.",
+        "ended": "Esta meta ya terminó y no se puede cambiar.",
+        "generic": "Algo salió mal. Inténtalo de nuevo.",
+        "invalidEndTime": "El fin tiene que ser en el futuro y después del inicio.",
+        "notFound": "Esta meta ya no existe.",
+        "overlap": "Otra meta de este tipo está activa en ese periodo. Finalízala primero o elige otras fechas."
+      },
+      "form": {
+        "description": "Descripción",
+        "descriptionTooLong_one": "Usa como máximo {{count}} carácter",
+        "descriptionTooLong_many": "Usa como máximo {{count}} de caracteres",
+        "descriptionTooLong_other": "Usa como máximo {{count}} caracteres",
+        "editTitle": "Editar meta",
+        "endInvalid": "Elige un fin en el futuro, después del inicio",
+        "ends": "Fin (opcional)",
+        "kind": "Tipo",
+        "kindDated": "Por periodo: se recauda con pagos únicos mientras está activa",
+        "kindMonthly": "Mensual: lo que suma el apoyo mensual cada mes",
+        "newTitle": "Nueva meta",
+        "schedule": "Programar meta",
+        "start": "Iniciar meta",
+        "startLocked": "No se puede cambiar una vez que la meta empieza.",
+        "startRequired": "Elige un inicio",
+        "starts": "Inicio",
+        "targetDated": "Monto objetivo (opcional)",
+        "targetDatedHelper": "Déjalo vacío para mostrar solo lo recaudado.",
+        "targetInvalid": "Introduce un monto en dólares",
+        "targetMonthly": "Monto objetivo al mes",
+        "targetMonthlyHelper": "Cuenta el apoyo mensual que está al día ahora mismo.",
+        "targetRequired": "Introduce un monto al mes",
+        "title": "Título",
+        "titleRequired": "Introduce un título",
+        "titleTooLong_one": "Usa como máximo {{count}} carácter",
+        "titleTooLong_many": "Usa como máximo {{count}} de caracteres",
+        "titleTooLong_other": "Usa como máximo {{count}} caracteres"
+      },
+      "list": {
+        "actions": "Acciones de la meta",
+        "edit": "Editar",
+        "empty": "Aún no hay metas de financiación.",
+        "end": "Finalizar meta",
+        "from": "A partir del {{date}}",
+        "goal": "Meta",
+        "raised": "Recaudado",
+        "raisedOf": "{{raised}} de {{target}}",
+        "raisedOfMonthly": "{{raised}} de {{target}} al mes",
+        "runs": "Periodo",
+        "since": "Desde el {{date}}",
+        "status": "Estado"
+      },
+      "loadError": "No se pudieron cargar las metas de financiación. Inténtalo de nuevo.",
+      "new": "Nueva meta",
+      "note": "Una meta por periodo y la meta mensual pueden estar activas a la vez. Los pagos, reembolsos y disputas se gestionan en el panel de Stripe.",
+      "status": {
+        "ended": "Finalizada",
+        "running": "Activa",
+        "scheduled": "Programada"
+      },
+      "title": "Metas de financiación"
+    },
     "news": {
       "action": {
         "delete": "Eliminar",
