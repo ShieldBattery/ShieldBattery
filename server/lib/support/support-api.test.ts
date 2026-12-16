@@ -50,7 +50,7 @@ const fakeStripe = {
   subscriptions: { list: vi.fn(), retrieve: vi.fn(), update: vi.fn(), cancel: vi.fn() },
   products: { retrieve: vi.fn(), create: vi.fn() },
   setupIntents: { create: vi.fn(), retrieve: vi.fn() },
-  invoices: { pay: vi.fn(), voidInvoice: vi.fn() },
+  invoices: { pay: vi.fn(), retrieve: vi.fn(), voidInvoice: vi.fn() },
 }
 const fakeWebhookStripe = { webhook: 'stripe' }
 
@@ -655,8 +655,63 @@ describe('POST /subscription/card', () => {
     expect(response.statusCode).toBe(200)
     expect(fakeStripe.invoices.pay).toHaveBeenCalledExactlyOnceWith('in_1', {
       payment_method: 'pm_new',
+      off_session: false,
     })
     expect(JSON.parse(response.body)).toMatchObject({ retryFailed: false })
+    expect(JSON.parse(response.body).paymentActionClientSecret).toBeUndefined()
+  })
+
+  test('hands back the payment to authenticate when the bank asks for it', async () => {
+    fakeStripe.subscriptions.update.mockResolvedValue({
+      id: 'sub_1',
+      latest_invoice: { id: 'in_1', status: 'open' },
+    })
+    fakeStripe.invoices.pay.mockRejectedValue(
+      new Stripe.errors.StripeInvalidRequestError({
+        message: 'This payment requires additional user action before it can be completed.',
+        type: 'invalid_request_error',
+        code: 'invoice_payment_intent_requires_action',
+        statusCode: 402,
+      } as any),
+    )
+    fakeStripe.invoices.retrieve.mockResolvedValue({
+      id: 'in_1',
+      confirmation_secret: { client_secret: 'pi_secret', type: 'payment_intent' },
+    })
+
+    const response = await post('/subscription/card', { setupIntentId: 'seti_1' })
+
+    expect(response.statusCode).toBe(200)
+    expect(fakeStripe.invoices.retrieve).toHaveBeenCalledExactlyOnceWith('in_1', {
+      expand: ['confirmation_secret'],
+    })
+    expect(JSON.parse(response.body)).toMatchObject({
+      retryFailed: false,
+      paymentActionClientSecret: 'pi_secret',
+    })
+    expect(syncSubscription).toHaveBeenCalledOnce()
+  })
+
+  test('reports a failed retry when the payment to authenticate has no client secret', async () => {
+    fakeStripe.subscriptions.update.mockResolvedValue({
+      id: 'sub_1',
+      latest_invoice: { id: 'in_1', status: 'open' },
+    })
+    fakeStripe.invoices.pay.mockRejectedValue(
+      new Stripe.errors.StripeInvalidRequestError({
+        message: 'This payment requires additional user action before it can be completed.',
+        type: 'invalid_request_error',
+        code: 'invoice_payment_intent_requires_action',
+        statusCode: 402,
+      } as any),
+    )
+    fakeStripe.invoices.retrieve.mockResolvedValue({ id: 'in_1', confirmation_secret: null })
+
+    const response = await post('/subscription/card', { setupIntentId: 'seti_1' })
+
+    expect(response.statusCode).toBe(200)
+    expect(JSON.parse(response.body)).toMatchObject({ retryFailed: true })
+    expect(JSON.parse(response.body).paymentActionClientSecret).toBeUndefined()
   })
 
   test('saves the card and says so when paying the failed renewal is declined', async () => {
@@ -737,6 +792,70 @@ describe('POST /subscription/card', () => {
 
     expect(response.statusCode).toBe(409)
     expect(fakeStripe.setupIntents.retrieve).not.toHaveBeenCalled()
+  })
+})
+
+describe('SupportService.stopRenewal', () => {
+  test('sets a renewing subscription to end with the month already paid for', async () => {
+    asMockedFunction(findLiveSupportSubscription).mockResolvedValue(liveSubscription())
+    fakeStripe.subscriptions.update.mockResolvedValue({ id: 'sub_1' })
+    const service = new SupportService(stripeClient as StripeClient)
+
+    await service.stopRenewal(USER_ID)
+
+    expect(fakeStripe.subscriptions.update).toHaveBeenCalledExactlyOnceWith('sub_1', {
+      cancel_at_period_end: true,
+    })
+    expect(syncSubscription).toHaveBeenCalledExactlyOnceWith(fakeWebhookStripe, 'sub_1', DB_CLIENT)
+  })
+
+  test('ends a past-due subscription now', async () => {
+    asMockedFunction(findLiveSupportSubscription).mockResolvedValue(
+      liveSubscription({ stripeStatus: 'past_due' }),
+    )
+    fakeStripe.subscriptions.cancel.mockResolvedValue({
+      id: 'sub_1',
+      status: 'canceled',
+      latest_invoice: { id: 'in_failed', status: 'open' },
+    })
+    const service = new SupportService(stripeClient as StripeClient)
+
+    await service.stopRenewal(USER_ID)
+
+    expect(fakeStripe.subscriptions.cancel).toHaveBeenCalledOnce()
+    expect(fakeStripe.invoices.voidInvoice).toHaveBeenCalledExactlyOnceWith('in_failed')
+  })
+
+  test.each([
+    ['no subscription', undefined],
+    ['a subscription that already ends', liveSubscription({ cancelAtPeriodEnd: true })],
+  ])('does nothing for a user with %s', async (_, subscription) => {
+    asMockedFunction(findLiveSupportSubscription).mockResolvedValue(subscription)
+    const service = new SupportService(stripeClient as StripeClient)
+
+    await service.stopRenewal(USER_ID)
+
+    expect(fakeStripe.subscriptions.update).not.toHaveBeenCalled()
+    expect(fakeStripe.subscriptions.cancel).not.toHaveBeenCalled()
+  })
+
+  test('does nothing when Stripe is not configured', async () => {
+    stripeClient.config = undefined
+    const service = new SupportService(stripeClient as StripeClient)
+
+    await service.stopRenewal(USER_ID)
+
+    expect(findLiveSupportSubscription).not.toHaveBeenCalled()
+  })
+
+  test('fails when Stripe cannot be reached', async () => {
+    asMockedFunction(findLiveSupportSubscription).mockResolvedValue(liveSubscription())
+    fakeStripe.subscriptions.update.mockRejectedValue(
+      new Stripe.errors.StripeConnectionError({ message: 'socket hang up' } as any),
+    )
+    const service = new SupportService(stripeClient as StripeClient)
+
+    await expect(service.stopRenewal(USER_ID)).rejects.toThrow('socket hang up')
   })
 })
 

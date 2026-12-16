@@ -80,10 +80,14 @@ function isStripeNotFound(err: unknown): boolean {
 
 /** Whether paying an invoice failed because of the card, rather than the request or Stripe. */
 function isCardPaymentFailure(err: unknown): boolean {
+  return err instanceof Stripe.errors.StripeCardError
+}
+
+/** Whether paying an invoice is waiting on the user to authenticate it, e.g. with 3D Secure. */
+function isPaymentActionRequired(err: unknown): boolean {
   return (
-    err instanceof Stripe.errors.StripeCardError ||
-    (err instanceof Stripe.errors.StripeError &&
-      err.code === 'invoice_payment_intent_requires_action')
+    err instanceof Stripe.errors.StripeError &&
+    err.code === 'invoice_payment_intent_requires_action'
   )
 }
 
@@ -254,20 +258,26 @@ export class SupportService {
   ): Promise<GetSupportStatusResponse> {
     const config = this.requireConfig()
     const live = await this.requireLiveSubscription(userId)
-
-    if (cancelAtPeriodEnd && live.stripeStatus === 'past_due') {
-      // The month whose payment failed was never paid for, and Stripe would keep retrying that
-      // payment until the period ends. Canceling has to mean no more charges, so the subscription
-      // ends now and the failed payment is called off.
-      await this.endPastDueSubscription(config, live.stripeSubscriptionId)
-    } else {
-      await config.stripe.subscriptions.update(live.stripeSubscriptionId, {
-        cancel_at_period_end: cancelAtPeriodEnd,
-      })
-    }
-
-    await this.syncAfterChange(config, live.stripeSubscriptionId)
+    await this.applyCancelAtPeriodEnd(config, live, cancelAtPeriodEnd)
     return await this.getStatus(userId)
+  }
+
+  /**
+   * Cancels the user's monthly subscription the way `setCancelAtPeriodEnd` does, if there's one
+   * that would still charge them. Does nothing when Stripe isn't configured. For an account whose
+   * deletion is being scheduled: its owner can't log in to cancel anything until the deletion is
+   * either canceled or done, and a renewal could fall in between.
+   */
+  async stopRenewal(userId: SbUserId): Promise<void> {
+    const config = this.stripeClient.config
+    if (!config) {
+      return
+    }
+    const live = await findLiveSupportSubscription(userId)
+    if (!live || live.cancelAtPeriodEnd) {
+      return
+    }
+    await this.applyCancelAtPeriodEnd(config, live, true)
   }
 
   /** Starts collecting a new card for the user's monthly subscription. */
@@ -335,24 +345,36 @@ export class SupportService {
     ])
 
     let retryFailed = false
+    let paymentActionClientSecret: string | undefined
     const latestInvoice = subscription.latest_invoice
     if (latestInvoice && typeof latestInvoice !== 'string' && latestInvoice.status === 'open') {
       try {
-        await config.stripe.invoices.pay(latestInvoice.id, { payment_method: paymentMethodId })
+        // On-session: the user is in the dialog and can authenticate the payment if their bank
+        // asks for it, which an off-session retry (all Stripe's own retries are) can never satisfy
+        await config.stripe.invoices.pay(latestInvoice.id, {
+          payment_method: paymentMethodId,
+          off_session: false,
+        })
       } catch (err) {
-        if (!isCardPaymentFailure(err)) {
+        if (isPaymentActionRequired(err)) {
+          paymentActionClientSecret = await this.findInvoiceClientSecret(config, latestInvoice.id)
+          retryFailed = !paymentActionClientSecret
+        } else if (isCardPaymentFailure(err)) {
+          retryFailed = true
+        } else {
           throw err
         }
-        log.info(
-          { err, userId, invoiceId: latestInvoice.id },
-          'support invoice payment with a new card failed',
-        )
-        retryFailed = true
+        if (retryFailed) {
+          log.info(
+            { err, userId, invoiceId: latestInvoice.id },
+            'support invoice payment with a new card failed',
+          )
+        }
       }
     }
 
     await this.syncAfterChange(config, live.stripeSubscriptionId)
-    return { status: await this.getStatus(userId), retryFailed }
+    return { status: await this.getStatus(userId), retryFailed, paymentActionClientSecret }
   }
 
   /**
@@ -375,6 +397,36 @@ export class SupportService {
       throw err
     }
     await transact(client => syncSubscription(config.webhookStripe, subscriptionId, client))
+  }
+
+  private async applyCancelAtPeriodEnd(
+    config: StripeSupportConfig,
+    live: LiveSupportSubscription,
+    cancelAtPeriodEnd: boolean,
+  ) {
+    if (cancelAtPeriodEnd && live.stripeStatus === 'past_due') {
+      // The month whose payment failed was never paid for, and Stripe would keep retrying that
+      // payment until the period ends. Canceling has to mean no more charges, so the subscription
+      // ends now and the failed payment is called off.
+      await this.endPastDueSubscription(config, live.stripeSubscriptionId)
+    } else {
+      await config.stripe.subscriptions.update(live.stripeSubscriptionId, {
+        cancel_at_period_end: cancelAtPeriodEnd,
+      })
+    }
+
+    await this.syncAfterChange(config, live.stripeSubscriptionId)
+  }
+
+  /** Returns the client secret Stripe.js needs to finish paying an invoice, if it has one. */
+  private async findInvoiceClientSecret(
+    config: StripeSupportConfig,
+    invoiceId: string,
+  ): Promise<string | undefined> {
+    const invoice = await config.stripe.invoices.retrieve(invoiceId, {
+      expand: ['confirmation_secret'],
+    })
+    return invoice.confirmation_secret?.client_secret
   }
 
   private async endPastDueSubscription(config: StripeSupportConfig, subscriptionId: string) {

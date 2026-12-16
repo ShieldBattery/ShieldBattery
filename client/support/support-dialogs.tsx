@@ -180,6 +180,12 @@ export function ChangeSupportAmountDialog({
   )
 }
 
+interface StripeCardActions {
+  confirmSetup: () => Promise<{ setupIntent?: SetupIntent; errorMessage?: string }>
+  /** Runs the authentication a payment is waiting on. Resolves to whether it succeeded. */
+  authenticatePayment: (clientSecret: string) => Promise<boolean>
+}
+
 export interface UpdateSupportCardDialogProps extends CommonDialogProps {
   onStatusChanged: (status: GetSupportStatusResponse) => void
   /**
@@ -198,8 +204,7 @@ export function UpdateSupportCardDialog({
   const dispatch = useAppDispatch()
   const snackbarController = useSnackbarController()
   const mountRef = useRef<HTMLDivElement>(null)
-  const [confirmSetup, setConfirmSetup] =
-    useState<() => Promise<{ setupIntent?: SetupIntent; errorMessage?: string }>>()
+  const [stripeActions, setStripeActions] = useState<StripeCardActions>()
   const [elementReady, setElementReady] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -247,11 +252,17 @@ export function UpdateSupportCardDialog({
       })
       paymentElement.mount(mountElem)
 
-      setConfirmSetup(() => async () => {
-        const result = await stripe.confirmSetup({ elements, redirect: 'if_required' })
-        return result.error
-          ? { errorMessage: result.error.message }
-          : { setupIntent: result.setupIntent }
+      setStripeActions({
+        confirmSetup: async () => {
+          const result = await stripe.confirmSetup({ elements, redirect: 'if_required' })
+          return result.error
+            ? { errorMessage: result.error.message }
+            : { setupIntent: result.setupIntent }
+        },
+        authenticatePayment: async clientSecret => {
+          const result = await stripe.handleNextAction({ clientSecret })
+          return !result.error
+        },
       })
     }
 
@@ -276,14 +287,68 @@ export function UpdateSupportCardDialog({
     }
   }, [dispatch, preview])
 
+  const finish = (status: GetSupportStatusResponse, retryFailed: boolean) => {
+    onStatusChanged(status)
+    dispatch(closeDialog(DialogType.SupportUpdateCard))
+    if (retryFailed) {
+      snackbarController.showSnackbar(
+        t(
+          'support.updateCard.retryFailed',
+          "Your card was saved, but the payment we tried again with it didn't go through.",
+        ),
+      )
+    }
+  }
+
+  const failSave = (err: unknown) => {
+    logger.error(`Error saving a support card: ${getErrorStack(err)}`)
+    setErrorMessage(t('support.updateCard.saveError', "Your card couldn't be saved. Try again."))
+    setSaving(false)
+  }
+
+  const saveCard = (setupIntentId: string, afterPaymentAction: boolean) => {
+    dispatch(
+      saveSupportCard(
+        { setupIntentId },
+        {
+          onSuccess: ({ status, retryFailed, paymentActionClientSecret }) => {
+            // The card is saved now, so an authentication that fails or can't run only means the
+            // payment didn't go through
+            if (!paymentActionClientSecret || afterPaymentAction || !stripeActions) {
+              finish(status, retryFailed || !!paymentActionClientSecret)
+              return
+            }
+
+            stripeActions.authenticatePayment(paymentActionClientSecret).then(
+              authenticated => {
+                if (authenticated) {
+                  // Saving the same card again finds the payment done and returns the new status
+                  saveCard(setupIntentId, true)
+                } else {
+                  finish(status, true)
+                }
+              },
+              err => {
+                logger.error(`Error authenticating a support payment: ${getErrorStack(err)}`)
+                finish(status, true)
+              },
+            )
+          },
+          onError: failSave,
+        },
+      ),
+    )
+  }
+
   const onSave = () => {
-    if (!confirmSetup || saving) {
+    if (!stripeActions || saving) {
       return
     }
 
     setSaving(true)
     setErrorMessage(undefined)
-    confirmSetup()
+    stripeActions
+      .confirmSetup()
       .then(({ setupIntent, errorMessage }) => {
         if (!setupIntent) {
           setErrorMessage(errorMessage)
@@ -291,40 +356,9 @@ export function UpdateSupportCardDialog({
           return
         }
 
-        dispatch(
-          saveSupportCard(
-            { setupIntentId: setupIntent.id },
-            {
-              onSuccess: ({ status, retryFailed }) => {
-                onStatusChanged(status)
-                dispatch(closeDialog(DialogType.SupportUpdateCard))
-                if (retryFailed) {
-                  snackbarController.showSnackbar(
-                    t(
-                      'support.updateCard.retryFailed',
-                      "Your card was saved, but the payment we tried again with it didn't go through.",
-                    ),
-                  )
-                }
-              },
-              onError: err => {
-                logger.error(`Error saving a support card: ${getErrorStack(err)}`)
-                setErrorMessage(
-                  t('support.updateCard.saveError', "Your card couldn't be saved. Try again."),
-                )
-                setSaving(false)
-              },
-            },
-          ),
-        )
+        saveCard(setupIntent.id, false)
       })
-      .catch(err => {
-        logger.error(`Error confirming a support card: ${getErrorStack(err)}`)
-        setErrorMessage(
-          t('support.updateCard.saveError', "Your card couldn't be saved. Try again."),
-        )
-        setSaving(false)
-      })
+      .catch(failSave)
   }
 
   const buttons = [
@@ -337,7 +371,7 @@ export function UpdateSupportCardDialog({
     <FilledButton
       key='save'
       label={t('support.updateCard.save', 'Save card')}
-      disabled={!preview && (!confirmSetup || !elementReady || saving || loadFailed)}
+      disabled={!preview && (!stripeActions || !elementReady || saving || loadFailed)}
       onClick={onSave}
     />,
   ]

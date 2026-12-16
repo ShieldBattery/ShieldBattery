@@ -163,6 +163,12 @@ export interface SaveSupportCardResponse {
    * again. The card is saved either way.
    */
   retryFailed: boolean
+  /**
+   * Set when that retry is waiting on the user to authenticate it (e.g. with 3D Secure): the
+   * client secret for Stripe.js `handleNextAction`. Once that succeeds, saving the same card again
+   * returns the updated status.
+   */
+  paymentActionClientSecret?: string
 }
 
 export enum SupportErrorCode {
