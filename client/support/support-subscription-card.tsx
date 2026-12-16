@@ -20,6 +20,7 @@ import { Tooltip } from '../material/tooltip'
 import { useAppDispatch } from '../redux-hooks'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import { bodyMedium, displaySmall, titleSmall } from '../styles/typography'
+import { SupporterBadge } from '../users/supporter-badge'
 import { resumeSupport } from './action-creators'
 import { formatUsd } from './support-amounts'
 import { SupportCardRoot } from './support-card-parts'
@@ -33,9 +34,16 @@ const Header = styled.div`
   gap: 8px;
 `
 
+const TitleGroup = styled.div`
+  flex-grow: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+`
+
 const Title = styled.div`
   ${titleSmall};
-  flex-grow: 1;
   color: var(--theme-on-surface);
 `
 
@@ -62,6 +70,12 @@ const Notice = styled.div<{ $error?: boolean }>`
     flex-shrink: 0;
     color: ${props => (props.$error ? 'var(--theme-error)' : 'var(--theme-on-surface-variant)')};
   }
+`
+
+const NoticeText = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 `
 
 const Stat = styled.div<{ $faded?: boolean }>`
@@ -139,6 +153,11 @@ export function isCardExpired(card: SupportCardJson, nowMs: number): boolean {
 
 export interface SupportSubscriptionCardProps {
   subscription: SupportSubscriptionJson
+  /**
+   * When the user's Supporter badge runs out, in epoch milliseconds, if they have it. A
+   * subscription whose payment failed doesn't give the badge, but a recent one-time payment may.
+   */
+  supporterUntil?: number
   /** Called with the user's support status after it was changed from this card. */
   onStatusChanged: (status: GetSupportStatusResponse) => void
   className?: string
@@ -150,6 +169,7 @@ export interface SupportSubscriptionCardProps {
  */
 export function SupportSubscriptionCard({
   subscription,
+  supporterUntil,
   onStatusChanged,
   className,
 }: SupportSubscriptionCardProps) {
@@ -171,6 +191,7 @@ export function SupportSubscriptionCard({
     subscription.currentPeriodEnd !== undefined
       ? dateFormat.format(subscription.currentPeriodEnd)
       : undefined
+  const badgeEnd = supporterUntil !== undefined ? dateFormat.format(supporterUntil) : undefined
 
   const onChangeAmount = () => {
     dispatch(
@@ -218,17 +239,37 @@ export function SupportSubscriptionCard({
 
   let notice: React.ReactNode
   if (ending) {
+    let endingText: string
+    // Shown on a line of its own, when it isn't already part of `endingText`
+    let badgeText: string | undefined
+    if (periodEnd && badgeEnd === periodEnd) {
+      endingText = t('support.subscription.endingOnWithBadge', {
+        defaultValue:
+          "Your monthly support ends on {{date}}. It won't renew, and your Supporter badge stays until then.",
+        date: periodEnd,
+      })
+    } else {
+      endingText = periodEnd
+        ? t('support.subscription.endingOn', {
+            defaultValue: "Your monthly support ends on {{date}}. It won't renew.",
+            date: periodEnd,
+          })
+        : t('support.subscription.ending', "Your monthly support won't renew.")
+      badgeText =
+        badgeEnd !== undefined
+          ? t('support.subscription.badgeUntil', {
+              defaultValue: 'Your Supporter badge stays until {{date}}.',
+              date: badgeEnd,
+            })
+          : undefined
+    }
     notice = (
       <Notice>
         <MaterialIcon icon='event' size={20} />
-        <span>
-          {periodEnd
-            ? t('support.subscription.endingOn', {
-                defaultValue: "Your monthly support ends on {{date}}. It won't renew.",
-                date: periodEnd,
-              })
-            : t('support.subscription.ending', "Your monthly support won't renew.")}
-        </span>
+        <NoticeText>
+          <div>{endingText}</div>
+          {badgeText ? <div>{badgeText}</div> : null}
+        </NoticeText>
       </Notice>
     )
   } else if (paymentFailed) {
@@ -291,7 +332,10 @@ export function SupportSubscriptionCard({
   return (
     <SupportCardRoot className={className}>
       <Header>
-        <Title>{t('support.subscription.title', 'Monthly support')}</Title>
+        <TitleGroup>
+          <Title>{t('support.subscription.title', 'Monthly support')}</Title>
+          {supporterUntil !== undefined ? <SupporterBadge /> : null}
+        </TitleGroup>
         {!ending ? (
           <Tooltip
             text={t('support.subscription.moreActions', 'More actions')}

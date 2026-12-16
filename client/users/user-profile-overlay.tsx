@@ -50,6 +50,7 @@ import {
 import { AvailabilityDot } from './availability'
 import { ExpandableRankDisplays } from './expandable-rank-displays'
 import { StaffBadge } from './staff-badge'
+import { SupporterBadge } from './supporter-badge'
 
 const joinDateFormat = dateTimeFormat({
   month: 'long',
@@ -203,8 +204,17 @@ const LoadingUsername = styled.div`
   border-radius: 4px;
 `
 
+const TitleRow = styled.div`
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+`
+
 const Title = styled.div`
   ${titleSmall};
+  ${singleLine};
+  min-width: 0;
   color: var(--theme-on-surface-variant);
 `
 
@@ -361,7 +371,10 @@ export function UserProfileOverlayContents({
           ) : (
             <LoadingUsername aria-label={t('common.loading.username', 'Username loading…')} />
           )}
-          <Title>{t('users.titles.novice', 'Novice')}</Title>
+          <TitleRow>
+            <Title>{t('users.titles.novice', 'Novice')}</Title>
+            {user?.supporter ? <SupporterBadge /> : null}
+          </TitleRow>
         </UsernameAndTitle>
       </IdentityArea>
       <ActivityRow userId={userId} onDismiss={onDismiss} />

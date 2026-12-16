@@ -63,6 +63,7 @@ import { AvailabilityDot } from './availability'
 import { ExpandableRankDisplays } from './expandable-rank-displays'
 import { ConnectedMatchHistory } from './match-history'
 import { MiniMatchHistory } from './mini-match-history'
+import { SupporterBadge } from './supporter-badge'
 import { ConnectedUserContextMenu } from './user-context-menu'
 import { UserProfileSeasons } from './user-profile-seasons'
 import { UserProfileSubPage } from './user-profile-sub-page'
@@ -366,6 +367,20 @@ const UsernameRow = styled.div`
   gap: 4px;
 `
 
+/** The title line under the name: 24px tall, as `ProfileMetaRow` counts on. */
+const TitleRow = styled.div`
+  height: 24px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+`
+
+const ProfileTitle = styled(TitleMedium)`
+  ${singleLine};
+  min-width: 0;
+`
+
 const Username = styled.div`
   ${headlineLarge};
   ${singleLine};
@@ -490,7 +505,10 @@ export function UserProfilePage({
               startingText={t('users.profile.copyLink', 'Copy link to profile')}
             />
           </UsernameRow>
-          <TitleMedium>{title}</TitleMedium>
+          <TitleRow>
+            <ProfileTitle>{title}</ProfileTitle>
+            {user.supporter ? <SupporterBadge /> : null}
+          </TitleRow>
           <ProfileMetaRow>
             {commendCount !== undefined ? (
               <Tooltip text={commendCountLabel} position='bottom'>

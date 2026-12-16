@@ -1538,7 +1538,8 @@ impl CurrentUserRepo {
                         accepted_privacy_version, accepted_terms_version,
                         accepted_use_policy_version, accepted_rules_version, locale,
                         last_login_name_change, last_name_change, name_change_tokens,
-                        avatar_path, staff_badge
+                        avatar_path, staff_badge,
+                        COALESCE(supporter_until > now(), false) as "supporter!"
                     FROM users
                     WHERE id = $1
                 "#,
@@ -1589,6 +1590,7 @@ impl CurrentUserRepo {
                 name_change_tokens: row.name_change_tokens,
                 avatar_url,
                 staff_badge: row.staff_badge.then_some(true),
+                supporter: row.supporter.then_some(true),
             },
             permissions: permissions.wrap_err("failed to load permissions")?,
         };
@@ -1645,6 +1647,10 @@ struct SelfUser {
     /// Matches the `staffBadge` field the node server writes to the shared cache: `Some(true)`
     /// for accounts with the badge, and omitted (`None`) otherwise, rather than `Some(false)`.
     pub staff_badge: Option<bool>,
+    /// Matches the `supporter` field the node server writes to the shared cache: `Some(true)` for
+    /// accounts whose Supporter badge hadn't run out when they were loaded, and omitted (`None`)
+    /// otherwise, rather than `Some(false)`.
+    pub supporter: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1701,7 +1707,8 @@ mod tests {
             "lastLoginNameChange": 1755642889407,
             "lastNameChange": 1755642889407,
             "nameChangeTokens": 0,
-            "staffBadge": true
+            "staffBadge": true,
+            "supporter": true
         }
         "#;
 
@@ -1736,6 +1743,7 @@ mod tests {
         );
         assert_eq!(user.name_change_tokens, 0);
         assert_eq!(user.staff_badge, Some(true));
+        assert_eq!(user.supporter, Some(true));
     }
 
     #[test]
@@ -1775,6 +1783,7 @@ mod tests {
         assert!(user.last_name_change.is_none());
         assert_eq!(user.name_change_tokens, 0);
         assert!(user.staff_badge.is_none());
+        assert!(user.supporter.is_none());
     }
 
     #[test]
@@ -1812,6 +1821,7 @@ mod tests {
         assert!(user.last_name_change.is_none());
         assert_eq!(user.name_change_tokens, 0);
         assert!(user.staff_badge.is_none());
+        assert!(user.supporter.is_none());
     }
 
     #[test]
@@ -1833,6 +1843,7 @@ mod tests {
             name_change_tokens: 0,
             avatar_url: None,
             staff_badge: None,
+            supporter: None,
         };
 
         let json = serde_json::to_string(&user).unwrap();
@@ -1842,7 +1853,37 @@ mod tests {
         assert!(parsed.get("lastLoginNameChange").is_none());
         assert!(parsed.get("lastNameChange").is_none());
         assert!(parsed.get("staffBadge").is_none());
+        assert!(parsed.get("supporter").is_none());
         assert_eq!(parsed["created"], 1467203283756i64);
+    }
+
+    #[test]
+    fn self_user_serialization_writes_badges_as_true() {
+        let user = SelfUser {
+            id: SbUserId(1),
+            name: "User_Name".into(),
+            login_name: "user_login".into(),
+            email: "user@example.com".into(),
+            created: DateTime::from_timestamp_millis(1467203283756).unwrap(),
+            email_verified: true,
+            accepted_privacy_version: 1,
+            accepted_terms_version: 1,
+            accepted_use_policy_version: 1,
+            accepted_rules_version: 1,
+            locale: None,
+            last_login_name_change: None,
+            last_name_change: None,
+            name_change_tokens: 0,
+            avatar_url: None,
+            staff_badge: Some(true),
+            supporter: Some(true),
+        };
+
+        let json = serde_json::to_string(&user).unwrap();
+        let parsed: Value = serde_json::from_str(&json).unwrap();
+
+        assert_eq!(parsed["staffBadge"], true);
+        assert_eq!(parsed["supporter"], true);
     }
 
     #[test]

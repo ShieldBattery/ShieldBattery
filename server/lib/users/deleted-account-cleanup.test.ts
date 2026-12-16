@@ -11,6 +11,7 @@ import { findChargeableSupportSubscriptionsOfDeletedAccounts } from '../support/
 import { SupportService } from '../support/support-service'
 import WhisperService from '../whispers/whisper-service'
 import { DeletedAccountCleanup } from './deleted-account-cleanup'
+import { clearSupporterUntilOfDeletedAccounts } from './user-model'
 import { UserRelationshipService } from './user-relationship-service'
 
 vi.mock('../logging/logger', () => ({ default: { error: vi.fn() } }))
@@ -24,6 +25,7 @@ vi.mock('../support/support-models', () => ({
   findChargeableSupportSubscriptionsOfDeletedAccounts: vi.fn(),
 }))
 vi.mock('./user-relationship-service', () => ({ UserRelationshipService: class {} }))
+vi.mock('./user-model', () => ({ clearSupporterUntilOfDeletedAccounts: vi.fn() }))
 
 async function metricValues(name: string): Promise<Record<string, number>> {
   const metric = await register.getSingleMetric(name)!.get()
@@ -55,6 +57,7 @@ describe('users/deleted-account-cleanup', () => {
     supportService.enabled = true
     supportService.cancelSubscriptionNow.mockResolvedValue(undefined)
     asMockedFunction(findChargeableSupportSubscriptionsOfDeletedAccounts).mockResolvedValue([])
+    asMockedFunction(clearSupporterUntilOfDeletedAccounts).mockResolvedValue(0)
 
     cleanup = new DeletedAccountCleanup(
       chatService as any as ChatService,
@@ -76,6 +79,7 @@ describe('users/deleted-account-cleanup', () => {
       'sub_1',
       'sub_2',
     ])
+    asMockedFunction(clearSupporterUntilOfDeletedAccounts).mockResolvedValue(8)
 
     await expect(cleanup.sweep()).resolves.toEqual({
       channelMemberships: 3,
@@ -84,6 +88,7 @@ describe('users/deleted-account-cleanup', () => {
       friendRequestNotifications: 7,
       whisperSessions: 5,
       supportSubscriptions: 2,
+      supporterBadges: 8,
     })
     expect(supportService.cancelSubscriptionNow.mock.calls).toEqual([['sub_1'], ['sub_2']])
     expect(chatService.removeUserFromAllChannels.mock.calls).toEqual([[USER_A], [USER_B]])
@@ -122,6 +127,7 @@ describe('users/deleted-account-cleanup', () => {
       friendRequestNotifications: 3,
       whisperSessions: 2,
       supportSubscriptions: 0,
+      supporterBadges: 0,
     })
     expect(logger.error).toHaveBeenCalledTimes(2)
   })
@@ -182,6 +188,10 @@ describe('users/deleted-account-cleanup', () => {
         return []
       },
     )
+    asMockedFunction(clearSupporterUntilOfDeletedAccounts).mockImplementation(async () => {
+      order.push('supporterBadges')
+      return 0
+    })
 
     await cleanup.sweep()
 
@@ -192,6 +202,7 @@ describe('users/deleted-account-cleanup', () => {
       'notifications',
       'whispers',
       'support',
+      'supporterBadges',
     ])
   })
 
@@ -209,6 +220,7 @@ describe('users/deleted-account-cleanup', () => {
       friendRequestNotifications: 0,
       whisperSessions: 2,
       supportSubscriptions: 0,
+      supporterBadges: 0,
     })
     expect(logger.error).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ err: expect.any(Error) }),
@@ -291,6 +303,7 @@ describe('users/deleted-account-cleanup', () => {
     asMockedFunction(findChargeableSupportSubscriptionsOfDeletedAccounts).mockResolvedValue([
       'sub_1',
     ])
+    asMockedFunction(clearSupporterUntilOfDeletedAccounts).mockResolvedValue(3)
 
     await cleanup.sweep()
     await cleanup.sweep()
@@ -302,6 +315,7 @@ describe('users/deleted-account-cleanup', () => {
       friend_request_notification: 14,
       whisper_session: 10,
       support_subscription: 2,
+      supporter_badge: 6,
     })
     expect(await metricValues('shieldbattery_deleted_account_cleanup_failures_total')).toEqual({})
   })
@@ -315,6 +329,7 @@ describe('users/deleted-account-cleanup', () => {
     asMockedFunction(findChargeableSupportSubscriptionsOfDeletedAccounts).mockRejectedValue(
       new Error('s'),
     )
+    asMockedFunction(clearSupporterUntilOfDeletedAccounts).mockRejectedValue(new Error('b'))
 
     await cleanup.sweep()
 
@@ -325,6 +340,7 @@ describe('users/deleted-account-cleanup', () => {
       notifications: 1,
       whispers: 1,
       support_subscriptions: 1,
+      supporter_badges: 1,
     })
     expect(await metricValues('shieldbattery_deleted_account_cleanup_removals_total')).toEqual({})
   })
@@ -345,4 +361,17 @@ describe('users/deleted-account-cleanup', () => {
     ).toMatchObject({ channel_membership: 3 })
   })
   /* eslint-enable eslint-core/camelcase */
+
+  test('clears Supporter badges even when canceling support subscriptions failed', async () => {
+    asMockedFunction(findChargeableSupportSubscriptionsOfDeletedAccounts).mockRejectedValue(
+      new Error('support failed'),
+    )
+    asMockedFunction(clearSupporterUntilOfDeletedAccounts).mockResolvedValue(2)
+
+    await expect(cleanup.sweep()).resolves.toMatchObject({
+      supportSubscriptions: 0,
+      supporterBadges: 2,
+    })
+    expect(logger.error).toHaveBeenCalledOnce()
+  })
 })

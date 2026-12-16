@@ -16,6 +16,7 @@ const NO_REMOVALS = {
   friendRequestNotifications: 0,
   whisperSessions: 0,
   supportSubscriptions: 0,
+  supporterBadges: 0,
 }
 
 beforeEach(() => {

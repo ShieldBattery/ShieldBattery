@@ -39,6 +39,8 @@ interface UserInternal {
   avatarPath?: string
   /** Whether this account is marked as speaking for ShieldBattery. */
   staffBadge: boolean
+  /** When the user's Supporter badge runs out, if they've ever had one. May be in the past. */
+  supporterUntil?: Date
   emailVerified: boolean
   acceptedUsePolicyVersion: number
   acceptedRulesVersion: number
@@ -81,6 +83,7 @@ function convertUserFromDb(dbUser: DbUser): UserInternal {
     signupIpAddress: dbUser.signup_ip_address ?? undefined,
     avatarPath: dbUser.avatar_path ?? undefined,
     staffBadge: dbUser.staff_badge,
+    supporterUntil: dbUser.supporter_until ?? undefined,
     emailVerified: dbUser.email_verified,
     acceptedPrivacyVersion: dbUser.accepted_privacy_version,
     acceptedTermsVersion: dbUser.accepted_terms_version,
@@ -91,6 +94,11 @@ function convertUserFromDb(dbUser: DbUser): UserInternal {
     lastNameChange: dbUser.last_name_change ?? undefined,
     nameChangeTokens: dbUser.name_change_tokens,
   }
+}
+
+/** Whether a user whose Supporter badge runs out at `supporterUntil` has it right now. */
+function isSupporterNow(supporterUntil: Date | undefined): boolean {
+  return supporterUntil !== undefined && Number(supporterUntil) > Date.now()
 }
 
 function convertPrivateFromDb(dbUserPrivate: DbUserPrivate): UserPrivate {
@@ -111,6 +119,7 @@ function convertToExternalSelf(userInternal: UserInternal): SelfUser {
     created: Number(userInternal.created),
     avatarUrl: userInternal.avatarPath ? getUrl(userInternal.avatarPath) : undefined,
     staffBadge: userInternal.staffBadge ? true : undefined,
+    supporter: isSupporterNow(userInternal.supporterUntil) ? true : undefined,
     loginName: userInternal.loginName,
     email: userInternal.email,
     emailVerified: userInternal.emailVerified,
@@ -135,8 +144,9 @@ function convertToExternal(userInternal: UserInternal): SbUser {
     name: userInternal.name,
     created: Number(userInternal.created),
     avatarUrl: userInternal.avatarPath ? getUrl(userInternal.avatarPath) : undefined,
-    // Left off the wire entirely for the common case of accounts without the badge.
+    // Left off the wire entirely for the common case of accounts without the badges.
     staffBadge: userInternal.staffBadge ? true : undefined,
+    supporter: isSupporterNow(userInternal.supporterUntil) ? true : undefined,
   }
 }
 
@@ -248,6 +258,8 @@ export type UserUpdatables = Omit<
   // The staff badge is managed through `setUserStaffBadge`, which works for any user (the generic
   // update path is only for the currently active one).
   | 'staffBadge'
+  // Derived from the user's support payments, see `setUserSupporterUntil`
+  | 'supporterUntil'
 >
 
 /**
@@ -389,6 +401,87 @@ export async function setUserStaffBadge(
           previousStaffBadge: row.previous_staff_badge,
         }
       : undefined
+  } finally {
+    done()
+  }
+}
+
+/**
+ * Locks a user's row against other changes to it until the transaction `client` belongs to ends,
+ * and returns when their Supporter badge runs out. Returns `undefined` if the user doesn't exist.
+ *
+ * Takes a `FOR NO KEY UPDATE` lock, which (unlike `FOR UPDATE`) doesn't conflict with the
+ * `FOR KEY SHARE` lock that inserting a row referencing the user takes on it.
+ */
+export async function lockUserSupporterUntil(
+  userId: SbUserId,
+  client: DbClient,
+): Promise<{ supporterUntil?: Date } | undefined> {
+  const result = await client.query<{ supporter_until: Date | null }>(sql`
+    SELECT supporter_until
+    FROM users
+    WHERE id = ${userId}
+    FOR NO KEY UPDATE
+  `)
+  const row = result.rows[0]
+  return row ? { supporterUntil: row.supporter_until ?? undefined } : undefined
+}
+
+/** Stores when a user's Supporter badge runs out (`undefined` if they have no support to show). */
+export async function setUserSupporterUntil(
+  userId: SbUserId,
+  supporterUntil: Date | undefined,
+  withClient?: DbClient,
+): Promise<void> {
+  const { client, done } = await db(withClient)
+  try {
+    await client.query(sql`
+      UPDATE users
+      SET supporter_until = ${supporterUntil ?? null}
+      WHERE id = ${userId}
+    `)
+  } finally {
+    done()
+  }
+}
+
+/**
+ * Clears when the Supporter badge runs out for every account deleted for good that still has a
+ * value, so none of them shows the badge. Returns how many accounts were cleared.
+ */
+export async function clearSupporterUntilOfDeletedAccounts(withClient?: DbClient): Promise<number> {
+  const { client, done } = await db(withClient)
+  try {
+    const result = await client.query(sql`
+      UPDATE users u
+      SET supporter_until = NULL
+      FROM account_deletions ad
+      WHERE ad.user_id = u.id
+        AND ad.finalized_at IS NOT NULL
+        AND u.supporter_until IS NOT NULL
+    `)
+    return result.rowCount ?? 0
+  } finally {
+    done()
+  }
+}
+
+/**
+ * Returns when a user's Supporter badge runs out, if they've ever had one. The time may be in the
+ * past.
+ */
+export async function findUserSupporterUntil(
+  userId: SbUserId,
+  withClient?: DbClient,
+): Promise<Date | undefined> {
+  const { client, done } = await db(withClient)
+  try {
+    const result = await client.query<{ supporter_until: Date | null }>(sql`
+      SELECT supporter_until
+      FROM users
+      WHERE id = ${userId}
+    `)
+    return result.rows[0]?.supporter_until ?? undefined
   } finally {
     done()
   }

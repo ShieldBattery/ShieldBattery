@@ -26,6 +26,7 @@ import { SupportCard, SupportCardStep, SupportStatusLoad } from './support-card'
 import { OTHER_SUPPORT_LINKS } from './support-links'
 import { SupportPayments } from './support-payments'
 import { SupportSubscriptionCard } from './support-subscription-card'
+import { SupporterBadgeNotice } from './supporter-badge-notice'
 
 /**
  * The query parameter Stripe adds when it sends someone back here from a payment method that
@@ -404,6 +405,8 @@ export function SupportPage() {
   const payments = selfUser && statusLoad.type === 'loaded' ? statusLoad.status.payments : []
   const subscription =
     selfUser && statusLoad.type === 'loaded' ? statusLoad.status.subscription : undefined
+  const supporterUntil =
+    selfUser && statusLoad.type === 'loaded' ? statusLoad.status.supporterUntil : undefined
 
   return (
     <Root>
@@ -423,8 +426,12 @@ export function SupportPage() {
             {subscription ? (
               <SupportSubscriptionCard
                 subscription={subscription}
+                supporterUntil={supporterUntil}
                 onStatusChanged={status => setStatusLoad({ type: 'loaded', status })}
               />
+            ) : null}
+            {!subscription && supporterUntil !== undefined ? (
+              <SupporterBadgeNotice supporterUntil={supporterUntil} />
             ) : null}
             <SupportCard
               selfUser={selfUser}

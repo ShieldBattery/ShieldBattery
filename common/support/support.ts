@@ -54,6 +54,12 @@ export const LIVE_SUPPORT_SUBSCRIPTION_STATUSES: ReadonlyArray<SupportSubscripti
   'past_due',
 ]
 
+/**
+ * How many days a one-time payment shows the Supporter badge for, counted from when it was paid.
+ * Only the latest such payment counts; earlier ones don't add to it.
+ */
+export const ONE_TIME_SUPPORTER_DAYS = 30
+
 /** The card a monthly subscription is paid with. */
 export interface SupportCardJson {
   /** The card network as Stripe names it, e.g. `visa`, `mastercard`, `amex`. */
@@ -118,6 +124,10 @@ export interface GetSupportStatusResponse {
    * month of a subscription is its own payment.
    */
   payments: SupportPaymentJson[]
+  /**
+   * When the user's Supporter badge runs out, in epoch milliseconds. Only set while they have it.
+   */
+  supporterUntil?: number
 }
 
 export interface CreateSupportCheckoutSessionRequest {
