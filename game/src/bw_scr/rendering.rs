@@ -479,9 +479,7 @@ impl BwScr {
                                     self.center_screen(&group.units[0].position());
                                 }
                             }
-                            self.resize_view(|| {
-                                self.set_bottom_overpan(overlay_out.bottom_overpan_share);
-                            });
+                            self.set_bottom_overpan(overlay_out.bottom_overpan_share);
                             if let Some(unit) = overlay_out.follow_unit {
                                 self.set_followed_unit(*unit, true);
                             }

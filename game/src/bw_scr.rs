@@ -2530,7 +2530,7 @@ impl BwScr {
             let mut moved = false;
             if overpan.padding_tiles.resolve() != tiles {
                 overpan.padding_tiles.write(tiles);
-                (overpan.update_scroll_bounds)();
+                self.resize_view(|| (overpan.update_scroll_bounds)());
                 moved = true;
             }
             let map_height = self.map_height_pixels.resolve() as f32;
@@ -2549,7 +2549,8 @@ impl BwScr {
             if moved {
                 // Through the game's own move, which redraws the view for a position the new
                 // bound pulled in.
-                (self.move_screen)(self.screen_x.resolve(), self.screen_y.resolve());
+                let (x, y) = self.screen_position();
+                self.resize_view(|| (self.move_screen)(x, y));
             }
         }
     }
