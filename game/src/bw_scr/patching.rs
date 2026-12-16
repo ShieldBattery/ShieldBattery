@@ -672,12 +672,10 @@ impl BwScr {
                         let old_y = self.screen_y.resolve();
                         orig(zoom);
                         let new_width = self.game_screen_width_bwpx.resolve();
-                        let zoom_center = if zoom != old_zoom {
-                            self.zoom_center((old_x, old_y), (old_width, old_height))
-                        } else {
-                            None
-                        };
-                        if let Some(center) = zoom_center {
+                        if zoom != old_zoom
+                            && let Some(center) =
+                                self.zoom_center((old_x, old_y), (old_width, old_height))
+                        {
                             let new_height = self.game_screen_height_bwpx.resolve();
                             let max = (
                                 self.map_width_pixels.resolve().saturating_sub(new_width),

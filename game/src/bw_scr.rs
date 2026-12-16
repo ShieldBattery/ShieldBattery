@@ -582,9 +582,9 @@ pub struct BwScr {
     console_hidden_state: AtomicBool,
     /// The unit the game's view follows for a watcher who asked it to.
     followed_unit: Mutex<Option<FollowedUnit>>,
-    /// The place on the map a press on the minimap picked, or a drag begun there last reached,
-    /// while the pointer hasn't been back over the map since, as the overlay last saw. Kept out of
-    /// the render state for the zoom hook to read without taking it.
+    /// The place on the map picked on the minimap, as the overlay last saw it after a window
+    /// message. Kept out of the render state, which is held while the overlay draws, for the zoom
+    /// hook to read without taking it.
     minimap_pick: Mutex<Option<bw::Point>>,
     /// If the minimap was hidden in replay / obs ui. Separate from the console's state: the minimap
     /// is its own surface and observers keep it while hiding the rest of the console.

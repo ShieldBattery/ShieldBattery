@@ -128,8 +128,7 @@ pub struct OverlayState {
     screen_size: (u32, u32),
     /// Winapi coords, egui coords
     last_mouse_pos: ((i16, i16), Pos2),
-    /// The place on the map a press on the minimap picked, or a drag begun there last reached,
-    /// while the pointer hasn't been back over the map since (see [`minimap_pick_after`]).
+    /// The place on the map picked on the minimap (see [`minimap_pick_after`]).
     minimap_pick: Option<bw::Point>,
     /// Whether SC:R's mouse scaling is on, which changes where a window position is in the game.
     mouse_scaling: bool,
@@ -1154,6 +1153,8 @@ impl OverlayState {
     /// from its bottom.
     /// The rect is logged whenever it moves, children and all, which is what to check the place
     /// against when a layout of the game's puts the minimap somewhere new.
+    ///
+    /// Where on the screen the minimap shows the map is kept for the rest of the frame too.
     fn minimap_place(&mut self, bw: &BwVars) -> Option<MinimapPlace> {
         self.minimap_place = self.find_minimap(bw);
         let (map_width, map_height) = bw.map_size;
@@ -1480,11 +1481,7 @@ impl OverlayState {
                 });
             }
             Intent::LookAtMinimapPoint(point) => {
-                let (map_width, map_height) = bw.map_size;
-                let minimap = self
-                    .minimap_place
-                    .and_then(|place| MinimapMap::shown_at(place, map_width, map_height));
-                if let Some(minimap) = minimap {
+                if let Some(minimap) = self.minimap_map {
                     self.out_state.look_at = Some(minimap.map_point(point));
                 }
             }
@@ -1701,8 +1698,7 @@ impl OverlayState {
         None
     }
 
-    /// The place on the map a press on the minimap picked, or a drag begun there last reached,
-    /// while the pointer hasn't been back over the map since.
+    /// The place on the map picked on the minimap (see [`minimap_pick_after`]).
     pub fn minimap_pick(&self) -> Option<bw::Point> {
         self.minimap_pick
     }
