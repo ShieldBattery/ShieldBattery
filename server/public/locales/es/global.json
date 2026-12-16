@@ -3732,6 +3732,146 @@
       "title": "Problemas de instalación detectados"
     }
   },
+  "support": {
+    "cancel": {
+      "confirm": "Cancelar apoyo",
+      "error": "No se pudo cancelar tu apoyo mensual. Inténtalo de nuevo.",
+      "keep": "Seguir apoyando",
+      "text": "No se te volverá a cobrar.",
+      "textPastDue": "Tu apoyo mensual termina ahora, y el pago que no se completó no se volverá a intentar.",
+      "textWithDate": "No se te volverá a cobrar. Tu apoyo sigue activo hasta el {{date}}, el final del mes que ya pagaste.",
+      "title": "¿Cancelar el apoyo mensual?"
+    },
+    "changeAmount": {
+      "current": "Ahora pagas {{amount}} al mes.",
+      "error": "No se pudo cambiar el monto. Inténtalo de nuevo.",
+      "fromDate": "A partir del {{date}}, pagarás {{amount}} al mes.",
+      "fromNextPayment": "A partir de tu próximo pago, pagarás {{amount}} al mes.",
+      "title": "Cambiar monto mensual"
+    },
+    "checkout": {
+      "monthlyTitle": "Apoyo mensual",
+      "oneTimeTitle": "Apoyo único",
+      "pay": "Pagar {{amount}}",
+      "startMonthly": "Empezar apoyo mensual"
+    },
+    "confirming": {
+      "text": "Solo debería tardar unos segundos.",
+      "title": "Procesando tu pago…"
+    },
+    "map": {
+      "regionCount_one": "{{count}} región de servidor",
+      "regionCount_many": "{{count}} de regiones de servidor",
+      "regionCount_other": "{{count}} regiones de servidor"
+    },
+    "otherWays": {
+      "title": "Otras formas de apoyar"
+    },
+    "page": {
+      "intro": "ShieldBattery lo hace un equipo de voluntarios que quiere que se siga jugando Brood War durante muchos años más. Tu apoyo paga nuestros servidores y nos ayuda a seguir mejorando ShieldBattery.",
+      "noPerksText": "Apoyarnos no desbloquea ninguna función. Solo nos ayuda a seguir funcionando.",
+      "noPerksTitle": "ShieldBattery sigue siendo gratis para todos",
+      "title": "Apoya a ShieldBattery"
+    },
+    "payments": {
+      "amountColumn": "Monto",
+      "dateColumn": "Fecha",
+      "monthly": "Apoyo mensual",
+      "oneTime": "Apoyo único",
+      "receipt": "Recibo",
+      "status": {
+        "disputed": "En disputa",
+        "paid": "Pagado",
+        "partiallyRefunded": "Reembolso parcial",
+        "refunded": "Reembolsado"
+      },
+      "statusColumn": "Estado",
+      "supportColumn": "Apoyo",
+      "title": "Tus pagos"
+    },
+    "pick": {
+      "accountsInApp": "Las cuentas se crean en la app de ShieldBattery.",
+      "alreadyMonthly": "Ya nos apoyas cada mes.",
+      "continue": "Continuar",
+      "continueWithAmount": "Continuar con {{amount}}",
+      "finePrintMonthly": "Se te cobrará cada mes hasta que canceles. Puedes cancelar aquí cuando quieras.",
+      "finePrintOneTime": "Solo se te cobrará una vez.",
+      "logInToContinue": "Inicia sesión para continuar",
+      "monthly": "Mensual",
+      "oneTime": "Una vez",
+      "otherAmount": "Otro monto",
+      "otherAmountError": "Introduce un monto entre {{min}} y {{max}}",
+      "otherAmountHelper": "Entre {{min}} y {{max}}",
+      "otherAmountHelperMonthly": "Entre {{min}} y {{max}} al mes",
+      "presetPerMonth": "al mes",
+      "sumMonthly": "Cada mes",
+      "sumOneTime": "Total"
+    },
+    "renewalFailedNotification": {
+      "retryLabel": "Próximo intento:",
+      "text": "Tu pago mensual de {{amount}} no se completó. Actualiza tu tarjeta para seguir apoyando a ShieldBattery.",
+      "updateCard": "Actualizar tarjeta"
+    },
+    "subscription": {
+      "amount": "Monto",
+      "amountPerMonth": "{{amount}} al mes",
+      "badgeUntil": "Tu insignia de Mecenas se mantiene hasta el {{date}}.",
+      "cancel": "Cancelar apoyo mensual",
+      "card": "Tarjeta",
+      "cardEnding": "{{brand}} terminada en {{last4}}",
+      "cardExpired": "Vencida",
+      "changeAmount": "Cambiar monto",
+      "ending": "Tu apoyo mensual no se renovará.",
+      "endingOn": "Tu apoyo mensual termina el {{date}}. No se renovará.",
+      "endingOnWithBadge": "Tu apoyo mensual termina el {{date}}. No se renovará, y tu insignia de Mecenas se mantiene hasta entonces.",
+      "months_one": "{{count}} mes",
+      "months_many": "{{count}} de meses",
+      "months_other": "{{count}} meses",
+      "moreActions": "Más acciones",
+      "nextPayment": "Próximo pago",
+      "nextTry": "Próximo intento",
+      "paymentFailed": "Tu último pago no se completó. Actualiza tu tarjeta para seguir apoyando.",
+      "paymentFailedRetry": "Tu último pago no se completó. Lo volveremos a intentar el {{date}}, o puedes actualizar tu tarjeta ahora.",
+      "resume": "Mantener apoyo mensual",
+      "resumeError": "No se pudo reanudar tu apoyo mensual.",
+      "since": "desde el {{date}}",
+      "title": "Apoyo mensual",
+      "updateCard": "Actualizar tarjeta"
+    },
+    "supporterBadge": {
+      "until": "Tu insignia de Mecenas se muestra en tu perfil hasta el {{date}}."
+    },
+    "thanks": {
+      "monthly": "Ahora apoyas a ShieldBattery con {{amount}} al mes. Tu próximo pago es el {{date}}.",
+      "oneTime": "Tu pago de {{amount}} se completó.",
+      "receipt": "Te llegará un recibo por correo.",
+      "title": "¡Gracias por tu apoyo, {{name}}!",
+      "viewProfile": "Ver perfil"
+    },
+    "unavailable": {
+      "text": "Ahora mismo no es posible apoyar.",
+      "tryAgain": "Reintentar"
+    },
+    "updateCard": {
+      "loadError": "No se pudo cargar el formulario de la tarjeta. Inténtalo más tarde.",
+      "retryFailed": "Tu tarjeta se guardó, pero el nuevo intento de pago con ella no se completó.",
+      "save": "Guardar tarjeta",
+      "saveError": "No se pudo guardar tu tarjeta. Inténtalo de nuevo.",
+      "text": "A partir de ahora, tu apoyo mensual se paga con esta tarjeta. Si un pago falló, lo volvemos a intentar con esta tarjeta enseguida.",
+      "title": "Actualizar tarjeta"
+    },
+    "uses": {
+      "contentText": "Queremos trabajar con artistas en sonidos, imágenes y videos para ShieldBattery.",
+      "contentTitle": "Contenido",
+      "developmentText": "Una parte va a nuestro desarrollador a tiempo completo, para que pueda seguir trabajando en ShieldBattery.",
+      "developmentTitle": "Desarrollo",
+      "eventsText": "Lo que sobre va a torneos y bolsas de premios.",
+      "eventsTitle": "Eventos",
+      "serversText": "Nuestros servidores cuestan dinero cada mes. Con más fondos podemos tener servidores en más partes del mundo, menos lag y colas más rápidas.",
+      "serversTitle": "Servidores",
+      "title": "A dónde va tu apoyo"
+    }
+  },
   "systemBar": {
     "history": {
       "back": "Atrás (Alt + ←)",
@@ -4016,6 +4156,10 @@
     },
     "staffBadge": {
       "tooltip": "Equipo de ShieldBattery"
+    },
+    "supporterBadge": {
+      "label": "Mecenas",
+      "tooltip": "Mecenas de ShieldBattery"
     },
     "titles": {
       "novice": "Principiante"

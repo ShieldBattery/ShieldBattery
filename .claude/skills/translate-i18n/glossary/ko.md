@@ -137,4 +137,11 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
 - **Platform rules (`rules.*`):** barcode (an unreadable `IIllIlI`-style name)→**바코드**, a player’s name→**닉네임** (what players call their display name; never 아이디, which is the login name and is not what the rule covers). Cheating is spelled out as 핵, 매크로, 봇 등 부정 프로그램, and a game is a 경기. The rule list is in 해요체 (…해 주세요), friendlier than the 합니다체 around it.
 
 - **Account emails (`--ns email`) and recovery forms:** login name and username→**아이디**, display name→**표시 이름** (the settings label). 합니다체, with requests as …해 주시기 바랍니다. Put a noun after a name placeholder (`<2>{{username}}</2> 계정의 …`, `…는 <2>{{loginName}}</2>입니다`) so no particle has to agree with it. The sign-off "gl hf gogogo" stays as it is.
+- **Support page / paid support (`support.*`, `users.supporterBadge.*`):** paying to back the project,
+  never charity: **never 기부, and never 후원금** (it reads as a donated sum; say 후원 or 금액).
+  support→**후원 / 후원하기** (matches the heart button); monthly / one-time support→**월 정기 후원 /
+  1회 후원** (segments 매월 / 1회), the Korean recurring/one-off convention; **Supporter (the badge
+  and every mention of it)→후원자** (tooltip "ShieldBattery 후원자", "후원자 배지"). badge→배지
+  (in-file), Update card→**카드 변경**, receipt→영수증, payment history→결제 내역. Amounts read as
+  …달러, so particles after `{{amount}}` take the vowel form (`{{amount}}로`).
 - **Battle.net launch (`settings.game.starcraft.*BattleNet*`):** PC bang→**PC방**, the Battle.net app→**Battle.net 앱** (the in-app Battle.net page keeps Battle.net in Latin script; the landing FAQ's "Battle.net 런처" is for the launcher as a download source).
