@@ -518,6 +518,7 @@ impl BwScr {
                         analysis.update_screen_scroll_bounds()?.0 as usize,
                     )
                 },
+                share: AtomicU32::new(f32::NAN.to_bits()),
             })
         })();
         if bottom_overpan.is_none() {

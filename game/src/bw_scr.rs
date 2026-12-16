@@ -2551,6 +2551,7 @@ impl BwScr {
             let Some(overpan) = &self.bottom_overpan else {
                 return;
             };
+            overpan.share.store(share.to_bits(), Ordering::Relaxed);
             let zoom = self.zoom.resolve();
             let view_height = self.game_screen_height_bwpx.resolve() as f32;
             let room = (share.max(0.0) * view_height - OVERPAN_UNDERLAP)
@@ -2580,6 +2581,25 @@ impl BwScr {
                 // bound pulled in.
                 let (x, y) = self.screen_position();
                 self.resize_view(|| (self.move_screen)(x, y));
+            }
+        }
+    }
+
+    /// Sizes the room past the map's bottom edge (see [`Self::set_bottom_overpan`]) for the view as
+    /// it is now, at the share it was last set to.
+    ///
+    /// The game works its scroll bounds out afresh whenever the view is resized, from the room as
+    /// it was sized for the view before. Left like that until the overlay sets it again, after the
+    /// frame's map is drawn, a resized view drawn past the bottom bound would be pulled back a frame
+    /// later.
+    unsafe fn refit_bottom_overpan(&self) {
+        unsafe {
+            let Some(overpan) = &self.bottom_overpan else {
+                return;
+            };
+            let share = f32::from_bits(overpan.share.load(Ordering::Relaxed));
+            if !share.is_nan() {
+                self.set_bottom_overpan(share);
             }
         }
     }
@@ -5807,6 +5827,9 @@ struct BottomOverpan {
     scroll_max_y: Value<u32>,
     /// Recomputes the bounds after the room changes.
     update_scroll_bounds: unsafe extern "C" fn(),
+    /// The share of the view's height the room was last set to, as `f32` bits, NaN before the
+    /// overlay has set it.
+    share: AtomicU32,
 }
 
 /// How many map pixels a tile is.

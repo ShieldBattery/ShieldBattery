@@ -672,6 +672,7 @@ impl BwScr {
                         let old_corner = self.screen_position();
                         let old_max = self.screen_max();
                         orig(zoom);
+                        self.refit_bottom_overpan();
                         let new_size = (
                             self.game_screen_width_bwpx.resolve(),
                             self.game_screen_height_bwpx.resolve(),
