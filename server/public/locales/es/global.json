@@ -1707,6 +1707,7 @@
   },
   "home": {
     "latestNewsTitle": "Últimas noticias",
+    "supportButton": "Apoyar",
     "supportTitle": "Apoya el proyecto"
   },
   "ladder": {
@@ -1772,6 +1773,7 @@
       "licenses": "Licencias",
       "privacyPolicy": "Política de Privacidad",
       "rules": "Reglas",
+      "support": "Apoyar",
       "termsOfService": "Términos de Servicio"
     },
     "faq": {
@@ -3834,6 +3836,34 @@
       "text": "Solo debería tardar unos segundos.",
       "title": "Procesando tu pago…"
     },
+    "goal": {
+      "contributions_one": "<number>{{count}}</number> aporte",
+      "contributions_many": "<number>{{count}}</number> de aportes",
+      "contributions_other": "<number>{{count}}</number> aportes",
+      "datedKicker": "Meta de financiación",
+      "daysLeft_one": "Queda <number>{{count}}</number> día",
+      "daysLeft_many": "Quedan <number>{{count}}</number> de días",
+      "daysLeft_other": "Quedan <number>{{count}}</number> días",
+      "ended": "Finalizada",
+      "endedOn": "Finalizó el {{date}}",
+      "fromYou": "+{{amount}} de tu parte",
+      "hoursLeft_one": "Queda <number>{{count}}</number> hora",
+      "hoursLeft_many": "Quedan <number>{{count}}</number> de horas",
+      "hoursLeft_other": "Quedan <number>{{count}}</number> horas",
+      "monthlyKicker": "Meta mensual",
+      "monthlySupporters_one": "<number>{{count}}</number> mecenas mensual",
+      "monthlySupporters_many": "<number>{{count}}</number> de mecenas mensuales",
+      "monthlySupporters_other": "<number>{{count}}</number> mecenas mensuales",
+      "ofMonthlyTarget": "de {{target}} al mes",
+      "ofTarget": "de {{target}}",
+      "raised": "recaudados",
+      "reached": "Meta alcanzada",
+      "supportThisGoal": "Apoyar esta meta"
+    },
+    "goalTag": {
+      "remove": "Quitar meta",
+      "toward": "Para la meta: {{title}}"
+    },
     "map": {
       "regionCount_one": "{{count}} región de servidor",
       "regionCount_many": "{{count}} de regiones de servidor",
@@ -3871,6 +3901,7 @@
       "continueWithAmount": "Continuar con {{amount}}",
       "finePrintMonthly": "Se te cobrará cada mes hasta que canceles. Puedes cancelar aquí cuando quieras.",
       "finePrintOneTime": "Solo se te cobrará una vez.",
+      "goalEnded": "Esa meta ya terminó. Puedes seguir apoyando a ShieldBattery sin ella.",
       "logInToContinue": "Inicia sesión para continuar",
       "monthly": "Mensual",
       "oneTime": "Una vez",
