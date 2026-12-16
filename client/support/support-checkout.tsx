@@ -1,4 +1,4 @@
-import type { Appearance, StripeCheckoutLoadActionsSuccess } from '@stripe/stripe-js'
+import type { StripeCheckoutLoadActionsSuccess } from '@stripe/stripe-js'
 import { loadStripe } from '@stripe/stripe-js/pure'
 import * as React from 'react'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
@@ -16,6 +16,7 @@ import { DotsIndicator } from '../progress/dots'
 import { useAppDispatch } from '../redux-hooks'
 import { bodySmall, labelLarge, titleLarge, titleSmall } from '../styles/typography'
 import { createSupportCheckoutSession } from './action-creators'
+import { makeStripeAppearance } from './stripe-appearance'
 import { formatUsd } from './support-amounts'
 import { CardButton } from './support-card-parts'
 
@@ -75,56 +76,6 @@ const PlaceholderElement = styled.div`
   border-radius: 6px;
   color: var(--theme-on-surface-variant);
 `
-
-/**
- * Builds the Payment Element's look from our theme, which Stripe can only take as concrete colors
- * (its iframe can't see our CSS variables), so they're read off `elem` as it's rendered.
- */
-function makeAppearance(elem: HTMLElement): Appearance {
-  const style = getComputedStyle(elem)
-  const color = (name: string) => style.getPropertyValue(name).trim()
-
-  const field = color('--theme-container-highest')
-  const outline = color('--theme-outline-variant')
-  const textVariant = color('--theme-on-surface-variant')
-
-  return {
-    theme: 'night',
-    variables: {
-      colorPrimary: color('--theme-primary'),
-      colorBackground: field,
-      colorText: color('--theme-on-surface'),
-      colorTextSecondary: textVariant,
-      colorTextPlaceholder: color('--theme-outline'),
-      colorDanger: color('--theme-error'),
-      colorWarning: color('--theme-amber'),
-      // Stripe's iframe can't load the app's bundled Inter, so it uses Inter only where the system
-      // has it installed.
-      fontFamily: 'Inter, system-ui, sans-serif',
-      fontSizeBase: '14px',
-      borderRadius: '6px',
-    },
-    rules: {
-      '.Input': {
-        backgroundColor: field,
-        border: `1px solid ${outline}`,
-        boxShadow: 'none',
-      },
-      '.Input:focus': {
-        borderColor: color('--theme-amber'),
-        boxShadow: 'none',
-      },
-      '.Label': {
-        color: textVariant,
-      },
-      '.Tab': {
-        backgroundColor: field,
-        border: `1px solid ${outline}`,
-        boxShadow: 'none',
-      },
-    },
-  }
-}
 
 export interface SupportCheckoutProps {
   kind: SupportKind
@@ -192,7 +143,7 @@ export function SupportCheckout({
 
       const checkout = stripe.initCheckoutElementsSdk({
         clientSecret,
-        elementsOptions: { appearance: makeAppearance(mountElem) },
+        elementsOptions: { appearance: makeStripeAppearance(mountElem) },
       })
       const paymentElement = checkout.createPaymentElement({ layout: 'tabs' })
       destroyElement = () => paymentElement.destroy()

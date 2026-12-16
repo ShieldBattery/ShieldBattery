@@ -1,13 +1,22 @@
 import { useState } from 'react'
 import styled from 'styled-components'
-import { GetSupportStatusResponse, SupportPaymentJson } from '../../../common/support/support'
+import {
+  GetSupportStatusResponse,
+  SupportPaymentJson,
+  SupportSubscriptionJson,
+} from '../../../common/support/support'
 import { SelfUserJson } from '../../../common/users/sb-user'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import { useSelfUser } from '../../auth/auth-utils'
+import { openDialog } from '../../dialogs/action-creators'
+import { DialogType } from '../../dialogs/dialog-type'
+import { OutlinedButton } from '../../material/button'
+import { useAppDispatch } from '../../redux-hooks'
 import { CenteredContentContainer } from '../../styles/centered-container'
 import { labelMedium, titleMedium } from '../../styles/typography'
 import { SupportCard, SupportCardProps } from '../support-card'
 import { SupportPayments } from '../support-payments'
+import { SupportSubscriptionCard } from '../support-subscription-card'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const NOW = Date.now()
@@ -83,9 +92,34 @@ const MONTHLY_STATUS: GetSupportStatusResponse = {
     status: 'active',
     currentPeriodEnd: NOW + 29 * DAY_MS,
     cancelAtPeriodEnd: false,
+    startedAt: NOW - 62 * DAY_MS,
+    paidMonths: 3,
+    card: { brand: 'visa', last4: '4242', expMonth: 8, expYear: new Date(NOW).getFullYear() + 2 },
   },
   payments: PAYMENTS,
 }
+
+const SUBSCRIPTION = MONTHLY_STATUS.subscription!
+
+const SUBSCRIPTION_STATES: ReadonlyArray<[label: string, subscription: SupportSubscriptionJson]> = [
+  ['Monthly: active', SUBSCRIPTION],
+  [
+    'Monthly: payment failed, retrying',
+    { ...SUBSCRIPTION, status: 'past_due', retryAt: NOW + 3 * DAY_MS },
+  ],
+  [
+    'Monthly: payment failed, expired card, no retries left',
+    {
+      ...SUBSCRIPTION,
+      status: 'past_due',
+      card: { brand: 'mastercard', last4: '5454', expMonth: 1, expYear: 2025 },
+    },
+  ],
+  [
+    'Monthly: canceled, running out',
+    { ...SUBSCRIPTION, cancelAtPeriodEnd: true, card: undefined, paidMonths: 1 },
+  ],
+]
 
 const Root = styled(CenteredContentContainer)`
   padding-block: 24px 48px;
@@ -142,6 +176,7 @@ function CardCell({
 }
 
 export function SupportCardTest() {
+  const dispatch = useAppDispatch()
   const enabled = { type: 'loaded', status: ENABLED_STATUS } as const
 
   return (
@@ -208,6 +243,29 @@ export function SupportCardTest() {
           statusLoad={enabled}
           initialStep={{ type: 'unavailable', retry: { kind: 'oneTime', amountCents: 1000 } }}
         />
+      </Grid>
+      <SectionTitle>Monthly support</SectionTitle>
+      <Grid>
+        {SUBSCRIPTION_STATES.map(([label, subscription]) => (
+          <Cell key={label}>
+            <CellLabel>{label}</CellLabel>
+            <SupportSubscriptionCard subscription={subscription} onStatusChanged={() => {}} />
+          </Cell>
+        ))}
+        <Cell>
+          <CellLabel>Update card, without Stripe</CellLabel>
+          <OutlinedButton
+            label='Open the update card dialog'
+            onClick={() =>
+              dispatch(
+                openDialog({
+                  type: DialogType.SupportUpdateCard,
+                  initData: { onStatusChanged: () => {}, preview: true },
+                }),
+              )
+            }
+          />
+        </Cell>
       </Grid>
       <SectionTitle>Payments</SectionTitle>
       <SupportPayments payments={PAYMENTS} />

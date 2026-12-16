@@ -11,15 +11,18 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import { SupportErrorCode, SupportKind } from '../../../common/support/support'
 import { asMockedFunction } from '../../../common/testing/mocks'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
+import transact from '../db/transaction'
 import { errorPayloadMiddleware } from '../errors/error-payload-middleware'
 import { applyApiRoutes } from '../http/http-api'
 import { findSelfById } from '../users/user-model'
 import { StripeClient, StripeSupportConfig } from './stripe-client'
-import { createCheckoutSessionSchema, SupportApi } from './support-api'
+import { syncSubscription } from './stripe-event-handler'
+import { createCheckoutSessionSchema, SupportApi, updateAmountSchema } from './support-api'
 import {
   findLiveSupportSubscription,
   findStripeCustomerId,
   findSupportPayments,
+  LiveSupportSubscription,
   saveStripeCustomerId,
 } from './support-models'
 import { DEFAULT_SUPPORT_PRODUCT_ID, SupportService } from './support-service'
@@ -28,6 +31,9 @@ vi.mock('../throttle/create-throttle', () => ({
   default: () => ({ rateLimitWithWait: async () => ({ limited: false, waitMs: 0 }) }),
 }))
 vi.mock('../users/user-model', () => ({ findSelfById: vi.fn() }))
+vi.mock('../logging/logger', () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
+vi.mock('../db/transaction', () => ({ default: vi.fn() }))
+vi.mock('./stripe-event-handler', () => ({ syncSubscription: vi.fn() }))
 vi.mock('./support-models', () => ({
   findLiveSupportSubscription: vi.fn(),
   findStripeCustomerId: vi.fn(),
@@ -36,20 +42,24 @@ vi.mock('./support-models', () => ({
 }))
 
 const USER_ID = makeSbUserId(42)
+const DB_CLIENT = { fake: 'client' }
 
 const fakeStripe = {
   checkout: { sessions: { create: vi.fn() } },
-  customers: { create: vi.fn() },
-  subscriptions: { list: vi.fn() },
+  customers: { create: vi.fn(), update: vi.fn() },
+  subscriptions: { list: vi.fn(), retrieve: vi.fn(), update: vi.fn(), cancel: vi.fn() },
   products: { retrieve: vi.fn(), create: vi.fn() },
+  setupIntents: { create: vi.fn(), retrieve: vi.fn() },
+  invoices: { pay: vi.fn(), voidInvoice: vi.fn() },
 }
+const fakeWebhookStripe = { webhook: 'stripe' }
 
 const stripeClient: { config: StripeSupportConfig | undefined } = { config: undefined }
 
 function configure(productId?: string) {
   stripeClient.config = {
     stripe: fakeStripe as unknown as Stripe,
-    webhookStripe: {} as Stripe,
+    webhookStripe: fakeWebhookStripe as unknown as Stripe,
     publishableKey: 'pk_test_123',
     webhookSecret: 'whsec_test',
     productId,
@@ -85,6 +95,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   configure('prod_configured')
   vi.stubEnv('SB_CANONICAL_HOST', 'https://example.test')
+  asMockedFunction(transact).mockImplementation(async fn => await fn(DB_CLIENT as any))
   asMockedFunction(findLiveSupportSubscription).mockResolvedValue(undefined)
   asMockedFunction(findStripeCustomerId).mockResolvedValue('cus_existing')
   asMockedFunction(findSupportPayments).mockResolvedValue([])
@@ -98,6 +109,31 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs()
 })
+
+function liveSubscription(
+  overrides: Partial<LiveSupportSubscription> = {},
+): LiveSupportSubscription {
+  return {
+    stripeSubscriptionId: 'sub_1',
+    userId: USER_ID,
+    stripeStatus: 'active',
+    amountCents: 1500,
+    currency: 'usd',
+    cancelAtPeriodEnd: false,
+    createdAt: new Date(1_000_000),
+    paidMonths: 0,
+    ...overrides,
+  }
+}
+
+function post(path: string, form?: Record<string, string | number>, loggedIn = true) {
+  return got.post(`${baseUrl}${path}`, {
+    form,
+    headers: loggedIn ? { 'x-test-logged-in': '1' } : {},
+    throwHttpErrors: false,
+    retry: { limit: 0 },
+  })
+}
 
 function checkout(form: Record<string, string | number>, loggedIn = true) {
   return got.post(`${baseUrl}/checkout-session`, {
@@ -215,15 +251,7 @@ describe('POST /checkout-session', () => {
   })
 
   test('refuses a second monthly subscription', async () => {
-    asMockedFunction(findLiveSupportSubscription).mockResolvedValue({
-      stripeSubscriptionId: 'sub_1',
-      userId: USER_ID,
-      stripeStatus: 'active',
-      amountCents: 1500,
-      currency: 'usd',
-      cancelAtPeriodEnd: false,
-      createdAt: new Date(),
-    })
+    asMockedFunction(findLiveSupportSubscription).mockResolvedValue(liveSubscription())
 
     const response = await checkout({ kind: 'monthly', amountCents: 1500 })
 
@@ -309,16 +337,19 @@ describe('GET /status', () => {
   })
 
   test("returns the user's subscription and payments", async () => {
-    asMockedFunction(findLiveSupportSubscription).mockResolvedValue({
-      stripeSubscriptionId: 'sub_1',
-      userId: USER_ID,
-      stripeStatus: 'active',
-      amountCents: 1500,
-      currency: 'usd',
-      currentPeriodEnd: new Date(5_000_000),
-      cancelAtPeriodEnd: true,
-      createdAt: new Date(1_000_000),
-    })
+    asMockedFunction(findLiveSupportSubscription).mockResolvedValue(
+      liveSubscription({
+        stripeStatus: 'past_due',
+        currentPeriodEnd: new Date(5_000_000),
+        cancelAtPeriodEnd: true,
+        paidMonths: 3,
+        cardBrand: 'visa',
+        cardLast4: '4242',
+        cardExpMonth: 12,
+        cardExpYear: 2030,
+        retryAt: new Date(6_000_000),
+      }),
+    )
     asMockedFunction(findSupportPayments).mockResolvedValue([
       {
         id: '7',
@@ -348,9 +379,13 @@ describe('GET /status', () => {
       subscription: {
         amountCents: 1500,
         currency: 'usd',
-        status: 'active',
+        status: 'past_due',
         currentPeriodEnd: 5_000_000,
         cancelAtPeriodEnd: true,
+        startedAt: 1_000_000,
+        paidMonths: 3,
+        card: { brand: 'visa', last4: '4242', expMonth: 12, expYear: 2030 },
+        retryAt: 6_000_000,
       },
       payments: [
         {
@@ -374,5 +409,371 @@ describe('GET /status', () => {
 
     expect(response.statusCode).toBe(200)
     expect(JSON.parse(response.body)).toEqual({ enabled: false, payments: [] })
+  })
+})
+
+describe('updateAmountSchema', () => {
+  test.each([300, 1500, 50_000])('accepts %i cents', amountCents => {
+    expect(updateAmountSchema.validate({ amountCents }).error).toBeUndefined()
+  })
+
+  test.each([299, 50_001, 500.5, undefined])('rejects %s cents', amountCents => {
+    expect(updateAmountSchema.validate({ amountCents }).error).toBeDefined()
+  })
+})
+
+describe('POST /subscription/amount', () => {
+  beforeEach(() => {
+    asMockedFunction(findLiveSupportSubscription).mockResolvedValue(liveSubscription())
+    fakeStripe.subscriptions.retrieve.mockResolvedValue({
+      id: 'sub_1',
+      items: { data: [{ id: 'si_1', price: { product: 'prod_old', currency: 'usd' } }] },
+    })
+    fakeStripe.subscriptions.update.mockResolvedValue({ id: 'sub_1' })
+  })
+
+  test('requires a logged in user', async () => {
+    expect((await post('/subscription/amount', { amountCents: 2500 }, false)).statusCode).toBe(401)
+  })
+
+  test('changes the amount from the next payment on, then stores the subscription', async () => {
+    const response = await post('/subscription/amount', { amountCents: 2500 })
+
+    expect(response.statusCode).toBe(200)
+    expect(fakeStripe.subscriptions.update).toHaveBeenCalledExactlyOnceWith('sub_1', {
+      items: [
+        {
+          id: 'si_1',
+          price_data: {
+            currency: 'usd',
+            product: 'prod_old',
+            unit_amount: 2500,
+            recurring: { interval: 'month' },
+          },
+        },
+      ],
+      proration_behavior: 'none',
+    })
+    expect(syncSubscription).toHaveBeenCalledExactlyOnceWith(fakeWebhookStripe, 'sub_1', DB_CLIENT)
+    expect(asMockedFunction(syncSubscription).mock.invocationCallOrder[0]).toBeGreaterThan(
+      fakeStripe.subscriptions.update.mock.invocationCallOrder[0],
+    )
+    expect(JSON.parse(response.body)).toMatchObject({
+      enabled: true,
+      subscription: { amountCents: 1500, status: 'active' },
+    })
+  })
+
+  test('changes nothing in Stripe when the amount is the same', async () => {
+    const response = await post('/subscription/amount', { amountCents: 1500 })
+
+    expect(response.statusCode).toBe(200)
+    expect(fakeStripe.subscriptions.retrieve).not.toHaveBeenCalled()
+    expect(fakeStripe.subscriptions.update).not.toHaveBeenCalled()
+    expect(JSON.parse(response.body)).toMatchObject({ subscription: { amountCents: 1500 } })
+  })
+
+  test.each([299, 50_001, 'abc'])('rejects an amount of %s', async amountCents => {
+    expect((await post('/subscription/amount', { amountCents })).statusCode).toBe(400)
+    expect(fakeStripe.subscriptions.update).not.toHaveBeenCalled()
+  })
+
+  test('answers 409 for a user without a subscription', async () => {
+    asMockedFunction(findLiveSupportSubscription).mockResolvedValue(undefined)
+
+    const response = await post('/subscription/amount', { amountCents: 2500 })
+
+    expect(response.statusCode).toBe(409)
+    expect(JSON.parse(response.body)).toMatchObject({ code: SupportErrorCode.NoSubscription })
+    expect(fakeStripe.subscriptions.update).not.toHaveBeenCalled()
+  })
+
+  test('answers 503 when Stripe is not configured', async () => {
+    stripeClient.config = undefined
+
+    const response = await post('/subscription/amount', { amountCents: 2500 })
+
+    expect(response.statusCode).toBe(503)
+    expect(JSON.parse(response.body)).toMatchObject({ code: SupportErrorCode.NotConfigured })
+  })
+
+  test('still answers with the status when storing the changed subscription fails', async () => {
+    asMockedFunction(syncSubscription).mockRejectedValue(new Error('timed out'))
+
+    expect((await post('/subscription/amount', { amountCents: 2500 })).statusCode).toBe(200)
+    expect(fakeStripe.subscriptions.update).toHaveBeenCalledOnce()
+  })
+})
+
+describe('POST /subscription/cancel and /subscription/resume', () => {
+  beforeEach(() => {
+    asMockedFunction(findLiveSupportSubscription).mockResolvedValue(liveSubscription())
+    fakeStripe.subscriptions.update.mockResolvedValue({ id: 'sub_1' })
+  })
+
+  test('cancel ends the subscription with the month already paid for', async () => {
+    const response = await post('/subscription/cancel')
+
+    expect(response.statusCode).toBe(200)
+    expect(fakeStripe.subscriptions.update).toHaveBeenCalledExactlyOnceWith('sub_1', {
+      cancel_at_period_end: true,
+    })
+    expect(fakeStripe.subscriptions.cancel).not.toHaveBeenCalled()
+    expect(syncSubscription).toHaveBeenCalledExactlyOnceWith(fakeWebhookStripe, 'sub_1', DB_CLIENT)
+    expect(JSON.parse(response.body)).toMatchObject({ subscription: { amountCents: 1500 } })
+  })
+
+  test('cancel ends a past-due subscription now and calls off its failed payment', async () => {
+    asMockedFunction(findLiveSupportSubscription).mockResolvedValue(
+      liveSubscription({ stripeStatus: 'past_due' }),
+    )
+    fakeStripe.subscriptions.cancel.mockResolvedValue({
+      id: 'sub_1',
+      status: 'canceled',
+      latest_invoice: { id: 'in_failed', status: 'open' },
+    })
+
+    const response = await post('/subscription/cancel')
+
+    expect(response.statusCode).toBe(200)
+    expect(fakeStripe.subscriptions.update).not.toHaveBeenCalled()
+    expect(fakeStripe.subscriptions.cancel).toHaveBeenCalledExactlyOnceWith('sub_1', {
+      invoice_now: false,
+      prorate: false,
+      expand: ['latest_invoice'],
+    })
+    expect(fakeStripe.invoices.voidInvoice).toHaveBeenCalledExactlyOnceWith('in_failed')
+    expect(syncSubscription).toHaveBeenCalledOnce()
+  })
+
+  test('resume keeps the subscription renewing', async () => {
+    asMockedFunction(findLiveSupportSubscription).mockResolvedValue(
+      liveSubscription({ cancelAtPeriodEnd: true }),
+    )
+
+    const response = await post('/subscription/resume')
+
+    expect(response.statusCode).toBe(200)
+    expect(fakeStripe.subscriptions.update).toHaveBeenCalledExactlyOnceWith('sub_1', {
+      cancel_at_period_end: false,
+    })
+    expect(syncSubscription).toHaveBeenCalledOnce()
+  })
+
+  test.each(['/subscription/cancel', '/subscription/resume'])(
+    '%s answers 409 for a user without a subscription',
+    async path => {
+      asMockedFunction(findLiveSupportSubscription).mockResolvedValue(undefined)
+
+      const response = await post(path)
+
+      expect(response.statusCode).toBe(409)
+      expect(JSON.parse(response.body)).toMatchObject({ code: SupportErrorCode.NoSubscription })
+      expect(fakeStripe.subscriptions.update).not.toHaveBeenCalled()
+    },
+  )
+})
+
+describe('POST /subscription/card-setup', () => {
+  test("creates a card SetupIntent for the user's customer", async () => {
+    asMockedFunction(findLiveSupportSubscription).mockResolvedValue(liveSubscription())
+    fakeStripe.setupIntents.create.mockResolvedValue({ id: 'seti_1', client_secret: 'seti_secret' })
+
+    const response = await post('/subscription/card-setup')
+
+    expect(response.statusCode).toBe(200)
+    expect(JSON.parse(response.body)).toEqual({
+      clientSecret: 'seti_secret',
+      publishableKey: 'pk_test_123',
+    })
+    expect(fakeStripe.setupIntents.create).toHaveBeenCalledExactlyOnceWith({
+      customer: 'cus_existing',
+      allowed_payment_method_types: ['card'],
+      usage: 'off_session',
+      metadata: { sbUserId: '42' },
+    })
+  })
+
+  test('answers 409 for a user without a subscription', async () => {
+    const response = await post('/subscription/card-setup')
+
+    expect(response.statusCode).toBe(409)
+    expect(fakeStripe.setupIntents.create).not.toHaveBeenCalled()
+  })
+})
+
+describe('POST /subscription/card', () => {
+  function succeededSetupIntent(overrides: Record<string, unknown> = {}) {
+    return {
+      id: 'seti_1',
+      customer: 'cus_existing',
+      status: 'succeeded',
+      payment_method: 'pm_new',
+      ...overrides,
+    }
+  }
+
+  beforeEach(() => {
+    asMockedFunction(findLiveSupportSubscription).mockResolvedValue(liveSubscription())
+    fakeStripe.setupIntents.retrieve.mockResolvedValue(succeededSetupIntent())
+    fakeStripe.subscriptions.update.mockResolvedValue({
+      id: 'sub_1',
+      latest_invoice: { id: 'in_1', status: 'paid' },
+    })
+    fakeStripe.customers.update.mockResolvedValue({ id: 'cus_existing' })
+  })
+
+  test("makes the card the subscription's and the customer's default", async () => {
+    const response = await post('/subscription/card', { setupIntentId: 'seti_1' })
+
+    expect(response.statusCode).toBe(200)
+    expect(fakeStripe.setupIntents.retrieve).toHaveBeenCalledWith('seti_1')
+    expect(fakeStripe.subscriptions.update).toHaveBeenCalledExactlyOnceWith('sub_1', {
+      default_payment_method: 'pm_new',
+      expand: ['latest_invoice'],
+    })
+    expect(fakeStripe.customers.update).toHaveBeenCalledExactlyOnceWith('cus_existing', {
+      invoice_settings: { default_payment_method: 'pm_new' },
+    })
+    expect(fakeStripe.invoices.pay).not.toHaveBeenCalled()
+    expect(syncSubscription).toHaveBeenCalledExactlyOnceWith(fakeWebhookStripe, 'sub_1', DB_CLIENT)
+    expect(JSON.parse(response.body)).toMatchObject({
+      status: { enabled: true, subscription: { amountCents: 1500 } },
+      retryFailed: false,
+    })
+  })
+
+  test('pays a failed renewal with the new card', async () => {
+    fakeStripe.subscriptions.update.mockResolvedValue({
+      id: 'sub_1',
+      latest_invoice: { id: 'in_1', status: 'open' },
+    })
+    fakeStripe.invoices.pay.mockResolvedValue({ id: 'in_1', status: 'paid' })
+
+    const response = await post('/subscription/card', { setupIntentId: 'seti_1' })
+
+    expect(response.statusCode).toBe(200)
+    expect(fakeStripe.invoices.pay).toHaveBeenCalledExactlyOnceWith('in_1', {
+      payment_method: 'pm_new',
+    })
+    expect(JSON.parse(response.body)).toMatchObject({ retryFailed: false })
+  })
+
+  test('saves the card and says so when paying the failed renewal is declined', async () => {
+    fakeStripe.subscriptions.update.mockResolvedValue({
+      id: 'sub_1',
+      latest_invoice: { id: 'in_1', status: 'open' },
+    })
+    fakeStripe.invoices.pay.mockRejectedValue(
+      new Stripe.errors.StripeCardError({
+        message: 'Your card was declined.',
+        type: 'card_error',
+        code: 'card_declined',
+      } as any),
+    )
+
+    const response = await post('/subscription/card', { setupIntentId: 'seti_1' })
+
+    expect(response.statusCode).toBe(200)
+    expect(JSON.parse(response.body)).toMatchObject({ retryFailed: true })
+    expect(syncSubscription).toHaveBeenCalledOnce()
+  })
+
+  test('fails when paying the failed renewal fails for another reason', async () => {
+    fakeStripe.subscriptions.update.mockResolvedValue({
+      id: 'sub_1',
+      latest_invoice: { id: 'in_1', status: 'open' },
+    })
+    fakeStripe.invoices.pay.mockRejectedValue(
+      new Stripe.errors.StripeAPIError({ message: 'Stripe is down', type: 'api_error' } as any),
+    )
+
+    expect((await post('/subscription/card', { setupIntentId: 'seti_1' })).statusCode).toBe(500)
+  })
+
+  test.each([
+    ['belongs to another customer', { customer: 'cus_other' }],
+    ['has no customer', { customer: null }],
+    ['has not succeeded', { status: 'requires_payment_method' }],
+    ['has no payment method', { payment_method: null }],
+  ])('refuses a SetupIntent that %s', async (_, overrides) => {
+    fakeStripe.setupIntents.retrieve.mockResolvedValue(succeededSetupIntent(overrides))
+
+    const response = await post('/subscription/card', { setupIntentId: 'seti_1' })
+
+    expect(response.statusCode).toBe(400)
+    expect(JSON.parse(response.body)).toMatchObject({ code: SupportErrorCode.InvalidCardSetup })
+    expect(fakeStripe.subscriptions.update).not.toHaveBeenCalled()
+    expect(fakeStripe.customers.update).not.toHaveBeenCalled()
+  })
+
+  test('refuses a SetupIntent that Stripe does not have', async () => {
+    fakeStripe.setupIntents.retrieve.mockRejectedValue(
+      new Stripe.errors.StripeInvalidRequestError({
+        message: 'No such setupintent',
+        type: 'invalid_request_error',
+        statusCode: 404,
+      } as any),
+    )
+
+    const response = await post('/subscription/card', { setupIntentId: 'seti_missing' })
+
+    expect(response.statusCode).toBe(400)
+    expect(JSON.parse(response.body)).toMatchObject({ code: SupportErrorCode.InvalidCardSetup })
+  })
+
+  test.each(['', 'pm_123', 'seti_../../customers'])(
+    'rejects a SetupIntent id of %j',
+    async setupIntentId => {
+      expect((await post('/subscription/card', { setupIntentId })).statusCode).toBe(400)
+      expect(fakeStripe.setupIntents.retrieve).not.toHaveBeenCalled()
+    },
+  )
+
+  test('answers 409 for a user without a subscription', async () => {
+    asMockedFunction(findLiveSupportSubscription).mockResolvedValue(undefined)
+
+    const response = await post('/subscription/card', { setupIntentId: 'seti_1' })
+
+    expect(response.statusCode).toBe(409)
+    expect(fakeStripe.setupIntents.retrieve).not.toHaveBeenCalled()
+  })
+})
+
+describe('SupportService.cancelSubscriptionNow', () => {
+  test('ends the subscription right away without a refund, then stores it', async () => {
+    fakeStripe.subscriptions.cancel.mockResolvedValue({ id: 'sub_1', status: 'canceled' })
+    const service = new SupportService(stripeClient as StripeClient)
+
+    await service.cancelSubscriptionNow('sub_1')
+
+    expect(fakeStripe.subscriptions.cancel).toHaveBeenCalledExactlyOnceWith('sub_1', {
+      invoice_now: false,
+      prorate: false,
+    })
+    expect(syncSubscription).toHaveBeenCalledExactlyOnceWith(fakeWebhookStripe, 'sub_1', DB_CLIENT)
+  })
+
+  test('stores the subscription and fails when Stripe refuses to cancel it', async () => {
+    const error = new Stripe.errors.StripeInvalidRequestError({
+      message: 'This subscription has already been canceled',
+      type: 'invalid_request_error',
+      statusCode: 400,
+    } as any)
+    fakeStripe.subscriptions.cancel.mockRejectedValue(error)
+    const service = new SupportService(stripeClient as StripeClient)
+
+    await expect(service.cancelSubscriptionNow('sub_1')).rejects.toBe(error)
+    expect(syncSubscription).toHaveBeenCalledExactlyOnceWith(fakeWebhookStripe, 'sub_1', DB_CLIENT)
+  })
+
+  test('stores nothing when Stripe cannot be reached', async () => {
+    fakeStripe.subscriptions.cancel.mockRejectedValue(
+      new Stripe.errors.StripeConnectionError({ message: 'socket hang up' } as any),
+    )
+    const service = new SupportService(stripeClient as StripeClient)
+
+    await expect(service.cancelSubscriptionNow('sub_1')).rejects.toThrow('socket hang up')
+    expect(syncSubscription).not.toHaveBeenCalled()
   })
 })

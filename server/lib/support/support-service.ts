@@ -3,9 +3,11 @@
 import Stripe from 'stripe'
 import { singleton } from 'tsyringe'
 import {
+  CreateSupportCardSetupResponse,
   CreateSupportCheckoutSessionResponse,
   GetSupportStatusResponse,
   LIVE_SUPPORT_SUBSCRIPTION_STATUSES,
+  SaveSupportCardResponse,
   SUPPORT_CURRENCY,
   SUPPORT_STATUS_PAYMENTS_LIMIT,
   SupportErrorCode,
@@ -14,16 +16,19 @@ import {
   SupportSubscriptionJson,
 } from '../../../common/support/support'
 import { SbUserId } from '../../../common/users/sb-user-id'
+import transact from '../db/transaction'
 import { CodedError } from '../errors/coded-error'
+import log from '../logging/logger'
 import { findSelfById } from '../users/user-model'
 import { StripeClient, StripeSupportConfig } from './stripe-client'
+import { syncSubscription } from './stripe-event-handler'
 import {
   findLiveSupportSubscription,
   findStripeCustomerId,
   findSupportPayments,
+  LiveSupportSubscription,
   saveStripeCustomerId,
   SupportPayment,
-  SupportSubscription,
 } from './support-models'
 
 export class SupportServiceError extends CodedError<SupportErrorCode> {}
@@ -36,7 +41,8 @@ export class SupportServiceError extends CodedError<SupportErrorCode> {}
 export const DEFAULT_SUPPORT_PRODUCT_ID = 'shieldbattery_supporter'
 const SUPPORT_PRODUCT_NAME = 'ShieldBattery Supporter'
 
-function toSubscriptionJson(subscription: SupportSubscription): SupportSubscriptionJson {
+function toSubscriptionJson(subscription: LiveSupportSubscription): SupportSubscriptionJson {
+  const { cardBrand, cardLast4, cardExpMonth, cardExpYear } = subscription
   return {
     amountCents: subscription.amountCents,
     currency: subscription.currency,
@@ -45,6 +51,13 @@ function toSubscriptionJson(subscription: SupportSubscription): SupportSubscript
       ? Number(subscription.currentPeriodEnd)
       : undefined,
     cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,
+    startedAt: Number(subscription.createdAt),
+    paidMonths: subscription.paidMonths,
+    card:
+      cardBrand && cardLast4 && cardExpMonth && cardExpYear
+        ? { brand: cardBrand, last4: cardLast4, expMonth: cardExpMonth, expYear: cardExpYear }
+        : undefined,
+    retryAt: subscription.retryAt ? Number(subscription.retryAt) : undefined,
   }
 }
 
@@ -63,6 +76,26 @@ function toPaymentJson(payment: SupportPayment): SupportPaymentJson {
 
 function isStripeNotFound(err: unknown): boolean {
   return err instanceof Stripe.errors.StripeError && err.statusCode === 404
+}
+
+/** Whether paying an invoice failed because of the card, rather than the request or Stripe. */
+function isCardPaymentFailure(err: unknown): boolean {
+  return (
+    err instanceof Stripe.errors.StripeCardError ||
+    (err instanceof Stripe.errors.StripeError &&
+      err.code === 'invoice_payment_intent_requires_action')
+  )
+}
+
+function noSubscriptionError() {
+  return new SupportServiceError(
+    SupportErrorCode.NoSubscription,
+    'You have no monthly subscription',
+  )
+}
+
+function invalidCardSetupError() {
+  return new SupportServiceError(SupportErrorCode.InvalidCardSetup, 'The card setup is not valid')
 }
 
 @singleton()
@@ -164,6 +197,217 @@ export class SupportService {
     }
 
     return { clientSecret: session.client_secret, publishableKey: config.publishableKey }
+  }
+
+  /** Whether Stripe is configured, so subscriptions can be changed. */
+  get enabled(): boolean {
+    return !!this.stripeClient.config
+  }
+
+  /**
+   * Changes how much the user's monthly subscription charges, starting with its next payment. The
+   * amount must already be validated against the monthly bounds.
+   */
+  async updateAmount(userId: SbUserId, amountCents: number): Promise<GetSupportStatusResponse> {
+    const config = this.requireConfig()
+    const live = await this.requireLiveSubscription(userId)
+    if (live.amountCents === amountCents) {
+      return await this.getStatus(userId)
+    }
+
+    const subscription = await config.stripe.subscriptions.retrieve(live.stripeSubscriptionId)
+    const items = subscription.items.data
+    if (items.length !== 1) {
+      throw new Error(
+        `Subscription ${subscription.id} has ${items.length} items, expected exactly one`,
+      )
+    }
+    const [item] = items
+    const product = item.price.product
+    await config.stripe.subscriptions.update(subscription.id, {
+      items: [
+        {
+          id: item.id,
+          price_data: {
+            currency: item.price.currency,
+            product: typeof product === 'string' ? product : product.id,
+            unit_amount: amountCents,
+            recurring: { interval: 'month' },
+          },
+        },
+      ],
+      // The month already paid for stays as it was; the new amount is charged from the next one
+      proration_behavior: 'none',
+    })
+
+    await this.syncAfterChange(config, subscription.id)
+    return await this.getStatus(userId)
+  }
+
+  /**
+   * Sets whether the user's monthly subscription ends when the month already paid for does
+   * (instead of renewing). Nothing is refunded.
+   */
+  async setCancelAtPeriodEnd(
+    userId: SbUserId,
+    cancelAtPeriodEnd: boolean,
+  ): Promise<GetSupportStatusResponse> {
+    const config = this.requireConfig()
+    const live = await this.requireLiveSubscription(userId)
+
+    if (cancelAtPeriodEnd && live.stripeStatus === 'past_due') {
+      // The month whose payment failed was never paid for, and Stripe would keep retrying that
+      // payment until the period ends. Canceling has to mean no more charges, so the subscription
+      // ends now and the failed payment is called off.
+      await this.endPastDueSubscription(config, live.stripeSubscriptionId)
+    } else {
+      await config.stripe.subscriptions.update(live.stripeSubscriptionId, {
+        cancel_at_period_end: cancelAtPeriodEnd,
+      })
+    }
+
+    await this.syncAfterChange(config, live.stripeSubscriptionId)
+    return await this.getStatus(userId)
+  }
+
+  /** Starts collecting a new card for the user's monthly subscription. */
+  async createCardSetup(userId: SbUserId): Promise<CreateSupportCardSetupResponse> {
+    const config = this.requireConfig()
+    await this.requireLiveSubscription(userId)
+    const customerId = await findStripeCustomerId(userId)
+    if (!customerId) {
+      throw new Error(`User ${userId} has a subscription but no Stripe customer`)
+    }
+
+    const setupIntent = await config.stripe.setupIntents.create({
+      customer: customerId,
+      allowed_payment_method_types: ['card'],
+      usage: 'off_session',
+      metadata: { sbUserId: String(userId) },
+    })
+    if (!setupIntent.client_secret) {
+      throw new Error(`SetupIntent ${setupIntent.id} has no client secret`)
+    }
+
+    return { clientSecret: setupIntent.client_secret, publishableKey: config.publishableKey }
+  }
+
+  /**
+   * Makes the card collected by a succeeded SetupIntent the one the user's monthly subscription is
+   * paid with. If the subscription's latest payment failed, it's retried with the new card right
+   * away.
+   */
+  async saveCard(userId: SbUserId, setupIntentId: string): Promise<SaveSupportCardResponse> {
+    const config = this.requireConfig()
+    const live = await this.requireLiveSubscription(userId)
+    const customerId = await findStripeCustomerId(userId)
+
+    let setupIntent: Stripe.SetupIntent
+    try {
+      setupIntent = await config.stripe.setupIntents.retrieve(setupIntentId)
+    } catch (err) {
+      if (isStripeNotFound(err)) {
+        throw invalidCardSetupError()
+      }
+      throw err
+    }
+    const setupCustomer = setupIntent.customer
+    const setupCustomerId = typeof setupCustomer === 'string' ? setupCustomer : setupCustomer?.id
+    const paymentMethod = setupIntent.payment_method
+    const paymentMethodId = typeof paymentMethod === 'string' ? paymentMethod : paymentMethod?.id
+    if (
+      !customerId ||
+      setupCustomerId !== customerId ||
+      setupIntent.status !== 'succeeded' ||
+      !paymentMethodId
+    ) {
+      throw invalidCardSetupError()
+    }
+
+    const [subscription] = await Promise.all([
+      config.stripe.subscriptions.update(live.stripeSubscriptionId, {
+        default_payment_method: paymentMethodId,
+        expand: ['latest_invoice'],
+      }),
+      config.stripe.customers.update(customerId, {
+        invoice_settings: { default_payment_method: paymentMethodId },
+      }),
+    ])
+
+    let retryFailed = false
+    const latestInvoice = subscription.latest_invoice
+    if (latestInvoice && typeof latestInvoice !== 'string' && latestInvoice.status === 'open') {
+      try {
+        await config.stripe.invoices.pay(latestInvoice.id, { payment_method: paymentMethodId })
+      } catch (err) {
+        if (!isCardPaymentFailure(err)) {
+          throw err
+        }
+        log.info(
+          { err, userId, invoiceId: latestInvoice.id },
+          'support invoice payment with a new card failed',
+        )
+        retryFailed = true
+      }
+    }
+
+    await this.syncAfterChange(config, live.stripeSubscriptionId)
+    return { status: await this.getStatus(userId), retryFailed }
+  }
+
+  /**
+   * Ends a subscription right away, without refunding any of the month already paid for, and
+   * stores its new state.
+   */
+  async cancelSubscriptionNow(subscriptionId: string): Promise<void> {
+    const config = this.requireConfig()
+    try {
+      await config.stripe.subscriptions.cancel(subscriptionId, {
+        invoice_now: false,
+        prorate: false,
+      })
+    } catch (err) {
+      if (err instanceof Stripe.errors.StripeInvalidRequestError) {
+        // Typically a subscription that already ended in Stripe while the stored one hasn't caught
+        // up. Storing its current state keeps it from being tried again.
+        await this.syncAfterChange(config, subscriptionId)
+      }
+      throw err
+    }
+    await transact(client => syncSubscription(config.webhookStripe, subscriptionId, client))
+  }
+
+  private async endPastDueSubscription(config: StripeSupportConfig, subscriptionId: string) {
+    const subscription = await config.stripe.subscriptions.cancel(subscriptionId, {
+      invoice_now: false,
+      prorate: false,
+      expand: ['latest_invoice'],
+    })
+    const latestInvoice = subscription.latest_invoice
+    if (latestInvoice && typeof latestInvoice !== 'string' && latestInvoice.status === 'open') {
+      await config.stripe.invoices.voidInvoice(latestInvoice.id)
+    }
+  }
+
+  private async requireLiveSubscription(userId: SbUserId): Promise<LiveSupportSubscription> {
+    const subscription = await findLiveSupportSubscription(userId)
+    if (!subscription) {
+      throw noSubscriptionError()
+    }
+    return subscription
+  }
+
+  /**
+   * Stores a subscription's state after this server changed it, so the user sees the change without
+   * waiting on Stripe's webhook. The change itself already happened, so a failure here is only
+   * logged: the webhook stores the state later.
+   */
+  private async syncAfterChange(config: StripeSupportConfig, subscriptionId: string) {
+    try {
+      await transact(client => syncSubscription(config.webhookStripe, subscriptionId, client))
+    } catch (err) {
+      log.error({ err, subscriptionId }, 'failed to store a support subscription after changing it')
+    }
   }
 
   private async getOrCreateCustomer(stripe: Stripe, userId: SbUserId): Promise<string> {

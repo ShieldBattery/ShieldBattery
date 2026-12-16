@@ -1,5 +1,23 @@
-import styled from 'styled-components'
+import styled, { css } from 'styled-components'
 import { FilledButton, Label } from '../material/button'
+import { buttonReset } from '../material/button-reset'
+import { elevationPlus3 } from '../material/shadows'
+import { ContainerLevel, containerStyles } from '../styles/colors'
+import { bodySmall, titleLarge } from '../styles/typography'
+
+/** The surface of the cards in the Support page's card column. */
+export const SupportCardRoot = styled.div`
+  ${containerStyles(ContainerLevel.High)};
+  ${elevationPlus3};
+
+  min-width: 0;
+  padding: 24px;
+  border-radius: 8px;
+
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+`
 
 /** The support card's main action, spanning the card. */
 export const CardButton = styled(FilledButton)`
@@ -10,4 +28,72 @@ export const CardButton = styled(FilledButton)`
     font-size: 16px;
     font-weight: 600;
   }
+`
+
+export const Presets = styled.div`
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+`
+
+export const PresetTile = styled.button<{ $selected: boolean }>`
+  ${buttonReset};
+
+  height: 80px;
+  padding: 0 4px;
+
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+
+  border-radius: 8px;
+  color: var(--theme-on-surface);
+  cursor: pointer;
+
+  transition:
+    border-color 150ms linear,
+    background-color 150ms linear;
+
+  ${props =>
+    props.$selected
+      ? css`
+          border: 2px solid var(--theme-amber);
+          background-color: rgb(from var(--theme-amber) r g b / 0.08);
+          color: var(--theme-amber);
+        `
+      : css`
+          border: 1px solid var(--theme-outline-variant);
+          background-color: rgb(from var(--theme-surface) r g b / 0.35);
+
+          &:hover {
+            background-color: rgb(from var(--theme-on-surface) r g b / 0.04);
+          }
+        `}
+
+  &:focus-visible {
+    outline: 3px solid var(--theme-grey-blue);
+    outline-offset: 2px;
+  }
+`
+
+export const PresetAmount = styled.span`
+  ${titleLarge};
+  font-size: 32px;
+  line-height: 36px;
+`
+
+export const PresetPeriod = styled.span`
+  ${bodySmall};
+  color: var(--theme-on-surface-variant);
+`
+
+export const FieldNote = styled.div<{ $error?: boolean }>`
+  ${bodySmall};
+  padding: 4px 12px 0;
+  color: ${props => (props.$error ? 'var(--theme-error)' : 'var(--theme-on-surface-variant)')};
+`
+
+export const DollarSign = styled.span`
+  color: var(--theme-on-surface-variant);
 `

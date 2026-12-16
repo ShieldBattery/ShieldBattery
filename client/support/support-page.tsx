@@ -25,6 +25,7 @@ import { ServerRegionMap } from './server-region-map'
 import { SupportCard, SupportCardStep, SupportStatusLoad } from './support-card'
 import { OTHER_SUPPORT_LINKS } from './support-links'
 import { SupportPayments } from './support-payments'
+import { SupportSubscriptionCard } from './support-subscription-card'
 
 /**
  * The query parameter Stripe adds when it sends someone back here from a payment method that
@@ -144,6 +145,10 @@ const Intro = styled.p`
 const CardArea = styled.div`
   grid-area: card;
   min-width: 0;
+
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 
   @container support-page (width < 720px) {
     margin-top: 24px;
@@ -397,6 +402,8 @@ export function SupportPage() {
   }
 
   const payments = selfUser && statusLoad.type === 'loaded' ? statusLoad.status.payments : []
+  const subscription =
+    selfUser && statusLoad.type === 'loaded' ? statusLoad.status.subscription : undefined
 
   return (
     <Root>
@@ -413,6 +420,12 @@ export function SupportPage() {
             </Intro>
           </Head>
           <CardArea>
+            {subscription ? (
+              <SupportSubscriptionCard
+                subscription={subscription}
+                onStatusChanged={status => setStatusLoad({ type: 'loaded', status })}
+              />
+            ) : null}
             <SupportCard
               selfUser={selfUser}
               statusLoad={selfUser ? statusLoad : undefined}

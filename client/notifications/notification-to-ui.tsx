@@ -26,6 +26,7 @@ import {
   FriendRequestNotificationUi,
   FriendStartNotificationUi,
 } from '../social/relationship-notifications'
+import { SupportRenewalFailedNotificationUi } from '../support/support-renewal-failed-notification-ui'
 
 /**
  * Returns whether we have a renderable UI for a particular notification. If we don't,
@@ -51,6 +52,7 @@ export function notificationHasUi(notification: SbNotification) {
     case NotificationType.GamePointsRefunded:
     case NotificationType.CommendReceived:
     case NotificationType.MatchmakingBan:
+    case NotificationType.SupportRenewalFailed:
     case NotificationType.LobbyInvite:
     case NotificationType.BattleNetLaunchFailed:
       return true
@@ -217,6 +219,16 @@ export function NotificationUi({ notification, showDivider, ref }: NotificationU
           commenderId={notification.commenderId}
           showDivider={showDivider}
           read={notification.read}
+        />
+      )
+    case NotificationType.SupportRenewalFailed:
+      return (
+        <SupportRenewalFailedNotificationUi
+          ref={ref}
+          showDivider={showDivider}
+          read={notification.read}
+          amountCents={notification.amountCents}
+          retryAt={notification.retryAt}
         />
       )
     case NotificationType.MatchmakingBan:

@@ -3,11 +3,15 @@ import Joi from 'joi'
 import { assertUnreachable } from '../../../common/assert-unreachable'
 import {
   ALL_SUPPORT_KINDS,
+  CreateSupportCardSetupResponse,
   CreateSupportCheckoutSessionRequest,
   CreateSupportCheckoutSessionResponse,
   GetSupportStatusResponse,
+  SaveSupportCardRequest,
+  SaveSupportCardResponse,
   SUPPORT_AMOUNT_BOUNDS,
   SupportErrorCode,
+  UpdateSupportAmountRequest,
 } from '../../../common/support/support'
 import { makeErrorConverterMiddleware } from '../errors/coded-error'
 import { asHttpError } from '../errors/error-with-payload'
@@ -33,6 +37,13 @@ const checkoutThrottle = createThrottle('supportCheckout', {
   window: 60000,
 })
 
+// Each change to a subscription calls Stripe, and changing the card takes two requests
+const manageThrottle = createThrottle('supportManage', {
+  rate: 10,
+  burst: 20,
+  window: 60000,
+})
+
 function joiAmountCents(kind: keyof typeof SUPPORT_AMOUNT_BOUNDS) {
   const { minCents, maxCents } = SUPPORT_AMOUNT_BOUNDS[kind]
   return Joi.number().integer().min(minCents).max(maxCents).required()
@@ -49,6 +60,17 @@ export const createCheckoutSessionSchema = Joi.object<CreateSupportCheckoutSessi
   }),
 })
 
+export const updateAmountSchema = Joi.object<UpdateSupportAmountRequest>({
+  amountCents: joiAmountCents('monthly'),
+})
+
+export const saveCardSchema = Joi.object<SaveSupportCardRequest>({
+  setupIntentId: Joi.string()
+    .pattern(/^seti_\w+$/)
+    .max(255)
+    .required(),
+})
+
 const convertSupportErrors = makeErrorConverterMiddleware(err => {
   if (!(err instanceof SupportServiceError)) {
     throw err
@@ -58,7 +80,10 @@ const convertSupportErrors = makeErrorConverterMiddleware(err => {
     case SupportErrorCode.NotConfigured:
       throw asHttpError(503, err)
     case SupportErrorCode.AlreadySubscribed:
+    case SupportErrorCode.NoSubscription:
       throw asHttpError(409, err)
+    case SupportErrorCode.InvalidCardSetup:
+      throw asHttpError(400, err)
     default:
       assertUnreachable(err.code)
   }
@@ -84,5 +109,37 @@ export class SupportApi {
       body.kind,
       body.amountCents,
     )
+  }
+
+  @httpPost('/subscription/amount')
+  @httpBefore(throttleMiddleware(manageThrottle, throttleByUser))
+  async updateAmount(ctx: RouterContext): Promise<GetSupportStatusResponse> {
+    const { body } = validateRequest(ctx, { body: updateAmountSchema })
+    return await this.supportService.updateAmount(ctx.session!.user.id, body.amountCents)
+  }
+
+  @httpPost('/subscription/cancel')
+  @httpBefore(throttleMiddleware(manageThrottle, throttleByUser))
+  async cancel(ctx: RouterContext): Promise<GetSupportStatusResponse> {
+    return await this.supportService.setCancelAtPeriodEnd(ctx.session!.user.id, true)
+  }
+
+  @httpPost('/subscription/resume')
+  @httpBefore(throttleMiddleware(manageThrottle, throttleByUser))
+  async resume(ctx: RouterContext): Promise<GetSupportStatusResponse> {
+    return await this.supportService.setCancelAtPeriodEnd(ctx.session!.user.id, false)
+  }
+
+  @httpPost('/subscription/card-setup')
+  @httpBefore(throttleMiddleware(manageThrottle, throttleByUser))
+  async createCardSetup(ctx: RouterContext): Promise<CreateSupportCardSetupResponse> {
+    return await this.supportService.createCardSetup(ctx.session!.user.id)
+  }
+
+  @httpPost('/subscription/card')
+  @httpBefore(throttleMiddleware(manageThrottle, throttleByUser))
+  async saveCard(ctx: RouterContext): Promise<SaveSupportCardResponse> {
+    const { body } = validateRequest(ctx, { body: saveCardSchema })
+    return await this.supportService.saveCard(ctx.session!.user.id, body.setupIntentId)
   }
 }

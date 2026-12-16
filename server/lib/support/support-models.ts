@@ -272,9 +272,22 @@ export interface SupportSubscription {
   canceledAt?: Date
   endedAt?: Date
   createdAt: Date
+  /** Set, along with the other card fields, when the subscription is paid with a card. */
+  cardBrand?: string
+  cardLast4?: string
+  cardExpMonth?: number
+  cardExpYear?: number
+  /** When Stripe next retries the subscription's latest payment, if it failed. */
+  retryAt?: Date
 }
 
 type DbSupportSubscription = Dbify<SupportSubscription & { updatedAt: Date }>
+
+/** A user's ongoing subscription, with how many of its months were paid for. */
+export interface LiveSupportSubscription extends SupportSubscription {
+  /** How many of the subscription's payments are recorded as paid or partially refunded. */
+  paidMonths: number
+}
 
 function convertSubscriptionFromDb(row: DbSupportSubscription): SupportSubscription {
   return {
@@ -288,6 +301,11 @@ function convertSubscriptionFromDb(row: DbSupportSubscription): SupportSubscript
     canceledAt: row.canceled_at ?? undefined,
     endedAt: row.ended_at ?? undefined,
     createdAt: row.created_at,
+    cardBrand: row.card_brand ?? undefined,
+    cardLast4: row.card_last4 ?? undefined,
+    cardExpMonth: row.card_exp_month ?? undefined,
+    cardExpYear: row.card_exp_year ?? undefined,
+    retryAt: row.retry_at ?? undefined,
   }
 }
 
@@ -314,13 +332,16 @@ export async function upsertSupportSubscription(
     await client.query(sql`
       INSERT INTO support_subscriptions (
         stripe_subscription_id, user_id, stripe_status, amount_cents, currency,
-        current_period_end, cancel_at_period_end, canceled_at, ended_at, created_at
+        current_period_end, cancel_at_period_end, canceled_at, ended_at, created_at, card_brand,
+        card_last4, card_exp_month, card_exp_year, retry_at
       ) VALUES (
         ${subscription.stripeSubscriptionId}, ${subscription.userId}, ${subscription.stripeStatus},
         ${subscription.amountCents}, ${subscription.currency},
         ${subscription.currentPeriodEnd ?? null}, ${subscription.cancelAtPeriodEnd},
         ${subscription.canceledAt ?? null}, ${subscription.endedAt ?? null},
-        ${subscription.createdAt}
+        ${subscription.createdAt}, ${subscription.cardBrand ?? null},
+        ${subscription.cardLast4 ?? null}, ${subscription.cardExpMonth ?? null},
+        ${subscription.cardExpYear ?? null}, ${subscription.retryAt ?? null}
       )
       ON CONFLICT (stripe_subscription_id) DO UPDATE SET
         stripe_status = EXCLUDED.stripe_status,
@@ -330,6 +351,11 @@ export async function upsertSupportSubscription(
         cancel_at_period_end = EXCLUDED.cancel_at_period_end,
         canceled_at = EXCLUDED.canceled_at,
         ended_at = EXCLUDED.ended_at,
+        card_brand = EXCLUDED.card_brand,
+        card_last4 = EXCLUDED.card_last4,
+        card_exp_month = EXCLUDED.card_exp_month,
+        card_exp_year = EXCLUDED.card_exp_year,
+        retry_at = EXCLUDED.retry_at,
         updated_at = now()
     `)
   } finally {
@@ -344,18 +370,58 @@ export async function upsertSupportSubscription(
 export async function findLiveSupportSubscription(
   userId: SbUserId,
   withClient?: DbClient,
-): Promise<SupportSubscription | undefined> {
+): Promise<LiveSupportSubscription | undefined> {
   const { client, done } = await db(withClient)
   try {
-    const result = await client.query<DbSupportSubscription>(sql`
-      SELECT *
-      FROM support_subscriptions
-      WHERE user_id = ${userId}
-        AND stripe_status = ANY(${LIVE_SUPPORT_SUBSCRIPTION_STATUSES})
-      ORDER BY created_at DESC
+    const result = await client.query<DbSupportSubscription & { paid_months: number }>(sql`
+      SELECT s.*, (
+        SELECT count(*)::int
+        FROM support_payments p
+        WHERE p.user_id = s.user_id
+          AND p.stripe_subscription_id = s.stripe_subscription_id
+          AND p.status IN ('paid', 'partiallyRefunded')
+      ) AS paid_months
+      FROM support_subscriptions s
+      WHERE s.user_id = ${userId}
+        AND s.stripe_status = ANY(${LIVE_SUPPORT_SUBSCRIPTION_STATUSES})
+      ORDER BY s.created_at DESC
       LIMIT 1
     `)
-    return result.rows.length ? convertSubscriptionFromDb(result.rows[0]) : undefined
+    if (!result.rows.length) {
+      return undefined
+    }
+    const row = result.rows[0]
+    return { ...convertSubscriptionFromDb(row), paidMonths: row.paid_months }
+  } finally {
+    done()
+  }
+}
+
+/**
+ * Returns the subscriptions of accounts deleted for good that may still be charged: those with a
+ * live status, and those that haven't ended yet but are set to end at the close of their period.
+ */
+export async function findChargeableSupportSubscriptionsOfDeletedAccounts(
+  withClient?: DbClient,
+): Promise<string[]> {
+  const { client, done } = await db(withClient)
+  try {
+    const result = await client.query<{ stripe_subscription_id: string }>(sql`
+      SELECT s.stripe_subscription_id
+      FROM support_subscriptions s
+      JOIN account_deletions ad ON ad.user_id = s.user_id
+      WHERE ad.finalized_at IS NOT NULL
+        AND (
+          s.stripe_status = ANY(${LIVE_SUPPORT_SUBSCRIPTION_STATUSES})
+          OR (
+            s.cancel_at_period_end
+            AND s.ended_at IS NULL
+            AND s.stripe_status NOT IN ('canceled', 'incomplete_expired')
+          )
+        )
+      ORDER BY s.created_at
+    `)
+    return result.rows.map(row => row.stripe_subscription_id)
   } finally {
     done()
   }

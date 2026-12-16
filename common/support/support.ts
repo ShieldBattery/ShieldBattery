@@ -54,6 +54,17 @@ export const LIVE_SUPPORT_SUBSCRIPTION_STATUSES: ReadonlyArray<SupportSubscripti
   'past_due',
 ]
 
+/** The card a monthly subscription is paid with. */
+export interface SupportCardJson {
+  /** The card network as Stripe names it, e.g. `visa`, `mastercard`, `amex`. */
+  brand: string
+  last4: string
+  /** 1 to 12. */
+  expMonth: number
+  /** Four digits. */
+  expYear: number
+}
+
 export interface SupportSubscriptionJson {
   amountCents: number
   currency: string
@@ -62,6 +73,17 @@ export interface SupportSubscriptionJson {
   currentPeriodEnd?: number
   /** Whether the subscription ends at `currentPeriodEnd` instead of renewing. */
   cancelAtPeriodEnd: boolean
+  /** When the subscription started, in epoch milliseconds. */
+  startedAt: number
+  /** How many monthly payments the subscription has made that weren't refunded or disputed. */
+  paidMonths: number
+  /** The card the subscription is paid with, if Stripe has one on file for it. */
+  card?: SupportCardJson
+  /**
+   * When Stripe next retries the subscription's latest payment, in epoch milliseconds. Only set
+   * while that payment has failed and Stripe still has retries left.
+   */
+  retryAt?: number
 }
 
 export interface SupportPaymentJson {
@@ -110,9 +132,46 @@ export interface CreateSupportCheckoutSessionResponse {
   publishableKey: string
 }
 
+/** `POST /support/subscription/amount`: the new monthly amount, charged from the next payment on. */
+export interface UpdateSupportAmountRequest {
+  /** Must be within `SUPPORT_AMOUNT_BOUNDS.monthly`. */
+  amountCents: number
+}
+
+/**
+ * `POST /support/subscription/card-setup`: a Stripe SetupIntent for collecting a new card for the
+ * user's monthly subscription.
+ */
+export interface CreateSupportCardSetupResponse {
+  /** The SetupIntent's client secret, for Stripe.js `elements` and `confirmSetup`. */
+  clientSecret: string
+  publishableKey: string
+}
+
+/**
+ * `POST /support/subscription/card`: makes the card collected by a confirmed SetupIntent the one
+ * the user's monthly subscription is paid with.
+ */
+export interface SaveSupportCardRequest {
+  setupIntentId: string
+}
+
+export interface SaveSupportCardResponse {
+  status: GetSupportStatusResponse
+  /**
+   * Whether the subscription had a failed payment that was retried with the new card and failed
+   * again. The card is saved either way.
+   */
+  retryFailed: boolean
+}
+
 export enum SupportErrorCode {
   /** The server has no payment provider configured. */
   NotConfigured = 'notConfigured',
   /** The user already has an ongoing monthly subscription and can't start a second one. */
   AlreadySubscribed = 'alreadySubscribed',
+  /** The user has no ongoing monthly subscription to change. */
+  NoSubscription = 'noSubscription',
+  /** The SetupIntent isn't the user's, or hasn't collected a card. */
+  InvalidCardSetup = 'invalidCardSetup',
 }
