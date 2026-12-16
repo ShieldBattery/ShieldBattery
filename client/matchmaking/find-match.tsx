@@ -65,7 +65,7 @@ import {
   isMatchmakingAtom,
 } from './matchmaking-atoms'
 import { getMatchmakingPreferencesError } from './preference-validation'
-import { DivisionIcon } from './rank-icon'
+import { DivisionIcon, getChampionRank } from './rank-icon'
 import { SeasonEndDate, useUpcomingSeasonEnd } from './season-end-date'
 
 // ─── Static mode definitions ─────────────────────────────────────────────────
@@ -693,6 +693,8 @@ const SettingsError = styled.span`
 export interface RowStats {
   division: MatchmakingDivision
   mmr: number | null
+  /** The player's ladder rank, when known. Only shown for Champions. */
+  rank?: number
   bonus: number
   bonusFrozen?: boolean
 }
@@ -705,14 +707,28 @@ interface ModeStatsProps {
 export function ModeStats({ stats, t }: ModeStatsProps) {
   const locale = useFormatLocale()
   const unranked = stats.mmr === null
+  const championRank = getChampionRank(stats.division, stats.rank)
+  const rankRow = (
+    <StatRankRow>
+      <SmallDivisionIcon division={stats.division} size={28} />
+      <StatRankLabel>{matchmakingDivisionToLabel(stats.division, t)}</StatRankLabel>
+    </StatRankRow>
+  )
   return (
     <StatsBlock>
       <StatCell>
         <StatLabel>{t('matchmaking.findMatch.rank', 'Rank')}</StatLabel>
-        <StatRankRow>
-          <SmallDivisionIcon division={stats.division} size={28} />
-          <StatRankLabel>{matchmakingDivisionToLabel(stats.division, t)}</StatRankLabel>
-        </StatRankRow>
+        {championRank !== undefined ? (
+          <Tooltip
+            text={t('matchmaking.findMatch.ladderRank', 'Ladder rank #{{rank}}', {
+              rank: championRank,
+            })}
+            position='top'>
+            {rankRow}
+          </Tooltip>
+        ) : (
+          rankRow
+        )}
       </StatCell>
 
       <StatCell>
@@ -1443,6 +1459,7 @@ export function FindMatch() {
     return {
       division,
       mmr: inPlacements ? null : Math.round(player.rating),
+      rank: player.rank,
       bonus,
       bonusFrozen,
     }

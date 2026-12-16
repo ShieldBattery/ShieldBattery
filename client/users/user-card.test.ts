@@ -115,6 +115,7 @@ describe('client/users/user-card getRankedModes', () => {
           ladder[MatchmakingType.Match1v1],
           divisionContext,
         ),
+        rank: 12,
         points: 1840,
         wins: 74,
         losses: 52,
@@ -125,11 +126,23 @@ describe('client/users/user-card getRankedModes', () => {
           ladder[MatchmakingType.Match2v2],
           divisionContext,
         ),
+        rank: 12,
         points: 940,
         wins: 18,
         losses: 21,
       },
     ])
+  })
+
+  test('a rank the server marks as not ranked is left out', () => {
+    const ladder = {
+      [MatchmakingType.Match1v1]: {
+        ...makeLadderPlayer(MatchmakingType.Match1v1, 1840, 74, 52),
+        rank: -1,
+      },
+    }
+
+    expect(getRankedModes(makeProfile(ladder), MOCK_SEASON)[0].rank).toBeUndefined()
   })
 
   test('modes with fewer than the placement games: left out', () => {

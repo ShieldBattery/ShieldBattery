@@ -413,7 +413,7 @@ export function UserProfileOverlayContents({
           {hasAnyRanks ? (
             <div>
               <SectionHeader>{t('users.profileOverlay.ranked', 'Ranked')}</SectionHeader>
-              <ExpandableRankDisplays
+              <OverlayRankDisplays
                 ladder={profile.ladder}
                 capped={!isNavigationAvailable}
                 onShowMore={() => {
@@ -427,7 +427,7 @@ export function UserProfileOverlayContents({
                     season={season!}
                   />
                 )}
-              </ExpandableRankDisplays>
+              </OverlayRankDisplays>
             </div>
           ) : null}
         </>
@@ -470,6 +470,11 @@ function TotalGameStats({ userStats }: { userStats: UserStats }) {
     </div>
   )
 }
+
+// Leaves room above the tiles for a top-ranked Champion badge's art, which extends past its box.
+const OverlayRankDisplays = styled(ExpandableRankDisplays)`
+  margin-top: 12px;
+`
 
 const RankDisplayRoot = styled.div`
   width: 108px;

@@ -89,6 +89,18 @@ describe('client/matchmaking/self-rank-reducer', () => {
     })
   })
 
+  test('results clear the rank of the standing', () => {
+    const state = receiveResults(loaded({ [type]: { ...before, rank: 5 } }), {
+      outcome: 'win',
+      rating: 1520,
+      points: 2096,
+      bonusUsed: 148,
+      lifetimeGames: 31,
+    })
+
+    expect(state.byType.get(type)?.rank).toBeUndefined()
+  })
+
   test('counts a loss', () => {
     const state = receiveResults(loaded({ [type]: before }), {
       outcome: 'loss',
