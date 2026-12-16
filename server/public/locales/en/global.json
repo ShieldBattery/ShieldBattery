@@ -3668,6 +3668,87 @@
       "title": "Installation problems detected"
     }
   },
+  "support": {
+    "checkout": {
+      "monthlyTitle": "Monthly support",
+      "oneTimeTitle": "One-time support",
+      "pay": "Pay {{amount}}",
+      "startMonthly": "Start monthly support"
+    },
+    "confirming": {
+      "text": "This should only take a few seconds.",
+      "title": "Processing your payment…"
+    },
+    "map": {
+      "regionCount_one": "{{count}} server region",
+      "regionCount_other": "{{count}} server regions"
+    },
+    "otherWays": {
+      "title": "Other ways to support"
+    },
+    "page": {
+      "intro": "ShieldBattery is built by a team of volunteers who want Brood War to be played for years to come. Your support pays for our servers and helps us keep making ShieldBattery better.",
+      "noPerksText": "Supporting us doesn't unlock any features. It just helps keep the lights on.",
+      "noPerksTitle": "ShieldBattery stays free for everyone",
+      "title": "Support ShieldBattery"
+    },
+    "payments": {
+      "amountColumn": "Amount",
+      "dateColumn": "Date",
+      "monthly": "Monthly support",
+      "oneTime": "One-time support",
+      "receipt": "Receipt",
+      "status": {
+        "disputed": "Disputed",
+        "paid": "Paid",
+        "partiallyRefunded": "Partially refunded",
+        "refunded": "Refunded"
+      },
+      "statusColumn": "Status",
+      "supportColumn": "Support",
+      "title": "Your payments"
+    },
+    "pick": {
+      "accountsInApp": "Accounts are created in the ShieldBattery app.",
+      "alreadyMonthly": "You're already supporting monthly.",
+      "continue": "Continue",
+      "continueWithAmount": "Continue with {{amount}}",
+      "finePrintMonthly": "You'll be charged every month until you cancel. You can cancel here at any time.",
+      "finePrintOneTime": "You'll only be charged once.",
+      "logInToContinue": "Log in to continue",
+      "monthly": "Monthly",
+      "oneTime": "One-time",
+      "otherAmount": "Other amount",
+      "otherAmountError": "Enter an amount between {{min}} and {{max}}",
+      "otherAmountHelper": "Between {{min}} and {{max}}",
+      "otherAmountHelperMonthly": "Between {{min}} and {{max}} a month",
+      "presetPerMonth": "a month",
+      "sumMonthly": "Each month",
+      "sumOneTime": "Total"
+    },
+    "thanks": {
+      "monthly": "You're now supporting ShieldBattery with {{amount}} a month. Your next payment is on {{date}}.",
+      "oneTime": "Your {{amount}} payment went through.",
+      "receipt": "A receipt is on its way to your email.",
+      "title": "Thanks for your support, {{name}}!",
+      "viewProfile": "View profile"
+    },
+    "unavailable": {
+      "text": "Support isn't available right now.",
+      "tryAgain": "Try again"
+    },
+    "uses": {
+      "contentText": "We want to work with artists on sounds, images and video for ShieldBattery.",
+      "contentTitle": "Content",
+      "developmentText": "Part of it goes to our full-time developer, so they can keep working on ShieldBattery.",
+      "developmentTitle": "Development",
+      "eventsText": "Anything left over goes toward tournaments and prize pools.",
+      "eventsTitle": "Events",
+      "serversText": "Our servers cost money every month. More funding means servers in more parts of the world, less lag and faster queues.",
+      "serversTitle": "Servers",
+      "title": "Where your support goes"
+    }
+  },
   "systemBar": {
     "history": {
       "back": "Back (Alt + Left)",
