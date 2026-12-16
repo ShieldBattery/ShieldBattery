@@ -1,0 +1,345 @@
+import { singleton } from 'tsyringe'
+import {
+  AdminCreateFundingGoalRequest,
+  AdminUpdateFundingGoalRequest,
+  FUNDING_GOALS_PATH,
+  FundingGoalErrorCode,
+  FundingGoalJson,
+  FundingGoalsEvent,
+  GetFundingGoalsResponse,
+} from '../../../common/support/funding-goals'
+import { SbUserId } from '../../../common/users/sb-user-id'
+import { DbClient } from '../db'
+import transact from '../db/transaction'
+import { CodedError } from '../errors/coded-error'
+import log from '../logging/logger'
+import { Clock } from '../time/clock'
+import { ClientSocketsManager } from '../websockets/socket-groups'
+import { TypedPublisher } from '../websockets/typed-publisher'
+import {
+  deleteFundingGoal,
+  findAllFundingGoals,
+  findFundingGoal,
+  findFundingGoalsEndingAfter,
+  FundingGoal,
+  insertFundingGoal,
+  isFundingGoalOverlapError,
+  updateFundingGoal,
+} from './funding-goal-models'
+import {
+  computeDatedGoalTotals,
+  computeMonthlyGoalTotals,
+  ENDED_FUNDING_GOAL_SHOWN_MS,
+  FundingGoalTotals,
+  isRunningAt,
+  selectVisibleFundingGoals,
+} from './funding-goal-rules'
+import { findActiveMonthlyGoalSubscriptions, findFundingGoalPaymentGroups } from './support-models'
+
+export class FundingGoalServiceError extends CodedError<FundingGoalErrorCode> {}
+
+function notFoundError() {
+  return new FundingGoalServiceError(FundingGoalErrorCode.NotFound, 'Funding goal not found')
+}
+
+function overlapError() {
+  return new FundingGoalServiceError(
+    FundingGoalErrorCode.Overlap,
+    'Another goal of this kind runs during that time',
+  )
+}
+
+function toFundingGoalJson(
+  goal: FundingGoal,
+  totals: FundingGoalTotals,
+  now: Date,
+): FundingGoalJson {
+  return {
+    id: goal.id,
+    kind: goal.kind,
+    title: goal.title,
+    description: goal.description,
+    targetCents: goal.targetCents,
+    startsAt: Number(goal.startsAt),
+    endsAt: goal.endsAt ? Number(goal.endsAt) : undefined,
+    raisedCents: totals.raisedCents,
+    contributions: totals.contributions,
+    ended: goal.endsAt !== undefined && Number(goal.endsAt) <= Number(now),
+  }
+}
+
+/**
+ * Works out how much each of `goals` has raised. Dated goals are added up together in one query,
+ * and the monthly total (the same for every monthly goal) is only read if a monthly goal is given.
+ */
+async function computeTotals(
+  goals: ReadonlyArray<FundingGoal>,
+  client?: DbClient,
+): Promise<Map<string, FundingGoalTotals>> {
+  const datedIds = goals.filter(g => g.kind === 'dated').map(g => g.id)
+  const hasMonthly = goals.some(g => g.kind === 'monthly')
+
+  const [paymentGroups, monthlySubscriptions] = await Promise.all([
+    findFundingGoalPaymentGroups(datedIds, client),
+    hasMonthly ? findActiveMonthlyGoalSubscriptions(client) : Promise.resolve([]),
+  ])
+  const monthlyTotals = computeMonthlyGoalTotals(monthlySubscriptions)
+
+  const totals = new Map<string, FundingGoalTotals>()
+  for (const goal of goals) {
+    totals.set(
+      goal.id,
+      goal.kind === 'monthly'
+        ? monthlyTotals
+        : computeDatedGoalTotals(paymentGroups.filter(group => group.fundingGoalId === goal.id)),
+    )
+  }
+  return totals
+}
+
+/** Turns the 'now or earlier' a start time means for a goal that hasn't started into now. */
+function startTimeFrom(startsAt: number, now: Date): Date {
+  return new Date(Math.max(startsAt, Number(now)))
+}
+
+function validateEndTime(startsAt: Date, endsAt: Date | undefined, now: Date) {
+  if (
+    endsAt !== undefined &&
+    (Number(endsAt) <= Number(startsAt) || Number(endsAt) <= Number(now))
+  ) {
+    throw new FundingGoalServiceError(
+      FundingGoalErrorCode.InvalidEndTime,
+      'The end time must be in the future and after the start time',
+    )
+  }
+}
+
+/**
+ * Runs funding goals: staff create and change them, and everyone can see the ones that are running
+ * and follow how much they've raised.
+ */
+@singleton()
+export class FundingGoalService {
+  constructor(
+    private publisher: TypedPublisher<FundingGoalsEvent>,
+    private clientSocketsManager: ClientSocketsManager,
+    private clock: Clock,
+  ) {}
+
+  /** Returns the goals a visitor to the Support page sees, with how much each has raised. */
+  async getVisibleGoals(): Promise<GetFundingGoalsResponse> {
+    const now = new Date(this.clock.now())
+    const candidates = await findFundingGoalsEndingAfter(
+      new Date(Number(now) - ENDED_FUNDING_GOAL_SHOWN_MS),
+    )
+    const { dated, monthly, nextStartAt } = selectVisibleFundingGoals(candidates, now)
+    const shown = [dated, monthly].filter(g => g !== undefined)
+    const totals = await computeTotals(shown)
+
+    return {
+      dated: dated ? toFundingGoalJson(dated, totals.get(dated.id)!, now) : undefined,
+      monthly: monthly ? toFundingGoalJson(monthly, totals.get(monthly.id)!, now) : undefined,
+      nextStartAt: nextStartAt ? Number(nextStartAt) : undefined,
+    }
+  }
+
+  /**
+   * Sends the goals visitors see to every client subscribed to them. Call this after a change to
+   * goals or to what they've raised has committed. A failure is only logged: the change itself
+   * already happened, and clients see it the next time they load the goals.
+   */
+  async publishVisibleGoals(): Promise<void> {
+    try {
+      const goals = await this.getVisibleGoals()
+      this.publisher.publish(FUNDING_GOALS_PATH, { type: 'update', ...goals })
+    } catch (err) {
+      log.error({ err }, 'failed to publish funding goals')
+    }
+  }
+
+  /** Starts sending a client the goals visitors see whenever they change. */
+  subscribe(userId: SbUserId, clientId: string) {
+    const client = this.clientSocketsManager.getById(userId, clientId)
+    if (!client) {
+      throw new FundingGoalServiceError(
+        FundingGoalErrorCode.InvalidClient,
+        'No matching client found, it may be offline',
+      )
+    }
+    client.subscribe<FundingGoalsEvent>(FUNDING_GOALS_PATH, async () => ({
+      type: 'update',
+      ...(await this.getVisibleGoals()),
+    }))
+  }
+
+  /** Stops sending a client the goals. Does nothing for a client that isn't connected. */
+  unsubscribe(userId: SbUserId, clientId: string) {
+    this.clientSocketsManager.getById(userId, clientId)?.unsubscribe(FUNDING_GOALS_PATH)
+  }
+
+  /** Returns every goal, newest start first, with how much each has raised. */
+  async getAllGoals(): Promise<FundingGoalJson[]> {
+    const now = new Date(this.clock.now())
+    const goals = await findAllFundingGoals()
+    const totals = await computeTotals(goals)
+    return goals.map(goal => toFundingGoalJson(goal, totals.get(goal.id)!, now))
+  }
+
+  /** Starts a goal, or schedules it when `startsAt` is in the future. */
+  async createGoal(
+    createdBy: SbUserId,
+    request: AdminCreateFundingGoalRequest,
+  ): Promise<FundingGoalJson> {
+    const now = new Date(this.clock.now())
+    const startsAt = startTimeFrom(request.startsAt, now)
+    const endsAt = request.endsAt !== undefined ? new Date(request.endsAt) : undefined
+    validateEndTime(startsAt, endsAt, now)
+
+    let goal: FundingGoal
+    try {
+      goal = await insertFundingGoal({
+        kind: request.kind,
+        title: request.title,
+        description: request.description,
+        targetCents: request.targetCents,
+        startsAt,
+        endsAt,
+        createdBy,
+      })
+    } catch (err) {
+      throw isFundingGoalOverlapError(err) ? overlapError() : err
+    }
+
+    await this.publishVisibleGoals()
+    return await this.toJsonWithTotals(goal, now)
+  }
+
+  /**
+   * Replaces a goal's details. An ended goal can't change, and a running goal keeps its start time.
+   */
+  async updateGoal(id: string, request: AdminUpdateFundingGoalRequest): Promise<FundingGoalJson> {
+    const now = new Date(this.clock.now())
+    const updated = await this.changeGoal(id, async (goal, client) => {
+      if (goal.endsAt !== undefined && Number(goal.endsAt) <= Number(now)) {
+        throw new FundingGoalServiceError(FundingGoalErrorCode.Ended, 'The goal has ended')
+      }
+
+      let startsAt: Date
+      if (Number(goal.startsAt) <= Number(now)) {
+        if (request.startsAt !== Number(goal.startsAt)) {
+          throw new FundingGoalServiceError(
+            FundingGoalErrorCode.AlreadyStarted,
+            "The goal has started, so its start time can't change",
+          )
+        }
+        startsAt = goal.startsAt
+      } else {
+        startsAt = startTimeFrom(request.startsAt, now)
+      }
+      if (goal.kind === 'monthly' && request.targetCents === undefined) {
+        throw new FundingGoalServiceError(
+          FundingGoalErrorCode.TargetRequired,
+          'A monthly goal needs a target',
+        )
+      }
+      const endsAt = request.endsAt !== undefined ? new Date(request.endsAt) : undefined
+      validateEndTime(startsAt, endsAt, now)
+
+      return await updateFundingGoal(
+        id,
+        {
+          title: request.title,
+          description: request.description,
+          targetCents: request.targetCents,
+          startsAt,
+          endsAt,
+        },
+        client,
+      )
+    })
+
+    await this.publishVisibleGoals()
+    return await this.toJsonWithTotals(updated, now)
+  }
+
+  /** Ends a running goal now. Nothing is refunded; a dated goal shows its final total for a while. */
+  async endGoal(id: string): Promise<FundingGoalJson> {
+    const now = new Date(this.clock.now())
+    const updated = await this.changeGoal(id, async (goal, client) => {
+      if (Number(goal.startsAt) > Number(now)) {
+        throw new FundingGoalServiceError(
+          FundingGoalErrorCode.NotStarted,
+          "The goal hasn't started, delete it instead",
+        )
+      }
+      if (!isRunningAt(goal, now)) {
+        throw new FundingGoalServiceError(FundingGoalErrorCode.Ended, 'The goal has ended')
+      }
+
+      return await updateFundingGoal(
+        id,
+        {
+          title: goal.title,
+          description: goal.description,
+          targetCents: goal.targetCents,
+          startsAt: goal.startsAt,
+          endsAt: now,
+        },
+        client,
+      )
+    })
+
+    await this.publishVisibleGoals()
+    return await this.toJsonWithTotals(updated, now)
+  }
+
+  /** Deletes a goal that hasn't started yet. */
+  async deleteGoal(id: string): Promise<void> {
+    const now = new Date(this.clock.now())
+    await transact(async client => {
+      const goal = await findFundingGoal(id, client, { forUpdate: true })
+      if (!goal) {
+        throw notFoundError()
+      }
+      if (Number(goal.startsAt) <= Number(now)) {
+        throw new FundingGoalServiceError(
+          FundingGoalErrorCode.AlreadyStarted,
+          "The goal has started, so it can't be deleted",
+        )
+      }
+      await deleteFundingGoal(id, client)
+    })
+
+    await this.publishVisibleGoals()
+  }
+
+  /**
+   * Locks a goal and runs `change` on it in a transaction, so checks of the goal's state and the
+   * write that depends on them can't interleave with another change to it.
+   */
+  private async changeGoal(
+    id: string,
+    change: (goal: FundingGoal, client: DbClient) => Promise<FundingGoal | undefined>,
+  ): Promise<FundingGoal> {
+    try {
+      return await transact(async client => {
+        const goal = await findFundingGoal(id, client, { forUpdate: true })
+        if (!goal) {
+          throw notFoundError()
+        }
+        const updated = await change(goal, client)
+        if (!updated) {
+          throw notFoundError()
+        }
+        return updated
+      })
+    } catch (err) {
+      throw isFundingGoalOverlapError(err) ? overlapError() : err
+    }
+  }
+
+  private async toJsonWithTotals(goal: FundingGoal, now: Date): Promise<FundingGoalJson> {
+    const totals = await computeTotals([goal])
+    return toFundingGoalJson(goal, totals.get(goal.id)!, now)
+  }
+}

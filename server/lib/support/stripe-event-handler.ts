@@ -7,16 +7,31 @@ import transact from '../db/transaction'
 import log from '../logging/logger'
 import NotificationService from '../notifications/notification-service'
 import { UserService } from '../users/user-service'
+import { findFundingGoal } from './funding-goal-models'
+import { fundingGoalIdForPayment, monthlyGoalShareChanged } from './funding-goal-rules'
 import {
   applySupportPaymentRefund,
+  findMonthlyGoalSubscription,
   findUserIdForStripeCustomer,
   insertSupportPayment,
   lockSupportSubscription,
   markStripeEventProcessed,
   markSupportPaymentDisputed,
+  UpdatedSupportPayment,
   upsertSupportSubscription,
 } from './support-models'
 import { refreshCachedSupporter, updateSupporterUntil } from './supporter-status'
+
+/** Sends the funding goals visitors see to the clients following them. Never throws. */
+export interface FundingGoalsPublisher {
+  publishVisibleGoals(): Promise<void>
+}
+
+/** What an event changed besides the support tables, to act on once its transaction commits. */
+interface EventEffects {
+  /** Whether how much a shown funding goal has raised may have changed. */
+  fundingGoalsChanged: boolean
+}
 
 /** The Stripe event types that affect support payments. Every other type is acknowledged unread. */
 const HANDLED_EVENT_TYPES: ReadonlySet<Stripe.Event.Type> = new Set<Stripe.Event.Type>([
@@ -49,13 +64,15 @@ function toDate(epochSeconds: number): Date {
  * are thrown, so the webhook fails and Stripe delivers the event again later.
  *
  * Every change to a user's payments or subscriptions also updates when their Supporter badge runs
- * out, in the same transaction.
+ * out, in the same transaction. A change that can alter what a funding goal has raised publishes the
+ * funding goals once the transaction commits.
  */
 export async function handleStripeEvent(
   stripe: Stripe,
   event: Stripe.Event,
   notificationService: NotificationService,
   userService: UserService,
+  fundingGoalsPublisher: FundingGoalsPublisher,
 ): Promise<void> {
   if (!HANDLED_EVENT_TYPES.has(event.type)) {
     return
@@ -69,6 +86,7 @@ export async function handleStripeEvent(
       afterCommit.push(() => refreshCachedSupporter(userService, userId))
     }
   }
+  const effects: EventEffects = { fundingGoalsChanged: false }
 
   // Stripe is called while the transaction is open: the event id's row lock keeps a concurrent
   // delivery of the same event from calling Stripe and writing too, and subscription events need
@@ -82,29 +100,42 @@ export async function handleStripeEvent(
     switch (event.type) {
       case 'checkout.session.completed':
       case 'checkout.session.async_payment_succeeded':
-        refreshSupporterAfterCommit(await handleCheckoutSessionPaid(stripe, event, client))
+        refreshSupporterAfterCommit(await handleCheckoutSessionPaid(stripe, event, client, effects))
         break
       case 'invoice.paid':
-        refreshSupporterAfterCommit(await handleInvoicePaid(stripe, event, client))
+        refreshSupporterAfterCommit(await handleInvoicePaid(stripe, event, client, effects))
         break
       case 'invoice.payment_failed':
         refreshSupporterAfterCommit(
-          await handleInvoicePaymentFailed(stripe, event, client, notificationService, afterCommit),
+          await handleInvoicePaymentFailed(
+            stripe,
+            event,
+            client,
+            notificationService,
+            afterCommit,
+            effects,
+          ),
         )
         break
       case 'customer.subscription.created':
       case 'customer.subscription.updated':
       case 'customer.subscription.deleted':
-        refreshSupporterAfterCommit(await syncSubscription(stripe, event.data.object.id, client))
+        refreshSupporterAfterCommit(
+          await syncSubscriptionWithEffects(stripe, event.data.object.id, client, effects),
+        )
         break
       case 'charge.refunded':
-        refreshSupporterAfterCommit(await handleChargeRefunded(event, client))
+        refreshSupporterAfterCommit(await handleChargeRefunded(event, client, effects))
         break
       case 'charge.dispute.created':
-        refreshSupporterAfterCommit(await handleDisputeCreated(event, client))
+        refreshSupporterAfterCommit(await handleDisputeCreated(event, client, effects))
         break
     }
   })
+
+  if (effects.fundingGoalsChanged) {
+    afterCommit.push(() => fundingGoalsPublisher.publishVisibleGoals())
+  }
 
   for (const fn of afterCommit) {
     await fn()
@@ -181,6 +212,7 @@ async function handleCheckoutSessionPaid(
   stripe: Stripe,
   event: Stripe.CheckoutSessionCompletedEvent | Stripe.CheckoutSessionAsyncPaymentSucceededEvent,
   client: DbClient,
+  effects: EventEffects,
 ): Promise<SbUserId | undefined> {
   const session = event.data.object
 
@@ -188,7 +220,9 @@ async function handleCheckoutSessionPaid(
     // The subscription's payments arrive as `invoice.paid` events. Storing the subscription here as
     // well shows it to the user without waiting on the subscription's own events.
     const subscriptionId = idOf(session.subscription)
-    return subscriptionId ? await syncSubscription(stripe, subscriptionId, client) : undefined
+    return subscriptionId
+      ? await syncSubscriptionWithEffects(stripe, subscriptionId, client, effects)
+      : undefined
   }
 
   if (session.mode !== 'payment') {
@@ -214,7 +248,23 @@ async function handleCheckoutSessionPaid(
   }
 
   const charge = await getPaymentIntentCharge(stripe, paymentIntentId)
-  await insertSupportPayment(
+  const paidAt = toDate(charge.created ?? event.created)
+
+  // The goal the checkout was started for may have ended (or been deleted, if it hadn't started)
+  // by the time the payment went through. The payment is then ordinary support, and is still
+  // recorded.
+  const requestedGoalId = session.metadata?.fundingGoalId
+  const fundingGoalId = requestedGoalId
+    ? fundingGoalIdForPayment(await findFundingGoal(requestedGoalId, client), paidAt)
+    : undefined
+  if (requestedGoalId && !fundingGoalId) {
+    log.info(
+      { eventId: event.id, sessionId: session.id, fundingGoalId: requestedGoalId },
+      'recording a payment without the funding goal it was started for, which was not running',
+    )
+  }
+
+  const inserted = await insertSupportPayment(
     {
       userId,
       kind: 'oneTime',
@@ -224,10 +274,14 @@ async function handleCheckoutSessionPaid(
       refundedCents: charge.refundedCents,
       stripePaymentIntentId: paymentIntentId,
       receiptUrl: charge.receiptUrl,
-      paidAt: toDate(charge.created ?? event.created),
+      fundingGoalId,
+      paidAt,
     },
     client,
   )
+  if (inserted && fundingGoalId) {
+    effects.fundingGoalsChanged = true
+  }
   return await updateSupporter(userId, client)
 }
 
@@ -236,6 +290,7 @@ async function handleInvoicePaid(
   stripe: Stripe,
   event: Stripe.InvoicePaidEvent,
   client: DbClient,
+  effects: EventEffects,
 ): Promise<SbUserId | undefined> {
   const invoice = event.data.object
   const subscriptionId = idOf(invoice.parent?.subscription_details?.subscription)
@@ -274,7 +329,10 @@ async function handleInvoicePaid(
   }
 
   const charge = await getPaymentIntentCharge(stripe, paymentIntentId)
-  await insertSupportPayment(
+  // A new month's payment changes what the subscription adds to the monthly goal only when it
+  // changes whether the subscription counts, e.g. the first payment of a new subscription
+  const monthlyGoalBefore = await findMonthlyGoalSubscription(subscriptionId, client)
+  const inserted = await insertSupportPayment(
     {
       userId,
       kind: 'monthly',
@@ -290,6 +348,15 @@ async function handleInvoicePaid(
     },
     client,
   )
+  if (
+    inserted &&
+    monthlyGoalShareChanged(
+      monthlyGoalBefore,
+      await findMonthlyGoalSubscription(subscriptionId, client),
+    )
+  ) {
+    effects.fundingGoalsChanged = true
+  }
   return await updateSupporter(userId, client)
 }
 
@@ -300,6 +367,7 @@ async function handleInvoicePaymentFailed(
   client: DbClient,
   notificationService: NotificationService,
   afterCommit: Array<() => void | Promise<void>>,
+  effects: EventEffects,
 ): Promise<SbUserId | undefined> {
   const invoice = event.data.object
   const subscriptionId = idOf(invoice.parent?.subscription_details?.subscription)
@@ -308,7 +376,12 @@ async function handleInvoicePaymentFailed(
   }
 
   // Each failed attempt moves the subscription's next retry
-  const supporterChanged = await syncSubscription(stripe, subscriptionId, client)
+  const supporterChanged = await syncSubscriptionWithEffects(
+    stripe,
+    subscriptionId,
+    client,
+    effects,
+  )
 
   // A failed first payment happens while the user is in checkout, which tells them itself. A
   // renewal is retried several times, and only its first failure is worth telling the user about.
@@ -349,13 +422,15 @@ async function handleInvoicePaymentFailed(
  *
  * Also updates when the subscription's user's Supporter badge runs out, which locks the user's row
  * until the transaction ends: nothing slow may happen after this in the same transaction. Returns
- * the user if that changed, so their cached info can be refreshed after the transaction commits.
+ * the user if that changed, so their cached info can be refreshed after the transaction commits,
+ * and whether the change altered what the subscription adds to the monthly funding goal, so the
+ * funding goals can be published after the transaction commits.
  */
 export async function syncSubscription(
   stripe: Stripe,
   subscriptionId: string,
   client: DbClient,
-): Promise<SbUserId | undefined> {
+): Promise<SubscriptionSyncResult> {
   await lockSupportSubscription(subscriptionId, client)
   let subscription: Stripe.Subscription
   try {
@@ -365,7 +440,7 @@ export async function syncSubscription(
   } catch (err) {
     if (err instanceof Stripe.errors.StripeError && err.statusCode === 404) {
       log.warn({ subscriptionId }, 'ignoring event for a subscription Stripe no longer has')
-      return undefined
+      return { monthlyGoalChanged: false }
     }
     throw err
   }
@@ -376,7 +451,7 @@ export async function syncSubscription(
     client,
   )
   if (userId === undefined) {
-    return undefined
+    return { monthlyGoalChanged: false }
   }
 
   const items = subscription.items.data
@@ -405,6 +480,7 @@ export async function syncSubscription(
       ? toDate(latestInvoice.next_payment_attempt)
       : undefined
 
+  const monthlyGoalBefore = await findMonthlyGoalSubscription(subscription.id, client)
   await upsertSupportSubscription(
     {
       stripeSubscriptionId: subscription.id,
@@ -425,13 +501,54 @@ export async function syncSubscription(
     },
     client,
   )
-  return await updateSupporter(userId, client)
+  const monthlyGoalChanged = monthlyGoalShareChanged(
+    monthlyGoalBefore,
+    await findMonthlyGoalSubscription(subscription.id, client),
+  )
+  return { supporterChanged: await updateSupporter(userId, client), monthlyGoalChanged }
+}
+
+export interface SubscriptionSyncResult {
+  /** The subscription's user, if when their Supporter badge runs out changed. */
+  supporterChanged?: SbUserId
+  /** Whether what the subscription adds to the monthly funding goal changed. */
+  monthlyGoalChanged: boolean
+}
+
+/** Runs `syncSubscription` for an event, noting a change to the monthly goal in `effects`. */
+async function syncSubscriptionWithEffects(
+  stripe: Stripe,
+  subscriptionId: string,
+  client: DbClient,
+  effects: EventEffects,
+): Promise<SbUserId | undefined> {
+  const { supporterChanged, monthlyGoalChanged } = await syncSubscription(
+    stripe,
+    subscriptionId,
+    client,
+  )
+  if (monthlyGoalChanged) {
+    effects.fundingGoalsChanged = true
+  }
+  return supporterChanged
+}
+
+/**
+ * Notes in `effects` whether a refund or dispute of `payment` may change what a funding goal has
+ * raised: it was made toward a dated goal, or it was a month of a subscription, whose latest
+ * payment no longer counting stops it counting toward the monthly goal.
+ */
+function noteFundingGoalPaymentChange(payment: UpdatedSupportPayment, effects: EventEffects) {
+  if (payment.fundingGoalId !== undefined || payment.stripeSubscriptionId !== undefined) {
+    effects.fundingGoalsChanged = true
+  }
 }
 
 /** Returns the user whose supporter status changed, if it did. */
 async function handleChargeRefunded(
   event: Stripe.ChargeRefundedEvent,
   client: DbClient,
+  effects: EventEffects,
 ): Promise<SbUserId | undefined> {
   const charge = event.data.object
   const paymentIntentId = idOf(charge.payment_intent)
@@ -439,7 +556,7 @@ async function handleChargeRefunded(
     return undefined
   }
 
-  const userId = await applySupportPaymentRefund(
+  const payment = await applySupportPaymentRefund(
     {
       stripePaymentIntentId: paymentIntentId,
       refundedCents: charge.amount_refunded,
@@ -448,32 +565,35 @@ async function handleChargeRefunded(
     },
     client,
   )
-  if (userId === undefined) {
+  if (payment === undefined) {
     log.warn(
       { eventId: event.id, chargeId: charge.id, paymentIntentId },
       'ignoring refund of an unknown support payment',
     )
     return undefined
   }
-  return await updateSupporter(userId, client)
+  noteFundingGoalPaymentChange(payment, effects)
+  return await updateSupporter(payment.userId, client)
 }
 
 /** Returns the user whose supporter status changed, if it did. */
 async function handleDisputeCreated(
   event: Stripe.ChargeDisputeCreatedEvent,
   client: DbClient,
+  effects: EventEffects,
 ): Promise<SbUserId | undefined> {
   const dispute = event.data.object
   const paymentIntentId = idOf(dispute.payment_intent)
-  const userId = paymentIntentId
+  const payment = paymentIntentId
     ? await markSupportPaymentDisputed(paymentIntentId, client)
     : undefined
-  if (userId === undefined) {
+  if (payment === undefined) {
     log.warn(
       { eventId: event.id, disputeId: dispute.id, paymentIntentId },
       'ignoring dispute of an unknown support payment',
     )
     return undefined
   }
-  return await updateSupporter(userId, client)
+  noteFundingGoalPaymentChange(payment, effects)
+  return await updateSupporter(payment.userId, client)
 }

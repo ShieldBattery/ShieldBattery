@@ -5,6 +5,15 @@ import { useMultiplexRef } from '../react/refs'
 import { IconButton } from './button'
 import { TextField, TextFieldProps } from './text-field'
 
+/** Formats a `Date` for a `datetime-local` input value (`YYYY-MM-DDTHH:mm`, local time). */
+export function toDateTimeLocalString(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return (
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
+    `T${pad(date.getHours())}:${pad(date.getMinutes())}`
+  )
+}
+
 /** A `TextField` that accepts a local date/time (using the native picker). */
 export function DateTimeTextField({
   value,

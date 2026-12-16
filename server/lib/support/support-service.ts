@@ -21,8 +21,11 @@ import { CodedError } from '../errors/coded-error'
 import log from '../logging/logger'
 import { findSelfById, findUserSupporterUntil } from '../users/user-model'
 import { UserService } from '../users/user-service'
+import { findFundingGoal } from './funding-goal-models'
+import { isRunningAt } from './funding-goal-rules'
+import { FundingGoalService } from './funding-goal-service'
 import { StripeClient, StripeSupportConfig } from './stripe-client'
-import { syncSubscription } from './stripe-event-handler'
+import { SubscriptionSyncResult, syncSubscription } from './stripe-event-handler'
 import {
   findLiveSupportSubscription,
   findStripeCustomerId,
@@ -104,6 +107,13 @@ function invalidCardSetupError() {
   return new SupportServiceError(SupportErrorCode.InvalidCardSetup, 'The card setup is not valid')
 }
 
+function fundingGoalNotAvailableError() {
+  return new SupportServiceError(
+    SupportErrorCode.FundingGoalNotAvailable,
+    'That funding goal is not running',
+  )
+}
+
 @singleton()
 export class SupportService {
   private productIdPromise: Promise<string> | undefined
@@ -111,6 +121,7 @@ export class SupportService {
   constructor(
     private stripeClient: StripeClient,
     private userService: UserService,
+    private fundingGoalService: FundingGoalService,
   ) {}
 
   private requireConfig(): StripeSupportConfig {
@@ -144,14 +155,26 @@ export class SupportService {
 
   /**
    * Starts a Stripe Checkout Session for the user to pay `amountCents` once or every month. The
-   * amount must already be validated against the bounds for `kind`.
+   * amount must already be validated against the bounds for `kind`. A one-time payment can be made
+   * toward a running dated funding goal, `fundingGoalId`.
    */
   async createCheckoutSession(
     userId: SbUserId,
     kind: SupportKind,
     amountCents: number,
+    fundingGoalId?: string,
   ): Promise<CreateSupportCheckoutSessionResponse> {
     const config = this.requireConfig()
+
+    if (fundingGoalId !== undefined) {
+      if (kind !== 'oneTime') {
+        throw fundingGoalNotAvailableError()
+      }
+      const goal = await findFundingGoal(fundingGoalId)
+      if (!goal || goal.kind !== 'dated' || !isRunningAt(goal, new Date())) {
+        throw fundingGoalNotAvailableError()
+      }
+    }
 
     if (kind === 'monthly' && (await findLiveSupportSubscription(userId))) {
       throw new SupportServiceError(
@@ -175,7 +198,12 @@ export class SupportService {
       )
     }
 
-    const metadata = { sbUserId: String(userId) }
+    // The webhook that records the payment reads the goal from the session's metadata. It's on the
+    // payment intent too, so the goal shows on the payment in the Stripe dashboard.
+    const metadata: Record<string, string> = { sbUserId: String(userId) }
+    if (fundingGoalId !== undefined) {
+      metadata.fundingGoalId = fundingGoalId
+    }
     const session = await config.stripe.checkout.sessions.create({
       ui_mode: 'elements',
       mode: kind === 'monthly' ? 'subscription' : 'payment',
@@ -404,12 +432,10 @@ export class SupportService {
       }
       throw err
     }
-    const supporterChanged = await transact(client =>
+    const result = await transact(client =>
       syncSubscription(config.webhookStripe, subscriptionId, client),
     )
-    if (supporterChanged !== undefined) {
-      await refreshCachedSupporter(this.userService, supporterChanged)
-    }
+    await this.afterSubscriptionSync(result)
   }
 
   private async applyCancelAtPeriodEnd(
@@ -468,17 +494,28 @@ export class SupportService {
    * logged: the webhook stores the state later.
    */
   private async syncAfterChange(config: StripeSupportConfig, subscriptionId: string) {
-    let supporterChanged: SbUserId | undefined
+    let result: SubscriptionSyncResult
     try {
-      supporterChanged = await transact(client =>
+      result = await transact(client =>
         syncSubscription(config.webhookStripe, subscriptionId, client),
       )
     } catch (err) {
       log.error({ err, subscriptionId }, 'failed to store a support subscription after changing it')
       return
     }
+    await this.afterSubscriptionSync(result)
+  }
+
+  /** Follows up on a stored subscription change once its transaction has committed. */
+  private async afterSubscriptionSync({
+    supporterChanged,
+    monthlyGoalChanged,
+  }: SubscriptionSyncResult) {
     if (supporterChanged !== undefined) {
       await refreshCachedSupporter(this.userService, supporterChanged)
+    }
+    if (monthlyGoalChanged) {
+      await this.fundingGoalService.publishVisibleGoals()
     }
   }
 

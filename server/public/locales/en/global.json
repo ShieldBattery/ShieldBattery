@@ -8,6 +8,78 @@
     }
   },
   "admin": {
+    "fundingGoals": {
+      "delete": {
+        "body": "The goal hasn’t started, so nobody has seen it yet. This can’t be undone.",
+        "title": "Delete “{{title}}”?"
+      },
+      "end": {
+        "confirm": "End goal",
+        "datedBody_one": "The goal stops now and nothing is refunded. The Support page shows its final total for {{count}} days.",
+        "datedBody_other": "The goal stops now and nothing is refunded. The Support page shows its final total for {{count}} days.",
+        "done": "Goal ended",
+        "monthlyBody": "The goal stops now and leaves the Support page. Nothing is refunded, and monthly support keeps renewing.",
+        "title": "End “{{title}}”?"
+      },
+      "error": {
+        "alreadyStarted": "This goal has started, so its start time can’t change.",
+        "ended": "This goal has ended and can’t be changed.",
+        "generic": "Something went wrong. Try again.",
+        "invalidEndTime": "The end has to be in the future and after the start.",
+        "notFound": "This goal no longer exists.",
+        "overlap": "Another goal of this kind runs during that time. End it first, or pick other times."
+      },
+      "form": {
+        "description": "Description",
+        "descriptionTooLong_one": "Use at most {{count}} characters",
+        "descriptionTooLong_other": "Use at most {{count}} characters",
+        "editTitle": "Edit goal",
+        "endInvalid": "Choose an end in the future, after the start",
+        "ends": "Ends (optional)",
+        "kind": "Kind",
+        "kindDated": "Dated: raised from one-time payments while it runs",
+        "kindMonthly": "Monthly: what monthly support adds up to each month",
+        "newTitle": "New goal",
+        "schedule": "Schedule goal",
+        "start": "Start goal",
+        "startLocked": "Can’t change after the goal starts.",
+        "startRequired": "Choose a start",
+        "starts": "Starts",
+        "targetDated": "Target (optional)",
+        "targetDatedHelper": "Leave empty to show only the amount raised.",
+        "targetInvalid": "Enter an amount in dollars",
+        "targetMonthly": "Target per month",
+        "targetMonthlyHelper": "Counts the monthly support that is paid up right now.",
+        "targetRequired": "Enter an amount per month",
+        "title": "Title",
+        "titleRequired": "Enter a title",
+        "titleTooLong_one": "Use at most {{count}} characters",
+        "titleTooLong_other": "Use at most {{count}} characters"
+      },
+      "list": {
+        "actions": "Goal actions",
+        "edit": "Edit",
+        "empty": "No funding goals yet.",
+        "end": "End goal",
+        "from": "From {{date}}",
+        "goal": "Goal",
+        "raised": "Raised",
+        "raisedOf": "{{raised}} of {{target}}",
+        "raisedOfMonthly": "{{raised}} of {{target}} a month",
+        "runs": "Runs",
+        "since": "Since {{date}}",
+        "status": "Status"
+      },
+      "loadError": "The funding goals couldn’t be loaded. Try again.",
+      "new": "New goal",
+      "note": "One dated goal and the monthly goal can run at the same time. Payments, refunds and disputes are handled in the Stripe dashboard.",
+      "status": {
+        "ended": "Ended",
+        "running": "Running",
+        "scheduled": "Scheduled"
+      },
+      "title": "Funding goals"
+    },
     "news": {
       "action": {
         "delete": "Delete",

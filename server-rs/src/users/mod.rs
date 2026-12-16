@@ -916,7 +916,7 @@ impl UsersMutation {
                     manage_matchmaking_times, mass_delete_maps, moderate_chat_channels,
                     manage_news, manage_bug_reports, manage_game_reports,
                     manage_restricted_names, manage_signup_codes, manage_live_streams,
-                    use_development_client
+                    manage_support, use_development_client
                 FROM permissions
                 WHERE user_id = $1
                 FOR UPDATE
@@ -946,6 +946,7 @@ impl UsersMutation {
             manage_restricted_names: r.manage_restricted_names,
             manage_signup_codes: r.manage_signup_codes,
             manage_live_streams: r.manage_live_streams,
+            manage_support: r.manage_support,
         });
 
         let updated = sqlx::query!(
@@ -969,7 +970,8 @@ impl UsersMutation {
                     manage_restricted_names = $16,
                     manage_signup_codes = $17,
                     manage_live_streams = $18,
-                    use_development_client = $19
+                    manage_support = $19,
+                    use_development_client = $20
                 WHERE user_id = $1
             "#,
             user_id as _,
@@ -990,6 +992,7 @@ impl UsersMutation {
             permissions.manage_restricted_names,
             permissions.manage_signup_codes,
             permissions.manage_live_streams,
+            permissions.manage_support,
             permissions.use_development_client,
         )
         .execute(&mut *tx)
@@ -1555,7 +1558,7 @@ impl CurrentUserRepo {
                         mass_delete_maps, moderate_chat_channels,
                         manage_news, manage_bug_reports, manage_game_reports,
                         manage_restricted_names, manage_signup_codes, manage_live_streams,
-                        use_development_client
+                        manage_support, use_development_client
                     FROM permissions
                     WHERE user_id = $1
                 "#,

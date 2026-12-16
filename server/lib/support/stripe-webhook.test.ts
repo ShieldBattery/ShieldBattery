@@ -14,10 +14,13 @@ import { makeSbUserId } from '../../../common/users/sb-user-id'
 import transact from '../db/transaction'
 import NotificationService from '../notifications/notification-service'
 import { CacheBehavior, UserService } from '../users/user-service'
+import { findFundingGoal, FundingGoal } from './funding-goal-models'
+import { FundingGoalService } from './funding-goal-service'
 import { StripeClient } from './stripe-client'
 import { registerStripeWebhookRoutes } from './stripe-webhook'
 import {
   applySupportPaymentRefund,
+  findMonthlyGoalSubscription,
   findUserIdForStripeCustomer,
   insertSupportPayment,
   lockSupportSubscription,
@@ -33,8 +36,11 @@ vi.mock('../throttle/create-throttle', () => ({
 vi.mock('../logging/logger', () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 vi.mock('../db/transaction', () => ({ default: vi.fn() }))
 vi.mock('../notifications/notification-service', () => ({ default: class {} }))
+vi.mock('./funding-goal-models', () => ({ findFundingGoal: vi.fn() }))
+vi.mock('./funding-goal-service', () => ({ FundingGoalService: class {} }))
 vi.mock('./support-models', () => ({
   applySupportPaymentRefund: vi.fn(),
+  findMonthlyGoalSubscription: vi.fn(),
   findUserIdForStripeCustomer: vi.fn(),
   insertSupportPayment: vi.fn(),
   lockSupportSubscription: vi.fn(),
@@ -60,6 +66,7 @@ const fakeStripe = {
 
 const fakeNotificationService = { saveNotification: vi.fn(), publishAdded: vi.fn() }
 const fakeUserService = { getSelfUserInfo: vi.fn() }
+const fakeFundingGoalService = { publishVisibleGoals: vi.fn() }
 
 let server: Server
 let url: string
@@ -85,6 +92,9 @@ beforeAll(async () => {
     useValue: fakeNotificationService as unknown as NotificationService,
   })
   container.register(UserService, { useValue: fakeUserService as unknown as UserService })
+  container.register(FundingGoalService, {
+    useValue: fakeFundingGoalService as unknown as FundingGoalService,
+  })
 
   const router = new KoaRouter({ prefix: '/webhooks' })
   registerStripeWebhookRoutes(router)
@@ -107,8 +117,10 @@ beforeEach(() => {
   asMockedFunction(findUserIdForStripeCustomer).mockImplementation(async customerId =>
     customerId === CUSTOMER_ID ? USER_ID : undefined,
   )
-  asMockedFunction(applySupportPaymentRefund).mockResolvedValue(USER_ID)
-  asMockedFunction(markSupportPaymentDisputed).mockResolvedValue(USER_ID)
+  asMockedFunction(insertSupportPayment).mockResolvedValue(true)
+  asMockedFunction(applySupportPaymentRefund).mockResolvedValue({ userId: USER_ID })
+  asMockedFunction(markSupportPaymentDisputed).mockResolvedValue({ userId: USER_ID })
+  fakeFundingGoalService.publishVisibleGoals.mockResolvedValue(undefined)
   asMockedFunction(updateSupporterUntil).mockResolvedValue(false)
   fakeUserService.getSelfUserInfo.mockResolvedValue({})
   fakeStripe.paymentIntents.retrieve.mockResolvedValue({
@@ -866,15 +878,18 @@ describe('supporter status', () => {
       const record = (step: string) => async () => {
         steps.push(step)
       }
-      asMockedFunction(insertSupportPayment).mockImplementation(record('write'))
+      asMockedFunction(insertSupportPayment).mockImplementation(async () => {
+        steps.push('write')
+        return true
+      })
       asMockedFunction(upsertSupportSubscription).mockImplementation(record('write'))
       asMockedFunction(applySupportPaymentRefund).mockImplementation(async () => {
         steps.push('write')
-        return USER_ID
+        return { userId: USER_ID }
       })
       asMockedFunction(markSupportPaymentDisputed).mockImplementation(async () => {
         steps.push('write')
-        return USER_ID
+        return { userId: USER_ID }
       })
       fakeStripe.paymentIntents.retrieve.mockImplementation(async () => {
         steps.push('stripe')
@@ -987,5 +1002,257 @@ describe('supporter status', () => {
       (await send(makeEvent('customer.subscription.updated', subscriptionObject()))).statusCode,
     ).toBe(200)
     expect(updateSupporterUntil).not.toHaveBeenCalled()
+  })
+})
+
+describe('funding goals', () => {
+  const GOAL_ID = '11111111-2222-4333-8444-555555555555'
+  // The charge used for a checkout is made at 1000 seconds
+  const PAID_AT_MS = 1000 * 1000
+
+  function goal(overrides: Partial<FundingGoal> = {}): FundingGoal {
+    return {
+      id: GOAL_ID,
+      kind: 'dated',
+      title: 'New servers',
+      description: '',
+      targetCents: 100_000,
+      startsAt: new Date(PAID_AT_MS - 60_000),
+      endsAt: new Date(PAID_AT_MS + 60_000),
+      createdAt: new Date(0),
+      updatedAt: new Date(0),
+      ...overrides,
+    }
+  }
+
+  function goalSessionEvent(metadata: Record<string, string> | null = { fundingGoalId: GOAL_ID }) {
+    return makeEvent('checkout.session.completed', {
+      id: 'cs_1',
+      object: 'checkout.session',
+      mode: 'payment',
+      payment_status: 'paid',
+      customer: CUSTOMER_ID,
+      amount_total: 2500,
+      currency: 'usd',
+      payment_intent: 'pi_1',
+      subscription: null,
+      metadata,
+    })
+  }
+
+  describe('tagging a one-time payment', () => {
+    test('tags it with a dated goal that was running when it was paid', async () => {
+      asMockedFunction(findFundingGoal).mockResolvedValue(goal())
+
+      expect((await send(goalSessionEvent())).statusCode).toBe(200)
+      expect(findFundingGoal).toHaveBeenCalledWith(GOAL_ID, DB_CLIENT)
+      expect(insertSupportPayment).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'oneTime', fundingGoalId: GOAL_ID }),
+        DB_CLIENT,
+      )
+    })
+
+    test.each<[name: string, found: FundingGoal | undefined]>([
+      ['that ended before it was paid', goal({ endsAt: new Date(PAID_AT_MS - 1) })],
+      ['that ends the moment it was paid', goal({ endsAt: new Date(PAID_AT_MS) })],
+      ['that had not started when it was paid', goal({ startsAt: new Date(PAID_AT_MS + 1) })],
+      ['that does not exist', undefined],
+      ['that is a monthly goal', goal({ kind: 'monthly', endsAt: undefined })],
+    ])('records it as ordinary support for a goal %s', async (_, found) => {
+      asMockedFunction(findFundingGoal).mockResolvedValue(found)
+
+      expect((await send(goalSessionEvent())).statusCode).toBe(200)
+      expect(insertSupportPayment).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: 'oneTime', amountCents: 2500, fundingGoalId: undefined }),
+        DB_CLIENT,
+      )
+      expect(fakeFundingGoalService.publishVisibleGoals).not.toHaveBeenCalled()
+    })
+
+    test('does not look for a goal when the checkout was not for one', async () => {
+      expect((await send(goalSessionEvent(null))).statusCode).toBe(200)
+      expect(findFundingGoal).not.toHaveBeenCalled()
+      expect(insertSupportPayment).toHaveBeenCalledWith(
+        expect.objectContaining({ fundingGoalId: undefined }),
+        DB_CLIENT,
+      )
+    })
+
+    test('never tags a monthly payment', async () => {
+      fakeStripe.invoicePayments.list.mockResolvedValue({
+        data: [{ payment: { type: 'payment_intent', payment_intent: 'pi_1' } }],
+      })
+
+      expect((await send(invoicePaidEvent())).statusCode).toBe(200)
+      expect(findFundingGoal).not.toHaveBeenCalled()
+      const [payment] = asMockedFunction(insertSupportPayment).mock.calls[0]
+      expect(payment.kind).toBe('monthly')
+      expect(payment.fundingGoalId).toBeUndefined()
+    })
+  })
+
+  describe('publishing', () => {
+    test('publishes after the transaction commits when a payment toward a goal is recorded', async () => {
+      asMockedFunction(findFundingGoal).mockResolvedValue(goal())
+      let committed = false
+      asMockedFunction(transact).mockImplementation(async fn => {
+        const result = await fn(DB_CLIENT as any)
+        expect(fakeFundingGoalService.publishVisibleGoals).not.toHaveBeenCalled()
+        committed = true
+        return result
+      })
+      fakeFundingGoalService.publishVisibleGoals.mockImplementation(async () => {
+        expect(committed).toBe(true)
+      })
+
+      expect((await send(goalSessionEvent())).statusCode).toBe(200)
+      expect(fakeFundingGoalService.publishVisibleGoals).toHaveBeenCalledOnce()
+    })
+
+    test('does not publish when the transaction rolls back', async () => {
+      asMockedFunction(findFundingGoal).mockResolvedValue(goal())
+      asMockedFunction(transact).mockImplementation(async fn => {
+        await fn(DB_CLIENT as any)
+        throw new Error('commit failed')
+      })
+
+      expect((await send(goalSessionEvent())).statusCode).toBe(500)
+      expect(fakeFundingGoalService.publishVisibleGoals).not.toHaveBeenCalled()
+    })
+
+    test('does not publish for a payment toward a goal that was already recorded', async () => {
+      asMockedFunction(findFundingGoal).mockResolvedValue(goal())
+      asMockedFunction(insertSupportPayment).mockResolvedValue(false)
+
+      expect((await send(goalSessionEvent())).statusCode).toBe(200)
+      expect(fakeFundingGoalService.publishVisibleGoals).not.toHaveBeenCalled()
+    })
+
+    test('does not publish for a one-time payment toward no goal', async () => {
+      expect((await send(goalSessionEvent(null))).statusCode).toBe(200)
+      expect(fakeFundingGoalService.publishVisibleGoals).not.toHaveBeenCalled()
+    })
+
+    function refundEvent() {
+      return makeEvent('charge.refunded', {
+        id: 'ch_1',
+        object: 'charge',
+        amount: 2500,
+        amount_refunded: 1000,
+        refunded: false,
+        payment_intent: 'pi_1',
+        receipt_url: null,
+      })
+    }
+
+    function disputeEvent() {
+      return makeEvent('charge.dispute.created', {
+        id: 'dp_1',
+        object: 'dispute',
+        charge: 'ch_1',
+        payment_intent: 'pi_1',
+        amount: 2500,
+      })
+    }
+
+    test.each([
+      ['a refund', refundEvent],
+      ['a dispute', disputeEvent],
+    ])('publishes for %s of a payment toward a goal', async (_, makePaymentEvent) => {
+      asMockedFunction(applySupportPaymentRefund).mockResolvedValue({
+        userId: USER_ID,
+        fundingGoalId: GOAL_ID,
+      })
+      asMockedFunction(markSupportPaymentDisputed).mockResolvedValue({
+        userId: USER_ID,
+        fundingGoalId: GOAL_ID,
+      })
+
+      expect((await send(makePaymentEvent())).statusCode).toBe(200)
+      expect(fakeFundingGoalService.publishVisibleGoals).toHaveBeenCalledOnce()
+    })
+
+    test.each([
+      ['a refund', refundEvent],
+      ['a dispute', disputeEvent],
+    ])('publishes for %s of a monthly payment', async (_, makePaymentEvent) => {
+      asMockedFunction(applySupportPaymentRefund).mockResolvedValue({
+        userId: USER_ID,
+        stripeSubscriptionId: 'sub_1',
+      })
+      asMockedFunction(markSupportPaymentDisputed).mockResolvedValue({
+        userId: USER_ID,
+        stripeSubscriptionId: 'sub_1',
+      })
+
+      expect((await send(makePaymentEvent())).statusCode).toBe(200)
+      expect(fakeFundingGoalService.publishVisibleGoals).toHaveBeenCalledOnce()
+    })
+
+    test.each([
+      ['a refund', refundEvent],
+      ['a dispute', disputeEvent],
+    ])(
+      'does not publish for %s of a one-time payment toward no goal',
+      async (_, makePaymentEvent) => {
+        expect((await send(makePaymentEvent())).statusCode).toBe(200)
+        expect(fakeFundingGoalService.publishVisibleGoals).not.toHaveBeenCalled()
+      },
+    )
+
+    const COUNTED = {
+      amountCents: 1500,
+      stripeStatus: 'active',
+      currentPeriodEnd: new Date(5000 * 1000),
+      latestPaymentStatus: 'paid',
+    } as const
+
+    test('publishes when a monthly payment makes its subscription count', async () => {
+      fakeStripe.invoicePayments.list.mockResolvedValue({
+        data: [{ payment: { type: 'payment_intent', payment_intent: 'pi_1' } }],
+      })
+      asMockedFunction(findMonthlyGoalSubscription)
+        .mockResolvedValueOnce({ ...COUNTED, latestPaymentStatus: undefined })
+        .mockResolvedValueOnce(COUNTED)
+
+      expect((await send(invoicePaidEvent())).statusCode).toBe(200)
+      expect(findMonthlyGoalSubscription).toHaveBeenCalledWith('sub_1', DB_CLIENT)
+      expect(fakeFundingGoalService.publishVisibleGoals).toHaveBeenCalledOnce()
+    })
+
+    test('does not publish for the renewal of a subscription that already counted', async () => {
+      fakeStripe.invoicePayments.list.mockResolvedValue({
+        data: [{ payment: { type: 'payment_intent', payment_intent: 'pi_1' } }],
+      })
+      asMockedFunction(findMonthlyGoalSubscription).mockResolvedValue(COUNTED)
+
+      expect((await send(invoicePaidEvent())).statusCode).toBe(200)
+      expect(fakeFundingGoalService.publishVisibleGoals).not.toHaveBeenCalled()
+    })
+
+    test('publishes when a subscription stops counting', async () => {
+      fakeStripe.subscriptions.retrieve.mockResolvedValue(
+        subscriptionObject({ status: 'canceled', ended_at: 4000 }),
+      )
+      asMockedFunction(findMonthlyGoalSubscription)
+        .mockResolvedValueOnce(COUNTED)
+        .mockResolvedValueOnce({ ...COUNTED, stripeStatus: 'canceled' })
+
+      const event = makeEvent('customer.subscription.deleted', subscriptionObject())
+      expect((await send(event)).statusCode).toBe(200)
+      expect(fakeFundingGoalService.publishVisibleGoals).toHaveBeenCalledOnce()
+    })
+
+    test('does not publish for a subscription change that leaves what it adds alone', async () => {
+      fakeStripe.subscriptions.retrieve.mockResolvedValue(
+        subscriptionObject({ cancel_at_period_end: true }),
+      )
+      asMockedFunction(findMonthlyGoalSubscription).mockResolvedValue(COUNTED)
+
+      const event = makeEvent('customer.subscription.updated', subscriptionObject())
+      expect((await send(event)).statusCode).toBe(200)
+      expect(upsertSupportSubscription).toHaveBeenCalledOnce()
+      expect(fakeFundingGoalService.publishVisibleGoals).not.toHaveBeenCalled()
+    })
   })
 })

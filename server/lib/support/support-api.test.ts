@@ -16,6 +16,8 @@ import { errorPayloadMiddleware } from '../errors/error-payload-middleware'
 import { applyApiRoutes } from '../http/http-api'
 import { findSelfById, findUserSupporterUntil } from '../users/user-model'
 import { CacheBehavior, UserService } from '../users/user-service'
+import { findFundingGoal, FundingGoal } from './funding-goal-models'
+import { FundingGoalService } from './funding-goal-service'
 import { StripeClient, StripeSupportConfig } from './stripe-client'
 import { syncSubscription } from './stripe-event-handler'
 import { createCheckoutSessionSchema, SupportApi, updateAmountSchema } from './support-api'
@@ -35,6 +37,8 @@ vi.mock('../users/user-model', () => ({ findSelfById: vi.fn(), findUserSupporter
 vi.mock('../logging/logger', () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 vi.mock('../db/transaction', () => ({ default: vi.fn() }))
 vi.mock('./stripe-event-handler', () => ({ syncSubscription: vi.fn() }))
+vi.mock('./funding-goal-models', () => ({ findFundingGoal: vi.fn() }))
+vi.mock('./funding-goal-service', () => ({ FundingGoalService: class {} }))
 vi.mock('./support-models', () => ({
   findLiveSupportSubscription: vi.fn(),
   findStripeCustomerId: vi.fn(),
@@ -55,9 +59,14 @@ const fakeStripe = {
 }
 const fakeWebhookStripe = { webhook: 'stripe' }
 const fakeUserService = { getSelfUserInfo: vi.fn() }
+const fakeFundingGoalService = { publishVisibleGoals: vi.fn() }
 
 function makeService() {
-  return new SupportService(stripeClient as StripeClient, fakeUserService as unknown as UserService)
+  return new SupportService(
+    stripeClient as StripeClient,
+    fakeUserService as unknown as UserService,
+    fakeFundingGoalService as unknown as FundingGoalService,
+  )
 }
 
 const stripeClient: { config: StripeSupportConfig | undefined } = { config: undefined }
@@ -107,6 +116,8 @@ beforeEach(() => {
   asMockedFunction(findSupportPayments).mockResolvedValue([])
   asMockedFunction(findUserSupporterUntil).mockResolvedValue(undefined)
   fakeUserService.getSelfUserInfo.mockResolvedValue({})
+  fakeFundingGoalService.publishVisibleGoals.mockResolvedValue(undefined)
+  asMockedFunction(syncSubscription).mockResolvedValue({ monthlyGoalChanged: false })
   fakeStripe.subscriptions.list.mockResolvedValue({ data: [] })
   fakeStripe.checkout.sessions.create.mockResolvedValue({
     id: 'cs_1',
@@ -575,7 +586,10 @@ describe('POST /subscription/cancel and /subscription/resume', () => {
   })
 
   test("refreshes the user's cached info when their supporter status changed", async () => {
-    asMockedFunction(syncSubscription).mockResolvedValue(USER_ID)
+    asMockedFunction(syncSubscription).mockResolvedValue({
+      supporterChanged: USER_ID,
+      monthlyGoalChanged: false,
+    })
 
     expect((await post('/subscription/cancel')).statusCode).toBe(200)
     expect(fakeUserService.getSelfUserInfo).toHaveBeenCalledExactlyOnceWith(
@@ -585,14 +599,17 @@ describe('POST /subscription/cancel and /subscription/resume', () => {
   })
 
   test("leaves the user's cached info alone when their supporter status did not change", async () => {
-    asMockedFunction(syncSubscription).mockResolvedValue(undefined)
+    asMockedFunction(syncSubscription).mockResolvedValue({ monthlyGoalChanged: false })
 
     expect((await post('/subscription/cancel')).statusCode).toBe(200)
     expect(fakeUserService.getSelfUserInfo).not.toHaveBeenCalled()
   })
 
   test('still succeeds when refreshing the cached info fails', async () => {
-    asMockedFunction(syncSubscription).mockResolvedValue(USER_ID)
+    asMockedFunction(syncSubscription).mockResolvedValue({
+      supporterChanged: USER_ID,
+      monthlyGoalChanged: false,
+    })
     fakeUserService.getSelfUserInfo.mockRejectedValue(new Error('redis down'))
 
     expect((await post('/subscription/cancel')).statusCode).toBe(200)
@@ -935,7 +952,10 @@ describe('SupportService.cancelSubscriptionNow', () => {
       committed = true
       return result
     })
-    asMockedFunction(syncSubscription).mockResolvedValue(USER_ID)
+    asMockedFunction(syncSubscription).mockResolvedValue({
+      supporterChanged: USER_ID,
+      monthlyGoalChanged: false,
+    })
     let refreshedAfterCommit = false
     fakeUserService.getSelfUserInfo.mockImplementation(async () => {
       refreshedAfterCommit = committed
@@ -972,5 +992,126 @@ describe('SupportService.cancelSubscriptionNow', () => {
 
     await expect(service.cancelSubscriptionNow('sub_1')).rejects.toThrow('socket hang up')
     expect(syncSubscription).not.toHaveBeenCalled()
+  })
+})
+
+describe('checkout toward a funding goal', () => {
+  const GOAL_ID = '11111111-2222-4333-8444-555555555555'
+
+  function goal(overrides: Partial<FundingGoal> = {}): FundingGoal {
+    return {
+      id: GOAL_ID,
+      kind: 'dated',
+      title: 'New servers',
+      description: '',
+      startsAt: new Date(Date.now() - 60_000),
+      endsAt: new Date(Date.now() + 60_000),
+      createdAt: new Date(0),
+      updatedAt: new Date(0),
+      ...overrides,
+    }
+  }
+
+  test('puts the goal in the session and payment metadata', async () => {
+    asMockedFunction(findFundingGoal).mockResolvedValue(goal())
+
+    const response = await checkout({ kind: 'oneTime', amountCents: 2500, fundingGoalId: GOAL_ID })
+
+    expect(response.statusCode).toBe(200)
+    expect(findFundingGoal).toHaveBeenCalledWith(GOAL_ID)
+    const metadata = { sbUserId: '42', fundingGoalId: GOAL_ID }
+    expect(fakeStripe.checkout.sessions.create).toHaveBeenCalledWith(
+      expect.objectContaining({ metadata, payment_intent_data: { metadata } }),
+    )
+  })
+
+  test('works for a goal with no end', async () => {
+    asMockedFunction(findFundingGoal).mockResolvedValue(goal({ endsAt: undefined }))
+
+    const response = await checkout({ kind: 'oneTime', amountCents: 2500, fundingGoalId: GOAL_ID })
+
+    expect(response.statusCode).toBe(200)
+  })
+
+  test.each<[name: string, found: FundingGoal | undefined]>([
+    ['has ended', goal({ endsAt: new Date(Date.now() - 1000) })],
+    ['has not started', goal({ startsAt: new Date(Date.now() + 60_000), endsAt: undefined })],
+    ['does not exist', undefined],
+    ['is a monthly goal', goal({ kind: 'monthly', endsAt: undefined })],
+  ])('refuses a goal that %s', async (_, found) => {
+    asMockedFunction(findFundingGoal).mockResolvedValue(found)
+
+    const response = await checkout({ kind: 'oneTime', amountCents: 2500, fundingGoalId: GOAL_ID })
+
+    expect(response.statusCode).toBe(409)
+    expect(JSON.parse(response.body)).toMatchObject({
+      code: SupportErrorCode.FundingGoalNotAvailable,
+    })
+    expect(fakeStripe.checkout.sessions.create).not.toHaveBeenCalled()
+  })
+
+  test('refuses monthly support toward a goal', async () => {
+    asMockedFunction(findFundingGoal).mockResolvedValue(goal())
+
+    const response = await checkout({ kind: 'monthly', amountCents: 1500, fundingGoalId: GOAL_ID })
+
+    expect(response.statusCode).toBe(409)
+    expect(JSON.parse(response.body)).toMatchObject({
+      code: SupportErrorCode.FundingGoalNotAvailable,
+    })
+    expect(fakeStripe.checkout.sessions.create).not.toHaveBeenCalled()
+  })
+
+  test('rejects a goal id that is not a UUID', async () => {
+    const response = await checkout({ kind: 'oneTime', amountCents: 2500, fundingGoalId: 'abc' })
+
+    expect(response.statusCode).toBe(400)
+    expect(findFundingGoal).not.toHaveBeenCalled()
+  })
+})
+
+describe('funding goals after a subscription change', () => {
+  beforeEach(() => {
+    asMockedFunction(findLiveSupportSubscription).mockResolvedValue(liveSubscription())
+    fakeStripe.subscriptions.update.mockResolvedValue({ id: 'sub_1' })
+  })
+
+  test('publishes the goals after the change commits when the monthly goal changed', async () => {
+    let committed = false
+    asMockedFunction(transact).mockImplementation(async fn => {
+      const result = await fn(DB_CLIENT as any)
+      committed = true
+      return result
+    })
+    asMockedFunction(syncSubscription).mockResolvedValue({ monthlyGoalChanged: true })
+    let publishedAfterCommit = false
+    fakeFundingGoalService.publishVisibleGoals.mockImplementation(async () => {
+      publishedAfterCommit = committed
+    })
+
+    expect((await post('/subscription/cancel')).statusCode).toBe(200)
+    expect(fakeFundingGoalService.publishVisibleGoals).toHaveBeenCalledOnce()
+    expect(publishedAfterCommit).toBe(true)
+  })
+
+  test('does not publish when the monthly goal did not change', async () => {
+    expect((await post('/subscription/cancel')).statusCode).toBe(200)
+    expect(fakeFundingGoalService.publishVisibleGoals).not.toHaveBeenCalled()
+  })
+
+  test('does not publish when storing the change fails', async () => {
+    asMockedFunction(syncSubscription).mockRejectedValue(new Error('connection reset'))
+
+    expect((await post('/subscription/cancel')).statusCode).toBe(200)
+    expect(fakeFundingGoalService.publishVisibleGoals).not.toHaveBeenCalled()
+  })
+
+  test('publishes after ending a subscription right away', async () => {
+    fakeStripe.subscriptions.cancel.mockResolvedValue({ id: 'sub_1', status: 'canceled' })
+    asMockedFunction(syncSubscription).mockResolvedValue({ monthlyGoalChanged: true })
+
+    await makeService().cancelSubscriptionNow('sub_1')
+
+    expect(fakeFundingGoalService.publishVisibleGoals).toHaveBeenCalledOnce()
   })
 })

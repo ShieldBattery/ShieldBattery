@@ -19,6 +19,9 @@ const LoadableBugReports = React.lazy(async () => ({
 const LoadableManageNews = React.lazy(async () => ({
   default: (await import('./admin-news')).AdminNews,
 }))
+const LoadableFundingGoals = React.lazy(async () => ({
+  default: (await import('./funding-goals')).AdminFundingGoals,
+}))
 const LoadableGameReports = React.lazy(async () => ({
   default: (await import('../games/admin-game-reports')).AdminGameReports,
 }))
@@ -361,6 +364,14 @@ export default function AdminPanel() {
           title: 'Signup codes',
           description: 'Codes that allow creating an account',
           icon: 'key',
+        },
+        {
+          path: '/admin/funding-goals',
+          allowed: !!perms?.manageSupport,
+          Component: LoadableFundingGoals,
+          title: 'Funding goals',
+          description: 'Goals on the Support page and what they’ve raised',
+          icon: 'savings',
         },
       ],
     },

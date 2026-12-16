@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest'
+import { toDateTimeLocalString } from '../material/datetime-text-field'
 import { toTranslationFields } from '../news/news-post-translations'
 import {
   altTextFromFilename,
@@ -8,7 +9,6 @@ import {
   NewsEditorModel,
   NewsPostEdit,
   publishedAtUpdate,
-  toDateTimeLocalString,
 } from './admin-news'
 import {
   PUBLISH_MODE_DRAFT,
