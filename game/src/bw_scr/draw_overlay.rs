@@ -324,7 +324,9 @@ enum PointerInput {
 /// minimap shows there or would show there if it went on that far.
 ///
 /// A left press on the minimap that goes to the game moves the view to the place pressed, and a
-/// drag begun there keeps moving it to wherever the pointer is until the button comes up. The pick
+/// drag begun there keeps moving it to wherever the pointer is until the button comes up. That holds
+/// for anyone who can zoom: in the games ShieldBattery runs only watchers can, and they have no
+/// targeting mode that would make the press an order instead of a move of the view. The pick
 /// stays where the button came up while the pointer stays on the minimap; it goes once the pointer
 /// moves anywhere else, or the left button is pressed anywhere else or kept from the game.
 fn minimap_pick_after<P>(
@@ -1177,8 +1179,6 @@ impl OverlayState {
     /// from its bottom.
     /// The rect is logged whenever it moves, children and all, which is what to check the place
     /// against when a layout of the game's puts the minimap somewhere new.
-    ///
-    /// Where on the screen the minimap shows the map is kept for the rest of the frame too.
     fn minimap_place(&mut self, bw: &BwVars) -> Option<MinimapPlace> {
         self.minimap_place = self.find_minimap(bw);
         let (map_width, map_height) = bw.map_size;
@@ -1839,6 +1839,9 @@ impl OverlayState {
                             self.bw_mouse_down[button_idx]
                         };
                     if pressed && button == PointerButton::Primary {
+                        if deliver {
+                            self.shell.game_took_primary_press(pos);
+                        }
                         // With a BW menu up, the press is the menu's even where the minimap shows.
                         let to_game = deliver && !native_menu_shown(first_dialog);
                         self.pick_on_minimap(PointerInput::LeftPress { to_game }, pos);
@@ -1846,9 +1849,6 @@ impl OverlayState {
                     self.mouse_down[button_idx] = pressed;
                     if !handle {
                         self.bw_mouse_down[button_idx] = pressed && deliver;
-                        if pressed && deliver && button == PointerButton::Primary {
-                            self.shell.game_took_primary_press(pos);
-                        }
                         return if deliver { None } else { Some(0) };
                     }
                     self.bw_mouse_down[button_idx] = false;

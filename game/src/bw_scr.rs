@@ -2438,25 +2438,34 @@ impl BwScr {
     /// [`Self::resize_view`]).
     unsafe fn follow_unit(&self) {
         unsafe {
-            let mut followed = self.followed_unit.lock();
-            let Some(follow) = followed.as_mut() else {
+            if self.followed_unit.lock().is_none() {
                 return;
-            };
-            let Some(units) = self.unit_array() else {
-                *followed = None;
-                return;
-            };
-            let screen = self.screen_position();
-            let unit = units
-                .get_by_unique_id(follow.unique_id)
-                .filter(|unit| !unit.is_hidden());
-            match unit {
-                Some(unit) if follow.has_view(screen) => {
-                    self.center_screen(&unit.position());
-                    follow.left_screen_at = Some(self.screen_position());
-                }
-                _ => *followed = None,
             }
+            match self.followed_unit_with_view(self.screen_position()) {
+                Some(unit) => {
+                    self.center_screen(&unit.position());
+                    if let Some(follow) = self.followed_unit.lock().as_mut() {
+                        follow.left_screen_at = Some(self.screen_position());
+                    }
+                }
+                None => *self.followed_unit.lock() = None,
+            }
+        }
+    }
+
+    /// The unit followed, while following has the view, which is at `screen`, and the unit is
+    /// still there to follow: alive, and in sight rather than inside something.
+    unsafe fn followed_unit_with_view(&self, screen: (u32, u32)) -> Option<Unit> {
+        unsafe {
+            let unique_id = self
+                .followed_unit
+                .lock()
+                .as_ref()
+                .filter(|follow| follow.has_view(screen))?
+                .unique_id;
+            self.unit_array()?
+                .get_by_unique_id(unique_id)
+                .filter(|unit| !unit.is_hidden())
         }
     }
 
@@ -2464,8 +2473,8 @@ impl BwScr {
     /// without ending a watcher's unit follow.
     ///
     /// The view's position is its top left corner, so the view moves whenever it grows or shrinks,
-    /// to keep a point of the map in place (see [`Self::zoom_spot`]), and to keep it inside new
-    /// bounds. Everything that moves it for either has to go through here, or
+    /// to keep a point of the map in place (the one under the pointer, as the game zooms), and to
+    /// keep it inside new bounds. Everything that moves it for either has to go through here, or
     /// [`Self::follow_unit`] takes that for the watcher moving the view.
     unsafe fn resize_view(&self, resize: impl FnOnce()) {
         let screen = || unsafe { self.screen_position() };
@@ -2587,10 +2596,7 @@ impl BwScr {
                 Some(s) => s,
                 None => return,
             };
-            let x = (pos.x as u32).saturating_sub(width / 2).clamp(0, max_width);
-            let y = (pos.y as u32)
-                .saturating_sub(height / 2)
-                .clamp(0, max_height);
+            let (x, y) = centered_corner(pos, (width, height), (max_width, max_height));
             (self.move_screen)(x, y);
         }
     }
@@ -5811,6 +5817,15 @@ const TILE_PIXELS: f32 = 32.0;
 /// panels rather than leaving a strip of nothing between them, and nothing at the bottom of the
 /// map is hidden by more than a sliver.
 const OVERPAN_UNDERLAP: f32 = TILE_PIXELS / 4.0;
+
+/// Where the view's top left corner goes for a view `size` map pixels across and down to be centered
+/// on `pos`, kept within `max`, the furthest right and down the corner may go.
+fn centered_corner(pos: &bw::Point, size: (u32, u32), max: (u32, u32)) -> (u32, u32) {
+    (
+        (pos.x as u32).saturating_sub(size.0 / 2).clamp(0, max.0),
+        (pos.y as u32).saturating_sub(size.1 / 2).clamp(0, max.1),
+    )
+}
 
 /// A unit the game's view follows: its unique id, and where following it last left the view.
 struct FollowedUnit {

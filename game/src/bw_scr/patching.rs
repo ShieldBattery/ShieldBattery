@@ -660,11 +660,9 @@ impl BwScr {
                     // So we just implement the same algorithm but do aspect ratio fix first and
                     // right edge limiting second.
                     //
-                    // update_game_screen_size also takes every step of a zoom, which changes the
-                    // width as well but moves the view differently, so only a resize that keeps
-                    // the zoom gets the fix (see `is_aspect_switch`). A zoom step keeps the map
-                    // point under the pointer where it is, unless a spot picked for it is to keep
-                    // its place instead (see `zoom_spot`).
+                    // update_game_screen_size also takes every step of a zoom (see
+                    // `is_aspect_switch`), where the game keeps the map point under the pointer in
+                    // place. A unit followed or a place picked on the minimap stays put instead.
                     self.resize_view(|| {
                         let old_zoom = self.zoom.resolve();
                         let old_size = (
@@ -679,8 +677,12 @@ impl BwScr {
                             self.game_screen_height_bwpx.resolve(),
                         );
                         let max = self.screen_max();
-                        if zoom != old_zoom
-                            && let Some(spot) = self.zoom_spot(old_corner, old_size, old_max)
+                        let zooming = zoom != old_zoom;
+                        if zooming && let Some(unit) = self.followed_unit_with_view(old_corner) {
+                            // Where following puts the view every frame.
+                            self.center_screen(&unit.position());
+                        } else if zooming
+                            && let Some(spot) = self.minimap_zoom_spot(old_size, old_max)
                         {
                             self.zoom_view(spot, old_corner, old_size, new_size, max);
                         } else if is_aspect_switch(old_zoom, zoom, old_size.0, new_size.0) {

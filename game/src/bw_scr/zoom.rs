@@ -1,12 +1,12 @@
 //! What a zoom keeps where it is on the screen.
 //!
 //! The game takes every step of a zoom through `update_game_screen_size`, keeping the map point
-//! under the pointer where it is. The hook on it (in `patching`) moves the view again where a spot
-//! picked for it is to stay put instead: the place picked on the minimap, or the unit followed.
+//! under the pointer where it is. After a press on the minimap, the hook on it (in `patching`)
+//! moves the view again to keep the place picked where it is instead.
 
 use crate::bw;
 
-use super::BwScr;
+use super::{BwScr, centered_corner};
 
 /// What a zoom keeps from one of its steps to the next.
 #[derive(Default)]
@@ -30,7 +30,8 @@ impl ZoomHold {
         match self.picked {
             Some((picked, spot)) if picked == pick => spot,
             _ => {
-                let spot = spot_shown_at((f32::from(pick.x), f32::from(pick.y)), size, max);
+                let corner = centered_corner(&pick, size, max);
+                let spot = spot_of((f32::from(pick.x), f32::from(pick.y)), corner, size);
                 self.picked = Some((pick, spot));
                 spot
             }
@@ -52,44 +53,25 @@ impl ZoomHold {
 
 impl BwScr {
     /// The spot of the view, as shares of its width and height, that a zoom step keeps showing the
-    /// same place at, where that is not the one under the pointer as the game keeps: the view
-    /// showing `size` map pixels across and down from its top left corner at `corner`, which goes
-    /// no further right and down than `max`.
+    /// same place at after a press on the minimap, and as a drag begun there moves the view, until
+    /// the pointer is back over the map: where the place picked showed once the view moved to it.
+    /// The view shows `size` map pixels across and down, its top left corner going no further right
+    /// and down than `max`.
     ///
-    /// After a press on the minimap, and as a drag begun there moves the view, that is where the
-    /// place picked showed once the view moved to it, until the pointer is back over the map: the
-    /// game keeps the spot the pointer was last at over the map instead. And while a unit follow
-    /// has the view, it is where the unit followed shows, so the zoom is about the unit.
-    pub(super) unsafe fn zoom_spot(
+    /// `None` leaves the step to the game, which keeps the spot the pointer was last at over the map.
+    pub(super) fn minimap_zoom_spot(
         &self,
-        corner: (u32, u32),
         size: (u32, u32),
         max: (u32, u32),
     ) -> Option<(f32, f32)> {
-        unsafe {
-            let pick = *self.minimap_pick.lock();
-            let mut hold = self.zoom_hold.lock();
-            if let Some(pick) = pick {
-                return Some(hold.picked_spot(pick, size, max));
+        let pick = *self.minimap_pick.lock();
+        let mut hold = self.zoom_hold.lock();
+        match pick {
+            Some(pick) => Some(hold.picked_spot(pick, size, max)),
+            None => {
+                hold.picked = None;
+                None
             }
-            hold.picked = None;
-            drop(hold);
-            let followed = self
-                .followed_unit
-                .lock()
-                .as_ref()
-                .filter(|follow| follow.has_view(corner))
-                .map(|follow| follow.unique_id)?;
-            let unit = self
-                .unit_array()?
-                .get_by_unique_id(followed)
-                .filter(|unit| !unit.is_hidden())?;
-            let position = unit.position();
-            Some(spot_of(
-                (f32::from(position.x), f32::from(position.y)),
-                corner,
-                size,
-            ))
         }
     }
 
@@ -121,20 +103,6 @@ impl BwScr {
 /// place, which moving the view to keep its center would undo.
 pub(super) fn is_aspect_switch(old_zoom: f32, zoom: f32, old_width: u32, new_width: u32) -> bool {
     old_width != new_width && zoom == old_zoom
-}
-
-/// The spot of a view `size` map pixels across and down, as shares of its width and height, where
-/// `place` shows once the view has moved to it: the middle, unless that would take the view's top
-/// left corner past 0 or `max`.
-fn spot_shown_at(place: (f32, f32), size: (u32, u32), max: (u32, u32)) -> (f32, f32) {
-    let axis = |place: f32, size: u32, max: u32| {
-        if size == 0 {
-            return 0.5;
-        }
-        let corner = (place - size as f32 / 2.0).clamp(0.0, max as f32);
-        ((place - corner) / size as f32).clamp(0.0, 1.0)
-    };
-    (axis(place.0, size.0, max.0), axis(place.1, size.1, max.1))
 }
 
 /// The spot of a view showing `size` map pixels across and down from its top left corner at
@@ -196,38 +164,21 @@ mod tests {
 
     #[test]
     fn a_zoom_step_is_not_an_aspect_switch() {
-        // Each step of a wheel zoom changes the width with the zoom, and the game moves the view
-        // to keep the map point under the pointer in place, which a centering fix would undo.
+        // Each step of a wheel zoom changes the width along with the zoom.
         assert!(!is_aspect_switch(1.0, 0.95, 853, 898));
         assert!(!is_aspect_switch(0.8, 0.85, 1066, 1004));
     }
 
     #[test]
     fn a_place_picked_shows_in_the_middle_unless_the_maps_edge_is_in_the_way() {
-        assert_eq!(
-            spot_shown_at((2000.0, 2000.0), (800, 480), (3296, 3616)),
-            MIDDLE
-        );
+        let spot = |x, y| ZoomHold::default().picked_spot(point(x, y), (800, 480), (3296, 3616));
+        assert_eq!(spot(2000, 2000), MIDDLE);
         // Near the map's top left corner the view goes no further than the corner, so the place
         // shows a quarter of the way in.
-        assert_eq!(
-            spot_shown_at((200.0, 120.0), (800, 480), (3296, 3616)),
-            (0.25, 0.25)
-        );
+        assert_eq!(spot(200, 120), (0.25, 0.25));
         // And at its bottom right corner, at the view's bottom right.
-        let spot = spot_shown_at((4095.0, 4095.0), (800, 480), (3296, 3616));
-        assert!(spot.0 > 0.99 && spot.1 > 0.99, "{spot:?}");
-    }
-
-    #[test]
-    fn a_unit_followed_is_zoomed_about_where_it_shows() {
-        // Followed in the open, the unit is in the middle of the view.
-        assert_eq!(spot_of((1426.5, 1040.0), (1000, 800), (853, 480)), MIDDLE);
-        // At the map's bottom right corner the view stops short of centering it.
-        assert_eq!(
-            spot_of((4000.0, 3880.0), (3296, 3616), (800, 480)),
-            (0.88, 0.55)
-        );
+        let corner = spot(4095, 4095);
+        assert!(corner.0 > 0.99 && corner.1 > 0.99, "{corner:?}");
     }
 
     #[test]
