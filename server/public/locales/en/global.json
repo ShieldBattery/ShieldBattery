@@ -2477,6 +2477,7 @@
       "groupHintTeam": "Team play · race drafted before game",
       "inLobbyBanner": "You’re in a lobby — matchmaking is unavailable while in a game lobby.",
       "joiningQueue": "Joining the queue…",
+      "ladderRank": "Ladder rank #{{rank}}",
       "mapPool": "Map pool",
       "mapSelectionDescription": "Select the maps you would like to play on. Only selected maps will be chosen.",
       "matchFound": "Match found!",

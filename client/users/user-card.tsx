@@ -29,7 +29,7 @@ import { PlayerResultChip } from '../games/result-chip'
 import { longTimestamp, narrowDuration } from '../i18n/date-formats'
 import { useFormat, useFormatLocale } from '../i18n/locale-formats'
 import { RaceIcon } from '../lobbies/race-icon'
-import { DivisionIcon } from '../matchmaking/rank-icon'
+import { championArtOverflows, DivisionIcon } from '../matchmaking/rank-icon'
 import {
   BackdropCard,
   BackdropCardGone,
@@ -62,6 +62,8 @@ import { ALL_USER_PROFILE_SUB_PAGES, UserProfileSubPage } from './user-profile-s
 export interface RankedMode {
   type: MatchmakingType
   division: MatchmakingDivision | undefined
+  /** The user's ladder rank in the mode, or undefined if they have none. */
+  rank: number | undefined
   race: RaceChar | undefined
   points: number
   wins: number
@@ -90,6 +92,7 @@ export function getRankedModes(
         division: divisionContext
           ? ladderPlayerToMatchmakingDivision(player, divisionContext)
           : undefined,
+        rank: player.rank >= 1 ? player.rank : undefined,
         race: getMainRace(player),
         points: player.points,
         wins: player.wins,
@@ -328,13 +331,15 @@ const ModeEmblemIcon = styled(DivisionIcon)<{ $size: number }>`
 
 function ModeEmblem({
   division,
+  rank,
   size,
 }: {
   division: MatchmakingDivision | undefined
+  rank?: number
   size: number
 }) {
   return division !== undefined ? (
-    <ModeEmblemIcon division={division} size={size} $size={size} />
+    <ModeEmblemIcon division={division} rank={rank} size={size} $size={size} />
   ) : (
     <UnknownDivision $size={size} />
   )
@@ -342,8 +347,12 @@ function ModeEmblem({
 
 // Body
 
-const BODY_HEIGHT = 56
-const EMBLEM_SIZE = 36
+const BODY_HEIGHT = 76
+const AVATAR_SIZE = 56
+const EMBLEM_SIZE = 56
+const EMBLEM_CELL_WIDTH = 60
+// Wide enough for Champion art that reaches past the badge's box.
+const EMBLEM_CELL_WIDE_WIDTH = 84
 
 const BodyRoot = styled.div`
   height: ${BODY_HEIGHT}px;
@@ -355,8 +364,8 @@ const BodyRoot = styled.div`
 `
 
 const BodyAvatar = styled(ConnectedAvatar)`
-  width: ${BODY_HEIGHT}px;
-  height: ${BODY_HEIGHT}px;
+  width: ${AVATAR_SIZE}px;
+  height: ${AVATAR_SIZE}px;
   flex-shrink: 0;
 `
 
@@ -391,8 +400,8 @@ const EmblemRow = styled.div`
   gap: 8px;
 `
 
-const EmblemCell = styled.div`
-  width: 60px;
+const EmblemCell = styled.div<{ $wide?: boolean }>`
+  width: ${props => (props.$wide ? EMBLEM_CELL_WIDE_WIDTH : EMBLEM_CELL_WIDTH)}px;
 
   display: flex;
   flex-direction: column;
@@ -455,9 +464,12 @@ function EmblemColumns({
     <EmblemRow>
       {modes.slice(0, SHOWN_MODE_COUNT).map(mode => (
         <CardTooltip key={mode.type} position='top' text={getModeTooltip(mode, t)}>
-          <EmblemCell>
+          <EmblemCell
+            $wide={
+              mode.division === MatchmakingDivision.Champion && championArtOverflows(mode.rank)
+            }>
             <EmblemFrame>
-              <ModeEmblem division={mode.division} size={EMBLEM_SIZE} />
+              <ModeEmblem division={mode.division} rank={mode.rank} size={EMBLEM_SIZE} />
               {mode.race && mode.race !== mainRace ? <EmblemRaceIcon race={mode.race} /> : null}
             </EmblemFrame>
             <EmblemLabel>{matchmakingTypeToLabel(mode.type, t)}</EmblemLabel>

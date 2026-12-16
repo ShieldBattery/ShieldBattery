@@ -786,7 +786,7 @@ const RunnersUp = styled.div`
  * normal widths, and at narrow widths a grid that moves the points onto a second row underneath the
  * name, so the name keeps the card's width instead of being squeezed by the points beside it.
  */
-const SpotlightCard = styled.button`
+const SpotlightCard = styled.button<{ $hasRankNumeral: boolean }>`
   ${buttonReset};
   ${elevationPlus1};
 
@@ -809,10 +809,10 @@ const SpotlightCard = styled.button`
 
   @container ladder-content (width < ${NARROW_LAYOUT_BELOW_PX}px) {
     display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr);
-    grid-template-areas:
-      'rank icon info'
-      '. . points';
+    grid-template-columns: ${props =>
+      props.$hasRankNumeral ? 'auto auto minmax(0, 1fr)' : 'auto minmax(0, 1fr)'};
+    grid-template-areas: ${props =>
+      props.$hasRankNumeral ? "'rank icon info' '. . points'" : "'icon info' '. points'"};
     gap: 8px 12px;
     padding: 14px 16px;
   }
@@ -832,14 +832,20 @@ const SpotlightRank = styled.div`
   }
 `
 
-const SpotlightIcon = styled(LadderPlayerIcon)`
-  width: 64px;
-  height: 64px;
+/**
+ * `$wideArt` marks a badge whose art reaches past its box (a Champion's podium wreath), which gets
+ * room at its sides so the art doesn't touch the card's edge or the player's name.
+ */
+const SpotlightIcon = styled(LadderPlayerIcon)<{ $wideArt: boolean }>`
+  width: 80px;
+  height: 80px;
+  margin: ${props => (props.$wideArt ? '0 14px' : '0')};
   flex-shrink: 0;
 
   @container ladder-content (width < ${NARROW_LAYOUT_BELOW_PX}px) {
-    width: 48px;
-    height: 48px;
+    width: 64px;
+    height: 64px;
+    margin: ${props => (props.$wideArt ? '0 10px' : '0')};
   }
 `
 
@@ -941,9 +947,10 @@ const RunnerUpRank = styled.div<{ $medalColor: string }>`
   line-height: 1;
 `
 
-const RunnerUpIcon = styled(LadderPlayerIcon)`
-  width: 44px;
-  height: 44px;
+const RunnerUpIcon = styled(LadderPlayerIcon)<{ $wideArt: boolean }>`
+  width: 56px;
+  height: 56px;
+  margin: ${props => (props.$wideArt ? '0 8px' : '0')};
   flex-shrink: 0;
 `
 
@@ -1534,12 +1541,20 @@ function SpotlightPlayer({ player, username, divisionContext, onSelected }: Podi
   const divisionLabel = matchmakingDivisionToLabel(division, t)
   const race = getMostPlayedRace(player)
   const isRated = player.lifetimeGames >= NUM_PLACEMENT_MATCHES
+  const hasNumberedBadge = division === MatchmakingDivision.Champion && player.rank >= 1
 
   return (
-    <SpotlightCard onClick={() => onSelected(player.userId, username)}>
-      <SpotlightRank>#1</SpotlightRank>
+    <SpotlightCard
+      $hasRankNumeral={!hasNumberedBadge}
+      onClick={() => onSelected(player.userId, username)}>
+      {hasNumberedBadge ? null : <SpotlightRank>#1</SpotlightRank>}
       <SpotlightIconTooltip text={divisionLabel} position='bottom'>
-        <SpotlightIcon player={player} divisionContext={divisionContext} size={64} />
+        <SpotlightIcon
+          player={player}
+          divisionContext={divisionContext}
+          size={80}
+          $wideArt={hasNumberedBadge}
+        />
       </SpotlightIconTooltip>
       <SpotlightInfo>
         <SpotlightName>{username}</SpotlightName>
@@ -1589,12 +1604,18 @@ function RunnerUpPlayer({
   const medalColor = MEDAL_COLORS[place - 1] ?? MEDAL_COLORS[2]
   const race = getMostPlayedRace(player)
   const isRated = player.lifetimeGames >= NUM_PLACEMENT_MATCHES
+  const hasNumberedBadge = division === MatchmakingDivision.Champion && player.rank >= 1
 
   return (
     <RunnerUpCard $medalColor={medalColor} onClick={() => onSelected(player.userId, username)}>
-      <RunnerUpRank $medalColor={medalColor}>#{place}</RunnerUpRank>
+      {hasNumberedBadge ? null : <RunnerUpRank $medalColor={medalColor}>#{place}</RunnerUpRank>}
       <PodiumIconTooltip text={divisionLabel} position='bottom'>
-        <RunnerUpIcon player={player} divisionContext={divisionContext} size={44} />
+        <RunnerUpIcon
+          player={player}
+          divisionContext={divisionContext}
+          size={56}
+          $wideArt={hasNumberedBadge}
+        />
       </PodiumIconTooltip>
       <RunnerUpInfo>
         <RunnerUpName>{username}</RunnerUpName>
@@ -1718,7 +1739,12 @@ const Row = React.memo(
         {...buttonProps}>
         <RankCell>
           <Tooltip text={divisionLabel} position='bottom'>
-            <DivisionIcon player={player} divisionContext={divisionContext} size={44} />
+            <DivisionIcon
+              player={player}
+              divisionContext={divisionContext}
+              size={44}
+              showRankNumber={false}
+            />
           </Tooltip>
           <span>{player.rank}</span>
         </RankCell>

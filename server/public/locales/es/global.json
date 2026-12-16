@@ -2515,6 +2515,7 @@
       "groupHintTeam": "Equipo · las razas se eligen antes de la partida",
       "inLobbyBanner": "Estás en un lobby — el emparejamiento no está disponible mientras estás en un lobby de juego.",
       "joiningQueue": "Entrando en la cola…",
+      "ladderRank": "Posición en la clasificatoria: #{{rank}}",
       "mapPool": "Grupo de mapas",
       "mapSelectionDescription": "Selecciona los mapas en los que te gustaría jugar. Solo se elegirán los mapas seleccionados.",
       "matchFound": "¡Partida encontrada!",
