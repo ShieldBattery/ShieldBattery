@@ -1,5 +1,5 @@
 import Stripe from 'stripe'
-import { SupportSubscriptionStatus } from '../../../common/support/support'
+import { SupportPaymentStatus, SupportSubscriptionStatus } from '../../../common/support/support'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import { DbClient } from '../db'
 import transact from '../db/transaction'
@@ -93,19 +93,47 @@ async function findUserForCustomer(
   return userId
 }
 
-/** Returns the receipt URL and creation time of the charge that completed a payment intent. */
+interface PaymentIntentCharge {
+  receiptUrl?: string
+  /** When the charge was made, in epoch seconds. */
+  created?: number
+  /** The payment's status as of this read: a refund or dispute may already have happened. */
+  status: SupportPaymentStatus
+  refundedCents: number
+}
+
+/**
+ * Reads the charge that completed a payment intent. Its refund and dispute state is part of the
+ * result because Stripe doesn't deliver events in order: a `charge.refunded` or
+ * `charge.dispute.created` handled before the payment is recorded finds nothing to update.
+ */
 async function getPaymentIntentCharge(
   stripe: Stripe,
   paymentIntentId: string,
-): Promise<{ receiptUrl?: string; created?: number }> {
+): Promise<PaymentIntentCharge> {
   const paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId, {
     expand: ['latest_charge'],
   })
   const charge = paymentIntent.latest_charge
   if (!charge || typeof charge === 'string') {
-    return {}
+    return { status: 'paid', refundedCents: 0 }
   }
-  return { receiptUrl: charge.receipt_url ?? undefined, created: charge.created }
+
+  const refundedCents = charge.amount_refunded ?? 0
+  let status: SupportPaymentStatus = 'paid'
+  if (charge.disputed) {
+    status = 'disputed'
+  } else if (charge.refunded) {
+    status = 'refunded'
+  } else if (refundedCents > 0) {
+    status = 'partiallyRefunded'
+  }
+  return {
+    receiptUrl: charge.receipt_url ?? undefined,
+    created: charge.created,
+    status,
+    refundedCents,
+  }
 }
 
 async function handleCheckoutSessionPaid(
@@ -154,6 +182,8 @@ async function handleCheckoutSessionPaid(
       kind: 'oneTime',
       amountCents: session.amount_total,
       currency: session.currency,
+      status: charge.status,
+      refundedCents: charge.refundedCents,
       stripePaymentIntentId: paymentIntentId,
       receiptUrl: charge.receiptUrl,
       paidAt: toDate(charge.created ?? event.created),
@@ -206,6 +236,8 @@ async function handleInvoicePaid(stripe: Stripe, event: Stripe.InvoicePaidEvent,
       kind: 'monthly',
       amountCents: invoice.amount_paid,
       currency: invoice.currency,
+      status: charge.status,
+      refundedCents: charge.refundedCents,
       stripePaymentIntentId: paymentIntentId,
       stripeInvoiceId: invoice.id,
       stripeSubscriptionId: subscriptionId,

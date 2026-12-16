@@ -57,7 +57,7 @@ export function registerStripeWebhookRoutes(router: KoaRouter) {
         return
       }
 
-      await handleStripeEvent(config.stripe, event)
+      await handleStripeEvent(config.webhookStripe, event)
       ctx.status = 200
     },
   )

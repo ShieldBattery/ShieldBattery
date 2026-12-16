@@ -59,7 +59,8 @@ beforeAll(async () => {
       get config() {
         return configured
           ? {
-              stripe: fakeStripe as unknown as Stripe,
+              stripe: {} as Stripe,
+              webhookStripe: fakeStripe as unknown as Stripe,
               publishableKey: 'pk_test',
               webhookSecret: WEBHOOK_SECRET,
             }
@@ -217,6 +218,8 @@ describe('invoice.paid', () => {
         kind: 'monthly',
         amountCents: 1500,
         currency: 'usd',
+        status: 'paid',
+        refundedCents: 0,
         stripePaymentIntentId: 'pi_1',
         stripeInvoiceId: 'in_1',
         stripeSubscriptionId: 'sub_1',
@@ -236,6 +239,29 @@ describe('invoice.paid', () => {
     expect((await send(invoicePaidEvent())).statusCode).toBe(200)
     expect(insertSupportPayment).toHaveBeenCalledWith(
       expect.objectContaining({ receiptUrl: 'https://invoice.stripe.com/i/1' }),
+      DB_CLIENT,
+    )
+  })
+
+  test('records a full refund that happened before the payment was recorded', async () => {
+    fakeStripe.invoicePayments.list.mockResolvedValue({
+      data: [{ payment: { type: 'payment_intent', payment_intent: 'pi_1' } }],
+    })
+    fakeStripe.paymentIntents.retrieve.mockResolvedValue({
+      id: 'pi_1',
+      latest_charge: {
+        id: 'ch_1',
+        receipt_url: null,
+        created: 1000,
+        amount_refunded: 1500,
+        refunded: true,
+        disputed: false,
+      },
+    })
+
+    expect((await send(invoicePaidEvent())).statusCode).toBe(200)
+    expect(insertSupportPayment).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'refunded', refundedCents: 1500 }),
       DB_CLIENT,
     )
   })
@@ -287,10 +313,66 @@ describe('checkout.session.completed', () => {
         kind: 'oneTime',
         amountCents: 2500,
         currency: 'usd',
+        status: 'paid',
+        refundedCents: 0,
         stripePaymentIntentId: 'pi_1',
         receiptUrl: 'https://pay.stripe.com/receipts/1',
         paidAt: new Date(1000 * 1000),
       },
+      DB_CLIENT,
+    )
+  })
+
+  function paidOneTimeSessionEvent() {
+    return makeEvent('checkout.session.completed', {
+      id: 'cs_1',
+      object: 'checkout.session',
+      mode: 'payment',
+      payment_status: 'paid',
+      customer: CUSTOMER_ID,
+      amount_total: 2500,
+      currency: 'usd',
+      payment_intent: 'pi_1',
+      subscription: null,
+    })
+  }
+
+  test('records a refund that happened before the payment was recorded', async () => {
+    fakeStripe.paymentIntents.retrieve.mockResolvedValue({
+      id: 'pi_1',
+      latest_charge: {
+        id: 'ch_1',
+        receipt_url: null,
+        created: 1000,
+        amount_refunded: 1000,
+        refunded: false,
+        disputed: false,
+      },
+    })
+
+    expect((await send(paidOneTimeSessionEvent())).statusCode).toBe(200)
+    expect(insertSupportPayment).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'partiallyRefunded', refundedCents: 1000 }),
+      DB_CLIENT,
+    )
+  })
+
+  test('records a dispute that happened before the payment was recorded', async () => {
+    fakeStripe.paymentIntents.retrieve.mockResolvedValue({
+      id: 'pi_1',
+      latest_charge: {
+        id: 'ch_1',
+        receipt_url: null,
+        created: 1000,
+        amount_refunded: 0,
+        refunded: false,
+        disputed: true,
+      },
+    })
+
+    expect((await send(paidOneTimeSessionEvent())).statusCode).toBe(200)
+    expect(insertSupportPayment).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'disputed', refundedCents: 0 }),
       DB_CLIENT,
     )
   })

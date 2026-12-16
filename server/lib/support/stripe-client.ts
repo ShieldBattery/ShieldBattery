@@ -3,6 +3,12 @@ import { singleton } from 'tsyringe'
 
 export interface StripeSupportConfig {
   stripe: Stripe
+  /**
+   * The client for webhook handlers. They call Stripe while holding a database connection, so its
+   * calls give up quickly and never retry: a failed call fails the delivery, and Stripe delivers the
+   * event again later.
+   */
+  webhookStripe: Stripe
   publishableKey: string
   webhookSecret: string
   /** The product support payments are made for, if one is configured. */
@@ -28,12 +34,8 @@ export function loadStripeSupportConfigFromEnv(): StripeSupportConfig | undefine
   }
 
   return {
-    stripe: new Stripe(secretKey, {
-      // Webhook handlers call Stripe while holding a database connection, so a slow Stripe must
-      // not hold it for long.
-      timeout: 20_000,
-      maxNetworkRetries: 2,
-    }),
+    stripe: new Stripe(secretKey, { timeout: 20_000, maxNetworkRetries: 2 }),
+    webhookStripe: new Stripe(secretKey, { timeout: 8_000, maxNetworkRetries: 0 }),
     publishableKey,
     webhookSecret,
     productId: process.env.SB_STRIPE_SUPPORT_PRODUCT_ID || undefined,

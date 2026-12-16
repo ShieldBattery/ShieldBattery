@@ -143,6 +143,8 @@ export interface NewSupportPayment {
   kind: SupportKind
   amountCents: number
   currency: string
+  status: SupportPaymentStatus
+  refundedCents: number
   stripePaymentIntentId: string
   stripeInvoiceId?: string
   stripeSubscriptionId?: string
@@ -151,8 +153,7 @@ export interface NewSupportPayment {
 }
 
 /**
- * Adds a paid payment to the ledger. Does nothing if its payment intent or invoice is already
- * recorded.
+ * Adds a payment to the ledger. Does nothing if its payment intent or invoice is already recorded.
  */
 export async function insertSupportPayment(
   payment: NewSupportPayment,
@@ -162,12 +163,13 @@ export async function insertSupportPayment(
   try {
     await client.query(sql`
       INSERT INTO support_payments (
-        user_id, kind, amount_cents, currency, stripe_payment_intent_id, stripe_invoice_id,
-        stripe_subscription_id, receipt_url, paid_at
+        user_id, kind, amount_cents, currency, status, refunded_cents, stripe_payment_intent_id,
+        stripe_invoice_id, stripe_subscription_id, receipt_url, paid_at
       ) VALUES (
         ${payment.userId}, ${payment.kind}, ${payment.amountCents}, ${payment.currency},
-        ${payment.stripePaymentIntentId}, ${payment.stripeInvoiceId ?? null},
-        ${payment.stripeSubscriptionId ?? null}, ${payment.receiptUrl ?? null}, ${payment.paidAt}
+        ${payment.status}, ${payment.refundedCents}, ${payment.stripePaymentIntentId},
+        ${payment.stripeInvoiceId ?? null}, ${payment.stripeSubscriptionId ?? null},
+        ${payment.receiptUrl ?? null}, ${payment.paidAt}
       )
       ON CONFLICT DO NOTHING
     `)

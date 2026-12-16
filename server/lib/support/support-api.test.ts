@@ -49,6 +49,7 @@ const stripeClient: { config: StripeSupportConfig | undefined } = { config: unde
 function configure(productId?: string) {
   stripeClient.config = {
     stripe: fakeStripe as unknown as Stripe,
+    webhookStripe: {} as Stripe,
     publishableKey: 'pk_test_123',
     webhookSecret: 'whsec_test',
     productId,
