@@ -40,6 +40,7 @@ const USER_ID = makeSbUserId(42)
 const fakeStripe = {
   checkout: { sessions: { create: vi.fn() } },
   customers: { create: vi.fn() },
+  subscriptions: { list: vi.fn() },
   products: { retrieve: vi.fn(), create: vi.fn() },
 }
 
@@ -86,6 +87,7 @@ beforeEach(() => {
   asMockedFunction(findLiveSupportSubscription).mockResolvedValue(undefined)
   asMockedFunction(findStripeCustomerId).mockResolvedValue('cus_existing')
   asMockedFunction(findSupportPayments).mockResolvedValue([])
+  fakeStripe.subscriptions.list.mockResolvedValue({ data: [] })
   fakeStripe.checkout.sessions.create.mockResolvedValue({
     id: 'cs_1',
     client_secret: 'cs_1_secret',
@@ -219,6 +221,21 @@ describe('POST /checkout-session', () => {
       currency: 'usd',
       cancelAtPeriodEnd: false,
       createdAt: new Date(),
+    })
+
+    const response = await checkout({ kind: 'monthly', amountCents: 1500 })
+
+    expect(response.statusCode).toBe(409)
+    expect(JSON.parse(response.body)).toMatchObject({ code: SupportErrorCode.AlreadySubscribed })
+    expect(fakeStripe.checkout.sessions.create).not.toHaveBeenCalled()
+  })
+
+  test('refuses a second monthly subscription that Stripe has but we have not stored yet', async () => {
+    fakeStripe.subscriptions.list.mockResolvedValue({
+      data: [
+        { id: 'sub_canceled', status: 'canceled' },
+        { id: 'sub_new', status: 'active' },
+      ],
     })
 
     const response = await checkout({ kind: 'monthly', amountCents: 1500 })

@@ -5,6 +5,7 @@ import { singleton } from 'tsyringe'
 import {
   CreateSupportCheckoutSessionResponse,
   GetSupportStatusResponse,
+  LIVE_SUPPORT_SUBSCRIPTION_STATUSES,
   SUPPORT_CURRENCY,
   SUPPORT_STATUS_PAYMENTS_LIMIT,
   SupportErrorCode,
@@ -119,6 +120,16 @@ export class SupportService {
       this.getProductId(config),
     ])
 
+    // Our table only learns of a subscription once its webhook arrives, so a second checkout
+    // started right after the first one completed would pass the check above. Stripe's own list
+    // has no such delay.
+    if (kind === 'monthly' && (await hasLiveStripeSubscription(config.stripe, customerId))) {
+      throw new SupportServiceError(
+        SupportErrorCode.AlreadySubscribed,
+        'You already have a monthly subscription',
+      )
+    }
+
     const metadata = { sbUserId: String(userId) }
     const session = await config.stripe.checkout.sessions.create({
       ui_mode: 'elements',
@@ -180,6 +191,17 @@ export class SupportService {
     }
     return this.productIdPromise
   }
+}
+
+async function hasLiveStripeSubscription(stripe: Stripe, customerId: string): Promise<boolean> {
+  const subscriptions = await stripe.subscriptions.list({
+    customer: customerId,
+    status: 'all',
+    limit: 20,
+  })
+  return subscriptions.data.some(s =>
+    (LIVE_SUPPORT_SUBSCRIPTION_STATUSES as ReadonlyArray<string>).includes(s.status),
+  )
 }
 
 async function findOrCreateDefaultProduct(stripe: Stripe): Promise<string> {
