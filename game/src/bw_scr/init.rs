@@ -981,6 +981,7 @@ impl BwScr {
             console_hidden_state: AtomicBool::new(false),
             followed_unit: Mutex::new(None),
             minimap_pick: Mutex::new(None),
+            zoom_hold: Mutex::default(),
             minimap_hidden_state: AtomicBool::new(false),
             command_panel_hidden_state: AtomicBool::new(false),
             game_started: AtomicBool::new(false),

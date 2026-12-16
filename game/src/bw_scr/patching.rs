@@ -15,6 +15,7 @@ use super::SelectedUnit;
 use super::load_pump::{self, Load};
 use super::network::{TurnReceiveOutcome, TurnSendOutcome};
 use super::selection::flash_target_sprite;
+use super::zoom::is_aspect_switch;
 
 use crate::GameThreadMessage;
 use crate::bw::commands;
@@ -662,43 +663,33 @@ impl BwScr {
                     // update_game_screen_size also takes every step of a zoom, which changes the
                     // width as well but moves the view differently, so only a resize that keeps
                     // the zoom gets the fix (see `is_aspect_switch`). A zoom step keeps the map
-                    // point under the pointer where it is, unless another point is to stay put
-                    // (see `zoom_center`).
+                    // point under the pointer where it is, unless a spot picked for it is to keep
+                    // its place instead (see `zoom_spot`).
                     self.resize_view(|| {
                         let old_zoom = self.zoom.resolve();
-                        let old_width = self.game_screen_width_bwpx.resolve();
-                        let old_height = self.game_screen_height_bwpx.resolve();
-                        let old_x = self.screen_x.resolve();
-                        let old_y = self.screen_y.resolve();
+                        let old_size = (
+                            self.game_screen_width_bwpx.resolve(),
+                            self.game_screen_height_bwpx.resolve(),
+                        );
+                        let old_corner = self.screen_position();
+                        let old_max = self.screen_max();
                         orig(zoom);
-                        let new_width = self.game_screen_width_bwpx.resolve();
+                        let new_size = (
+                            self.game_screen_width_bwpx.resolve(),
+                            self.game_screen_height_bwpx.resolve(),
+                        );
+                        let max = self.screen_max();
                         if zoom != old_zoom
-                            && let Some(center) =
-                                self.zoom_center((old_x, old_y), (old_width, old_height))
+                            && let Some(spot) = self.zoom_spot(old_corner, old_size, old_max)
                         {
-                            let new_height = self.game_screen_height_bwpx.resolve();
-                            let max = (
-                                self.map_width_pixels.resolve().saturating_sub(new_width),
-                                self.screen_max_y().unwrap_or(0),
-                            );
-                            let (x, y) = zoomed_corner(
-                                center,
-                                (old_x, old_y),
-                                (old_width, old_height),
-                                (new_width, new_height),
-                                max,
-                            );
-                            (self.move_screen)(x, y);
-                        } else if is_aspect_switch(old_zoom, zoom, old_width, new_width) {
+                            self.zoom_view(spot, old_corner, old_size, new_size, max);
+                        } else if is_aspect_switch(old_zoom, zoom, old_size.0, new_size.0) {
                             let new_x = (|| {
-                                let diff = (new_width as i32).checked_sub(old_width as i32)?;
-                                (old_x as i32).checked_sub(diff / 2)
+                                let diff = (new_size.0 as i32).checked_sub(old_size.0 as i32)?;
+                                (old_corner.0 as i32).checked_sub(diff / 2)
                             })();
                             if let Some(new_x) = new_x {
-                                let max_x =
-                                    self.map_width_pixels.resolve().saturating_sub(new_width)
-                                        as i32;
-                                let new_x = new_x.clamp(0, max_x) as u32;
+                                let new_x = new_x.clamp(0, max.0 as i32) as u32;
                                 let y = self.screen_y.resolve();
                                 (self.move_screen)(new_x, y);
                             }
@@ -1636,135 +1627,5 @@ unsafe fn hook_game_dxgi_factory_creation(patcher: &mut whack::Patcher) {
                 "CreateDXGIFactory", DxgiCreateFactory, create_dxgi_factory_hook;
             );
         }
-    }
-}
-
-/// Whether `update_game_screen_size(zoom)`, with the zoom at `old_zoom` before it, changed the
-/// view's width from `old_width` to `new_width` without zooming: a switch between SD and HD or 4:3
-/// and 16:9.
-///
-/// A zoom step changes the width too, but there the game keeps the map point under the pointer in
-/// place, which moving the view to keep its center would undo.
-fn is_aspect_switch(old_zoom: f32, zoom: f32, old_width: u32, new_width: u32) -> bool {
-    old_width != new_width && zoom == old_zoom
-}
-
-/// Where the view's top left corner goes from `corner` for the map point `center` to stay where it
-/// is on the screen through a zoom from `old` to `new` map pixels across and down. A point the view
-/// doesn't show is taken at the view's nearest edge.
-///
-/// Moved first and only then kept within `max`, the furthest right and down the corner may go:
-/// clamped first, a view at the map's edge would land beside the point.
-fn zoomed_corner(
-    center: (f32, f32),
-    corner: (u32, u32),
-    old: (u32, u32),
-    new: (u32, u32),
-    max: (u32, u32),
-) -> (u32, u32) {
-    let axis = |center: f32, corner: u32, old: u32, new: u32, max: u32| {
-        if old == 0 {
-            return corner.min(max);
-        }
-        let share = ((center - corner as f32) / old as f32).clamp(0.0, 1.0);
-        let moved = corner as f32 + share * (old as f32 - new as f32);
-        moved.round().clamp(0.0, max as f32) as u32
-    };
-    (
-        axis(center.0, corner.0, old.0, new.0, max.0),
-        axis(center.1, corner.1, old.1, new.1, max.1),
-    )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_resize_that_keeps_the_zoom_is_an_aspect_switch() {
-        // 4:3 to 16:9 at the default zoom, and back while zoomed out.
-        assert!(is_aspect_switch(1.0, 1.0, 640, 853));
-        assert!(is_aspect_switch(0.8, 0.8, 1066, 800));
-        // The console being shown or hidden keeps the width.
-        assert!(!is_aspect_switch(1.0, 1.0, 853, 853));
-    }
-
-    #[test]
-    fn a_zoom_keeps_the_center_where_it_is() {
-        // Zooming out by 100 map pixels across and 60 down about the view's center, and back in.
-        let center = (1000.0 + 853.0 / 2.0, 800.0 + 480.0 / 2.0);
-        assert_eq!(
-            zoomed_corner(center, (1000, 800), (853, 480), (953, 540), (8000, 8000)),
-            (950, 770),
-        );
-        assert_eq!(
-            zoomed_corner(center, (950, 770), (953, 540), (853, 480), (8000, 8000)),
-            (1000, 800),
-        );
-    }
-
-    #[test]
-    fn a_zoom_keeps_a_point_off_the_center_where_it_is() {
-        // A quarter of the way across the view and three quarters down: zooming in by 100 across
-        // and 60 down takes a quarter of the 100 off the left and three quarters of the 60 off the
-        // top, and the point stays as far into the view.
-        let center = (1000.0 + 200.0, 800.0 + 360.0);
-        assert_eq!(
-            zoomed_corner(center, (1000, 800), (800, 480), (700, 420), (8000, 8000)),
-            (1025, 845),
-        );
-    }
-
-    #[test]
-    fn a_point_the_view_does_not_show_is_taken_at_its_edge() {
-        // The point is left of the view and below it: the zoom keeps the view's bottom left corner.
-        let center = (500.0, 2000.0);
-        assert_eq!(
-            zoomed_corner(center, (1000, 800), (800, 480), (700, 420), (8000, 8000)),
-            (1000, 860),
-        );
-    }
-
-    #[test]
-    fn a_zoom_at_the_maps_edges_keeps_the_view_on_the_map() {
-        let center = |corner: (u32, u32), size: (u32, u32)| {
-            (
-                corner.0 as f32 + size.0 as f32 / 2.0,
-                corner.1 as f32 + size.1 as f32 / 2.0,
-            )
-        };
-        // Zooming out at the top left corner of the map.
-        let at = center((10, 20), (853, 480));
-        assert_eq!(
-            zoomed_corner(at, (10, 20), (853, 480), (953, 540), (3000, 3000)),
-            (0, 0),
-        );
-        // And at its bottom right, on a map 4096 by 4096 with no room past its bottom edge: the
-        // corner moves out by half the growth, then back within the new bounds.
-        let at = center((3243, 3616), (853, 480));
-        assert_eq!(
-            zoomed_corner(at, (3243, 3616), (853, 480), (953, 540), (3143, 3556)),
-            (3143, 3556),
-        );
-        // A place picked at the map's corner, which the view can't be centered on, stays put as
-        // the view zooms in about it.
-        assert_eq!(
-            zoomed_corner(
-                (4095.0, 4095.0),
-                (3243, 3616),
-                (853, 480),
-                (753, 420),
-                (3343, 3676)
-            ),
-            (3343, 3676),
-        );
-    }
-
-    #[test]
-    fn a_zoom_step_is_not_an_aspect_switch() {
-        // Each step of a wheel zoom changes the width with the zoom, and the game moves the view
-        // to keep the map point under the pointer in place, which a centering fix would undo.
-        assert!(!is_aspect_switch(1.0, 0.95, 853, 898));
-        assert!(!is_aspect_switch(0.8, 0.85, 1066, 1004));
     }
 }

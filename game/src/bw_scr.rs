@@ -110,6 +110,7 @@ pub(crate) mod thiscall;
 mod tick_gates;
 mod unit_health_bars;
 mod unit_highlights;
+mod zoom;
 
 const NET_PLAYER_COUNT: usize = 12;
 const SHADER_ID_MASK: u32 = 0x1c;
@@ -586,6 +587,8 @@ pub struct BwScr {
     /// message. Kept out of the render state, which is held while the overlay draws, for the zoom
     /// hook to read without taking it.
     minimap_pick: Mutex<Option<bw::Point>>,
+    /// What a zoom keeps from one of its steps to the next.
+    zoom_hold: Mutex<zoom::ZoomHold>,
     /// If the minimap was hidden in replay / obs ui. Separate from the console's state: the minimap
     /// is its own surface and observers keep it while hiding the rest of the console.
     minimap_hidden_state: AtomicBool,
@@ -2448,7 +2451,7 @@ impl BwScr {
                 .get_by_unique_id(follow.unique_id)
                 .filter(|unit| !unit.is_hidden());
             match unit {
-                Some(unit) if follow.left_screen_at.is_none_or(|left| left == screen) => {
+                Some(unit) if follow.has_view(screen) => {
                     self.center_screen(&unit.position());
                     follow.left_screen_at = Some(self.screen_position());
                 }
@@ -2460,9 +2463,10 @@ impl BwScr {
     /// Runs `resize`, which changes how much of the map the view shows or how far it may scroll,
     /// without ending a watcher's unit follow.
     ///
-    /// The view's position is its top left corner, so the game moves it to keep the center in place
-    /// as the view grows or shrinks, and to keep it inside new bounds. Everything that does either has
-    /// to go through here, or [`Self::follow_unit`] takes that for the watcher moving the view.
+    /// The view's position is its top left corner, so the view moves whenever it grows or shrinks,
+    /// to keep a point of the map in place (see [`Self::zoom_spot`]), and to keep it inside new
+    /// bounds. Everything that moves it for either has to go through here, or
+    /// [`Self::follow_unit`] takes that for the watcher moving the view.
     unsafe fn resize_view(&self, resize: impl FnOnce()) {
         let screen = || unsafe { self.screen_position() };
         follow_through_resize(&self.followed_unit, screen, resize);
@@ -2494,6 +2498,18 @@ impl BwScr {
                     left_screen_at: None,
                 });
             }
+        }
+    }
+
+    /// The furthest right and down the view's top left corner may go, in map pixels, for the view as
+    /// it is sized now.
+    unsafe fn screen_max(&self) -> (u32, u32) {
+        unsafe {
+            let width = self.game_screen_width_bwpx.resolve();
+            (
+                self.map_width_pixels.resolve().saturating_sub(width),
+                self.screen_max_y().unwrap_or(0),
+            )
         }
     }
 
@@ -2557,31 +2573,6 @@ impl BwScr {
                 self.resize_view(|| (self.move_screen)(x, y));
             }
         }
-    }
-
-    /// The map point a zoom keeps where it is, in map pixels, where that is not the one under the
-    /// pointer, as the game's own zoom keeps: the view showing `size` map pixels across and down
-    /// from its top left corner at `corner`.
-    ///
-    /// That is the place a press on the minimap picked, or a drag begun there last reached, until
-    /// the pointer is back over the map: the game keeps the point the pointer was last over on the
-    /// map instead. And it is the view's center while a unit follow has the view, keeping the unit
-    /// there as following does every frame.
-    fn zoom_center(&self, corner: (u32, u32), size: (u32, u32)) -> Option<(f32, f32)> {
-        if let Some(pick) = *self.minimap_pick.lock() {
-            return Some((f32::from(pick.x), f32::from(pick.y)));
-        }
-        let follow_has_view = self
-            .followed_unit
-            .lock()
-            .as_ref()
-            .is_some_and(|follow| follow.left_screen_at.is_none_or(|left| left == corner));
-        follow_has_view.then(|| {
-            (
-                corner.0 as f32 + size.0 as f32 / 2.0,
-                corner.1 as f32 + size.1 as f32 / 2.0,
-            )
-        })
     }
 
     unsafe fn center_screen(&self, pos: &bw::Point) {
@@ -5825,6 +5816,14 @@ const OVERPAN_UNDERLAP: f32 = TILE_PIXELS / 4.0;
 struct FollowedUnit {
     unique_id: u32,
     left_screen_at: Option<(u32, u32)>,
+}
+
+impl FollowedUnit {
+    /// Whether following has the view, which is at `screen`: following left it there the frame
+    /// before, or is yet to center it on the unit for the first time.
+    fn has_view(&self, screen: (u32, u32)) -> bool {
+        self.left_screen_at.is_none_or(|left| left == screen)
+    }
 }
 
 /// Runs `resize`, taking any move of the view it makes as following's own doing. `screen` reads where

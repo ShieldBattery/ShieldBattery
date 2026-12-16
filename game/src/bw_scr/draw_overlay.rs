@@ -310,18 +310,23 @@ fn scaled_mouse_pos_to_egui(
 /// Something the pointer did, as far as picking a place on the minimap goes.
 #[derive(Copy, Clone, Debug)]
 enum PointerInput {
-    LeftPress,
-    Move { left_held: bool },
+    /// A left press, which goes `to_game` or is kept from it.
+    LeftPress {
+        to_game: bool,
+    },
+    Move {
+        left_held: bool,
+    },
 }
 
 /// The place on the map picked on the minimap after the pointer did `input`, `pick` being the one
 /// picked before. The pointer is `on_minimap` or not, over `place`, the place on the map the
 /// minimap shows there or would show there if it went on that far.
 ///
-/// A left press on the minimap moves the view to the place pressed, and a drag begun there keeps
-/// moving it to wherever the pointer is until the button comes up. The pick stays where the button
-/// came up while the pointer stays on the minimap; it goes once the pointer moves anywhere else, or
-/// the left button is pressed anywhere else.
+/// A left press on the minimap that goes to the game moves the view to the place pressed, and a
+/// drag begun there keeps moving it to wherever the pointer is until the button comes up. The pick
+/// stays where the button came up while the pointer stays on the minimap; it goes once the pointer
+/// moves anywhere else, or the left button is pressed anywhere else or kept from the game.
 fn minimap_pick_after<P>(
     pick: Option<P>,
     input: PointerInput,
@@ -329,7 +334,7 @@ fn minimap_pick_after<P>(
     place: P,
 ) -> Option<P> {
     match input {
-        PointerInput::LeftPress => on_minimap.then_some(place),
+        PointerInput::LeftPress { to_game } => (to_game && on_minimap).then_some(place),
         PointerInput::Move { left_held } => match pick {
             Some(_) if left_held => Some(place),
             Some(pick) if on_minimap => Some(pick),
@@ -1482,7 +1487,11 @@ impl OverlayState {
             }
             Intent::LookAtMinimapPoint(point) => {
                 if let Some(minimap) = self.minimap_map {
-                    self.out_state.look_at = Some(minimap.map_point(point));
+                    let place = minimap.map_point(point);
+                    self.out_state.look_at = Some(place);
+                    // A look the overlay takes for the game, as with Alt held, picks the place as
+                    // a press the game took would.
+                    self.minimap_pick = Some(place);
                 }
             }
             Intent::SetSpeed {
@@ -1795,25 +1804,28 @@ impl OverlayState {
                     let x = lparam as i16;
                     let y = (lparam >> 16) as i16;
                     let pos = self.window_pos_to_egui(x as i32, y as i32);
-                    if pressed && button == PointerButton::Primary {
-                        self.pick_on_minimap(PointerInput::LeftPress, pos);
-                    }
                     let handle = if pressed {
                         self.ui_rects.iter().any(|x| x.area.contains(pos))
                     } else {
                         self.captured_mouse_down[button_idx]
                     };
-                    self.mouse_down[button_idx] = pressed;
-                    if !handle {
-                        // BW gets a press only while the overlay isn't taking the pointer, and gets
-                        // a release exactly when it got the press: a swallowed release would leave
-                        // it mid-drag-select with no way to finish, and an orphan release (press
-                        // swallowed, release delivered) is an input sequence BW never expects.
-                        let deliver = if pressed {
+                    // BW gets a press only while the overlay isn't taking the pointer, and gets a
+                    // release exactly when it got the press: a swallowed release would leave it
+                    // mid-drag-select with no way to finish, and an orphan release (press
+                    // swallowed, release delivered) is an input sequence BW never expects.
+                    let deliver = !handle
+                        && if pressed {
                             !self.capture.blocks_game_pointer()
                         } else {
                             self.bw_mouse_down[button_idx]
                         };
+                    if pressed && button == PointerButton::Primary {
+                        // With a BW menu up, the press is the menu's even where the minimap shows.
+                        let to_game = deliver && self.ui_active;
+                        self.pick_on_minimap(PointerInput::LeftPress { to_game }, pos);
+                    }
+                    self.mouse_down[button_idx] = pressed;
+                    if !handle {
                         self.bw_mouse_down[button_idx] = pressed && deliver;
                         if pressed && deliver && button == PointerButton::Primary {
                             self.shell.game_took_primary_press(pos);
@@ -2731,7 +2743,7 @@ mod tests {
             })
     }
 
-    const PRESS: PointerInput = PointerInput::LeftPress;
+    const PRESS: PointerInput = PointerInput::LeftPress { to_game: true };
     const MOVE: PointerInput = PointerInput::Move { left_held: false };
     const DRAG: PointerInput = PointerInput::Move { left_held: true };
 
@@ -2790,6 +2802,17 @@ mod tests {
         // A drag begun on the map picks nothing on the way over the minimap.
         assert_eq!(
             pick_after(&[(PRESS, (100, 900), false), (DRAG, (220, 160), true)]),
+            None,
+        );
+    }
+
+    #[test]
+    fn a_press_the_game_does_not_get_picks_nothing() {
+        let kept = PointerInput::LeftPress { to_game: false };
+        assert_eq!(pick_after(&[(kept, (100, 100), true)]), None);
+        // And lets go of what was picked before.
+        assert_eq!(
+            pick_after(&[(PRESS, (100, 100), true), (kept, (300, 200), true)]),
             None,
         );
     }
