@@ -19,13 +19,11 @@ pub(super) struct ZoomHold {
 }
 
 impl ZoomHold {
-    /// The spot of the view, as shares of its width and height, where the place `pick` picked on
-    /// the minimap showed once the view moved to it, worked out the first time it is asked for: the
-    /// view `size` map pixels across and down, its top left corner going no further right and down
-    /// than `max`.
+    /// Where in the view, as shares of its size, `pick` showed once the view moved to it, worked
+    /// out on first use.
     ///
-    /// It is kept as that spot rather than as the place, as the game's own zoom keeps a spot of the
-    /// screen: a view scrolled away since zooms about the same spot.
+    /// Kept as a spot of the screen rather than a place on the map, as the game's own zoom center
+    /// is, so scrolling afterwards doesn't move it.
     fn picked_spot(&mut self, pick: bw::Point, size: (u32, u32), max: (u32, u32)) -> (f32, f32) {
         match self.picked {
             Some((picked, spot)) if picked == pick => spot,
@@ -38,11 +36,9 @@ impl ZoomHold {
         }
     }
 
-    /// Where a zoom step moves the view's top left corner from, `corner` being where it is: where
-    /// the last step aimed it, unrounded, while the view is still where that step left it.
-    ///
-    /// Every step puts the corner on whole pixels, and steps taken from there would each lose what
-    /// the rounding moved it by, more of the way with every step.
+    /// The corner a zoom step starts from: where the last step aimed, unrounded, while the view
+    /// is still at `corner` where that step left it. Starting from the rounded corner would lose a
+    /// little of every step.
     fn start(&self, corner: (u32, u32)) -> (f32, f32) {
         match self.aimed {
             Some((aim, left_at)) if left_at == corner => aim,
@@ -52,13 +48,8 @@ impl ZoomHold {
 }
 
 impl BwScr {
-    /// The spot of the view, as shares of its width and height, that a zoom step keeps showing the
-    /// same place at after a press on the minimap, and as a drag begun there moves the view, until
-    /// the pointer is back over the map: where the place picked showed once the view moved to it.
-    /// The view shows `size` map pixels across and down, its top left corner going no further right
-    /// and down than `max`.
-    ///
-    /// `None` leaves the step to the game, which keeps the spot the pointer was last at over the map.
+    /// The spot in the view, as shares of its size, that a zoom step keeps in place after a press or
+    /// drag on the minimap. `None` leaves the step to the game.
     pub(super) fn minimap_zoom_spot(
         &self,
         size: (u32, u32),
@@ -75,9 +66,8 @@ impl BwScr {
         }
     }
 
-    /// Takes a zoom step from `old` to `new` map pixels across and down for `spot` to keep showing
-    /// the same place: moves the view's top left corner from `corner`, kept within `max`, and notes
-    /// where the step aimed it for the zoom's next step.
+    /// Moves the view through a zoom step from `old` to `new` size so `spot` keeps showing the same
+    /// place, and remembers the unrounded aim for the next step.
     pub(super) unsafe fn zoom_view(
         &self,
         spot: (f32, f32),
@@ -95,18 +85,14 @@ impl BwScr {
     }
 }
 
-/// Whether `update_game_screen_size(zoom)`, with the zoom at `old_zoom` before it, changed the
-/// view's width from `old_width` to `new_width` without zooming: a switch between SD and HD or 4:3
-/// and 16:9.
-///
-/// A zoom step changes the width too, but there the game keeps the map point under the pointer in
-/// place, which moving the view to keep its center would undo.
+/// Whether a resize changed the view's width without zooming: a switch between SD and HD or 4:3
+/// and 16:9. A zoom step changes the width too, but the game keeps the point under the pointer in
+/// place there, which re-centering would undo.
 pub(super) fn is_aspect_switch(old_zoom: f32, zoom: f32, old_width: u32, new_width: u32) -> bool {
     old_width != new_width && zoom == old_zoom
 }
 
-/// The spot of a view showing `size` map pixels across and down from its top left corner at
-/// `corner` where `place` shows, as shares of its width and height, kept to the view.
+/// Where `place` is in the view at `corner` of `size`, as shares of its size, clamped to the view.
 fn spot_of(place: (f32, f32), corner: (u32, u32), size: (u32, u32)) -> (f32, f32) {
     let axis = |place: f32, corner: u32, size: u32| {
         if size == 0 {
@@ -120,12 +106,9 @@ fn spot_of(place: (f32, f32), corner: (u32, u32), size: (u32, u32)) -> (f32, f32
     )
 }
 
-/// Where the view's top left corner goes from `corner` for the spot `spot` of the view, as shares
-/// of its width and height, to keep showing the same place through a zoom from `old` to `new` map
-/// pixels across and down.
-///
-/// Moved first and only then kept within `max`, the furthest right and down the corner may go:
-/// clamped first, a view at the map's edge would land beside the place.
+/// The unrounded corner for `spot` to keep showing the same place through a zoom from `old` to
+/// `new`. Moved first and clamped to `max` after, or a view at the map's edge would land beside
+/// the place.
 fn zoomed_corner(
     spot: (f32, f32),
     corner: (f32, f32),
@@ -224,9 +207,8 @@ mod tests {
         assert_eq!(hold.picked_spot(point(2000, 2000), (700, 420), max), MIDDLE);
     }
 
-    /// Takes the view's top left corner from `corner` through a zoom about `spot` over `sizes`,
-    /// rounding it to whole pixels after every step as the game keeps it, as the hook does.
-    /// Returns the corner the view ends at.
+    /// The corner a zoom about `spot` through `sizes` ends at, rounded after every step as the
+    /// game keeps it.
     fn zoom_through(
         hold: &mut ZoomHold,
         spot: (f32, f32),

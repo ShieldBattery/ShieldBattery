@@ -310,7 +310,7 @@ fn scaled_mouse_pos_to_egui(
 /// Something the pointer did, as far as picking a place on the minimap goes.
 #[derive(Copy, Clone, Debug)]
 enum PointerInput {
-    /// A left press, which goes `to_game` or is kept from it.
+    /// A left press, `to_game` if the game gets it.
     LeftPress {
         to_game: bool,
     },
@@ -319,16 +319,14 @@ enum PointerInput {
     },
 }
 
-/// The place on the map picked on the minimap after the pointer did `input`, `pick` being the one
-/// picked before. The pointer is `on_minimap` or not, over `place`, the place on the map the
-/// minimap shows there or would show there if it went on that far.
+/// The minimap pick after `input`, given the previous `pick` and the map `place` under the pointer
+/// (clamped to the map when the pointer is off the minimap).
 ///
-/// A left press on the minimap that goes to the game moves the view to the place pressed, and a
-/// drag begun there keeps moving it to wherever the pointer is until the button comes up. That holds
-/// for anyone who can zoom: in the games ShieldBattery runs only watchers can, and they have no
-/// targeting mode that would make the press an order instead of a move of the view. The pick
-/// stays where the button came up while the pointer stays on the minimap; it goes once the pointer
-/// moves anywhere else, or the left button is pressed anywhere else or kept from the game.
+/// A left press on the minimap that the game gets moves the view there, and a drag begun there
+/// keeps moving it until the button comes up. That holds for anyone who can zoom: in the games
+/// ShieldBattery runs only watchers can, and they have no targeting mode that would make the press
+/// an order instead. The pick stays while the pointer stays on the minimap, and goes once it moves
+/// off it or a left press lands anywhere else.
 fn minimap_pick_after<P>(
     pick: Option<P>,
     input: PointerInput,
@@ -356,12 +354,10 @@ fn native_menu_shown(first_dialog: Option<Dialog>) -> bool {
     }))
 }
 
-/// Whether a menu the player can see is up, among BW's dialogs in its order, each given as whether
-/// it is the minimap and whether it is hidden.
+/// Whether a visible menu is up, given BW's dialogs in order as (is the minimap, is hidden).
 ///
-/// Menus spawn ahead of the always-present minimap, so any of them the player can see sits before
-/// it. A hidden one is not the player's to operate: the "TimeOut" BW spawns during a stall, or a
-/// menu the overlay has replaced with a surface of its own.
+/// Menus spawn ahead of the minimap. Hidden ones don't count: the "TimeOut" BW spawns during a
+/// stall, or a menu the overlay has replaced with its own.
 fn menu_shown(dialogs: impl IntoIterator<Item = (bool, bool)>) -> bool {
     dialogs
         .into_iter()
@@ -1508,8 +1504,7 @@ impl OverlayState {
                 if let Some(minimap) = self.minimap_map {
                     let place = minimap.map_point(point);
                     self.out_state.look_at = Some(place);
-                    // A look the overlay takes for the game, as with Alt held, picks the place as
-                    // a press the game took would.
+                    // The overlay's own minimap look (Alt held) moves the view as a press would.
                     self.minimap_pick = Some(place);
                 }
             }
@@ -1731,8 +1726,7 @@ impl OverlayState {
         self.minimap_pick
     }
 
-    /// Takes `input` of the pointer at `pos` into the place picked on the minimap, where the
-    /// minimap is as the last frame found it.
+    /// Updates the minimap pick for `input` at `pos`.
     fn pick_on_minimap(&mut self, input: PointerInput, pos: Pos2) {
         let on_minimap = self
             .minimap_place

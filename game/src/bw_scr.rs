@@ -583,9 +583,8 @@ pub struct BwScr {
     console_hidden_state: AtomicBool,
     /// The unit the game's view follows for a watcher who asked it to.
     followed_unit: Mutex<Option<FollowedUnit>>,
-    /// The place on the map picked on the minimap, as the overlay last saw it after a window
-    /// message. Kept out of the render state, which is held while the overlay draws, for the zoom
-    /// hook to read without taking it.
+    /// The overlay's minimap pick, copied out after each window message: the render state it lives
+    /// in is held while the overlay draws, when the zoom hook needs it.
     minimap_pick: Mutex<Option<bw::Point>>,
     /// What a zoom keeps from one of its steps to the next.
     zoom_hold: Mutex<zoom::ZoomHold>,
@@ -2453,8 +2452,7 @@ impl BwScr {
         }
     }
 
-    /// The unit followed, while following has the view, which is at `screen`, and the unit is
-    /// still there to follow: alive, and in sight rather than inside something.
+    /// The followed unit, while following has the view at `screen` and the unit is still in sight.
     unsafe fn followed_unit_with_view(&self, screen: (u32, u32)) -> Option<Unit> {
         unsafe {
             let unique_id = self
@@ -2510,8 +2508,7 @@ impl BwScr {
         }
     }
 
-    /// The furthest right and down the view's top left corner may go, in map pixels, for the view as
-    /// it is sized now.
+    /// How far right and down the view's top left corner may scroll, in map pixels.
     unsafe fn screen_max(&self) -> (u32, u32) {
         unsafe {
             let width = self.game_screen_width_bwpx.resolve();
@@ -2585,13 +2582,12 @@ impl BwScr {
         }
     }
 
-    /// Sizes the room past the map's bottom edge (see [`Self::set_bottom_overpan`]) for the view as
-    /// it is now, at the share it was last set to.
+    /// Re-sizes the room past the map's bottom edge (see [`Self::set_bottom_overpan`]) for the
+    /// view's current height.
     ///
-    /// The game works its scroll bounds out afresh whenever the view is resized, from the room as
-    /// it was sized for the view before. Left like that until the overlay sets it again, after the
-    /// frame's map is drawn, a resized view drawn past the bottom bound would be pulled back a frame
-    /// later.
+    /// A resize recomputes the game's scroll bounds from the room sized for the old height, and the
+    /// overlay only re-sizes it after the frame is drawn, so the view would show past the bottom
+    /// bound for a frame.
     unsafe fn refit_bottom_overpan(&self) {
         unsafe {
             let Some(overpan) = &self.bottom_overpan else {
@@ -5841,8 +5837,7 @@ const TILE_PIXELS: f32 = 32.0;
 /// map is hidden by more than a sliver.
 const OVERPAN_UNDERLAP: f32 = TILE_PIXELS / 4.0;
 
-/// Where the view's top left corner goes for a view `size` map pixels across and down to be centered
-/// on `pos`, kept within `max`, the furthest right and down the corner may go.
+/// The top left corner of a view of `size` centered on `pos`, clamped to `max`.
 fn centered_corner(pos: &bw::Point, size: (u32, u32), max: (u32, u32)) -> (u32, u32) {
     (
         (pos.x as u32).saturating_sub(size.0 / 2).clamp(0, max.0),
@@ -5857,8 +5852,8 @@ struct FollowedUnit {
 }
 
 impl FollowedUnit {
-    /// Whether following has the view, which is at `screen`: following left it there the frame
-    /// before, or is yet to center it on the unit for the first time.
+    /// Whether following still has the view at `screen`: it left the view there, or hasn't
+    /// centered it yet.
     fn has_view(&self, screen: (u32, u32)) -> bool {
         self.left_screen_at.is_none_or(|left| left == screen)
     }
