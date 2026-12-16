@@ -10,6 +10,7 @@ import transact from '../db/transaction'
 import { deleteFile } from '../files'
 import { sendMailTemplate } from '../mail/mailer'
 import { SessionTerminator } from '../session/session-terminator'
+import { SupportService } from '../support/support-service'
 import { Clock } from '../time/clock'
 import { deleteTwitchConnection } from '../twitch/twitch-connection-models'
 import {
@@ -89,6 +90,7 @@ vi.mock('./user-service', () => ({
   UserService: class {},
 }))
 vi.mock('../session/session-terminator', () => ({ SessionTerminator: class {} }))
+vi.mock('../support/support-service', () => ({ SupportService: class {} }))
 vi.mock('./user-identifier-cleanup', () => ({ OLD_BAN_TIME_MILLIS: 183 * 24 * 60 * 60 * 1000 }))
 
 const sharedClient = { query: vi.fn() }
@@ -114,12 +116,14 @@ const USER = {
 
 const terminateAllSessions = vi.fn()
 const getSelfUserInfo = vi.fn()
+const stopRenewal = vi.fn()
 
 function makeService() {
   return new AccountDeletionService(
     { now: () => NOW } as Clock,
     { terminateAllSessions } as unknown as SessionTerminator,
     { getSelfUserInfo } as unknown as UserService,
+    { stopRenewal } as unknown as SupportService,
   )
 }
 
@@ -130,6 +134,7 @@ beforeEach(() => {
   asMockedFunction(checkUserPassword).mockResolvedValue(true)
   terminateAllSessions.mockResolvedValue(undefined)
   getSelfUserInfo.mockResolvedValue({})
+  stopRenewal.mockResolvedValue(undefined)
 })
 
 describe('users/account-deletion-service/AccountDeletionService#requestDeletion', () => {
@@ -190,6 +195,35 @@ describe('users/account-deletion-service/AccountDeletionService#requestDeletion'
     expect(terminateAllSessions.mock.invocationCallOrder[0]).toBeLessThan(
       asMockedFunction(sendMailTemplate).mock.invocationCallOrder[0],
     )
+  })
+
+  test("stops the account's monthly support from renewing before scheduling, outside the lock", async () => {
+    asMockedFunction(scheduleAccountDeletion).mockResolvedValue({
+      deletion: { userId: USER_ID, requestedAt: new Date(NOW), scheduledFor: new Date(NOW) },
+      created: true,
+    })
+    let lockHeldDuringStop: boolean | undefined
+    stopRenewal.mockImplementation(async () => {
+      lockHeldDuringStop = lockHeld
+    })
+
+    await makeService().requestDeletion(USER_ID, 'password')
+
+    expect(stopRenewal).toHaveBeenCalledExactlyOnceWith(USER_ID)
+    expect(stopRenewal.mock.invocationCallOrder[0]).toBeLessThan(
+      asMockedFunction(scheduleAccountDeletion).mock.invocationCallOrder[0],
+    )
+    expect(lockHeldDuringStop).toBe(false)
+  })
+
+  test('schedules nothing and fails if monthly support cannot be stopped', async () => {
+    const failure = new Error('Stripe is down')
+    stopRenewal.mockRejectedValue(failure)
+
+    await expect(makeService().requestDeletion(USER_ID, 'password')).rejects.toBe(failure)
+
+    expect(scheduleAccountDeletion).not.toHaveBeenCalled()
+    expect(terminateAllSessions).not.toHaveBeenCalled()
   })
 
   test('cancels the deletion and fails if sessions cannot be ended', async () => {

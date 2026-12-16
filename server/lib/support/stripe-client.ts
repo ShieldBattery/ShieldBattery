@@ -4,9 +4,9 @@ import { singleton } from 'tsyringe'
 export interface StripeSupportConfig {
   stripe: Stripe
   /**
-   * The client for webhook handlers. They call Stripe while holding a database connection, so its
-   * calls give up quickly and never retry: a failed call fails the delivery, and Stripe delivers the
-   * event again later.
+   * The client for calls made while holding a database connection: webhook handlers, and storing a
+   * subscription's state after changing it. Its calls give up quickly and never retry; a failed
+   * call fails a webhook delivery, and Stripe delivers the event again later.
    */
   webhookStripe: Stripe
   publishableKey: string

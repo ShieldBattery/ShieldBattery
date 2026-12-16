@@ -7,6 +7,8 @@ export class FakeNotificationService implements Omit<
 > {
   retrieveNotifications = vi.fn().mockResolvedValue([])
   addNotification = vi.fn().mockResolvedValue(undefined)
+  saveNotification = vi.fn()
+  publishAdded = vi.fn()
   addNotificationForUsers = vi.fn().mockResolvedValue(undefined)
   clearBefore = vi.fn().mockResolvedValue(undefined)
   clearById = vi.fn().mockResolvedValue(undefined)

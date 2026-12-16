@@ -13,6 +13,7 @@ import {
   PublicMatchmakingRatingChangeJson,
 } from '../../common/matchmaking'
 import { GameDefaultsPreset } from '../../common/settings/local-settings'
+import { GetSupportStatusResponse, SupportSubscriptionJson } from '../../common/support/support'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { PunishFromReportOutcome, ReportRole } from '../games/report-punishments'
 import { GameReportReason } from '../gql/graphql'
@@ -81,6 +82,9 @@ export enum DialogType {
   ShieldBatteryHealth = 'shieldBatteryHealth',
   StaffNoteDeleteConfirmation = 'staffNoteDeleteConfirmation',
   StarcraftHealth = 'starcraftHealth',
+  SupportCancel = 'supportCancel',
+  SupportChangeAmount = 'supportChangeAmount',
+  SupportUpdateCard = 'supportUpdateCard',
   TermsOfService = 'termsOfService',
   TwitchRemoveLiveStreamConfirmation = 'twitchRemoveLiveStreamConfirmation',
 }
@@ -508,6 +512,28 @@ type ResolveGameResultsDialogPayload = BaseDialogPayload<
     gameId: string
   }
 >
+type SupportCancelDialogPayload = BaseDialogPayload<
+  typeof DialogType.SupportCancel,
+  {
+    subscription: SupportSubscriptionJson
+    onStatusChanged: (status: GetSupportStatusResponse) => void
+  }
+>
+type SupportChangeAmountDialogPayload = BaseDialogPayload<
+  typeof DialogType.SupportChangeAmount,
+  {
+    subscription: SupportSubscriptionJson
+    onStatusChanged: (status: GetSupportStatusResponse) => void
+  }
+>
+type SupportUpdateCardDialogPayload = BaseDialogPayload<
+  typeof DialogType.SupportUpdateCard,
+  {
+    onStatusChanged: (status: GetSupportStatusResponse) => void
+    /** Shows a stand-in for Stripe's form, for devonly pages. */
+    preview?: boolean
+  }
+>
 type SimpleDialogPayload = BaseDialogPayload<
   typeof DialogType.Simple,
   {
@@ -597,6 +623,9 @@ export type DialogPayload =
   | ResolveGameResultsDialogPayload
   | RulesDialogPayload
   | SimpleDialogPayload
+  | SupportCancelDialogPayload
+  | SupportChangeAmountDialogPayload
+  | SupportUpdateCardDialogPayload
   | ShieldBatteryHealthDialogPayload
   | StaffNoteDeleteConfirmationDialogPayload
   | StarcraftHealthDialogPayload

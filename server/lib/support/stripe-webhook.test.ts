@@ -8,9 +8,11 @@ import { AddressInfo } from 'node:net'
 import Stripe from 'stripe'
 import { container } from 'tsyringe'
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import { NotificationType } from '../../../common/notifications'
 import { asMockedFunction } from '../../../common/testing/mocks'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import transact from '../db/transaction'
+import NotificationService from '../notifications/notification-service'
 import { StripeClient } from './stripe-client'
 import { registerStripeWebhookRoutes } from './stripe-webhook'
 import {
@@ -28,6 +30,7 @@ vi.mock('../throttle/create-throttle', () => ({
 }))
 vi.mock('../logging/logger', () => ({ default: { info: vi.fn(), warn: vi.fn() } }))
 vi.mock('../db/transaction', () => ({ default: vi.fn() }))
+vi.mock('../notifications/notification-service', () => ({ default: class {} }))
 vi.mock('./support-models', () => ({
   applySupportPaymentRefund: vi.fn(),
   findUserIdForStripeCustomer: vi.fn(),
@@ -49,6 +52,8 @@ const fakeStripe = {
   subscriptions: { retrieve: vi.fn() },
 }
 
+const fakeNotificationService = { saveNotification: vi.fn(), publishAdded: vi.fn() }
+
 let server: Server
 let url: string
 let configured = true
@@ -67,6 +72,10 @@ beforeAll(async () => {
           : undefined
       },
     } as StripeClient,
+  })
+
+  container.register(NotificationService, {
+    useValue: fakeNotificationService as unknown as NotificationService,
   })
 
   const router = new KoaRouter({ prefix: '/webhooks' })
@@ -487,7 +496,9 @@ describe('customer.subscription events', () => {
 
     expect(response.statusCode).toBe(200)
     expect(lockSupportSubscription).toHaveBeenCalledWith('sub_1', DB_CLIENT)
-    expect(fakeStripe.subscriptions.retrieve).toHaveBeenCalledWith('sub_1')
+    expect(fakeStripe.subscriptions.retrieve).toHaveBeenCalledWith('sub_1', {
+      expand: ['default_payment_method', 'latest_invoice'],
+    })
     expect(upsertSupportSubscription).toHaveBeenCalledWith(
       {
         stripeSubscriptionId: 'sub_1',
@@ -500,9 +511,92 @@ describe('customer.subscription events', () => {
         canceledAt: new Date(6000 * 1000),
         endedAt: new Date(6000 * 1000),
         createdAt: new Date(1000 * 1000),
+        cardBrand: undefined,
+        cardLast4: undefined,
+        cardExpMonth: undefined,
+        cardExpYear: undefined,
+        retryAt: undefined,
       },
       DB_CLIENT,
     )
+  })
+
+  test("stores the subscription's card", async () => {
+    fakeStripe.subscriptions.retrieve.mockResolvedValue(
+      subscriptionObject({
+        default_payment_method: {
+          id: 'pm_1',
+          type: 'card',
+          card: { brand: 'visa', last4: '4242', exp_month: 12, exp_year: 2030 },
+        },
+      }),
+    )
+
+    expect(
+      (await send(makeEvent('customer.subscription.updated', subscriptionObject()))).statusCode,
+    ).toBe(200)
+    expect(upsertSupportSubscription).toHaveBeenCalledWith(
+      expect.objectContaining({
+        cardBrand: 'visa',
+        cardLast4: '4242',
+        cardExpMonth: 12,
+        cardExpYear: 2030,
+      }),
+      DB_CLIENT,
+    )
+  })
+
+  test('stores no card for a subscription paid with something else', async () => {
+    fakeStripe.subscriptions.retrieve.mockResolvedValue(
+      subscriptionObject({ default_payment_method: { id: 'pm_1', type: 'link', link: {} } }),
+    )
+
+    expect(
+      (await send(makeEvent('customer.subscription.updated', subscriptionObject()))).statusCode,
+    ).toBe(200)
+    expect(asMockedFunction(upsertSupportSubscription).mock.calls[0][0]).toMatchObject({
+      cardBrand: undefined,
+      cardLast4: undefined,
+    })
+  })
+
+  test('stores when a failed payment is retried', async () => {
+    fakeStripe.subscriptions.retrieve.mockResolvedValue(
+      subscriptionObject({
+        status: 'past_due',
+        latest_invoice: {
+          id: 'in_1',
+          status: 'open',
+          attempt_count: 2,
+          next_payment_attempt: 9000,
+        },
+      }),
+    )
+
+    expect(
+      (await send(makeEvent('customer.subscription.updated', subscriptionObject()))).statusCode,
+    ).toBe(200)
+    expect(upsertSupportSubscription).toHaveBeenCalledWith(
+      expect.objectContaining({ stripeStatus: 'past_due', retryAt: new Date(9000 * 1000) }),
+      DB_CLIENT,
+    )
+  })
+
+  test.each([
+    ['is paid', { id: 'in_1', status: 'paid', attempt_count: 1, next_payment_attempt: null }],
+    [
+      'has not been attempted',
+      { id: 'in_1', status: 'open', attempt_count: 0, next_payment_attempt: 9000 },
+    ],
+  ])('stores no retry when the latest invoice %s', async (_, latestInvoice) => {
+    fakeStripe.subscriptions.retrieve.mockResolvedValue(
+      subscriptionObject({ latest_invoice: latestInvoice }),
+    )
+
+    expect(
+      (await send(makeEvent('customer.subscription.updated', subscriptionObject()))).statusCode,
+    ).toBe(200)
+    expect(asMockedFunction(upsertSupportSubscription).mock.calls[0][0].retryAt).toBeUndefined()
   })
 
   test('ignores a subscription of an unknown customer', async () => {
@@ -525,5 +619,140 @@ describe('customer.subscription events', () => {
 
     expect(response.statusCode).toBe(500)
     expect(upsertSupportSubscription).not.toHaveBeenCalled()
+  })
+})
+
+describe('invoice.payment_failed', () => {
+  const SAVED_NOTIFICATION = { id: 'notification-1', userId: USER_ID }
+
+  function paymentFailedEvent(overrides: Record<string, unknown> = {}) {
+    return makeEvent('invoice.payment_failed', {
+      id: 'in_2',
+      object: 'invoice',
+      customer: CUSTOMER_ID,
+      amount_due: 1500,
+      currency: 'usd',
+      status: 'open',
+      billing_reason: 'subscription_cycle',
+      attempt_count: 1,
+      next_payment_attempt: 9000,
+      parent: {
+        type: 'subscription_details',
+        quote_details: null,
+        subscription_details: { subscription: 'sub_1', metadata: null },
+      },
+      ...overrides,
+    })
+  }
+
+  beforeEach(() => {
+    fakeStripe.subscriptions.retrieve.mockResolvedValue(
+      subscriptionObject({
+        status: 'past_due',
+        latest_invoice: {
+          id: 'in_2',
+          status: 'open',
+          attempt_count: 1,
+          next_payment_attempt: 9000,
+        },
+      }),
+    )
+    fakeNotificationService.saveNotification.mockResolvedValue(SAVED_NOTIFICATION)
+  })
+
+  test("tells the user their renewal failed, after the event's transaction commits", async () => {
+    let committed = false
+    asMockedFunction(transact).mockImplementation(async fn => {
+      const result = await fn(DB_CLIENT as any)
+      expect(fakeNotificationService.publishAdded).not.toHaveBeenCalled()
+      committed = true
+      return result
+    })
+    fakeNotificationService.publishAdded.mockImplementation(() => {
+      expect(committed).toBe(true)
+    })
+
+    const response = await send(paymentFailedEvent())
+
+    expect(response.statusCode).toBe(200)
+    expect(fakeNotificationService.saveNotification).toHaveBeenCalledExactlyOnceWith(
+      {
+        userId: USER_ID,
+        data: {
+          type: NotificationType.SupportRenewalFailed,
+          amountCents: 1500,
+          retryAt: 9000 * 1000,
+        },
+      },
+      DB_CLIENT,
+    )
+    expect(fakeNotificationService.publishAdded).toHaveBeenCalledExactlyOnceWith(SAVED_NOTIFICATION)
+    expect(upsertSupportSubscription).toHaveBeenCalledWith(
+      expect.objectContaining({ stripeStatus: 'past_due', retryAt: new Date(9000 * 1000) }),
+      DB_CLIENT,
+    )
+  })
+
+  test('leaves out the retry when Stripe will not retry', async () => {
+    expect((await send(paymentFailedEvent({ next_payment_attempt: null }))).statusCode).toBe(200)
+    expect(fakeNotificationService.saveNotification).toHaveBeenCalledWith(
+      {
+        userId: USER_ID,
+        data: { type: NotificationType.SupportRenewalFailed, amountCents: 1500 },
+      },
+      DB_CLIENT,
+    )
+  })
+
+  test('only stores the subscription for a retry that failed again', async () => {
+    const response = await send(paymentFailedEvent({ attempt_count: 2 }))
+
+    expect(response.statusCode).toBe(200)
+    expect(upsertSupportSubscription).toHaveBeenCalledOnce()
+    expect(fakeNotificationService.saveNotification).not.toHaveBeenCalled()
+    expect(fakeNotificationService.publishAdded).not.toHaveBeenCalled()
+  })
+
+  test('does not notify for a failed first payment', async () => {
+    const response = await send(paymentFailedEvent({ billing_reason: 'subscription_create' }))
+
+    expect(response.statusCode).toBe(200)
+    expect(fakeNotificationService.saveNotification).not.toHaveBeenCalled()
+  })
+
+  test('ignores an invoice that is not for a subscription', async () => {
+    const response = await send(paymentFailedEvent({ parent: null }))
+
+    expect(response.statusCode).toBe(200)
+    expect(fakeStripe.subscriptions.retrieve).not.toHaveBeenCalled()
+    expect(fakeNotificationService.saveNotification).not.toHaveBeenCalled()
+  })
+
+  test('does not notify for an unknown customer', async () => {
+    const response = await send(paymentFailedEvent({ customer: 'cus_unknown' }))
+
+    expect(response.statusCode).toBe(200)
+    expect(fakeNotificationService.saveNotification).not.toHaveBeenCalled()
+  })
+
+  test('does not tell the user when the transaction rolls back', async () => {
+    asMockedFunction(transact).mockImplementation(async fn => {
+      await fn(DB_CLIENT as any)
+      throw new Error('commit failed')
+    })
+
+    const response = await send(paymentFailedEvent())
+
+    expect(response.statusCode).toBe(500)
+    expect(fakeNotificationService.saveNotification).toHaveBeenCalledOnce()
+    expect(fakeNotificationService.publishAdded).not.toHaveBeenCalled()
+  })
+
+  test('skips a failure that was already processed', async () => {
+    asMockedFunction(markStripeEventProcessed).mockResolvedValue(false)
+
+    expect((await send(paymentFailedEvent())).statusCode).toBe(200)
+    expect(fakeNotificationService.saveNotification).not.toHaveBeenCalled()
+    expect(fakeNotificationService.publishAdded).not.toHaveBeenCalled()
   })
 })

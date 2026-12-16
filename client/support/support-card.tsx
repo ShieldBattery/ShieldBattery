@@ -1,28 +1,20 @@
 import { ReactNode, useEffect, useEffectEvent, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import styled, { css } from 'styled-components'
+import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
 import { Link } from 'wouter'
 import { getErrorStack } from '../../common/errors'
-import {
-  GetSupportStatusResponse,
-  SUPPORT_AMOUNT_BOUNDS,
-  SupportKind,
-} from '../../common/support/support'
+import { GetSupportStatusResponse, SupportKind } from '../../common/support/support'
 import { SelfUserJson } from '../../common/users/sb-user'
 import { redirectToLogin } from '../auth/auth-utils'
 import { dateTimeFormat, useFormat, useFormatLocale } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
 import logger from '../logging/logger'
 import { OutlinedButton } from '../material/button'
-import { buttonReset } from '../material/button-reset'
 import { SegmentedButtonGroup } from '../material/segmented-button'
-import { elevationPlus3 } from '../material/shadows'
-import { TextField } from '../material/text-field'
 import { push } from '../navigation/routing'
 import { DotsIndicator } from '../progress/dots'
 import { useAppDispatch } from '../redux-hooks'
-import { ContainerLevel, containerStyles } from '../styles/colors'
 import {
   bodyLarge,
   bodyMedium,
@@ -35,8 +27,13 @@ import {
 import { navigateToUserProfile } from '../users/action-creators'
 import { StaffBadgedAvatar } from '../users/staff-badge'
 import { getSupportStatus } from './action-creators'
-import { formatUsd, pickedAmountCents } from './support-amounts'
-import { CardButton } from './support-card-parts'
+import {
+  choiceAmountCents,
+  SupportAmountChoice,
+  SupportAmountChoices,
+} from './support-amount-choices'
+import { formatUsd } from './support-amounts'
+import { CardButton, SupportCardRoot } from './support-card-parts'
 import { SupportCheckout } from './support-checkout'
 import {
   ConfirmedSupport,
@@ -71,30 +68,13 @@ export type ThanksSupport =
   | { kind: 'monthly'; amountCents: number; /** Epoch milliseconds. */ nextPaymentAt: number }
 
 /** The choices made on the card's pick step. */
-export interface SupportPick {
+export interface SupportPick extends SupportAmountChoice {
   kind: SupportKind
-  /** Which of the kind's preset amounts is selected (used while `otherText` is empty). */
-  presetIndex: number
-  /** What's typed in the "Other amount" field. */
-  otherText: string
 }
 
 const DEFAULT_PICK: SupportPick = { kind: 'oneTime', presetIndex: 1, otherText: '' }
 
 const longDateFormat = dateTimeFormat({ year: 'numeric', month: 'long', day: 'numeric' })
-
-const CardRoot = styled.div`
-  ${containerStyles(ContainerLevel.High)};
-  ${elevationPlus3};
-
-  min-width: 0;
-  padding: 24px;
-  border-radius: 8px;
-
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-`
 
 const FullWidthSegments = styled(SegmentedButtonGroup)`
   display: flex;
@@ -110,74 +90,6 @@ const AlreadyMonthly = styled.div`
   display: flex;
   align-items: center;
   gap: 8px;
-  color: var(--theme-on-surface-variant);
-`
-
-const Presets = styled.div`
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-`
-
-const PresetTile = styled.button<{ $selected: boolean }>`
-  ${buttonReset};
-
-  height: 80px;
-  padding: 0 4px;
-
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-
-  border-radius: 8px;
-  color: var(--theme-on-surface);
-  cursor: pointer;
-
-  transition:
-    border-color 150ms linear,
-    background-color 150ms linear;
-
-  ${props =>
-    props.$selected
-      ? css`
-          border: 2px solid var(--theme-amber);
-          background-color: rgb(from var(--theme-amber) r g b / 0.08);
-          color: var(--theme-amber);
-        `
-      : css`
-          border: 1px solid var(--theme-outline-variant);
-          background-color: rgb(from var(--theme-surface) r g b / 0.35);
-
-          &:hover {
-            background-color: rgb(from var(--theme-on-surface) r g b / 0.04);
-          }
-        `}
-
-  &:focus-visible {
-    outline: 3px solid var(--theme-grey-blue);
-    outline-offset: 2px;
-  }
-`
-
-const PresetAmount = styled.span`
-  ${titleLarge};
-  font-size: 32px;
-  line-height: 36px;
-`
-
-const PresetPeriod = styled.span`
-  ${bodySmall};
-  color: var(--theme-on-surface-variant);
-`
-
-const FieldNote = styled.div<{ $error?: boolean }>`
-  ${bodySmall};
-  padding: 4px 12px 0;
-  color: ${props => (props.$error ? 'var(--theme-error)' : 'var(--theme-on-surface-variant)')};
-`
-
-const DollarSign = styled.span`
   color: var(--theme-on-surface-variant);
 `
 
@@ -421,7 +333,7 @@ export function SupportCard({
       break
   }
 
-  return <CardRoot className={className}>{content}</CardRoot>
+  return <SupportCardRoot className={className}>{content}</SupportCardRoot>
 }
 
 function PickStep({
@@ -439,38 +351,11 @@ function PickStep({
 }) {
   const { t } = useTranslation()
   const locale = useFormatLocale()
-  const [otherFocused, setOtherFocused] = useState(false)
 
   // The server refuses a second monthly subscription, so someone who has one can only add to it
   // with one-time payments.
   const kind: SupportKind = alreadyMonthly ? 'oneTime' : pick.kind
-  const bounds = SUPPORT_AMOUNT_BOUNDS[kind]
-  const presetIndex = Math.min(pick.presetIndex, bounds.presetsCents.length - 1)
-  const hasOtherAmount = !!pick.otherText.trim()
-  const amountCents = pickedAmountCents(kind, bounds.presetsCents[presetIndex], pick.otherText)
-
-  const min = formatUsd(bounds.minCents, locale, { trimWholeDollars: true })
-  const max = formatUsd(bounds.maxCents, locale, { trimWholeDollars: true })
-  const otherError =
-    hasOtherAmount && amountCents === undefined
-      ? t('support.pick.otherAmountError', {
-          defaultValue: 'Enter an amount between {{min}} and {{max}}',
-          min,
-          max,
-        })
-      : undefined
-  const otherHelper =
-    kind === 'monthly'
-      ? t('support.pick.otherAmountHelperMonthly', {
-          defaultValue: 'Between {{min}} and {{max}} a month',
-          min,
-          max,
-        })
-      : t('support.pick.otherAmountHelper', {
-          defaultValue: 'Between {{min}} and {{max}}',
-          min,
-          max,
-        })
+  const amountCents = choiceAmountCents(kind, pick)
 
   let buttonLabel: string
   if (loggedOut) {
@@ -520,49 +405,16 @@ function PickStep({
           onChange={value => onPickChange({ ...pick, kind: value })}
         />
       )}
-      <Presets role='radiogroup'>
-        {bounds.presetsCents.map((cents, i) => {
-          const selected = !hasOtherAmount && i === presetIndex
-          return (
-            <PresetTile
-              key={cents}
-              type='button'
-              role='radio'
-              aria-checked={selected}
-              $selected={selected}
-              onClick={() => onPickChange({ ...pick, presetIndex: i, otherText: '' })}>
-              <PresetAmount>{formatUsd(cents, locale, { trimWholeDollars: true })}</PresetAmount>
-              {kind === 'monthly' ? (
-                <PresetPeriod>{t('support.pick.presetPerMonth', 'a month')}</PresetPeriod>
-              ) : null}
-            </PresetTile>
-          )
-        })}
-      </Presets>
-      <div>
-        <TextField
-          label={t('support.pick.otherAmount', 'Other amount')}
-          floatingLabel={true}
-          value={pick.otherText}
-          errorText={otherError}
-          allowErrors={false}
-          leadingContent={
-            otherFocused || hasOtherAmount ? <DollarSign aria-hidden={true}>$</DollarSign> : null
+      <SupportAmountChoices
+        kind={kind}
+        choice={pick}
+        onChange={choice => onPickChange({ ...pick, ...choice })}
+        onSubmit={() => {
+          if (!loggedOut && amountCents !== undefined) {
+            onContinue?.(kind, amountCents)
           }
-          inputProps={{ inputMode: 'decimal', autoComplete: 'off' }}
-          onFocus={() => setOtherFocused(true)}
-          onBlur={() => setOtherFocused(false)}
-          onChange={event => onPickChange({ ...pick, otherText: event.target.value })}
-          onEnterKeyDown={() => {
-            if (!loggedOut && amountCents !== undefined) {
-              onContinue?.(kind, amountCents)
-            }
-          }}
-        />
-        <FieldNote $error={!!otherError} aria-live='polite'>
-          {otherError ?? otherHelper}
-        </FieldNote>
-      </div>
+        }}
+      />
       <SumRow>
         <SumLabel>
           {kind === 'monthly'

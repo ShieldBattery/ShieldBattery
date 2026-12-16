@@ -28,6 +28,15 @@ const LaunchingGameDialog = React.lazy(async () => ({
 const EmailVerificationDialog = React.lazy(async () => ({
   default: (await import('../auth/email-verification-dialog')).EmailVerificationDialog,
 }))
+const ChangeSupportAmountDialog = React.lazy(async () => ({
+  default: (await import('../support/support-dialogs')).ChangeSupportAmountDialog,
+}))
+const UpdateSupportCardDialog = React.lazy(async () => ({
+  default: (await import('../support/support-dialogs')).UpdateSupportCardDialog,
+}))
+const CancelSupportDialog = React.lazy(async () => ({
+  default: (await import('../support/support-dialogs')).CancelSupportDialog,
+}))
 const AdminCloseChannelDialog = React.lazy(async () => ({
   default: (await import('../chat/admin/admin-channel-dialogs')).AdminCloseChannelDialog,
 }))
@@ -353,6 +362,12 @@ function getDialog(dialogType: DialogType): {
       return { component: RulesDialog }
     case DialogType.Simple:
       return { component: SimpleDialog }
+    case DialogType.SupportCancel:
+      return { component: CancelSupportDialog }
+    case DialogType.SupportChangeAmount:
+      return { component: ChangeSupportAmountDialog }
+    case DialogType.SupportUpdateCard:
+      return { component: UpdateSupportCardDialog }
     case DialogType.ShieldBatteryHealth:
       return { component: ShieldBatteryHealthDialog }
     case DialogType.StaffNoteDeleteConfirmation:

@@ -5,6 +5,8 @@ import ChatService from '../chat/chat-service'
 import { deleteInviteLinksOfDeletedAccounts } from '../chat/invite-link-models'
 import logger from '../logging/logger'
 import NotificationService from '../notifications/notification-service'
+import { findChargeableSupportSubscriptionsOfDeletedAccounts } from '../support/support-models'
+import { SupportService } from '../support/support-service'
 import WhisperService from '../whispers/whisper-service'
 import { UserRelationshipService } from './user-relationship-service'
 
@@ -31,11 +33,14 @@ export interface DeletedAccountSweepCounts {
   friendRequestNotifications: number
   /** How many whisper sessions of, or with, deleted accounts were closed. */
   whisperSessions: number
+  /** How many monthly support subscriptions of deleted accounts were canceled. */
+  supportSubscriptions: number
 }
 
 /**
  * Removes deleted accounts from the places other users see them: channels (and the invite links
- * into them), friends lists (and friend request notifications) and whisper lists. Each step looks
+ * into them), friends lists (and friend request notifications) and whisper lists. Also cancels their
+ * monthly support subscriptions, since nobody can log in to manage them anymore. Each step looks
  * for every deleted account still present there, rather than tracking which accounts were handled
  * already, so a run that failed partway is finished by the next one, and a step added later also
  * covers accounts that were deleted before it existed. A step that fails is logged and doesn't keep
@@ -48,6 +53,7 @@ export class DeletedAccountCleanup {
     private notificationService: NotificationService,
     private userRelationshipService: UserRelationshipService,
     private whisperService: WhisperService,
+    private supportService: SupportService,
   ) {}
 
   async sweep(): Promise<DeletedAccountSweepCounts> {
@@ -57,6 +63,7 @@ export class DeletedAccountCleanup {
       relationships: 0,
       friendRequestNotifications: 0,
       whisperSessions: 0,
+      supportSubscriptions: 0,
     }
 
     try {
@@ -107,6 +114,14 @@ export class DeletedAccountCleanup {
       logger.error({ err }, 'failed to close whisper sessions of deleted accounts')
     }
 
+    try {
+      counts.supportSubscriptions = await this.cancelSupportSubscriptions()
+      removalsTotalMetric.labels('support_subscription').inc(counts.supportSubscriptions)
+    } catch (err) {
+      failuresTotalMetric.labels('support_subscriptions').inc()
+      logger.error({ err }, 'failed to cancel support subscriptions of deleted accounts')
+    }
+
     return counts
   }
 
@@ -124,5 +139,31 @@ export class DeletedAccountCleanup {
       }
     }
     return removed
+  }
+
+  /**
+   * Cancels the support subscriptions of deleted accounts right away, one at a time. Returns how
+   * many were canceled.
+   */
+  private async cancelSupportSubscriptions(): Promise<number> {
+    if (!this.supportService.enabled) {
+      return 0
+    }
+    const subscriptionIds = await findChargeableSupportSubscriptionsOfDeletedAccounts()
+
+    let canceled = 0
+    for (const subscriptionId of subscriptionIds) {
+      try {
+        await this.supportService.cancelSubscriptionNow(subscriptionId)
+        canceled++
+      } catch (err) {
+        failuresTotalMetric.labels('support_subscriptions').inc()
+        logger.error(
+          { err, subscriptionId },
+          'failed to cancel the support subscription of a deleted account',
+        )
+      }
+    }
+    return canceled
   }
 }
