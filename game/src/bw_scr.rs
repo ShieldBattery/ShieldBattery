@@ -582,10 +582,10 @@ pub struct BwScr {
     console_hidden_state: AtomicBool,
     /// The unit the game's view follows for a watcher who asked it to.
     followed_unit: Mutex<Option<FollowedUnit>>,
-    /// Whether the view is where a press on the minimap put it, and the pointer hasn't been back
-    /// over the map since, as the overlay last saw. Kept out of the render state for the zoom hook
-    /// to read without taking it.
-    view_picked_on_minimap: AtomicBool,
+    /// The place on the map a press on the minimap picked, or a drag begun there last reached,
+    /// while the pointer hasn't been back over the map since, as the overlay last saw. Kept out of
+    /// the render state for the zoom hook to read without taking it.
+    minimap_pick: Mutex<Option<bw::Point>>,
     /// If the minimap was hidden in replay / obs ui. Separate from the console's state: the minimap
     /// is its own surface and observers keep it while hiding the rest of the console.
     minimap_hidden_state: AtomicBool,
@@ -2559,23 +2559,29 @@ impl BwScr {
         }
     }
 
-    /// Whether a zoom keeps the view's center where it is, rather than the map point under the
-    /// pointer as the game's own zoom does: while the view is centered on a point picked for it.
+    /// The map point a zoom keeps where it is, in map pixels, where that is not the one under the
+    /// pointer, as the game's own zoom keeps: the view showing `size` map pixels across and down
+    /// from its top left corner at `corner`.
     ///
-    /// That is the point a press on the minimap put there, until the pointer is back over the map:
-    /// the game keeps the point the pointer was last over on the map instead. And it is the unit
-    /// a unit follow keeps there, which it puts back every frame.
-    unsafe fn zoom_keeps_view_center(&self) -> bool {
-        unsafe {
-            if self.view_picked_on_minimap.load(Ordering::Relaxed) {
-                return true;
-            }
-            let screen = (self.screen_x.resolve(), self.screen_y.resolve());
-            self.followed_unit
-                .lock()
-                .as_ref()
-                .is_some_and(|follow| follow.left_screen_at.is_none_or(|left| left == screen))
+    /// That is the place a press on the minimap picked, or a drag begun there last reached, until
+    /// the pointer is back over the map: the game keeps the point the pointer was last over on the
+    /// map instead. And it is the view's center while a unit follow has the view, keeping the unit
+    /// there as following does every frame.
+    fn zoom_center(&self, corner: (u32, u32), size: (u32, u32)) -> Option<(f32, f32)> {
+        if let Some(pick) = *self.minimap_pick.lock() {
+            return Some((f32::from(pick.x), f32::from(pick.y)));
         }
+        let follow_has_view = self
+            .followed_unit
+            .lock()
+            .as_ref()
+            .is_some_and(|follow| follow.left_screen_at.is_none_or(|left| left == corner));
+        follow_has_view.then(|| {
+            (
+                corner.0 as f32 + size.0 as f32 / 2.0,
+                corner.1 as f32 + size.1 as f32 / 2.0,
+            )
+        })
     }
 
     unsafe fn center_screen(&self, pos: &bw::Point) {
@@ -5786,10 +5792,7 @@ impl bw::Bw for BwScr {
                 render_state
                     .overlay
                     .window_proc(window, msg, wparam, lparam, first_dialog);
-            self.view_picked_on_minimap.store(
-                render_state.overlay.minimap_picked_view(),
-                Ordering::Relaxed,
-            );
+            *self.minimap_pick.lock() = render_state.overlay.minimap_pick();
             result
         }
     }
