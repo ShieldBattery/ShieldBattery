@@ -21,6 +21,9 @@ import {
   titleSmall,
 } from '../styles/typography'
 import { getSupportStatus } from './action-creators'
+import { FundingGoalBlock, useFundingGoalNow } from './funding-goal-block'
+import { getFromYouCents, SupportThanks } from './funding-goal-display'
+import { useFundingGoals } from './funding-goals-atoms'
 import { ServerRegionMap } from './server-region-map'
 import { SupportCard, SupportCardStep, SupportStatusLoad } from './support-card'
 import { OTHER_SUPPORT_LINKS } from './support-links'
@@ -74,14 +77,15 @@ const Content = styled.div`
   container: support-page / inline-size;
 `
 
-const Top = styled.div`
+const Top = styled.div<{ $goalFirst: boolean }>`
   padding-top: 40px;
 
   display: grid;
   grid-template-columns: minmax(0, 1fr) 400px;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto auto 1fr;
   grid-template-areas:
     'head card'
+    'showcase card'
     'rest card';
   column-gap: 48px;
   align-items: start;
@@ -99,10 +103,9 @@ const Top = styled.div`
     padding-top: 24px;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto;
-    grid-template-areas:
-      'head'
-      'card'
-      'rest';
+    /* A funding goal leads into the card, so it comes before it. */
+    grid-template-areas: ${props =>
+      props.$goalFirst ? `'head' 'showcase' 'card' 'rest'` : `'head' 'card' 'showcase' 'rest'`};
   }
 `
 
@@ -156,25 +159,45 @@ const CardArea = styled.div`
   }
 `
 
-const Rest = styled.div`
-  grid-area: rest;
+/** The server map, and the funding goal over the bottom of it. */
+const Showcase = styled.div<{ $goalFirst: boolean }>`
+  --map-max-width: 600px;
+
+  grid-area: showcase;
   min-width: 0;
   padding-top: 32px;
 
   display: flex;
   flex-direction: column;
-`
-
-const RegionMap = styled(ServerRegionMap)`
-  max-width: 600px;
 
   @container support-page (width < 1100px) {
-    max-width: 460px;
+    --map-max-width: 460px;
   }
 
   @container support-page (width < 720px) {
-    max-width: none;
+    --map-max-width: 100%;
+    ${props => (props.$goalFirst ? 'padding-top: 16px;' : '')}
   }
+`
+
+const RegionMap = styled(ServerRegionMap)`
+  max-width: var(--map-max-width);
+`
+
+const GoalBlock = styled(FundingGoalBlock)`
+  position: relative;
+  max-width: 560px;
+  /* Overlaps the bottom half of the map, where its dots fade out. A percentage of the column's width
+   * (which the map's height follows) keeps that the same at any width. */
+  margin-top: calc(min(var(--map-max-width), 100%) * -0.187);
+`
+
+const Rest = styled.div`
+  grid-area: rest;
+  min-width: 0;
+
+  display: flex;
+  flex-direction: column;
 `
 
 const NoPerks = styled.div`
@@ -365,6 +388,10 @@ export function SupportPage() {
   const [statusLoad, setStatusLoad] = useState<SupportStatusLoad>({ type: 'loading' })
   const [statusRequestCount, setStatusRequestCount] = useState(0)
   const [initialStep] = useState(() => (selfUser ? stepForReturnFromPayment() : undefined))
+  const shownGoal = useFundingGoals()
+  const goalNow = useFundingGoalNow()
+  const [towardGoalId, setTowardGoalId] = useState<string>()
+  const [thanks, setThanks] = useState<SupportThanks>()
 
   useEffect(() => {
     // The marker only means something on arrival, so it shouldn't survive a reload.
@@ -408,11 +435,17 @@ export function SupportPage() {
   const supporterUntil =
     selfUser && statusLoad.type === 'loaded' ? statusLoad.status.supporterUntil : undefined
 
+  // Payments can only go toward the dated goal while it runs.
+  const towardGoal =
+    shownGoal?.goal.kind === 'dated' && !shownGoal.ended && shownGoal.goal.id === towardGoalId
+      ? shownGoal.goal
+      : undefined
+
   return (
     <Root>
       <Band />
       <Content>
-        <Top>
+        <Top $goalFirst={!!shownGoal}>
           <Head>
             <Title>{t('support.page.title', 'Support ShieldBattery')}</Title>
             <Intro>
@@ -439,10 +472,23 @@ export function SupportPage() {
               onStatusLoaded={status => setStatusLoad({ type: 'loaded', status })}
               onRefreshStatus={refreshStatus}
               initialStep={initialStep}
+              towardGoal={towardGoal}
+              onTowardGoalRemoved={() => setTowardGoalId(undefined)}
+              onThanksChange={setThanks}
             />
           </CardArea>
-          <Rest>
+          <Showcase $goalFirst={!!shownGoal}>
             <RegionMap />
+            {shownGoal ? (
+              <GoalBlock
+                shown={shownGoal}
+                now={goalNow}
+                fromYouCents={getFromYouCents(shownGoal, thanks)}
+                onSupportGoal={() => setTowardGoalId(shownGoal.goal.id)}
+              />
+            ) : null}
+          </Showcase>
+          <Rest>
             <NoPerks>
               <NoPerksTitle>
                 {t('support.page.noPerksTitle', 'ShieldBattery stays free for everyone')}

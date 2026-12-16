@@ -1,3 +1,5 @@
+import { getErrorStack } from '../../common/errors'
+import { GetFundingGoalsResponse } from '../../common/support/funding-goals'
 import {
   CreateSupportCardSetupResponse,
   CreateSupportCheckoutSessionRequest,
@@ -9,7 +11,9 @@ import {
 } from '../../common/support/support'
 import { apiUrl } from '../../common/urls'
 import type { ThunkAction } from '../dispatch-registry'
+import logger from '../logging/logger'
 import { abortableThunk, RequestHandlingSpec } from '../network/abortable-thunk'
+import { clientId } from '../network/client-id'
 import { encodeBodyAsParams, fetchJson } from '../network/fetch'
 
 export function getSupportStatus(spec: RequestHandlingSpec<GetSupportStatusResponse>): ThunkAction {
@@ -94,4 +98,39 @@ export function saveSupportCard(
       signal: spec.signal,
     })
   })
+}
+
+/** Fetches the funding goals the Support page shows. Works logged out. */
+export function getFundingGoals(spec: RequestHandlingSpec<GetFundingGoalsResponse>): ThunkAction {
+  return abortableThunk(spec, async () => {
+    return await fetchJson<GetFundingGoalsResponse>(apiUrl`support/funding-goals`, {
+      signal: spec.signal,
+    })
+  })
+}
+
+/**
+ * Asks the server to send this client the funding goals whenever they change, starting with the
+ * current ones. Only works while logged in and connected. A failure is only logged: the goals that
+ * were fetched are still shown, they just don't update live.
+ */
+export function subscribeToFundingGoals(): ThunkAction {
+  return () => {
+    fetchJson(apiUrl`support/funding-goals/subscribe?clientId=${clientId}`, {
+      method: 'POST',
+    }).catch(err => {
+      logger.warning(`Error subscribing to funding goals: ${getErrorStack(err)}`)
+    })
+  }
+}
+
+/** Stops the server sending this client funding goal updates. */
+export function unsubscribeFromFundingGoals(): ThunkAction {
+  return () => {
+    fetchJson(apiUrl`support/funding-goals/unsubscribe?clientId=${clientId}`, {
+      method: 'POST',
+    }).catch(err => {
+      logger.warning(`Error unsubscribing from funding goals: ${getErrorStack(err)}`)
+    })
+  }
 }

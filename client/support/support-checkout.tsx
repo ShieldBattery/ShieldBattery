@@ -80,6 +80,10 @@ const PlaceholderElement = styled.div`
 export interface SupportCheckoutProps {
   kind: SupportKind
   amountCents: number
+  /** The funding goal a one-time payment is made toward, if any. */
+  fundingGoalId?: string
+  /** The tag naming the goal the payment is made toward, shown under the header. */
+  goalTag?: React.ReactNode
   /**
    * Shows a stand-in for Stripe's form instead of starting a checkout, for devonly pages that show
    * this step without a payment provider.
@@ -92,6 +96,8 @@ export interface SupportCheckoutProps {
   onUnavailable: () => void
   /** Called if the server refuses a monthly checkout because one is already running. */
   onAlreadySubscribed: () => void
+  /** Called if the server refuses the checkout because `fundingGoalId` isn't running anymore. */
+  onFundingGoalUnavailable: () => void
 }
 
 /**
@@ -101,11 +107,14 @@ export interface SupportCheckoutProps {
 export function SupportCheckout({
   kind,
   amountCents,
+  fundingGoalId,
+  goalTag,
   preview,
   onBack,
   onConfirmed,
   onUnavailable,
   onAlreadySubscribed,
+  onFundingGoalUnavailable,
 }: SupportCheckoutProps) {
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
@@ -121,6 +130,7 @@ export function SupportCheckout({
     onUnavailable()
   })
   const refuseCheckout = useEffectEvent(() => onAlreadySubscribed())
+  const refuseGoal = useEffectEvent(() => onFundingGoalUnavailable())
 
   useEffect(() => {
     if (preview) {
@@ -171,7 +181,7 @@ export function SupportCheckout({
 
     dispatch(
       createSupportCheckoutSession(
-        { kind, amountCents },
+        { kind, amountCents, fundingGoalId },
         {
           signal: abortController.signal,
           onSuccess: ({ clientSecret, publishableKey }) => {
@@ -184,6 +194,8 @@ export function SupportCheckout({
           onError: err => {
             if (isFetchError(err) && err.code === SupportErrorCode.AlreadySubscribed) {
               refuseCheckout()
+            } else if (isFetchError(err) && err.code === SupportErrorCode.FundingGoalNotAvailable) {
+              refuseGoal()
             } else {
               failCheckout(err)
             }
@@ -197,7 +209,7 @@ export function SupportCheckout({
       abortController.abort()
       destroyElement?.()
     }
-  }, [dispatch, preview, kind, amountCents])
+  }, [dispatch, preview, kind, amountCents, fundingGoalId])
 
   const onPay = () => {
     if (!actions || confirming) {
@@ -243,6 +255,7 @@ export function SupportCheckout({
         </HeaderTitle>
         <HeaderAmount>{amount}</HeaderAmount>
       </Header>
+      {goalTag}
       {preview ? (
         <PlaceholderElement>Stripe Payment Element</PlaceholderElement>
       ) : (
