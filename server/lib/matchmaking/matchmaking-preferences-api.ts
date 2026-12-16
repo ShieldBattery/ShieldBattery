@@ -56,16 +56,21 @@ export class MatchmakingPreferencesApi {
 
     // Editing settings doesn't change which modes are selected, so we just echo the stored
     // `selected` flag back (the upsert leaves it untouched).
-    const { preferences, selected } = await this.matchmakingPreferencesService.upsertPreferences({
-      userId: ctx.session!.user.id,
-      matchmakingType: body.matchmakingType as any,
-      race: body.race,
-      mapPoolId: currentMapPool.id,
-      mapSelections: body.mapSelections
-        ? filterMapSelections(currentMapPool, (await resolveMapIdSets([body.mapSelections]))[0])
-        : undefined,
-      data: body.data,
-    })
+    const { preferences, selected } = await this.matchmakingPreferencesService.upsertPreferences(
+      {
+        userId: ctx.session!.user.id,
+        matchmakingType: body.matchmakingType as any,
+        race: body.race,
+        // Saving against the current pool is what marks its changes as seen by the player, so a save
+        // that doesn't involve the maps (e.g. only a new race) has to leave the stored pool alone.
+        mapPoolId: body.mapSelections ? currentMapPool.id : undefined,
+        mapSelections: body.mapSelections
+          ? filterMapSelections(currentMapPool, (await resolveMapIdSets([body.mapSelections]))[0])
+          : undefined,
+        data: body.data,
+      },
+      currentMapPool,
+    )
 
     const mapInfos = (await getMapInfos(preferences.mapSelections)).map(m => toMapInfoJson(m))
 

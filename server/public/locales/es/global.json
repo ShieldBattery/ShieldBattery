@@ -3007,10 +3007,17 @@
     },
     "findMatch": {
       "alternateRace": "Raza alternativa",
+      "alternateRaceBlocked": {
+        "isMainRace": "Ya es tu raza principal",
+        "mainIsRandom": "Tu raza principal es Aleatorio",
+        "noMainRace": "Primero elige una raza principal",
+        "random": "Aleatorio no puede ser la alternativa"
+      },
+      "alternateRaceMatchup": "vs <2>{{race}}</2>",
+      "alternateRaceUse": "Se usa en enfrentamientos espejo",
       "bonus": "Bonus",
       "bonusFrozen": "¡Es la última semana de la temporada! ¡Gasta los puntos de bonus que te quedan!",
       "cancelSearch": "Cancelar búsqueda",
-      "chooseRace": "Elegir raza",
       "desc": {
         "1v1": "Individual · mapas estándar",
         "1v1fastest": "Individual · mapa Fastest",
@@ -3034,7 +3041,6 @@
         "unsupportedMachine": "Las partidas clasificatorias no son compatibles con esta computadora. Intenta jugar desde otra computadora.",
         "userOffline": "Se ha interrumpido la conexión con el servidor. Por favor, reconéctate e inténtalo de nuevo."
       },
-      "fixedMap": "Mapa fijo",
       "fixedMapDescription": "Este modo siempre se juega en un mapa fijo.",
       "goToLobby": "Ir al lobby",
       "groupHintSolo": "Individual · raza fijada al buscar",
@@ -3042,7 +3048,9 @@
       "inLobbyBanner": "Estás en un lobby — el emparejamiento no está disponible mientras estás en un lobby de juego.",
       "joiningQueue": "Entrando en la cola…",
       "ladderRank": "Posición en la clasificatoria: #{{rank}}",
+      "mainRace": "Raza principal",
       "mapPool": "Grupo de mapas",
+      "maps": "Mapas",
       "mapSelectionDescription": "Selecciona los mapas en los que te gustaría jugar. Solo se elegirán los mapas seleccionados.",
       "matchFound": "¡Partida encontrada!",
       "newMap": "Nuevo",
@@ -3075,6 +3083,8 @@
       "presetRace": "Raza predefinida",
       "presetRaceDescription": "Tu equipo elige las razas por turnos antes de empezar la partida. Esta será tu elección inicial.",
       "race": "Raza",
+      "raceAlternateLabel": "{{race}} (alternativa vs {{mainRace}})",
+      "raceMenuHint": "Haz clic derecho en una raza para elegirla como alternativa",
       "rank": "Rango",
       "rating": "MMR",
       "readyToQueue": "Listo para buscar",
@@ -3082,7 +3092,7 @@
       "searchingMessage": "Buscando partida…",
       "selectAtLeastOne": "Selecciona al menos un tipo de emparejamiento para empezar a buscar.",
       "selectedCount": "{{selected}} / {{total}} seleccionados",
-      "settingsTitle": "Ajustes — {{label}}",
+      "settings": "Ajustes",
       "subtitle": "Elige uno o más tipos de emparejamiento y buscaremos en todos a la vez.",
       "title": "Encontrar partido",
       "unavailable": "No disponible",
@@ -3096,7 +3106,9 @@
       "vetoDescriptionWithOverlap_many": "Veto hasta {{count}} de mapas. Los mapas vetados se elegirán con mucha menos frecuencia que otros mapas.",
       "vetoDescriptionWithOverlap_other": "Veto hasta {{count}} mapas. Los mapas vetados se elegirán con mucha menos frecuencia que otros mapas.",
       "vetoedCount": "{{selected}} / {{limit}} vetados",
-      "vetoesLeft": "<0>Vetos restantes: </0><1>{{vetoesLeft}}</1>"
+      "vetoes": "Vetos",
+      "vetoesUsed": "<0>Vetos usados: </0><1>{{used}} / {{limit}}</1>",
+      "viewMap": "Ver mapa"
     },
     "findMatchSettings": {
       "position": "{{position}} de {{total}}"

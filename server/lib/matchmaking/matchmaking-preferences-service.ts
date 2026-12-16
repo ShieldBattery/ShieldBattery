@@ -196,10 +196,17 @@ export default class MatchmakingPreferencesService {
 
   /**
    * Service method to upsert matchmaking preferences. Should be used by other services instead of
-   * calling the DB method directly.
+   * calling the DB method directly. Fields missing from `preferences` keep their saved value, or if
+   * the user has none saved for this type, get the same defaults the client was shown.
    */
-  upsertPreferences(preferences: PartialMatchmakingPreferences) {
-    return upsertMatchmakingPreferences(preferences)
+  upsertPreferences(
+    preferences: PartialMatchmakingPreferences,
+    currentMapPool: MatchmakingMapPool,
+  ) {
+    return upsertMatchmakingPreferences(
+      preferences,
+      buildDefaultPreferences(preferences.matchmakingType, preferences.userId, currentMapPool),
+    )
   }
 
   /**

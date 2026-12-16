@@ -2942,10 +2942,17 @@
     },
     "findMatch": {
       "alternateRace": "Alternate race",
+      "alternateRaceBlocked": {
+        "isMainRace": "Already your main race",
+        "mainIsRandom": "Your main race is Random",
+        "noMainRace": "Choose a main race first",
+        "random": "Random can't be an alternate"
+      },
+      "alternateRaceMatchup": "vs <2>{{race}}</2>",
+      "alternateRaceUse": "Played in mirror matchups",
       "bonus": "Bonus",
       "bonusFrozen": "This is the last week of the season! Spend your remaining bonus points!",
       "cancelSearch": "Cancel search",
-      "chooseRace": "Choose race",
       "desc": {
         "1v1": "Solo · Standard maps",
         "1v1fastest": "Solo · Fastest Map",
@@ -2969,7 +2976,6 @@
         "unsupportedMachine": "Ranked play isn't supported on this computer. Try playing from a different computer.",
         "userOffline": "Your connection to the server was interrupted, please reconnect and try again."
       },
-      "fixedMap": "Fixed map",
       "fixedMapDescription": "This mode is always played on a fixed map.",
       "goToLobby": "Go to lobby",
       "groupHintSolo": "Solo · race locked when searching",
@@ -2977,7 +2983,9 @@
       "inLobbyBanner": "You’re in a lobby — matchmaking is unavailable while in a game lobby.",
       "joiningQueue": "Joining the queue…",
       "ladderRank": "Ladder rank #{{rank}}",
+      "mainRace": "Main race",
       "mapPool": "Map pool",
+      "maps": "Maps",
       "mapSelectionDescription": "Select the maps you would like to play on. Only selected maps will be chosen.",
       "matchFound": "Match found!",
       "newMap": "New",
@@ -3005,6 +3013,8 @@
       "presetRace": "Preset race",
       "presetRaceDescription": "Your team drafts races before the game starts. This will be your starting pick in the draft.",
       "race": "Race",
+      "raceAlternateLabel": "{{race}} (alternate vs {{mainRace}})",
+      "raceMenuHint": "Right-click a race to make it your alternate",
       "rank": "Rank",
       "rating": "MMR",
       "readyToQueue": "Ready to queue",
@@ -3012,7 +3022,7 @@
       "searchingMessage": "Searching for a match…",
       "selectAtLeastOne": "Select at least one matchmaking type to start searching.",
       "selectedCount": "{{selected}} / {{total}} selected",
-      "settingsTitle": "Settings — {{label}}",
+      "settings": "Settings",
       "subtitle": "Choose one or more matchmaking types and we’ll queue for them all at once.",
       "title": "Find match",
       "unavailable": "Unavailable",
@@ -3024,7 +3034,9 @@
       "vetoDescriptionWithOverlap_one": "Veto up to {{count}} map. Vetoed maps will be chosen significantly less often than other maps.",
       "vetoDescriptionWithOverlap_other": "Veto up to {{count}} maps. Vetoed maps will be chosen significantly less often than other maps.",
       "vetoedCount": "{{selected}} / {{limit}} vetoed",
-      "vetoesLeft": "<0>Vetoes left: </0><1>{{vetoesLeft}}</1>"
+      "vetoes": "Vetoes",
+      "vetoesUsed": "<0>Vetoes used: </0><1>{{used}} / {{limit}}</1>",
+      "viewMap": "View map"
     },
     "findMatchSettings": {
       "position": "{{position}} of {{total}}"

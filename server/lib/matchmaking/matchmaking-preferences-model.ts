@@ -1,5 +1,4 @@
 import {
-  defaultPreferenceData,
   MatchmakingPreferences,
   MatchmakingPreferencesDraft,
   MatchmakingType,
@@ -40,25 +39,22 @@ function convertFromDb(dbResult: DbMatchmakingPreferences): StoredMatchmakingPre
  * case the preferences already existed, they're updated with new values. Returns the updated
  * preferences (or new ones in case they were saved for the first time).
  *
- * This method accepts partial preferences, replacing missing fields with their default values if no
- * previous preferences were set, or with the previous values if they were set.
+ * This method accepts partial preferences, replacing missing fields with the ones in `defaults` if
+ * no previous preferences were set, or with the previous values if they were set.
  */
-export async function upsertMatchmakingPreferences({
-  userId,
-  matchmakingType,
-  race,
-  mapPoolId,
-  mapSelections,
-  data,
-}: PartialMatchmakingPreferences): Promise<StoredMatchmakingPreferences> {
+export async function upsertMatchmakingPreferences(
+  { userId, matchmakingType, race, mapPoolId, mapSelections, data }: PartialMatchmakingPreferences,
+  defaults: MatchmakingPreferencesDraft,
+): Promise<StoredMatchmakingPreferences> {
   const { client, done } = await db()
   try {
     const result = await client.query<DbMatchmakingPreferences>(sql`
       INSERT INTO matchmaking_preferences AS mp
         (user_id, matchmaking_type, race, map_pool_id, map_selections, data)
       VALUES
-        (${userId}, ${matchmakingType}, ${race ?? null}, ${mapPoolId ?? 1},
-          ${mapSelections ?? []}, ${data ?? defaultPreferenceData(matchmakingType)})
+        (${userId}, ${matchmakingType}, ${race ?? defaults.race},
+          ${mapPoolId ?? defaults.mapPoolId}, ${mapSelections ?? defaults.mapSelections},
+          ${data ?? defaults.data})
       ON CONFLICT (user_id, matchmaking_type)
       DO UPDATE SET
         race = COALESCE(${race}, mp.race),

@@ -15,16 +15,18 @@ import {
   MATCHMAKING_BONUS_FREEZE_PERIOD_MS,
   MatchmakingDivision,
   matchmakingDivisionToLabel,
+  MatchmakingPreferencesData1v1,
   MatchmakingType,
   matchmakingTypeToLabel,
   NUM_PLACEMENT_MATCHES,
+  PartialMatchmakingPreferences,
 } from '../../common/matchmaking'
 import {
   filterMapSelections,
   getMapPoolChangeNotice,
   MapPoolChangeNotice,
 } from '../../common/matchmaking/matchmaking-map-pools'
-import { AssignedRaceChar, RaceChar, raceCharToLabel } from '../../common/races'
+import { AssignedRaceChar, RaceChar } from '../../common/races'
 import { useSelfUser } from '../auth/auth-utils'
 import { blurFocusOutsidePlayContent, targetKeepsEnterKey } from '../gameplay-activity/play-content'
 import { GuideLink } from '../guides/guide-link'
@@ -35,9 +37,8 @@ import { useKeyListener } from '../keyboard/key-listener'
 import { getInstantaneousSelfRank } from '../ladder/action-creators'
 import { isInLobby } from '../lobbies/lobby-reducer'
 import { RaceIcon } from '../lobbies/race-icon'
-import { FilledButton, TextButton, useButtonState } from '../material/button'
+import { FilledButton, TextButton } from '../material/button'
 import { CheckBox } from '../material/check-box'
-import { Ripple } from '../material/ripple'
 import { Tooltip } from '../material/tooltip'
 import { zIndexSettings } from '../material/zindex'
 import { push } from '../navigation/routing'
@@ -55,9 +56,14 @@ import {
   titleMedium,
   titleSmall,
 } from '../styles/typography'
-import { cancelFindMatch, getCurrentMapPool, queueForMatchmaking } from './action-creators'
+import {
+  cancelFindMatch,
+  getCurrentMapPool,
+  queueForMatchmaking,
+  updateMatchmakingPreferences,
+} from './action-creators'
 import { FindMatchContent } from './find-match-content'
-import { getMapPoolChangeBadgeText } from './map-pool-change-text'
+import { RowMapControls, RowRacePicker } from './find-match-row-controls'
 import {
   currentSearchInfoAtom,
   findMatchSelectionAtom,
@@ -65,6 +71,7 @@ import {
   isMatchmakingAtom,
 } from './matchmaking-atoms'
 import { getMatchmakingPreferencesError } from './preference-validation'
+import { RaceSelection } from './race-selection'
 import { DivisionIcon, getChampionRank } from './rank-icon'
 import { SeasonEndDate, useUpcomingSeasonEnd } from './season-end-date'
 
@@ -534,147 +541,34 @@ const UnavailableCountdown = styled.span`
   font-feature-settings: 'tnum';
 `
 
-// Summary content inside the settings zone. Pointer events stay off so hovering/clicking the
-// race and map info reads as interacting with the zone itself.
-const SummaryBlock = styled.span`
-  ${bodySmall};
-  flex: 1;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  row-gap: 4px;
-  column-gap: 10px;
-  color: var(--theme-on-surface-variant);
-
-  pointer-events: none;
-`
-
-const SummaryRaceRow = styled.span`
-  display: flex;
-  align-items: center;
-  gap: 6px;
-`
-
-const StyledRaceIcon = styled(RaceIcon)`
-  width: 22px;
-  height: 22px;
-  flex-shrink: 0;
-`
-
 const ChipRaceIcon = styled(RaceIcon)`
   width: 14px;
   height: 14px;
   flex-shrink: 0;
 `
 
-const MirrorArrow = styled.span`
-  ${bodySmall};
-  opacity: 0.6;
-  color: var(--theme-on-surface-variant);
-`
-
-const SummaryMapRow = styled.span`
-  display: flex;
-  align-items: center;
-  gap: 6px;
-`
-
-const MapCountLabel = styled.span`
-  ${labelMedium};
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
-  font-feature-settings: 'tnum';
-`
-
-const PoolBadge = styled.span`
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px 2px 6px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--theme-amber) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--theme-amber) 40%, transparent);
-  ${labelSmall};
-  text-transform: uppercase;
-  color: var(--theme-amber);
-  white-space: nowrap;
-`
-
-const PoolBadgeDot = styled.span`
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--theme-amber);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--theme-amber) 25%, transparent);
-  flex-shrink: 0;
-`
-
-// The entire right side of a row (race/map summary + gear button) is one clickable region that
-// opens the mode's settings. It bleeds through the row's padding to sit flush against the row's
-// edges, and its left border doubles as the summary divider at every layout size.
-const SettingsZone = styled.div<{ $disabled: boolean }>`
-  position: relative;
-  overflow: hidden;
+// The right side of a row, holding the mode's race and map controls. It bleeds through the row's
+// padding to sit flush against the row's edges, and its left border doubles as the stats divider at
+// every layout size. Clicks in here are kept from toggling the row, so that narrowly missing one of
+// the controls doesn't change which modes are selected.
+const ControlsZone = styled.div`
   align-self: stretch;
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 14px 20px 14px 16px;
+  gap: 12px;
+  padding: 0 12px 0 16px;
   margin: -14px -20px -14px 0;
   border-left: 1px solid color-mix(in srgb, var(--theme-on-surface) 8%, transparent);
   border-radius: 0 7px 7px 0;
   background: color-mix(in srgb, var(--theme-on-surface) 3%, transparent);
-  cursor: ${props => (props.$disabled ? 'default' : 'pointer')};
-  transition: border-color 150ms ease;
-
-  --sb-ripple-color: var(--theme-amber);
-
-  ${props =>
-    !props.$disabled &&
-    css`
-      &:hover {
-        border-left-color: color-mix(in srgb, var(--theme-amber) 30%, transparent);
-      }
-    `}
+  cursor: default;
 
   @container find-match-panel (max-width: 862px) {
     grid-area: zone;
     align-self: stretch;
-    padding: 12px 18px 12px 16px;
+    gap: 9px;
+    padding: 0 13px 0 16px;
     margin: -12px -18px -12px 0;
-  }
-`
-
-const GearButton = styled.button<{ $invalid: boolean }>`
-  position: relative;
-  width: 40px;
-  height: 40px;
-  flex-shrink: 0;
-  border-radius: 8px;
-  border: none;
-  background: ${props => (props.$invalid ? 'var(--theme-error)' : 'var(--theme-primary)')};
-  color: ${props => (props.$invalid ? 'var(--color-grey10)' : 'var(--theme-on-primary)')};
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition:
-    background 150ms ease,
-    color 150ms ease;
-
-  &:focus-visible {
-    outline: 2px solid var(--theme-amber);
-    outline-offset: 2px;
-  }
-
-  &:disabled {
-    opacity: 0.38;
-    cursor: default;
-  }
-
-  @container find-match-panel (max-width: 640px) {
-    width: 36px;
-    height: 36px;
   }
 `
 
@@ -832,12 +726,10 @@ function UnavailableInfo({ nextStartDate, nextEndDate }: UnavailableInfoProps) {
   )
 }
 
-// ─── Summary block sub-component ─────────────────────────────────────────────
+// ─── Type Row component ───────────────────────────────────────────────────────
 
-export interface RowSummaryState {
-  race: RaceChar | null
-  useAlternateRace: boolean
-  alternateRace: AssignedRaceChar
+export interface RowSummaryState extends RaceSelection {
+  supportsAlternateRace: boolean
   mapSelectionCount: number
   mapPoolVetoLimit: number
   mapPoolSize: number
@@ -845,85 +737,6 @@ export interface RowSummaryState {
   /** How the map pool changed since the player last saved these settings, if it did. */
   poolChange?: ReadonlyDeep<MapPoolChangeNotice>
 }
-
-interface ModeSummaryProps {
-  summaryState: RowSummaryState
-}
-
-export function ModeSummary({ summaryState }: ModeSummaryProps) {
-  const { t } = useTranslation()
-  return (
-    <SummaryBlock>
-      <SummaryRaceRow>
-        {summaryState.race ? (
-          <StyledRaceIcon
-            race={summaryState.race}
-            applyRaceColor={true}
-            ariaLabel={raceCharToLabel(summaryState.race, t)}
-          />
-        ) : (
-          <span>{t('matchmaking.findMatch.chooseRace', 'Choose race')}</span>
-        )}
-        {summaryState.useAlternateRace && summaryState.race !== 'r' ? (
-          <>
-            <MirrorArrow>→</MirrorArrow>
-            <StyledRaceIcon race={summaryState.alternateRace} applyRaceColor={true} />
-          </>
-        ) : null}
-      </SummaryRaceRow>
-
-      {(() => {
-        if (summaryState.mapSelectionStyle === 'fixed') {
-          return (
-            <SummaryMapRow>
-              <MaterialIcon icon='map' size={16} />
-              <MapCountLabel>{t('matchmaking.findMatch.fixedMap', 'Fixed map')}</MapCountLabel>
-            </SummaryMapRow>
-          )
-        }
-        if (summaryState.mapSelectionStyle === 'veto') {
-          if (summaryState.mapPoolVetoLimit <= 0) {
-            return null
-          }
-          return (
-            <SummaryMapRow>
-              <MaterialIcon icon='map' size={16} />
-              <MapCountLabel>
-                {t('matchmaking.findMatch.vetoedCount', '{{selected}} / {{limit}} vetoed', {
-                  selected: summaryState.mapSelectionCount,
-                  limit: summaryState.mapPoolVetoLimit,
-                })}
-              </MapCountLabel>
-            </SummaryMapRow>
-          )
-        }
-        if (summaryState.mapPoolSize <= 0) {
-          return null
-        }
-        return (
-          <SummaryMapRow>
-            <MaterialIcon icon='map' size={16} />
-            <MapCountLabel>
-              {t('matchmaking.findMatch.selectedCount', '{{selected}} / {{total}} selected', {
-                selected: summaryState.mapSelectionCount,
-                total: summaryState.mapPoolSize,
-              })}
-            </MapCountLabel>
-          </SummaryMapRow>
-        )
-      })()}
-
-      {summaryState.poolChange ? (
-        <PoolBadge>
-          <PoolBadgeDot />
-          {getMapPoolChangeBadgeText(summaryState.poolChange, t)}
-        </PoolBadge>
-      ) : null}
-    </SummaryBlock>
-  )
-}
-
-// ─── Type Row component ───────────────────────────────────────────────────────
 
 interface TypeRowProps {
   label: string
@@ -939,6 +752,7 @@ interface TypeRowProps {
   settingsLoading?: boolean
   t: ReturnType<typeof useTranslation>['t']
   onToggle: () => void
+  onChangeRace: (selection: RaceSelection) => void
   onOpenSettings: () => void
 }
 
@@ -955,24 +769,16 @@ export function TypeRow({
   settingsLoading = false,
   t,
   onToggle,
+  onChangeRace,
   onOpenSettings,
 }: TypeRowProps) {
   const faded = isSearching && !selected
   const pulsing = isSearching && selected
   const isDisabled = !isEnabled
   const errorId = useId()
-  const settingsLabel = t('matchmaking.findMatch.settingsTitle', 'Settings — {{label}}', { label })
   const errorText = settingsLoading
     ? t('matchmaking.findMatch.errors.settingsLoading', 'Settings are still loading')
     : undefined
-
-  const [zoneProps, zoneRippleRef] = useButtonState({
-    disabled: isSearching,
-    onClick: e => {
-      e.stopPropagation()
-      onOpenSettings()
-    },
-  })
 
   return (
     <TypeRowRoot
@@ -1005,32 +811,33 @@ export function TypeRow({
       ) : (
         <>
           <ModeStats stats={stats} t={t} />
-          <SettingsZone $disabled={isSearching} {...zoneProps}>
+          <ControlsZone onClick={e => e.stopPropagation()}>
             {errorText ? (
               <SettingsError id={errorId}>
                 <MaterialIcon icon='error' size={16} />
                 {errorText}
               </SettingsError>
             ) : (
-              <ModeSummary summaryState={summaryState} />
-            )}
-            <Tooltip text={settingsLabel} position='top' tabIndex={-1}>
-              <GearButton
-                type='button'
-                $invalid={settingsLoading}
-                aria-label={settingsLabel}
-                aria-invalid={settingsLoading}
-                aria-describedby={settingsLoading ? errorId : undefined}
+              <RowRacePicker
+                selection={summaryState}
+                supportsAlternateRace={summaryState.supportsAlternateRace}
                 disabled={isSearching}
-                onClick={e => {
-                  e.stopPropagation()
-                  if (!isSearching) onOpenSettings()
-                }}>
-                <MaterialIcon icon='tune' size={20} />
-              </GearButton>
-            </Tooltip>
-            <Ripple ref={zoneRippleRef} disabled={isSearching} />
-          </SettingsZone>
+                onChange={onChangeRace}
+              />
+            )}
+            <RowMapControls
+              modeLabel={label}
+              mapSelectionStyle={summaryState.mapSelectionStyle}
+              mapSelectionCount={summaryState.mapSelectionCount}
+              vetoLimit={summaryState.mapPoolVetoLimit}
+              mapPoolSize={summaryState.mapPoolSize}
+              poolChange={summaryState.poolChange}
+              disabled={isSearching}
+              invalid={settingsLoading}
+              errorId={settingsLoading ? errorId : undefined}
+              onOpenSettings={onOpenSettings}
+            />
+          </ControlsZone>
         </>
       )}
     </TypeRowRoot>
@@ -1475,6 +1282,7 @@ export function FindMatch() {
         ? getMapPoolChangeNotice(prefs, mapPool, mapPoolChanges.get(type))
         : undefined
 
+    const { mapSelectionStyle, supportsAlternateRace } = getMatchmakingModeInfo(type)
     let race: RaceChar | null = null
     let useAlternateRace = false
     let alternateRace: AssignedRaceChar = 'z'
@@ -1487,15 +1295,8 @@ export function FindMatch() {
       mapSelectionCount = mapPool
         ? filterMapSelections(mapPool, prefs.mapSelections).length
         : (prefs.mapSelections ?? []).length
-      if (
-        (type === MatchmakingType.Match1v1 || type === MatchmakingType.Match1v1Fastest) &&
-        race &&
-        race !== 'r'
-      ) {
-        const data1v1 = prefs.data as {
-          useAlternateRace?: boolean
-          alternateRace?: AssignedRaceChar
-        }
+      if (supportsAlternateRace) {
+        const data1v1 = prefs.data as Partial<MatchmakingPreferencesData1v1> | undefined
         useAlternateRace = data1v1?.useAlternateRace ?? false
         alternateRace = data1v1?.alternateRace ?? 'z'
       }
@@ -1505,10 +1306,11 @@ export function FindMatch() {
       race,
       useAlternateRace,
       alternateRace,
+      supportsAlternateRace,
       mapSelectionCount,
       mapPoolVetoLimit: mapPool?.maxVetoCount ?? 0,
       mapPoolSize: mapPool?.maps.length ?? 0,
-      mapSelectionStyle: getMatchmakingModeInfo(type).mapSelectionStyle,
+      mapSelectionStyle,
       poolChange,
     }
   }
@@ -1543,6 +1345,23 @@ export function FindMatch() {
   const handleOpenSettings = (type: MatchmakingType) => {
     if (isSearching) return
     setDrawerType(type)
+  }
+
+  const handleChangeRace = (type: MatchmakingType, selection: RaceSelection) => {
+    // Without loaded preferences there's nothing to update yet
+    if (isSearching || isSubmitting || !matchmakingPreferences.get(type)?.preferences) return
+    const { race, useAlternateRace, alternateRace } = selection
+    // This leaves the map selections out, as saving those would also mark a map pool change as seen
+    dispatch(
+      updateMatchmakingPreferences(type, {
+        userId: selfUser.id,
+        matchmakingType: type,
+        race,
+        ...(getMatchmakingModeInfo(type).supportsAlternateRace
+          ? { data: { useAlternateRace, alternateRace } }
+          : {}),
+      } as PartialMatchmakingPreferences),
+    )
   }
 
   const handleFindMatch = () => {
@@ -1723,6 +1542,7 @@ export function FindMatch() {
                         settingsLoading={hasAttemptedQueue && loadingTypes.has(mode.type)}
                         t={t}
                         onToggle={() => handleToggle(mode.type)}
+                        onChangeRace={selection => handleChangeRace(mode.type, selection)}
                         onOpenSettings={() => handleOpenSettings(mode.type)}
                       />
                     )

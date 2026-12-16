@@ -35,6 +35,7 @@ import {
   StyledRaceSelect,
   VetoDescriptionText,
 } from './find-match-forms'
+import { selectMainRace } from './race-selection'
 
 /**
  * The unified editing model for any matchmaking mode. `useAlternateRace`/`alternateRace` are only
@@ -72,10 +73,8 @@ function FindMatchForm({
 }: FindMatchFormProps) {
   const { t } = useTranslation()
   const mode = getMatchmakingModeInfo(type)
-  const { submit, bindCheckable, bindCustom, getInputValue, form } = useForm<FindMatchModel>(
-    model,
-    {},
-  )
+  const { submit, bindCheckable, bindCustom, getInputValue, setInputValue, form } =
+    useForm<FindMatchModel>(model, {})
 
   useFormCallbacks(form, { onValidatedChange })
 
@@ -84,6 +83,20 @@ function FindMatchForm({
   const useAlternateRace = canUseAlternateRace ? getInputValue('useAlternateRace') : false
   const hiddenAlternateRaces = race && race !== 'r' ? [race] : []
   const isTeamMode = mode.teamSize > 1
+
+  const onRaceChange = (newRace: RaceChar) => {
+    const selection = selectMainRace(
+      {
+        race,
+        useAlternateRace: getInputValue('useAlternateRace'),
+        alternateRace: getInputValue('alternateRace'),
+      },
+      newRace,
+    )
+    setInputValue('race', selection.race)
+    setInputValue('useAlternateRace', selection.useAlternateRace)
+    setInputValue('alternateRace', selection.alternateRace)
+  }
 
   return (
     <form noValidate={true} onSubmit={submit}>
@@ -103,6 +116,7 @@ function FindMatchForm({
       ) : null}
       <StyledRaceSelect
         {...bindCustom('race')}
+        onChange={onRaceChange}
         size={RacePickerSize.Large}
         allowInteraction={!disabled}
       />
