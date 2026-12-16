@@ -2,9 +2,13 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { makeSbMapId } from '../../../common/maps'
-import { MatchmakingDivision, MatchmakingType } from '../../../common/matchmaking'
+import {
+  MapSelectionStyle,
+  MatchmakingDivision,
+  MatchmakingType,
+} from '../../../common/matchmaking'
 import { MapPoolChangeNotice } from '../../../common/matchmaking/matchmaking-map-pools'
-import { AssignedRaceChar, RaceChar } from '../../../common/races'
+import { RaceChar } from '../../../common/races'
 import { MaterialIcon } from '../../icons/material/material-icon'
 import { useAppSelector } from '../../redux-hooks'
 import { labelSmall } from '../../styles/typography'
@@ -33,6 +37,7 @@ import {
   SettingsDrawer,
   TypeRow,
 } from '../find-match'
+import { RaceSelection } from '../race-selection'
 
 // ─── Mock data types ──────────────────────────────────────────────────────────
 
@@ -139,7 +144,7 @@ const MOCK_MODES: MockModeData[] = [
     group: '2v2',
     desc: 'Team · standard maps',
     stats: { mmr: 1985, division: MatchmakingDivision.Diamond2, bonus: 180 },
-    mapPool: { maps: VETO_MAPS_2V2, vetoes: true, limit: 2 },
+    mapPool: { maps: VETO_MAPS_2V2, vetoes: true, limit: 5 },
     poolChanged: true,
   },
   {
@@ -311,10 +316,7 @@ const ScenarioBtn = styled.button<{ $active: boolean }>`
 
 // ─── Per-mode row state (race + map selections for each mode) ─────────────────
 
-interface RowModeState {
-  race: RaceChar
-  useAlternateRace: boolean
-  alternateRace: AssignedRaceChar
+interface RowModeState extends RaceSelection {
   mapSelectionCount: number
 }
 
@@ -332,14 +334,19 @@ function toRowStats(mode: MockModeData): RowStats {
 }
 
 function toRowSummaryState(mode: MockModeData, rowState: RowModeState): RowSummaryState {
+  let mapSelectionStyle: MapSelectionStyle = 'fixed'
+  if (mode.mapPool) {
+    mapSelectionStyle = mode.mapPool.vetoes ? 'veto' : 'pick'
+  }
   return {
     race: rowState.race,
     useAlternateRace: rowState.useAlternateRace,
     alternateRace: rowState.alternateRace,
+    supportsAlternateRace: mode.group === '1v1',
     mapSelectionCount: rowState.mapSelectionCount,
     mapPoolVetoLimit: mode.mapPool?.limit ?? 0,
     mapPoolSize: mode.mapPool?.maps.length ?? 0,
-    mapSelectionStyle: (mode.mapPool?.vetoes ?? false) ? 'veto' : 'pick',
+    mapSelectionStyle,
     poolChange: mode.poolChanged ? MOCK_POOL_CHANGE : undefined,
   }
 }
@@ -360,6 +367,9 @@ export function FindMatchListTest() {
 
   const [scenario, setScenario] = useState<Scenario>('idle')
   const [state, setState] = useState<ScenarioState>(() => buildScenario('idle'))
+  const [raceSelections, setRaceSelections] = useState<ReadonlyMap<MockModeId, RaceSelection>>(
+    new Map(),
+  )
   const [drawerModeId, setDrawerModeId] = useState<MockModeId | null>(null)
   const [elapsed, setElapsed] = useState(0)
 
@@ -453,7 +463,7 @@ export function FindMatchListTest() {
   const selectedChips: QueueChipData[] = MOCK_MODES.filter(m => selectedIds.has(m.id)).map(m => ({
     type: m.id as string,
     label: m.label,
-    race: getRowModeState(m).race,
+    race: (raceSelections.get(m.id) ?? getRowModeState(m)).race,
   }))
 
   return (
@@ -514,7 +524,10 @@ export function FindMatchListTest() {
                 </GroupHead>
                 <ModeList>
                   {modes.map(mode => {
-                    const rowState = getRowModeState(mode)
+                    const rowState = {
+                      ...getRowModeState(mode),
+                      ...raceSelections.get(mode.id),
+                    }
                     const availability = disabledModes.get(mode.id)
                     return (
                       <TypeRow
@@ -530,6 +543,9 @@ export function FindMatchListTest() {
                         summaryState={toRowSummaryState(mode, rowState)}
                         t={t}
                         onToggle={() => handleToggle(mode.id)}
+                        onChangeRace={selection =>
+                          setRaceSelections(prev => new Map(prev).set(mode.id, selection))
+                        }
                         onOpenSettings={() => handleOpenSettings(mode.id)}
                       />
                     )

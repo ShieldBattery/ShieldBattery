@@ -90,7 +90,7 @@ export const SelectableMapContainer = styled.div<{ $selected?: boolean; $disable
   }
 `
 
-// Floats at the bottom of the (scrollable) settings drawer so the remaining veto count stays visible
+// Floats at the bottom of the (scrollable) settings drawer so the used veto count stays visible
 // while the user scrolls through the map pool vetoing maps, rather than being stuck below the grid.
 const VetoStatus = styled.div`
   ${titleSmall};
@@ -202,7 +202,8 @@ export function MapVetoesControl({
     [mapPool.maxVetoCount, onChangeRef, valueRef],
   )
 
-  const vetoesLeft = mapPool.maxVetoCount - (value?.length ?? 0)
+  const used = value?.length ?? 0
+  const limit = mapPool.maxVetoCount
   return (
     <div className={className}>
       <MapSelections
@@ -220,10 +221,10 @@ export function MapVetoesControl({
         ))}
       </MapSelections>
       <VetoStatus>
-        <Trans t={t} i18nKey='matchmaking.findMatch.vetoesLeft'>
-          <VetoStatusLabel>Vetoes left: </VetoStatusLabel>
-          <VetoStatusValue $exhausted={vetoesLeft <= 0}>
-            {{ vetoesLeft } as TransInterpolation}
+        <Trans t={t} i18nKey='matchmaking.findMatch.vetoesUsed'>
+          <VetoStatusLabel>Vetoes used: </VetoStatusLabel>
+          <VetoStatusValue $exhausted={used >= limit}>
+            {{ used } as TransInterpolation} / {{ limit } as TransInterpolation}
           </VetoStatusValue>
         </Trans>
       </VetoStatus>
