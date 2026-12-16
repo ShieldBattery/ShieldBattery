@@ -343,6 +343,30 @@ fn minimap_pick_after<P>(
     }
 }
 
+/// Whether BW has a menu up that the player can see, among its dialogs from `first_dialog` on.
+fn native_menu_shown(first_dialog: Option<Dialog>) -> bool {
+    menu_shown(bw::iter_dialogs(first_dialog).map(|dialog| {
+        let control = dialog.as_control();
+        (
+            control.string() == console::MINIMAP_DIALOG,
+            control.is_hidden(),
+        )
+    }))
+}
+
+/// Whether a menu the player can see is up, among BW's dialogs in its order, each given as whether
+/// it is the minimap and whether it is hidden.
+///
+/// Menus spawn ahead of the always-present minimap, so any of them the player can see sits before
+/// it. A hidden one is not the player's to operate: the "TimeOut" BW spawns during a stall, or a
+/// menu the overlay has replaced with a surface of its own.
+fn menu_shown(dialogs: impl IntoIterator<Item = (bool, bool)>) -> bool {
+    dialogs
+        .into_iter()
+        .take_while(|&(minimap, _)| !minimap)
+        .any(|(_, hidden)| !hidden)
+}
+
 /// Bw globals used by OverlayState::step
 pub struct BwVars {
     pub is_replay_or_obs: bool,
@@ -839,12 +863,7 @@ impl OverlayState {
             // `ui_active` is exactly "no BW menu is sitting on top of the game", which is when the
             // keyboard is BW's rather than ours.
             native_dialog_open: !self.ui_active,
-            // Menus spawn ahead of the always-present "Minimap", so any of them the player can see
-            // sits before it. A hidden one is not the player's to operate: the "TimeOut" BW spawns
-            // during a stall, or a menu the overlay has replaced with a surface of its own.
-            native_menu_open: bw::iter_dialogs(bw.dialogs.first())
-                .take_while(|dialog| dialog.as_control().string() != "Minimap")
-                .any(|dialog| !dialog.as_control().is_hidden()),
+            native_menu_open: native_menu_shown(bw.dialogs.first()),
             game_seconds: playback_controls::frames_to_seconds(
                 bw.game.frame_count(),
                 bw.replay
@@ -1821,7 +1840,7 @@ impl OverlayState {
                         };
                     if pressed && button == PointerButton::Primary {
                         // With a BW menu up, the press is the menu's even where the minimap shows.
-                        let to_game = deliver && self.ui_active;
+                        let to_game = deliver && !native_menu_shown(first_dialog);
                         self.pick_on_minimap(PointerInput::LeftPress { to_game }, pos);
                     }
                     self.mouse_down[button_idx] = pressed;
@@ -2587,7 +2606,7 @@ fn vkey_to_egui_key(key: i32) -> Option<Key> {
 #[cfg(test)]
 mod tests {
     use super::{
-        MinimapMap, MinimapPlace, PointerInput, minimap_pick_after, numbered_from_one,
+        MinimapMap, MinimapPlace, PointerInput, menu_shown, minimap_pick_after, numbered_from_one,
         of_same_kind, scaled_mouse_pos_to_egui, without_unit,
     };
 
@@ -2804,6 +2823,31 @@ mod tests {
             pick_after(&[(PRESS, (100, 900), false), (DRAG, (220, 160), true)]),
             None,
         );
+    }
+
+    #[test]
+    fn only_a_menu_shown_ahead_of_the_minimap_is_up() {
+        let menu = |dialogs: &[(&str, bool)]| {
+            menu_shown(
+                dialogs
+                    .iter()
+                    .map(|&(name, hidden)| (name == "Minimap", hidden)),
+            )
+        };
+        // BW's dialog for a stall, which the overlay hides behind its own, is no menu to operate.
+        assert!(!menu(&[
+            ("TimeOut", true),
+            ("Minimap", false),
+            ("StatBtn", false)
+        ]));
+        assert!(menu(&[
+            ("TimeOut", true),
+            ("GameMenu", false),
+            ("Minimap", false)
+        ]));
+        assert!(menu(&[("GameMenu", false), ("Minimap", false)]));
+        // The dialogs after the minimap are the console's.
+        assert!(!menu(&[("Minimap", false), ("StatBtn", false)]));
     }
 
     #[test]
