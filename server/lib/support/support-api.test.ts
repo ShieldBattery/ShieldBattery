@@ -182,6 +182,7 @@ describe('POST /checkout-session', () => {
           },
         },
       ],
+      allowed_payment_method_types: ['card', 'link'],
       payment_intent_data: { metadata: { sbUserId: '42' } },
       subscription_data: undefined,
       return_url: 'https://example.test/support?session_id={CHECKOUT_SESSION_ID}',
