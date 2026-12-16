@@ -1,0 +1,341 @@
+import Stripe from 'stripe'
+import { SupportPaymentStatus, SupportSubscriptionStatus } from '../../../common/support/support'
+import { SbUserId } from '../../../common/users/sb-user-id'
+import { DbClient } from '../db'
+import transact from '../db/transaction'
+import log from '../logging/logger'
+import {
+  applySupportPaymentRefund,
+  findUserIdForStripeCustomer,
+  insertSupportPayment,
+  lockSupportSubscription,
+  markStripeEventProcessed,
+  markSupportPaymentDisputed,
+  upsertSupportSubscription,
+} from './support-models'
+
+/** The Stripe event types that affect support payments. Every other type is acknowledged unread. */
+const HANDLED_EVENT_TYPES: ReadonlySet<Stripe.Event.Type> = new Set<Stripe.Event.Type>([
+  'checkout.session.completed',
+  'checkout.session.async_payment_succeeded',
+  'invoice.paid',
+  'customer.subscription.created',
+  'customer.subscription.updated',
+  'customer.subscription.deleted',
+  'charge.refunded',
+  'charge.dispute.created',
+])
+
+function idOf(value: string | { id: string } | null | undefined): string | undefined {
+  return typeof value === 'string' ? value : value?.id
+}
+
+function toDate(epochSeconds: number): Date {
+  return new Date(epochSeconds * 1000)
+}
+
+/**
+ * Applies a verified Stripe event to the support tables. The event is marked processed in the same
+ * transaction as its effects, and an event that was processed before is skipped, so Stripe's
+ * repeated deliveries change nothing.
+ *
+ * Events that can't be tied to a user (a customer or payment this server didn't create) are logged
+ * and marked processed, since retrying won't make them resolvable. Database and Stripe API errors
+ * are thrown, so the webhook fails and Stripe delivers the event again later.
+ */
+export async function handleStripeEvent(stripe: Stripe, event: Stripe.Event): Promise<void> {
+  if (!HANDLED_EVENT_TYPES.has(event.type)) {
+    return
+  }
+
+  // Stripe is called while the transaction is open: the event id's row lock keeps a concurrent
+  // delivery of the same event from calling Stripe and writing too, and subscription events need
+  // their Stripe read and their write to happen under one lock (see `syncSubscription`).
+  await transact(async client => {
+    if (!(await markStripeEventProcessed(event.id, event.type, client))) {
+      log.info({ eventId: event.id, eventType: event.type }, 'skipping processed Stripe event')
+      return
+    }
+
+    switch (event.type) {
+      case 'checkout.session.completed':
+      case 'checkout.session.async_payment_succeeded':
+        await handleCheckoutSessionPaid(stripe, event, client)
+        break
+      case 'invoice.paid':
+        await handleInvoicePaid(stripe, event, client)
+        break
+      case 'customer.subscription.created':
+      case 'customer.subscription.updated':
+      case 'customer.subscription.deleted':
+        await syncSubscription(stripe, event.data.object.id, client)
+        break
+      case 'charge.refunded':
+        await handleChargeRefunded(event, client)
+        break
+      case 'charge.dispute.created':
+        await handleDisputeCreated(event, client)
+        break
+    }
+  })
+}
+
+async function findUserForCustomer(
+  customer: string | { id: string } | null,
+  context: { eventId?: string; objectId: string },
+  client: DbClient,
+): Promise<SbUserId | undefined> {
+  const customerId = idOf(customer)
+  const userId = customerId ? await findUserIdForStripeCustomer(customerId, client) : undefined
+  if (userId === undefined) {
+    log.warn({ ...context, customerId }, 'ignoring Stripe object for an unknown customer')
+  }
+  return userId
+}
+
+interface PaymentIntentCharge {
+  receiptUrl?: string
+  /** When the charge was made, in epoch seconds. */
+  created?: number
+  /** The payment's status as of this read: a refund or dispute may already have happened. */
+  status: SupportPaymentStatus
+  refundedCents: number
+}
+
+/**
+ * Reads the charge that completed a payment intent. Its refund and dispute state is part of the
+ * result because Stripe doesn't deliver events in order: a `charge.refunded` or
+ * `charge.dispute.created` handled before the payment is recorded finds nothing to update.
+ */
+async function getPaymentIntentCharge(
+  stripe: Stripe,
+  paymentIntentId: string,
+): Promise<PaymentIntentCharge> {
+  const paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId, {
+    expand: ['latest_charge'],
+  })
+  const charge = paymentIntent.latest_charge
+  if (!charge || typeof charge === 'string') {
+    return { status: 'paid', refundedCents: 0 }
+  }
+
+  const refundedCents = charge.amount_refunded ?? 0
+  let status: SupportPaymentStatus = 'paid'
+  if (charge.disputed) {
+    status = 'disputed'
+  } else if (charge.refunded) {
+    status = 'refunded'
+  } else if (refundedCents > 0) {
+    status = 'partiallyRefunded'
+  }
+  return {
+    receiptUrl: charge.receipt_url ?? undefined,
+    created: charge.created,
+    status,
+    refundedCents,
+  }
+}
+
+async function handleCheckoutSessionPaid(
+  stripe: Stripe,
+  event: Stripe.CheckoutSessionCompletedEvent | Stripe.CheckoutSessionAsyncPaymentSucceededEvent,
+  client: DbClient,
+) {
+  const session = event.data.object
+
+  if (session.mode === 'subscription') {
+    // The subscription's payments arrive as `invoice.paid` events. Storing the subscription here as
+    // well shows it to the user without waiting on the subscription's own events.
+    const subscriptionId = idOf(session.subscription)
+    if (subscriptionId) {
+      await syncSubscription(stripe, subscriptionId, client)
+    }
+    return
+  }
+
+  if (session.mode !== 'payment') {
+    return
+  }
+  if (session.payment_status !== 'paid') {
+    // A payment method that settles later; `checkout.session.async_payment_succeeded` follows
+    return
+  }
+
+  const paymentIntentId = idOf(session.payment_intent)
+  if (!paymentIntentId || !session.amount_total || !session.currency) {
+    log.warn({ eventId: event.id, sessionId: session.id }, 'paid Checkout Session has no payment')
+    return
+  }
+  const userId = await findUserForCustomer(
+    session.customer,
+    { eventId: event.id, objectId: session.id },
+    client,
+  )
+  if (userId === undefined) {
+    return
+  }
+
+  const charge = await getPaymentIntentCharge(stripe, paymentIntentId)
+  await insertSupportPayment(
+    {
+      userId,
+      kind: 'oneTime',
+      amountCents: session.amount_total,
+      currency: session.currency,
+      status: charge.status,
+      refundedCents: charge.refundedCents,
+      stripePaymentIntentId: paymentIntentId,
+      receiptUrl: charge.receiptUrl,
+      paidAt: toDate(charge.created ?? event.created),
+    },
+    client,
+  )
+}
+
+async function handleInvoicePaid(stripe: Stripe, event: Stripe.InvoicePaidEvent, client: DbClient) {
+  const invoice = event.data.object
+  const subscriptionId = idOf(invoice.parent?.subscription_details?.subscription)
+  if (!subscriptionId) {
+    // Only subscriptions produce invoices for support payments
+    return
+  }
+  if (invoice.amount_paid <= 0) {
+    // Nothing was charged (e.g. the whole amount came from a credit), so there is no payment
+    return
+  }
+
+  const userId = await findUserForCustomer(
+    invoice.customer,
+    { eventId: event.id, objectId: invoice.id },
+    client,
+  )
+  if (userId === undefined) {
+    return
+  }
+
+  // Invoices carry their payments only when asked to expand them, so they're listed separately
+  const invoicePayments = await stripe.invoicePayments.list({
+    invoice: invoice.id,
+    status: 'paid',
+  })
+  const paymentIntentId = invoicePayments.data
+    .map(p => (p.payment.type === 'payment_intent' ? idOf(p.payment.payment_intent) : undefined))
+    .find(id => id !== undefined)
+  if (!paymentIntentId) {
+    log.warn(
+      { eventId: event.id, invoiceId: invoice.id },
+      'paid support invoice has no payment intent',
+    )
+    return
+  }
+
+  const charge = await getPaymentIntentCharge(stripe, paymentIntentId)
+  await insertSupportPayment(
+    {
+      userId,
+      kind: 'monthly',
+      amountCents: invoice.amount_paid,
+      currency: invoice.currency,
+      status: charge.status,
+      refundedCents: charge.refundedCents,
+      stripePaymentIntentId: paymentIntentId,
+      stripeInvoiceId: invoice.id,
+      stripeSubscriptionId: subscriptionId,
+      receiptUrl: charge.receiptUrl ?? invoice.hosted_invoice_url ?? undefined,
+      paidAt: toDate(invoice.status_transitions.paid_at ?? charge.created ?? event.created),
+    },
+    client,
+  )
+}
+
+/**
+ * Stores a subscription's current state as read from Stripe.
+ *
+ * Stripe doesn't deliver subscription events in order, so the subscription in an event may be
+ * older than one already stored. Reading the subscription fresh instead always yields its latest
+ * state, and reading and storing under a per-subscription lock makes the last writer also the
+ * last reader, so an older read can never overwrite a newer one.
+ */
+async function syncSubscription(stripe: Stripe, subscriptionId: string, client: DbClient) {
+  await lockSupportSubscription(subscriptionId, client)
+  let subscription: Stripe.Subscription
+  try {
+    subscription = await stripe.subscriptions.retrieve(subscriptionId)
+  } catch (err) {
+    if (err instanceof Stripe.errors.StripeError && err.statusCode === 404) {
+      log.warn({ subscriptionId }, 'ignoring event for a subscription Stripe no longer has')
+      return
+    }
+    throw err
+  }
+
+  const userId = await findUserForCustomer(
+    subscription.customer,
+    { objectId: subscription.id },
+    client,
+  )
+  if (userId === undefined) {
+    return
+  }
+
+  const items = subscription.items.data
+  const amountCents = items.reduce(
+    (sum, item) => sum + (item.price.unit_amount ?? 0) * (item.quantity ?? 1),
+    0,
+  )
+  const currentPeriodEnd = items.length
+    ? Math.max(...items.map(item => item.current_period_end))
+    : undefined
+
+  await upsertSupportSubscription(
+    {
+      stripeSubscriptionId: subscription.id,
+      userId,
+      stripeStatus: subscription.status as SupportSubscriptionStatus,
+      amountCents,
+      currency: subscription.currency,
+      currentPeriodEnd: currentPeriodEnd !== undefined ? toDate(currentPeriodEnd) : undefined,
+      cancelAtPeriodEnd: subscription.cancel_at_period_end,
+      canceledAt: subscription.canceled_at ? toDate(subscription.canceled_at) : undefined,
+      endedAt: subscription.ended_at ? toDate(subscription.ended_at) : undefined,
+      createdAt: toDate(subscription.created),
+    },
+    client,
+  )
+}
+
+async function handleChargeRefunded(event: Stripe.ChargeRefundedEvent, client: DbClient) {
+  const charge = event.data.object
+  const paymentIntentId = idOf(charge.payment_intent)
+  if (!paymentIntentId || charge.amount_refunded <= 0) {
+    return
+  }
+
+  const found = await applySupportPaymentRefund(
+    {
+      stripePaymentIntentId: paymentIntentId,
+      refundedCents: charge.amount_refunded,
+      fullyRefunded: charge.refunded,
+      receiptUrl: charge.receipt_url ?? undefined,
+    },
+    client,
+  )
+  if (!found) {
+    log.warn(
+      { eventId: event.id, chargeId: charge.id, paymentIntentId },
+      'ignoring refund of an unknown support payment',
+    )
+  }
+}
+
+async function handleDisputeCreated(event: Stripe.ChargeDisputeCreatedEvent, client: DbClient) {
+  const dispute = event.data.object
+  const paymentIntentId = idOf(dispute.payment_intent)
+  const found = paymentIntentId ? await markSupportPaymentDisputed(paymentIntentId, client) : false
+  if (!found) {
+    log.warn(
+      { eventId: event.id, disputeId: dispute.id, paymentIntentId },
+      'ignoring dispute of an unknown support payment',
+    )
+  }
+}
