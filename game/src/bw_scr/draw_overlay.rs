@@ -126,6 +126,9 @@ pub struct OverlayState {
     screen_size: (u32, u32),
     /// Winapi coords, egui coords
     last_mouse_pos: ((i16, i16), Pos2),
+    /// Whether the view is where a press on the minimap put it, and the pointer hasn't been back
+    /// over the map since (see [`minimap_pick_after`]).
+    minimap_picked_view: bool,
     /// Whether SC:R's mouse scaling is on, which changes where a window position is in the game.
     mouse_scaling: bool,
     replay_ui_values: ReplayUiValues,
@@ -300,6 +303,26 @@ fn scaled_mouse_pos_to_egui(
     Pos2 {
         x: game_x / game_w * screen_w,
         y: game_y / GAME_HEIGHT * screen_h,
+    }
+}
+
+/// Something the pointer did, as far as picking the view on the minimap goes.
+#[derive(Copy, Clone, Debug)]
+enum PointerInput {
+    LeftPress,
+    Move { left_held: bool },
+}
+
+/// Whether the view is where a press on the minimap put it after the pointer did `input`,
+/// `on_minimap` or not, with `picked` saying whether it was before.
+///
+/// A left press on the minimap moves the view there, and a drag begun there keeps moving it,
+/// wherever the pointer goes until the button comes up. The pointer moving anywhere else lets the
+/// pick go, as does a press anywhere else.
+fn minimap_pick_after(picked: bool, input: PointerInput, on_minimap: bool) -> bool {
+    match input {
+        PointerInput::LeftPress => on_minimap,
+        PointerInput::Move { left_held } => picked && (on_minimap || left_held),
     }
 }
 
@@ -605,6 +628,7 @@ impl OverlayState {
             window_size: (100, 100),
             screen_size: (100, 100),
             last_mouse_pos: ((0, 0), Pos2 { x: 0.0, y: 0.0 }),
+            minimap_picked_view: false,
             mouse_scaling: false,
             replay_ui_values: ReplayUiValues {
                 statbtn_dialog_offset: (0, 0),
@@ -1659,6 +1683,18 @@ impl OverlayState {
         None
     }
 
+    /// Whether the view is where a press on the minimap put it, and the pointer hasn't been back over
+    /// the map since.
+    pub fn minimap_picked_view(&self) -> bool {
+        self.minimap_picked_view
+    }
+
+    /// Whether `pos` is on the minimap, as the last frame found it.
+    fn on_minimap(&self, pos: Pos2) -> bool {
+        self.minimap_place
+            .is_some_and(|minimap| minimap.rect.contains(pos))
+    }
+
     /// Decides what of a window message the overlay takes, `first_dialog` being SC:R's dialogs as
     /// the message arrives. If this returns Some(), the message won't be passed to BW.
     pub unsafe fn window_proc(
@@ -1721,6 +1757,13 @@ impl OverlayState {
                     let y = (lparam >> 16) as i16;
                     let pos = self.window_pos_to_egui(x as i32, y as i32);
                     self.last_mouse_pos = ((x, y), pos);
+                    self.minimap_picked_view = minimap_pick_after(
+                        self.minimap_picked_view,
+                        PointerInput::Move {
+                            left_held: wparam & MK_LBUTTON != 0,
+                        },
+                        self.on_minimap(pos),
+                    );
                     self.events.push(Event::PointerMoved(pos));
                     None
                 }
@@ -1734,6 +1777,13 @@ impl OverlayState {
                     let x = lparam as i16;
                     let y = (lparam >> 16) as i16;
                     let pos = self.window_pos_to_egui(x as i32, y as i32);
+                    if pressed && button == PointerButton::Primary {
+                        self.minimap_picked_view = minimap_pick_after(
+                            self.minimap_picked_view,
+                            PointerInput::LeftPress,
+                            self.on_minimap(pos),
+                        );
+                    }
                     let handle = if pressed {
                         self.ui_rects.iter().any(|x| x.area.contains(pos))
                     } else {
@@ -2511,8 +2561,8 @@ fn vkey_to_egui_key(key: i32) -> Option<Key> {
 #[cfg(test)]
 mod tests {
     use super::{
-        MinimapMap, MinimapPlace, numbered_from_one, of_same_kind, scaled_mouse_pos_to_egui,
-        without_unit,
+        MinimapMap, MinimapPlace, PointerInput, minimap_pick_after, numbered_from_one,
+        of_same_kind, scaled_mouse_pos_to_egui, without_unit,
     };
 
     use egui::pos2;
@@ -2655,5 +2705,59 @@ mod tests {
     fn picking_a_kind_changes_nothing_where_the_selection_is_all_that_kind() {
         assert_eq!(of_same_kind(&[(0x5, 0), (0x5, 0)], 1, |unit| unit), None);
         assert_eq!(of_same_kind(&[(0x5, 0)], 0, |unit| unit), None);
+    }
+
+    /// Where a pick of the view on the minimap stands after `inputs`, each on the minimap or not.
+    fn pick_after(inputs: &[(PointerInput, bool)]) -> bool {
+        inputs.iter().fold(false, |picked, &(input, on_minimap)| {
+            minimap_pick_after(picked, input, on_minimap)
+        })
+    }
+
+    const MOVE: PointerInput = PointerInput::Move { left_held: false };
+    const DRAG: PointerInput = PointerInput::Move { left_held: true };
+
+    #[test]
+    fn a_press_on_the_minimap_picks_the_view_until_the_pointer_is_back_on_the_map() {
+        assert!(!pick_after(&[(MOVE, true)]));
+        assert!(pick_after(&[(PointerInput::LeftPress, true)]));
+        assert!(pick_after(&[(PointerInput::LeftPress, true), (MOVE, true)]));
+        assert!(!pick_after(&[
+            (PointerInput::LeftPress, true),
+            (MOVE, true),
+            (MOVE, false),
+        ]));
+        // Back on the minimap after that, the view is no longer the one picked.
+        assert!(!pick_after(&[
+            (PointerInput::LeftPress, true),
+            (MOVE, false),
+            (MOVE, true),
+        ]));
+    }
+
+    #[test]
+    fn a_drag_begun_on_the_minimap_keeps_the_pick_off_it() {
+        assert!(pick_after(&[
+            (PointerInput::LeftPress, true),
+            (DRAG, false)
+        ]));
+        assert!(!pick_after(&[
+            (PointerInput::LeftPress, true),
+            (DRAG, false),
+            (MOVE, false),
+        ]));
+        // A drag begun on the map picks nothing on the way over the minimap.
+        assert!(!pick_after(&[
+            (PointerInput::LeftPress, false),
+            (DRAG, true)
+        ]));
+    }
+
+    #[test]
+    fn a_press_off_the_minimap_lets_the_pick_go() {
+        assert!(!pick_after(&[
+            (PointerInput::LeftPress, true),
+            (PointerInput::LeftPress, false),
+        ]));
     }
 }

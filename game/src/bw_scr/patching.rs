@@ -661,14 +661,31 @@ impl BwScr {
                     //
                     // update_game_screen_size also takes every step of a zoom, which changes the
                     // width as well but moves the view differently, so only a resize that keeps
-                    // the zoom gets the fix (see `is_aspect_switch`).
+                    // the zoom gets the fix (see `is_aspect_switch`). A zoom step keeps the map
+                    // point under the pointer where it is, unless the view is centered on a point
+                    // picked for it (see `zoom_keeps_view_center`).
                     self.resize_view(|| {
                         let old_zoom = self.zoom.resolve();
                         let old_width = self.game_screen_width_bwpx.resolve();
+                        let old_height = self.game_screen_height_bwpx.resolve();
                         let old_x = self.screen_x.resolve();
+                        let old_y = self.screen_y.resolve();
                         orig(zoom);
                         let new_width = self.game_screen_width_bwpx.resolve();
-                        if is_aspect_switch(old_zoom, zoom, old_width, new_width) {
+                        if zoom != old_zoom && self.zoom_keeps_view_center() {
+                            let new_height = self.game_screen_height_bwpx.resolve();
+                            let max = (
+                                self.map_width_pixels.resolve().saturating_sub(new_width),
+                                self.screen_max_y().unwrap_or(0),
+                            );
+                            let (x, y) = centered_corner(
+                                (old_x, old_y),
+                                (old_width, old_height),
+                                (new_width, new_height),
+                                max,
+                            );
+                            (self.move_screen)(x, y);
+                        } else if is_aspect_switch(old_zoom, zoom, old_width, new_width) {
                             let new_x = (|| {
                                 let diff = (new_width as i32).checked_sub(old_width as i32)?;
                                 (old_x as i32).checked_sub(diff / 2)
@@ -1628,6 +1645,26 @@ fn is_aspect_switch(old_zoom: f32, zoom: f32, old_width: u32, new_width: u32) ->
     old_width != new_width && zoom == old_zoom
 }
 
+/// Where the view's top left corner goes from `corner` for the view's center to stay where it is
+/// through a resize from `old` to `new` map pixels across and down. Moved first and only then kept
+/// within `max`, the furthest right and down the corner may go: clamped first, a view at the map's
+/// edge would land beside its center.
+fn centered_corner(
+    corner: (u32, u32),
+    old: (u32, u32),
+    new: (u32, u32),
+    max: (u32, u32),
+) -> (u32, u32) {
+    let axis = |corner: u32, old: u32, new: u32, max: u32| {
+        let moved = i64::from(corner) - (i64::from(new) - i64::from(old)) / 2;
+        moved.clamp(0, i64::from(max)) as u32
+    };
+    (
+        axis(corner.0, old.0, new.0, max.0),
+        axis(corner.1, old.1, new.1, max.1),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1639,6 +1676,39 @@ mod tests {
         assert!(is_aspect_switch(0.8, 0.8, 1066, 800));
         // The console being shown or hidden keeps the width.
         assert!(!is_aspect_switch(1.0, 1.0, 853, 853));
+    }
+
+    #[test]
+    fn a_resize_keeps_the_center_where_it_is() {
+        // Zooming out by 100 map pixels across and 60 down, and back in.
+        assert_eq!(
+            centered_corner((1000, 800), (853, 480), (953, 540), (8000, 8000)),
+            (950, 770),
+        );
+        assert_eq!(
+            centered_corner((950, 770), (953, 540), (853, 480), (8000, 8000)),
+            (1000, 800),
+        );
+    }
+
+    #[test]
+    fn a_resize_at_the_maps_edges_keeps_the_view_on_the_map() {
+        // Zooming out at the top left corner of the map.
+        assert_eq!(
+            centered_corner((10, 20), (853, 480), (953, 540), (3000, 3000)),
+            (0, 0),
+        );
+        // And at its bottom right, on a map 4096 by 4096 with no room past its bottom edge: the
+        // corner moves out by half the growth, then back within the new bounds.
+        assert_eq!(
+            centered_corner((3243, 3616), (853, 480), (953, 540), (3143, 3556)),
+            (3143, 3556),
+        );
+        // Zooming in there keeps the center, which the view's new bounds no longer cut off.
+        assert_eq!(
+            centered_corner((3143, 3556), (953, 540), (853, 480), (3243, 3616)),
+            (3193, 3586),
+        );
     }
 
     #[test]

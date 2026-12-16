@@ -582,6 +582,10 @@ pub struct BwScr {
     console_hidden_state: AtomicBool,
     /// The unit the game's view follows for a watcher who asked it to.
     followed_unit: Mutex<Option<FollowedUnit>>,
+    /// Whether the view is where a press on the minimap put it, and the pointer hasn't been back
+    /// over the map since, as the overlay last saw. Kept out of the render state for the zoom hook
+    /// to read without taking it.
+    view_picked_on_minimap: AtomicBool,
     /// If the minimap was hidden in replay / obs ui. Separate from the console's state: the minimap
     /// is its own surface and observers keep it while hiding the rest of the console.
     minimap_hidden_state: AtomicBool,
@@ -2552,6 +2556,25 @@ impl BwScr {
                 let (x, y) = self.screen_position();
                 self.resize_view(|| (self.move_screen)(x, y));
             }
+        }
+    }
+
+    /// Whether a zoom keeps the view's center where it is, rather than the map point under the
+    /// pointer as the game's own zoom does: while the view is centered on a point picked for it.
+    ///
+    /// That is the point a press on the minimap put there, until the pointer is back over the map:
+    /// the game keeps the point the pointer was last over on the map instead. And it is the unit
+    /// a unit follow keeps there, which it puts back every frame.
+    unsafe fn zoom_keeps_view_center(&self) -> bool {
+        unsafe {
+            if self.view_picked_on_minimap.load(Ordering::Relaxed) {
+                return true;
+            }
+            let screen = (self.screen_x.resolve(), self.screen_y.resolve());
+            self.followed_unit
+                .lock()
+                .as_ref()
+                .is_some_and(|follow| follow.left_screen_at.is_none_or(|left| left == screen))
         }
     }
 
@@ -5759,9 +5782,15 @@ impl bw::Bw for BwScr {
                 }
             };
             let first_dialog = self.resolve_first_dialog();
-            render_state
-                .overlay
-                .window_proc(window, msg, wparam, lparam, first_dialog)
+            let result =
+                render_state
+                    .overlay
+                    .window_proc(window, msg, wparam, lparam, first_dialog);
+            self.view_picked_on_minimap.store(
+                render_state.overlay.minimap_picked_view(),
+                Ordering::Relaxed,
+            );
+            result
         }
     }
 
