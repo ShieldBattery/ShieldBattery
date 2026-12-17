@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_repr::{Deserialize_repr, Serialize_repr};
 
 use crate::bw;
-use crate::bw::players::{AllianceState, AssignedRace, PlayerLoseType, VictoryState};
+use crate::bw::players::{AllianceState, AssignedRace, PlayerLoseType, PlayerStats, VictoryState};
 use crate::bw::{BwGameType, LobbyOptions};
 use crate::team_colors::{Color, TeamColorConfig, TeamColorUsage, parse_hex_color};
 
@@ -310,7 +310,9 @@ pub enum UmsLobbyRace {
 pub struct GamePlayerResult {
     pub result: VictoryState,
     pub race: AssignedRace,
+    /// The player's actions per minute, or 0 for a game too short to say.
     pub apm: u32,
+    pub stats: PlayerStats,
 }
 
 #[derive(Debug, Copy, Clone, Serialize)]
@@ -355,6 +357,10 @@ pub struct GameResults {
     /// Path to the temporary replay file saved for upload.
     /// This file should be cleaned up after upload completes.
     pub replay_path: Option<PathBuf>,
+    /// The `#rrggbb` color each player's units were drawn in for the local viewer when the results
+    /// were read, for every non-observer player. Empty when the colors are unknown. Sent only to the
+    /// app, never in the server report.
+    pub player_colors: HashMap<SbUserId, String>,
 }
 
 /// Version of GameResults that gets sent to the Electron app via websocket.
@@ -365,6 +371,8 @@ pub struct GameResultsMessage<'a> {
     pub time: u64,
     pub results: &'a HashMap<SbUserId, GamePlayerResult>,
     pub network_stalls: &'a NetworkStallInfo,
+    /// See [`GameResults::player_colors`].
+    pub player_colors: &'a HashMap<SbUserId, String>,
     /// Path to the temporary replay file saved for upload.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub temp_replay_path: Option<&'a str>,
@@ -382,6 +390,8 @@ pub struct RawPlayerResult {
     pub race: AssignedRace,
     pub victory_state: VictoryState,
     pub alliances: [AllianceState; 8],
+    #[serde(flatten)]
+    pub stats: PlayerStats,
 }
 
 /// A single storm player's raw network status at the end of the game.

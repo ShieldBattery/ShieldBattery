@@ -20,6 +20,7 @@ pub(super) async fn send_game_result(
         time: results.time_ms,
         results: &results.results,
         network_stalls: &results.network_stalls,
+        player_colors: &results.player_colors,
         temp_replay_path: results.replay_path.as_ref().and_then(|p| p.to_str()),
     };
     let _ = app_socket::send_message(ws_send, "/game/result", &results_message).await;
@@ -37,7 +38,7 @@ pub(super) async fn send_game_result(
     // results-exempt. The replay upload below runs for every game type; it has no relay analogue
     // and always stays on HTTP.
     let report = RawGameResultsReport {
-        version: 2,
+        version: 3,
         user_id: server_auth.user_id,
         result_code: &server_auth.result_code,
         time: results.time_ms,

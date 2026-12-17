@@ -54,6 +54,7 @@ use crate::bw::{self, Bw, FowSpriteIterator, LobbyOptions, SnpFunctions};
 use crate::bw::{UserLatency, commands};
 use crate::bw_scr::draw_inject::warn_once;
 use crate::bw_scr::game_stats::GameStats;
+pub(crate) use crate::bw_scr::game_stats::player_totals;
 use crate::game_state::JoinedPlayer;
 use crate::game_thread::{self, send_game_msg_to_async};
 use crate::netcode_v2;
@@ -62,7 +63,7 @@ use crate::recurse_checked_mutex::Mutex as RecurseCheckedMutex;
 use crate::remembered_buildings::{RememberedLook, TileArea};
 use crate::snp;
 use crate::sync::DumbSpinLock;
-use crate::team_colors::{GameStartInfo, TeamColorConfig, TeamColorState};
+use crate::team_colors::{Color, GameStartInfo, TeamColorConfig, TeamColorState};
 use crate::windows;
 
 pub mod scr;
@@ -708,6 +709,26 @@ impl TeamColorRuntime {
         out[8..].fill(self.state.neutral());
         out
     }
+
+    /// The `rgb_colors` contents and `use_rgb_colors` switch that units are drawn with in the
+    /// current virtual mode. `Preset` draws the engine's assignment with the switch forced on;
+    /// `Standard` and minimap-only draw BW's originals with the switch as BW ran the game
+    /// (minimap-only swaps its assignment in only for the span of each minimap dot draw).
+    fn unit_draw_colors(&self) -> (bw::RgbColors, u8) {
+        match self.virtual_mode {
+            MinimapColorMode::Preset => (self.assigned_rgb_colors(), 1),
+            MinimapColorMode::Standard | MinimapColorMode::PresetOnMinimapOnly => {
+                (self.original_rgb_colors, self.original_use_rgb_colors)
+            }
+        }
+    }
+}
+
+/// The colors of player slots `0..8` as units are drawn from `rgb_colors` with the given
+/// `use_rgb_colors` switch. `None` when the switch is off: units are then drawn from palette
+/// indexes, and `rgb_colors` doesn't hold what is on screen.
+fn player_slot_colors(rgb_colors: &bw::RgbColors, use_rgb_colors: u8) -> Option<[Color; 8]> {
+    (use_rgb_colors != 0).then(|| std::array::from_fn(|slot| rgb_colors[slot]))
 }
 
 /// The three structurally-identical minimap dot-draw functions the minimap-only team-color mode
@@ -4134,32 +4155,51 @@ impl BwScr {
     }
 
     /// Pins the real `minimap_color_mode` global and sets the `use_rgb_colors` switch and
-    /// `rgb_colors` to match the runtime's current virtual mode. `Preset` forces the switch on and
-    /// writes the computed assignment, so units read our colors regardless of how BW ran the game.
-    /// The other modes restore BW's original switch and colors, reproducing the game's native
-    /// appearance. Keeping the real global pinned per mode keeps BW's own diplomacy recolor from
-    /// stomping our colors. Minimap-only leaves the originals in place here (units keep their real
-    /// colors); its assignment, and the forced switch, are swapped in only for the span of each
-    /// minimap draw hook.
+    /// `rgb_colors` to what units are drawn with in the runtime's current virtual mode (see
+    /// [`TeamColorRuntime::unit_draw_colors`]). `Preset` forces the switch on and writes the
+    /// computed assignment, so units read our colors regardless of how BW ran the game. The other
+    /// modes restore BW's original switch and colors, reproducing the game's native appearance.
+    /// Keeping the real global pinned per mode keeps BW's own diplomacy recolor from stomping our
+    /// colors. Minimap-only leaves the originals in place here (units keep their real colors); its
+    /// assignment, and the forced switch, are swapped in only for the span of each minimap draw
+    /// hook.
     unsafe fn apply_team_color_mode(&self, runtime: &TeamColorRuntime) {
         unsafe {
             if let Some(global) = self.minimap_color_mode.as_ref() {
                 global.write(self.pinned_real_mode(runtime.virtual_mode));
             }
-            match runtime.virtual_mode {
-                MinimapColorMode::Preset => {
-                    self.use_rgb_colors.write(1);
-                    self.write_team_color_rgb(runtime);
-                }
-                MinimapColorMode::Standard | MinimapColorMode::PresetOnMinimapOnly => {
-                    self.use_rgb_colors.write(runtime.original_use_rgb_colors);
-                    let rgb_ptr = self.rgb_colors.resolve();
-                    if !rgb_ptr.is_null() {
-                        *rgb_ptr = runtime.original_rgb_colors;
-                    }
-                }
+            let (colors, use_rgb) = runtime.unit_draw_colors();
+            self.use_rgb_colors.write(use_rgb);
+            let rgb_ptr = self.rgb_colors.resolve();
+            if !rgb_ptr.is_null() {
+                *rgb_ptr = colors;
             }
         }
+    }
+
+    /// The colors of player slots `0..8` as units are currently drawn on the game view: what the
+    /// team-color feature draws them with in its current mode when it is active, otherwise BW's
+    /// live player colors. `None` when units are drawn from palette indexes (the `use_rgb_colors`
+    /// switch that applies is off), or when the feature is inactive and the `rgb_colors` pointer is
+    /// null. Takes the team-color runtime lock for the read, so it must not be called with that
+    /// lock held. Only valid to call on the game thread while a game is running.
+    pub fn player_unit_colors(&self) -> Option<[Color; 8]> {
+        let from_runtime = self
+            .team_color_runtime
+            .lock()
+            .as_ref()
+            .map(|runtime| runtime.unit_draw_colors());
+        let (colors, use_rgb) = match from_runtime {
+            Some(drawn) => drawn,
+            None => unsafe {
+                let rgb_ptr = self.rgb_colors.resolve();
+                if rgb_ptr.is_null() {
+                    return None;
+                }
+                (*rgb_ptr, self.use_rgb_colors.resolve())
+            },
+        };
+        player_slot_colors(&colors, use_rgb)
     }
 
     /// Writes the engine's current assignment into `rgb_colors`, a full write of every slot each
@@ -7308,5 +7348,99 @@ mod tests {
         // Other Alt hotkeys, like Alt+M for the game menu, pass through.
         assert!(!is_save_or_load_hotkey(WM_SYSKEYDOWN, b'M' as usize));
         assert!(!is_save_or_load_hotkey(WM_SYSCHAR, b'm' as usize));
+    }
+
+    /// A team-color runtime for a 1v1 with the local player in slot 0: in team context the engine
+    /// assigns slot 0 `SELF` and slot 1 `ENEMY`, and leaves the other slots on BW's originals.
+    fn team_color_runtime(mode: MinimapColorMode, original_use_rgb_colors: u8) -> TeamColorRuntime {
+        use crate::team_colors::TeamColorUsage;
+
+        let config = TeamColorConfig {
+            usage: TeamColorUsage::Always,
+            shuffle: false,
+            self_color: SELF,
+            team_self_override: None,
+            allies: vec![[0.0, 0.5, 0.0, 1.0]],
+            enemies: vec![ENEMY],
+            ffa: vec![[0.0, 0.0, 0.5, 1.0]],
+            ffa_self: None,
+            team_neutral: [0.5, 0.5, 0.5, 1.0],
+            ffa_neutral: [0.25, 0.25, 0.25, 1.0],
+        };
+        let info = GameStartInfo {
+            active_players: vec![0, 1],
+            local_player: Some(0),
+            initial_allies: [[false; 8]; 8],
+            plays_as: [None; 8],
+        };
+        TeamColorRuntime {
+            state: TeamColorState::new(config, &info, 0),
+            original_rgb_colors: ORIGINAL,
+            original_use_rgb_colors,
+            virtual_mode: mode,
+            local_alliance_row: None,
+        }
+    }
+
+    const SELF: Color = [1.0, 0.0, 0.0, 1.0];
+    const ENEMY: Color = [0.0, 0.0, 1.0, 1.0];
+    const ORIGINAL: bw::RgbColors = {
+        let mut colors = [[0.0; 4]; 12];
+        let mut slot = 0;
+        while slot < 12 {
+            colors[slot] = [slot as f32 / 16.0, 0.75, 0.25, 1.0];
+            slot += 1;
+        }
+        colors
+    };
+
+    fn drawn_slot_colors(
+        mode: MinimapColorMode,
+        original_use_rgb_colors: u8,
+    ) -> Option<[Color; 8]> {
+        let (colors, use_rgb) =
+            team_color_runtime(mode, original_use_rgb_colors).unit_draw_colors();
+        player_slot_colors(&colors, use_rgb)
+    }
+
+    #[test]
+    fn reported_unit_colors_follow_the_team_color_mode() {
+        let originals: [Color; 8] = std::array::from_fn(|slot| ORIGINAL[slot]);
+        // Units keep BW's own colors outside Preset, minimap-only included.
+        assert_eq!(
+            drawn_slot_colors(MinimapColorMode::Standard, 1),
+            Some(originals)
+        );
+        assert_eq!(
+            drawn_slot_colors(MinimapColorMode::PresetOnMinimapOnly, 1),
+            Some(originals)
+        );
+
+        let mut assigned = originals;
+        assigned[0] = SELF;
+        assigned[1] = ENEMY;
+        assert_eq!(
+            drawn_slot_colors(MinimapColorMode::Preset, 1),
+            Some(assigned)
+        );
+        // Preset forces the switch on, so its colors are drawn even in a palette-index game.
+        assert_eq!(
+            drawn_slot_colors(MinimapColorMode::Preset, 0),
+            Some(assigned)
+        );
+    }
+
+    #[test]
+    fn reported_unit_colors_are_unknown_when_drawn_from_palette_indexes() {
+        assert_eq!(drawn_slot_colors(MinimapColorMode::Standard, 0), None);
+        assert_eq!(
+            drawn_slot_colors(MinimapColorMode::PresetOnMinimapOnly, 0),
+            None
+        );
+        assert_eq!(player_slot_colors(&ORIGINAL, 0), None);
+        assert_eq!(
+            player_slot_colors(&ORIGINAL, 1),
+            Some(std::array::from_fn(|slot| ORIGINAL[slot]))
+        );
     }
 }

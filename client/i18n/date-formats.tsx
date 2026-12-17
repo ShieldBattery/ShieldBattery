@@ -57,21 +57,33 @@ export const narrowDuration = relativeTimeFormat({
   numeric: 'always',
 })
 
+/** Like `narrowDuration`, but written out in words, e.g. "7 days ago". */
+export const longDuration = relativeTimeFormat({
+  style: 'long',
+  numeric: 'always',
+})
+
+export type RelativeTimeStyle = 'narrow' | 'long'
+
 /**
  * Returns a narrow label for how long ago `timestampMs` (unix ms) was, e.g. "18h ago", or "Just now"
- * for anything under a minute old. Refreshes as real time crosses each minute boundary, backed by
- * the shared minute clock rather than a timer of its own.
+ * for anything under a minute old (or the same in words, e.g. "7 days ago", with `style: 'long'`).
+ * Refreshes as real time crosses each minute boundary, backed by the shared minute clock rather
+ * than a timer of its own.
  */
-export function useRelativeTimeText(timestampMs: number): string {
+export function useRelativeTimeText(
+  timestampMs: number,
+  style: RelativeTimeStyle = 'narrow',
+): string {
   const { t } = useTranslation()
-  const narrowDurationFormat = useFormat(narrowDuration)
+  const relativeFormat = useFormat(style === 'long' ? longDuration : narrowDuration)
   const currentMinuteMs = useCurrentMinuteMs()
 
   // Intl's relative-time units bottom out at seconds, which reads as false precision when the
   // display itself only ever refreshes once a minute.
   return currentMinuteMs - timestampMs < 60_000
     ? t('game.time.justNow', 'Just now')
-    : narrowDurationFormat.format(timestampMs, currentMinuteMs)
+    : relativeFormat.format(timestampMs, currentMinuteMs)
 }
 
 export interface RelativeTimeProps {
@@ -80,15 +92,22 @@ export interface RelativeTimeProps {
   /** Applied to the element wrapping the text, so `styled(RelativeTime)` styles the text itself. */
   className?: string
   tooltipProps?: Except<TooltipProps, 'text' | 'children' | 'className'>
+  /** Whether the time is abbreviated ("18h ago") or written out ("18 hours ago"). */
+  style?: RelativeTimeStyle
 }
 
 /**
- * A narrow relative time (e.g. "18h ago", see `useRelativeTimeText`). Hovering reveals the absolute
+ * A relative time (e.g. "18h ago", see `useRelativeTimeText`). Hovering reveals the absolute
  * date and time.
  */
-export function RelativeTime({ timestampMs, className, tooltipProps = {} }: RelativeTimeProps) {
+export function RelativeTime({
+  timestampMs,
+  className,
+  tooltipProps = {},
+  style,
+}: RelativeTimeProps) {
   const longTimestampFormat = useFormat(longTimestamp)
-  const label = useRelativeTimeText(timestampMs)
+  const label = useRelativeTimeText(timestampMs, style)
 
   return (
     <Tooltip {...tooltipProps} text={longTimestampFormat.format(timestampMs)} className={className}>
@@ -110,10 +129,10 @@ export interface NarrowDurationProps {
  */
 export function NarrowDuration({ to, from, className, tooltipProps = {} }: NarrowDurationProps) {
   const longTimestampFormat = useFormat(longTimestamp)
-  const narrowDurationFormat = useFormat(narrowDuration)
+  const relativeFormat = useFormat(narrowDuration)
   return (
     <Tooltip {...tooltipProps} text={longTimestampFormat.format(to)}>
-      <span className={className}>{narrowDurationFormat.format(to, from)}</span>
+      <span className={className}>{relativeFormat.format(to, from)}</span>
     </Tooltip>
   )
 }

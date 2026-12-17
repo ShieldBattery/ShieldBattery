@@ -1093,10 +1093,6 @@
       "restartNow": "Restart now"
     }
   },
-  "comingSoon": {
-    "headline": "This feature is coming soon!",
-    "subtitle": "Help fund ShieldBattery's development"
-  },
   "common": {
     "actions": {
       "accept": "Accept",
@@ -1298,6 +1294,19 @@
       "win": "Win",
       "winShort": "W"
     },
+    "stats": {
+      "apm": "APM",
+      "averageApm": "Average APM",
+      "averageMmr": "Average MMR",
+      "byPlayer": "{{stat}}: {{values}}",
+      "comparison": "{{stat}}: {{first}} to {{second}}",
+      "gasGathered": "Gas gathered",
+      "mineralsGathered": "Minerals gathered",
+      "mmr": "MMR",
+      "unitsKilled": "Units killed",
+      "unitsLost": "Units lost",
+      "unitsProduced": "Units produced"
+    },
     "teamName": {
       "bottom": "Bottom",
       "number": "Team {{teamNumber}}",
@@ -1336,14 +1345,10 @@
     "buttonDownloadReplay": "Download replay",
     "buttonOpenInApp": "Open in ShieldBattery",
     "buttonRefundPoints": "Refund points",
-    "buttonReplaySaved": "In library",
-    "buttonReport": "Report",
     "buttonRequestReview": "Request review",
     "buttonResolveResults": "Resolve results",
     "buttonSaveReplay": "Save replay",
-    "buttonSaveReplayLoading": "Saving…",
     "buttonWatchReplay": "Watch replay",
-    "buttonWatchReplayFrom": "Watch from {{time}}",
     "buttonWatchReplayLoading": "Loading…",
     "chatTranscript": {
       "appOnly": "The chat transcript is only available in the ShieldBattery app.",
@@ -1433,15 +1438,16 @@
     "disputeNoticeReviewDismissed": "An admin reviewed this game and left its results as they were.",
     "disputeNoticeReviewPending": "An admin has been asked to review this game.",
     "errorLoading": "There was a problem loading this game.",
+    "eyebrowCustomGame": "Custom game · {{gameType}}",
     "headlineCanceled": "Game canceled",
     "headlineDefault": "Results",
     "headlineDefeat": "Defeat!",
     "headlineDraw": "Draw!",
     "headlineInProgress": "In progress…",
     "headlineVictory": "Victory!",
-    "infoDate": "Date",
-    "infoDuration": "Duration",
-    "infoGameType": "Type",
+    "menuDownloadFile": "Download file",
+    "menuSaveReplay": "Save replay…",
+    "noReplays": "No replays were uploaded for this game.",
     "notFound": "This game could not be found.",
     "refundPoints": {
       "errorAlreadyRefunded": "This game's points have already been refunded.",
@@ -1475,10 +1481,18 @@
     "reviewRequestErrorNotDisputed": "This game's results are no longer disputed.",
     "reviewRequestErrorSeasonFinalized": "This game's season has been finalized, so its results can no longer be reviewed.",
     "reviewRequestErrorTitle": "Couldn't request a review",
+    "roster": {
+      "players": "Players",
+      "points": "Points",
+      "result": "Result",
+      "versus": "vs"
+    },
     "saveReplayAddedToBookmarks": "Added to your bookmarks",
     "saveReplayAddedToPlaylist": "Added to {{name}}",
     "saveReplayAlreadySaved": "This game's replay is already in your library",
+    "saveReplayDialogTitle": "Save replay",
     "saveReplayError": "There was a problem saving the replay",
+    "saveReplayLoadError": "Couldn't read your replay library",
     "saveReplayMenuBookmarks": "Bookmarks",
     "saveReplayMenuLibrary": "Library",
     "saveReplaySavedToBookmarks": "Saved to your bookmarks",
@@ -1486,22 +1500,23 @@
     "saveReplaySuccess": "Replay saved to your library",
     "saveReplayUndoError": "There was a problem undoing that",
     "saveReplayUndoneBookmarks": "Removed from your bookmarks",
+    "saveReplayUndoneChanges": "Changes undone",
     "saveReplayUndoneLibrary": "Replay removed from your library",
     "saveReplayUndonePlaylist": "Removed from {{name}}",
+    "saveReplayUpdated": "Replay updated",
     "statusDisputed": "Disputed",
-    "statusFinal": "Final",
     "statusLive": "Live",
     "statusManuallyResolved": "Manually resolved",
     "statusReviewRequested": "Review requested",
     "summary": {
       "mmr": "MMR",
       "pointsBase": "Base",
-      "pointsBonus": "Bonus",
-      "rp": "RP"
+      "pointsBonus": "Bonus"
     },
-    "tabBuildOrders": "Build orders",
-    "tabStats": "Stats",
-    "tabSummary": "Summary"
+    "viewCount_one": "{{count}} view",
+    "viewCount_other": "{{count}} views",
+    "watchFromDialogStartAt": "Start at {{time}}",
+    "watchFromDialogTitle": "Watch replay"
   },
   "gameplayActivity": {
     "lobby": {
@@ -2567,14 +2582,36 @@
       "warningDescription": "Repeat violations lead to matchmaking bans.",
       "warningTitle": "Matchmaking warning"
     },
-    "postMatchDialog": {
-      "leagues": "Leagues",
-      "matchmaking": "Matchmaking",
-      "points": "Points",
-      "rating": "Rating",
+    "postGame": {
+      "bonusSplit": "Base {{base}} · Bonus {{bonus}}",
+      "confirming": "Confirming result…",
+      "demoted": "Demoted to <1>{{division}}</1>",
+      "feedbackFor": "Feedback for {{user}}",
+      "fullDetails": "Full details",
+      "leftAt": "Left at {{time}}",
+      "mmr": "MMR",
+      "mode": "Ranked {{mode}}",
+      "outcome": {
+        "defeat": "Defeat",
+        "disputed": "Disputed",
+        "draw": "Draw",
+        "inProgress": "In progress",
+        "noResult": "No result",
+        "victory": "Victory"
+      },
+      "pending": "Pending",
+      "placed": "Placed in <1>{{division}}</1>",
+      "placementMatch": "Placement match {{match}} of {{total}}",
+      "pointsLabel_one": "point",
+      "pointsLabel_other": "points",
+      "promoted": "Promoted to <1>{{division}}</1>",
+      "savingReplay": "Saving replay…",
       "searchAgain": "Search again",
-      "title": "Match results",
-      "watchReplay": "Watch replay"
+      "teamTotals": "Team totals",
+      "versus": "vs",
+      "watchReplay": "Watch replay",
+      "you": "You",
+      "yourStats": "Your stats"
     },
     "season": {
       "endsOn": "Ends {{date}}"

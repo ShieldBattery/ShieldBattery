@@ -1106,10 +1106,6 @@
       "restartNow": "Reiniciar ahora"
     }
   },
-  "comingSoon": {
-    "headline": "¡Esta función llegará pronto!",
-    "subtitle": "Ayuda a financiar el desarrollo de ShieldBattery"
-  },
   "common": {
     "actions": {
       "accept": "Aceptar",
@@ -1313,6 +1309,19 @@
       "win": "Victoria",
       "winShort": "V"
     },
+    "stats": {
+      "apm": "APM",
+      "averageApm": "APM promedio",
+      "averageMmr": "MMR promedio",
+      "byPlayer": "{{stat}}: {{values}}",
+      "comparison": "{{stat}}: {{first}} contra {{second}}",
+      "gasGathered": "Gas extraído",
+      "mineralsGathered": "Minerales extraídos",
+      "mmr": "MMR",
+      "unitsKilled": "Unidades eliminadas",
+      "unitsLost": "Unidades perdidas",
+      "unitsProduced": "Unidades producidas"
+    },
     "teamName": {
       "bottom": "Abajo",
       "number": "Equipo {{teamNumber}}",
@@ -1351,14 +1360,10 @@
     "buttonDownloadReplay": "Descargar replay",
     "buttonOpenInApp": "Abrir en ShieldBattery",
     "buttonRefundPoints": "Devolver puntos",
-    "buttonReplaySaved": "En la biblioteca",
-    "buttonReport": "Reportar",
     "buttonRequestReview": "Solicitar revisión",
     "buttonResolveResults": "Resolver resultados",
     "buttonSaveReplay": "Guardar replay",
-    "buttonSaveReplayLoading": "Guardando…",
     "buttonWatchReplay": "Ver replay",
-    "buttonWatchReplayFrom": "Ver desde {{time}}",
     "buttonWatchReplayLoading": "Cargando…",
     "chatTranscript": {
       "appOnly": "La transcripción del chat solo está disponible en la app de ShieldBattery.",
@@ -1448,15 +1453,16 @@
     "disputeNoticeReviewDismissed": "Un administrador revisó esta partida y dejó sus resultados como estaban.",
     "disputeNoticeReviewPending": "Se pidió a un administrador que revise esta partida.",
     "errorLoading": "Hubo un problema al cargar este juego.",
+    "eyebrowCustomGame": "Juego personalizado · {{gameType}}",
     "headlineCanceled": "Partida cancelada",
     "headlineDefault": "Resultados",
     "headlineDefeat": "¡Derrota!",
     "headlineDraw": "¡Empate!",
     "headlineInProgress": "En curso…",
     "headlineVictory": "¡Victoria!",
-    "infoDate": "Fecha",
-    "infoDuration": "Duración",
-    "infoGameType": "Tipo",
+    "menuDownloadFile": "Descargar archivo",
+    "menuSaveReplay": "Guardar replay…",
+    "noReplays": "No se subió ningún replay de esta partida.",
     "notFound": "No se pudo encontrar esta partida.",
     "refundPoints": {
       "errorAlreadyRefunded": "Los puntos de esta partida ya se devolvieron.",
@@ -1491,10 +1497,18 @@
     "reviewRequestErrorNotDisputed": "Los resultados de esta partida ya no están en disputa.",
     "reviewRequestErrorSeasonFinalized": "La temporada de esta partida ya terminó, así que sus resultados ya no se pueden revisar.",
     "reviewRequestErrorTitle": "No se pudo solicitar la revisión",
+    "roster": {
+      "players": "Jugadores",
+      "points": "Puntos",
+      "result": "Resultado",
+      "versus": "vs"
+    },
     "saveReplayAddedToBookmarks": "Añadido a tus marcadores",
     "saveReplayAddedToPlaylist": "Añadido a {{name}}",
     "saveReplayAlreadySaved": "El replay de esta partida ya está en tu biblioteca",
+    "saveReplayDialogTitle": "Guardar replay",
     "saveReplayError": "Hubo un problema al guardar el replay",
+    "saveReplayLoadError": "No se pudo leer tu biblioteca de replays",
     "saveReplayMenuBookmarks": "Marcadores",
     "saveReplayMenuLibrary": "Biblioteca",
     "saveReplaySavedToBookmarks": "Guardado en tus marcadores",
@@ -1502,22 +1516,24 @@
     "saveReplaySuccess": "Replay guardado en tu biblioteca",
     "saveReplayUndoError": "Hubo un problema al deshacer",
     "saveReplayUndoneBookmarks": "Quitado de tus marcadores",
+    "saveReplayUndoneChanges": "Cambios deshechos",
     "saveReplayUndoneLibrary": "Replay eliminado de tu biblioteca",
     "saveReplayUndonePlaylist": "Quitado de {{name}}",
+    "saveReplayUpdated": "Replay actualizado",
     "statusDisputed": "En disputa",
-    "statusFinal": "Final",
     "statusLive": "En vivo",
     "statusManuallyResolved": "Resolución manual",
     "statusReviewRequested": "Revisión solicitada",
     "summary": {
       "mmr": "MMR",
       "pointsBase": "Base",
-      "pointsBonus": "Bono",
-      "rp": "RP"
+      "pointsBonus": "Bono"
     },
-    "tabBuildOrders": "Órdenes de construcción",
-    "tabStats": "Estadísticas",
-    "tabSummary": "Resumen"
+    "viewCount_one": "{{count}} visualización",
+    "viewCount_many": "{{count}} de visualizaciones",
+    "viewCount_other": "{{count}} visualizaciones",
+    "watchFromDialogStartAt": "Empezar en {{time}}",
+    "watchFromDialogTitle": "Ver replay"
   },
   "gameplayActivity": {
     "lobby": {
@@ -2612,14 +2628,37 @@
       "warningDescription": "Si se repite, recibirás baneos de emparejamiento.",
       "warningTitle": "Advertencia de emparejamiento"
     },
-    "postMatchDialog": {
-      "leagues": "Ligas",
-      "matchmaking": "Emparejamiento",
-      "points": "Puntos",
-      "rating": "Clasificación",
-      "searchAgain": "Busca de nuevo",
-      "title": "Resultados del partido",
-      "watchReplay": "Ver replay"
+    "postGame": {
+      "bonusSplit": "Base {{base}} · Bono {{bonus}}",
+      "confirming": "Confirmando resultado…",
+      "demoted": "Descenso a <1>{{division}}</1>",
+      "feedbackFor": "Valoración de {{user}}",
+      "fullDetails": "Ver detalles",
+      "leftAt": "Saliste en el {{time}}",
+      "mmr": "MMR",
+      "mode": "Clasificatoria {{mode}}",
+      "outcome": {
+        "defeat": "Derrota",
+        "disputed": "En disputa",
+        "draw": "Empate",
+        "inProgress": "En curso",
+        "noResult": "Sin resultado",
+        "victory": "Victoria"
+      },
+      "pending": "Pendiente",
+      "placed": "Posicionado en <1>{{division}}</1>",
+      "placementMatch": "Partida de posicionamiento {{match}} de {{total}}",
+      "pointsLabel_one": "punto",
+      "pointsLabel_many": "puntos",
+      "pointsLabel_other": "puntos",
+      "promoted": "Ascenso a <1>{{division}}</1>",
+      "savingReplay": "Guardando replay…",
+      "searchAgain": "Buscar de nuevo",
+      "teamTotals": "Totales por equipo",
+      "versus": "vs",
+      "watchReplay": "Ver replay",
+      "you": "Tú",
+      "yourStats": "Tus estadísticas"
     },
     "season": {
       "endsOn": "Termina el {{date}}"

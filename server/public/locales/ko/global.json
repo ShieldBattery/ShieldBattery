@@ -1080,10 +1080,6 @@
       "restartNow": "지금 재시작"
     }
   },
-  "comingSoon": {
-    "headline": "이 기능은 곧 제공됩니다!",
-    "subtitle": "ShieldBattery의 개발 자금 지원하기"
-  },
   "common": {
     "actions": {
       "accept": "수락",
@@ -1283,6 +1279,19 @@
       "win": "승리",
       "winShort": "W"
     },
+    "stats": {
+      "apm": "APM",
+      "averageApm": "평균 APM",
+      "averageMmr": "평균 MMR",
+      "byPlayer": "{{stat}}: {{values}}",
+      "comparison": "{{stat}}: {{first}} 대 {{second}}",
+      "gasGathered": "채취한 가스",
+      "mineralsGathered": "채취한 미네랄",
+      "mmr": "MMR",
+      "unitsKilled": "처치한 유닛",
+      "unitsLost": "잃은 유닛",
+      "unitsProduced": "생산한 유닛"
+    },
     "teamName": {
       "bottom": "원정팀",
       "number": "{{teamNumber}} 팀",
@@ -1321,14 +1330,10 @@
     "buttonDownloadReplay": "리플레이 다운로드",
     "buttonOpenInApp": "ShieldBattery에서 열기",
     "buttonRefundPoints": "점수 복구",
-    "buttonReplaySaved": "라이브러리에 있음",
-    "buttonReport": "신고",
     "buttonRequestReview": "검토 요청",
     "buttonResolveResults": "결과 확정",
     "buttonSaveReplay": "리플레이 저장",
-    "buttonSaveReplayLoading": "저장 중…",
     "buttonWatchReplay": "리플레이 보기",
-    "buttonWatchReplayFrom": "{{time}}부터 보기",
     "buttonWatchReplayLoading": "로딩 중…",
     "chatTranscript": {
       "appOnly": "채팅 기록은 ShieldBattery 앱에서만 볼 수 있습니다.",
@@ -1418,15 +1423,16 @@
     "disputeNoticeReviewDismissed": "관리자가 이 게임을 검토했으며 결과를 그대로 유지했습니다.",
     "disputeNoticeReviewPending": "관리자에게 이 게임의 검토를 요청했습니다.",
     "errorLoading": "이 게임을 불러오는 중 문제가 발생했습니다.",
+    "eyebrowCustomGame": "사용자 게임 · {{gameType}}",
     "headlineCanceled": "게임 취소됨",
     "headlineDefault": "결과",
     "headlineDefeat": "패배!",
     "headlineDraw": "무승부!",
     "headlineInProgress": "진행 중…",
     "headlineVictory": "승리!",
-    "infoDate": "날짜",
-    "infoDuration": "기간",
-    "infoGameType": "유형",
+    "menuDownloadFile": "파일 다운로드",
+    "menuSaveReplay": "리플레이 저장…",
+    "noReplays": "이 게임에는 업로드된 리플레이가 없습니다.",
     "notFound": "게임을 찾을 수 없습니다.",
     "refundPoints": {
       "errorAlreadyRefunded": "이 게임의 점수는 이미 복구되었습니다.",
@@ -1459,10 +1465,18 @@
     "reviewRequestErrorNotDisputed": "이 게임의 결과는 더 이상 불일치 상태가 아닙니다.",
     "reviewRequestErrorSeasonFinalized": "이 게임의 시즌이 마감되어 더 이상 결과를 검토할 수 없습니다.",
     "reviewRequestErrorTitle": "검토를 요청할 수 없습니다",
+    "roster": {
+      "players": "플레이어",
+      "points": "점수",
+      "result": "결과",
+      "versus": "vs"
+    },
     "saveReplayAddedToBookmarks": "북마크에 추가했습니다",
     "saveReplayAddedToPlaylist": "{{name}}에 추가했습니다",
     "saveReplayAlreadySaved": "이 게임의 리플레이는 이미 라이브러리에 있습니다",
+    "saveReplayDialogTitle": "리플레이 저장",
     "saveReplayError": "리플레이를 저장하는 중 문제가 발생했습니다",
+    "saveReplayLoadError": "리플레이 라이브러리를 읽을 수 없습니다",
     "saveReplayMenuBookmarks": "북마크",
     "saveReplayMenuLibrary": "라이브러리",
     "saveReplaySavedToBookmarks": "북마크에 저장했습니다",
@@ -1470,22 +1484,22 @@
     "saveReplaySuccess": "리플레이를 라이브러리에 저장했습니다",
     "saveReplayUndoError": "실행 취소 중 문제가 발생했습니다",
     "saveReplayUndoneBookmarks": "북마크에서 제거했습니다",
+    "saveReplayUndoneChanges": "변경 사항을 되돌렸습니다",
     "saveReplayUndoneLibrary": "리플레이를 라이브러리에서 제거했습니다",
     "saveReplayUndonePlaylist": "{{name}}에서 제거했습니다",
+    "saveReplayUpdated": "리플레이를 업데이트했습니다",
     "statusDisputed": "결과 불일치",
-    "statusFinal": "마지막",
     "statusLive": "라이브",
     "statusManuallyResolved": "수동 확정됨",
     "statusReviewRequested": "검토 요청됨",
     "summary": {
       "mmr": "MMR",
-      "pointsBase": "기지",
-      "pointsBonus": "보너스",
-      "rp": "RP"
+      "pointsBase": "기본",
+      "pointsBonus": "보너스"
     },
-    "tabBuildOrders": "빌드 오더",
-    "tabStats": "스탯",
-    "tabSummary": "요약"
+    "viewCount_other": "{{count}}회 조회",
+    "watchFromDialogStartAt": "{{time}}부터 시작",
+    "watchFromDialogTitle": "리플레이 보기"
   },
   "gameplayActivity": {
     "lobby": {
@@ -2522,14 +2536,35 @@
       "warningDescription": "반복해서 위반하면 매치메이킹이 금지됩니다.",
       "warningTitle": "매치메이킹 경고"
     },
-    "postMatchDialog": {
-      "leagues": "리그",
-      "matchmaking": "매치메이킹",
-      "points": "점수",
-      "rating": "레이팅",
+    "postGame": {
+      "bonusSplit": "기본 {{base}} · 보너스 {{bonus}}",
+      "confirming": "결과 확인 중…",
+      "demoted": "<1>{{division}}</1> 강등",
+      "feedbackFor": "{{user}} 평가",
+      "fullDetails": "자세히 보기",
+      "leftAt": "{{time}}에 나감",
+      "mmr": "MMR",
+      "mode": "{{mode}} 래더",
+      "outcome": {
+        "defeat": "패배",
+        "disputed": "결과 불일치",
+        "draw": "무승부",
+        "inProgress": "진행 중",
+        "noResult": "결과 없음",
+        "victory": "승리"
+      },
+      "pending": "대기 중",
+      "placed": "<1>{{division}}</1> 배치",
+      "placementMatch": "배치전 {{match}}/{{total}}",
+      "pointsLabel_other": "점",
+      "promoted": "<1>{{division}}</1> 승급",
+      "savingReplay": "리플레이 저장 중…",
       "searchAgain": "다시 검색",
-      "title": "경기 결과",
-      "watchReplay": "리플레이 보기"
+      "teamTotals": "팀 합계",
+      "versus": "vs",
+      "watchReplay": "리플레이 보기",
+      "you": "나",
+      "yourStats": "내 기록"
     },
     "season": {
       "endsOn": "{{date}} 종료"
