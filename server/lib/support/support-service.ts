@@ -622,9 +622,18 @@ async function getOrCreateCustomer(stripe: Stripe, userId: SbUserId): Promise<st
     email: user?.email || undefined,
     metadata: { sbUserId: String(userId) },
   })
-  // A concurrent request may have stored a customer first; every session then uses that one and
-  // the customer created here goes unused.
-  return await saveStripeCustomerId(userId, customer.id)
+  // A concurrent request may have stored a customer first; every session then uses that one. The
+  // customer created here would be recorded nowhere, so removing a deleted account's email from
+  // Stripe would miss it. It's deleted instead; if that fails it's left unused.
+  const storedId = await saveStripeCustomerId(userId, customer.id)
+  if (storedId !== customer.id) {
+    try {
+      await stripe.customers.del(customer.id)
+    } catch (err) {
+      log.error({ err, userId, customerId: customer.id }, 'failed to delete an unused customer')
+    }
+  }
+  return storedId
 }
 
 /**

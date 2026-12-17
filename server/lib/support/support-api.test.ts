@@ -55,7 +55,7 @@ const DB_CLIENT = { fake: 'client' }
 
 const fakeStripe = {
   checkout: { sessions: { create: vi.fn(), list: vi.fn(), expire: vi.fn() } },
-  customers: { create: vi.fn(), update: vi.fn() },
+  customers: { create: vi.fn(), update: vi.fn(), del: vi.fn() },
   subscriptions: { list: vi.fn(), retrieve: vi.fn(), update: vi.fn(), cancel: vi.fn() },
   products: { retrieve: vi.fn(), create: vi.fn() },
   setupIntents: { create: vi.fn(), retrieve: vi.fn() },
@@ -436,6 +436,35 @@ describe('POST /checkout-session', () => {
     expect(saveStripeCustomerId).toHaveBeenCalledWith(USER_ID, 'cus_new')
     expect(fakeStripe.checkout.sessions.create).toHaveBeenCalledWith(
       expect.objectContaining({ customer: 'cus_new' }),
+    )
+  })
+
+  test('deletes the customer it created when another request stored one first', async () => {
+    asMockedFunction(findStripeCustomerId).mockResolvedValue(undefined)
+    asMockedFunction(findSelfById).mockResolvedValue({ email: 'user@example.test' } as any)
+    fakeStripe.customers.create.mockResolvedValue({ id: 'cus_new' })
+    fakeStripe.customers.del.mockResolvedValue({ id: 'cus_new', deleted: true })
+    asMockedFunction(saveStripeCustomerId).mockResolvedValue('cus_stored')
+
+    expect((await checkout({ kind: 'oneTime', amountCents: 500 })).statusCode).toBe(200)
+    expect(fakeStripe.customers.del).toHaveBeenCalledExactlyOnceWith('cus_new')
+    expect(fakeStripe.checkout.sessions.create).toHaveBeenCalledWith(
+      expect.objectContaining({ customer: 'cus_stored' }),
+    )
+  })
+
+  test('uses the stored customer even if deleting the one it created fails', async () => {
+    asMockedFunction(findStripeCustomerId).mockResolvedValue(undefined)
+    asMockedFunction(findSelfById).mockResolvedValue({ email: 'user@example.test' } as any)
+    fakeStripe.customers.create.mockResolvedValue({ id: 'cus_new' })
+    fakeStripe.customers.del.mockRejectedValue(new Error('stripe down'))
+    asMockedFunction(saveStripeCustomerId).mockResolvedValue('cus_stored')
+
+    expect((await checkout({ kind: 'oneTime', amountCents: 500 })).statusCode).toBe(200)
+    expect(fakeStripe.customers.del).toHaveBeenCalledExactlyOnceWith('cus_new')
+    expect(log.error).toHaveBeenCalled()
+    expect(fakeStripe.checkout.sessions.create).toHaveBeenCalledWith(
+      expect.objectContaining({ customer: 'cus_stored' }),
     )
   })
 
