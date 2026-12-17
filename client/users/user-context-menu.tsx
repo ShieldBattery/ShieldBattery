@@ -400,6 +400,10 @@ function ConnectedUserContextMenuContents({
           )
           break
         case 'incomingRequest':
+          // The profile hero has its own Add friend button for this relationship.
+          if (variant === 'profile') {
+            break
+          }
           appendToMultimap(
             items,
             MenuItemCategory.General,
@@ -448,6 +452,10 @@ function ConnectedUserContextMenuContents({
           )
           break
         case undefined:
+          // The profile hero has its own Add friend button for this relationship.
+          if (variant === 'profile') {
+            break
+          }
           appendToMultimap(
             items,
             MenuItemCategory.General,
