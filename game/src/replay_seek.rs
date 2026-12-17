@@ -71,6 +71,11 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// (the observer UI's records) may describe a different point of the replay than the simulation.
 static RESTORED: AtomicBool = AtomicBool::new(false);
 
+/// How many keyframes this replay has restored since its game init. Lets what follows the person's
+/// own state across frames (it stays out of keyframes) tell that the simulation under it was put
+/// back to an earlier point, even when it reads the same before and after.
+static RESTORES: AtomicU32 = AtomicU32::new(0);
+
 /// The frame the replay UI most recently asked to seek to, or [`NO_REQUEST`]. A separate atomic
 /// from [`SEEKER`], since the command carrying it arrives in the middle of BW's logic step, which
 /// fast-forwarding calls with the seeker in use.
@@ -343,6 +348,7 @@ impl Seeker {
             let selection = bw.rollback_local_selection();
             let pylon_auras_shown = bw.rollback_pylon_auras_shown();
             RESTORED.store(true, Ordering::Relaxed);
+            RESTORES.fetch_add(1, Ordering::Relaxed);
             crate::rollback::observer_ui::reset_for_replay_seek();
             with_ui_images_off(bw, || {
                 let restored = layout.restore_at_or_before(frame, bw);
@@ -381,6 +387,7 @@ impl Seeker {
 pub fn reset_for_game_init() {
     ACTIVE.store(false, Ordering::Relaxed);
     RESTORED.store(false, Ordering::Relaxed);
+    RESTORES.store(0, Ordering::Relaxed);
     REQUESTED.store(NO_REQUEST, Ordering::Relaxed);
     *SEEKER.lock() = Seeker::new();
 }
@@ -393,6 +400,22 @@ pub fn active() -> bool {
 /// Whether the replay has restored a keyframe since its game init.
 pub fn has_restored() -> bool {
     RESTORED.load(Ordering::Relaxed)
+}
+
+/// How many keyframes the replay has restored since its game init.
+pub fn restore_count() -> u32 {
+    RESTORES.load(Ordering::Relaxed)
+}
+
+/// Whether a seek handled here is under way: fast-forwarding to its target, which takes several
+/// calls with frames drawn in between when the target is far off.
+///
+/// Callable from inside the logic step a fast-forward runs. The seeker being in use is taken for
+/// a seek under way rather than waited on.
+pub fn seeking() -> bool {
+    SEEKER
+        .try_lock()
+        .is_none_or(|seeker| seeker.target.is_some())
 }
 
 /// Called with the target of a seek command the replay UI sent. Returns whether the seek is handled

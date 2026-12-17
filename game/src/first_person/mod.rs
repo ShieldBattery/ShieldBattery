@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 
 use self::track::{
-    CursorRegion, Event, EventKind, MouseButton, Sample, Track, TrackOwner, TrackRecorder, Viewport,
+    CursorRegion, Event, EventKind, MouseButton, Sample, Track, TrackOwner, TrackRecorder,
+    UNKNOWN_PLAYER, Viewport,
 };
 
 /// Milliseconds a game frame lasts at each game speed, slowest to fastest.
@@ -46,6 +47,10 @@ const STALLED_FRAME_LENGTHS: f64 = 2.0;
 const MIN_SAMPLE_INTERVAL: Duration = Duration::from_millis(15);
 
 static RECORDING: Mutex<Option<Recording>> = Mutex::new(None);
+
+/// Whether the game window has input focus. Kept whether or not a recording is running, since the
+/// window can lose focus before one starts.
+static WINDOW_FOCUSED: AtomicBool = AtomicBool::new(true);
 
 struct Recording {
     recorder: TrackRecorder,
@@ -86,8 +91,17 @@ pub struct LiveView {
 /// Starts recording the local player's perspective, discarding any earlier recording.
 pub fn start_recording(owner: TrackOwner, game_speed: u8) {
     let frame_ms = frame_ms(game_speed);
+    let mut recorder = TrackRecorder::new(owner, ticks_per_frame(frame_ms));
+    // A track reads as focused until it says otherwise.
+    if !WINDOW_FOCUSED.load(Ordering::Relaxed) {
+        recorder.push_event(Event {
+            frame: 0,
+            sub: 0,
+            kind: EventKind::Focus(false),
+        });
+    }
     *RECORDING.lock() = Some(Recording {
-        recorder: TrackRecorder::new(owner, ticks_per_frame(frame_ms)),
+        recorder,
         frame: 0,
         frame_shown_at: Instant::now(),
         frame_ms,
@@ -156,6 +170,11 @@ pub fn record_button(button: MouseButton, down: bool) {
 
 /// Records the game window gaining or losing input focus.
 pub fn record_focus(focused: bool) {
+    WINDOW_FOCUSED.store(focused, Ordering::Relaxed);
+    if !focused {
+        // The release of a middle button held now goes to whatever takes focus.
+        VIEWER_MIDDLE_DOWN.store(false, Ordering::Relaxed);
+    }
     record_event(EventKind::Focus(focused));
 }
 
@@ -182,10 +201,11 @@ pub fn recorded_track() -> Option<Track> {
 static REPLAY_TRACKS: OnceLock<Vec<Track>> = OnceLock::new();
 
 /// Sets the perspectives the replay being watched recorded. Only the first call has an effect.
-/// Tracks with nothing in them (a payload that was malformed from its start reads as one) aren't
-/// kept: they would be offered as perspectives that show nothing.
+/// Tracks that can't show a camera or a cursor aren't kept, as they would be offered as
+/// perspectives that show nothing: ones with nothing in them (a payload that was malformed from
+/// its start reads as one), and ones that never say what their player's view was.
 pub fn set_replay_tracks(mut tracks: Vec<Track>) {
-    tracks.retain(|track| !track.is_empty());
+    tracks.retain(|track| !track.is_empty() && track.has_viewport());
     if REPLAY_TRACKS.set(tracks).is_err() {
         warn!("Tried to set first-person replay tracks twice");
     }
@@ -220,9 +240,21 @@ pub fn viewer_used_mouse() {
     *VIEWER_INPUT_AT.lock() = Some(Instant::now());
 }
 
+/// Whether the last drawn frame of the replay showed a player's camera and cursor. A perspective
+/// can be chosen without that: before its track starts, it has nothing to show.
+static PERSPECTIVE_DRAWN: AtomicBool = AtomicBool::new(false);
+
+/// Notes whether the frame just drawn showed a player's camera and cursor.
+pub fn set_perspective_drawn(drawn: bool) {
+    PERSPECTIVE_DRAWN.store(drawn, Ordering::Relaxed);
+}
+
 /// Whether the viewer's own cursor should be hidden: a player's camera and cursor are shown and the
 /// viewer hasn't used their mouse for a while.
 pub fn hide_viewer_cursor() -> bool {
+    if !PERSPECTIVE_DRAWN.load(Ordering::Relaxed) {
+        return false;
+    }
     {
         let playback = PLAYBACK.lock();
         if playback.track.is_none() || !playback.show_camera {
@@ -368,7 +400,9 @@ pub fn next_perspective(forward: bool) {
 /// Whether the shown perspective's selection and clicks are shown and it belongs to `storm_id`.
 pub fn shows_actions_of(storm_id: u8) -> bool {
     let playback = PLAYBACK.lock();
-    playback.show_actions
+    // A track whose player wasn't known when it was written is nobody's.
+    storm_id != UNKNOWN_PLAYER
+        && playback.show_actions
         && playback
             .track
             .and_then(|t| replay_tracks().get(t))

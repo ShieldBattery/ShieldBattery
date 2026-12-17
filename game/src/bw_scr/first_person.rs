@@ -26,7 +26,7 @@ use crate::rollback::selection::fit_for_status_panel;
 
 use super::draw_overlay::{FirstPersonView, PerspectiveFrame, RecordedPerspective};
 use super::thiscall::Thiscall;
-use super::{BwCursorType, BwScr, SendPtr, Value, can_stay_in_group};
+use super::{BwCursorType, BwScr, Value, can_stay_in_group};
 
 /// The game's functions for hiding and showing its cursor, which the viewer's cursor uses to get out
 /// of the way of a replay player's.
@@ -62,16 +62,24 @@ const UI_HEIGHT: f32 = 480.0;
 /// more away from the viewer's own.
 const VIEW_OUTLINE_MIN_DIFFERENCE: f32 = 8.0;
 
-/// The perspective shown on a drawn frame of a replay and the replay time to show it at.
 /// The selection of a replay player that was last copied to the viewer's.
+#[derive(PartialEq)]
 pub struct MirroredSelection {
     /// Index of the player's track among the replay's.
     track_index: usize,
-    /// The units, each with the generation of its slot in the unit pool, which tells a unit from a
-    /// later occupant of the same slot.
-    units: Vec<(SendPtr<*mut bw::Unit>, u8)>,
+    /// How many keyframes the replay had restored. A restore can take units out of the viewer's
+    /// selection and leave the player's reading as it did, which needs copying again.
+    restores: u32,
+    /// The player's units, by address, each with the generation of its slot in the unit pool,
+    /// which tells a unit from a later occupant of the same slot.
+    units: Vec<(usize, u8)>,
+    /// The ones of `units` that were copied: what of them the status panel could draw, which
+    /// changes without the player's selection changing when one of them becomes a building or
+    /// stops being one.
+    copied: Vec<usize>,
 }
 
+/// The perspective shown on a drawn frame of a replay and the replay time to show it at.
 pub struct FollowedFrame {
     frame: PlaybackFrame,
 }
@@ -191,10 +199,13 @@ impl BwScr {
         }
     }
 
-    /// Whether the replay is running ahead to a frame the viewer sought to, without drawing the
-    /// frames on the way.
+    /// Whether the replay is on its way to a frame the viewer sought to, whether the seek is
+    /// SC:R's own or one done by keyframe. Frames may be drawn on the way of a long one.
     unsafe fn first_person_seeking(&self) -> bool {
         unsafe {
+            if crate::replay_seek::seeking() {
+                return true;
+            }
             let game = self.game();
             !game.is_null()
                 && self
@@ -275,6 +286,7 @@ impl BwScr {
                 let view = self.first_person_view(&followed, color, render_size)?;
                 Some((view, render_size))
             });
+            first_person::set_perspective_drawn(view.is_some());
             Some(PerspectiveFrame { recorded, view })
         }
     }
@@ -465,12 +477,12 @@ impl BwScr {
     ///
     /// The simulation's selection for a player can be one SC:R's status panel can't draw and
     /// crashes on (a drone that became a building stays in a group there), so only the part of
-    /// it the panel can draw is copied.
+    /// it the panel can draw is copied, and it is copied again when that part changes. Units
+    /// without a sprite, which nothing can draw, stay out as well.
     pub(super) unsafe fn first_person_mirror_selection(&self, followed: Option<&FollowedFrame>) {
         unsafe {
-            let mut mirrored = self.first_person_mirrored_selection.lock();
             let Some(followed) = followed.filter(|x| x.frame.show_actions) else {
-                *mirrored = None;
+                *self.first_person_mirrored_selection.lock() = None;
                 return;
             };
             let Some(selections) = &self.selection.simulated_selections else {
@@ -485,26 +497,29 @@ impl BwScr {
                 .map(|i| *row.add(i))
                 .take_while(|unit| !unit.is_null())
                 .collect();
-            let track_index = followed.track_index();
-            let unchanged = mirrored.as_ref().is_some_and(|last| {
-                last.track_index == track_index
-                    && last
-                        .units
-                        .iter()
-                        .map(|(unit, generation)| (unit.0, *generation))
-                        .eq(units.iter().map(|&x| (x, (*x).minor_unique_index)))
-            });
-            if unchanged {
-                return;
-            }
-            *mirrored = Some(MirroredSelection {
-                track_index,
+            let with_sprite: Vec<*mut bw::Unit> = units
+                .iter()
+                .copied()
+                .filter(|&x| !(*x).flingy.sprite.is_null())
+                .collect();
+            let drawable = fit_for_status_panel(&with_sprite, |&x| can_stay_in_group(x));
+            let selection = MirroredSelection {
+                track_index: followed.track_index(),
+                restores: crate::replay_seek::restore_count(),
                 units: units
                     .iter()
-                    .map(|&x| (SendPtr(x), (*x).minor_unique_index))
+                    .map(|&x| (x as usize, (*x).minor_unique_index))
                     .collect(),
-            });
-            let drawable = fit_for_status_panel(&units, |&x| can_stay_in_group(x));
+                copied: drawable.iter().map(|&x| x as usize).collect(),
+            };
+            {
+                let mut mirrored = self.first_person_mirrored_selection.lock();
+                if mirrored.as_ref() == Some(&selection) {
+                    return;
+                }
+                *mirrored = Some(selection);
+            }
+            // Selecting runs the game's own selection code, which nothing of this is held across.
             self.engine_select(&drawable);
         }
     }

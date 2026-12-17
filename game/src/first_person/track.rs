@@ -361,6 +361,14 @@ impl Track {
         self.ticks.is_empty()
     }
 
+    /// Whether the track says what its player's view was at any time. Without that, neither their
+    /// camera nor their cursor can be placed.
+    pub fn has_viewport(&self) -> bool {
+        self.events
+            .iter()
+            .any(|event| matches!(event.kind, EventKind::Viewport(_)))
+    }
+
     /// The frame a tick is in.
     fn tick_frame(&self, tick: u32) -> u32 {
         tick / self.ticks_per_frame as u32
@@ -398,6 +406,10 @@ impl Track {
     /// instead of drifting past a stop, and it stays put while ticks `k` and `k + 1` are at the
     /// same position. The camera moves linearly unless it moves more than [`MAX_SCROLL_STEP`],
     /// which is a cut at tick `k + 1`. Region and cursor type are tick `k`'s.
+    ///
+    /// A middle button held when the window lost focus counts as let go: the release goes to
+    /// whatever has focus by then and is never recorded, which would otherwise leave the player
+    /// grab panning for the rest of the track.
     pub fn view_at(&self, time: f64) -> Option<View> {
         let at = time * self.ticks_per_frame as f64;
         let offset = at - self.first_tick as f64;
@@ -433,7 +445,12 @@ impl Track {
         for event in self.events[..end].iter().rev() {
             match event.kind {
                 EventKind::Viewport(v) if viewport.is_none() => viewport = Some(v),
-                EventKind::Focus(f) if focused.is_none() => focused = Some(f),
+                EventKind::Focus(f) => {
+                    focused.get_or_insert(f);
+                    if !f {
+                        middle.get_or_insert(false);
+                    }
+                }
                 EventKind::Drag(d) if drag.is_none() => drag = Some(d),
                 EventKind::Button {
                     button: MouseButton::Middle,
@@ -612,16 +629,17 @@ fn eighth_ticks((frame, sub): (u32, u8), ticks_per_frame: u8) -> u64 {
 /// they run on the render thread; the raw samples and events are resampled onto ticks when a
 /// snapshot is taken.
 ///
-/// What a track can't hold isn't kept: samples later than [`MAX_TRACK_TICKS`] ticks after the
-/// first one, and events past [`MAX_TRACK_EVENTS`]. That bounds what a recording takes however
-/// long the game runs, and its snapshots are flagged truncated from then on.
+/// A track holds [`MAX_TRACK_TICKS`] ticks from its first sample and [`MAX_TRACK_EVENTS`]
+/// events. The first sample or event past either ends the recording: nothing more is kept, so
+/// the samples and the events stop at the same point of the game, and its snapshots are flagged
+/// truncated. That also bounds what a recording takes however long the game runs.
 #[derive(Debug, Clone)]
 pub struct TrackRecorder {
     owner: TrackOwner,
     ticks_per_frame: u8,
     samples: Vec<Sample>,
     events: Vec<Event>,
-    /// Whether a sample or event was left out for being more than a track holds.
+    /// Whether the recording ended at a sample or event that was more than a track holds.
     truncated: bool,
 }
 
@@ -651,6 +669,9 @@ impl TrackRecorder {
     /// sample's. A stamp earlier than the previous sample's is raised to it, keeping the samples
     /// ordered, and `sub` is clamped to 7.
     pub fn push_sample(&mut self, mut sample: Sample) {
+        if self.truncated {
+            return;
+        }
         let mut key = sample.key();
         if let Some(last) = self.samples.last() {
             if last.fields() == sample.fields() {
@@ -669,7 +690,7 @@ impl TrackRecorder {
     /// Records `event`. A stamp earlier than the previous event's is raised to it, keeping the
     /// events ordered, and `sub` is clamped to 7.
     pub fn push_event(&mut self, mut event: Event) {
-        if self.events.len() >= MAX_TRACK_EVENTS as usize {
+        if self.truncated || self.events.len() >= MAX_TRACK_EVENTS as usize {
             self.truncated = true;
             return;
         }
@@ -3169,5 +3190,49 @@ mod test {
         recorder.push_event(event(1, 0, EventKind::Focus(true)));
         assert_eq!(recorder.events.len(), MAX_TRACK_EVENTS as usize);
         assert!(truncated(&recorder));
+        // The recording is over for its samples too, so both stop at the same point of the game.
+        recorder.push_sample(sample(2, 0, (1, 1), (0, 0)));
+        assert!(recorder.samples.is_empty());
+    }
+
+    #[test]
+    fn losing_focus_lets_go_of_the_middle_button() {
+        let middle = |down| EventKind::Button {
+            button: MouseButton::Middle,
+            down,
+        };
+        let mut recorder = TrackRecorder::new(owner(1), 2);
+        recorder.push_sample(sample(0, 0, (10, 10), (0, 0)));
+        recorder.push_sample(sample(40, 0, (20, 10), (0, 0)));
+        recorder.push_event(event(2, 0, middle(true)));
+        // The release went to another window.
+        recorder.push_event(event(10, 0, EventKind::Focus(false)));
+        recorder.push_event(event(20, 0, EventKind::Focus(true)));
+        recorder.push_event(event(30, 0, middle(true)));
+        let track = recorder.snapshot(false);
+        let at = |frame: f64| {
+            let view = track.view_at(frame).unwrap();
+            (view.focused, view.grab_panning)
+        };
+        assert_eq!(at(1.0), (true, false));
+        assert_eq!(at(5.0), (true, true));
+        assert_eq!(at(15.0), (false, false));
+        assert_eq!(at(25.0), (true, false));
+        assert_eq!(at(35.0), (true, true));
+    }
+
+    #[test]
+    fn tracks_say_whether_they_have_a_viewport() {
+        let mut recorder = TrackRecorder::new(owner(1), 2);
+        recorder.push_sample(sample(0, 0, (10, 10), (0, 0)));
+        recorder.push_event(event(0, 0, EventKind::Focus(true)));
+        assert!(!recorder.snapshot(false).has_viewport());
+        let viewport = Viewport {
+            render_width: 1920,
+            render_height: 1080,
+            zoom: 1.0,
+        };
+        recorder.push_event(event(0, 0, EventKind::Viewport(viewport)));
+        assert!(recorder.snapshot(false).has_viewport());
     }
 }
