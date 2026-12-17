@@ -81,6 +81,7 @@ import {
 } from '../styles/typography'
 import { LiveUsersContext } from '../twitch/live-state'
 import { navigateToUserProfile } from '../users/action-creators'
+import { getMostPlayedRace } from '../users/most-played-race'
 import { RaceSelectionTooltip } from '../users/race-selection-tooltip'
 import {
   getCurrentSeasonRankings,
@@ -1050,17 +1051,6 @@ function getDivisionColor(division: MatchmakingDivision): string {
   }
 }
 
-function getMostPlayedRace(player: Readonly<LadderPlayer>): RaceChar {
-  const raceStats: Array<[number, RaceChar]> = [
-    [player.pWins + player.pLosses, 'p'],
-    [player.tWins + player.tLosses, 't'],
-    [player.zWins + player.zLosses, 'z'],
-    [player.rWins + player.rLosses, 'r'],
-  ]
-  raceStats.sort((a, b) => b[0] - a[0])
-  return raceStats[0][1]
-}
-
 const TableRoot = styled.div`
   width: 100%;
   max-width: 800px;
@@ -1532,7 +1522,7 @@ function SpotlightPlayer({ player, username, divisionContext, onSelected }: Podi
   const locale = useFormatLocale()
   const division = ladderPlayerToMatchmakingDivision(player, divisionContext)
   const divisionLabel = matchmakingDivisionToLabel(division, t)
-  const race = getMostPlayedRace(player)
+  const race = getMostPlayedRace(player) ?? 'p'
   const isRated = player.lifetimeGames >= NUM_PLACEMENT_MATCHES
 
   return (
@@ -1587,7 +1577,7 @@ function RunnerUpPlayer({
   const division = ladderPlayerToMatchmakingDivision(player, divisionContext)
   const divisionLabel = matchmakingDivisionToLabel(division, t)
   const medalColor = MEDAL_COLORS[place - 1] ?? MEDAL_COLORS[2]
-  const race = getMostPlayedRace(player)
+  const race = getMostPlayedRace(player) ?? 'p'
   const isRated = player.lifetimeGames >= NUM_PLACEMENT_MATCHES
 
   return (
@@ -1705,7 +1695,7 @@ const Row = React.memo(
     const [buttonProps, rippleRef] = useButtonState({ onClick })
 
     const isLive = useContext(LiveUsersContext).has(player.userId)
-    const mostPlayedRace = getMostPlayedRace(player)
+    const mostPlayedRace = getMostPlayedRace(player) ?? 'p'
 
     const division = ladderPlayerToMatchmakingDivision(player, divisionContext)
     const divisionLabel = matchmakingDivisionToLabel(division, t)
