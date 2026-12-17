@@ -136,7 +136,8 @@ pub struct GraphLineView {
     /// The color this player is on the map, so a line and the player it plots are the same color
     /// everywhere the overlay draws either of them.
     pub color: Color32,
-    /// Evenly spaced samples over the whole game so far, oldest first.
+    /// Samples over the whole game so far, oldest first: evenly spaced, except that the last may
+    /// come less than a step after the one before it ([`GraphsView::last_step`]).
     pub values: Vec<f32>,
 }
 
@@ -148,6 +149,11 @@ pub struct GraphsView {
     /// How much game time the samples cover, in seconds, which is what the time axis is labeled
     /// from: a plot of the first two minutes and a plot of an hour look identical without it.
     pub span_secs: u32,
+    /// How far past the one before it every line's last sample was taken, as a share of the
+    /// spacing between the others: 1 when the lines are evenly spaced to the end. The lines are
+    /// read at fixed steps of game time and then at the present, which usually falls between two
+    /// steps.
+    pub last_step: f32,
     pub lines: Vec<GraphLineView>,
     /// What the lines are of, for a game that has both forms, or `None` for one that does not. The
     /// panel offers the other form beside its series tabs while this is set.
@@ -246,9 +252,10 @@ fn draw_panel(
     let size = vec2(CONTENT_WIDTH, plot);
     let seek_secs = if seekable {
         let hint = tr!("observer.graphSeekHint", "Click to jump here");
-        widgets::line_plot_clickable(ui, &series, size, view.span_secs, &hint).clicked_secs
+        widgets::line_plot_clickable(ui, &series, size, view.span_secs, view.last_step, &hint)
+            .clicked_secs
     } else {
-        widgets::line_plot(ui, &series, size, view.span_secs);
+        widgets::line_plot(ui, &series, size, view.span_secs, view.last_step);
         None
     };
     (picked, seek_secs)
@@ -327,6 +334,7 @@ mod tests {
         let view = GraphsView {
             series: GraphSeries::ArmyValue,
             span_secs: 600,
+            last_step: 1.0,
             lines: vec![GraphLineView {
                 label: "Rhynso".to_string(),
                 color: Color32::WHITE,
