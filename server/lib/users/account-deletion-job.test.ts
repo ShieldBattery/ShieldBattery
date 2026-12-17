@@ -17,6 +17,7 @@ const NO_REMOVALS = {
   whisperSessions: 0,
   supportSubscriptions: 0,
   supporterBadges: 0,
+  supportCustomerEmails: 0,
 }
 
 beforeEach(() => {

@@ -7,7 +7,10 @@ import ChatService from '../chat/chat-service'
 import { deleteInviteLinksOfDeletedAccounts } from '../chat/invite-link-models'
 import logger from '../logging/logger'
 import NotificationService from '../notifications/notification-service'
-import { findChargeableSupportSubscriptionsOfDeletedAccounts } from '../support/support-models'
+import {
+  findChargeableSupportSubscriptionsOfDeletedAccounts,
+  findStripeCustomersWithEmailOfDeletedAccounts,
+} from '../support/support-models'
 import { SupportService } from '../support/support-service'
 import WhisperService from '../whispers/whisper-service'
 import { DeletedAccountCleanup } from './deleted-account-cleanup'
@@ -23,6 +26,7 @@ vi.mock('../whispers/whisper-service', () => ({ default: class {} }))
 vi.mock('../support/support-service', () => ({ SupportService: class {} }))
 vi.mock('../support/support-models', () => ({
   findChargeableSupportSubscriptionsOfDeletedAccounts: vi.fn(),
+  findStripeCustomersWithEmailOfDeletedAccounts: vi.fn(),
 }))
 vi.mock('./user-relationship-service', () => ({ UserRelationshipService: class {} }))
 vi.mock('./user-model', () => ({ clearSupporterUntilOfDeletedAccounts: vi.fn() }))
@@ -42,7 +46,11 @@ describe('users/deleted-account-cleanup', () => {
   const notificationService = { clearFriendRequestsFromDeletedAccounts: vi.fn() }
   const userRelationshipService = { removeDeletedAccountRelationships: vi.fn() }
   const whisperService = { closeDeletedAccountSessions: vi.fn() }
-  const supportService = { enabled: true, cancelSubscriptionNow: vi.fn() }
+  const supportService = {
+    enabled: true,
+    cancelSubscriptionNow: vi.fn(),
+    removeCustomerEmail: vi.fn(),
+  }
   let cleanup: DeletedAccountCleanup
 
   beforeEach(() => {
@@ -58,6 +66,8 @@ describe('users/deleted-account-cleanup', () => {
     supportService.cancelSubscriptionNow.mockResolvedValue(undefined)
     asMockedFunction(findChargeableSupportSubscriptionsOfDeletedAccounts).mockResolvedValue([])
     asMockedFunction(clearSupporterUntilOfDeletedAccounts).mockResolvedValue(0)
+    supportService.removeCustomerEmail.mockResolvedValue(undefined)
+    asMockedFunction(findStripeCustomersWithEmailOfDeletedAccounts).mockResolvedValue([])
 
     cleanup = new DeletedAccountCleanup(
       chatService as any as ChatService,
@@ -80,6 +90,11 @@ describe('users/deleted-account-cleanup', () => {
       'sub_2',
     ])
     asMockedFunction(clearSupporterUntilOfDeletedAccounts).mockResolvedValue(8)
+    asMockedFunction(findStripeCustomersWithEmailOfDeletedAccounts).mockResolvedValue([
+      'cus_1',
+      'cus_2',
+      'cus_3',
+    ])
 
     await expect(cleanup.sweep()).resolves.toEqual({
       channelMemberships: 3,
@@ -89,8 +104,10 @@ describe('users/deleted-account-cleanup', () => {
       whisperSessions: 5,
       supportSubscriptions: 2,
       supporterBadges: 8,
+      supportCustomerEmails: 3,
     })
     expect(supportService.cancelSubscriptionNow.mock.calls).toEqual([['sub_1'], ['sub_2']])
+    expect(supportService.removeCustomerEmail.mock.calls).toEqual([['cus_1'], ['cus_2'], ['cus_3']])
     expect(chatService.removeUserFromAllChannels.mock.calls).toEqual([[USER_A], [USER_B]])
     expect(logger.error).not.toHaveBeenCalled()
   })
@@ -128,6 +145,7 @@ describe('users/deleted-account-cleanup', () => {
       whisperSessions: 2,
       supportSubscriptions: 0,
       supporterBadges: 0,
+      supportCustomerEmails: 0,
     })
     expect(logger.error).toHaveBeenCalledTimes(2)
   })
@@ -192,6 +210,10 @@ describe('users/deleted-account-cleanup', () => {
       order.push('supporterBadges')
       return 0
     })
+    asMockedFunction(findStripeCustomersWithEmailOfDeletedAccounts).mockImplementation(async () => {
+      order.push('supportCustomerEmails')
+      return []
+    })
 
     await cleanup.sweep()
 
@@ -203,6 +225,7 @@ describe('users/deleted-account-cleanup', () => {
       'whispers',
       'support',
       'supporterBadges',
+      'supportCustomerEmails',
     ])
   })
 
@@ -221,6 +244,7 @@ describe('users/deleted-account-cleanup', () => {
       whisperSessions: 2,
       supportSubscriptions: 0,
       supporterBadges: 0,
+      supportCustomerEmails: 0,
     })
     expect(logger.error).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ err: expect.any(Error) }),
@@ -304,6 +328,7 @@ describe('users/deleted-account-cleanup', () => {
       'sub_1',
     ])
     asMockedFunction(clearSupporterUntilOfDeletedAccounts).mockResolvedValue(3)
+    asMockedFunction(findStripeCustomersWithEmailOfDeletedAccounts).mockResolvedValue(['cus_1'])
 
     await cleanup.sweep()
     await cleanup.sweep()
@@ -316,6 +341,7 @@ describe('users/deleted-account-cleanup', () => {
       whisper_session: 10,
       support_subscription: 2,
       supporter_badge: 6,
+      support_customer_email: 2,
     })
     expect(await metricValues('shieldbattery_deleted_account_cleanup_failures_total')).toEqual({})
   })
@@ -330,6 +356,9 @@ describe('users/deleted-account-cleanup', () => {
       new Error('s'),
     )
     asMockedFunction(clearSupporterUntilOfDeletedAccounts).mockRejectedValue(new Error('b'))
+    asMockedFunction(findStripeCustomersWithEmailOfDeletedAccounts).mockRejectedValue(
+      new Error('e'),
+    )
 
     await cleanup.sweep()
 
@@ -341,6 +370,7 @@ describe('users/deleted-account-cleanup', () => {
       whispers: 1,
       support_subscriptions: 1,
       supporter_badges: 1,
+      support_customer_emails: 1,
     })
     expect(await metricValues('shieldbattery_deleted_account_cleanup_removals_total')).toEqual({})
   })
@@ -373,5 +403,97 @@ describe('users/deleted-account-cleanup', () => {
       supporterBadges: 2,
     })
     expect(logger.error).toHaveBeenCalledOnce()
+  })
+  describe('support customer emails', () => {
+    /**
+     * Stands in for the stored customers of deleted accounts: removing a customer's email marks it,
+     * and only unmarked customers are found.
+     */
+    function storeCustomers(customerIds: string[]) {
+      const marked = new Set<string>()
+      asMockedFunction(findStripeCustomersWithEmailOfDeletedAccounts).mockImplementation(async () =>
+        customerIds.filter(id => !marked.has(id)),
+      )
+      supportService.removeCustomerEmail.mockImplementation(async (customerId: string) => {
+        marked.add(customerId)
+      })
+      return marked
+    }
+
+    test('removes the email of each customer once and marks it', async () => {
+      const marked = storeCustomers(['cus_1', 'cus_2'])
+
+      await expect(cleanup.sweep()).resolves.toMatchObject({ supportCustomerEmails: 2 })
+      await expect(cleanup.sweep()).resolves.toMatchObject({ supportCustomerEmails: 0 })
+
+      expect(supportService.removeCustomerEmail.mock.calls).toEqual([['cus_1'], ['cus_2']])
+      expect([...marked]).toEqual(['cus_1', 'cus_2'])
+    })
+
+    test('does not remove the email of a customer that is already marked', async () => {
+      const marked = storeCustomers(['cus_1', 'cus_2'])
+      marked.add('cus_1')
+
+      await expect(cleanup.sweep()).resolves.toMatchObject({ supportCustomerEmails: 1 })
+
+      expect(supportService.removeCustomerEmail).toHaveBeenCalledExactlyOnceWith('cus_2')
+    })
+
+    test('leaves a customer whose removal failed unmarked and retries it next time', async () => {
+      const marked = storeCustomers(['cus_1', 'cus_2'])
+      supportService.removeCustomerEmail
+        .mockRejectedValueOnce(new Error('stripe failed'))
+        .mockImplementation(async (customerId: string) => {
+          marked.add(customerId)
+        })
+
+      await expect(cleanup.sweep()).resolves.toMatchObject({ supportCustomerEmails: 1 })
+      expect([...marked]).toEqual(['cus_2'])
+      expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ customerId: 'cus_1' }),
+        expect.any(String),
+      )
+      /* eslint-disable eslint-core/camelcase */
+      expect(await metricValues('shieldbattery_deleted_account_cleanup_failures_total')).toEqual({
+        support_customer_emails: 1,
+      })
+      /* eslint-enable eslint-core/camelcase */
+
+      await expect(cleanup.sweep()).resolves.toMatchObject({ supportCustomerEmails: 1 })
+      expect(supportService.removeCustomerEmail.mock.calls).toEqual([
+        ['cus_1'],
+        ['cus_2'],
+        ['cus_1'],
+      ])
+      expect([...marked]).toEqual(['cus_2', 'cus_1'])
+    })
+
+    test('removes emails one at a time', async () => {
+      asMockedFunction(findStripeCustomersWithEmailOfDeletedAccounts).mockResolvedValue([
+        'cus_1',
+        'cus_2',
+      ])
+      let inFlight = 0
+      let maxInFlight = 0
+      supportService.removeCustomerEmail.mockImplementation(async () => {
+        inFlight++
+        maxInFlight = Math.max(maxInFlight, inFlight)
+        await new Promise(resolve => setTimeout(resolve, 1))
+        inFlight--
+      })
+
+      await cleanup.sweep()
+
+      expect(maxInFlight).toBe(1)
+    })
+
+    test('skips them when Stripe is not configured', async () => {
+      supportService.enabled = false
+      storeCustomers(['cus_1'])
+
+      await expect(cleanup.sweep()).resolves.toMatchObject({ supportCustomerEmails: 0 })
+      expect(findStripeCustomersWithEmailOfDeletedAccounts).not.toHaveBeenCalled()
+      expect(supportService.removeCustomerEmail).not.toHaveBeenCalled()
+    })
   })
 })

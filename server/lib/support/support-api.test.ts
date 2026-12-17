@@ -14,6 +14,8 @@ import { makeSbUserId } from '../../../common/users/sb-user-id'
 import transact from '../db/transaction'
 import { errorPayloadMiddleware } from '../errors/error-payload-middleware'
 import { applyApiRoutes } from '../http/http-api'
+import log from '../logging/logger'
+import { RedisSubscriber } from '../redis/redis'
 import { findSelfById, findUserSupporterUntil } from '../users/user-model'
 import { CacheBehavior, UserService } from '../users/user-service'
 import { findFundingGoal, FundingGoal } from './funding-goal-models'
@@ -26,6 +28,7 @@ import {
   findStripeCustomerId,
   findSupportPayments,
   LiveSupportSubscription,
+  markStripeCustomerEmailRemoved,
   saveStripeCustomerId,
 } from './support-models'
 import { DEFAULT_SUPPORT_PRODUCT_ID, SupportService } from './support-service'
@@ -43,6 +46,7 @@ vi.mock('./support-models', () => ({
   findLiveSupportSubscription: vi.fn(),
   findStripeCustomerId: vi.fn(),
   findSupportPayments: vi.fn(),
+  markStripeCustomerEmailRemoved: vi.fn(),
   saveStripeCustomerId: vi.fn(),
 }))
 
@@ -60,12 +64,22 @@ const fakeStripe = {
 const fakeWebhookStripe = { webhook: 'stripe' }
 const fakeUserService = { getSelfUserInfo: vi.fn() }
 const fakeFundingGoalService = { publishVisibleGoals: vi.fn() }
+/** The handlers of every service made, for messages published to the `user` channel. */
+const userMessageHandlers: Array<(message: unknown) => void> = []
+const fakeRedisSubscriber = {
+  subscribe: async (channel: string, handler: (message: unknown) => void) => {
+    if (channel === 'user') {
+      userMessageHandlers.push(handler)
+    }
+  },
+}
 
 function makeService() {
   return new SupportService(
     stripeClient as StripeClient,
     fakeUserService as unknown as UserService,
     fakeFundingGoalService as unknown as FundingGoalService,
+    fakeRedisSubscriber as unknown as RedisSubscriber,
   )
 }
 
@@ -1121,6 +1135,122 @@ describe('SupportService.cancelSubscriptionNow', () => {
 
     await expect(service.cancelSubscriptionNow('sub_1')).rejects.toThrow('socket hang up')
     expect(syncSubscription).not.toHaveBeenCalled()
+  })
+})
+
+describe('SupportService.syncCustomerEmail', () => {
+  beforeEach(() => {
+    asMockedFunction(findSelfById).mockResolvedValue({
+      id: USER_ID,
+      email: 'new@example.org',
+    } as any)
+    fakeStripe.customers.update.mockResolvedValue({ id: 'cus_existing' })
+  })
+
+  test("gives the Stripe customer the user's email when it changes", async () => {
+    makeService()
+    const handler = userMessageHandlers.at(-1)!
+
+    handler({ type: 'emailChanged', data: { userId: USER_ID, email: 'new@example.org' } })
+
+    await vi.waitFor(() => {
+      expect(fakeStripe.customers.update).toHaveBeenCalledExactlyOnceWith('cus_existing', {
+        email: 'new@example.org',
+      })
+    })
+    expect(findStripeCustomerId).toHaveBeenCalledWith(USER_ID)
+  })
+
+  test("ignores the user's other changes", async () => {
+    makeService()
+    const handler = userMessageHandlers.at(-1)!
+
+    handler({ type: 'displayNameChanged', data: { userId: USER_ID, name: 'Someone' } })
+    await new Promise(resolve => setTimeout(resolve, 1))
+
+    expect(findStripeCustomerId).not.toHaveBeenCalled()
+    expect(fakeStripe.customers.update).not.toHaveBeenCalled()
+  })
+
+  test('uses the email the user has now', async () => {
+    asMockedFunction(findSelfById).mockResolvedValue({
+      id: USER_ID,
+      email: 'newest@example.org',
+    } as any)
+
+    await makeService().syncCustomerEmail(USER_ID)
+
+    expect(fakeStripe.customers.update).toHaveBeenCalledExactlyOnceWith('cus_existing', {
+      email: 'newest@example.org',
+    })
+  })
+
+  test('logs a Stripe failure instead of failing', async () => {
+    fakeStripe.customers.update.mockRejectedValue(
+      new Stripe.errors.StripeConnectionError({ message: 'socket hang up' } as any),
+    )
+
+    await expect(makeService().syncCustomerEmail(USER_ID)).resolves.toBeUndefined()
+    expect(log.error).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ userId: USER_ID, customerId: 'cus_existing' }),
+      expect.any(String),
+    )
+  })
+
+  test('does nothing for a user without a Stripe customer', async () => {
+    asMockedFunction(findStripeCustomerId).mockResolvedValue(undefined)
+
+    await makeService().syncCustomerEmail(USER_ID)
+
+    expect(fakeStripe.customers.update).not.toHaveBeenCalled()
+  })
+
+  test('does nothing when Stripe is not configured', async () => {
+    stripeClient.config = undefined
+
+    await makeService().syncCustomerEmail(USER_ID)
+
+    expect(findStripeCustomerId).not.toHaveBeenCalled()
+    expect(fakeStripe.customers.update).not.toHaveBeenCalled()
+  })
+})
+
+describe('SupportService.removeCustomerEmail', () => {
+  test('removes the email in Stripe, then marks the customer', async () => {
+    let updatedBeforeMark = false
+    fakeStripe.customers.update.mockResolvedValue({ id: 'cus_1', email: null })
+    asMockedFunction(markStripeCustomerEmailRemoved).mockImplementation(async () => {
+      updatedBeforeMark = fakeStripe.customers.update.mock.calls.length === 1
+    })
+
+    await makeService().removeCustomerEmail('cus_1')
+
+    expect(fakeStripe.customers.update).toHaveBeenCalledExactlyOnceWith('cus_1', { email: '' })
+    expect(markStripeCustomerEmailRemoved).toHaveBeenCalledExactlyOnceWith('cus_1')
+    expect(updatedBeforeMark).toBe(true)
+  })
+
+  test('fails and leaves the customer unmarked when Stripe fails', async () => {
+    fakeStripe.customers.update.mockRejectedValue(
+      new Stripe.errors.StripeConnectionError({ message: 'socket hang up' } as any),
+    )
+
+    await expect(makeService().removeCustomerEmail('cus_1')).rejects.toThrow('socket hang up')
+    expect(markStripeCustomerEmailRemoved).not.toHaveBeenCalled()
+  })
+
+  test('marks a customer that no longer exists in Stripe', async () => {
+    fakeStripe.customers.update.mockRejectedValue(
+      new Stripe.errors.StripeInvalidRequestError({
+        message: 'No such customer',
+        type: 'invalid_request_error',
+        statusCode: 404,
+      } as any),
+    )
+
+    await makeService().removeCustomerEmail('cus_1')
+
+    expect(markStripeCustomerEmailRemoved).toHaveBeenCalledExactlyOnceWith('cus_1')
   })
 })
 

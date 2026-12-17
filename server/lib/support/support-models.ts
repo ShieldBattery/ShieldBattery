@@ -77,6 +77,47 @@ export async function saveStripeCustomerId(
 }
 
 /**
+ * Returns the Stripe customers of accounts deleted for good whose email hasn't been removed from
+ * them yet, oldest first.
+ */
+export async function findStripeCustomersWithEmailOfDeletedAccounts(
+  withClient?: DbClient,
+): Promise<string[]> {
+  const { client, done } = await db(withClient)
+  try {
+    const result = await client.query<{ stripe_customer_id: string }>(sql`
+      SELECT c.stripe_customer_id
+      FROM support_customers c
+      JOIN account_deletions ad ON ad.user_id = c.user_id
+      WHERE ad.finalized_at IS NOT NULL
+        AND c.email_removed_at IS NULL
+      ORDER BY c.created_at
+    `)
+    return result.rows.map(row => row.stripe_customer_id)
+  } finally {
+    done()
+  }
+}
+
+/** Records that Stripe no longer has an email for a customer. */
+export async function markStripeCustomerEmailRemoved(
+  stripeCustomerId: string,
+  withClient?: DbClient,
+): Promise<void> {
+  const { client, done } = await db(withClient)
+  try {
+    await client.query(sql`
+      UPDATE support_customers
+      SET email_removed_at = now()
+      WHERE stripe_customer_id = ${stripeCustomerId}
+        AND email_removed_at IS NULL
+    `)
+  } finally {
+    done()
+  }
+}
+
+/**
  * Records that a Stripe event is being processed. Returns false if it was processed before, in
  * which case it must be skipped. Run this in the same transaction as the event's effects, so an
  * event whose processing fails is not marked processed. A concurrent delivery of the same event

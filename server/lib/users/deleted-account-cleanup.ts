@@ -5,7 +5,10 @@ import ChatService from '../chat/chat-service'
 import { deleteInviteLinksOfDeletedAccounts } from '../chat/invite-link-models'
 import logger from '../logging/logger'
 import NotificationService from '../notifications/notification-service'
-import { findChargeableSupportSubscriptionsOfDeletedAccounts } from '../support/support-models'
+import {
+  findChargeableSupportSubscriptionsOfDeletedAccounts,
+  findStripeCustomersWithEmailOfDeletedAccounts,
+} from '../support/support-models'
 import { SupportService } from '../support/support-service'
 import WhisperService from '../whispers/whisper-service'
 import { clearSupporterUntilOfDeletedAccounts } from './user-model'
@@ -38,16 +41,19 @@ export interface DeletedAccountSweepCounts {
   supportSubscriptions: number
   /** How many deleted accounts had their Supporter badge cleared. */
   supporterBadges: number
+  /** How many Stripe customers of deleted accounts had their email removed. */
+  supportCustomerEmails: number
 }
 
 /**
  * Removes deleted accounts from the places other users see them: channels (and the invite links
  * into them), friends lists (and friend request notifications), whisper lists and the Supporter
  * badge on their profiles. Also cancels their monthly support subscriptions, since nobody can log in
- * to manage them anymore. Each step looks for every deleted account still present there, rather
- * than tracking which accounts were handled already, so a run that failed partway is finished by
- * the next one, and a step added later also covers accounts that were deleted before it existed. A
- * step that fails is logged and doesn't keep the others from running.
+ * to manage them anymore, and removes their owners' email from the Stripe customers they paid as.
+ * Each step looks for every deleted account still present there, rather than tracking which
+ * accounts were handled already, so a run that failed partway is finished by the next one, and a
+ * step added later also covers accounts that were deleted before it existed. A step that fails is
+ * logged and doesn't keep the others from running.
  */
 @singleton()
 export class DeletedAccountCleanup {
@@ -68,6 +74,7 @@ export class DeletedAccountCleanup {
       whisperSessions: 0,
       supportSubscriptions: 0,
       supporterBadges: 0,
+      supportCustomerEmails: 0,
     }
 
     try {
@@ -136,6 +143,14 @@ export class DeletedAccountCleanup {
       logger.error({ err }, 'failed to clear the Supporter badges of deleted accounts')
     }
 
+    try {
+      counts.supportCustomerEmails = await this.removeSupportCustomerEmails()
+      removalsTotalMetric.labels('support_customer_email').inc(counts.supportCustomerEmails)
+    } catch (err) {
+      failuresTotalMetric.labels('support_customer_emails').inc()
+      logger.error({ err }, 'failed to remove the emails of support customers of deleted accounts')
+    }
+
     return counts
   }
 
@@ -179,5 +194,32 @@ export class DeletedAccountCleanup {
       }
     }
     return canceled
+  }
+
+  /**
+   * Removes the email from the Stripe customers of deleted accounts, one at a time. The customers
+   * themselves are kept, so Stripe events for their later refunds and disputes still match a user.
+   * Returns how many had their email removed.
+   */
+  private async removeSupportCustomerEmails(): Promise<number> {
+    if (!this.supportService.enabled) {
+      return 0
+    }
+    const customerIds = await findStripeCustomersWithEmailOfDeletedAccounts()
+
+    let removed = 0
+    for (const customerId of customerIds) {
+      try {
+        await this.supportService.removeCustomerEmail(customerId)
+        removed++
+      } catch (err) {
+        failuresTotalMetric.labels('support_customer_emails').inc()
+        logger.error(
+          { err, customerId },
+          'failed to remove the email of the support customer of a deleted account',
+        )
+      }
+    }
+    return removed
   }
 }

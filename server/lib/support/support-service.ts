@@ -19,6 +19,7 @@ import { SbUserId } from '../../../common/users/sb-user-id'
 import transact from '../db/transaction'
 import { CodedError } from '../errors/coded-error'
 import log from '../logging/logger'
+import { RedisSubscriber } from '../redis/redis'
 import { findSelfById, findUserSupporterUntil } from '../users/user-model'
 import { UserService } from '../users/user-service'
 import { findFundingGoal } from './funding-goal-models'
@@ -31,6 +32,7 @@ import {
   findStripeCustomerId,
   findSupportPayments,
   LiveSupportSubscription,
+  markStripeCustomerEmailRemoved,
   saveStripeCustomerId,
   SupportPayment,
 } from './support-models'
@@ -123,7 +125,24 @@ export class SupportService {
     private stripeClient: StripeClient,
     private userService: UserService,
     private fundingGoalService: FundingGoalService,
-  ) {}
+    redisSubscriber: RedisSubscriber,
+  ) {
+    // Email changes are written by server-rs, which publishes them here once they're committed
+    redisSubscriber
+      .subscribe('user', message => {
+        if (message.type === 'emailChanged') {
+          this.syncCustomerEmail(message.data.userId).catch(err => {
+            log.error(
+              { err, userId: message.data.userId },
+              'failed to sync a support customer email',
+            )
+          })
+        }
+      })
+      .catch(err => {
+        log.error({ err }, 'failed to subscribe to Redis user messages')
+      })
+  }
 
   private requireConfig(): StripeSupportConfig {
     const config = this.stripeClient.config
@@ -322,6 +341,53 @@ export class SupportService {
       return
     }
     await this.applyCancelAtPeriodEnd(config, live, true)
+  }
+
+  /**
+   * Gives the user's Stripe customer, if they have one, the email the user has now. Stripe sends
+   * payment receipts to that address. Does nothing when Stripe isn't configured. A failure to
+   * update Stripe is logged rather than thrown: the user's email has already changed by then, and
+   * their next change syncs it again.
+   */
+  async syncCustomerEmail(userId: SbUserId): Promise<void> {
+    const config = this.stripeClient.config
+    if (!config) {
+      return
+    }
+    const customerId = await findStripeCustomerId(userId)
+    if (!customerId) {
+      return
+    }
+    // Read rather than taken from the change, so changes handled out of order still end on the
+    // latest email
+    const user = await findSelfById(userId)
+    if (!user) {
+      return
+    }
+
+    try {
+      await config.stripe.customers.update(customerId, { email: user.email })
+    } catch (err) {
+      log.error({ err, userId, customerId }, 'failed to update the email of a support customer')
+    }
+  }
+
+  /**
+   * Removes the email from a Stripe customer and records that it's gone. A customer that no longer
+   * exists in Stripe has no email left to remove, so it's recorded the same way.
+   */
+  async removeCustomerEmail(stripeCustomerId: string): Promise<void> {
+    const config = this.requireConfig()
+    try {
+      // An empty string unsets the field
+      await config.stripe.customers.update(stripeCustomerId, { email: '' })
+    } catch (err) {
+      if (!isStripeNotFound(err)) {
+        throw err
+      }
+      log.info({ err, stripeCustomerId }, 'support customer to remove the email from is gone')
+    }
+    await markStripeCustomerEmailRemoved(stripeCustomerId)
   }
 
   /** Starts collecting a new card for the user's monthly subscription. */
