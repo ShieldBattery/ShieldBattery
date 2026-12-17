@@ -1,7 +1,7 @@
 import { RouterContext } from '@koa/router'
 import { describe, expect, test, vi } from 'vitest'
 import { GameType } from '../../../common/games/game-type'
-import { BenchedUser, Lobby } from '../../../common/lobbies'
+import { BenchedUser, Lobby, MAX_MAP_QUEUE } from '../../../common/lobbies'
 import {
   InviteToLobbyErrorCode,
   LobbyJoinErrorCode,
@@ -13,7 +13,7 @@ import { NotificationType } from '../../../common/notifications'
 import { AllowedInviteSource } from '../../../common/settings/account-settings'
 import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
 import { findUserById } from '../users/user-model'
-import { convertLobbyServiceError, LobbyApi } from './lobby-api'
+import { convertLobbyServiceError, LobbyApi, mapQueueSchema } from './lobby-api'
 import { LobbyServiceError } from './lobby-service'
 
 /**
@@ -391,5 +391,21 @@ describe('lobbies/lobby-api/LobbyApi#joinLobby', () => {
       userId: SENDER_ID,
       data: { type: NotificationType.LobbyInvite, lobbyId: LOBBY_ID },
     })
+  })
+})
+
+describe('lobbies/lobby-api/mapQueueSchema', () => {
+  test('accepts an empty queue, repeated maps and a full queue', () => {
+    expect(mapQueueSchema.validate([]).error).toBeUndefined()
+    expect(mapQueueSchema.validate(['a', 'b', 'a']).error).toBeUndefined()
+    expect(mapQueueSchema.validate(Array(MAX_MAP_QUEUE).fill('a')).error).toBeUndefined()
+  })
+
+  test('rejects a queue longer than the maximum', () => {
+    expect(mapQueueSchema.validate(Array(MAX_MAP_QUEUE + 1).fill('a')).error).toBeDefined()
+  })
+
+  test('rejects entries that are not strings', () => {
+    expect(mapQueueSchema.validate([1]).error).toBeDefined()
   })
 })

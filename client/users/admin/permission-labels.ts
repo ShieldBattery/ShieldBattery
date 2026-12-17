@@ -12,7 +12,6 @@ export const PERMISSION_LABELS: Readonly<Record<PermissionName, string>> = {
   manageMatchmaking: 'Manage matchmaking config',
   manageMatchmakingTimes: 'Manage matchmaking times',
   manageMatchmakingSeasons: 'Manage matchmaking seasons',
-  massDeleteMaps: 'Mass delete maps',
   moderateChatChannels: 'Moderate chat channels',
   manageNews: 'Manage news',
   manageBugReports: 'Manage bug reports',
