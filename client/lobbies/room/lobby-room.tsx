@@ -1,14 +1,28 @@
-import { useState } from 'react'
+import * as React from 'react'
 import styled from 'styled-components'
+import {
+  BestOfHostResult,
+  BestOfSideIndex,
+  LobbyBestOfJson,
+} from '../../../common/lobbies/lobby-best-of'
+import {
+  GetRememberedBestOfDisplayNamesResponse,
+  GetRememberedBestOfOverlayResponse,
+} from '../../../common/lobbies/lobby-network'
 import { RaceChar } from '../../../common/races'
 import { SbUserId } from '../../../common/users/sb-user-id'
+import { RequestHandlingSpec } from '../../network/abortable-thunk'
 import { useAppSelector } from '../../redux-hooks'
+import { StartBestOfParams, UpdateBestOfParams } from '../action-creators'
 import { RoomChat } from './room-chat'
 import { RoomGameSetup } from './room-game-setup'
 import { RoomHeader } from './room-header'
 import { RoomMapBanner } from './room-map-banner'
-import { TeamArrangement } from './room-parts'
+import { useRoomPages } from './room-pages'
+import { TeamArrangement, useLobbyLifecycle } from './room-parts'
 import { RoomRail, SlotAction } from './room-rail'
+import { RoomSeriesResults } from './room-series-results'
+import { RoomSeriesSetup } from './room-series-setup'
 
 const RoomRoot = styled.div`
   width: 100%;
@@ -42,6 +56,29 @@ export interface LobbyRoomProps {
   onSlotAction: (action: SlotAction, slotId: string) => void
   onRetryMapDownload: () => void
   onArrangeTeams: (arrangement: TeamArrangement) => void
+  onStartBestOf: (request: StartBestOfParams, spec: RequestHandlingSpec<void>) => void
+  onUpdateBestOf: (request: UpdateBestOfParams, spec: RequestHandlingSpec<void>) => void
+  onEndBestOf: () => void
+  /** Loads the caster overlay the viewer's last best-of series was started or saved with. */
+  onLoadRememberedBestOfOverlay: (
+    spec: RequestHandlingSpec<GetRememberedBestOfOverlayResponse>,
+  ) => void
+  /** Loads the display names the viewer last gave the given people in a best-of series. */
+  onLoadRememberedBestOfDisplayNames: (
+    userIds: ReadonlyArray<SbUserId>,
+    spec: RequestHandlingSpec<GetRememberedBestOfDisplayNamesResponse>,
+  ) => void
+  onDiscardBestOfGame: (gameId: string) => void
+  /** Sets the result of a game of the running best-of series, answering with the series. */
+  onSetBestOfGameResult: (
+    gameId: string,
+    result: BestOfHostResult,
+    spec: RequestHandlingSpec<LobbyBestOfJson>,
+  ) => void
+  /** Adds a win for a side to the running best-of series, answering with the series. */
+  onAddBestOfResult: (winner: BestOfSideIndex, spec: RequestHandlingSpec<LobbyBestOfJson>) => void
+  /** Removes a hand-added result from the running best-of series, answering with it. */
+  onRemoveBestOfResult: (resultId: string, spec: RequestHandlingSpec<LobbyBestOfJson>) => void
   onWatchReplay: (gameId: string) => void
   onViewGameSummary: (gameId: string) => void
 }
@@ -50,8 +87,13 @@ export interface LobbyRoomProps {
  * The screen for a lobby you're in: a conversation with the game's setup worked into it, rather
  * than a setup form with a chat box attached. Chat holds the floor, the rail down the right side is
  * the seating layout itself, and a finished game lands in the conversation as a card the room can
- * pick its next one out of. The host's game setup takes over the whole room (it carries its own
- * title/back header) rather than opening as a dialog on top of it.
+ * pick its next one out of. The host's game setup and series setup, and the full results of a
+ * best-of series (which any member can open), each take over the whole room (they carry their own
+ * title/back header) rather than opening as a dialog on top of it. Each is a history entry of its
+ * own (see `useRoomPages`), so Back closes it.
+ *
+ * The host's pages only open while the viewer is the host and the lobby is gathering. One that is
+ * already open stays open if that changes, leaving it to the server to refuse what it sends.
  */
 export function LobbyRoom({
   viewerId,
@@ -67,62 +109,106 @@ export function LobbyRoom({
   onSlotAction,
   onRetryMapDownload,
   onArrangeTeams,
+  onStartBestOf,
+  onUpdateBestOf,
+  onEndBestOf,
+  onLoadRememberedBestOfOverlay,
+  onLoadRememberedBestOfDisplayNames,
+  onDiscardBestOfGame,
+  onSetBestOfGameResult,
+  onAddBestOfResult,
+  onRemoveBestOfResult,
   onWatchReplay,
   onViewGameSummary,
 }: LobbyRoomProps) {
   const runState = useAppSelector(s => s.lobby.runState)
   const series = useAppSelector(s => s.lobby.series)
-  const [isSetupOpen, setIsSetupOpen] = useState(false)
+  const isHost = useAppSelector(s => s.lobby.info.host.userId === viewerId)
+  const lifecycle = useLobbyLifecycle()
+  const { openPage, isReturningFromSeries, openRoomPage, closeRoomPage } = useRoomPages(
+    page => page.kind === 'seriesResults' || (isHost && lifecycle === 'gathering'),
+  )
 
   // A lobby that has finished a game and isn't in another one is between games, which is a
   // different room than one that has yet to play anything: it has a result to show and seats to
   // reuse rather than fill.
   const isRegrouping = series.length > 0 && !runState
 
-  return (
-    <RoomRoot>
-      {isSetupOpen ? (
-        <RoomGameSetup onClose={() => setIsSetupOpen(false)} />
-      ) : (
-        <>
-          <RoomHeader
+  let content: React.ReactNode
+  if (openPage?.kind === 'gameSetup') {
+    content = <RoomGameSetup onClose={() => closeRoomPage(openPage)} />
+  } else if (openPage?.kind === 'seriesResults') {
+    content = (
+      <RoomSeriesResults
+        bestOfId={openPage.bestOfId}
+        viewerId={viewerId}
+        onClose={() => closeRoomPage(openPage)}
+        onEditSeries={() => openRoomPage({ kind: 'series' })}
+        onWatchReplay={onWatchReplay}
+        onViewGameSummary={onViewGameSummary}
+      />
+    )
+  } else if (openPage?.kind === 'series') {
+    content = (
+      <RoomSeriesSetup
+        onClose={() => closeRoomPage(openPage)}
+        onStartBestOf={onStartBestOf}
+        onUpdateBestOf={onUpdateBestOf}
+        onEndBestOf={onEndBestOf}
+        onLoadRememberedOverlay={onLoadRememberedBestOfOverlay}
+        onLoadRememberedDisplayNames={onLoadRememberedBestOfDisplayNames}
+        onSetBestOfGameResult={onSetBestOfGameResult}
+        onAddBestOfResult={onAddBestOfResult}
+        onRemoveBestOfResult={onRemoveBestOfResult}
+      />
+    )
+  } else {
+    content = (
+      <>
+        <RoomHeader
+          viewerId={viewerId}
+          onOpenGameSetup={() => openRoomPage({ kind: 'gameSetup' })}
+          onLeaveLobby={onLeaveLobby}
+        />
+        <RoomBody>
+          <RoomChat
             viewerId={viewerId}
-            onOpenGameSetup={() => setIsSetupOpen(true)}
-            onLeaveLobby={onLeaveLobby}
+            isRegrouping={isRegrouping}
+            header={
+              <RoomMapBanner
+                viewerId={viewerId}
+                onArrangeTeams={onArrangeTeams}
+                onOpenSeriesSetup={() => openRoomPage({ kind: 'series' })}
+                onOpenSeriesResults={bestOfId => openRoomPage({ kind: 'seriesResults', bestOfId })}
+                focusSeriesTool={isReturningFromSeries}
+                onEndBestOf={onEndBestOf}
+                onDiscardBestOfGame={onDiscardBestOfGame}
+                onWatchReplay={onWatchReplay}
+                onViewGameSummary={onViewGameSummary}
+              />
+            }
+            aside={
+              <RoomRail
+                viewerId={viewerId}
+                onSetRace={onSetRace}
+                onSitInSlot={onSitInSlot}
+                onMoveSlot={onMoveSlot}
+                onToggleReady={onToggleReady}
+                onStartGame={onStartGame}
+                onForceStart={onForceStart}
+                onCancelCountdown={onCancelCountdown}
+                onSlotAction={onSlotAction}
+                onRetryMapDownload={onRetryMapDownload}
+              />
+            }
+            onSendChatMessage={onSendChatMessage}
+            onWatchReplay={onWatchReplay}
+            onViewGameSummary={onViewGameSummary}
           />
-          <RoomBody>
-            <RoomChat
-              viewerId={viewerId}
-              isRegrouping={isRegrouping}
-              header={
-                <RoomMapBanner
-                  viewerId={viewerId}
-                  onArrangeTeams={onArrangeTeams}
-                  onWatchReplay={onWatchReplay}
-                  onViewGameSummary={onViewGameSummary}
-                />
-              }
-              aside={
-                <RoomRail
-                  viewerId={viewerId}
-                  onSetRace={onSetRace}
-                  onSitInSlot={onSitInSlot}
-                  onMoveSlot={onMoveSlot}
-                  onToggleReady={onToggleReady}
-                  onStartGame={onStartGame}
-                  onForceStart={onForceStart}
-                  onCancelCountdown={onCancelCountdown}
-                  onSlotAction={onSlotAction}
-                  onRetryMapDownload={onRetryMapDownload}
-                />
-              }
-              onSendChatMessage={onSendChatMessage}
-              onWatchReplay={onWatchReplay}
-              onViewGameSummary={onViewGameSummary}
-            />
-          </RoomBody>
-        </>
-      )}
-    </RoomRoot>
-  )
+        </RoomBody>
+      </>
+    )
+  }
+
+  return <RoomRoot>{content}</RoomRoot>
 }

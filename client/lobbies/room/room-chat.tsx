@@ -5,6 +5,11 @@ import styled, { css } from 'styled-components'
 import { assertUnreachable } from '../../../common/assert-unreachable'
 import { getGameDurationString } from '../../../common/games/games'
 import {
+  getBestOfSideName,
+  isBestOfAddedResult,
+  LobbyBestOfLaunchedGameJson,
+} from '../../../common/lobbies/lobby-best-of'
+import {
   changesGameSettings,
   LobbyChangedSetting,
   LobbySeriesPlayerJson,
@@ -15,6 +20,7 @@ import { useSelfUser } from '../../auth/auth-utils'
 import { ConnectedAvatar } from '../../avatars/avatar'
 import { openDialog } from '../../dialogs/action-creators'
 import { DialogType } from '../../dialogs/dialog-type'
+import { PlayerResultMarker } from '../../games/result-chip'
 import { TransInterpolation } from '../../i18n/i18next'
 import { MaterialIcon } from '../../icons/material/material-icon'
 import { ReduxMapThumbnail } from '../../maps/map-thumbnail'
@@ -23,7 +29,6 @@ import { buttonReset } from '../../material/button-reset'
 import { Tooltip } from '../../material/tooltip'
 import { Chat } from '../../messaging/chat'
 import { LobbyCommandContext } from '../../messaging/commands/command-context'
-import { useMentionFilterClick } from '../../messaging/mention-hooks'
 import { SystemImportant, SystemMessage } from '../../messaging/message-layout'
 import { MessageComponentProps } from '../../messaging/message-list'
 import { SbMessage } from '../../messaging/message-records'
@@ -35,16 +40,10 @@ import { areUserEntriesEqual, useUserEntriesSelector } from '../../users/user-en
 import { LobbyUserMenu } from '../lobby-menu-items'
 import { JoinLobbyMessage, LobbyMessageType } from '../lobby-message-records'
 import { RaceIcon } from '../race-icon'
+import { BestOfCorrectedLine, BestOfEndedLine, BestOfStartedLine } from './best-of-chat-lines'
+import { useBestOfSideLabel } from './best-of-parts'
+import { Username } from './chat-usernames'
 import { getReadyEligibleUsers, lobbyTeamLabel, SectionLabel } from './room-parts'
-
-function Username({ userId }: { userId: SbUserId }) {
-  const filterClick = useMentionFilterClick()
-  return (
-    <SystemImportant>
-      <ConnectedUsername userId={userId} filterClick={filterClick} UserMenu={LobbyUserMenu} />
-    </SystemImportant>
-  )
-}
 
 /**
  * Cards stay inline with the timestamp but must not inherit the message container's hanging
@@ -220,21 +219,16 @@ const TeamHeading = styled(SectionLabel)`
   display: flex;
   align-items: center;
   gap: 6px;
-
-  & > span:first-child {
-    ${singleLine};
-    min-width: 0;
-  }
 `
 
-const TeamHeadingTrophyIcon = styled(MaterialIcon)`
-  flex-shrink: 0;
-  color: var(--theme-amber);
+const TeamHeadingText = styled.span`
+  ${singleLine};
+  min-width: 0;
 `
 
-const PlayerRowTrophyIcon = styled(MaterialIcon)`
-  flex-shrink: 0;
-  color: var(--theme-amber);
+/** A result chip spaced by the gap of the row it sits in, rather than its own margin. */
+const SummaryResultMarker = styled(PlayerResultMarker)`
+  margin-right: 0;
 `
 
 const PlayersGrid = styled.div`
@@ -527,7 +521,7 @@ const GameSummaryContext = React.createContext<GameSummaryActions>({
 /**
  * One player of a finished game's roster: a lobby member, or one of the computers they played.
  * `isWinner` marks the player who won a game played as a single side, where there is no team to
- * carry the trophy instead.
+ * carry the win chip instead.
  */
 function ResultPlayerRow({
   player,
@@ -554,17 +548,20 @@ function ResultPlayerRow({
       <PlayerName>
         <ConnectedUsername userId={player.userId} UserMenu={LobbyUserMenu} />
       </PlayerName>
-      {isWinner ? <PlayerRowTrophyIcon icon='trophy' size={14} /> : null}
+      {isWinner ? <SummaryResultMarker result='win' /> : null}
     </PlayerRow>
   )
 }
+
+/** No members, shared so a side-less lookup reads the same on every render. */
+const NO_SIDE_MEMBERS: ReadonlyArray<SbUserId> = Object.freeze([])
 
 /**
  * The result of a finished game, dropped into the conversation it happened in the middle of. The
  * newest one opens itself while the lobby is between games, since that's when its contents are what
  * the room is actually doing; anything the reader opens or closes by hand stays that way.
  */
-function GameSummaryCard({ gameId }: { gameId: string }) {
+export function GameSummaryCard({ gameId }: { gameId: string }) {
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
   const { isRegrouping, onWatchReplay, onViewGameSummary } = React.useContext(GameSummaryContext)
@@ -588,6 +585,22 @@ function GameSummaryCard({ gameId }: { gameId: string }) {
     }
   }, [dispatch, winnerUserId])
 
+  // The series the game was played in, if any, which names a game's winner by the side that won it.
+  const bestOf = useAppSelector(s =>
+    s.lobby.bestOfs.find(candidate =>
+      candidate.games.some(entry => !isBestOfAddedResult(entry) && entry.gameId === gameId),
+    ),
+  )
+  const bestOfGame = bestOf?.games.find(
+    (entry): entry is LobbyBestOfLaunchedGameJson =>
+      !isBestOfAddedResult(entry) && entry.gameId === gameId,
+  )
+  const winningSide = bestOf && bestOfGame?.status === 'won' ? bestOfGame.winner : undefined
+  const winningSideLabel = useBestOfSideLabel(
+    winningSide !== undefined ? bestOf!.sides[winningSide] : NO_SIDE_MEMBERS,
+    winningSide !== undefined ? getBestOfSideName(bestOf!, winningSide) : undefined,
+  )
+
   const [override, setOverride] = React.useState<boolean | null>(null)
   const expanded = override ?? (isLatest && isRegrouping)
 
@@ -605,6 +618,12 @@ function GameSummaryCard({ gameId }: { gameId: string }) {
     headline = t('lobbies.room.series.headlineWaiting', 'Game {{number}}, waiting for results', {
       number: gameNumber,
     })
+  } else if (winningSide !== undefined) {
+    headline = t(
+      'lobbies.room.series.headlineTeamWon',
+      'Game {{number}}: {{team}} won ({{duration}})',
+      { number: gameNumber, team: winningSideLabel, duration },
+    )
   } else if (winner?.kind === 'team') {
     headline = t(
       'lobbies.room.series.headlineTeamWon',
@@ -657,10 +676,14 @@ function GameSummaryCard({ gameId }: { gameId: string }) {
                     */}
                     {game.teams.length > 1 ? (
                       <TeamHeading>
-                        <span title={lobbyTeamLabel(team, t)}>{lobbyTeamLabel(team, t)}</span>
-                        {winner?.kind === 'team' && winner.teamId === team.teamId ? (
-                          <TeamHeadingTrophyIcon icon='trophy' size={14} />
+                        {winner?.kind === 'team' ? (
+                          <SummaryResultMarker
+                            result={winner.teamId === team.teamId ? 'win' : 'loss'}
+                          />
                         ) : null}
+                        <TeamHeadingText title={lobbyTeamLabel(team, t)}>
+                          {lobbyTeamLabel(team, t)}
+                        </TeamHeadingText>
                       </TeamHeading>
                     ) : null}
                     <PlayersGrid>
@@ -797,6 +820,39 @@ function RoomChatMessage({ message }: MessageComponentProps) {
             defaultValue_one: 'The teams have been shuffled {{count}} time',
             count: msg.shuffleCount,
           })}
+        </SystemMessage>
+      )
+    case LobbyMessageType.LobbyBestOfStarted:
+      return (
+        <SystemMessage time={msg.time}>
+          <BestOfStartedLine
+            bestOfId={msg.bestOfId}
+            title={msg.title}
+            length={msg.length}
+            playAll={msg.playAll}
+            sides={msg.sides}
+          />
+        </SystemMessage>
+      )
+    case LobbyMessageType.LobbyBestOfEnded:
+      return (
+        <SystemMessage time={msg.time}>
+          <BestOfEndedLine
+            bestOfId={msg.bestOfId}
+            sides={msg.sides}
+            score={msg.score}
+            outcome={msg.outcome}
+          />
+        </SystemMessage>
+      )
+    case LobbyMessageType.LobbyBestOfCorrected:
+      return (
+        <SystemMessage time={msg.time}>
+          <BestOfCorrectedLine
+            bestOfId={msg.bestOfId}
+            sides={msg.sides}
+            correction={msg.correction}
+          />
         </SystemMessage>
       )
     case LobbyMessageType.LobbyBenchJoin:

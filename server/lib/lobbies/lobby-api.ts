@@ -1,6 +1,7 @@
 import { RouterContext } from '@koa/router'
 import httpErrors from 'http-errors'
 import Joi from 'joi'
+import { ExtendableContext, Next } from 'koa'
 import { assertUnreachable } from '../../../common/assert-unreachable'
 import { isValidLobbyName } from '../../../common/constants'
 import { ALL_GAME_TYPES } from '../../../common/games/game-type'
@@ -11,26 +12,44 @@ import {
   MAX_MAP_QUEUE,
 } from '../../../common/lobbies'
 import {
+  BEST_OF_DISPLAY_NAME_MAX_LENGTH,
+  BEST_OF_LOGO_MAX_SIZE_BYTES,
+  BEST_OF_MAX_LENGTH,
+  BEST_OF_MAX_SIDE_SIZE,
+  BEST_OF_OVERLAY_LINE_MAX_LENGTH,
+  BEST_OF_SIDE_NAME_MAX_LENGTH,
+  BEST_OF_TITLE_MAX_LENGTH,
+  BestOfDisplayNameChange,
+  BestOfHostResult,
+} from '../../../common/lobbies/lobby-best-of'
+import {
+  AddLobbyBestOfResultRequest,
   ALL_LOBBY_MAP_STATUSES,
   CreateLobbyRequest,
   CreateLobbyResponse,
+  EndLobbyBestOfRequest,
   GetLobbyMapUrlRequest,
   GetLobbyMapUrlResponse,
   GetLobbyStateResponse,
   InviteToLobbyErrorCode,
   InviteToLobbyRequest,
   JoinLobbyRequest,
+  LobbyBestOfCorrectionResponse,
   LobbyClientRequest,
   LobbyJoinErrorCode,
   LobbyServiceErrorCode,
   LobbySlotRequest,
   MoveSlotRequest,
+  RemoveLobbyBestOfResultRequest,
   SendLobbyChatRequest,
   SendLobbyOutcomeRequest,
+  SetLobbyBestOfGameResultRequest,
   SetLobbyMapStatusRequest,
   SetLobbyRaceRequest,
   SetLobbyReadyRequest,
+  StartLobbyBestOfRequest,
   StartLobbyCountdownRequest,
+  UpdateLobbyBestOfRequest,
   UpdateLobbySettingsRequest,
 } from '../../../common/lobbies/lobby-network'
 import { SbLobbyId } from '../../../common/lobbies/sb-lobby-id'
@@ -40,6 +59,7 @@ import { ALL_RACE_CHARS } from '../../../common/races'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import { makeErrorConverterMiddleware } from '../errors/coded-error'
 import { asHttpError, HttpErrorWithPayload } from '../errors/error-with-payload'
+import { handleMultipartFiles } from '../files/handle-multipart-files'
 import { httpApi, httpBeforeAll } from '../http/http-api'
 import { httpBefore, httpGet, httpPost } from '../http/route-decorators'
 import logger from '../logging/logger'
@@ -48,15 +68,21 @@ import NotificationService from '../notifications/notification-service'
 import ensureLoggedIn from '../session/ensure-logged-in'
 import { AccountSettingsService } from '../settings/account-settings-service'
 import createThrottle from '../throttle/create-throttle'
-import throttleMiddleware, { throttleByUser } from '../throttle/middleware'
+import throttleMiddleware, { throttleByUser, throttleMiddlewareFunc } from '../throttle/middleware'
 import { findUserById } from '../users/user-model'
 import { UserRelationshipService } from '../users/user-relationship-service'
 import { validateRequest } from '../validation/joi-validator'
+import { json } from '../validation/json-validator'
 import {
   ClientSocketsGroup,
   ClientSocketsManager,
   UserSocketsGroup,
 } from '../websockets/socket-groups'
+import {
+  BestOfLogoChange,
+  LobbyBestOfOverlayService,
+  UploadedBestOfLogo,
+} from './lobby-best-of-overlay-service'
 import { LobbyService, LobbyServiceError } from './lobby-service'
 
 // Creating, joining, and leaving are one-off transitions in and out of a lobby, so a
@@ -93,6 +119,14 @@ const lobbyInviteThrottle = createThrottle('lobbies/invite', {
   window: 60000,
 })
 
+// Starting or saving a best-of series with a logo attached costs an image safety check and a stored
+// file, so those requests get an image upload's tighter cap.
+const bestOfLogoThrottle = createThrottle('lobbies/best-of-logo', {
+  rate: 3,
+  burst: 12,
+  window: 60000,
+})
+
 // Koa mounts every API sharing a base path onto the same prefix, and a router's `use` middleware
 // runs for every request under that prefix -- including ones only a *sibling* class has a route
 // for. `/lobbies` is also served by the deliberately unauthenticated `LobbySummaryApi`, so the login
@@ -100,6 +134,43 @@ const lobbyInviteThrottle = createThrottle('lobbies/invite', {
 // too.
 const authed = [ensureLoggedIn, throttleMiddleware(lobbyThrottle, throttleByUser)]
 const authedAction = [ensureLoggedIn, throttleMiddleware(lobbyActionThrottle, throttleByUser)]
+
+/** Throttles a best-of start or save by whether it has a logo file attached. */
+async function throttleBestOfChange(ctx: ExtendableContext, next: Next) {
+  const throttle = ctx.request.files?.logo ? bestOfLogoThrottle : lobbyActionThrottle
+  await throttleMiddlewareFunc(throttle, throttleByUser, ctx, next)
+}
+
+/**
+ * The middleware of a best-of start or save: the login check before the upload is read, the
+ * upload with the logo's own size limit, and then the throttle that depends on it.
+ */
+const bestOfChange = [
+  ensureLoggedIn,
+  handleMultipartFiles(BEST_OF_LOGO_MAX_SIZE_BYTES),
+  throttleBestOfChange,
+]
+
+/**
+ * Returns how a best-of start or save treats the logo: the `logo` file field, when one was
+ * uploaded, replaces it, and `deleteLogo` removes it.
+ */
+function getBestOfLogoChange(
+  ctx: RouterContext,
+  deleteLogo: boolean | undefined,
+): BestOfLogoChange {
+  const file = ctx.request.files?.logo
+  if (Array.isArray(file)) {
+    throw new httpErrors.BadRequest('only one logo file can be uploaded')
+  }
+  if (file && deleteLogo) {
+    throw new httpErrors.BadRequest("a logo can't be uploaded and removed at once")
+  }
+  if (file) {
+    return { kind: 'replace', file: file as UploadedBestOfLogo }
+  }
+  return deleteLogo ? { kind: 'remove' } : { kind: 'keep' }
+}
 
 /** Validates a route's `:lobbyId` as a well-formed lobby id. */
 const lobbyIdParams = Joi.object<{ lobbyId: SbLobbyId }>({
@@ -190,6 +261,134 @@ const moveSlotBody = Joi.object<MoveSlotRequest>({
 })
 
 /**
+ * Text typed for a best-of series whose limit is `maxLength` characters, trimmed. Empty is accepted
+ * and means none. The limit counts code points, of which a JavaScript string can hold two units
+ * each, so only twice the limit is refused here; the service has the final say on what the text
+ * can be.
+ */
+function bestOfTextSchema(maxLength: number) {
+  return Joi.string()
+    .allow('')
+    .trim()
+    .max(maxLength * 2)
+}
+
+/** A best-of series title. */
+const bestOfTitleSchema = bestOfTextSchema(BEST_OF_TITLE_MAX_LENGTH)
+
+/** One side of a best-of series: the user ids of the people playing for it. */
+const bestOfSideSchema = Joi.array()
+  .items(Joi.number().integer().min(1))
+  .min(1)
+  .max(BEST_OF_MAX_SIDE_SIZE)
+  .required()
+
+/**
+ * A best-of series' two sides, in order. Who may be on them (members of the lobby, nobody on both)
+ * is the service's to check.
+ */
+const bestOfSidesSchema = Joi.array().ordered(bestOfSideSchema, bestOfSideSchema).length(2)
+
+/** A side name or display name, where `null` means no name just as empty does. */
+function bestOfNameSchema(maxLength: number) {
+  return bestOfTextSchema(maxLength).allow(null)
+}
+
+/** The names of a best-of series' two sides, in side order. */
+const bestOfSideNamesSchema = Joi.array()
+  .ordered(
+    bestOfNameSchema(BEST_OF_SIDE_NAME_MAX_LENGTH).required(),
+    bestOfNameSchema(BEST_OF_SIDE_NAME_MAX_LENGTH).required(),
+  )
+  .length(2)
+
+/**
+ * Display names set or cleared for people on a best-of series' sides. Whether each person is on a
+ * side is the service's to check.
+ */
+const bestOfDisplayNamesSchema = Joi.array()
+  .items(
+    Joi.object<BestOfDisplayNameChange>({
+      userId: Joi.number().integer().min(1).required(),
+      name: bestOfNameSchema(BEST_OF_DISPLAY_NAME_MAX_LENGTH).required(),
+    }),
+  )
+  .max(BEST_OF_MAX_SIDE_SIZE * 2)
+
+/** A text line of a best-of series' caster overlay. */
+const bestOfOverlayLineSchema = bestOfTextSchema(BEST_OF_OVERLAY_LINE_MAX_LENGTH)
+
+/** A best-of series' length, odd or even, or `null` for no set length. */
+const bestOfLengthSchema = Joi.number().integer().min(1).max(BEST_OF_MAX_LENGTH).allow(null)
+
+/** Which of a best-of series' two sides something is for. */
+const bestOfSideIndexSchema = Joi.number().valid(0, 1)
+
+/** The multipart body of a best-of start: the request as JSON in its `series` field. */
+const startBestOfBody = Joi.object<{ series: StartLobbyBestOfRequest }>({
+  series: json
+    .object({
+      clientId: clientIdSchema,
+      length: bestOfLengthSchema.required(),
+      playAll: Joi.boolean(),
+      title: bestOfTitleSchema,
+      sides: bestOfSidesSchema.required(),
+      sideNames: bestOfSideNamesSchema,
+      displayNames: bestOfDisplayNamesSchema,
+      line1: bestOfOverlayLineSchema,
+      line2: bestOfOverlayLineSchema,
+      deleteLogo: Joi.boolean(),
+    })
+    .required(),
+})
+
+/**
+ * The multipart body of a change to the running best-of series: the request as JSON in its
+ * `changes` field. Whether it changes anything also depends on whether a logo file came with it.
+ */
+const updateBestOfBody = Joi.object<{ changes: UpdateLobbyBestOfRequest }>({
+  changes: json
+    .object({
+      clientId: clientIdSchema,
+      length: bestOfLengthSchema,
+      playAll: Joi.boolean(),
+      title: bestOfTitleSchema.allow(null),
+      sides: bestOfSidesSchema,
+      sideNames: bestOfSideNamesSchema,
+      displayNames: bestOfDisplayNamesSchema,
+      line1: bestOfOverlayLineSchema.allow(null),
+      line2: bestOfOverlayLineSchema.allow(null),
+      deleteLogo: Joi.boolean(),
+    })
+    .required(),
+})
+
+/** A result the host gives a game of a best-of series. */
+const bestOfHostResultSchema = Joi.alternatives<BestOfHostResult>().try(
+  Joi.object({
+    status: Joi.string().valid('won').required(),
+    winner: bestOfSideIndexSchema.required(),
+  }),
+  Joi.object({ status: Joi.string().valid('notCounted').required() }),
+)
+
+const setBestOfGameResultBody = Joi.object<SetLobbyBestOfGameResultRequest>({
+  clientId: clientIdSchema,
+  gameId: Joi.string().required(),
+  result: bestOfHostResultSchema.required(),
+})
+
+const addBestOfResultBody = Joi.object<AddLobbyBestOfResultRequest>({
+  clientId: clientIdSchema,
+  winner: bestOfSideIndexSchema.required(),
+})
+
+const removeBestOfResultBody = Joi.object<RemoveLobbyBestOfResultRequest>({
+  clientId: clientIdSchema,
+  resultId: Joi.string().required(),
+})
+
+/**
  * Translates a failure from `LobbyService` into an HTTP error, passing anything that isn't a service
  * error through untouched.
  *
@@ -206,7 +405,12 @@ export function convertLobbyServiceError(err: unknown): void {
   }
 
   switch (err.code) {
+    case LobbyServiceErrorCode.BestOfLogoInappropriate:
+    case LobbyServiceErrorCode.BestOfLogoInvalidFormat:
+    case LobbyServiceErrorCode.BestOfLogoTooLarge:
+    case LobbyServiceErrorCode.BestOfLogoUnsupportedSvg:
     case LobbyServiceErrorCode.ComputerInObserverSlot:
+    case LobbyServiceErrorCode.InvalidBestOf:
     case LobbyServiceErrorCode.InvalidGameSubType:
     case LobbyServiceErrorCode.InvalidGameType:
     case LobbyServiceErrorCode.InvalidMap:
@@ -231,10 +435,15 @@ export function convertLobbyServiceError(err: unknown): void {
     case LobbyServiceErrorCode.AlreadyInActivity:
     case LobbyServiceErrorCode.AlreadyInSlot:
     case LobbyServiceErrorCode.AlreadyStarted:
+    case LobbyServiceErrorCode.BestOfAlreadyRunning:
+    case LobbyServiceErrorCode.BestOfGamePending:
+    case LobbyServiceErrorCode.BestOfResultNotFound:
+    case LobbyServiceErrorCode.BestOfRosterMismatch:
     case LobbyServiceErrorCode.CountingDown:
     case LobbyServiceErrorCode.GameInProgress:
     case LobbyServiceErrorCode.InvalidTeamLayout:
     case LobbyServiceErrorCode.MapNotDownloaded:
+    case LobbyServiceErrorCode.NoBestOfRunning:
     case LobbyServiceErrorCode.NotCountingDown:
     case LobbyServiceErrorCode.NotEveryoneReady:
     case LobbyServiceErrorCode.TargetNoActiveClient:
@@ -279,6 +488,7 @@ export class LobbyApi {
     private notificationService: NotificationService,
     private userRelationshipService: UserRelationshipService,
     private accountSettingsService: AccountSettingsService,
+    private bestOfOverlayService: LobbyBestOfOverlayService,
   ) {}
 
   @httpPost('/')
@@ -740,6 +950,143 @@ export class LobbyApi {
     const client = this.getClientSockets(ctx.session!.user.id, body.clientId)
 
     this.lobbyService.shuffleSlots({ client, lobbyId: params.lobbyId })
+  }
+
+  @httpPost('/:lobbyId/start-best-of')
+  @httpBefore(...bestOfChange)
+  async startBestOf(ctx: RouterContext): Promise<void> {
+    const {
+      params,
+      body: { series },
+    } = validateRequest(ctx, {
+      params: lobbyIdParams,
+      body: startBestOfBody,
+    })
+    const logoChange = getBestOfLogoChange(ctx, series.deleteLogo)
+    const client = this.getClientSockets(ctx.session!.user.id, series.clientId)
+
+    await this.bestOfOverlayService.startBestOf(
+      {
+        client,
+        lobbyId: params.lobbyId,
+        length: series.length,
+        playAll: series.playAll,
+        title: series.title,
+        sides: series.sides,
+        sideNames: series.sideNames,
+        displayNames: series.displayNames,
+        line1: series.line1,
+        line2: series.line2,
+      },
+      logoChange,
+    )
+  }
+
+  @httpPost('/:lobbyId/update-best-of')
+  @httpBefore(...bestOfChange)
+  async updateBestOf(ctx: RouterContext): Promise<void> {
+    const {
+      params,
+      body: { changes },
+    } = validateRequest(ctx, {
+      params: lobbyIdParams,
+      body: updateBestOfBody,
+    })
+    const logoChange = getBestOfLogoChange(ctx, changes.deleteLogo)
+    if (
+      changes.length === undefined &&
+      changes.playAll === undefined &&
+      changes.title === undefined &&
+      changes.sides === undefined &&
+      changes.sideNames === undefined &&
+      changes.displayNames === undefined &&
+      changes.line1 === undefined &&
+      changes.line2 === undefined &&
+      logoChange.kind === 'keep'
+    ) {
+      throw new httpErrors.BadRequest('nothing to change')
+    }
+    const client = this.getClientSockets(ctx.session!.user.id, changes.clientId)
+
+    await this.bestOfOverlayService.updateBestOf(
+      {
+        client,
+        lobbyId: params.lobbyId,
+        length: changes.length,
+        playAll: changes.playAll,
+        title: changes.title,
+        sides: changes.sides,
+        sideNames: changes.sideNames,
+        displayNames: changes.displayNames,
+        line1: changes.line1,
+        line2: changes.line2,
+      },
+      logoChange,
+    )
+  }
+
+  @httpPost('/:lobbyId/end-best-of')
+  @httpBefore(...authedAction)
+  async endBestOf(ctx: RouterContext): Promise<void> {
+    const { params, body } = validateRequest(ctx, {
+      params: lobbyIdParams,
+      body: Joi.object<EndLobbyBestOfRequest>({ clientId: clientIdSchema }),
+    })
+    const client = this.getClientSockets(ctx.session!.user.id, body.clientId)
+
+    this.lobbyService.endBestOf({ client, lobbyId: params.lobbyId })
+  }
+
+  @httpPost('/:lobbyId/set-best-of-game-result')
+  @httpBefore(...authedAction)
+  async setBestOfGameResult(ctx: RouterContext): Promise<LobbyBestOfCorrectionResponse> {
+    const { params, body } = validateRequest(ctx, {
+      params: lobbyIdParams,
+      body: setBestOfGameResultBody,
+    })
+    const client = this.getClientSockets(ctx.session!.user.id, body.clientId)
+
+    const bestOf = this.lobbyService.setBestOfGameResult({
+      client,
+      lobbyId: params.lobbyId,
+      gameId: body.gameId,
+      result: body.result,
+    })
+    return { bestOf }
+  }
+
+  @httpPost('/:lobbyId/add-best-of-result')
+  @httpBefore(...authedAction)
+  async addBestOfResult(ctx: RouterContext): Promise<LobbyBestOfCorrectionResponse> {
+    const { params, body } = validateRequest(ctx, {
+      params: lobbyIdParams,
+      body: addBestOfResultBody,
+    })
+    const client = this.getClientSockets(ctx.session!.user.id, body.clientId)
+
+    const bestOf = this.lobbyService.addBestOfResult({
+      client,
+      lobbyId: params.lobbyId,
+      winner: body.winner,
+    })
+    return { bestOf }
+  }
+
+  @httpPost('/:lobbyId/remove-best-of-result')
+  @httpBefore(...authedAction)
+  async removeBestOfResult(ctx: RouterContext): Promise<LobbyBestOfCorrectionResponse> {
+    const { params, body } = validateRequest(ctx, {
+      params: lobbyIdParams,
+      body: removeBestOfResultBody,
+    })
+    const client = this.getClientSockets(ctx.session!.user.id, body.clientId)
+
+    const bestOf = this.lobbyService.removeBestOfResult({
+      client,
+      lobbyId: params.lobbyId,
+      resultId: body.resultId,
+    })
+    return { bestOf }
   }
 
   @httpPost('/:lobbyId/start-countdown')

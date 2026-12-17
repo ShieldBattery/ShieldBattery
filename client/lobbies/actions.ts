@@ -3,6 +3,10 @@ import {
   LobbyBanEvent,
   LobbyBenchAddEvent,
   LobbyBenchRemoveEvent,
+  LobbyBestOfCorrectedEvent,
+  LobbyBestOfEndedEvent,
+  LobbyBestOfStartedEvent,
+  LobbyBestOfUpdatedEvent,
   LobbyChatEvent,
   LobbyCountdownJson,
   LobbyInitEvent,
@@ -65,6 +69,10 @@ export type LobbyActions =
   | LobbyUpdateSlotChange
   | LobbyUpdateSlotCreate
   | LobbyUpdateTeamsShuffled
+  | LobbyUpdateBestOfStarted
+  | LobbyUpdateBestOfUpdated
+  | LobbyUpdateBestOfCorrected
+  | LobbyUpdateBestOfEnded
   | LobbyUpdateBenchAdd
   | LobbyUpdateBenchRemove
   | GetLobbyPreferencesBegin
@@ -209,6 +217,36 @@ export interface LobbyUpdateMemberGameEnded {
 export interface LobbyUpdateTeamsShuffled {
   type: '@lobbies/updateTeamsShuffled'
   payload: LobbyTeamsShuffledEvent
+}
+
+/** The host of a lobby we're in started a best-of series. */
+export interface LobbyUpdateBestOfStarted {
+  type: '@lobbies/updateBestOfStarted'
+  payload: LobbyBestOfStartedEvent
+}
+
+/**
+ * The running best-of series of a lobby we're in changed without starting, ending or being
+ * corrected.
+ */
+export interface LobbyUpdateBestOfUpdated {
+  type: '@lobbies/updateBestOfUpdated'
+  payload: LobbyBestOfUpdatedEvent
+}
+
+/** The host of a lobby we're in corrected the results or format of its running best-of series. */
+export interface LobbyUpdateBestOfCorrected {
+  type: '@lobbies/updateBestOfCorrected'
+  payload: LobbyBestOfCorrectedEvent
+}
+
+/**
+ * The running best-of series of a lobby we're in ended: won by one side, drawn, or ended early by
+ * the host.
+ */
+export interface LobbyUpdateBestOfEnded {
+  type: '@lobbies/updateBestOfEnded'
+  payload: LobbyBestOfEndedEvent
 }
 
 /**

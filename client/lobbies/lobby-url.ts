@@ -24,12 +24,15 @@ export function isAtLobbyRoute(id: SbLobbyId): boolean {
  * slug segment doesn't match the lobby's name (e.g. a stale or hand-edited link). Both the lobby
  * view and the logged-out landing page must agree with `lobbySlug` here, or a wrong-slug URL
  * could redirect in a loop.
+ *
+ * The entry keeps its `history.state`, so a lobby renamed while one of its room pages is open (see
+ * `useRoomPages`) keeps that page open on its entry.
  */
 export function useCorrectLobbySlug(lobbyId: SbLobbyId, lobbyName: string | undefined): void {
   const [match, routeParams] = useRoute('/lobbies/:lobbyId/:slugStr?')
   useEffect(() => {
     if (match && lobbyName && lobbySlug(lobbyName) !== routeParams?.slugStr) {
-      replace(urlForLobby(lobbyId, lobbyName))
+      replace(urlForLobby(lobbyId, lobbyName), history.state)
     }
   }, [match, lobbyName, lobbyId, routeParams?.slugStr])
 }
