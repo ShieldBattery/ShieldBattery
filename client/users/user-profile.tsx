@@ -63,6 +63,7 @@ import { AvailabilityDot } from './availability'
 import { ExpandableRankDisplays } from './expandable-rank-displays'
 import { ConnectedMatchHistory } from './match-history'
 import { MiniMatchHistory } from './mini-match-history'
+import { SupporterBadge, SupporterCoin } from './supporter-badge'
 import { ConnectedUserContextMenu } from './user-context-menu'
 import { UserProfileSeasons } from './user-profile-seasons'
 import { UserProfileSubPage } from './user-profile-sub-page'
@@ -206,6 +207,20 @@ const ProfileAvailabilityDot = styled(AvailabilityDot)`
   height: 20px;
   max-width: 20px;
   max-height: 20px;
+`
+
+/**
+ * The coin's centre sits on the circle's outer edge at 45 degrees, 14.64px from each side of the
+ * 100px circle. Offsets are measured from inside the circle's 12px border, hence 14.64 - 15 (half
+ * the coin) - 12. Scaled up with this page's larger circle. The availability dot owns the
+ * bottom-right and the live badge the bottom-center, so this corner is free.
+ */
+const ProfileSupporterCoin = styled(SupporterCoin)`
+  position: absolute;
+  width: 30px;
+  height: 30px;
+  top: -12px;
+  right: -12px;
 `
 
 const LiveBadge = styled.div`
@@ -366,6 +381,20 @@ const UsernameRow = styled.div`
   gap: 4px;
 `
 
+/** The title line under the name: 24px tall, as `ProfileMetaRow` counts on. */
+const TitleRow = styled.div`
+  height: 24px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+`
+
+const ProfileTitle = styled(TitleMedium)`
+  ${singleLine};
+  min-width: 0;
+`
+
 const Username = styled.div`
   ${headlineLarge};
   ${singleLine};
@@ -480,6 +509,7 @@ export function UserProfilePage({
         <AvatarCircle $isLive={isLive}>
           <StyledAvatar userId={user.id} showLiveIndicator={false} />
           <ProfileAvailabilityDot userId={user.id} showOffline={true} />
+          {user.supporter && !user.staffBadge ? <ProfileSupporterCoin /> : null}
           {isLive ? <LiveBadge>{t('users.profile.twitch.liveBadge', 'Live')}</LiveBadge> : null}
         </AvatarCircle>
         <UsernameAndTitle>
@@ -490,7 +520,10 @@ export function UserProfilePage({
               startingText={t('users.profile.copyLink', 'Copy link to profile')}
             />
           </UsernameRow>
-          <TitleMedium>{title}</TitleMedium>
+          <TitleRow>
+            <ProfileTitle>{title}</ProfileTitle>
+            {user.supporter ? <SupporterBadge /> : null}
+          </TitleRow>
           <ProfileMetaRow>
             {commendCount !== undefined ? (
               <Tooltip text={commendCountLabel} position='bottom'>

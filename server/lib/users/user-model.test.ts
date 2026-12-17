@@ -1,7 +1,14 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { asMockedFunction } from '../../../common/testing/mocks'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
+import db from '../db'
 import { UNIQUE_VIOLATION } from '../db/pg-error-codes'
-import { anonymizeDeletedUser } from './user-model'
+import {
+  anonymizeDeletedUser,
+  clearSupporterUntilOfDeletedAccounts,
+  findSelfById,
+  findUserById,
+} from './user-model'
 
 vi.mock('../db', () => ({ default: vi.fn() }))
 
@@ -136,5 +143,79 @@ describe('users/user-model/anonymizeDeletedUser', () => {
 
     expect(await anonymize()).toBeUndefined()
     expect(queryTexts().some(t => t.startsWith('UPDATE users_private'))).toBe(false)
+  })
+})
+
+describe('users/user-model/supporter', () => {
+  const DAY_MS = 24 * 60 * 60 * 1000
+
+  function userRow(supporterUntil: Date | null) {
+    /* eslint-disable eslint-core/camelcase */
+    return {
+      id: USER_ID,
+      name: 'nightfall',
+      login_name: 'nightfall',
+      email: 'nightfall@example.com',
+      created: new Date(1_000_000),
+      signup_ip_address: null,
+      avatar_path: null,
+      staff_badge: false,
+      supporter_until: supporterUntil,
+      email_verified: true,
+      accepted_privacy_version: 1,
+      accepted_terms_version: 1,
+      accepted_use_policy_version: 1,
+      accepted_rules_version: 1,
+      locale: null,
+      last_login_name_change: null,
+      last_name_change: null,
+      name_change_tokens: 0,
+    }
+    /* eslint-enable eslint-core/camelcase */
+  }
+
+  function returnUser(supporterUntil: Date | null) {
+    vi.resetAllMocks()
+    query.mockResolvedValue({ rows: [userRow(supporterUntil)] })
+    asMockedFunction(db).mockResolvedValue({ client, done: vi.fn() } as any)
+  }
+
+  test('marks a user whose Supporter badge has not run out', async () => {
+    returnUser(new Date(Date.now() + DAY_MS))
+
+    expect((await findUserById(USER_ID))?.supporter).toBe(true)
+    expect((await findSelfById(USER_ID))?.supporter).toBe(true)
+  })
+
+  test('leaves a run out Supporter badge off the wire', async () => {
+    returnUser(new Date(Date.now() - DAY_MS))
+
+    const user = await findUserById(USER_ID)
+    const self = await findSelfById(USER_ID)
+    expect(user).toBeDefined()
+    expect(JSON.parse(JSON.stringify(user))).not.toHaveProperty('supporter')
+    expect(JSON.parse(JSON.stringify(self))).not.toHaveProperty('supporter')
+  })
+
+  test('leaves the Supporter badge off the wire for a user who never had one', async () => {
+    returnUser(null)
+
+    expect(JSON.parse(JSON.stringify(await findUserById(USER_ID)))).not.toHaveProperty('supporter')
+    expect(JSON.parse(JSON.stringify(await findSelfById(USER_ID)))).not.toHaveProperty('supporter')
+  })
+})
+
+describe('users/user-model/clearSupporterUntilOfDeletedAccounts', () => {
+  test('clears every account deleted for good that still has a value, in one statement', async () => {
+    vi.resetAllMocks()
+    query.mockResolvedValue({ rows: [], rowCount: 3 })
+    asMockedFunction(db).mockResolvedValue({ client, done: vi.fn() } as any)
+
+    expect(await clearSupporterUntilOfDeletedAccounts()).toBe(3)
+    const texts = queryTexts()
+    expect(texts).toHaveLength(1)
+    expect(texts[0]).toContain('SET supporter_until = NULL')
+    expect(texts[0]).toContain('ad.finalized_at IS NOT NULL')
+    expect(texts[0]).toContain('u.supporter_until IS NOT NULL')
   })
 })

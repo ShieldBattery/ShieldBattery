@@ -116,4 +116,10 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
   ShieldBattery app. Browsers report `zh-CN`, which the language detector doesn't map to zh-Hans yet; test with a `zh-Hans` locale.
 - **Platform rules (`rules.*`):** barcode (an unreadable `IIllIlI`-style name)→**条形码**, a player’s name→**名字**.
 - **Account emails (`--ns email`) and recovery forms:** login name→**登录名**, display name→**显示名**, username→**用户名**, account→**账号** (the app's dominant form over 账户), reset code→**重置码**. 您 throughout, with a space between Chinese and Latin text or placeholders. The sign-off "gl hf gogogo" stays as it is.
+- **Support page / paid support (`support.*`, `users.supporterBadge.*`):** paying to back the project,
+  never charity: **never 捐款 / 捐赠 / 捐助**. support→**赞助** (matches the heart button, also in
+  “感谢您的赞助”); monthly / one-time support→**每月赞助 / 单次赞助** (segments 每月 / 单次);
+  **Supporter (the badge and every mention of it)→赞助者** (爱发电-style backer word; 支持者 reads as a
+  fan with no paying implied; tooltip “ShieldBattery 赞助者”). badge→徽章 (in-file), card→**银行卡**
+  (Stripe’s word; “{{brand}}（尾号 {{last4}}）”), charge→扣款, receipt→收据, renew→续订.
 - **Battle.net launch (`settings.game.starcraft.*BattleNet*`):** PC bang→**网吧**, the Battle.net app→**Battle.net 客户端** (the settings pages keep Battle.net in Latin script; 客户端 is what players call the launcher, as in the landing FAQ's 战网客户端).

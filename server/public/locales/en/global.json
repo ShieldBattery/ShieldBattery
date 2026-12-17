@@ -3750,6 +3750,7 @@
     "subscription": {
       "amount": "Amount",
       "amountPerMonth": "{{amount}} a month",
+      "badgeUntil": "Your Supporter badge stays until {{date}}.",
       "cancel": "Cancel monthly support",
       "card": "Card",
       "cardEnding": "{{brand}} ending in {{last4}}",
@@ -3757,6 +3758,7 @@
       "changeAmount": "Change amount",
       "ending": "Your monthly support won't renew.",
       "endingOn": "Your monthly support ends on {{date}}. It won't renew.",
+      "endingOnWithBadge": "Your monthly support ends on {{date}}. It won't renew, and your Supporter badge stays until then.",
       "months_one": "{{count}} month",
       "months_other": "{{count}} months",
       "moreActions": "More actions",
@@ -3769,6 +3771,9 @@
       "since": "since {{date}}",
       "title": "Monthly support",
       "updateCard": "Update card"
+    },
+    "supporterBadge": {
+      "until": "Your Supporter badge shows on your profile until {{date}}."
     },
     "thanks": {
       "monthly": "You're now supporting ShieldBattery with {{amount}} a month. Your next payment is on {{date}}.",
@@ -4078,6 +4083,10 @@
     },
     "staffBadge": {
       "tooltip": "ShieldBattery staff"
+    },
+    "supporterBadge": {
+      "label": "Supporter",
+      "tooltip": "ShieldBattery Supporter"
     },
     "titles": {
       "novice": "Novice"

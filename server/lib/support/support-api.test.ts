@@ -14,7 +14,8 @@ import { makeSbUserId } from '../../../common/users/sb-user-id'
 import transact from '../db/transaction'
 import { errorPayloadMiddleware } from '../errors/error-payload-middleware'
 import { applyApiRoutes } from '../http/http-api'
-import { findSelfById } from '../users/user-model'
+import { findSelfById, findUserSupporterUntil } from '../users/user-model'
+import { CacheBehavior, UserService } from '../users/user-service'
 import { StripeClient, StripeSupportConfig } from './stripe-client'
 import { syncSubscription } from './stripe-event-handler'
 import { createCheckoutSessionSchema, SupportApi, updateAmountSchema } from './support-api'
@@ -30,7 +31,7 @@ import { DEFAULT_SUPPORT_PRODUCT_ID, SupportService } from './support-service'
 vi.mock('../throttle/create-throttle', () => ({
   default: () => ({ rateLimitWithWait: async () => ({ limited: false, waitMs: 0 }) }),
 }))
-vi.mock('../users/user-model', () => ({ findSelfById: vi.fn() }))
+vi.mock('../users/user-model', () => ({ findSelfById: vi.fn(), findUserSupporterUntil: vi.fn() }))
 vi.mock('../logging/logger', () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 vi.mock('../db/transaction', () => ({ default: vi.fn() }))
 vi.mock('./stripe-event-handler', () => ({ syncSubscription: vi.fn() }))
@@ -53,6 +54,11 @@ const fakeStripe = {
   invoices: { pay: vi.fn(), retrieve: vi.fn(), voidInvoice: vi.fn() },
 }
 const fakeWebhookStripe = { webhook: 'stripe' }
+const fakeUserService = { getSelfUserInfo: vi.fn() }
+
+function makeService() {
+  return new SupportService(stripeClient as StripeClient, fakeUserService as unknown as UserService)
+}
 
 const stripeClient: { config: StripeSupportConfig | undefined } = { config: undefined }
 
@@ -72,7 +78,7 @@ let baseUrl: string
 beforeAll(async () => {
   const app = new Koa()
   const router = new Router()
-  applyApiRoutes(router, new SupportApi(new SupportService(stripeClient as StripeClient)))
+  applyApiRoutes(router, new SupportApi(makeService()))
   app.use(errorPayloadMiddleware())
   app.use(koaBody())
   app.use(async (ctx, next) => {
@@ -99,6 +105,8 @@ beforeEach(() => {
   asMockedFunction(findLiveSupportSubscription).mockResolvedValue(undefined)
   asMockedFunction(findStripeCustomerId).mockResolvedValue('cus_existing')
   asMockedFunction(findSupportPayments).mockResolvedValue([])
+  asMockedFunction(findUserSupporterUntil).mockResolvedValue(undefined)
+  fakeUserService.getSelfUserInfo.mockResolvedValue({})
   fakeStripe.subscriptions.list.mockResolvedValue({ data: [] })
   fakeStripe.checkout.sessions.create.mockResolvedValue({
     id: 'cs_1',
@@ -402,6 +410,26 @@ describe('GET /status', () => {
     })
   })
 
+  test('says until when the user has the Supporter badge', async () => {
+    const supporterUntil = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000)
+    asMockedFunction(findUserSupporterUntil).mockResolvedValue(supporterUntil)
+
+    const response = await getStatus()
+
+    expect(response.statusCode).toBe(200)
+    expect(findUserSupporterUntil).toHaveBeenCalledWith(USER_ID)
+    expect(JSON.parse(response.body).supporterUntil).toBe(Number(supporterUntil))
+  })
+
+  test('leaves out a Supporter badge that has run out', async () => {
+    asMockedFunction(findUserSupporterUntil).mockResolvedValue(new Date(Date.now() - 1000))
+
+    const response = await getStatus()
+
+    expect(response.statusCode).toBe(200)
+    expect(JSON.parse(response.body)).not.toHaveProperty('supporterUntil')
+  })
+
   test('says payments are disabled when Stripe is not configured', async () => {
     stripeClient.config = undefined
 
@@ -544,6 +572,31 @@ describe('POST /subscription/cancel and /subscription/resume', () => {
     })
     expect(fakeStripe.invoices.voidInvoice).toHaveBeenCalledExactlyOnceWith('in_failed')
     expect(syncSubscription).toHaveBeenCalledOnce()
+  })
+
+  test("refreshes the user's cached info when their supporter status changed", async () => {
+    asMockedFunction(syncSubscription).mockResolvedValue(USER_ID)
+
+    expect((await post('/subscription/cancel')).statusCode).toBe(200)
+    expect(fakeUserService.getSelfUserInfo).toHaveBeenCalledExactlyOnceWith(
+      USER_ID,
+      CacheBehavior.ForceRefresh,
+    )
+  })
+
+  test("leaves the user's cached info alone when their supporter status did not change", async () => {
+    asMockedFunction(syncSubscription).mockResolvedValue(undefined)
+
+    expect((await post('/subscription/cancel')).statusCode).toBe(200)
+    expect(fakeUserService.getSelfUserInfo).not.toHaveBeenCalled()
+  })
+
+  test('still succeeds when refreshing the cached info fails', async () => {
+    asMockedFunction(syncSubscription).mockResolvedValue(USER_ID)
+    fakeUserService.getSelfUserInfo.mockRejectedValue(new Error('redis down'))
+
+    expect((await post('/subscription/cancel')).statusCode).toBe(200)
+    expect(fakeUserService.getSelfUserInfo).toHaveBeenCalledOnce()
   })
 
   test('resume keeps the subscription renewing', async () => {
@@ -799,7 +852,7 @@ describe('SupportService.stopRenewal', () => {
   test('sets a renewing subscription to end with the month already paid for', async () => {
     asMockedFunction(findLiveSupportSubscription).mockResolvedValue(liveSubscription())
     fakeStripe.subscriptions.update.mockResolvedValue({ id: 'sub_1' })
-    const service = new SupportService(stripeClient as StripeClient)
+    const service = makeService()
 
     await service.stopRenewal(USER_ID)
 
@@ -818,7 +871,7 @@ describe('SupportService.stopRenewal', () => {
       status: 'canceled',
       latest_invoice: { id: 'in_failed', status: 'open' },
     })
-    const service = new SupportService(stripeClient as StripeClient)
+    const service = makeService()
 
     await service.stopRenewal(USER_ID)
 
@@ -831,7 +884,7 @@ describe('SupportService.stopRenewal', () => {
     ['a subscription that already ends', liveSubscription({ cancelAtPeriodEnd: true })],
   ])('does nothing for a user with %s', async (_, subscription) => {
     asMockedFunction(findLiveSupportSubscription).mockResolvedValue(subscription)
-    const service = new SupportService(stripeClient as StripeClient)
+    const service = makeService()
 
     await service.stopRenewal(USER_ID)
 
@@ -841,7 +894,7 @@ describe('SupportService.stopRenewal', () => {
 
   test('does nothing when Stripe is not configured', async () => {
     stripeClient.config = undefined
-    const service = new SupportService(stripeClient as StripeClient)
+    const service = makeService()
 
     await service.stopRenewal(USER_ID)
 
@@ -853,7 +906,7 @@ describe('SupportService.stopRenewal', () => {
     fakeStripe.subscriptions.update.mockRejectedValue(
       new Stripe.errors.StripeConnectionError({ message: 'socket hang up' } as any),
     )
-    const service = new SupportService(stripeClient as StripeClient)
+    const service = makeService()
 
     await expect(service.stopRenewal(USER_ID)).rejects.toThrow('socket hang up')
   })
@@ -862,7 +915,7 @@ describe('SupportService.stopRenewal', () => {
 describe('SupportService.cancelSubscriptionNow', () => {
   test('ends the subscription right away without a refund, then stores it', async () => {
     fakeStripe.subscriptions.cancel.mockResolvedValue({ id: 'sub_1', status: 'canceled' })
-    const service = new SupportService(stripeClient as StripeClient)
+    const service = makeService()
 
     await service.cancelSubscriptionNow('sub_1')
 
@@ -871,6 +924,31 @@ describe('SupportService.cancelSubscriptionNow', () => {
       prorate: false,
     })
     expect(syncSubscription).toHaveBeenCalledExactlyOnceWith(fakeWebhookStripe, 'sub_1', DB_CLIENT)
+    expect(fakeUserService.getSelfUserInfo).not.toHaveBeenCalled()
+  })
+
+  test("refreshes the user's cached info when their supporter status changed", async () => {
+    fakeStripe.subscriptions.cancel.mockResolvedValue({ id: 'sub_1', status: 'canceled' })
+    let committed = false
+    asMockedFunction(transact).mockImplementation(async fn => {
+      const result = await fn(DB_CLIENT as any)
+      committed = true
+      return result
+    })
+    asMockedFunction(syncSubscription).mockResolvedValue(USER_ID)
+    let refreshedAfterCommit = false
+    fakeUserService.getSelfUserInfo.mockImplementation(async () => {
+      refreshedAfterCommit = committed
+      return {}
+    })
+
+    await makeService().cancelSubscriptionNow('sub_1')
+
+    expect(refreshedAfterCommit).toBe(true)
+    expect(fakeUserService.getSelfUserInfo).toHaveBeenCalledExactlyOnceWith(
+      USER_ID,
+      CacheBehavior.ForceRefresh,
+    )
   })
 
   test('stores the subscription and fails when Stripe refuses to cancel it', async () => {
@@ -880,7 +958,7 @@ describe('SupportService.cancelSubscriptionNow', () => {
       statusCode: 400,
     } as any)
     fakeStripe.subscriptions.cancel.mockRejectedValue(error)
-    const service = new SupportService(stripeClient as StripeClient)
+    const service = makeService()
 
     await expect(service.cancelSubscriptionNow('sub_1')).rejects.toBe(error)
     expect(syncSubscription).toHaveBeenCalledExactlyOnceWith(fakeWebhookStripe, 'sub_1', DB_CLIENT)
@@ -890,7 +968,7 @@ describe('SupportService.cancelSubscriptionNow', () => {
     fakeStripe.subscriptions.cancel.mockRejectedValue(
       new Stripe.errors.StripeConnectionError({ message: 'socket hang up' } as any),
     )
-    const service = new SupportService(stripeClient as StripeClient)
+    const service = makeService()
 
     await expect(service.cancelSubscriptionNow('sub_1')).rejects.toThrow('socket hang up')
     expect(syncSubscription).not.toHaveBeenCalled()
