@@ -3619,8 +3619,7 @@
       "badge": "直播中",
       "uptimeHoursMinutes": "{{hours}}小时{{minutes}}分钟",
       "uptimeMinutes": "{{minutes}}分钟",
-      "viewerCount_other": "{{count}} 人观看",
-      "watch": "观看直播"
+      "viewerCount_other": "{{count}} 人观看"
     },
     "liveStreams": {
       "empty": "目前没有人在直播星际争霸。",
@@ -3644,9 +3643,6 @@
     "matchHistory": {
       "noMatchingGames": "没有符合条件的对局。",
       "retrievingError": "获取比赛历史时发生错误。"
-    },
-    "miniMatchHistory": {
-      "viewFullHistory": "查看完整对战记录"
     },
     "seasons": {
       "noMatchingGames": "{{user}} 在之前的赛季中没有进行过比赛。",
@@ -3810,8 +3806,10 @@
         "removeAvatarBody": "这将永久删除 {{user}} 的头像。此操作无法撤销。",
         "removeAvatarTitle": "移除头像？"
       },
+      "allSeasons": "全部赛季",
       "commendCount_other": "{{count}} 次赞扬",
       "copyLink": "复制个人资料链接",
+      "fullStats": "完整统计",
       "hero": {
         "games": "比赛",
         "joined": "加入于 {{date}}",
@@ -3820,8 +3818,17 @@
         "winRate": "胜率"
       },
       "latestGames": "最近游戏",
+      "live": {
+        "twitchHeading": "正在 Twitch 直播"
+      },
       "moreActions": "更多操作",
+      "moreStats": "更多统计",
+      "pastSeasons": "往期赛季",
+      "pastSeasonsLoadError": "加载往期赛季时出错。",
       "points": "积分",
+      "raceGames_other": "{{formattedCount}} 场游戏",
+      "races": "种族",
+      "raceShareBelowOne": "<{{percent}}",
       "rank": "排名",
       "ranks": {
         "allLadders": "全部天梯",
@@ -3851,6 +3858,8 @@
         "stats": "统计数据"
       },
       "totalGames": "总比赛数",
+      "viewAll": "查看全部",
+      "viewAllGames": "查看全部游戏",
       "viewAllRanks": "查看全部{{total}}项排名"
     },
     "profileOverlay": {

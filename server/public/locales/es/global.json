@@ -3749,8 +3749,7 @@
       "uptimeMinutes": "{{minutes}} min",
       "viewerCount_one": "{{count}} espectador",
       "viewerCount_many": "{{count}} de espectadores",
-      "viewerCount_other": "{{count}} espectadores",
-      "watch": "Ver stream"
+      "viewerCount_other": "{{count}} espectadores"
     },
     "liveStreams": {
       "empty": "Nadie está transmitiendo StarCraft en este momento.",
@@ -3776,9 +3775,6 @@
     "matchHistory": {
       "noMatchingGames": "Nada de juegos de combinación.",
       "retrievingError": "Se produjo un error al recuperar el historial de partidos."
-    },
-    "miniMatchHistory": {
-      "viewFullHistory": "Ver el historial completo de partidas"
     },
     "seasons": {
       "noMatchingGames": "{{user}} no ha jugado ningún partido en temporadas anteriores.",
@@ -3946,10 +3942,12 @@
         "removeAvatarBody": "Esto eliminará permanentemente el avatar de {{user}}. No se puede deshacer.",
         "removeAvatarTitle": "¿Eliminar avatar?"
       },
+      "allSeasons": "Ver temporadas",
       "commendCount_one": "{{count}} elogio",
       "commendCount_many": "{{count}} de elogios",
       "commendCount_other": "{{count}} elogios",
       "copyLink": "Copiar enlace al perfil",
+      "fullStats": "Ver estadísticas",
       "hero": {
         "games": "Partidas",
         "joined": "Miembro desde {{date}}",
@@ -3957,9 +3955,20 @@
         "record": "Victorias/derrotas",
         "winRate": "Tasa de victorias"
       },
-      "latestGames": "Últimos juegos",
+      "latestGames": "Últimas partidas",
+      "live": {
+        "twitchHeading": "En directo en Twitch"
+      },
       "moreActions": "Más acciones",
+      "moreStats": "Más estadísticas",
+      "pastSeasons": "Temporadas anteriores",
+      "pastSeasonsLoadError": "No se pudieron cargar las temporadas anteriores.",
       "points": "Puntos",
+      "raceGames_one": "{{formattedCount}} partida",
+      "raceGames_many": "{{formattedCount}} de partidas",
+      "raceGames_other": "{{formattedCount}} partidas",
+      "races": "Razas",
+      "raceShareBelowOne": "<{{percent}}",
       "rank": "Rango",
       "ranks": {
         "allLadders": "Todos los modos",
@@ -3993,6 +4002,8 @@
         "stats": "Estadísticas"
       },
       "totalGames": "Juegos totales",
+      "viewAll": "Ver todo",
+      "viewAllGames": "Ver todas las partidas",
       "viewAllRanks": "Ver los {{total}} rangos"
     },
     "profileOverlay": {

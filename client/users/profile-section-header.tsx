@@ -4,13 +4,15 @@ import { TextButton } from '../material/button'
 import { LinkButton } from '../material/link-button'
 import { titleLarge } from '../styles/typography'
 
+/** Puts the links and controls on their own line, still right-aligned, when they don't fit. */
 const Root = styled.div`
   min-height: 40px;
 
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 4px 16px;
 `
 
 const Title = styled.h2<{ $mobile: boolean }>`
@@ -28,6 +30,8 @@ const Title = styled.h2<{ $mobile: boolean }>`
 `
 
 const Right = styled.div`
+  margin-left: auto;
+
   display: flex;
   align-items: center;
   gap: 16px;

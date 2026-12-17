@@ -813,7 +813,7 @@ export class UserApi {
 
     const userStatsPromise = getUserStats(user.id)
 
-    const NUM_RECENT_GAMES = 6
+    const NUM_RECENT_GAMES = 8
     const matchHistoryPromise = (async () => {
       const games = await getRecentGamesForUser(
         user.id,
