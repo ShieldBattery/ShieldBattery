@@ -14,43 +14,25 @@ import { SbUser } from '../../common/users/sb-user'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { UserProfileJson } from '../../common/users/user-network'
 import { useHasAnyPermission } from '../admin/admin-permissions'
-import { useSelfUser } from '../auth/auth-utils'
-import { ConnectedAvatar } from '../avatars/avatar'
-import { CommendIcon } from '../games/commend-icon'
+import { useMediaQuery } from '../dom/use-media-query'
 import { SpoilerFreeChip, useSpoilerFree } from '../games/spoiler-free'
 import { graphql } from '../gql'
-import TwitchIcon from '../icons/brands/twitch.svg?react'
 import { RaceIcon } from '../lobbies/race-icon'
-import { FilledButton, IconButton } from '../material/button'
-import { usePopoverController, useRefAnchorPosition } from '../material/popover'
-import { TabItem, Tabs } from '../material/tabs'
-import { Tooltip } from '../material/tooltip'
-import { CopyLinkButton } from '../navigation/copy-link-button'
+import { FilledButton } from '../material/button'
 import { useScrollMemory } from '../navigation/router-hooks'
 import { replace } from '../navigation/routing'
 import { LoadingDotsArea } from '../progress/dots'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
 import { CenteredContentContainer } from '../styles/centered-container'
-import { selectableTextContainer } from '../styles/text-selection'
 import {
   bodyLarge,
   bodySmall,
-  headlineLarge,
-  labelLarge,
   labelMedium,
-  labelSmall,
   singleLine,
   titleLarge,
-  TitleMedium,
   titleSmall,
 } from '../styles/typography'
-import {
-  LivePill,
-  TWITCH_PURPLE,
-  TwitchMark,
-  UptimePill,
-  ViewerCountPill,
-} from '../twitch/live-indicators'
+import { LivePill, TwitchMark, UptimePill, ViewerCountPill } from '../twitch/live-indicators'
 import { LIVE_STREAMS_POLL_INTERVAL_MS, useQueryPolling } from '../twitch/live-state'
 import {
   correctUsernameForProfile,
@@ -59,13 +41,16 @@ import {
   useIsExpandedRanksRequested,
   viewUserProfile,
 } from './action-creators'
-import { AvailabilityDot } from './availability'
 import { ExpandableRankDisplays } from './expandable-rank-displays'
 import { ConnectedMatchHistory } from './match-history'
 import { MiniMatchHistory } from './mini-match-history'
-import { ConnectedUserContextMenu } from './user-context-menu'
+import { ProfileHero, ProfileHeroLink, ProfileHeroRanksRow } from './profile-hero'
+import { ProfileHeroActions } from './profile-hero-actions'
+import { getProfileHeroStats } from './profile-hero-stats'
+import { getProfileInset, PROFILE_MOBILE_QUERY } from './profile-layout'
 import { UserProfileSeasons } from './user-profile-seasons'
 import { UserProfileSubPage } from './user-profile-sub-page'
+import { UserProfileSubPageHeader } from './user-profile-sub-page-header'
 import { UserRankDisplay } from './user-rank-display'
 
 const LoadableAdminUserPageLayout = React.lazy(async () => ({
@@ -161,136 +146,28 @@ export function ConnectedUserProfilePage({
       profile={profile}
       matchHistory={matchHistory}
       subPage={subPage}
-      onTabChange={(tab: UserProfileSubPage) => {
-        navigateToUserProfile(user?.id ?? userId, user?.name ?? '_', tab)
-      }}
       isAdmin={isAdmin}
       seasons={seasons}
     />
   )
 }
 
-const TopSection = styled.div`
-  height: 100px;
-  width: 100%;
-  margin-top: 24px;
-  margin-bottom: 32px;
-  padding: 0 24px;
-
-  display: flex;
-  align-items: center;
-`
-
-const AvatarCircle = styled.div<{ $isLive?: boolean }>`
-  width: 100px;
-  height: 100px;
-  flex-shrink: 0;
-  position: relative;
-
-  background-color: var(--color-blue30);
-  border: 12px solid ${props => (props.$isLive ? 'var(--theme-live)' : 'var(--color-blue40)')};
-  border-radius: 50%;
-`
-
-const StyledAvatar = styled(ConnectedAvatar)`
-  position: absolute;
-  width: 56px;
-  height: 56px;
-  top: calc(50% - 28px);
-  left: calc(50% - 28px);
-`
-
-/** Sized up from the default so it stays in proportion with this page's larger avatar. */
-const ProfileAvailabilityDot = styled(AvailabilityDot)`
-  width: 20px;
-  height: 20px;
-  max-width: 20px;
-  max-height: 20px;
-`
-
-const LiveBadge = styled.div`
-  ${labelSmall};
-  position: absolute;
-  bottom: -8px;
-  left: 50%;
-  transform: translateX(-50%);
-
-  display: flex;
-  align-items: center;
-  height: 20px;
-  padding: 0 8px;
-
-  border-radius: 10px;
-  background-color: var(--theme-live);
-  color: #fff;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  white-space: nowrap;
-`
-
 /**
- * One 24px row under the title, shared by the commend count and the Twitch link. `TopSection` is a
- * fixed 100px tall, and the name row (48px, set by the copy-link button), the title (24px) and this
- * row (4px + 24px) fill it exactly, so anything else added to the header needs to fit in here rather
- * than go on a row of its own.
+ * The profile spans the whole content area, so the hero's background reaches both edges. Only the
+ * right edge keeps room for a scrollbar.
  */
-const ProfileMetaRow = styled.div`
-  height: 24px;
-  margin-top: 4px;
-  min-width: 0;
-
-  display: flex;
-  align-items: center;
-  gap: 16px;
+const PageContainer = styled(CenteredContentContainer)`
+  scrollbar-gutter: stable;
 `
 
-const CommendBox = styled.div`
-  ${labelLarge};
-  height: 24px;
-  padding: 0 8px 0 6px;
-  flex-shrink: 0;
-
-  display: flex;
-  align-items: center;
-  gap: 4px;
-
-  background-color: var(--theme-container);
-  border: 1px solid var(--theme-outline-variant);
-  border-radius: 4px;
-  font-variant-numeric: tabular-nums;
+/** The centered column that holds everything below the hero. */
+const Column = styled.div<{ $mobile: boolean }>`
+  width: 100%;
+  padding-inline: ${props => getProfileInset(props.$mobile)};
 `
 
-const CommendBoxIcon = styled(CommendIcon).attrs({ size: 18 })`
-  color: var(--theme-amber);
-`
-
-const TwitchChannelLink = styled.a`
-  ${bodyLarge};
-  min-width: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-
-  &,
-  &:link,
-  &:visited {
-    color: var(--theme-on-surface-variant);
-  }
-
-  &:hover {
-    color: var(--theme-on-surface);
-  }
-`
-
-const TwitchChannelName = styled.span`
-  ${singleLine};
-`
-
-const TwitchChannelIcon = styled(TwitchIcon)`
-  width: 18px;
-  height: 18px;
-  flex-shrink: 0;
-  color: ${TWITCH_PURPLE};
+const SummaryColumn = styled(Column)`
+  padding-top: 32px;
 `
 
 const UserProfileHeaderQuery = graphql(/* GraphQL */ `
@@ -316,72 +193,6 @@ const UserProfileHeaderQuery = graphql(/* GraphQL */ `
   }
 `)
 
-const UsernameAndTitle = styled.div`
-  ${selectableTextContainer};
-  flex-grow: 1;
-  min-width: 0;
-  margin-left: 24px;
-`
-
-const ProfileMenuButton = styled(IconButton)`
-  align-self: flex-start;
-  flex-shrink: 0;
-  margin-left: 16px;
-`
-
-function UserProfileActions({ userId }: { userId: SbUserId }) {
-  const { t } = useTranslation()
-  const [anchorRef, anchorX, anchorY, refreshAnchorPos] = useRefAnchorPosition('right', 'top')
-  const [menuOpen, openMenu, closeMenu] = usePopoverController({ refreshAnchorPos })
-
-  return (
-    <>
-      <ProfileMenuButton
-        ref={anchorRef}
-        icon='more_vert'
-        title={t('users.profile.moreActions', 'More actions')}
-        ariaHasPopup='menu'
-        ariaExpanded={menuOpen}
-        onClick={openMenu}
-      />
-      <ConnectedUserContextMenu
-        userId={userId}
-        variant='profile'
-        popoverProps={{
-          open: menuOpen,
-          onDismiss: closeMenu,
-          anchorX: anchorX ?? 0,
-          anchorY: anchorY ?? 0,
-          originX: 'right',
-          originY: 'top',
-        }}
-      />
-    </>
-  )
-}
-
-const UsernameRow = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 4px;
-`
-
-const Username = styled.div`
-  ${headlineLarge};
-  ${singleLine};
-  /* Allows the username to shrink (truncating with an ellipsis) so the copy-link button next to
-     it stays visible even for very long names. */
-  min-width: 0;
-  color: var(--theme-amber);
-`
-
-const TabArea = styled.div`
-  width: 100%;
-  max-width: 720px;
-  margin-bottom: 24px;
-  padding: 0 24px;
-`
-
 const BottomSpacer = styled.div`
   height: 24px;
 `
@@ -391,7 +202,6 @@ export interface UserProfilePageProps {
   profile: UserProfileJson
   matchHistory: Immutable<GameRecordJson[]>
   subPage?: UserProfileSubPage
-  onTabChange: (tab: UserProfileSubPage) => void
   isAdmin: boolean
   seasons: ReadonlyDeep<Map<SeasonId, MatchmakingSeasonJson>>
 }
@@ -401,44 +211,26 @@ export function UserProfilePage({
   profile,
   matchHistory,
   subPage = UserProfileSubPage.Summary,
-  onTabChange,
   isAdmin,
   seasons,
 }: UserProfilePageProps) {
-  const { t } = useTranslation()
-  const selfUser = useSelfUser()
-  // TODO(tec27): Build the title feature :)
-  const title = t('users.titles.novice', 'Novice')
+  const mobile = useMediaQuery(PROFILE_MOBILE_QUERY)
 
   const [scrollerElem, setScrollerElem] = useState<HTMLDivElement | null>(null)
   // The match history list remembers and restores this container's scroll position itself.
   useScrollMemory(subPage === UserProfileSubPage.MatchHistory ? null : scrollerElem)
 
-  // `suspense: false` so a first (uncached) fetch doesn't suspend the profile page (blanking it
-  // behind a loading fallback) just to resolve the commend count and the optional Twitch
-  // channel/live state -- these render in once they arrive. The poll below keeps the Live
-  // badge/banner consistent with the app-wide avatar badges, which refresh on their own interval.
-  const [{ data: headerData }, reexecuteHeaderQuery] = useQuery({
-    query: UserProfileHeaderQuery,
-    variables: { userId: user.id },
-    context: { suspense: false },
-  })
-  useQueryPolling(reexecuteHeaderQuery, LIVE_STREAMS_POLL_INTERVAL_MS)
-  const commendCount = headerData?.user?.commendCount
-  const commendCountLabel = t('users.profile.commendCount', {
-    defaultValue: '{{count}} commends',
-    defaultValue_one: '{{count}} commend',
-    count: commendCount ?? 0,
-  })
-  const twitchChannel = headerData?.user?.twitchChannel
-  const liveStream = headerData?.user?.liveStream ?? undefined
-  const isLive = !!liveStream
-
   let content: React.ReactNode
   switch (subPage) {
     case UserProfileSubPage.Summary:
       content = (
-        <SummaryPage user={user} profile={profile} matchHistory={matchHistory} seasons={seasons} />
+        <SummaryPage
+          user={user}
+          profile={profile}
+          matchHistory={matchHistory}
+          seasons={seasons}
+          mobile={mobile}
+        />
       )
       break
 
@@ -475,85 +267,21 @@ export function UserProfilePage({
   }
 
   return (
-    <CenteredContentContainer ref={setScrollerElem}>
-      <TopSection>
-        <AvatarCircle $isLive={isLive}>
-          <StyledAvatar userId={user.id} showLiveIndicator={false} />
-          <ProfileAvailabilityDot userId={user.id} showOffline={true} />
-          {isLive ? <LiveBadge>{t('users.profile.twitch.liveBadge', 'Live')}</LiveBadge> : null}
-        </AvatarCircle>
-        <UsernameAndTitle>
-          <UsernameRow>
-            <Username>{user.name}</Username>
-            <CopyLinkButton
-              tooltipPosition='right'
-              startingText={t('users.profile.copyLink', 'Copy link to profile')}
-            />
-          </UsernameRow>
-          <TitleMedium>{title}</TitleMedium>
-          <ProfileMetaRow>
-            {commendCount !== undefined ? (
-              <Tooltip text={commendCountLabel} position='bottom'>
-                <CommendBox aria-label={commendCountLabel}>
-                  <CommendBoxIcon />
-                  {commendCount}
-                </CommendBox>
-              </Tooltip>
-            ) : null}
-            {twitchChannel ? (
-              <TwitchChannelLink
-                href={`https://twitch.tv/${twitchChannel.twitchLogin}`}
-                target='_blank'
-                rel='noopener'>
-                <TwitchChannelIcon />
-                <TwitchChannelName>{twitchChannel.twitchDisplayName}</TwitchChannelName>
-              </TwitchChannelLink>
-            ) : null}
-          </ProfileMetaRow>
-        </UsernameAndTitle>
-        {selfUser && selfUser.id !== user.id ? (
-          <UserProfileActions key={user.id} userId={user.id} />
-        ) : null}
-      </TopSection>
-
-      {liveStream ? (
-        <ProfileLiveBanner
-          twitchLogin={liveStream.twitchLogin}
-          title={liveStream.title}
-          gameName={liveStream.gameName}
-          viewerCount={liveStream.viewerCount}
-          thumbnailUrl={liveStream.thumbnailUrl}
-          startedAt={liveStream.startedAt}
-        />
-      ) : null}
-
-      <TabArea>
-        <Tabs activeTab={subPage} onChange={onTabChange}>
-          <TabItem
-            value={UserProfileSubPage.Summary}
-            text={t('users.profile.tabs.summary', 'Summary')}
-          />
-          <TabItem value={UserProfileSubPage.Stats} text={t('users.profile.tabs.stats', 'Stats')} />
-          <TabItem
-            value={UserProfileSubPage.MatchHistory}
-            text={t('users.profile.tabs.matchHistory', 'Match history')}
-          />
-          <TabItem
-            value={UserProfileSubPage.Seasons}
-            text={t('users.profile.tabs.season', 'Seasons')}
-          />
-          {isAdmin ? (
-            <TabItem
-              value={UserProfileSubPage.Admin}
-              text={t('users.profile.tabs.admin', 'Admin')}
-            />
-          ) : null}
-        </Tabs>
-      </TabArea>
-
-      {content}
+    <PageContainer
+      ref={setScrollerElem}
+      $fullWidth={true}
+      $targetHorizontalPadding={0}
+      data-content-fullbleed=''>
+      {subPage === UserProfileSubPage.Summary ? (
+        content
+      ) : (
+        <Column $mobile={mobile}>
+          <UserProfileSubPageHeader user={user} subPage={subPage} />
+          {content}
+        </Column>
+      )}
       <BottomSpacer />
-    </CenteredContentContainer>
+    </PageContainer>
   )
 }
 
@@ -561,7 +289,6 @@ const LiveBannerContainer = styled.div`
   width: 100%;
   max-width: 720px;
   margin: 0 0 32px;
-  padding: 0 24px;
 `
 
 const LiveBannerRoot = styled.a`
@@ -730,14 +457,14 @@ const SectionOverline = styled.div`
   ${labelMedium};
   ${singleLine};
   color: var(--theme-on-surface-variant);
-  margin: 12px 24px;
+  margin: 12px 0;
 `
 
 const SectionOverlineRow = styled.div`
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin: 12px 24px;
+  margin: 12px 0;
 `
 
 const SectionOverlineText = styled(SectionOverline)`
@@ -745,12 +472,10 @@ const SectionOverlineText = styled(SectionOverline)`
 `
 
 const RankedSection = styled(ExpandableRankDisplays)`
-  padding: 0 24px;
   margin-bottom: 48px;
 `
 
 const TotalGamesSection = styled.div`
-  padding: 0 24px;
   margin-bottom: 48px;
 
   display: flex;
@@ -763,16 +488,20 @@ const TotalGamesSpacer = styled.div`
   flex-grow: 1;
 `
 
-const EmptyListText = styled.div`
-  ${bodyLarge};
-  margin: 0 24px;
-  color: var(--theme-on-surface-variant);
-`
-
 interface RaceStats {
   race: RaceChar
   wins: number
   losses: number
+}
+
+function getRanksRow(rankedTypeCount: number): ProfileHeroRanksRow {
+  if (rankedTypeCount === 0) {
+    return 'none'
+  } else if (rankedTypeCount === 1) {
+    return 'single'
+  } else {
+    return 'multiple'
+  }
 }
 
 function SummaryPage({
@@ -780,13 +509,37 @@ function SummaryPage({
   profile,
   matchHistory,
   seasons,
+  mobile,
 }: {
   user: SbUser
   profile: UserProfileJson
   matchHistory: Immutable<GameRecordJson[]>
   seasons: ReadonlyDeep<Map<SeasonId, MatchmakingSeasonJson>>
+  mobile: boolean
 }) {
   const { t } = useTranslation()
+
+  // `suspense: false` so a first (uncached) fetch doesn't suspend the profile page (blanking it
+  // behind a loading fallback) just to resolve the commend count and the optional Twitch
+  // channel/live state -- these render in once they arrive. The poll below keeps the live ring and
+  // banner consistent with the app-wide avatar badges, which refresh on their own interval.
+  const [{ data: headerData }, reexecuteHeaderQuery] = useQuery({
+    query: UserProfileHeaderQuery,
+    variables: { userId: user.id },
+    context: { suspense: false },
+  })
+  useQueryPolling(reexecuteHeaderQuery, LIVE_STREAMS_POLL_INTERVAL_MS)
+  const commendCount = headerData?.user?.commendCount
+  const twitchChannel = headerData?.user?.twitchChannel
+  const liveStream = headerData?.user?.liveStream ?? undefined
+  const links: ProfileHeroLink[] = []
+  if (twitchChannel) {
+    links.push({
+      key: 'twitch',
+      href: `https://twitch.tv/${twitchChannel.twitchLogin}`,
+      label: `twitch.tv/${twitchChannel.twitchLogin}`,
+    })
+  }
 
   const stats = profile.userStats
   const pStats: RaceStats = {
@@ -808,47 +561,70 @@ function SummaryPage({
     (a, b) => b.wins + b.losses - (a.wins + a.losses),
   )
 
-  const hasAnyRanks = getRankedTypesByActivity(profile.ladder).length > 0
+  const rankedTypeCount = getRankedTypesByActivity(profile.ladder).length
   const expandedRanks = useIsExpandedRanksRequested()
   const [spoilerFree, setSpoilerFree] = useSpoilerFree()
 
   return (
     <>
-      {hasAnyRanks && (
-        <RankedSection
-          ladder={profile.ladder}
-          expanded={expandedRanks}
-          onExpandedChange={updateExpandedRanksUrlParam}>
-          {(matchmakingType, ladderPlayer) => (
-            <UserRankDisplay
-              matchmakingType={matchmakingType}
-              ladderPlayer={ladderPlayer}
-              season={seasons.get(profile.seasonId)!}
-            />
-          )}
-        </RankedSection>
-      )}
+      <ProfileHero
+        user={user}
+        stats={getProfileHeroStats(stats)}
+        commendCount={commendCount}
+        links={links}
+        isLive={!!liveStream}
+        ranksRow={getRanksRow(rankedTypeCount)}
+        actions={<ProfileHeroActions userId={user.id} />}
+        mobile={mobile}
+      />
 
-      <SectionOverline>{t('users.profile.totalGames', 'Total games')}</SectionOverline>
-      <TotalGamesSection>
-        {sortedStats.map((s, i) => (
-          <React.Fragment key={s.race}>
-            {i > 0 ? <TotalGamesSpacer /> : null}
-            <TotalGamesEntry race={s.race} wins={s.wins} losses={s.losses} />
-          </React.Fragment>
-        ))}
-      </TotalGamesSection>
-
-      <SectionOverlineRow>
-        <SectionOverlineText>{t('users.profile.latestGames', 'Latest games')}</SectionOverlineText>
-        {matchHistory.length > 0 ? (
-          <SpoilerFreeChip spoilerFree={spoilerFree} setSpoilerFree={setSpoilerFree} />
+      <SummaryColumn $mobile={mobile}>
+        {liveStream ? (
+          <ProfileLiveBanner
+            twitchLogin={liveStream.twitchLogin}
+            title={liveStream.title}
+            gameName={liveStream.gameName}
+            viewerCount={liveStream.viewerCount}
+            thumbnailUrl={liveStream.thumbnailUrl}
+            startedAt={liveStream.startedAt}
+          />
         ) : null}
-      </SectionOverlineRow>
-      <MiniMatchHistory forUserId={user.id} games={matchHistory} />
 
-      <SectionOverline>{t('users.profile.achievements', 'Achievements')}</SectionOverline>
-      <EmptyListText>{t('common.lists.empty', 'Nothing to see here')}</EmptyListText>
+        {rankedTypeCount > 0 && (
+          <RankedSection
+            ladder={profile.ladder}
+            expanded={expandedRanks}
+            onExpandedChange={updateExpandedRanksUrlParam}>
+            {(matchmakingType, ladderPlayer) => (
+              <UserRankDisplay
+                matchmakingType={matchmakingType}
+                ladderPlayer={ladderPlayer}
+                season={seasons.get(profile.seasonId)!}
+              />
+            )}
+          </RankedSection>
+        )}
+
+        <SectionOverline>{t('users.profile.totalGames', 'Total games')}</SectionOverline>
+        <TotalGamesSection>
+          {sortedStats.map((s, i) => (
+            <React.Fragment key={s.race}>
+              {i > 0 ? <TotalGamesSpacer /> : null}
+              <TotalGamesEntry race={s.race} wins={s.wins} losses={s.losses} />
+            </React.Fragment>
+          ))}
+        </TotalGamesSection>
+
+        <SectionOverlineRow>
+          <SectionOverlineText>
+            {t('users.profile.latestGames', 'Latest games')}
+          </SectionOverlineText>
+          {matchHistory.length > 0 ? (
+            <SpoilerFreeChip spoilerFree={spoilerFree} setSpoilerFree={setSpoilerFree} />
+          ) : null}
+        </SectionOverlineRow>
+        <MiniMatchHistory forUserId={user.id} games={matchHistory} />
+      </SummaryColumn>
     </>
   )
 }

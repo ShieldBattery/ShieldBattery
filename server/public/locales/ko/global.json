@@ -3760,6 +3760,8 @@
     },
     "contextMenu": {
       "addFriend": "친구 추가",
+      "changeAvatar": "아바타 변경",
+      "changeDisplayName": "표시 이름 변경",
       "copyUserId": "ID 복사",
       "friendRemoved": "친구가 제거되었습니다",
       "friendRequestAccepted": "친구 요청이 수락되었습니다",
@@ -3801,7 +3803,6 @@
       "receivedFriendRequest": "<0>{{user}}</0>님이 친구 요청을 보냈습니다."
     },
     "profile": {
-      "achievements": "업적",
       "admin": {
         "avatarRemoved": "아바타가 제거되었습니다",
         "avatarRemoveError": "아바타를 제거하는 중 문제가 발생했습니다",
@@ -3811,6 +3812,13 @@
       },
       "commendCount_other": "칭찬 {{count}}회",
       "copyLink": "프로필 링크 복사",
+      "hero": {
+        "games": "경기",
+        "joined": "{{date}} 가입",
+        "mainRace": "주종족",
+        "record": "전적",
+        "winRate": "승률"
+      },
       "latestGames": "최근 게임",
       "moreActions": "추가 작업",
       "points": "점수",
@@ -3831,17 +3839,13 @@
         "season": "시즌",
         "seasonDelta": "지난 시즌 대비 {{amount}}"
       },
-      "tabs": {
+      "subPages": {
         "admin": "관리자",
-        "matchHistory": "경기 기록",
-        "season": "시즌",
-        "stats": "통계",
-        "summary": "요약"
+        "matchHistory": "전적",
+        "seasons": "시즌",
+        "stats": "스탯"
       },
       "totalGames": "총 게임 수",
-      "twitch": {
-        "liveBadge": "라이브"
-      },
       "viewAllRanks": "{{total}}개 순위 모두 보기"
     },
     "profileOverlay": {

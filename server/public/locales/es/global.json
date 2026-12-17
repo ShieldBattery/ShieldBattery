@@ -3896,6 +3896,8 @@
     },
     "contextMenu": {
       "addFriend": "Agregar amigo",
+      "changeAvatar": "Cambiar avatar",
+      "changeDisplayName": "Cambiar nombre para mostrar",
       "copyUserId": "Copiar ID",
       "friendRemoved": "Amigo eliminado",
       "friendRequestAccepted": "Solicitud de amistad aceptada",
@@ -3937,7 +3939,6 @@
       "receivedFriendRequest": "<0>{{user}}</0> te envió una solicitud de amistad."
     },
     "profile": {
-      "achievements": "Logros",
       "admin": {
         "avatarRemoved": "Avatar eliminado",
         "avatarRemoveError": "Algo salió mal al eliminar el avatar",
@@ -3949,6 +3950,13 @@
       "commendCount_many": "{{count}} de elogios",
       "commendCount_other": "{{count}} elogios",
       "copyLink": "Copiar enlace al perfil",
+      "hero": {
+        "games": "Partidas",
+        "joined": "Miembro desde {{date}}",
+        "mainRace": "Raza principal",
+        "record": "Victorias/derrotas",
+        "winRate": "Tasa de victorias"
+      },
       "latestGames": "Últimos juegos",
       "moreActions": "Más acciones",
       "points": "Puntos",
@@ -3971,17 +3979,13 @@
         "season": "Temporada",
         "seasonDelta": "{{amount}} respecto a la temporada pasada"
       },
-      "tabs": {
+      "subPages": {
         "admin": "Administración",
-        "matchHistory": "Historial de partidos",
-        "season": "Temporadas",
-        "stats": "Estadísticas",
-        "summary": "Resumen"
+        "matchHistory": "Historial de partidas",
+        "seasons": "Temporadas",
+        "stats": "Estadísticas"
       },
       "totalGames": "Juegos totales",
-      "twitch": {
-        "liveBadge": "En vivo"
-      },
       "viewAllRanks": "Ver los {{total}} rangos"
     },
     "profileOverlay": {
