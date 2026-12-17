@@ -323,10 +323,11 @@ enum PointerInput {
 /// (clamped to the map when the pointer is off the minimap).
 ///
 /// A left press on the minimap that the game gets moves the view there, and a drag begun there
-/// keeps moving it until the button comes up. That holds for anyone who can zoom: in the games
-/// ShieldBattery runs only watchers can, and they have no targeting mode that would make the press
-/// an order instead. The pick stays while the pointer stays on the minimap, and goes once it moves
-/// off it or a left press lands anywhere else.
+/// keeps moving it until the button comes up. The pick stays while the pointer stays on the
+/// minimap, and goes once it moves off it or a left press lands anywhere else.
+// TODO(single-player): This counts on only watchers zooming, as in the games ShieldBattery runs
+// now. A player in targeting or building placement mode turns a minimap press into an order that
+// leaves the view where it is, so once players can zoom, such a press must not count as a pick.
 fn minimap_pick_after<P>(
     pick: Option<P>,
     input: PointerInput,
