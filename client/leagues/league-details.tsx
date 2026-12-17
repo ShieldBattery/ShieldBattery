@@ -60,6 +60,7 @@ import {
   titleMedium,
 } from '../styles/typography'
 import { ConnectedUsername } from '../users/connected-username'
+import { getMostPlayedRace } from '../users/most-played-race'
 import { RaceSelectionTooltip } from '../users/race-selection-tooltip'
 import {
   adminBanUser,
@@ -1120,14 +1121,7 @@ const LeaderboardRow = React.memo(
     const [anchorRef, anchorX, anchorY, refreshAnchorPos] = useRefAnchorPosition('right', 'top')
     const [overlayOpen, openOverlay, closeOverlay] = usePopoverController({ refreshAnchorPos })
 
-    const raceStats: Array<[number, RaceChar]> = [
-      [leagueUser.pWins + leagueUser.pLosses, 'p'],
-      [leagueUser.tWins + leagueUser.tLosses, 't'],
-      [leagueUser.zWins + leagueUser.zLosses, 'z'],
-      [leagueUser.rWins + leagueUser.rLosses, 'r'],
-    ]
-    raceStats.sort((a, b) => b[0] - a[0])
-    const mostPlayedRace = raceStats[0][1]
+    const mostPlayedRace = getMostPlayedRace(leagueUser) ?? 'p'
 
     return (
       <Tooltip
