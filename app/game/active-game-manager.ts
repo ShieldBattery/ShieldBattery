@@ -101,6 +101,12 @@ interface ActiveGameInfo {
    * {@link shouldRelaunchAfterExit}).
    */
   launchAttempt: number
+  /**
+   * Why Battle.net didn't launch this game, once a launch of it has asked and not been caught. A
+   * later launch of the same game doesn't ask again: nothing about Battle.net changes in the seconds
+   * between them, and waiting out another catch uses up most of the time the game has to load.
+   */
+  battleNetFailure?: BattleNetLaunchFailure
   config?: GameLaunchConfig
   /**
    * The per-session netcode v2 keypair for this game, selected from the manager's key ring once the
@@ -377,7 +383,7 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     }
   }
 
-  private launchGameProcess(gameId: string, attempt = 1): Promise<void> {
+  private launchGameProcess(gameId: string, attempt = 1, skipBattleNet = false): Promise<void> {
     if (attempt > 1) {
       log.warning(`Launching game ${gameId} again, as attempt ${attempt}`)
     }
@@ -387,13 +393,23 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     // about the game any more.
     const launchId = this.processReaper.launchStarting(gameId)
     this.emit('gameProcessLaunching', gameId)
-    return doLaunch(gameId, attempt, this.serverPort, this.localSettings, this.scrSettings, () =>
-      this.waitForRunningGamesToExit(),
+    return doLaunch(
+      gameId,
+      attempt,
+      skipBattleNet,
+      this.serverPort,
+      this.localSettings,
+      this.scrSettings,
+      () => this.waitForRunningGamesToExit(),
     )
       .then(
         async ({ proc, releaseGpuPreference, battleNetFailure }) => {
           if (battleNetFailure) {
             this.emit('battleNetLaunchFailed', gameId, battleNetFailure)
+            const game = this.gameFor(gameId)
+            if (game) {
+              game.battleNetFailure = battleNetFailure
+            }
           }
           const launchedAt = Date.now()
           this.processReaper.processStarted(gameId, launchId, proc)
@@ -1316,7 +1332,7 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
         log.verbose(`Not launching game ${game.id} again, as it was quit or replaced meanwhile`)
         return undefined
       }
-      return this.launchGameProcess(game.id, attempt)
+      return this.launchGameProcess(game.id, attempt, game.battleNetFailure !== undefined)
     })
   }
 
@@ -1379,6 +1395,7 @@ async function applyDevGameEnv() {
 async function doLaunch(
   gameId: string,
   attempt: number,
+  skipBattleNet: boolean,
   serverPort: number | undefined,
   localSettings: LocalSettingsManager,
   scrSettings: ScrSettingsManager,
@@ -1457,7 +1474,13 @@ async function doLaunch(
   // `-uid s1` makes SC:R sign in online with the launch token Battle.net leaves in the registry.
   // That token is single-use and lasts only seconds, so this runs after every slow launch step.
   let battleNetFailure: BattleNetLaunchFailure | undefined
-  if (settings.launchThroughBattleNet) {
+  const throughBattleNet = settings.launchThroughBattleNet && !skipBattleNet
+  if (settings.launchThroughBattleNet && skipBattleNet) {
+    log.verbose(
+      `Launching game ${gameId} without asking Battle.net, which didn't launch its last attempt`,
+    )
+  }
+  if (throughBattleNet) {
     // Battle.net only launches StarCraft while no copy of it is running. Games that have been told
     // to quit get a moment to do it on their own, which also gets their exits recorded for the
     // wait Battle.net needs to notice them. Whatever still runs after that is closed as part of
@@ -1465,7 +1488,7 @@ async function doLaunch(
     await waitForRunningGamesToExit()
     battleNetFailure = await prepareBattleNetLaunch(gameDirectory, settings.battleNetPath)
   }
-  const battleNetTokenArg = settings.launchThroughBattleNet && !battleNetFailure ? '-uid s1' : ''
+  const battleNetTokenArg = throughBattleNet && !battleNetFailure ? '-uid s1' : ''
   // NOTE(tec27): SC:R uses -launch as an argument to skip bnet launcher.
   const args =
     `"${appPath}" ${gameId} ${serverPort} "${userDataPath}" ` +
