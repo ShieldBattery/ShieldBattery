@@ -3802,6 +3802,7 @@
       "until": "您的赞助者徽章会在您的资料页上显示到 {{date}}。"
     },
     "thanks": {
+      "goalEnded": "该赞助目标在您的付款完成前已结束，因此这笔付款将计为一般赞助。",
       "monthly": "您现在每月赞助 ShieldBattery {{amount}}。下次付款日期为 {{date}}。",
       "oneTime": "您的 {{amount}} 付款已成功。",
       "receipt": "收据正在发送到您的邮箱。",

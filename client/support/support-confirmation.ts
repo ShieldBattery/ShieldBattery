@@ -21,6 +21,8 @@ export interface ConfirmedSupport {
   amountCents: number
   /** When the next monthly payment is due, in epoch milliseconds, if known. */
   nextPaymentAt?: number
+  /** For a one-time payment, the dated funding goal the server counted it toward, if any. */
+  fundingGoalId?: string
 }
 
 /**
@@ -61,7 +63,7 @@ export function findConfirmedSupport(
         amountCents: payment.amountCents,
         nextPaymentAt: subscription?.currentPeriodEnd,
       }
-    : { kind: 'oneTime', amountCents: payment.amountCents }
+    : { kind: 'oneTime', amountCents: payment.amountCents, fundingGoalId: payment.fundingGoalId }
 }
 
 /** The date a monthly payment made at `fromMs` next renews, when the server hasn't said yet. */

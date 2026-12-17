@@ -34,6 +34,24 @@ describe('findConfirmedSupport', () => {
     ).toEqual({ kind: 'oneTime', amountCents: 2500 })
   })
 
+  test('carries the funding goal the server recorded a one-time payment toward', () => {
+    const pending = {
+      expected: { kind: 'oneTime' as const, amountCents: 2500, knownPaymentIds: [] },
+      sinceMs: 5000,
+    }
+    expect(
+      findConfirmedSupport(
+        status({ payments: [payment('b', { amountCents: 2500, fundingGoalId: 'goal-1' })] }),
+        pending,
+      ),
+    ).toEqual({ kind: 'oneTime', amountCents: 2500, fundingGoalId: 'goal-1' })
+    // Recorded without the goal its checkout was made toward
+    expect(
+      findConfirmedSupport(status({ payments: [payment('b', { amountCents: 2500 })] }), pending)
+        ?.fundingGoalId,
+    ).toBeUndefined()
+  })
+
   test('ignores new payments of the other kind', () => {
     const pending = {
       expected: { kind: 'oneTime' as const, amountCents: 2500, knownPaymentIds: [] },

@@ -76,6 +76,7 @@ function toPaymentJson(payment: SupportPayment): SupportPaymentJson {
     refundedCents: payment.refundedCents,
     paidAt: Number(payment.paidAt),
     receiptUrl: payment.receiptUrl,
+    fundingGoalId: payment.fundingGoalId,
   }
 }
 
@@ -221,14 +222,16 @@ export class SupportService {
           },
         },
       ],
-      // Cards (wallets such as Apple Pay and Google Pay included) and Link confirm inside the page.
-      // Payment methods that redirect to another site can't work in the Electron app, which keeps
-      // its window on ShieldBattery, so the dashboard's other enabled methods are left out.
-      allowed_payment_method_types: ['card', 'link'],
+      // Cards (wallets such as Apple Pay and Google Pay included) confirm inside the page. Payment
+      // methods that redirect to another site can't work in the Electron app, which keeps its
+      // window on ShieldBattery, so the dashboard's other enabled methods are left out.
+      allowed_payment_method_types: ['card'],
+      // Support is charged in USD only, so Stripe must not offer to pay in a local currency
+      adaptive_pricing: { enabled: false },
       payment_intent_data: kind === 'oneTime' ? { metadata } : undefined,
       subscription_data: kind === 'monthly' ? { metadata } : undefined,
-      // Stripe fills in the session id. With only cards and Link, a payment comes back here only
-      // when the card's authentication has to leave the page; everything else finishes inside it.
+      // Stripe fills in the session id. With only cards, a payment comes back here only when the
+      // card's authentication has to leave the page; everything else finishes inside it.
       return_url: `${process.env.SB_CANONICAL_HOST}/support?session_id={CHECKOUT_SESSION_ID}`,
     })
 

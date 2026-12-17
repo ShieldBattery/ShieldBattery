@@ -21,7 +21,7 @@ export const CSP_FRAME_SOURCES: ReadonlyArray<string> = [
   'https://js.stripe.com',
   'https://*.js.stripe.com',
   'https://hooks.stripe.com',
-  // Link, Stripe's saved payment details, which the Payment Element offers.
+  // Link, Stripe's saved payment details.
   'https://link.com',
   'https://*.link.com',
 ]

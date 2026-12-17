@@ -310,7 +310,13 @@ export interface SupportSubscription {
   retryAt?: Date
 }
 
-type DbSupportSubscription = Dbify<SupportSubscription & { updatedAt: Date }>
+type DbSupportSubscription = Dbify<
+  SupportSubscription & {
+    updatedAt: Date
+    /** The renewal invoice the user was last told had failed to be paid. */
+    failureNotifiedInvoiceId?: string
+  }
+>
 
 /** A user's ongoing subscription, with how many of its months were paid for. */
 export interface LiveSupportSubscription extends SupportSubscription {
@@ -390,6 +396,27 @@ export async function upsertSupportSubscription(
   } finally {
     done()
   }
+}
+
+/**
+ * Records that the user is being told a subscription's renewal invoice failed to be paid. Returns
+ * false if they were already told about that invoice, or the subscription isn't stored, in which
+ * case they must not be told again. Run this in the same transaction as the notification is saved
+ * in, so a failure whose notification is never saved is not recorded either.
+ */
+export async function claimSupportRenewalFailureNotification(
+  stripeSubscriptionId: string,
+  stripeInvoiceId: string,
+  withClient: DbClient,
+): Promise<boolean> {
+  const result = await withClient.query(sql`
+    UPDATE support_subscriptions
+    SET failure_notified_invoice_id = ${stripeInvoiceId}
+    WHERE stripe_subscription_id = ${stripeSubscriptionId}
+      AND failure_notified_invoice_id IS DISTINCT FROM ${stripeInvoiceId}
+    RETURNING stripe_subscription_id
+  `)
+  return (result.rowCount ?? 0) > 0
 }
 
 /**

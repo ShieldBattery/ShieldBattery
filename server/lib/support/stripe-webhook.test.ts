@@ -20,6 +20,7 @@ import { StripeClient } from './stripe-client'
 import { registerStripeWebhookRoutes } from './stripe-webhook'
 import {
   applySupportPaymentRefund,
+  claimSupportRenewalFailureNotification,
   findUserIdForStripeCustomer,
   insertSupportPayment,
   lockSupportSubscription,
@@ -39,6 +40,7 @@ vi.mock('./funding-goal-models', () => ({ findFundingGoal: vi.fn() }))
 vi.mock('./funding-goal-service', () => ({ FundingGoalService: class {} }))
 vi.mock('./support-models', () => ({
   applySupportPaymentRefund: vi.fn(),
+  claimSupportRenewalFailureNotification: vi.fn(),
   findUserIdForStripeCustomer: vi.fn(),
   insertSupportPayment: vi.fn(),
   lockSupportSubscription: vi.fn(),
@@ -678,6 +680,18 @@ describe('invoice.payment_failed', () => {
       }),
     )
     fakeNotificationService.saveNotification.mockResolvedValue(SAVED_NOTIFICATION)
+
+    // Mirrors the stored column: the invoice each subscription's user was last told about
+    const notifiedInvoices = new Map<string, string>()
+    asMockedFunction(claimSupportRenewalFailureNotification).mockImplementation(
+      async (subscriptionId, invoiceId) => {
+        if (notifiedInvoices.get(subscriptionId) === invoiceId) {
+          return false
+        }
+        notifiedInvoices.set(subscriptionId, invoiceId)
+        return true
+      },
+    )
   })
 
   test("tells the user their renewal failed, after the event's transaction commits", async () => {
@@ -711,6 +725,47 @@ describe('invoice.payment_failed', () => {
       expect.objectContaining({ stripeStatus: 'past_due', retryAt: new Date(9000 * 1000) }),
       DB_CLIENT,
     )
+    expect(claimSupportRenewalFailureNotification).toHaveBeenCalledExactlyOnceWith(
+      'sub_1',
+      'in_2',
+      DB_CLIENT,
+    )
+  })
+
+  test('tells the user about a renewal that needs them to authenticate', async () => {
+    const response = await send(
+      paymentFailedEvent({ attempt_count: 0, next_payment_attempt: null }),
+    )
+
+    expect(response.statusCode).toBe(200)
+    expect(fakeNotificationService.saveNotification).toHaveBeenCalledExactlyOnceWith(
+      {
+        userId: USER_ID,
+        data: { type: NotificationType.SupportRenewalFailed, amountCents: 1500 },
+      },
+      DB_CLIENT,
+    )
+    expect(fakeNotificationService.publishAdded).toHaveBeenCalledOnce()
+  })
+
+  test('tells the user only once about an invoice that keeps failing', async () => {
+    expect((await send(paymentFailedEvent({ attempt_count: 1 }))).statusCode).toBe(200)
+    // The user retrying the same invoice themselves, which doesn't change its attempt count
+    expect((await send(paymentFailedEvent({ attempt_count: 1 }))).statusCode).toBe(200)
+    // Stripe's own retry
+    expect((await send(paymentFailedEvent({ attempt_count: 2 }))).statusCode).toBe(200)
+
+    expect(upsertSupportSubscription).toHaveBeenCalledTimes(3)
+    expect(fakeNotificationService.saveNotification).toHaveBeenCalledOnce()
+    expect(fakeNotificationService.publishAdded).toHaveBeenCalledOnce()
+  })
+
+  test("tells the user again when a later month's renewal fails", async () => {
+    expect((await send(paymentFailedEvent({ id: 'in_2' }))).statusCode).toBe(200)
+    expect((await send(paymentFailedEvent({ id: 'in_3' }))).statusCode).toBe(200)
+
+    expect(fakeNotificationService.saveNotification).toHaveBeenCalledTimes(2)
+    expect(fakeNotificationService.publishAdded).toHaveBeenCalledTimes(2)
   })
 
   test('leaves out the retry when Stripe will not retry', async () => {
@@ -724,21 +779,18 @@ describe('invoice.payment_failed', () => {
     )
   })
 
-  test('only stores the subscription for a retry that failed again', async () => {
-    const response = await send(paymentFailedEvent({ attempt_count: 2 }))
+  test.each(['subscription_create', 'subscription_update', 'manual'])(
+    'only stores the subscription for a %s invoice',
+    async billingReason => {
+      const response = await send(paymentFailedEvent({ billing_reason: billingReason }))
 
-    expect(response.statusCode).toBe(200)
-    expect(upsertSupportSubscription).toHaveBeenCalledOnce()
-    expect(fakeNotificationService.saveNotification).not.toHaveBeenCalled()
-    expect(fakeNotificationService.publishAdded).not.toHaveBeenCalled()
-  })
-
-  test('does not notify for a failed first payment', async () => {
-    const response = await send(paymentFailedEvent({ billing_reason: 'subscription_create' }))
-
-    expect(response.statusCode).toBe(200)
-    expect(fakeNotificationService.saveNotification).not.toHaveBeenCalled()
-  })
+      expect(response.statusCode).toBe(200)
+      expect(upsertSupportSubscription).toHaveBeenCalledOnce()
+      expect(claimSupportRenewalFailureNotification).not.toHaveBeenCalled()
+      expect(fakeNotificationService.saveNotification).not.toHaveBeenCalled()
+      expect(fakeNotificationService.publishAdded).not.toHaveBeenCalled()
+    },
+  )
 
   test('ignores an invoice that is not for a subscription', async () => {
     const response = await send(paymentFailedEvent({ parent: null }))

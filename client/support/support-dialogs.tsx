@@ -238,7 +238,11 @@ export function UpdateSupportCardDialog({
         clientSecret,
         appearance: makeStripeAppearance(mountElem),
       })
-      const paymentElement = elements.create('payment', { layout: 'tabs' })
+      // Card fields only: Link would add its own saved details and payment methods to the form
+      const paymentElement = elements.create('payment', {
+        layout: 'tabs',
+        wallets: { link: 'never' },
+      })
       destroyElement = () => paymentElement.destroy()
       paymentElement.on('ready', () => {
         if (!cancelled) {

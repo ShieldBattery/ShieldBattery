@@ -30,8 +30,8 @@ import {
 import { navigateToUserProfile } from '../users/action-creators'
 import { BadgedAvatar } from '../users/badged-avatar'
 import { getSupportStatus } from './action-creators'
-import { SupportThanks } from './funding-goal-display'
-import { fetchFundingGoals } from './funding-goals-atoms'
+import { getThanksFundingGoalId, SupportThanks } from './funding-goal-display'
+import { fetchFundingGoals, useFundingGoals } from './funding-goals-atoms'
 import {
   choiceAmountCents,
   SupportAmountChoice,
@@ -77,9 +77,16 @@ interface CheckoutRequest {
 export type SupportCardStep =
   | { type: 'pick' }
   | ({ type: 'checkout' } & CheckoutRequest)
-  /** `fundingGoalId` is the goal the payment was made toward, if any. */
-  | { type: 'confirming'; pending: PendingSupport; fundingGoalId?: string }
-  | { type: 'thanks'; support: ThanksSupport; fundingGoalId?: string }
+  /**
+   * `checkoutGoalId` is the goal the checkout was made toward, if any. The server may record the
+   * payment without it, if the goal had ended by the time the payment went through.
+   */
+  | { type: 'confirming'; pending: PendingSupport; checkoutGoalId?: string }
+  /**
+   * `pending` is the payment being thanked for, looked up in each support status the card gets, so
+   * the step shows what the server recorded as soon as it has.
+   */
+  | { type: 'thanks'; support: ThanksSupport; pending: PendingSupport; checkoutGoalId?: string }
   /** The checkout for `retry` couldn't be started (Stripe.js or the server failed). */
   | { type: 'unavailable'; retry: CheckoutRequest }
 
@@ -236,8 +243,9 @@ const ThanksText = styled.div`
   color: var(--theme-on-surface);
 `
 
-const ReceiptText = styled.div`
+const ThanksNote = styled.div`
   ${bodySmall};
+  max-width: 340px;
   color: var(--theme-on-surface-variant);
 `
 
@@ -330,6 +338,17 @@ export function SupportCard({
     }
   }
 
+  const status = statusLoad?.type === 'loaded' ? statusLoad.status : undefined
+  const shownGoal = useFundingGoals()
+
+  const recordedPayment =
+    step.type === 'thanks' && status ? findConfirmedSupport(status, step.pending) : undefined
+  const recordedOneTime = recordedPayment?.kind === 'oneTime' ? recordedPayment : undefined
+  const thanksGoalId =
+    step.type === 'thanks' && step.support.kind === 'oneTime'
+      ? getThanksFundingGoalId(step.checkoutGoalId, recordedOneTime, shownGoal)
+      : undefined
+
   const thanksChanged = useEffectEvent((thanks: SupportThanks | undefined) =>
     onThanksChange?.(thanks),
   )
@@ -337,11 +356,13 @@ export function SupportCard({
     if (step.type !== 'thanks') {
       return undefined
     }
-    thanksChanged({ ...step.support, fundingGoalId: step.fundingGoalId })
+    thanksChanged({
+      kind: step.support.kind,
+      amountCents: step.support.amountCents,
+      fundingGoalId: thanksGoalId,
+    })
     return () => thanksChanged(undefined)
-  }, [step])
-
-  const status = statusLoad?.type === 'loaded' ? statusLoad.status : undefined
+  }, [step, thanksGoalId])
 
   const removeTowardGoal = () => {
     setPick(p => ({ ...p, kind: 'oneTime' }))
@@ -433,7 +454,7 @@ export function SupportCard({
                 },
                 sinceMs: Date.now(),
               },
-              fundingGoalId: step.towardGoal?.id,
+              checkoutGoalId: step.towardGoal?.id,
             })
           }
           onUnavailable={() =>
@@ -470,7 +491,12 @@ export function SupportCard({
           onStatusLoaded={onStatusLoaded}
           onFinished={support => {
             if (support) {
-              setStep({ type: 'thanks', support, fundingGoalId: step.fundingGoalId })
+              setStep({
+                type: 'thanks',
+                support,
+                pending: step.pending,
+                checkoutGoalId: step.checkoutGoalId,
+              })
             } else {
               setStep({ type: 'pick' })
             }
@@ -484,6 +510,11 @@ export function SupportCard({
         <ThanksStep
           selfUser={selfUser}
           support={step.support}
+          countedWithoutGoal={
+            step.checkoutGoalId !== undefined &&
+            !!recordedOneTime &&
+            recordedOneTime.fundingGoalId !== step.checkoutGoalId
+          }
           onDone={() => {
             setStep({ type: 'pick' })
             onRefreshStatus()
@@ -758,10 +789,16 @@ function ConfirmingStep({
 function ThanksStep({
   selfUser,
   support,
+  countedWithoutGoal,
   onDone,
 }: {
   selfUser?: ReadonlyDeep<SelfUserJson>
   support: ThanksSupport
+  /**
+   * Whether the server recorded the payment without the goal its checkout was made toward, since
+   * the goal had ended by the time the payment went through.
+   */
+  countedWithoutGoal: boolean
   onDone: () => void
 }) {
   const { t } = useTranslation()
@@ -792,10 +829,18 @@ function ThanksStep({
               amount,
             })}
       </ThanksText>
+      {countedWithoutGoal ? (
+        <ThanksNote>
+          {t(
+            'support.thanks.goalEnded',
+            'This funding goal ended before your payment went through, so it counts as general support.',
+          )}
+        </ThanksNote>
+      ) : null}
       {selfUser?.email ? (
-        <ReceiptText>
+        <ThanksNote>
           {t('support.thanks.receipt', 'A receipt is on its way to your email.')}
-        </ReceiptText>
+        </ThanksNote>
       ) : null}
       <ThanksActions>
         {selfUser ? (

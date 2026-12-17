@@ -237,7 +237,8 @@ describe('POST /checkout-session', () => {
           },
         },
       ],
-      allowed_payment_method_types: ['card', 'link'],
+      allowed_payment_method_types: ['card'],
+      adaptive_pricing: { enabled: false },
       payment_intent_data: { metadata: { sbUserId: '42' } },
       subscription_data: undefined,
       return_url: 'https://example.test/support?session_id={CHECKOUT_SESSION_ID}',
@@ -385,6 +386,20 @@ describe('GET /status', () => {
         createdAt: new Date(2_000_000),
         updatedAt: new Date(3_000_000),
       },
+      {
+        id: '6',
+        userId: USER_ID,
+        kind: 'oneTime',
+        amountCents: 1000,
+        currency: 'usd',
+        status: 'paid',
+        refundedCents: 0,
+        stripePaymentIntentId: 'pi_0',
+        fundingGoalId: 'goal-1',
+        paidAt: new Date(1_500_000),
+        createdAt: new Date(1_500_000),
+        updatedAt: new Date(1_500_000),
+      },
     ])
 
     const response = await getStatus()
@@ -415,6 +430,16 @@ describe('GET /status', () => {
           refundedCents: 500,
           paidAt: 2_000_000,
           receiptUrl: 'https://pay.stripe.com/receipts/1',
+        },
+        {
+          id: '6',
+          kind: 'oneTime',
+          amountCents: 1000,
+          currency: 'usd',
+          status: 'paid',
+          refundedCents: 0,
+          paidAt: 1_500_000,
+          fundingGoalId: 'goal-1',
         },
       ],
     })

@@ -155,7 +155,11 @@ export function SupportCheckout({
         clientSecret,
         elementsOptions: { appearance: makeStripeAppearance(mountElem) },
       })
-      const paymentElement = checkout.createPaymentElement({ layout: 'tabs' })
+      // Card fields only: Link would add its own saved details and payment methods to the form
+      const paymentElement = checkout.createPaymentElement({
+        layout: 'tabs',
+        wallets: { link: 'never' },
+      })
       destroyElement = () => paymentElement.destroy()
       paymentElement.on('ready', () => {
         if (!cancelled) {

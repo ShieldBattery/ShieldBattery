@@ -3875,6 +3875,7 @@
       "until": "Your Supporter badge shows on your profile until {{date}}."
     },
     "thanks": {
+      "goalEnded": "This funding goal ended before your payment went through, so it counts as general support.",
       "monthly": "You're now supporting ShieldBattery with {{amount}} a month. Your next payment is on {{date}}.",
       "oneTime": "Your {{amount}} payment went through.",
       "receipt": "A receipt is on its way to your email.",
