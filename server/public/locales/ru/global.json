@@ -3964,6 +3964,8 @@
     },
     "contextMenu": {
       "addFriend": "Добавить в друзья",
+      "changeAvatar": "Изменить аватар",
+      "changeDisplayName": "Изменить отображаемое имя",
       "copyUserId": "Скопировать ID",
       "friendRemoved": "Друг удалён",
       "friendRequestAccepted": "Запрос дружбы принят",
@@ -4005,7 +4007,6 @@
       "receivedFriendRequest": "<0>{{user}}</0> отправил вам запрос на добавление в друзья."
     },
     "profile": {
-      "achievements": "Достижения",
       "admin": {
         "avatarRemoved": "Аватар удалён",
         "avatarRemoveError": "Не удалось удалить аватар",
@@ -4018,6 +4019,13 @@
       "commendCount_many": "{{count}} похвал",
       "commendCount_other": "{{count}} похвалы",
       "copyLink": "Скопировать ссылку на профиль",
+      "hero": {
+        "games": "Игры",
+        "joined": "В сообществе с {{date}}",
+        "mainRace": "Основная раса",
+        "record": "Победы/поражения",
+        "winRate": "Процент побед"
+      },
       "latestGames": "Последние игры",
       "moreActions": "Больше действий",
       "points": "Очки",
@@ -4041,17 +4049,13 @@
         "season": "Сезон",
         "seasonDelta": "{{amount}} к прошлому сезону"
       },
-      "tabs": {
-        "admin": "Админ",
+      "subPages": {
+        "admin": "Администрирование",
         "matchHistory": "История матчей",
-        "season": "Сезоны",
-        "stats": "Статистика",
-        "summary": "Краткое содержание"
+        "seasons": "Сезоны",
+        "stats": "Статистика"
       },
       "totalGames": "Всего игр",
-      "twitch": {
-        "liveBadge": "В эфире"
-      },
       "viewAllRanks": "Показать все ранги ({{total}})"
     },
     "profileOverlay": {
