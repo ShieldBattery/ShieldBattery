@@ -389,6 +389,38 @@ const BW_CHAT_COLORS: [Option<Color32>; BW_CONTROL_CODE_COUNT] = {
     colors
 };
 
+/// The control character that returns the rest of a line to the color the line started in.
+pub const BW_DEFAULT_COLOR_CODE: char = '\x01';
+
+/// BW's player color codes: the inline codes that select one of the colors a player can be on the
+/// map, in the order of those colors (red, blue, teal, purple, orange, brown, white, yellow, green,
+/// pale yellow).
+pub const BW_PLAYER_COLOR_CODES: [u8; 10] =
+    [0x08, 0x0E, 0x0F, 0x10, 0x11, 0x15, 0x16, 0x17, 0x18, 0x19];
+
+/// The player color code whose color is nearest `color`, for text that names a player in the color
+/// they are on the map. BW's text has no code for an arbitrary color, so this is the closest of its
+/// player colors; a game that draws the name in the player's exact color recognizes it by this
+/// code. Distances are weighted the way the eye weighs them (the "redmean" approximation), so a
+/// player's hue wins over a code that is merely as bright.
+pub fn nearest_bw_chat_color_code(color: Color32) -> char {
+    let distance = |code: Color32| {
+        let mean_red = (i32::from(color.r()) + i32::from(code.r())) / 2;
+        let [dr, dg, db] = [
+            i32::from(color.r()) - i32::from(code.r()),
+            i32::from(color.g()) - i32::from(code.g()),
+            i32::from(color.b()) - i32::from(code.b()),
+        ];
+        (((512 + mean_red) * dr * dr) >> 8) + 4 * dg * dg + (((767 - mean_red) * db * db) >> 8)
+    };
+    let (code, _) = BW_PLAYER_COLOR_CODES
+        .into_iter()
+        .filter_map(|code| BW_CHAT_COLORS[usize::from(code)].map(|choice| (code, distance(choice))))
+        .min_by_key(|&(_, distance)| distance)
+        .unwrap_or((BW_DEFAULT_COLOR_CODE as u8, 0));
+    char::from(code)
+}
+
 /// Lays `text` out in `spec`, reading BW's inline color codes the way the game does: a control
 /// character colors everything after it, and the control characters themselves never draw. Wraps at
 /// `wrap_width`.
@@ -403,21 +435,66 @@ pub fn bw_colored_job(spec: &TextSpec, text: &str, wrap_width: f32) -> LayoutJob
     job
 }
 
+/// A player that text can name in the color they are on the map.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct NamedPlayerColor {
+    pub name: String,
+    pub color: Color32,
+}
+
+/// Which of `names` the text after a player color code names as that player: the name, then
+/// [`BW_DEFAULT_COLOR_CODE`]. That is how text names a player in their own color when the code
+/// alone, the nearest BW has, would not be it. A name that is a prefix of another is told apart by
+/// the code after it.
+pub fn player_named_after_code<'a>(
+    rest: &[u8],
+    names: impl IntoIterator<Item = &'a [u8]>,
+) -> Option<usize> {
+    let end = BW_DEFAULT_COLOR_CODE as u8;
+    names.into_iter().position(|name| {
+        !name.is_empty() && rest.get(name.len()) == Some(&end) && rest.starts_with(name)
+    })
+}
+
 /// Appends `text` to `job` the way [`bw_colored_job`] lays it out, for a line that carries
 /// something in front of the player's words. `leading_space` is the gap before the first run,
 /// and only the first: a color code changes nothing about where the words sit.
 pub fn append_bw_colored(job: &mut LayoutJob, spec: &TextSpec, text: &str, leading_space: f32) {
+    append_bw_colored_naming(job, spec, text, leading_space, &[]);
+}
+
+/// [`append_bw_colored`], drawing a name of `players` that the text gives in their own color (see
+/// [`player_named_after_code`]) in that player's color rather than the code's.
+pub fn append_bw_colored_naming(
+    job: &mut LayoutJob,
+    spec: &TextSpec,
+    text: &str,
+    leading_space: f32,
+    players: &[NamedPlayerColor],
+) {
     let colors = bw_chat_colors();
     let mut format = spec.format();
     let mut run = String::new();
     let mut leading_space = leading_space;
-    for c in text.chars() {
+    for (pos, c) in text.char_indices() {
         let code = c as usize;
         if code >= BW_CONTROL_CODE_COUNT {
             run.push(c);
             continue;
         }
-        if let Some(color) = colors[code] {
+        let named = BW_PLAYER_COLOR_CODES
+            .contains(&(code as u8))
+            .then(|| {
+                let rest = &text.as_bytes()[pos + 1..];
+                player_named_after_code(rest, players.iter().map(|p| p.name.as_bytes()))
+            })
+            .flatten();
+        let color = match (c == BW_DEFAULT_COLOR_CODE, named) {
+            (true, _) => Some(spec.format().color),
+            (false, Some(player)) => Some(players[player].color),
+            (false, None) => colors[code],
+        };
+        if let Some(color) = color {
             if !run.is_empty() {
                 job.append(&run, leading_space, format.clone());
                 leading_space = 0.0;
@@ -548,6 +625,94 @@ mod tests {
         let spec = body_spec();
         let job = bw_colored_job(&spec, "gl hf", f32::INFINITY);
         assert_eq!(sections(&job), vec![("gl hf".to_string(), spec.color)]);
+    }
+
+    #[test]
+    fn a_player_named_in_their_own_color_takes_their_color_not_the_codes() {
+        let spec = body_spec();
+        let lime = Color32::from_rgb(0xD2, 0xF5, 0x3C);
+        let players = [
+            NamedPlayerColor {
+                name: "Bo".to_string(),
+                color: Color32::from_rgb(1, 2, 3),
+            },
+            NamedPlayerColor {
+                name: "Bob".to_string(),
+                color: lime,
+            },
+        ];
+        let mut job = LayoutJob::default();
+        append_bw_colored_naming(
+            &mut job,
+            &spec,
+            "Attack - \x17Bob\x01's Nexus",
+            0.0,
+            &players,
+        );
+        assert_eq!(
+            sections(&job),
+            vec![
+                ("Attack - ".to_string(), spec.color),
+                ("Bob".to_string(), lime),
+                ("'s Nexus".to_string(), spec.color),
+            ]
+        );
+        // Without the end code it is just a colored word, and a name nobody has is too.
+        let yellow = bw_chat_colors()[0x17].unwrap();
+        for text in ["\x17Bob says hi", "\x17Alice\x01"] {
+            let mut job = LayoutJob::default();
+            append_bw_colored_naming(&mut job, &spec, text, 0.0, &players);
+            assert_eq!(sections(&job)[0].1, yellow, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_after_a_code_needs_the_end_code_right_after_it() {
+        let names: [&[u8]; 3] = [b"", b"claude-1", b"claude-10"];
+        assert_eq!(player_named_after_code(b"claude-10\x01's", names), Some(2));
+        assert_eq!(player_named_after_code(b"claude-1\x01's", names), Some(1));
+        assert_eq!(player_named_after_code(b"claude-1", names), None);
+        assert_eq!(player_named_after_code(b"\x01", names), None);
+    }
+
+    #[test]
+    fn the_default_code_returns_to_the_lines_own_color() {
+        let spec = body_spec();
+        let job = bw_colored_job(&spec, "\x08Bob\x01's Nexus", f32::INFINITY);
+        let red = bw_chat_colors()[0x08].unwrap();
+        assert_eq!(
+            sections(&job),
+            vec![
+                ("Bob".to_string(), red),
+                ("'s Nexus".to_string(), spec.color),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_player_color_is_named_by_the_nearest_code() {
+        for code in [0x08, 0x0E, 0x0F, 0x10, 0x11, 0x17] {
+            let color = bw_chat_colors()[code].unwrap();
+            assert_eq!(nearest_bw_chat_color_code(color), char::from(code as u8));
+        }
+        // SC:R's own player colors, which the codes approximate.
+        assert_eq!(
+            nearest_bw_chat_color_code(Color32::from_rgb(0xF4, 0x04, 0x04)),
+            '\x08'
+        );
+        assert_eq!(
+            nearest_bw_chat_color_code(Color32::from_rgb(0x0C, 0x48, 0xCC)),
+            '\x0E'
+        );
+        // A color nearest a code that is no player's color still gets a player's code.
+        for code in [0x02, 0x03, 0x04, 0x06, 0x07] {
+            let color = bw_chat_colors()[code].unwrap();
+            let chosen = nearest_bw_chat_color_code(color) as u8;
+            assert!(
+                BW_PLAYER_COLOR_CODES.contains(&chosen),
+                "{code:#x} got {chosen:#x}"
+            );
+        }
     }
 
     #[test]

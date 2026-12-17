@@ -1,5 +1,6 @@
 use egui::Color32;
 use overlay_ui::chat_history::{ChatHistoryView, ChatLineKindView, ChatLineView, ChatScopeView};
+use overlay_ui::kit::text::NamedPlayerColor;
 use overlay_ui::kit::theme;
 use parking_lot::Mutex;
 
@@ -69,6 +70,7 @@ impl ChatHistoryCache {
                         .take(shown)
                         .map(|line| build_line(line, &palette, game_speed))
                         .collect(),
+                    players: named_players(bw, &palette),
                 },
             },
         }
@@ -92,6 +94,17 @@ fn player_palette(bw: &BwVars) -> PlayerPalette {
         );
         Color32::from_rgb(color[0], color[1], color[2])
     })
+}
+
+/// The players a line can name in their own color, by the names the DLL prints them under: those
+/// in player slots, the only ones that own units.
+fn named_players(bw: &BwVars, palette: &PlayerPalette) -> Vec<NamedPlayerColor> {
+    (0..8u8)
+        .map(|id| NamedPlayerColor {
+            name: unsafe { crate::bw_scr::player_display_name(bw.players, id) },
+            color: palette[usize::from(id)],
+        })
+        .collect()
 }
 
 fn build_line(line: &ChatLine, palette: &PlayerPalette, game_speed: u8) -> ChatLineView {

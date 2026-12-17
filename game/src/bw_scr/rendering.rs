@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
 use crate::app_messages::StartingFog;
+use crate::bw::players::BwPlayerId;
 use crate::bw::{Bw, get_bw};
 use crate::bw_scr::draw_inject::warn_once;
 use crate::game_thread;
@@ -13,7 +14,7 @@ use crate::netcode_v2;
 
 use super::{
     BwScr, SHADER_ID_MASK, draw_inject, draw_overlay, fog_style, is_minimap_mask_draw, load_pump,
-    replay_save, save_observer_panels, scr, terrain_color,
+    pings, replay_save, save_observer_panels, scr, terrain_color,
 };
 
 impl BwScr {
@@ -356,6 +357,27 @@ impl BwScr {
                         // Every frame rather than once: the game can switch languages from its
                         // options while running.
                         overlay_ui::i18n::set_locale(self.overlay_locale());
+                        // The pins up this frame, and the sound of a ping that has just landed,
+                        // played at the game's own sound volume. An observer watching live sees
+                        // the players' pins but doesn't hear them: those calls are for the team,
+                        // and every team's would sound alike.
+                        let (live_pings, ping_sound) = match game_started {
+                            true => self.pings.lock().live(game.frame_count()),
+                            false => (Vec::new(), None),
+                        };
+                        let live_observer =
+                            self.is_replay_or_obs() && self.is_replay.resolve() == 0;
+                        let ping_sound = ping_sound
+                            .filter(|ping| !live_observer || BwPlayerId(ping.player).is_observer())
+                            .map(|ping| ping.kind);
+                        if let Some(kind) = ping_sound {
+                            let options = *self.options.lock();
+                            let volume = match options.sound_on {
+                                true => options.sound_volume as f32 / 100.0,
+                                false => 0.0,
+                            };
+                            pings::play_sound(kind, volume);
+                        }
                         for _ in 0..2 {
                             let overlay_out = render_state.overlay.step(
                                 &draw_overlay::BwVars {
@@ -399,6 +421,7 @@ impl BwScr {
                                         self.map_width_pixels.resolve(),
                                         self.map_height_pixels.resolve(),
                                     ),
+                                    pings: live_pings.clone(),
                                 },
                                 apm,
                                 game_stats,
@@ -512,6 +535,9 @@ impl BwScr {
                             }
                             for command in &overlay_out.game_commands {
                                 (self.send_command)(command.as_ptr(), command.len());
+                            }
+                            for request in &overlay_out.pings_to_send {
+                                self.send_ping(request);
                             }
                             if !overlay_out.setting_changes.is_empty() {
                                 self.apply_setting_changes(&overlay_out.setting_changes);

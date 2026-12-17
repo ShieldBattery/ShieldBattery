@@ -133,6 +133,15 @@ if errorlevel 1 exit /b 1
     echo.
     type "%%f"
   )
-) > "%scriptroot%\dist\THIRD_PARTY_NOTICES.txt"
+  for %%f in ("%scriptroot%\files\sounds\*-LICENSE.txt") do (
+    set soundsname=%%~nf
+    echo.
+    echo ================================================================================
+    echo Sounds: !soundsname:-LICENSE=!
+    echo --------------------------------------------------------------------------------
+    echo.
+    type "%%f"
+  )
+) >"%scriptroot%\dist\THIRD_PARTY_NOTICES.txt"
 echo Wrote %scriptroot%\dist\THIRD_PARTY_NOTICES.txt
 exit /b 0

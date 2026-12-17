@@ -32,6 +32,7 @@ pub mod net_quality;
 pub mod netstat;
 pub mod observer;
 pub mod options;
+pub mod pings;
 pub mod playback_controls;
 pub mod setting_toast;
 pub mod shell;

@@ -120,6 +120,7 @@ features = [
   "minwinbase",
   "minwindef",
   "namedpipeapi",
+  "playsoundapi",
   "processenv",
   "processthreadsapi",
   "profileapi",

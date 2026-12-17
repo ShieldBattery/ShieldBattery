@@ -133,7 +133,10 @@ pub fn build_view(k: &Knobs) -> ChatHistoryView {
     let lines = (0..k.lines)
         .map(|i| build_line(k, i as usize))
         .collect::<Vec<_>>();
-    ChatHistoryView { lines }
+    ChatHistoryView {
+        lines,
+        players: Vec::new(),
+    }
 }
 
 /// Builds line `index`, dealing sender, scope and text out of the knobs by position so the log is
