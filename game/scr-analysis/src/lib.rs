@@ -1152,6 +1152,11 @@ impl<'e> Analysis<'e> {
         self.0.check_tech_use_requirements()
     }
 
+    /// `() -> the next unit of the commanding player's selection, or null after the last`.
+    pub fn next_command_selected_unit(&mut self) -> Option<VirtualAddress> {
+        self.0.next_command_selected_unit()
+    }
+
     /// `(player, show error) -> can afford`, against the player's cached unit costs.
     pub fn check_cached_resources(&mut self) -> Option<VirtualAddress> {
         self.0.check_cached_resources()

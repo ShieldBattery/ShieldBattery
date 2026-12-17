@@ -402,6 +402,7 @@ pub struct BwScr {
     check_unit_resources_and_supply: VirtualAddress,
     check_order_requirements: VirtualAddress,
     check_tech_use_requirements: VirtualAddress,
+    next_command_selected_unit: VirtualAddress,
     unit_cost_cache: UnitCostCache,
     game_command_lengths: Vec<u32>,
     prism_pixel_shaders: Vec<VirtualAddress>,
@@ -6760,6 +6761,8 @@ mod hooks {
         !0 => CheckOrderRequirements(u32, u32, *mut bw::Unit) -> u32;
         // (tech id, player, unit) -> 1 if the player may have the unit use the tech
         !0 => CheckTechUseRequirements(u32, u32, *mut bw::Unit) -> u32;
+        // () -> the next unit of the commanding player's selection, or null after the last
+        !0 => NextCommandSelectedUnit() -> *mut bw::Unit;
         !0 => ShowGameMessage(*const u8, u32);
         // Place the order confirmation marker at a map position.
         !0 => ShowCursorMarkerAt(i32, i32);

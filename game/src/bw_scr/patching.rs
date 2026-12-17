@@ -889,6 +889,12 @@ impl BwScr {
                 },
                 address,
             );
+            let address = self.next_command_selected_unit.0 as usize - base;
+            exe.hook_closure_address(
+                NextCommandSelectedUnit,
+                |orig| game_thread::next_command_selected_unit(self.command_user.resolve(), orig),
+                address,
+            );
 
             if let Some(ref patch) = self.replay_minimap_patch {
                 let address = patch.address.0 as usize - base;

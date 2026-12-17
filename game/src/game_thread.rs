@@ -1376,6 +1376,28 @@ unsafe fn has_paid_unstarted_morph(unit: *mut bw::Unit) -> bool {
     }
 }
 
+/// Hook for the function that hands a command's handler the units of the commanding player's
+/// selection one at a time: `() -> the next unit, or null after the last`.
+///
+/// The first slot of a selection can hold a unit of any player. Such a unit is passed over here,
+/// so a handler is only ever given units of the player whose command it is handling.
+pub unsafe fn next_command_selected_unit(
+    command_user: u32,
+    orig: unsafe extern "C" fn() -> *mut bw::Unit,
+) -> *mut bw::Unit {
+    unsafe {
+        loop {
+            let unit = orig();
+            let passed_over = !unit.is_null()
+                && u32::from((*unit).player) != command_user
+                && logic_fix_active(LogicFix::CommandsReachOnlyOwnedUnits);
+            if !passed_over {
+                return unit;
+            }
+        }
+    }
+}
+
 /// Hook for the order that gives a harvesting worker its unit collision back
 /// (`RESET_COLLISION_HARVESTER`).
 ///

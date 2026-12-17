@@ -4518,7 +4518,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 [[package]]
 name = "samase_scarf"
 version = "0.1.0"
-source = "git+https://github.com/tec27/samase_scarf.git?rev=67fd059f396d0baf0a2a6cad88317dfec15eb2c4#67fd059f396d0baf0a2a6cad88317dfec15eb2c4"
+source = "git+https://github.com/tec27/samase_scarf.git?rev=9180d6e2405d2784484a2c33384d102316bb70c1#9180d6e2405d2784484a2c33384d102316bb70c1"
 dependencies = [
  "array-init",
  "arrayvec",

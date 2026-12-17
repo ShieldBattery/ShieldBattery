@@ -24,7 +24,7 @@ pub const SECTION_ID: u32 = 0x74616253; // Sbat
 /// Version 2 changed no game logic. Replays from it on have UMS user selectable slots saved
 /// correctly, which was broken in SB replays before that; nothing currently needs to know this,
 /// but it makes it easy to tell if anything does in future.
-pub const GAME_LOGIC_VERSION: u16 = 0x8;
+pub const GAME_LOGIC_VERSION: u16 = 0x9;
 
 /// A change ShieldBattery makes to how BW plays. Each one makes some games simulate differently
 /// than they would in StarCraft: Remastered alone, so a game (or replay) applies a fix only if its
@@ -59,10 +59,13 @@ pub enum LogicFix {
     /// a player's command until the morph starts (`game_thread::check_command_requirements`).
     /// BW let such an order replace the morph order, which lost the morph and its cost.
     UnstartedMorphRefusesOrders,
+    /// A player's commands act only on the units of the player's selection that the player owns
+    /// (`game_thread::next_command_selected_unit`).
+    CommandsReachOnlyOwnedUnits,
 }
 
 impl LogicFix {
-    pub const ALL: [LogicFix; 7] = [
+    pub const ALL: [LogicFix; 8] = [
         LogicFix::OrderQueueLimits,
         LogicFix::GasWorkerUnwalkableExit,
         LogicFix::NoneUnitCostMatches64Bit,
@@ -70,6 +73,7 @@ impl LogicFix {
         LogicFix::RestartStalledWalk,
         LogicFix::ClientOnlySpritePool,
         LogicFix::UnstartedMorphRefusesOrders,
+        LogicFix::CommandsReachOnlyOwnedUnits,
     ];
 
     /// The game logic version that introduced this fix.
@@ -82,6 +86,7 @@ impl LogicFix {
             LogicFix::RestartStalledWalk => 6,
             LogicFix::ClientOnlySpritePool => 7,
             LogicFix::UnstartedMorphRefusesOrders => 8,
+            LogicFix::CommandsReachOnlyOwnedUnits => 9,
         }
     }
 
@@ -102,7 +107,8 @@ impl LogicFix {
             | LogicFix::NoneUnitCostMatches64Bit
             | LogicFix::HarvestCollisionRestore
             | LogicFix::ClientOnlySpritePool
-            | LogicFix::UnstartedMorphRefusesOrders => None,
+            | LogicFix::UnstartedMorphRefusesOrders
+            | LogicFix::CommandsReachOnlyOwnedUnits => None,
         }
     }
 

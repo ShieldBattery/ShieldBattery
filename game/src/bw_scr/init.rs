@@ -189,6 +189,9 @@ impl BwScr {
         let check_tech_use_requirements = analysis
             .check_tech_use_requirements()
             .ok_or("check_tech_use_requirements")?;
+        let next_command_selected_unit = analysis
+            .next_command_selected_unit()
+            .ok_or("next_command_selected_unit")?;
         let check_cached_resources = analysis
             .check_cached_resources()
             .ok_or("check_cached_resources")?;
@@ -893,6 +896,7 @@ impl BwScr {
             check_unit_resources_and_supply,
             check_order_requirements,
             check_tech_use_requirements,
+            next_command_selected_unit,
             unit_cost_cache,
             step_game,
             update_unit_visibility,
