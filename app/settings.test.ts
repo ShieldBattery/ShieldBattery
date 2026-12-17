@@ -112,12 +112,10 @@ describe('ScrSettingsManager', () => {
       mouseSensitivity: 15,
     })
 
-    expect(await manager.get()).toEqual({ version: 7, selectedSkin: '', mouseSensitivity: 15 })
-    expect(JSON.parse(await readFile(sbPath, { encoding: 'utf8' }))).toEqual({
-      version: 7,
-      selectedSkin: '',
-      mouseSensitivity: 15,
-    })
+    // An empty console skin is how the game stores the default console.
+    const expected = { version: 7, consoleSkin: 'Default', selectedSkin: '', mouseSensitivity: 15 }
+    expect(await manager.get()).toEqual(expected)
+    expect(JSON.parse(await readFile(sbPath, { encoding: 'utf8' }))).toEqual(expected)
   })
 
   test('loading migrates the legacy Hey Jini announcer id', async () => {
@@ -144,6 +142,26 @@ describe('ScrSettingsManager', () => {
       selectedAnnouncer: 'HeyJini',
       mouseSensitivity: 30,
     })
+  })
+
+  test('a console skin the game left unset reads back as the default console', async () => {
+    const manager = await createManager({ mouseSensitivity: 15 })
+    await manager.writeGameSettingsFile()
+
+    await editGameFile({ selectedConsole: '' })
+    await manager.syncWithGameSettingsFile()
+
+    expect((await manager.get()).consoleSkin).toBe('Default')
+  })
+
+  test("a console skin the game didn't keep stays the player's choice", async () => {
+    const manager = await createManager({ consoleSkin: 'KRC_Gold', mouseSensitivity: 15 })
+    await manager.writeGameSettingsFile()
+
+    await editGameFile({ selectedConsole: '' })
+    await manager.syncWithGameSettingsFile()
+
+    expect((await manager.get()).consoleSkin).toBe('KRC_Gold')
   })
 
   test('changes made before a game launched yield to what the game wrote', async () => {

@@ -8,6 +8,7 @@ import { timeoutPromise } from '../common/async/timeout-promise'
 import { DEV_INDICATOR } from '../common/flags'
 import {
   Announcer,
+  ConsoleSkin,
   SCR_GAMMA_DEFAULT,
   SCR_GAMMA_MAX,
   SCR_GAMMA_MIN,
@@ -583,12 +584,44 @@ function scrSettingsFromBlizzard(
   if (settings.gamma !== undefined) {
     settings.gamma = normalizeGamma(settings.gamma)
   }
+  nameUnsetConsoleSkin(settings)
   const rejected: string[] = []
   const valid = pickValidScrSettings(settings, rejected)
   if (rejected.length > 0) {
-    log.warning(`Ignoring Battle.net settings with unusable values: ${rejected.join(', ')}`)
+    log.warning(
+      `Ignoring Battle.net settings with unusable values: ${describeSettings(rejected, settings)}`,
+    )
   }
   return valid
+}
+
+/**
+ * Whether `settings` holds the console skin the way SC:R stores one nobody has picked: an empty
+ * string. The game draws the default console for it, and writes it back in place of a skin the
+ * account can't use. Its options screen writes the id `Default` when the default console is picked.
+ */
+function hasUnsetConsoleSkin(settings: Partial<ScrSettings>): boolean {
+  return (settings.consoleSkin as string | undefined) === ''
+}
+
+/**
+ * Gives a console skin that SC:R left unset the default console's id.
+ *
+ * @returns whether `settings` was changed
+ */
+function nameUnsetConsoleSkin(settings: Partial<ScrSettings>): boolean {
+  if (!hasUnsetConsoleSkin(settings)) {
+    return false
+  }
+  settings.consoleSkin = ConsoleSkin.Default
+  return true
+}
+
+/** Lists the settings named by `keys` with the values `settings` has for them, for a log line. */
+function describeSettings(keys: ReadonlyArray<string>, settings: Record<string, unknown>): string {
+  return keys
+    .map(key => `${key}=${(JSON.stringify(settings[key]) ?? 'undefined').slice(0, 40)}`)
+    .join(', ')
 }
 
 function normalizeGamma(value: unknown): number {
@@ -668,10 +701,15 @@ export class ScrSettingsManager extends SettingsManager<ScrSettings> {
       // files written that way can hold values the app can't show or choose (e.g. an empty
       // announcer). Dropped settings fall back to Battle.net's value at launch, like unset ones.
       const { version, ...stored } = this.settings
+      const consoleSkinNamed = nameUnsetConsoleSkin(stored)
       const rejected: string[] = []
       const usable = pickValidScrSettings(stored, rejected)
       if (rejected.length > 0) {
-        log.warning(`Dropping SC:R settings with unusable values: ${rejected.join(', ')}`)
+        log.warning(
+          `Dropping SC:R settings with unusable values: ${describeSettings(rejected, stored)}`,
+        )
+      }
+      if (consoleSkinNamed || rejected.length > 0) {
         this.settings = { version, ...usable }
         needsWrite = true
       }
@@ -844,10 +882,21 @@ export class ScrSettingsManager extends SettingsManager<ScrSettings> {
     if (newData.gamma !== undefined) {
       newData.gamma = normalizeGamma(newData.gamma)
     }
+    if (hasUnsetConsoleSkin(newData)) {
+      if (this.settings.consoleSkin === undefined) {
+        nameUnsetConsoleSkin(newData)
+      } else {
+        // The game was given the player's console skin and didn't keep it, which it does for a
+        // skin the account can't use. Their choice stays.
+        delete newData.consoleSkin
+      }
+    }
     const rejected: string[] = []
     const usable = pickValidScrSettings(newData, rejected)
     if (rejected.length > 0) {
-      log.warning(`Ignoring game settings with unusable values: ${rejected.join(', ')}`)
+      log.warning(
+        `Ignoring game settings with unusable values: ${describeSettings(rejected, newData)}`,
+      )
     }
     const changed = this.changedSinceGameFileWritten
     this.changedSinceGameFileWritten = {}
