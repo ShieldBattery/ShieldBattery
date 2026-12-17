@@ -3859,6 +3859,8 @@
       },
       "subPages": {
         "admin": "管理",
+        "backToProfile": "资料",
+        "label": "资料页面",
         "matchHistory": "对战记录",
         "seasons": "赛季",
         "stats": "统计数据"
