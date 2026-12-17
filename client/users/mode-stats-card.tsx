@@ -257,7 +257,7 @@ export function ModeStatsCard({
               <Controls>
                 <ChipRow>
                   <Chip $active={metric === 'rating'} onClick={() => setMetric('rating')}>
-                    {t('users.profile.stats.rating', 'Rating')}
+                    {t('users.profile.stats.rating', 'MMR')}
                   </Chip>
                   <Chip $active={metric === 'points'} onClick={() => setMetric('points')}>
                     {t('users.profile.stats.points', 'Points')}

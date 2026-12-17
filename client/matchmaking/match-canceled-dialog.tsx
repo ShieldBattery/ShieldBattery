@@ -273,7 +273,7 @@ function getBystanderOutcomes(
         title: t('matchmaking.matchCanceled.noPenaltyTitle', 'No penalty for you'),
         description: t(
           'matchmaking.matchCanceled.anomalyNoPenaltyDescription',
-          'No win or loss was recorded. Your rating and points are unchanged.',
+          'No win or loss was recorded. Your MMR and points are unchanged.',
         ),
       }
       break
@@ -340,7 +340,7 @@ function getOffenderOutcomes(
           title: t('matchmaking.matchCanceled.lossTitle', 'Loss recorded'),
           description: t(
             'matchmaking.matchCanceled.lossDescription',
-            'This match counts as a loss against your rating.',
+            'This match counts as a loss against your MMR.',
           ),
         },
       ]

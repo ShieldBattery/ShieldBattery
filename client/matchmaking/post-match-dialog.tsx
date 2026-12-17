@@ -306,7 +306,7 @@ function RatedUserContent({
               value: mmrChange.pointsChange,
             },
             {
-              label: t('matchmaking.postMatchDialog.rating', 'Rating'),
+              label: t('matchmaking.postMatchDialog.rating', 'MMR'),
               value: mmrChange.ratingChange,
             },
           ]
