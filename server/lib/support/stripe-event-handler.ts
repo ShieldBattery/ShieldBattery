@@ -35,8 +35,9 @@ interface EventEffects {
    * subscription adds to that total can come from two events' transactions together (e.g.
    * `invoice.paid` and `customer.subscription.created` for a new subscription), and neither sees
    * the other's uncommitted write, so no single transaction can tell from its own reads whether the
-   * total changed. Publishing reads committed state after the commit, so whichever transaction
-   * commits last publishes the complete total.
+   * total changed. Publishing reads committed state after the commit, and a publish is never sent
+   * over one that started after it, so the publish that follows the last commit leaves clients
+   * with the complete total.
    */
   fundingGoalsChanged: boolean
 }

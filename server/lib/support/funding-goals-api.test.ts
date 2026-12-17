@@ -381,6 +381,65 @@ describe('caching the visible goals', () => {
     expect(findFundingGoalsEndingAfter).toHaveBeenCalledTimes(2)
   })
 
+  test('never publishes an older computation after a newer one', async () => {
+    let resolveFirst!: (goals: FundingGoal[]) => void
+    asMockedFunction(findFundingGoalsEndingAfter)
+      .mockReturnValueOnce(new Promise(resolve => (resolveFirst = resolve)))
+      .mockResolvedValueOnce([goal()])
+
+    const first = service.publishVisibleGoals()
+    await service.publishVisibleGoals()
+    resolveFirst([])
+    await first
+
+    expect(fakePublisher.publish).toHaveBeenCalledOnce()
+    expect(fakePublisher.publish).toHaveBeenLastCalledWith(
+      FUNDING_GOALS_PATH,
+      expect.objectContaining({ type: 'update', dated: expect.objectContaining({ id: GOAL_ID }) }),
+    )
+  })
+
+  test('publishes an older computation when the newer one fails', async () => {
+    let resolveFirst!: (goals: FundingGoal[]) => void
+    let rejectSecond!: (err: Error) => void
+    asMockedFunction(findFundingGoalsEndingAfter)
+      .mockReturnValueOnce(new Promise(resolve => (resolveFirst = resolve)))
+      .mockReturnValueOnce(new Promise((_, reject) => (rejectSecond = reject)))
+
+    const first = service.publishVisibleGoals()
+    const second = service.publishVisibleGoals()
+    rejectSecond(new Error('db down'))
+    await second
+    resolveFirst([goal()])
+    await first
+
+    expect(fakePublisher.publish).toHaveBeenCalledOnce()
+    expect(fakePublisher.publish).toHaveBeenCalledWith(
+      FUNDING_GOALS_PATH,
+      expect.objectContaining({ type: 'update', dated: expect.objectContaining({ id: GOAL_ID }) }),
+    )
+    expect(log.error).toHaveBeenCalledOnce()
+  })
+
+  test('publishes a newer computation that finishes after an older one', async () => {
+    let resolveSecond!: (goals: FundingGoal[]) => void
+    asMockedFunction(findFundingGoalsEndingAfter)
+      .mockResolvedValueOnce([])
+      .mockReturnValueOnce(new Promise(resolve => (resolveSecond = resolve)))
+
+    const first = service.publishVisibleGoals()
+    const second = service.publishVisibleGoals()
+    await first
+    resolveSecond([goal()])
+    await second
+
+    expect(fakePublisher.publish).toHaveBeenCalledTimes(2)
+    expect(fakePublisher.publish).toHaveBeenLastCalledWith(
+      FUNDING_GOALS_PATH,
+      expect.objectContaining({ type: 'update', dated: expect.objectContaining({ id: GOAL_ID }) }),
+    )
+  })
+
   test('does not keep a computation that failed', async () => {
     asMockedFunction(findFundingGoalsEndingAfter).mockRejectedValueOnce(new Error('db down'))
 

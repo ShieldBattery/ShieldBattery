@@ -181,6 +181,10 @@ export class FundingGoalService {
    * visitor to the Support page reads them, so they're shared until they may have changed.
    */
   private visibleGoals: VisibleGoalsSnapshot | undefined
+  /** How many calls to `publishVisibleGoals` have started. Numbers each call in start order. */
+  private publishesStarted = 0
+  /** The number of the call whose goals were published last, or 0 if none has published. */
+  private lastPublished = 0
 
   constructor(
     private publisher: TypedPublisher<FundingGoalsEvent>,
@@ -216,10 +220,20 @@ export class FundingGoalService {
    * Sends the goals visitors see to every connected user. Call this after a change to goals or to
    * what they've raised has committed. A failure is only logged: the change itself already
    * happened, and clients see it the next time they load the goals.
+   *
+   * Overlapping calls compute the goals concurrently and can finish in any order, so the goals a
+   * call computed are only sent if no call that started after it has sent its own. What clients
+   * are left with is always from the latest-started call whose computation succeeded, so it
+   * includes everything committed before that call started.
    */
   async publishVisibleGoals(): Promise<void> {
+    const callNumber = ++this.publishesStarted
     try {
       const goals = await this.refreshVisibleGoals()
+      if (callNumber < this.lastPublished) {
+        return
+      }
+      this.lastPublished = callNumber
       this.publisher.publish(FUNDING_GOALS_PATH, { type: 'update', ...goals })
     } catch (err) {
       log.error({ err }, 'failed to publish funding goals')

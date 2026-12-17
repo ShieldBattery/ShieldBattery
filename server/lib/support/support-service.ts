@@ -514,7 +514,9 @@ export class SupportService {
    * goals are published after every change: what a subscription adds to the monthly goal can come
    * from two transactions together (this one and a concurrent webhook event's), and neither sees
    * the other's uncommitted write, so no single transaction can tell from its own reads whether the
-   * total changed. Publishing reads committed state, so it's complete after the last one commits.
+   * total changed. Publishing reads committed state, and a publish is never sent over one that
+   * started after it, so the publish that follows the last commit leaves clients with the complete
+   * total.
    */
   private async afterSubscriptionSync(supporterChanged: SbUserId | undefined) {
     if (supporterChanged !== undefined) {
