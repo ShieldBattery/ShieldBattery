@@ -3684,8 +3684,7 @@
       "uptimeHoursMinutes": "{{hours}}h {{minutes}}m",
       "uptimeMinutes": "{{minutes}}m",
       "viewerCount_one": "{{count}} viewer",
-      "viewerCount_other": "{{count}} viewers",
-      "watch": "Watch stream"
+      "viewerCount_other": "{{count}} viewers"
     },
     "liveStreams": {
       "empty": "No one is streaming StarCraft right now.",
@@ -3710,9 +3709,6 @@
     "matchHistory": {
       "noMatchingGames": "No matching games.",
       "retrievingError": "There was an error retrieving the match history."
-    },
-    "miniMatchHistory": {
-      "viewFullHistory": "View full match history"
     },
     "seasons": {
       "noMatchingGames": "{{user}} has played no games in previous seasons.",
@@ -3878,9 +3874,11 @@
         "removeAvatarBody": "This will permanently delete {{user}}'s avatar. This can't be undone.",
         "removeAvatarTitle": "Remove avatar?"
       },
+      "allSeasons": "All seasons",
       "commendCount_one": "{{count}} commend",
       "commendCount_other": "{{count}} commends",
       "copyLink": "Copy link to profile",
+      "fullStats": "Full stats",
       "hero": {
         "games": "Games",
         "joined": "Joined {{date}}",
@@ -3889,8 +3887,18 @@
         "winRate": "Win rate"
       },
       "latestGames": "Latest games",
+      "live": {
+        "twitchHeading": "Live on Twitch"
+      },
       "moreActions": "More actions",
+      "moreStats": "More stats",
+      "pastSeasons": "Past seasons",
+      "pastSeasonsLoadError": "There was a problem loading past seasons.",
       "points": "Points",
+      "raceGames_one": "{{formattedCount}} game",
+      "raceGames_other": "{{formattedCount}} games",
+      "races": "Races",
+      "raceShareBelowOne": "<{{percent}}",
       "rank": "Rank",
       "ranks": {
         "allLadders": "All ladders",
@@ -3922,6 +3930,8 @@
         "stats": "Stats"
       },
       "totalGames": "Total games",
+      "viewAll": "View all",
+      "viewAllGames": "View all games",
       "viewAllRanks": "View all {{total}} ranks"
     },
     "profileOverlay": {

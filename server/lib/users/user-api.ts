@@ -262,9 +262,11 @@ const matchHistoryRetrievalThrottle = createThrottle('matchhistoryretrieval', {
   window: 60000,
 })
 
+// Every view of a profile's Summary page requests the ranking history, so this allows at least as
+// many requests as `accountRetrievalThrottle`.
 const rankingsHistoryRetrievalThrottle = createThrottle('rankingshistoryretrieval', {
-  rate: 10,
-  burst: 30,
+  rate: 40,
+  burst: 80,
   window: 60000,
 })
 
@@ -813,7 +815,7 @@ export class UserApi {
 
     const userStatsPromise = getUserStats(user.id)
 
-    const NUM_RECENT_GAMES = 6
+    const NUM_RECENT_GAMES = 8
     const matchHistoryPromise = (async () => {
       const games = await getRecentGamesForUser(
         user.id,
