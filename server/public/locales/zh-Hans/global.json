@@ -3821,6 +3821,8 @@
       "live": {
         "twitchHeading": "正在 Twitch 直播"
       },
+      "matchups": "对阵",
+      "matchupsScope": "1v1，本赛季",
       "moreActions": "更多操作",
       "moreStats": "更多统计",
       "pastSeasons": "往期赛季",
@@ -3858,6 +3860,7 @@
         "stats": "统计数据"
       },
       "totalGames": "总比赛数",
+      "versusRace": "对{{race}}",
       "viewAll": "查看全部",
       "viewAllGames": "查看全部游戏",
       "viewAllRanks": "查看全部{{total}}项排名"

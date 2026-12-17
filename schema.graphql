@@ -924,6 +924,19 @@ input NewsPostUpdates {
 }
 
 """
+A player's record against one opponent race in 1v1 matchmaking games this season.
+"""
+type OneVOneMatchup {
+	id: String!
+	"""
+	The race the opponent played, after Random was resolved.
+	"""
+	opponentRace: AssignedRace!
+	wins: Int!
+	losses: Int!
+}
+
+"""
 Information about pagination in a connection
 """
 type PageInfo {
@@ -1196,6 +1209,11 @@ type SbUser {
 	How many commends this user has received from other players, all time.
 	"""
 	commendCount: Int!
+	"""
+	This user's record against each opponent race in 1v1 matchmaking games this season, in
+	the order Terran, Protoss, Zerg. Races they have not played against are left out.
+	"""
+	oneVOneMatchups: [OneVOneMatchup!]!
 }
 
 """
