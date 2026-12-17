@@ -1626,6 +1626,9 @@ impl OverlayState {
             self.out_state.replay_visions |= mask;
         }
         self.out_state.viewer_changed_vision = true;
+        // And it outranks a guess made this same frame about anyone it moved.
+        self.out_state.guessed_vision_off &= !mask;
+        self.out_state.guessed_vision_on &= !mask;
         // Asking for a player's vision by hand outranks the guess made at the replay's start that
         // they were an observer, so the guess is not made about them again.
         if let Some(auto_disabled) = self

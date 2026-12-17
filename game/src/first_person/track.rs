@@ -1277,6 +1277,9 @@ fn decode_payload(data: &[u8], budget: &mut DecodeBudget) -> DecodedTrack {
             ..SampleFields::INITIAL
         });
     }
+    // The budget is charged for the ticks that decoded, so a track cut short mustn't keep the
+    // room it made for the ticks it declared.
+    out.ticks.shrink_to_fit();
     budget.ticks -= out.ticks.len() as u32;
 
     well_formed &= decode_changes(
@@ -2378,6 +2381,25 @@ mod test {
         let section = parse_section(&data).unwrap();
         assert_eq!(section.tracks[0].events, expected);
         assert_eq!(section.tracks[0].flags, 0);
+    }
+
+    #[test]
+    fn a_cursor_column_cut_short_keeps_no_room_for_the_missing_ticks() {
+        // One good entry, then one that never ends.
+        let mut column = vec![0x80; 4096];
+        column[0] = 0;
+        let data = payload(
+            1,
+            &[],
+            0,
+            4096,
+            [&column, &column, &[], &[], &[], &[], &[], &[], &[]],
+        );
+        let decoded = decode(&data);
+        assert!(decoded.truncated);
+        assert!(!decoded.ticks.is_empty());
+        assert!(decoded.ticks.len() < 4096);
+        assert!(decoded.ticks.capacity() < 4096);
     }
 
     #[test]
