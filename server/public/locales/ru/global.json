@@ -34,10 +34,6 @@
       },
       "form": {
         "description": "Описание",
-        "descriptionTooLong_one": "Не более {{count}} символа",
-        "descriptionTooLong_few": "Не более {{count}} символов",
-        "descriptionTooLong_many": "Не более {{count}} символов",
-        "descriptionTooLong_other": "Не более {{count}} символа",
         "editTitle": "Редактировать цель",
         "endInvalid": "Выберите окончание в будущем, позже начала",
         "ends": "Окончание (необязательно)",
@@ -57,11 +53,7 @@
         "targetMonthlyHelper": "Учитывается ежемесячная поддержка, оплаченная на данный момент.",
         "targetRequired": "Введите сумму в месяц",
         "title": "Название",
-        "titleRequired": "Введите название",
-        "titleTooLong_one": "Не более {{count}} символа",
-        "titleTooLong_few": "Не более {{count}} символов",
-        "titleTooLong_many": "Не более {{count}} символов",
-        "titleTooLong_other": "Не более {{count}} символа"
+        "titleRequired": "Введите название"
       },
       "list": {
         "actions": "Действия с целью",

@@ -33,9 +33,6 @@
       },
       "form": {
         "description": "Descripción",
-        "descriptionTooLong_one": "Usa como máximo {{count}} carácter",
-        "descriptionTooLong_many": "Usa como máximo {{count}} de caracteres",
-        "descriptionTooLong_other": "Usa como máximo {{count}} caracteres",
         "editTitle": "Editar meta",
         "endInvalid": "Elige un fin en el futuro, después del inicio",
         "ends": "Fin (opcional)",
@@ -55,10 +52,7 @@
         "targetMonthlyHelper": "Cuenta el apoyo mensual que está al día ahora mismo.",
         "targetRequired": "Introduce un monto al mes",
         "title": "Título",
-        "titleRequired": "Introduce un título",
-        "titleTooLong_one": "Usa como máximo {{count}} carácter",
-        "titleTooLong_many": "Usa como máximo {{count}} de caracteres",
-        "titleTooLong_other": "Usa como máximo {{count}} caracteres"
+        "titleRequired": "Introduce un título"
       },
       "list": {
         "actions": "Acciones de la meta",

@@ -31,7 +31,6 @@
       },
       "form": {
         "description": "描述",
-        "descriptionTooLong_other": "最多 {{count}} 个字符",
         "editTitle": "编辑目标",
         "endInvalid": "请选择晚于开始时间的将来时间",
         "ends": "结束时间（可选）",
@@ -51,8 +50,7 @@
         "targetMonthlyHelper": "统计当前已付清的每月赞助。",
         "targetRequired": "请输入每月金额",
         "title": "标题",
-        "titleRequired": "请输入标题",
-        "titleTooLong_other": "最多 {{count}} 个字符"
+        "titleRequired": "请输入标题"
       },
       "list": {
         "actions": "目标操作",

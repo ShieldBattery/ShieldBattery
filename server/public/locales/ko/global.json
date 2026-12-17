@@ -31,7 +31,6 @@
       },
       "form": {
         "description": "설명",
-        "descriptionTooLong_other": "최대 {{count}}자까지 입력하세요",
         "editTitle": "목표 편집",
         "endInvalid": "현재 이후이면서 시작 시간보다 늦은 시간을 선택하세요",
         "ends": "종료 (선택 사항)",
@@ -51,8 +50,7 @@
         "targetMonthlyHelper": "지금 결제가 유지되고 있는 월 정기 후원을 합산합니다.",
         "targetRequired": "월 금액을 입력하세요",
         "title": "제목",
-        "titleRequired": "제목을 입력하세요",
-        "titleTooLong_other": "최대 {{count}}자까지 입력하세요"
+        "titleRequired": "제목을 입력하세요"
       },
       "list": {
         "actions": "목표 작업",

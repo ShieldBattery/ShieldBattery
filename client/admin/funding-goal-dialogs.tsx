@@ -14,6 +14,7 @@ import {
 } from '../../common/support/funding-goals'
 import { CommonDialogProps } from '../dialogs/common-dialog-props'
 import { useForm, useFormCallbacks, ValidatorMap } from '../forms/form-hook'
+import { composeValidators, maxLength } from '../forms/validators'
 import logger from '../logging/logger'
 import { FilledButton, TextButton } from '../material/button'
 import { DateTimeTextField, toDateTimeLocalString } from '../material/datetime-text-field'
@@ -151,22 +152,13 @@ export function FundingGoalDialog({ goal, onSaved, onCancel, close }: FundingGoa
   const started = goal !== undefined && goal.startsAt <= openedAt
 
   const validations: ValidatorMap<FundingGoalFormModel> = {
-    title: value => {
-      if (!value.trim()) {
-        return t('admin.fundingGoals.form.titleRequired', 'Enter a title')
-      }
-      return value.length > FUNDING_GOAL_TITLE_MAX_LENGTH
-        ? t('admin.fundingGoals.form.titleTooLong', 'Use at most {{count}} characters', {
-            count: FUNDING_GOAL_TITLE_MAX_LENGTH,
-          })
-        : undefined
-    },
-    description: value =>
-      value.length > FUNDING_GOAL_DESCRIPTION_MAX_LENGTH
-        ? t('admin.fundingGoals.form.descriptionTooLong', 'Use at most {{count}} characters', {
-            count: FUNDING_GOAL_DESCRIPTION_MAX_LENGTH,
-          })
-        : undefined,
+    title: composeValidators<string, FundingGoalFormModel>(
+      // `required` would accept a title of only whitespace
+      value =>
+        value.trim() ? undefined : t('admin.fundingGoals.form.titleRequired', 'Enter a title'),
+      maxLength(FUNDING_GOAL_TITLE_MAX_LENGTH),
+    ),
+    description: maxLength(FUNDING_GOAL_DESCRIPTION_MAX_LENGTH),
     target: (value, model) => {
       if (!value.trim()) {
         return model.kind === 'monthly'

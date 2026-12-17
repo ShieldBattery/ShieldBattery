@@ -32,8 +32,6 @@
       },
       "form": {
         "description": "Description",
-        "descriptionTooLong_one": "Use at most {{count}} characters",
-        "descriptionTooLong_other": "Use at most {{count}} characters",
         "editTitle": "Edit goal",
         "endInvalid": "Choose an end in the future, after the start",
         "ends": "Ends (optional)",
@@ -53,9 +51,7 @@
         "targetMonthlyHelper": "Counts the monthly support that is paid up right now.",
         "targetRequired": "Enter an amount per month",
         "title": "Title",
-        "titleRequired": "Enter a title",
-        "titleTooLong_one": "Use at most {{count}} characters",
-        "titleTooLong_other": "Use at most {{count}} characters"
+        "titleRequired": "Enter a title"
       },
       "list": {
         "actions": "Goal actions",
