@@ -1,12 +1,12 @@
 import * as React from 'react'
 import styled from 'styled-components'
 import { RaceChar } from '../../../common/races'
+import ZergPattern from '../../icons/starcraft/hydra_24px.svg?react'
+import TerranPattern from '../../icons/starcraft/marine_24px.svg?react'
+import ProtossPattern from '../../icons/starcraft/zealot_24px.svg?react'
 import { getRaceTheme } from '../../styles/colors'
 import NeutralPattern from './pattern-neutral.svg?react'
-import ProtossPattern from './pattern-protoss.svg?react'
 import RandomPattern from './pattern-random.svg?react'
-import TerranPattern from './pattern-terran.svg?react'
-import ZergPattern from './pattern-zerg.svg?react'
 
 const PATTERNS: Record<RaceChar | 'neutral', React.ComponentType<React.SVGProps<SVGSVGElement>>> = {
   z: ZergPattern,

@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { useLayoutEffect, useRef } from 'react'
 import styled from 'styled-components'
+import { observeResize } from '../dom/dimension-hooks'
 import { sofiaSans } from '../styles/typography'
 import { fitFontSize, getOpticalMarginLeft } from './fitted-name-metrics'
 
@@ -77,8 +78,7 @@ export function FittedName({
     }
 
     fit()
-    const observer = new ResizeObserver(fit)
-    observer.observe(root)
+    const stopObservingResize = observeResize(root, fit)
     // The web font changes the text's width when it arrives, which the container's size can't tell
     // us about.
     const fonts = document.fonts
@@ -94,7 +94,7 @@ export function FittedName({
 
     return () => {
       cancelled = true
-      observer.disconnect()
+      stopObservingResize()
       fonts.removeEventListener('loadingdone', fit)
     }
   }, [name, maxFontSize, minFontSize])
