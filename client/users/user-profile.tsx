@@ -63,7 +63,7 @@ import { AvailabilityDot } from './availability'
 import { ExpandableRankDisplays } from './expandable-rank-displays'
 import { ConnectedMatchHistory } from './match-history'
 import { MiniMatchHistory } from './mini-match-history'
-import { SupporterBadge } from './supporter-badge'
+import { SupporterBadge, SupporterCoin } from './supporter-badge'
 import { ConnectedUserContextMenu } from './user-context-menu'
 import { UserProfileSeasons } from './user-profile-seasons'
 import { UserProfileSubPage } from './user-profile-sub-page'
@@ -207,6 +207,19 @@ const ProfileAvailabilityDot = styled(AvailabilityDot)`
   height: 20px;
   max-width: 20px;
   max-height: 20px;
+`
+
+/**
+ * Anchored on the avatar circle's top-right edge, scaled up with this page's larger circle. The
+ * availability dot owns the bottom-right and the live badge the bottom-center, so this corner is
+ * free.
+ */
+const ProfileSupporterCoin = styled(SupporterCoin)`
+  position: absolute;
+  width: 30px;
+  height: 30px;
+  top: -4px;
+  right: -4px;
 `
 
 const LiveBadge = styled.div`
@@ -495,6 +508,7 @@ export function UserProfilePage({
         <AvatarCircle $isLive={isLive}>
           <StyledAvatar userId={user.id} showLiveIndicator={false} />
           <ProfileAvailabilityDot userId={user.id} showOffline={true} />
+          {user.supporter && !user.staffBadge ? <ProfileSupporterCoin /> : null}
           {isLive ? <LiveBadge>{t('users.profile.twitch.liveBadge', 'Live')}</LiveBadge> : null}
         </AvatarCircle>
         <UsernameAndTitle>

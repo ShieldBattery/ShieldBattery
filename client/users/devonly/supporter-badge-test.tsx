@@ -9,6 +9,7 @@ import { useAppSelector } from '../../redux-hooks'
 import { CenteredContentContainer } from '../../styles/centered-container'
 import { ContainerLevel, containerStyles } from '../../styles/colors'
 import { labelMedium, titleMedium } from '../../styles/typography'
+import { BadgedAvatar } from '../badged-avatar'
 import { UserProfilePage } from '../user-profile'
 import { UserProfileOverlayContents } from '../user-profile-overlay'
 
@@ -16,6 +17,7 @@ const SUPPORTER = makeSbUserId(90201)
 const STAFF_SUPPORTER = makeSbUserId(90202)
 const LONG_NAME_SUPPORTER = makeSbUserId(90203)
 const NOT_SUPPORTER = makeSbUserId(90204)
+const STAFF = makeSbUserId(90205)
 
 const USERS: SbUser[] = [
   { id: SUPPORTER, name: 'nightfall', created: Date.UTC(2021, 4, 2), supporter: true },
@@ -33,10 +35,12 @@ const USERS: SbUser[] = [
     supporter: true,
   },
   { id: NOT_SUPPORTER, name: 'dronebro', created: Date.UTC(2022, 6, 8) },
+  { id: STAFF, name: 'tec27', created: Date.UTC(2018, 2, 3), staffBadge: true },
 ]
 
 const CASES: ReadonlyArray<[label: string, userId: SbUserId]> = [
   ['Supporter', SUPPORTER],
+  ['Staff', STAFF],
   ['Staff and supporter', STAFF_SUPPORTER],
   ['Supporter with a long name', LONG_NAME_SUPPORTER],
   ['Not a supporter', NOT_SUPPORTER],
@@ -83,6 +87,24 @@ const SectionTitle = styled.div`
   ${titleMedium};
   margin: 32px 0 16px;
 `
+
+const AvatarRow = styled.div`
+  display: flex;
+  align-items: flex-end;
+  gap: 32px;
+`
+
+const SizedAvatar = styled(BadgedAvatar)<{ $size: number }>`
+  width: ${props => props.$size}px;
+  height: ${props => props.$size}px;
+`
+
+/** The avatar sizes `BadgedAvatar` is used at, and where each comes from. */
+const AVATAR_SIZES: ReadonlyArray<[label: string, size: number]> = [
+  ['Channel user list', 32],
+  ['Cozy chat / channel permissions', 40],
+  ['Support thank-you card', 64],
+]
 
 const Grid = styled.div`
   display: flex;
@@ -146,6 +168,26 @@ export function SupporterBadgeTest() {
           These users only exist on this page, so the overlay's own request for their profile fails
           and it shows its load error above them.
         </Note>
+        <SectionTitle>Badged avatars</SectionTitle>
+        <Grid>
+          {CASES.map(([label, userId]) => (
+            <Cell key={userId}>
+              <CellLabel>{label}</CellLabel>
+              <AvatarRow>
+                {AVATAR_SIZES.map(([sizeLabel, size]) => (
+                  <Cell key={size}>
+                    <SizedAvatar $size={size} userId={userId} />
+                    <CellLabel>{sizeLabel}</CellLabel>
+                  </Cell>
+                ))}
+                <Cell>
+                  <SizedAvatar $size={64} userId={userId} forceSupporter={true} />
+                  <CellLabel>Thank-you, forced</CellLabel>
+                </Cell>
+              </AvatarRow>
+            </Cell>
+          ))}
+        </Grid>
         <SectionTitle>Profile overlay</SectionTitle>
         <Grid>
           {CASES.map(([label, userId]) => (
