@@ -2,7 +2,7 @@ import styled from 'styled-components'
 import { Avatar } from '../../avatars/avatar'
 import { LiveStreamsFeed } from '../../home/home'
 import { titleLarge, titleSmall } from '../../styles/typography'
-import { ProfileLiveBanner } from '../../users/user-profile'
+import { ProfileLiveSection } from '../../users/profile-live-section'
 import {
   LiveDot,
   LiveLabel,
@@ -137,14 +137,16 @@ export function LiveStreamsTest() {
         <LiveStreamsFeed query={mockFeed} />
       </Sidebar>
 
-      <SectionTitle>Profile live banner</SectionTitle>
-      <ProfileLiveBanner
-        twitchLogin='flash'
-        title='ASL practice, ladder grind to A rank — come say hi and rank with me'
-        gameName='StarCraft: Remastered'
-        viewerCount={1240}
-        thumbnailUrl={thumb('#123a86', '#0f2033')}
-        startedAt={mockStreams[0].startedAt}
+      <SectionTitle>Profile live section</SectionTitle>
+      <ProfileLiveSection
+        stream={{
+          twitchLogin: 'flash',
+          title: 'ASL practice, ladder grind to A rank — come say hi and rank with me',
+          viewerCount: 1240,
+          thumbnailUrl: thumb('#123a86', '#0f2033'),
+          startedAt: mockStreams[0].startedAt,
+        }}
+        mobile={false}
       />
 
       <SectionTitle>Profile hover-card watch row</SectionTitle>

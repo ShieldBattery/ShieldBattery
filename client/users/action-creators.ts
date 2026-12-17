@@ -1,4 +1,3 @@
-import { useSearch } from 'wouter'
 import { getErrorStack } from '../../common/errors'
 import { UserGamesRefundSummary } from '../../common/games/games'
 import {
@@ -33,6 +32,7 @@ import {
   GetMatchHistoryQueryParams,
   GetMatchHistoryResponse,
   GetUserByNameResponse,
+  GetUserChannelsResponse,
   GetUserProfileResponse,
   GetUserRankingHistoryResponse,
   SearchUsersRequest,
@@ -76,43 +76,6 @@ export function navigateToUserPunishmentsForGame(
 ) {
   const params = new URLSearchParams({ gameId })
   push(urlPath`/users/${userId}/${username}/${UserProfileSubPage.Admin}/punishments?${params}`)
-}
-
-const EXPANDED_RANKS_PARAM = 'ranks'
-const EXPANDED_RANKS_VALUE = 'expanded'
-
-/**
- * Navigates to a specific user's profile with their full list of ranked modes expanded, rather
- * than just their most-active ones.
- */
-export function navigateToUserProfileWithExpandedRanks(userId: SbUserId, username: string) {
-  push({
-    pathname: urlPath`/users/${userId}/${username}`,
-    search: `${EXPANDED_RANKS_PARAM}=${EXPANDED_RANKS_VALUE}`,
-  })
-}
-
-/**
- * Returns whether the current URL requests that the profile's ranked modes start expanded (i.e.
- * the user got here by asking to see more ranks than a preview surface showed).
- */
-export function useIsExpandedRanksRequested(): boolean {
-  const search = useSearch()
-  return new URLSearchParams(search).get(EXPANDED_RANKS_PARAM) === EXPANDED_RANKS_VALUE
-}
-
-/**
- * Adjusts the current URL to reflect whether the profile's ranked modes are expanded, without
- * adding a history entry.
- */
-export function updateExpandedRanksUrlParam(expanded: boolean) {
-  const searchParams = new URLSearchParams(location.search)
-  if (expanded) {
-    searchParams.set(EXPANDED_RANKS_PARAM, EXPANDED_RANKS_VALUE)
-  } else {
-    searchParams.delete(EXPANDED_RANKS_PARAM)
-  }
-  replace({ pathname: location.pathname, search: searchParams.toString() })
 }
 
 /**
@@ -617,6 +580,18 @@ export function adminDeleteStaffNote(
   return abortableThunk(spec, async () => {
     await fetchJson<void>(apiUrl`admin/users/${userId}/notes/${noteId}`, {
       method: 'DELETE',
+      signal: spec.signal,
+    })
+  })
+}
+
+/** Fetches the public, open channels a user owns. */
+export function getUserChannels(
+  userId: SbUserId,
+  spec: RequestHandlingSpec<GetUserChannelsResponse>,
+): ThunkAction {
+  return abortableThunk(spec, async () => {
+    return await fetchJson<GetUserChannelsResponse>(apiUrl`users/${userId}/channels`, {
       signal: spec.signal,
     })
   })

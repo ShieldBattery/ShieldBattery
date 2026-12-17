@@ -42,14 +42,11 @@ import {
   titleSmall,
 } from '../styles/typography'
 import { LiveWatchRow } from '../twitch/live-indicators'
-import {
-  navigateToUserProfile,
-  navigateToUserProfileWithExpandedRanks,
-  viewUserProfile,
-} from './action-creators'
+import { navigateToUserProfile, viewUserProfile } from './action-creators'
 import { AvailabilityDot } from './availability'
 import { ExpandableRankDisplays } from './expandable-rank-displays'
 import { StaffBadge } from './staff-badge'
+import { UserProfileSubPage } from './user-profile-sub-page'
 
 const joinDateFormat = dateTimeFormat({
   month: 'long',
@@ -410,7 +407,7 @@ export function UserProfileOverlayContents({
                 capped={!isNavigationAvailable}
                 onShowMore={() => {
                   onDismiss?.()
-                  navigateToUserProfileWithExpandedRanks(userId, username ?? '')
+                  navigateToUserProfile(userId, username ?? '', UserProfileSubPage.Stats)
                 }}>
                 {(matchmakingType, ladderPlayer) => (
                   <RankDisplay

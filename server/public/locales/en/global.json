@@ -3684,8 +3684,7 @@
       "uptimeHoursMinutes": "{{hours}}h {{minutes}}m",
       "uptimeMinutes": "{{minutes}}m",
       "viewerCount_one": "{{count}} viewer",
-      "viewerCount_other": "{{count}} viewers",
-      "watch": "Watch stream"
+      "viewerCount_other": "{{count}} viewers"
     },
     "liveStreams": {
       "empty": "No one is streaming StarCraft right now.",
@@ -3710,9 +3709,6 @@
     "matchHistory": {
       "noMatchingGames": "No matching games.",
       "retrievingError": "There was an error retrieving the match history."
-    },
-    "miniMatchHistory": {
-      "viewFullHistory": "View full match history"
     },
     "seasons": {
       "noMatchingGames": "{{user}} has played no games in previous seasons.",
@@ -3828,6 +3824,8 @@
     },
     "contextMenu": {
       "addFriend": "Add friend",
+      "changeAvatar": "Change avatar",
+      "changeDisplayName": "Change display name",
       "copyUserId": "Copy ID",
       "friendRemoved": "Friend removed",
       "friendRequestAccepted": "Friend request accepted",
@@ -3869,7 +3867,6 @@
       "receivedFriendRequest": "<0>{{user}}</0> sent you a friend request."
     },
     "profile": {
-      "achievements": "Achievements",
       "admin": {
         "avatarRemoved": "Avatar removed",
         "avatarRemoveError": "There was a problem removing the avatar",
@@ -3877,17 +3874,48 @@
         "removeAvatarBody": "This will permanently delete {{user}}'s avatar. This can't be undone.",
         "removeAvatarTitle": "Remove avatar?"
       },
+      "allSeasons": "All seasons",
+      "channelOwner": "Owner",
+      "channels": "Channels",
       "commendCount_one": "{{count}} commend",
       "commendCount_other": "{{count}} commends",
       "copyLink": "Copy link to profile",
+      "fullStats": "Full stats",
+      "gameCount_one": "{{formattedCount}} game",
+      "gameCount_other": "{{formattedCount}} games",
+      "hero": {
+        "games": "Games",
+        "joined": "Joined {{date}}",
+        "mainRace": "Main race",
+        "record": "Record",
+        "winRate": "Win rate"
+      },
       "latestGames": "Latest games",
+      "live": {
+        "twitchHeading": "Live on Twitch"
+      },
+      "mapWinRate": "<0>{{percent}}</0> won",
+      "matchups": "Matchups",
+      "matchupsScope": "1v1, this season",
       "moreActions": "More actions",
+      "moreStats": "More stats",
+      "mostPlayedMaps": "Most played maps",
+      "pastSeasons": "Past seasons",
+      "pastSeasonsLoadError": "There was a problem loading past seasons.",
       "points": "Points",
+      "races": "Races",
+      "raceShareBelowOne": "<{{percent}}",
       "rank": "Rank",
+      "ranks": {
+        "allLadders": "All ladders",
+        "noRankedGames": "No ranked games in {{season}}",
+        "pastSeasons": "Past seasons",
+        "points_one": "point",
+        "points_other": "points",
+        "rating": "{{rating}} rating"
+      },
       "rating": "Rating",
       "record": "Record",
-      "showAllRanks": "Show all {{total}} ranks",
-      "showFewerRanks": "Show fewer",
       "stats": {
         "allTime": "All time",
         "downsampled_one": "Showing a reduced view of {{count}} games to keep the chart readable.",
@@ -3901,17 +3929,18 @@
         "season": "Season",
         "seasonDelta": "{{amount}} vs. last season"
       },
-      "tabs": {
+      "subPages": {
         "admin": "Admin",
+        "backToProfile": "Profile",
+        "label": "Profile pages",
         "matchHistory": "Match history",
-        "season": "Seasons",
-        "stats": "Stats",
-        "summary": "Summary"
+        "seasons": "Seasons",
+        "stats": "Stats"
       },
       "totalGames": "Total games",
-      "twitch": {
-        "liveBadge": "Live"
-      },
+      "versusRace": "vs {{race}}",
+      "viewAll": "View all",
+      "viewAllGames": "View all games",
       "viewAllRanks": "View all {{total}} ranks"
     },
     "profileOverlay": {

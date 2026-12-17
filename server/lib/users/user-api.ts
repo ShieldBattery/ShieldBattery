@@ -96,6 +96,7 @@ import {
   GetMatchHistoryQueryParams,
   GetMatchHistoryResponse,
   GetUserByNameResponse,
+  GetUserChannelsResponse,
   GetUserProfileResponse,
   GetUserRankingHistoryResponse,
   LINKED_ACCOUNTS_PAGE_SIZE,
@@ -121,7 +122,7 @@ import {
   StaffNote,
   toStaffNoteJson,
 } from '../../../common/users/user-staff-notes'
-import { getUserChannelEntryForUser } from '../chat/chat-models'
+import { getChannelsOwnedBy, getUserChannelEntryForUser } from '../chat/chat-models'
 import ChatService from '../chat/chat-service'
 import { UNIQUE_VIOLATION } from '../db/pg-error-codes'
 import transact from '../db/transaction'
@@ -162,6 +163,7 @@ import { Clock } from '../time/clock'
 import { joiSerialId } from '../validation/joi-serial-id'
 import { validateRequest } from '../validation/joi-validator'
 import { TypedPublisher } from '../websockets/typed-publisher'
+import { isAccountDeleted } from './account-deletion-models'
 import { checkSessionAllowed, sessionRefusedError } from './account-deletion-service'
 import { BanEnacter } from './ban-enacter'
 import { isUserBanned, retrieveBanHistory } from './ban-models'
@@ -262,9 +264,17 @@ const matchHistoryRetrievalThrottle = createThrottle('matchhistoryretrieval', {
   window: 60000,
 })
 
+// Every view of a profile's Summary page requests the ranking history, so this allows at least as
+// many requests as `accountRetrievalThrottle`.
 const rankingsHistoryRetrievalThrottle = createThrottle('rankingshistoryretrieval', {
-  rate: 10,
-  burst: 30,
+  rate: 40,
+  burst: 80,
+  window: 60000,
+})
+
+const ownedChannelsRetrievalThrottle = createThrottle('ownedchannelsretrieval', {
+  rate: 40,
+  burst: 80,
   window: 60000,
 })
 
@@ -813,7 +823,7 @@ export class UserApi {
 
     const userStatsPromise = getUserStats(user.id)
 
-    const NUM_RECENT_GAMES = 6
+    const NUM_RECENT_GAMES = 8
     const matchHistoryPromise = (async () => {
       const games = await getRecentGamesForUser(
         user.id,
@@ -1022,6 +1032,28 @@ export class UserApi {
       history,
       seasons: seasons.map(s => toMatchmakingSeasonJson(s)),
     }
+  }
+
+  @httpGet('/:id/channels')
+  @httpBefore(throttleMiddleware(ownedChannelsRetrievalThrottle, throttleByUserOrIp))
+  async getUserChannels(ctx: RouterContext): Promise<GetUserChannelsResponse> {
+    const { params } = validateRequest(ctx, {
+      params: Joi.object<{ id: SbUserId }>({
+        id: joiUserId().required(),
+      }).required(),
+    })
+
+    const user = await findUserById(params.id)
+    if (!user) {
+      throw new UserApiError(UserErrorCode.NotFound, 'user not found')
+    }
+    // A deleted account keeps owning its channels until the next cleanup sweep passes them on, but
+    // nobody can reach it anymore, so it is shown as owning none.
+    if (await isAccountDeleted(user.id)) {
+      return { channels: [] }
+    }
+
+    return { channels: await getChannelsOwnedBy(user.id) }
   }
 
   @httpPost('/:id/policies')

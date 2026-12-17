@@ -1,4 +1,4 @@
-import { SbChannelId } from '../chat'
+import { BasicChannelInfo, DetailedChannelInfo, SbChannelId } from '../chat'
 import {
   EncodedMatchupString,
   GameDurationFilter,
@@ -101,6 +101,17 @@ export interface GetUserProfileResponse {
     replays: GameReplayInfo[]
   }
   seasons: MatchmakingSeasonJson[]
+}
+
+/** A public chat channel a user owns, as their profile shows it. */
+export type ProfileChannel = Pick<BasicChannelInfo, 'id' | 'name'> & DetailedChannelInfo
+
+/**
+ * Information returned for /users/:id/channels: the public, open channels the user owns, most
+ * members first.
+ */
+export interface GetUserChannelsResponse {
+  channels: ProfileChannel[]
 }
 
 export const GET_MATCH_HISTORY_LIMIT = 40

@@ -95,6 +95,9 @@ export const colorProtoss = '#ead36d'
 export const colorTerran = '#53b3fc'
 export const colorRandom = '#f3ab60'
 
+/** The Protoss pattern fill, the one race tone with no match in the palette. */
+const colorProtossPattern = '#54400c'
+
 export const dialogScrimOpacity = 0.5
 
 export const THEME_CSS = css`
@@ -217,6 +220,32 @@ export const THEME_CSS = css`
   --theme-color-protoss: ${colorProtoss};
   --theme-color-terran: ${colorTerran};
   --theme-color-random: ${colorRandom};
+
+  --theme-race-zerg-hero: var(--color-purple20);
+  --theme-race-zerg-avatar: var(--color-purple40);
+  --theme-race-zerg-light: var(--color-purple90);
+  --theme-race-zerg-pattern: var(--color-purple30);
+
+  --theme-race-terran-hero: var(--color-blue30);
+  --theme-race-terran-avatar: var(--color-blue50);
+  --theme-race-terran-light: var(--color-blue90);
+  --theme-race-terran-pattern: var(--color-blue40);
+
+  --theme-race-protoss-hero: var(--color-amber20);
+  --theme-race-protoss-avatar: var(--color-amber30);
+  --theme-race-protoss-light: var(--color-amber80);
+  --theme-race-protoss-pattern: ${colorProtossPattern};
+
+  --theme-race-random-hero: var(--color-grey-blue30);
+  --theme-race-random-avatar: var(--color-grey-blue50);
+  --theme-race-random-light: var(--color-grey-blue90);
+  --theme-race-random-pattern: var(--color-grey-blue40);
+
+  /* For a player with no games. */
+  --theme-race-neutral-hero: ${colorContainerLow};
+  --theme-race-neutral-avatar: var(--color-grey-blue40);
+  --theme-race-neutral-light: var(--color-grey-blue90);
+  --theme-race-neutral-pattern: ${colorContainerHighest};
 
   --theme-dialog-scrim: var(--color-grey-blue10);
   --theme-dialog-scrim-opacity: ${dialogScrimOpacity};
@@ -373,4 +402,38 @@ export function containerStyles(level: ContainerLevel) {
     default:
       return level satisfies never
   }
+}
+
+/** The set of tones a race gives to a profile: its hero, avatar, light text and pattern art. */
+export interface RaceTheme {
+  /** The dark background of the hero. */
+  hero: string
+  /** The background of the avatar, brighter than the hero. */
+  avatar: string
+  /** Text and accents that sit on the hero. */
+  light: string
+  /** The fill of the large pattern art, just off the hero. */
+  pattern: string
+}
+
+function makeRaceTheme(name: string): RaceTheme {
+  return {
+    hero: `var(--theme-race-${name}-hero)`,
+    avatar: `var(--theme-race-${name}-avatar)`,
+    light: `var(--theme-race-${name}-light)`,
+    pattern: `var(--theme-race-${name}-pattern)`,
+  }
+}
+
+const RACE_THEMES: Record<RaceChar | 'neutral', RaceTheme> = {
+  z: makeRaceTheme('zerg'),
+  t: makeRaceTheme('terran'),
+  p: makeRaceTheme('protoss'),
+  r: makeRaceTheme('random'),
+  neutral: makeRaceTheme('neutral'),
+}
+
+/** Returns the tones for `race`, or the neutral set when there is no race (a player with no games). */
+export function getRaceTheme(race: RaceChar | undefined): RaceTheme {
+  return race === undefined ? RACE_THEMES.neutral : RACE_THEMES[race]
 }

@@ -128,9 +128,10 @@ const Dot = styled.div<{ $color: string }>`
   border-radius: 50%;
   /*
     The ring separates the dot from the avatar under it by matching the surface the avatar sits on.
-    Surfaces that aren't the page background set \`--availability-dot-ring\` to their own color.
+    Surfaces that aren't the page background set \`--availability-dot-ring\` to their own color, and
+    surfaces with a large avatar can thicken it with \`--availability-dot-ring-width\`.
   */
-  box-shadow: 0 0 0 2px
+  box-shadow: 0 0 0 var(--availability-dot-ring-width, 2px)
     var(--availability-dot-ring, var(--sb-color-background, var(--theme-container-lowest)));
 `
 
