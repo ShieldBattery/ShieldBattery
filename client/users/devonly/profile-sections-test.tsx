@@ -10,6 +10,7 @@ import { titleMedium } from '../../styles/typography'
 import { getProfileInset } from '../profile-layout'
 import { ProfileLiveSection, ProfileLiveStream } from '../profile-live-section'
 import { ProfileMatchup, ProfileMoreStatsView } from '../profile-more-stats'
+import { ProfileMostPlayedMap, ProfileMostPlayedMapsView } from '../profile-most-played-maps'
 import { ProfilePastSeasonsView } from '../profile-past-seasons'
 
 const USER: SbUser = {
@@ -188,6 +189,44 @@ const THREE_MATCHUPS: ReadonlyArray<ProfileMatchup> = [
 
 const ONE_MATCHUP: ReadonlyArray<ProfileMatchup> = [{ opponentRace: 'z', wins: 1, losses: 0 }]
 
+function mostPlayed(
+  id: string,
+  name: string,
+  wins: number,
+  losses: number,
+  image?: [from: string, to: string],
+): ProfileMostPlayedMap {
+  const url = image ? thumbnail(...image) : ''
+  return {
+    id,
+    games: wins + losses,
+    wins,
+    losses,
+    map: {
+      name,
+      mapFile: {
+        image256Url: url,
+        image512Url: url,
+        image1024Url: url,
+        image2048Url: url,
+        width: 128,
+        height: 128,
+      },
+    },
+  }
+}
+
+const MOST_PLAYED: ReadonlyArray<ProfileMostPlayedMap> = [
+  mostPlayed('a', 'Fighting Spirit', 1204, 1187, ['#3b5b2a', '#a38b4f']),
+  mostPlayed('b', 'Polypoid', 12, 4, ['#29435e', '#8fb2c9']),
+  mostPlayed('c', 'Circuit Breakers', 1, 0, ['#5e2f29', '#c9988f']),
+]
+
+const LONG_MOST_PLAYED: ReadonlyArray<ProfileMostPlayedMap> = [
+  mostPlayed('d', 'The Lost Temple of the Ancient Xel’Naga, Remastered Edition', 99, 1),
+  mostPlayed('e', 'Abcdefghijklmnopqrstuvwxyzabcdefghij', 10, 10, ['#29435e', '#8fb2c9']),
+]
+
 export function ProfileSectionsTest() {
   return (
     <Root>
@@ -225,6 +264,15 @@ export function ProfileSectionsTest() {
               onRetry={() => {}}
               mobile={mobile}
             />
+          </>
+        )}
+      />
+      <Case
+        title='Most played maps (three maps, then two with long names and a missing image)'
+        render={mobile => (
+          <>
+            <ProfileMostPlayedMapsView maps={MOST_PLAYED} mobile={mobile} />
+            <ProfileMostPlayedMapsView maps={LONG_MOST_PLAYED} mobile={mobile} />
           </>
         )}
       />

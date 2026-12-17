@@ -729,6 +729,24 @@ All of the matchmaking types that we support. These values match the enum values
 """
 scalar MatchmakingType
 
+"""
+One of a player's most played maps, with their record on it across every game source, all
+time.
+"""
+type MostPlayedMap {
+	id: String!
+	"""
+	Games with a win or a loss for the player; always `wins + losses`.
+	"""
+	games: Int!
+	wins: Int!
+	losses: Int!
+	"""
+	The upload of this map file that the player played most.
+	"""
+	map: UploadedMap!
+}
+
 type Mutation {
 	"""
 	Commends another player from a game both users played in.
@@ -1214,6 +1232,11 @@ type SbUser {
 	the order Terran, Protoss, Zerg. Races they have not played against are left out.
 	"""
 	oneVOneMatchups: [OneVOneMatchup!]!
+	"""
+	The maps this user has played most, all time and across every game source, most games
+	first. At most three; maps they have no finished games on are left out.
+	"""
+	mostPlayedMaps: [MostPlayedMap!]!
 }
 
 """

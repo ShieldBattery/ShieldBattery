@@ -234,7 +234,7 @@ function RaceSplit({ shares }: { shares: ReadonlyArray<RaceShare> }) {
       <SubHead>
         {t('users.profile.races', 'Races')}
         <SubHeadAside>
-          {t('users.profile.raceGames', {
+          {t('users.profile.gameCount', {
             defaultValue_one: '{{formattedCount}} game',
             defaultValue: '{{formattedCount}} games',
             count: totalGames,
