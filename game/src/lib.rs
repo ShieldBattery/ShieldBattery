@@ -331,7 +331,7 @@ pub extern "C" fn OnInject() {
     if args.launch_attempt > 1 {
         info!(
             "Launch attempt {} of game {}: the app launched it again after the previous process \
-             crashed on an unfinished import table",
+             exited with a crash code before connecting to the app",
             args.launch_attempt, args.game_id,
         );
     }
