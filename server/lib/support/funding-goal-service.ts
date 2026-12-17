@@ -15,7 +15,7 @@ import transact from '../db/transaction'
 import { CodedError } from '../errors/coded-error'
 import log from '../logging/logger'
 import { Clock } from '../time/clock'
-import { ClientSocketsManager } from '../websockets/socket-groups'
+import { UserSocketsManager } from '../websockets/socket-groups'
 import { TypedPublisher } from '../websockets/typed-publisher'
 import {
   deleteFundingGoal,
@@ -35,6 +35,7 @@ import {
   FundingGoalTotals,
   isRunningAt,
   selectVisibleFundingGoals,
+  visibleFundingGoalsValidUntil,
 } from './funding-goal-rules'
 import {
   findActiveMonthlyGoalSubscriptions,
@@ -139,69 +140,111 @@ function validateEndTime(startsAt: Date, endsAt: Date | undefined, now: Date) {
   }
 }
 
+/** Works out the goals a visitor to the Support page sees at `now`, with how much each has raised. */
+async function computeVisibleGoals(now: Date): Promise<GetFundingGoalsResponse> {
+  const candidates = await findFundingGoalsEndingAfter(
+    new Date(Number(now) - ENDED_FUNDING_GOAL_SHOWN_MS),
+  )
+  const { dated, monthly, nextStartAt } = selectVisibleFundingGoals(candidates, now)
+  const shown = [dated, monthly].filter(g => g !== undefined)
+  const summaries = await computeSummaries(shown)
+
+  return {
+    dated: dated ? toFundingGoalJson(dated, summaries.get(dated.id)!.totals, now) : undefined,
+    monthly: monthly
+      ? toFundingGoalJson(monthly, summaries.get(monthly.id)!.totals, now)
+      : undefined,
+    nextStartAt: nextStartAt ? Number(nextStartAt) : undefined,
+  }
+}
+
+interface VisibleGoalsSnapshot {
+  goals: Promise<GetFundingGoalsResponse>
+  /**
+   * Until when the goals can be reused, in epoch milliseconds (see
+   * `visibleFundingGoalsValidUntil`). Unset while they're still being computed.
+   */
+  validUntil?: number
+}
+
 /**
  * Runs funding goals: staff create and change them, and everyone can see the ones that are running
  * and follow how much they've raised.
+ *
+ * Every user is subscribed to the visible goals when they connect, and gets them again whenever
+ * they change.
  */
 @singleton()
 export class FundingGoalService {
+  /**
+   * The visible goals from the most recently started computation. Every connecting user and every
+   * visitor to the Support page reads them, so they're shared until they may have changed.
+   */
+  private visibleGoals: VisibleGoalsSnapshot | undefined
+
   constructor(
     private publisher: TypedPublisher<FundingGoalsEvent>,
-    private clientSocketsManager: ClientSocketsManager,
+    userSocketsManager: UserSocketsManager,
     private clock: Clock,
-  ) {}
-
-  /** Returns the goals a visitor to the Support page sees, with how much each has raised. */
-  async getVisibleGoals(): Promise<GetFundingGoalsResponse> {
-    const now = new Date(this.clock.now())
-    const candidates = await findFundingGoalsEndingAfter(
-      new Date(Number(now) - ENDED_FUNDING_GOAL_SHOWN_MS),
-    )
-    const { dated, monthly, nextStartAt } = selectVisibleFundingGoals(candidates, now)
-    const shown = [dated, monthly].filter(g => g !== undefined)
-    const summaries = await computeSummaries(shown)
-
-    return {
-      dated: dated ? toFundingGoalJson(dated, summaries.get(dated.id)!.totals, now) : undefined,
-      monthly: monthly
-        ? toFundingGoalJson(monthly, summaries.get(monthly.id)!.totals, now)
-        : undefined,
-      nextStartAt: nextStartAt ? Number(nextStartAt) : undefined,
-    }
+  ) {
+    userSocketsManager.on('newUser', userSockets => {
+      userSockets.subscribe<FundingGoalsEvent>(FUNDING_GOALS_PATH, async () => {
+        try {
+          return { type: 'update', ...(await this.getVisibleGoals()) }
+        } catch (err) {
+          log.error({ err }, 'failed to load funding goals for a connecting user')
+          // Sending nothing leaves the client to load the goals itself when it shows them
+          return undefined
+        }
+      })
+    })
   }
 
   /**
-   * Sends the goals visitors see to every client subscribed to them. Call this after a change to
-   * goals or to what they've raised has committed. A failure is only logged: the change itself
-   * already happened, and clients see it the next time they load the goals.
+   * Returns the goals a visitor to the Support page sees, with how much each has raised. These may
+   * be shared with other callers, and reflect every change that was published.
+   */
+  getVisibleGoals(): Promise<GetFundingGoalsResponse> {
+    const snapshot = this.visibleGoals
+    if (snapshot && (snapshot.validUntil === undefined || this.clock.now() < snapshot.validUntil)) {
+      return snapshot.goals
+    }
+    return this.refreshVisibleGoals()
+  }
+
+  /**
+   * Sends the goals visitors see to every connected user. Call this after a change to goals or to
+   * what they've raised has committed. A failure is only logged: the change itself already
+   * happened, and clients see it the next time they load the goals.
    */
   async publishVisibleGoals(): Promise<void> {
     try {
-      const goals = await this.getVisibleGoals()
+      const goals = await this.refreshVisibleGoals()
       this.publisher.publish(FUNDING_GOALS_PATH, { type: 'update', ...goals })
     } catch (err) {
       log.error({ err }, 'failed to publish funding goals')
     }
   }
 
-  /** Starts sending a client the goals visitors see whenever they change. */
-  subscribe(userId: SbUserId, clientId: string) {
-    const client = this.clientSocketsManager.getById(userId, clientId)
-    if (!client) {
-      throw new FundingGoalServiceError(
-        FundingGoalErrorCode.InvalidClient,
-        'No matching client found, it may be offline',
-      )
-    }
-    client.subscribe<FundingGoalsEvent>(FUNDING_GOALS_PATH, async () => ({
-      type: 'update',
-      ...(await this.getVisibleGoals()),
-    }))
-  }
-
-  /** Stops sending a client the goals. Does nothing for a client that isn't connected. */
-  unsubscribe(userId: SbUserId, clientId: string) {
-    this.clientSocketsManager.getById(userId, clientId)?.unsubscribe(FUNDING_GOALS_PATH)
+  /**
+   * Computes the visible goals and makes them the ones `getVisibleGoals` returns, even before they
+   * finish. A computation that fails isn't kept.
+   */
+  private refreshVisibleGoals(): Promise<GetFundingGoalsResponse> {
+    const now = this.clock.now()
+    const snapshot: VisibleGoalsSnapshot = { goals: computeVisibleGoals(new Date(now)) }
+    this.visibleGoals = snapshot
+    snapshot.goals.then(
+      goals => {
+        snapshot.validUntil = visibleFundingGoalsValidUntil(goals, now)
+      },
+      () => {
+        if (this.visibleGoals === snapshot) {
+          this.visibleGoals = undefined
+        }
+      },
+    )
+    return snapshot.goals
   }
 
   /**

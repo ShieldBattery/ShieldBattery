@@ -1663,6 +1663,7 @@
   },
   "home": {
     "latestNewsTitle": "최신 소식",
+    "supportButton": "후원하기",
     "supportTitle": "프로젝트 후원하기"
   },
   "ladder": {
@@ -1724,6 +1725,7 @@
       "licenses": "라이선스",
       "privacyPolicy": "개인정보 처리방침",
       "rules": "규칙",
+      "support": "후원하기",
       "termsOfService": "이용 약관"
     },
     "faq": {
@@ -3700,6 +3702,26 @@
       "text": "몇 초 정도만 기다려 주세요.",
       "title": "결제 처리 중…"
     },
+    "goal": {
+      "contributions_other": "후원 <number>{{count}}</number>건",
+      "datedKicker": "후원 목표",
+      "daysLeft_other": "<number>{{count}}</number>일 남음",
+      "ended": "종료됨",
+      "endedOn": "{{date}} 종료",
+      "fromYou": "+{{amount}} (내 후원)",
+      "hoursLeft_other": "<number>{{count}}</number>시간 남음",
+      "monthlyKicker": "월간 목표",
+      "monthlySupporters_other": "월 정기 후원자 <number>{{count}}</number>명",
+      "ofMonthlyTarget": "/ 월 목표 {{target}}",
+      "ofTarget": "/ 목표 {{target}}",
+      "raised": "모임",
+      "reached": "목표 달성",
+      "supportThisGoal": "이 목표 후원하기"
+    },
+    "goalTag": {
+      "remove": "목표 제거",
+      "toward": "후원 목표: {{title}}"
+    },
     "map": {
       "regionCount_other": "서버 지역 {{count}}곳"
     },
@@ -3735,6 +3757,7 @@
       "continueWithAmount": "{{amount}}로 계속",
       "finePrintMonthly": "취소할 때까지 매월 결제됩니다. 언제든 여기에서 취소할 수 있습니다.",
       "finePrintOneTime": "한 번만 결제됩니다.",
+      "goalEnded": "이 목표는 종료되었습니다. 목표 없이도 ShieldBattery를 후원할 수 있습니다.",
       "logInToContinue": "로그인하고 계속하기",
       "monthly": "매월",
       "oneTime": "1회",

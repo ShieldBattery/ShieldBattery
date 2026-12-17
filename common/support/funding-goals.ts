@@ -60,9 +60,10 @@ export interface FundingGoalJson {
 }
 
 /**
- * `GET /support/funding-goals`: the goals the Support page shows. Works without logging in.
+ * `GET /support/funding-goals`: the goals the Support page shows. Works without logging in, and is
+ * the only way a logged-out visitor gets them.
  *
- * Also the payload of `FundingGoalsEvent`.
+ * Also the payload of `FundingGoalsEvent`, which logged-in clients receive without asking.
  */
 export interface GetFundingGoalsResponse {
   /**
@@ -81,26 +82,27 @@ export interface GetFundingGoalsResponse {
 }
 
 /**
- * The websocket path that `FundingGoalsEvent`s are published to. A client subscribes to it with
- * `POST /support/funding-goals/subscribe?clientId=...` (logged in only, since the site socket only
- * connects for logged in users) and stops with `POST /support/funding-goals/unsubscribe`. The
- * subscription also ends when the client's socket disconnects. Subscribing sends the client the
- * current goals right away, unless it was subscribed already.
+ * The websocket path that `FundingGoalsEvent`s are published to. Every logged-in client is
+ * subscribed to it when its socket connects, and is sent the current goals then. Logged-out
+ * visitors have no socket, so they only have `GET /support/funding-goals`.
  */
 export const FUNDING_GOALS_PATH = '/support/funding-goals'
 
 /**
- * Published to `FUNDING_GOALS_PATH` with the full current goals (the same as
- * `GET /support/funding-goals` returns) whenever something may have changed them: a payment made
- * toward the dated goal is recorded, refunded or disputed; anything changes about monthly support
- * (a subscription or one of its payments); or staff create, edit, end or delete a goal. It's sent
- * after any change to monthly support whether or not the monthly goal's total moved, so an event
- * can arrive with the same totals as the one before.
+ * Sent on `FUNDING_GOALS_PATH` with the full current goals (the same as
+ * `GET /support/funding-goals` returns) to each logged-in client's socket when it connects (unless
+ * the goals couldn't be loaded then), and to every connected client whenever something may have
+ * changed them: a payment made toward the dated goal is recorded, refunded or disputed; anything
+ * changes about monthly support (a subscription or one of its payments); or staff create, edit, end
+ * or delete a goal. It's sent after any change to monthly support whether or not the monthly goal's
+ * total moved, so an event can arrive with the same totals as the one before.
  *
  * Nothing is published when a goal starts or ends just because its start or end time passes. A
  * client must handle that itself: treat a goal whose `endsAt` has passed as ended (a dated one
  * stays shown with its final total until `ENDED_FUNDING_GOAL_SHOWN_DAYS` after `endsAt`, a monthly
- * one disappears), and fetch again at `nextStartAt` to pick up a goal that starts.
+ * one disappears), and fetch again at `nextStartAt` to pick up a goal that starts. A client clock
+ * that runs ahead of the server's gets the same `nextStartAt` back, so it should keep fetching now
+ * and then until the goal shows up.
  */
 export interface FundingGoalsEvent extends GetFundingGoalsResponse {
   type: 'update'
@@ -175,8 +177,6 @@ export enum FundingGoalErrorCode {
   HasPayments = 'hasPayments',
   /** A monthly goal was given no target. */
   TargetRequired = 'targetRequired',
-  /** Subscribing to updates named a client that has no socket connected. */
-  InvalidClient = 'invalidClient',
 }
 
 /** Whether a goal is running at `now`: it has started and hasn't ended. */

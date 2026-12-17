@@ -1,5 +1,5 @@
 import styled, { css } from 'styled-components'
-import { FilledButton, Label } from '../material/button'
+import { FilledButton, Label, OutlinedButton } from '../material/button'
 import { buttonReset } from '../material/button-reset'
 import { elevationPlus3 } from '../material/shadows'
 import { ContainerLevel, containerStyles } from '../styles/colors'
@@ -28,6 +28,13 @@ export const CardButton = styled(FilledButton)`
     font-size: 16px;
     font-weight: 600;
   }
+`
+
+/** A compact outlined button for secondary actions beside a heading or a line of text. */
+export const SmallOutlinedButton = styled(OutlinedButton)`
+  min-height: 32px;
+  padding-inline: 16px;
+  flex-shrink: 0;
 `
 
 export const Presets = styled.div`

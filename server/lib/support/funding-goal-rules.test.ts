@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest'
+import { FundingGoalJson } from '../../../common/support/funding-goals'
 import { FundingGoal } from './funding-goal-models'
 import {
   canDeleteFundingGoal,
@@ -7,6 +8,8 @@ import {
   ENDED_FUNDING_GOAL_SHOWN_MS,
   fundingGoalIdForPayment,
   selectVisibleFundingGoals,
+  VISIBLE_FUNDING_GOALS_MAX_AGE_MS,
+  visibleFundingGoalsValidUntil,
 } from './funding-goal-rules'
 import { MonthlyGoalSubscriptionInput } from './support-models'
 
@@ -216,5 +219,96 @@ describe('selectVisibleFundingGoals', () => {
       monthly: undefined,
       nextStartAt: at(2 * DAY_MS),
     })
+  })
+})
+
+describe('visibleFundingGoalsValidUntil', () => {
+  const computedAt = Number(NOW)
+  const maxAgeEnd = computedAt + VISIBLE_FUNDING_GOALS_MAX_AGE_MS
+  const SECOND_MS = 1000
+
+  function goalJson(overrides: Partial<FundingGoalJson> = {}): FundingGoalJson {
+    return {
+      id: 'a',
+      kind: 'dated',
+      title: 'a',
+      description: '',
+      startsAt: computedAt - DAY_MS,
+      endsAt: computedAt + DAY_MS,
+      raisedCents: 0,
+      contributions: 0,
+      ended: false,
+      ...overrides,
+    }
+  }
+
+  test('lasts the maximum age when no goal changes by the clock before then', () => {
+    expect(visibleFundingGoalsValidUntil({}, computedAt)).toBe(maxAgeEnd)
+    expect(
+      visibleFundingGoalsValidUntil(
+        {
+          dated: goalJson(),
+          monthly: goalJson({ kind: 'monthly', endsAt: undefined }),
+          nextStartAt: computedAt + DAY_MS,
+        },
+        computedAt,
+      ),
+    ).toBe(maxAgeEnd)
+  })
+
+  test('ends when the next goal starts', () => {
+    expect(
+      visibleFundingGoalsValidUntil({ nextStartAt: computedAt + 10 * SECOND_MS }, computedAt),
+    ).toBe(computedAt + 10 * SECOND_MS)
+  })
+
+  test('ends when the running dated goal ends', () => {
+    expect(
+      visibleFundingGoalsValidUntil(
+        { dated: goalJson({ endsAt: computedAt + 20 * SECOND_MS }) },
+        computedAt,
+      ),
+    ).toBe(computedAt + 20 * SECOND_MS)
+  })
+
+  test('ends when an ended dated goal stops being shown', () => {
+    const endsAt = computedAt - ENDED_FUNDING_GOAL_SHOWN_MS + 30 * SECOND_MS
+    expect(
+      visibleFundingGoalsValidUntil({ dated: goalJson({ endsAt, ended: true }) }, computedAt),
+    ).toBe(computedAt + 30 * SECOND_MS)
+  })
+
+  test('ends when the monthly goal ends', () => {
+    expect(
+      visibleFundingGoalsValidUntil(
+        { monthly: goalJson({ kind: 'monthly', endsAt: computedAt + 40 * SECOND_MS }) },
+        computedAt,
+      ),
+    ).toBe(computedAt + 40 * SECOND_MS)
+  })
+
+  test('takes the earliest change', () => {
+    expect(
+      visibleFundingGoalsValidUntil(
+        {
+          dated: goalJson({ endsAt: computedAt + 20 * SECOND_MS }),
+          monthly: goalJson({ kind: 'monthly', endsAt: computedAt + 15 * SECOND_MS }),
+          nextStartAt: computedAt + 25 * SECOND_MS,
+        },
+        computedAt,
+      ),
+    ).toBe(computedAt + 15 * SECOND_MS)
+  })
+
+  test('ignores times that are not after the computation', () => {
+    expect(
+      visibleFundingGoalsValidUntil(
+        {
+          dated: goalJson({ endsAt: computedAt, ended: true }),
+          nextStartAt: computedAt,
+        },
+        computedAt,
+      ),
+    ).toBe(maxAgeEnd)
   })
 })

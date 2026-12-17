@@ -26,7 +26,7 @@ import {
   titleLarge,
   titleSmall,
 } from '../styles/typography'
-import { formatUsd } from '../support/support-amounts'
+import { formatGoalUsd } from '../support/funding-goal-display'
 import { adminGetFundingGoals } from './funding-goal-action-creators'
 
 type FundingGoalStatus = 'running' | 'scheduled' | 'ended'
@@ -175,7 +175,7 @@ function GoalRuns({ goal, now }: { goal: AdminFundingGoalJson; now: number }) {
 function GoalRaised({ goal, status }: { goal: AdminFundingGoalJson; status: FundingGoalStatus }) {
   const { t } = useTranslation()
   const locale = useFormatLocale()
-  const usd = (cents: number) => formatUsd(cents, locale, { trimWholeDollars: true })
+  const usd = (cents: number) => formatGoalUsd(cents, locale)
 
   if (goal.kind === 'monthly' && status === 'ended') {
     // A monthly goal's total is what monthly support adds up to now, which says nothing about a

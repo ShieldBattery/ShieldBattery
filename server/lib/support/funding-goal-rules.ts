@@ -1,4 +1,7 @@
-import { ENDED_FUNDING_GOAL_SHOWN_DAYS } from '../../../common/support/funding-goals'
+import {
+  ENDED_FUNDING_GOAL_SHOWN_DAYS,
+  GetFundingGoalsResponse,
+} from '../../../common/support/funding-goals'
 import { FundingGoal } from './funding-goal-models'
 import { FundingGoalPaymentGroup, MonthlyGoalSubscriptionInput } from './support-models'
 import { paymentCountsAsSupport, subscriptionCountsAsSupport } from './supporter-status'
@@ -126,4 +129,38 @@ export function selectVisibleFundingGoals(
     monthly,
     nextStartAt: nextStartMs !== undefined ? new Date(nextStartMs) : undefined,
   }
+}
+
+/**
+ * The longest a computed copy of the visible goals is reused, in milliseconds. Every change to
+ * goals or to what they've raised is meant to replace the copy right away; this bounds how stale it
+ * gets if one doesn't.
+ */
+export const VISIBLE_FUNDING_GOALS_MAX_AGE_MS = 60 * 1000
+
+/**
+ * Returns until when (in epoch milliseconds) `goals`, the visible goals as computed at
+ * `computedAt`, stay accurate without anything being written: the earliest of the next instant the
+ * passing of time alone changes them (the next goal starts, the dated goal ends or stops being
+ * shown, the monthly goal ends) and `VISIBLE_FUNDING_GOALS_MAX_AGE_MS` after `computedAt`.
+ */
+export function visibleFundingGoalsValidUntil(
+  goals: GetFundingGoalsResponse,
+  computedAt: number,
+): number {
+  const changesAt = [
+    goals.nextStartAt,
+    goals.dated?.endsAt,
+    goals.dated?.endsAt !== undefined
+      ? goals.dated.endsAt + ENDED_FUNDING_GOAL_SHOWN_MS
+      : undefined,
+    goals.monthly?.endsAt,
+  ]
+  let validUntil = computedAt + VISIBLE_FUNDING_GOALS_MAX_AGE_MS
+  for (const time of changesAt) {
+    if (time !== undefined && time > computedAt) {
+      validUntil = Math.min(validUntil, time)
+    }
+  }
+  return validUntil
 }

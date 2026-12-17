@@ -128,4 +128,9 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
   chip 已定时, which is about publishing) / 已结束. contributions (payments counted toward a
   goal)→**笔赞助** (“{{count}} 笔赞助”). raised→**已筹得** (the 众筹 verb), target→**目标金额**, the
   Support page→**赞助页面**. A date placeholder ending in 日 takes 起 with no space (“{{date}}起”).
+  On the goal block (`support.goal.*`): "$880 raised"→"US$880 **已筹得**", "of $1,000"→"**/ 目标**
+  US$1,000" (monthly "/ 每月目标 US$50"), monthly supporters→**N 位每月赞助者**, "12 days
+  left"→**还剩 12 天**, Ended {{date}}→已于{{date}}结束 (matches leagues), Reached→**目标达成**, the
+  payment card's tag "Toward: X"→**计入目标：X**. The footer link and home card button reuse
+  **赞助**; the home card title is 赞助这个项目 (was 支持, which reads as fan support).
 - **Battle.net launch (`settings.game.starcraft.*BattleNet*`):** PC bang→**网吧**, the Battle.net app→**Battle.net 客户端** (the settings pages keep Battle.net in Latin script; 客户端 is what players call the launcher, as in the landing FAQ's 战网客户端).

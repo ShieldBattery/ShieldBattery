@@ -154,5 +154,10 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
   goal→**Ежемесячная цель**; the dated kind→**Разовая** (it counts one-time payments; pairs with
   Ежемесячная). contributions (payments counted toward a goal)→**взнос** («{{count}} взносов»; not
   платёж, which is the billing word, and never пожертвование). raised→**Собрано**, target→**целевая
-  сумма**, the Support page in running text→**страница поддержки**.
+  сумма**, the Support page in running text→**страница поддержки**. On the goal block (`support.goal.*`):
+  "$880 raised"→"880 $ **собрано**", "of $1,000"→"из 1 000 $", monthly supporters→**ежемесячные
+  спонсоры** (other = «ежемесячного спонсора»), time left is verb-first and agrees with the count
+  («Остался 1 день» / «Осталось 12 дней»), Ended {{date}}→«Завершена {{date}}» (the date is day +
+  month, no «г.»), Reached→**Цель достигнута**, the payment card's tag "Toward: X"→**На цель: X**.
+  The footer link and home card button reuse **Поддержать**.
 - **Battle.net launch (`settings.game.starcraft.*BattleNet*`):** PC bang→**компьютерный клуб** (the Russian-speaking equivalent; "PC bang" is a Korean term), the Battle.net app→**приложение Battle.net** (matches «приложение Discord»).

@@ -1729,6 +1729,7 @@
   },
   "home": {
     "latestNewsTitle": "Последние новости",
+    "supportButton": "Поддержать",
     "supportTitle": "Поддержать проект"
   },
   "ladder": {
@@ -1796,6 +1797,7 @@
       "licenses": "Лицензии",
       "privacyPolicy": "Политика Конфиденциальности",
       "rules": "Правила",
+      "support": "Поддержать",
       "termsOfService": "Пользовательское соглашение"
     },
     "faq": {
@@ -3901,6 +3903,38 @@
       "text": "Это займёт всего несколько секунд.",
       "title": "Обрабатываем платёж…"
     },
+    "goal": {
+      "contributions_one": "<number>{{count}}</number> взнос",
+      "contributions_few": "<number>{{count}}</number> взноса",
+      "contributions_many": "<number>{{count}}</number> взносов",
+      "contributions_other": "<number>{{count}}</number> взноса",
+      "datedKicker": "Цель сбора",
+      "daysLeft_one": "Остался <number>{{count}}</number> день",
+      "daysLeft_few": "Осталось <number>{{count}}</number> дня",
+      "daysLeft_many": "Осталось <number>{{count}}</number> дней",
+      "daysLeft_other": "Осталось <number>{{count}}</number> дня",
+      "ended": "Завершена",
+      "endedOn": "Завершена {{date}}",
+      "fromYou": "+{{amount}} от Вас",
+      "hoursLeft_one": "Остался <number>{{count}}</number> час",
+      "hoursLeft_few": "Осталось <number>{{count}}</number> часа",
+      "hoursLeft_many": "Осталось <number>{{count}}</number> часов",
+      "hoursLeft_other": "Осталось <number>{{count}}</number> часа",
+      "monthlyKicker": "Ежемесячная цель",
+      "monthlySupporters_one": "<number>{{count}}</number> ежемесячный спонсор",
+      "monthlySupporters_few": "<number>{{count}}</number> ежемесячных спонсора",
+      "monthlySupporters_many": "<number>{{count}}</number> ежемесячных спонсоров",
+      "monthlySupporters_other": "<number>{{count}}</number> ежемесячного спонсора",
+      "ofMonthlyTarget": "из {{target}} в месяц",
+      "ofTarget": "из {{target}}",
+      "raised": "собрано",
+      "reached": "Цель достигнута",
+      "supportThisGoal": "Поддержать цель"
+    },
+    "goalTag": {
+      "remove": "Убрать цель",
+      "toward": "На цель: {{title}}"
+    },
     "map": {
       "regionCount_one": "{{count}} серверный регион",
       "regionCount_few": "{{count}} серверных региона",
@@ -3939,6 +3973,7 @@
       "continueWithAmount": "Продолжить: {{amount}}",
       "finePrintMonthly": "Списание будет каждый месяц, пока Вы не отмените поддержку. Отменить можно здесь в любой момент.",
       "finePrintOneTime": "Списание будет только один раз.",
+      "goalEnded": "Эта цель уже завершена. Вы по-прежнему можете поддержать ShieldBattery без неё.",
       "logInToContinue": "Войдите, чтобы продолжить",
       "monthly": "Ежемесячно",
       "oneTime": "Разово",

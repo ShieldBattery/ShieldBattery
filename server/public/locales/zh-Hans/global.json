@@ -1663,7 +1663,8 @@
   },
   "home": {
     "latestNewsTitle": "最新消息",
-    "supportTitle": "支持这个项目"
+    "supportButton": "赞助",
+    "supportTitle": "赞助这个项目"
   },
   "ladder": {
     "activity": {
@@ -1724,6 +1725,7 @@
       "licenses": "许可证",
       "privacyPolicy": "隐私政策",
       "rules": "规则",
+      "support": "赞助",
       "termsOfService": "服务条款"
     },
     "faq": {
@@ -3700,6 +3702,26 @@
       "text": "只需几秒钟。",
       "title": "正在处理您的付款…"
     },
+    "goal": {
+      "contributions_other": "<number>{{count}}</number> 笔赞助",
+      "datedKicker": "赞助目标",
+      "daysLeft_other": "还剩 <number>{{count}}</number> 天",
+      "ended": "已结束",
+      "endedOn": "已于{{date}}结束",
+      "fromYou": "+{{amount}}（您的赞助）",
+      "hoursLeft_other": "还剩 <number>{{count}}</number> 小时",
+      "monthlyKicker": "每月目标",
+      "monthlySupporters_other": "<number>{{count}}</number> 位每月赞助者",
+      "ofMonthlyTarget": "/ 每月目标 {{target}}",
+      "ofTarget": "/ 目标 {{target}}",
+      "raised": "已筹得",
+      "reached": "目标达成",
+      "supportThisGoal": "赞助此目标"
+    },
+    "goalTag": {
+      "remove": "移除目标",
+      "toward": "计入目标：{{title}}"
+    },
     "map": {
       "regionCount_other": "{{count}} 个服务器地区"
     },
@@ -3735,6 +3757,7 @@
       "continueWithAmount": "继续支付 {{amount}}",
       "finePrintMonthly": "在您取消之前，每月都会扣款。您可以随时在这里取消。",
       "finePrintOneTime": "只扣款一次。",
+      "goalEnded": "该目标已结束。您仍可以不选目标，直接赞助 ShieldBattery。",
       "logInToContinue": "登录以继续",
       "monthly": "每月",
       "oneTime": "单次",
