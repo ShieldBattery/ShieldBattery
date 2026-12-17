@@ -3493,6 +3493,8 @@
           "scheduledContent": "您的账号将于 {{date}} 删除。如需保留，请在此之前登录。我们也已将这些信息发送到您的邮箱。",
           "scheduledTitle": "账号删除已安排",
           "summary_other": "删除账号会移除您的邮箱、密码和个人资料信息。提交申请后，您有 {{count}} 天时间可以改变主意。",
+          "supportEndsNow": "您的每月赞助将立即结束，未成功的那笔扣款也不会再重试。",
+          "supportStopsRenewing": "您的每月赞助将立即停止续订。如果保留账号，您可以在赞助页面重新开启。",
           "understandsAccountLimit": "删除此账号并不能让您额外创建一个账号。此账号仍会计入您的账号上限。",
           "understandsGamesRemain": "您玩过的游戏仍会以匿名名称对其他玩家可见，这些游戏的录像也不会被更改。",
           "understandsPermanent_other": "{{count}} 天后将无法撤销。您将无法恢复此账号及其名称和统计数据。"

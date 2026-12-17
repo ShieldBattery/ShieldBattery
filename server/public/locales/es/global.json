@@ -3617,6 +3617,8 @@
           "summary_one": "Eliminar tu cuenta borra tu correo electrónico, tu contraseña y los datos de tu perfil. Después de solicitarlo, tienes {{count}} día para cambiar de opinión.",
           "summary_many": "Eliminar tu cuenta borra tu correo electrónico, tu contraseña y los datos de tu perfil. Después de solicitarlo, tienes {{count}} de días para cambiar de opinión.",
           "summary_other": "Eliminar tu cuenta borra tu correo electrónico, tu contraseña y los datos de tu perfil. Después de solicitarlo, tienes {{count}} días para cambiar de opinión.",
+          "supportEndsNow": "Tu apoyo mensual terminará de inmediato, y el pago que no se completó no se volverá a intentar.",
+          "supportStopsRenewing": "Tu apoyo mensual dejará de renovarse de inmediato. Si conservas tu cuenta, puedes volver a activarlo desde la página de Apoyo.",
           "understandsAccountLimit": "Eliminar esta cuenta no te permitirá crear una cuenta adicional. Esta cuenta sigue contando para tu límite de cuentas.",
           "understandsGamesRemain": "Las partidas que jugaste seguirán visibles para otros jugadores con un nombre anónimo, y sus replays no se modificarán.",
           "understandsPermanent_one": "Después de {{count}} día, esto no se podrá deshacer. No podrás recuperar esta cuenta, su nombre ni sus estadísticas.",

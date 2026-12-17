@@ -3555,6 +3555,8 @@
           "scheduledTitle": "Account deletion scheduled",
           "summary_one": "Deleting your account removes your email, password, and profile details. You have {{count}} day after requesting it to change your mind.",
           "summary_other": "Deleting your account removes your email, password, and profile details. You have {{count}} days after requesting it to change your mind.",
+          "supportEndsNow": "Your monthly support will end right away, and the payment that didn't go through won't be tried again.",
+          "supportStopsRenewing": "Your monthly support will stop renewing right away. If you keep your account, you can turn it back on from the Support page.",
           "understandsAccountLimit": "Deleting this account will not let you create an extra one. It still counts toward your account limit.",
           "understandsGamesRemain": "Games you played stay visible to other players under an anonymous name, and replays of those games are not changed.",
           "understandsPermanent_one": "After {{count}} day this can't be undone. You won't be able to recover this account, its name, or its stats.",

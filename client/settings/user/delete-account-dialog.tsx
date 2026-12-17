@@ -1,6 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import styled from 'styled-components'
+import { getErrorStack } from '../../../common/errors'
+import { GetSupportStatusResponse } from '../../../common/support/support'
 import { ACCOUNT_DELETION_GRACE_DAYS } from '../../../common/users/account-deletion'
 import { UserErrorCode } from '../../../common/users/user-network'
 import { requestAccountDeletion } from '../../auth/action-creators'
@@ -23,6 +25,7 @@ import { TextField } from '../../material/text-field'
 import { isFetchError } from '../../network/fetch-errors'
 import { useAppDispatch } from '../../redux-hooks'
 import { BodyMedium } from '../../styles/typography'
+import { getSupportStatus } from '../../support/action-creators'
 import { closeSettings } from '../action-creators'
 import {
   currentPasswordValidator,
@@ -54,6 +57,30 @@ const DestructiveTextButton = styled(TextButton)`
   color: var(--theme-negative);
 `
 
+/**
+ * What requesting deletion does to the user's monthly support, as the server's
+ * `SupportService.stopRenewal` handles it: a renewing subscription is set to end with its paid
+ * month, and one whose payment failed ends right away. Support that already ends, or that can't be
+ * changed because payments aren't set up, is left alone.
+ */
+type SupportOnDeletion = 'stopsRenewing' | 'endsNow' | undefined
+
+function getSupportOnDeletion(status: GetSupportStatusResponse): SupportOnDeletion {
+  const subscription = status.subscription
+  if (!status.enabled || !subscription || subscription.cancelAtPeriodEnd) {
+    return undefined
+  }
+  switch (subscription.status) {
+    case 'active':
+    case 'trialing':
+      return 'stopsRenewing'
+    case 'past_due':
+      return 'endsNow'
+    default:
+      return undefined
+  }
+}
+
 interface DeleteAccountFormModel {
   understandsAccountLimit: boolean
   understandsPermanent: boolean
@@ -69,6 +96,22 @@ export function DeleteAccountDialog({ onCancel }: CommonDialogProps) {
   const longTimestampFormat = useFormat(longTimestamp)
   const [isLoading, setIsLoading] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string>()
+  const [supportOnDeletion, setSupportOnDeletion] = useState<SupportOnDeletion>()
+
+  useEffect(() => {
+    const abortController = new AbortController()
+    dispatch(
+      getSupportStatus({
+        signal: abortController.signal,
+        onSuccess: status => setSupportOnDeletion(getSupportOnDeletion(status)),
+        // Only adds a note to the dialog, so a failure leaves it out rather than getting in the way
+        onError: err => {
+          logger.warning(`Error loading support status: ${getErrorStack(err)}`)
+        },
+      }),
+    )
+    return () => abortController.abort()
+  }, [dispatch])
 
   const currentName = selfUser?.name ?? ''
   const displayNameValidator: Validator<string, DeleteAccountFormModel> = (
@@ -195,6 +238,22 @@ export function DeleteAccountDialog({ onCancel }: CommonDialogProps) {
           count: ACCOUNT_DELETION_GRACE_DAYS,
         })}
       </Paragraph>
+      {supportOnDeletion === 'stopsRenewing' ? (
+        <Paragraph>
+          {t(
+            'settings.user.account.deleteAccount.supportStopsRenewing',
+            'Your monthly support will stop renewing right away. If you keep your account, you can turn it back on from the Support page.',
+          )}
+        </Paragraph>
+      ) : null}
+      {supportOnDeletion === 'endsNow' ? (
+        <Paragraph>
+          {t(
+            'settings.user.account.deleteAccount.supportEndsNow',
+            "Your monthly support will end right away, and the payment that didn't go through won't be tried again.",
+          )}
+        </Paragraph>
+      ) : null}
       <form noValidate={true} onSubmit={submit}>
         <SubmitOnEnter disabled={isLoading} />
         <Paragraph>
