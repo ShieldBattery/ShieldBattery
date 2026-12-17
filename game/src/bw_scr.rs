@@ -4289,9 +4289,17 @@ impl BwScr {
     /// Call with a chat message to possibly handle it if it contains a command. Returns whether it
     /// was handled (and if so, the message should be cleared and not sent).
     pub fn handle_chat_command(&self, text: &str) -> bool {
-        self.chat_manager
-            .lock()
-            .handle_send_chat(text, |player| unsafe { !self.is_allied_with(player.0) })
+        self.chat_manager.lock().handle_send_chat(
+            text,
+            |player| unsafe { !self.is_allied_with(player.0) },
+            |others| unsafe {
+                let local = self.local_unique_player_id.resolve() as u8;
+                draw_overlay::listed_players(self.players(), local, others)
+                    .into_iter()
+                    .map(|listed| listed.person.map(|index| others[index].user_id))
+                    .collect()
+            },
+        )
     }
 
     /// What the game offers the local player for pausing: SC:R's own rules, which its menu shows

@@ -13,6 +13,7 @@ use overlay_ui::observer::RaceView;
 use parking_lot::Mutex;
 
 use crate::app_messages::{self, GameSetupInfo, SbUserId};
+use crate::bw;
 use crate::bw::commands;
 use crate::bw_scr::chat::{ChatManager, OtherPlayer, ReportStatus};
 use crate::game_thread::{GameThreadMessage, send_game_msg_to_async};
@@ -95,26 +96,14 @@ impl AlliancesState {
         let row = |player_id: u8, person: Option<(&OtherPlayer, Option<ReportStatus>)>| {
             player_view(bw, rules, setup, player_id, person, &alliances, vision)
         };
-        let mut rows = others
-            .iter()
-            .zip(&reports)
-            .filter_map(|(other, report)| {
-                let player_id = other.player_id?.0;
-                (usize::from(player_id) < PLAYER_SLOTS)
-                    .then(|| (player_id, row(player_id, Some((other, *report)))))
+        // SAFETY: the player table is the game's, with a slot for every player id.
+        let rows = unsafe { listed_players(bw.players, local, &others) }
+            .into_iter()
+            .map(|listed| {
+                let person = listed.person.map(|index| (&others[index], reports[index]));
+                (listed.player_id, row(listed.player_id, person))
             })
-            .chain(
-                (0..PLAYER_SLOTS as u8)
-                    .filter(|&player_id| player_id != local && stats::is_computer(bw, player_id))
-                    .map(|player_id| (player_id, row(player_id, None))),
-            )
             .collect::<Vec<_>>();
-        // Changing alliances must not move rows under the pointer. Use the game's fixed teams, then
-        // names: in melee a player's id is their start location's index in the map, so ordering by
-        // id would tell the player where each opponent spawned.
-        rows.sort_by_cached_key(|(player_id, player)| {
-            (player.team, player.name.to_lowercase(), *player_id)
-        });
 
         let mut chat_targets = vec![ChatTargetOption {
             choice: ChatTargetChoice::All,
@@ -309,6 +298,55 @@ impl AlliancesState {
     }
 }
 
+/// A player the alliances screen has a row for.
+pub struct ListedPlayer {
+    pub player_id: u8,
+    /// Where in the people the list was made from this one is. `None` for a computer.
+    pub person: Option<usize>,
+}
+
+/// The players the alliances screen lists, in the order it lists them: those of `others` who are
+/// playing, and the computers. Chat commands count these rows to find the player `#1` names, so
+/// the order must come from here for both.
+///
+/// # Safety
+///
+/// `players` must be the game's player table, with a slot for every player id.
+pub unsafe fn listed_players(
+    players: *mut bw::Player,
+    local: u8,
+    others: &[OtherPlayer],
+) -> Vec<ListedPlayer> {
+    let people = others.iter().enumerate().filter_map(|(index, other)| {
+        let player_id = other.player_id?.0;
+        (usize::from(player_id) < PLAYER_SLOTS).then_some(ListedPlayer {
+            player_id,
+            person: Some(index),
+        })
+    });
+    let computers = (0..PLAYER_SLOTS as u8)
+        .filter(|&player_id| {
+            player_id != local && unsafe { stats::is_computer_slot(players, player_id) }
+        })
+        .map(|player_id| ListedPlayer {
+            player_id,
+            person: None,
+        });
+    let mut listed = people.chain(computers).collect::<Vec<_>>();
+    // Changing alliances must not move rows under the pointer. Use the game's fixed teams, then
+    // names: in melee a player's id is their start location's index in the map, so ordering by id
+    // would tell the player where each opponent spawned.
+    listed.sort_by_cached_key(|player| {
+        let name = match player.person {
+            Some(index) => others[index].name.to_lowercase(),
+            None => unsafe { stats::slot_name(players, player.player_id) }.to_lowercase(),
+        };
+        let team = unsafe { (*players.add(usize::from(player.player_id))).team };
+        (team, name, player.player_id)
+    });
+    listed
+}
+
 /// One player's row: a person when `person` is given, with their chat settings and how a report
 /// about them stands, and a computer otherwise.
 fn player_view(
@@ -462,6 +500,7 @@ fn vision_command(vision: u16) -> [u8; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bw::players::BwPlayerId;
 
     /// A melee game's alliances as the game starts them for player 0: allied with itself and with
     /// the neutral slot, enemies with everyone else.
@@ -480,6 +519,42 @@ mod tests {
         assert_eq!(command[0], commands::id::ALLIANCE);
         let packed = LittleEndian::read_u32(&command[1..]);
         assert_eq!(packed, 1 | 2 << 6 | 1 << 22);
+    }
+
+    /// Rows go by team and then name, with a computer among the people, and leave out observers and
+    /// whoever is not in the game.
+    #[test]
+    fn players_are_listed_by_team_then_name() {
+        let other = |name: &str, player_id: Option<u8>| OtherPlayer {
+            name: name.into(),
+            user_id: SbUserId(1),
+            player_id: player_id.map(BwPlayerId),
+            muted: false,
+            blocked: false,
+        };
+        // SAFETY: the player struct is plain data, for which zeroes are valid.
+        let mut players: [bw::Player; 16] = unsafe { std::mem::zeroed() };
+        for (player_id, team) in [(0, 1), (1, 2), (2, 2), (3, 1), (4, 2)] {
+            players[player_id].team = team;
+        }
+        players[4].player_type = bw::PLAYER_TYPE_COMPUTER;
+        players[4].name[..3].copy_from_slice(b"Bot");
+        let others = [
+            other("zeta", Some(1)),
+            other("Alpha", Some(2)),
+            other("watcher", Some(12)),
+            other("ally", Some(3)),
+            other("absent", None),
+        ];
+        // SAFETY: the table has a slot for every player id.
+        let listed = unsafe { listed_players(players.as_mut_ptr(), 0, &others) };
+        assert_eq!(
+            listed
+                .iter()
+                .map(|player| (player.player_id, player.person))
+                .collect::<Vec<_>>(),
+            [(3, Some(3)), (2, Some(1)), (4, None), (1, Some(0))],
+        );
     }
 
     #[test]
