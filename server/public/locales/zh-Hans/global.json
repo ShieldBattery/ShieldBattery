@@ -2405,10 +2405,16 @@
     },
     "findMatch": {
       "alternateRace": "备用种族",
+      "alternateRaceBlocked": {
+        "isMainRace": "已经是您的主种族",
+        "mainIsRandom": "您的主种族是随机",
+        "noMainRace": "请先选择主种族",
+        "random": "随机不能作为备用种族"
+      },
+      "alternateRaceUse": "用于镜像对抗",
       "bonus": "加分",
       "bonusFrozen": "本赛季最后一周！快把剩余的加分用掉吧！",
       "cancelSearch": "取消匹配",
-      "chooseRace": "选择种族",
       "desc": {
         "1v1": "单人 · 标准地图",
         "1v1fastest": "单人 · Fastest 地图",
@@ -2432,14 +2438,15 @@
         "unsupportedMachine": "这台电脑不支持排位对局。请尝试在其他电脑上游玩。",
         "userOffline": "与服务器的连接中断，请重新连接后重试。"
       },
-      "fixedMap": "固定地图",
       "fixedMapDescription": "此模式始终在固定地图上进行。",
       "goToLobby": "前往房间",
       "groupHintSolo": "单人 · 搜索时锁定种族",
       "groupHintTeam": "组队 · 开赛前选择种族",
       "inLobbyBanner": "您正在房间中 — 在游戏房间内无法进行匹配。",
       "joiningQueue": "正在加入队列…",
+      "mainRace": "主种族",
       "mapPool": "地图池",
+      "maps": "地图",
       "mapSelectionDescription": "请选择你想要进行游戏的地图。系统只会从你选择的地图中进行匹配。",
       "matchFound": "匹配成功！",
       "newMap": "新",
@@ -2462,6 +2469,8 @@
       "presetRace": "预设种族",
       "presetRaceDescription": "游戏开始前，您的队伍会依次选择种族。这将是您的初始选择。",
       "race": "种族",
+      "raceAlternateLabel": "{{race}}（备用种族）",
+      "raceMenuHint": "右键单击可设置主种族或备用种族",
       "rank": "排名",
       "rating": "评分",
       "readyToQueue": "准备匹配",
@@ -2469,7 +2478,7 @@
       "searchingMessage": "正在匹配…",
       "selectAtLeastOne": "请至少选择一种匹配类型以开始匹配。",
       "selectedCount": "{{selected}} / {{total}} 已选",
-      "settingsTitle": "设置 — {{label}}",
+      "settings": "设置",
       "subtitle": "选择一种或多种匹配类型，我们将同时为所有所选类型进行匹配。",
       "title": "开始匹配",
       "unavailable": "不可用",
@@ -2479,7 +2488,9 @@
       "vetoDescriptionNoOverlap_other": "您可以否决最多{{count}}张地图。被否决的地图将永远不会用于进行游戏。",
       "vetoDescriptionWithOverlap_other": "您可以否决最多{{count}}张地图。被否决的地图被选择的几率将会大大降低。",
       "vetoedCount": "{{selected}} / {{limit}} 已否决",
-      "vetoesLeft": "<0>剩余否决权：</0><1>{{vetoesLeft}}</1>"
+      "vetoes": "否决",
+      "vetoesUsed": "<0>已用否决：</0><1>{{used}} / {{limit}}</1>",
+      "viewMap": "查看地图"
     },
     "findMatchSettings": {
       "position": "第 {{position}} 项，共 {{total}} 项"
