@@ -50,7 +50,7 @@ export function ProfileRecord({
   return (
     <Inline className={className}>
       {formatNumber(wins)}
-      {'\u00A0\u2013\u00A0'}
+      {'\u2013'}
       {formatNumber(losses)}
     </Inline>
   )
