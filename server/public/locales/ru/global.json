@@ -4028,6 +4028,8 @@
       "live": {
         "twitchHeading": "В эфире на Twitch"
       },
+      "matchups": "Матчапы",
+      "matchupsScope": "1v1, этот сезон",
       "moreActions": "Больше действий",
       "moreStats": "Больше статистики",
       "pastSeasons": "Прошлые сезоны",
@@ -4074,6 +4076,7 @@
         "stats": "Статистика"
       },
       "totalGames": "Всего игр",
+      "versusRace": "vs {{race}}",
       "viewAll": "Показать все",
       "viewAllGames": "Все игры",
       "viewAllRanks": "Показать все ранги ({{total}})"
