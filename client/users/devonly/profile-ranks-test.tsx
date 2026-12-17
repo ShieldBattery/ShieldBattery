@@ -91,6 +91,8 @@ const CASES: RanksCase[] = [
 ]
 
 const DESKTOP_WIDTHS = [1440, 1024]
+/** A narrow phone, and the widest window that still gets the narrow layout's grid. */
+const EXTRA_MOBILE_WIDTHS = [360, 700]
 
 const Root = styled.div`
   padding: 16px 0;
@@ -185,6 +187,17 @@ export function ProfileRanksTest() {
           {CASES.map(c => (
             <Frame key={c.title} $width={390}>
               <RanksCaseView c={c} mobile={true} />
+            </Frame>
+          ))}
+        </MobileRow>
+      </section>
+
+      <section>
+        <Heading>Mobile, seven ladders ({EXTRA_MOBILE_WIDTHS.join('px, ')}px)</Heading>
+        <MobileRow>
+          {EXTRA_MOBILE_WIDTHS.map(width => (
+            <Frame key={width} $width={width}>
+              <RanksCaseView c={{ title: 'Seven ladders', players: ALL_PLAYERS }} mobile={true} />
             </Frame>
           ))}
         </MobileRow>

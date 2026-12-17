@@ -22,6 +22,7 @@ import {
   singleLine,
   sofiaSans,
 } from '../styles/typography'
+import { useFittedFontSize } from './fitted-name'
 import { ladderFigureFormat } from './ladder-figure-format'
 import { PROFILE_MOBILE_INSET, PROFILE_WIDE_INSET } from './profile-layout'
 import {
@@ -40,6 +41,8 @@ import { UserProfileSubPage } from './user-profile-sub-page'
 /** The type sizes of one ladder's text stack, which differ between the row's layouts. */
 interface LadderTextSizes {
   divisionSize: number
+  /** The smallest size the division name shrinks to when it is wider than its column. */
+  divisionMinSize: number
   divisionLine: number
   pointsSize: number
   pointsLine: number
@@ -50,6 +53,7 @@ interface LadderTextSizes {
 
 const WIDE_SIZES: LadderTextSizes = {
   divisionSize: 30,
+  divisionMinSize: 22,
   divisionLine: 34,
   pointsSize: 22,
   pointsLine: 28,
@@ -58,6 +62,8 @@ const WIDE_SIZES: LadderTextSizes = {
 }
 const WIDE_SINGLE_SIZES: LadderTextSizes = {
   divisionSize: 40,
+  // The text beside a single disc is as wide as it needs to be, so the name never shrinks.
+  divisionMinSize: 40,
   divisionLine: 44,
   pointsSize: 28,
   pointsLine: 32,
@@ -66,6 +72,7 @@ const WIDE_SINGLE_SIZES: LadderTextSizes = {
 }
 const MOBILE_SIZES: LadderTextSizes = {
   divisionSize: 22,
+  divisionMinSize: 16,
   divisionLine: 26,
   pointsSize: 18,
   pointsLine: 24,
@@ -74,6 +81,7 @@ const MOBILE_SIZES: LadderTextSizes = {
 }
 const MOBILE_SINGLE_SIZES: LadderTextSizes = {
   divisionSize: 28,
+  divisionMinSize: 28,
   divisionLine: 32,
   pointsSize: 20,
   pointsLine: 26,
@@ -151,13 +159,19 @@ const SingleText = styled.div<{ $mobile: boolean }>`
   padding-top: ${props => (props.$mobile ? 68 : 108)}px;
 `
 
+/**
+ * The widest a column of the narrow layout's grid gets, so its disc (which fills the column) stays
+ * in proportion to its fixed-size badge on windows wider than a phone.
+ */
+const MOBILE_COLUMN_MAX_WIDTH = 120
+
 const MobileRow = styled.div`
   position: relative;
   margin-top: -48px;
   padding-inline: ${PROFILE_MOBILE_INSET};
 
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, ${MOBILE_COLUMN_MAX_WIDTH}px));
   gap: 28px 16px;
 `
 
@@ -311,15 +325,46 @@ const LadderLabel = styled.div<{ $race: RaceChar | undefined }>`
   color: ${props => getRaceTheme(props.$race).light};
 `
 
-const DivisionName = styled.div<{ $size: number; $line: number }>`
+const DivisionNameRoot = styled.div<{ $line: number }>`
   ${sofiaSans};
-  font-size: ${props => props.$size}px;
   font-weight: 700;
   line-height: ${props => props.$line}px;
   letter-spacing: -0.3px;
   color: var(--theme-on-surface);
   white-space: nowrap;
 `
+
+const DivisionNameText = styled.span`
+  display: inline-block;
+`
+
+/**
+ * The division name on one line, shrunk (down to `minSize`) when it is wider than its column, as
+ * some languages' names are on the narrow layout.
+ */
+function DivisionName({
+  label,
+  size,
+  minSize,
+  line,
+}: {
+  label: string
+  size: number
+  minSize: number
+  line: number
+}) {
+  const rootRef = useRef<HTMLDivElement>(null)
+  const textRef = useRef<HTMLSpanElement>(null)
+  useFittedFontSize(rootRef, textRef, label, size, minSize)
+
+  return (
+    <DivisionNameRoot ref={rootRef} $line={line}>
+      <DivisionNameText ref={textRef} style={{ fontSize: size }}>
+        {label}
+      </DivisionNameText>
+    </DivisionNameRoot>
+  )
+}
 
 const Points = styled.div<{ $centered: boolean }>`
   margin-top: 2px;
@@ -416,9 +461,12 @@ function LadderText({
   return (
     <TextStack $centered={sizes.centered}>
       <LadderLabel $race={race}>{matchmakingTypeToLabel(ladder.matchmakingType, t)}</LadderLabel>
-      <DivisionName $size={sizes.divisionSize} $line={sizes.divisionLine}>
-        {matchmakingDivisionToLabel(ladder.division, t)}
-      </DivisionName>
+      <DivisionName
+        label={matchmakingDivisionToLabel(ladder.division, t)}
+        size={sizes.divisionSize}
+        minSize={sizes.divisionMinSize}
+        line={sizes.divisionLine}
+      />
       <Points $centered={sizes.centered}>
         <PointsValue $size={sizes.pointsSize} $line={sizes.pointsLine}>
           {figure.format(points)}
