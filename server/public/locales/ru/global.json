@@ -4030,10 +4030,18 @@
       "moreActions": "Больше действий",
       "points": "Очки",
       "rank": "Ранг",
+      "ranks": {
+        "allLadders": "Все ладдеры",
+        "noRankedGames": "Нет рейтинговых игр в {{season}}",
+        "pastSeasons": "Прошлые сезоны",
+        "points_one": "очко",
+        "points_few": "очка",
+        "points_many": "очков",
+        "points_other": "очка",
+        "rating": "рейтинг {{rating}}"
+      },
       "rating": "Рейтинг",
       "record": "Рекорд",
-      "showAllRanks": "Показать все ранги ({{total}})",
-      "showFewerRanks": "Свернуть",
       "stats": {
         "allTime": "Все сезоны",
         "downsampled_one": "Чтобы график оставался читаемым, показан упрощённый вид {{count}} игры.",

@@ -7,8 +7,7 @@ import { ReadonlyDeep } from 'type-fest'
 import { useQuery } from 'urql'
 import { assertUnreachable } from '../../common/assert-unreachable'
 import { GameRecordJson } from '../../common/games/games'
-import { getRankedTypesByActivity } from '../../common/ladder/ladder'
-import { MatchmakingSeasonJson, SeasonId } from '../../common/matchmaking'
+import { getDivisionContext, MatchmakingSeasonJson, SeasonId } from '../../common/matchmaking'
 import { RaceChar } from '../../common/races'
 import { SbUser } from '../../common/users/sb-user'
 import { SbUserId } from '../../common/users/sb-user-id'
@@ -22,6 +21,7 @@ import { FilledButton } from '../material/button'
 import { useScrollMemory } from '../navigation/router-hooks'
 import { replace } from '../navigation/routing'
 import { LoadingDotsArea } from '../progress/dots'
+import { useCurrentMinuteMs } from '../react/date-hooks'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
 import { CenteredContentContainer } from '../styles/centered-container'
 import {
@@ -37,21 +37,19 @@ import { LIVE_STREAMS_POLL_INTERVAL_MS, useQueryPolling } from '../twitch/live-s
 import {
   correctUsernameForProfile,
   navigateToUserProfile,
-  updateExpandedRanksUrlParam,
-  useIsExpandedRanksRequested,
   viewUserProfile,
 } from './action-creators'
-import { ExpandableRankDisplays } from './expandable-rank-displays'
 import { ConnectedMatchHistory } from './match-history'
 import { MiniMatchHistory } from './mini-match-history'
 import { ProfileHero, ProfileHeroLink, ProfileHeroRanksRow } from './profile-hero'
 import { ProfileHeroActions } from './profile-hero-actions'
 import { getProfileHeroStats } from './profile-hero-stats'
 import { getProfileInset, PROFILE_MOBILE_QUERY } from './profile-layout'
+import { getProfileLadders } from './profile-ranks'
+import { ProfileNoRanks, ProfileRanksRow } from './profile-ranks-row'
 import { UserProfileSeasons } from './user-profile-seasons'
 import { UserProfileSubPage } from './user-profile-sub-page'
 import { UserProfileSubPageHeader } from './user-profile-sub-page-header'
-import { UserRankDisplay } from './user-rank-display'
 
 const LoadableAdminUserPageLayout = React.lazy(async () => ({
   default: (await import('./admin/admin-layout')).AdminUserPageLayout,
@@ -471,10 +469,6 @@ const SectionOverlineText = styled(SectionOverline)`
   margin: 0;
 `
 
-const RankedSection = styled(ExpandableRankDisplays)`
-  margin-bottom: 48px;
-`
-
 const TotalGamesSection = styled.div`
   margin-bottom: 48px;
 
@@ -494,10 +488,10 @@ interface RaceStats {
   losses: number
 }
 
-function getRanksRow(rankedTypeCount: number): ProfileHeroRanksRow {
-  if (rankedTypeCount === 0) {
+function getRanksRow(ladderCount: number): ProfileHeroRanksRow {
+  if (ladderCount === 0) {
     return 'none'
-  } else if (rankedTypeCount === 1) {
+  } else if (ladderCount === 1) {
     return 'single'
   } else {
     return 'multiple'
@@ -561,22 +555,38 @@ function SummaryPage({
     (a, b) => b.wins + b.losses - (a.wins + a.losses),
   )
 
-  const rankedTypeCount = getRankedTypesByActivity(profile.ladder).length
-  const expandedRanks = useIsExpandedRanksRequested()
+  const heroStats = getProfileHeroStats(stats)
+  const season = seasons.get(profile.seasonId)
+  const currentMinuteMs = useCurrentMinuteMs()
+  const divisionContext = season ? getDivisionContext(new Date(currentMinuteMs), season) : undefined
+  const ladders = divisionContext ? getProfileLadders(profile.ladder, divisionContext) : []
   const [spoilerFree, setSpoilerFree] = useSpoilerFree()
 
   return (
     <>
       <ProfileHero
         user={user}
-        stats={getProfileHeroStats(stats)}
+        stats={heroStats}
         commendCount={commendCount}
         links={links}
         isLive={!!liveStream}
-        ranksRow={getRanksRow(rankedTypeCount)}
+        ranksRow={getRanksRow(ladders.length)}
         actions={<ProfileHeroActions userId={user.id} />}
         mobile={mobile}
       />
+
+      {ladders.length && divisionContext ? (
+        <ProfileRanksRow
+          user={user}
+          ladders={ladders}
+          race={heroStats?.mainRace}
+          divisionContext={divisionContext}
+          mobile={mobile}
+        />
+      ) : null}
+      {!ladders.length && heroStats && season ? (
+        <ProfileNoRanks user={user} seasonName={season.name} mobile={mobile} />
+      ) : null}
 
       <SummaryColumn $mobile={mobile}>
         {liveStream ? (
@@ -589,21 +599,6 @@ function SummaryPage({
             startedAt={liveStream.startedAt}
           />
         ) : null}
-
-        {rankedTypeCount > 0 && (
-          <RankedSection
-            ladder={profile.ladder}
-            expanded={expandedRanks}
-            onExpandedChange={updateExpandedRanksUrlParam}>
-            {(matchmakingType, ladderPlayer) => (
-              <UserRankDisplay
-                matchmakingType={matchmakingType}
-                ladderPlayer={ladderPlayer}
-                season={seasons.get(profile.seasonId)!}
-              />
-            )}
-          </RankedSection>
-        )}
 
         <SectionOverline>{t('users.profile.totalGames', 'Total games')}</SectionOverline>
         <TotalGamesSection>

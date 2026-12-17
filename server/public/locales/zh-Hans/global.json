@@ -3823,10 +3823,15 @@
       "moreActions": "更多操作",
       "points": "积分",
       "rank": "排名",
+      "ranks": {
+        "allLadders": "全部天梯",
+        "noRankedGames": "{{season}}没有排位对局",
+        "pastSeasons": "往期赛季",
+        "points_other": "积分",
+        "rating": "评分 {{rating}}"
+      },
       "rating": "评分",
       "record": "战绩",
-      "showAllRanks": "显示全部 {{total}} 个排名",
-      "showFewerRanks": "收起",
       "stats": {
         "allTime": "所有赛季",
         "downsampled_other": "为保持图表清晰，已精简显示{{count}}场游戏的数据。",
