@@ -63,6 +63,16 @@ impl ReplayVisionChoice {
         self.off = (self.off | (shown & !chosen)) & !(chosen & !shown);
     }
 
+    /// The overlay turned the visions of `off` off on its guess that those players only watch,
+    /// and the visions of `on` back on as they got units.
+    ///
+    /// Told apart from [`Self::note_change`], which only sees what changes on screen: under a
+    /// perspective's vision a guess can leave the screen as it is and still has to be part of the
+    /// choice shown once the perspective's vision isn't.
+    pub(super) fn note_guess(&mut self, off: u8, on: u8) {
+        self.off = (self.off | off) & !on;
+    }
+
     pub(super) fn note_entire_map_change(&mut self, show: bool) {
         self.show_entire_map = Some(show);
     }
@@ -337,6 +347,18 @@ mod tests {
         // Player 1 left while the perspective was shown.
         assert_eq!(choice.end_perspective(0xfd), Some((false, 0xf9)));
         assert_eq!(choice.end_perspective(0xfd), None);
+    }
+
+    #[test]
+    fn a_guess_undone_under_a_perspective_is_undone_in_the_choice() {
+        let mut choice = ReplayVisionChoice::new();
+        // Player 0 starts without units and is guessed to only watch.
+        choice.note_change(0xff, 0xfe);
+        choice.note_guess(0x01, 0);
+        // Their perspective shows their vision, which is on screen as they get units.
+        choice.begin_perspective(false);
+        choice.note_guess(0, 0x01);
+        assert_eq!(choice.end_perspective(0xff), Some((false, 0xff)));
     }
 
     #[test]

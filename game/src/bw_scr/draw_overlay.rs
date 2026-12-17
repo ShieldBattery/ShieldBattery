@@ -212,6 +212,10 @@ struct OutState {
     /// Whether the viewer changed the vision by hand this frame, which the overlay's own
     /// changes to the fields above don't count as.
     viewer_changed_vision: bool,
+    /// The players whose vision the overlay turned off this frame on its guess that they only
+    /// watch, and the ones it turned back on as they got units, a bit per player.
+    guessed_vision_off: u8,
+    guessed_vision_on: u8,
     select_unit: Option<Unit>,
     // true => show, false => hide
     show_hide_control: Option<(Control, bool)>,
@@ -246,6 +250,11 @@ pub struct StepOutput {
     pub show_entire_map: bool,
     /// What the shown perspective asks of a replay's vision, over the two fields above.
     pub perspective_vision: PerspectiveVision,
+    /// The players whose vision the overlay turned off this frame on its guess that they only
+    /// watch, and the ones it turned back on as they got units, a bit per player. Both are in
+    /// `replay_visions` already, where a perspective's vision being shown can hide them.
+    pub guessed_vision_off: u8,
+    pub guessed_vision_on: u8,
     pub select_unit: Option<Unit>,
     // true => show, false => hide
     pub show_hide_control: Option<(Control, bool)>,
@@ -605,6 +614,8 @@ impl OverlayState {
                 replay_visions: 0,
                 show_entire_map: false,
                 viewer_changed_vision: false,
+                guessed_vision_off: 0,
+                guessed_vision_on: 0,
                 select_unit: None,
                 show_hide_control: None,
                 show_hide_graphic_layer: None,
@@ -791,6 +802,8 @@ impl OverlayState {
             replay_visions: bw.replay_visions,
             show_entire_map: bw.show_entire_map,
             viewer_changed_vision: false,
+            guessed_vision_off: 0,
+            guessed_vision_on: 0,
             select_unit: None,
             show_hide_control: None,
             show_hide_graphic_layer: None,
@@ -1086,6 +1099,8 @@ impl OverlayState {
             replay_visions: self.out_state.replay_visions,
             show_entire_map: self.out_state.show_entire_map,
             perspective_vision,
+            guessed_vision_off: self.out_state.guessed_vision_off,
+            guessed_vision_on: self.out_state.guessed_vision_on,
             select_unit: self.out_state.select_unit,
             show_hide_control: self.out_state.show_hide_control,
             show_hide_graphic_layer: self.out_state.show_hide_graphic_layer,
@@ -1376,6 +1391,7 @@ impl OverlayState {
                 if !player_has_units(bw, i) && !bw.is_shared_control {
                     let mask = 1 << i;
                     self.out_state.replay_visions &= !mask;
+                    self.out_state.guessed_vision_off |= mask;
                     self.player_vision_was_auto_disabled[i as usize] = true;
                 }
             }
@@ -1386,6 +1402,7 @@ impl OverlayState {
                 if self.player_vision_was_auto_disabled[i as usize] && player_has_units(bw, i) {
                     let mask = 1 << i;
                     self.out_state.replay_visions |= mask;
+                    self.out_state.guessed_vision_on |= mask;
                     self.player_vision_was_auto_disabled[i as usize] = false;
                 }
             }

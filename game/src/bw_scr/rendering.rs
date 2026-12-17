@@ -472,6 +472,12 @@ impl BwScr {
                                 // forward a step.
                                 game_thread::add_fow_sprites_for_replay_vision_change(self);
                             }
+                            if overlay_out.guessed_vision_off | overlay_out.guessed_vision_on != 0 {
+                                self.replay_vision_choice.lock().note_guess(
+                                    overlay_out.guessed_vision_off,
+                                    overlay_out.guessed_vision_on,
+                                );
+                            }
                             if is_replay {
                                 self.apply_perspective_vision(overlay_out.perspective_vision);
                             }
