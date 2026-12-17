@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import { singleton } from 'tsyringe'
 import { NotificationType } from '../../../common/notifications'
 import { urlPath } from '../../../common/urls'
@@ -86,14 +87,25 @@ async function findVisibleOriginGames(
   return visible
 }
 
+type RestrictionServiceEvents = {
+  /**
+   * Restrictions were applied and are in effect, one entry per restricted user and kind. Lets a
+   * feature act on state a restricted user already holds, which a check made only when they start
+   * something would never reach.
+   */
+  restricted: [restrictions: ReadonlyArray<UserRestriction>]
+}
+
 @singleton()
-export class RestrictionService {
+export class RestrictionService extends EventEmitter<RestrictionServiceEvents> {
   constructor(
     private userSockets: UserSocketsManager,
     private publisher: TypedPublisher<RestrictionEvent>,
     private clock: Clock,
     private notificationService: NotificationService,
   ) {
+    super()
+
     this.userSockets.on('newUser', user => {
       user.subscribe<RestrictionEvent>(getPath(user.userId), async () => {
         return toRestrictionsChangedEvent(await getActiveUserRestrictions(user.userId))
@@ -333,6 +345,9 @@ export class RestrictionService {
   }
 
   private async notifyRestrictionChange(restrictions: UserRestriction[]) {
+    // Emitted before anything that can fail, so a listener still hears about restrictions whose
+    // users couldn't be told
+    this.emit('restricted', restrictions)
     await this.publishActiveRestrictions(restrictions.map(r => r.userId))
     const visibleGameIds = await findVisibleOriginGames(restrictions)
     await Promise.all(

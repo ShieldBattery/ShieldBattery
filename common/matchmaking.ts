@@ -1123,9 +1123,10 @@ export interface LobbyViolationPenaltyEvent {
 }
 
 /**
- * A matchmaking ban issued for an earlier game took effect while this player was searching or in a
- * match that hadn't started, and removed them from it. The ban's own notification explains it, so
- * this only tells the client to put away whatever matchmaking UI that search or match had up.
+ * A matchmaking ban for an earlier game, or a matchmaking restriction, took effect while this player
+ * was searching or in a match that hadn't started, and removed them from it. Its own notification
+ * explains it, so this only tells the client to put away whatever matchmaking UI that search or
+ * match had up.
  */
 export interface RemovedByBanEvent {
   type: 'removedByBan'

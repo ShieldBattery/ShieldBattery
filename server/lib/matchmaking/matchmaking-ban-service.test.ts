@@ -4,9 +4,12 @@ const {
   client,
   transact,
   checkActiveMatchmakingBan,
+  checkActiveMatchmakingBans,
   checkUnclearedMatchmakingBan,
   addMatchmakingBan,
   addNotification,
+  checkMultipleRestrictions,
+  getActiveRestrictionEndTime,
 } = vi.hoisted(() => {
   const client = { query: vi.fn() }
   return {
@@ -15,9 +18,12 @@ const {
       async (next: (connection: typeof client) => Promise<unknown>) => await next(client),
     ),
     checkActiveMatchmakingBan: vi.fn(),
+    checkActiveMatchmakingBans: vi.fn(),
     checkUnclearedMatchmakingBan: vi.fn(),
     addMatchmakingBan: vi.fn(),
     addNotification: vi.fn(),
+    checkMultipleRestrictions: vi.fn(),
+    getActiveRestrictionEndTime: vi.fn(),
   }
 })
 
@@ -33,12 +39,14 @@ vi.mock('../notifications/notification-service', () => ({ default: class {} }))
 vi.mock('./matchmaking-ban-models', () => ({
   addMatchmakingBan,
   checkActiveMatchmakingBan,
+  checkActiveMatchmakingBans,
   checkUnclearedMatchmakingBan,
   GAME_PENALTY_ENFORCEMENT_LEASE_MINUTES: 5,
   markClearedBans: vi.fn(),
 }))
 
 import { NotificationType } from '../../../common/notifications'
+import { RestrictionKind } from '../../../common/users/restrictions'
 import { MatchmakingBanService } from './matchmaking-ban-service'
 
 const USER_ID = 7 as any
@@ -49,14 +57,21 @@ const MINUTES = 60 * 1000
 const HOURS = 60 * MINUTES
 
 function createService() {
-  return new MatchmakingBanService({ now: () => NOW } as any, { addNotification } as any)
+  return new MatchmakingBanService(
+    { now: () => NOW } as any,
+    { addNotification } as any,
+    { checkMultipleRestrictions, getActiveRestrictionEndTime } as any,
+  )
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
   transact.mockImplementation(async next => await next(client))
   checkActiveMatchmakingBan.mockResolvedValue(undefined)
+  checkActiveMatchmakingBans.mockResolvedValue(new Set())
   checkUnclearedMatchmakingBan.mockResolvedValue(undefined)
+  checkMultipleRestrictions.mockResolvedValue([])
+  getActiveRestrictionEndTime.mockResolvedValue(undefined)
   addMatchmakingBan.mockResolvedValue(undefined)
   addNotification.mockResolvedValue(undefined)
   client.query.mockImplementation(async query => {
@@ -319,5 +334,71 @@ describe('matchmaking/matchmaking-ban-service dodge bans', () => {
 
     await expect(service.banUser(USER_ID, IDS, 'left')).rejects.toThrow('insert failed')
     expect(addNotification).not.toHaveBeenCalled()
+  })
+})
+
+describe('matchmaking/matchmaking-ban-service exclusion', () => {
+  const BANNED = 1 as any
+  const RESTRICTED = 2 as any
+  const NEITHER = 3 as any
+
+  test('keeps out users with a matchmaking restriction as well as banned ones', async () => {
+    checkActiveMatchmakingBans.mockResolvedValue(new Set([BANNED]))
+    checkMultipleRestrictions.mockResolvedValue([RESTRICTED])
+    const service = createService()
+
+    await expect(service.findExcludedUsers([BANNED, RESTRICTED, NEITHER])).resolves.toEqual(
+      new Set([BANNED, RESTRICTED]),
+    )
+    expect(checkMultipleRestrictions).toHaveBeenCalledWith(
+      [BANNED, RESTRICTED, NEITHER],
+      RestrictionKind.Matchmaking,
+    )
+  })
+
+  test('keeps out a single user who only has a matchmaking restriction', async () => {
+    checkMultipleRestrictions.mockResolvedValue([RESTRICTED])
+    const service = createService()
+
+    await expect(service.isExcluded(RESTRICTED)).resolves.toBe(true)
+  })
+
+  test("doesn't keep out a user with neither", async () => {
+    const service = createService()
+
+    await expect(service.isExcluded(NEITHER)).resolves.toBe(false)
+    await expect(service.getExclusionStatus(NEITHER)).resolves.toEqual({
+      excludedUntil: undefined,
+      banReason: undefined,
+    })
+  })
+
+  test("reports the ban's end and reason when it outlasts the restriction", async () => {
+    checkActiveMatchmakingBan.mockResolvedValue({
+      expiresAt: new Date(NOW + 2 * HOURS),
+      reason: 'left',
+    })
+    getActiveRestrictionEndTime.mockResolvedValue(NOW + 1 * HOURS)
+    const service = createService()
+
+    await expect(service.getExclusionStatus(USER_ID)).resolves.toEqual({
+      excludedUntil: NOW + 2 * HOURS,
+      banReason: 'left',
+    })
+  })
+
+  test("reports the restriction's end, without the ban's reason, when it outlasts the ban", async () => {
+    checkActiveMatchmakingBan.mockResolvedValue({
+      expiresAt: new Date(NOW + 1 * HOURS),
+      reason: 'left',
+    })
+    getActiveRestrictionEndTime.mockResolvedValue(NOW + 2 * HOURS)
+    const service = createService()
+
+    await expect(service.getExclusionStatus(USER_ID)).resolves.toEqual({
+      excludedUntil: NOW + 2 * HOURS,
+      banReason: undefined,
+    })
+    expect(getActiveRestrictionEndTime).toHaveBeenCalledWith(USER_ID, RestrictionKind.Matchmaking)
   })
 })

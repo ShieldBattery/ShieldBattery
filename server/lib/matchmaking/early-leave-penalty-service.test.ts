@@ -106,7 +106,7 @@ describe('matchmaking/early-leave-penalty-service', () => {
   let matchmakingService: {
     getStartedGameIdentifiers: ReturnType<typeof vi.fn>
     takeStartedGameIdentifiers: ReturnType<typeof vi.fn>
-    enforceGameBan: ReturnType<typeof vi.fn>
+    enforceExclusion: ReturnType<typeof vi.fn>
   }
   let banService: {
     applyGamePenalty: Mock<(userId: SbUserId, ...rest: unknown[]) => Promise<unknown>>
@@ -123,7 +123,7 @@ describe('matchmaking/early-leave-penalty-service', () => {
     matchmakingService = {
       getStartedGameIdentifiers: vi.fn().mockReturnValue(undefined),
       takeStartedGameIdentifiers: vi.fn().mockReturnValue(undefined),
-      enforceGameBan: vi.fn(async (userId: SbUserId) => {
+      enforceExclusion: vi.fn(async (userId: SbUserId) => {
         calls.push(`enforce ${userId}`)
       }),
     }
@@ -186,7 +186,7 @@ describe('matchmaking/early-leave-penalty-service', () => {
       userId: QUITTER,
       data: { type: NotificationType.MatchmakingBan, bannedUntil: undefined, reason: 'leftEarly' },
     })
-    expect(matchmakingService.enforceGameBan).not.toHaveBeenCalled()
+    expect(matchmakingService.enforceExclusion).not.toHaveBeenCalled()
     expect(banService.acknowledgeGamePenaltyEnforced).toHaveBeenCalledWith(GAME_ID, QUITTER)
   })
 
@@ -205,7 +205,7 @@ describe('matchmaking/early-leave-penalty-service', () => {
     await service.penalizeEarlyLeavers(GAME_ID)
 
     expect(notificationService.addNotification).not.toHaveBeenCalled()
-    expect(matchmakingService.enforceGameBan).not.toHaveBeenCalled()
+    expect(matchmakingService.enforceExclusion).not.toHaveBeenCalled()
     expect(banService.acknowledgeGamePenaltyEnforced).not.toHaveBeenCalled()
   })
 

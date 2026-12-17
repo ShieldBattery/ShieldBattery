@@ -234,6 +234,31 @@ describe('users/restriction-service', () => {
   })
 
   describe('applyRestriction', () => {
+    test('announces the restrictions applied to the target and connected accounts', async () => {
+      const applied = [
+        makeRestriction(),
+        makeRestriction({ id: 'connected-id', userId: CONNECTED }),
+      ]
+      asMockedFunction(restrictUsers).mockResolvedValue(applied)
+      asMockedFunction(restrictAllIdentifiers).mockResolvedValue(undefined)
+      // Announced even if telling the restricted users about it fails
+      addNotification.mockRejectedValue(new Error('notifications unavailable'))
+      const onRestricted = vi.fn()
+      service.on('restricted', onRestricted)
+
+      await expect(
+        service.applyRestriction({
+          targetId: TARGET,
+          kind: RestrictionKind.Chat,
+          endTime: new Date(NOW + 60_000),
+          reason: RestrictionReason.Spam,
+          restrictedBy: ADMIN,
+        }),
+      ).rejects.toThrow('notifications unavailable')
+
+      expect(onRestricted).toHaveBeenCalledExactlyOnceWith(applied)
+    })
+
     test('stores the resolved origin on the target and connected accounts, not the raw input', async () => {
       const GAME = '11111111-2222-4333-8444-555555555555'
       const REPORT = '66666666-2222-4333-8444-555555555555'

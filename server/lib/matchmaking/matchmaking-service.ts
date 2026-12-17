@@ -189,7 +189,7 @@ class Match {
   private abortController = new AbortController()
   private phase: MatchmakingMatchFailPhase = 'accepting'
   private loadingGameId?: string
-  private bannedOut?: { userId: SbUserId; bystanderReason: MatchCanceledReason }
+  private forcedOut?: { userId: SbUserId; bystanderReason: MatchCanceledReason }
   private disconnectedDuringLoad = new Set<SbUserId>()
   private completed = createDeferred<void>()
   private draftState?: DraftState
@@ -284,20 +284,20 @@ class Match {
   }
 
   /**
-   * The player a ban for another game forced out of this match, and the reason the other players
-   * are given for it falling apart.
+   * The player a ban or restriction issued outside this match forced out of it, and the reason the
+   * other players are given for it falling apart.
    */
-  get bannedOutPlayer(): { userId: SbUserId; bystanderReason: MatchCanceledReason } | undefined {
-    return this.bannedOut
+  get forcedOutPlayer(): { userId: SbUserId; bystanderReason: MatchCanceledReason } | undefined {
+    return this.forcedOut
   }
 
   /**
-   * Ends this match because a player in it was banned for another game. Nobody in this match is
-   * blamed for it.
+   * Ends this match because a player in it became excluded from matchmaking over something outside
+   * it. Nobody in this match is blamed for it.
    */
-  forceOutBannedPlayer(userId: SbUserId, bystanderReason: MatchCanceledReason): boolean {
+  forceOutExcludedPlayer(userId: SbUserId, bystanderReason: MatchCanceledReason): boolean {
     if (!this.playerIds.has(userId)) return false
-    this.bannedOut = { userId, bystanderReason }
+    this.forcedOut = { userId, bystanderReason }
     this.clearAcceptTimeout()
     this.draftState?.handleClientLeave()
     this.abortController.abort()
@@ -685,6 +685,17 @@ export class MatchmakingService {
         this.handleRsMatchEvent(event)
       })
       .catch(err => logger.error({ err }, 'failed to subscribe to matchmaking'))
+
+    // Admitting a match checks for a restriction too, so this only brings it forward: a player who
+    // stays in a search they can no longer get a match from has nothing telling them so
+    this.restrictionService.on('restricted', restrictions => {
+      for (const { userId, kind } of restrictions) {
+        if (kind !== RestrictionKind.Matchmaking) continue
+        this.enforceExclusion(userId).catch(err => {
+          logger.error({ err, userId }, 'error removing a restricted player from matchmaking')
+        })
+      }
+    })
   }
 
   /**
@@ -1031,8 +1042,9 @@ export class MatchmakingService {
       )
     }
 
-    // Admitting a real match drops a banned player, so a simulated one isn't found for them either
-    if (await this.matchmakingBanService.checkUser(userId)) {
+    // Admitting a real match drops an excluded player, so a simulated one isn't found for them
+    // either
+    if (await this.matchmakingBanService.isExcluded(userId)) {
       throw new MatchmakingServiceError(
         MatchmakingServiceErrorCode.UserBanned,
         'This account is currently banned from matchmaking',
@@ -1159,35 +1171,35 @@ export class MatchmakingService {
     }
 
     const queueRemoved =
-      penalty === 'lossAndBan' ? await this.removeBannedPlayer(userId, 'gameAnomaly') : false
+      penalty === 'lossAndBan' ? await this.removeExcludedPlayer(userId, 'gameAnomaly') : false
     this.publishToUser(userId, { type: 'lobbyViolationPenalty', gameId, penalty, queueRemoved })
   }
 
   /**
-   * Applies a matchmaking ban issued for a game the user has already left to their live
-   * matchmaking state, so it takes effect now rather than at their next search. The ban's
-   * notification is what explains it to them; their client is only told to put away the search or
-   * match it ended.
+   * Applies a matchmaking ban or restriction issued while the user may be searching or in a match
+   * to their live matchmaking state, so it takes effect now rather than at their next search. Its
+   * own notification is what explains it to them; their client is only told to put away the search
+   * or match it ended.
    */
-  async enforceGameBan(userId: SbUserId): Promise<void> {
-    if (await this.removeBannedPlayer(userId, 'playerLeft')) {
+  async enforceExclusion(userId: SbUserId): Promise<void> {
+    if (await this.removeExcludedPlayer(userId, 'playerLeft')) {
       this.publishToUser(userId, { type: 'removedByBan' })
     }
   }
 
   /**
-   * Removes a user with an active matchmaking ban from their live search, or from a match of theirs
-   * that hasn't started playing, requeueing that match's other players. A game that is already
-   * being played is left alone.
+   * Removes a user who is excluded from matchmaking from their live search, or from a match of
+   * theirs that hasn't started playing, requeueing that match's other players. A game that is
+   * already being played is left alone.
    *
    * @param bystanderReason What the other players in a match this ends are told caused it
    * @returns whether the user was removed from a search or match
    */
-  private async removeBannedPlayer(
+  private async removeExcludedPlayer(
     userId: SbUserId,
     bystanderReason: MatchCanceledReason,
   ): Promise<boolean> {
-    if (!(await this.matchmakingBanService.checkUser(userId))) {
+    if (!(await this.matchmakingBanService.isExcluded(userId))) {
       return false
     }
 
@@ -1201,7 +1213,7 @@ export class MatchmakingService {
           // That game finished loading in the meantime, so it's being played and stays that way
           return false
         }
-        if (match.forceOutBannedPlayer(userId, bystanderReason)) {
+        if (match.forceOutExcludedPlayer(userId, bystanderReason)) {
           removed = true
           await match.completion
         }
@@ -1480,14 +1492,15 @@ export class MatchmakingService {
         }
       }
 
-      const bannedOut = match.bannedOutPlayer
-      if (bannedOut !== undefined) {
-        // A penalty for another game makes this participant unavailable. Failure/decline reports
-        // racing this cancellation must not turn it into additional penalties for this roster.
+      const forcedOut = match.forcedOutPlayer
+      if (forcedOut !== undefined) {
+        // A ban or restriction issued outside this match makes this participant unavailable.
+        // Failure/decline reports racing this cancellation must not turn it into additional
+        // penalties for this roster.
         for (const player of match.players()) {
           const entry = this.matchQueueEntry(player.id, match)
           if (!entry) continue
-          if (player.id === bannedOut.userId) {
+          if (player.id === forcedOut.userId) {
             this.queueEntries.delete(player.id)
             this.unregisterActivity(player.id)
             continue
@@ -1496,7 +1509,7 @@ export class MatchmakingService {
           if (phase === 'drafting' || phase === 'loading') {
             this.publishToActiveClient(player.id, {
               type: phase === 'drafting' ? 'draftCancel' : 'cancelLoading',
-              reason: bannedOut.bystanderReason,
+              reason: forcedOut.bystanderReason,
             })
           }
           this.publishToActiveClient(player.id, { type: 'requeue' })
@@ -1872,7 +1885,7 @@ export class MatchmakingService {
     const allEntries = [...event.teamA, ...event.teamB]
     // Only the search the match was formed from, while it's still waiting for a match, can take this
     // one. The entry of a player who is already in a match outlives it if they're requeued, so they're
-    // left out here rather than compared by identity after the ban check.
+    // left out here rather than compared by identity after the exclusion check.
     const expected = new Map(
       allEntries.map(p => {
         const userId = makeSbUserId(p.id)
@@ -1883,12 +1896,13 @@ export class MatchmakingService {
         ] as const
       }),
     )
-    let banned: Set<SbUserId>
+    let excluded: Set<SbUserId>
     try {
-      banned = await this.matchmakingBanService.checkUsers([...expected.keys()])
+      excluded = await this.matchmakingBanService.findExcludedUsers([...expected.keys()])
     } catch (err) {
-      // An unavailable ban check cannot authorize a match or assign blame. Return each still-current
-      // search to Rust; a later proposal can retry admission when the database is available.
+      // An unavailable exclusion check cannot authorize a match or assign blame. Return each
+      // still-current search to Rust; a later proposal can retry admission when the database is
+      // available.
       for (const player of allEntries) {
         const id = makeSbUserId(player.id)
         const entry = this.queueEntries.get(id)
@@ -1896,7 +1910,7 @@ export class MatchmakingService {
           this.requeuePlayerInRust(id, player.ticket)
         }
       }
-      logger.error({ err }, 'could not check proposed matchmaking roster bans')
+      logger.error({ err }, 'could not check proposed matchmaking roster for excluded players')
       return
     }
     let rosterChanged = false
@@ -1904,12 +1918,12 @@ export class MatchmakingService {
       const entry = this.queueEntries.get(id)
       if (!entry || entry !== oldEntry || entry.matchId) rosterChanged = true
     }
-    if (banned.size || rosterChanged) {
+    if (excluded.size || rosterChanged) {
       for (const player of allEntries) {
         const id = makeSbUserId(player.id)
         const entry = this.queueEntries.get(id)
         if (!entry || entry !== expected.get(id) || entry.matchId) continue
-        if (banned.has(id)) {
+        if (excluded.has(id)) {
           this.queueEntries.delete(id)
           this.playerQueueData.delete(id)
           this.requeueTickets.delete(id)

@@ -284,7 +284,7 @@ export const eventToAction: EventToActionMap = {
   },
 
   removedByBan: event => dispatch => {
-    logger.debug(`Removed from matchmaking by a ban for an earlier game`)
+    logger.debug(`Removed from matchmaking by a ban or restriction`)
     resetDraftState(jotaiStore)
     clearMatchmakingState(jotaiStore)
     dispatch(closeAcceptMatchDialog())

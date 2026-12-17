@@ -160,7 +160,7 @@ export class EarlyLeavePenaltyService {
       data: { type: NotificationType.MatchmakingBan, bannedUntil, reason: 'leftEarly' },
     })
     if (penalty === 'lossAndBan') {
-      await this.matchmakingService.enforceGameBan(userId)
+      await this.matchmakingService.enforceExclusion(userId)
     }
     await this.banService.acknowledgeGamePenaltyEnforced(gameId, userId)
   }

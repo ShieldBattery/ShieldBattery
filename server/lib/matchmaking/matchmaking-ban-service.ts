@@ -2,6 +2,7 @@ import { container, singleton } from 'tsyringe'
 import { ReadonlyDeep } from 'type-fest'
 import { MatchmakingBanReason } from '../../../common/matchmaking'
 import { NotificationType } from '../../../common/notifications'
+import { RestrictionKind } from '../../../common/users/restrictions'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import { DbClient } from '../db'
 import { sql } from '../db/sql'
@@ -11,6 +12,7 @@ import logger from '../logging/logger'
 import NotificationService from '../notifications/notification-service'
 import { Clock } from '../time/clock'
 import { ClientIdentifierString, MIN_IDENTIFIER_MATCHES } from '../users/client-ids'
+import { RestrictionService } from '../users/restriction-service'
 import { convertStringIds } from '../users/user-identifier-manager'
 import {
   addMatchmakingBan,
@@ -96,26 +98,55 @@ export class MatchmakingBanService {
   constructor(
     private clock: Clock,
     private notificationService: NotificationService,
+    private restrictionService: RestrictionService,
   ) {
     container.resolve(MatchmakingBanClearerJob) // Ensure the job is registered
   }
 
-  /** Check if a user has a current active ban, returning the relevant ban information if so. */
-  async checkUser(userId: SbUserId): Promise<MatchmakingBanRow | undefined> {
-    return await checkActiveMatchmakingBan({
-      userId,
-      now: new Date(this.clock.now()),
-      minSameIdentifiers: MIN_IDENTIFIER_MATCHES,
-    })
+  /**
+   * Returns which of `userIds` are currently kept out of matchmaking, whether by an automatic ban
+   * or by a matchmaking restriction a moderator applied. Every decision about whether a user may
+   * search for a match or be given one asks this (or `isExcluded`), so neither kind can be enforced
+   * in one place and missed in another. The number of pool connections it takes doesn't grow with
+   * the number of users.
+   */
+  async findExcludedUsers(userIds: ReadonlyArray<SbUserId>): Promise<Set<SbUserId>> {
+    const [banned, restricted] = await Promise.all([
+      checkActiveMatchmakingBans(userIds, new Date(this.clock.now()), MIN_IDENTIFIER_MATCHES),
+      this.restrictionService.checkMultipleRestrictions(userIds, RestrictionKind.Matchmaking),
+    ])
+    return new Set([...banned, ...restricted])
   }
 
-  /** Checks proposed match participants without acquiring one pool connection per player. */
-  async checkUsers(userIds: ReadonlyArray<SbUserId>): Promise<Set<SbUserId>> {
-    return await checkActiveMatchmakingBans(
-      userIds,
-      new Date(this.clock.now()),
-      MIN_IDENTIFIER_MATCHES,
-    )
+  /** Returns whether the user is currently kept out of matchmaking (see `findExcludedUsers`). */
+  async isExcluded(userId: SbUserId): Promise<boolean> {
+    return (await this.findExcludedUsers([userId])).has(userId)
+  }
+
+  /**
+   * Returns when the user stops being kept out of matchmaking: the later end of their automatic ban
+   * and their matchmaking restriction, or `undefined` if neither is active. `banReason` is given
+   * only when the automatic ban is the one that keeps them out that long.
+   */
+  async getExclusionStatus(
+    userId: SbUserId,
+  ): Promise<{ excludedUntil?: number; banReason?: MatchmakingBanReason }> {
+    const [ban, restrictionEndTime] = await Promise.all([
+      checkActiveMatchmakingBan({
+        userId,
+        now: new Date(this.clock.now()),
+        minSameIdentifiers: MIN_IDENTIFIER_MATCHES,
+      }),
+      this.restrictionService.getActiveRestrictionEndTime(userId, RestrictionKind.Matchmaking),
+    ])
+
+    const banExpiresAt = ban ? Number(ban.expiresAt) : undefined
+    const endTimes = [banExpiresAt, restrictionEndTime].filter((t): t is number => t !== undefined)
+    const excludedUntil = endTimes.length ? Math.max(...endTimes) : undefined
+    return {
+      excludedUntil,
+      banReason: ban && banExpiresAt === excludedUntil ? ban.reason : undefined,
+    }
   }
 
   /**

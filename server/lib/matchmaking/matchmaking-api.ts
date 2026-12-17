@@ -28,7 +28,6 @@ import {
   isMapPoolChangeInterrupting,
 } from '../../../common/matchmaking/matchmaking-map-pools'
 import { ALL_RACE_CHARS } from '../../../common/races'
-import { RestrictionKind } from '../../../common/users/restrictions'
 import transact from '../db/transaction'
 import isDev from '../env/is-dev'
 import { makeErrorConverterMiddleware } from '../errors/coded-error'
@@ -41,7 +40,6 @@ import ensureLoggedIn from '../session/ensure-logged-in'
 import createThrottle from '../throttle/create-throttle'
 import throttleMiddleware, { throttleByUser, throttleByUserOrIp } from '../throttle/middleware'
 import { joiClientIdentifiers } from '../users/client-ids'
-import { RestrictionService } from '../users/restriction-service'
 import { UserIdentifierManager } from '../users/user-identifier-manager'
 import { validateRequest } from '../validation/joi-validator'
 import { CurrentMapPoolCache } from './current-map-pool-cache'
@@ -139,7 +137,6 @@ export class MatchmakingApi {
     private matchmakingSeasonsService: MatchmakingSeasonsService,
     private matchmakingBanService: MatchmakingBanService,
     private matchmakingPreferencesService: MatchmakingPreferencesService,
-    private restrictionService: RestrictionService,
     private currentMapPoolCache: CurrentMapPoolCache,
   ) {}
 
@@ -190,18 +187,10 @@ export class MatchmakingApi {
     if (await this.userIdManager.banUserIfNeeded(ctx.session!.user.id)) {
       throw new httpErrors.Unauthorized('This account is banned')
     }
-    if (await this.matchmakingBanService.checkUser(ctx.session!.user.id)) {
-      throw new MatchmakingServiceError(
-        MatchmakingServiceErrorCode.UserBanned,
-        'This account is currently banned from matchmaking',
-      )
-    }
-    // A manual matchmaking restriction (for intentional leaving/griefing) blocks queueing too. It
-    // surfaces through the same UserBanned path as the automatic dodge-ban so the client shows the
-    // familiar banned dialog (with a countdown driven by /ban-status).
-    if (
-      await this.restrictionService.isRestricted(ctx.session!.user.id, RestrictionKind.Matchmaking)
-    ) {
+    // A manual matchmaking restriction (for intentional leaving/griefing) blocks queueing just as
+    // the automatic dodge-ban does. Both surface as UserBanned so the client shows the familiar
+    // banned dialog (with a countdown driven by /ban-status).
+    if (await this.matchmakingBanService.isExcluded(ctx.session!.user.id)) {
       throw new MatchmakingServiceError(
         MatchmakingServiceErrorCode.UserBanned,
         'This account is currently banned from matchmaking',
@@ -368,24 +357,12 @@ export class MatchmakingApi {
   @httpGet('/ban-status')
   @httpBefore(ensureLoggedIn, throttleMiddleware(matchmakingThrottle, throttleByUser))
   async getBanStatus(ctx: RouterContext): Promise<GetMatchmakingBanStatusResponse> {
-    // Report the latest end time across both the automatic dodge-ban and any manual matchmaking
-    // restriction, so the banned dialog counts down to whichever keeps the user out longer.
-    const [ban, restrictionEndTime] = await Promise.all([
-      this.matchmakingBanService.checkUser(ctx.session!.user.id),
-      this.restrictionService.getActiveRestrictionEndTime(
-        ctx.session!.user.id,
-        RestrictionKind.Matchmaking,
-      ),
-    ])
-
-    const banExpiresAt = ban ? Number(ban.expiresAt) : undefined
-    const endTimes = [banExpiresAt, restrictionEndTime].filter((t): t is number => t !== undefined)
-    const bannedUntil = endTimes.length ? Math.max(...endTimes) : undefined
-    return {
-      bannedUntil,
-      // Only an automatic ban that is what keeps them out has a reason to show
-      reason: ban && banExpiresAt === bannedUntil ? ban.reason : undefined,
-    }
+    // The banned dialog counts down to whichever of the automatic dodge-ban and a manual matchmaking
+    // restriction keeps the user out longer
+    const { excludedUntil, banReason } = await this.matchmakingBanService.getExclusionStatus(
+      ctx.session!.user.id,
+    )
+    return { bannedUntil: excludedUntil, reason: banReason }
   }
 
   @httpGet('/seasons')

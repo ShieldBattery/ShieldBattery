@@ -16,6 +16,7 @@ import { RaceChar } from '../../../common/races'
 import { asMockedFunction } from '../../../common/testing/mocks'
 import { MatchFoundMessage } from '../../../common/typeshare'
 import { FriendActivityStatus } from '../../../common/users/relationships'
+import { RestrictionKind } from '../../../common/users/restrictions'
 import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
 import { ExperimentService } from '../experiments/experiments'
 import { BaseGameLoaderError, GameLoadErrorType } from '../games/game-loader'
@@ -137,8 +138,9 @@ describe('matchmaking/matchmaking-service', () => {
   let publisher: { publish: ReturnType<typeof vi.fn> }
   let activityRegistry: GameplayActivityRegistry
   let banUser: ReturnType<typeof vi.fn>
-  let checkUser: ReturnType<typeof vi.fn>
-  let checkUsers: ReturnType<typeof vi.fn>
+  let isExcluded: ReturnType<typeof vi.fn>
+  let findExcludedUsers: ReturnType<typeof vi.fn>
+  let onRestricted: (restrictions: Array<{ userId: SbUserId; kind: RestrictionKind }>) => void
   let clientSockets: Map<SbUserId, ClientSocketsGroup>
   let gameLoader: {
     loadGame: ReturnType<typeof vi.fn<(request: any) => Promise<any>>>
@@ -286,10 +288,15 @@ describe('matchmaking/matchmaking-service', () => {
     const matchmakingStatus = { isEnabled: () => true }
     const matchmakingSeasonsService = { getCurrentSeason: vi.fn().mockResolvedValue(SEASON) }
     const userIdentifierManager = { findUsersWithIdentifiers: vi.fn().mockResolvedValue([]) }
-    checkUser = vi.fn().mockResolvedValue(undefined)
-    checkUsers = vi.fn().mockResolvedValue(new Set())
-    const matchmakingBanService = { banUser, checkUser, checkUsers }
-    const restrictionService = { isRestricted: vi.fn().mockResolvedValue(false) }
+    isExcluded = vi.fn().mockResolvedValue(false)
+    findExcludedUsers = vi.fn().mockResolvedValue(new Set())
+    const matchmakingBanService = { banUser, isExcluded, findExcludedUsers }
+    const restrictionService = {
+      isRestricted: vi.fn().mockResolvedValue(false),
+      on: vi.fn((_event: 'restricted', listener: typeof onRestricted) => {
+        onRestricted = listener
+      }),
+    }
     const redisSubscriber = {
       subscribe: vi.fn(async (_channel: string, handler: any) => {
         redisHandler = handler
@@ -1732,7 +1739,7 @@ describe('matchmaking/matchmaking-service', () => {
     await queuePlayer(USER_A, CLIENT_A)
     await queuePlayer(USER_B, CLIENT_B)
     // B is banned, so the match is dropped and A goes back into the queue
-    checkUsers.mockResolvedValueOnce(new Set([USER_B]))
+    findExcludedUsers.mockResolvedValueOnce(new Set([USER_B]))
     let finishRequeue!: (result: Result<void, RsMatchmakerError>) => void
     matchmakerClient.requeue.mockImplementationOnce(
       () => new Promise(resolve => (finishRequeue = resolve)),
@@ -1843,7 +1850,7 @@ describe('matchmaking/matchmaking-service', () => {
 
     // A proposal that includes A, who is already in a match, is checked for bans
     let finishBanCheck!: (banned: Set<SbUserId>) => void
-    checkUsers.mockReturnValueOnce(new Promise(resolve => (finishBanCheck = resolve)))
+    findExcludedUsers.mockReturnValueOnce(new Promise(resolve => (finishBanCheck = resolve)))
     redisHandler(matchFound(USER_C))
     await drainMatchmakingTasks()
 
@@ -1867,7 +1874,7 @@ describe('matchmaking/matchmaking-service', () => {
   test('keeps an active-banned player out of a match found concurrently', async () => {
     await queuePlayer(USER_A, CLIENT_A)
     await queuePlayer(USER_B, CLIENT_B)
-    checkUsers.mockResolvedValue(new Set([USER_A]))
+    findExcludedUsers.mockResolvedValue(new Set([USER_A]))
 
     redisHandler({
       type: 'matchFound',
@@ -1887,7 +1894,7 @@ describe('matchmaking/matchmaking-service', () => {
     })
     await drainMatchmakingTasks()
 
-    expect(checkUsers).toHaveBeenCalledWith([USER_A, USER_B])
+    expect(findExcludedUsers).toHaveBeenCalledWith([USER_A, USER_B])
     expect(matchmakerClient.requeue).toHaveBeenCalledWith('ticket-b')
     await expect(acceptFoundMatch(USER_B)).rejects.toThrow()
   })
@@ -1895,7 +1902,7 @@ describe('matchmaking/matchmaking-service', () => {
   test('evicts a banned player from an accepting replacement match without banning peers', async () => {
     await queuePlayer(USER_A, CLIENT_A)
     await queuePlayer(USER_B, CLIENT_B)
-    checkUser.mockResolvedValue({})
+    isExcluded.mockResolvedValue(true)
 
     redisHandler({
       type: 'matchFound',
@@ -1944,7 +1951,7 @@ describe('matchmaking/matchmaking-service', () => {
     })
     await queuePlayer(USER_A, CLIENT_A)
     await queuePlayer(USER_B, CLIENT_B)
-    checkUser.mockResolvedValue({})
+    isExcluded.mockResolvedValue(true)
 
     redisHandler({
       type: 'matchFound',
@@ -2088,7 +2095,7 @@ describe('matchmaking/matchmaking-service', () => {
     gameLoader.cancelLoadingWithoutBlame.mockReturnValue(false)
     await queuePlayer(USER_A, CLIENT_A)
     await queuePlayer(USER_B, CLIENT_B)
-    checkUser.mockResolvedValue({})
+    isExcluded.mockResolvedValue(true)
 
     redisHandler({
       type: 'matchFound',
@@ -2205,9 +2212,9 @@ describe('matchmaking/matchmaking-service', () => {
 
     test('ends a search and tells the client to put it away', async () => {
       await queuePlayer(USER_A, CLIENT_A)
-      checkUser.mockResolvedValue({})
+      isExcluded.mockResolvedValue(true)
 
-      await service.enforceGameBan(USER_A)
+      await service.enforceExclusion(USER_A)
 
       expect(matchmakerClient.cancel).toHaveBeenCalledWith(USER_A, queuedSearchIds(USER_A).at(-1))
       expect(eventsTo(getMatchmakingUserPath(USER_A))).toEqual([
@@ -2222,9 +2229,9 @@ describe('matchmaking/matchmaking-service', () => {
       await queuePlayer(USER_B, CLIENT_B)
       match1v1()
       await drainMatchmakingTasks()
-      checkUser.mockResolvedValue({})
+      isExcluded.mockResolvedValue(true)
 
-      await service.enforceGameBan(USER_A)
+      await service.enforceExclusion(USER_A)
       await drainMatchmakingTasks()
 
       expect(banUser).not.toHaveBeenCalled()
@@ -2248,9 +2255,9 @@ describe('matchmaking/matchmaking-service', () => {
         })
       })
       await startLoading()
-      checkUser.mockResolvedValue({})
+      isExcluded.mockResolvedValue(true)
 
-      const enforcing = service.enforceGameBan(USER_A)
+      const enforcing = service.enforceExclusion(USER_A)
       await drainMatchmakingTasks()
       expect(gameLoader.cancelLoadingWithoutBlame).toHaveBeenCalledWith('replacement-game')
       resolveLoad!(Result.error(new BaseGameLoaderError(GameLoadErrorType.Canceled, 'canceled')))
@@ -2271,9 +2278,9 @@ describe('matchmaking/matchmaking-service', () => {
       })
       gameLoader.cancelLoadingWithoutBlame.mockReturnValue(false)
       await startLoading()
-      checkUser.mockResolvedValue({})
+      isExcluded.mockResolvedValue(true)
 
-      await service.enforceGameBan(USER_A)
+      await service.enforceExclusion(USER_A)
 
       expect(eventsTo(getMatchmakingUserPath(USER_A))).not.toContainEqual({ type: 'removedByBan' })
       expect(matchmakerClient.requeue).not.toHaveBeenCalled()
@@ -2282,11 +2289,47 @@ describe('matchmaking/matchmaking-service', () => {
     test('changes nothing for a player who is no longer banned', async () => {
       await queuePlayer(USER_A, CLIENT_A)
 
-      await service.enforceGameBan(USER_A)
+      await service.enforceExclusion(USER_A)
 
       expect(matchmakerClient.cancel).not.toHaveBeenCalled()
       expect(eventsTo(getMatchmakingUserPath(USER_A))).toEqual([])
       await expect(service.cancel(USER_A)).resolves.toBeUndefined()
+    })
+
+    test('a matchmaking restriction ends the search of the player it was applied to', async () => {
+      await queuePlayer(USER_A, CLIENT_A)
+      await queuePlayer(USER_B, CLIENT_B)
+      isExcluded.mockResolvedValue(true)
+
+      onRestricted([
+        { userId: USER_A, kind: RestrictionKind.Matchmaking },
+        { userId: USER_B, kind: RestrictionKind.Chat },
+      ])
+      await drainMatchmakingTasks()
+
+      expect(eventsTo(getMatchmakingUserPath(USER_A))).toEqual([
+        { type: 'queueStatus', matchmaking: undefined },
+        { type: 'removedByBan' },
+      ])
+      await expect(service.cancel(USER_A)).rejects.toThrow('does not have an active')
+      expect(eventsTo(getMatchmakingUserPath(USER_B))).toEqual([])
+      await expect(service.cancel(USER_B)).resolves.toBeUndefined()
+    })
+
+    test('a matchmaking restriction ends an accepting match, requeueing the other player', async () => {
+      await queuePlayer(USER_A, CLIENT_A)
+      await queuePlayer(USER_B, CLIENT_B)
+      match1v1()
+      await drainMatchmakingTasks()
+      isExcluded.mockResolvedValue(true)
+
+      onRestricted([{ userId: USER_A, kind: RestrictionKind.Matchmaking }])
+      await drainMatchmakingTasks()
+
+      expect(banUser).not.toHaveBeenCalled()
+      expect(eventsTo(getMatchmakingUserPath(USER_A))).toContainEqual({ type: 'removedByBan' })
+      expect(matchmakerClient.requeue).toHaveBeenCalledWith('ticket-b')
+      expect(matchmakerClient.requeue).not.toHaveBeenCalledWith('ticket-a')
     })
   })
 
@@ -2295,7 +2338,7 @@ describe('matchmaking/matchmaking-service', () => {
 
     beforeEach(async () => {
       await queuePlayer(USER_A, CLIENT_A)
-      checkUser.mockResolvedValue({})
+      isExcluded.mockResolvedValue(true)
       matchmakerClient.cancel.mockImplementationOnce(
         () => new Promise(resolve => (finishCancel = resolve)),
       )
@@ -2523,7 +2566,7 @@ describe('matchmaking/matchmaking-service', () => {
 
     test('refuses a banned player and leaves their search alone', async () => {
       await startSearch()
-      checkUser.mockResolvedValue({})
+      isExcluded.mockResolvedValue(true)
 
       await expect(service.simulateMatchPop(USER_A)).rejects.toThrow('banned')
 
