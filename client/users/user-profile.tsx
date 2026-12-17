@@ -210,16 +210,17 @@ const ProfileAvailabilityDot = styled(AvailabilityDot)`
 `
 
 /**
- * Anchored on the avatar circle's top-right edge, scaled up with this page's larger circle. The
- * availability dot owns the bottom-right and the live badge the bottom-center, so this corner is
- * free.
+ * The coin's centre sits on the circle's outer edge at 45 degrees, 14.64px from each side of the
+ * 100px circle. Offsets are measured from inside the circle's 12px border, hence 14.64 - 15 (half
+ * the coin) - 12. Scaled up with this page's larger circle. The availability dot owns the
+ * bottom-right and the live badge the bottom-center, so this corner is free.
  */
 const ProfileSupporterCoin = styled(SupporterCoin)`
   position: absolute;
   width: 30px;
   height: 30px;
-  top: -4px;
-  right: -4px;
+  top: -12px;
+  right: -12px;
 `
 
 const LiveBadge = styled.div`

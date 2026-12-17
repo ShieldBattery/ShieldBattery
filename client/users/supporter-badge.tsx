@@ -52,10 +52,6 @@ const CoinDisc = styled.div`
 
   width: 100%;
   height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-
   /* A dark amber disc inside a bright ring, so the coin reads against both the avatar behind it
      and the surface the avatar sits on. */
   background-color: var(--color-amber20);
@@ -63,10 +59,15 @@ const CoinDisc = styled.div`
   border-radius: 50%;
 `
 
-/** A filled heart that scales with the coin, whatever size the coin is given. */
+/**
+ * The heart is scaled inside an SVG that fills the disc's content box, rather than by sizing the
+ * SVG, so it stays centred on the box the disc is painted from at any coin size: a separately
+ * sized, flex-centred box lands on a different fractional pixel than the disc and looks off-centre.
+ */
 const CoinHeart = styled.svg`
-  width: 58%;
-  height: 58%;
+  width: 100%;
+  height: 100%;
+  display: block;
   fill: var(--theme-amber);
 `
 
@@ -86,7 +87,10 @@ export function SupporterCoin({ className }: { className?: string }) {
       tabIndex={-1}>
       <CoinDisc>
         <CoinHeart viewBox='0 0 24 24' aria-hidden={true}>
-          <path d='M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z' />
+          <path
+            transform='translate(12 12) scale(0.7) translate(-12 -12)'
+            d='M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z'
+          />
         </CoinHeart>
       </CoinDisc>
     </CoinRoot>

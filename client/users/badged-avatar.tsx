@@ -17,14 +17,18 @@ const FillingAvatar = styled(ConnectedAvatar)`
 
 const cornerBadgeStyles = css`
   position: absolute;
-  /* Sized/offset relative to the avatar so the composite works at any avatar size, capped at
-     the badge's native size so it never grows past the design on large avatars. */
   width: 55%;
   height: 55%;
   max-width: 22px;
   max-height: 22px;
-  top: -10%;
-  right: -14%;
+  /*
+    Below the size cap the coin scales with the avatar and overlaps its corner by 10% / 14%. At
+    the cap the coin stops growing, so its centre is instead held on the avatar circle's edge at 45
+    degrees, which is 14.64% = (1 - cos 45deg) / 2 of the avatar's size from each side (11px is
+    half the cap).
+  */
+  top: max(-10%, calc(14.64% - 11px));
+  right: max(-14%, calc(14.64% - 11px));
 `
 
 const CornerStaffBadge = styled(StaffBadge)`
