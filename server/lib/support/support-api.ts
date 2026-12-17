@@ -37,6 +37,14 @@ const checkoutThrottle = createThrottle('supportCheckout', {
   window: 60000,
 })
 
+// Every session lets a card be tried against Stripe, so this keeps an account from being scripted
+// into trying cards in bulk, while 50 a day is far more than a person changing their mind needs.
+const checkoutDailyThrottle = createThrottle('supportCheckoutDaily', {
+  rate: 50,
+  burst: 50,
+  window: 24 * 60 * 60 * 1000,
+})
+
 // Each change to a subscription calls Stripe, and changing the card takes two requests
 const manageThrottle = createThrottle('supportManage', {
   rate: 10,
@@ -105,7 +113,11 @@ export class SupportApi {
   }
 
   @httpPost('/checkout-session')
-  @httpBefore(ensureLoggedIn, throttleMiddleware(checkoutThrottle, throttleByUser))
+  @httpBefore(
+    ensureLoggedIn,
+    throttleMiddleware(checkoutThrottle, throttleByUser),
+    throttleMiddleware(checkoutDailyThrottle, throttleByUser),
+  )
   async createCheckoutSession(ctx: RouterContext): Promise<CreateSupportCheckoutSessionResponse> {
     const { body } = validateRequest(ctx, { body: createCheckoutSessionSchema })
     return await this.supportService.createCheckoutSession(
