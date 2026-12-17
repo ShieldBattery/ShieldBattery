@@ -684,11 +684,13 @@ pub struct TurnState {
     stamp_seen: (u64, Option<Instant>),
     /// How many of each storm slot's turns have been dispatched to the sim — the client-side half
     /// of a counted leave's coordinate. The relay authors `LeaveDirective::final_turn_count` as the
-    /// departed slot's forwarded-turn total, forwards nothing past it, and every client dispatches
-    /// the identical set one turn per slot per step — so this count reaching the directive's is the
-    /// same simulated step on every client, and [`take_due_leaves`](Self::take_due_leaves) applies
-    /// the leave there. Counts in-game turns only, matching the relay's seq space (lobby traffic
-    /// rides its own frames and its own replay log, not turn seqs).
+    /// departed slot's gap-free forwarded-turn total, and the turn at that seq never enters the
+    /// mesh. The driver releases a slot's turns only as a gap-free run, so nothing at or past the
+    /// count reaches these queues, and every client dispatches the identical set one turn per slot
+    /// per step — so this count reaching the directive's is the same simulated step on every
+    /// client, and [`take_due_leaves`](Self::take_due_leaves) applies the leave there. Counts
+    /// in-game turns only, matching the relay's seq space (lobby traffic rides its own frames and
+    /// its own replay log, not turn seqs).
     consumed_turns: [u64; bw::MAX_STORM_PLAYERS],
     /// Per-storm-slot FIFO of turns waiting to be dispatched, in arrival order. A remote slot's
     /// turns arrive already per-slot seq-ordered from the driver; the local slot's own turns are
