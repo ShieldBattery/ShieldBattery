@@ -40,6 +40,7 @@ pub struct SbPermissions {
     pub manage_restricted_names: bool,
     pub manage_signup_codes: bool,
     pub manage_live_streams: bool,
+    pub manage_support: bool,
 }
 
 /// The `staff_actions.kind` of a permission edit. The Node server's `StaffActionKind` enum in
@@ -95,6 +96,7 @@ pub enum RequiredPermission {
     ManageRestrictedNames,
     ManageSignupCodes,
     ManageLiveStreams,
+    ManageSupport,
 }
 
 impl RequiredPermission {
@@ -118,6 +120,7 @@ impl RequiredPermission {
             Self::ManageRestrictedNames => permissions.manage_restricted_names,
             Self::ManageSignupCodes => permissions.manage_signup_codes,
             Self::ManageLiveStreams => permissions.manage_live_streams,
+            Self::ManageSupport => permissions.manage_support,
         }
     }
 }
@@ -157,7 +160,7 @@ impl Loader<SbUserId> for PermissionsLoader {
                         mass_delete_maps, moderate_chat_channels,
                         manage_news, manage_bug_reports, manage_game_reports,
                         manage_restricted_names, manage_signup_codes, manage_live_streams,
-                        use_development_client
+                        manage_support, use_development_client
                     FROM permissions
                     WHERE user_id = ANY($1)
             "#,
@@ -187,6 +190,7 @@ impl Loader<SbUserId> for PermissionsLoader {
                     manage_restricted_names: r.manage_restricted_names,
                     manage_signup_codes: r.manage_signup_codes,
                     manage_live_streams: r.manage_live_streams,
+                    manage_support: r.manage_support,
                 },
             )
         })
@@ -220,6 +224,7 @@ mod tests {
             manage_restricted_names: false,
             manage_signup_codes: false,
             manage_live_streams: false,
+            manage_support: false,
         }
     }
 
@@ -261,6 +266,7 @@ mod tests {
                     "manageRestrictedNames": false,
                     "manageSignupCodes": false,
                     "manageLiveStreams": false,
+                    "manageSupport": false,
                 },
                 "updated": {
                     "editPermissions": true,
@@ -281,6 +287,7 @@ mod tests {
                     "manageRestrictedNames": false,
                     "manageSignupCodes": false,
                     "manageLiveStreams": false,
+                    "manageSupport": false,
                 },
             })
         );

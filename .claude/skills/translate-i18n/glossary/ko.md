@@ -144,4 +144,10 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
   and every mention of it)→후원자** (tooltip "ShieldBattery 후원자", "후원자 배지"). badge→배지
   (in-file), Update card→**카드 변경**, receipt→영수증, payment history→결제 내역. Amounts read as
   …달러, so particles after `{{amount}}` take the vowel form (`{{amount}}로`).
+- **Funding goals (`admin.fundingGoals.*`, and the Support page's goal card):** funding goal→**후원
+  목표** (reuses 후원; never 모금, which reads as charity fundraising); "goal" alone→**목표** (새 목표,
+  목표 종료); Monthly goal→**월간 목표**; the dated kind→**기간형**; statuses 진행 중 / 예약됨 /
+  종료됨. contributions (payments counted toward a goal)→**후원**, counted with 건 (**후원
+  {{count}}건**). raised→**모인 금액**, target→**목표 금액**, the Support page→**후원 페이지**.
+  Titles in quotes get a noun after them ("“{{title}}” 목표를 …") so no particle agrees with the title.
 - **Battle.net launch (`settings.game.starcraft.*BattleNet*`):** PC bang→**PC방**, the Battle.net app→**Battle.net 앱** (the in-app Battle.net page keeps Battle.net in Latin script; the landing FAQ's "Battle.net 런처" is for the launcher as a download source).

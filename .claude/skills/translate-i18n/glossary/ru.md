@@ -148,4 +148,11 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
   statuses are short participles agreeing with an implied платёж (Оплачен / Возвращён / Частично
   возвращён / Оспорен). Long dates render as «16 января 2027 г.», so a sentence that ends in
   `{{date}}` takes **no final period** (the «г.» closes it; «г..» otherwise).
+- **Funding goals (`admin.fundingGoals.*`, and the Support page's goal card):** funding goal→**цель
+  сбора** (the crowdfunding/Boosty wording; «сбор» with no «пожертвований»); "goal" alone→**цель**,
+  feminine: statuses Активна / Запланирована / Завершена, Новая цель, Завершить цель; Monthly
+  goal→**Ежемесячная цель**; the dated kind→**Разовая** (it counts one-time payments; pairs with
+  Ежемесячная). contributions (payments counted toward a goal)→**взнос** («{{count}} взносов»; not
+  платёж, which is the billing word, and never пожертвование). raised→**Собрано**, target→**целевая
+  сумма**, the Support page in running text→**страница поддержки**.
 - **Battle.net launch (`settings.game.starcraft.*BattleNet*`):** PC bang→**компьютерный клуб** (the Russian-speaking equivalent; "PC bang" is a Korean term), the Battle.net app→**приложение Battle.net** (matches «приложение Discord»).
