@@ -1231,6 +1231,18 @@ export type AdminUpdateUserPermissionsMutation = {
   }
 }
 
+export type OwnProfileMenuQueryVariables = Exact<{ [key: string]: never }>
+
+export type OwnProfileMenuQuery = {
+  currentUser: {
+    id: Types.SbUserId
+    name: string
+    lastNameChange: string | null
+    canChangeDisplayName: boolean
+    nextDisplayNameChangeAllowedAt: string | null
+  } | null
+}
+
 export type UserProfileOverlayLiveQueryVariables = Exact<{
   userId: Types.SbUserId
 }>
@@ -6584,6 +6596,35 @@ export const AdminUpdateUserPermissionsDocument = {
   AdminUpdateUserPermissionsMutation,
   AdminUpdateUserPermissionsMutationVariables
 >
+export const OwnProfileMenuDocument = {
+  kind: 'Document',
+  definitions: [
+    {
+      kind: 'OperationDefinition',
+      operation: 'query',
+      name: { kind: 'Name', value: 'OwnProfileMenu' },
+      selectionSet: {
+        kind: 'SelectionSet',
+        selections: [
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'currentUser' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'name' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'lastNameChange' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'canChangeDisplayName' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'nextDisplayNameChangeAllowedAt' } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<OwnProfileMenuQuery, OwnProfileMenuQueryVariables>
 export const UserProfileOverlayLiveDocument = {
   kind: 'Document',
   definitions: [

@@ -3828,6 +3828,8 @@
     },
     "contextMenu": {
       "addFriend": "Add friend",
+      "changeAvatar": "Change avatar",
+      "changeDisplayName": "Change display name",
       "copyUserId": "Copy ID",
       "friendRemoved": "Friend removed",
       "friendRequestAccepted": "Friend request accepted",
@@ -3869,7 +3871,6 @@
       "receivedFriendRequest": "<0>{{user}}</0> sent you a friend request."
     },
     "profile": {
-      "achievements": "Achievements",
       "admin": {
         "avatarRemoved": "Avatar removed",
         "avatarRemoveError": "There was a problem removing the avatar",
@@ -3880,6 +3881,13 @@
       "commendCount_one": "{{count}} commend",
       "commendCount_other": "{{count}} commends",
       "copyLink": "Copy link to profile",
+      "hero": {
+        "games": "Games",
+        "joined": "Joined {{date}}",
+        "mainRace": "Main race",
+        "record": "Record",
+        "winRate": "Win rate"
+      },
       "latestGames": "Latest games",
       "moreActions": "More actions",
       "points": "Points",
@@ -3901,17 +3909,13 @@
         "season": "Season",
         "seasonDelta": "{{amount}} vs. last season"
       },
-      "tabs": {
+      "subPages": {
         "admin": "Admin",
         "matchHistory": "Match history",
-        "season": "Seasons",
-        "stats": "Stats",
-        "summary": "Summary"
+        "seasons": "Seasons",
+        "stats": "Stats"
       },
       "totalGames": "Total games",
-      "twitch": {
-        "liveBadge": "Live"
-      },
       "viewAllRanks": "View all {{total}} ranks"
     },
     "profileOverlay": {
