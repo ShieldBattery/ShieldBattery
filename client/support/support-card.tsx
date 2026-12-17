@@ -25,7 +25,7 @@ import {
   titleSmall,
 } from '../styles/typography'
 import { navigateToUserProfile } from '../users/action-creators'
-import { StaffBadgedAvatar } from '../users/staff-badge'
+import { BadgedAvatar } from '../users/badged-avatar'
 import { getSupportStatus } from './action-creators'
 import {
   choiceAmountCents,
@@ -162,7 +162,7 @@ const ConfirmingText = styled.div`
   color: var(--theme-on-surface-variant);
 `
 
-const ThanksAvatar = styled(StaffBadgedAvatar)`
+const ThanksAvatar = styled(BadgedAvatar)`
   width: 64px;
   height: 64px;
 `
@@ -561,7 +561,7 @@ function ThanksStep({
 
   return (
     <Centered>
-      {selfUser ? <ThanksAvatar userId={selfUser.id} /> : null}
+      {selfUser ? <ThanksAvatar userId={selfUser.id} forceSupporter={true} /> : null}
       <ThanksTitle>
         {t('support.thanks.title', {
           defaultValue: 'Thanks for your support, {{name}}!',

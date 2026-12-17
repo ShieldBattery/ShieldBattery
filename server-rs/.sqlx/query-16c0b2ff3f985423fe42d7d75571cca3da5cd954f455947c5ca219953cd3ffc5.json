@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n                    SELECT id as \"id: SbUserId\", name::TEXT as \"name!\",\n                        login_name::TEXT as \"login_name!\", email, created, email_verified,\n                        accepted_privacy_version, accepted_terms_version,\n                        accepted_use_policy_version, accepted_rules_version, locale,\n                        last_login_name_change, last_name_change, name_change_tokens,\n                        avatar_path, staff_badge\n                    FROM users\n                    WHERE id = $1\n                ",
+  "query": "\n                    SELECT id as \"id: SbUserId\", name::TEXT as \"name!\",\n                        login_name::TEXT as \"login_name!\", email, created, email_verified,\n                        accepted_privacy_version, accepted_terms_version,\n                        accepted_use_policy_version, accepted_rules_version, locale,\n                        last_login_name_change, last_name_change, name_change_tokens,\n                        avatar_path, staff_badge,\n                        COALESCE(supporter_until > now(), false) as \"supporter!\"\n                    FROM users\n                    WHERE id = $1\n                ",
   "describe": {
     "columns": [
       {
@@ -168,6 +168,12 @@
             "name": "staff_badge"
           }
         }
+      },
+      {
+        "ordinal": 16,
+        "name": "supporter!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -191,8 +197,9 @@
       true,
       false,
       true,
-      false
+      false,
+      null
     ]
   },
-  "hash": "4d034c9007063ad721f3a493b559315dcd7bd43a98bf54923c7257dfa95d7b00"
+  "hash": "16c0b2ff3f985423fe42d7d75571cca3da5cd954f455947c5ca219953cd3ffc5"
 }

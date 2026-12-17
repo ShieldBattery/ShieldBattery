@@ -19,7 +19,8 @@ import { SbUserId } from '../../../common/users/sb-user-id'
 import transact from '../db/transaction'
 import { CodedError } from '../errors/coded-error'
 import log from '../logging/logger'
-import { findSelfById } from '../users/user-model'
+import { findSelfById, findUserSupporterUntil } from '../users/user-model'
+import { UserService } from '../users/user-service'
 import { StripeClient, StripeSupportConfig } from './stripe-client'
 import { syncSubscription } from './stripe-event-handler'
 import {
@@ -30,6 +31,7 @@ import {
   saveStripeCustomerId,
   SupportPayment,
 } from './support-models'
+import { refreshCachedSupporter } from './supporter-status'
 
 export class SupportServiceError extends CodedError<SupportErrorCode> {}
 
@@ -106,7 +108,10 @@ function invalidCardSetupError() {
 export class SupportService {
   private productIdPromise: Promise<string> | undefined
 
-  constructor(private stripeClient: StripeClient) {}
+  constructor(
+    private stripeClient: StripeClient,
+    private userService: UserService,
+  ) {}
 
   private requireConfig(): StripeSupportConfig {
     const config = this.stripeClient.config
@@ -121,9 +126,10 @@ export class SupportService {
 
   async getStatus(userId: SbUserId): Promise<GetSupportStatusResponse> {
     const config = this.stripeClient.config
-    const [subscription, payments] = await Promise.all([
+    const [subscription, payments, supporterUntil] = await Promise.all([
       findLiveSupportSubscription(userId),
       findSupportPayments(userId, SUPPORT_STATUS_PAYMENTS_LIMIT),
+      findUserSupporterUntil(userId),
     ])
 
     return {
@@ -131,6 +137,8 @@ export class SupportService {
       publishableKey: config?.publishableKey,
       subscription: subscription ? toSubscriptionJson(subscription) : undefined,
       payments: payments.map(toPaymentJson),
+      supporterUntil:
+        supporterUntil && Number(supporterUntil) > Date.now() ? Number(supporterUntil) : undefined,
     }
   }
 
@@ -396,7 +404,12 @@ export class SupportService {
       }
       throw err
     }
-    await transact(client => syncSubscription(config.webhookStripe, subscriptionId, client))
+    const supporterChanged = await transact(client =>
+      syncSubscription(config.webhookStripe, subscriptionId, client),
+    )
+    if (supporterChanged !== undefined) {
+      await refreshCachedSupporter(this.userService, supporterChanged)
+    }
   }
 
   private async applyCancelAtPeriodEnd(
@@ -455,10 +468,17 @@ export class SupportService {
    * logged: the webhook stores the state later.
    */
   private async syncAfterChange(config: StripeSupportConfig, subscriptionId: string) {
+    let supporterChanged: SbUserId | undefined
     try {
-      await transact(client => syncSubscription(config.webhookStripe, subscriptionId, client))
+      supporterChanged = await transact(client =>
+        syncSubscription(config.webhookStripe, subscriptionId, client),
+      )
     } catch (err) {
       log.error({ err, subscriptionId }, 'failed to store a support subscription after changing it')
+      return
+    }
+    if (supporterChanged !== undefined) {
+      await refreshCachedSupporter(this.userService, supporterChanged)
     }
   }
 

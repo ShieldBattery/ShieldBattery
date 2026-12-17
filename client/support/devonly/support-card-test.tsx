@@ -17,6 +17,7 @@ import { labelMedium, titleMedium } from '../../styles/typography'
 import { SupportCard, SupportCardProps } from '../support-card'
 import { SupportPayments } from '../support-payments'
 import { SupportSubscriptionCard } from '../support-subscription-card'
+import { SupporterBadgeNotice } from '../supporter-badge-notice'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const NOW = Date.now()
@@ -101,11 +102,18 @@ const MONTHLY_STATUS: GetSupportStatusResponse = {
 
 const SUBSCRIPTION = MONTHLY_STATUS.subscription!
 
-const SUBSCRIPTION_STATES: ReadonlyArray<[label: string, subscription: SupportSubscriptionJson]> = [
-  ['Monthly: active', SUBSCRIPTION],
+const SUBSCRIPTION_STATES: ReadonlyArray<
+  [label: string, subscription: SupportSubscriptionJson, supporterUntil?: number]
+> = [
+  ['Monthly: active', SUBSCRIPTION, SUBSCRIPTION.currentPeriodEnd],
   [
     'Monthly: payment failed, retrying',
     { ...SUBSCRIPTION, status: 'past_due', retryAt: NOW + 3 * DAY_MS },
+  ],
+  [
+    'Monthly: payment failed, badge from a recent one-time payment',
+    { ...SUBSCRIPTION, status: 'past_due', retryAt: NOW + 3 * DAY_MS },
+    NOW + 12 * DAY_MS,
   ],
   [
     'Monthly: payment failed, expired card, no retries left',
@@ -118,7 +126,14 @@ const SUBSCRIPTION_STATES: ReadonlyArray<[label: string, subscription: SupportSu
   [
     'Monthly: canceled, running out',
     { ...SUBSCRIPTION, cancelAtPeriodEnd: true, card: undefined, paidMonths: 1 },
+    SUBSCRIPTION.currentPeriodEnd,
   ],
+  [
+    'Monthly: canceled, badge lasts past the month from a one-time payment',
+    { ...SUBSCRIPTION, cancelAtPeriodEnd: true, card: undefined, paidMonths: 1 },
+    NOW + 30 * DAY_MS + 4 * 60 * 60 * 1000,
+  ],
+  ['Monthly: active, no payment recorded yet (no badge)', { ...SUBSCRIPTION, paidMonths: 0 }],
 ]
 
 const Root = styled(CenteredContentContainer)`
@@ -246,10 +261,14 @@ export function SupportCardTest() {
       </Grid>
       <SectionTitle>Monthly support</SectionTitle>
       <Grid>
-        {SUBSCRIPTION_STATES.map(([label, subscription]) => (
+        {SUBSCRIPTION_STATES.map(([label, subscription, supporterUntil]) => (
           <Cell key={label}>
             <CellLabel>{label}</CellLabel>
-            <SupportSubscriptionCard subscription={subscription} onStatusChanged={() => {}} />
+            <SupportSubscriptionCard
+              subscription={subscription}
+              supporterUntil={supporterUntil}
+              onStatusChanged={() => {}}
+            />
           </Cell>
         ))}
         <Cell>
@@ -265,6 +284,13 @@ export function SupportCardTest() {
               )
             }
           />
+        </Cell>
+      </Grid>
+      <SectionTitle>Supporter badge, one-time payments only</SectionTitle>
+      <Grid>
+        <Cell>
+          <CellLabel>Paid 9 days ago</CellLabel>
+          <SupporterBadgeNotice supporterUntil={NOW + 21 * DAY_MS} />
         </Cell>
       </Grid>
       <SectionTitle>Payments</SectionTitle>

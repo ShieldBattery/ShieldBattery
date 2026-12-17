@@ -1924,6 +1924,7 @@ export class AdminUserApi {
         created: userInfo.user.created,
         avatarUrl: userInfo.user.avatarUrl,
         staffBadge: userInfo.user.staffBadge,
+        supporter: userInfo.user.supporter,
       },
     }
   }

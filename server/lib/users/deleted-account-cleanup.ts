@@ -8,6 +8,7 @@ import NotificationService from '../notifications/notification-service'
 import { findChargeableSupportSubscriptionsOfDeletedAccounts } from '../support/support-models'
 import { SupportService } from '../support/support-service'
 import WhisperService from '../whispers/whisper-service'
+import { clearSupporterUntilOfDeletedAccounts } from './user-model'
 import { UserRelationshipService } from './user-relationship-service'
 
 const removalsTotalMetric = new Counter({
@@ -35,16 +36,18 @@ export interface DeletedAccountSweepCounts {
   whisperSessions: number
   /** How many monthly support subscriptions of deleted accounts were canceled. */
   supportSubscriptions: number
+  /** How many deleted accounts had their Supporter badge cleared. */
+  supporterBadges: number
 }
 
 /**
  * Removes deleted accounts from the places other users see them: channels (and the invite links
- * into them), friends lists (and friend request notifications) and whisper lists. Also cancels their
- * monthly support subscriptions, since nobody can log in to manage them anymore. Each step looks
- * for every deleted account still present there, rather than tracking which accounts were handled
- * already, so a run that failed partway is finished by the next one, and a step added later also
- * covers accounts that were deleted before it existed. A step that fails is logged and doesn't keep
- * the others from running.
+ * into them), friends lists (and friend request notifications), whisper lists and the Supporter
+ * badge on their profiles. Also cancels their monthly support subscriptions, since nobody can log in
+ * to manage them anymore. Each step looks for every deleted account still present there, rather
+ * than tracking which accounts were handled already, so a run that failed partway is finished by
+ * the next one, and a step added later also covers accounts that were deleted before it existed. A
+ * step that fails is logged and doesn't keep the others from running.
  */
 @singleton()
 export class DeletedAccountCleanup {
@@ -64,6 +67,7 @@ export class DeletedAccountCleanup {
       friendRequestNotifications: 0,
       whisperSessions: 0,
       supportSubscriptions: 0,
+      supporterBadges: 0,
     }
 
     try {
@@ -120,6 +124,16 @@ export class DeletedAccountCleanup {
     } catch (err) {
       failuresTotalMetric.labels('support_subscriptions').inc()
       logger.error({ err }, 'failed to cancel support subscriptions of deleted accounts')
+    }
+
+    // Recomputing a deleted account's badge clears it, but an account whose badge comes only from
+    // a one-time payment gets no Stripe event to trigger that.
+    try {
+      counts.supporterBadges = await clearSupporterUntilOfDeletedAccounts()
+      removalsTotalMetric.labels('supporter_badge').inc(counts.supporterBadges)
+    } catch (err) {
+      failuresTotalMetric.labels('supporter_badges').inc()
+      logger.error({ err }, 'failed to clear the Supporter badges of deleted accounts')
     }
 
     return counts

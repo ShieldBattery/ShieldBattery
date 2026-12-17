@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import styled from 'styled-components'
+import styled, { css } from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
 import { useQuery } from 'urql'
 import {
@@ -50,6 +50,7 @@ import {
 import { AvailabilityDot } from './availability'
 import { ExpandableRankDisplays } from './expandable-rank-displays'
 import { StaffBadge } from './staff-badge'
+import { SupporterBadge, SupporterCoin } from './supporter-badge'
 
 const joinDateFormat = dateTimeFormat({
   month: 'long',
@@ -172,15 +173,23 @@ const StyledAvatar = styled(ConnectedAvatar)`
   left: calc(50% - 18px);
 `
 
-const ProfileStaffBadge = styled(StaffBadge)`
+const profileCoinPosition = css`
   position: absolute;
-  /* Anchored on the avatar circle's top-right edge, matching how StaffBadgedAvatar's corner badge
+  /* Anchored on the avatar circle's top-right edge, matching how BadgedAvatar's corner badge
      overlaps its avatar. Fixed pixels rather than the composite's percentages: at this container
      size the badge's size cap binds, so percentage offsets would push the coin off the circle. */
   width: 22px;
   height: 22px;
   top: -2px;
   right: -2px;
+`
+
+const ProfileStaffBadge = styled(StaffBadge)`
+  ${profileCoinPosition};
+`
+
+const ProfileSupporterCoin = styled(SupporterCoin)`
+  ${profileCoinPosition};
 `
 
 const UsernameAndTitle = styled.div`
@@ -203,8 +212,17 @@ const LoadingUsername = styled.div`
   border-radius: 4px;
 `
 
+const TitleRow = styled.div`
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+`
+
 const Title = styled.div`
   ${titleSmall};
+  ${singleLine};
+  min-width: 0;
   color: var(--theme-on-surface-variant);
 `
 
@@ -353,6 +371,7 @@ export function UserProfileOverlayContents({
           ) : null}
           {/* After the hover scrim so they paint over it rather than being dimmed by it. */}
           {user?.staffBadge ? <ProfileStaffBadge /> : null}
+          {user?.supporter && !user.staffBadge ? <ProfileSupporterCoin /> : null}
           <AvailabilityDot userId={userId} showOffline={true} />
         </AvatarContainer>
         <UsernameAndTitle>
@@ -361,7 +380,10 @@ export function UserProfileOverlayContents({
           ) : (
             <LoadingUsername aria-label={t('common.loading.username', 'Username loading…')} />
           )}
-          <Title>{t('users.titles.novice', 'Novice')}</Title>
+          <TitleRow>
+            <Title>{t('users.titles.novice', 'Novice')}</Title>
+            {user?.supporter ? <SupporterBadge /> : null}
+          </TitleRow>
         </UsernameAndTitle>
       </IdentityArea>
       <ActivityRow userId={userId} onDismiss={onDismiss} />

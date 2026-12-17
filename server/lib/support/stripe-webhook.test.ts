@@ -13,6 +13,7 @@ import { asMockedFunction } from '../../../common/testing/mocks'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import transact from '../db/transaction'
 import NotificationService from '../notifications/notification-service'
+import { CacheBehavior, UserService } from '../users/user-service'
 import { StripeClient } from './stripe-client'
 import { registerStripeWebhookRoutes } from './stripe-webhook'
 import {
@@ -24,11 +25,12 @@ import {
   markSupportPaymentDisputed,
   upsertSupportSubscription,
 } from './support-models'
+import { updateSupporterUntil } from './supporter-status'
 
 vi.mock('../throttle/create-throttle', () => ({
   default: () => ({ rateLimitWithWait: async () => ({ limited: false, waitMs: 0 }) }),
 }))
-vi.mock('../logging/logger', () => ({ default: { info: vi.fn(), warn: vi.fn() } }))
+vi.mock('../logging/logger', () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 vi.mock('../db/transaction', () => ({ default: vi.fn() }))
 vi.mock('../notifications/notification-service', () => ({ default: class {} }))
 vi.mock('./support-models', () => ({
@@ -39,6 +41,10 @@ vi.mock('./support-models', () => ({
   markStripeEventProcessed: vi.fn(),
   markSupportPaymentDisputed: vi.fn(),
   upsertSupportSubscription: vi.fn(),
+}))
+vi.mock('./supporter-status', async importOriginal => ({
+  ...(await importOriginal<typeof import('./supporter-status')>()),
+  updateSupporterUntil: vi.fn(),
 }))
 
 const WEBHOOK_SECRET = 'whsec_test_secret'
@@ -53,6 +59,7 @@ const fakeStripe = {
 }
 
 const fakeNotificationService = { saveNotification: vi.fn(), publishAdded: vi.fn() }
+const fakeUserService = { getSelfUserInfo: vi.fn() }
 
 let server: Server
 let url: string
@@ -77,6 +84,7 @@ beforeAll(async () => {
   container.register(NotificationService, {
     useValue: fakeNotificationService as unknown as NotificationService,
   })
+  container.register(UserService, { useValue: fakeUserService as unknown as UserService })
 
   const router = new KoaRouter({ prefix: '/webhooks' })
   registerStripeWebhookRoutes(router)
@@ -99,8 +107,10 @@ beforeEach(() => {
   asMockedFunction(findUserIdForStripeCustomer).mockImplementation(async customerId =>
     customerId === CUSTOMER_ID ? USER_ID : undefined,
   )
-  asMockedFunction(applySupportPaymentRefund).mockResolvedValue(true)
-  asMockedFunction(markSupportPaymentDisputed).mockResolvedValue(true)
+  asMockedFunction(applySupportPaymentRefund).mockResolvedValue(USER_ID)
+  asMockedFunction(markSupportPaymentDisputed).mockResolvedValue(USER_ID)
+  asMockedFunction(updateSupporterUntil).mockResolvedValue(false)
+  fakeUserService.getSelfUserInfo.mockResolvedValue({})
   fakeStripe.paymentIntents.retrieve.mockResolvedValue({
     id: 'pi_1',
     latest_charge: { id: 'ch_1', receipt_url: 'https://pay.stripe.com/receipts/1', created: 1000 },
@@ -463,7 +473,7 @@ describe('charge.refunded', () => {
   })
 
   test('acknowledges a refund of a payment that is not in the ledger', async () => {
-    asMockedFunction(applySupportPaymentRefund).mockResolvedValue(false)
+    asMockedFunction(applySupportPaymentRefund).mockResolvedValue(undefined)
 
     expect((await send(refundEvent(2500, true))).statusCode).toBe(200)
   })
@@ -754,5 +764,228 @@ describe('invoice.payment_failed', () => {
     expect((await send(paymentFailedEvent())).statusCode).toBe(200)
     expect(fakeNotificationService.saveNotification).not.toHaveBeenCalled()
     expect(fakeNotificationService.publishAdded).not.toHaveBeenCalled()
+  })
+})
+
+describe('supporter status', () => {
+  function paidOneTimeSessionEvent() {
+    return makeEvent('checkout.session.completed', {
+      id: 'cs_1',
+      object: 'checkout.session',
+      mode: 'payment',
+      payment_status: 'paid',
+      customer: CUSTOMER_ID,
+      amount_total: 2500,
+      currency: 'usd',
+      payment_intent: 'pi_1',
+      subscription: null,
+    })
+  }
+
+  const LEDGER_EVENTS: ReadonlyArray<[name: string, makeLedgerEvent: () => unknown]> = [
+    ['checkout.session.completed (one-time)', paidOneTimeSessionEvent],
+    [
+      'checkout.session.completed (monthly)',
+      () =>
+        makeEvent('checkout.session.completed', {
+          id: 'cs_1',
+          object: 'checkout.session',
+          mode: 'subscription',
+          payment_status: 'paid',
+          customer: CUSTOMER_ID,
+          subscription: 'sub_1',
+          payment_intent: null,
+        }),
+    ],
+    ['invoice.paid', invoicePaidEvent],
+    [
+      'invoice.payment_failed',
+      () =>
+        makeEvent('invoice.payment_failed', {
+          id: 'in_2',
+          object: 'invoice',
+          customer: CUSTOMER_ID,
+          amount_due: 1500,
+          currency: 'usd',
+          status: 'open',
+          billing_reason: 'subscription_cycle',
+          attempt_count: 2,
+          next_payment_attempt: 9000,
+          parent: {
+            type: 'subscription_details',
+            quote_details: null,
+            subscription_details: { subscription: 'sub_1', metadata: null },
+          },
+        }),
+    ],
+    [
+      'customer.subscription.updated',
+      () => makeEvent('customer.subscription.updated', subscriptionObject()),
+    ],
+    [
+      'customer.subscription.deleted',
+      () => makeEvent('customer.subscription.deleted', subscriptionObject()),
+    ],
+    [
+      'charge.refunded',
+      () =>
+        makeEvent('charge.refunded', {
+          id: 'ch_1',
+          object: 'charge',
+          amount: 2500,
+          amount_refunded: 2500,
+          refunded: true,
+          payment_intent: 'pi_1',
+          receipt_url: null,
+        }),
+    ],
+    [
+      'charge.dispute.created',
+      () =>
+        makeEvent('charge.dispute.created', {
+          id: 'dp_1',
+          object: 'dispute',
+          charge: 'ch_1',
+          payment_intent: 'pi_1',
+          amount: 2500,
+        }),
+    ],
+  ]
+
+  beforeEach(() => {
+    fakeStripe.invoicePayments.list.mockResolvedValue({
+      data: [{ payment: { type: 'payment_intent', payment_intent: 'pi_1' } }],
+    })
+    fakeStripe.subscriptions.retrieve.mockResolvedValue(subscriptionObject())
+  })
+
+  test.each(LEDGER_EVENTS)(
+    '%s updates the supporter status last, and refreshes the cached user after commit',
+    async (_, makeLedgerEvent) => {
+      const steps: string[] = []
+      const record = (step: string) => async () => {
+        steps.push(step)
+      }
+      asMockedFunction(insertSupportPayment).mockImplementation(record('write'))
+      asMockedFunction(upsertSupportSubscription).mockImplementation(record('write'))
+      asMockedFunction(applySupportPaymentRefund).mockImplementation(async () => {
+        steps.push('write')
+        return USER_ID
+      })
+      asMockedFunction(markSupportPaymentDisputed).mockImplementation(async () => {
+        steps.push('write')
+        return USER_ID
+      })
+      fakeStripe.paymentIntents.retrieve.mockImplementation(async () => {
+        steps.push('stripe')
+        return { id: 'pi_1', latest_charge: null }
+      })
+      fakeStripe.subscriptions.retrieve.mockImplementation(async () => {
+        steps.push('stripe')
+        return subscriptionObject()
+      })
+      asMockedFunction(updateSupporterUntil).mockImplementation(async () => {
+        steps.push('supporter')
+        return true
+      })
+      asMockedFunction(transact).mockImplementation(async fn => {
+        const result = await fn(DB_CLIENT as any)
+        steps.push('commit')
+        return result
+      })
+      fakeUserService.getSelfUserInfo.mockImplementation(async () => {
+        steps.push('refresh')
+        return {}
+      })
+
+      expect((await send(makeLedgerEvent())).statusCode).toBe(200)
+
+      expect(updateSupporterUntil).toHaveBeenCalledExactlyOnceWith(USER_ID, DB_CLIENT)
+      expect(fakeUserService.getSelfUserInfo).toHaveBeenCalledExactlyOnceWith(
+        USER_ID,
+        CacheBehavior.ForceRefresh,
+      )
+      // The user's row stays locked from the update until commit, so Stripe isn't called after it
+      const supporterIndex = steps.indexOf('supporter')
+      expect(steps.lastIndexOf('write')).toBeLessThan(supporterIndex)
+      expect(steps.lastIndexOf('stripe')).toBeLessThan(supporterIndex)
+      expect(steps.slice(supporterIndex + 1)).toEqual(['commit', 'refresh'])
+    },
+  )
+
+  test.each(LEDGER_EVENTS)(
+    '%s leaves the cached user alone when the status did not change',
+    async (_, makeLedgerEvent) => {
+      expect((await send(makeLedgerEvent())).statusCode).toBe(200)
+
+      expect(updateSupporterUntil).toHaveBeenCalledExactlyOnceWith(USER_ID, DB_CLIENT)
+      expect(fakeUserService.getSelfUserInfo).not.toHaveBeenCalled()
+    },
+  )
+
+  test('does not refresh the cached user when the transaction rolls back', async () => {
+    asMockedFunction(updateSupporterUntil).mockResolvedValue(true)
+    asMockedFunction(transact).mockImplementation(async fn => {
+      await fn(DB_CLIENT as any)
+      throw new Error('commit failed')
+    })
+
+    expect((await send(paidOneTimeSessionEvent())).statusCode).toBe(500)
+    expect(fakeUserService.getSelfUserInfo).not.toHaveBeenCalled()
+  })
+
+  test('still succeeds when refreshing the cached user fails', async () => {
+    asMockedFunction(updateSupporterUntil).mockResolvedValue(true)
+    fakeUserService.getSelfUserInfo.mockRejectedValue(new Error('redis down'))
+
+    expect((await send(paidOneTimeSessionEvent())).statusCode).toBe(200)
+    expect(fakeUserService.getSelfUserInfo).toHaveBeenCalledOnce()
+  })
+
+  test('a refund of an unknown payment updates nobody', async () => {
+    asMockedFunction(applySupportPaymentRefund).mockResolvedValue(undefined)
+
+    const response = await send(
+      makeEvent('charge.refunded', {
+        id: 'ch_1',
+        object: 'charge',
+        amount: 2500,
+        amount_refunded: 2500,
+        refunded: true,
+        payment_intent: 'pi_unknown',
+        receipt_url: null,
+      }),
+    )
+
+    expect(response.statusCode).toBe(200)
+    expect(updateSupporterUntil).not.toHaveBeenCalled()
+  })
+
+  test('a dispute of an unknown payment updates nobody', async () => {
+    asMockedFunction(markSupportPaymentDisputed).mockResolvedValue(undefined)
+
+    const response = await send(
+      makeEvent('charge.dispute.created', {
+        id: 'dp_1',
+        object: 'dispute',
+        charge: 'ch_1',
+        payment_intent: 'pi_unknown',
+        amount: 2500,
+      }),
+    )
+
+    expect(response.statusCode).toBe(200)
+    expect(updateSupporterUntil).not.toHaveBeenCalled()
+  })
+
+  test('a subscription of an unknown customer updates nobody', async () => {
+    fakeStripe.subscriptions.retrieve.mockResolvedValue(
+      subscriptionObject({ customer: 'cus_unknown' }),
+    )
+
+    expect(
+      (await send(makeEvent('customer.subscription.updated', subscriptionObject()))).statusCode,
+    ).toBe(200)
+    expect(updateSupporterUntil).not.toHaveBeenCalled()
   })
 })

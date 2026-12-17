@@ -139,4 +139,13 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
 - **Platform rules (`rules.*`):** barcode (an unreadable `IIllIlI`-style name)→**баркод** (community loanword; штрихкод is the retail sense), a player’s name→**имя**.
 
 - **Account emails (`--ns email`) and recovery forms:** login name→**логин** (the settings label; shorter than «имя для входа» and it declines), display name→**отображаемое имя**, username→**имя пользователя**. Вы is lowercase mid-sentence, as in the app. No ё. The sign-off "gl hf gogogo" stays as it is.
+- **Support page / paid support (`support.*`, `users.supporterBadge.*`):** paying to back the project,
+  never charity: **never пожертвование / донат**. support→**поддержать / поддержка** (matches the heart
+  button); monthly / one-time support→**Ежемесячная / Разовая поддержка** (segments Ежемесячно /
+  Разово); **Supporter (the badge and every mention of it)→Спонсор** (YouTube's Russian word for
+  paying channel backers; «Сторонник» means an adherent; tooltip «Спонсор ShieldBattery», in
+  sentences «значок спонсора»). badge→значок (in-file), charge→списание, receipt→**чек**, payment
+  statuses are short participles agreeing with an implied платёж (Оплачен / Возвращён / Частично
+  возвращён / Оспорен). Long dates render as «16 января 2027 г.», so a sentence that ends in
+  `{{date}}` takes **no final period** (the «г.» closes it; «г..» otherwise).
 - **Battle.net launch (`settings.game.starcraft.*BattleNet*`):** PC bang→**компьютерный клуб** (the Russian-speaking equivalent; "PC bang" is a Korean term), the Battle.net app→**приложение Battle.net** (matches «приложение Discord»).

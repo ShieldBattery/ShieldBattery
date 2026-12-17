@@ -6,6 +6,7 @@ import log from '../logging/logger'
 import NotificationService from '../notifications/notification-service'
 import createThrottle from '../throttle/create-throttle'
 import throttleMiddleware, { throttleByIp } from '../throttle/middleware'
+import { UserService } from '../users/user-service'
 import { StripeClient } from './stripe-client'
 import { handleStripeEvent } from './stripe-event-handler'
 
@@ -58,7 +59,12 @@ export function registerStripeWebhookRoutes(router: KoaRouter) {
         return
       }
 
-      await handleStripeEvent(config.webhookStripe, event, container.resolve(NotificationService))
+      await handleStripeEvent(
+        config.webhookStripe,
+        event,
+        container.resolve(NotificationService),
+        container.resolve(UserService),
+      )
       ctx.status = 200
     },
   )

@@ -3604,6 +3604,142 @@
       "title": "检测到安装问题"
     }
   },
+  "support": {
+    "cancel": {
+      "confirm": "取消赞助",
+      "error": "无法取消每月赞助，请重试。",
+      "keep": "继续赞助",
+      "text": "之后不会再向您扣款。",
+      "textPastDue": "您的每月赞助将立即结束，未成功的那笔扣款也不会再重试。",
+      "textWithDate": "之后不会再向您扣款。您的赞助会持续到 {{date}}，也就是您已付费那个月的月底。",
+      "title": "要取消每月赞助吗？"
+    },
+    "changeAmount": {
+      "current": "您目前每月支付 {{amount}}。",
+      "error": "无法更改金额，请重试。",
+      "fromDate": "从 {{date}} 起，您每月支付 {{amount}}。",
+      "fromNextPayment": "从下次付款起，您每月支付 {{amount}}。",
+      "title": "更改每月金额"
+    },
+    "checkout": {
+      "monthlyTitle": "每月赞助",
+      "oneTimeTitle": "单次赞助",
+      "pay": "支付 {{amount}}",
+      "startMonthly": "开始每月赞助"
+    },
+    "confirming": {
+      "text": "只需几秒钟。",
+      "title": "正在处理您的付款…"
+    },
+    "map": {
+      "regionCount_other": "{{count}} 个服务器地区"
+    },
+    "otherWays": {
+      "title": "其他赞助方式"
+    },
+    "page": {
+      "intro": "ShieldBattery 由一支志愿者团队打造，我们希望《母巢之战》在未来很多年里都有人玩。您的赞助用于支付服务器费用，也帮助我们不断改进 ShieldBattery。",
+      "noPerksText": "赞助不会解锁任何功能，只是帮我们让 ShieldBattery 继续运营下去。",
+      "noPerksTitle": "ShieldBattery 对所有人始终免费",
+      "title": "赞助 ShieldBattery"
+    },
+    "payments": {
+      "amountColumn": "金额",
+      "dateColumn": "日期",
+      "monthly": "每月赞助",
+      "oneTime": "单次赞助",
+      "receipt": "收据",
+      "status": {
+        "disputed": "有争议",
+        "paid": "已支付",
+        "partiallyRefunded": "部分退款",
+        "refunded": "已退款"
+      },
+      "statusColumn": "状态",
+      "supportColumn": "赞助",
+      "title": "付款记录"
+    },
+    "pick": {
+      "accountsInApp": "账号需在 ShieldBattery 客户端中创建。",
+      "alreadyMonthly": "您已开通每月赞助。",
+      "continue": "继续",
+      "continueWithAmount": "继续支付 {{amount}}",
+      "finePrintMonthly": "在您取消之前，每月都会扣款。您可以随时在这里取消。",
+      "finePrintOneTime": "只扣款一次。",
+      "logInToContinue": "登录以继续",
+      "monthly": "每月",
+      "oneTime": "单次",
+      "otherAmount": "其他金额",
+      "otherAmountError": "请输入 {{min}} 到 {{max}} 之间的金额",
+      "otherAmountHelper": "{{min}} 至 {{max}}",
+      "otherAmountHelperMonthly": "每月 {{min}} 至 {{max}}",
+      "presetPerMonth": "每月",
+      "sumMonthly": "每月",
+      "sumOneTime": "合计"
+    },
+    "renewalFailedNotification": {
+      "retryLabel": "下次重试：",
+      "text": "您 {{amount}} 的每月赞助扣款未成功。请更新银行卡，以继续赞助 ShieldBattery。",
+      "updateCard": "更新银行卡"
+    },
+    "subscription": {
+      "amount": "金额",
+      "amountPerMonth": "每月 {{amount}}",
+      "badgeUntil": "您的赞助者徽章会保留到 {{date}}。",
+      "cancel": "取消每月赞助",
+      "card": "银行卡",
+      "cardEnding": "{{brand}}（尾号 {{last4}}）",
+      "cardExpired": "已过期",
+      "changeAmount": "更改金额",
+      "ending": "您的每月赞助不会续订。",
+      "endingOn": "您的每月赞助将于 {{date}} 结束，不会续订。",
+      "endingOnWithBadge": "您的每月赞助将于 {{date}} 结束，不会续订。您的赞助者徽章会保留到那一天。",
+      "months_other": "{{count}} 个月",
+      "moreActions": "更多操作",
+      "nextPayment": "下次付款",
+      "nextTry": "下次重试",
+      "paymentFailed": "您上一次扣款未成功。请更新银行卡以继续赞助。",
+      "paymentFailedRetry": "您上一次扣款未成功。我们会在 {{date}} 重试，您也可以现在就更新银行卡。",
+      "resume": "保留每月赞助",
+      "resumeError": "无法恢复您的每月赞助。",
+      "since": "自 {{date}} 起",
+      "title": "每月赞助",
+      "updateCard": "更新银行卡"
+    },
+    "supporterBadge": {
+      "until": "您的赞助者徽章会在您的资料页上显示到 {{date}}。"
+    },
+    "thanks": {
+      "monthly": "您现在每月赞助 ShieldBattery {{amount}}。下次付款日期为 {{date}}。",
+      "oneTime": "您的 {{amount}} 付款已成功。",
+      "receipt": "收据正在发送到您的邮箱。",
+      "title": "感谢您的赞助，{{name}}！",
+      "viewProfile": "查看资料"
+    },
+    "unavailable": {
+      "text": "目前无法赞助。",
+      "tryAgain": "重试"
+    },
+    "updateCard": {
+      "loadError": "无法加载银行卡表单，请稍后重试。",
+      "retryFailed": "银行卡已保存，但用它重试的扣款未成功。",
+      "save": "保存银行卡",
+      "saveError": "无法保存银行卡，请重试。",
+      "text": "从现在起，您的每月赞助将使用这张银行卡支付。如果之前有扣款失败，我们会立即用这张卡重试。",
+      "title": "更新银行卡"
+    },
+    "uses": {
+      "contentText": "我们希望与艺术家合作，为 ShieldBattery 制作音效、图像和视频。",
+      "contentTitle": "内容",
+      "developmentText": "一部分会支付给我们的全职开发者，让 ShieldBattery 的开发得以持续。",
+      "developmentTitle": "开发",
+      "eventsText": "剩余的部分会用于比赛和奖金池。",
+      "eventsTitle": "赛事",
+      "serversText": "我们的服务器每个月都要花钱。资金越多，就能在世界更多地方部署服务器，延迟更低，排队也更快。",
+      "serversTitle": "服务器",
+      "title": "您的赞助用在哪里"
+    }
+  },
   "systemBar": {
     "history": {
       "back": "后退（Alt + ←）",
@@ -3874,6 +4010,10 @@
     },
     "staffBadge": {
       "tooltip": "ShieldBattery 工作人员"
+    },
+    "supporterBadge": {
+      "label": "赞助者",
+      "tooltip": "ShieldBattery 赞助者"
     },
     "titles": {
       "novice": "新手"

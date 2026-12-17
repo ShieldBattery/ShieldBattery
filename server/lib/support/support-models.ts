@@ -182,7 +182,8 @@ export async function insertSupportPayment(
  * Records a refund of the payment made through a payment intent. `refundedCents` is the total
  * refunded so far, and `fullyRefunded` whether that is all of it. Neither the refunded amount nor a
  * full refund is ever undone, so an older event processed after a newer one changes nothing. A
- * disputed payment stays disputed. Returns false if no payment has that payment intent.
+ * disputed payment stays disputed. Returns the user who made the payment, or `undefined` if no
+ * payment has that payment intent.
  */
 export async function applySupportPaymentRefund(
   {
@@ -197,10 +198,10 @@ export async function applySupportPaymentRefund(
     receiptUrl?: string
   },
   withClient?: DbClient,
-): Promise<boolean> {
+): Promise<SbUserId | undefined> {
   const { client, done } = await db(withClient)
   try {
-    const result = await client.query(sql`
+    const result = await client.query<{ user_id: SbUserId }>(sql`
       UPDATE support_payments
       SET
         refunded_cents = GREATEST(refunded_cents, ${refundedCents}),
@@ -212,29 +213,31 @@ export async function applySupportPaymentRefund(
         receipt_url = COALESCE(receipt_url, ${receiptUrl ?? null}),
         updated_at = now()
       WHERE stripe_payment_intent_id = ${stripePaymentIntentId}
+      RETURNING user_id
     `)
-    return (result.rowCount ?? 0) > 0
+    return result.rows[0]?.user_id
   } finally {
     done()
   }
 }
 
 /**
- * Marks the payment made through a payment intent as disputed. Returns false if no payment has
- * that payment intent.
+ * Marks the payment made through a payment intent as disputed. Returns the user who made the
+ * payment, or `undefined` if no payment has that payment intent.
  */
 export async function markSupportPaymentDisputed(
   stripePaymentIntentId: string,
   withClient?: DbClient,
-): Promise<boolean> {
+): Promise<SbUserId | undefined> {
   const { client, done } = await db(withClient)
   try {
-    const result = await client.query(sql`
+    const result = await client.query<{ user_id: SbUserId }>(sql`
       UPDATE support_payments
       SET status = 'disputed', updated_at = now()
       WHERE stripe_payment_intent_id = ${stripePaymentIntentId}
+      RETURNING user_id
     `)
-    return (result.rowCount ?? 0) > 0
+    return result.rows[0]?.user_id
   } finally {
     done()
   }
@@ -422,6 +425,72 @@ export async function findChargeableSupportSubscriptionsOfDeletedAccounts(
       ORDER BY s.created_at
     `)
     return result.rows.map(row => row.stripe_subscription_id)
+  } finally {
+    done()
+  }
+}
+
+/** A subscription of a user, as far as whether it makes them a supporter goes. */
+export interface SupporterSubscriptionInput {
+  stripeStatus: SupportSubscriptionStatus
+  currentPeriodEnd?: Date
+  /** The status of the subscription's most recently paid payment, if it has made any. */
+  latestPaymentStatus?: SupportPaymentStatus
+}
+
+/** A one-time payment of a user, as far as whether it makes them a supporter goes. */
+export interface SupporterOneTimePaymentInput {
+  status: SupportPaymentStatus
+  paidAt: Date
+}
+
+export interface SupporterInputs {
+  subscriptions: SupporterSubscriptionInput[]
+  oneTimePayments: SupporterOneTimePaymentInput[]
+}
+
+/** Returns all of a user's subscriptions and one-time payments, to work out their supporter status. */
+export async function findSupporterInputs(
+  userId: SbUserId,
+  withClient?: DbClient,
+): Promise<SupporterInputs> {
+  const { client, done } = await db(withClient)
+  try {
+    const subscriptions = await client.query<{
+      stripe_status: SupportSubscriptionStatus
+      current_period_end: Date | null
+      latest_payment_status: SupportPaymentStatus | null
+    }>(sql`
+      SELECT s.stripe_status, s.current_period_end, latest.status AS latest_payment_status
+      FROM support_subscriptions s
+      LEFT JOIN LATERAL (
+        SELECT p.status
+        FROM support_payments p
+        WHERE p.user_id = s.user_id
+          AND p.stripe_subscription_id = s.stripe_subscription_id
+        ORDER BY p.paid_at DESC, p.id DESC
+        LIMIT 1
+      ) latest ON true
+      WHERE s.user_id = ${userId}
+    `)
+    const oneTimePayments = await client.query<{ status: SupportPaymentStatus; paid_at: Date }>(sql`
+      SELECT status, paid_at
+      FROM support_payments
+      WHERE user_id = ${userId}
+        AND kind = 'oneTime'
+    `)
+
+    return {
+      subscriptions: subscriptions.rows.map(row => ({
+        stripeStatus: row.stripe_status,
+        currentPeriodEnd: row.current_period_end ?? undefined,
+        latestPaymentStatus: row.latest_payment_status ?? undefined,
+      })),
+      oneTimePayments: oneTimePayments.rows.map(row => ({
+        status: row.status,
+        paidAt: row.paid_at,
+      })),
+    }
   } finally {
     done()
   }

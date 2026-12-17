@@ -3604,6 +3604,142 @@
       "title": "StarCraft 설치 문제 감지됨"
     }
   },
+  "support": {
+    "cancel": {
+      "confirm": "후원 취소",
+      "error": "월 정기 후원을 취소하지 못했습니다. 다시 시도해 주세요.",
+      "keep": "계속 후원하기",
+      "text": "더 이상 결제되지 않습니다.",
+      "textPastDue": "월 정기 후원이 지금 종료되며, 실패한 결제는 다시 시도하지 않습니다.",
+      "textWithDate": "더 이상 결제되지 않습니다. 이미 결제한 달이 끝나는 {{date}}까지는 후원이 유지됩니다.",
+      "title": "월 정기 후원을 취소하시겠습니까?"
+    },
+    "changeAmount": {
+      "current": "지금은 매월 {{amount}}씩 결제됩니다.",
+      "error": "금액을 변경하지 못했습니다. 다시 시도해 주세요.",
+      "fromDate": "{{date}}부터 매월 {{amount}}씩 결제됩니다.",
+      "fromNextPayment": "다음 결제부터 매월 {{amount}}씩 결제됩니다.",
+      "title": "월 후원 금액 변경"
+    },
+    "checkout": {
+      "monthlyTitle": "월 정기 후원",
+      "oneTimeTitle": "1회 후원",
+      "pay": "{{amount}} 결제",
+      "startMonthly": "월 정기 후원 시작"
+    },
+    "confirming": {
+      "text": "몇 초 정도만 기다려 주세요.",
+      "title": "결제 처리 중…"
+    },
+    "map": {
+      "regionCount_other": "서버 지역 {{count}}곳"
+    },
+    "otherWays": {
+      "title": "다른 후원 방법"
+    },
+    "page": {
+      "intro": "ShieldBattery는 브루드 워를 앞으로도 오래도록 즐길 수 있기를 바라는 자원봉사자 팀이 만들고 있습니다. 후원해 주시면 서버 비용을 충당하고 ShieldBattery를 계속 개선하는 데 큰 힘이 됩니다.",
+      "noPerksText": "후원한다고 해서 잠금 해제되는 기능은 없습니다. ShieldBattery가 계속 돌아갈 수 있도록 도울 뿐입니다.",
+      "noPerksTitle": "ShieldBattery는 모두에게 계속 무료입니다",
+      "title": "ShieldBattery 후원하기"
+    },
+    "payments": {
+      "amountColumn": "금액",
+      "dateColumn": "날짜",
+      "monthly": "월 정기 후원",
+      "oneTime": "1회 후원",
+      "receipt": "영수증",
+      "status": {
+        "disputed": "이의 제기됨",
+        "paid": "결제 완료",
+        "partiallyRefunded": "부분 환불됨",
+        "refunded": "환불됨"
+      },
+      "statusColumn": "상태",
+      "supportColumn": "후원",
+      "title": "결제 내역"
+    },
+    "pick": {
+      "accountsInApp": "계정은 ShieldBattery 앱에서 만들 수 있습니다.",
+      "alreadyMonthly": "이미 월 정기 후원 중입니다.",
+      "continue": "계속",
+      "continueWithAmount": "{{amount}}로 계속",
+      "finePrintMonthly": "취소할 때까지 매월 결제됩니다. 언제든 여기에서 취소할 수 있습니다.",
+      "finePrintOneTime": "한 번만 결제됩니다.",
+      "logInToContinue": "로그인하고 계속하기",
+      "monthly": "매월",
+      "oneTime": "1회",
+      "otherAmount": "다른 금액",
+      "otherAmountError": "{{min}}~{{max}} 사이의 금액을 입력하세요",
+      "otherAmountHelper": "{{min}}~{{max}}",
+      "otherAmountHelperMonthly": "매월 {{min}}~{{max}}",
+      "presetPerMonth": "매월",
+      "sumMonthly": "매월",
+      "sumOneTime": "합계"
+    },
+    "renewalFailedNotification": {
+      "retryLabel": "재시도 예정일:",
+      "text": "{{amount}} 월 정기 후원 결제가 실패했습니다. ShieldBattery를 계속 후원하려면 카드를 변경해 주세요.",
+      "updateCard": "카드 변경"
+    },
+    "subscription": {
+      "amount": "금액",
+      "amountPerMonth": "매월 {{amount}}",
+      "badgeUntil": "후원자 배지는 {{date}}까지 유지됩니다.",
+      "cancel": "월 정기 후원 취소",
+      "card": "카드",
+      "cardEnding": "{{brand}} 끝자리 {{last4}}",
+      "cardExpired": "만료됨",
+      "changeAmount": "금액 변경",
+      "ending": "월 정기 후원이 갱신되지 않습니다.",
+      "endingOn": "월 정기 후원이 {{date}}에 종료되며 갱신되지 않습니다.",
+      "endingOnWithBadge": "월 정기 후원이 {{date}}에 종료되며 갱신되지 않습니다. 후원자 배지는 그때까지 유지됩니다.",
+      "months_other": "{{count}}개월",
+      "moreActions": "추가 작업",
+      "nextPayment": "다음 결제일",
+      "nextTry": "다음 재시도일",
+      "paymentFailed": "마지막 결제가 실패했습니다. 계속 후원하려면 카드를 변경해 주세요.",
+      "paymentFailedRetry": "마지막 결제가 실패했습니다. {{date}}에 다시 시도하며, 지금 바로 카드를 변경할 수도 있습니다.",
+      "resume": "월 정기 후원 유지",
+      "resumeError": "월 정기 후원을 재개하지 못했습니다.",
+      "since": "{{date}}부터",
+      "title": "월 정기 후원",
+      "updateCard": "카드 변경"
+    },
+    "supporterBadge": {
+      "until": "후원자 배지가 {{date}}까지 프로필에 표시됩니다."
+    },
+    "thanks": {
+      "monthly": "이제 매월 {{amount}}씩 ShieldBattery를 후원합니다. 다음 결제일은 {{date}}입니다.",
+      "oneTime": "{{amount}} 결제가 완료되었습니다.",
+      "receipt": "영수증이 곧 이메일로 도착합니다.",
+      "title": "{{name}}님, 후원 감사합니다!",
+      "viewProfile": "프로필 보기"
+    },
+    "unavailable": {
+      "text": "지금은 후원할 수 없습니다.",
+      "tryAgain": "다시 시도"
+    },
+    "updateCard": {
+      "loadError": "카드 입력 양식을 불러오지 못했습니다. 나중에 다시 시도해 주세요.",
+      "retryFailed": "카드는 저장되었지만, 이 카드로 다시 시도한 결제는 실패했습니다.",
+      "save": "카드 저장",
+      "saveError": "카드를 저장하지 못했습니다. 다시 시도해 주세요.",
+      "text": "앞으로 월 정기 후원은 이 카드로 결제됩니다. 실패한 결제가 있으면 이 카드로 바로 다시 시도합니다.",
+      "title": "카드 변경"
+    },
+    "uses": {
+      "contentText": "아티스트와 함께 ShieldBattery의 사운드, 이미지, 동영상을 만들고 싶습니다.",
+      "contentTitle": "콘텐츠",
+      "developmentText": "일부는 전업 개발자에게 돌아가, ShieldBattery 작업을 계속할 수 있게 합니다.",
+      "developmentTitle": "개발",
+      "eventsText": "남은 금액은 대회와 상금에 쓰입니다.",
+      "eventsTitle": "대회",
+      "serversText": "서버는 매달 비용이 듭니다. 자금이 늘어나면 더 많은 지역에 서버를 둘 수 있어 렉은 줄고 대기열은 빨라집니다.",
+      "serversTitle": "서버",
+      "title": "후원은 이렇게 쓰입니다"
+    }
+  },
   "systemBar": {
     "history": {
       "back": "뒤로 (Alt + ←)",
@@ -3874,6 +4010,10 @@
     },
     "staffBadge": {
       "tooltip": "ShieldBattery 운영진"
+    },
+    "supporterBadge": {
+      "label": "후원자",
+      "tooltip": "ShieldBattery 후원자"
     },
     "titles": {
       "novice": "초보자"
