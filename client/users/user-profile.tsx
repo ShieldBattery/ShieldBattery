@@ -160,6 +160,11 @@ const Column = styled.div<{ $mobile: boolean }>`
   padding-inline: ${props => getProfileInset(props.$mobile)};
 `
 
+/** A sub-page's content, below its header band. */
+const SubPageContent = styled(Column)`
+  padding-top: ${props => (props.$mobile ? 20 : 24)}px;
+`
+
 /**
  * The Summary page's sections under the hero and ranks row. The page's own bottom spacer adds to
  * the space under the last section.
@@ -280,10 +285,16 @@ export function UserProfilePage({
       {subPage === UserProfileSubPage.Summary ? (
         content
       ) : (
-        <Column $mobile={mobile}>
-          <UserProfileSubPageHeader user={user} subPage={subPage} />
-          {content}
-        </Column>
+        <>
+          <UserProfileSubPageHeader
+            user={user}
+            race={getProfileHeroStats(profile.userStats)?.mainRace}
+            subPage={subPage}
+            showAdmin={isAdmin}
+            mobile={mobile}
+          />
+          <SubPageContent $mobile={mobile}>{content}</SubPageContent>
+        </>
       )}
       <BottomSpacer />
     </PageContainer>

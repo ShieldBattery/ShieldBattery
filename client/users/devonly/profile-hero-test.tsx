@@ -6,6 +6,8 @@ import { FilledButton, IconButton } from '../../material/button'
 import { titleMedium } from '../../styles/typography'
 import { ProfileHero, ProfileHeroLink, ProfileHeroRanksRow } from '../profile-hero'
 import { ProfileHeroStats } from '../profile-hero-stats'
+import { UserProfileSubPage } from '../user-profile-sub-page'
+import { UserProfileDetailPage, UserProfileSubPageHeader } from '../user-profile-sub-page-header'
 
 const JOINED = Date.UTC(2023, 2, 14)
 
@@ -113,9 +115,76 @@ function HeroCaseView({ c, mobile }: { c: HeroCase; mobile: boolean }) {
   )
 }
 
+interface SubHeaderCase {
+  title: string
+  name: string
+  race: RaceChar | undefined
+  subPage: UserProfileDetailPage
+  showAdmin?: boolean
+}
+
+const SUB_HEADER_CASES: SubHeaderCase[] = [
+  { title: 'Zerg', name: 'Stardust', race: 'z', subPage: UserProfileSubPage.MatchHistory },
+  { title: 'Terran', name: 'Ironclad', race: 't', subPage: UserProfileSubPage.Stats },
+  { title: 'Protoss', name: 'Khala', race: 'p', subPage: UserProfileSubPage.Seasons },
+  {
+    title: 'Random, admin viewer',
+    name: 'Dice',
+    race: 'r',
+    subPage: UserProfileSubPage.Admin,
+    showAdmin: true,
+  },
+  { title: 'New player', name: 'Probe2026', race: undefined, subPage: UserProfileSubPage.Stats },
+  {
+    title: '16-character name, admin viewer',
+    name: 'WWWWWWWWWWWWWWWW',
+    race: 'z',
+    subPage: UserProfileSubPage.MatchHistory,
+    showAdmin: true,
+  },
+]
+
+const SUB_HEADER_WIDTHS = [1440, 1024, 704]
+
+function SubHeaderCaseView({ c, mobile }: { c: SubHeaderCase; mobile: boolean }) {
+  return (
+    <UserProfileSubPageHeader
+      user={makeUser(c.name)}
+      race={c.race}
+      subPage={c.subPage}
+      showAdmin={c.showAdmin ?? false}
+      mobile={mobile}
+    />
+  )
+}
+
 export function ProfileHeroTest() {
   return (
     <Root>
+      {SUB_HEADER_CASES.map(c => (
+        <section key={`sub-${c.title}`}>
+          <Heading>Sub-page header: {c.title}</Heading>
+          {SUB_HEADER_WIDTHS.map(width => (
+            <Scroller key={width}>
+              <Frame $width={width}>
+                <SubHeaderCaseView c={c} mobile={false} />
+              </Frame>
+            </Scroller>
+          ))}
+        </section>
+      ))}
+
+      <section>
+        <Heading>Sub-page header: mobile (390px)</Heading>
+        <MobileRow>
+          {SUB_HEADER_CASES.map(c => (
+            <Frame key={c.title} $width={390}>
+              <SubHeaderCaseView c={c} mobile={true} />
+            </Frame>
+          ))}
+        </MobileRow>
+      </section>
+
       {CASES.map(c => (
         <section key={c.title}>
           <Heading>{c.title}</Heading>

@@ -3859,6 +3859,8 @@
       },
       "subPages": {
         "admin": "관리자",
+        "backToProfile": "프로필",
+        "label": "프로필 페이지",
         "matchHistory": "전적",
         "seasons": "시즌",
         "stats": "스탯"

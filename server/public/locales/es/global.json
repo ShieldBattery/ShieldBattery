@@ -4003,6 +4003,8 @@
       },
       "subPages": {
         "admin": "Administración",
+        "backToProfile": "Perfil",
+        "label": "Páginas del perfil",
         "matchHistory": "Historial de partidas",
         "seasons": "Temporadas",
         "stats": "Estadísticas"

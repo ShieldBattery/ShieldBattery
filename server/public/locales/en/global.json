@@ -3931,6 +3931,8 @@
       },
       "subPages": {
         "admin": "Admin",
+        "backToProfile": "Profile",
+        "label": "Profile pages",
         "matchHistory": "Match history",
         "seasons": "Seasons",
         "stats": "Stats"
