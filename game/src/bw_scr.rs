@@ -426,6 +426,9 @@ pub struct BwScr {
     /// What draws the software cursor, and moves it above the overlay; `None` where the analysis
     /// cannot place it all, which leaves the cursor drawn under the overlay.
     software_cursor: Option<SoftwareCursor>,
+    /// `fn()`; advances and draws the particles of the console's skin. `None` where the analysis
+    /// cannot place it, which leaves a hidden console's particles on screen.
+    update_and_draw_particles: Option<VirtualAddress>,
     decide_cursor_type: VirtualAddress,
     tick_gated_work: tick_gates::TickGatedWork,
     /// SC:R's hotkey presses waiting to activate their buttons; `None` where the analysis can't
@@ -6712,6 +6715,7 @@ mod hooks {
         !0 => DrawMinimapMainPlayerUnits(u32);
         !0 => DrawGraphicLayers(*mut c_void, usize, u32);
         !0 => DrawSoftwareCursor();
+        !0 => UpdateAndDrawParticles();
         !0 => DecideCursorType() -> u32;
         // BW's tick-gated client-side work; see `tick_gates`.
         !0 => UpdateScreenScrolling();

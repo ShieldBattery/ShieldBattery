@@ -1502,6 +1502,25 @@ impl BwScr {
                     relative,
                 );
             }
+            // An HD console skin can emit particles along the console's top edge (the sparks of
+            // the 20th Anniversary console). The console only owns the emitters and moves them
+            // into place from its draw entry; the particles themselves are advanced and queued
+            // by a pass of their own, which nothing in the game ties to the console being on
+            // screen. The console's emitters are the only ones the game makes, so the whole pass
+            // goes while the console is hidden, and the particles pick up where they stopped
+            // once it is shown again.
+            if let Some(update_and_draw_particles) = self.update_and_draw_particles {
+                let relative = update_and_draw_particles.0 as usize - base;
+                exe.hook_closure_address(
+                    UpdateAndDrawParticles,
+                    move |orig| {
+                        if !self.console_hidden() {
+                            orig();
+                        }
+                    },
+                    relative,
+                );
+            }
 
             sdf_cache::apply_sdf_cache_hooks(self, &mut exe, base);
             tick_gates::apply_tick_gate_hooks(&self.tick_gated_work, &mut exe, base);

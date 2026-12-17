@@ -573,6 +573,7 @@ impl BwScr {
             }
             _ => None,
         };
+        let update_and_draw_particles = analysis.update_and_draw_particles();
         let render_screen = analysis.render_screen().ok_or("render_screen")?;
         let skip_render = analysis.skip_render();
         let decide_cursor_type = analysis.decide_cursor_type().ok_or("decide_cursor_type")?;
@@ -840,6 +841,7 @@ impl BwScr {
             draw_graphic_layers,
             draw_image,
             software_cursor,
+            update_and_draw_particles,
             decide_cursor_type,
             tick_gated_work,
             delayed_control_activations,

@@ -900,6 +900,13 @@ impl<'e> Analysis<'e> {
         self.0.draw_software_cursor()
     }
 
+    /// `fn()`; advances SC:R's UI particles and queues their draw commands. Called once by
+    /// `draw_graphic_layers`, after its callbacks and before any layer draws. The only particles
+    /// the game makes are the ones an HD console skin emits along the console's top edge.
+    pub fn update_and_draw_particles(&mut self) -> Option<VirtualAddress> {
+        self.0.update_and_draw_particles()
+    }
+
     /// `fn()`; scrolls the screen for held scroll keys and edge panning. `step_game_loop` calls
     /// it once `(u32)(screen_scroll_last_tick_negated + GetTickCount()) > 10`, just after storing
     /// the negated tick.
