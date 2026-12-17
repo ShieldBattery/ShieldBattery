@@ -2439,6 +2439,7 @@
       "groupHintTeam": "组队 · 开赛前选择种族",
       "inLobbyBanner": "您正在房间中 — 在游戏房间内无法进行匹配。",
       "joiningQueue": "正在加入队列…",
+      "ladderRank": "天梯排名 #{{rank}}",
       "mapPool": "地图池",
       "mapSelectionDescription": "请选择你想要进行游戏的地图。系统只会从你选择的地图中进行匹配。",
       "matchFound": "匹配成功！",

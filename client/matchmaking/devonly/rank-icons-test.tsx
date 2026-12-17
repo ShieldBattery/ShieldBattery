@@ -1,15 +1,17 @@
 import styled from 'styled-components'
 import {
   DivisionContext,
+  MatchmakingDivision,
   MatchmakingType,
   POINTS_FOR_RATING_TARGET_FACTOR,
 } from '../../../common/matchmaking'
-import { RankIcon, UnratedIcon } from '../rank-icon'
+import { DivisionIcon, RankIcon, UnratedIcon } from '../rank-icon'
 
 const DIVISION_CONTEXT: DivisionContext = { bonusPool: 0 }
 
 const Container = styled.div`
   display: flex;
+  flex-wrap: wrap;
   gap: 40px;
 `
 
@@ -43,6 +45,68 @@ const LargeIcon = styled(RankIcon)`
     height: 176px;
   }
 `
+
+const CHAMPION_RANKS = [1, 2, 3, 7, 10, 34, 50, 77, 100, 101, 250, 1234]
+const CHAMPION_SIZES = [22, 28, 36, 44, 56, 64, 80, 88, 176]
+
+const ChampionSection = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 16px 24px;
+`
+
+// The gaps leave room for the tier art, which reaches past each badge's box.
+const ChampionRow = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 72px 64px;
+  padding: 40px 48px;
+`
+
+const SizedDivisionIcon = styled(DivisionIcon)<{ $size: number }>`
+  && {
+    width: ${props => props.$size}px;
+    height: ${props => props.$size}px;
+    flex-shrink: 0;
+  }
+`
+
+function ChampionBadges() {
+  return (
+    <ChampionSection>
+      {CHAMPION_SIZES.map(size => (
+        <ChampionRow key={size}>
+          {CHAMPION_RANKS.map(rank => (
+            <SizedDivisionIcon
+              key={rank}
+              division={MatchmakingDivision.Champion}
+              rank={rank}
+              size={size}
+              $size={size}
+            />
+          ))}
+        </ChampionRow>
+      ))}
+      <ChampionRow>
+        {CHAMPION_RANKS.map(rank => (
+          <SizedDivisionIcon
+            key={rank}
+            division={MatchmakingDivision.Champion}
+            rank={rank}
+            size={44}
+            $size={44}
+            showRankNumber={false}
+          />
+        ))}
+      </ChampionRow>
+      <ChampionRow>
+        <SizedDivisionIcon division={MatchmakingDivision.Champion} size={88} $size={88} />
+      </ChampionRow>
+    </ChampionSection>
+  )
+}
 
 export function RankIconsTest() {
   return (
@@ -177,6 +241,9 @@ export function RankIconsTest() {
             divisionContext={DIVISION_CONTEXT}
           />
         </Row>
+      </Column>
+      <Column>
+        <ChampionBadges />
       </Column>
     </Container>
   )
