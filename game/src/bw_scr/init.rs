@@ -518,6 +518,7 @@ impl BwScr {
                         analysis.update_screen_scroll_bounds()?.0 as usize,
                     )
                 },
+                share: AtomicU32::new(f32::NAN.to_bits()),
             })
         })();
         if bottom_overpan.is_none() {
@@ -980,6 +981,8 @@ impl BwScr {
             obs_ui_init_as_player: AtomicBool::new(false),
             console_hidden_state: AtomicBool::new(false),
             followed_unit: Mutex::new(None),
+            minimap_pick: Mutex::new(None),
+            zoom_hold: Mutex::default(),
             minimap_hidden_state: AtomicBool::new(false),
             command_panel_hidden_state: AtomicBool::new(false),
             game_started: AtomicBool::new(false),

@@ -15,6 +15,7 @@ use super::SelectedUnit;
 use super::load_pump::{self, Load};
 use super::network::{TurnReceiveOutcome, TurnSendOutcome};
 use super::selection::flash_target_sprite;
+use super::zoom::is_aspect_switch;
 
 use crate::GameThreadMessage;
 use crate::bw::commands;
@@ -659,30 +660,39 @@ impl BwScr {
                     // So we just implement the same algorithm but do aspect ratio fix first and
                     // right edge limiting second.
                     //
-                    // Worth noting that update_game_screen_size is called for other cases than
-                    // sd-hd switch, but I *think* that if we limit our changes to trigger only
-                    // when game_screen_width_bwpx has changed, it won't break the other use cases.
-                    // (Not sure what the other use cases are)
-                    //
-                    // If the above doesn't work, reading a global value that selects the screen
-                    // size mode can be used to properly have these changes trigger only on
-                    // sd-hd switch. But there isn't analysis for it right now, so hoping that it
-                    // isn't needed.
+                    // update_game_screen_size also takes every step of a zoom (see
+                    // `is_aspect_switch`), where the game keeps the map point under the pointer in
+                    // place. A unit followed or a place picked on the minimap stays put instead.
                     self.resize_view(|| {
-                        let old_width = self.game_screen_width_bwpx.resolve();
-                        let old_x = self.screen_x.resolve();
+                        let old_zoom = self.zoom.resolve();
+                        let old_size = (
+                            self.game_screen_width_bwpx.resolve(),
+                            self.game_screen_height_bwpx.resolve(),
+                        );
+                        let old_corner = self.screen_position();
+                        let old_max = self.screen_max();
                         orig(zoom);
-                        let new_width = self.game_screen_width_bwpx.resolve();
-                        if old_width != new_width {
+                        self.refit_bottom_overpan();
+                        let new_size = (
+                            self.game_screen_width_bwpx.resolve(),
+                            self.game_screen_height_bwpx.resolve(),
+                        );
+                        let max = self.screen_max();
+                        let zooming = zoom != old_zoom;
+                        if zooming && let Some(unit) = self.followed_unit_with_view(old_corner) {
+                            // Where following puts the view every frame.
+                            self.center_screen(&unit.position());
+                        } else if zooming
+                            && let Some(spot) = self.minimap_zoom_spot(old_size, old_max)
+                        {
+                            self.zoom_view(spot, old_corner, old_size, new_size, max);
+                        } else if is_aspect_switch(old_zoom, zoom, old_size.0, new_size.0) {
                             let new_x = (|| {
-                                let diff = (new_width as i32).checked_sub(old_width as i32)?;
-                                (old_x as i32).checked_sub(diff / 2)
+                                let diff = (new_size.0 as i32).checked_sub(old_size.0 as i32)?;
+                                (old_corner.0 as i32).checked_sub(diff / 2)
                             })();
                             if let Some(new_x) = new_x {
-                                let max_x =
-                                    self.map_width_pixels.resolve().saturating_sub(new_width)
-                                        as i32;
-                                let new_x = new_x.clamp(0, max_x) as u32;
+                                let new_x = new_x.clamp(0, max.0 as i32) as u32;
                                 let y = self.screen_y.resolve();
                                 (self.move_screen)(new_x, y);
                             }

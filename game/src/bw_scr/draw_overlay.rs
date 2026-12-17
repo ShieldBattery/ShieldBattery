@@ -81,6 +81,8 @@ pub struct OverlayState {
     logged_minimap_area: Option<(i16, i16, i16, i16)>,
     /// Where the minimap is on screen, as the last frame found it.
     minimap_place: Option<MinimapPlace>,
+    /// Where on the screen the minimap shows the map, as the last frame found it.
+    minimap_map: Option<MinimapMap>,
     /// The chat log the last frame handed the shell, kept only while its modal is on screen.
     chat_history: Option<ChatHistoryCache>,
     /// The observer panels the last frame handed the shell, kept while the client is watching.
@@ -126,6 +128,8 @@ pub struct OverlayState {
     screen_size: (u32, u32),
     /// Winapi coords, egui coords
     last_mouse_pos: ((i16, i16), Pos2),
+    /// The place on the map picked on the minimap (see [`minimap_pick_after`]).
+    minimap_pick: Option<bw::Point>,
     /// Whether SC:R's mouse scaling is on, which changes where a window position is in the game.
     mouse_scaling: bool,
     replay_ui_values: ReplayUiValues,
@@ -301,6 +305,65 @@ fn scaled_mouse_pos_to_egui(
         x: game_x / game_w * screen_w,
         y: game_y / GAME_HEIGHT * screen_h,
     }
+}
+
+/// Something the pointer did, as far as picking a place on the minimap goes.
+#[derive(Copy, Clone, Debug)]
+enum PointerInput {
+    /// A left press, `to_game` if the game gets it.
+    LeftPress {
+        to_game: bool,
+    },
+    Move {
+        left_held: bool,
+    },
+}
+
+/// The minimap pick after `input`, given the previous `pick` and the map `place` under the pointer
+/// (clamped to the map when the pointer is off the minimap).
+///
+/// A left press on the minimap that the game gets moves the view there, and a drag begun there
+/// keeps moving it until the button comes up. The pick stays while the pointer stays on the
+/// minimap, and goes once it moves off it or a left press lands anywhere else.
+// TODO(single-player): This counts on only watchers zooming, as in the games ShieldBattery runs
+// now. A player in targeting or building placement mode turns a minimap press into an order that
+// leaves the view where it is, so once players can zoom, such a press must not count as a pick.
+fn minimap_pick_after<P>(
+    pick: Option<P>,
+    input: PointerInput,
+    on_minimap: bool,
+    place: P,
+) -> Option<P> {
+    match input {
+        PointerInput::LeftPress { to_game } => (to_game && on_minimap).then_some(place),
+        PointerInput::Move { left_held } => match pick {
+            Some(_) if left_held => Some(place),
+            Some(pick) if on_minimap => Some(pick),
+            _ => None,
+        },
+    }
+}
+
+/// Whether BW has a menu up that the player can see, among its dialogs from `first_dialog` on.
+fn native_menu_shown(first_dialog: Option<Dialog>) -> bool {
+    menu_shown(bw::iter_dialogs(first_dialog).map(|dialog| {
+        let control = dialog.as_control();
+        (
+            control.string() == console::MINIMAP_DIALOG,
+            control.is_hidden(),
+        )
+    }))
+}
+
+/// Whether a visible menu is up, given BW's dialogs in order as (is the minimap, is hidden).
+///
+/// Menus spawn ahead of the minimap. Hidden ones don't count: the "TimeOut" BW spawns during a
+/// stall, or a menu the overlay has replaced with its own.
+fn menu_shown(dialogs: impl IntoIterator<Item = (bool, bool)>) -> bool {
+    dialogs
+        .into_iter()
+        .take_while(|&(minimap, _)| !minimap)
+        .any(|(_, hidden)| !hidden)
 }
 
 /// Bw globals used by OverlayState::step
@@ -584,6 +647,7 @@ impl OverlayState {
             native_dialogs_seen: [ReplacedDialogState::default(); NativeDialog::ALL.len()],
             logged_minimap_area: None,
             minimap_place: None,
+            minimap_map: None,
             end_card: None,
             out_state: OutState {
                 replay_visions: 0,
@@ -605,6 +669,7 @@ impl OverlayState {
             window_size: (100, 100),
             screen_size: (100, 100),
             last_mouse_pos: ((0, 0), Pos2 { x: 0.0, y: 0.0 }),
+            minimap_pick: None,
             mouse_scaling: false,
             replay_ui_values: ReplayUiValues {
                 statbtn_dialog_offset: (0, 0),
@@ -797,12 +862,7 @@ impl OverlayState {
             // `ui_active` is exactly "no BW menu is sitting on top of the game", which is when the
             // keyboard is BW's rather than ours.
             native_dialog_open: !self.ui_active,
-            // Menus spawn ahead of the always-present "Minimap", so any of them the player can see
-            // sits before it. A hidden one is not the player's to operate: the "TimeOut" BW spawns
-            // during a stall, or a menu the overlay has replaced with a surface of its own.
-            native_menu_open: bw::iter_dialogs(bw.dialogs.first())
-                .take_while(|dialog| dialog.as_control().string() != "Minimap")
-                .any(|dialog| !dialog.as_control().is_hidden()),
+            native_menu_open: native_menu_shown(bw.dialogs.first()),
             game_seconds: playback_controls::frames_to_seconds(
                 bw.game.frame_count(),
                 bw.replay
@@ -1118,6 +1178,10 @@ impl OverlayState {
     /// against when a layout of the game's puts the minimap somewhere new.
     fn minimap_place(&mut self, bw: &BwVars) -> Option<MinimapPlace> {
         self.minimap_place = self.find_minimap(bw);
+        let (map_width, map_height) = bw.map_size;
+        self.minimap_map = self
+            .minimap_place
+            .and_then(|place| MinimapMap::shown_at(place, map_width, map_height));
         self.minimap_place
     }
 
@@ -1438,12 +1502,11 @@ impl OverlayState {
                 });
             }
             Intent::LookAtMinimapPoint(point) => {
-                let (map_width, map_height) = bw.map_size;
-                let minimap = self
-                    .minimap_place
-                    .and_then(|place| MinimapMap::shown_at(place, map_width, map_height));
-                if let Some(minimap) = minimap {
-                    self.out_state.look_at = Some(minimap.map_point(point));
+                if let Some(minimap) = self.minimap_map {
+                    let place = minimap.map_point(point);
+                    self.out_state.look_at = Some(place);
+                    // The overlay's own minimap look (Alt held) moves the view as a press would.
+                    self.minimap_pick = Some(place);
                 }
             }
             Intent::SetSpeed {
@@ -1659,6 +1722,21 @@ impl OverlayState {
         None
     }
 
+    /// The place on the map picked on the minimap (see [`minimap_pick_after`]).
+    pub fn minimap_pick(&self) -> Option<bw::Point> {
+        self.minimap_pick
+    }
+
+    /// Updates the minimap pick for `input` at `pos`.
+    fn pick_on_minimap(&mut self, input: PointerInput, pos: Pos2) {
+        let on_minimap = self
+            .minimap_place
+            .is_some_and(|minimap| minimap.rect.contains(pos));
+        self.minimap_pick = self.minimap_map.and_then(|minimap| {
+            minimap_pick_after(self.minimap_pick, input, on_minimap, minimap.map_point(pos))
+        });
+    }
+
     /// Decides what of a window message the overlay takes, `first_dialog` being SC:R's dialogs as
     /// the message arrives. If this returns Some(), the message won't be passed to BW.
     pub unsafe fn window_proc(
@@ -1721,6 +1799,12 @@ impl OverlayState {
                     let y = (lparam >> 16) as i16;
                     let pos = self.window_pos_to_egui(x as i32, y as i32);
                     self.last_mouse_pos = ((x, y), pos);
+                    self.pick_on_minimap(
+                        PointerInput::Move {
+                            left_held: wparam & MK_LBUTTON != 0,
+                        },
+                        pos,
+                    );
                     self.events.push(Event::PointerMoved(pos));
                     None
                 }
@@ -1739,21 +1823,27 @@ impl OverlayState {
                     } else {
                         self.captured_mouse_down[button_idx]
                     };
-                    self.mouse_down[button_idx] = pressed;
-                    if !handle {
-                        // BW gets a press only while the overlay isn't taking the pointer, and gets
-                        // a release exactly when it got the press: a swallowed release would leave
-                        // it mid-drag-select with no way to finish, and an orphan release (press
-                        // swallowed, release delivered) is an input sequence BW never expects.
-                        let deliver = if pressed {
+                    // BW gets a press only while the overlay isn't taking the pointer, and gets a
+                    // release exactly when it got the press: a swallowed release would leave it
+                    // mid-drag-select with no way to finish, and an orphan release (press
+                    // swallowed, release delivered) is an input sequence BW never expects.
+                    let deliver = !handle
+                        && if pressed {
                             !self.capture.blocks_game_pointer()
                         } else {
                             self.bw_mouse_down[button_idx]
                         };
-                        self.bw_mouse_down[button_idx] = pressed && deliver;
-                        if pressed && deliver && button == PointerButton::Primary {
+                    if pressed && button == PointerButton::Primary {
+                        if deliver {
                             self.shell.game_took_primary_press(pos);
                         }
+                        // With a BW menu up, the press is the menu's even where the minimap shows.
+                        let to_game = deliver && !native_menu_shown(first_dialog);
+                        self.pick_on_minimap(PointerInput::LeftPress { to_game }, pos);
+                    }
+                    self.mouse_down[button_idx] = pressed;
+                    if !handle {
+                        self.bw_mouse_down[button_idx] = pressed && deliver;
                         return if deliver { None } else { Some(0) };
                     }
                     self.bw_mouse_down[button_idx] = false;
@@ -2511,8 +2601,8 @@ fn vkey_to_egui_key(key: i32) -> Option<Key> {
 #[cfg(test)]
 mod tests {
     use super::{
-        MinimapMap, MinimapPlace, numbered_from_one, of_same_kind, scaled_mouse_pos_to_egui,
-        without_unit,
+        MinimapMap, MinimapPlace, PointerInput, menu_shown, minimap_pick_after, numbered_from_one,
+        of_same_kind, scaled_mouse_pos_to_egui, without_unit,
     };
 
     use egui::pos2;
@@ -2655,5 +2745,122 @@ mod tests {
     fn picking_a_kind_changes_nothing_where_the_selection_is_all_that_kind() {
         assert_eq!(of_same_kind(&[(0x5, 0), (0x5, 0)], 1, |unit| unit), None);
         assert_eq!(of_same_kind(&[(0x5, 0)], 0, |unit| unit), None);
+    }
+
+    /// Where the pick on the minimap stands after `inputs`, each over a place on the map and on
+    /// the minimap or not.
+    fn pick_after(inputs: &[(PointerInput, (i16, i16), bool)]) -> Option<(i16, i16)> {
+        inputs
+            .iter()
+            .fold(None, |pick, &(input, place, on_minimap)| {
+                minimap_pick_after(pick, input, on_minimap, place)
+            })
+    }
+
+    const PRESS: PointerInput = PointerInput::LeftPress { to_game: true };
+    const MOVE: PointerInput = PointerInput::Move { left_held: false };
+    const DRAG: PointerInput = PointerInput::Move { left_held: true };
+
+    #[test]
+    fn a_press_on_the_minimap_picks_its_place_until_the_pointer_is_back_on_the_map() {
+        assert_eq!(pick_after(&[(MOVE, (100, 100), true)]), None);
+        assert_eq!(pick_after(&[(PRESS, (100, 100), true)]), Some((100, 100)));
+        // Moving over the minimap without the button keeps the place pressed.
+        assert_eq!(
+            pick_after(&[(PRESS, (100, 100), true), (MOVE, (300, 200), true)]),
+            Some((100, 100)),
+        );
+        assert_eq!(
+            pick_after(&[
+                (PRESS, (100, 100), true),
+                (MOVE, (300, 200), true),
+                (MOVE, (300, 900), false),
+            ]),
+            None,
+        );
+        // Back on the minimap after that, nothing is picked until it is pressed again.
+        assert_eq!(
+            pick_after(&[
+                (PRESS, (100, 100), true),
+                (MOVE, (300, 900), false),
+                (MOVE, (300, 200), true),
+            ]),
+            None,
+        );
+    }
+
+    #[test]
+    fn a_drag_begun_on_the_minimap_picks_every_place_it_reaches() {
+        assert_eq!(
+            pick_after(&[
+                (PRESS, (100, 100), true),
+                (DRAG, (150, 120), true),
+                (DRAG, (220, 160), true),
+            ]),
+            Some((220, 160)),
+        );
+        // Off the minimap the drag still moves the view, to the place at the minimap's edge.
+        assert_eq!(
+            pick_after(&[(PRESS, (100, 100), true), (DRAG, (4095, 160), false)]),
+            Some((4095, 160)),
+        );
+        // Where the button came up stays picked while the pointer is on the minimap.
+        assert_eq!(
+            pick_after(&[
+                (PRESS, (100, 100), true),
+                (DRAG, (220, 160), true),
+                (MOVE, (300, 200), true),
+            ]),
+            Some((220, 160)),
+        );
+        // A drag begun on the map picks nothing on the way over the minimap.
+        assert_eq!(
+            pick_after(&[(PRESS, (100, 900), false), (DRAG, (220, 160), true)]),
+            None,
+        );
+    }
+
+    #[test]
+    fn only_a_menu_shown_ahead_of_the_minimap_is_up() {
+        let menu = |dialogs: &[(&str, bool)]| {
+            menu_shown(
+                dialogs
+                    .iter()
+                    .map(|&(name, hidden)| (name == "Minimap", hidden)),
+            )
+        };
+        // BW's dialog for a stall, which the overlay hides behind its own, is no menu to operate.
+        assert!(!menu(&[
+            ("TimeOut", true),
+            ("Minimap", false),
+            ("StatBtn", false)
+        ]));
+        assert!(menu(&[
+            ("TimeOut", true),
+            ("GameMenu", false),
+            ("Minimap", false)
+        ]));
+        assert!(menu(&[("GameMenu", false), ("Minimap", false)]));
+        // The dialogs after the minimap are the console's.
+        assert!(!menu(&[("Minimap", false), ("StatBtn", false)]));
+    }
+
+    #[test]
+    fn a_press_the_game_does_not_get_picks_nothing() {
+        let kept = PointerInput::LeftPress { to_game: false };
+        assert_eq!(pick_after(&[(kept, (100, 100), true)]), None);
+        // And lets go of what was picked before.
+        assert_eq!(
+            pick_after(&[(PRESS, (100, 100), true), (kept, (300, 200), true)]),
+            None,
+        );
+    }
+
+    #[test]
+    fn a_press_off_the_minimap_lets_the_pick_go() {
+        assert_eq!(
+            pick_after(&[(PRESS, (100, 100), true), (PRESS, (300, 900), false)]),
+            None,
+        );
     }
 }

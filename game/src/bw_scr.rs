@@ -110,6 +110,7 @@ pub(crate) mod thiscall;
 mod tick_gates;
 mod unit_health_bars;
 mod unit_highlights;
+mod zoom;
 
 const NET_PLAYER_COUNT: usize = 12;
 const SHADER_ID_MASK: u32 = 0x1c;
@@ -582,6 +583,11 @@ pub struct BwScr {
     console_hidden_state: AtomicBool,
     /// The unit the game's view follows for a watcher who asked it to.
     followed_unit: Mutex<Option<FollowedUnit>>,
+    /// The overlay's minimap pick, copied out after each window message: the render state it lives
+    /// in is held while the overlay draws, when the zoom hook needs it.
+    minimap_pick: Mutex<Option<bw::Point>>,
+    /// What a zoom keeps from one of its steps to the next.
+    zoom_hold: Mutex<zoom::ZoomHold>,
     /// If the minimap was hidden in replay / obs ui. Separate from the console's state: the minimap
     /// is its own surface and observers keep it while hiding the rest of the console.
     minimap_hidden_state: AtomicBool,
@@ -2431,34 +2437,43 @@ impl BwScr {
     /// [`Self::resize_view`]).
     unsafe fn follow_unit(&self) {
         unsafe {
-            let mut followed = self.followed_unit.lock();
-            let Some(follow) = followed.as_mut() else {
+            if self.followed_unit.lock().is_none() {
                 return;
-            };
-            let Some(units) = self.unit_array() else {
-                *followed = None;
-                return;
-            };
-            let screen = self.screen_position();
-            let unit = units
-                .get_by_unique_id(follow.unique_id)
-                .filter(|unit| !unit.is_hidden());
-            match unit {
-                Some(unit) if follow.left_screen_at.is_none_or(|left| left == screen) => {
-                    self.center_screen(&unit.position());
-                    follow.left_screen_at = Some(self.screen_position());
-                }
-                _ => *followed = None,
             }
+            match self.followed_unit_with_view(self.screen_position()) {
+                Some(unit) => {
+                    self.center_screen(&unit.position());
+                    if let Some(follow) = self.followed_unit.lock().as_mut() {
+                        follow.left_screen_at = Some(self.screen_position());
+                    }
+                }
+                None => *self.followed_unit.lock() = None,
+            }
+        }
+    }
+
+    /// The followed unit, while following has the view at `screen` and the unit is still in sight.
+    unsafe fn followed_unit_with_view(&self, screen: (u32, u32)) -> Option<Unit> {
+        unsafe {
+            let unique_id = self
+                .followed_unit
+                .lock()
+                .as_ref()
+                .filter(|follow| follow.has_view(screen))?
+                .unique_id;
+            self.unit_array()?
+                .get_by_unique_id(unique_id)
+                .filter(|unit| !unit.is_hidden())
         }
     }
 
     /// Runs `resize`, which changes how much of the map the view shows or how far it may scroll,
     /// without ending a watcher's unit follow.
     ///
-    /// The view's position is its top left corner, so the game moves it to keep the center in place
-    /// as the view grows or shrinks, and to keep it inside new bounds. Everything that does either has
-    /// to go through here, or [`Self::follow_unit`] takes that for the watcher moving the view.
+    /// The view's position is its top left corner, so the view moves whenever it grows or shrinks,
+    /// to keep a point of the map in place (the one under the pointer, as the game zooms), and to
+    /// keep it inside new bounds. Everything that moves it for either has to go through here, or
+    /// [`Self::follow_unit`] takes that for the watcher moving the view.
     unsafe fn resize_view(&self, resize: impl FnOnce()) {
         let screen = || unsafe { self.screen_position() };
         follow_through_resize(&self.followed_unit, screen, resize);
@@ -2493,6 +2508,17 @@ impl BwScr {
         }
     }
 
+    /// How far right and down the view's top left corner may scroll, in map pixels.
+    unsafe fn screen_max(&self) -> (u32, u32) {
+        unsafe {
+            let width = self.game_screen_width_bwpx.resolve();
+            (
+                self.map_width_pixels.resolve().saturating_sub(width),
+                self.screen_max_y().unwrap_or(0),
+            )
+        }
+    }
+
     /// The furthest down the view's top edge may scroll, in map pixels: the game's own bound where
     /// it can be read, which counts the room past the map's bottom edge. `None` for a map shorter
     /// than the view.
@@ -2522,6 +2548,7 @@ impl BwScr {
             let Some(overpan) = &self.bottom_overpan else {
                 return;
             };
+            overpan.share.store(share.to_bits(), Ordering::Relaxed);
             let zoom = self.zoom.resolve();
             let view_height = self.game_screen_height_bwpx.resolve() as f32;
             let room = (share.max(0.0) * view_height - OVERPAN_UNDERLAP)
@@ -2555,6 +2582,24 @@ impl BwScr {
         }
     }
 
+    /// Re-sizes the room past the map's bottom edge (see [`Self::set_bottom_overpan`]) for the
+    /// view's current height.
+    ///
+    /// A resize recomputes the game's scroll bounds from the room sized for the old height, and the
+    /// overlay only re-sizes it after the frame is drawn, so the view would show past the bottom
+    /// bound for a frame.
+    unsafe fn refit_bottom_overpan(&self) {
+        unsafe {
+            let Some(overpan) = &self.bottom_overpan else {
+                return;
+            };
+            let share = f32::from_bits(overpan.share.load(Ordering::Relaxed));
+            if !share.is_nan() {
+                self.set_bottom_overpan(share);
+            }
+        }
+    }
+
     unsafe fn center_screen(&self, pos: &bw::Point) {
         unsafe {
             let width = self.game_screen_width_bwpx.resolve();
@@ -2567,10 +2612,7 @@ impl BwScr {
                 Some(s) => s,
                 None => return,
             };
-            let x = (pos.x as u32).saturating_sub(width / 2).clamp(0, max_width);
-            let y = (pos.y as u32)
-                .saturating_sub(height / 2)
-                .clamp(0, max_height);
+            let (x, y) = centered_corner(pos, (width, height), (max_width, max_height));
             (self.move_screen)(x, y);
         }
     }
@@ -5759,9 +5801,12 @@ impl bw::Bw for BwScr {
                 }
             };
             let first_dialog = self.resolve_first_dialog();
-            render_state
-                .overlay
-                .window_proc(window, msg, wparam, lparam, first_dialog)
+            let result =
+                render_state
+                    .overlay
+                    .window_proc(window, msg, wparam, lparam, first_dialog);
+            *self.minimap_pick.lock() = render_state.overlay.minimap_pick();
+            result
         }
     }
 
@@ -5778,6 +5823,9 @@ struct BottomOverpan {
     scroll_max_y: Value<u32>,
     /// Recomputes the bounds after the room changes.
     update_scroll_bounds: unsafe extern "C" fn(),
+    /// The share of the view's height the room was last set to, as `f32` bits, NaN before the
+    /// overlay has set it.
+    share: AtomicU32,
 }
 
 /// How many map pixels a tile is.
@@ -5789,10 +5837,26 @@ const TILE_PIXELS: f32 = 32.0;
 /// map is hidden by more than a sliver.
 const OVERPAN_UNDERLAP: f32 = TILE_PIXELS / 4.0;
 
+/// The top left corner of a view of `size` centered on `pos`, clamped to `max`.
+fn centered_corner(pos: &bw::Point, size: (u32, u32), max: (u32, u32)) -> (u32, u32) {
+    (
+        (pos.x as u32).saturating_sub(size.0 / 2).clamp(0, max.0),
+        (pos.y as u32).saturating_sub(size.1 / 2).clamp(0, max.1),
+    )
+}
+
 /// A unit the game's view follows: its unique id, and where following it last left the view.
 struct FollowedUnit {
     unique_id: u32,
     left_screen_at: Option<(u32, u32)>,
+}
+
+impl FollowedUnit {
+    /// Whether following still has the view at `screen`: it left the view there, or hasn't
+    /// centered it yet.
+    fn has_view(&self, screen: (u32, u32)) -> bool {
+        self.left_screen_at.is_none_or(|left| left == screen)
+    }
 }
 
 /// Runs `resize`, taking any move of the view it makes as following's own doing. `screen` reads where
