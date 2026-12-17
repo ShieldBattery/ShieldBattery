@@ -15,9 +15,6 @@ const BadgeDisc = styled.div`
 
   width: 100%;
   height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 
   /*
     The logo's shield body inherits currentColor (the global svg fill), so it must be set
@@ -31,9 +28,16 @@ const BadgeDisc = styled.div`
   border-radius: 50%;
 `
 
+/*
+  The logo fills the disc's content box and is shrunk by transform rather than sized, so it stays
+  centred on the box the disc is painted from: a separately sized, flex-centred box gets
+  pixel-snapped independently of the disc at fractional page positions and drifts off-centre.
+*/
 const BadgeLogo = styled(Logo)`
-  width: 90%;
-  height: 90%;
+  width: 100%;
+  height: 100%;
+  display: block;
+  transform: scale(0.9);
 `
 
 /**
