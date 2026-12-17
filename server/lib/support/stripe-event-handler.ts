@@ -11,6 +11,7 @@ import { findFundingGoal } from './funding-goal-models'
 import { fundingGoalIdForPayment } from './funding-goal-rules'
 import {
   applySupportPaymentRefund,
+  claimSupportRenewalFailureNotification,
   findUserIdForStripeCustomer,
   insertSupportPayment,
   lockSupportSubscription,
@@ -377,9 +378,8 @@ async function handleInvoicePaymentFailed(
   effects.fundingGoalsChanged = true
   const supporterChanged = await syncSubscription(stripe, subscriptionId, client)
 
-  // A failed first payment happens while the user is in checkout, which tells them itself. A
-  // renewal is retried several times, and only its first failure is worth telling the user about.
-  if (invoice.billing_reason !== 'subscription_cycle' || invoice.attempt_count !== 1) {
+  // A failed first payment happens while the user is in checkout, which tells them itself
+  if (invoice.billing_reason !== 'subscription_cycle') {
     return supporterChanged
   }
   const userId = await findUserForCustomer(
@@ -388,6 +388,13 @@ async function handleInvoicePaymentFailed(
     client,
   )
   if (userId === undefined) {
+    return supporterChanged
+  }
+  // A renewal invoice can fail many times: Stripe's retries, and the user's own retry while they
+  // replace their card. `attempt_count` doesn't single out the first failure (a payment that needs
+  // the user to authenticate fails without counting as an attempt), so the user is told about each
+  // invoice once, on whichever failure arrives first.
+  if (!(await claimSupportRenewalFailureNotification(subscriptionId, invoice.id, client))) {
     return supporterChanged
   }
 

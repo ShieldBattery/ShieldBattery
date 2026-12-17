@@ -5,6 +5,7 @@ import {
   getFromYouCents,
   getFundingGoalBarFill,
   getFundingGoalTimeLeft,
+  getThanksFundingGoalId,
   isNextStartDue,
   MAX_TIMEOUT_MS,
   NEXT_START_FETCH_DELAY_MS,
@@ -282,5 +283,45 @@ describe('getFromYouCents', () => {
   test('is undefined without a goal or a thank-you', () => {
     expect(getFromYouCents(undefined, { kind: 'monthly', amountCents: 1500 })).toBeUndefined()
     expect(getFromYouCents(monthly, undefined)).toBeUndefined()
+  })
+})
+
+describe('getThanksFundingGoalId', () => {
+  const running = { goal: goal(), ended: false }
+  const ended = { goal: goal({ endsAt: NOW - HOUR_MS }), ended: true }
+
+  test('uses the goal the server recorded the payment with', () => {
+    expect(getThanksFundingGoalId('dated-1', { fundingGoalId: 'dated-1' }, running)).toBe('dated-1')
+    expect(getThanksFundingGoalId('dated-1', { fundingGoalId: 'dated-1' }, ended)).toBe('dated-1')
+    expect(getThanksFundingGoalId(undefined, { fundingGoalId: 'dated-1' }, undefined)).toBe(
+      'dated-1',
+    )
+  })
+
+  test('counts toward no goal when the server recorded the payment without one', () => {
+    expect(getThanksFundingGoalId('dated-1', {}, running)).toBeUndefined()
+    expect(getThanksFundingGoalId('dated-1', {}, ended)).toBeUndefined()
+  })
+
+  test("until the server records it, uses the checkout's goal while that goal runs", () => {
+    expect(getThanksFundingGoalId('dated-1', undefined, running)).toBe('dated-1')
+    expect(getThanksFundingGoalId('dated-1', undefined, ended)).toBeUndefined()
+    expect(getThanksFundingGoalId('other', undefined, running)).toBeUndefined()
+    expect(
+      getThanksFundingGoalId('dated-1', undefined, { goal: monthlyGoal(), ended: false }),
+    ).toBeUndefined()
+    expect(getThanksFundingGoalId('dated-1', undefined, undefined)).toBeUndefined()
+    expect(getThanksFundingGoalId(undefined, undefined, running)).toBeUndefined()
+  })
+
+  test('feeds what the user gave to the goal block only when it counts toward the goal', () => {
+    const thanks = (recorded: { fundingGoalId?: string } | undefined) => ({
+      kind: 'oneTime' as const,
+      amountCents: 1000,
+      fundingGoalId: getThanksFundingGoalId('dated-1', recorded, ended),
+    })
+    expect(getFromYouCents(ended, thanks({ fundingGoalId: 'dated-1' }))).toBe(1000)
+    expect(getFromYouCents(ended, thanks({}))).toBeUndefined()
+    expect(getFromYouCents(ended, thanks(undefined))).toBeUndefined()
   })
 })

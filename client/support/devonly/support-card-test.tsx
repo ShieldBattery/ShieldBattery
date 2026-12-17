@@ -102,6 +102,28 @@ const MONTHLY_STATUS: GetSupportStatusResponse = {
 
 const SUBSCRIPTION = MONTHLY_STATUS.subscription!
 
+/** A one-time payment the thank-you steps thank the user for, before the server recorded it. */
+const PENDING_ONE_TIME = {
+  expected: { kind: 'oneTime' as const, amountCents: 1000, knownPaymentIds: [] },
+  sinceMs: NOW,
+}
+
+/** The server having recorded `PENDING_ONE_TIME` without the goal its checkout was made toward. */
+const RECORDED_WITHOUT_GOAL_STATUS: GetSupportStatusResponse = {
+  ...ENABLED_STATUS,
+  payments: [
+    {
+      id: 'p6',
+      kind: 'oneTime',
+      amountCents: 1000,
+      currency: 'usd',
+      status: 'paid',
+      refundedCents: 0,
+      paidAt: NOW,
+    },
+  ],
+}
+
 const SUBSCRIPTION_STATES: ReadonlyArray<
   [label: string, subscription: SupportSubscriptionJson, supporterUntil?: number]
 > = [
@@ -238,7 +260,21 @@ export function SupportCardTest() {
         <CardCell
           label='Thank-you: one-time'
           statusLoad={enabled}
-          initialStep={{ type: 'thanks', support: { kind: 'oneTime', amountCents: 1000 } }}
+          initialStep={{
+            type: 'thanks',
+            support: { kind: 'oneTime', amountCents: 1000 },
+            pending: PENDING_ONE_TIME,
+          }}
+        />
+        <CardCell
+          label='Thank-you: one-time, goal ended before the payment went through'
+          statusLoad={{ type: 'loaded', status: RECORDED_WITHOUT_GOAL_STATUS }}
+          initialStep={{
+            type: 'thanks',
+            support: { kind: 'oneTime', amountCents: 1000 },
+            pending: PENDING_ONE_TIME,
+            checkoutGoalId: 'ended-goal',
+          }}
         />
         <CardCell
           label='Thank-you: monthly'
@@ -246,6 +282,10 @@ export function SupportCardTest() {
           initialStep={{
             type: 'thanks',
             support: { kind: 'monthly', amountCents: 1500, nextPaymentAt: NOW + 31 * DAY_MS },
+            pending: {
+              expected: { kind: 'monthly', amountCents: 1500, knownPaymentIds: [] },
+              sinceMs: NOW,
+            },
           }}
         />
         <CardCell

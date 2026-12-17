@@ -192,8 +192,31 @@ export function getFundingGoalBarFill(
 export interface SupportThanks {
   kind: SupportKind
   amountCents: number
-  /** The goal a one-time payment was made toward, if any. */
+  /** The goal a one-time payment counts toward, if any. */
   fundingGoalId?: string
+}
+
+/**
+ * Returns the goal a one-time payment counts toward, for the thank-you step. Once the server has
+ * recorded the payment (`recorded` is set), that is the goal it recorded the payment with: a
+ * payment started toward a goal that had ended by the time it went through counts toward none.
+ * Until then it is `checkoutGoalId`, the goal the checkout was made toward, but only while `shown`
+ * says that goal is still running.
+ */
+export function getThanksFundingGoalId(
+  checkoutGoalId: string | undefined,
+  recorded: { fundingGoalId?: string } | undefined,
+  shown: ShownFundingGoal | undefined,
+): string | undefined {
+  if (recorded) {
+    return recorded.fundingGoalId
+  }
+  return checkoutGoalId !== undefined &&
+    shown?.goal.kind === 'dated' &&
+    shown.goal.id === checkoutGoalId &&
+    !shown.ended
+    ? checkoutGoalId
+    : undefined
 }
 
 /**

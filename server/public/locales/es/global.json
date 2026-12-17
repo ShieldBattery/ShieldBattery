@@ -3948,6 +3948,7 @@
       "until": "Tu insignia de Mecenas se muestra en tu perfil hasta el {{date}}."
     },
     "thanks": {
+      "goalEnded": "Esta meta de financiación terminó antes de que se completara tu pago, así que cuenta como apoyo general.",
       "monthly": "Ahora apoyas a ShieldBattery con {{amount}} al mes. Tu próximo pago es el {{date}}.",
       "oneTime": "Tu pago de {{amount}} se completó.",
       "receipt": "Te llegará un recibo por correo.",

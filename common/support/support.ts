@@ -104,6 +104,8 @@ export interface SupportPaymentJson {
   paidAt: number
   /** A Stripe page showing the payment's receipt, if one is known. */
   receiptUrl?: string
+  /** The dated funding goal the payment counts toward, if any. */
+  fundingGoalId?: string
 }
 
 /** The most payments `GET /support/status` returns. */
