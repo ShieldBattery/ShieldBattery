@@ -1196,6 +1196,13 @@ impl GameState {
             WindowMove(..) | WindowShown => (),
             ReplaySaved(..) => (),
             SetUserBlocked { .. } | ReportPlayer(..) => (),
+            WatchReplayRequested => {
+                // Sent on the same ordered path as the game's results, so the app has it before
+                // `/game/finished` lets it tear the game down.
+                return app_socket::send_message(&self.ws_send, "/game/watchReplayRequested", ())
+                    .map(|_| ())
+                    .boxed();
+            }
             MinimapSettings {
                 color_mode,
                 terrain_hidden,

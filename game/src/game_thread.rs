@@ -176,6 +176,8 @@ pub enum GameThreadMessage {
     },
     /// Settings the player changed on the in-game options screen, for the app to save.
     SettingsChanged(crate::app_messages::SettingsChanged),
+    /// The player chose to watch this game's replay once it closes.
+    WatchReplayRequested,
 }
 
 /// Sends a message from game thread to the async system.

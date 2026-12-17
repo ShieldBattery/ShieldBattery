@@ -238,6 +238,8 @@ export type ActiveGameManagerEvents = {
    */
   gameWindowShown: [gameId: string]
   replaySaved: [gameId: string, path: string]
+  /** The player chose, from inside the game, to watch its replay once the game has closed. */
+  watchReplayRequested: [gameId: string]
   resendReplay: [request: ResendReplayRequest]
   replayDiagnosticsRequested: [request: ReplayDiagnosticsRequest]
   setUserBlocked: [gameId: string, userId: SbUserId, blocked: boolean]
@@ -1204,6 +1206,14 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
 
     log.verbose(`Replay saved to: ${path}`)
     this.emit('replaySaved', gameId, path)
+  }
+
+  handleWatchReplayRequested(gameId: string) {
+    if (!this.gameFor(gameId)) {
+      return
+    }
+
+    this.emit('watchReplayRequested', gameId)
   }
 
   handleReplayUploaded(gameId: string) {

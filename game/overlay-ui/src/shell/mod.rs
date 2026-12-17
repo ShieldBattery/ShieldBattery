@@ -105,6 +105,9 @@ pub enum Intent {
     /// End a game whose result is in, through the End Mission control of the victory or defeat
     /// dialog standing behind the card ([`NativeDialog::end_mission_control_id`]).
     EndMission(NativeDialog),
+    /// Have the app play this game's replay once the game has closed. Sent just ahead of the
+    /// [`EndMission`](Self::EndMission) that closes it, and carries out nothing in the game itself.
+    WatchReplayAfterGame,
     /// Carry out something the player did on the alliances screen.
     Alliances(AlliancesAction),
     /// Pause the game (`true`) or resume it (`false`), the way the game's own menu does.
@@ -830,6 +833,9 @@ impl Shell {
         if outcome.ask_to_leave {
             self.open_modal(ModalId::LeaveGame);
         }
+        if outcome.watch_replay {
+            self.intents.push(Intent::WatchReplayAfterGame);
+        }
         if let Some(dialog) = outcome.end_mission {
             // Off the stack as soon as it is answered, without asking the host to close the
             // dialog: ending the mission closes it, and a card left up until then could be
@@ -944,7 +950,8 @@ impl Shell {
             return true;
         }
         if let Some(result) = top.and_then(|top| top.end_card_result(self.host.mode))
-            && let Some(choice) = end_card::key_choice(key, result)
+            && let Some(choice) =
+                end_card::key_choice(key, result, modals::offers_replay(self.host.mode))
         {
             self.end_card_key = Some(choice);
             return true;
@@ -1740,7 +1747,30 @@ mod tests {
         assert!(lost.key_pressed(Key::E, Modifiers::NONE));
         let left = run_frame_at(&mut lost, &ctx, None, 7.05).intents;
         assert!(left.contains(&Intent::EndMission(NativeDialog::Defeat)));
+        assert!(!left.contains(&Intent::WatchReplayAfterGame));
         assert_eq!(lost.top_modal(), None);
+    }
+
+    #[test]
+    fn watching_the_replay_from_an_end_card_leaves_and_asks_for_it() {
+        let ctx = fresh_ctx();
+        let mut shell = playing_shell();
+        shell.native_dialog_spawned(NativeDialog::Defeat);
+        run_frame_at(&mut shell, &ctx, None, 0.0);
+        run_frame_at(&mut shell, &ctx, None, 3.0);
+        assert!(shell.key_pressed(Key::R, Modifiers::NONE));
+        let intents = run_frame_at(&mut shell, &ctx, None, 3.05).intents;
+        let asked = intents
+            .iter()
+            .position(|intent| *intent == Intent::WatchReplayAfterGame)
+            .expect("the card asks for the replay");
+        let ended = intents
+            .iter()
+            .position(|intent| *intent == Intent::EndMission(NativeDialog::Defeat))
+            .expect("the card ends the game");
+        // The ask goes out before the game starts closing, so it is with the app in time.
+        assert!(asked < ended);
+        assert_eq!(shell.top_modal(), None);
     }
 
     /// SC:R's menu opens with its way back to the game lit, and `Enter` or `Space` presses what is

@@ -412,6 +412,9 @@ pub fn render(
             // only reports what was asked for.
             Intent::AbandonGame => outcome.abandoned = true,
             Intent::LeaveGame | Intent::QuitGame | Intent::EndMission(_) => outcome.left = true,
+            // Always sent alongside the `EndMission` that reports the leave, and the preview has no
+            // replay to play.
+            Intent::WatchReplayAfterGame => {}
             // The fake game keeps the alliances and chat settings, so the next frame shows them.
             Intent::Alliances(action) => state.alliances.apply(&knobs.alliances, action),
             // The emulated game has no clock to stop.

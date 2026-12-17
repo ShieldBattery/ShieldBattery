@@ -27,6 +27,7 @@ import { addLocalNotification } from '../notifications/action-creators'
 import { blockUser, unblockUser } from '../social/action-creators'
 import { gameConnectionAvailable } from '../starcraft/health-state'
 import { updateActiveGame } from './wait-for-active-game'
+import { requestReplayAfterGame, startRequestedReplayIfReady } from './watch-replay-after-game'
 
 type EventToActionMap = {
   [E in GameLoaderEvent['type']]: (
@@ -111,6 +112,7 @@ export default function ({
         type: '@active-game/status',
         payload: status,
       })
+      dispatch(startRequestedReplayIfReady())
 
       updateActiveGame(status)
 
@@ -245,6 +247,10 @@ export default function ({
     })
     .on('activeGameReplaySaved', (_, gameId, path) => {
       jotaiStore.set(addRecentReplayPathAtom, { gameId, path })
+      dispatch(startRequestedReplayIfReady())
+    })
+    .on('activeGameWatchReplayRequested', (_, gameId) => {
+      dispatch(requestReplayAfterGame(gameId))
     })
     .on('activeGameBattleNetLaunchFailed', (_, _gameId, reason) => {
       // A local notification, so it's still there to read once the player is back from the game.
