@@ -305,10 +305,9 @@ export function Faq() {
       answer: (
         <span>
           <Trans t={t} i18nKey='landing.faq.hotkeyCustomizationAnswer'>
-            Yes, we support customized hotkeys, but we do not currently have a hotkey editor. If you
-            want to use customized hotkeys, launch StarCraft: Remastered through the Blizzard
-            launcher and customize them there first. After doing so, future launches through
-            ShieldBattery will use those hotkeys.
+            Yes. You can change the key for any command in the Hotkeys section of the game settings.
+            Hotkeys you set up in StarCraft: Remastered through Battle.net carry over, and you can
+            copy them again later from the Battle.net section.
           </Trans>
         </span>
       ),

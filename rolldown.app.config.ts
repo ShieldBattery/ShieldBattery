@@ -80,6 +80,9 @@ export default defineConfig([
       // The replay library's DB, watcher and parser run in a worker thread; this is its entry,
       // loaded via `new Worker(...)` from the main bundle.
       'db-worker': path.join(ROOT, 'app/replay-library/worker/db-worker.ts'),
+      // Reads files out of the StarCraft install on a thread of its own. broodcasc starts it from
+      // this name, beside the code that asks for it.
+      'broodcasc-worker': '@shieldbattery/broodcasc/worker',
     },
     plugins: [
       mainAddons,
@@ -93,6 +96,8 @@ export default defineConfig([
         // The replay parser is compiled to WebAssembly, which its Node entry loads by reading the
         // file next to itself.
         { test: /broodrep[\\/]pkg-node[\\/]broodrep_wasm\.js$/, files: ['broodrep_wasm_bg.wasm'] },
+        // The StarCraft install reader is too, and loads its file from a folder beside itself.
+        { test: /broodcasc[\\/]node-entry\.js$/, files: ['pkg/broodcasc_wasm_bg.wasm'] },
       ]),
     ],
   },

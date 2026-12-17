@@ -25,6 +25,9 @@ vi.mock('fs', async importOriginal => {
 /** SC:R's name for the mouse scroll speed setting in its settings file. */
 const MOUSE_SCROLL_SPEED = 'm_mscroll'
 
+/** The SC:R settings version the app writes now. */
+const SCR_VERSION = 8
+
 let dir: string
 let sbPath: string
 let blizzardPath: string
@@ -44,8 +47,9 @@ afterEach(async () => {
 async function createManager(
   sbSettings: Record<string, unknown>,
   blizzardSettings?: Record<string, unknown>,
+  version = SCR_VERSION,
 ) {
-  await writeFile(sbPath, JSON.stringify({ version: 7, ...sbSettings }))
+  await writeFile(sbPath, JSON.stringify({ version, ...sbSettings }))
   if (blizzardSettings) {
     await writeFile(blizzardPath, JSON.stringify(blizzardSettings))
   }
@@ -113,7 +117,12 @@ describe('ScrSettingsManager', () => {
     })
 
     // An empty console skin is how the game stores the default console.
-    const expected = { version: 7, consoleSkin: 'Default', selectedSkin: '', mouseSensitivity: 15 }
+    const expected = {
+      version: SCR_VERSION,
+      consoleSkin: 'Default',
+      selectedSkin: '',
+      mouseSensitivity: 15,
+    }
     expect(await manager.get()).toEqual(expected)
     expect(JSON.parse(await readFile(sbPath, { encoding: 'utf8' }))).toEqual(expected)
   })
@@ -126,7 +135,7 @@ describe('ScrSettingsManager', () => {
     const manager = new ScrSettingsManager(sbPath, blizzardPath, gamePath)
     await manager.untilInitialized()
 
-    const expected = { version: 7, selectedAnnouncer: 'HeyJini', mouseSensitivity: 15 }
+    const expected = { version: SCR_VERSION, selectedAnnouncer: 'HeyJini', mouseSensitivity: 15 }
     expect(await manager.get()).toEqual(expected)
     expect(JSON.parse(await readFile(sbPath, { encoding: 'utf8' }))).toEqual(expected)
   })
@@ -173,5 +182,59 @@ describe('ScrSettingsManager', () => {
     await manager.syncWithGameSettingsFile()
 
     expect((await manager.get()).mouseSensitivity).toBe(30)
+  })
+
+  test('migrating without hotkeys from Battle.net leaves them to its settings file', async () => {
+    const manager = await createManager({ mouseSensitivity: 15 }, { MouseSensitivity: 15 }, 7)
+    expect((await manager.get()).customHotkeys).toBeUndefined()
+
+    const hotkeys = ['STR_MAKE_T_MARINE=a', 'STR_MOVE=m'].join('\n')
+    await writeFile(blizzardPath, JSON.stringify({ Hotkeys: hotkeys }))
+    await manager.getBlizzardSettings()
+    await manager.writeGameSettingsFile()
+    expect(JSON.parse(await readFile(gamePath, { encoding: 'utf8' })).Hotkeys).toBe(hotkeys)
+  })
+
+  test('migrating keeps the hotkeys Battle.net had active', async () => {
+    const manager = await createManager(
+      { mouseSensitivity: 15 },
+      {
+        Hotkeys: ['STR_MAKE_T_MARINE=a', 'STR_MOVE=m'].join('\n'),
+        'General settings': { 'Starcraft-Active Hotkey Profile': '$device' },
+      },
+      7,
+    )
+
+    expect(await manager.get()).toMatchObject({
+      version: SCR_VERSION,
+      customHotkeys: { STR_MAKE_T_MARINE: 'a' },
+    })
+  })
+
+  test('launching writes the hotkeys into the game settings file', async () => {
+    const manager = await createManager(
+      { customHotkeys: { STR_MAKE_T_MARINE: 'a' } },
+      {
+        Hotkeys: ['STR_MAKE_T_MARINE=m', 'STR_PLAYBACK_HELP_PLAY=p'].join('\n'),
+        'General settings': {
+          'Starcraft-Active Hotkey Profile': '',
+          'Starcraft-Game Speed': 'Fastest',
+        },
+      },
+    )
+    await manager.writeGameSettingsFile()
+
+    const written = JSON.parse(await readFile(gamePath, { encoding: 'utf8' }))
+    expect(written['General settings']).toEqual({
+      'Starcraft-Active Hotkey Profile': '$device',
+      'Starcraft-Game Speed': 'Fastest',
+    })
+    const lines: string[] = written.Hotkeys.trim().split(/\r?\n/)
+    expect(lines).toContain('STR_MAKE_T_MARINE=a')
+    expect(lines).toContain('STR_MOVE=m')
+    expect(lines).toContain('STR_PLAYBACK_HELP_PLAY=p')
+
+    await manager.syncWithGameSettingsFile()
+    expect((await manager.get()).customHotkeys).toEqual({ STR_MAKE_T_MARINE: 'a' })
   })
 })

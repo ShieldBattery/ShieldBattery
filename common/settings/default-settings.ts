@@ -119,4 +119,6 @@ export const DEFAULT_SCR_SETTINGS: ReadonlyDeep<Omit<ScrSettings, 'version'>> = 
   selectedSkin: IngameSkin.Default,
   showBonusSkins: false,
   showTurnRate: false,
+  // Hotkey settings
+  customHotkeys: {},
 }
