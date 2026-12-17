@@ -35,6 +35,7 @@ import { ProfileLatestGames } from './profile-latest-games'
 import { getProfileInset, PROFILE_MOBILE_QUERY } from './profile-layout'
 import { ProfileLiveSection } from './profile-live-section'
 import { ProfileMoreStats } from './profile-more-stats'
+import { ProfileMostPlayedMaps } from './profile-most-played-maps'
 import { ProfilePastSeasons } from './profile-past-seasons'
 import { getProfileLadders } from './profile-ranks'
 import { ProfileNoRanks, ProfileRanksRow } from './profile-ranks-row'
@@ -366,6 +367,7 @@ function SummaryPage({
       <SummarySections $mobile={mobile}>
         {liveStream ? <ProfileLiveSection stream={liveStream} mobile={mobile} /> : null}
         <ProfileLatestGames user={user} games={matchHistory} mobile={mobile} />
+        <ProfileMostPlayedMaps user={user} mobile={mobile} />
         <ProfilePastSeasons key={user.id} user={user} mobile={mobile} />
         {heroStats ? <ProfileMoreStats user={user} stats={stats} mobile={mobile} /> : null}
       </SummarySections>

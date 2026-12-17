@@ -3959,10 +3959,15 @@
       "live": {
         "twitchHeading": "En directo en Twitch"
       },
+      "mapGames_one": "{{formattedCount}} partida",
+      "mapGames_many": "{{formattedCount}} de partidas",
+      "mapGames_other": "{{formattedCount}} partidas",
+      "mapWinRate": "<0>{{percent}}</0> ganadas",
       "matchups": "Enfrentamientos",
       "matchupsScope": "1v1, esta temporada",
       "moreActions": "Más acciones",
       "moreStats": "Más estadísticas",
+      "mostPlayedMaps": "Mapas más jugados",
       "pastSeasons": "Temporadas anteriores",
       "pastSeasonsLoadError": "No se pudieron cargar las temporadas anteriores.",
       "points": "Puntos",

@@ -3821,10 +3821,13 @@
       "live": {
         "twitchHeading": "正在 Twitch 直播"
       },
+      "mapGames_other": "{{formattedCount}} 场游戏",
+      "mapWinRate": "胜率 <0>{{percent}}</0>",
       "matchups": "对阵",
       "matchupsScope": "1v1，本赛季",
       "moreActions": "更多操作",
       "moreStats": "更多统计",
+      "mostPlayedMaps": "最常玩的地图",
       "pastSeasons": "往期赛季",
       "pastSeasonsLoadError": "加载往期赛季时出错。",
       "points": "积分",

@@ -3890,10 +3890,14 @@
       "live": {
         "twitchHeading": "Live on Twitch"
       },
+      "mapGames_one": "{{formattedCount}} game",
+      "mapGames_other": "{{formattedCount}} games",
+      "mapWinRate": "<0>{{percent}}</0> won",
       "matchups": "Matchups",
       "matchupsScope": "1v1, this season",
       "moreActions": "More actions",
       "moreStats": "More stats",
+      "mostPlayedMaps": "Most played maps",
       "pastSeasons": "Past seasons",
       "pastSeasonsLoadError": "There was a problem loading past seasons.",
       "points": "Points",

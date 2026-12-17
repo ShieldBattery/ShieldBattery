@@ -4028,10 +4028,16 @@
       "live": {
         "twitchHeading": "В эфире на Twitch"
       },
+      "mapGames_one": "{{formattedCount}} игра",
+      "mapGames_few": "{{formattedCount}} игры",
+      "mapGames_many": "{{formattedCount}} игр",
+      "mapGames_other": "{{formattedCount}} игры",
+      "mapWinRate": "<0>{{percent}}</0> побед",
       "matchups": "Матчапы",
       "matchupsScope": "1v1, этот сезон",
       "moreActions": "Больше действий",
       "moreStats": "Больше статистики",
+      "mostPlayedMaps": "Самые частые карты",
       "pastSeasons": "Прошлые сезоны",
       "pastSeasonsLoadError": "Не удалось загрузить прошлые сезоны.",
       "points": "Очки",
