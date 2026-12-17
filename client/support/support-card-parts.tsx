@@ -1,9 +1,13 @@
+import { useTranslation } from 'react-i18next'
 import styled, { css } from 'styled-components'
-import { FilledButton, Label, OutlinedButton } from '../material/button'
+import { MaterialIcon } from '../icons/material/material-icon'
+import { FilledButton, IconButton, Label, OutlinedButton } from '../material/button'
 import { buttonReset } from '../material/button-reset'
+import { EllipsizedText } from '../material/ellipsized-text'
 import { elevationPlus3 } from '../material/shadows'
+import { Tooltip } from '../material/tooltip'
 import { ContainerLevel, containerStyles } from '../styles/colors'
-import { bodySmall, titleLarge } from '../styles/typography'
+import { bodySmall, labelLarge, titleLarge } from '../styles/typography'
 
 /** The surface of the cards in the Support page's card column. */
 export const SupportCardRoot = styled.div`
@@ -104,3 +108,70 @@ export const FieldNote = styled.div<{ $error?: boolean }>`
 export const DollarSign = styled.span`
   color: var(--theme-on-surface-variant);
 `
+
+const GoalTagRoot = styled.div`
+  ${labelLarge};
+  height: 32px;
+  padding: 0 2px 0 12px;
+
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  border: 1px solid rgb(from var(--theme-primary) r g b / 0.5);
+  border-radius: 8px;
+  background-color: rgb(from var(--theme-primary) r g b / 0.16);
+  color: var(--theme-on-surface);
+`
+
+const GoalTagIcon = styled(MaterialIcon)`
+  flex-shrink: 0;
+  color: var(--theme-on-surface-variant);
+`
+
+const GoalTagText = styled(EllipsizedText)`
+  flex: 1 1 auto;
+  min-width: 0;
+`
+
+const GoalTagRemoveButton = styled(IconButton)`
+  width: 28px;
+  min-height: 28px;
+  flex-shrink: 0;
+`
+
+/**
+ * The goal the support card's payment goes toward, with a button to stop making it toward the
+ * goal.
+ */
+export function FundingGoalTag({
+  title,
+  disabled,
+  onRemove,
+}: {
+  title: string
+  /** Whether the goal can't be removed right now. */
+  disabled?: boolean
+  onRemove: () => void
+}) {
+  const { t } = useTranslation()
+  const removeLabel = t('support.goalTag.remove', 'Remove goal')
+  return (
+    <GoalTagRoot data-testid='funding-goal-tag'>
+      <GoalTagIcon icon='flag' size={18} />
+      <GoalTagText
+        text={t('support.goalTag.toward', { defaultValue: 'Toward: {{title}}', title })}
+        position='bottom'
+      />
+      <Tooltip text={removeLabel} position='top' tabIndex={-1}>
+        <GoalTagRemoveButton
+          icon={<MaterialIcon icon='close' size={18} />}
+          ariaLabel={removeLabel}
+          testName='funding-goal-tag-remove'
+          disabled={disabled}
+          onClick={onRemove}
+        />
+      </Tooltip>
+    </GoalTagRoot>
+  )
+}

@@ -241,6 +241,24 @@ export function FundingGoalsTest() {
           />
         </Cell>
         <Cell>
+          <CellLabel>Checkout toward a goal, paying</CellLabel>
+          <SupportCard
+            selfUser={STAND_IN_USER}
+            statusLoad={{ type: 'loaded', status: ENABLED_STATUS }}
+            onStatusLoaded={() => {}}
+            onRefreshStatus={() => {}}
+            towardGoal={DATED}
+            initialStep={{
+              type: 'checkout',
+              kind: 'oneTime',
+              amountCents: 2500,
+              towardGoal: { id: DATED.id, title: DATED.title },
+              paying: true,
+            }}
+            preview={true}
+          />
+        </Cell>
+        <Cell>
           <CellLabel>Logged out (web)</CellLabel>
           <SupportCard
             onStatusLoaded={() => {}}

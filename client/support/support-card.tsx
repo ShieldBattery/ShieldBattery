@@ -11,10 +11,8 @@ import { redirectToLogin } from '../auth/auth-utils'
 import { dateTimeFormat, useFormat, useFormatLocale } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
 import logger from '../logging/logger'
-import { IconButton, OutlinedButton } from '../material/button'
-import { EllipsizedText } from '../material/ellipsized-text'
+import { OutlinedButton } from '../material/button'
 import { SegmentedButtonGroup } from '../material/segmented-button'
-import { Tooltip } from '../material/tooltip'
 import { push } from '../navigation/routing'
 import { DotsIndicator } from '../progress/dots'
 import { useAppDispatch } from '../redux-hooks'
@@ -38,7 +36,7 @@ import {
   SupportAmountChoices,
 } from './support-amount-choices'
 import { formatUsd } from './support-amounts'
-import { CardButton, SupportCardRoot } from './support-card-parts'
+import { CardButton, FundingGoalTag, SupportCardRoot } from './support-card-parts'
 import { SupportCheckout } from './support-checkout'
 import {
   ConfirmedSupport,
@@ -76,7 +74,8 @@ interface CheckoutRequest {
 /** What the support card is showing. Paying swaps the card's content, never the page. */
 export type SupportCardStep =
   | { type: 'pick' }
-  | ({ type: 'checkout' } & CheckoutRequest)
+  /** `paying` is whether Stripe is confirming the payment the user made in the checkout. */
+  | ({ type: 'checkout'; paying?: boolean } & CheckoutRequest)
   /**
    * `checkoutGoalId` is the goal the checkout was made toward, if any. The server may record the
    * payment without it, if the goal had ended by the time the payment went through.
@@ -162,37 +161,6 @@ const StatusIcon = styled(MaterialIcon)`
 
 const StatusText = styled.div`
   flex-grow: 1;
-`
-
-const GoalTagRoot = styled.div`
-  ${labelLarge};
-  height: 32px;
-  padding: 0 2px 0 12px;
-
-  display: flex;
-  align-items: center;
-  gap: 8px;
-
-  border: 1px solid rgb(from var(--theme-primary) r g b / 0.5);
-  border-radius: 8px;
-  background-color: rgb(from var(--theme-primary) r g b / 0.16);
-  color: var(--theme-on-surface);
-`
-
-const GoalTagIcon = styled(MaterialIcon)`
-  flex-shrink: 0;
-  color: var(--theme-on-surface-variant);
-`
-
-const GoalTagText = styled(EllipsizedText)`
-  flex: 1 1 auto;
-  min-width: 0;
-`
-
-const GoalTagRemoveButton = styled(IconButton)`
-  width: 28px;
-  min-height: 28px;
-  flex-shrink: 0;
 `
 
 const GoalEndedText = styled.div`
@@ -315,9 +283,12 @@ export function SupportCard({
   // Choosing a goal to support switches the card to a one-time payment, leaving a monthly
   // checkout (or a monthly one waiting to be retried) and making a one-time one toward the goal. A
   // goal that stops being `towardGoal` without the user removing it (it ended, or staff ended or
-  // deleted it) leaves a checkout as it is.
+  // deleted it) leaves a checkout as it is. A change waits while a checkout's payment is being
+  // confirmed: changing that checkout would start a new one, tearing down the form the payment is
+  // going through.
   const [prevTowardGoalId, setPrevTowardGoalId] = useState(towardGoal?.id)
-  if (towardGoal?.id !== prevTowardGoalId) {
+  const checkoutPaying = step.type === 'checkout' && !!step.paying
+  if (towardGoal?.id !== prevTowardGoalId && !checkoutPaying) {
     setPrevTowardGoalId(towardGoal?.id)
     if (towardGoal) {
       setPick(p => ({ ...p, kind: 'oneTime' }))
@@ -427,20 +398,19 @@ export function SupportCard({
     case 'checkout':
       content = (
         <SupportCheckout
+          // A Checkout Session is made for one kind, amount and goal, so changing any of them
+          // starts over with a new checkout, with none of the old one's form, actions or errors
+          key={`${step.kind}:${step.amountCents}:${step.towardGoal?.id ?? ''}`}
           kind={step.kind}
           amountCents={step.amountCents}
           fundingGoalId={step.towardGoal?.id}
-          goalTag={
-            step.towardGoal ? (
-              <FundingGoalTag
-                title={step.towardGoal.title}
-                onRemove={() => {
-                  setStep(s => (s.type === 'checkout' ? { ...s, towardGoal: undefined } : s))
-                  removeTowardGoal()
-                }}
-              />
-            ) : undefined
-          }
+          goalTitle={step.towardGoal?.title}
+          onRemoveGoal={() => {
+            setStep(s => (s.type === 'checkout' ? { ...s, towardGoal: undefined } : s))
+            removeTowardGoal()
+          }}
+          paying={!!step.paying}
+          onPayingChange={paying => setStep(s => (s.type === 'checkout' ? { ...s, paying } : s))}
           preview={preview}
           onBack={() => setStep({ type: 'pick' })}
           onConfirmed={() =>
@@ -655,29 +625,6 @@ function PickStep({
       />
       <FinePrint>{finePrint}</FinePrint>
     </>
-  )
-}
-
-/** The goal the card's payment goes toward, with a button to stop making it toward the goal. */
-function FundingGoalTag({ title, onRemove }: { title: string; onRemove: () => void }) {
-  const { t } = useTranslation()
-  const removeLabel = t('support.goalTag.remove', 'Remove goal')
-  return (
-    <GoalTagRoot data-testid='funding-goal-tag'>
-      <GoalTagIcon icon='flag' size={18} />
-      <GoalTagText
-        text={t('support.goalTag.toward', { defaultValue: 'Toward: {{title}}', title })}
-        position='bottom'
-      />
-      <Tooltip text={removeLabel} position='top' tabIndex={-1}>
-        <GoalTagRemoveButton
-          icon={<MaterialIcon icon='close' size={18} />}
-          ariaLabel={removeLabel}
-          testName='funding-goal-tag-remove'
-          onClick={onRemove}
-        />
-      </Tooltip>
-    </GoalTagRoot>
   )
 }
 

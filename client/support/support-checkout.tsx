@@ -1,6 +1,5 @@
 import type { StripeCheckoutLoadActionsSuccess } from '@stripe/stripe-js'
 import { loadStripe } from '@stripe/stripe-js/pure'
-import * as React from 'react'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
@@ -18,7 +17,7 @@ import { bodySmall, labelLarge, titleLarge, titleSmall } from '../styles/typogra
 import { createSupportCheckoutSession } from './action-creators'
 import { makeStripeAppearance } from './stripe-appearance'
 import { formatUsd } from './support-amounts'
-import { CardButton } from './support-card-parts'
+import { CardButton, FundingGoalTag } from './support-card-parts'
 
 const Root = styled.div`
   display: flex;
@@ -82,8 +81,20 @@ export interface SupportCheckoutProps {
   amountCents: number
   /** The funding goal a one-time payment is made toward, if any. */
   fundingGoalId?: string
-  /** The tag naming the goal the payment is made toward, shown under the header. */
-  goalTag?: React.ReactNode
+  /** The title of `fundingGoalId`, shown in a tag under the header. */
+  goalTitle?: string
+  /** Called when the user removes the goal the payment is made toward. */
+  onRemoveGoal: () => void
+  /**
+   * Whether Stripe is confirming the payment the user made. Going back and removing the goal are
+   * disabled meanwhile, since either would tear down the form the payment is going through.
+   */
+  paying: boolean
+  /**
+   * Called with `true` when Stripe starts confirming the payment, and with `false` when Stripe
+   * refuses it and the user can try again.
+   */
+  onPayingChange: (paying: boolean) => void
   /**
    * Shows a stand-in for Stripe's form instead of starting a checkout, for devonly pages that show
    * this step without a payment provider.
@@ -108,7 +119,10 @@ export function SupportCheckout({
   kind,
   amountCents,
   fundingGoalId,
-  goalTag,
+  goalTitle,
+  onRemoveGoal,
+  paying,
+  onPayingChange,
   preview,
   onBack,
   onConfirmed,
@@ -122,7 +136,6 @@ export function SupportCheckout({
   const mountRef = useRef<HTMLDivElement>(null)
   const [actions, setActions] = useState<StripeCheckoutLoadActionsSuccess>()
   const [elementReady, setElementReady] = useState(false)
-  const [confirming, setConfirming] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string>()
 
   const failCheckout = useEffectEvent((err: unknown) => {
@@ -216,18 +229,18 @@ export function SupportCheckout({
   }, [dispatch, preview, kind, amountCents, fundingGoalId])
 
   const onPay = () => {
-    if (!actions || confirming) {
+    if (!actions || paying) {
       return
     }
 
-    setConfirming(true)
+    onPayingChange(true)
     setErrorMessage(undefined)
     actions
       .confirm({ redirect: 'if_required' })
       .then(result => {
         if (result.type === 'error') {
           setErrorMessage(result.error.message)
-          setConfirming(false)
+          onPayingChange(false)
         } else {
           onConfirmed()
         }
@@ -248,7 +261,7 @@ export function SupportCheckout({
           <IconButton
             icon={<MaterialIcon icon='arrow_back' />}
             ariaLabel={backLabel}
-            disabled={confirming}
+            disabled={paying}
             onClick={onBack}
           />
         </Tooltip>
@@ -259,7 +272,9 @@ export function SupportCheckout({
         </HeaderTitle>
         <HeaderAmount>{amount}</HeaderAmount>
       </Header>
-      {goalTag}
+      {goalTitle !== undefined ? (
+        <FundingGoalTag title={goalTitle} disabled={paying} onRemove={onRemoveGoal} />
+      ) : null}
       {preview ? (
         <PlaceholderElement>Stripe Payment Element</PlaceholderElement>
       ) : (
@@ -282,7 +297,7 @@ export function SupportCheckout({
                 amount,
               })
         }
-        disabled={!preview && (!actions || confirming)}
+        disabled={paying || (!preview && !actions)}
         onClick={onPay}
       />
     </Root>
