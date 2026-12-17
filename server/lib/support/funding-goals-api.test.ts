@@ -239,13 +239,13 @@ describe('GET /support/funding-goals', () => {
     ])
     asMockedFunction(findActiveMonthlyGoalSubscriptions).mockResolvedValue([
       {
-        amountCents: 1500,
+        latestPaymentNetCents: 1500,
         stripeStatus: 'active',
         currentPeriodEnd: new Date(NOW + DAY_MS),
         latestPaymentStatus: 'paid',
       },
       {
-        amountCents: 2000,
+        latestPaymentNetCents: 2000,
         stripeStatus: 'active',
         currentPeriodEnd: new Date(NOW + DAY_MS),
         latestPaymentStatus: 'paid',

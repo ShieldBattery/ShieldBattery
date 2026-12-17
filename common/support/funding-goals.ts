@@ -3,8 +3,9 @@
  * - `dated`: raises money over a stretch of time from one-time payments made toward it. Only
  *   one-time payments made while the goal runs (and started from it) count toward it.
  * - `monthly`: a standing goal for monthly support, e.g. "$50 a month". It counts the monthly
- *   subscriptions that currently pay, so its total goes down as well as up. Its target is an amount
- *   per month, and payments are never made toward it.
+ *   subscriptions that currently pay, each for what its latest payment was worth after refunds, so
+ *   its total goes down as well as up. Its target is an amount per month, and payments are never
+ *   made toward it.
  */
 export type FundingGoalKind = 'dated' | 'monthly'
 
@@ -43,8 +44,10 @@ export interface FundingGoalJson {
    * How much has been raised, in cents:
    * - `dated`: the one-time payments made toward the goal, minus what was refunded of them. Fully
    *   refunded and disputed payments don't count.
-   * - `monthly`: what the monthly subscriptions that currently pay add up to each month. This is
-   *   the current total whatever state the goal is in; no history is kept for ended goals.
+   * - `monthly`: what the latest payments (minus refunds) of the monthly subscriptions that
+   *   currently pay add up to. A change to a subscription's amount doesn't move it until that
+   *   amount is paid. This is the current total whatever state the goal is in; no history is kept
+   *   for ended goals.
    */
   raisedCents: number
   /**

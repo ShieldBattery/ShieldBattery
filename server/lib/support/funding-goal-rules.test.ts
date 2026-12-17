@@ -73,7 +73,7 @@ describe('computeMonthlyGoalTotals', () => {
     overrides: Partial<MonthlyGoalSubscriptionInput> = {},
   ): MonthlyGoalSubscriptionInput {
     return {
-      amountCents: 500,
+      latestPaymentNetCents: 500,
       stripeStatus: 'active',
       currentPeriodEnd: at(DAY_MS),
       latestPaymentStatus: 'paid',
@@ -84,11 +84,20 @@ describe('computeMonthlyGoalTotals', () => {
   test('adds up the subscriptions that count as paid monthly support', () => {
     expect(
       computeMonthlyGoalTotals([
-        subscription({ amountCents: 500 }),
-        subscription({ amountCents: 1500, latestPaymentStatus: 'partiallyRefunded' }),
-        subscription({ amountCents: 1000 }),
+        subscription({ latestPaymentNetCents: 500 }),
+        subscription({ latestPaymentNetCents: 1500, latestPaymentStatus: 'partiallyRefunded' }),
+        subscription({ latestPaymentNetCents: 1000 }),
       ]),
     ).toEqual({ raisedCents: 3000, contributions: 3 })
+  })
+
+  test('counts what the latest payment was worth after refunds', () => {
+    expect(
+      computeMonthlyGoalTotals([
+        subscription({ latestPaymentNetCents: 400, latestPaymentStatus: 'partiallyRefunded' }),
+        subscription({ latestPaymentNetCents: 700 }),
+      ]),
+    ).toEqual({ raisedCents: 1100, contributions: 2 })
   })
 
   test.each<[string, Partial<MonthlyGoalSubscriptionInput>]>([

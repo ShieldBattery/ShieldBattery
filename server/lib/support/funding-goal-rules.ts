@@ -55,6 +55,8 @@ export function computeDatedGoalTotals(
 /**
  * Adds up the subscriptions that count toward the monthly goal: those that currently count as paid
  * monthly support, by the same rule as the Supporter badge (see `subscriptionCountsAsSupport`).
+ * Each counts for what its latest payment was worth after refunds, not for its current price, so
+ * the total only moves with money that was actually paid or refunded.
  */
 export function computeMonthlyGoalTotals(
   subscriptions: ReadonlyArray<MonthlyGoalSubscriptionInput>,
@@ -63,7 +65,7 @@ export function computeMonthlyGoalTotals(
   let contributions = 0
   for (const subscription of subscriptions) {
     if (subscriptionCountsAsSupport(subscription)) {
-      raisedCents += subscription.amountCents
+      raisedCents += subscription.latestPaymentNetCents ?? 0
       contributions += 1
     }
   }

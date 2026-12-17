@@ -638,7 +638,11 @@ export async function findFundingGoalPaymentGroups(
 
 /** A subscription, as far as whether and how much it adds to the monthly funding goal. */
 export interface MonthlyGoalSubscriptionInput extends SupporterSubscriptionInput {
-  amountCents: number
+  /**
+   * What the subscription's latest payment was worth after refunds, in cents. Unset if it has no
+   * payment.
+   */
+  latestPaymentNetCents?: number
 }
 
 type DbMonthlyGoalSubscriptionInput = Dbify<MonthlyGoalSubscriptionInput>
@@ -647,16 +651,18 @@ function convertMonthlyGoalInputFromDb(
   row: DbMonthlyGoalSubscriptionInput,
 ): MonthlyGoalSubscriptionInput {
   return {
-    amountCents: row.amount_cents,
     stripeStatus: row.stripe_status,
     currentPeriodEnd: row.current_period_end ?? undefined,
     latestPaymentStatus: row.latest_payment_status ?? undefined,
+    latestPaymentNetCents:
+      row.latest_payment_net_cents !== null ? Number(row.latest_payment_net_cents) : undefined,
   }
 }
 
 /**
  * Returns every subscription that may count toward the monthly funding goal: those Stripe has as
- * `active`, since no other subscription counts.
+ * `active`, since no other subscription counts. Each carries what its latest payment was worth, not
+ * the subscription's current price, since the price can change without anything being paid.
  */
 export async function findActiveMonthlyGoalSubscriptions(
   withClient?: DbClient,
@@ -664,11 +670,12 @@ export async function findActiveMonthlyGoalSubscriptions(
   const { client, done } = await db(withClient)
   try {
     const result = await client.query<DbMonthlyGoalSubscriptionInput>(sql`
-      SELECT s.amount_cents, s.stripe_status, s.current_period_end,
-        latest.status AS latest_payment_status
+      SELECT s.stripe_status, s.current_period_end,
+        latest.status AS latest_payment_status,
+        latest.net_cents AS latest_payment_net_cents
       FROM support_subscriptions s
       LEFT JOIN LATERAL (
-        SELECT p.status
+        SELECT p.status, p.amount_cents - p.refunded_cents AS net_cents
         FROM support_payments p
         WHERE p.user_id = s.user_id
           AND p.stripe_subscription_id = s.stripe_subscription_id

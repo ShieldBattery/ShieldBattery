@@ -506,7 +506,8 @@ export async function syncSubscription(
 /**
  * Notes in `effects` whether a refund or dispute of `payment` may change what a funding goal has
  * raised: it was made toward a dated goal, or it was a month of a subscription, whose latest
- * payment no longer counting stops it counting toward the monthly goal.
+ * payment no longer counting stops it counting toward the monthly goal and a partial refund of it
+ * lowers what it adds.
  */
 function noteFundingGoalPaymentChange(payment: UpdatedSupportPayment, effects: EventEffects) {
   if (payment.fundingGoalId !== undefined || payment.stripeSubscriptionId !== undefined) {
