@@ -738,6 +738,14 @@ impl<'e> Analysis<'e> {
         self.0.next_game_step_tick()
     }
 
+    /// The trigger step, `(elapsed_ms: u32)`: cdecl on 32-bit. The game logic step calls it once
+    /// per simulated frame with the frame delay of the current game speed. `elapsed_ms` is only
+    /// what each player's trigger wait counts down by; the trigger execution countdown and the
+    /// trigger passes it runs don't depend on it.
+    pub fn step_triggers(&mut self) -> Option<VirtualAddress> {
+        self.0.step_triggers()
+    }
+
     /// `Mem16` countdown the trigger step decrements once per game frame; every player's triggers
     /// run on the frame it is read as zero, after which it is reset to 30. Native code writes 1
     /// into it to force a trigger pass on the following frame (a player leaving does this).

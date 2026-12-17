@@ -313,6 +313,7 @@ impl BwScr {
             .ok_or("create_game_multiplayer")?;
         let spawn_dialog = analysis.spawn_dialog().ok_or("spawn_dialog")?;
         let step_game_logic = analysis.step_game_logic().ok_or("step_game_logic")?;
+        let step_triggers = analysis.step_triggers().ok_or("step_triggers")?;
         let step_game_loop = analysis.step_game_loop();
         let anti_troll = analysis.anti_troll();
         let first_dialog = analysis.first_dialog();
@@ -917,6 +918,7 @@ impl BwScr {
             create_game_multiplayer,
             spawn_dialog,
             step_game_logic,
+            step_triggers,
             step_game_loop,
             print_text_addr,
             net_player_count_addr,

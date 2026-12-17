@@ -997,6 +997,12 @@ impl BwScr {
                 },
                 address,
             );
+            let address = self.step_triggers.0 as usize - base;
+            exe.hook_closure_address(
+                StepTriggers,
+                move |frame_delay_ms, orig| orig(self.trigger_step_elapsed_ms(frame_delay_ms)),
+                address,
+            );
             if let Some(step_game_loop) = self.step_game_loop {
                 let address = step_game_loop.0 as usize - base;
                 exe.hook_closure_address(

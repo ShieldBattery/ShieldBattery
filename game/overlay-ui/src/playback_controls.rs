@@ -171,6 +171,9 @@ const MARKER_CARD_DOT: f32 = 8.0;
 /// Milliseconds one frame takes at each of the classic game speeds, which is what turns a frame
 /// count into game time. Constant: this is the recorded speed the replay's frames were simulated
 /// at, not the rate it is being played back at.
+///
+/// These are the game's own values, and a replay's trigger waits count down by them, so they are
+/// part of how a replay simulates and not only how its clock reads.
 pub const FRAME_DELAY_MS: [u32; 7] = [167, 111, 83, 67, 56, 48, 42];
 
 /// The ladder position at which the frame delay is divided by the playback multiplier.

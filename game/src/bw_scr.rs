@@ -416,6 +416,7 @@ pub struct BwScr {
     create_game_multiplayer: VirtualAddress,
     spawn_dialog: VirtualAddress,
     step_game_logic: VirtualAddress,
+    step_triggers: VirtualAddress,
     /// One iteration of the in-game loop: message pump, logic step when due, draw and present.
     /// Frame pacing waits at its start; without it the game runs unpaced.
     step_game_loop: Option<VirtualAddress>,
@@ -6691,6 +6692,8 @@ mod hooks {
         ) -> u32;
         !0 => SpawnDialog(*mut bw::Dialog, usize, usize) -> usize;
         !0 => StepGameLogic(usize) -> usize;
+        // Takes the milliseconds the frame counts for, which the trigger waits count down by.
+        !0 => StepTriggers(u32);
         !0 => StepNetwork() -> usize;
         // Netcode v2 turn hooks. All cdecl. OUT/IN/PIPE; each falls through to `orig` when there's no
         // live rally-point2 session (see the hook bodies).
@@ -6985,6 +6988,8 @@ unsafe fn step_game_logic_hook(
             bw.restore_replay_visions();
             bw.seek_to_replay_start_frame();
             bw.restore_replay_playback();
+            #[cfg(debug_assertions)]
+            bw.apply_replay_speed_from_env();
         } else {
             bw.record_replay_notice();
         }
