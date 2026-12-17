@@ -3814,8 +3814,7 @@
       "viewerCount_one": "{{count}} зритель",
       "viewerCount_few": "{{count}} зрителя",
       "viewerCount_many": "{{count}} зрителей",
-      "viewerCount_other": "{{count}} зрителя",
-      "watch": "Смотреть стрим"
+      "viewerCount_other": "{{count}} зрителя"
     },
     "liveStreams": {
       "empty": "Сейчас никто не стримит StarCraft.",
@@ -3842,9 +3841,6 @@
     "matchHistory": {
       "noMatchingGames": "Нет подходящих игр.",
       "retrievingError": "Не удалось получить историю матчей."
-    },
-    "miniMatchHistory": {
-      "viewFullHistory": "Посмотреть полную историю матчей"
     },
     "seasons": {
       "noMatchingGames": "Пользователь {{user}} не играл в прошлых сезонах.",
@@ -4014,11 +4010,13 @@
         "removeAvatarBody": "Аватар пользователя {{user}} будет удалён навсегда. Это действие нельзя отменить.",
         "removeAvatarTitle": "Удалить аватар?"
       },
+      "allSeasons": "Все сезоны",
       "commendCount_one": "{{count}} похвала",
       "commendCount_few": "{{count}} похвалы",
       "commendCount_many": "{{count}} похвал",
       "commendCount_other": "{{count}} похвалы",
       "copyLink": "Скопировать ссылку на профиль",
+      "fullStats": "Вся статистика",
       "hero": {
         "games": "Игры",
         "joined": "В сообществе с {{date}}",
@@ -4027,8 +4025,20 @@
         "winRate": "Процент побед"
       },
       "latestGames": "Последние игры",
+      "live": {
+        "twitchHeading": "В эфире на Twitch"
+      },
       "moreActions": "Больше действий",
+      "moreStats": "Больше статистики",
+      "pastSeasons": "Прошлые сезоны",
+      "pastSeasonsLoadError": "Не удалось загрузить прошлые сезоны.",
       "points": "Очки",
+      "raceGames_one": "{{formattedCount}} игра",
+      "raceGames_few": "{{formattedCount}} игры",
+      "raceGames_many": "{{formattedCount}} игр",
+      "raceGames_other": "{{formattedCount}} игры",
+      "races": "Расы",
+      "raceShareBelowOne": "<{{percent}}",
       "rank": "Ранг",
       "ranks": {
         "allLadders": "Все ладдеры",
@@ -4064,6 +4074,8 @@
         "stats": "Статистика"
       },
       "totalGames": "Всего игр",
+      "viewAll": "Показать все",
+      "viewAllGames": "Все игры",
       "viewAllRanks": "Показать все ранги ({{total}})"
     },
     "profileOverlay": {

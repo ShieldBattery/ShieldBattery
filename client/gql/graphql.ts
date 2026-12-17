@@ -1297,7 +1297,6 @@ export type UserProfileHeaderQuery = {
       id: string
       twitchLogin: string
       title: string
-      gameName: string
       viewerCount: number
       startedAt: string
       thumbnailUrl: string
@@ -6854,7 +6853,6 @@ export const UserProfileHeaderDocument = {
                       { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                       { kind: 'Field', name: { kind: 'Name', value: 'twitchLogin' } },
                       { kind: 'Field', name: { kind: 'Name', value: 'title' } },
-                      { kind: 'Field', name: { kind: 'Name', value: 'gameName' } },
                       { kind: 'Field', name: { kind: 'Name', value: 'viewerCount' } },
                       { kind: 'Field', name: { kind: 'Name', value: 'startedAt' } },
                       { kind: 'Field', name: { kind: 'Name', value: 'thumbnailUrl' } },
