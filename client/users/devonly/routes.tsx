@@ -1,5 +1,6 @@
 import { Link, Route, Switch } from 'wouter'
 import { BanFormTest } from './ban-form-test'
+import { ProfilePartsTest } from './profile-parts-test'
 import { PunishmentContextTest } from './punishment-context-test'
 import { StaffActionsTest } from './staff-actions-test'
 import { StatsPageTest } from './stats-page-test'
@@ -8,6 +9,7 @@ import { UsernameFieldTest } from './username-field-test'
 export function DevUsers() {
   return (
     <Switch>
+      <Route path='/dev/users/profile-parts' component={ProfilePartsTest} />
       <Route path='/dev/users/stats' component={StatsPageTest} />
       <Route path='/dev/users/ban-form' component={BanFormTest} />
       <Route path='/dev/users/punishment-context' component={PunishmentContextTest} />
@@ -15,6 +17,9 @@ export function DevUsers() {
       <Route path='/dev/users/username-field' component={UsernameFieldTest} />
       <Route>
         <ul>
+          <li>
+            <Link href='/dev/users/profile-parts'>Profile parts</Link>
+          </li>
           <li>
             <Link href='/dev/users/stats'>Stats page</Link>
           </li>
