@@ -52,11 +52,40 @@ export function FittedName({
 }: FittedNameProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const textRef = useRef<HTMLSpanElement>(null)
+  useFittedFontSize(rootRef, textRef, name, maxFontSize, minFontSize)
 
+  return (
+    <Root ref={rootRef} as={as} className={className}>
+      <Text
+        ref={textRef}
+        style={{
+          fontSize: maxFontSize,
+          marginLeft: getOpticalMarginLeft(name, alignToFontSize),
+        }}>
+        {name}
+      </Text>
+    </Root>
+  )
+}
+
+/**
+ * Sets the font size of `textRef`'s element to the largest whole size in
+ * `[minFontSize, maxFontSize]` at which it fits the width of `rootRef`'s element, and keeps it
+ * fitted as the container resizes and web fonts load. The text element must be laid out at its own
+ * width (e.g. `inline-block` with `white-space: nowrap`), and the container's width must not depend
+ * on the text's width. `text` is the content being fitted, which refits it when it changes.
+ */
+export function useFittedFontSize(
+  rootRef: React.RefObject<HTMLElement | null>,
+  textRef: React.RefObject<HTMLElement | null>,
+  text: string,
+  maxFontSize: number,
+  minFontSize: number,
+) {
   useLayoutEffect(() => {
     const root = rootRef.current
-    const text = textRef.current
-    if (!root || !text) {
+    const textElem = textRef.current
+    if (!root || !textElem) {
       return () => {}
     }
 
@@ -67,14 +96,14 @@ export function FittedName({
       }
       const size = fitFontSize(
         fontSize => {
-          text.style.fontSize = `${fontSize}px`
-          return text.getBoundingClientRect().width
+          textElem.style.fontSize = `${fontSize}px`
+          return textElem.getBoundingClientRect().width
         },
         available,
         maxFontSize,
         minFontSize,
       )
-      text.style.fontSize = `${size}px`
+      textElem.style.fontSize = `${size}px`
     }
 
     fit()
@@ -97,18 +126,5 @@ export function FittedName({
       stopObservingResize()
       fonts.removeEventListener('loadingdone', fit)
     }
-  }, [name, maxFontSize, minFontSize])
-
-  return (
-    <Root ref={rootRef} as={as} className={className}>
-      <Text
-        ref={textRef}
-        style={{
-          fontSize: maxFontSize,
-          marginLeft: getOpticalMarginLeft(name, alignToFontSize),
-        }}>
-        {name}
-      </Text>
-    </Root>
-  )
+  }, [rootRef, textRef, text, maxFontSize, minFontSize])
 }

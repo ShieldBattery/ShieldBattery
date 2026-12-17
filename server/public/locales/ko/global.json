@@ -3823,10 +3823,15 @@
       "moreActions": "추가 작업",
       "points": "점수",
       "rank": "순위",
+      "ranks": {
+        "allLadders": "모든 래더",
+        "noRankedGames": "{{season}}에는 래더 게임이 없습니다",
+        "pastSeasons": "지난 시즌",
+        "points_other": "점",
+        "rating": "레이팅 {{rating}}"
+      },
       "rating": "레이팅",
       "record": "전적",
-      "showAllRanks": "전체 순위 {{total}}개 보기",
-      "showFewerRanks": "간략히 보기",
       "stats": {
         "allTime": "전체 시즌",
         "downsampled_other": "차트가 잘 보이도록 게임 {{count}}개를 간추려 표시합니다.",

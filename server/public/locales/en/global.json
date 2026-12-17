@@ -3892,10 +3892,16 @@
       "moreActions": "More actions",
       "points": "Points",
       "rank": "Rank",
+      "ranks": {
+        "allLadders": "All ladders",
+        "noRankedGames": "No ranked games in {{season}}",
+        "pastSeasons": "Past seasons",
+        "points_one": "point",
+        "points_other": "points",
+        "rating": "{{rating}} rating"
+      },
       "rating": "Rating",
       "record": "Record",
-      "showAllRanks": "Show all {{total}} ranks",
-      "showFewerRanks": "Show fewer",
       "stats": {
         "allTime": "All time",
         "downsampled_one": "Showing a reduced view of {{count}} games to keep the chart readable.",

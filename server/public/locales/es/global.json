@@ -3961,10 +3961,17 @@
       "moreActions": "Más acciones",
       "points": "Puntos",
       "rank": "Rango",
+      "ranks": {
+        "allLadders": "Todos los modos",
+        "noRankedGames": "Sin partidas clasificatorias en {{season}}",
+        "pastSeasons": "Temporadas anteriores",
+        "points_one": "punto",
+        "points_many": "de puntos",
+        "points_other": "puntos",
+        "rating": "MMR {{rating}}"
+      },
       "rating": "Clasificación",
       "record": "Victorias/derrotas",
-      "showAllRanks": "Mostrar los {{total}} rangos",
-      "showFewerRanks": "Mostrar menos",
       "stats": {
         "allTime": "Todas las temporadas",
         "downsampled_one": "Mostrando una vista reducida de {{count}} partida para que la gráfica sea legible.",
