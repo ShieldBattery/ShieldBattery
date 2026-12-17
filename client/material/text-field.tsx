@@ -188,10 +188,11 @@ const LeadingContentSlot = styled.span<{
       return props.$dense ? '11px' : '19px'
     }
 
-    // Single-line fields render their content in a fixed 24px line box that starts after the
-    // input's own top padding; center the slot within it.
-    const paddingTop = props.$floatingLabel ? 17 : 12
-    return `${paddingTop + (24 - 20) / 2}px`
+    // A single-line input fills the field's height and centers its 20px line between its own
+    // paddings; line the slot up with that line.
+    const fieldHeight = props.$dense ? 40 : 56
+    const [paddingTop, paddingBottom] = props.$floatingLabel ? [17, 4] : [12, 12]
+    return `${paddingTop + (fieldHeight - paddingTop - paddingBottom - 20) / 2}px`
   }};
   height: 20px;
 

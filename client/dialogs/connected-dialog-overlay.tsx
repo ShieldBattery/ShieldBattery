@@ -28,6 +28,24 @@ const LaunchingGameDialog = React.lazy(async () => ({
 const EmailVerificationDialog = React.lazy(async () => ({
   default: (await import('../auth/email-verification-dialog')).EmailVerificationDialog,
 }))
+const ChangeSupportAmountDialog = React.lazy(async () => ({
+  default: (await import('../support/support-dialogs')).ChangeSupportAmountDialog,
+}))
+const UpdateSupportCardDialog = React.lazy(async () => ({
+  default: (await import('../support/support-dialogs')).UpdateSupportCardDialog,
+}))
+const CancelSupportDialog = React.lazy(async () => ({
+  default: (await import('../support/support-dialogs')).CancelSupportDialog,
+}))
+const FundingGoalDialog = React.lazy(async () => ({
+  default: (await import('../admin/funding-goal-dialogs')).FundingGoalDialog,
+}))
+const EndFundingGoalDialog = React.lazy(async () => ({
+  default: (await import('../admin/funding-goal-dialogs')).EndFundingGoalDialog,
+}))
+const DeleteFundingGoalDialog = React.lazy(async () => ({
+  default: (await import('../admin/funding-goal-dialogs')).DeleteFundingGoalDialog,
+}))
 const AdminCloseChannelDialog = React.lazy(async () => ({
   default: (await import('../chat/admin/admin-channel-dialogs')).AdminCloseChannelDialog,
 }))
@@ -289,6 +307,12 @@ function getDialog(dialogType: DialogType): {
       return { component: ExternalLinkDialog }
     case DialogType.FailedToAcceptMatch:
       return { component: FailedToAcceptMatchDialog }
+    case DialogType.FundingGoalDelete:
+      return { component: DeleteFundingGoalDialog }
+    case DialogType.FundingGoalEdit:
+      return { component: FundingGoalDialog }
+    case DialogType.FundingGoalEnd:
+      return { component: EndFundingGoalDialog }
     case DialogType.FindMatchSettings:
       return { component: FindMatchSettingsDialog }
     case DialogType.BattleNetSettingsCopy:
@@ -353,6 +377,12 @@ function getDialog(dialogType: DialogType): {
       return { component: RulesDialog }
     case DialogType.Simple:
       return { component: SimpleDialog }
+    case DialogType.SupportCancel:
+      return { component: CancelSupportDialog }
+    case DialogType.SupportChangeAmount:
+      return { component: ChangeSupportAmountDialog }
+    case DialogType.SupportUpdateCard:
+      return { component: UpdateSupportCardDialog }
     case DialogType.ShieldBatteryHealth:
       return { component: ShieldBatteryHealthDialog }
     case DialogType.StaffNoteDeleteConfirmation:

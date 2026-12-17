@@ -8,6 +8,74 @@
     }
   },
   "admin": {
+    "fundingGoals": {
+      "delete": {
+        "body": "The goal hasn’t started, so nobody has seen it yet. This can’t be undone.",
+        "startedBody": "The goal is removed from the Support page right away. This can’t be undone.",
+        "title": "Delete “{{title}}”?"
+      },
+      "end": {
+        "datedBody_one": "The goal stops now and nothing is refunded. The Support page shows its final total for {{count}} days.",
+        "datedBody_other": "The goal stops now and nothing is refunded. The Support page shows its final total for {{count}} days.",
+        "done": "Goal ended",
+        "monthlyBody": "The goal stops now and leaves the Support page. Nothing is refunded, and monthly support keeps renewing.",
+        "title": "End “{{title}}”?"
+      },
+      "error": {
+        "alreadyStarted": "This goal has started, so its start time can’t change.",
+        "ended": "This goal has ended and can’t be changed.",
+        "generic": "Something went wrong. Try again.",
+        "hasPayments": "Payments were made toward this goal, so it can’t be deleted.",
+        "invalidEndTime": "The end has to be in the future and after the start.",
+        "notFound": "This goal no longer exists.",
+        "overlap": "Another goal of this kind runs during that time. End it first, or pick other times."
+      },
+      "form": {
+        "description": "Description",
+        "editTitle": "Edit goal",
+        "endInvalid": "Choose an end in the future, after the start",
+        "ends": "Ends (optional)",
+        "kind": "Kind",
+        "kindDated": "Dated: raised from one-time payments while it runs",
+        "kindMonthly": "Monthly: what monthly support adds up to each month",
+        "newTitle": "New goal",
+        "schedule": "Schedule goal",
+        "start": "Start goal",
+        "startLocked": "Can’t change after the goal starts.",
+        "startRequired": "Choose a start",
+        "starts": "Starts",
+        "targetDated": "Target (optional)",
+        "targetDatedHelper": "Leave empty to show only the amount raised.",
+        "targetInvalid": "Enter an amount in dollars",
+        "targetMonthly": "Target per month",
+        "targetMonthlyHelper": "Counts the monthly support that is paid up right now.",
+        "targetRequired": "Enter an amount per month",
+        "title": "Title",
+        "titleRequired": "Enter a title"
+      },
+      "list": {
+        "actions": "Goal actions",
+        "empty": "No funding goals yet.",
+        "end": "End goal",
+        "from": "From {{date}}",
+        "goal": "Goal",
+        "raised": "Raised",
+        "raisedOf": "{{raised}} of {{target}}",
+        "raisedOfMonthly": "{{raised}} of {{target}} a month",
+        "runs": "Runs",
+        "since": "Since {{date}}",
+        "status": "Status"
+      },
+      "loadError": "The funding goals couldn’t be loaded. Try again.",
+      "new": "New goal",
+      "note": "One dated goal and the monthly goal can run at the same time. Payments, refunds and disputes are handled in the Stripe dashboard.",
+      "status": {
+        "ended": "Ended",
+        "running": "Running",
+        "scheduled": "Scheduled"
+      },
+      "title": "Funding goals"
+    },
     "news": {
       "action": {
         "delete": "Delete",
@@ -1613,6 +1681,7 @@
   },
   "home": {
     "latestNewsTitle": "Latest news",
+    "supportButton": "Support",
     "supportTitle": "Support the project"
   },
   "ladder": {
@@ -1676,6 +1745,7 @@
       "licenses": "Licenses",
       "privacyPolicy": "Privacy Policy",
       "rules": "Rules",
+      "support": "Support",
       "termsOfService": "Terms of Service"
     },
     "faq": {
@@ -3485,6 +3555,8 @@
           "scheduledTitle": "Account deletion scheduled",
           "summary_one": "Deleting your account removes your email, password, and profile details. You have {{count}} day after requesting it to change your mind.",
           "summary_other": "Deleting your account removes your email, password, and profile details. You have {{count}} days after requesting it to change your mind.",
+          "supportEndsNow": "Your monthly support will end right away, and the payment that didn't go through won't be tried again.",
+          "supportStopsRenewing": "Your monthly support will stop renewing right away. If you keep your account, you can turn it back on from the Support page.",
           "understandsAccountLimit": "Deleting this account will not let you create an extra one. It still counts toward your account limit.",
           "understandsGamesRemain": "Games you played stay visible to other players under an anonymous name, and replays of those games are not changed.",
           "understandsPermanent_one": "After {{count}} day this can't be undone. You won't be able to recover this account, its name, or its stats.",
@@ -3666,6 +3738,170 @@
       "noProblems": "Your local installation is now free of problems.",
       "starcraftVersionContents": "Your StarCraft installation is out of date. ShieldBattery supports installations of the latest Remastered version from Battle.net. Please install the <2><0>latest version</0></2> and restart ShieldBattery.",
       "title": "Installation problems detected"
+    }
+  },
+  "support": {
+    "cancel": {
+      "confirm": "Cancel support",
+      "error": "Your monthly support couldn't be canceled. Try again.",
+      "keep": "Keep supporting",
+      "text": "You won't be charged again.",
+      "textPastDue": "Your monthly support ends now, and the payment that didn't go through won't be tried again.",
+      "textWithDate": "You won't be charged again. Your support keeps running until {{date}}, the end of the month you've already paid for.",
+      "title": "Cancel monthly support?"
+    },
+    "changeAmount": {
+      "current": "You pay {{amount}} a month now.",
+      "error": "The amount couldn't be changed. Try again.",
+      "fromDate": "You pay {{amount}} a month from {{date}}.",
+      "fromNextPayment": "You pay {{amount}} a month from your next payment.",
+      "title": "Change monthly amount"
+    },
+    "checkout": {
+      "monthlyTitle": "Monthly support",
+      "oneTimeTitle": "One-time support",
+      "pay": "Pay {{amount}}",
+      "startMonthly": "Start monthly support"
+    },
+    "confirming": {
+      "text": "This should only take a few seconds.",
+      "title": "Processing your payment…"
+    },
+    "goal": {
+      "contributions_one": "<number>{{count}}</number> contribution",
+      "contributions_other": "<number>{{count}}</number> contributions",
+      "datedKicker": "Funding goal",
+      "daysLeft_one": "<number>{{count}}</number> day left",
+      "daysLeft_other": "<number>{{count}}</number> days left",
+      "ended": "Ended",
+      "endedOn": "Ended {{date}}",
+      "fromYou": "+{{amount}} from you",
+      "hoursLeft_one": "<number>{{count}}</number> hour left",
+      "hoursLeft_other": "<number>{{count}}</number> hours left",
+      "monthlyKicker": "Monthly goal",
+      "monthlySupporters_one": "<number>{{count}}</number> monthly supporter",
+      "monthlySupporters_other": "<number>{{count}}</number> monthly supporters",
+      "ofMonthlyTarget": "of {{target}} a month",
+      "ofTarget": "of {{target}}",
+      "raised": "raised",
+      "reached": "Reached",
+      "supportThisGoal": "Support this goal"
+    },
+    "goalTag": {
+      "remove": "Remove goal",
+      "toward": "Toward: {{title}}"
+    },
+    "map": {
+      "regionCount_one": "{{count}} server region",
+      "regionCount_other": "{{count}} server regions"
+    },
+    "otherWays": {
+      "title": "Other ways to support"
+    },
+    "page": {
+      "intro": "ShieldBattery is built by a team of volunteers who want Brood War to be played for years to come. Your support pays for our servers and helps us keep making ShieldBattery better.",
+      "noPerksText": "Supporting us doesn't unlock any features. It just helps keep the lights on.",
+      "noPerksTitle": "ShieldBattery stays free for everyone",
+      "title": "Support ShieldBattery"
+    },
+    "payments": {
+      "amountColumn": "Amount",
+      "dateColumn": "Date",
+      "monthly": "Monthly support",
+      "oneTime": "One-time support",
+      "receipt": "Receipt",
+      "status": {
+        "disputed": "Disputed",
+        "paid": "Paid",
+        "partiallyRefunded": "Partially refunded",
+        "refunded": "Refunded"
+      },
+      "statusColumn": "Status",
+      "supportColumn": "Support",
+      "title": "Your payments"
+    },
+    "pick": {
+      "accountsInApp": "Accounts are created in the ShieldBattery app.",
+      "alreadyMonthly": "You're already supporting monthly.",
+      "continue": "Continue",
+      "continueWithAmount": "Continue with {{amount}}",
+      "finePrintMonthly": "You'll be charged every month until you cancel. You can cancel here at any time.",
+      "finePrintOneTime": "You'll only be charged once.",
+      "goalEnded": "That goal has ended. You can still support ShieldBattery without it.",
+      "logInToContinue": "Log in to continue",
+      "monthly": "Monthly",
+      "oneTime": "One-time",
+      "otherAmount": "Other amount",
+      "otherAmountError": "Enter an amount between {{min}} and {{max}}",
+      "otherAmountHelper": "Between {{min}} and {{max}}",
+      "otherAmountHelperMonthly": "Between {{min}} and {{max}} a month",
+      "presetPerMonth": "a month",
+      "sumMonthly": "Each month",
+      "sumOneTime": "Total"
+    },
+    "renewalFailedNotification": {
+      "retryLabel": "We'll try again on:",
+      "text": "Your {{amount}} monthly support payment didn't go through. Update your card to keep supporting ShieldBattery.",
+      "updateCard": "Update card"
+    },
+    "subscription": {
+      "amount": "Amount",
+      "amountPerMonth": "{{amount}} a month",
+      "badgeUntil": "Your Supporter badge stays until {{date}}.",
+      "cancel": "Cancel monthly support",
+      "card": "Card",
+      "cardEnding": "{{brand}} ending in {{last4}}",
+      "cardExpired": "Expired",
+      "changeAmount": "Change amount",
+      "ending": "Your monthly support won't renew.",
+      "endingOn": "Your monthly support ends on {{date}}. It won't renew.",
+      "endingOnWithBadge": "Your monthly support ends on {{date}}. It won't renew, and your Supporter badge stays until then.",
+      "months_one": "{{count}} month",
+      "months_other": "{{count}} months",
+      "moreActions": "More actions",
+      "nextPayment": "Next payment",
+      "nextTry": "Next try",
+      "paymentFailed": "Your last payment didn't go through. Update your card to keep supporting.",
+      "paymentFailedRetry": "Your last payment didn't go through. We'll try again on {{date}}, or you can update your card now.",
+      "resume": "Keep monthly support",
+      "resumeError": "Your monthly support couldn't be resumed.",
+      "since": "since {{date}}",
+      "title": "Monthly support",
+      "updateCard": "Update card"
+    },
+    "supporterBadge": {
+      "until": "Your Supporter badge shows on your profile until {{date}}."
+    },
+    "thanks": {
+      "goalEnded": "This funding goal ended before your payment went through, so it counts as general support.",
+      "monthly": "You're now supporting ShieldBattery with {{amount}} a month. Your next payment is on {{date}}.",
+      "oneTime": "Your {{amount}} payment went through.",
+      "receipt": "A receipt is on its way to your email.",
+      "title": "Thanks for your support, {{name}}!",
+      "viewProfile": "View profile"
+    },
+    "unavailable": {
+      "text": "Support isn't available right now.",
+      "tryAgain": "Try again"
+    },
+    "updateCard": {
+      "loadError": "The card form couldn't be loaded. Try again later.",
+      "retryFailed": "Your card was saved, but the payment we tried again with it didn't go through.",
+      "save": "Save card",
+      "saveError": "Your card couldn't be saved. Try again.",
+      "text": "Your monthly support is paid with this card from now on. If a payment failed, we try it again with this card right away.",
+      "title": "Update card"
+    },
+    "uses": {
+      "contentText": "We want to work with artists on sounds, images and video for ShieldBattery.",
+      "contentTitle": "Content",
+      "developmentText": "Part of it goes to our full-time developer, so they can keep working on ShieldBattery.",
+      "developmentTitle": "Development",
+      "eventsText": "Anything left over goes toward tournaments and prize pools.",
+      "eventsTitle": "Events",
+      "serversText": "Our servers cost money every month. More funding means servers in more parts of the world, less lag and faster queues.",
+      "serversTitle": "Servers",
+      "title": "Where your support goes"
     }
   },
   "systemBar": {
@@ -3945,6 +4181,10 @@
     },
     "staffBadge": {
       "tooltip": "ShieldBattery staff"
+    },
+    "supporterBadge": {
+      "label": "Supporter",
+      "tooltip": "ShieldBattery Supporter"
     },
     "titles": {
       "novice": "Novice"

@@ -85,6 +85,7 @@ export interface SbPermissions {
   manageRestrictedNames: boolean
   manageSignupCodes: boolean
   manageLiveStreams: boolean
+  manageSupport: boolean
 }
 
 export interface UrgentMessageTranslation {
