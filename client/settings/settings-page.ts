@@ -16,6 +16,7 @@ export enum AppSettingsPage {
 export enum GameSettingsPage {
   StarCraft = 'GameStarCraft',
   Input = 'GameInput',
+  Hotkeys = 'GameHotkeys',
   Sound = 'GameSound',
   Video = 'GameVideo',
   Gameplay = 'GameGameplay',

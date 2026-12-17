@@ -138,3 +138,4 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
 
 - **Account emails (`--ns email`) and recovery forms:** login name and username→**아이디**, display name→**표시 이름** (the settings label). 합니다체, with requests as …해 주시기 바랍니다. Put a noun after a name placeholder (`<2>{{username}}</2> 계정의 …`, `…는 <2>{{loginName}}</2>입니다`) so no particle has to agree with it. The sign-off "gl hf gogogo" stays as it is.
 - **Battle.net launch (`settings.game.starcraft.*BattleNet*`):** PC bang→**PC방**, the Battle.net app→**Battle.net 앱** (the in-app Battle.net page keeps Battle.net in Latin script; the landing FAQ's "Battle.net 런처" is for the launcher as a download source).
+- **Hotkey editor (`settings.game.hotkeys.*`):** hotkey→**단축키**, command→**명령**, command card→**명령 창**. Command and unit names (`commands.*`, `units.*`) are the game's own strings from the term export, with units keeping the export's form minus the race before it (마린, not 테란 마린).
