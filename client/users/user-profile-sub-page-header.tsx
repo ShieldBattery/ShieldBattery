@@ -16,6 +16,7 @@ import {
   labelLarge,
   singleLine,
 } from '../styles/typography'
+import { ProfileAvatar } from './profile-avatar'
 import { PROFILE_MOBILE_INSET, PROFILE_WIDE_INSET } from './profile-layout'
 import { UserProfileSubPage } from './user-profile-sub-page'
 
@@ -90,29 +91,6 @@ const Identity = styled.div<{ $mobile: boolean }>`
   display: flex;
   align-items: center;
   gap: ${props => (props.$mobile ? 12 : 16)}px;
-`
-
-const Avatar = styled.div<{ $race: RaceChar | undefined; $size: number }>`
-  width: ${props => props.$size}px;
-  height: ${props => props.$size}px;
-  flex-shrink: 0;
-
-  display: flex;
-  align-items: center;
-  justify-content: center;
-
-  background-color: ${props => getRaceTheme(props.$race).avatar};
-  border-radius: 50%;
-  color: ${props => getRaceTheme(props.$race).light};
-`
-
-const AvatarImage = styled.img`
-  display: block;
-  width: 100%;
-  height: 100%;
-
-  border-radius: 50%;
-  object-fit: cover;
 `
 
 const DesktopHeading = styled.h1`
@@ -268,7 +246,6 @@ export function UserProfileSubPageHeader({
     </SiblingNav>
   )
 
-  const avatarSize = mobile ? 40 : 56
   return (
     <Root $race={race} $mobile={mobile}>
       <BackLink href={urlPath`/users/${user.id}/${user.name}`} $race={race}>
@@ -277,13 +254,7 @@ export function UserProfileSubPageHeader({
       </BackLink>
       <IdentityRow $mobile={mobile}>
         <Identity $mobile={mobile}>
-          <Avatar $race={race} $size={avatarSize}>
-            {user.avatarUrl ? (
-              <AvatarImage src={user.avatarUrl} alt='' />
-            ) : (
-              <MaterialIcon icon='person' size={Math.round(avatarSize * 0.62)} />
-            )}
-          </Avatar>
+          <ProfileAvatar user={user} race={race} size={mobile ? 40 : 56} />
           {mobile ? (
             <MobileHeading>
               <MobileName text={user.name} />

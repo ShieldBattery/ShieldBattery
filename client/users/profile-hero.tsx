@@ -4,7 +4,6 @@ import styled, { css } from 'styled-components'
 import { RaceChar, raceCharToLabel } from '../../common/races'
 import { SbUser } from '../../common/users/sb-user'
 import { dateTimeFormat, numberFormat, useFormat } from '../i18n/locale-formats'
-import { MaterialIcon } from '../icons/material/material-icon'
 import { RaceIcon } from '../lobbies/race-icon'
 import { getRaceTheme } from '../styles/colors'
 import { selectableTextContainer } from '../styles/text-selection'
@@ -19,6 +18,7 @@ import {
 } from '../styles/typography'
 import { AvailabilityDot } from './availability'
 import { FittedName } from './fitted-name'
+import { ProfileAvatar } from './profile-avatar'
 import { ProfileFlair, ProfileFlairs } from './profile-flairs'
 import { ProfileHeroStats } from './profile-hero-stats'
 import { PROFILE_MOBILE_INSET, PROFILE_WIDE_INSET } from './profile-layout'
@@ -276,28 +276,15 @@ function ProfileTitle() {
   return <>{t('users.titles.novice', 'Novice')}</>
 }
 
-const AvatarRoot = styled.div<{
-  $race: RaceChar | undefined
-  $size: number
+const HeroAvatarRoot = styled(ProfileAvatar)<{
+  $heroRace: RaceChar | undefined
   $live: boolean
   $mobile: boolean
 }>`
-  position: relative;
-  width: ${props => props.$size}px;
-  height: ${props => props.$size}px;
-  flex-shrink: 0;
   /* Puts the top of the circle on the top of the name's capitals. */
   margin-top: ${props => (props.$mobile ? 8 : 9)}px;
 
-  display: flex;
-  align-items: center;
-  justify-content: center;
-
-  background-color: ${props => getRaceTheme(props.$race).avatar};
-  border-radius: 50%;
-  color: ${props => getRaceTheme(props.$race).light};
-
-  --availability-dot-ring: ${props => getRaceTheme(props.$race).hero};
+  --availability-dot-ring: ${props => getRaceTheme(props.$heroRace).hero};
   --availability-dot-ring-width: 3px;
 
   ${props =>
@@ -307,15 +294,6 @@ const AvatarRoot = styled.div<{
           outline-offset: 2px;
         `
       : ''};
-`
-
-const AvatarImage = styled.img`
-  display: block;
-  width: 100%;
-  height: 100%;
-
-  border-radius: 50%;
-  object-fit: cover;
 `
 
 const HeroAvailabilityDot = styled(AvailabilityDot)<{ $size: number }>`
@@ -367,18 +345,19 @@ function HeroAvatar({
   const size = mobile ? 64 : 112
 
   return (
-    <AvatarRoot $race={race} $size={size} $live={isLive} $mobile={mobile}>
-      {user.avatarUrl ? (
-        <AvatarImage src={user.avatarUrl} alt='' />
-      ) : (
-        <MaterialIcon icon='person' size={Math.round(size * 0.616)} />
-      )}
+    <HeroAvatarRoot
+      user={user}
+      race={race}
+      size={size}
+      $heroRace={race}
+      $live={isLive}
+      $mobile={mobile}>
       {isLive ? (
         <LiveTag $mobile={mobile}>{t('twitch.live.badge', 'Live')}</LiveTag>
       ) : (
         <HeroAvailabilityDot userId={user.id} showOffline={true} $size={mobile ? 12 : 21} />
       )}
-    </AvatarRoot>
+    </HeroAvatarRoot>
   )
 }
 
