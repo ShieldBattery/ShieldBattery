@@ -18,7 +18,7 @@ import { errorPayloadMiddleware } from '../errors/error-payload-middleware'
 import { applyApiRoutes } from '../http/http-api'
 import log from '../logging/logger'
 import { FakeClock } from '../time/testing/fake-clock'
-import { ClientSocketsManager } from '../websockets/socket-groups'
+import { UserSocketsManager } from '../websockets/socket-groups'
 import { TypedPublisher } from '../websockets/typed-publisher'
 import {
   deleteFundingGoal,
@@ -76,27 +76,17 @@ const NOW = Date.UTC(2026, 11, 16, 12)
 const GOAL_ID = '11111111-2222-4333-8444-555555555555'
 
 const fakePublisher = { publish: vi.fn() }
-const fakeClientSockets = { subscribe: vi.fn(), unsubscribe: vi.fn() }
-const fakeClientSocketsManager = { getById: vi.fn() }
+const fakeUserSocketsManager = { on: vi.fn() }
 const clock = new FakeClock()
 
-const service = new FundingGoalService(
-  fakePublisher as unknown as TypedPublisher<any>,
-  fakeClientSocketsManager as unknown as ClientSocketsManager,
-  clock,
-)
-
+let service: FundingGoalService
+/** Routes to the current test's service, so each test starts with an empty cache of the goals. */
+let router: Router
 let server: Server
 let baseUrl: string
 
 beforeAll(async () => {
   const app = new Koa()
-  const router = new Router()
-  // The logged-in-only Support API shares the `/support` mount, and its class-wide login check
-  // must not apply to the public goals
-  applyApiRoutes(router, new SupportApi({} as SupportService))
-  applyApiRoutes(router, new FundingGoalsApi(service))
-  applyApiRoutes(router, new AdminFundingGoalsApi(service))
   app.use(errorPayloadMiddleware())
   app.use(koaBody())
   app.use(async (ctx, next) => {
@@ -109,7 +99,8 @@ beforeAll(async () => {
     }
     await next()
   })
-  app.use(router.routes()).use(router.allowedMethods())
+  app.use((ctx, next) => router.routes()(ctx as any, next))
+  app.use((ctx, next) => router.allowedMethods()(ctx as any, next))
   server = app.listen(0, '127.0.0.1')
   await new Promise<void>(resolve => server.once('listening', resolve))
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/1`
@@ -128,7 +119,17 @@ beforeEach(() => {
   asMockedFunction(findFundingGoalPaymentGroups).mockResolvedValue([])
   asMockedFunction(findActiveMonthlyGoalSubscriptions).mockResolvedValue([])
   asMockedFunction(hasFundingGoalPayments).mockResolvedValue(false)
-  fakeClientSocketsManager.getById.mockReturnValue(fakeClientSockets)
+  service = new FundingGoalService(
+    fakePublisher as unknown as TypedPublisher<any>,
+    fakeUserSocketsManager as unknown as UserSocketsManager,
+    clock,
+  )
+  router = new Router()
+  // The logged-in-only Support API shares the `/support` mount, and its class-wide login check
+  // must not apply to the public goals
+  applyApiRoutes(router, new SupportApi({} as SupportService))
+  applyApiRoutes(router, new FundingGoalsApi(service))
+  applyApiRoutes(router, new AdminFundingGoalsApi(service))
 })
 
 function goal(overrides: Partial<FundingGoal> = {}): FundingGoal {
@@ -302,45 +303,132 @@ describe('GET /support/funding-goals', () => {
 })
 
 describe('subscribing to updates', () => {
-  test('requires a logged in user', async () => {
-    const response = await request('POST', '/support/funding-goals/subscribe?clientId=c1')
+  function connectUser() {
+    expect(fakeUserSocketsManager.on).toHaveBeenCalledWith('newUser', expect.any(Function))
+    const onNewUser = fakeUserSocketsManager.on.mock.calls[0][1]
+    const userSockets = { subscribe: vi.fn() }
+    onNewUser(userSockets)
+    expect(userSockets.subscribe).toHaveBeenCalledWith(FUNDING_GOALS_PATH, expect.any(Function))
+    return userSockets.subscribe.mock.calls[0][1] as () => Promise<unknown>
+  }
 
-    expect(response.statusCode).toBe(401)
-    expect(fakeClientSockets.subscribe).not.toHaveBeenCalled()
-  })
-
-  test("subscribes the user's client, sending it the current goals", async () => {
+  test('subscribes every user that connects, sending them the current goals', async () => {
     asMockedFunction(findFundingGoalsEndingAfter).mockResolvedValue([goal()])
 
-    const response = await request('POST', '/support/funding-goals/subscribe?clientId=c1', {
-      login: 'user',
-    })
+    const getInitialData = connectUser()
 
-    expect(response.statusCode).toBe(204)
-    expect(fakeClientSocketsManager.getById).toHaveBeenCalledWith(USER_ID, 'c1')
-    expect(fakeClientSockets.subscribe).toHaveBeenCalledWith(FUNDING_GOALS_PATH, expect.anything())
-    const initialData = await fakeClientSockets.subscribe.mock.calls[0][1]()
-    expect(initialData).toMatchObject({ type: 'update', dated: { id: GOAL_ID } })
+    expect(await getInitialData()).toMatchObject({ type: 'update', dated: { id: GOAL_ID } })
   })
 
-  test('refuses a client that is not connected', async () => {
-    fakeClientSocketsManager.getById.mockReturnValue(undefined)
+  test('sends nothing to a connecting user when the goals fail to load', async () => {
+    asMockedFunction(findFundingGoalsEndingAfter).mockRejectedValue(new Error('db down'))
 
-    const response = await request('POST', '/support/funding-goals/subscribe?clientId=c1', {
-      login: 'user',
-    })
+    const getInitialData = connectUser()
 
-    expect(response.statusCode).toBe(400)
-    expect(JSON.parse(response.body)).toMatchObject({ code: FundingGoalErrorCode.InvalidClient })
+    expect(await getInitialData()).toBeUndefined()
+    expect(log.error).toHaveBeenCalledOnce()
+  })
+})
+
+describe('caching the visible goals', () => {
+  const SECOND_MS = 1000
+
+  test('serves repeated loads from one computation', async () => {
+    asMockedFunction(findFundingGoalsEndingAfter).mockResolvedValue([goal()])
+
+    const first = await request('GET', '/support/funding-goals')
+    const second = await request('GET', '/support/funding-goals')
+
+    expect(JSON.parse(second.body)).toEqual(JSON.parse(first.body))
+    expect(findFundingGoalsEndingAfter).toHaveBeenCalledOnce()
+    expect(findFundingGoalPaymentGroups).toHaveBeenCalledOnce()
   })
 
-  test('unsubscribes', async () => {
-    const response = await request('POST', '/support/funding-goals/unsubscribe?clientId=c1', {
-      login: 'user',
+  test('shares a computation that is still running', async () => {
+    const results = await Promise.all([service.getVisibleGoals(), service.getVisibleGoals()])
+
+    expect(results[0]).toBe(results[1])
+    expect(findFundingGoalsEndingAfter).toHaveBeenCalledOnce()
+  })
+
+  test('replaces the goals when they are published', async () => {
+    await request('GET', '/support/funding-goals')
+    asMockedFunction(findFundingGoalsEndingAfter).mockResolvedValue([goal()])
+
+    await service.publishVisibleGoals()
+    const response = await request('GET', '/support/funding-goals')
+
+    expect(fakePublisher.publish).toHaveBeenCalledWith(
+      FUNDING_GOALS_PATH,
+      expect.objectContaining({ type: 'update', dated: expect.objectContaining({ id: GOAL_ID }) }),
+    )
+    expect(JSON.parse(response.body).dated).toMatchObject({ id: GOAL_ID })
+    expect(findFundingGoalsEndingAfter).toHaveBeenCalledTimes(2)
+  })
+
+  test('keeps the computation that started last', async () => {
+    let resolveSlow!: (goals: FundingGoal[]) => void
+    asMockedFunction(findFundingGoalsEndingAfter)
+      .mockReturnValueOnce(new Promise(resolve => (resolveSlow = resolve)))
+      .mockResolvedValueOnce([goal()])
+
+    const slow = service.getVisibleGoals()
+    await service.publishVisibleGoals()
+    resolveSlow([])
+    await slow
+
+    expect((await service.getVisibleGoals()).dated).toMatchObject({ id: GOAL_ID })
+    expect(findFundingGoalsEndingAfter).toHaveBeenCalledTimes(2)
+  })
+
+  test('does not keep a computation that failed', async () => {
+    asMockedFunction(findFundingGoalsEndingAfter).mockRejectedValueOnce(new Error('db down'))
+
+    await expect(service.getVisibleGoals()).rejects.toThrow('db down')
+    expect(await service.getVisibleGoals()).toEqual({})
+    expect(findFundingGoalsEndingAfter).toHaveBeenCalledTimes(2)
+  })
+
+  test('computes again once a goal ends by the clock', async () => {
+    asMockedFunction(findFundingGoalsEndingAfter).mockResolvedValue([
+      goal({ endsAt: new Date(NOW + 10 * SECOND_MS) }),
+    ])
+
+    expect((await service.getVisibleGoals()).dated).toMatchObject({ ended: false })
+    clock.setCurrentTime(NOW + 10 * SECOND_MS - 1)
+    expect((await service.getVisibleGoals()).dated).toMatchObject({ ended: false })
+    expect(findFundingGoalsEndingAfter).toHaveBeenCalledOnce()
+
+    clock.setCurrentTime(NOW + 10 * SECOND_MS)
+    expect((await service.getVisibleGoals()).dated).toMatchObject({ ended: true })
+    expect(findFundingGoalsEndingAfter).toHaveBeenCalledTimes(2)
+  })
+
+  test('computes again once the next goal starts', async () => {
+    const scheduled = goal({ startsAt: new Date(NOW + 5 * SECOND_MS) })
+    asMockedFunction(findFundingGoalsEndingAfter).mockResolvedValue([scheduled])
+
+    expect(await service.getVisibleGoals()).toMatchObject({
+      dated: undefined,
+      nextStartAt: NOW + 5 * SECOND_MS,
     })
 
-    expect(response.statusCode).toBe(204)
-    expect(fakeClientSockets.unsubscribe).toHaveBeenCalledWith(FUNDING_GOALS_PATH)
+    clock.setCurrentTime(NOW + 5 * SECOND_MS)
+    expect((await service.getVisibleGoals()).dated).toMatchObject({ id: GOAL_ID })
+    expect(findFundingGoalsEndingAfter).toHaveBeenCalledTimes(2)
+  })
+
+  test('computes again after at most a minute', async () => {
+    asMockedFunction(findFundingGoalsEndingAfter).mockResolvedValue([goal()])
+
+    await service.getVisibleGoals()
+    clock.setCurrentTime(NOW + 60 * SECOND_MS - 1)
+    await service.getVisibleGoals()
+    expect(findFundingGoalsEndingAfter).toHaveBeenCalledOnce()
+
+    clock.setCurrentTime(NOW + 60 * SECOND_MS)
+    await service.getVisibleGoals()
+    expect(findFundingGoalsEndingAfter).toHaveBeenCalledTimes(2)
   })
 })
 

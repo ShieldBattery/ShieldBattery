@@ -1,13 +1,17 @@
 import { describe, expect, test } from 'vitest'
 import { FundingGoalJson } from '../../common/support/funding-goals'
 import {
+  dueStartFetchAt,
   getFromYouCents,
   getFundingGoalBarFill,
   getFundingGoalTimeLeft,
   isNextStartDue,
   MAX_TIMEOUT_MS,
   NEXT_START_FETCH_DELAY_MS,
+  NEXT_START_RETRY_FIRST_DELAY_MS,
+  NEXT_START_RETRY_MAX_DELAY_MS,
   nextFundingGoalsChangeAt,
+  nextStartRetryDelay,
   selectShownFundingGoal,
 } from './funding-goal-display'
 
@@ -149,6 +153,51 @@ describe('isNextStartDue', () => {
     expect(isNextStartDue(goals, NOW)).toBe(false)
     expect(isNextStartDue(goals, NOW + NEXT_START_FETCH_DELAY_MS)).toBe(true)
     expect(isNextStartDue({}, NOW)).toBe(false)
+  })
+})
+
+describe('nextStartRetryDelay', () => {
+  test('starts at 5 seconds and doubles', () => {
+    expect(nextStartRetryDelay(0)).toBe(5000)
+    expect(nextStartRetryDelay(1)).toBe(10_000)
+    expect(nextStartRetryDelay(2)).toBe(20_000)
+    expect(nextStartRetryDelay(5)).toBe(160_000)
+  })
+
+  test('stops growing at 5 minutes', () => {
+    expect(nextStartRetryDelay(6)).toBe(NEXT_START_RETRY_MAX_DELAY_MS)
+    expect(nextStartRetryDelay(100)).toBe(NEXT_START_RETRY_MAX_DELAY_MS)
+  })
+})
+
+describe('dueStartFetchAt', () => {
+  const due = { nextStartAt: NOW - NEXT_START_FETCH_DELAY_MS }
+
+  test('is undefined while no start is due', () => {
+    expect(dueStartFetchAt(undefined, NOW, undefined)).toBeUndefined()
+    expect(dueStartFetchAt({ dated: goal() }, NOW, { count: 3, lastAt: NOW })).toBeUndefined()
+    expect(dueStartFetchAt({ nextStartAt: NOW }, NOW, { count: 1, lastAt: NOW })).toBeUndefined()
+  })
+
+  test('is right away when no fetch was made for the due start', () => {
+    expect(dueStartFetchAt(due, NOW, undefined)).toBe(NOW)
+  })
+
+  test('backs off from the last fetch with each one that still reported the start', () => {
+    const lastAt = NOW - 1000
+    expect(dueStartFetchAt(due, NOW, { count: 1, lastAt })).toBe(
+      lastAt + NEXT_START_RETRY_FIRST_DELAY_MS,
+    )
+    expect(dueStartFetchAt(due, NOW, { count: 2, lastAt })).toBe(
+      lastAt + 2 * NEXT_START_RETRY_FIRST_DELAY_MS,
+    )
+    expect(dueStartFetchAt(due, NOW, { count: 50, lastAt })).toBe(
+      lastAt + NEXT_START_RETRY_MAX_DELAY_MS,
+    )
+  })
+
+  test('can be in the past when a retry is overdue', () => {
+    expect(dueStartFetchAt(due, NOW, { count: 1, lastAt: NOW - DAY_MS })).toBeLessThan(NOW)
   })
 })
 

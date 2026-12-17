@@ -231,7 +231,12 @@ export function FundingGoalsTest() {
             onStatusLoaded={() => {}}
             onRefreshStatus={() => {}}
             towardGoal={DATED}
-            initialStep={{ type: 'checkout', kind: 'oneTime', amountCents: 2500 }}
+            initialStep={{
+              type: 'checkout',
+              kind: 'oneTime',
+              amountCents: 2500,
+              towardGoal: { id: DATED.id, title: DATED.title },
+            }}
             preview={true}
           />
         </Cell>

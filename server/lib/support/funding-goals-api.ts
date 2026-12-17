@@ -20,18 +20,12 @@ import { httpBefore, httpDelete, httpGet, httpPost, httpPut } from '../http/rout
 import { checkAllPermissions } from '../permissions/check-permissions'
 import ensureLoggedIn from '../session/ensure-logged-in'
 import createThrottle from '../throttle/create-throttle'
-import throttleMiddleware, { throttleByIp, throttleByUser } from '../throttle/middleware'
+import throttleMiddleware, { throttleByIp } from '../throttle/middleware'
 import { validateRequest } from '../validation/joi-validator'
 import { FundingGoalService, FundingGoalServiceError } from './funding-goal-service'
 
 // The Support page loads the goals once per visit, logged in or not
 const goalsThrottle = createThrottle('fundingGoals', {
-  rate: 30,
-  burst: 60,
-  window: 60000,
-})
-
-const goalsSubscribeThrottle = createThrottle('fundingGoalsSubscribe', {
   rate: 30,
   burst: 60,
   window: 60000,
@@ -53,16 +47,11 @@ const convertFundingGoalErrors = makeErrorConverterMiddleware(err => {
       throw asHttpError(409, err)
     case FundingGoalErrorCode.InvalidEndTime:
     case FundingGoalErrorCode.TargetRequired:
-    case FundingGoalErrorCode.InvalidClient:
       throw asHttpError(400, err)
     default:
       assertUnreachable(err.code)
   }
 })
-
-const CLIENT_ID_QUERY = Joi.object<{ clientId: string }>({
-  clientId: Joi.string().required(),
-}).required()
 
 const GOAL_ID_PARAMS = Joi.object<{ goalId: string }>({
   goalId: Joi.string().uuid().required(),
@@ -110,26 +99,6 @@ export class FundingGoalsApi {
   @httpBefore(throttleMiddleware(goalsThrottle, throttleByIp))
   async getGoals(): Promise<GetFundingGoalsResponse> {
     return await this.fundingGoalService.getVisibleGoals()
-  }
-
-  @httpPost('/funding-goals/subscribe')
-  @httpBefore(ensureLoggedIn, throttleMiddleware(goalsSubscribeThrottle, throttleByUser))
-  async subscribe(ctx: RouterContext): Promise<void> {
-    const {
-      query: { clientId },
-    } = validateRequest(ctx, { query: CLIENT_ID_QUERY })
-    this.fundingGoalService.subscribe(ctx.session!.user.id, clientId)
-    ctx.status = 204
-  }
-
-  @httpPost('/funding-goals/unsubscribe')
-  @httpBefore(ensureLoggedIn, throttleMiddleware(goalsSubscribeThrottle, throttleByUser))
-  async unsubscribe(ctx: RouterContext): Promise<void> {
-    const {
-      query: { clientId },
-    } = validateRequest(ctx, { query: CLIENT_ID_QUERY })
-    this.fundingGoalService.unsubscribe(ctx.session!.user.id, clientId)
-    ctx.status = 204
   }
 }
 

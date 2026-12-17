@@ -102,6 +102,44 @@ export function isNextStartDue(
   return goals?.nextStartAt !== undefined && goals.nextStartAt + NEXT_START_FETCH_DELAY_MS <= now
 }
 
+/** How long to wait before fetching the goals again the first time a due start hasn't shown up. */
+export const NEXT_START_RETRY_FIRST_DELAY_MS = 5000
+/** The longest wait between fetches for a due start that hasn't shown up. */
+export const NEXT_START_RETRY_MAX_DELAY_MS = 5 * 60 * 1000
+
+/**
+ * How long to wait before fetching the goals again when they still report a scheduled start that
+ * is due by this client's clock, after `retries` such fetches were already retried: the wait starts
+ * at `NEXT_START_RETRY_FIRST_DELAY_MS` and doubles each time, up to `NEXT_START_RETRY_MAX_DELAY_MS`.
+ * The server only shows a goal once its own clock passes the start, so a client clock that runs
+ * ahead keeps getting the same `nextStartAt` back for a while.
+ */
+export function nextStartRetryDelay(retries: number): number {
+  return Math.min(NEXT_START_RETRY_FIRST_DELAY_MS * 2 ** retries, NEXT_START_RETRY_MAX_DELAY_MS)
+}
+
+/** The fetches made for a scheduled start since it was due: how many, and when the last one was. */
+export interface DueStartFetches {
+  count: number
+  lastAt: number
+}
+
+/**
+ * Returns when to fetch the goals for the scheduled start they report, if it's due by `now`: right
+ * away if no fetch was made for it since it was due (`previous` is undefined), otherwise
+ * `nextStartRetryDelay` after the last fetch. Undefined while no start is due.
+ */
+export function dueStartFetchAt(
+  goals: Readonly<GetFundingGoalsResponse> | undefined,
+  now: number,
+  previous: DueStartFetches | undefined,
+): number | undefined {
+  if (!isNextStartDue(goals, now)) {
+    return undefined
+  }
+  return previous ? previous.lastAt + nextStartRetryDelay(previous.count - 1) : now
+}
+
 /** How long a goal has left, counted the way it's shown: whole days, or hours on the last day. */
 export type FundingGoalTimeLeft = { unit: 'days' | 'hours'; count: number }
 
