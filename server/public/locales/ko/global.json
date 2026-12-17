@@ -3810,6 +3810,7 @@
       "commendCount_other": "칭찬 {{count}}회",
       "copyLink": "프로필 링크 복사",
       "fullStats": "전체 스탯",
+      "gameCount_other": "{{formattedCount}}게임",
       "hero": {
         "games": "경기",
         "joined": "{{date}} 가입",
@@ -3821,7 +3822,6 @@
       "live": {
         "twitchHeading": "Twitch에서 방송 중"
       },
-      "mapGames_other": "{{formattedCount}}게임",
       "mapWinRate": "승률 <0>{{percent}}</0>",
       "matchups": "종족전",
       "matchupsScope": "1v1, 이번 시즌",
@@ -3831,7 +3831,6 @@
       "pastSeasons": "지난 시즌",
       "pastSeasonsLoadError": "지난 시즌을 불러오는 중 오류가 발생했습니다.",
       "points": "점수",
-      "raceGames_other": "{{formattedCount}}게임",
       "races": "종족",
       "raceShareBelowOne": "<{{percent}}",
       "rank": "순위",

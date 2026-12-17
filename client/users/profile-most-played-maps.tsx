@@ -307,7 +307,7 @@ function useMapStats(entry: ProfileMostPlayedMap) {
   const count = useFormat(countFormat)
 
   return {
-    games: t('users.profile.mapGames', {
+    games: t('users.profile.gameCount', {
       defaultValue_one: '{{formattedCount}} game',
       defaultValue: '{{formattedCount}} games',
       count: entry.games,

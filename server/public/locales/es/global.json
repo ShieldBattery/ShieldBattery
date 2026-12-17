@@ -3948,6 +3948,9 @@
       "commendCount_other": "{{count}} elogios",
       "copyLink": "Copiar enlace al perfil",
       "fullStats": "Ver estadísticas",
+      "gameCount_one": "{{formattedCount}} partida",
+      "gameCount_many": "{{formattedCount}} de partidas",
+      "gameCount_other": "{{formattedCount}} partidas",
       "hero": {
         "games": "Partidas",
         "joined": "Miembro desde {{date}}",
@@ -3959,9 +3962,6 @@
       "live": {
         "twitchHeading": "En directo en Twitch"
       },
-      "mapGames_one": "{{formattedCount}} partida",
-      "mapGames_many": "{{formattedCount}} de partidas",
-      "mapGames_other": "{{formattedCount}} partidas",
       "mapWinRate": "<0>{{percent}}</0> ganadas",
       "matchups": "Enfrentamientos",
       "matchupsScope": "1v1, esta temporada",
@@ -3971,9 +3971,6 @@
       "pastSeasons": "Temporadas anteriores",
       "pastSeasonsLoadError": "No se pudieron cargar las temporadas anteriores.",
       "points": "Puntos",
-      "raceGames_one": "{{formattedCount}} partida",
-      "raceGames_many": "{{formattedCount}} de partidas",
-      "raceGames_other": "{{formattedCount}} partidas",
       "races": "Razas",
       "raceShareBelowOne": "<{{percent}}",
       "rank": "Rango",
