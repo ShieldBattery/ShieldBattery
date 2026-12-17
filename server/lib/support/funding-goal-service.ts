@@ -140,6 +140,31 @@ function validateEndTime(startsAt: Date, endsAt: Date | undefined, now: Date) {
   }
 }
 
+/**
+ * Locks a goal and runs `change` on it in a transaction, so checks of the goal's state and the
+ * write that depends on them can't interleave with another change to it.
+ */
+async function changeGoal(
+  id: string,
+  change: (goal: FundingGoal, client: DbClient) => Promise<FundingGoal | undefined>,
+): Promise<FundingGoal> {
+  try {
+    return await transact(async client => {
+      const goal = await findFundingGoal(id, client, { forUpdate: true })
+      if (!goal) {
+        throw notFoundError()
+      }
+      const updated = await change(goal, client)
+      if (!updated) {
+        throw notFoundError()
+      }
+      return updated
+    })
+  } catch (err) {
+    throw isFundingGoalOverlapError(err) ? overlapError() : err
+  }
+}
+
 /** Works out the goals a visitor to the Support page sees at `now`, with how much each has raised. */
 async function computeVisibleGoals(now: Date): Promise<GetFundingGoalsResponse> {
   const candidates = await findFundingGoalsEndingAfter(
@@ -309,7 +334,7 @@ export class FundingGoalService {
     request: AdminUpdateFundingGoalRequest,
   ): Promise<AdminFundingGoalJson> {
     const now = new Date(this.clock.now())
-    const updated = await this.changeGoal(id, async (goal, client) => {
+    const updated = await changeGoal(id, async (goal, client) => {
       if (goal.endsAt !== undefined && Number(goal.endsAt) <= Number(now)) {
         throw new FundingGoalServiceError(FundingGoalErrorCode.Ended, 'The goal has ended')
       }
@@ -355,7 +380,7 @@ export class FundingGoalService {
   /** Ends a running goal now. Nothing is refunded; a dated goal shows its final total for a while. */
   async endGoal(id: string): Promise<AdminFundingGoalJson> {
     const now = new Date(this.clock.now())
-    const updated = await this.changeGoal(id, async (goal, client) => {
+    const updated = await changeGoal(id, async (goal, client) => {
       if (Number(goal.startsAt) > Number(now)) {
         throw new FundingGoalServiceError(
           FundingGoalErrorCode.NotStarted,
@@ -407,30 +432,5 @@ export class FundingGoalService {
     })
 
     await this.publishVisibleGoals()
-  }
-
-  /**
-   * Locks a goal and runs `change` on it in a transaction, so checks of the goal's state and the
-   * write that depends on them can't interleave with another change to it.
-   */
-  private async changeGoal(
-    id: string,
-    change: (goal: FundingGoal, client: DbClient) => Promise<FundingGoal | undefined>,
-  ): Promise<FundingGoal> {
-    try {
-      return await transact(async client => {
-        const goal = await findFundingGoal(id, client, { forUpdate: true })
-        if (!goal) {
-          throw notFoundError()
-        }
-        const updated = await change(goal, client)
-        if (!updated) {
-          throw notFoundError()
-        }
-        return updated
-      })
-    } catch (err) {
-      throw isFundingGoalOverlapError(err) ? overlapError() : err
-    }
   }
 }

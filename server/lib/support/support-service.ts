@@ -185,7 +185,7 @@ export class SupportService {
     }
 
     const [customerId, productId] = await Promise.all([
-      this.getOrCreateCustomer(config.stripe, userId),
+      getOrCreateCustomer(config.stripe, userId),
       this.getProductId(config),
     ])
 
@@ -258,7 +258,7 @@ export class SupportService {
    */
   async updateAmount(userId: SbUserId, amountCents: number): Promise<GetSupportStatusResponse> {
     const config = this.requireConfig()
-    const live = await this.requireLiveSubscription(userId)
+    const live = await requireLiveSubscription(userId)
     if (live.amountCents === amountCents) {
       return await this.getStatus(userId)
     }
@@ -301,7 +301,7 @@ export class SupportService {
     cancelAtPeriodEnd: boolean,
   ): Promise<GetSupportStatusResponse> {
     const config = this.requireConfig()
-    const live = await this.requireLiveSubscription(userId)
+    const live = await requireLiveSubscription(userId)
     await this.applyCancelAtPeriodEnd(config, live, cancelAtPeriodEnd)
     return await this.getStatus(userId)
   }
@@ -327,7 +327,7 @@ export class SupportService {
   /** Starts collecting a new card for the user's monthly subscription. */
   async createCardSetup(userId: SbUserId): Promise<CreateSupportCardSetupResponse> {
     const config = this.requireConfig()
-    await this.requireLiveSubscription(userId)
+    await requireLiveSubscription(userId)
     const customerId = await findStripeCustomerId(userId)
     if (!customerId) {
       throw new Error(`User ${userId} has a subscription but no Stripe customer`)
@@ -353,7 +353,7 @@ export class SupportService {
    */
   async saveCard(userId: SbUserId, setupIntentId: string): Promise<SaveSupportCardResponse> {
     const config = this.requireConfig()
-    const live = await this.requireLiveSubscription(userId)
+    const live = await requireLiveSubscription(userId)
     const customerId = await findStripeCustomerId(userId)
 
     let setupIntent: Stripe.SetupIntent
@@ -401,7 +401,7 @@ export class SupportService {
         })
       } catch (err) {
         if (isPaymentActionRequired(err)) {
-          paymentActionClientSecret = await this.findInvoiceClientSecret(config, latestInvoice.id)
+          paymentActionClientSecret = await findInvoiceClientSecret(config, latestInvoice.id)
           retryFailed = !paymentActionClientSecret
         } else if (isCardPaymentFailure(err)) {
           retryFailed = true
@@ -455,7 +455,7 @@ export class SupportService {
       // The month whose payment failed was never paid for, and Stripe would keep retrying that
       // payment until the period ends. Canceling has to mean no more charges, so the subscription
       // ends now and the failed payment is called off.
-      await this.endPastDueSubscription(config, live.stripeSubscriptionId)
+      await endPastDueSubscription(config, live.stripeSubscriptionId)
     } else {
       await config.stripe.subscriptions.update(live.stripeSubscriptionId, {
         cancel_at_period_end: cancelAtPeriodEnd,
@@ -463,37 +463,6 @@ export class SupportService {
     }
 
     await this.syncAfterChange(config, live.stripeSubscriptionId)
-  }
-
-  /** Returns the client secret Stripe.js needs to finish paying an invoice, if it has one. */
-  private async findInvoiceClientSecret(
-    config: StripeSupportConfig,
-    invoiceId: string,
-  ): Promise<string | undefined> {
-    const invoice = await config.stripe.invoices.retrieve(invoiceId, {
-      expand: ['confirmation_secret'],
-    })
-    return invoice.confirmation_secret?.client_secret
-  }
-
-  private async endPastDueSubscription(config: StripeSupportConfig, subscriptionId: string) {
-    const subscription = await config.stripe.subscriptions.cancel(subscriptionId, {
-      invoice_now: false,
-      prorate: false,
-      expand: ['latest_invoice'],
-    })
-    const latestInvoice = subscription.latest_invoice
-    if (latestInvoice && typeof latestInvoice !== 'string' && latestInvoice.status === 'open') {
-      await config.stripe.invoices.voidInvoice(latestInvoice.id)
-    }
-  }
-
-  private async requireLiveSubscription(userId: SbUserId): Promise<LiveSupportSubscription> {
-    const subscription = await findLiveSupportSubscription(userId)
-    if (!subscription) {
-      throw noSubscriptionError()
-    }
-    return subscription
   }
 
   /**
@@ -530,22 +499,6 @@ export class SupportService {
     await this.fundingGoalService.publishVisibleGoals()
   }
 
-  private async getOrCreateCustomer(stripe: Stripe, userId: SbUserId): Promise<string> {
-    const existing = await findStripeCustomerId(userId)
-    if (existing) {
-      return existing
-    }
-
-    const user = await findSelfById(userId)
-    const customer = await stripe.customers.create({
-      email: user?.email || undefined,
-      metadata: { sbUserId: String(userId) },
-    })
-    // A concurrent request may have stored a customer first; every session then uses that one and
-    // the customer created here goes unused.
-    return await saveStripeCustomerId(userId, customer.id)
-  }
-
   private getProductId(config: StripeSupportConfig): Promise<string> {
     if (config.productId) {
       return Promise.resolve(config.productId)
@@ -559,6 +512,53 @@ export class SupportService {
     }
     return this.productIdPromise
   }
+}
+
+/** Returns the client secret Stripe.js needs to finish paying an invoice, if it has one. */
+async function findInvoiceClientSecret(
+  config: StripeSupportConfig,
+  invoiceId: string,
+): Promise<string | undefined> {
+  const invoice = await config.stripe.invoices.retrieve(invoiceId, {
+    expand: ['confirmation_secret'],
+  })
+  return invoice.confirmation_secret?.client_secret
+}
+
+async function endPastDueSubscription(config: StripeSupportConfig, subscriptionId: string) {
+  const subscription = await config.stripe.subscriptions.cancel(subscriptionId, {
+    invoice_now: false,
+    prorate: false,
+    expand: ['latest_invoice'],
+  })
+  const latestInvoice = subscription.latest_invoice
+  if (latestInvoice && typeof latestInvoice !== 'string' && latestInvoice.status === 'open') {
+    await config.stripe.invoices.voidInvoice(latestInvoice.id)
+  }
+}
+
+async function requireLiveSubscription(userId: SbUserId): Promise<LiveSupportSubscription> {
+  const subscription = await findLiveSupportSubscription(userId)
+  if (!subscription) {
+    throw noSubscriptionError()
+  }
+  return subscription
+}
+
+async function getOrCreateCustomer(stripe: Stripe, userId: SbUserId): Promise<string> {
+  const existing = await findStripeCustomerId(userId)
+  if (existing) {
+    return existing
+  }
+
+  const user = await findSelfById(userId)
+  const customer = await stripe.customers.create({
+    email: user?.email || undefined,
+    metadata: { sbUserId: String(userId) },
+  })
+  // A concurrent request may have stored a customer first; every session then uses that one and
+  // the customer created here goes unused.
+  return await saveStripeCustomerId(userId, customer.id)
 }
 
 /**
