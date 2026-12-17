@@ -3959,6 +3959,8 @@
       "live": {
         "twitchHeading": "En directo en Twitch"
       },
+      "matchups": "Enfrentamientos",
+      "matchupsScope": "1v1, esta temporada",
       "moreActions": "Más acciones",
       "moreStats": "Más estadísticas",
       "pastSeasons": "Temporadas anteriores",
@@ -4002,6 +4004,7 @@
         "stats": "Estadísticas"
       },
       "totalGames": "Juegos totales",
+      "versusRace": "vs {{race}}",
       "viewAll": "Ver todo",
       "viewAllGames": "Ver todas las partidas",
       "viewAllRanks": "Ver los {{total}} rangos"

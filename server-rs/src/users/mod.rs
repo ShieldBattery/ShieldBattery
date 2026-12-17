@@ -43,12 +43,14 @@ use crate::state::AppState;
 use crate::telemetry::spawn_with_tracing;
 use crate::twitch::{LiveStream, LiveStreamLoader, TwitchChannel, TwitchChannelLoader};
 use crate::users::auth::{get_stored_credentials, hash_password, validate_credentials};
+use crate::users::matchups::{OneVOneMatchup, load_one_v_one_matchups};
 use crate::users::permissions::{
     PermissionsLoader, RequiredPermission, STAFF_ACTION_KIND_PERMISSION_EDIT, SbPermissions,
     permission_edit_details,
 };
 
 mod auth;
+mod matchups;
 pub mod names;
 pub mod permissions;
 mod user_id;
@@ -138,6 +140,14 @@ impl SbUser {
             .load_one(self.id)
             .await?
             .unwrap_or(0))
+    }
+
+    /// This user's record against each opponent race in 1v1 matchmaking games this season, in
+    /// the order Terran, Protoss, Zerg. Races they have not played against are left out.
+    #[graphql(complexity = 100)]
+    async fn one_v_one_matchups(&self, ctx: &Context<'_>) -> Result<Vec<OneVOneMatchup>> {
+        let db = ctx.data::<PgPool>()?;
+        Ok(load_one_v_one_matchups(db, self.id).await?)
     }
 }
 

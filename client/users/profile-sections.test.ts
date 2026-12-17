@@ -12,6 +12,7 @@ import {
   getPastSeasonsByType,
   getRaceSharePercent,
   getRaceShares,
+  getWinRatePercent,
   MAX_PAST_SEASONS,
 } from './profile-sections'
 
@@ -164,5 +165,18 @@ describe('client/users/profile-sections/getPastSeasonsByType', () => {
     expect(result[0].matchmakingType).toBe(MatchmakingType.Match1v1)
     expect(result[0].entries.map(e => e.season.name)).toEqual(['Season 1'])
     expect(result[0].entries[0].division).not.toBe(MatchmakingDivision.Unrated)
+  })
+})
+
+describe('client/users/profile-sections/getWinRatePercent', () => {
+  test('rounds to a whole percentage', () => {
+    expect(getWinRatePercent(24, 19)).toBe(56)
+    expect(getWinRatePercent(7, 3)).toBe(70)
+    expect(getWinRatePercent(1, 2)).toBe(33)
+    expect(getWinRatePercent(2, 1)).toBe(67)
+  })
+
+  test('is 0 with no games', () => {
+    expect(getWinRatePercent(0, 0)).toBe(0)
   })
 })

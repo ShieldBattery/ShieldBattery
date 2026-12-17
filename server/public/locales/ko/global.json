@@ -3821,6 +3821,8 @@
       "live": {
         "twitchHeading": "Twitch에서 방송 중"
       },
+      "matchups": "종족전",
+      "matchupsScope": "1v1, 이번 시즌",
       "moreActions": "추가 작업",
       "moreStats": "추가 스탯",
       "pastSeasons": "지난 시즌",
@@ -3858,6 +3860,7 @@
         "stats": "스탯"
       },
       "totalGames": "총 게임 수",
+      "versusRace": "vs {{race}}",
       "viewAll": "모두 보기",
       "viewAllGames": "모든 게임 보기",
       "viewAllRanks": "{{total}}개 순위 모두 보기"

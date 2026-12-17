@@ -9,7 +9,7 @@ import { GetUserRankingHistoryResponse } from '../../../common/users/user-networ
 import { titleMedium } from '../../styles/typography'
 import { getProfileInset } from '../profile-layout'
 import { ProfileLiveSection, ProfileLiveStream } from '../profile-live-section'
-import { ProfileMoreStats } from '../profile-more-stats'
+import { ProfileMatchup, ProfileMoreStatsView } from '../profile-more-stats'
 import { ProfilePastSeasonsView } from '../profile-past-seasons'
 
 const USER: SbUser = {
@@ -180,6 +180,14 @@ function Case({ title, render }: { title: string; render: (mobile: boolean) => R
   )
 }
 
+const THREE_MATCHUPS: ReadonlyArray<ProfileMatchup> = [
+  { opponentRace: 't', wins: 24, losses: 19 },
+  { opponentRace: 'p', wins: 1204, losses: 1187 },
+  { opponentRace: 'z', wins: 3, losses: 7 },
+]
+
+const ONE_MATCHUP: ReadonlyArray<ProfileMatchup> = [{ opponentRace: 'z', wins: 1, losses: 0 }]
+
 export function ProfileSectionsTest() {
   return (
     <Root>
@@ -221,12 +229,31 @@ export function ProfileSectionsTest() {
         )}
       />
       <Case
-        title='More stats (four races, a race under 1%, one race)'
+        title={
+          'More stats (four races with three matchups, a race under 1% with one matchup, ' +
+          'one race with matchups, one race without)'
+        }
         render={mobile => (
           <>
-            <ProfileMoreStats user={USER} stats={FOUR_RACES} mobile={mobile} />
-            <ProfileMoreStats user={USER} stats={TINY_SHARE} mobile={mobile} />
-            <ProfileMoreStats user={USER} stats={ONE_RACE} mobile={mobile} />
+            <ProfileMoreStatsView
+              user={USER}
+              stats={FOUR_RACES}
+              matchups={THREE_MATCHUPS}
+              mobile={mobile}
+            />
+            <ProfileMoreStatsView
+              user={USER}
+              stats={TINY_SHARE}
+              matchups={ONE_MATCHUP}
+              mobile={mobile}
+            />
+            <ProfileMoreStatsView
+              user={USER}
+              stats={ONE_RACE}
+              matchups={THREE_MATCHUPS}
+              mobile={mobile}
+            />
+            <ProfileMoreStatsView user={USER} stats={ONE_RACE} matchups={[]} mobile={mobile} />
           </>
         )}
       />

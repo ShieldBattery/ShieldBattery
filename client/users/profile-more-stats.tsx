@@ -1,14 +1,22 @@
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
-import { raceCharToLabel, RaceStats } from '../../common/races'
+import { useQuery } from 'urql'
+import { AssignedRaceChar, raceCharToLabel, RaceStats } from '../../common/races'
 import { urlPath } from '../../common/urls'
 import { SbUser } from '../../common/users/sb-user'
+import { graphql } from '../gql'
 import { numberFormat, useFormat } from '../i18n/locale-formats'
 import { RaceIcon } from '../lobbies/race-icon'
 import { getRaceColor } from '../styles/colors'
 import { bodyMedium } from '../styles/typography'
+import { ProfileRecord } from './profile-record'
 import { ProfileSectionHeader, ProfileSectionLink } from './profile-section-header'
-import { getRaceSharePercent, getRaceShares, RaceShare } from './profile-sections'
+import {
+  getRaceSharePercent,
+  getRaceShares,
+  getWinRatePercent,
+  RaceShare,
+} from './profile-sections'
 import { UserProfileSubPage } from './user-profile-sub-page'
 
 const percentFormat = numberFormat({ style: 'percent', maximumFractionDigits: 0 })
@@ -77,9 +85,81 @@ const LegendRace = styled.span`
   color: var(--theme-on-surface-variant);
 `
 
+const MatchupRows = styled.div`
+  margin-top: 8px;
+`
+
+const MatchupRow = styled.div<{ $mobile: boolean }>`
+  height: 36px;
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 48px ${props => (props.$mobile ? 88 : 96)}px;
+  align-items: center;
+
+  font-variant-numeric: tabular-nums;
+
+  & + & {
+    border-top: 1px solid rgb(from var(--theme-outline-variant) r g b / 0.3);
+  }
+`
+
+const MatchupRace = styled.div`
+  ${bodyMedium};
+  font-size: 13px;
+  min-width: 0;
+
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  color: var(--theme-on-surface-variant);
+`
+
+const MatchupRaceName = styled.span`
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+`
+
+const MatchupWinRate = styled.div`
+  ${bodyMedium};
+  font-weight: 600;
+  text-align: right;
+  color: var(--theme-on-surface);
+`
+
+const MatchupRecord = styled.div`
+  ${bodyMedium};
+  text-align: right;
+  white-space: nowrap;
+  color: var(--color-grey-blue80);
+`
+
+const ProfileMatchupsQuery = graphql(/* GraphQL */ `
+  query ProfileMatchups($userId: SbUserId!) {
+    user(id: $userId) {
+      id
+      oneVOneMatchups {
+        id
+        opponentRace
+        wins
+        losses
+      }
+    }
+  }
+`)
+
+/** A player's record against one opponent race. */
+export interface ProfileMatchup {
+  opponentRace: AssignedRaceChar
+  wins: number
+  losses: number
+}
+
 /**
  * The profile's last section: the less prominent stats, with a link to the Stats sub-page. The race
- * split is shown only for a player who has played more than one race.
+ * split is shown only for a player who has played more than one race, and the matchups only for
+ * one with 1v1 matchmaking games this season.
  */
 export function ProfileMoreStats({
   user,
@@ -90,8 +170,40 @@ export function ProfileMoreStats({
   stats: Readonly<RaceStats>
   mobile: boolean
 }) {
+  // `suspense: false` so the rest of the profile doesn't wait on this: the matchups render in once
+  // they arrive, and are left out if the request fails.
+  const [{ data }] = useQuery({
+    query: ProfileMatchupsQuery,
+    variables: { userId: user.id },
+    requestPolicy: 'cache-and-network',
+    context: { suspense: false },
+  })
+
+  return (
+    <ProfileMoreStatsView
+      user={user}
+      stats={stats}
+      matchups={data?.user?.oneVOneMatchups ?? []}
+      mobile={mobile}
+    />
+  )
+}
+
+export function ProfileMoreStatsView({
+  user,
+  stats,
+  matchups,
+  mobile,
+}: {
+  user: SbUser
+  stats: Readonly<RaceStats>
+  matchups: ReadonlyArray<ProfileMatchup>
+  mobile: boolean
+}) {
   const { t } = useTranslation()
   const shares = getRaceShares(stats)
+  const showRaceSplit = shares.length > 1
+  const showMatchups = matchups.length > 0
 
   return (
     <section>
@@ -101,9 +213,10 @@ export function ProfileMoreStats({
           href={urlPath`/users/${user.id}/${user.name}/${UserProfileSubPage.Stats}`}
         />
       </ProfileSectionHeader>
-      {shares.length > 1 ? (
+      {showRaceSplit || showMatchups ? (
         <Blocks $mobile={mobile}>
-          <RaceSplit shares={shares} />
+          {showRaceSplit ? <RaceSplit shares={shares} /> : null}
+          {showMatchups ? <Matchups matchups={matchups} mobile={mobile} /> : null}
         </Blocks>
       ) : null}
     </section>
@@ -155,6 +268,56 @@ function RaceSplit({ shares }: { shares: ReadonlyArray<RaceShare> }) {
           )
         })}
       </Legend>
+    </div>
+  )
+}
+
+function Matchups({
+  matchups,
+  mobile,
+}: {
+  matchups: ReadonlyArray<ProfileMatchup>
+  mobile: boolean
+}) {
+  const { t } = useTranslation()
+  const percent = useFormat(percentFormat)
+  const count = useFormat(countFormat)
+
+  return (
+    <div>
+      <SubHead>
+        {t('users.profile.matchups', 'Matchups')}
+        <SubHeadAside>{t('users.profile.matchupsScope', '1v1, this season')}</SubHeadAside>
+      </SubHead>
+      <MatchupRows>
+        {matchups.map(m => {
+          const raceLabel = raceCharToLabel(m.opponentRace, t)
+          return (
+            <MatchupRow key={m.opponentRace} $mobile={mobile}>
+              <MatchupRace>
+                <LegendIcon race={m.opponentRace} />
+                <MatchupRaceName>
+                  {t('users.profile.versusRace', {
+                    defaultValue: 'vs {{race}}',
+                    race: raceLabel,
+                  })}
+                </MatchupRaceName>
+              </MatchupRace>
+              <MatchupWinRate>
+                {percent.format(getWinRatePercent(m.wins, m.losses) / 100)}
+              </MatchupWinRate>
+              <MatchupRecord>
+                <ProfileRecord
+                  wins={m.wins}
+                  losses={m.losses}
+                  variant='inline'
+                  formatNumber={value => count.format(value)}
+                />
+              </MatchupRecord>
+            </MatchupRow>
+          )
+        })}
+      </MatchupRows>
     </div>
   )
 }

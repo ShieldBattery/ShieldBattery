@@ -102,3 +102,9 @@ export function getPastSeasonsByType(
   }
   return result
 }
+
+/** Returns a win rate as a whole-number percentage, or 0 for a record with no games. */
+export function getWinRatePercent(wins: number, losses: number): number {
+  const games = wins + losses
+  return games > 0 ? Math.round((100 * wins) / games) : 0
+}

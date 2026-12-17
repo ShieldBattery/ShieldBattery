@@ -3890,6 +3890,8 @@
       "live": {
         "twitchHeading": "Live on Twitch"
       },
+      "matchups": "Matchups",
+      "matchupsScope": "1v1, this season",
       "moreActions": "More actions",
       "moreStats": "More stats",
       "pastSeasons": "Past seasons",
@@ -3930,6 +3932,7 @@
         "stats": "Stats"
       },
       "totalGames": "Total games",
+      "versusRace": "vs {{race}}",
       "viewAll": "View all",
       "viewAllGames": "View all games",
       "viewAllRanks": "View all {{total}} ranks"
