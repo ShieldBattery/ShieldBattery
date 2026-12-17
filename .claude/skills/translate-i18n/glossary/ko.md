@@ -150,4 +150,8 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
   종료됨. contributions (payments counted toward a goal)→**후원**, counted with 건 (**후원
   {{count}}건**). raised→**모인 금액**, target→**목표 금액**, the Support page→**후원 페이지**.
   Titles in quotes get a noun after them ("“{{title}}” 목표를 …") so no particle agrees with the title.
+  On the goal block (`support.goal.*`), the words after the big number: "$880 raised"→"US$880 **모임**"
+  (Tumblbug's wording), "of $1,000"→"**/ 목표** US$1,000", monthly→"/ 월 목표 US$50". monthly
+  supporters→**월 정기 후원자 N명**, "12 days left"→**12일 남음**, Reached→**목표 달성**, the payment
+  card's tag "Toward: X"→**후원 목표: X**. The footer link and home card button reuse **후원하기**.
 - **Battle.net launch (`settings.game.starcraft.*BattleNet*`):** PC bang→**PC방**, the Battle.net app→**Battle.net 앱** (the in-app Battle.net page keeps Battle.net in Latin script; the landing FAQ's "Battle.net 런처" is for the launcher as a download source).

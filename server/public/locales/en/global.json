@@ -1685,6 +1685,7 @@
   },
   "home": {
     "latestNewsTitle": "Latest news",
+    "supportButton": "Support",
     "supportTitle": "Support the project"
   },
   "ladder": {
@@ -1748,6 +1749,7 @@
       "licenses": "Licenses",
       "privacyPolicy": "Privacy Policy",
       "rules": "Rules",
+      "support": "Support",
       "termsOfService": "Terms of Service"
     },
     "faq": {
@@ -3767,6 +3769,30 @@
       "text": "This should only take a few seconds.",
       "title": "Processing your payment…"
     },
+    "goal": {
+      "contributions_one": "<number>{{count}}</number> contribution",
+      "contributions_other": "<number>{{count}}</number> contributions",
+      "datedKicker": "Funding goal",
+      "daysLeft_one": "<number>{{count}}</number> day left",
+      "daysLeft_other": "<number>{{count}}</number> days left",
+      "ended": "Ended",
+      "endedOn": "Ended {{date}}",
+      "fromYou": "+{{amount}} from you",
+      "hoursLeft_one": "<number>{{count}}</number> hour left",
+      "hoursLeft_other": "<number>{{count}}</number> hours left",
+      "monthlyKicker": "Monthly goal",
+      "monthlySupporters_one": "<number>{{count}}</number> monthly supporter",
+      "monthlySupporters_other": "<number>{{count}}</number> monthly supporters",
+      "ofMonthlyTarget": "of {{target}} a month",
+      "ofTarget": "of {{target}}",
+      "raised": "raised",
+      "reached": "Reached",
+      "supportThisGoal": "Support this goal"
+    },
+    "goalTag": {
+      "remove": "Remove goal",
+      "toward": "Toward: {{title}}"
+    },
     "map": {
       "regionCount_one": "{{count}} server region",
       "regionCount_other": "{{count}} server regions"
@@ -3803,6 +3829,7 @@
       "continueWithAmount": "Continue with {{amount}}",
       "finePrintMonthly": "You'll be charged every month until you cancel. You can cancel here at any time.",
       "finePrintOneTime": "You'll only be charged once.",
+      "goalEnded": "That goal has ended. You can still support ShieldBattery without it.",
       "logInToContinue": "Log in to continue",
       "monthly": "Monthly",
       "oneTime": "One-time",

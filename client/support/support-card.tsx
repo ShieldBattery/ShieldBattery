@@ -4,14 +4,17 @@ import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
 import { Link } from 'wouter'
 import { getErrorStack } from '../../common/errors'
+import { FundingGoalJson } from '../../common/support/funding-goals'
 import { GetSupportStatusResponse, SupportKind } from '../../common/support/support'
 import { SelfUserJson } from '../../common/users/sb-user'
 import { redirectToLogin } from '../auth/auth-utils'
 import { dateTimeFormat, useFormat, useFormatLocale } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
 import logger from '../logging/logger'
-import { OutlinedButton } from '../material/button'
+import { IconButton, OutlinedButton } from '../material/button'
+import { EllipsizedText } from '../material/ellipsized-text'
 import { SegmentedButtonGroup } from '../material/segmented-button'
+import { Tooltip } from '../material/tooltip'
 import { push } from '../navigation/routing'
 import { DotsIndicator } from '../progress/dots'
 import { useAppDispatch } from '../redux-hooks'
@@ -27,6 +30,8 @@ import {
 import { navigateToUserProfile } from '../users/action-creators'
 import { BadgedAvatar } from '../users/badged-avatar'
 import { getSupportStatus } from './action-creators'
+import { SupportThanks } from './funding-goal-display'
+import { fetchFundingGoals } from './funding-goals-atoms'
 import {
   choiceAmountCents,
   SupportAmountChoice,
@@ -53,14 +58,30 @@ export type SupportStatusLoad =
   | { type: 'failed' }
   | { type: 'loaded'; status: GetSupportStatusResponse }
 
+/** A funding goal a payment is made toward, as the card names it. */
+type TowardGoal = Pick<FundingGoalJson, 'id' | 'title'>
+
+/** A checkout the support card starts. */
+interface CheckoutRequest {
+  kind: SupportKind
+  amountCents: number
+  /**
+   * The goal a one-time payment is made toward, if any. A checkout keeps it until the user removes
+   * it, even if the goal stops running in the meantime: the server counts a payment made after the
+   * goal ended as ordinary support.
+   */
+  towardGoal?: TowardGoal
+}
+
 /** What the support card is showing. Paying swaps the card's content, never the page. */
 export type SupportCardStep =
   | { type: 'pick' }
-  | { type: 'checkout'; kind: SupportKind; amountCents: number }
-  | { type: 'confirming'; pending: PendingSupport }
-  | { type: 'thanks'; support: ThanksSupport }
+  | ({ type: 'checkout' } & CheckoutRequest)
+  /** `fundingGoalId` is the goal the payment was made toward, if any. */
+  | { type: 'confirming'; pending: PendingSupport; fundingGoalId?: string }
+  | { type: 'thanks'; support: ThanksSupport; fundingGoalId?: string }
   /** The checkout for `retry` couldn't be started (Stripe.js or the server failed). */
-  | { type: 'unavailable'; retry: { kind: SupportKind; amountCents: number } }
+  | { type: 'unavailable'; retry: CheckoutRequest }
 
 /** What the thank-you step thanks the user for. */
 export type ThanksSupport =
@@ -134,6 +155,42 @@ const StatusIcon = styled(MaterialIcon)`
 
 const StatusText = styled.div`
   flex-grow: 1;
+`
+
+const GoalTagRoot = styled.div`
+  ${labelLarge};
+  height: 32px;
+  padding: 0 2px 0 12px;
+
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  border: 1px solid rgb(from var(--theme-primary) r g b / 0.5);
+  border-radius: 8px;
+  background-color: rgb(from var(--theme-primary) r g b / 0.16);
+  color: var(--theme-on-surface);
+`
+
+const GoalTagIcon = styled(MaterialIcon)`
+  flex-shrink: 0;
+  color: var(--theme-on-surface-variant);
+`
+
+const GoalTagText = styled(EllipsizedText)`
+  flex: 1 1 auto;
+  min-width: 0;
+`
+
+const GoalTagRemoveButton = styled(IconButton)`
+  width: 28px;
+  min-height: 28px;
+  flex-shrink: 0;
+`
+
+const GoalEndedText = styled.div`
+  ${bodySmall};
+  color: var(--theme-error);
 `
 
 const LoadingRow = styled.div`
@@ -211,6 +268,15 @@ export interface SupportCardProps {
   initialStep?: SupportCardStep
   initialPick?: SupportPick
   /**
+   * The running dated goal the user chose to make their next payment toward. While it's set, the
+   * card only takes one-time payments, and a checkout started from the card is made toward it.
+   */
+  towardGoal?: TowardGoal
+  /** Called when the card drops `towardGoal`: the user removed it, switched to monthly, or it ended. */
+  onTowardGoalRemoved?: () => void
+  /** Called with what the thank-you step is thanking the user for when it shows, and when it goes. */
+  onThanksChange?: (thanks: SupportThanks | undefined) => void
+  /**
    * Renders `initialStep` without starting Stripe or polling the server, for devonly pages that
    * show every step side by side.
    */
@@ -228,19 +294,76 @@ export function SupportCard({
   onRefreshStatus,
   initialStep = { type: 'pick' },
   initialPick = DEFAULT_PICK,
+  towardGoal,
+  onTowardGoalRemoved,
+  onThanksChange,
   preview,
   className,
 }: SupportCardProps) {
   const [step, setStep] = useState<SupportCardStep>(initialStep)
   const [pick, setPick] = useState<SupportPick>(initialPick)
+  const [goalEnded, setGoalEnded] = useState(false)
+
+  // Choosing a goal to support switches the card to a one-time payment, leaving a monthly
+  // checkout (or a monthly one waiting to be retried) and making a one-time one toward the goal. A
+  // goal that stops being `towardGoal` without the user removing it (it ended, or staff ended or
+  // deleted it) leaves a checkout as it is.
+  const [prevTowardGoalId, setPrevTowardGoalId] = useState(towardGoal?.id)
+  if (towardGoal?.id !== prevTowardGoalId) {
+    setPrevTowardGoalId(towardGoal?.id)
+    if (towardGoal) {
+      setPick(p => ({ ...p, kind: 'oneTime' }))
+      setGoalEnded(false)
+      const chosenGoal = { id: towardGoal.id, title: towardGoal.title }
+      if (step.type === 'checkout' || step.type === 'unavailable') {
+        const request = step.type === 'checkout' ? step : step.retry
+        if (request.kind === 'monthly') {
+          setStep({ type: 'pick' })
+        } else if (request.towardGoal?.id !== towardGoal.id) {
+          setStep(
+            step.type === 'checkout'
+              ? { ...step, towardGoal: chosenGoal }
+              : { ...step, retry: { ...step.retry, towardGoal: chosenGoal } },
+          )
+        }
+      }
+    }
+  }
+
+  const thanksChanged = useEffectEvent((thanks: SupportThanks | undefined) =>
+    onThanksChange?.(thanks),
+  )
+  useEffect(() => {
+    if (step.type !== 'thanks') {
+      return undefined
+    }
+    thanksChanged({ ...step.support, fundingGoalId: step.fundingGoalId })
+    return () => thanksChanged(undefined)
+  }, [step])
 
   const status = statusLoad?.type === 'loaded' ? statusLoad.status : undefined
+
+  const removeTowardGoal = () => {
+    setPick(p => ({ ...p, kind: 'oneTime' }))
+    onTowardGoalRemoved?.()
+  }
+  const goalTag = towardGoal ? (
+    <FundingGoalTag title={towardGoal.title} onRemove={removeTowardGoal} />
+  ) : null
 
   let content: ReactNode
   switch (step.type) {
     case 'pick':
       if (!selfUser) {
-        content = <PickStep pick={pick} onPickChange={setPick} loggedOut={true} />
+        content = (
+          <PickStep
+            pick={pick}
+            onPickChange={setPick}
+            loggedOut={true}
+            goalTag={goalTag}
+            onTowardGoalRemoved={towardGoal ? onTowardGoalRemoved : undefined}
+          />
+        )
       } else if (!statusLoad || statusLoad.type === 'loading') {
         content = (
           <LoadingRow>
@@ -255,9 +378,26 @@ export function SupportCard({
         content = (
           <PickStep
             pick={pick}
-            onPickChange={setPick}
+            onPickChange={newPick => {
+              setGoalEnded(false)
+              setPick(newPick)
+            }}
             alreadyMonthly={!!statusLoad.status.subscription}
-            onContinue={(kind, amountCents) => setStep({ type: 'checkout', kind, amountCents })}
+            goalTag={goalTag}
+            goalEnded={goalEnded}
+            onTowardGoalRemoved={towardGoal ? onTowardGoalRemoved : undefined}
+            onContinue={(kind, amountCents) => {
+              setGoalEnded(false)
+              setStep({
+                type: 'checkout',
+                kind,
+                amountCents,
+                towardGoal:
+                  kind === 'oneTime' && towardGoal
+                    ? { id: towardGoal.id, title: towardGoal.title }
+                    : undefined,
+              })
+            }}
           />
         )
       }
@@ -268,6 +408,18 @@ export function SupportCard({
         <SupportCheckout
           kind={step.kind}
           amountCents={step.amountCents}
+          fundingGoalId={step.towardGoal?.id}
+          goalTag={
+            step.towardGoal ? (
+              <FundingGoalTag
+                title={step.towardGoal.title}
+                onRemove={() => {
+                  setStep(s => (s.type === 'checkout' ? { ...s, towardGoal: undefined } : s))
+                  removeTowardGoal()
+                }}
+              />
+            ) : undefined
+          }
           preview={preview}
           onBack={() => setStep({ type: 'pick' })}
           onConfirmed={() =>
@@ -281,18 +433,30 @@ export function SupportCard({
                 },
                 sinceMs: Date.now(),
               },
+              fundingGoalId: step.towardGoal?.id,
             })
           }
           onUnavailable={() =>
             setStep({
               type: 'unavailable',
-              retry: { kind: step.kind, amountCents: step.amountCents },
+              retry: {
+                kind: step.kind,
+                amountCents: step.amountCents,
+                towardGoal: step.towardGoal,
+              },
             })
           }
           onAlreadySubscribed={() => {
             setPick(p => ({ ...p, kind: 'oneTime' }))
             setStep({ type: 'pick' })
             onRefreshStatus()
+          }}
+          onFundingGoalUnavailable={() => {
+            setPick(p => ({ ...p, kind: 'oneTime' }))
+            setStep({ type: 'pick' })
+            setGoalEnded(true)
+            onTowardGoalRemoved?.()
+            fetchFundingGoals()
           }}
         />
       )
@@ -306,7 +470,7 @@ export function SupportCard({
           onStatusLoaded={onStatusLoaded}
           onFinished={support => {
             if (support) {
-              setStep({ type: 'thanks', support })
+              setStep({ type: 'thanks', support, fundingGoalId: step.fundingGoalId })
             } else {
               setStep({ type: 'pick' })
             }
@@ -341,20 +505,29 @@ function PickStep({
   onPickChange,
   loggedOut,
   alreadyMonthly,
+  goalTag,
+  goalEnded,
+  onTowardGoalRemoved,
   onContinue,
 }: {
   pick: SupportPick
   onPickChange: (pick: SupportPick) => void
   loggedOut?: boolean
   alreadyMonthly?: boolean
+  /** The goal the payment is made toward, shown under the kind of support. */
+  goalTag?: ReactNode
+  /** Whether a checkout was just refused because the goal it was for has ended. */
+  goalEnded?: boolean
+  /** Called when switching to monthly support drops the goal the payment was made toward. */
+  onTowardGoalRemoved?: () => void
   onContinue?: (kind: SupportKind, amountCents: number) => void
 }) {
   const { t } = useTranslation()
   const locale = useFormatLocale()
 
   // The server refuses a second monthly subscription, so someone who has one can only add to it
-  // with one-time payments.
-  const kind: SupportKind = alreadyMonthly ? 'oneTime' : pick.kind
+  // with one-time payments. Payments toward a goal are always one-time.
+  const kind: SupportKind = alreadyMonthly || goalTag ? 'oneTime' : pick.kind
   const amountCents = choiceAmountCents(kind, pick)
 
   let buttonLabel: string
@@ -402,9 +575,24 @@ function PickStep({
             { value: 'monthly', label: t('support.pick.monthly', 'Monthly') },
           ]}
           value={kind}
-          onChange={value => onPickChange({ ...pick, kind: value })}
+          onChange={value => {
+            // Monthly support can't count toward a dated goal.
+            if (value === 'monthly') {
+              onTowardGoalRemoved?.()
+            }
+            onPickChange({ ...pick, kind: value })
+          }}
         />
       )}
+      {goalTag}
+      {goalEnded ? (
+        <GoalEndedText role='alert'>
+          {t(
+            'support.pick.goalEnded',
+            'That goal has ended. You can still support ShieldBattery without it.',
+          )}
+        </GoalEndedText>
+      ) : null}
       <SupportAmountChoices
         kind={kind}
         choice={pick}
@@ -436,6 +624,29 @@ function PickStep({
       />
       <FinePrint>{finePrint}</FinePrint>
     </>
+  )
+}
+
+/** The goal the card's payment goes toward, with a button to stop making it toward the goal. */
+function FundingGoalTag({ title, onRemove }: { title: string; onRemove: () => void }) {
+  const { t } = useTranslation()
+  const removeLabel = t('support.goalTag.remove', 'Remove goal')
+  return (
+    <GoalTagRoot data-testid='funding-goal-tag'>
+      <GoalTagIcon icon='flag' size={18} />
+      <GoalTagText
+        text={t('support.goalTag.toward', { defaultValue: 'Toward: {{title}}', title })}
+        position='bottom'
+      />
+      <Tooltip text={removeLabel} position='top' tabIndex={-1}>
+        <GoalTagRemoveButton
+          icon={<MaterialIcon icon='close' size={18} />}
+          ariaLabel={removeLabel}
+          testName='funding-goal-tag-remove'
+          onClick={onRemove}
+        />
+      </Tooltip>
+    </GoalTagRoot>
   )
 }
 

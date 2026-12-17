@@ -162,5 +162,9 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
   Activa / Programada / Finalizada, Nueva meta, Finalizar meta); Monthly goal→**Meta mensual**; the
   dated kind→**por periodo**. contributions (payments counted toward a goal)→**aportes** ("{{count}}
   aportes"; LatAm like monto, "aportación" is the Spain form). raised→**recaudado**, target→**monto
-  objetivo**, the Support page in running text→**la página de Apoyo**.
+  objetivo**, the Support page in running text→**la página de Apoyo**. On the goal block (`support.goal.*`):
+  "$880 raised"→"880 US$ **recaudados**", "of $1,000"→"de 1000 US$", monthly supporters→**mecenas
+  mensuales** (Mecenas is invariable), "12 days left"→"Quedan 12 días" / "Queda 1 día", Reached→**Meta
+  alcanzada**, the payment card's tag "Toward: X"→**Para la meta: X**. The footer link and the home card
+  button reuse the heart button's **Apoyar**.
 - **Battle.net launch (`settings.game.starcraft.*BattleNet*`):** PC bang→**cibercafé** (the Spanish-speaking equivalent; "PC bang" is a Korean term), the Battle.net app→**la app de Battle.net** (as the Discord prompt says "la app de Discord").

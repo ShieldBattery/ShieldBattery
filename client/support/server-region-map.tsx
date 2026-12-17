@@ -79,9 +79,17 @@ const Dots = styled(WorldDots)`
 
 /**
  * A dotted world map marking the game server regions. Purely decorative: the legend's count is the
- * only information it carries, so the map itself is hidden from assistive technology.
+ * only information it carries, so the map itself is hidden from assistive technology. It fills the
+ * width it's given; `className` can limit that.
  */
-export function ServerRegionMap({ className }: { className?: string }) {
+export function ServerRegionMap({
+  showLegend = true,
+  className,
+}: {
+  /** Whether to show the region count above the map. */
+  showLegend?: boolean
+  className?: string
+}) {
   const { t } = useTranslation()
   const regions = useAtomValue(gameServerRegionsAtom)
   // Logged out (and in dev, where the coordinator has no regions) the list is empty, so show every
@@ -94,16 +102,18 @@ export function ServerRegionMap({ className }: { className?: string }) {
 
   return (
     <Root className={className}>
-      <Legend>
-        <LegendDot />
-        <span>
-          {t('support.map.regionCount', {
-            defaultValue: '{{count}} server regions',
-            defaultValue_one: '{{count}} server region',
-            count: regionIds.length,
-          })}
-        </span>
-      </Legend>
+      {showLegend ? (
+        <Legend>
+          <LegendDot />
+          <span>
+            {t('support.map.regionCount', {
+              defaultValue: '{{count}} server regions',
+              defaultValue_one: '{{count}} server region',
+              count: regionIds.length,
+            })}
+          </span>
+        </Legend>
+      ) : null}
       <MapArt aria-hidden={true}>
         <Dots />
         <svg viewBox={MAP_VIEW_BOX}>

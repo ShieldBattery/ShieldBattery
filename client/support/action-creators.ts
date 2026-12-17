@@ -1,3 +1,4 @@
+import { GetFundingGoalsResponse } from '../../common/support/funding-goals'
 import {
   CreateSupportCardSetupResponse,
   CreateSupportCheckoutSessionRequest,
@@ -91,6 +92,15 @@ export function saveSupportCard(
     return await fetchJson<SaveSupportCardResponse>(apiUrl`support/subscription/card`, {
       method: 'POST',
       body: encodeBodyAsParams<SaveSupportCardRequest>(request),
+      signal: spec.signal,
+    })
+  })
+}
+
+/** Fetches the funding goals the Support page shows. Works logged out. */
+export function getFundingGoals(spec: RequestHandlingSpec<GetFundingGoalsResponse>): ThunkAction {
+  return abortableThunk(spec, async () => {
+    return await fetchJson<GetFundingGoalsResponse>(apiUrl`support/funding-goals`, {
       signal: spec.signal,
     })
   })

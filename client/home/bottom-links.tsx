@@ -4,7 +4,6 @@ import { Link } from 'wouter'
 import BlueskyLogo from '../icons/brands/bluesky.svg?react'
 import DiscordLogo from '../icons/brands/discord.svg?react'
 import GithubLogo from '../icons/brands/github.svg?react'
-import PatreonLogo from '../icons/brands/patreon.svg?react'
 import Logo from '../logos/logo-no-bg.svg?react'
 import { Tooltip } from '../material/tooltip'
 import { RULES_PATH } from '../rules/rules-urls'
@@ -87,12 +86,6 @@ const StyledBlueskyLogo = styled(BlueskyLogo)`
   color: currentcolor;
 `
 
-const StyledPatreonLogo = styled(PatreonLogo)`
-  width: auto;
-  height: 18px;
-  color: currentcolor;
-`
-
 export function BottomLinks() {
   const { t } = useTranslation()
   return (
@@ -129,11 +122,7 @@ export function BottomLinks() {
           </Tooltip>
         </li>
         <li>
-          <Tooltip text='Patreon' position='top' tabIndex={-1}>
-            <BottomLink href='https://patreon.com/tec27' target='_blank' rel='noopener' as='a'>
-              <StyledPatreonLogo />
-            </BottomLink>
-          </Tooltip>
+          <BottomLink href='/support'>{t('landing.bottomLinks.support', 'Support')}</BottomLink>
         </li>
         <li>
           <BottomLink href='/faq'>{t('landing.bottomLinks.faq', 'FAQ')}</BottomLink>
