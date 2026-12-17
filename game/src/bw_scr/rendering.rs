@@ -472,6 +472,9 @@ impl BwScr {
                                 // forward a step.
                                 game_thread::add_fow_sprites_for_replay_vision_change(self);
                             }
+                            if is_replay {
+                                self.apply_perspective_vision(overlay_out.perspective_vision);
+                            }
                             if overlay_out.leave_game {
                                 // What the in-game menu's End Game does: the step loop exits
                                 // once it sees the flag, and a stalled step lets it go too (see

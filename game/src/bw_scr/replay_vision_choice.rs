@@ -16,11 +16,16 @@
 //! replay that started over would have them at the restored frame: every player who hasn't left by
 //! then, which SC:R marks on the player's slot type as it takes their vision away, less the visions
 //! the viewer turned off.
+//!
+//! A first-person perspective shows the replay through its player's vision without that becoming
+//! the viewer's choice: the choice is kept as it was underneath, and is what a seek gives back and
+//! what is shown again once the perspective's vision isn't.
 
 use crate::bw::Bw;
 use crate::game_thread;
 
 use super::BwScr;
+use super::draw_overlay::PerspectiveVision;
 
 /// The slot types SC:R gives a human and a computer player as they leave or are defeated, when it
 /// also takes their replay vision away.
@@ -37,6 +42,9 @@ pub struct ReplayVisionChoice {
     entire_map_players: Option<u8>,
     /// Whether the replay is starting over for a seek and still has to be given the choice back.
     restore_after_restart: bool,
+    /// While a perspective's vision is shown in place of the choice: whether the entire map was
+    /// shown when it took over.
+    under_perspective: Option<bool>,
 }
 
 impl ReplayVisionChoice {
@@ -46,6 +54,7 @@ impl ReplayVisionChoice {
             show_entire_map: None,
             entire_map_players: None,
             restore_after_restart: false,
+            under_perspective: None,
         }
     }
 
@@ -95,6 +104,31 @@ impl ReplayVisionChoice {
     fn shown_of(&self, available: u8) -> u8 {
         available & !self.off
     }
+
+    /// A perspective's vision is shown in place of the choice, which had the entire map shown or
+    /// not as it took over.
+    fn begin_perspective(&mut self, entire_map: bool) {
+        self.under_perspective.get_or_insert(entire_map);
+    }
+
+    /// The perspective's vision stops being shown. Returns the entire-map setting and the visions
+    /// out of `available` to show in its place, or `None` when no perspective's was shown.
+    fn end_perspective(&mut self, available: u8) -> Option<(bool, u8)> {
+        let entire_map = self.under_perspective.take()?;
+        Some((
+            self.show_entire_map.unwrap_or(entire_map),
+            self.shown_of(available),
+        ))
+    }
+
+    /// The viewer changed the vision by hand under a perspective, to `shown` with the entire map
+    /// shown or not. That becomes their choice, in place of the one kept underneath.
+    fn keep_perspective_vision(&mut self, shown: u8, entire_map: bool) {
+        if self.under_perspective.take().is_some() {
+            self.off = !shown;
+            self.show_entire_map = Some(entire_map);
+        }
+    }
 }
 
 /// The players in a replay that SC:R gives vision to when it is started over, a bit per player,
@@ -143,13 +177,63 @@ impl BwScr {
         }
     }
 
+    /// The players who haven't left the game, a bit per player.
+    unsafe fn players_not_left(&self) -> u8 {
+        unsafe {
+            let players = self.players();
+            players_not_left((0..8).map(|i| (*players.add(i)).player_type))
+        }
+    }
+
+    /// Shows a replay the way the shown perspective asks: through its player's vision for as long
+    /// as they are in the game, and through the viewer's choice again once that ends. Call every
+    /// drawn frame, after the frame's own vision changes are written.
+    ///
+    /// Nothing here is noted as a choice of the viewer's, so the choice a seek gives back in the
+    /// meantime is still theirs, and the perspective's vision replaces it again on the next frame.
+    pub unsafe fn apply_perspective_vision(&self, wanted: PerspectiveVision) {
+        unsafe {
+            let entire_map_now = self.replay_show_entire_map.resolve() != 0;
+            let not_left = self.players_not_left();
+            let mut choice = self.replay_vision_choice.lock();
+            let shown_now = choice.selected_players(self.replay_visions.resolve(), entire_map_now);
+            let player = match wanted {
+                PerspectiveVision::Player { player_id, sharing } => {
+                    let own = 1u8 << (player_id & 7);
+                    (not_left & own != 0).then_some(own | sharing)
+                }
+                PerspectiveVision::ViewersOwn => {
+                    choice.keep_perspective_vision(shown_now, entire_map_now);
+                    return;
+                }
+                PerspectiveVision::Off => None,
+            };
+            let (entire_map, players) = match player {
+                Some(players) => {
+                    choice.begin_perspective(entire_map_now);
+                    (false, players & not_left)
+                }
+                None => match choice.end_perspective(not_left) {
+                    Some(choice) => choice,
+                    None => return,
+                },
+            };
+            drop(choice);
+            if entire_map == entire_map_now && players == shown_now {
+                return;
+            }
+            self.replay_show_entire_map.write(u8::from(entire_map));
+            self.write_replay_visions(players);
+            game_thread::add_fow_sprites_for_replay_vision_change(self);
+        }
+    }
+
     /// Gives a replay restored to a keyframe the visions of the players who haven't left by the
     /// restored frame, less the ones the viewer turned off. Call right after the restore, with the
     /// restored player slots in place.
     pub unsafe fn restore_replay_visions_after_keyframe(&self) {
         unsafe {
-            let players = self.players();
-            let not_left = players_not_left((0..8).map(|i| (*players.add(i)).player_type));
+            let not_left = self.players_not_left();
             let choice = self.replay_vision_choice.lock();
             let shown = choice.shown_of(not_left);
             if let Some(show) = choice.show_entire_map {
@@ -239,6 +323,48 @@ mod tests {
         assert_eq!(after_leave, 0x01);
         assert_eq!(choice.apply_players(after_leave, true), 0xff);
         assert_eq!(choice.apply_players(after_leave, false), 0x01);
+    }
+
+    #[test]
+    fn a_perspective_leaves_the_viewers_choice_underneath() {
+        let mut choice = ReplayVisionChoice::new();
+        choice.note_change(0xff, 0xfb);
+        choice.begin_perspective(false);
+        // Later frames of the same perspective don't replace what was kept.
+        choice.begin_perspective(true);
+        // A seek in the meantime gives back the choice, not the perspective's vision.
+        assert_eq!(choice.shown_of(0xff), 0xfb);
+        // Player 1 left while the perspective was shown.
+        assert_eq!(choice.end_perspective(0xfd), Some((false, 0xf9)));
+        assert_eq!(choice.end_perspective(0xfd), None);
+    }
+
+    #[test]
+    fn a_perspective_gives_back_the_entire_map_the_viewer_chose() {
+        let mut choice = ReplayVisionChoice::new();
+        choice.note_entire_map_change(true);
+        choice.begin_perspective(true);
+        assert_eq!(choice.end_perspective(0xff), Some((true, 0xff)));
+
+        // Without a choice of the viewer's, the setting is as the perspective found it.
+        let mut choice = ReplayVisionChoice::new();
+        choice.begin_perspective(true);
+        assert_eq!(choice.end_perspective(0xff), Some((true, 0xff)));
+    }
+
+    #[test]
+    fn a_vision_changed_under_a_perspective_becomes_the_choice() {
+        let mut choice = ReplayVisionChoice::new();
+        choice.note_change(0xff, 0xfb);
+        choice.begin_perspective(true);
+        choice.keep_perspective_vision(0x03, false);
+        assert_eq!(choice.shown_of(0xff), 0x03);
+        assert_eq!(choice.show_entire_map, Some(false));
+        assert_eq!(choice.end_perspective(0xff), None);
+
+        // With no perspective's vision shown there is nothing to keep.
+        choice.keep_perspective_vision(0x30, true);
+        assert_eq!(choice.shown_of(0xff), 0x03);
     }
 
     #[test]

@@ -41,7 +41,9 @@ use self::chat_history::ChatHistoryCache;
 use self::production::ProductionState;
 use self::stats::ObserverViewCache;
 
-pub use self::first_person::{FirstPersonView, PerspectiveFrame, RecordedPerspective};
+pub use self::first_person::{
+    FirstPersonView, PerspectiveFrame, PerspectiveVision, RecordedPerspective,
+};
 
 // The overlay's fonts, colours, and disconnect presentation live in the host-compilable `overlay-ui`
 // crate; re-exported here so the DLL's other overlays keep referring to them by the same paths.
@@ -161,8 +163,9 @@ pub struct OverlayState {
     /// character, so a number key recalls the game's own group on top of the one the shell
     /// selected unless the character is swallowed with the press.
     shell_held_keys: Vec<u16>,
-    /// The vision the viewer had before the perspective being shown took its place, while one is.
-    perspective_vision: Option<first_person::VisionBeforePerspective>,
+    /// The perspective, as an index of the replay's tracks, that the viewer changed the vision by
+    /// hand under. Its player's vision stays out of the way for as long as it is the one shown.
+    perspective_vision_kept: Option<usize>,
     /// The cursor sprites drawn for a replay player, loaded the first time one is drawn.
     first_person_cursors: Option<egui::TextureHandle>,
 }
@@ -206,6 +209,9 @@ struct ReplayUiValues {
 struct OutState {
     replay_visions: u8,
     show_entire_map: bool,
+    /// Whether the viewer changed the vision by hand this frame, which the overlay's own
+    /// changes to the fields above don't count as.
+    viewer_changed_vision: bool,
     select_unit: Option<Unit>,
     // true => show, false => hide
     show_hide_control: Option<(Control, bool)>,
@@ -238,6 +244,8 @@ pub struct StepOutput {
     pub behind_minimap: Option<(Rect, Vec<egui::ClippedPrimitive>)>,
     pub replay_visions: u8,
     pub show_entire_map: bool,
+    /// What the shown perspective asks of a replay's vision, over the two fields above.
+    pub perspective_vision: PerspectiveVision,
     pub select_unit: Option<Unit>,
     // true => show, false => hide
     pub show_hide_control: Option<(Control, bool)>,
@@ -596,6 +604,7 @@ impl OverlayState {
             out_state: OutState {
                 replay_visions: 0,
                 show_entire_map: false,
+                viewer_changed_vision: false,
                 select_unit: None,
                 show_hide_control: None,
                 show_hide_graphic_layer: None,
@@ -632,7 +641,7 @@ impl OverlayState {
             show_debug_ui: cfg!(debug_assertions)
                 && !std::env::var("SB_HIDE_DEBUG_UI").is_ok_and(|x| x == "1"),
             shell_held_keys: Vec::new(),
-            perspective_vision: None,
+            perspective_vision_kept: None,
             first_person_cursors: None,
             chat_history: None,
             observer_view: None,
@@ -781,6 +790,7 @@ impl OverlayState {
         self.out_state = OutState {
             replay_visions: bw.replay_visions,
             show_entire_map: bw.show_entire_map,
+            viewer_changed_vision: false,
             select_unit: None,
             show_hide_control: None,
             show_hide_graphic_layer: None,
@@ -1041,10 +1051,11 @@ impl OverlayState {
                 intent => self.execute_intent(bw, intent, &mut replay_commands),
             }
         }
-        // After the intents, one of which may have just chosen the perspective.
-        if let Some(perspectives) = perspectives {
-            self.update_perspective_vision(bw, &perspectives.recorded);
-        }
+        // After the intents, one of which may have just chosen the perspective or the vision.
+        let perspective_vision = match perspectives {
+            Some(perspectives) => self.perspective_vision(bw, &perspectives.recorded),
+            None => PerspectiveVision::Off,
+        };
         self.let_out_look_at(bw.game.frame_count());
         let prefs = self.shell.panel_prefs_to_save();
         let observer_panels_changed = (self.saved_observer_panels != Some(prefs)).then(|| {
@@ -1074,6 +1085,7 @@ impl OverlayState {
             behind_minimap,
             replay_visions: self.out_state.replay_visions,
             show_entire_map: self.out_state.show_entire_map,
+            perspective_vision,
             select_unit: self.out_state.select_unit,
             show_hide_control: self.out_state.show_hide_control,
             show_hide_graphic_layer: self.out_state.show_hide_graphic_layer,
@@ -1478,6 +1490,7 @@ impl OverlayState {
             Intent::SetShowEntireMap(show) => {
                 if bw.is_replay_or_obs {
                     self.out_state.show_entire_map = show;
+                    self.out_state.viewer_changed_vision = true;
                 }
             }
             Intent::SelectProduction { player_id, item } => {
@@ -1595,6 +1608,7 @@ impl OverlayState {
         } else {
             self.out_state.replay_visions |= mask;
         }
+        self.out_state.viewer_changed_vision = true;
         // Asking for a player's vision by hand outranks the guess made at the replay's start that
         // they were an observer, so the guess is not made about them again.
         if let Some(auto_disabled) = self

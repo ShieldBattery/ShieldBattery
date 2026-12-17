@@ -655,8 +655,8 @@ impl TrackRecorder {
         }
     }
 
-    /// Whether a sample stamped `key` is later than the last tick a track starting at the first
-    /// recorded sample can hold.
+    /// Whether a sample or event stamped `key` is later than the last tick a track starting at
+    /// the first recorded sample can hold.
     fn past_last_tick(&self, key: (u32, u8)) -> bool {
         let Some(first) = self.samples.first() else {
             return false;
@@ -697,6 +697,10 @@ impl TrackRecorder {
         let mut key = event.key();
         if let Some(last) = self.events.last() {
             key = key.max(last.key());
+        }
+        if self.past_last_tick(key) {
+            self.truncated = true;
+            return;
         }
         (event.frame, event.sub) = key;
         self.events.push(event);
@@ -3180,6 +3184,21 @@ mod test {
         // Further from the first sample than a track's ticks reach.
         recorder.push_sample(sample(10 + MAX_TRACK_TICKS, 0, (3, 1), (0, 0)));
         assert_eq!(recorder.samples.len(), 2);
+        assert!(truncated(&recorder));
+
+        // An event that far along ends the recording as well, with the cursor at rest and no
+        // sample to find the limit.
+        let mut recorder = TrackRecorder::new(owner(1), 2);
+        recorder.push_sample(sample(10, 0, (1, 1), (0, 0)));
+        recorder.push_event(event(
+            10 + MAX_TRACK_TICKS / 2 - 1,
+            0,
+            EventKind::Focus(false),
+        ));
+        assert_eq!(recorder.events.len(), 1);
+        assert!(!truncated(&recorder));
+        recorder.push_event(event(10 + MAX_TRACK_TICKS, 0, EventKind::Focus(true)));
+        assert_eq!(recorder.events.len(), 1);
         assert!(truncated(&recorder));
 
         let mut recorder = TrackRecorder::new(owner(1), 2);
