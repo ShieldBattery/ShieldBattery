@@ -209,6 +209,9 @@ export function UpdateSupportCardDialog({
   const [loadFailed, setLoadFailed] = useState(false)
   const [saving, setSaving] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string>()
+  // The SetupIntent that was confirmed, once it was. Stripe refuses to confirm one again, so saving
+  // after a failed attempt to save it must not confirm it a second time.
+  const confirmedSetupIntentIdRef = useRef<string | undefined>(undefined)
 
   const failLoad = useEffectEvent((err: unknown) => {
     logger.error(`Error starting a support card update: ${getErrorStack(err)}`)
@@ -351,6 +354,11 @@ export function UpdateSupportCardDialog({
 
     setSaving(true)
     setErrorMessage(undefined)
+    if (confirmedSetupIntentIdRef.current !== undefined) {
+      saveCard(confirmedSetupIntentIdRef.current, false)
+      return
+    }
+
     stripeActions
       .confirmSetup()
       .then(({ setupIntent, errorMessage }) => {
@@ -360,6 +368,7 @@ export function UpdateSupportCardDialog({
           return
         }
 
+        confirmedSetupIntentIdRef.current = setupIntent.id
         saveCard(setupIntent.id, false)
       })
       .catch(failSave)
