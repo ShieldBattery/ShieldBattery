@@ -392,8 +392,7 @@ describe('caching the visible goals', () => {
     resolveFirst([])
     await first
 
-    expect(fakePublisher.publish).toHaveBeenCalledOnce()
-    expect(fakePublisher.publish).toHaveBeenLastCalledWith(
+    expect(fakePublisher.publish).toHaveBeenCalledExactlyOnceWith(
       FUNDING_GOALS_PATH,
       expect.objectContaining({ type: 'update', dated: expect.objectContaining({ id: GOAL_ID }) }),
     )
@@ -413,8 +412,7 @@ describe('caching the visible goals', () => {
     resolveFirst([goal()])
     await first
 
-    expect(fakePublisher.publish).toHaveBeenCalledOnce()
-    expect(fakePublisher.publish).toHaveBeenCalledWith(
+    expect(fakePublisher.publish).toHaveBeenCalledExactlyOnceWith(
       FUNDING_GOALS_PATH,
       expect.objectContaining({ type: 'update', dated: expect.objectContaining({ id: GOAL_ID }) }),
     )
