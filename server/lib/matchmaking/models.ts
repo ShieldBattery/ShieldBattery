@@ -8,12 +8,13 @@ import {
   MatchmakingType,
   SeasonId,
 } from '../../../common/matchmaking'
-import { RaceStats } from '../../../common/races'
+import { RaceChar, RaceStats } from '../../../common/races'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import db, { DbClient } from '../db'
 import { escapeSearchString } from '../db/escape-search-string'
 import { sql, sqlConcat } from '../db/sql'
 import { Dbify } from '../db/types'
+import { copyRaceRatings, hasRaceRatings } from './race-rating-models'
 
 export interface MatchmakingRating extends RaceStats {
   userId: SbUserId
@@ -71,6 +72,12 @@ export interface MatchmakingRating extends RaceStats {
   wins: number
   /** The number of games this user has lost in this matchmaking type during this season. */
   losses: number
+  /**
+   * In race-rated modes (see `hasRaceRatings`), the race whose rating `rating`/`uncertainty`/
+   * `volatility` mirror and whose level points follow. Unset in team modes, and until one of the
+   * player's races has finished placements.
+   */
+  anchorRace?: RaceChar
 }
 
 export interface FinalizedMatchmakingRank extends MatchmakingRating {
@@ -140,6 +147,7 @@ function fromDbMatchmakingRating(result: Readonly<DbMatchmakingRating>): Matchma
     rTLosses: result.r_t_losses,
     rZWins: result.r_z_wins,
     rZLosses: result.r_z_losses,
+    anchorRace: result.anchor_race ?? undefined,
   }
 }
 
@@ -314,6 +322,9 @@ export async function createInitialMatchmakingRating(
           volatility: previousMmr.volatility,
           lastPlayedDate: previousMmr.lastPlayedDate,
           lifetimeGames,
+          // Race ratings carry over with the mode rating (below), but per-race game counts only come
+          // along from the same account, and a race needs those to be the anchor.
+          anchorRace: previousMmr.userId === userId ? previousMmr.anchorRace : undefined,
         }
       : {
           ...DEFAULT_MATCHMAKING_RATING,
@@ -330,16 +341,28 @@ export async function createInitialMatchmakingRating(
           p_wins, p_losses,
           t_wins, t_losses,
           z_wins, z_losses,
-          r_wins, r_losses, r_p_wins, r_p_losses, r_t_wins, r_t_losses, r_z_wins, r_z_losses)
+          r_wins, r_losses, r_p_wins, r_p_losses, r_t_wins, r_t_losses, r_z_wins, r_z_losses,
+          anchor_race)
       VALUES
         (${userId}, ${matchmakingType}, ${season.id}, ${mmr.rating},
           ${mmr.uncertainty}, ${mmr.volatility}, ${mmr.points}, ${mmr.pointsConverged},
           ${mmr.bonusUsed}, ${mmr.numGamesPlayed}, ${mmr.lastPlayedDate}, ${mmr.lifetimeGames},
           ${mmr.wins}, ${mmr.losses}, ${mmr.pWins}, ${mmr.pLosses}, ${mmr.tWins}, ${mmr.tLosses},
           ${mmr.zWins}, ${mmr.zLosses}, ${mmr.rWins}, ${mmr.rLosses}, ${mmr.rPWins},
-          ${mmr.rPLosses}, ${mmr.rTWins}, ${mmr.rTLosses}, ${mmr.rZWins}, ${mmr.rZLosses})
+          ${mmr.rPLosses}, ${mmr.rTWins}, ${mmr.rTLosses}, ${mmr.rZWins}, ${mmr.rZLosses},
+          ${mmr.anchorRace ?? null})
       RETURNING *
     `)
+
+    if (previousMmr && hasRaceRatings(matchmakingType)) {
+      await copyRaceRatings(client, {
+        matchmakingType,
+        fromUserId: previousMmr.userId,
+        fromSeasonId: previousMmr.seasonId,
+        toUserId: userId,
+        toSeasonId: season.id,
+      })
+    }
 
     return fromDbMatchmakingRating(result.rows[0])
   } finally {
@@ -404,10 +427,48 @@ export async function updateMatchmakingRating(
        r_t_wins = ${mmr.rTWins},
        r_t_losses = ${mmr.rTLosses},
        r_z_wins = ${mmr.rZWins},
-       r_z_losses = ${mmr.rZLosses}
+       r_z_losses = ${mmr.rZLosses},
+       anchor_race = ${mmr.anchorRace ?? null}
     WHERE user_id = ${mmr.userId}
       AND matchmaking_type = ${mmr.matchmakingType}
       AND season_id = ${mmr.seasonId};
+  `)
+}
+
+/**
+ * Points a user's mode rating at a newly chosen anchor race, mirroring that race's rating. Like
+ * `updateMatchmakingRating`, this needs a lock on the row.
+ */
+export async function updateMatchmakingRatingAnchor(
+  client: DbClient,
+  {
+    userId,
+    matchmakingType,
+    seasonId,
+    anchorRace,
+    rating,
+    uncertainty,
+    volatility,
+  }: {
+    userId: SbUserId
+    matchmakingType: MatchmakingType
+    seasonId: SeasonId
+    anchorRace: RaceChar
+    rating: number
+    uncertainty: number
+    volatility: number
+  },
+): Promise<void> {
+  await client.query(sql`
+    UPDATE matchmaking_ratings
+    SET
+      anchor_race = ${anchorRace},
+      rating = ${rating},
+      uncertainty = ${uncertainty},
+      volatility = ${volatility}
+    WHERE user_id = ${userId}
+      AND matchmaking_type = ${matchmakingType}
+      AND season_id = ${seasonId};
   `)
 }
 
@@ -461,7 +522,8 @@ export async function getManyMatchmakingRatings(
     const optionalJoin = searchStr ? sql`JOIN users u ON r.user_id = u.id` : sql``
 
     let query = sql`
-      SELECT r.matchmaking_type, r.user_id, r.season_id, r.rating, r.points,
+      SELECT r.matchmaking_type, r.user_id, r.season_id, r.rating, r.uncertainty, r.volatility,
+        r.anchor_race, r.points,
         r.bonus_used, r.wins, r.losses, r.lifetime_games,
         r.p_wins, r.p_losses,
         r.t_wins, r.t_losses,
@@ -654,6 +716,22 @@ export interface MatchmakingRatingChange {
    * used to determine if they are still in placement matches or not.
    */
   lifetimeGames: number
+  /**
+   * The race whose rating this change moved, in race-rated modes. When set, `rating`,
+   * `ratingChange`, `uncertainty`, `volatility` and `probability` describe that race's rating.
+   * Unset for team modes and for games played before race ratings existed.
+   */
+  race?: RaceChar
+  /**
+   * The player's displayed rating after this game (their anchor race's rating) when `race` is set.
+   * Otherwise `rating` is the displayed rating.
+   */
+  displayRating?: number
+  /**
+   * How far each of the player's other race ratings moved because this game moved their anchor
+   * race's rating. Zero unless the game was played on the anchor race.
+   */
+  coupledRatingChange?: number
 }
 
 type DbMatchmakingRatingChange = Dbify<MatchmakingRatingChange>
@@ -680,6 +758,9 @@ function fromDbMatchmakingRatingChange(
     bonusUsedChange: result.bonus_used_change,
     probability: result.probability,
     lifetimeGames: result.lifetime_games,
+    race: result.race ?? undefined,
+    displayRating: result.display_rating ?? undefined,
+    coupledRatingChange: result.coupled_rating_change ?? undefined,
   }
 }
 
@@ -694,12 +775,13 @@ export async function insertMatchmakingRatingChange(
       (user_id, matchmaking_type, game_id, change_date, outcome, rating, rating_change,
         uncertainty, uncertainty_change, volatility, volatility_change,
         points, points_change, points_converged, bonus_used, bonus_used_change, probability,
-        lifetime_games)
+        lifetime_games, race, display_rating, coupled_rating_change)
     VALUES
       (${c.userId}, ${c.matchmakingType}, ${c.gameId}, ${c.changeDate}, ${c.outcome}, ${c.rating},
         ${c.ratingChange}, ${c.uncertainty}, ${c.uncertaintyChange}, ${c.volatility},
         ${c.volatilityChange}, ${c.points}, ${c.pointsChange}, ${c.pointsConverged},
-        ${c.bonusUsed}, ${c.bonusUsedChange}, ${c.probability}, ${c.lifetimeGames})
+        ${c.bonusUsed}, ${c.bonusUsedChange}, ${c.probability}, ${c.lifetimeGames},
+        ${c.race ?? null}, ${c.displayRating ?? null}, ${c.coupledRatingChange ?? null})
   `)
 }
 

@@ -72,12 +72,13 @@ impl MatchmakingHistoryQuery {
                     count(*) AS "total_games!",
                     count(*) FILTER (WHERE outcome = 'win') AS "wins!",
                     count(*) FILTER (WHERE outcome = 'loss') AS "losses!",
-                    (array_agg(rating ORDER BY change_date DESC))[1] AS "rating!: f32",
+                    (array_agg(COALESCE(display_rating, rating) ORDER BY change_date DESC))[1]
+                        AS "rating!: f32",
                     (array_agg(lifetime_games ORDER BY change_date DESC))[1]
                         AS "lifetime_games!",
-                    (array_agg(rating ORDER BY change_date DESC)
+                    (array_agg(COALESCE(display_rating, rating) ORDER BY change_date DESC)
                         FILTER (WHERE change_date >= $2))[1] AS "current?: f32",
-                    (array_agg(rating ORDER BY change_date DESC)
+                    (array_agg(COALESCE(display_rating, rating) ORDER BY change_date DESC)
                         FILTER (WHERE change_date < $2))[1] AS "previous?: f32",
                     (array_agg(lifetime_games ORDER BY change_date DESC)
                         FILTER (WHERE change_date < $2))[1] AS "previous_lifetime_games?"
@@ -136,7 +137,7 @@ impl MatchmakingHistoryQuery {
             r#"
                 SELECT
                     change_date AT TIME ZONE 'UTC' AS "change_date!: DateTime<Utc>",
-                    rating AS "rating!: f32",
+                    COALESCE(display_rating, rating) AS "rating!: f32",
                     points AS "points?: f32",
                     lifetime_games AS "lifetime_games!"
                 FROM matchmaking_rating_changes

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n                SELECT\n                    matchmaking_type AS \"matchmaking_type!: MatchmakingType\",\n                    count(*) AS \"total_games!\",\n                    count(*) FILTER (WHERE outcome = 'win') AS \"wins!\",\n                    count(*) FILTER (WHERE outcome = 'loss') AS \"losses!\",\n                    (array_agg(rating ORDER BY change_date DESC))[1] AS \"rating!: f32\",\n                    (array_agg(lifetime_games ORDER BY change_date DESC))[1]\n                        AS \"lifetime_games!\",\n                    (array_agg(rating ORDER BY change_date DESC)\n                        FILTER (WHERE change_date >= $2))[1] AS \"current?: f32\",\n                    (array_agg(rating ORDER BY change_date DESC)\n                        FILTER (WHERE change_date < $2))[1] AS \"previous?: f32\",\n                    (array_agg(lifetime_games ORDER BY change_date DESC)\n                        FILTER (WHERE change_date < $2))[1] AS \"previous_lifetime_games?\"\n                FROM matchmaking_rating_changes\n                WHERE user_id = $1\n                GROUP BY matchmaking_type\n            ",
+  "query": "\n                SELECT\n                    matchmaking_type AS \"matchmaking_type!: MatchmakingType\",\n                    count(*) AS \"total_games!\",\n                    count(*) FILTER (WHERE outcome = 'win') AS \"wins!\",\n                    count(*) FILTER (WHERE outcome = 'loss') AS \"losses!\",\n                    (array_agg(COALESCE(display_rating, rating) ORDER BY change_date DESC))[1]\n                        AS \"rating!: f32\",\n                    (array_agg(lifetime_games ORDER BY change_date DESC))[1]\n                        AS \"lifetime_games!\",\n                    (array_agg(COALESCE(display_rating, rating) ORDER BY change_date DESC)\n                        FILTER (WHERE change_date >= $2))[1] AS \"current?: f32\",\n                    (array_agg(COALESCE(display_rating, rating) ORDER BY change_date DESC)\n                        FILTER (WHERE change_date < $2))[1] AS \"previous?: f32\",\n                    (array_agg(lifetime_games ORDER BY change_date DESC)\n                        FILTER (WHERE change_date < $2))[1] AS \"previous_lifetime_games?\"\n                FROM matchmaking_rating_changes\n                WHERE user_id = $1\n                GROUP BY matchmaking_type\n            ",
   "describe": {
     "columns": [
       {
@@ -98,5 +98,5 @@
       null
     ]
   },
-  "hash": "d635790fc12a276424707c2d0514a7e67d1e80e6d3ada5abf5d908bfc8e3bbc6"
+  "hash": "04b406cb313908b58f65357984b04f42ef2c14234e26bda8194267ec90969e7e"
 }

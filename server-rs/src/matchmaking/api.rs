@@ -1,7 +1,9 @@
+use crate::games::Race;
 use crate::matchmaking::backbone::{BackboneRttTable, ServedPairRtt, parse_served_backbone_rtts};
 use crate::matchmaking::config::MatchmakerConfig;
 use crate::matchmaking::matchmaker::{
-    Matchmaker, Player, PlayerModeRating, QueueEntry, RandomQueueSelector, RecentOpponent,
+    AlternateRaceRating, Matchmaker, Player, PlayerModeRating, QueueEntry, RandomQueueSelector,
+    RecentOpponent,
 };
 use crate::matchmaking::rating_distribution::RatingDistribution;
 use crate::matchmaking::{
@@ -85,6 +87,12 @@ struct PlayerModeRatingDto {
     mode: MatchmakingType,
     rating: f32,
     uncertainty: Option<f32>,
+    /// The race the player queued as.
+    #[serde(default)]
+    race: Option<Race>,
+    /// The race the player switches to in a 1v1 mirror, with its rating, if they've asked to.
+    #[serde(default)]
+    alternate: Option<AlternateRaceRatingDto>,
     /// Positive map selections for this mode, present only for "pick" modes. Used by the matchmaker
     /// to require that matched players share at least one map. `None`/absent for veto/fixed modes.
     #[serde(default)]
@@ -92,6 +100,14 @@ struct PlayerModeRatingDto {
     /// Opponents from the player's recent games in this mode, used to discourage rematches.
     #[serde(default)]
     recent_opponents: Vec<RecentOpponentDto>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AlternateRaceRatingDto {
+    race: Race,
+    rating: f32,
+    uncertainty: Option<f32>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -215,6 +231,12 @@ fn build_player(
             PlayerModeRating {
                 rating: r.rating,
                 uncertainty: r.uncertainty,
+                race: r.race,
+                alternate: r.alternate.map(|a| AlternateRaceRating {
+                    race: a.race,
+                    rating: a.rating,
+                    uncertainty: a.uncertainty,
+                }),
             },
         );
         if let Some(maps) = r.map_selections {
@@ -243,6 +265,12 @@ fn build_ticket(entry: &QueueEntry, process_token: &Uuid, matchmaker_start: Inst
                 mode,
                 rating: r.rating,
                 uncertainty: r.uncertainty,
+                race: r.race,
+                alternate: r.alternate.map(|a| AlternateRaceRatingDto {
+                    race: a.race,
+                    rating: a.rating,
+                    uncertainty: a.uncertainty,
+                }),
                 map_selections: entry.player.map_selections.get(&mode).cloned(),
                 recent_opponents: entry
                     .player
@@ -368,6 +396,7 @@ async fn search_loop(state: MatchmakingApiState, redis_pool: RedisPool) {
                 team_b_rating: m.team_b_rating,
                 max_latency: m.max_latency,
                 rematch_penalty: m.rematch_penalty,
+                alternate_race_user_id: m.alternate_race_player.map(|id| SbUserId::from(id as i32)),
             });
 
             publish_match_or_exit(&redis_pool, event).await;
@@ -757,6 +786,8 @@ mod tests {
                 mode,
                 rating: 1500.0,
                 uncertainty: None,
+                race: None,
+                alternate: None,
                 map_selections: None,
                 recent_opponents: vec![
                     RecentOpponentDto {
@@ -852,6 +883,8 @@ mod tests {
                 mode: MatchmakingType::Match1v1,
                 rating: 1500.0,
                 uncertainty: None,
+                race: None,
+                alternate: None,
                 map_selections: None,
                 recent_opponents: vec![],
             }],

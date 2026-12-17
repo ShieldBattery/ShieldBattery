@@ -16,6 +16,16 @@ export interface RatingChanges {
 }
 
 /**
+ * The rating a player's points follow, when that's a different rating from the one the game updates.
+ * In race-rated modes a player's points follow their anchor race, whichever race they play.
+ */
+export interface PointsAnchor {
+  rating: number
+  /** Inactivity-adjusted, like the ratings the game updates. */
+  uncertainty: number
+}
+
+/**
  * Calculates a `MatchmakingRatingChange` for each user in a game. This function expects that every
  * player in `results` has a matching entry in `mmrs`.
  */
@@ -27,6 +37,7 @@ export function calculateChangedRatings({
   mmrs: unadjustedMmrs,
   teams,
   activeLeagues,
+  pointsAnchors,
 }: {
   /** The matchmaking season the game was played in. */
   season: MatchmakingSeason
@@ -45,6 +56,11 @@ export function calculateChangedRatings({
   teams: [teamA: SbUserId[], teamB: SbUserId[]]
   /** Any running leagues a player is participating in, grouped by user ID. */
   activeLeagues: ReadonlyMap<SbUserId, ActiveLeagueUser[]>
+  /**
+   * For players whose points follow a different rating from the one in `mmrs` (see `PointsAnchor`).
+   * Players without an entry have points that follow their rating in `mmrs`.
+   */
+  pointsAnchors?: ReadonlyMap<SbUserId, PointsAnchor>
 }): Map<SbUserId, RatingChanges> {
   const result = new Map<SbUserId, RatingChanges>()
 
@@ -64,6 +80,7 @@ export function calculateChangedRatings({
         opponentUncertainty: mmrs[1].uncertainty,
         result: results.get(mmrs[0].userId)!.result,
         activeLeagues: activeLeagues.get(mmrs[0].userId) ?? [],
+        pointsAnchor: pointsAnchors?.get(mmrs[0].userId),
       }),
     )
     result.set(
@@ -78,6 +95,7 @@ export function calculateChangedRatings({
         opponentUncertainty: mmrs[0].uncertainty,
         result: results.get(mmrs[1].userId)!.result,
         activeLeagues: activeLeagues.get(mmrs[1].userId) ?? [],
+        pointsAnchor: pointsAnchors?.get(mmrs[1].userId),
       }),
     )
   } else {
@@ -114,6 +132,7 @@ export function calculateChangedRatings({
             opponentUncertainty,
             result: results.get(player.userId)!.result,
             activeLeagues: activeLeagues.get(player.userId) ?? [],
+            pointsAnchor: pointsAnchors?.get(player.userId),
           }),
         )
       }
@@ -139,13 +158,12 @@ function calcTeamRating(
 const MAX_INCREASED_UNCERTAINTY = 200 / 173.7178
 
 /**
- * Returns a MatchmakingRating that has had its value adjusted for how inactive the player has been.
- * If the player is not inactive, the return value will be the same as the input.
+ * Returns a rating (a mode rating or a race rating) that has had its uncertainty adjusted for how
+ * long it has gone unplayed. If it's not inactive, the return value will be the same as the input.
  */
-export function adjustMatchmakingRatingForInactivity(
-  mmr: Readonly<MatchmakingRating>,
-  targetDate: Date,
-): Readonly<MatchmakingRating> {
+export function adjustMatchmakingRatingForInactivity<
+  T extends Pick<MatchmakingRating, 'uncertainty' | 'volatility' | 'lastPlayedDate'>,
+>(mmr: Readonly<T>, targetDate: Date): Readonly<T> {
   if (!wasPlayerInactive(mmr.lastPlayedDate, targetDate)) {
     return mmr
   }
@@ -202,6 +220,7 @@ function makeRatingChanges({
   opponentUncertainty: opponentUncertaintyGlicko,
   result,
   activeLeagues,
+  pointsAnchor,
 }: {
   season: MatchmakingSeason
   gameId: string
@@ -213,6 +232,7 @@ function makeRatingChanges({
   opponentUncertainty: number
   result: ReconciledResult
   activeLeagues: ReadonlyArray<ActiveLeagueUser>
+  pointsAnchor: PointsAnchor | undefined
 }): RatingChanges {
   // Calculations are described here:
   // https://docs.google.com/document/d/1gHY9t3fe2qK2dwFjpVz6U2gaET-nc1iXhgMdOhcyDaE/view
@@ -298,11 +318,18 @@ function makeRatingChanges({
   newRating = Math.max(173.7178 * newRating + 1500, 0)
   newUncertainty = Math.min(Math.max(173.7178 * newUncertainty, minUncertainty(teamSize)), 350)
 
-  // Calculate change in points
+  // Calculate change in points. Points stand for the anchor's level, so in a game played on another
+  // rating they're shifted by the gap between the two: the game was matched on the played rating, and
+  // without the shift a win would earn almost nothing while a loss cost far more than it should. The
+  // shift makes games off the anchor point-neutral in expectation, and the catch-up target stays the
+  // anchor's.
+  const anchor = pointsAnchor ?? player
+  const pointsRatingOffset = POINTS_FOR_RATING_TARGET_FACTOR * (player.rating - anchor.rating)
   const totalBonusPool = getTotalBonusPoolForSeason(gameDate, season)
   const teammateRatings = teammates.map(teammate => teammate.rating)
   const [pointsChange, bonusApplied, pointsConverged] = calcPointsChange({
-    convergence: ladderConvergence(player.rating, player.uncertainty),
+    convergence: ladderConvergence(anchor.rating, anchor.uncertainty),
+    pointsRatingOffset,
     points: player.points,
     pointsConverged: player.pointsConverged,
     bonusInfo: {
@@ -338,7 +365,8 @@ function makeRatingChanges({
   // Calculate changes for leagues
   const leagueChanges: LeagueUserChange[] = activeLeagues.map(league => {
     const [pointsChange, _, pointsConverged] = calcPointsChange({
-      convergence: leagueConvergence(player.rating, player.uncertainty, league),
+      convergence: leagueConvergence(anchor.rating, anchor.uncertainty, league),
+      pointsRatingOffset,
       points: league.points,
       pointsConverged: league.pointsConverged,
       teammateRatings,
@@ -436,6 +464,7 @@ function leagueConvergence(
 
 function calcPointsChange({
   convergence,
+  pointsRatingOffset,
   points,
   pointsConverged,
   bonusInfo,
@@ -444,6 +473,11 @@ function calcPointsChange({
   result,
 }: {
   convergence: PointsConvergence
+  /**
+   * Added to the player's points where they stand in for the player's rating, for a game played on a
+   * different rating from the one points follow (see `makeRatingChanges`).
+   */
+  pointsRatingOffset: number
   points: number
   pointsConverged: boolean
   bonusInfo?: BonusInfo
@@ -459,6 +493,7 @@ function calcPointsChange({
   // strong teammates are expected and earn little, while losses with them cost more.
   const teamStrength =
     (pointsWithoutBonus +
+      pointsRatingOffset +
       POINTS_FOR_RATING_TARGET_FACTOR * teammateRatings.reduce((sum, r) => sum + r, 0)) /
     (teammateRatings.length + 1)
   const winProbability =
