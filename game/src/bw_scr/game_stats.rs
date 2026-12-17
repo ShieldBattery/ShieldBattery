@@ -34,7 +34,7 @@ use overlay_ui::observer::{GraphSeries, Significance, TimelineEventKind};
 pub(crate) use deaths::Death;
 pub(crate) use snapshot::{
     GameSnapshot, SCORE_UNITS_KILLED, SCORE_UNITS_LOST, SCORE_UNITS_PRODUCED, control_group_units,
-    read_snapshot,
+    read_snapshot, supply,
 };
 pub(crate) use unit_value::DatUnits;
 

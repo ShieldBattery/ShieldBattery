@@ -73,7 +73,7 @@ fn stats_players(bw: &BwVars) -> Vec<StatsPlayer> {
             name: player_name(bw, player_id),
             color: player_color(bw, player_id),
             vision: has_player_vision(bw, player_id),
-            race: player_race(bw, player_id).1,
+            race: player_race(bw, player_id),
         })
         .collect()
 }
@@ -1480,16 +1480,16 @@ pub(super) fn player_color(bw: &BwVars, player_id: u8) -> Color32 {
     Color32::from_rgb(color[0], color[1], color[2])
 }
 
-/// A player's race, as the game counts its supply and as a panel draws it.
-pub(super) fn player_race(bw: &BwVars, player_id: u8) -> (Race, RaceView) {
+/// A player's race, as a panel draws it.
+pub(super) fn player_race(bw: &BwVars, player_id: u8) -> RaceView {
     // SAFETY: the player table is the game's, with a slot for every player id.
     match unsafe { (*bw.players.add(player_id as usize)).race } {
-        0 => (Race::Zerg, RaceView::Zerg),
-        1 => (Race::Terran, RaceView::Terran),
-        2 => (Race::Protoss, RaceView::Protoss),
+        0 => RaceView::Zerg,
+        1 => RaceView::Terran,
+        2 => RaceView::Protoss,
         // A random player's race is resolved before the game starts, so anything else here is a
         // slot whose race the game itself does not know.
-        _ => (Race::Zerg, RaceView::Random),
+        _ => RaceView::Random,
     }
 }
 

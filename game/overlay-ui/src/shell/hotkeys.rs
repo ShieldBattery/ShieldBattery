@@ -61,11 +61,14 @@ pub enum Action {
     /// The dock holding the panel table, which SC:R calls its side panel; `Shift` changes which of
     /// its two forms it is in.
     ToggleDock,
+    /// Have the view follow the selected unit, or let go of it: what SC:R's `Ctrl+C` does, on the
+    /// key casters know for it from other games.
+    FollowSelection,
 }
 
 impl Action {
     /// Every action, for a caller walking the table.
-    pub const ALL: [Action; 21] = [
+    pub const ALL: [Action; 22] = [
         Action::PauseResume,
         Action::SpeedUp,
         Action::SpeedDown,
@@ -87,6 +90,7 @@ impl Action {
         Action::ToggleVisionPicker,
         Action::ToggleSpoilerFree,
         Action::ToggleDock,
+        Action::FollowSelection,
     ];
 
     /// A short name for this action in a knob panel or a log line.
@@ -113,6 +117,7 @@ impl Action {
             Action::ToggleVisionPicker => "vision list",
             Action::ToggleSpoilerFree => "spoiler-free",
             Action::ToggleDock => "dock",
+            Action::FollowSelection => "follow selection",
         }
     }
 
@@ -297,6 +302,7 @@ impl Hotkeys {
             (Action::ToggleMapControl, Chord::new(N)),
             (Action::CycleVision, Chord::new(V)),
             (Action::ToggleSpoilerFree, Chord::new(L)),
+            (Action::FollowSelection, Chord::new(Space)),
         ];
         Hotkeys { bindings }
     }
@@ -496,7 +502,7 @@ mod tests {
     #[test]
     fn an_unbound_key_is_nobodys() {
         let hotkeys = Hotkeys::defaults();
-        for key in [Key::Tab, Key::Space, Key::ArrowLeft, Key::F5, Key::Escape] {
+        for key in [Key::Tab, Key::ArrowLeft, Key::F5, Key::Escape] {
             assert_eq!(hotkeys.action_for(key, plain()), None);
         }
     }
