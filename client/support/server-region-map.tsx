@@ -81,20 +81,23 @@ const Dots = styled(WorldDots)`
  * A dotted world map marking the game server regions. Purely decorative: the legend's count is the
  * only information it carries, so the map itself is hidden from assistive technology. It fills the
  * width it's given; `className` can limit that.
+ *
+ * The region list is only known once the server has sent a non-empty one, which happens only in the
+ * app while logged in. Until then the map marks every region in `REGION_LOCATIONS` so it isn't
+ * empty, and the legend is left out rather than stating a count that isn't known.
  */
 export function ServerRegionMap({
   showLegend = true,
   className,
 }: {
-  /** Whether to show the region count above the map. */
+  /** Whether to show the region count above the map, when the region list is known. */
   showLegend?: boolean
   className?: string
 }) {
   const { t } = useTranslation()
   const regions = useAtomValue(gameServerRegionsAtom)
-  // Logged out (and in dev, where the coordinator has no regions) the list is empty, so show every
-  // region we know of instead of an empty map.
-  const regionIds = regions.length ? regions.map(r => r.id as string) : [...REGION_LOCATIONS.keys()]
+  const regionsKnown = regions.length > 0
+  const regionIds = regionsKnown ? regions.map(r => r.id as string) : [...REGION_LOCATIONS.keys()]
   const locations = regionIds.flatMap(id => {
     const location = REGION_LOCATIONS.get(id)
     return location ? [{ id, ...location }] : []
@@ -102,7 +105,7 @@ export function ServerRegionMap({
 
   return (
     <Root className={className}>
-      {showLegend ? (
+      {showLegend && regionsKnown ? (
         <Legend>
           <LegendDot />
           <span>
