@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use byteorder::{ByteOrder, LittleEndian};
 
 use crate::bw::commands;
+use crate::game_thread;
 
 use super::BwScr;
 
@@ -188,10 +189,37 @@ impl ReplayPlayback {
     }
 }
 
-/// The milliseconds a frame of a replay counts for in its trigger step, given the speed setting
-/// the replay's header says the game was played at.
-fn recorded_trigger_step_ms(recorded_speed: u8) -> u32 {
-    overlay_ui::playback_controls::frame_delay_ms(recorded_speed)
+/// The frame delays SC:R's lobby screen plays a game at for a `#X1` to `#X5` tag in the game's
+/// name, by tag level. They replace the frame delay of every speed setting.
+const SPEED_TAG_FRAME_DELAYS_MS: [u32; 5] = [36, 29, 21, 12, 1];
+
+/// The frame delay a game name's speed tag asks for, read the way SC:R's lobby screen reads it:
+/// only the name's first `#` can start the tag, an `X` of either case follows it, and the one
+/// character after that is the level. Whatever comes after the level is ignored.
+fn speed_tag_frame_delay_ms(game_name: &[u8]) -> Option<u32> {
+    let name = game_name.split(|&b| b == 0).next()?;
+    let tag = name.iter().position(|&b| b == b'#')?;
+    match *name.get(tag + 1..tag + 3)? {
+        [b'X' | b'x', level @ b'1'..=b'5'] => {
+            Some(SPEED_TAG_FRAME_DELAYS_MS[usize::from(level - b'1')])
+        }
+        _ => None,
+    }
+}
+
+/// The milliseconds a frame of a replay counts for in its trigger step: the frame delay the game
+/// was played at. That is the delay of the speed setting in the replay's header, unless the game
+/// was started from SC:R's own lobby under a name with a speed tag.
+fn recorded_trigger_step_ms(
+    recorded_speed: u8,
+    game_name: &[u8],
+    played_on_shieldbattery: bool,
+) -> u32 {
+    let tagged = match played_on_shieldbattery {
+        true => None,
+        false => speed_tag_frame_delay_ms(game_name),
+    };
+    tagged.unwrap_or_else(|| overlay_ui::playback_controls::frame_delay_ms(recorded_speed))
 }
 
 impl BwScr {
@@ -209,10 +237,15 @@ impl BwScr {
     /// Only the waits follow this. How fast frames are stepped is paced off the game's own reads
     /// of the frame delay, which stay the viewer's.
     ///
-    /// The recorded speed is the header's and nothing else. SC:R's lobby screen swaps in a shorter
-    /// frame delay for a `#X1` to `#X5` tag in the game name, but a game started here never shows
-    /// that screen, and nothing in a replay reliably says whether the tag applied. Taking a rate
-    /// from the name would shorten the waits of games that were played without it.
+    /// SC:R's lobby screen plays a game whose name holds a `#X1` to `#X5` tag at a shorter frame
+    /// delay than any speed setting has, and the game's waits count down by that delay. Nothing in
+    /// a replay records that it happened, so it is read back out of the game name in the header.
+    /// The header keeps the first 23 bytes of the name, and a tag that starts later than that is
+    /// lost: such a game's waits are counted by its speed setting.
+    /// A game started by ShieldBattery never shows that screen and is played at its speed setting
+    /// whatever it is named, so the name of a replay that has ShieldBattery's section is not read.
+    /// SC:R's own playback does not read the name either, and counts such a game's waits by the
+    /// speed setting.
     ///
     /// The header holds the speed the game started at. Only a single player game can change speed
     /// while it is played, and the waits of one that did are counted at its starting speed
@@ -226,7 +259,13 @@ impl BwScr {
             if header.is_null() {
                 return frame_delay_ms;
             }
-            recorded_trigger_step_ms((*header).game_info.game_speed)
+            let game_info = &(*header).game_info;
+            let game_name = game_info.name;
+            recorded_trigger_step_ms(
+                game_info.game_speed,
+                &game_name,
+                game_thread::sbat_replay_data().is_some(),
+            )
         }
     }
 
@@ -336,7 +375,66 @@ mod tests {
     fn a_replay_frame_counts_for_the_recorded_speeds_frame_delay_in_its_trigger_step() {
         let live_frame_delays = [167, 111, 83, 67, 56, 48, 42];
         for (speed, delay) in live_frame_delays.into_iter().enumerate() {
-            assert_eq!(recorded_trigger_step_ms(speed as u8), delay);
+            assert_eq!(
+                recorded_trigger_step_ms(speed as u8, b"1v1 no rush", false),
+                delay
+            );
+            assert_eq!(
+                recorded_trigger_step_ms(speed as u8, b"1v1 no rush", true),
+                delay
+            );
+        }
+    }
+
+    #[test]
+    fn a_speed_tag_in_the_name_of_a_game_from_scrs_lobby_sets_the_frame_delay() {
+        let tagged = [
+            (&b"#X1"[..], 36),
+            (b"#X2 bounds", 29),
+            (b"bounds #x3", 21),
+            (b"bgh#X4\0#X1", 12),
+            (b"#X5", 1),
+            (b"#X12", 36),
+            (b"#X3#X5", 21),
+        ];
+        for (name, delay) in tagged {
+            for speed in 0..7 {
+                assert_eq!(
+                    recorded_trigger_step_ms(speed, name, false),
+                    delay,
+                    "{name:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_name_without_a_whole_speed_tag_leaves_the_recorded_speed() {
+        let untagged = [
+            &b""[..],
+            b"#",
+            b"#X",
+            b"#X0",
+            b"#X6",
+            b"#Xx",
+            b"#Y3",
+            b"# X3",
+            b"X3",
+            b"#1 #X3",
+            b"bounds\0#X3",
+        ];
+        for name in untagged {
+            assert_eq!(speed_tag_frame_delay_ms(name), None, "{name:?}");
+            assert_eq!(recorded_trigger_step_ms(6, name, false), 42, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_speed_tag_in_the_name_of_a_game_played_on_shieldbattery_is_not_read() {
+        for level in b'1'..=b'5' {
+            let name = [b'#', b'X', level];
+            assert_eq!(recorded_trigger_step_ms(6, &name, true), 42);
+            assert_eq!(recorded_trigger_step_ms(2, &name, true), 83);
         }
     }
 
