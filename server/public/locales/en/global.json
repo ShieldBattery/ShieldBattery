@@ -3879,6 +3879,8 @@
       "commendCount_other": "{{count}} commends",
       "copyLink": "Copy link to profile",
       "fullStats": "Full stats",
+      "gameCount_one": "{{formattedCount}} game",
+      "gameCount_other": "{{formattedCount}} games",
       "hero": {
         "games": "Games",
         "joined": "Joined {{date}}",
@@ -3890,15 +3892,15 @@
       "live": {
         "twitchHeading": "Live on Twitch"
       },
+      "mapWinRate": "<0>{{percent}}</0> won",
       "matchups": "Matchups",
       "matchupsScope": "1v1, this season",
       "moreActions": "More actions",
       "moreStats": "More stats",
+      "mostPlayedMaps": "Most played maps",
       "pastSeasons": "Past seasons",
       "pastSeasonsLoadError": "There was a problem loading past seasons.",
       "points": "Points",
-      "raceGames_one": "{{formattedCount}} game",
-      "raceGames_other": "{{formattedCount}} games",
       "races": "Races",
       "raceShareBelowOne": "<{{percent}}",
       "rank": "Rank",

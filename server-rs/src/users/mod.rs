@@ -44,6 +44,7 @@ use crate::telemetry::spawn_with_tracing;
 use crate::twitch::{LiveStream, LiveStreamLoader, TwitchChannel, TwitchChannelLoader};
 use crate::users::auth::{get_stored_credentials, hash_password, validate_credentials};
 use crate::users::matchups::{OneVOneMatchup, load_one_v_one_matchups};
+use crate::users::most_played_maps::{MostPlayedMap, load_most_played_maps};
 use crate::users::permissions::{
     PermissionsLoader, RequiredPermission, STAFF_ACTION_KIND_PERMISSION_EDIT, SbPermissions,
     permission_edit_details,
@@ -51,6 +52,7 @@ use crate::users::permissions::{
 
 mod auth;
 mod matchups;
+mod most_played_maps;
 pub mod names;
 pub mod permissions;
 mod user_id;
@@ -148,6 +150,14 @@ impl SbUser {
     async fn one_v_one_matchups(&self, ctx: &Context<'_>) -> Result<Vec<OneVOneMatchup>> {
         let db = ctx.data::<PgPool>()?;
         Ok(load_one_v_one_matchups(db, self.id).await?)
+    }
+
+    /// The maps this user has played most, all time and across every game source, most games
+    /// first. At most three; maps they have no finished games on are left out.
+    #[graphql(complexity = 100)]
+    async fn most_played_maps(&self, ctx: &Context<'_>) -> Result<Vec<MostPlayedMap>> {
+        let db = ctx.data::<PgPool>()?;
+        Ok(load_most_played_maps(db, self.id).await?)
     }
 }
 

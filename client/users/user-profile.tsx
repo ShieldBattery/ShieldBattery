@@ -35,6 +35,7 @@ import { ProfileLatestGames } from './profile-latest-games'
 import { getProfileInset, PROFILE_MOBILE_QUERY } from './profile-layout'
 import { ProfileLiveSection } from './profile-live-section'
 import { ProfileMoreStats } from './profile-more-stats'
+import { ProfileMostPlayedMaps } from './profile-most-played-maps'
 import { ProfilePastSeasons } from './profile-past-seasons'
 import { getProfileLadders } from './profile-ranks'
 import { ProfileNoRanks, ProfileRanksRow } from './profile-ranks-row'
@@ -223,8 +224,11 @@ export function UserProfilePage({
   let content: React.ReactNode
   switch (subPage) {
     case UserProfileSubPage.Summary:
+      // Keyed by user id so switching to another user's profile remounts the sections: their
+      // queries keep showing the previous user's data until the new user's response arrives.
       content = (
         <SummaryPage
+          key={user.id}
           user={user}
           profile={profile}
           matchHistory={matchHistory}
@@ -366,7 +370,8 @@ function SummaryPage({
       <SummarySections $mobile={mobile}>
         {liveStream ? <ProfileLiveSection stream={liveStream} mobile={mobile} /> : null}
         <ProfileLatestGames user={user} games={matchHistory} mobile={mobile} />
-        <ProfilePastSeasons key={user.id} user={user} mobile={mobile} />
+        <ProfileMostPlayedMaps user={user} mobile={mobile} />
+        <ProfilePastSeasons user={user} mobile={mobile} />
         {heroStats ? <ProfileMoreStats user={user} stats={stats} mobile={mobile} /> : null}
       </SummarySections>
     </>
