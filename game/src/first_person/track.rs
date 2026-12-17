@@ -106,6 +106,22 @@ pub struct Viewport {
     pub zoom: f32,
 }
 
+/// The least and greatest zoom of a viewport readers accept. Far outside what the game renders
+/// at, and close enough to 1 that a render target's size divided by the zoom stays an ordinary
+/// number: the map area a viewport covers is worked out that way.
+const MIN_ZOOM: f32 = 1.0 / 64.0;
+const MAX_ZOOM: f32 = 64.0;
+
+impl Viewport {
+    /// Whether this is a view something can be shown through: a render target with an area, at a
+    /// zoom within [`MIN_ZOOM`]..=[`MAX_ZOOM`] (which a NaN isn't).
+    pub fn is_valid(&self) -> bool {
+        self.render_width != 0
+            && self.render_height != 0
+            && (MIN_ZOOM..=MAX_ZOOM).contains(&self.zoom)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MouseButton {
     Left = 0,
@@ -299,10 +315,7 @@ impl Track {
         events: &[Event],
     ) -> Track {
         let ticks_per_frame = ticks_per_frame.clamp(1, MAX_TICKS_PER_FRAME);
-        // A stamp's time in eighths of a tick.
-        let eighth_ticks = |(frame, sub): (u32, u8)| {
-            (frame as u64 * SUBFRAMES as u64 + sub as u64) * ticks_per_frame as u64
-        };
+        let eighth_ticks = |key: (u32, u8)| eighth_ticks(key, ticks_per_frame);
         let mut truncated = false;
         let mut track = Track::empty(owner, flags);
         track.ticks_per_frame = ticks_per_frame;
@@ -590,15 +603,26 @@ fn raw_view(samples: &[Sample], time: f64) -> Option<RawView> {
     })
 }
 
+/// A stamp's time in eighths of a tick, for a track of `ticks_per_frame` ticks a frame.
+fn eighth_ticks((frame, sub): (u32, u8), ticks_per_frame: u8) -> u64 {
+    (frame as u64 * SUBFRAMES as u64 + sub as u64) * ticks_per_frame as u64
+}
+
 /// Collects a track during a live game. Pushes are cheap (no allocation beyond `Vec` growth), as
 /// they run on the render thread; the raw samples and events are resampled onto ticks when a
 /// snapshot is taken.
+///
+/// What a track can't hold isn't kept: samples later than [`MAX_TRACK_TICKS`] ticks after the
+/// first one, and events past [`MAX_TRACK_EVENTS`]. That bounds what a recording takes however
+/// long the game runs, and its snapshots are flagged truncated from then on.
 #[derive(Debug, Clone)]
 pub struct TrackRecorder {
     owner: TrackOwner,
     ticks_per_frame: u8,
     samples: Vec<Sample>,
     events: Vec<Event>,
+    /// Whether a sample or event was left out for being more than a track holds.
+    truncated: bool,
 }
 
 impl TrackRecorder {
@@ -609,7 +633,18 @@ impl TrackRecorder {
             ticks_per_frame: ticks_per_frame.clamp(1, MAX_TICKS_PER_FRAME),
             samples: Vec::new(),
             events: Vec::new(),
+            truncated: false,
         }
+    }
+
+    /// Whether a sample stamped `key` is later than the last tick a track starting at the first
+    /// recorded sample can hold.
+    fn past_last_tick(&self, key: (u32, u8)) -> bool {
+        let Some(first) = self.samples.first() else {
+            return false;
+        };
+        let tick = |key| eighth_ticks(key, self.ticks_per_frame).div_ceil(SUBFRAMES as u64);
+        tick(key) > tick(first.key()) + MAX_TRACK_TICKS as u64 - 1
     }
 
     /// Records `sample` unless its cursor, screen, region and cursor type all equal the previous
@@ -623,6 +658,10 @@ impl TrackRecorder {
             }
             key = key.max(last.key());
         }
+        if self.past_last_tick(key) {
+            self.truncated = true;
+            return;
+        }
         (sample.frame, sample.sub) = key;
         self.samples.push(sample);
     }
@@ -630,6 +669,10 @@ impl TrackRecorder {
     /// Records `event`. A stamp earlier than the previous event's is raised to it, keeping the
     /// events ordered, and `sub` is clamped to 7.
     pub fn push_event(&mut self, mut event: Event) {
+        if self.events.len() >= MAX_TRACK_EVENTS as usize {
+            self.truncated = true;
+            return;
+        }
         let mut key = event.key();
         if let Some(last) = self.events.last() {
             key = key.max(last.key());
@@ -642,7 +685,7 @@ impl TrackRecorder {
     pub fn snapshot(&self, truncated: bool) -> Track {
         Track::resample(
             self.owner,
-            truncated_flags(truncated),
+            truncated_flags(truncated || self.truncated),
             self.ticks_per_frame,
             &self.samples,
             &self.events,
@@ -1311,11 +1354,12 @@ fn decode_event(reader: &mut Reader<'_>) -> Option<Option<EventKind>> {
             let render_width = data.read_u16::<LE>().ok()?;
             let render_height = data.read_u16::<LE>().ok()?;
             let zoom = data.read_f32::<LE>().ok()?;
-            zoom.is_finite().then_some(EventKind::Viewport(Viewport {
+            let viewport = Viewport {
                 render_width,
                 render_height,
                 zoom,
-            }))
+            };
+            viewport.is_valid().then_some(EventKind::Viewport(viewport))
         }
         EVENT_BUTTON => {
             let button = data.read_u8().ok()?;
@@ -1387,6 +1431,26 @@ pub fn write_section(out: &mut Vec<u8>, game_id: [u8; 16], tracks: &[Track]) -> 
     result
 }
 
+/// Whether a reader keeps all of a section's tracks, given each one's count of ticks and of
+/// events: none is over what one track may hold, and together they are within what a reader
+/// decodes of one section before it starts dropping what comes later.
+fn within_section_budget(counts: impl IntoIterator<Item = (usize, usize)>) -> bool {
+    let mut section_ticks = 0u64;
+    let mut section_events = 0u64;
+    for (ticks, events) in counts {
+        if ticks as u64 > MAX_TRACK_TICKS as u64 || events as u64 > MAX_TRACK_EVENTS as u64 {
+            return false;
+        }
+        section_ticks += ticks as u64;
+        section_events += events as u64;
+    }
+    section_ticks <= MAX_SECTION_TICKS as u64 && section_events <= MAX_SECTION_EVENTS as u64
+}
+
+fn section_too_large() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, "section is too large")
+}
+
 fn write_section_inner(
     out: &mut Vec<u8>,
     game_id: [u8; 16],
@@ -1395,6 +1459,12 @@ fn write_section_inner(
 ) -> io::Result<()> {
     let track_count = u8::try_from(tracks.len())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "too many tracks"))?;
+    // A section is only written if a reader keeps every track in it whole: one that went over a
+    // reader's limits would be written without complaint and come back with tracks missing.
+    if !within_section_budget(tracks.iter().map(|x| (x.ticks.len(), x.events.len()))) {
+        return Err(section_too_large());
+    }
+    let mut section_uncompressed = 0u64;
     out.write_u32::<LE>(SECTION_ID)?;
     let length_pos = out.len();
     out.write_u32::<LE>(0)?;
@@ -1407,6 +1477,13 @@ fn write_section_inner(
     out.write_u8(0)?;
     for track in tracks {
         let (payload, uncompressed_length) = encode_track_payload(track, quantization)?;
+        if uncompressed_length > MAX_TRACK_UNCOMPRESSED {
+            return Err(too_large());
+        }
+        section_uncompressed += uncompressed_length as u64;
+        if section_uncompressed > MAX_SECTION_UNCOMPRESSED {
+            return Err(section_too_large());
+        }
         let payload_length = u32::try_from(payload.len()).map_err(|_| too_large())?;
         out.write_u16::<LE>(ENTRY_HEADER_LENGTH)?;
         out.write_u8(CODEC_TICKS)?;
@@ -1421,8 +1498,7 @@ fn write_section_inner(
         out.write_u32::<LE>(payload_length)?;
         out.extend_from_slice(&payload);
     }
-    let length = u32::try_from(out.len() - data_start)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "section is too large"))?;
+    let length = u32::try_from(out.len() - data_start).map_err(|_| section_too_large())?;
     (&mut out[length_pos..]).write_u32::<LE>(length)?;
     Ok(())
 }
@@ -3019,5 +3095,79 @@ mod test {
         assert_eq!(track.ticks[0].cursor_type, MAX_CURSOR_TYPE);
         assert_eq!(reencode(&track, &DEFAULT_QUANTIZATION), track);
         assert_eq!(TrackRecorder::new(owner(7), 20).ticks_per_frame, 8);
+    }
+
+    #[test]
+    fn viewports_nothing_can_be_shown_through_are_skipped() {
+        let viewport = |render_width, zoom| Viewport {
+            render_width,
+            render_height: 1080,
+            zoom,
+        };
+        for zoom in [1.0, MIN_ZOOM, MAX_ZOOM] {
+            assert!(viewport(1920, zoom).is_valid(), "{zoom}");
+        }
+        assert!(!viewport(0, 1.0).is_valid());
+        for zoom in [
+            0.0,
+            -1.0,
+            f32::MIN_POSITIVE,
+            f32::MAX,
+            f32::INFINITY,
+            f32::NAN,
+        ] {
+            assert!(!viewport(1920, zoom).is_valid(), "{zoom}");
+        }
+
+        // A reader leaves such a viewport out and keeps the events around it.
+        let mut recorder = TrackRecorder::new(owner(1), 2);
+        recorder.push_sample(sample(0, 0, (10, 10), (0, 0)));
+        recorder.push_sample(sample(4, 0, (20, 10), (0, 0)));
+        let tiny = viewport(1920, f32::MIN_POSITIVE);
+        recorder.push_event(event(1, 0, EventKind::Viewport(tiny)));
+        recorder.push_event(event(2, 0, EventKind::Focus(false)));
+        let mut section = Vec::new();
+        write_section(&mut section, [0; 16], &[recorder.snapshot(false)]).unwrap();
+        let parsed = parse_section(&section[8..]).unwrap();
+        let events: Vec<EventKind> = parsed.tracks[0].events.iter().map(|x| x.kind).collect();
+        assert_eq!(events, [EventKind::Focus(false)]);
+    }
+
+    #[test]
+    fn section_budget_is_what_a_reader_decodes() {
+        let ticks = MAX_TRACK_TICKS as usize;
+        let events = MAX_TRACK_EVENTS as usize;
+        assert!(within_section_budget(std::iter::empty()));
+        assert!(within_section_budget([(ticks, events), (ticks, events)]));
+        // Two full tracks use up a section's ticks, and its events.
+        assert!(!within_section_budget([(ticks, 0), (ticks, 0), (1, 0)]));
+        assert!(!within_section_budget([(0, events), (0, events), (0, 1)]));
+        assert!(!within_section_budget([(ticks + 1, 0)]));
+        assert!(!within_section_budget([(0, events + 1)]));
+    }
+
+    #[test]
+    fn recorder_leaves_out_what_a_track_cannot_hold() {
+        let truncated =
+            |recorder: &TrackRecorder| recorder.snapshot(false).flags & TRACK_FLAG_TRUNCATED != 0;
+
+        let mut recorder = TrackRecorder::new(owner(1), 2);
+        recorder.push_sample(sample(10, 0, (1, 1), (0, 0)));
+        recorder.push_sample(sample(11, 0, (2, 1), (0, 0)));
+        assert_eq!(recorder.samples.len(), 2);
+        assert!(!truncated(&recorder));
+        // Further from the first sample than a track's ticks reach.
+        recorder.push_sample(sample(10 + MAX_TRACK_TICKS, 0, (3, 1), (0, 0)));
+        assert_eq!(recorder.samples.len(), 2);
+        assert!(truncated(&recorder));
+
+        let mut recorder = TrackRecorder::new(owner(1), 2);
+        for i in 0..MAX_TRACK_EVENTS {
+            recorder.push_event(event(1, 0, EventKind::Focus(i % 2 == 0)));
+        }
+        assert!(!truncated(&recorder));
+        recorder.push_event(event(1, 0, EventKind::Focus(true)));
+        assert_eq!(recorder.events.len(), MAX_TRACK_EVENTS as usize);
+        assert!(truncated(&recorder));
     }
 }
