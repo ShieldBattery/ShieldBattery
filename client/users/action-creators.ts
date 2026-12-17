@@ -32,6 +32,7 @@ import {
   GetMatchHistoryQueryParams,
   GetMatchHistoryResponse,
   GetUserByNameResponse,
+  GetUserChannelsResponse,
   GetUserProfileResponse,
   GetUserRankingHistoryResponse,
   SearchUsersRequest,
@@ -579,6 +580,18 @@ export function adminDeleteStaffNote(
   return abortableThunk(spec, async () => {
     await fetchJson<void>(apiUrl`admin/users/${userId}/notes/${noteId}`, {
       method: 'DELETE',
+      signal: spec.signal,
+    })
+  })
+}
+
+/** Fetches the public, open channels a user owns. */
+export function getUserChannels(
+  userId: SbUserId,
+  spec: RequestHandlingSpec<GetUserChannelsResponse>,
+): ThunkAction {
+  return abortableThunk(spec, async () => {
+    return await fetchJson<GetUserChannelsResponse>(apiUrl`users/${userId}/channels`, {
       signal: spec.signal,
     })
   })

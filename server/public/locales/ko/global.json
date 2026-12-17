@@ -3807,6 +3807,8 @@
         "removeAvatarTitle": "아바타를 제거하시겠습니까?"
       },
       "allSeasons": "모든 시즌",
+      "channelOwner": "소유자",
+      "channels": "채널",
       "commendCount_other": "칭찬 {{count}}회",
       "copyLink": "프로필 링크 복사",
       "fullStats": "전체 스탯",

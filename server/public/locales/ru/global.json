@@ -4011,6 +4011,8 @@
         "removeAvatarTitle": "Удалить аватар?"
       },
       "allSeasons": "Все сезоны",
+      "channelOwner": "Владелец",
+      "channels": "Каналы",
       "commendCount_one": "{{count}} похвала",
       "commendCount_few": "{{count}} похвалы",
       "commendCount_many": "{{count}} похвал",

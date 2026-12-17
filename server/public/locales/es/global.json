@@ -3943,6 +3943,8 @@
         "removeAvatarTitle": "¿Eliminar avatar?"
       },
       "allSeasons": "Ver temporadas",
+      "channelOwner": "Propietario",
+      "channels": "Canales",
       "commendCount_one": "{{count}} elogio",
       "commendCount_many": "{{count}} de elogios",
       "commendCount_other": "{{count}} elogios",
