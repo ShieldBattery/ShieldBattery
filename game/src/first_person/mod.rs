@@ -182,7 +182,10 @@ pub fn recorded_track() -> Option<Track> {
 static REPLAY_TRACKS: OnceLock<Vec<Track>> = OnceLock::new();
 
 /// Sets the perspectives the replay being watched recorded. Only the first call has an effect.
-pub fn set_replay_tracks(tracks: Vec<Track>) {
+/// Tracks with nothing in them (a payload that was malformed from its start reads as one) aren't
+/// kept: they would be offered as perspectives that show nothing.
+pub fn set_replay_tracks(mut tracks: Vec<Track>) {
+    tracks.retain(|track| !track.is_empty());
     if REPLAY_TRACKS.set(tracks).is_err() {
         warn!("Tried to set first-person replay tracks twice");
     }
@@ -281,6 +284,10 @@ impl Playback {
         Some(left.as_secs_f32() / CAMERA_OVERRIDE.as_secs_f32())
     }
 }
+
+/// The longest a replay frame is taken to last, in seconds. One that stayed up longer was held by
+/// a pause, which says nothing about how fast frames advance.
+const MAX_FRAME_SECS: f64 = 1.0;
 
 /// Turns the replay's frame count into a continuous time, so the player's cursor moves smoothly
 /// between the frames it was recorded on.
@@ -434,7 +441,9 @@ fn advance_clock(clock: &mut Option<FrameClock>, frame: u32, frame_ms: f64, now:
         if frame > clock.frame && frame - clock.frame < 64 {
             // Smooth out render timing jitter; replay speed changes settle within a few frames.
             let measured = elapsed / (frame - clock.frame) as f64;
-            clock.frame_secs = clock.frame_secs * 0.75 + measured * 0.25;
+            if measured <= MAX_FRAME_SECS {
+                clock.frame_secs = clock.frame_secs * 0.75 + measured * 0.25;
+            }
         }
         clock.frame = frame;
         clock.frame_shown_at = now;
@@ -459,5 +468,21 @@ mod test {
             .collect();
         assert_eq!(ticks, [8, 5, 4, 3, 3, 2, 2]);
         assert_eq!(ticks_per_frame(f64::NAN), 0);
+    }
+
+    #[test]
+    fn a_pause_does_not_slow_the_clock() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut clock = None;
+        advance_clock(&mut clock, 100, 42.0, at(0));
+        advance_clock(&mut clock, 101, 42.0, at(42));
+        // Frame 101 stays up for a minute, and then playback goes on.
+        advance_clock(&mut clock, 102, 42.0, at(60_042));
+        let frame_secs = clock.as_ref().unwrap().frame_secs;
+        assert!((frame_secs - 0.042).abs() < 1e-6, "{frame_secs}");
+        // Half a frame's time on, the clock is half way through the frame.
+        let time = advance_clock(&mut clock, 102, 42.0, at(60_063));
+        assert!((time - 102.5).abs() < 0.01, "{time}");
     }
 }

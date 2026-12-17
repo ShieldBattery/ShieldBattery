@@ -163,13 +163,12 @@ impl BwScr {
                     // The camera is moved to a followed replay player's before the frame is
                     // drawn, so the frame shows the moved camera.
                     let followed = if second_draw == 0 && self.is_replay.resolve() != 0 {
-                        self.first_person_follow()
+                        let followed = self.first_person_follow();
+                        self.first_person_mirror_selection(followed.as_ref());
+                        followed
                     } else {
                         None
                     };
-                    if let Some(followed) = &followed {
-                        self.first_person_mirror_selection(followed);
-                    }
                     if second_draw == 0 {
                         self.first_person_update_viewer_cursor();
                     }

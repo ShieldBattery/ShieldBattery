@@ -559,7 +559,7 @@ pub struct BwScr {
     viewer_cursor_hidden: AtomicBool,
     /// The replay player's selection last copied to the viewer's, see
     /// [`BwScr::first_person_mirror_selection`].
-    first_person_mirrored_selection: Mutex<Vec<SendPtr<*mut bw::Unit>>>,
+    first_person_mirrored_selection: Mutex<Option<first_person::MirroredSelection>>,
     /// Whether the user's custom grab pan sensitivity replaces the game's built-in pan behavior
     /// (which moves the camera across the map's entire scrollable extent in 100 pixels of mouse
     /// travel). When false the built-in behavior runs unmodified.
@@ -5566,7 +5566,6 @@ impl bw::Bw for BwScr {
                 .write(frame.wrapping_add(1));
             (self.process_game_commands)(commands.as_ptr(), commands.len(), 1);
             self.netcode_v2.game_frame_count.write(turns);
-            self.first_person_command_feedback(commands, storm_player);
             if commands.first() == Some(&commands::id::LEAVE_GAME) {
                 // A live game applies a player's departure through the pending-leave drain, which
                 // besides removing the player also forces the trigger step to run on the next
@@ -5587,6 +5586,7 @@ impl bw::Bw for BwScr {
             self.unique_command_user
                 .write(self.local_unique_player_id.resolve());
             self.enable_rng.write(0);
+            self.first_person_command_feedback(commands, storm_player);
         }
     }
 

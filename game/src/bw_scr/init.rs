@@ -846,7 +846,7 @@ impl BwScr {
                 }
             }),
             viewer_cursor_hidden: AtomicBool::new(false),
-            first_person_mirrored_selection: Mutex::new(Vec::new()),
+            first_person_mirrored_selection: Mutex::new(None),
             grab_pan_sensitivity_on: AtomicBool::new(false),
             grab_pan_gain: AtomicU32::new(1.0f32.to_bits()),
             grab_pan_inverted: AtomicBool::new(false),

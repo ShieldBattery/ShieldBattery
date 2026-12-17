@@ -19,13 +19,14 @@ use libc::c_void;
 use egui::Color32;
 
 use crate::bw::{self, Bw, players::StormPlayerId};
-use crate::first_person::track::{CursorRegion, TrackOwner, View, Viewport};
+use crate::first_person::track::{CursorRegion, TrackOwner, UNKNOWN_PLAYER, View, Viewport};
 use crate::first_person::{self, LiveView, PlaybackFrame};
 use crate::game_thread;
+use crate::rollback::selection::fit_for_status_panel;
 
 use super::draw_overlay::{FirstPersonView, PerspectiveFrame, RecordedPerspective};
 use super::thiscall::Thiscall;
-use super::{BwCursorType, BwScr, SendPtr, Value};
+use super::{BwCursorType, BwScr, SendPtr, Value, can_stay_in_group};
 
 /// The game's functions for hiding and showing its cursor, which the viewer's cursor uses to get out
 /// of the way of a replay player's.
@@ -62,6 +63,15 @@ const UI_HEIGHT: f32 = 480.0;
 const VIEW_OUTLINE_MIN_DIFFERENCE: f32 = 8.0;
 
 /// The perspective shown on a drawn frame of a replay and the replay time to show it at.
+/// The selection of a replay player that was last copied to the viewer's.
+pub struct MirroredSelection {
+    /// Index of the player's track among the replay's.
+    track_index: usize,
+    /// The units, each with the generation of its slot in the unit pool, which tells a unit from a
+    /// later occupant of the same slot.
+    units: Vec<(SendPtr<*mut bw::Unit>, u8)>,
+}
+
 pub struct FollowedFrame {
     frame: PlaybackFrame,
 }
@@ -181,19 +191,37 @@ impl BwScr {
         }
     }
 
+    /// Whether the replay is running ahead to a frame the viewer sought to, without drawing the
+    /// frames on the way.
+    unsafe fn first_person_seeking(&self) -> bool {
+        unsafe {
+            let game = self.game();
+            !game.is_null()
+                && self
+                    .replay_seek_frame
+                    .as_ref()
+                    .is_some_and(|seek| seek.resolve() > (*game).frame_count)
+        }
+    }
+
+    /// The `players[]` index of the player a track was recorded by, if the replay has them. A
+    /// track whose player wasn't known when it was written belongs to none: its storm id is
+    /// [`UNKNOWN_PLAYER`], which is also what the low byte of an unused slot's storm id reads as.
+    unsafe fn first_person_owner_slot(&self, owner: &TrackOwner) -> Option<u8> {
+        unsafe {
+            if owner.storm_id == UNKNOWN_PLAYER {
+                return None;
+            }
+            self.unique_player_for_storm(StormPlayerId(owner.storm_id))
+        }
+    }
+
     /// Moves the camera to the shown player's camera, unless the viewer has taken it over.
     /// Called before the replay frame is drawn so the frame shows the moved camera.
     pub(super) unsafe fn first_person_follow(&self) -> Option<FollowedFrame> {
         unsafe {
             let game = self.game();
-            if game.is_null() {
-                return None;
-            }
-            let seeking = self
-                .replay_seek_frame
-                .as_ref()
-                .is_some_and(|seek| seek.resolve() > (*game).frame_count);
-            if seeking {
+            if game.is_null() || self.first_person_seeking() {
                 return None;
             }
             let frame_ms = first_person::frame_ms(self.game_speed());
@@ -264,7 +292,7 @@ impl BwScr {
             tracks
                 .iter()
                 .map(|track| {
-                    let unique = self.unique_player_for_storm(StormPlayerId(track.owner.storm_id));
+                    let unique = self.first_person_owner_slot(&track.owner);
                     let player_id = unique.filter(|&i| i < 8);
                     let (name, color) = match unique {
                         Some(i) => {
@@ -369,6 +397,11 @@ impl BwScr {
     /// Shows the feedback the player saw for a right click or targeted order of theirs: the clicked
     /// unit's selection circle blinks, or the order marker shows on the ground. Commands carry the
     /// click's position and target, so this comes from the command as it executes.
+    ///
+    /// Must be called with the synced random number generator off, as the game has it when it
+    /// shows a player their own feedback: the marker's and the blink's animations are the
+    /// viewer's alone, and mustn't draw numbers the simulation would otherwise get. Nothing is
+    /// shown for commands run on the way to a frame the viewer sought to, which are never drawn.
     pub(super) unsafe fn first_person_command_feedback(
         &self,
         command: &[u8],
@@ -378,7 +411,7 @@ impl BwScr {
             let Some(feedback) = &self.click_feedback else {
                 return;
             };
-            if !first_person::shows_actions_of(storm_player.0) {
+            if !first_person::shows_actions_of(storm_player.0) || self.first_person_seeking() {
                 return;
             }
             let read_u16 = |pos: usize| {
@@ -425,16 +458,26 @@ impl BwScr {
     /// Makes the viewer's selection the shown player's whenever the player's selection changes,
     /// so the game shows it the way it shows the viewer's own: selection circles, status panel
     /// and wireframes. Between changes the viewer can select something else.
-    pub(super) unsafe fn first_person_mirror_selection(&self, followed: &FollowedFrame) {
+    ///
+    /// `followed` is the perspective shown this drawn frame, if one is. Whenever none is, or its
+    /// selection isn't shown, what was last copied is forgotten, so the player's selection is
+    /// copied again when it next is shown even if it is the same units as before.
+    ///
+    /// The simulation's selection for a player can be one SC:R's status panel can't draw and
+    /// crashes on (a drone that became a building stays in a group there), so only the part of
+    /// it the panel can draw is copied.
+    pub(super) unsafe fn first_person_mirror_selection(&self, followed: Option<&FollowedFrame>) {
         unsafe {
-            if !followed.frame.show_actions {
+            let mut mirrored = self.first_person_mirrored_selection.lock();
+            let Some(followed) = followed.filter(|x| x.frame.show_actions) else {
+                *mirrored = None;
                 return;
-            }
+            };
             let Some(selections) = &self.selection.simulated_selections else {
                 return;
             };
-            let storm_id = StormPlayerId(followed.frame.track.owner.storm_id);
-            let Some(unique) = self.unique_player_for_storm(storm_id).filter(|&x| x < 8) else {
+            let owner = &followed.frame.track.owner;
+            let Some(unique) = self.first_person_owner_slot(owner).filter(|&x| x < 8) else {
                 return;
             };
             let row = selections.resolve().add(unique as usize * 12);
@@ -442,12 +485,27 @@ impl BwScr {
                 .map(|i| *row.add(i))
                 .take_while(|unit| !unit.is_null())
                 .collect();
-            let mut mirrored = self.first_person_mirrored_selection.lock();
-            if mirrored.iter().map(|x| x.0).eq(units.iter().copied()) {
+            let track_index = followed.track_index();
+            let unchanged = mirrored.as_ref().is_some_and(|last| {
+                last.track_index == track_index
+                    && last
+                        .units
+                        .iter()
+                        .map(|(unit, generation)| (unit.0, *generation))
+                        .eq(units.iter().map(|&x| (x, (*x).minor_unique_index)))
+            });
+            if unchanged {
                 return;
             }
-            *mirrored = units.iter().map(|&x| SendPtr(x)).collect();
-            self.engine_select(&units);
+            *mirrored = Some(MirroredSelection {
+                track_index,
+                units: units
+                    .iter()
+                    .map(|&x| (SendPtr(x), (*x).minor_unique_index))
+                    .collect(),
+            });
+            let drawable = fit_for_status_panel(&units, |&x| can_stay_in_group(x));
+            self.engine_select(&drawable);
         }
     }
 }
