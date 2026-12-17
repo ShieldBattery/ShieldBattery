@@ -13,6 +13,7 @@ import {
   PublicMatchmakingRatingChangeJson,
 } from '../../common/matchmaking'
 import { GameDefaultsPreset } from '../../common/settings/local-settings'
+import { TitleId } from '../../common/titles'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { PunishFromReportOutcome, ReportRole } from '../games/report-punishments'
 import { GameReportReason } from '../gql/graphql'
@@ -82,6 +83,7 @@ export enum DialogType {
   StaffNoteDeleteConfirmation = 'staffNoteDeleteConfirmation',
   StarcraftHealth = 'starcraftHealth',
   TermsOfService = 'termsOfService',
+  TitlePicker = 'titlePicker',
   TwitchRemoveLiveStreamConfirmation = 'twitchRemoveLiveStreamConfirmation',
 }
 
@@ -526,6 +528,13 @@ type StaffNoteDeleteConfirmationDialogPayload = BaseDialogPayload<
 >
 type StarcraftHealthDialogPayload = BaseDialogPayload<typeof DialogType.StarcraftHealth>
 type TermsOfServiceDialogPayload = BaseDialogPayload<typeof DialogType.TermsOfService>
+type TitlePickerDialogPayload = BaseDialogPayload<
+  typeof DialogType.TitlePicker,
+  {
+    /** A title to select when the picker opens, instead of the one currently displayed. */
+    initialSelection?: TitleId
+  }
+>
 type TwitchRemoveLiveStreamConfirmationDialogPayload = BaseDialogPayload<
   typeof DialogType.TwitchRemoveLiveStreamConfirmation,
   {
@@ -601,4 +610,5 @@ export type DialogPayload =
   | StaffNoteDeleteConfirmationDialogPayload
   | StarcraftHealthDialogPayload
   | TermsOfServiceDialogPayload
+  | TitlePickerDialogPayload
   | TwitchRemoveLiveStreamConfirmationDialogPayload

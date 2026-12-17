@@ -43,6 +43,7 @@ import { getGameLobbyViolation, recordGameLobbyViolation } from '../models/game-
 import { getReplayViolationUserIds } from '../models/game-replay-violations'
 import {
   areAllHumansAccountedFor,
+  GameUserTimeEvidence,
   getCurrentReportedResults,
   getDepartureTimesForGame,
   getUserGameRecord,
@@ -53,6 +54,11 @@ import {
 } from '../models/games-users'
 import { checkSessionsAlive, loadConfigFromEnv } from '../netcode-v2/netcode-v2-service'
 import { FakeClock } from '../time/testing/fake-clock'
+import {
+  GameResultsForProgress,
+  getCreditedPlayTimes,
+  getGameResultsProgress,
+} from '../titles/game-progress'
 import { incrementUserStatsCount, makeCountKeys } from '../users/user-stats-model'
 import { GameLifecycleEvents } from './game-lifecycle-events'
 import {
@@ -161,8 +167,14 @@ vi.mock('../models/game-replay-violations', () => ({
   getReplayViolationUserIds: vi.fn(),
 }))
 
+const titleProgressService = {
+  recordGameResultsInTransaction: vi.fn(),
+  announceUnlocks: vi.fn(),
+}
+
 beforeEach(() => {
   asMockedFunction(getReplayViolationUserIds).mockResolvedValue([])
+  titleProgressService.recordGameResultsInTransaction.mockResolvedValue(new Map())
 })
 
 vi.mock('../models/game-lobby-violations', async () => {
@@ -446,6 +458,7 @@ describe('games/game-result-service/GameResultService#maybeScheduleKnownComplete
       clock,
       {} as any,
       new GameLifecycleEvents(new FakeClock()),
+      titleProgressService as any,
     )
 
     // `maybeReconcileResults` and `publishReconciledGame` are exercised by their own tests
@@ -584,6 +597,7 @@ describe('games/game-result-service/GameResultService#forceReconcileGame', () =>
       clock,
       {} as any,
       gameLifecycleEvents,
+      titleProgressService as any,
     )
 
     maybeReconcileResults = vi.spyOn(service as any, 'maybeReconcileResults')
@@ -706,6 +720,7 @@ describe('games/game-result-service/GameResultService#submitGameResults', () => 
       clock,
       {} as any,
       gameLifecycleEvents,
+      titleProgressService as any,
     )
 
     // The reconcile/publish chain this kicks off fire-and-forget is exercised by
@@ -852,6 +867,7 @@ describe('games/game-result-service/GameResultService periodic sweep — netcode
       clock,
       {} as any,
       new GameLifecycleEvents(new FakeClock()),
+      titleProgressService as any,
     )
 
     forceReconcileGame = vi.spyOn(service, 'forceReconcileGame').mockResolvedValue(undefined)
@@ -994,6 +1010,7 @@ describe('games/game-result-service/GameResultService#maybeReconcileResults', ()
       clock,
       {} as any,
       new GameLifecycleEvents(new FakeClock()),
+      titleProgressService as any,
     )
   })
 
@@ -1102,6 +1119,7 @@ describe('games/game-result-service/GameResultService lobby violations', () => {
       new FakeClock(),
       {} as any,
       new GameLifecycleEvents(new FakeClock()),
+      titleProgressService as any,
     )
     vi.spyOn(service as any, 'publishReconciledGame').mockResolvedValue(undefined)
     asMockedFunction(recordGameLobbyViolation).mockResolvedValue({ inserted: true, userId: p1 })
@@ -1464,6 +1482,7 @@ describe('games/game-result-service/GameResultService#resolveGameManually', () =
       clock,
       {} as any,
       new GameLifecycleEvents(new FakeClock()),
+      titleProgressService as any,
     )
     // Publishing is covered by the reconcile path's own callers; here we only care that a committed
     // resolution triggers it.
@@ -2115,6 +2134,7 @@ describe('games/game-result-service replay violations', () => {
       clock,
       {} as any,
       new GameLifecycleEvents(new FakeClock()),
+      titleProgressService as any,
     )
     game = {
       id: GAME_ID,
@@ -2316,5 +2336,328 @@ describe('games/game-result-service replay violations', () => {
     )
     expect(insertMatchmakingRatingChange).not.toHaveBeenCalled()
     expect(incrementUserStatsCount).not.toHaveBeenCalled()
+  })
+})
+
+describe('games/game-result-service title progress', () => {
+  const GAME_ID = 'title-progress-game'
+  const SEASON: MatchmakingSeason = {
+    id: makeSeasonId(1),
+    name: 'Season 1',
+    startDate: new Date(0),
+    resetMmr: true,
+    divisionTableVersion: 2,
+  }
+  const FRAME_MS = 42
+  // Both players were in the game for longer than a quick win and shorter than a long win.
+  const P1_FRAMES = 10_000
+  const P2_FRAMES = 9_000
+  const UNLOCKS = new Map([[p1, ['established' as const]]])
+
+  let service: GameResultService
+  let game: GameRecord
+
+  function makeMmr(userId: SbUserId, numGamesPlayed = 0): MatchmakingRating {
+    return {
+      ...DEFAULT_MATCHMAKING_RATING,
+      userId,
+      matchmakingType: MatchmakingType.Match1v1,
+      seasonId: SEASON.id,
+      numGamesPlayed,
+    }
+  }
+
+  function setReports(victoryStates: Array<[SbUserId, GameClientResult]>) {
+    const players: Array<[SbUserId, AssignedRaceChar]> = [
+      [p1, 't'],
+      [p2, 'z'],
+    ]
+    asMockedFunction(getCurrentReportedResults).mockResolvedValue(
+      players.map(([reporter]) =>
+        rawStoredReport(
+          reporter,
+          players.map(([id, race]) => [id, race, victoryStates.find(([s]) => s === id)![1]]),
+        ),
+      ),
+    )
+  }
+
+  let timeEvidence: Map<SbUserId, GameUserTimeEvidence>
+  let seasonsPlayed: number
+
+  /** The facts given to the title progress service by its most recent call. */
+  function recordedFacts(): GameResultsForProgress {
+    return titleProgressService.recordGameResultsInTransaction.mock.calls.at(-1)![1]
+  }
+
+  /**
+   * The progress the facts given to the title progress service by its most recent call amount to,
+   * with `timeEvidence` as the game's record and every player having played `seasonsPlayed`
+   * seasons.
+   */
+  function recordedObservations() {
+    const facts = recordedFacts()
+    return new Map(
+      getGameResultsProgress(
+        facts,
+        getCreditedPlayTimes(facts, timeEvidence),
+        new Map(facts.players.map(p => [p.userId, seasonsPlayed])),
+      ),
+    )
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    const clock = new FakeClock()
+    clock.setCurrentTime(1_000_000)
+    service = new GameResultService(
+      { on: vi.fn() } as any,
+      { publish: vi.fn() } as any,
+      { publish: vi.fn() } as any,
+      { scheduleJob: vi.fn(), scheduleImmediateJob: vi.fn(), unscheduleJob: vi.fn() } as any,
+      { getSeasonForDate: vi.fn().mockResolvedValue([SEASON, undefined]) } as any,
+      clock,
+      {} as any,
+      new GameLifecycleEvents(new FakeClock()),
+      titleProgressService as any,
+    )
+    vi.spyOn(service as any, 'publishReconciledGame').mockResolvedValue(undefined)
+    game = {
+      id: GAME_ID,
+      startTime: new Date(0),
+      mapId: makeSbMapId('1'),
+      config: matchmakingConfig(DEFAULT_TEAMS),
+      disputable: false,
+      disputeRequested: false,
+      disputeReviewed: false,
+      gameLength: 600_000,
+      results: null,
+      selectedMatchup: null,
+      assignedMatchup: null,
+      manuallyResolved: false,
+    }
+    titleProgressService.recordGameResultsInTransaction.mockResolvedValue(UNLOCKS)
+    timeEvidence = new Map([
+      [p1, { relayReportFrame: P1_FRAMES, departureTime: null }],
+      [p2, { relayReportFrame: P2_FRAMES, departureTime: null }],
+    ])
+    seasonsPlayed = 1
+    asMockedFunction(getGameRecord).mockImplementation(async () => game)
+    asMockedFunction(lockGameAndCheckUnavailableForReconciliation).mockResolvedValue(false)
+    asMockedFunction(lockGameAndCheckReconciled).mockResolvedValue(false)
+    asMockedFunction(setReconciledResult).mockResolvedValue(undefined)
+    asMockedFunction(setManuallyResolvedResult).mockResolvedValue(undefined)
+    asMockedFunction(setUserLobbyViolationResult).mockResolvedValue(undefined)
+    asMockedFunction(getDesyncEventsForGame).mockResolvedValue([])
+    asMockedFunction(getDepartureTimesForGame).mockResolvedValue(new Map())
+    asMockedFunction(getMatchmakingRatingChangesForGame).mockResolvedValue([])
+    asMockedFunction(getLeagueUserChangesForGame).mockResolvedValue([])
+    asMockedFunction(getActiveLeaguesForUsersWithLock).mockResolvedValue(new Map())
+    asMockedFunction(getMatchmakingRatingsWithLock).mockResolvedValue([makeMmr(p1), makeMmr(p2)])
+    asMockedFunction(insertMatchmakingRatingChange).mockResolvedValue(undefined as any)
+    asMockedFunction(updateMatchmakingRating).mockResolvedValue(undefined as any)
+    asMockedFunction(incrementUserStatsCount).mockResolvedValue(undefined as any)
+    asMockedFunction(updateRankings).mockResolvedValue(undefined)
+    asMockedFunction(updateLeaderboards).mockResolvedValue(undefined)
+    asMockedFunction(recordGameLobbyViolation).mockResolvedValue({ inserted: true, userId: p1 })
+    setReports([
+      [p1, GameClientResult.Victory],
+      [p2, GameClientResult.Defeat],
+    ])
+  })
+
+  describe('reconciling a rated 1v1 game', () => {
+    test('records what each player made of the game', async () => {
+      await service.forceReconcileGame(GAME_ID)
+
+      expect(recordedObservations()).toEqual(
+        new Map([
+          [
+            p1,
+            {
+              gamesPlayed: 1,
+              raceWinsT: 1,
+              rankedWins1v1: 1,
+              msPlayed: P1_FRAMES * FRAME_MS,
+              rankedSeasons: 1,
+            },
+          ],
+          [p2, { gamesPlayed: 1, msPlayed: P2_FRAMES * FRAME_MS, rankedSeasons: 1 }],
+        ]),
+      )
+    })
+
+    test('gives the facts of the game and of each player', async () => {
+      await service.forceReconcileGame(GAME_ID)
+
+      const facts = recordedFacts()
+      expect(facts).toMatchObject({
+        gameId: GAME_ID,
+        gameType: game.config.gameType,
+        gameStartTime: game.startTime,
+        // The raw evidence in these reports says the game lasted a minute.
+        gameLengthMs: 60_000,
+        appliedAt: new Date(1_000_000),
+        season: SEASON,
+        seasonEnd: undefined,
+      })
+      expect(facts.players).toEqual([
+        {
+          userId: p1,
+          result: 'win',
+          leagueWins: 0,
+          lifetimeRecord: { selectedRace: 't', result: 'win' },
+          rated: expect.objectContaining({
+            matchmakingType: MatchmakingType.Match1v1,
+            outcome: 'win',
+            firstGameOfSeason: true,
+          }),
+        },
+        {
+          userId: p2,
+          result: 'loss',
+          leagueWins: 0,
+          lifetimeRecord: { selectedRace: 'z', result: 'loss' },
+          rated: expect.objectContaining({
+            matchmakingType: MatchmakingType.Match1v1,
+            outcome: 'loss',
+            firstGameOfSeason: true,
+          }),
+        },
+      ])
+    })
+
+    test("observes rankedSeasons only for a player's first game of the season", async () => {
+      asMockedFunction(getMatchmakingRatingsWithLock).mockResolvedValue([
+        makeMmr(p1),
+        makeMmr(p2, 7),
+      ])
+      seasonsPlayed = 4
+
+      await service.forceReconcileGame(GAME_ID)
+
+      const observations = recordedObservations()
+      expect(observations.get(p1)).toHaveProperty('rankedSeasons', 4)
+      expect(observations.get(p2)).not.toHaveProperty('rankedSeasons')
+    })
+
+    test('bounds the time of a player the relay recorded no frame for by their departure', async () => {
+      timeEvidence = new Map([
+        [p1, { relayReportFrame: null, departureTime: new Date(30_000) }],
+        [p2, { relayReportFrame: null, departureTime: null }],
+      ])
+
+      await service.forceReconcileGame(GAME_ID)
+
+      // The raw evidence in these reports says the game lasted a minute.
+      expect(recordedObservations().get(p1)).toHaveProperty('msPlayed', 30_000)
+      expect(recordedObservations().get(p2)).toHaveProperty('msPlayed', 60_000)
+    })
+
+    test('announces the unlocks it recorded once the transaction has committed', async () => {
+      await service.forceReconcileGame(GAME_ID)
+
+      expect(titleProgressService.announceUnlocks).toHaveBeenCalledExactlyOnceWith(UNLOCKS)
+    })
+
+    test('records no observations for a disputed reconcile', async () => {
+      setReports([
+        [p1, GameClientResult.Victory],
+        [p2, GameClientResult.Victory],
+      ])
+
+      await service.forceReconcileGame(GAME_ID)
+
+      expect(setReconciledResult).toHaveBeenCalled()
+      expect(recordedFacts().players).toEqual([])
+    })
+  })
+
+  describe('lobby violations', () => {
+    beforeEach(() => {
+      game.canceledAt = new Date(1_000)
+      game.cancellationReason = 'gameAnomaly'
+      game.gameLength = null
+      asMockedFunction(lockGameForLobbyViolation).mockResolvedValue({
+        config: game.config,
+        results: null,
+        setupResolutionFinal: false,
+        canceledAt: game.canceledAt,
+        cancellationReason: 'gameAnomaly',
+      })
+      asMockedFunction(getGameLobbyViolation).mockResolvedValue({
+        gameId: GAME_ID,
+        userId: p1,
+        detectedAt: new Date(1_000),
+        identifiers: [],
+      })
+    })
+
+    test('records observations only for the offender', async () => {
+      await service.applyStagedLobbyViolationEffects(GAME_ID)
+
+      expect(recordedObservations()).toEqual(
+        new Map([[p1, { gamesPlayed: 1, msPlayed: P1_FRAMES * FRAME_MS, rankedSeasons: 1 }]]),
+      )
+    })
+
+    test('announces the unlocks it recorded', async () => {
+      await service.applyStagedLobbyViolationEffects(GAME_ID)
+
+      expect(titleProgressService.announceUnlocks).toHaveBeenCalledExactlyOnceWith(UNLOCKS)
+    })
+  })
+
+  describe('manual resolution', () => {
+    const ADMIN_ID = makeSbUserId(99)
+
+    beforeEach(() => {
+      game.disputable = true
+      game.results = [
+        [p1, { result: 'unknown', race: 't', apm: 100 }],
+        [p2, { result: 'unknown', race: 'z', apm: 100 }],
+      ]
+      asMockedFunction(lockGameForManualResolution).mockResolvedValue({
+        disputable: true,
+        results: game.results,
+      })
+    })
+
+    function resolve() {
+      return service.resolveGameManually({
+        gameId: GAME_ID,
+        results: [
+          { userId: p1, result: 'win' },
+          { userId: p2, result: 'loss' },
+        ],
+        resolvedBy: ADMIN_ID,
+      })
+    }
+
+    test('records observations for the resolved results', async () => {
+      await resolve()
+
+      expect(recordedObservations()).toEqual(
+        new Map([
+          [
+            p1,
+            {
+              gamesPlayed: 1,
+              raceWinsT: 1,
+              rankedWins1v1: 1,
+              msPlayed: P1_FRAMES * FRAME_MS,
+              rankedSeasons: 1,
+            },
+          ],
+          [p2, { gamesPlayed: 1, msPlayed: P2_FRAMES * FRAME_MS, rankedSeasons: 1 }],
+        ]),
+      )
+    })
+
+    test('announces the unlocks it recorded', async () => {
+      await resolve()
+
+      expect(titleProgressService.announceUnlocks).toHaveBeenCalledExactlyOnceWith(UNLOCKS)
+    })
   })
 })
