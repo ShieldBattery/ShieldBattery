@@ -34,8 +34,8 @@ use crate::bw_scr::{BwCursorType, DialogList, console, dialog_hook, hotkey_press
 use crate::game_thread;
 use crate::netcode_v2::{self, DisconnectStatus, LoadingConnectivity, NetStatsStatus};
 
-pub use self::alliances::AllianceRules;
 use self::alliances::AlliancesState;
+pub use self::alliances::{AllianceRules, listed_players};
 use self::chat_history::ChatHistoryCache;
 use self::production::ProductionState;
 use self::stats::ObserverViewCache;
