@@ -3807,6 +3807,8 @@
         "removeAvatarTitle": "移除头像？"
       },
       "allSeasons": "全部赛季",
+      "channelOwner": "所有者",
+      "channels": "频道",
       "commendCount_other": "{{count}} 次赞扬",
       "copyLink": "复制个人资料链接",
       "fullStats": "完整统计",

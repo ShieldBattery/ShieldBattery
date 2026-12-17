@@ -3875,6 +3875,8 @@
         "removeAvatarTitle": "Remove avatar?"
       },
       "allSeasons": "All seasons",
+      "channelOwner": "Owner",
+      "channels": "Channels",
       "commendCount_one": "{{count}} commend",
       "commendCount_other": "{{count}} commends",
       "copyLink": "Copy link to profile",
