@@ -50,7 +50,7 @@ const USER_ID = makeSbUserId(42)
 const DB_CLIENT = { fake: 'client' }
 
 const fakeStripe = {
-  checkout: { sessions: { create: vi.fn() } },
+  checkout: { sessions: { create: vi.fn(), list: vi.fn(), expire: vi.fn() } },
   customers: { create: vi.fn(), update: vi.fn() },
   subscriptions: { list: vi.fn(), retrieve: vi.fn(), update: vi.fn(), cancel: vi.fn() },
   products: { retrieve: vi.fn(), create: vi.fn() },
@@ -118,6 +118,7 @@ beforeEach(() => {
   fakeUserService.getSelfUserInfo.mockResolvedValue({})
   fakeFundingGoalService.publishVisibleGoals.mockResolvedValue(undefined)
   fakeStripe.subscriptions.list.mockResolvedValue({ data: [] })
+  fakeStripe.checkout.sessions.list.mockResolvedValue({ data: [], has_more: false })
   fakeStripe.checkout.sessions.create.mockResolvedValue({
     id: 'cs_1',
     client_secret: 'cs_1_secret',
@@ -292,6 +293,119 @@ describe('POST /checkout-session', () => {
     expect(response.statusCode).toBe(409)
     expect(JSON.parse(response.body)).toMatchObject({ code: SupportErrorCode.AlreadySubscribed })
     expect(fakeStripe.checkout.sessions.create).not.toHaveBeenCalled()
+  })
+
+  test('expires the open monthly checkouts of the customer before creating a monthly one', async () => {
+    fakeStripe.checkout.sessions.list.mockResolvedValue({
+      data: [
+        { id: 'cs_old_monthly', mode: 'subscription' },
+        { id: 'cs_one_time', mode: 'payment' },
+        { id: 'cs_older_monthly', mode: 'subscription' },
+      ],
+      has_more: false,
+    })
+
+    const response = await checkout({ kind: 'monthly', amountCents: 1500 })
+
+    expect(response.statusCode).toBe(200)
+    expect(fakeStripe.checkout.sessions.list).toHaveBeenCalledExactlyOnceWith({
+      customer: 'cus_existing',
+      status: 'open',
+      limit: 100,
+      starting_after: undefined,
+    })
+    expect(fakeStripe.checkout.sessions.expire.mock.calls).toEqual([
+      ['cs_old_monthly'],
+      ['cs_older_monthly'],
+    ])
+    expect(fakeStripe.checkout.sessions.expire.mock.invocationCallOrder.at(-1)).toBeLessThan(
+      fakeStripe.subscriptions.list.mock.invocationCallOrder[0],
+    )
+    expect(fakeStripe.checkout.sessions.create).toHaveBeenCalledOnce()
+  })
+
+  test('lists every page of open checkouts before expiring any', async () => {
+    fakeStripe.checkout.sessions.list
+      .mockResolvedValueOnce({ data: [{ id: 'cs_a', mode: 'subscription' }], has_more: true })
+      .mockResolvedValueOnce({ data: [{ id: 'cs_b', mode: 'subscription' }], has_more: false })
+
+    expect((await checkout({ kind: 'monthly', amountCents: 1500 })).statusCode).toBe(200)
+
+    expect(fakeStripe.checkout.sessions.list).toHaveBeenLastCalledWith(
+      expect.objectContaining({ starting_after: 'cs_a' }),
+    )
+    expect(fakeStripe.checkout.sessions.list.mock.invocationCallOrder[1]).toBeLessThan(
+      fakeStripe.checkout.sessions.expire.mock.invocationCallOrder[0],
+    )
+    expect(fakeStripe.checkout.sessions.expire.mock.calls).toEqual([['cs_a'], ['cs_b']])
+  })
+
+  test('creates a monthly checkout when an old one is no longer open to expire', async () => {
+    fakeStripe.checkout.sessions.list.mockResolvedValue({
+      data: [
+        { id: 'cs_completed', mode: 'subscription' },
+        { id: 'cs_old_monthly', mode: 'subscription' },
+      ],
+      has_more: false,
+    })
+    fakeStripe.checkout.sessions.expire.mockRejectedValueOnce(
+      new Stripe.errors.StripeInvalidRequestError({
+        message: 'Only Checkout Sessions with a status of open can be expired',
+        type: 'invalid_request_error',
+        statusCode: 400,
+      } as any),
+    )
+
+    const response = await checkout({ kind: 'monthly', amountCents: 1500 })
+
+    expect(response.statusCode).toBe(200)
+    expect(fakeStripe.checkout.sessions.expire).toHaveBeenCalledTimes(2)
+    expect(fakeStripe.checkout.sessions.create).toHaveBeenCalledOnce()
+  })
+
+  test('refuses a monthly checkout when an old one completed before it could be expired', async () => {
+    fakeStripe.checkout.sessions.list.mockResolvedValue({
+      data: [{ id: 'cs_completed', mode: 'subscription' }],
+      has_more: false,
+    })
+    fakeStripe.checkout.sessions.expire.mockRejectedValue(
+      new Stripe.errors.StripeInvalidRequestError({
+        message: 'Only Checkout Sessions with a status of open can be expired',
+        type: 'invalid_request_error',
+        statusCode: 400,
+      } as any),
+    )
+    fakeStripe.subscriptions.list.mockResolvedValue({
+      data: [{ id: 'sub_from_old_checkout', status: 'active' }],
+    })
+
+    const response = await checkout({ kind: 'monthly', amountCents: 1500 })
+
+    expect(response.statusCode).toBe(409)
+    expect(JSON.parse(response.body)).toMatchObject({ code: SupportErrorCode.AlreadySubscribed })
+    expect(fakeStripe.checkout.sessions.create).not.toHaveBeenCalled()
+  })
+
+  test('fails a monthly checkout when Stripe fails to expire an old one', async () => {
+    fakeStripe.checkout.sessions.list.mockResolvedValue({
+      data: [{ id: 'cs_old_monthly', mode: 'subscription' }],
+      has_more: false,
+    })
+    fakeStripe.checkout.sessions.expire.mockRejectedValue(
+      new Stripe.errors.StripeAPIError({ message: 'Stripe is down', type: 'api_error' } as any),
+    )
+
+    const response = await checkout({ kind: 'monthly', amountCents: 1500 })
+
+    expect(response.statusCode).toBe(500)
+    expect(fakeStripe.checkout.sessions.create).not.toHaveBeenCalled()
+  })
+
+  test('leaves open checkouts alone when creating a one-time one', async () => {
+    expect((await checkout({ kind: 'oneTime', amountCents: 500 })).statusCode).toBe(200)
+
+    expect(fakeStripe.checkout.sessions.list).not.toHaveBeenCalled()
+    expect(fakeStripe.checkout.sessions.expire).not.toHaveBeenCalled()
   })
 
   test('creates and stores a customer for a user without one', async () => {

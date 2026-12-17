@@ -189,14 +189,19 @@ export class SupportService {
       this.getProductId(config),
     ])
 
-    // Our table only learns of a subscription once its webhook arrives, so a second checkout
-    // started right after the first one completed would pass the check above. Stripe's own list
-    // has no such delay.
-    if (kind === 'monthly' && (await hasLiveStripeSubscription(config.stripe, customerId))) {
-      throw new SupportServiceError(
-        SupportErrorCode.AlreadySubscribed,
-        'You already have a monthly subscription',
-      )
+    if (kind === 'monthly') {
+      // Once no other monthly checkout can complete, any that already did has its subscription in
+      // Stripe's list read below.
+      await expireOpenSubscriptionSessions(config.stripe, customerId)
+      // Our table only learns of a subscription once its webhook arrives, so a second checkout
+      // started right after the first one completed would pass the check above. Stripe's own list
+      // has no such delay.
+      if (await hasLiveStripeSubscription(config.stripe, customerId)) {
+        throw new SupportServiceError(
+          SupportErrorCode.AlreadySubscribed,
+          'You already have a monthly subscription',
+        )
+      }
     }
 
     // The webhook that records the payment reads the goal from the session's metadata. It's on the
@@ -553,6 +558,53 @@ export class SupportService {
       })
     }
     return this.productIdPromise
+  }
+}
+
+/**
+ * Expires every open subscription-mode Checkout Session of a customer, so that a monthly checkout
+ * about to be created is the only one of theirs that can still be completed. Without this, a
+ * session left open elsewhere (another client, or a tab that stayed open) could still be paid after
+ * the user subscribed, giving them a second subscription. One-time payment sessions are left open.
+ *
+ * A session that stopped being open after it was listed (completed or expired on its own) can't be
+ * expired, which is logged and otherwise ignored: a completed one shows up as a live subscription.
+ */
+async function expireOpenSubscriptionSessions(stripe: Stripe, customerId: string): Promise<void> {
+  // Every session is listed before any is expired, so expiring can't move the list's pages
+  const sessionIds: string[] = []
+  let startingAfter: string | undefined
+  let hasMore = true
+  while (hasMore) {
+    const page = await stripe.checkout.sessions.list({
+      customer: customerId,
+      status: 'open',
+      limit: 100,
+      starting_after: startingAfter,
+    })
+    for (const session of page.data) {
+      if (session.mode === 'subscription') {
+        sessionIds.push(session.id)
+      }
+    }
+    hasMore = page.has_more && page.data.length > 0
+    startingAfter = page.data.at(-1)?.id
+  }
+
+  // One at a time: every monthly checkout expires the ones before it, so there's normally at most
+  // one
+  for (const sessionId of sessionIds) {
+    try {
+      await stripe.checkout.sessions.expire(sessionId)
+    } catch (err) {
+      if (!(err instanceof Stripe.errors.StripeInvalidRequestError)) {
+        throw err
+      }
+      log.info(
+        { err, customerId, sessionId },
+        'support checkout session could not be expired, it is no longer open',
+      )
+    }
   }
 }
 
