@@ -17,6 +17,7 @@ import { Patch } from '../../../common/patch'
 import { RolledOutcome } from '../../../common/rolled-outcomes'
 import { SbUser } from '../../../common/users/sb-user'
 import { SbUserId } from '../../../common/users/sb-user-id'
+import { ProfileChannel } from '../../../common/users/user-network'
 import db, { DbClient } from '../db'
 import { escapeSearchString } from '../db/escape-search-string'
 import { sql, sqlConcat } from '../db/sql'
@@ -1656,6 +1657,43 @@ export async function searchChannels(
     const result = await client.query<DbChannel & { joined: boolean }>(query)
 
     return result.rows.map(row => convertChannelFromDb(row))
+  } finally {
+    done()
+  }
+}
+
+/**
+ * Returns the channels `ownerId` owns that anyone may see: not private, not closed and not official
+ * (an official channel has no owner, but the check keeps one out even if a row says otherwise).
+ * Ordered by member count, then name.
+ */
+export async function getChannelsOwnedBy(
+  ownerId: SbUserId,
+  withClient?: DbClient,
+): Promise<ProfileChannel[]> {
+  const { client, done } = await db(withClient)
+  try {
+    const result = await client.query<
+      Pick<DbChannel, 'id' | 'name' | 'description' | 'banner_path' | 'badge_path' | 'user_count'>
+    >(sql`
+      SELECT id, name, description, banner_path, badge_path, user_count
+      FROM channels
+      WHERE owner_id = ${ownerId}
+        AND NOT private
+        AND NOT closed
+        AND NOT official
+      ORDER BY user_count DESC, name
+      LIMIT ${MAXIMUM_JOINED_CHANNELS}
+    `)
+
+    return result.rows.map(row => ({
+      id: row.id,
+      name: row.name,
+      description: row.description ?? undefined,
+      bannerPath: row.banner_path ? getUrl(row.banner_path) : undefined,
+      badgePath: row.badge_path ? getUrl(row.badge_path) : undefined,
+      userCount: row.user_count,
+    }))
   } finally {
     done()
   }

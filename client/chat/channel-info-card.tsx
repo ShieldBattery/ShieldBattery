@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Trans, useTranslation } from 'react-i18next'
+import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { ChatServiceErrorCode, SbChannelId } from '../../common/chat'
 import { urlPath } from '../../common/urls'
 import { useHasAnyPermission } from '../admin/admin-permissions'
+import { numberFormat, useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { FilledButton, IconButton } from '../material/button'
 import { Card } from '../material/card'
@@ -70,10 +71,30 @@ export const ChannelName = styled.div`
   padding: 0 16px;
 `
 
-const ChannelUserCount = styled.div`
+const ChannelUserCountText = styled.div`
   ${labelMedium};
   padding: 0 16px;
 `
+
+const userCountFormat = numberFormat({ useGrouping: true })
+
+/** A channel card's member count line, e.g. "1,234 members". */
+export function ChannelUserCount({ count }: { count: number }) {
+  const { t } = useTranslation()
+  const format = useFormat(userCountFormat)
+
+  return (
+    <ChannelUserCountText>
+      {t('chat.channelInfoCard.userCount', {
+        defaultValue_one: '{{count}} member',
+        defaultValue: '{{count}} members',
+        count,
+        // `count` picks the plural form; the text shows the grouped number instead.
+        replace: { count: format.format(count) },
+      })}
+    </ChannelUserCountText>
+  )
+}
 
 const PrivateChannelDescriptionContainer = styled.div`
   ${bodyMedium};
@@ -127,6 +148,23 @@ const NoChannelDescriptionText = styled.span`
   color: var(--theme-on-surface-variant);
 `
 
+/** A channel card's description, or a note saying it has none. Clamped to three lines. */
+export function ChannelDescription({ description }: { description?: string }) {
+  const { t } = useTranslation()
+
+  return (
+    <ChannelDescriptionContainer>
+      {description ? (
+        <span>{description}</span>
+      ) : (
+        <NoChannelDescriptionText>
+          {t('chat.channelInfoCard.noDescription', 'This channel has no description.')}
+        </NoChannelDescriptionText>
+      )}
+    </ChannelDescriptionContainer>
+  )
+}
+
 export const ChannelActions = styled.div`
   padding: 16px 16px 10px 16px;
 
@@ -134,7 +172,8 @@ export const ChannelActions = styled.div`
   justify-content: space-between;
 `
 
-const JoinedIndicator = styled.div`
+/** A label at the start of a channel card's actions row, such as "Joined". */
+export const ChannelCardIndicator = styled.div`
   ${bodyMedium};
 
   display: flex;
@@ -218,20 +257,8 @@ export function ConnectedChannelInfoCard({
     channelDescription = <LoadingDotsArea />
   } else if (basicChannelInfo.private && !isUserInChannel) {
     channelDescription = <PrivateChannelNotice />
-  } else if (detailedChannelInfo?.description) {
-    channelDescription = (
-      <ChannelDescriptionContainer>
-        <span>{detailedChannelInfo.description}</span>
-      </ChannelDescriptionContainer>
-    )
   } else {
-    channelDescription = (
-      <ChannelDescriptionContainer>
-        <NoChannelDescriptionText>
-          {t('chat.channelInfoCard.noDescription', 'This channel has no description.')}
-        </NoChannelDescriptionText>
-      </ChannelDescriptionContainer>
-    )
+    channelDescription = <ChannelDescription description={detailedChannelInfo?.description} />
   }
 
   let action
@@ -289,23 +316,16 @@ export function ConnectedChannelInfoCard({
       <ChannelName>{basicChannelInfo?.name ?? channelName}</ChannelName>
 
       {detailedChannelInfo?.userCount ? (
-        <ChannelUserCount>
-          <Trans
-            t={t}
-            i18nKey='chat.channelInfoCard.userCount'
-            count={detailedChannelInfo.userCount}>
-            {{ count: detailedChannelInfo.userCount }} member
-          </Trans>
-        </ChannelUserCount>
+        <ChannelUserCount count={detailedChannelInfo.userCount} />
       ) : null}
       {channelDescription}
       <FlexSpacer />
       <ChannelActions>
         {isUserInChannel ? (
-          <JoinedIndicator>
+          <ChannelCardIndicator>
             <MaterialIcon icon='check' />
             <span>{t('chat.channelInfoCard.joined', 'Joined')}</span>
-          </JoinedIndicator>
+          </ChannelCardIndicator>
         ) : (
           <div />
         )}

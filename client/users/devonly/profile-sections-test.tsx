@@ -1,12 +1,14 @@
 import * as React from 'react'
 import styled from 'styled-components'
+import { makeSbChannelId } from '../../../common/chat'
 import { LadderPlayer } from '../../../common/ladder/ladder'
 import { makeSeasonId, MatchmakingSeasonJson, MatchmakingType } from '../../../common/matchmaking'
 import { RaceStats } from '../../../common/races'
 import { SbUser } from '../../../common/users/sb-user'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
-import { GetUserRankingHistoryResponse } from '../../../common/users/user-network'
+import { GetUserRankingHistoryResponse, ProfileChannel } from '../../../common/users/user-network'
 import { titleMedium } from '../../styles/typography'
+import { ProfileChannelsView } from '../profile-channels'
 import { getProfileInset } from '../profile-layout'
 import { ProfileLiveSection, ProfileLiveStream } from '../profile-live-section'
 import { ProfileMatchup, ProfileMoreStatsView } from '../profile-more-stats'
@@ -227,6 +229,30 @@ const LONG_MOST_PLAYED: ReadonlyArray<ProfileMostPlayedMap> = [
   mostPlayed('e', 'Abcdefghijklmnopqrstuvwxyzabcdefghij', 10, 10, ['#29435e', '#8fb2c9']),
 ]
 
+const THREE_CHANNELS: ReadonlyArray<ProfileChannel> = [
+  {
+    id: makeSbChannelId(1),
+    name: 'Zerg Academy',
+    description:
+      'Coaching, replay reviews and weekly practice games for Zerg players of every level. ' +
+      'Post your replays, ask about builds and find a practice partner for the new map pool.',
+    bannerPath: thumbnail('#3a1a6b', '#8f5fd1'),
+    badgePath: thumbnail('#8f5fd1', '#3a1a6b'),
+    userCount: 1234,
+  },
+  {
+    id: makeSbChannelId(2),
+    name: 'The Very Long Channel Name Of Players Who Like Long Names',
+    description: 'Short and sweet.',
+    userCount: 2,
+  },
+  {
+    id: makeSbChannelId(3),
+    name: 'quiet',
+    userCount: 1,
+  },
+]
+
 export function ProfileSectionsTest() {
   return (
     <Root>
@@ -264,6 +290,19 @@ export function ProfileSectionsTest() {
               onRetry={() => {}}
               mobile={mobile}
             />
+          </>
+        )}
+      />
+      <Case
+        title={
+          'Channels (three: banner + badge with 1,234 members, a long name, no description; ' +
+          'then two, then one)'
+        }
+        render={mobile => (
+          <>
+            <ProfileChannelsView channels={THREE_CHANNELS} mobile={mobile} />
+            <ProfileChannelsView channels={THREE_CHANNELS.slice(0, 2)} mobile={mobile} />
+            <ProfileChannelsView channels={THREE_CHANNELS.slice(2)} mobile={mobile} />
           </>
         )}
       />

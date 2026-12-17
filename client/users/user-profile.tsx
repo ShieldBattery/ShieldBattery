@@ -28,6 +28,7 @@ import {
   viewUserProfile,
 } from './action-creators'
 import { ConnectedMatchHistory } from './match-history'
+import { ProfileChannels } from './profile-channels'
 import { ProfileHero, ProfileHeroLink, ProfileHeroRanksRow } from './profile-hero'
 import { ProfileHeroActions } from './profile-hero-actions'
 import { getProfileHeroStats } from './profile-hero-stats'
@@ -370,6 +371,7 @@ function SummaryPage({
       <SummarySections $mobile={mobile}>
         {liveStream ? <ProfileLiveSection stream={liveStream} mobile={mobile} /> : null}
         <ProfileLatestGames user={user} games={matchHistory} mobile={mobile} />
+        <ProfileChannels user={user} mobile={mobile} />
         <ProfileMostPlayedMaps user={user} mobile={mobile} />
         <ProfilePastSeasons user={user} mobile={mobile} />
         {heroStats ? <ProfileMoreStats user={user} stats={stats} mobile={mobile} /> : null}

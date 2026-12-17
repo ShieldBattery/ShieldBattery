@@ -4,13 +4,14 @@ import { USERNAME_MAXLENGTH } from '../../../common/constants'
 import { asMockedFunction } from '../../../common/testing/mocks'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import { SEARCH_USERS_LIMIT, UserErrorCode } from '../../../common/users/user-network'
-import { getUserChannelEntryForUser } from '../chat/chat-models'
+import { getChannelsOwnedBy, getUserChannelEntryForUser } from '../chat/chat-models'
 import { sendMailTemplate } from '../mail/mailer'
+import { isAccountDeleted } from './account-deletion-models'
 import { isEmailBanned } from './email-bans'
 import { addEmailVerificationCode } from './email-verification-models'
 import { UserApi } from './user-api'
 import { convertUserApiErrors } from './user-api-errors'
-import { findSelfById, findUserByName, findUsersByNamePrefix } from './user-model'
+import { findSelfById, findUserById, findUserByName, findUsersByNamePrefix } from './user-model'
 
 // The real module hashes `SB_CANONICAL_HOST` at import time, which isn't set outside a running
 // server process and would otherwise crash merely importing `UserApi`.
@@ -27,11 +28,16 @@ vi.mock('./account-deletion-service', () => ({
   sessionRefusedError: vi.fn(),
 }))
 
-vi.mock('../chat/chat-models', () => ({ getUserChannelEntryForUser: vi.fn() }))
+vi.mock('../chat/chat-models', () => ({
+  getChannelsOwnedBy: vi.fn(),
+  getUserChannelEntryForUser: vi.fn(),
+}))
+vi.mock('./account-deletion-models', () => ({ isAccountDeleted: vi.fn() }))
 
 vi.mock('./user-model', async importOriginal => ({
   ...(await importOriginal<typeof import('./user-model')>()),
   findSelfById: vi.fn(),
+  findUserById: vi.fn(),
   findUserByName: vi.fn(),
   findUsersByNamePrefix: vi.fn(),
 }))
@@ -104,6 +110,60 @@ describe('users/user-api/UserApi#getUserByName', () => {
 
     await expect(api.getUserByName({ params: { name: '' } } as any)).rejects.toThrow()
     expect(findUserByNameMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('users/user-api/UserApi#getUserChannels', () => {
+  const owner = { id: makeSbUserId(7), name: 'tec27', created: 0 }
+  const channel = {
+    id: makeSbChannelId(3),
+    name: 'ShieldBattery',
+    description: 'The home channel',
+    userCount: 1234,
+  }
+
+  beforeEach(() => {
+    asMockedFunction(findUserById).mockReset()
+    asMockedFunction(isAccountDeleted).mockReset()
+    asMockedFunction(getChannelsOwnedBy).mockReset()
+    asMockedFunction(findUserById).mockResolvedValue(owner)
+    asMockedFunction(isAccountDeleted).mockResolvedValue(false)
+    asMockedFunction(getChannelsOwnedBy).mockResolvedValue([channel])
+  })
+
+  function getChannels(id: unknown) {
+    // No session: the endpoint is public.
+    return makeApi().getUserChannels({ params: { id } } as any)
+  }
+
+  test('returns the channels the user owns to a visitor without a session', async () => {
+    const result = await getChannels('7')
+
+    expect(result).toEqual({ channels: [channel] })
+    expect(getChannelsOwnedBy).toHaveBeenCalledWith(owner.id)
+  })
+
+  test('answers not found for an unknown user', async () => {
+    asMockedFunction(findUserById).mockResolvedValue(undefined)
+
+    const err = await getChannels('7').catch(e => e)
+
+    expect(err).toHaveProperty('code', UserErrorCode.NotFound)
+    expect(getChannelsOwnedBy).not.toHaveBeenCalled()
+  })
+
+  test('returns no channels for a deleted account', async () => {
+    asMockedFunction(isAccountDeleted).mockResolvedValue(true)
+
+    const result = await getChannels('7')
+
+    expect(result).toEqual({ channels: [] })
+    expect(getChannelsOwnedBy).not.toHaveBeenCalled()
+  })
+
+  test('rejects an invalid user id before looking it up', async () => {
+    await expect(getChannels('abc')).rejects.toThrow()
+    expect(findUserById).not.toHaveBeenCalled()
   })
 })
 
