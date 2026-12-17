@@ -1630,8 +1630,8 @@ fn loaded_transport(knobs: &Knobs, owner: usize, t: f64) -> SelectedUnitView {
         hit_points: Some((full_health - wave(0.0, t, 0.06, 60.0), full_health)),
         shields: has_shields(race).then(|| (wave(2.0, t, 0.05, 80.0), 80)),
         energy: None,
-        // A transport kills nothing itself; its passengers keep their kills.
-        kills: None,
+        // A transport kills nothing itself, and reads out what its passengers have killed.
+        kills: Some((0..CARGO_UNITS).map(carried_kills).sum()),
         status: status_line(knobs),
         hallucination: false,
         parasited: false,
@@ -1656,7 +1656,7 @@ fn loaded_transport(knobs: &Knobs, owner: usize, t: f64) -> SelectedUnitView {
                         hit_points: Some(((full_health as f32 * left) as u32, full_health)),
                         shields: shielded.then(|| ((60.0 * (1.0 - left)) as u32, 60)),
                         energy: None,
-                        kills: Some(0),
+                        kills: Some(carried_kills(slot)),
                         status: None,
                         hallucination: spells(knobs, slot).hallucination,
                         parasited: spells(knobs, slot).parasited,
@@ -1676,6 +1676,11 @@ fn loaded_transport(knobs: &Knobs, owner: usize, t: f64) -> SelectedUnitView {
         research: Vec::new(),
         upgrades,
     }
+}
+
+/// What the unit in `slot` of [`loaded_transport`] has killed.
+fn carried_kills(slot: usize) -> u32 {
+    [3, 0, 5][slot]
 }
 
 /// What a player of this race carries their army around in.
