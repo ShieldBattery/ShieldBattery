@@ -6,9 +6,9 @@ import { Server } from 'node:http'
 import { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import {
+  AdminFundingGoalJson,
   FUNDING_GOALS_PATH,
   FundingGoalErrorCode,
-  FundingGoalJson,
 } from '../../../common/support/funding-goals'
 import { asMockedFunction } from '../../../common/testing/mocks'
 import { DEFAULT_PERMISSIONS } from '../../../common/users/permissions'
@@ -37,7 +37,11 @@ import {
   updateFundingGoalSchema,
 } from './funding-goals-api'
 import { SupportApi } from './support-api'
-import { findActiveMonthlyGoalSubscriptions, findFundingGoalPaymentGroups } from './support-models'
+import {
+  findActiveMonthlyGoalSubscriptions,
+  findFundingGoalPaymentGroups,
+  hasFundingGoalPayments,
+} from './support-models'
 import { SupportService } from './support-service'
 
 vi.mock('../throttle/create-throttle', () => ({
@@ -58,6 +62,7 @@ vi.mock('./funding-goal-models', async importOriginal => ({
 vi.mock('./support-models', () => ({
   findActiveMonthlyGoalSubscriptions: vi.fn(),
   findFundingGoalPaymentGroups: vi.fn(),
+  hasFundingGoalPayments: vi.fn(),
 }))
 vi.mock('./support-service', () => ({
   SupportService: class {},
@@ -122,6 +127,7 @@ beforeEach(() => {
   asMockedFunction(findAllFundingGoals).mockResolvedValue([])
   asMockedFunction(findFundingGoalPaymentGroups).mockResolvedValue([])
   asMockedFunction(findActiveMonthlyGoalSubscriptions).mockResolvedValue([])
+  asMockedFunction(hasFundingGoalPayments).mockResolvedValue(false)
   fakeClientSocketsManager.getById.mockReturnValue(fakeClientSockets)
 })
 
@@ -369,12 +375,56 @@ describe('GET /admin/funding-goals', () => {
     const response = await request('GET', '/admin/funding-goals', { login: 'admin' })
 
     expect(response.statusCode).toBe(200)
-    const { goals } = JSON.parse(response.body) as { goals: FundingGoalJson[] }
+    const { goals } = JSON.parse(response.body) as { goals: AdminFundingGoalJson[] }
     expect(goals.map(g => [g.id, g.raisedCents, g.contributions, g.ended])).toEqual([
       [GOAL_ID, 0, 0, false],
       [ended.id, 8800, 2, true],
     ])
     expect(findFundingGoalPaymentGroups).toHaveBeenCalledOnce()
+  })
+
+  test('reports which goals can be deleted from the payments it already loaded', async () => {
+    const withPayments = goal({ id: '22222222-2222-4333-8444-555555555555' })
+    const onlyRefunded = goal({
+      id: '33333333-2222-4333-8444-555555555555',
+      startsAt: new Date(NOW - 30 * DAY_MS),
+      endsAt: new Date(NOW - 20 * DAY_MS),
+    })
+    const endedWithout = goal({
+      id: '44444444-2222-4333-8444-555555555555',
+      startsAt: new Date(NOW - 50 * DAY_MS),
+      endsAt: new Date(NOW - 40 * DAY_MS),
+    })
+    const monthly = goal({
+      id: '55555555-2222-4333-8444-555555555555',
+      kind: 'monthly',
+      endsAt: undefined,
+    })
+    asMockedFunction(findAllFundingGoals).mockResolvedValue([
+      goal(),
+      withPayments,
+      onlyRefunded,
+      endedWithout,
+      monthly,
+    ])
+    asMockedFunction(findFundingGoalPaymentGroups).mockResolvedValue([
+      { fundingGoalId: withPayments.id, status: 'paid', payments: 1, netCents: 500 },
+      { fundingGoalId: onlyRefunded.id, status: 'refunded', payments: 2, netCents: 0 },
+    ])
+
+    const response = await request('GET', '/admin/funding-goals', { login: 'admin' })
+
+    expect(response.statusCode).toBe(200)
+    const { goals } = JSON.parse(response.body) as { goals: AdminFundingGoalJson[] }
+    expect(goals.map(g => [g.id, g.canDelete])).toEqual([
+      [GOAL_ID, true],
+      [withPayments.id, false],
+      [onlyRefunded.id, false],
+      [endedWithout.id, true],
+      [monthly.id, true],
+    ])
+    expect(findFundingGoalPaymentGroups).toHaveBeenCalledOnce()
+    expect(hasFundingGoalPayments).not.toHaveBeenCalled()
   })
 })
 
@@ -677,7 +727,11 @@ describe('POST /admin/funding-goals/:goalId/end', () => {
       },
       DB_CLIENT,
     )
-    expect(JSON.parse(response.body).goal).toMatchObject({ ended: true, endsAt: NOW })
+    expect(JSON.parse(response.body).goal).toMatchObject({
+      ended: true,
+      endsAt: NOW,
+      canDelete: true,
+    })
     expect(fakePublisher.publish).toHaveBeenCalledOnce()
   })
 
@@ -710,26 +764,44 @@ describe('POST /admin/funding-goals/:goalId/end', () => {
 })
 
 describe('DELETE /admin/funding-goals/:goalId', () => {
-  test('deletes a goal that has not started and publishes', async () => {
-    asMockedFunction(findFundingGoal).mockResolvedValue(
-      goal({ startsAt: new Date(NOW + DAY_MS), endsAt: undefined }),
-    )
+  test.each<[name: string, found: FundingGoal]>([
+    ['that has not started', goal({ startsAt: new Date(NOW + DAY_MS), endsAt: undefined })],
+    ['that is running', goal()],
+    [
+      'that has ended',
+      goal({ startsAt: new Date(NOW - 10 * DAY_MS), endsAt: new Date(NOW - DAY_MS) }),
+    ],
+  ])('deletes a goal %s without payments and publishes', async (_, found) => {
+    asMockedFunction(findFundingGoal).mockResolvedValue(found)
     asMockedFunction(deleteFundingGoal).mockResolvedValue(true)
 
     const response = await request('DELETE', `/admin/funding-goals/${GOAL_ID}`, { login: 'admin' })
 
     expect(response.statusCode).toBe(204)
+    expect(findFundingGoal).toHaveBeenCalledWith(GOAL_ID, DB_CLIENT, { forUpdate: true })
+    expect(hasFundingGoalPayments).toHaveBeenCalledWith(GOAL_ID, DB_CLIENT)
     expect(deleteFundingGoal).toHaveBeenCalledWith(GOAL_ID, DB_CLIENT)
     expect(fakePublisher.publish).toHaveBeenCalledOnce()
   })
 
-  test('refuses to delete a goal that has started', async () => {
+  test('refuses to delete a goal that payments were made toward', async () => {
     asMockedFunction(findFundingGoal).mockResolvedValue(goal())
+    asMockedFunction(hasFundingGoalPayments).mockResolvedValue(true)
 
     const response = await request('DELETE', `/admin/funding-goals/${GOAL_ID}`, { login: 'admin' })
 
     expect(response.statusCode).toBe(409)
-    expect(JSON.parse(response.body)).toMatchObject({ code: FundingGoalErrorCode.AlreadyStarted })
+    expect(JSON.parse(response.body)).toMatchObject({ code: FundingGoalErrorCode.HasPayments })
+    expect(deleteFundingGoal).not.toHaveBeenCalled()
+    expect(fakePublisher.publish).not.toHaveBeenCalled()
+  })
+
+  test('answers 404 for a goal that does not exist', async () => {
+    asMockedFunction(findFundingGoal).mockResolvedValue(undefined)
+
+    const response = await request('DELETE', `/admin/funding-goals/${GOAL_ID}`, { login: 'admin' })
+
+    expect(response.statusCode).toBe(404)
     expect(deleteFundingGoal).not.toHaveBeenCalled()
   })
 })

@@ -68,19 +68,15 @@ export function computeMonthlyGoalTotals(
 }
 
 /**
- * Whether a change to one subscription, from `before` to `after` (`undefined` when it wasn't
- * stored), changes what it adds to the monthly goal.
+ * Whether `goal` can be deleted, given the payment groups made toward it (of every status): only
+ * when no payment references it, since refunded and disputed payments still do. Payments are never
+ * made toward a monthly goal, so it can always be deleted.
  */
-export function monthlyGoalShareChanged(
-  before: MonthlyGoalSubscriptionInput | undefined,
-  after: MonthlyGoalSubscriptionInput | undefined,
+export function canDeleteFundingGoal(
+  goal: Pick<FundingGoal, 'kind'>,
+  paymentGroups: ReadonlyArray<Pick<FundingGoalPaymentGroup, 'payments'>>,
 ): boolean {
-  const countedBefore = before !== undefined && subscriptionCountsAsSupport(before)
-  const countedAfter = after !== undefined && subscriptionCountsAsSupport(after)
-  if (countedBefore !== countedAfter) {
-    return true
-  }
-  return countedBefore && before!.amountCents !== after!.amountCents
+  return goal.kind === 'monthly' || paymentGroups.every(group => group.payments === 0)
 }
 
 export interface VisibleFundingGoals {

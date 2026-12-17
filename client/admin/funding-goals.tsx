@@ -2,7 +2,7 @@ import { ReactNode, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { getErrorStack } from '../../common/errors'
-import { FundingGoalJson, isFundingGoalRunning } from '../../common/support/funding-goals'
+import { AdminFundingGoalJson, isFundingGoalRunning } from '../../common/support/funding-goals'
 import { openDialog } from '../dialogs/action-creators'
 import { DialogType } from '../dialogs/dialog-type'
 import { dateTimeFormat, useFormat, useFormatLocale } from '../i18n/locale-formats'
@@ -31,7 +31,7 @@ import { adminGetFundingGoals } from './funding-goal-action-creators'
 
 type FundingGoalStatus = 'running' | 'scheduled' | 'ended'
 
-function goalStatus(goal: FundingGoalJson, now: number): FundingGoalStatus {
+function goalStatus(goal: AdminFundingGoalJson, now: number): FundingGoalStatus {
   if (goal.startsAt > now) {
     return 'scheduled'
   }
@@ -152,7 +152,7 @@ const StatusPill = styled.span<{ $status: FundingGoalStatus }>`
       `}
 `
 
-function GoalRuns({ goal, now }: { goal: FundingGoalJson; now: number }) {
+function GoalRuns({ goal, now }: { goal: AdminFundingGoalJson; now: number }) {
   const { t } = useTranslation()
   const shortFormat = useFormat(dayFormat)
   const yearFormat = useFormat(dayWithYearFormat)
@@ -172,7 +172,7 @@ function GoalRuns({ goal, now }: { goal: FundingGoalJson; now: number }) {
   )
 }
 
-function GoalRaised({ goal, status }: { goal: FundingGoalJson; status: FundingGoalStatus }) {
+function GoalRaised({ goal, status }: { goal: AdminFundingGoalJson; status: FundingGoalStatus }) {
   const { t } = useTranslation()
   const locale = useFormatLocale()
   const usd = (cents: number) => formatUsd(cents, locale, { trimWholeDollars: true })
@@ -224,11 +224,11 @@ function GoalMenu({
   onEnd,
   onDelete,
 }: {
-  goal: FundingGoalJson
+  goal: AdminFundingGoalJson
   status: FundingGoalStatus
-  onEdit: (goal: FundingGoalJson) => void
-  onEnd: (goal: FundingGoalJson) => void
-  onDelete: (goal: FundingGoalJson) => void
+  onEdit: (goal: AdminFundingGoalJson) => void
+  onEnd: (goal: AdminFundingGoalJson) => void
+  onDelete: (goal: AdminFundingGoalJson) => void
 }) {
   const { t } = useTranslation()
   const [anchorRef, anchorX, anchorY, refreshAnchorPos] = useRefAnchorPosition('right', 'top')
@@ -256,14 +256,16 @@ function GoalMenu({
         originX='right'
         originY='top'>
         <MenuList>
-          <MenuItem
-            icon={<MaterialIcon icon='edit' />}
-            text={t('admin.fundingGoals.list.edit', 'Edit')}
-            onClick={() => {
-              closeMenu()
-              onEdit(goal)
-            }}
-          />
+          {status !== 'ended' ? (
+            <MenuItem
+              icon={<MaterialIcon icon='edit' />}
+              text={t('common.actions.edit', 'Edit')}
+              onClick={() => {
+                closeMenu()
+                onEdit(goal)
+              }}
+            />
+          ) : null}
           {status === 'running' ? (
             <DestructiveMenuItem
               icon={<MaterialIcon icon='stop_circle' />}
@@ -273,7 +275,8 @@ function GoalMenu({
                 onEnd(goal)
               }}
             />
-          ) : (
+          ) : null}
+          {goal.canDelete ? (
             <DestructiveMenuItem
               icon={<MaterialIcon icon='delete' />}
               text={t('common.actions.delete', 'Delete')}
@@ -282,7 +285,7 @@ function GoalMenu({
                 onDelete(goal)
               }}
             />
-          )}
+          ) : null}
         </MenuList>
       </Popover>
     </>
@@ -290,12 +293,12 @@ function GoalMenu({
 }
 
 export interface FundingGoalsListProps {
-  goals: ReadonlyArray<FundingGoalJson>
+  goals: ReadonlyArray<AdminFundingGoalJson>
   /** The current time in epoch milliseconds, which decides each goal's status. */
   now: number
-  onEdit: (goal: FundingGoalJson) => void
-  onEnd: (goal: FundingGoalJson) => void
-  onDelete: (goal: FundingGoalJson) => void
+  onEdit: (goal: AdminFundingGoalJson) => void
+  onEnd: (goal: AdminFundingGoalJson) => void
+  onDelete: (goal: AdminFundingGoalJson) => void
 }
 
 /** Every funding goal, one per row, with a menu of what can still be done with it. */
@@ -338,7 +341,7 @@ export function FundingGoalsList({ goals, now, onEdit, onEnd, onDelete }: Fundin
               <GoalStatusPill status={status} />
             </div>
             <MenuCell>
-              {status !== 'ended' ? (
+              {status !== 'ended' || goal.canDelete ? (
                 <GoalMenu
                   goal={goal}
                   status={status}
@@ -363,7 +366,7 @@ export function AdminFundingGoals() {
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
   const minuteNow = useCurrentMinuteMs()
-  const [goals, setGoals] = useState<FundingGoalJson[]>()
+  const [goals, setGoals] = useState<AdminFundingGoalJson[]>()
   const [loadedAt, setLoadedAt] = useState(0)
   const [loadFailed, setLoadFailed] = useState(false)
   const [refreshToken, refresh] = useRefreshToken()
@@ -390,13 +393,13 @@ export function AdminFundingGoals() {
   const onNew = () => {
     dispatch(openDialog({ type: DialogType.FundingGoalEdit, initData: { onSaved: refresh } }))
   }
-  const onEdit = (goal: FundingGoalJson) => {
+  const onEdit = (goal: AdminFundingGoalJson) => {
     dispatch(openDialog({ type: DialogType.FundingGoalEdit, initData: { goal, onSaved: refresh } }))
   }
-  const onEnd = (goal: FundingGoalJson) => {
+  const onEnd = (goal: AdminFundingGoalJson) => {
     dispatch(openDialog({ type: DialogType.FundingGoalEnd, initData: { goal, onEnded: refresh } }))
   }
-  const onDelete = (goal: FundingGoalJson) => {
+  const onDelete = (goal: AdminFundingGoalJson) => {
     dispatch(
       openDialog({ type: DialogType.FundingGoalDelete, initData: { goal, onDeleted: refresh } }),
     )

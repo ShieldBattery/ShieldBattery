@@ -25,7 +25,7 @@ import { findFundingGoal } from './funding-goal-models'
 import { isRunningAt } from './funding-goal-rules'
 import { FundingGoalService } from './funding-goal-service'
 import { StripeClient, StripeSupportConfig } from './stripe-client'
-import { SubscriptionSyncResult, syncSubscription } from './stripe-event-handler'
+import { syncSubscription } from './stripe-event-handler'
 import {
   findLiveSupportSubscription,
   findStripeCustomerId,
@@ -432,10 +432,10 @@ export class SupportService {
       }
       throw err
     }
-    const result = await transact(client =>
+    const supporterChanged = await transact(client =>
       syncSubscription(config.webhookStripe, subscriptionId, client),
     )
-    await this.afterSubscriptionSync(result)
+    await this.afterSubscriptionSync(supporterChanged)
   }
 
   private async applyCancelAtPeriodEnd(
@@ -494,29 +494,30 @@ export class SupportService {
    * logged: the webhook stores the state later.
    */
   private async syncAfterChange(config: StripeSupportConfig, subscriptionId: string) {
-    let result: SubscriptionSyncResult
+    let supporterChanged: SbUserId | undefined
     try {
-      result = await transact(client =>
+      supporterChanged = await transact(client =>
         syncSubscription(config.webhookStripe, subscriptionId, client),
       )
     } catch (err) {
       log.error({ err, subscriptionId }, 'failed to store a support subscription after changing it')
       return
     }
-    await this.afterSubscriptionSync(result)
+    await this.afterSubscriptionSync(supporterChanged)
   }
 
-  /** Follows up on a stored subscription change once its transaction has committed. */
-  private async afterSubscriptionSync({
-    supporterChanged,
-    monthlyGoalChanged,
-  }: SubscriptionSyncResult) {
+  /**
+   * Follows up on a stored subscription change once its transaction has committed. The funding
+   * goals are published after every change: what a subscription adds to the monthly goal can come
+   * from two transactions together (this one and a concurrent webhook event's), and neither sees
+   * the other's uncommitted write, so no single transaction can tell from its own reads whether the
+   * total changed. Publishing reads committed state, so it's complete after the last one commits.
+   */
+  private async afterSubscriptionSync(supporterChanged: SbUserId | undefined) {
     if (supporterChanged !== undefined) {
       await refreshCachedSupporter(this.userService, supporterChanged)
     }
-    if (monthlyGoalChanged) {
-      await this.fundingGoalService.publishVisibleGoals()
-    }
+    await this.fundingGoalService.publishVisibleGoals()
   }
 
   private async getOrCreateCustomer(stripe: Stripe, userId: SbUserId): Promise<string> {

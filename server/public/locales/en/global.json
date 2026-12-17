@@ -11,10 +11,10 @@
     "fundingGoals": {
       "delete": {
         "body": "The goal hasn’t started, so nobody has seen it yet. This can’t be undone.",
+        "startedBody": "The goal is removed from the Support page right away. This can’t be undone.",
         "title": "Delete “{{title}}”?"
       },
       "end": {
-        "confirm": "End goal",
         "datedBody_one": "The goal stops now and nothing is refunded. The Support page shows its final total for {{count}} days.",
         "datedBody_other": "The goal stops now and nothing is refunded. The Support page shows its final total for {{count}} days.",
         "done": "Goal ended",
@@ -25,6 +25,7 @@
         "alreadyStarted": "This goal has started, so its start time can’t change.",
         "ended": "This goal has ended and can’t be changed.",
         "generic": "Something went wrong. Try again.",
+        "hasPayments": "Payments were made toward this goal, so it can’t be deleted.",
         "invalidEndTime": "The end has to be in the future and after the start.",
         "notFound": "This goal no longer exists.",
         "overlap": "Another goal of this kind runs during that time. End it first, or pick other times."
@@ -58,7 +59,6 @@
       },
       "list": {
         "actions": "Goal actions",
-        "edit": "Edit",
         "empty": "No funding goals yet.",
         "end": "End goal",
         "from": "From {{date}}",

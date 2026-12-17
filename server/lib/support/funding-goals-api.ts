@@ -49,6 +49,7 @@ const convertFundingGoalErrors = makeErrorConverterMiddleware(err => {
     case FundingGoalErrorCode.Ended:
     case FundingGoalErrorCode.AlreadyStarted:
     case FundingGoalErrorCode.NotStarted:
+    case FundingGoalErrorCode.HasPayments:
       throw asHttpError(409, err)
     case FundingGoalErrorCode.InvalidEndTime:
     case FundingGoalErrorCode.TargetRequired:

@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'vitest'
 import { FundingGoal } from './funding-goal-models'
 import {
+  canDeleteFundingGoal,
   computeDatedGoalTotals,
   computeMonthlyGoalTotals,
   ENDED_FUNDING_GOAL_SHOWN_MS,
   fundingGoalIdForPayment,
-  monthlyGoalShareChanged,
   selectVisibleFundingGoals,
 } from './funding-goal-rules'
 import { MonthlyGoalSubscriptionInput } from './support-models'
@@ -103,39 +103,18 @@ describe('computeMonthlyGoalTotals', () => {
   })
 })
 
-describe('monthlyGoalShareChanged', () => {
-  const counted: MonthlyGoalSubscriptionInput = {
-    amountCents: 1500,
-    stripeStatus: 'active',
-    currentPeriodEnd: at(DAY_MS),
-    latestPaymentStatus: 'paid',
-  }
-
-  test('is unchanged when the subscription counts the same before and after', () => {
-    expect(
-      monthlyGoalShareChanged(counted, { ...counted, currentPeriodEnd: at(30 * DAY_MS) }),
-    ).toBe(false)
+describe('canDeleteFundingGoal', () => {
+  test('allows a dated goal without payments', () => {
+    expect(canDeleteFundingGoal(goal('a'), [])).toBe(true)
   })
 
-  test('is unchanged for a subscription that never counted', () => {
-    expect(monthlyGoalShareChanged(undefined, { ...counted, stripeStatus: 'incomplete' })).toBe(
-      false,
-    )
+  test('refuses a dated goal with payments', () => {
+    expect(canDeleteFundingGoal(goal('a'), [{ payments: 2 }])).toBe(false)
+    expect(canDeleteFundingGoal(goal('a'), [{ payments: 1 }, { payments: 3 }])).toBe(false)
   })
 
-  test('changes when a subscription starts counting', () => {
-    expect(monthlyGoalShareChanged({ ...counted, latestPaymentStatus: undefined }, counted)).toBe(
-      true,
-    )
-    expect(monthlyGoalShareChanged(undefined, counted)).toBe(true)
-  })
-
-  test('changes when a subscription stops counting', () => {
-    expect(monthlyGoalShareChanged(counted, { ...counted, stripeStatus: 'canceled' })).toBe(true)
-  })
-
-  test('changes when a counted subscription changes its amount', () => {
-    expect(monthlyGoalShareChanged(counted, { ...counted, amountCents: 2500 })).toBe(true)
+  test('allows a monthly goal', () => {
+    expect(canDeleteFundingGoal(goal('a', { kind: 'monthly' }), [])).toBe(true)
   })
 })
 

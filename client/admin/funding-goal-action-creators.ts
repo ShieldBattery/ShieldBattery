@@ -62,7 +62,7 @@ export function adminEndFundingGoal(
   })
 }
 
-/** Deletes a funding goal that hasn't started yet. */
+/** Deletes a funding goal that no payment was made toward. */
 export function adminDeleteFundingGoal(
   goalId: string,
   spec: RequestHandlingSpec<void>,

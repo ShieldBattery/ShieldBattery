@@ -4,12 +4,12 @@ import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { getErrorStack } from '../../common/errors'
 import {
+  AdminFundingGoalJson,
   ENDED_FUNDING_GOAL_SHOWN_DAYS,
   FUNDING_GOAL_DESCRIPTION_MAX_LENGTH,
   FUNDING_GOAL_TARGET_MAX_CENTS,
   FUNDING_GOAL_TITLE_MAX_LENGTH,
   FundingGoalErrorCode,
-  FundingGoalJson,
   FundingGoalKind,
 } from '../../common/support/funding-goals'
 import { CommonDialogProps } from '../dialogs/common-dialog-props'
@@ -110,6 +110,11 @@ function errorMessage(err: unknown, t: TFunction): string {
         'admin.fundingGoals.error.invalidEndTime',
         'The end has to be in the future and after the start.',
       )
+    case FundingGoalErrorCode.HasPayments:
+      return t(
+        'admin.fundingGoals.error.hasPayments',
+        'Payments were made toward this goal, so it can’t be deleted.',
+      )
     case FundingGoalErrorCode.NotFound:
       return t('admin.fundingGoals.error.notFound', 'This goal no longer exists.')
     default:
@@ -128,9 +133,9 @@ interface FundingGoalFormModel {
 
 export interface FundingGoalDialogProps extends CommonDialogProps {
   /** The goal to edit. Leave unset to create a new one. */
-  goal?: FundingGoalJson
+  goal?: AdminFundingGoalJson
   /** Called once the goal was created or saved. */
-  onSaved: (goal: FundingGoalJson) => void
+  onSaved: (goal: AdminFundingGoalJson) => void
 }
 
 /** Creates a funding goal, or edits one that hasn't ended. */
@@ -223,7 +228,7 @@ export function FundingGoalDialog({ goal, onSaved, onCancel, close }: FundingGoa
       }
 
       const spec = {
-        onSuccess: ({ goal: saved }: { goal: FundingGoalJson }) => {
+        onSuccess: ({ goal: saved }: { goal: AdminFundingGoalJson }) => {
           onSaved(saved)
           close()
         },
@@ -384,8 +389,8 @@ export function FundingGoalDialog({ goal, onSaved, onCancel, close }: FundingGoa
 }
 
 export interface EndFundingGoalDialogProps extends CommonDialogProps {
-  goal: FundingGoalJson
-  onEnded: (goal: FundingGoalJson) => void
+  goal: AdminFundingGoalJson
+  onEnded: (goal: AdminFundingGoalJson) => void
 }
 
 /** Asks to confirm ending a running goal, then ends it. */
@@ -429,7 +434,7 @@ export function EndFundingGoalDialog({
     />,
     <DestructiveTextButton
       key='end'
-      label={t('admin.fundingGoals.end.confirm', 'End goal')}
+      label={t('admin.fundingGoals.list.end', 'End goal')}
       disabled={ending}
       onClick={onConfirm}
       testName='funding-goal-end-confirm'
@@ -461,11 +466,11 @@ export function EndFundingGoalDialog({
 }
 
 export interface DeleteFundingGoalDialogProps extends CommonDialogProps {
-  goal: FundingGoalJson
+  goal: AdminFundingGoalJson
   onDeleted: () => void
 }
 
-/** Asks to confirm deleting a goal that hasn't started, then deletes it. */
+/** Asks to confirm deleting a goal that no payment was made toward, then deletes it. */
 export function DeleteFundingGoalDialog({
   goal,
   onDeleted,
@@ -476,6 +481,9 @@ export function DeleteFundingGoalDialog({
   const dispatch = useAppDispatch()
   const [deleting, setDeleting] = useState(false)
   const [failure, setFailure] = useState<string>()
+  // Fixed for the dialog's lifetime, so the text doesn't change if the goal starts while it's open
+  const [openedAt] = useState(() => Date.now())
+  const started = goal.startsAt <= openedAt
 
   const onConfirm = () => {
     setDeleting(true)
@@ -516,10 +524,15 @@ export function DeleteFundingGoalDialog({
       buttons={buttons}
       onCancel={onCancel}>
       <BodyLarge>
-        {t(
-          'admin.fundingGoals.delete.body',
-          'The goal hasn’t started, so nobody has seen it yet. This can’t be undone.',
-        )}
+        {started
+          ? t(
+              'admin.fundingGoals.delete.startedBody',
+              'The goal is removed from the Support page right away. This can’t be undone.',
+            )
+          : t(
+              'admin.fundingGoals.delete.body',
+              'The goal hasn’t started, so nobody has seen it yet. This can’t be undone.',
+            )}
       </BodyLarge>
       {failure ? <ConfirmError role='alert'>{failure}</ConfirmError> : null}
     </ConfirmDialog>

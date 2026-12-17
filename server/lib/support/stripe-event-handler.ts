@@ -8,10 +8,9 @@ import log from '../logging/logger'
 import NotificationService from '../notifications/notification-service'
 import { UserService } from '../users/user-service'
 import { findFundingGoal } from './funding-goal-models'
-import { fundingGoalIdForPayment, monthlyGoalShareChanged } from './funding-goal-rules'
+import { fundingGoalIdForPayment } from './funding-goal-rules'
 import {
   applySupportPaymentRefund,
-  findMonthlyGoalSubscription,
   findUserIdForStripeCustomer,
   insertSupportPayment,
   lockSupportSubscription,
@@ -29,7 +28,15 @@ export interface FundingGoalsPublisher {
 
 /** What an event changed besides the support tables, to act on once its transaction commits. */
 interface EventEffects {
-  /** Whether how much a shown funding goal has raised may have changed. */
+  /**
+   * Whether how much a shown funding goal has raised may have changed. Any write to a subscription
+   * or a monthly payment sets it, whether or not it changes the monthly goal's total: what a
+   * subscription adds to that total can come from two events' transactions together (e.g.
+   * `invoice.paid` and `customer.subscription.created` for a new subscription), and neither sees
+   * the other's uncommitted write, so no single transaction can tell from its own reads whether the
+   * total changed. Publishing reads committed state after the commit, so whichever transaction
+   * commits last publishes the complete total.
+   */
   fundingGoalsChanged: boolean
 }
 
@@ -120,9 +127,8 @@ export async function handleStripeEvent(
       case 'customer.subscription.created':
       case 'customer.subscription.updated':
       case 'customer.subscription.deleted':
-        refreshSupporterAfterCommit(
-          await syncSubscriptionWithEffects(stripe, event.data.object.id, client, effects),
-        )
+        effects.fundingGoalsChanged = true
+        refreshSupporterAfterCommit(await syncSubscription(stripe, event.data.object.id, client))
         break
       case 'charge.refunded':
         refreshSupporterAfterCommit(await handleChargeRefunded(event, client, effects))
@@ -220,9 +226,11 @@ async function handleCheckoutSessionPaid(
     // The subscription's payments arrive as `invoice.paid` events. Storing the subscription here as
     // well shows it to the user without waiting on the subscription's own events.
     const subscriptionId = idOf(session.subscription)
-    return subscriptionId
-      ? await syncSubscriptionWithEffects(stripe, subscriptionId, client, effects)
-      : undefined
+    if (!subscriptionId) {
+      return undefined
+    }
+    effects.fundingGoalsChanged = true
+    return await syncSubscription(stripe, subscriptionId, client)
   }
 
   if (session.mode !== 'payment') {
@@ -250,9 +258,8 @@ async function handleCheckoutSessionPaid(
   const charge = await getPaymentIntentCharge(stripe, paymentIntentId)
   const paidAt = toDate(charge.created ?? event.created)
 
-  // The goal the checkout was started for may have ended (or been deleted, if it hadn't started)
-  // by the time the payment went through. The payment is then ordinary support, and is still
-  // recorded.
+  // The goal the checkout was started for may have ended or been deleted by the time the payment
+  // went through. The payment is then ordinary support, and is still recorded.
   const requestedGoalId = session.metadata?.fundingGoalId
   const fundingGoalId = requestedGoalId
     ? fundingGoalIdForPayment(await findFundingGoal(requestedGoalId, client), paidAt)
@@ -329,9 +336,6 @@ async function handleInvoicePaid(
   }
 
   const charge = await getPaymentIntentCharge(stripe, paymentIntentId)
-  // A new month's payment changes what the subscription adds to the monthly goal only when it
-  // changes whether the subscription counts, e.g. the first payment of a new subscription
-  const monthlyGoalBefore = await findMonthlyGoalSubscription(subscriptionId, client)
   const inserted = await insertSupportPayment(
     {
       userId,
@@ -348,13 +352,7 @@ async function handleInvoicePaid(
     },
     client,
   )
-  if (
-    inserted &&
-    monthlyGoalShareChanged(
-      monthlyGoalBefore,
-      await findMonthlyGoalSubscription(subscriptionId, client),
-    )
-  ) {
+  if (inserted) {
     effects.fundingGoalsChanged = true
   }
   return await updateSupporter(userId, client)
@@ -376,12 +374,8 @@ async function handleInvoicePaymentFailed(
   }
 
   // Each failed attempt moves the subscription's next retry
-  const supporterChanged = await syncSubscriptionWithEffects(
-    stripe,
-    subscriptionId,
-    client,
-    effects,
-  )
+  effects.fundingGoalsChanged = true
+  const supporterChanged = await syncSubscription(stripe, subscriptionId, client)
 
   // A failed first payment happens while the user is in checkout, which tells them itself. A
   // renewal is retried several times, and only its first failure is worth telling the user about.
@@ -422,15 +416,13 @@ async function handleInvoicePaymentFailed(
  *
  * Also updates when the subscription's user's Supporter badge runs out, which locks the user's row
  * until the transaction ends: nothing slow may happen after this in the same transaction. Returns
- * the user if that changed, so their cached info can be refreshed after the transaction commits,
- * and whether the change altered what the subscription adds to the monthly funding goal, so the
- * funding goals can be published after the transaction commits.
+ * the user if that changed, so their cached info can be refreshed after the transaction commits.
  */
 export async function syncSubscription(
   stripe: Stripe,
   subscriptionId: string,
   client: DbClient,
-): Promise<SubscriptionSyncResult> {
+): Promise<SbUserId | undefined> {
   await lockSupportSubscription(subscriptionId, client)
   let subscription: Stripe.Subscription
   try {
@@ -440,7 +432,7 @@ export async function syncSubscription(
   } catch (err) {
     if (err instanceof Stripe.errors.StripeError && err.statusCode === 404) {
       log.warn({ subscriptionId }, 'ignoring event for a subscription Stripe no longer has')
-      return { monthlyGoalChanged: false }
+      return undefined
     }
     throw err
   }
@@ -451,7 +443,7 @@ export async function syncSubscription(
     client,
   )
   if (userId === undefined) {
-    return { monthlyGoalChanged: false }
+    return undefined
   }
 
   const items = subscription.items.data
@@ -480,7 +472,6 @@ export async function syncSubscription(
       ? toDate(latestInvoice.next_payment_attempt)
       : undefined
 
-  const monthlyGoalBefore = await findMonthlyGoalSubscription(subscription.id, client)
   await upsertSupportSubscription(
     {
       stripeSubscriptionId: subscription.id,
@@ -501,36 +492,7 @@ export async function syncSubscription(
     },
     client,
   )
-  const monthlyGoalChanged = monthlyGoalShareChanged(
-    monthlyGoalBefore,
-    await findMonthlyGoalSubscription(subscription.id, client),
-  )
-  return { supporterChanged: await updateSupporter(userId, client), monthlyGoalChanged }
-}
-
-export interface SubscriptionSyncResult {
-  /** The subscription's user, if when their Supporter badge runs out changed. */
-  supporterChanged?: SbUserId
-  /** Whether what the subscription adds to the monthly funding goal changed. */
-  monthlyGoalChanged: boolean
-}
-
-/** Runs `syncSubscription` for an event, noting a change to the monthly goal in `effects`. */
-async function syncSubscriptionWithEffects(
-  stripe: Stripe,
-  subscriptionId: string,
-  client: DbClient,
-  effects: EventEffects,
-): Promise<SbUserId | undefined> {
-  const { supporterChanged, monthlyGoalChanged } = await syncSubscription(
-    stripe,
-    subscriptionId,
-    client,
-  )
-  if (monthlyGoalChanged) {
-    effects.fundingGoalsChanged = true
-  }
-  return supporterChanged
+  return await updateSupporter(userId, client)
 }
 
 /**

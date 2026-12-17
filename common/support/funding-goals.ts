@@ -91,9 +91,11 @@ export const FUNDING_GOALS_PATH = '/support/funding-goals'
 
 /**
  * Published to `FUNDING_GOALS_PATH` with the full current goals (the same as
- * `GET /support/funding-goals` returns) whenever something changes them: a payment made toward the
- * dated goal is recorded, refunded or disputed; a change to monthly support alters the monthly
- * goal's total; or staff create, edit, end or delete a goal.
+ * `GET /support/funding-goals` returns) whenever something may have changed them: a payment made
+ * toward the dated goal is recorded, refunded or disputed; anything changes about monthly support
+ * (a subscription or one of its payments); or staff create, edit, end or delete a goal. It's sent
+ * after any change to monthly support whether or not the monthly goal's total moved, so an event
+ * can arrive with the same totals as the one before.
  *
  * Nothing is published when a goal starts or ends just because its start or end time passes. A
  * client must handle that itself: treat a goal whose `endsAt` has passed as ended (a dated one
@@ -104,9 +106,19 @@ export interface FundingGoalsEvent extends GetFundingGoalsResponse {
   type: 'update'
 }
 
+/** A funding goal as staff see it in the admin list. */
+export interface AdminFundingGoalJson extends FundingGoalJson {
+  /**
+   * Whether the goal can be deleted: no payment was made toward it, whatever happened to the
+   * payment since (refunded and disputed payments still count). A goal that hasn't started, and
+   * any monthly goal, can always be deleted.
+   */
+  canDelete: boolean
+}
+
 /** `GET /admin/funding-goals`: every goal, newest start first. */
 export interface AdminGetFundingGoalsResponse {
-  goals: FundingGoalJson[]
+  goals: AdminFundingGoalJson[]
 }
 
 /** `POST /admin/funding-goals`: starts or schedules a goal. */
@@ -144,7 +156,7 @@ export interface AdminUpdateFundingGoalRequest {
 
 /** The response to creating, editing or ending a goal. */
 export interface AdminFundingGoalResponse {
-  goal: FundingGoalJson
+  goal: AdminFundingGoalJson
 }
 
 export enum FundingGoalErrorCode {
@@ -153,12 +165,14 @@ export enum FundingGoalErrorCode {
   Overlap = 'overlap',
   /** The goal has ended, so it can't be changed anymore. */
   Ended = 'ended',
-  /** The goal has started, so its start time can't change and it can't be deleted. */
+  /** The goal has started, so its start time can't change. */
   AlreadyStarted = 'alreadyStarted',
   /** The goal hasn't started, so it can't be ended (it can be deleted instead). */
   NotStarted = 'notStarted',
   /** The end time isn't after the start time, or is in the past. */
   InvalidEndTime = 'invalidEndTime',
+  /** Payments were made toward the goal, so it can't be deleted. */
+  HasPayments = 'hasPayments',
   /** A monthly goal was given no target. */
   TargetRequired = 'targetRequired',
   /** Subscribing to updates named a client that has no socket connected. */

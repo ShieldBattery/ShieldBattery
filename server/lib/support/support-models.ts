@@ -586,19 +586,6 @@ function convertMonthlyGoalInputFromDb(
   }
 }
 
-const SELECT_MONTHLY_GOAL_SUBSCRIPTIONS = sql`
-  SELECT s.amount_cents, s.stripe_status, s.current_period_end, latest.status AS latest_payment_status
-  FROM support_subscriptions s
-  LEFT JOIN LATERAL (
-    SELECT p.status
-    FROM support_payments p
-    WHERE p.user_id = s.user_id
-      AND p.stripe_subscription_id = s.stripe_subscription_id
-    ORDER BY p.paid_at DESC, p.id DESC
-    LIMIT 1
-  ) latest ON true
-`
-
 /**
  * Returns every subscription that may count toward the monthly funding goal: those Stripe has as
  * `active`, since no other subscription counts.
@@ -609,7 +596,17 @@ export async function findActiveMonthlyGoalSubscriptions(
   const { client, done } = await db(withClient)
   try {
     const result = await client.query<DbMonthlyGoalSubscriptionInput>(sql`
-      ${SELECT_MONTHLY_GOAL_SUBSCRIPTIONS}
+      SELECT s.amount_cents, s.stripe_status, s.current_period_end,
+        latest.status AS latest_payment_status
+      FROM support_subscriptions s
+      LEFT JOIN LATERAL (
+        SELECT p.status
+        FROM support_payments p
+        WHERE p.user_id = s.user_id
+          AND p.stripe_subscription_id = s.stripe_subscription_id
+        ORDER BY p.paid_at DESC, p.id DESC
+        LIMIT 1
+      ) latest ON true
       WHERE s.stripe_status = 'active'
     `)
     return result.rows.map(convertMonthlyGoalInputFromDb)
@@ -618,18 +615,22 @@ export async function findActiveMonthlyGoalSubscriptions(
   }
 }
 
-/** Returns one subscription as far as the monthly funding goal goes, if it's stored. */
-export async function findMonthlyGoalSubscription(
-  stripeSubscriptionId: string,
+/**
+ * Whether any payment was made toward a funding goal, whatever its status: refunded and disputed
+ * payments still reference the goal.
+ */
+export async function hasFundingGoalPayments(
+  fundingGoalId: string,
   withClient?: DbClient,
-): Promise<MonthlyGoalSubscriptionInput | undefined> {
+): Promise<boolean> {
   const { client, done } = await db(withClient)
   try {
-    const result = await client.query<DbMonthlyGoalSubscriptionInput>(sql`
-      ${SELECT_MONTHLY_GOAL_SUBSCRIPTIONS}
-      WHERE s.stripe_subscription_id = ${stripeSubscriptionId}
+    const result = await client.query<{ has_payments: boolean }>(sql`
+      SELECT EXISTS (
+        SELECT 1 FROM support_payments WHERE funding_goal_id = ${fundingGoalId}
+      ) AS has_payments
     `)
-    return result.rows.length ? convertMonthlyGoalInputFromDb(result.rows[0]) : undefined
+    return result.rows[0].has_payments
   } finally {
     done()
   }

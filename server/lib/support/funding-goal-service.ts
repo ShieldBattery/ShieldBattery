@@ -1,6 +1,7 @@
 import { singleton } from 'tsyringe'
 import {
   AdminCreateFundingGoalRequest,
+  AdminFundingGoalJson,
   AdminUpdateFundingGoalRequest,
   FUNDING_GOALS_PATH,
   FundingGoalErrorCode,
@@ -27,6 +28,7 @@ import {
   updateFundingGoal,
 } from './funding-goal-models'
 import {
+  canDeleteFundingGoal,
   computeDatedGoalTotals,
   computeMonthlyGoalTotals,
   ENDED_FUNDING_GOAL_SHOWN_MS,
@@ -34,7 +36,11 @@ import {
   isRunningAt,
   selectVisibleFundingGoals,
 } from './funding-goal-rules'
-import { findActiveMonthlyGoalSubscriptions, findFundingGoalPaymentGroups } from './support-models'
+import {
+  findActiveMonthlyGoalSubscriptions,
+  findFundingGoalPaymentGroups,
+  hasFundingGoalPayments,
+} from './support-models'
 
 export class FundingGoalServiceError extends CodedError<FundingGoalErrorCode> {}
 
@@ -68,14 +74,29 @@ function toFundingGoalJson(
   }
 }
 
+/** How much a goal has raised, and whether it can be deleted. */
+interface FundingGoalSummary {
+  totals: FundingGoalTotals
+  canDelete: boolean
+}
+
+function toAdminFundingGoalJson(
+  goal: FundingGoal,
+  summary: FundingGoalSummary,
+  now: Date,
+): AdminFundingGoalJson {
+  return { ...toFundingGoalJson(goal, summary.totals, now), canDelete: summary.canDelete }
+}
+
 /**
- * Works out how much each of `goals` has raised. Dated goals are added up together in one query,
- * and the monthly total (the same for every monthly goal) is only read if a monthly goal is given.
+ * Works out how much each of `goals` has raised and whether it can be deleted. Dated goals are
+ * added up together in one query, and the monthly total (the same for every monthly goal) is only
+ * read if a monthly goal is given.
  */
-async function computeTotals(
+async function computeSummaries(
   goals: ReadonlyArray<FundingGoal>,
   client?: DbClient,
-): Promise<Map<string, FundingGoalTotals>> {
+): Promise<Map<string, FundingGoalSummary>> {
   const datedIds = goals.filter(g => g.kind === 'dated').map(g => g.id)
   const hasMonthly = goals.some(g => g.kind === 'monthly')
 
@@ -85,16 +106,20 @@ async function computeTotals(
   ])
   const monthlyTotals = computeMonthlyGoalTotals(monthlySubscriptions)
 
-  const totals = new Map<string, FundingGoalTotals>()
+  const summaries = new Map<string, FundingGoalSummary>()
   for (const goal of goals) {
-    totals.set(
-      goal.id,
-      goal.kind === 'monthly'
-        ? monthlyTotals
-        : computeDatedGoalTotals(paymentGroups.filter(group => group.fundingGoalId === goal.id)),
-    )
+    const goalGroups = paymentGroups.filter(group => group.fundingGoalId === goal.id)
+    summaries.set(goal.id, {
+      totals: goal.kind === 'monthly' ? monthlyTotals : computeDatedGoalTotals(goalGroups),
+      canDelete: canDeleteFundingGoal(goal, goalGroups),
+    })
   }
-  return totals
+  return summaries
+}
+
+async function toAdminJsonWithSummary(goal: FundingGoal, now: Date): Promise<AdminFundingGoalJson> {
+  const summaries = await computeSummaries([goal])
+  return toAdminFundingGoalJson(goal, summaries.get(goal.id)!, now)
 }
 
 /** Turns the 'now or earlier' a start time means for a goal that hasn't started into now. */
@@ -134,11 +159,13 @@ export class FundingGoalService {
     )
     const { dated, monthly, nextStartAt } = selectVisibleFundingGoals(candidates, now)
     const shown = [dated, monthly].filter(g => g !== undefined)
-    const totals = await computeTotals(shown)
+    const summaries = await computeSummaries(shown)
 
     return {
-      dated: dated ? toFundingGoalJson(dated, totals.get(dated.id)!, now) : undefined,
-      monthly: monthly ? toFundingGoalJson(monthly, totals.get(monthly.id)!, now) : undefined,
+      dated: dated ? toFundingGoalJson(dated, summaries.get(dated.id)!.totals, now) : undefined,
+      monthly: monthly
+        ? toFundingGoalJson(monthly, summaries.get(monthly.id)!.totals, now)
+        : undefined,
       nextStartAt: nextStartAt ? Number(nextStartAt) : undefined,
     }
   }
@@ -177,19 +204,22 @@ export class FundingGoalService {
     this.clientSocketsManager.getById(userId, clientId)?.unsubscribe(FUNDING_GOALS_PATH)
   }
 
-  /** Returns every goal, newest start first, with how much each has raised. */
-  async getAllGoals(): Promise<FundingGoalJson[]> {
+  /**
+   * Returns every goal, newest start first, with how much each has raised and whether it can be
+   * deleted.
+   */
+  async getAllGoals(): Promise<AdminFundingGoalJson[]> {
     const now = new Date(this.clock.now())
     const goals = await findAllFundingGoals()
-    const totals = await computeTotals(goals)
-    return goals.map(goal => toFundingGoalJson(goal, totals.get(goal.id)!, now))
+    const summaries = await computeSummaries(goals)
+    return goals.map(goal => toAdminFundingGoalJson(goal, summaries.get(goal.id)!, now))
   }
 
   /** Starts a goal, or schedules it when `startsAt` is in the future. */
   async createGoal(
     createdBy: SbUserId,
     request: AdminCreateFundingGoalRequest,
-  ): Promise<FundingGoalJson> {
+  ): Promise<AdminFundingGoalJson> {
     const now = new Date(this.clock.now())
     const startsAt = startTimeFrom(request.startsAt, now)
     const endsAt = request.endsAt !== undefined ? new Date(request.endsAt) : undefined
@@ -211,13 +241,16 @@ export class FundingGoalService {
     }
 
     await this.publishVisibleGoals()
-    return await this.toJsonWithTotals(goal, now)
+    return await toAdminJsonWithSummary(goal, now)
   }
 
   /**
    * Replaces a goal's details. An ended goal can't change, and a running goal keeps its start time.
    */
-  async updateGoal(id: string, request: AdminUpdateFundingGoalRequest): Promise<FundingGoalJson> {
+  async updateGoal(
+    id: string,
+    request: AdminUpdateFundingGoalRequest,
+  ): Promise<AdminFundingGoalJson> {
     const now = new Date(this.clock.now())
     const updated = await this.changeGoal(id, async (goal, client) => {
       if (goal.endsAt !== undefined && Number(goal.endsAt) <= Number(now)) {
@@ -259,11 +292,11 @@ export class FundingGoalService {
     })
 
     await this.publishVisibleGoals()
-    return await this.toJsonWithTotals(updated, now)
+    return await toAdminJsonWithSummary(updated, now)
   }
 
   /** Ends a running goal now. Nothing is refunded; a dated goal shows its final total for a while. */
-  async endGoal(id: string): Promise<FundingGoalJson> {
+  async endGoal(id: string): Promise<AdminFundingGoalJson> {
     const now = new Date(this.clock.now())
     const updated = await this.changeGoal(id, async (goal, client) => {
       if (Number(goal.startsAt) > Number(now)) {
@@ -290,21 +323,27 @@ export class FundingGoalService {
     })
 
     await this.publishVisibleGoals()
-    return await this.toJsonWithTotals(updated, now)
+    return await toAdminJsonWithSummary(updated, now)
   }
 
-  /** Deletes a goal that hasn't started yet. */
+  /**
+   * Deletes a goal that no payment references, whatever state it's in. A running or recently ended
+   * goal disappears from the Support page right away.
+   */
   async deleteGoal(id: string): Promise<void> {
-    const now = new Date(this.clock.now())
     await transact(async client => {
+      // The row lock makes a concurrent insert of a payment referencing the goal wait (its foreign
+      // key check needs a key-share lock on the row), so the check and the delete can't interleave
+      // with one. That insert then fails on the foreign key and the webhook's transaction rolls
+      // back; Stripe's redelivery records the payment as ordinary support, since the goal is gone.
       const goal = await findFundingGoal(id, client, { forUpdate: true })
       if (!goal) {
         throw notFoundError()
       }
-      if (Number(goal.startsAt) <= Number(now)) {
+      if (await hasFundingGoalPayments(id, client)) {
         throw new FundingGoalServiceError(
-          FundingGoalErrorCode.AlreadyStarted,
-          "The goal has started, so it can't be deleted",
+          FundingGoalErrorCode.HasPayments,
+          "Payments were made toward the goal, so it can't be deleted",
         )
       }
       await deleteFundingGoal(id, client)
@@ -336,10 +375,5 @@ export class FundingGoalService {
     } catch (err) {
       throw isFundingGoalOverlapError(err) ? overlapError() : err
     }
-  }
-
-  private async toJsonWithTotals(goal: FundingGoal, now: Date): Promise<FundingGoalJson> {
-    const totals = await computeTotals([goal])
-    return toFundingGoalJson(goal, totals.get(goal.id)!, now)
   }
 }

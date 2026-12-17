@@ -13,7 +13,7 @@ import {
   PublicMatchmakingRatingChangeJson,
 } from '../../common/matchmaking'
 import { GameDefaultsPreset } from '../../common/settings/local-settings'
-import { FundingGoalJson } from '../../common/support/funding-goals'
+import { AdminFundingGoalJson } from '../../common/support/funding-goals'
 import { GetSupportStatusResponse, SupportSubscriptionJson } from '../../common/support/support'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { PunishFromReportOutcome, ReportRole } from '../games/report-punishments'
@@ -519,7 +519,7 @@ type ResolveGameResultsDialogPayload = BaseDialogPayload<
 type FundingGoalDeleteDialogPayload = BaseDialogPayload<
   typeof DialogType.FundingGoalDelete,
   {
-    goal: FundingGoalJson
+    goal: AdminFundingGoalJson
     onDeleted: () => void
   }
 >
@@ -527,15 +527,15 @@ type FundingGoalEditDialogPayload = BaseDialogPayload<
   typeof DialogType.FundingGoalEdit,
   {
     /** The goal to edit. Leave unset to create a new one. */
-    goal?: FundingGoalJson
-    onSaved: (goal: FundingGoalJson) => void
+    goal?: AdminFundingGoalJson
+    onSaved: (goal: AdminFundingGoalJson) => void
   }
 >
 type FundingGoalEndDialogPayload = BaseDialogPayload<
   typeof DialogType.FundingGoalEnd,
   {
-    goal: FundingGoalJson
-    onEnded: (goal: FundingGoalJson) => void
+    goal: AdminFundingGoalJson
+    onEnded: (goal: AdminFundingGoalJson) => void
   }
 >
 type SupportCancelDialogPayload = BaseDialogPayload<

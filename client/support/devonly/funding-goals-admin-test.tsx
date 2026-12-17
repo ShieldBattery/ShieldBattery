@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import styled from 'styled-components'
-import { FundingGoalJson } from '../../../common/support/funding-goals'
+import { AdminFundingGoalJson } from '../../../common/support/funding-goals'
 import { FundingGoalsList } from '../../admin/funding-goals'
 import { openDialog } from '../../dialogs/action-creators'
 import { DialogType } from '../../dialogs/dialog-type'
@@ -12,7 +12,7 @@ import { titleMedium } from '../../styles/typography'
 const DAY_MS = 24 * 60 * 60 * 1000
 const NOW = Date.now()
 
-const RUNNING_DATED: FundingGoalJson = {
+const RUNNING_DATED: AdminFundingGoalJson = {
   id: 'dated-running',
   kind: 'dated',
   title: 'Two new server regions',
@@ -23,9 +23,10 @@ const RUNNING_DATED: FundingGoalJson = {
   raisedCents: 64_000,
   contributions: 41,
   ended: false,
+  canDelete: false,
 }
 
-const RUNNING_MONTHLY: FundingGoalJson = {
+const RUNNING_MONTHLY: AdminFundingGoalJson = {
   id: 'monthly-running',
   kind: 'monthly',
   title: 'Monthly server costs',
@@ -35,9 +36,10 @@ const RUNNING_MONTHLY: FundingGoalJson = {
   raisedCents: 3500,
   contributions: 4,
   ended: false,
+  canDelete: true,
 }
 
-const GOALS: FundingGoalJson[] = [
+const GOALS: AdminFundingGoalJson[] = [
   {
     id: 'dated-scheduled',
     kind: 'dated',
@@ -49,6 +51,7 @@ const GOALS: FundingGoalJson[] = [
     raisedCents: 0,
     contributions: 0,
     ended: false,
+    canDelete: true,
   },
   RUNNING_MONTHLY,
   RUNNING_DATED,
@@ -62,6 +65,20 @@ const GOALS: FundingGoalJson[] = [
     raisedCents: 88_000,
     contributions: 57,
     ended: true,
+    canDelete: false,
+  },
+  {
+    id: 'dated-ended-started-by-mistake',
+    kind: 'dated',
+    title: 'Started by mistake',
+    description: '',
+    targetCents: 20_000,
+    startsAt: NOW - 30 * DAY_MS,
+    endsAt: NOW - 29 * DAY_MS,
+    raisedCents: 0,
+    contributions: 0,
+    ended: true,
+    canDelete: true,
   },
   {
     id: 'monthly-ended',
@@ -74,6 +91,7 @@ const GOALS: FundingGoalJson[] = [
     raisedCents: 3500,
     contributions: 4,
     ended: true,
+    canDelete: true,
   },
 ]
 
@@ -104,11 +122,11 @@ export function FundingGoalsAdminTest() {
   const [empty, setEmpty] = useState(false)
   const onSaved = () => {}
 
-  const openEdit = (goal?: FundingGoalJson) =>
+  const openEdit = (goal?: AdminFundingGoalJson) =>
     dispatch(openDialog({ type: DialogType.FundingGoalEdit, initData: { goal, onSaved } }))
-  const openEnd = (goal: FundingGoalJson) =>
+  const openEnd = (goal: AdminFundingGoalJson) =>
     dispatch(openDialog({ type: DialogType.FundingGoalEnd, initData: { goal, onEnded: onSaved } }))
-  const openDelete = (goal: FundingGoalJson) =>
+  const openDelete = (goal: AdminFundingGoalJson) =>
     dispatch(
       openDialog({ type: DialogType.FundingGoalDelete, initData: { goal, onDeleted: onSaved } }),
     )
@@ -140,6 +158,10 @@ export function FundingGoalsAdminTest() {
           <OutlinedButton label='End dated' onClick={() => openEnd(RUNNING_DATED)} />
           <OutlinedButton label='End monthly' onClick={() => openEnd(RUNNING_MONTHLY)} />
           <OutlinedButton label='Delete scheduled' onClick={() => openDelete(GOALS[0])} />
+          <OutlinedButton
+            label='Delete running monthly'
+            onClick={() => openDelete(RUNNING_MONTHLY)}
+          />
         </Buttons>
       </Root>
     </CenteredContentContainer>

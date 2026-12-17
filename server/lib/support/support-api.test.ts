@@ -117,7 +117,6 @@ beforeEach(() => {
   asMockedFunction(findUserSupporterUntil).mockResolvedValue(undefined)
   fakeUserService.getSelfUserInfo.mockResolvedValue({})
   fakeFundingGoalService.publishVisibleGoals.mockResolvedValue(undefined)
-  asMockedFunction(syncSubscription).mockResolvedValue({ monthlyGoalChanged: false })
   fakeStripe.subscriptions.list.mockResolvedValue({ data: [] })
   fakeStripe.checkout.sessions.create.mockResolvedValue({
     id: 'cs_1',
@@ -586,10 +585,7 @@ describe('POST /subscription/cancel and /subscription/resume', () => {
   })
 
   test("refreshes the user's cached info when their supporter status changed", async () => {
-    asMockedFunction(syncSubscription).mockResolvedValue({
-      supporterChanged: USER_ID,
-      monthlyGoalChanged: false,
-    })
+    asMockedFunction(syncSubscription).mockResolvedValue(USER_ID)
 
     expect((await post('/subscription/cancel')).statusCode).toBe(200)
     expect(fakeUserService.getSelfUserInfo).toHaveBeenCalledExactlyOnceWith(
@@ -599,17 +595,14 @@ describe('POST /subscription/cancel and /subscription/resume', () => {
   })
 
   test("leaves the user's cached info alone when their supporter status did not change", async () => {
-    asMockedFunction(syncSubscription).mockResolvedValue({ monthlyGoalChanged: false })
+    asMockedFunction(syncSubscription).mockResolvedValue(undefined)
 
     expect((await post('/subscription/cancel')).statusCode).toBe(200)
     expect(fakeUserService.getSelfUserInfo).not.toHaveBeenCalled()
   })
 
   test('still succeeds when refreshing the cached info fails', async () => {
-    asMockedFunction(syncSubscription).mockResolvedValue({
-      supporterChanged: USER_ID,
-      monthlyGoalChanged: false,
-    })
+    asMockedFunction(syncSubscription).mockResolvedValue(USER_ID)
     fakeUserService.getSelfUserInfo.mockRejectedValue(new Error('redis down'))
 
     expect((await post('/subscription/cancel')).statusCode).toBe(200)
@@ -952,10 +945,7 @@ describe('SupportService.cancelSubscriptionNow', () => {
       committed = true
       return result
     })
-    asMockedFunction(syncSubscription).mockResolvedValue({
-      supporterChanged: USER_ID,
-      monthlyGoalChanged: false,
-    })
+    asMockedFunction(syncSubscription).mockResolvedValue(USER_ID)
     let refreshedAfterCommit = false
     fakeUserService.getSelfUserInfo.mockImplementation(async () => {
       refreshedAfterCommit = committed
@@ -1076,14 +1066,13 @@ describe('funding goals after a subscription change', () => {
     fakeStripe.subscriptions.update.mockResolvedValue({ id: 'sub_1' })
   })
 
-  test('publishes the goals after the change commits when the monthly goal changed', async () => {
+  test('publishes the goals after any change commits', async () => {
     let committed = false
     asMockedFunction(transact).mockImplementation(async fn => {
       const result = await fn(DB_CLIENT as any)
       committed = true
       return result
     })
-    asMockedFunction(syncSubscription).mockResolvedValue({ monthlyGoalChanged: true })
     let publishedAfterCommit = false
     fakeFundingGoalService.publishVisibleGoals.mockImplementation(async () => {
       publishedAfterCommit = committed
@@ -1092,11 +1081,6 @@ describe('funding goals after a subscription change', () => {
     expect((await post('/subscription/cancel')).statusCode).toBe(200)
     expect(fakeFundingGoalService.publishVisibleGoals).toHaveBeenCalledOnce()
     expect(publishedAfterCommit).toBe(true)
-  })
-
-  test('does not publish when the monthly goal did not change', async () => {
-    expect((await post('/subscription/cancel')).statusCode).toBe(200)
-    expect(fakeFundingGoalService.publishVisibleGoals).not.toHaveBeenCalled()
   })
 
   test('does not publish when storing the change fails', async () => {
@@ -1108,7 +1092,6 @@ describe('funding goals after a subscription change', () => {
 
   test('publishes after ending a subscription right away', async () => {
     fakeStripe.subscriptions.cancel.mockResolvedValue({ id: 'sub_1', status: 'canceled' })
-    asMockedFunction(syncSubscription).mockResolvedValue({ monthlyGoalChanged: true })
 
     await makeService().cancelSubscriptionNow('sub_1')
 
