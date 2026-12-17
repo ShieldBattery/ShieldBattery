@@ -3760,6 +3760,8 @@
     },
     "contextMenu": {
       "addFriend": "添加好友",
+      "changeAvatar": "更换头像",
+      "changeDisplayName": "更改显示名",
       "copyUserId": "复制ID",
       "friendRemoved": "已删除好友",
       "friendRequestAccepted": "已接受好友请求",
@@ -3801,7 +3803,6 @@
       "receivedFriendRequest": "<0>{{user}}</0>向您发送了好友请求。"
     },
     "profile": {
-      "achievements": "成就",
       "admin": {
         "avatarRemoved": "头像已移除",
         "avatarRemoveError": "移除头像时出错",
@@ -3811,6 +3812,13 @@
       },
       "commendCount_other": "{{count}} 次赞扬",
       "copyLink": "复制个人资料链接",
+      "hero": {
+        "games": "比赛",
+        "joined": "加入于 {{date}}",
+        "mainRace": "主种族",
+        "record": "战绩",
+        "winRate": "胜率"
+      },
       "latestGames": "最近游戏",
       "moreActions": "更多操作",
       "points": "积分",
@@ -3831,17 +3839,13 @@
         "season": "赛季",
         "seasonDelta": "较上赛季 {{amount}}"
       },
-      "tabs": {
+      "subPages": {
         "admin": "管理",
-        "matchHistory": "比赛历史",
-        "season": "赛季",
-        "stats": "统计数据",
-        "summary": "概要"
+        "matchHistory": "对战记录",
+        "seasons": "赛季",
+        "stats": "统计数据"
       },
       "totalGames": "总比赛数",
-      "twitch": {
-        "liveBadge": "直播中"
-      },
       "viewAllRanks": "查看全部{{total}}项排名"
     },
     "profileOverlay": {
