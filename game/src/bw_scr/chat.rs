@@ -4,7 +4,10 @@ use std::time::{Duration, Instant};
 use hashbrown::{HashMap, HashSet};
 
 use crate::{
-    app_messages::{BlockFailureReason, BlockRequestFailed, ReportOutcome, ReportResult, SbUserId},
+    app_messages::{
+        BlockFailureReason, BlockRequestFailed, ReportOutcome, ReportResult, SbUserId,
+        UserStatsAnswer, UserStatsPurpose,
+    },
     bw::{get_bw, players::BwPlayerId},
     bw_scr::get_exe_build,
     game_state::JoinedPlayer,
@@ -74,6 +77,9 @@ pub struct ChatManager {
     /// Text to print in the game's chat area, queued by code running off the game thread (which
     /// can't print directly). Drained by [`Self::take_pending_notices`] on the game thread.
     pending_notices: Vec<CString>,
+    /// Stats the app has answered with, which the overlay shows. Queued here by the thread that
+    /// receives them and drained by [`Self::take_user_stats`] where the overlay is drawn.
+    user_stats: Vec<UserStatsAnswer>,
     /// The reports the local user has made about players this game, by player.
     reports: HashMap<SbUserId, Report>,
 }
@@ -108,6 +114,9 @@ pub struct OtherPlayer {
     pub blocked: bool,
 }
 
+/// The user on each row of the alliances screen, `None` where the row is a computer's.
+type RowUsers = Vec<Option<SbUserId>>;
+
 /// What a `/block` or `/unblock` command did to the block list.
 #[derive(Debug, PartialEq, Eq)]
 enum BlockCommandOutcome {
@@ -141,6 +150,7 @@ impl ChatManager {
             local_user_id: None,
             is_chat_restricted: false,
             pending_notices: Vec::new(),
+            user_stats: Vec::new(),
             reports: HashMap::new(),
         }
     }
@@ -149,6 +159,23 @@ impl ChatManager {
         self.players
             .iter()
             .find(|p| p.name.eq_ignore_ascii_case(name))
+    }
+
+    /// The player a chat command's argument refers to: one of this game's players by name, or the
+    /// Nth row of the alliances screen as `#N`, which no name can be mistaken for since names can't
+    /// contain `#`. `list_rows` gives the user on each of that screen's rows, with `None` for a
+    /// computer's.
+    fn find_player(
+        &self,
+        arg: &str,
+        list_rows: impl Fn(&[OtherPlayer]) -> RowUsers,
+    ) -> Option<&JoinedPlayer> {
+        let Some(number) = arg.strip_prefix('#') else {
+            return self.player_by_name(arg);
+        };
+        let row = number.parse::<usize>().ok()?.checked_sub(1)?;
+        let user_id = list_rows(&self.others()).get(row).copied()??;
+        self.players.iter().find(|p| p.sb_user_id == user_id)
     }
 
     pub fn set_local_player_info(&mut self, id: SbUserId, is_chat_restricted: bool) {
@@ -186,10 +213,15 @@ impl ChatManager {
         self.blocked_players.remove(&player_id);
     }
 
-    /// Blocks or unblocks the player named `name` (one of this game's players) locally, leaving
-    /// it to the caller to have the change saved.
-    fn set_player_blocked(&mut self, name: &str, blocked: bool) -> BlockCommandOutcome {
-        let Some(player) = self.player_by_name(name) else {
+    /// Blocks or unblocks the player `arg` refers to (see [`Self::find_player`]) locally, leaving it
+    /// to the caller to have the change saved.
+    fn set_player_blocked(
+        &mut self,
+        arg: &str,
+        blocked: bool,
+        list_rows: impl Fn(&[OtherPlayer]) -> RowUsers,
+    ) -> BlockCommandOutcome {
+        let Some(player) = self.find_player(arg, list_rows) else {
             return BlockCommandOutcome::PlayerNotFound;
         };
         let user_id = player.sb_user_id;
@@ -232,6 +264,15 @@ impl ChatManager {
         let msg = CString::new(format!("\x06Couldn't {action} \x07{name}\x06{detail}"))
             .unwrap_or_default();
         self.pending_notices.push(msg);
+    }
+
+    /// Queues stats the app answered with, for the overlay to show.
+    pub fn user_stats_received(&mut self, answer: UserStatsAnswer) {
+        self.user_stats.push(answer);
+    }
+
+    pub fn take_user_stats(&mut self) -> Vec<UserStatsAnswer> {
+        std::mem::take(&mut self.user_stats)
     }
 
     pub fn take_pending_notices(&mut self) -> Vec<CString> {
@@ -410,8 +451,14 @@ impl ChatManager {
 
     /// Handles a chat message the local user is sending, returning whether it was a command (and so
     /// shouldn't be sent). `is_enemy` says whether the local player is currently not allied with a
-    /// player; it's only called for commands that need it.
-    pub fn handle_send_chat(&mut self, text: &str, is_enemy: impl Fn(BwPlayerId) -> bool) -> bool {
+    /// player, and `list_rows` gives the user on each row of the alliances screen. Both are only
+    /// called for commands that need them.
+    pub fn handle_send_chat(
+        &mut self,
+        text: &str,
+        is_enemy: impl Fn(BwPlayerId) -> bool,
+        list_rows: impl Fn(&[OtherPlayer]) -> RowUsers,
+    ) -> bool {
         if !text.starts_with("/") {
             if self.is_chat_restricted {
                 let msg = CString::new("\x06You are currently restricted from sending messages.")
@@ -441,7 +488,7 @@ impl ChatManager {
             }
             "/muteenemy" | "/menemy" => match self.mute_enemies(is_enemy) {
                 MuteEnemiesOutcome::Muted => {
-                    get_bw().print_text(c"Enemy players muted");
+                    get_bw().print_text(c"\x04Enemy players muted");
                 }
                 MuteEnemiesOutcome::NoEnemies => {
                     get_bw().print_centered_text(c"\x06You have no enemies to mute");
@@ -458,7 +505,7 @@ impl ChatManager {
             "/mute" | "/m" => {
                 let mut to_mute = None;
                 if let Some(player) = tokens.next() {
-                    if let Some(player) = self.player_by_name(player) {
+                    if let Some(player) = self.find_player(player, &list_rows) {
                         to_mute = Some(player.sb_user_id);
                         // TODO(tec27): Use team color for player name
                         let msg =
@@ -469,7 +516,7 @@ impl ChatManager {
                         get_bw().print_centered_text(&msg);
                     }
                 } else {
-                    let msg = CString::new("\x03Usage: \x04/mute \x07<name>").unwrap();
+                    let msg = CString::new("\x03Usage: \x04/mute \x07<name or #number>").unwrap();
                     get_bw().print_centered_text(&msg);
                 }
 
@@ -481,12 +528,14 @@ impl ChatManager {
             "/block" | "/ignore" | "/squelch" | "/unblock" | "/unignore" | "/unsquelch" => {
                 let blocked = matches!(command, "/block" | "/ignore" | "/squelch");
                 let Some(name) = tokens.next() else {
-                    let msg = CString::new(format!("\x03Usage: \x04{command} \x07<name>")).unwrap();
+                    let msg =
+                        CString::new(format!("\x03Usage: \x04{command} \x07<name or #number>"))
+                            .unwrap();
                     get_bw().print_centered_text(&msg);
                     return true;
                 };
 
-                match self.set_player_blocked(name, blocked) {
+                match self.set_player_blocked(name, blocked, &list_rows) {
                     BlockCommandOutcome::Changed { user_id, name } => {
                         let action = if blocked { "Blocked" } else { "Unblocked" };
                         let msg = CString::new(format!("\x04{action} player: \x07{name}")).unwrap();
@@ -515,10 +564,37 @@ impl ChatManager {
                     }
                 }
             }
+            // Same name and aliases as the app's chat command
+            "/stats" | "/astat" | "/profile" | "/p" | "/rank" | "/mmr" => {
+                let mut args = tokens.filter(|arg| !arg.is_empty());
+                let name = args.next();
+                if args.next().is_some() {
+                    let msg =
+                        CString::new(format!("\x03Usage: \x04{command} \x07[name or #number]"))
+                            .unwrap();
+                    get_bw().print_centered_text(&msg);
+                    return true;
+                }
+                let name = match name {
+                    // The app looks users up by name, which needn't be one of this game's players.
+                    Some(arg) if arg.starts_with('#') => {
+                        let Some(player) = self.find_player(arg, &list_rows) else {
+                            get_bw().print_centered_text(c"\x06Player not found");
+                            return true;
+                        };
+                        Some(player.name.clone())
+                    }
+                    name => name.map(String::from),
+                };
+                send_game_msg_to_async(GameThreadMessage::RequestUserStats {
+                    name,
+                    purpose: UserStatsPurpose::Command,
+                });
+            }
             "/unmute" | "/um" => {
                 let mut to_unmute = None;
                 if let Some(player) = tokens.next() {
-                    if let Some(player) = self.player_by_name(player) {
+                    if let Some(player) = self.find_player(player, &list_rows) {
                         to_unmute = Some(player.sb_user_id);
                         // TODO(tec27): Use team color for player name
                         let msg = CString::new(format!("\x04Unmuted player: \x07{}", player.name))
@@ -529,7 +605,7 @@ impl ChatManager {
                         get_bw().print_centered_text(&msg);
                     }
                 } else {
-                    let msg = CString::new("\x03Usage: \x04/unmute \x07<name>").unwrap();
+                    let msg = CString::new("\x03Usage: \x04/unmute \x07<name or #number>").unwrap();
                     get_bw().print_centered_text(&msg);
                 }
 
@@ -550,6 +626,9 @@ impl ChatManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app_messages::{
+        MatchmakingDivision, MatchmakingType, StatsRace, UserStanding, UserStats, UserStatsResult,
+    };
     use crate::bw::players::{BwPlayerId, StormPlayerId};
 
     fn joined(name: &str, index: u8, user: u32) -> JoinedPlayer {
@@ -571,6 +650,11 @@ mod tests {
             joined("watcher-2", 15, 4),
         ]);
         manager
+    }
+
+    /// Stands in for the alliances screen's rows where a test only refers to players by name.
+    fn no_rows(_: &[OtherPlayer]) -> RowUsers {
+        Vec::new()
     }
 
     #[test]
@@ -733,7 +817,7 @@ mod tests {
     fn block_command_blocks_and_unblocks_by_name() {
         let mut manager = manager_with_players();
         assert_eq!(
-            manager.set_player_blocked("PLAYER-B", true),
+            manager.set_player_blocked("PLAYER-B", true, no_rows),
             BlockCommandOutcome::Changed {
                 user_id: SbUserId(2),
                 name: "player-b".into(),
@@ -742,7 +826,7 @@ mod tests {
         assert!(manager.handle_message("hi", 3));
 
         assert_eq!(
-            manager.set_player_blocked("player-b", false),
+            manager.set_player_blocked("player-b", false, no_rows),
             BlockCommandOutcome::Changed {
                 user_id: SbUserId(2),
                 name: "player-b".into(),
@@ -756,32 +840,65 @@ mod tests {
         let mut manager = manager_with_players();
         manager.add_blocked_player(SbUserId(2));
         assert_eq!(
-            manager.set_player_blocked("player-b", true),
+            manager.set_player_blocked("player-b", true, no_rows),
             BlockCommandOutcome::AlreadyInState {
                 name: "player-b".into()
             },
         );
         assert_eq!(
-            manager.set_player_blocked("watcher", false),
+            manager.set_player_blocked("watcher", false, no_rows),
             BlockCommandOutcome::AlreadyInState {
                 name: "watcher".into()
             },
         );
         assert_eq!(
-            manager.set_player_blocked("player-a", true),
+            manager.set_player_blocked("player-a", true, no_rows),
             BlockCommandOutcome::IsLocalUser,
         );
         assert_eq!(
-            manager.set_player_blocked("nobody", true),
+            manager.set_player_blocked("nobody", true, no_rows),
             BlockCommandOutcome::PlayerNotFound,
         );
         assert!(!manager.handle_message("hi", 0));
     }
 
     #[test]
+    fn a_number_refers_to_a_row_of_the_alliances_screen() {
+        let manager = manager_with_players();
+        // A computer on the first row, then the player whose name is hard to type.
+        let rows = |others: &[OtherPlayer]| {
+            assert!(others.iter().all(|other| other.user_id != SbUserId(1)));
+            vec![None, Some(SbUserId(2))]
+        };
+        let find = |arg: &str| manager.find_player(arg, rows).map(|p| p.name.as_str());
+        assert_eq!(find("#2"), Some("player-b"));
+        assert_eq!(find("PLAYER-B"), Some("player-b"));
+        for arg in ["#1", "#0", "#3", "#", "#-1", "#player-b", "2"] {
+            assert_eq!(find(arg), None, "{arg}");
+        }
+    }
+
+    #[test]
+    fn block_command_takes_a_number() {
+        let mut manager = manager_with_players();
+        let rows = |_: &[OtherPlayer]| vec![Some(SbUserId(2))];
+        assert_eq!(
+            manager.set_player_blocked("#1", true, rows),
+            BlockCommandOutcome::Changed {
+                user_id: SbUserId(2),
+                name: "player-b".into(),
+            },
+        );
+        assert_eq!(
+            manager.set_player_blocked("#2", true, rows),
+            BlockCommandOutcome::PlayerNotFound,
+        );
+    }
+
+    #[test]
     fn failed_block_requests_are_undone_with_a_notice() {
         let mut manager = manager_with_players();
-        manager.set_player_blocked("player-b", true);
+        manager.set_player_blocked("player-b", true, no_rows);
         manager.block_request_failed(&BlockRequestFailed {
             user_id: SbUserId(2),
             blocked: true,
@@ -790,7 +907,7 @@ mod tests {
         assert!(!manager.handle_message("hi", 3));
 
         manager.add_blocked_player(SbUserId(3));
-        manager.set_player_blocked("watcher", false);
+        manager.set_player_blocked("watcher", false, no_rows);
         manager.block_request_failed(&BlockRequestFailed {
             user_id: SbUserId(3),
             blocked: false,
@@ -803,5 +920,63 @@ mod tests {
         assert!(notices[0].to_str().unwrap().contains("block \x07player-b"));
         assert!(notices[1].to_str().unwrap().contains("unblock \x07watcher"));
         assert!(manager.take_pending_notices().is_empty());
+    }
+
+    #[test]
+    fn user_stats_answers_are_queued_for_the_overlay() {
+        let mut manager = manager_with_players();
+        let answer = UserStatsAnswer {
+            purpose: UserStatsPurpose::Command,
+            result: UserStatsResult::NotFound {
+                name: "nobody".into(),
+            },
+        };
+        manager.user_stats_received(answer);
+        assert_eq!(manager.take_user_stats().len(), 1);
+        assert!(manager.take_user_stats().is_empty());
+        assert!(manager.take_pending_notices().is_empty());
+    }
+
+    #[test]
+    fn user_stats_answers_deserialize_from_the_app() {
+        let found: UserStatsAnswer = serde_json::from_str(
+            r#"{"purpose":"roster","result":{"kind":"found","name":"tec27","mainRace":"p",
+                "wins":1,"losses":2,
+                "best":{"matchmakingType":"1v1","division":"gold2","rating":1820},
+                "current":{"matchmakingType":"2v2"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            found,
+            UserStatsAnswer {
+                purpose: UserStatsPurpose::Roster,
+                result: UserStatsResult::Found(UserStats {
+                    name: "tec27".into(),
+                    main_race: Some(StatsRace::Protoss),
+                    wins: 1,
+                    losses: 2,
+                    best: Some(UserStanding {
+                        matchmaking_type: MatchmakingType::OneVOne,
+                        division: Some(MatchmakingDivision::Gold2),
+                        rating: Some(1820),
+                    }),
+                    current: Some(UserStanding {
+                        matchmaking_type: MatchmakingType::TwoVTwo,
+                        division: None,
+                        rating: None,
+                    }),
+                }),
+            },
+        );
+        let not_found: UserStatsAnswer = serde_json::from_str(
+            r#"{"purpose":"command","result":{"kind":"notFound","name":"nobody"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            not_found.result,
+            UserStatsResult::NotFound {
+                name: "nobody".into()
+            },
+        );
     }
 }
