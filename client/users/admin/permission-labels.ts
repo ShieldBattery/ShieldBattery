@@ -20,4 +20,5 @@ export const PERMISSION_LABELS: Readonly<Record<PermissionName, string>> = {
   manageRestrictedNames: 'Manage restricted names',
   manageSignupCodes: 'Manage signup codes',
   manageLiveStreams: 'Manage live streams',
+  manageSupport: 'Manage support and funding goals',
 }

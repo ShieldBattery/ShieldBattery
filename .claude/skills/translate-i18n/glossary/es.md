@@ -157,4 +157,10 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
   word for a backer; one form for every gender: "tu insignia de Mecenas", tooltip "Mecenas de
   ShieldBattery"). badge→insignia (in-file), amount→**monto** (LatAm, like computadora/video),
   card→tarjeta, receipt→recibo, "didn't go through"→"no se completó".
+- **Funding goals (`admin.fundingGoals.*`, and the Support page's goal card):** funding goal→**meta de
+  financiación** (pan-Hispanic, the crowdfunding word; "goal" alone→**meta**, feminine: statuses
+  Activa / Programada / Finalizada, Nueva meta, Finalizar meta); Monthly goal→**Meta mensual**; the
+  dated kind→**por periodo**. contributions (payments counted toward a goal)→**aportes** ("{{count}}
+  aportes"; LatAm like monto, "aportación" is the Spain form). raised→**recaudado**, target→**monto
+  objetivo**, the Support page in running text→**la página de Apoyo**.
 - **Battle.net launch (`settings.game.starcraft.*BattleNet*`):** PC bang→**cibercafé** (the Spanish-speaking equivalent; "PC bang" is a Korean term), the Battle.net app→**la app de Battle.net** (as the Discord prompt says "la app de Discord").

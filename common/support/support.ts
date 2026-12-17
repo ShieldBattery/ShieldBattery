@@ -134,6 +134,13 @@ export interface CreateSupportCheckoutSessionRequest {
   kind: SupportKind
   /** Must be within `SUPPORT_AMOUNT_BOUNDS[kind]`. */
   amountCents: number
+  /**
+   * The funding goal the payment is made toward. Only for a `oneTime` payment, and the goal must
+   * be a `dated` goal that is running; otherwise the request fails with
+   * `SupportErrorCode.FundingGoalNotAvailable`. The payment counts toward the goal only if the goal
+   * is still running when the payment goes through; if not, it's recorded as ordinary support.
+   */
+  fundingGoalId?: string
 }
 
 export interface CreateSupportCheckoutSessionResponse {
@@ -190,4 +197,9 @@ export enum SupportErrorCode {
   NoSubscription = 'noSubscription',
   /** The SetupIntent isn't the user's, or hasn't collected a card. */
   InvalidCardSetup = 'invalidCardSetup',
+  /**
+   * The funding goal a checkout was started for doesn't exist, isn't running, or isn't a goal
+   * payments can be made toward (only one-time payments toward a dated goal can).
+   */
+  FundingGoalNotAvailable = 'fundingGoalNotAvailable',
 }

@@ -180,6 +180,7 @@ export type SbPermissionsInput = {
   manageNews: boolean
   manageRestrictedNames: boolean
   manageSignupCodes: boolean
+  manageSupport: boolean
   massDeleteMaps: boolean
   moderateChatChannels: boolean
   useDevelopmentClient: boolean
@@ -1215,6 +1216,7 @@ export type AdminUserProfile_PermissionsFragment = {
     manageRestrictedNames: boolean
     manageSignupCodes: boolean
     manageLiveStreams: boolean
+    manageSupport: boolean
   }
 } & { ' $fragmentName'?: 'AdminUserProfile_PermissionsFragment' }
 
@@ -2324,6 +2326,7 @@ export const AdminUserProfile_PermissionsFragmentDoc = {
                 { kind: 'Field', name: { kind: 'Name', value: 'manageRestrictedNames' } },
                 { kind: 'Field', name: { kind: 'Name', value: 'manageSignupCodes' } },
                 { kind: 'Field', name: { kind: 'Name', value: 'manageLiveStreams' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'manageSupport' } },
               ],
             },
           },
@@ -6476,6 +6479,7 @@ export const AdminUserProfileDocument = {
                 { kind: 'Field', name: { kind: 'Name', value: 'manageRestrictedNames' } },
                 { kind: 'Field', name: { kind: 'Name', value: 'manageSignupCodes' } },
                 { kind: 'Field', name: { kind: 'Name', value: 'manageLiveStreams' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'manageSupport' } },
               ],
             },
           },
@@ -6573,6 +6577,7 @@ export const AdminUpdateUserPermissionsDocument = {
                 { kind: 'Field', name: { kind: 'Name', value: 'manageRestrictedNames' } },
                 { kind: 'Field', name: { kind: 'Name', value: 'manageSignupCodes' } },
                 { kind: 'Field', name: { kind: 'Name', value: 'manageLiveStreams' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'manageSupport' } },
               ],
             },
           },

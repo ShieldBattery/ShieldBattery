@@ -13,6 +13,7 @@ import {
   PublicMatchmakingRatingChangeJson,
 } from '../../common/matchmaking'
 import { GameDefaultsPreset } from '../../common/settings/local-settings'
+import { AdminFundingGoalJson } from '../../common/support/funding-goals'
 import { GetSupportStatusResponse, SupportSubscriptionJson } from '../../common/support/support'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { PunishFromReportOutcome, ReportRole } from '../games/report-punishments'
@@ -49,6 +50,9 @@ export enum DialogType {
   GameVerificationFailed = 'gameVerificationFailed',
   FailedToAcceptMatch = 'failedToAcceptMatch',
   FindMatchSettings = 'findMatchSettings',
+  FundingGoalDelete = 'fundingGoalDelete',
+  FundingGoalEdit = 'fundingGoalEdit',
+  FundingGoalEnd = 'fundingGoalEnd',
   BattleNetSettingsCopy = 'battleNetSettingsCopy',
   GameDefaultsApply = 'gameDefaultsApply',
   GameDefaultsFirstRun = 'gameDefaultsFirstRun',
@@ -512,6 +516,28 @@ type ResolveGameResultsDialogPayload = BaseDialogPayload<
     gameId: string
   }
 >
+type FundingGoalDeleteDialogPayload = BaseDialogPayload<
+  typeof DialogType.FundingGoalDelete,
+  {
+    goal: AdminFundingGoalJson
+    onDeleted: () => void
+  }
+>
+type FundingGoalEditDialogPayload = BaseDialogPayload<
+  typeof DialogType.FundingGoalEdit,
+  {
+    /** The goal to edit. Leave unset to create a new one. */
+    goal?: AdminFundingGoalJson
+    onSaved: (goal: AdminFundingGoalJson) => void
+  }
+>
+type FundingGoalEndDialogPayload = BaseDialogPayload<
+  typeof DialogType.FundingGoalEnd,
+  {
+    goal: AdminFundingGoalJson
+    onEnded: (goal: AdminFundingGoalJson) => void
+  }
+>
 type SupportCancelDialogPayload = BaseDialogPayload<
   typeof DialogType.SupportCancel,
   {
@@ -592,6 +618,9 @@ export type DialogPayload =
   | ExternalLinkDialogPayload
   | FailedToAcceptMatchDialogPayload
   | FindMatchSettingsDialogPayload
+  | FundingGoalDeleteDialogPayload
+  | FundingGoalEditDialogPayload
+  | FundingGoalEndDialogPayload
   | BattleNetSettingsCopyDialogPayload
   | GameDefaultsApplyDialogPayload
   | GameDefaultsFirstRunDialogPayload

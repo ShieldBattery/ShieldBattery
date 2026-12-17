@@ -5,7 +5,7 @@ import log from '../logging/logger'
 import { isAccountDeleted } from '../users/account-deletion-models'
 import { lockUserSupporterUntil, setUserSupporterUntil } from '../users/user-model'
 import { CacheBehavior, UserService } from '../users/user-service'
-import { findSupporterInputs, SupporterInputs } from './support-models'
+import { findSupporterInputs, SupporterInputs, SupporterSubscriptionInput } from './support-models'
 
 const ONE_TIME_SUPPORTER_MS = ONE_TIME_SUPPORTER_DAYS * 24 * 60 * 60 * 1000
 
@@ -15,14 +15,32 @@ const COUNTED_PAYMENT_STATUSES: ReadonlySet<SupportPaymentStatus> = new Set<Supp
   'partiallyRefunded',
 ])
 
+/** Whether a payment with `status` still counts as support: it wasn't fully refunded or disputed. */
+export function paymentCountsAsSupport(status: SupportPaymentStatus): boolean {
+  return COUNTED_PAYMENT_STATUSES.has(status)
+}
+
+/**
+ * Whether a subscription currently counts as paid monthly support: Stripe has it as `active` and
+ * its most recent payment still counts. A subscription set to cancel at its period end stays
+ * `active` until then. One with a failed payment (`past_due`) or that has ended doesn't count.
+ */
+export function subscriptionCountsAsSupport(subscription: SupporterSubscriptionInput): boolean {
+  return (
+    subscription.stripeStatus === 'active' &&
+    subscription.currentPeriodEnd !== undefined &&
+    subscription.latestPaymentStatus !== undefined &&
+    paymentCountsAsSupport(subscription.latestPaymentStatus)
+  )
+}
+
 /**
  * Returns when a user's Supporter badge runs out, given all their subscriptions and one-time
  * payments, or `undefined` if nothing they paid gives them one. The result may be in the past.
  *
  * It's the later of:
- * - the end of the current period of each subscription that Stripe has as `active` and whose most
- *   recent payment still counts. A subscription set to cancel at its period end stays `active`
- *   until then. One with a failed payment (`past_due`) or that has ended doesn't count.
+ * - the end of the current period of each subscription that counts as paid monthly support (see
+ *   `subscriptionCountsAsSupport`).
  * - `ONE_TIME_SUPPORTER_DAYS` after the user's latest one-time payment that still counts. Earlier
  *   one-time payments don't add to it.
  */
@@ -33,19 +51,14 @@ export function computeSupporterUntil({
   let untilMs: number | undefined
 
   for (const subscription of subscriptions) {
-    if (
-      subscription.stripeStatus === 'active' &&
-      subscription.currentPeriodEnd !== undefined &&
-      subscription.latestPaymentStatus !== undefined &&
-      COUNTED_PAYMENT_STATUSES.has(subscription.latestPaymentStatus)
-    ) {
+    if (subscriptionCountsAsSupport(subscription)) {
       untilMs = Math.max(untilMs ?? -Infinity, Number(subscription.currentPeriodEnd))
     }
   }
 
   let latestOneTimeMs: number | undefined
   for (const payment of oneTimePayments) {
-    if (COUNTED_PAYMENT_STATUSES.has(payment.status)) {
+    if (paymentCountsAsSupport(payment.status)) {
       latestOneTimeMs = Math.max(latestOneTimeMs ?? -Infinity, Number(payment.paidAt))
     }
   }

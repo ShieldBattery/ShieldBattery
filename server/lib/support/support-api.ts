@@ -58,6 +58,7 @@ export const createCheckoutSessionSchema = Joi.object<CreateSupportCheckoutSessi
     then: joiAmountCents('monthly'),
     otherwise: joiAmountCents('oneTime'),
   }),
+  fundingGoalId: Joi.string().uuid(),
 })
 
 export const updateAmountSchema = Joi.object<UpdateSupportAmountRequest>({
@@ -81,6 +82,7 @@ const convertSupportErrors = makeErrorConverterMiddleware(err => {
       throw asHttpError(503, err)
     case SupportErrorCode.AlreadySubscribed:
     case SupportErrorCode.NoSubscription:
+    case SupportErrorCode.FundingGoalNotAvailable:
       throw asHttpError(409, err)
     case SupportErrorCode.InvalidCardSetup:
       throw asHttpError(400, err)
@@ -89,55 +91,58 @@ const convertSupportErrors = makeErrorConverterMiddleware(err => {
   }
 })
 
+// Login is required per route rather than for the whole class: class middleware runs for every
+// route mounted under `/support`, including the public ones of `FundingGoalsApi`.
 @httpApi('/support')
-@httpBeforeAll(ensureLoggedIn, convertSupportErrors)
+@httpBeforeAll(convertSupportErrors)
 export class SupportApi {
   constructor(private supportService: SupportService) {}
 
   @httpGet('/status')
-  @httpBefore(throttleMiddleware(statusThrottle, throttleByUser))
+  @httpBefore(ensureLoggedIn, throttleMiddleware(statusThrottle, throttleByUser))
   async getStatus(ctx: RouterContext): Promise<GetSupportStatusResponse> {
     return await this.supportService.getStatus(ctx.session!.user.id)
   }
 
   @httpPost('/checkout-session')
-  @httpBefore(throttleMiddleware(checkoutThrottle, throttleByUser))
+  @httpBefore(ensureLoggedIn, throttleMiddleware(checkoutThrottle, throttleByUser))
   async createCheckoutSession(ctx: RouterContext): Promise<CreateSupportCheckoutSessionResponse> {
     const { body } = validateRequest(ctx, { body: createCheckoutSessionSchema })
     return await this.supportService.createCheckoutSession(
       ctx.session!.user.id,
       body.kind,
       body.amountCents,
+      body.fundingGoalId,
     )
   }
 
   @httpPost('/subscription/amount')
-  @httpBefore(throttleMiddleware(manageThrottle, throttleByUser))
+  @httpBefore(ensureLoggedIn, throttleMiddleware(manageThrottle, throttleByUser))
   async updateAmount(ctx: RouterContext): Promise<GetSupportStatusResponse> {
     const { body } = validateRequest(ctx, { body: updateAmountSchema })
     return await this.supportService.updateAmount(ctx.session!.user.id, body.amountCents)
   }
 
   @httpPost('/subscription/cancel')
-  @httpBefore(throttleMiddleware(manageThrottle, throttleByUser))
+  @httpBefore(ensureLoggedIn, throttleMiddleware(manageThrottle, throttleByUser))
   async cancel(ctx: RouterContext): Promise<GetSupportStatusResponse> {
     return await this.supportService.setCancelAtPeriodEnd(ctx.session!.user.id, true)
   }
 
   @httpPost('/subscription/resume')
-  @httpBefore(throttleMiddleware(manageThrottle, throttleByUser))
+  @httpBefore(ensureLoggedIn, throttleMiddleware(manageThrottle, throttleByUser))
   async resume(ctx: RouterContext): Promise<GetSupportStatusResponse> {
     return await this.supportService.setCancelAtPeriodEnd(ctx.session!.user.id, false)
   }
 
   @httpPost('/subscription/card-setup')
-  @httpBefore(throttleMiddleware(manageThrottle, throttleByUser))
+  @httpBefore(ensureLoggedIn, throttleMiddleware(manageThrottle, throttleByUser))
   async createCardSetup(ctx: RouterContext): Promise<CreateSupportCardSetupResponse> {
     return await this.supportService.createCardSetup(ctx.session!.user.id)
   }
 
   @httpPost('/subscription/card')
-  @httpBefore(throttleMiddleware(manageThrottle, throttleByUser))
+  @httpBefore(ensureLoggedIn, throttleMiddleware(manageThrottle, throttleByUser))
   async saveCard(ctx: RouterContext): Promise<SaveSupportCardResponse> {
     const { body } = validateRequest(ctx, { body: saveCardSchema })
     return await this.supportService.saveCard(ctx.session!.user.id, body.setupIntentId)
