@@ -145,6 +145,7 @@ export function BattleNetSettings() {
   const pageNames: Readonly<Record<GameSettingsPage, string>> = {
     [GameSettingsPage.StarCraft]: t('settings.game.starcraft.title', 'StarCraft'),
     [GameSettingsPage.Input]: t('settings.game.input.title', 'Input'),
+    [GameSettingsPage.Hotkeys]: t('settings.game.hotkeys.title', 'Hotkeys'),
     [GameSettingsPage.Sound]: t('settings.game.sound.title', 'Sound'),
     [GameSettingsPage.Video]: t('settings.game.video.title', 'Video'),
     [GameSettingsPage.Gameplay]: t('settings.game.gameplay.title', 'Gameplay'),

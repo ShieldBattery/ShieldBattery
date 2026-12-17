@@ -15,6 +15,9 @@ importers:
       '@bufbuild/protobuf':
         specifier: ^2.16.0
         version: 2.16.0
+      '@shieldbattery/broodcasc':
+        specifier: ^0.1.0
+        version: 0.1.0
       '@shieldbattery/broodrep':
         specifier: ^0.6.0
         version: 0.6.0
@@ -62,6 +65,10 @@ packages:
 
   '@bufbuild/protobuf@2.16.0':
     resolution: {integrity: sha512-FWa0sPlqYGJgpTs6OxBRcL/AW4JT0OIO+W1ajerluoTVh8CV0B7XM1qsNCRgnkSCkRCgOICKHRQlY17jrsm0+Q==}
+
+  '@shieldbattery/broodcasc@0.1.0':
+    resolution: {integrity: sha512-QHReBH1Tf7DN2Ednvkc/7YnAp1gSspuAltX9nbPeXZE9SkS3ojjQFZBJgduDCpmeCWUoMttUO8z2A8j2MgzkHQ==}
+    engines: {node: '>=22.13.1'}
 
   '@shieldbattery/broodrep@0.6.0':
     resolution: {integrity: sha512-HUxGjAOKzjnCuWVoaRGZmtUF5RgzVPmbhNTULhWDg+U6U7eiB/yLi/Y9FbTatznX0DyqECnhDykBl9jG1ueC1A==}
@@ -366,6 +373,8 @@ packages:
 snapshots:
 
   '@bufbuild/protobuf@2.16.0': {}
+
+  '@shieldbattery/broodcasc@0.1.0': {}
 
   '@shieldbattery/broodrep@0.6.0': {}
 

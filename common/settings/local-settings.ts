@@ -1,6 +1,7 @@
 import { TFunction } from 'i18next'
 import { assertUnreachable } from '../assert-unreachable'
 import { GameServerRegionId } from '../game-server-regions'
+import { ScrHotkeyBindings } from '../hotkeys/scr-hotkeys'
 import { Announcer, ConsoleSkin, DisplayMode, IngameSkin } from './blizz-settings'
 
 /**
@@ -506,6 +507,12 @@ export interface ScrSettings {
   selectedAnnouncer: Announcer
   showFps: boolean
   showTurnRate: boolean
+  /**
+   * The commands bound to something other than SC:R's default key, written into the game's own
+   * `Hotkeys` setting at every launch. While unset, the hotkeys in Battle.net's settings file
+   * apply.
+   */
+  customHotkeys?: ScrHotkeyBindings
 }
 
 /**

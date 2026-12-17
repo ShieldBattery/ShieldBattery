@@ -7,6 +7,11 @@ import swallowNonBuiltins from '../common/async/swallow-non-builtins'
 import { timeoutPromise } from '../common/async/timeout-promise'
 import { DEV_INDICATOR } from '../common/flags'
 import {
+  applyScrHotkeySettings,
+  parseScrHotkeySettings,
+  SCR_HOTKEYS_SETTING,
+} from '../common/hotkeys/scr-hotkeys'
+import {
   Announcer,
   ConsoleSkin,
   SCR_GAMMA_DEFAULT,
@@ -35,7 +40,7 @@ import log from './logger'
 import { applyLaunchOverrides, dropLaunchOverriddenSettings } from './scr-launch-overrides'
 
 const VERSION = 34
-const SCR_VERSION = 7
+const SCR_VERSION = 8
 
 /**
  * The `ffaColorPreset` value of the removed `Classic` preset. Settings files written before version
@@ -540,7 +545,7 @@ export const scrToSbMapping: ReadonlyMap<string, Omit<keyof ScrSettings, 'versio
 )
 
 export function fromBlizzardToSb(blizzardSettings: Record<string, any>): Partial<ScrSettings> {
-  return Object.entries(blizzardSettings).reduce((acc, [name, value]) => {
+  const settings = Object.entries(blizzardSettings).reduce((acc, [name, value]) => {
     const sbKeyName = scrToSbMapping.get(name)
 
     if (sbKeyName) {
@@ -549,6 +554,13 @@ export function fromBlizzardToSb(blizzardSettings: Record<string, any>): Partial
 
     return acc
   }, {} as Partial<ScrSettings>)
+  // Every command's key is in one string, of which only the non-default ones are kept, so hotkeys
+  // don't map one-to-one like the rest. A file without that string has no hotkeys of its own to
+  // give, like any other setting it's missing.
+  if (Object.hasOwn(blizzardSettings, SCR_HOTKEYS_SETTING)) {
+    settings.customHotkeys = parseScrHotkeySettings(blizzardSettings)
+  }
+  return settings
 }
 
 export function fromSbToBlizzard(sbSettings: Partial<ScrSettings>): Record<string, any> {
@@ -810,6 +822,12 @@ export class ScrSettingsManager extends SettingsManager<ScrSettings> {
       }
       newSettings.version = 7
     }
+    if (newSettings.version < 8) {
+      // Start from the keys the player set up in SC:R's own editor. Left unset where Battle.net's
+      // file has none or couldn't be read, so launches keep passing its hotkeys through.
+      newSettings.customHotkeys = fromBlizzardToSb(this.blizzardSettings).customHotkeys
+      newSettings.version = 8
+    }
 
     newSettings.version = SCR_VERSION
     return newSettings
@@ -844,9 +862,12 @@ export class ScrSettingsManager extends SettingsManager<ScrSettings> {
     log.debug('Writing ScrSettings to game settings file')
     await this.initialized
     this.changedSinceGameFileWritten = {}
+    const blizzardWithHotkeys = this.settings.customHotkeys
+      ? applyScrHotkeySettings(this.blizzardSettings, this.settings.customHotkeys)
+      : this.blizzardSettings
     const merged = applyLaunchOverrides(
       {
-        ...this.blizzardSettings,
+        ...blizzardWithHotkeys,
         ...fromSbToBlizzard(this.settings),
         /**
          * NOTE(tec27): Blizzard uses this to signal they should force Carbot on immediately after

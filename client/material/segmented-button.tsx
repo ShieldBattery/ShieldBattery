@@ -11,6 +11,8 @@ import { Ripple } from './ripple'
 export interface Segment<T> {
   value: T
   label: string
+  /** Shown before the label. */
+  icon?: React.ReactNode
   /**
    * Whether this choice turns something off. Selected, it's filled with a quiet neutral rather than
    * the primary color, so a row of groups shows at a glance which things are in use.
@@ -67,6 +69,13 @@ const SegmentRoot = styled.button<{ $selected: boolean; $neutral: boolean }>`
   }
 `
 
+const SegmentContent = styled.span`
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+`
+
 function SegmentButton<T>({
   segment,
   selected,
@@ -91,7 +100,14 @@ function SegmentButton<T>({
       $neutral={!!segment.neutral}
       data-testid={segment.testName}
       {...buttonProps}>
-      {segment.label}
+      {segment.icon ? (
+        <SegmentContent>
+          {segment.icon}
+          {segment.label}
+        </SegmentContent>
+      ) : (
+        segment.label
+      )}
       <Ripple ref={rippleRef} disabled={disabled} />
     </SegmentRoot>
   )

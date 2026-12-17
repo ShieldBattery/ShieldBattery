@@ -242,6 +242,13 @@ const ReplayLoadDialog = React.lazy(async () => ({
 const BattleNetSettingsCopyDialog = React.lazy(async () => ({
   default: (await import('../settings/game/battle-net-copy-dialog')).BattleNetSettingsCopyDialog,
 }))
+const HotkeyRebindDialog = React.lazy(async () => ({
+  default: (await import('../settings/game/hotkeys/rebind-dialog')).HotkeyRebindDialog,
+}))
+const HotkeyRestoreDefaultsDialog = React.lazy(async () => ({
+  default: (await import('../settings/game/hotkeys/restore-defaults-dialog'))
+    .HotkeyRestoreDefaultsDialog,
+}))
 const GameDefaultsApplyDialog = React.lazy(async () => ({
   default: (await import('../settings/game/game-defaults-apply-dialog')).GameDefaultsApplyDialog,
 }))
@@ -377,6 +384,10 @@ function getDialog(dialogType: DialogType): {
       return { component: LobbyLeaveAndCreateDialog }
     case DialogType.LobbyLeaveAndJoin:
       return { component: LobbyLeaveAndJoinDialog }
+    case DialogType.HotkeyRebind:
+      return { component: HotkeyRebindDialog }
+    case DialogType.HotkeyRestoreDefaults:
+      return { component: HotkeyRestoreDefaultsDialog }
     case DialogType.ImageViewer:
       return { component: ImageViewerDialog }
     case DialogType.MapCollectionCreate:

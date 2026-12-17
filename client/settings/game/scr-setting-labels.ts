@@ -289,6 +289,20 @@ const SCR_SETTING_INFOS: ScrSettingInfos = {
     page: GameSettingsPage.Gameplay,
     format: onOff,
   },
+  customHotkeys: {
+    label: t => t('settings.game.hotkeys.commandHotkeys', 'Command hotkeys'),
+    page: GameSettingsPage.Hotkeys,
+    format: (value, t) => {
+      const count = Object.keys(value ?? {}).length
+      return count === 0
+        ? t('settings.game.hotkeys.allDefault', 'Default')
+        : t('settings.game.hotkeys.changedCount', {
+            defaultValue_one: '{{count}} changed',
+            defaultValue_other: '{{count}} changed',
+            count,
+          })
+    },
+  },
 }
 
 export function getScrSettingLabel(key: ScrSettingKey, t: TFunction): string {

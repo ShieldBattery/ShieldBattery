@@ -1,3 +1,4 @@
+import { isScrHotkeyBindings } from '../../common/hotkeys/scr-hotkeys'
 import {
   ALL_ANNOUNCERS,
   ALL_CONSOLE_SKINS,
@@ -138,6 +139,7 @@ const SCR_SETTING_VALIDATORS: Partial<Record<keyof ScrSettings, Validator>> = {
   selectedAnnouncer: isOneOf(ALL_ANNOUNCERS),
   showFps: isBoolean,
   showTurnRate: isBoolean,
+  customHotkeys: isScrHotkeyBindings,
 }
 
 function pickValid<T>(

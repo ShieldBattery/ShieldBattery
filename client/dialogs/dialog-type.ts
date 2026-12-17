@@ -1,6 +1,7 @@
 import { ChannelPermissions, SbChannelId } from '../../common/chat'
 import { GraphicsDeviceLostInfo } from '../../common/games/game-status'
 import { GameRecordJson } from '../../common/games/games'
+import type { ScrHotkeyAction } from '../../common/hotkeys/scr-hotkey-data'
 import { TranslationLanguage } from '../../common/i18n'
 import { ClientLeagueUserChangeJson, LeagueId, LeagueJson } from '../../common/leagues/leagues'
 import { SbLobbyId } from '../../common/lobbies/sb-lobby-id'
@@ -54,6 +55,8 @@ export enum DialogType {
   BattleNetSettingsCopy = 'battleNetSettingsCopy',
   GameDefaultsApply = 'gameDefaultsApply',
   GameDefaultsFirstRun = 'gameDefaultsFirstRun',
+  HotkeyRebind = 'hotkeyRebind',
+  HotkeyRestoreDefaults = 'hotkeyRestoreDefaults',
   ImageViewer = 'imageViewer',
   JoinCode = 'joinCode',
   LaunchingGame = 'launchingGame',
@@ -301,6 +304,19 @@ type ExternalLinkDialogPayload = BaseDialogPayload<
   }
 >
 type FailedToAcceptMatchDialogPayload = BaseDialogPayload<typeof DialogType.FailedToAcceptMatch>
+type HotkeyRebindDialogPayload = BaseDialogPayload<
+  typeof DialogType.HotkeyRebind,
+  {
+    /** The command to choose a new key for. */
+    action: ScrHotkeyAction
+    /**
+     * Called once the player has given the command another key, with the commands that had that key
+     * and swapped to the command's previous one.
+     */
+    onRebound: (swapped: ReadonlyArray<ScrHotkeyAction>, swappedKey: string) => void
+  }
+>
+type HotkeyRestoreDefaultsDialogPayload = BaseDialogPayload<typeof DialogType.HotkeyRestoreDefaults>
 type BattleNetSettingsCopyDialogPayload = BaseDialogPayload<
   typeof DialogType.BattleNetSettingsCopy,
   {
@@ -831,6 +847,8 @@ export type DialogPayload =
   | FailedToAcceptMatchDialogPayload
   | FindMatchSettingsDialogPayload
   | BattleNetSettingsCopyDialogPayload
+  | HotkeyRebindDialogPayload
+  | HotkeyRestoreDefaultsDialogPayload
   | GameDefaultsApplyDialogPayload
   | GameDefaultsFirstRunDialogPayload
   | ImageViewerDialogPayload

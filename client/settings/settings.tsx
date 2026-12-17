@@ -20,6 +20,7 @@ import { AppSystemSettings } from './app/system-settings'
 import { BattleNetSettings } from './game/battle-net-settings'
 import { GameDefaultsSettings } from './game/game-defaults-settings'
 import { GameplaySettings } from './game/gameplay-settings'
+import { GameHotkeySettings } from './game/hotkeys/hotkey-settings'
 import { GameInputSettings } from './game/input-settings'
 import { GameNetworkSettings } from './game/network-settings'
 import { GameSoundSettings } from './game/sound-settings'
@@ -179,6 +180,7 @@ function Settings({
 
             {[
               GameSettingsPage.Input,
+              GameSettingsPage.Hotkeys,
               GameSettingsPage.Sound,
               GameSettingsPage.Video,
               GameSettingsPage.Gameplay,
@@ -261,6 +263,8 @@ function SettingsPageDisplay({ page }: { page: SettingsPage }) {
         return <StarcraftSettings />
       case GameSettingsPage.Input:
         return <GameInputSettings />
+      case GameSettingsPage.Hotkeys:
+        return <GameHotkeySettings />
       case GameSettingsPage.Sound:
         return <GameSoundSettings />
       case GameSettingsPage.Video:
@@ -316,6 +320,9 @@ function getSettingsPageTitle({ page, t }: { page: SettingsPage; t: TFunction })
       break
     case GameSettingsPage.Input:
       title = t('settings.game.input.title', 'Input')
+      break
+    case GameSettingsPage.Hotkeys:
+      title = t('settings.game.hotkeys.title', 'Hotkeys')
       break
     case GameSettingsPage.Sound:
       title = t('settings.game.sound.title', 'Sound')

@@ -66,6 +66,7 @@ import { RenderedMapImage, WorkerMapImageRenderer } from './map-library/worker/m
 import { ReplayLibraryService, setupReplayLibrary } from './replay-library'
 import { parseReplayChat, parseReplayMetadata } from './replay-library/replay-parser'
 import { findNewestGameLog, findPreviousAppLogForShortCurrent } from './report-logs'
+import { readScrInstallFile } from './scr-install-files'
 import { LocalSettingsManager, ScrSettingsManager } from './settings'
 import type { NewInstanceNotification } from './single-instance'
 import SystemTray from './system-tray'
@@ -1334,9 +1335,16 @@ function contentTypeFor(pathname: string): string {
   return CONTENT_TYPES.get(path.posix.extname(pathname).toLowerCase()) ?? 'application/octet-stream'
 }
 
-function setupCspProtocol(curSession: Session) {
-  // Register a protocol that will perform two functions:
+/**
+ * Where the images of SC:R's own web UI are in its install. They're the only files of the install
+ * that the renderer can request, since they're the ones a page can show as they are.
+ */
+const SCR_WEB_IMAGES = 'webui/dist/lib/images/'
+
+function setupCspProtocol(curSession: Session, localSettings: LocalSettingsManager) {
+  // Register a protocol that will perform three functions:
   // - Return our shell HTML and the assets it references
+  // - Return images from the user's StarCraft install
   // - Add fake headers to the response such that we set up CSP with a nonce (necessary for
   //   styled-components to work properly), and unfortunately not really possible to do without
   //   HTTP headers
@@ -1365,6 +1373,14 @@ function setupCspProtocol(curSession: Session) {
         // happy with to pass to Response?
         const data = new Uint8Array(contents)
         return new Response(data, { headers: { 'content-type': contentTypeFor(pathname) } })
+      } else if (pathname.startsWith(`/scr/${SCR_WEB_IMAGES}`)) {
+        const { starcraftPath } = await localSettings.get()
+        const contents = starcraftPath
+          ? await readScrInstallFile(starcraftPath, pathname.slice('/scr/'.length))
+          : undefined
+        return contents
+          ? new Response(contents, { headers: { 'content-type': contentTypeFor(pathname) } })
+          : new Response('Not Found', { status: 404, statusText: 'Not Found' })
       } else {
         const nonce = crypto.randomBytes(16).toString('base64')
         const isHot = !!process.env.SB_HOT
@@ -1783,7 +1799,7 @@ app.on('ready', () => {
       container.register(ReplayStore, { useValue: replayStore })
 
       setupIpc(localSettings, scrSettings)
-      setupCspProtocol(currentSession())
+      setupCspProtocol(currentSession(), localSettings)
       setupRefererOverrides(currentSession())
       gameServer = createGameServer(localSettings, scrSettings)
       await createWindow()
