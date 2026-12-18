@@ -1132,29 +1132,45 @@ fn footprint_tiles(unit_id: UnitId, (x, y): (i32, i32)) -> (i32, i32, i32, i32) 
     )
 }
 
-/// Sets or clears the occupied flag of the on-map tiles of `(left, top, width, height)` that
-/// don't have it so already, and returns the indexes of the tiles it changed.
-unsafe fn set_occupied(
-    bw: &BwScr,
-    (left, top, width, height): (i32, i32, i32, i32),
-    on: bool,
-) -> Vec<usize> {
+/// The indexes of the on-map tiles of `(left, top, width, height)`.
+unsafe fn tile_indexes(bw: &BwScr, (left, top, width, height): (i32, i32, i32, i32)) -> Vec<usize> {
     unsafe {
         let game = bw_dat::Game::from_ptr(bw.game());
         let map_width = i32::from(game.map_width_tiles());
         let map_height = i32::from(game.map_height_tiles());
-        let mut changed = Vec::new();
+        let mut tiles = Vec::new();
         for y in top.max(0)..(top + height).min(map_height) {
             for x in left.max(0)..(left + width).min(map_width) {
-                changed.push((y * map_width + x) as usize);
+                tiles.push((y * map_width + x) as usize);
             }
         }
+        tiles
+    }
+}
+
+/// Clears the occupied flag of the tiles under `unit`, a building just made, that no other landed
+/// building stands on, and returns the indexes of the tiles it changed.
+unsafe fn free_own_footprint(bw: &BwScr, unit: Unit) -> Vec<usize> {
+    unsafe {
+        let footprint_of = |unit: Unit| {
+            let position = unit.position();
+            let position = (i32::from(position.x), i32::from(position.y));
+            tile_indexes(bw, footprint_tiles(unit.id(), position))
+        };
+        let mut tiles = footprint_of(unit);
+        for other in bw.active_units() {
+            if other != unit && other.is_landed_building() {
+                let shared = footprint_of(other);
+                tiles.retain(|x| !shared.contains(x));
+            }
+        }
+        let game = bw_dat::Game::from_ptr(bw.game());
         let Some(flags) = bw.map_tile_flags_mut(game) else {
             return Vec::new();
         };
-        changed.retain(|&i| (flags[i] & OCCUPIED_TILE != 0) != on);
-        set_occupied_at_flags(flags, &changed, on);
-        changed
+        tiles.retain(|&i| flags[i] & OCCUPIED_TILE != 0);
+        set_occupied_at_flags(flags, &tiles, false);
+        tiles
     }
 }
 
@@ -1239,8 +1255,9 @@ impl UnitCreation {
                 // The creep goes under the building too, but the game lays none on a tile a
                 // building occupies, as the building just made already does. So the footprint is
                 // taken as free while it is laid, the way the game's own completion of a Zerg
-                // building lays it.
-                let freed = set_occupied(bw, footprint_tiles(unit_id, position), false);
+                // building lays it, apart from the tiles another building it overlaps stands on:
+                // no creep is laid under that building.
+                let freed = free_own_footprint(bw, unit);
                 (creep.place_creep_rect)(left, top, width, height, skip_corners);
                 set_occupied_at(bw, &freed, true);
             }
