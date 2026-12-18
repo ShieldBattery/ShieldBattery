@@ -80,16 +80,13 @@ covered (a new format field stops it compiling until a fixture holds it), and
 | --- | --- | --- |
 | `terran.json` | Terran / Zerg | training queue, rally to a unit and to a point, Nuclear Silo with a nuke, an addon being built, a building an SCV builds (one carrying minerals), carrying minerals and gas, loaded in a Dropship and a Bunker, sieged, Spider Mines, lifted, research (tech) and upgrade, research in a building with an addon and in an addon, stim, cloaked Ghost and Wraith, parasited, blinded, kills, hold, patrol and move orders |
 | `zerg.json` | Zerg / Terran | Larvae, a Hatchery morphing to a Lair, Egg, Cocoon and Lurker Egg, a building being made, upgrade and research, burrowed Zergling, Lurker and Drone carrying minerals, loaded in an Overlord, carrying gas, gather and attack-unit and attack-move orders, parasited, kills, rally to a point, creep |
-| `protoss.json` | Protoss / Terran | training queues, rally to a point and a unit, upgrade and research powered by a Pylon, loaded in a Shuttle (a Probe carrying minerals among them), a Reaver's hangar, carrying minerals and gas, parasited, blinded, kills, hold |
+| `protoss.json` | Protoss / Terran | training queues, rally to a point and a unit, upgrade and research powered by a Pylon, loaded in a Shuttle (a Probe carrying minerals among them), a Reaver's and a Carrier's hangars, carrying minerals and gas, parasited, blinded, kills, hold |
 
 What the format can hold that the fixtures leave out, and why, is listed in the module doc of
 `game/src/bw_scr/sandbox/scenario/capture.rs` and below:
 
 - A Nuclear Silo training its nuke (`training: { queue: [14] }`) and a Silo holding one can't share
   a fixture's single Command Center; the held nuke is covered, the one in training only by unit tests.
-- A Carrier's hangar: the settle doesn't hurry an Interceptor in training, so the first one takes
-  longer than the settle waits for progress and the state is given up. The Reaver's hangar, whose
-  Scarabs train quickly enough, covers `hangar` until that is fixed.
 
 Each unit stands where the game leaves an idle unit: a unit placed by hand on a spot the game moves
 idle units off (near a cliff edge) drifts during the settle and fails `3a` for its position, so a

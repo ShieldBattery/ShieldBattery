@@ -1096,7 +1096,13 @@ unsafe fn step_task(
                 {
                     return Some(outcome);
                 }
-                cut_short(unit);
+                // The Interceptor or Scarab in training is a unit of its own, the target of the
+                // hangar's training order, which counts its own build time down.
+                if unit.secondary_order() == order::TRAIN_FIGHTER
+                    && let Some(child) = unit.currently_building()
+                {
+                    cut_short(child);
+                }
                 None
             }
             Goal::Carry {
