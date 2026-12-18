@@ -37,6 +37,11 @@ export interface SandboxComputer {
    * (`MapStartLocation.slot`). Left out, the game's own shuffle decides.
    */
   startLocation?: number
+  /**
+   * Whether the computer's AI is off: its units do only what they are told, and otherwise behave
+   * like the units of a player nobody is playing. Left out, it plays with its AI.
+   */
+  aiOff?: boolean
 }
 
 /**
@@ -212,6 +217,12 @@ function sandboxOptionsFor(sandbox: SandboxSetup): SandboxOptions {
     })
     if (startLocations.length) {
       options.startLocations = startLocations
+    }
+    const computersWithoutAi = sandbox.computers.flatMap((computer, i) =>
+      computer.aiOff ? [i + 1] : [],
+    )
+    if (computersWithoutAi.length) {
+      options.computersWithoutAi = computersWithoutAi
     }
   }
   if (sandbox.resources !== undefined) {

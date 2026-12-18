@@ -35,13 +35,18 @@ use crate::bw::unit::Unit;
 use crate::bw::{self, Bw};
 use crate::game_thread;
 
+mod computer_ai;
 pub(super) mod conditions;
+#[cfg(debug_assertions)]
+mod order_probe;
+mod orders;
 mod pace;
 mod reveal;
 mod start;
 mod state;
 
 use conditions::CheatSetting;
+pub(super) use orders::running_commands;
 pub(super) use start::create_starting_units;
 use start::log_starting_players;
 
@@ -109,6 +114,9 @@ pub enum SandboxAction {
     SetPaused(bool),
     /// Simulates one frame while paused.
     StepFrame,
+    /// TEMPORARY, debug builds only: runs `order_probe`.
+    #[cfg(debug_assertions)]
+    OrderProbe,
 }
 
 static PENDING: Mutex<Vec<SandboxAction>> = Mutex::new(Vec::new());
@@ -165,6 +173,8 @@ pub(super) unsafe fn apply_pending(bw: &BwScr) {
         for action in actions {
             apply(bw, action);
         }
+        #[cfg(debug_assertions)]
+        order_probe::on_step(bw);
         assert_cheat_flags(bw);
         reveal::keep(bw);
     }
@@ -207,6 +217,9 @@ pub(super) fn reset_for_game_init() {
     reveal::reset_for_game_init();
     pace::reset_for_game_init();
     conditions::reset_for_game_init();
+    computer_ai::reset_for_game_init();
+    #[cfg(debug_assertions)]
+    order_probe::reset_for_game_init();
     WANTED_CHEAT_FLAGS.store(0, Ordering::Relaxed);
     *UNDO_CHEATS.lock() = None;
 }
@@ -526,6 +539,8 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
             SandboxAction::SetSpeed(speed) => pace::set_speed(bw, speed),
             SandboxAction::SetPaused(paused) => pace::set_paused(bw, paused),
             SandboxAction::StepFrame => pace::ask_for_step(bw),
+            #[cfg(debug_assertions)]
+            SandboxAction::OrderProbe => order_probe::start(bw),
         }
     }
 }
@@ -579,14 +594,16 @@ const NEUTRAL_PLAYER: u8 = 11;
 /// The player type of a slot the game's AI plays.
 const COMPUTER_PLAYER_TYPE: u8 = 1;
 
-/// The player an enemy unit is made for: the game's first computer player, which is at war with the
-/// local player from the start, or in a game without one the first slot the local player isn't in.
-/// An empty slot's player is at war with everyone, and owns no units the game would act for.
+/// The player an enemy unit is made for: the game's first computer player, its AI on or off, which
+/// is at war with the local player from the start, or in a game without one the first slot the
+/// local player isn't in. An empty slot's player is at war with everyone, and owns no units the
+/// game would act for.
 unsafe fn enemy_player(players: *mut bw::Player, local: u8) -> u8 {
     let others = || (0..8u8).filter(move |&player| player != local);
     others()
         .find(|&player| unsafe {
             (*players.add(usize::from(player))).player_type == COMPUTER_PLAYER_TYPE
+                || computer_ai::is_ai_off(player)
         })
         .or_else(|| others().next())
         .unwrap_or(local)
@@ -734,6 +751,12 @@ pub(super) struct SandboxEngine {
     /// `create_starting_units()`, which makes every player's starting units of a melee game at
     /// their start locations. Hooked to start the players at the start locations the setup picked.
     pub(super) create_starting_units: Option<scr_analysis::VirtualAddress>,
+    /// TEMPORARY, read by `order_probe` only: the head of the running AI scripts' list.
+    #[cfg(debug_assertions)]
+    first_ai_script: Option<Value<*mut u8>>,
+    /// TEMPORARY, read by `order_probe` only: the address of the eight players' AI town lists.
+    #[cfg(debug_assertions)]
+    player_ai_towns: Option<Value<*mut u8>>,
 }
 
 /// The three functions the game makes a unit with: `create_unit` makes it, and the finishing
@@ -813,6 +836,10 @@ impl SandboxEngine {
             unit_creation,
             kill_unit,
             create_starting_units,
+            #[cfg(debug_assertions)]
+            first_ai_script: analysis.first_ai_script().map(|op| Value::new(ctx, op)),
+            #[cfg(debug_assertions)]
+            player_ai_towns: analysis.player_ai_towns().map(|op| Value::new(ctx, op)),
         }
     }
 }

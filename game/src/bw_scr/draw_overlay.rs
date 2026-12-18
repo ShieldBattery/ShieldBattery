@@ -1986,6 +1986,17 @@ impl OverlayState {
                         }
                         return Some(0);
                     }
+                    // TEMPORARY, debug builds only: Insert runs the sandbox's order probe. Remove
+                    // with `sandbox::order_probe`.
+                    #[cfg(debug_assertions)]
+                    if vkey == winapi::um::winuser::VK_INSERT && crate::game_thread::is_sandbox() {
+                        if pressed && lparam & (1 << 30) == 0 {
+                            crate::bw_scr::sandbox::queue(
+                                crate::bw_scr::sandbox::SandboxAction::OrderProbe,
+                            );
+                        }
+                        return Some(0);
+                    }
                     // Windows sends an Alt chord as a system key, and F10 too, Alt or not: it is the
                     // key that opens a window's menu bar.
                     modifiers.alt |= is_syskey && vkey != VK_F10;

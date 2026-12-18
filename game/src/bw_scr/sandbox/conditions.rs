@@ -159,6 +159,7 @@ mod test {
                 "showMeTheMoney".into(),
                 "noSupplyLimit".into(),
             ],
+            ..SandboxOptions::default()
         };
         let (conditions, unknown) = StartingConditions::of(&options);
         assert_eq!(unknown, ["showMeTheMoney"]);

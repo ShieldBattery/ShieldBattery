@@ -48,19 +48,34 @@ use crate::bw_scr::BwScr;
 use crate::game_thread;
 
 /// Makes the players' starting units through `create_starting_units`, having first moved the
-/// players to the start locations the sandbox game's setup picked for them.
+/// players to the start locations the sandbox game's setup picked for them, then turns the AI off
+/// for the computers the setup asks that of (see [`computer_ai`](super::computer_ai)).
 ///
 /// The game has already decided where the view starts by then, from the local player's start
 /// location, and keeps it in `Game::screen_pos_x_tiles` and `screen_pos_y_tiles` until the view is
 /// first shown, so those are moved by as much as the start location was. The game keeps the view
 /// it shows from them inside the map.
 pub(in crate::bw_scr) unsafe fn create_starting_units(
-    bw: &BwScr,
+    bw: &'static BwScr,
     create_starting_units: impl FnOnce(),
 ) {
     unsafe {
-        let moved = move_to_picked_starts(bw);
+        let setup = sandbox_melee_setup();
+        let slot_players = setup.and_then(|setup| slot_players(bw, setup));
+        let moved = match (setup, &slot_players) {
+            (Some(setup), Some(slot_players)) => move_to_picked_starts(bw, setup, slot_players),
+            _ => None,
+        };
         create_starting_units();
+        if let (Some(setup), Some(slot_players)) = (setup, &slot_players) {
+            let players = ai_off_players(&setup.sandbox_options.computers_without_ai, slot_players);
+            super::computer_ai::turn_off(bw, &players);
+        } else if game_thread::setup_info()
+            .is_some_and(|setup| !setup.sandbox_options.computers_without_ai.is_empty())
+            && game_thread::is_sandbox()
+        {
+            warn!("Sandbox: the AI of computers is left on in a game under the map's settings");
+        }
         let game = bw.game();
         if let Some((from, to)) = moved.filter(|_| !game.is_null()) {
             let shift = |tiles: u16, from: u16, to: u16, max: u16| {
@@ -79,34 +94,31 @@ pub(in crate::bw_scr) unsafe fn create_starting_units(
     }
 }
 
-/// Moves the players the sandbox game's setup picked start locations for to them, returning where
-/// the local player's start location was and where it is now if it moved.
-unsafe fn move_to_picked_starts(bw: &BwScr) -> Option<([u16; 2], [u16; 2])> {
+/// The setup of the sandbox game starting, if it is one not played under the map's own settings.
+fn sandbox_melee_setup() -> Option<&'static GameSetupInfo> {
     if !game_thread::is_sandbox() || game_thread::is_replay() || game_thread::is_ums() {
         return None;
     }
-    let setup = game_thread::setup_info()?;
-    let picks = &setup.sandbox_options.start_locations;
-    if picks.is_empty() {
+    game_thread::setup_info()
+}
+
+/// The game player id each of the setup's slots plays as (see [`player_ids_of_slots`]), and the
+/// local player's, as the game is about to make the starting units. `None` when there is nothing
+/// to match them for, or no local player to go by.
+unsafe fn slot_players(bw: &BwScr, setup: &GameSetupInfo) -> Option<SlotPlayers> {
+    let options = &setup.sandbox_options;
+    if options.start_locations.is_empty() && options.computers_without_ai.is_empty() {
         return None;
     }
     unsafe {
-        let game = bw.game();
-        if game.is_null() {
-            return None;
-        }
         let players = std::slice::from_raw_parts(bw.players(), 8);
         let game_players: Vec<GamePlayer> = players.iter().map(GamePlayer::of).collect();
         let local = bw.local_player_id.resolve();
-        let positions = &mut (*game).start_position;
-        let Some(local) = u8::try_from(local)
-            .ok()
-            .filter(|&x| usize::from(x) < positions.len())
-        else {
-            warn!("Sandbox start: the local player {local} has no start location to move");
+        let Some(local) = u8::try_from(local).ok().filter(|&x| x < 8) else {
+            warn!("Sandbox start: the local player {local} is no player to start");
             return None;
         };
-        let (slot_players, teams_ignored) = player_ids_of_slots(
+        let (ids, teams_ignored) = player_ids_of_slots(
             &setup_players(setup),
             &game_players,
             local,
@@ -119,12 +131,58 @@ unsafe fn move_to_picked_starts(bw: &BwScr) -> Option<([u16; 2], [u16; 2])> {
             );
         }
         debug!(
-            "Sandbox start: local player {local}, picks {picks:?}, setup slots are player ids \
-             {slot_players:?}, start positions {positions:?}, players {game_players:?}",
+            "Sandbox start: local player {local}, setup slots are player ids {ids:?}, players \
+             {game_players:?}",
         );
+        Some(SlotPlayers { local, ids })
+    }
+}
+
+/// Who plays as which game player id.
+struct SlotPlayers {
+    local: u8,
+    /// The player id of each of the setup's slots, `None` for a slot that is no player.
+    ids: Vec<Option<u8>>,
+}
+
+/// The player ids of the computers in the setup's `slots` that `slot_players` has.
+fn ai_off_players(slots: &[u32], slot_players: &SlotPlayers) -> Vec<u8> {
+    slots
+        .iter()
+        .filter_map(|&slot| {
+            let player = usize::try_from(slot)
+                .ok()
+                .and_then(|slot| slot_players.ids.get(slot).copied().flatten());
+            if player.is_none() {
+                warn!("Sandbox: no player of the game's was found for slot {slot}; AI left on");
+            }
+            player.filter(|&player| player != slot_players.local)
+        })
+        .collect()
+}
+
+/// Moves the players the sandbox game's setup picked start locations for to them, returning where
+/// the local player's start location was and where it is now if it moved.
+unsafe fn move_to_picked_starts(
+    bw: &BwScr,
+    setup: &GameSetupInfo,
+    slot_players: &SlotPlayers,
+) -> Option<([u16; 2], [u16; 2])> {
+    let picks = &setup.sandbox_options.start_locations;
+    if picks.is_empty() {
+        return None;
+    }
+    unsafe {
+        let game = bw.game();
+        if game.is_null() {
+            return None;
+        }
+        let local = slot_players.local;
+        let positions = &mut (*game).start_position;
+        debug!("Sandbox start: picks {picks:?}, start positions {positions:?}");
         let original = *positions;
         let from = positions[usize::from(local)];
-        for problem in place_players(positions, &original, picks, &slot_players, local) {
+        for problem in place_players(positions, &original, picks, &slot_players.ids, local) {
             warn!("Sandbox start: {problem}");
         }
         debug!("Sandbox start: start positions now {positions:?}");
@@ -371,8 +429,10 @@ pub(in crate::bw_scr) unsafe fn log_starting_players(bw: &BwScr) {
             .iter()
             .enumerate()
             .map(|(id, player)| (id, GamePlayer::of(player)))
-            .filter(|(_, player)| {
-                player.is_computer() || player.player_type == bw::PLAYER_TYPE_HUMAN
+            .filter(|&(id, player)| {
+                player.is_computer()
+                    || player.player_type == bw::PLAYER_TYPE_HUMAN
+                    || super::computer_ai::is_ai_off(id as u8)
             })
             .map(|(id, player)| {
                 let alliances = &(*game).alliances;
@@ -453,6 +513,7 @@ fn describe_start(
         let kind = match player.player_type {
             bw::PLAYER_TYPE_HUMAN => "human".to_string(),
             bw::PLAYER_TYPE_COMPUTER | bw::PLAYER_TYPE_LOBBY_COMPUTER => "computer".to_string(),
+            bw::PLAYER_TYPE_UNUSED => "computer with its AI off".to_string(),
             other => format!("type {other}"),
         };
         let race = match player.race {
@@ -877,5 +938,17 @@ mod test {
              player 3: human terran team 1 local, allies [], halls [(100, 200)], 5 units | \
              player 5: computer protoss team 2 allied by you only, allies [0], halls [], 0 units"
         );
+    }
+
+    #[test]
+    fn computers_without_ai_are_their_slots_players() {
+        let slot_players = SlotPlayers {
+            local: 3,
+            ids: vec![Some(3), Some(0), None, Some(5)],
+        };
+        // A slot that is no player, one past the setup's slots and the local player's own are
+        // left out.
+        assert_eq!(ai_off_players(&[1, 2, 3, 0, 9], &slot_players), [0, 5]);
+        assert!(ai_off_players(&[], &slot_players).is_empty());
     }
 }

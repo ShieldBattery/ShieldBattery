@@ -574,6 +574,11 @@ pub struct SandboxOptions {
     /// left as it is here, so that it can be skipped with a warning instead of failing the setup.
     #[serde(default)]
     pub cheats: Vec<String>,
+    /// The computers whose AI is turned off, as indexes into [`GameSetupInfo::slots`], in a game
+    /// that isn't played under the map's own settings. Their units do only what they are told and
+    /// otherwise behave like an idle player's.
+    #[serde(default)]
+    pub computers_without_ai: Vec<u32>,
 }
 
 /// The start location picked for one player of a sandbox game.
@@ -1047,6 +1052,7 @@ mod tests {
             "startLocations": [{ "slot": 0, "location": 3 }, { "slot": 2, "location": 1 }],
             "resources": 5000,
             "cheats": ["revealMap", "fastBuild", "summonDragons"],
+            "computersWithoutAi": [2],
         }))
         .expect("valid sandbox options");
         assert_eq!(
@@ -1065,6 +1071,7 @@ mod tests {
         assert_eq!(options.resources, Some(5000));
         // A cheat this build doesn't know is kept by name, for the game to skip.
         assert_eq!(options.cheats, ["revealMap", "fastBuild", "summonDragons"]);
+        assert_eq!(options.computers_without_ai, [2]);
     }
 
     #[test]
@@ -1074,6 +1081,7 @@ mod tests {
         assert!(options.start_locations.is_empty());
         assert_eq!(options.resources, None);
         assert!(options.cheats.is_empty());
+        assert!(options.computers_without_ai.is_empty());
     }
 
     #[test]

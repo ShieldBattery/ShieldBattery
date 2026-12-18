@@ -106,6 +106,13 @@ export interface SandboxOptions {
   resources?: number
   /** Cheats that are on from the first frame. */
   cheats?: SandboxCheat[]
+  /**
+   * Computers whose AI is off, for games not played under the map's own settings, as indexes into
+   * `GameSetup.slots`. Their units do only what they are told, and otherwise behave like the units
+   * of a player nobody is playing: they still acquire targets, fight back and finish their orders.
+   * A computer left out plays with its AI.
+   */
+  computersWithoutAi?: number[]
 }
 
 export interface GameSetup {

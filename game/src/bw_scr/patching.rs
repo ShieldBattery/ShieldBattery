@@ -114,6 +114,11 @@ impl BwScr {
             exe.hook_closure_address(
                 ProcessGameCommands,
                 move |data, len, are_recorded_replay_commands, orig| {
+                    // A sandbox game's own commands, run as one of its players outside any turn.
+                    if super::sandbox::running_commands() {
+                        orig(data, len, are_recorded_replay_commands);
+                        return;
+                    }
                     let command_user = self.command_user.resolve();
                     let unique_command_user = self.unique_command_user.resolve();
                     let is_replay = game_thread::is_replay();
@@ -823,7 +828,8 @@ impl BwScr {
                 },
                 address,
             );
-            // Starts a sandbox game's players at the start locations its setup picked.
+            // Starts a sandbox game's players at the start locations its setup picked, and turns
+            // the AI off for the computers it asks that of.
             if let Some(address) = self.sandbox.create_starting_units {
                 exe.hook_closure_address(
                     CreateStartingUnits,
