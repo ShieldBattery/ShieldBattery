@@ -12,16 +12,23 @@
 //! finished on its next step, by its construction timer being cut short, as is a unit being
 //! trained for a hangar or a silo.
 //!
+//! A command is given only once the game is known to take it, so that no refusal of the game's
+//! reaches the player as its message and sound: an addon is built once its place passes the tests
+//! the game's placement makes of it (explored, buildable, free of creep and of other buildings and
+//! units), every player has supply to spare for a Nuclear Missile while settling, and the game's
+//! own cheat that lifts tech requirements (Modify the Phase Variance) is on for the settle, so that
+//! a Comsat Station or a Nuclear Silo whose Academy or Covert Ops is gone is still built.
+//!
 //! A unit whose state the settle gives up on is stopped and put back where it is saved standing, or
 //! for a passenger beside its transport where it was made, so that a worker that set out for far
 //! minerals or a transport on its way to its passengers doesn't stay where giving up found it. A
 //! building that didn't lift off stays landed where it was made.
 //!
-//! Once every state is reached, or the settle gives up on one, the alliances, the resources and
-//! the amounts the map's resources hold are put back as the scenario has them, every unit's hit
-//! points, shields and energy are set again, and the units are given their saved orders. A
-//! Vulture's Spider Mines are set as the unit is made: no command lays a mine without leaving it on
-//! the map.
+//! Once every state is reached, or the settle gives up on one, the alliances, the resources, the
+//! supply and the amounts the map's resources hold are put back as the scenario has them, every
+//! unit's hit points, shields and energy are set again, and the units are given their saved orders.
+//! A Vulture's Spider Mines are set as the unit is made: no command lays a mine without leaving it
+//! on the map.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -132,7 +139,15 @@ struct Settle {
     made: HashMap<u32, usize>,
     steps: u32,
     alliances: Vec<u8>,
+    /// Each player's Terran supply provided and most, by game player id, before the settle raised
+    /// them.
+    supply: Vec<(u8, u32, u32)>,
+    /// Whether the settle turned the cheat that lifts tech requirements on, to turn it off again.
+    lifted_requirements: bool,
 }
+
+/// The cheat flag of Modify the Phase Variance, which lifts every tech requirement.
+const NO_TECH_REQUIREMENTS: u32 = 0x2000;
 
 // Holds unit addresses only, read on the game thread.
 static SETTLE: Mutex<Option<Settle>> = Mutex::new(None);
@@ -194,13 +209,27 @@ pub(super) unsafe fn begin(
                 game.set_alliance(a, b, true);
             }
         }
-        for player in players.iter().flatten() {
-            game.set_minerals(
-                *player,
-                game.minerals(*player).max(RESOURCES_WHILE_SETTLING),
+        let mut supply = Vec::new();
+        for &player in players.iter().flatten() {
+            game.set_minerals(player, game.minerals(player).max(RESOURCES_WHILE_SETTLING));
+            game.set_gas(player, game.gas(player).max(RESOURCES_WHILE_SETTLING));
+            // A Nuclear Missile is the one thing the settle trains that takes supply.
+            let terran = bw_dat::Race::Terran;
+            let (provided, max) = (
+                game.supply_provided(player, terran),
+                game.supply_max(player, terran),
             );
-            game.set_gas(*player, game.gas(*player).max(RESOURCES_WHILE_SETTLING));
+            supply.push((player, provided, max));
+            game.set_supply_provided(player, terran, provided.max(SUPPLY_WHILE_SETTLING));
+            game.set_supply_max(player, terran, max.max(SUPPLY_WHILE_SETTLING));
         }
+        let lifted_requirements = match bw.sandbox.cheat_flags {
+            Some(flags) if flags.resolve() & NO_TECH_REQUIREMENTS == 0 => {
+                flags.write(flags.resolve() | NO_TECH_REQUIREMENTS);
+                true
+            }
+            _ => false,
+        };
         let mut tasks = Vec::new();
         let mut transports: HashMap<usize, (Unit, u32)> = HashMap::new();
         for wanted in wanted {
@@ -285,6 +314,8 @@ pub(super) unsafe fn begin(
             made: made.iter().map(|(&i, &x)| (i, *x as usize)).collect(),
             steps: 0,
             alliances,
+            supply,
+            lifted_requirements,
         };
         advance(bw, &mut settle);
         info!(
@@ -303,6 +334,9 @@ pub(super) unsafe fn begin(
 
 /// What the players are given to train with while settling, unless they have more.
 const RESOURCES_WHILE_SETTLING: u32 = 100_000;
+/// The supply, in the game's halves, the players have provided and may have while settling,
+/// unless they have more: room for a Nuclear Missile on top of 200.
+const SUPPLY_WHILE_SETTLING: u32 = 2 * 216;
 
 /// Runs the settle's logic steps with `step`, which runs one, until every state is reached or
 /// given up, then finishes it. Returns the last step's return value, or `None` with no settle due.
@@ -566,6 +600,17 @@ unsafe fn step_task(
                 // The game refuses a building where its owner hasn't explored, and the units just
                 // made may not have explored around them yet.
                 0 if !addon_place_explored(bw, unit, addon) => None,
+                // Creep can't be built on by Terran, and the creep of a Zerg building may yet
+                // recede from where the addon goes.
+                0 if addon_place_tiles_refused(bw, unit, addon) => {
+                    if steps.is_multiple_of(ADDON_RETRY_STEPS) {
+                        debug!(
+                            "Sandbox scenario: settling unit {}: its addon's tiles are refused",
+                            task.index,
+                        );
+                    }
+                    None
+                }
                 0 => {
                     task.phase = 1;
                     task.tries += 1;
@@ -735,6 +780,38 @@ unsafe fn addon_place_explored(bw: &BwScr, building: Unit, addon: UnitId) -> boo
     explored & (1 << building.player()) != 0
 }
 
+/// Whether the game's placement refuses the tiles where the addon of type `addon` of `building`
+/// goes: a tile its owner sees that is unbuildable, partially walkable or creep, or one another
+/// building stands on.
+unsafe fn addon_place_tiles_refused(bw: &BwScr, building: Unit, addon: UnitId) -> bool {
+    /// Partially walkable, unbuildable and creep: the tile flags a Terran building can't be placed
+    /// on.
+    const TERRAN_REFUSED: u32 = 0x20c0_0000;
+    const OCCUPIED: u32 = 0x0800_0000;
+    unsafe {
+        let game = bw_dat::Game::from_ptr(bw.game());
+        let Some(flags) = bw.map_tile_flags_slice(game) else {
+            return false;
+        };
+        let place = addon_place(building, addon);
+        let map_width = i32::from(game.map_width_tiles());
+        let map_height = i32::from(game.map_height_tiles());
+        let not_visible = 1u32 << building.player();
+        for y in place.top..place.top + place.height {
+            for x in place.left..place.left + place.width {
+                if x < 0 || y < 0 || x >= map_width || y >= map_height {
+                    return true;
+                }
+                let tile = flags[(y * map_width + x) as usize];
+                if tile & OCCUPIED != 0 || (tile & not_visible == 0 && tile & TERRAN_REFUSED != 0) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
 /// A unit on the ground other than `building` that is in the way of its addon of type `addon`:
 /// one that stands where the addon goes, or on the building itself, as a unit made there with it
 /// may. The game refuses the addon for either.
@@ -834,6 +911,17 @@ unsafe fn finish(bw: &BwScr, settle: Settle) {
                 let allied = settle.alliances[usize::from(a) * 8 + usize::from(b)];
                 (**game).alliances[usize::from(a)][usize::from(b)] = allied;
             }
+        }
+        for &(player, provided, max) in &settle.supply {
+            game.set_supply_provided(player, bw_dat::Race::Terran, provided);
+            game.set_supply_max(player, bw_dat::Race::Terran, max);
+        }
+        // Left on if the sandbox's own No tech requirements wants it.
+        if settle.lifted_requirements
+            && let Some(flags) = bw.sandbox.cheat_flags
+            && super::super::cheat_setting().flags & NO_TECH_REQUIREMENTS == 0
+        {
+            flags.write(flags.resolve() & !NO_TECH_REQUIREMENTS);
         }
         let made: HashMap<u32, Unit> = settle
             .made
