@@ -343,6 +343,20 @@
       },
       "burrowed": true,
       "carrying": "minerals"
+    },
+    {
+      "index": 20,
+      "unitType": 149,
+      "owner": 0,
+      "x": 3072,
+      "y": 384,
+      "hitPoints": 200,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      },
+      "framesLeft": 500
     }
   ],
   "resources": [

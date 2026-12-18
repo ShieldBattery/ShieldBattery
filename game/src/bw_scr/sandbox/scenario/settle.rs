@@ -688,6 +688,18 @@ unsafe fn put_back(bw: &BwScr, settle: &Settle) {
     }
 }
 
+/// The Extractor under construction standing at `(x, y)`, if there is one.
+unsafe fn extractor_at(bw: &BwScr, (x, y): (i16, i16)) -> Option<Unit> {
+    unsafe {
+        bw.active_units().find(|unit| {
+            let position = unit.position();
+            unit.id() == unit_id::EXTRACTOR
+                && !unit.is_completed()
+                && (position.x, position.y) == (x, y)
+        })
+    }
+}
+
 /// The unit of `task` if it lives, noting the type it has: a unit that morphs, or a Drone that
 /// becomes its building, is the same unit.
 unsafe fn resolve_task(bw: &BwScr, task: &mut Task) -> Option<Unit> {
@@ -739,6 +751,22 @@ unsafe fn advance(bw: &BwScr, settle: &mut Settle) {
                 continue;
             }
             let Some(unit) = resolve_task(bw, task) else {
+                // A Drone building an Extractor is gone into it: the geyser became the building.
+                if let Goal::Construct {
+                    unit_type: unit_id::EXTRACTOR,
+                    x,
+                    y,
+                    frames_left,
+                    index,
+                } = task.goal
+                    && task.phase > 0
+                    && let Some(extractor) = extractor_at(bw, (x, y))
+                {
+                    done.set_build_time(extractor, frames_left);
+                    done.built.push((index, extractor));
+                    task.outcome = Some(Outcome::Reached);
+                    continue;
+                }
                 task.outcome = Some(Outcome::GivenUp("the unit is gone"));
                 continue;
             };
@@ -761,18 +789,20 @@ unsafe fn advance(bw: &BwScr, settle: &mut Settle) {
                 settle.timers.push((tag, timer));
             }
         }
+        let slot_players = super::slot_players();
         for (index, built) in done.built {
             let Some(tag) = UnitTag::of(bw, built) else {
                 continue;
             };
             settle.made.insert(index, tag);
+            let saved = settle.scenario.units.iter().find(|x| x.index == index);
+            // A unit the settle builds wasn't made by the rebuild, which marks who cast what on
+            // the units it makes.
+            if let Some(saved) = saved {
+                super::rebuild::set_cast_on(built, saved, &slot_players);
+            }
             // A unit the settle builds, an addon, starts what it researches once it is complete.
-            let research = settle
-                .scenario
-                .units
-                .iter()
-                .find(|x| x.index == index)
-                .and_then(|x| x.state.research);
+            let research = saved.and_then(|x| x.state.research);
             let started = settle
                 .tasks
                 .iter()
@@ -1412,7 +1442,8 @@ unsafe fn place_ready(
     let place = building_place(unit_type, position);
     unsafe {
         let explored = bw.players_exploring_tiles(place) & (1 << builder.player()) != 0;
-        let blocker = units_on(bw, place, builder);
+        // A gas building goes on its geyser, which stands in its place until then.
+        let blocker = units_on(bw, place, builder, unit_type.is_gas_building());
         if let Some(blocker) = blocker
             && steps.is_multiple_of(ADDON_RETRY_STEPS)
         {
@@ -1427,15 +1458,17 @@ unsafe fn place_ready(
     }
 }
 
-/// A unit on the ground other than `except` whose collision box reaches into `place`.
-unsafe fn units_on(bw: &BwScr, place: TileArea, except: Unit) -> Option<Unit> {
+/// A unit on the ground other than `except` whose collision box reaches into `place`. A geyser
+/// isn't one when `on_geyser`, for a building that goes on it.
+unsafe fn units_on(bw: &BwScr, place: TileArea, except: Unit, on_geyser: bool) -> Option<Unit> {
     let (left, top) = (place.left * 32, place.top * 32);
     let (right, bottom) = (left + place.width * 32, top + place.height * 32);
     unsafe {
         bw.active_units()
             .filter(|&x| {
                 let flying_building = x.id().is_building() && !x.is_landed_building();
-                x != except && !x.is_air() && !flying_building
+                let geyser = x.id() == unit_id::VESPENE_GEYSER;
+                x != except && !x.is_air() && !flying_building && !(geyser && on_geyser)
             })
             .find(|&x| {
                 let rect = x.collision_rect();

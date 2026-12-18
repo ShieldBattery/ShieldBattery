@@ -352,7 +352,9 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
         let mut resources = Vec::new();
         for unit in bw.active_units() {
             let id = unit.id();
-            if id.is_resource_container() && unit.is_completed() {
+            // A gas building under construction is its geyser, with what the geyser holds: the
+            // geyser is saved even when the building isn't.
+            if id.is_resource_container() {
                 let position = unit.position();
                 resources.push(ScenarioResource {
                     x: position.x.into(),

@@ -107,16 +107,7 @@ pub unsafe fn rebuild(
                 continue;
             };
             set_points(created, unit);
-            let mask = |players: &[u8]| {
-                players
-                    .iter()
-                    .filter_map(|&x| player_of(x))
-                    .fold(0u8, |mask, x| mask | (1 << x))
-            };
-            // What Parasite and Optical Flare leave is the mask of who cast them, which vision
-            // reads from the unit at each refresh.
-            (**created).parasited_by_players = mask(&unit.state.parasited_by);
-            (**created).is_blind = mask(&unit.state.blinded_by);
+            set_cast_on(created, unit, slot_players);
             made.insert(unit.index, created);
         }
         for unit in &scenario.units {
@@ -339,6 +330,22 @@ pub(super) unsafe fn after_settle(
 
 /// Sets the hit points, shields and energy of `created`, made for `unit`, and a Vulture's Spider
 /// Mines.
+/// Marks `made`, the unit made for the scenario's `unit`, with who Parasited and Optical Flared
+/// it: what those spells leave is the mask of their casters, which vision reads from the unit at
+/// each refresh. `slot_players` gives the game player each scenario player is.
+pub(super) unsafe fn set_cast_on(made: Unit, unit: &ScenarioUnit, slot_players: &[Option<u8>]) {
+    let mask = |players: &[u8]| {
+        players
+            .iter()
+            .filter_map(|&x| slot_players.get(usize::from(x)).copied().flatten())
+            .fold(0u8, |mask, x| mask | (1 << x))
+    };
+    unsafe {
+        (**made).parasited_by_players = mask(&unit.state.parasited_by);
+        (**made).is_blind = mask(&unit.state.blinded_by);
+    }
+}
+
 unsafe fn set_points(created: Unit, unit: &ScenarioUnit) {
     unsafe {
         let unit_type = created.id();
