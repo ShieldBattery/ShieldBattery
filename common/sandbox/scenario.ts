@@ -214,6 +214,24 @@ export interface ScenarioUnit {
   training?: ScenarioTraining
   /** The tech or upgrade a building is researching. */
   research?: ScenarioResearch
+  /** Stimmed: the game's stim timer, which runs out with the stim. */
+  stim?: number
+  /** A Ghost or a Wraith cloaked by its own energy. */
+  cloaked?: true
+  /** The players, as indexes into `SandboxScenario.players`, who parasited it. */
+  parasitedBy?: number[]
+  /** The players, as indexes into `SandboxScenario.players`, who blinded it with Optical Flare. */
+  blindedBy?: number[]
+  /** The units it has killed, as its rank counts them. */
+  kills?: number
+  /** Where a building sends the units it makes: a place, or the `index` of the unit there. */
+  rally?: ScenarioRally
+}
+
+export interface ScenarioRally {
+  x: number
+  y: number
+  unit?: number
 }
 
 export interface ScenarioTraining {
@@ -280,6 +298,12 @@ const MORPHS: ReadonlyMap<number, ReadonlyArray<number>> = new Map([
   [143, [146, 144]],
   [141, [137]],
 ])
+/** The units.dat ids of the units that stim: Marine, Firebat and their heroes. */
+const STIMMERS: ReadonlyArray<number> = [0, 10, 20, 32]
+/** The units.dat ids of the units that cloak by their own energy: the Ghost and Wraith families. */
+const CLOAKERS: ReadonlyArray<number> = [1, 8, 16, 21, 51, 99, 100, 104]
+/** The units.dat ids of the buildings that rally the units they make. */
+const RALLYING: ReadonlyArray<number> = [106, 111, 113, 114, 130, 131, 132, 133, 154, 155, 160, 167]
 /** The units.dat ids of the Egg, Cocoon and Lurker Egg. */
 const EGGS: ReadonlyArray<number> = [36, 59, 97]
 const SCV = 7
@@ -586,6 +610,37 @@ function readUnit(value: unknown, path: string, players: number): ScenarioUnit {
     fail(`${path}.builder`, 'is set on a unit that is not under construction')
   }
   const training = unit.training === undefined ? undefined : readTraining(unit.training, path)
+  const stim = unit.stim === undefined ? undefined : integer(unit.stim, `${path}.stim`, 1, 255)
+  if (stim !== undefined && !STIMMERS.includes(unitType)) {
+    fail(`${path}.stim`, 'is set on a unit that does not stim')
+  }
+  const cloaked = flag(unit.cloaked, `${path}.cloaked`)
+  if (cloaked && !CLOAKERS.includes(unitType)) {
+    fail(`${path}.cloaked`, 'is set on a unit that does not cloak itself')
+  }
+  const playerList = (value: unknown, field: string) =>
+    array(value, `${path}.${field}`, MAX_PLAYERS).map((player, i) =>
+      integer(player, `${path}.${field}[${i}]`, 0, players - 1),
+    )
+  const parasitedBy =
+    unit.parasitedBy === undefined ? undefined : playerList(unit.parasitedBy, 'parasitedBy')
+  const blindedBy =
+    unit.blindedBy === undefined ? undefined : playerList(unit.blindedBy, 'blindedBy')
+  const kills = unit.kills === undefined ? undefined : integer(unit.kills, `${path}.kills`, 1, 255)
+  let rally: ScenarioRally | undefined
+  if (unit.rally !== undefined) {
+    const value = record(unit.rally, `${path}.rally`)
+    if (!RALLYING.includes(unitType)) {
+      fail(`${path}.rally`, 'is set on a unit that does not rally')
+    }
+    rally = {
+      x: pixel(value.x, `${path}.rally.x`),
+      y: pixel(value.y, `${path}.rally.y`),
+      ...(value.unit !== undefined
+        ? { unit: integer(value.unit, `${path}.rally.unit`, 0, MAX_UNITS - 1) }
+        : {}),
+    }
+  }
   const research = unit.research === undefined ? undefined : readResearch(unit.research, path)
   return {
     index: integer(unit.index, `${path}.index`, 0, MAX_UNITS - 1),
@@ -611,6 +666,12 @@ function readUnit(value: unknown, path: string, players: number): ScenarioUnit {
     ...(builder !== undefined ? { builder } : {}),
     ...(training !== undefined ? { training } : {}),
     ...(research !== undefined ? { research } : {}),
+    ...(stim !== undefined ? { stim } : {}),
+    ...(cloaked ? { cloaked } : {}),
+    ...(parasitedBy?.length ? { parasitedBy } : {}),
+    ...(blindedBy?.length ? { blindedBy } : {}),
+    ...(kills !== undefined ? { kills } : {}),
+    ...(rally !== undefined ? { rally } : {}),
   }
 }
 
@@ -681,6 +742,9 @@ function checkUnitReferences(units: ReadonlyArray<ScenarioUnit>) {
       if (TRANSPORT_TYPES.includes(unit.unitType) || ADDON_BUILDINGS.has(unit.unitType)) {
         fail(path, 'is set on a unit no transport carries')
       }
+    }
+    if (unit.rally?.unit !== undefined && !byIndex.has(unit.rally.unit)) {
+      fail(`units[${i}].rally.unit`, 'names no unit of the scenario')
     }
     if (unit.builder !== undefined) {
       const builder = byIndex.get(unit.builder)

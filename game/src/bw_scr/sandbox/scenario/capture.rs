@@ -13,14 +13,22 @@
 //! along it is: an egg, a cocoon or a Lurker egg with what hatches from it, a Zerg building
 //! morphing to its next tier with that tier, a Zerg building under construction, a Terran one with
 //! the SCV building it, an addon being built, a building's training queue, and the tech or upgrade
-//! it researches. A Nuclear Missile being built is its silo's training. The Interceptors or Scarabs
-//! a Carrier or a Reaver is training are not kept, only those it holds.
+//! it researches. A Nuclear Missile being built is its silo's training.
+//!
+//! Of the spells and abilities a unit is under, what is saved is what the game keeps as the unit's
+//! own state alone, or restarts by a command: a stim with its timer, a Ghost's or Wraith's own
+//! cloak, who parasited it and who blinded it with Optical Flare. Its kills and a building's rally
+//! point are saved too.
 //!
 //! What is left out is counted, for the player to be told: a Protoss building warping in, a Terran
-//! building no SCV is building, and a hallucination.
+//! building no SCV is building, a hallucination, and a unit under Defensive Matrix, Irradiate,
+//! Plague, Ensnare, Lockdown, Stasis Field, Maelstrom or Acid Spores, which is saved without the
+//! spell: each of those also shows on the unit, and some slow or disable it, in ways the game does
+//! only as the spell hits.
 //!
-//! What no unit holds at all is lost without being counted: shots in flight, cooldowns, timers of
-//! spells, and orders queued beyond the one a unit is saved with.
+//! What no unit holds at all is lost without being counted: shots in flight, cooldowns, the
+//! Interceptors or Scarabs a Carrier or a Reaver is training, and orders queued beyond the one a
+//! unit is saved with.
 //! A worker inside a gas building is left out, uncounted, since the game keeps it off the map until
 //! it comes out.
 //!
@@ -41,9 +49,9 @@ use crate::bw::{self, Bw};
 use crate::bw_scr::BwScr;
 use crate::game_thread;
 use crate::sandbox_scenario::{
-    Carried, CreepRun, FORMAT_VERSION, PlayerKind, Point, Race, Research, ResearchKind, Scenario,
-    ScenarioMap, ScenarioOrder, ScenarioPlayer, ScenarioResource, ScenarioUnit, ScenarioUpgrade,
-    Training, UnitState, points,
+    Carried, CreepRun, FORMAT_VERSION, PlayerKind, Point, Race, Rally, Research, ResearchKind,
+    Scenario, ScenarioMap, ScenarioOrder, ScenarioPlayer, ScenarioResource, ScenarioUnit,
+    ScenarioUpgrade, Training, UnitState, points,
 };
 
 /// A game captured as a scenario, its identity left blank for the caller, and how many units of
@@ -113,6 +121,51 @@ fn saved_as(unit: Unit, built: bool) -> Saved {
     Saved::As {
         unit_type: id,
         simplified: None,
+    }
+}
+
+/// The unit flag of a unit cloaked, by itself or an Arbiter.
+pub(super) const CLOAKED: u32 = 0x100;
+/// The secondary order of a unit keeping itself cloaked with its energy.
+pub(super) const CLOAK_ORDER: u8 = 0x6d;
+
+/// The buildings that rally the units they make: units.dat ids.
+pub(super) const RALLYING: [u16; 12] = [
+    0x6a, 0x6f, 0x71, 0x72, 0x82, 0x83, 0x84, 0x85, 0x9a, 0x9b, 0xa0, 0xa7,
+];
+
+/// The rally point of `unit` if it is a building that rallies and has one set: the unit the
+/// rally follows if that is one of the scenario's, else the place.
+unsafe fn rally(unit: Unit, index_of_address: &impl Fn(usize) -> Option<u32>) -> Option<Rally> {
+    unsafe {
+        if !RALLYING.contains(&unit.id().0) || !unit.is_completed() {
+            return None;
+        }
+        let rally = (**unit).rally_pylon.rally;
+        let target = Unit::from_ptr(rally.unit).filter(|&x| x != unit);
+        if rally.pos.x == 0 && target.is_none() {
+            return None;
+        }
+        Some(Rally {
+            x: rally.pos.x.into(),
+            y: rally.pos.y.into(),
+            unit: target.and_then(|x| index_of_address(*x as usize)),
+        })
+    }
+}
+
+/// Whether `unit` is under a spell whose effect isn't saved (see the module's docs).
+pub(super) unsafe fn has_unsaved_effect(unit: Unit) -> bool {
+    unsafe {
+        let raw = *unit;
+        (*raw).matrix_timer != 0
+            || (*raw).irradiate_timer != 0
+            || (*raw).plague_timer != 0
+            || (*raw).ensnare_timer != 0
+            || (*raw).lockdown_timer != 0
+            || (*raw).stasis_timer != 0
+            || (*raw).maelstrom_timer != 0
+            || (*raw).acid_spore_count != 0
     }
 }
 
@@ -188,11 +241,19 @@ unsafe fn unit_state(
     attached_to: Option<usize>,
     larvae: &HashMap<usize, u8>,
     builder: Option<usize>,
+    owner_of: &impl Fn(u8) -> Option<u8>,
     index_of_address: &impl Fn(usize) -> Option<u32>,
 ) -> UnitState {
     let id = unit.id();
     unsafe {
         let (frames_left, into, training, research) = unfinished(unit);
+        let raw = *unit;
+        let players_in = |mask: u8| -> Vec<u8> {
+            (0..8u8)
+                .filter(|&player| mask & (1 << player) != 0)
+                .filter_map(owner_of)
+                .collect()
+        };
         UnitState {
             burrowed: unit.is_burrowed() && id != unit_id::SPIDER_MINE,
             loaded_in: loaded_in.and_then(|x| index_of_address(*x as usize)),
@@ -217,6 +278,12 @@ unsafe fn unit_state(
             builder: builder.and_then(index_of_address),
             training,
             research,
+            stim: Some((*raw).stim_timer).filter(|&x| x > 0),
+            cloaked: unit.secondary_order().0 == CLOAK_ORDER && (*raw).flags & CLOAKED != 0,
+            parasited_by: players_in((*raw).parasited_by_players),
+            blinded_by: players_in((*raw).is_blind),
+            kills: Some((*raw).kills).filter(|&x| x > 0),
+            rally: rally(unit, index_of_address),
         }
     }
 }
@@ -296,6 +363,9 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
                     simplified,
                 } => {
                     count(simplified);
+                    if has_unsaved_effect(unit) {
+                        count(Some(SimplifiedState::SpellEffect));
+                    }
                     entries.push(Entry {
                         unit,
                         unit_type,
@@ -367,6 +437,7 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
                                 .copied()
                                 .filter(|_| !attached.contains_key(&(*entry.unit as usize)))
                                 .filter(|_| entry.unit.id().is_building()),
+                            &owner_of,
                             &index_of_address,
                         ),
                     ),

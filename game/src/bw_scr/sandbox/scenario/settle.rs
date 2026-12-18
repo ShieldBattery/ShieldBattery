@@ -5,7 +5,9 @@
 //! a unit burrows, a passenger is right-clicked onto its transport, a building lifts off and flies
 //! where it was, a building builds its addon, a Carrier or a Reaver trains what its hangar held, a
 //! Nuclear Silo trains its missile, a worker gathers until it carries what it carried and walks
-//! back, a Hatchery spawns its Larvae. What was unfinished is started the same way: a Larva, a
+//! back, a Hatchery spawns its Larvae, a Marine or Firebat stims and a Ghost or Wraith cloaks,
+//! their energy and hit points set enough for it and their saved ones set again once settled. What
+//! was unfinished is started the same way: a Larva, a
 //! Hydralisk or a Mutalisk morphs into its egg, a building morphs to its next tier, a Drone made
 //! where a Zerg building stands builds it, an SCV builds the building it was building, a building
 //! builds its addon, trains its queue or starts its research; then the game's own timer of each
@@ -78,6 +80,8 @@ mod command {
     pub const RESEARCH: u8 = 0x30;
     pub const UPGRADE: u8 = 0x32;
     pub const BUILDING_MORPH: u8 = 0x35;
+    pub const CLOAK: u8 = 0x21;
+    pub const STIM: u8 = 0x36;
     /// The orders a Build command builds a building with: a Drone's and an SCV's.
     pub const DRONE_BUILD: u8 = 0x19;
     pub const SCV_BUILD: u8 = 0x1e;
@@ -154,6 +158,12 @@ enum Goal {
         id: u8,
         frames_left: u16,
     },
+    /// Stimmed, with the game's stim timer at `timer`.
+    Stim {
+        timer: u8,
+    },
+    /// Cloaked by its own energy.
+    Cloak,
 }
 
 /// What a Nuclear Silo built in the settle holds.
@@ -283,6 +293,10 @@ pub(super) enum WantedGoal {
         id: u8,
         frames_left: u16,
     },
+    Stim {
+        timer: u8,
+    },
+    Cloak,
 }
 
 /// Starts bringing the units `wanted` names to their states, issuing the first command of each.
@@ -396,6 +410,8 @@ pub(super) unsafe fn begin(
                     id,
                     frames_left,
                 },
+                WantedGoal::Stim { timer } => Goal::Stim { timer },
+                WantedGoal::Cloak => Goal::Cloak,
             };
             let index = match goal {
                 // The index of what is built is in the goal; the unit acting is its builder.
@@ -419,7 +435,9 @@ pub(super) unsafe fn begin(
                 | Goal::Larvae { .. }
                 | Goal::Morph { .. }
                 | Goal::Train { .. }
-                | Goal::Research { .. } => None,
+                | Goal::Research { .. }
+                | Goal::Stim { .. }
+                | Goal::Cloak => None,
                 // An SCV is saved standing where it was building; a Drone becomes the building.
                 Goal::Construct { .. } => {
                     let position = unit.position();
@@ -1100,6 +1118,49 @@ unsafe fn step_task(
                     .push((*unit as usize, Timer::Research(frames_left)));
                 Some(Outcome::Reached)
             }
+            Goal::Stim { timer } => {
+                if !may_use_tech(bw, unit, STIM_PACKS) {
+                    return Some(Outcome::GivenUp("its owner hasn't Stim Packs"));
+                }
+                // Stimming costs 10 hit points, which the game refuses below 11; the saved ones are
+                // set again once settled.
+                (**unit).flingy.hitpoints = unit.id().hitpoints();
+                // The game draws the stim's sound from the synced RNG.
+                let rng = super::super::SyncedRngEnabled::new(&bw.enable_rng);
+                let result = orders::command_unit(bw, unit, &[command::STIM]);
+                drop(rng);
+                if let Some(outcome) = refused(result) {
+                    return Some(outcome);
+                }
+                if (**unit).stim_timer == 0 {
+                    return Some(Outcome::GivenUp("the unit didn't stim"));
+                }
+                (**unit).stim_timer = timer;
+                done.timers.push((*unit as usize, Timer::Stim(timer)));
+                Some(Outcome::Reached)
+            }
+            Goal::Cloak => match task.phase {
+                0 => {
+                    let tech = match unit.id() {
+                        unit_id::WRAITH | unit_id::TOM_KAZANSKY => CLOAKING_FIELD,
+                        _ => PERSONNEL_CLOAKING,
+                    };
+                    if !may_use_tech(bw, unit, tech) {
+                        return Some(Outcome::GivenUp("its owner hasn't its cloaking"));
+                    }
+                    task.phase = 1;
+                    // Cloaking costs energy the unit may not have; the saved energy is set again
+                    // once settled.
+                    (**unit).energy = (**unit).energy.max(CLOAK_ENERGY);
+                    refused(orders::command_unit(bw, unit, &[command::CLOAK, 0]))
+                }
+                // Cloaked once its fade out ends.
+                _ if (**unit).flags & CLOAKED_FADED == CLOAKED_FADED => Some(Outcome::Reached),
+                _ if unit.secondary_order().0 != super::capture::CLOAK_ORDER => {
+                    Some(Outcome::GivenUp("the unit didn't cloak"))
+                }
+                _ => None,
+            },
         }
     }
 }
@@ -1134,6 +1195,8 @@ enum Timer {
     TrainedHitPoints(u16),
     /// The frames left until the building's research is done.
     Research(u16),
+    /// The unit's stim timer.
+    Stim(u8),
 }
 
 /// Sets each timer the tasks set again, on the units still alive (see [`Timer`]).
@@ -1152,9 +1215,24 @@ unsafe fn set_timers_again(settle: &Settle) {
                 Timer::Research(frames_left) => {
                     (**unit).unit_specific.building.research_time_remaining = frames_left
                 }
+                Timer::Stim(timer) => (**unit).stim_timer = timer,
             }
         }
     }
+}
+
+const STIM_PACKS: bw_dat::TechId = bw_dat::TechId(0x00);
+const CLOAKING_FIELD: bw_dat::TechId = bw_dat::TechId(0x09);
+const PERSONNEL_CLOAKING: bw_dat::TechId = bw_dat::TechId(0x0a);
+/// Enough energy for any cloak, in the game's 256ths.
+const CLOAK_ENERGY: u16 = 100 << 8;
+/// The unit flags of a cloaked unit once its fade out ends.
+const CLOAKED_FADED: u32 = 0x300;
+
+/// Whether the owner of `unit` may use `tech` with it: researched, or a hero's, which needs none.
+unsafe fn may_use_tech(bw: &BwScr, unit: Unit, tech: bw_dat::TechId) -> bool {
+    let game = unsafe { bw_dat::Game::from_ptr(bw.game()) };
+    unit.id().is_hero() || game.tech_researched(unit.player(), tech)
 }
 
 /// Sets the hit points of `unit`, being trained, to what the game has built up for it with

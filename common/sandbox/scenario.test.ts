@@ -206,6 +206,9 @@ describe('common/sandbox/scenario', () => {
       unit(file, { unitType: 109, framesLeft: 300, builder: scv.index })
       unit(file, { unitType: 111, training: { queue: [0, 0, 32], framesLeft: 100 } })
       unit(file, { unitType: 112, research: { kind: 'upgrade', id: 7, framesLeft: 2000 } })
+      unit(file, { stim: 20, kills: 4, parasitedBy: [0], blindedBy: [0, 1] })
+      unit(file, { unitType: 1, cloaked: true })
+      unit(file, { unitType: 111, rally: { x: 300, y: 400, unit: scv.index } })
       const result = readSandboxScenario(file)
       expect(result.ok ? undefined : result.reason).toBe(undefined)
       expect(result.ok && JSON.parse(JSON.stringify(result.scenario))).toEqual(file)
@@ -280,6 +283,13 @@ describe('common/sandbox/scenario', () => {
       )
       expect(
         readSandboxScenario(withUnit({ research: { kind: 'tech', id: 44, framesLeft: 9 } })).ok,
+      ).toBe(false)
+      expect(readSandboxScenario(withUnit({ unitType: 7, stim: 20 })).ok).toBe(false)
+      expect(readSandboxScenario(withUnit({ cloaked: true })).ok).toBe(false)
+      expect(readSandboxScenario(withUnit({ parasitedBy: [2] })).ok).toBe(false)
+      expect(readSandboxScenario(withUnit({ rally: { x: 1, y: 1 } })).ok).toBe(false)
+      expect(
+        readSandboxScenario(withUnit({ unitType: 111, rally: { x: 1, y: 1, unit: 999 } })).ok,
       ).toBe(false)
     })
   })

@@ -246,6 +246,8 @@ pub enum SimplifiedState {
     Constructing,
     /// A hallucination, left out.
     Hallucination,
+    /// A unit under a spell whose effect isn't kept, saved without it.
+    SpellEffect,
 }
 
 impl SimplifiedState {
@@ -262,6 +264,11 @@ impl SimplifiedState {
                 count,
                 one = "{{count}} hallucination",
                 other = "{{count}} hallucinations",
+            ),
+            SimplifiedState::SpellEffect => tr!(
+                "sandbox.simplifiedSpellEffect",
+                "{{count}} under a spell",
+                count = count
             ),
         }
     }

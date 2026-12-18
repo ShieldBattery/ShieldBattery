@@ -8,7 +8,9 @@
 //! to its state by the settle (see [`super::settle`]), which gives every unit its order once it is
 //! done. A lifted building is made landed where it flies, on the tile grid, and lifts off from
 //! there; an attached addon isn't made, its building builds it; a loaded unit is made beside its
-//! transport. A Hatchery, Lair or Hive spawns its Larvae in the settle.
+//! transport. A Hatchery, Lair or Hive spawns its Larvae in the settle. A unit's kills, who
+//! parasited or blinded it and a building's rally point are set as it is made, as fields of the
+//! unit's that the game reads as they are.
 //!
 //! The units are made and ordered with the synced RNG on, the way the sandbox's other powers make
 //! and order units between the logic steps.
@@ -98,7 +100,31 @@ pub unsafe fn rebuild(
                 continue;
             };
             set_points(created, unit);
+            let mask = |players: &[u8]| {
+                players
+                    .iter()
+                    .filter_map(|&x| player_of(x))
+                    .fold(0u8, |mask, x| mask | (1 << x))
+            };
+            // What Parasite and Optical Flare leave is the mask of who cast them, which vision
+            // reads from the unit at each refresh.
+            (**created).parasited_by_players = mask(&unit.state.parasited_by);
+            (**created).is_blind = mask(&unit.state.blinded_by);
             made.insert(unit.index, created);
+        }
+        for unit in &scenario.units {
+            if let (Some(rally), Some(&created)) = (unit.state.rally, made.get(&unit.index))
+                && super::capture::RALLYING.contains(&created.id().0)
+            {
+                let target = rally.unit.and_then(|x| made.get(&x));
+                (**created).rally_pylon.rally = bw::UnitRally {
+                    pos: bw::Point {
+                        x: clamp_i16(rally.x),
+                        y: clamp_i16(rally.y),
+                    },
+                    unit: target.map_or(std::ptr::null_mut(), |x| **x),
+                };
+            }
         }
         let amounts_set = set_resource_amounts(bw, scenario);
         drop(rng);
@@ -171,6 +197,12 @@ pub unsafe fn rebuild(
                     count: training.queue.len().min(5) as u8,
                     frames_left: training.frames_left,
                 });
+            }
+            if let Some(timer) = state.stim {
+                want(WantedGoal::Stim { timer });
+            }
+            if state.cloaked {
+                want(WantedGoal::Cloak);
             }
             if let Some(research) = state.research {
                 want(WantedGoal::Research {
@@ -287,6 +319,7 @@ unsafe fn set_points(created: Unit, unit: &ScenarioUnit) {
             (*raw).shields = raw_points(unit.shields).min(unit_type.shields());
         }
         (*raw).energy = raw_points(unit.energy).min(i32::from(u16::MAX)) as u16;
+        (*raw).kills = unit.state.kills.unwrap_or(0);
         if let Some(mines) = unit.state.spider_mines
             && (unit_type == bw_dat::unit::VULTURE || unit_type == bw_dat::unit::JIM_RAYNOR_VULTURE)
         {

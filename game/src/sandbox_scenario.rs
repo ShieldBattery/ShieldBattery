@@ -291,6 +291,34 @@ pub struct UnitState {
     /// The tech or upgrade a building is researching.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub research: Option<Research>,
+    /// Stimmed: the game's stim timer, which runs out with the stim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stim: Option<u8>,
+    /// A Ghost or a Wraith cloaked by its own energy.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub cloaked: bool,
+    /// The scenario's players who parasited it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parasited_by: Vec<u8>,
+    /// The scenario's players who blinded it with Optical Flare.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blinded_by: Vec<u8>,
+    /// The units it has killed, as its rank counts them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kills: Option<u8>,
+    /// Where a building sends the units it makes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rally: Option<Rally>,
+}
+
+/// A building's rally point: a place, or the scenario's unit `unit` standing at it.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rally {
+    pub x: i32,
+    pub y: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -492,6 +520,16 @@ mod test {
                 id: 9,
                 frames_left: 4000,
             }),
+            stim: Some(30),
+            cloaked: true,
+            parasited_by: vec![1],
+            blinded_by: vec![0, 1],
+            kills: Some(3),
+            rally: Some(Rally {
+                x: 100,
+                y: 200,
+                unit: Some(2),
+            }),
         };
         let written = serde_json::to_value(&unit).unwrap();
         assert_eq!(written["loadedIn"], 3);
@@ -502,6 +540,8 @@ mod test {
         assert_eq!(written["framesLeft"], 120);
         assert_eq!(written["training"]["framesLeft"], 300);
         assert_eq!(written["research"]["kind"], "upgrade");
+        assert_eq!(written["parasitedBy"], serde_json::json!([1]));
+        assert_eq!(written["rally"]["unit"], 2);
         let read: ScenarioUnit = serde_json::from_value(written).unwrap();
         assert_eq!(read, unit);
     }

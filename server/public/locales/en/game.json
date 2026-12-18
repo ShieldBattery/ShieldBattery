@@ -624,6 +624,7 @@
     "simplifiedConstructing": "{{count}} under construction",
     "simplifiedHallucination_one": "{{count}} hallucination",
     "simplifiedHallucination_other": "{{count}} hallucinations",
+    "simplifiedSpellEffect": "{{count}} under a spell",
     "slower": "Slower",
     "speed": "Game speed",
     "startingConditions": "Players",
