@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "id": "00000000-0000-4000-8000-000000000003",
   "name": "Round trip: protoss",
-  "description": "Every Protoss state: a Nexus training Probes and rallying to a point, a Gateway training a Zealot and a Dragoon and rallying to a Zealot with four kills that the computer parasited and blinded, a Forge upgrading ground weapons and Templar Archives researching Psionic Storm, both powered by a Pylon, a Zealot and a Dragoon loaded in a Shuttle, a Reaver with three Scarabs, Probes carrying minerals and gas, and a Dragoon holding. A Probe carrying minerals is loaded in the Shuttle. A Carrier holds four Interceptors.",
+  "description": "Every Protoss state: a Nexus training Probes and rallying to a point, a Gateway training a Zealot and a Dragoon and rallying to a Zealot with four kills that the computer parasited and blinded, a Forge upgrading ground weapons and Templar Archives researching Psionic Storm, both powered by a Pylon, a Zealot and a Dragoon loaded in a Shuttle, a Reaver with three Scarabs, Probes carrying minerals and gas, and a Dragoon holding. A Probe carrying minerals is loaded in the Shuttle. A Carrier holds four Interceptors. A Reaver stands on a spot whose ground its box does not fit.",
   "createdAt": "2026-12-18T00:00:00.000Z",
   "updatedAt": "2026-12-18T00:00:00.000Z",
   "map": {
@@ -303,6 +303,19 @@
         "kind": "none"
       },
       "hangar": 4
+    },
+    {
+      "index": 17,
+      "unitType": 83,
+      "owner": 0,
+      "x": 3000,
+      "y": 3200,
+      "hitPoints": 100,
+      "shields": 80,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
     }
   ],
   "resources": [

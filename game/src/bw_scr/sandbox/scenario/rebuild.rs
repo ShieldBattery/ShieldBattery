@@ -7,10 +7,12 @@
 //! A unit saved in a state (see [`crate::sandbox_scenario::UnitState`]) is made plain, and brought
 //! to its state by the settle (see [`super::settle`]), which gives every unit its order once it is
 //! done. A lifted building is made last, landed on the free ground nearest where it flies, and
-//! lifts off and flies there; an attached addon isn't made, its building builds it, and it starts its research once
-//! complete; a loaded unit is made beside its transport. A Hatchery, Lair or Hive spawns its Larvae in the settle. A unit's kills, who
-//! parasited or blinded it and a building's rally point are set as it is made, as fields of the
-//! unit's that the game reads as they are.
+//! lifts off and flies there; an attached addon isn't made, its building builds it, and it starts
+//! its research once complete; a loaded unit is made beside its transport. A Hatchery, Lair or Hive
+//! spawns its Larvae in the settle. A unit the settle doesn't walk elsewhere is made at rest where
+//! it was saved, not moved off ground its box doesn't fit or other units it overlaps. A unit's
+//! kills, who parasited or blinded it and a building's rally point are set as it is made, as fields
+//! of the unit's that the game reads as they are.
 //!
 //! The units are made and ordered with the synced RNG on, the way the sandbox's other powers make
 //! and order units between the logic steps.
@@ -28,6 +30,8 @@ use crate::bw_scr::BwScr;
 use crate::sandbox_scenario::{ResearchKind, Scenario, ScenarioOrder, ScenarioUnit, raw_points};
 
 const PATROL: u8 = 0x98;
+/// The unit flag that has the unit's movement check that it stands where it fits at its next step.
+const UNIT_COLLISION_CHECK: u32 = 0x0004_0000;
 
 /// Rebuilds `scenario`, its players being the game player ids `slot_players` has for the setup's
 /// slots in the same order. Returns the unit made for each of the scenario's units, by its index,
@@ -127,6 +131,29 @@ pub unsafe fn rebuild(
                     },
                     unit: target.map_or(std::ptr::null_mut(), |x| **x),
                 };
+            }
+        }
+        // The game marks a ground unit it shows, and each ground unit it overlaps, to have its
+        // place checked at its next movement step; one whose box doesn't fit the ground there, or
+        // that overlaps another, then walks off to a free place, as a unit the game itself places
+        // never needs to. A unit is saved where it stood at rest, so every unit made is left
+        // unmarked once all are made, to stay there. A unit the settle walks elsewhere is left
+        // marked, as a path from a place the unit doesn't fit can fail to be found, leaving it
+        // unable to move: a passenger, made beside its transport only to board it, a worker that
+        // gathers what it carries, and an SCV that builds.
+        let builders: Vec<u32> = scenario
+            .units
+            .iter()
+            .filter_map(|x| x.state.builder)
+            .collect();
+        for unit in &scenario.units {
+            let walks = unit.state.loaded_in.is_some()
+                || unit.state.carrying.is_some()
+                || builders.contains(&unit.index);
+            if let Some(&created) = made.get(&unit.index)
+                && !walks
+            {
+                (**created).flags &= !UNIT_COLLISION_CHECK;
             }
         }
         let amounts_set = set_resource_amounts(bw, scenario);

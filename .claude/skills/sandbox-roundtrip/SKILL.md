@@ -88,6 +88,6 @@ What the format can hold that the fixtures leave out, and why, is listed in the 
 - A Nuclear Silo training its nuke (`training: { queue: [14] }`) and a Silo holding one can't share
   a fixture's single Command Center; the held nuke is covered, the one in training only by unit tests.
 
-Each unit stands where the game leaves an idle unit: a unit placed by hand on a spot the game moves
-idle units off (near a cliff edge) drifts during the settle and fails `3a` for its position, so a
-new fixture unit's place is checked by running the case.
+A unit is made at rest where it was saved, so one placed by hand where the game wouldn't leave an
+idle unit (its box over a cliff edge, or overlapping another unit) stays there through the settle;
+the Marine at (2900,3150) and the Reaver at (3000,3200) stand on such spots.
