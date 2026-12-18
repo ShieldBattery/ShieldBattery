@@ -122,12 +122,22 @@ impl OverlayState {
         }
 
         let Some(cursor) = view.cursor else {
+            self.first_person_held_slot = None;
             return;
         };
         let minimap = self
             .minimap_place
             .and_then(|place| MinimapMap::shown_at(place, map_size.0, map_size.1));
-        match console_point(view.hover, minimap.as_ref(), selection_tiles) {
+        let on_console = console_point(view.hover, minimap.as_ref(), selection_tiles);
+        let on_console = HeldSlotCursor::hold(
+            &mut self.first_person_held_slot,
+            view.hover.map(|(kind, _)| kind),
+            cursor,
+            on_console,
+            selection_tiles,
+            self.start_time.elapsed().as_secs_f64(),
+        );
+        match on_console {
             Some(point) => {
                 // Above the viewer's panels, which are Foreground areas, as the cursor points
                 // into one of them.
@@ -203,6 +213,69 @@ impl OverlayState {
         PerspectiveVision::Player {
             player_id,
             sharing: unsafe { super::team_vision_mask(bw, player_id) },
+        }
+    }
+}
+
+/// How long a cursor stays on a selection tile once the player's button under it is gone.
+const SLOT_HOLD_SECONDS: f64 = 0.3;
+
+/// The tile of the viewer's selection panel the followed player's cursor was last drawn on.
+///
+/// A player who clicks a unit's button to pick it out of their selection sees the buttons go at
+/// once, while the viewer's selection follows with the command a few frames later. A cursor that
+/// went by the player's buttons alone would jump off a panel that hasn't changed yet, so it stays
+/// where it was on the tile until the panel catches up, the player moves it, or
+/// [`SLOT_HOLD_SECONDS`] pass.
+pub(super) struct HeldSlotCursor {
+    slot: u8,
+    /// The player's cursor, in render target pixels, when it was last drawn on the tile.
+    cursor: (f32, f32),
+    point: Pos2,
+    /// When the player's cursor stopped being over the button, in seconds on the caller's clock.
+    left_at: Option<f64>,
+}
+
+impl HeldSlotCursor {
+    /// Where to draw a cursor on the viewer's panels this frame, given where its `hover` puts it
+    /// (`on_console`, see [`console_point`]): that place, or the tile it is held on. Keeps `held`
+    /// up to date.
+    fn hold(
+        held: &mut Option<HeldSlotCursor>,
+        hover: Option<HoverKind>,
+        cursor: (f32, f32),
+        on_console: Option<Pos2>,
+        selection_tiles: &[Rect],
+        now: f64,
+    ) -> Option<Pos2> {
+        match (on_console, hover) {
+            (Some(point), Some(HoverKind::SelectionSlot(slot))) => {
+                *held = Some(HeldSlotCursor {
+                    slot,
+                    cursor,
+                    point,
+                    left_at: None,
+                });
+                return Some(point);
+            }
+            (Some(_), _) => {
+                *held = None;
+                return on_console;
+            }
+            (None, _) => {}
+        }
+        let hold = held.as_mut()?;
+        let left_at = *hold.left_at.get_or_insert(now);
+        let unmoved =
+            (cursor.0 - hold.cursor.0).abs() <= 1.0 && (cursor.1 - hold.cursor.1).abs() <= 1.0;
+        let tile_shown = selection_tiles
+            .get(hold.slot as usize)
+            .is_some_and(|tile| tile.contains(hold.point));
+        if hover.is_none() && unmoved && tile_shown && now - left_at < SLOT_HOLD_SECONDS {
+            Some(hold.point)
+        } else {
+            *held = None;
+            None
         }
     }
 }
@@ -436,5 +509,66 @@ mod test {
             None
         );
         assert_eq!(console_point(None, Some(&minimap), &tiles), None);
+    }
+
+    #[test]
+    fn a_cursor_stays_on_its_tile_until_the_viewers_panel_catches_up() {
+        let tiles: Vec<Rect> = (0..3)
+            .map(|i| Rect::from_min_size(pos2(1000.0 + i as f32 * 55.0, 900.0), vec2(47.0, 47.0)))
+            .collect();
+        let on_tile = pos2(1075.0, 920.0);
+        let slot = Some(HoverKind::SelectionSlot(1));
+        let cursor = (400.0, 850.0);
+        let held_on_tile = || {
+            let mut held = None;
+            assert_eq!(
+                HeldSlotCursor::hold(&mut held, slot, cursor, Some(on_tile), &tiles, 10.0),
+                Some(on_tile)
+            );
+            held
+        };
+
+        // The player's buttons are gone, the viewer's tiles are not yet.
+        let mut held = held_on_tile();
+        for now in [10.05, 10.2] {
+            assert_eq!(
+                HeldSlotCursor::hold(&mut held, None, cursor, None, &tiles, now),
+                Some(on_tile)
+            );
+        }
+        // Not for long.
+        assert_eq!(
+            HeldSlotCursor::hold(&mut held, None, cursor, None, &tiles, 10.4),
+            None
+        );
+        assert!(held.is_none());
+
+        // The viewer's panel caught up.
+        let mut held = held_on_tile();
+        assert_eq!(
+            HeldSlotCursor::hold(&mut held, None, cursor, None, &[], 10.05),
+            None
+        );
+        // The player moved the cursor away.
+        let mut held = held_on_tile();
+        assert_eq!(
+            HeldSlotCursor::hold(&mut held, None, (430.0, 850.0), None, &tiles, 10.05),
+            None
+        );
+        // The cursor is over another piece that the viewer has none of.
+        let mut held = held_on_tile();
+        let minimap = Some(HoverKind::Minimap);
+        assert_eq!(
+            HeldSlotCursor::hold(&mut held, minimap, cursor, None, &tiles, 10.05),
+            None
+        );
+        // On the minimap nothing is held.
+        let mut held = held_on_tile();
+        let on_minimap = pos2(50.0, 800.0);
+        assert_eq!(
+            HeldSlotCursor::hold(&mut held, minimap, cursor, Some(on_minimap), &tiles, 10.05),
+            Some(on_minimap)
+        );
+        assert!(held.is_none());
     }
 }

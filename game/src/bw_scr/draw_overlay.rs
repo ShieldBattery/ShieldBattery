@@ -168,6 +168,9 @@ pub struct OverlayState {
     perspective_vision_kept: Option<usize>,
     /// The cursor sprites drawn for a replay player, loaded the first time one is drawn.
     first_person_cursors: Option<egui::TextureHandle>,
+    /// The selection tile the followed player's cursor was last drawn on; see
+    /// [`first_person::HeldSlotCursor`].
+    first_person_held_slot: Option<first_person::HeldSlotCursor>,
 }
 
 /// Which physical key a key or character message is about, extended keys apart from the rest.
@@ -651,6 +654,7 @@ impl OverlayState {
             shell_held_keys: Vec::new(),
             perspective_vision_kept: None,
             first_person_cursors: None,
+            first_person_held_slot: None,
             chat_history: None,
             observer_view: None,
             alliances: AlliancesState::default(),
