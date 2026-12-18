@@ -126,8 +126,12 @@ fn saved_as(unit: Unit, built: bool) -> Saved {
 
 /// The unit flag of a unit cloaked, by itself or an Arbiter.
 pub(super) const CLOAKED: u32 = 0x100;
-/// The secondary order of a unit keeping itself cloaked with its energy.
+/// The secondary order of a unit keeping itself cloaked with its energy, which a burrowed unit
+/// has too.
 pub(super) const CLOAK_ORDER: u8 = 0x6d;
+/// The units.dat ids of the units that cloak by their own energy: the Ghost and Wraith families,
+/// as the app's scenario format lists them.
+const CLOAKERS: [u16; 8] = [1, 8, 16, 21, 51, 99, 100, 104];
 
 /// The buildings that rally the units they make: units.dat ids.
 pub(super) const RALLYING: [u16; 12] = [
@@ -279,7 +283,9 @@ unsafe fn unit_state(
             training,
             research,
             stim: Some((*raw).stim_timer).filter(|&x| x > 0),
-            cloaked: unit.secondary_order().0 == CLOAK_ORDER && (*raw).flags & CLOAKED != 0,
+            cloaked: CLOAKERS.contains(&id.0)
+                && unit.secondary_order().0 == CLOAK_ORDER
+                && (*raw).flags & CLOAKED != 0,
             parasited_by: players_in((*raw).parasited_by_players),
             blinded_by: players_in((*raw).is_blind),
             kills: Some((*raw).kills).filter(|&x| x > 0),
