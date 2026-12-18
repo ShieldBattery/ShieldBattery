@@ -6,7 +6,7 @@ description: Check that a saved sandbox position still comes back exactly - open
 # Sandbox round trip
 
 ```bash
-node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,drill]
+node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,drill,zgoals,tgoals,nodrill]
 ```
 
 Unattended, a few minutes. It needs the dev stack up (**dev-env** skill), a debug game DLL built
@@ -22,9 +22,11 @@ Exit code 0 only if every check passed.
 
 The game is driven only through debug-build controls: `window.__sbDebugGame.queryGameState` (whose
 `sandbox` field reports the mode, the frame, the settle's report and the state each position was
-kept and put back with, each drill rep's start state and each save's outcome) and the
-`activeGameDebugSandbox` IPC (save, Test, Edit, start and retry a drill rep, queued exactly as the
-overlay's controls queue them). Scenarios are started with the client's own `startSandboxGame`
+kept and put back with, each drill rep's start and end state with its goals, and each save's
+outcome) and the `activeGameDebugSandbox` IPC (save, Test, Edit, start and retry a drill rep, remove
+a goal of the drill being made, queued exactly as the overlay's controls queue them; and `command`,
+which sends a selection of the person's units of a type and a game command through the game's
+command sender, as their input does). Scenarios are started with the client's own `startSandboxGame`
 action. No clicks on the overlay, so redesigning it doesn't break this.
 
 ## The checks
@@ -42,6 +44,11 @@ Each case prints one `PASS`/`FAIL` line per check, with a diff on failure.
 | `5a opens in Play` | The drill sample (`common/sandbox/scenario-drill-sample.json`, a copy) opens in Play. |
 | `5b rep starts` | Starting the drill starts rep 1. |
 | `5c retry hash` | Retrying starts rep 2 at the frame and state hash rep 1 started from. |
+| `7a opens in Play` | `zgoals`/`tgoals`: the Zerg or Terran fixture, with a drill of no Kill goal (lose none, of any type and of the types that change during the rep) and a 14 second time limit, opens in Play. |
+| `7b passes at time limit` | Rep 1 passes at its time limit with nothing lost, while a worker gathers gas, eggs, a Cocoon and a Lurker Egg hatch (`zgoals`) and a Siege Tank unsieges (`tgoals`). |
+| `7c card order left out` | `zgoals`: a Stop given on the start card doesn't reach rep 1, which ends after as many frames and with the same state hash as its retry. |
+| `8a saved without drill` | `nodrill`: the drill sample opened in Edit with every goal removed saves over its file with no drill. |
+| `8b reopens` | That file opens again. |
 | `6 log hygiene` | The game log written during the run has no `Long frame`, `OnIllegalNetRandCall`, `panicked` or `Could not find` line, and there is no new BlizzardError dump or `latest_crash.dmp`. |
 
 Comparing two scenarios: units are matched by owner and type, nearest first, so indexes may differ;
@@ -63,6 +70,8 @@ creep equal tile for tile.
 - `4` failing means the edited position kept on entering Test is not what comes back on leaving it:
   some state the snapshot misses. The rollback skill's snapshot-range notes apply.
 - `5c` failing means a retry doesn't start where rep 1 did.
+- `7b` lists each goal's value, target and state at the rep's end; the game log's `Sandbox drill:`
+  lines say which tracked unit changed type or went, and why it counted as lost or not.
 - A `run`/`setup` failure is the harness itself (no instance, no debug DLL, no map): the message
   says which. The map is found by the scenario's hash among the listed maps; upload The Gardens if
   the dev database lacks it.

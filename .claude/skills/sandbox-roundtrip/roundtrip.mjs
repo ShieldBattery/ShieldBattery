@@ -19,7 +19,7 @@ const HELP = `usage: node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--inst
   --x86         run against the 32-bit game: sets launch32Bit for the instance's session, restarting
                 the instance if it runs with the other setting, and puts it back afterwards
   --keep        leave the scenario files, the last game and the instance running, for debugging
-  --only        run only these cases: ${'terran, zerg, protoss, drill'}
+  --only        run only these cases: ${'terran, zerg, protoss, drill, zgoals, tgoals, nodrill'}
 
 Needs the dev stack running and a debug game DLL. Exit code 0 only if every check passed.`
 
@@ -28,6 +28,8 @@ const SB_APP = path.join(ROOT, '.claude', 'skills', 'verify-app', 'sb-app.mjs')
 const FIXTURE_DIR = path.join(ROOT, 'common', 'sandbox', 'round-trip-fixtures')
 const DRILL_SAMPLE = path.join(ROOT, 'common', 'sandbox', 'scenario-drill-sample.json')
 const FIXTURES = ['terran', 'zerg', 'protoss']
+/** The cases beyond the fixtures' own round trips. */
+const CASES = ['drill', 'zgoals', 'tgoals', 'nodrill']
 const APPDATA_DIR = path.join(process.env.APPDATA ?? '', 'ShieldBattery-Local')
 const SCENARIO_DIR = path.join(APPDATA_DIR, 'scenarios')
 const LOGS_DIR = path.join(APPDATA_DIR, 'logs')
@@ -126,7 +128,7 @@ function parseArgs(argv) {
     console.error('--instance must be 2..12: instance 1 is the developer’s own and is never used')
     process.exit(2)
   }
-  const known = [...FIXTURES, 'drill']
+  const known = [...FIXTURES, ...CASES]
   for (const name of o.only ?? []) {
     if (!known.includes(name)) {
       console.error(`unknown case ${name} (${known.join(', ')})`)
@@ -292,15 +294,28 @@ class Game {
   }
 
   /** Asks the sandbox game for what one of its overlay controls asks. */
-  async act(kind) {
+  async act(kind, fields = {}) {
     // Straight through the app's IPC rather than the client's debug bridge: the renderer comes
     // from whichever checkout runs the dev stack, while the app (which handles this) is this one.
-    await this.page.evaluate(async kind => {
-      const id = window.__sbReduxStore.getState().gameClient.gameId
-      await window.SHIELDBATTERY_ELECTRON_API.ipcRenderer.invoke('activeGameDebugSandbox', id, {
-        kind,
-      })
-    }, kind)
+    await this.page.evaluate(
+      async action => {
+        const id = window.__sbReduxStore.getState().gameClient.gameId
+        await window.SHIELDBATTERY_ELECTRON_API.ipcRenderer.invoke(
+          'activeGameDebugSandbox',
+          id,
+          action,
+        )
+      },
+      { kind, ...fields },
+    )
+  }
+
+  /**
+   * Sends, as the person's input would, a selection of their units of `unitType` and then the game
+   * command whose bytes are `command`.
+   */
+  async command(unitType, command) {
+    await this.act('command', { unitType, command })
   }
 
   /** Polls the sandbox state until `test` returns something truthy, which is returned. */
@@ -343,7 +358,10 @@ function summarize(state) {
 const hashOf = state => state.match(/ hash ([0-9a-f]{16})/)?.[1] ?? state
 
 const maxSeq = state =>
-  Math.max(0, ...[...state.positions, ...state.reps, ...state.saves].map(x => x.seq))
+  Math.max(
+    0,
+    ...[...state.positions, ...state.reps, ...(state.repEnds ?? []), ...state.saves].map(x => x.seq),
+  )
 
 // ---- Scenario comparison ----
 
@@ -665,6 +683,173 @@ async function drillCase(game, runId) {
   game.end()
 }
 
+/**
+ * The drill sample opened in Edit, every goal of its drill removed and the scenario saved over its
+ * file: the file is written without a drill, and opens again.
+ */
+async function noDrillCase(game, runId) {
+  const sample = readJsonFile(DRILL_SAMPLE)
+  const id = randomUUID()
+  const file = writeScenario({ ...sample, id, name: `zz round trip no drill ${runId}` })
+  const openInEdit = async () => {
+    game.end()
+    await game.start(id)
+    return game.waitFor(
+      'the scenario to be rebuilt and settled in Edit',
+      s => s.settled && s.mode === 'edit' && s.frame !== null && s,
+      90000,
+    )
+  }
+  await check('nodrill', '8a saved without drill', async () => {
+    const state = await openInEdit()
+    for (let i = 0; i < sample.drill.goals.length; i++) {
+      await game.act('removeDrillGoal', { goal: 0 })
+    }
+    const before = maxSeq(state)
+    await game.act('save')
+    const note = await game.waitFor('the save to be answered', s =>
+      s.saves.find(x => x.seq > before),
+    )
+    if (!note.id) throw fail(`the save failed: ${note.error}`)
+    const saved = readJsonFile(file)
+    if (saved.drill !== undefined) {
+      throw fail('the file still has a drill', JSON.stringify(saved.drill).slice(0, 300))
+    }
+    return { detail: `${saved.units.length} units, no drill` }
+  })
+  await check('nodrill', '8b reopens', async () => {
+    const state = await openInEdit()
+    return { detail: `edit at frame ${state.frame}` }
+  })
+  game.end()
+}
+
+/** Game commands the goal cases give: Stop, and a Siege Tank's Unsiege, each not queued. */
+const STOP = [0x1a, 0]
+const UNSIEGE = [0x25, 0]
+/** A drill's time limit in the goal cases, in seconds, and the frames a rep takes to reach it. */
+const GOAL_SECONDS = 14
+const GOAL_FRAMES = Math.ceil((GOAL_SECONDS * 1000) / 42)
+
+/**
+ * The goal cases: a fixture played as a drill with no Kill goal, whose reps pass once its time
+ * limit is reached with none of the person's units lost, of any type or of the types a goal names.
+ * While a rep runs, units of those types change type, hatch or morph, and a worker goes into a gas
+ * building: none of that is a unit lost. `zgoals` also gives an order on the start card, which no
+ * rep is to start with: rep 1 and its retry end on the same frame of the rep with equal hashes.
+ */
+const GOAL_CASES = {
+  zgoals: {
+    fixture: 'zerg',
+    // Lose nothing at all, no Egg (one hatches into two Zerglings), no Cocoon or Lurker Egg (they
+    // hatch) and no Drone (one goes into the Extractor).
+    lost: [undefined, 36, 59, 97, 41],
+    // The Drone carrying gas gathers from the Extractor.
+    gather: { index: 14, x: 1024, y: 384 },
+    inRep: null,
+    onCard: { unitType: 38, command: STOP },
+  },
+  tgoals: {
+    fixture: 'terran',
+    // Lose nothing at all, no sieged Siege Tank (it unsieges, with Tank Siege Mode researched) and
+    // no SCV (one goes into the Refinery).
+    lost: [undefined, 30, 7],
+    tech: [5],
+    gather: { index: 8, x: 3008, y: 3712 },
+    inRep: { unitType: 30, command: UNSIEGE },
+    onCard: null,
+  },
+}
+
+async function goalCase(game, name, runId) {
+  const spec = GOAL_CASES[name]
+  const fixture = readJsonFile(path.join(FIXTURE_DIR, `${spec.fixture}.json`))
+  const id = randomUUID()
+  const units = fixture.units.map(u =>
+    u.index === spec.gather.index
+      ? { ...u, order: { kind: 'gather', x: spec.gather.x, y: spec.gather.y } }
+      : u,
+  )
+  const drill = {
+    aim: 'zz round trip goals',
+    goals: [
+      ...spec.lost.map(unitType => ({
+        kind: 'loseAtMost',
+        count: 0,
+        ...(unitType !== undefined ? { unitType } : {}),
+      })),
+      { kind: 'within', seconds: GOAL_SECONDS },
+    ],
+    steps: [],
+    speeds: [1],
+  }
+  const players = fixture.players.map(p =>
+    p.kind === 'you' && spec.tech ? { ...p, tech: [...new Set([...p.tech, ...spec.tech])] } : p,
+  )
+  writeScenario({ ...fixture, id, name: `zz round trip ${name} ${runId}`, players, units, drill })
+
+  let state
+  await check(name, '7a opens in Play', async () => {
+    game.end()
+    await game.start(id, true)
+    state = await game.waitFor(
+      'the drill to open',
+      s => s.settled && s.mode === 'play' && s.frame !== null && s,
+      90000,
+    )
+    return { detail: `play at frame ${state.frame}` }
+  })
+  const playRep = async (start, label) => {
+    const before = maxSeq(await game.sandbox())
+    if (spec.onCard && start === 'startDrill') {
+      // Given while the start card is up, before the first rep.
+      await game.command(spec.onCard.unitType, spec.onCard.command)
+      await sleep(500)
+    }
+    await game.act(start)
+    const began = await game.waitFor(`${label} to start`, s => s.reps.find(x => x.seq > before))
+    if (spec.inRep) await game.command(spec.inRep.unitType, spec.inRep.command)
+    const ended = await game.waitFor(
+      `${label} to end`,
+      s => (s.repEnds ?? []).find(x => x.seq > began.seq),
+      60000,
+    )
+    return { began, ended }
+  }
+  const describeEnd = ({ began, ended }) =>
+    `rep ${ended.rep} ${ended.passed ? 'passed' : 'failed'} after ${ended.frame - began.frame} ` +
+    `frames: ${ended.goals.map(g => `${g.kind} ${g.value}/${g.target} ${g.state}`).join(', ')}`
+  let first
+  await check(name, '7b passes at time limit', async () => {
+    first = await playRep('startDrill', 'rep 1')
+    const lost = first.ended.goals.filter(g => g.kind === 'lost' && g.value !== 0)
+    if (!first.ended.passed || lost.length || first.ended.frame - first.began.frame < GOAL_FRAMES) {
+      throw fail('the rep did not pass at its time limit with nothing lost', describeEnd(first))
+    }
+    return { detail: describeEnd(first) }
+  })
+  if (spec.onCard) {
+    await check(name, '7c card order left out', async () => {
+      const second = await playRep('retryDrill', 'rep 2')
+      const length = r => r.ended.frame - r.began.frame
+      if (
+        second.began.state !== first.began.state ||
+        length(second) !== length(first) ||
+        hashOf(second.ended.state) !== hashOf(first.ended.state)
+      ) {
+        throw fail(
+          'the retry did not play out as rep 1 did',
+          `rep 1: start ${hashOf(first.began.state)}, end after ${length(first)} frames ` +
+            `${hashOf(first.ended.state)}\nrep 2: start ${hashOf(second.began.state)}, end ` +
+            `after ${length(second)} frames ${hashOf(second.ended.state)}`,
+        )
+      }
+      return { detail: `both end after ${length(second)} frames, hash ${hashOf(second.ended.state)}` }
+    })
+  }
+  game.end()
+}
+
 // ---- Main ----
 
 async function main() {
@@ -724,10 +909,12 @@ async function main() {
     game = new Game(n)
     await game.connect()
 
-    const cases = o.only ?? [...FIXTURES, 'drill']
+    const cases = o.only ?? [...FIXTURES, ...CASES]
     for (const name of cases) {
       try {
         if (name === 'drill') await drillCase(game, runId)
+        else if (name === 'nodrill') await noDrillCase(game, runId)
+        else if (name in GOAL_CASES) await goalCase(game, name, runId)
         else await scenarioCase(game, name, runId)
       } catch (err) {
         if (!(err instanceof CaseFailed)) {
