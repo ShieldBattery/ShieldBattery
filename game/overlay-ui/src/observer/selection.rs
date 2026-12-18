@@ -629,6 +629,17 @@ pub struct SelectionOutcome {
     pub rect: Rect,
     /// A unit of the selection the watcher clicked.
     pub clicked: Option<SelectedUnitClick>,
+    /// Where on screen the grid of a selection of several drew each unit's tile, by the unit's
+    /// place in [`SelectionView::units`]. Empty while the panel draws any other reading, and while
+    /// it is on its way out.
+    pub tiles: Vec<Rect>,
+}
+
+/// What the panel's body did this frame.
+struct BodyOutcome {
+    clicked: Option<SelectedUnitClick>,
+    /// The grid's tiles, by unit (see [`SelectionOutcome::tiles`]).
+    tiles: Vec<Rect>,
 }
 
 /// A click on one of the selected units, by its place in [`SelectionView::units`].
@@ -683,9 +694,25 @@ pub fn render_selection_view(
         })
         .inner
     })?;
+    // The panel's entrance slides its layer, which moves what is drawn in it on screen but not the
+    // rects it was laid out with.
+    let to_screen = ctx
+        .layer_transform_to_global(inner.response.layer_id)
+        .unwrap_or_default();
+    let tiles = if shown {
+        inner
+            .inner
+            .tiles
+            .into_iter()
+            .map(|t| to_screen * t)
+            .collect()
+    } else {
+        Vec::new()
+    };
     Some(SelectionOutcome {
         rect: inner.response.rect,
-        clicked: inner.inner,
+        clicked: inner.inner.clicked,
+        tiles,
     })
 }
 
@@ -694,12 +721,12 @@ pub(crate) fn fits(slot: StackSlot) -> bool {
     slot.room() >= PANEL_HEIGHT
 }
 
-fn draw_body(ui: &mut Ui, view: &SelectionView) -> Option<SelectedUnitClick> {
+fn draw_body(ui: &mut Ui, view: &SelectionView) -> BodyOutcome {
     let (body, _) = ui.allocate_exact_size(vec2(CONTENT_WIDTH, BODY_HEIGHT), Sense::hover());
     let case = view.case();
-    match case {
+    let clicked = match case {
         SelectionCase::Empty => None,
-        SelectionCase::Many => draw_grid(ui, body, &view.units),
+        SelectionCase::Many => return draw_grid(ui, body, &view.units),
         SelectionCase::Unit => view
             .units
             .first()
@@ -708,6 +735,10 @@ fn draw_body(ui: &mut Ui, view: &SelectionView) -> Option<SelectedUnitClick> {
             .units
             .first()
             .and_then(|subject| draw_subject(ui, body, subject, case)),
+    };
+    BodyOutcome {
+        clicked,
+        tiles: Vec::new(),
     }
 }
 
@@ -759,8 +790,9 @@ fn unit_target(ui: &Ui, tile: Rect, index: usize) -> Option<SelectedUnitClick> {
 ///
 /// Centered in the body: with no column of text beside it the grid is the whole of what the panel has
 /// to say, but for that one number.
-fn draw_grid(ui: &Ui, body: Rect, units: &[SelectedUnitView]) -> Option<SelectedUnitClick> {
+fn draw_grid(ui: &Ui, body: Rect, units: &[SelectedUnitView]) -> BodyOutcome {
     let mut clicked = None;
+    let mut tiles = Vec::with_capacity(units.len().min(SelectionView::MAX_UNITS));
     let size = vec2(
         GRID_SLOT * GRID_COLUMNS as f32 + GRID_GAP * (GRID_COLUMNS as f32 - 1.0),
         GRID_ROW * GRID_ROWS as f32 + GRID_ROW_GAP,
@@ -778,6 +810,7 @@ fn draw_grid(ui: &Ui, body: Rect, units: &[SelectedUnitView]) -> Option<Selected
         );
         paint_small_tile(ui, tile, unit, SLOT_CODE_SIZE, GRID_BARS);
         clicked = clicked.or(unit_target(ui, tile, index));
+        tiles.push(tile);
     }
     // Only from the units with kills of their own to read out, and none at all for a selection
     // without any, such as a group of shuttles and observers.
@@ -812,7 +845,7 @@ fn draw_grid(ui: &Ui, body: Rect, units: &[SelectedUnitView]) -> Option<Selected
             Align::RIGHT,
         );
     }
-    clicked
+    BodyOutcome { clicked, tiles }
 }
 
 /// Draws a building, or anything making or carrying something: the subject with what it has left

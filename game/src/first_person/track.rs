@@ -17,7 +17,7 @@ pub const TRACK_FLAG_TRUNCATED: u8 = 0x4;
 pub const UNKNOWN_PLAYER: u8 = 0xff;
 
 const FORMAT_MAJOR: u8 = 1;
-const FORMAT_MINOR: u8 = 0;
+const FORMAT_MINOR: u8 = 1;
 const SECTION_HEADER_LENGTH: u16 = 0x16;
 const ENTRY_HEADER_LENGTH: u16 = 0x1c;
 /// Codec of payloads holding a track's ticks (see `encode_payload`).
@@ -63,6 +63,12 @@ const EVENT_VIEWPORT: u8 = 1;
 const EVENT_BUTTON: u8 = 2;
 const EVENT_FOCUS: u8 = 3;
 const EVENT_DRAG: u8 = 4;
+const EVENT_HOVER: u8 = 5;
+
+/// The kinds a hover event's data names (see `encode_payload`).
+const HOVER_NONE: u8 = 0;
+const HOVER_MINIMAP: u8 = 1;
+const HOVER_SELECTION_SLOT: u8 = 2;
 
 /// Raw stamps divide each frame into this many parts.
 const SUBFRAMES: u8 = 8;
@@ -197,6 +203,32 @@ impl SampleFields {
     };
 }
 
+/// A rect in BW's UI coordinates (see [`Sample::cursor`]), its edges included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct UiRect {
+    pub left: i16,
+    pub top: i16,
+    pub right: i16,
+    pub bottom: i16,
+}
+
+/// A piece of the recording player's console that the cursor can be over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoverKind {
+    /// The minimap's map.
+    Minimap,
+    /// The button of one unit of a selection of several, by the unit's index in the selection.
+    SelectionSlot(u8),
+}
+
+/// The piece of the recording player's console the cursor is over, and where that piece is on
+/// their screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HoverTarget {
+    pub kind: HoverKind,
+    pub rect: UiRect,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EventKind {
     Viewport(Viewport),
@@ -208,6 +240,8 @@ pub enum EventKind {
     Focus(bool),
     /// Box selection began at this render-px point (`Some`) or ended (`None`).
     Drag(Option<(i16, i16)>),
+    /// The cursor came over a piece of the player's console (`Some`) or left it (`None`).
+    Hover(Option<HoverTarget>),
 }
 
 /// One raw event, as recorded.
@@ -283,6 +317,10 @@ pub struct View {
     /// Whether the middle mouse button is held, which pans the camera by dragging and hides the
     /// cursor while it does.
     pub grab_panning: bool,
+    /// The piece of the player's console the latest hover event at or before this time says the
+    /// cursor is over. Only an event's word for it: the cursor between ticks can be outside the
+    /// target's rect.
+    pub hover: Option<HoverTarget>,
 }
 
 impl Track {
@@ -442,6 +480,7 @@ impl Track {
         let mut focused = None;
         let mut drag = None;
         let mut middle = None;
+        let mut hover = None;
         for event in self.events[..end].iter().rev() {
             match event.kind {
                 EventKind::Viewport(v) if viewport.is_none() => viewport = Some(v),
@@ -456,9 +495,15 @@ impl Track {
                     button: MouseButton::Middle,
                     down,
                 } if middle.is_none() => middle = Some(down),
+                EventKind::Hover(h) if hover.is_none() => hover = Some(h),
                 _ => (),
             }
-            if viewport.is_some() && focused.is_some() && drag.is_some() && middle.is_some() {
+            if viewport.is_some()
+                && focused.is_some()
+                && drag.is_some()
+                && middle.is_some()
+                && hover.is_some()
+            {
                 break;
             }
         }
@@ -472,6 +517,7 @@ impl Track {
             focused: focused.unwrap_or(true),
             drag_start: drag.flatten(),
             grab_panning: middle.unwrap_or(false),
+            hover: hover.flatten(),
         })
     }
 
@@ -913,7 +959,12 @@ impl Columns {
 ///     2 Button { u8 button, u8 down }
 ///     3 Focus { u8 focused }
 ///     4 Drag { u8 active, i16 x, i16 y } (x, y are 0 when inactive)
-///     Readers skip unknown types, and data past what they know of a type.
+///     5 Hover { u8 kind, u8 index, i16 left, i16 top, i16 right, i16 bottom } (since 1.1)
+///         The piece of the console the cursor came over, and its rect in UI coordinates with
+///         its edges included. kind 0: none, the cursor left it (index and rect are 0);
+///         1: the minimap's map (index is 0); 2: the button of the unit at index of a selection
+///         of several.
+///     Readers skip unknown types and hover kinds, and data past what they know of a type.
 /// ```
 /// Before the first tick the camera is at (0, 0), the region is Game and the cursor type 0, so
 /// the first tick's codes and changes carry its starting state. A camera or state change holds
@@ -1038,6 +1089,21 @@ fn write_event(out: &mut Vec<u8>, kind: &EventKind) {
             out.push(start.is_some() as u8);
             out.extend_from_slice(&x.to_le_bytes());
             out.extend_from_slice(&y.to_le_bytes());
+        }
+        EventKind::Hover(target) => {
+            out.push(EVENT_HOVER);
+            write_varint(out, 10);
+            let (kind, index) = match target.map(|t| t.kind) {
+                None => (HOVER_NONE, 0),
+                Some(HoverKind::Minimap) => (HOVER_MINIMAP, 0),
+                Some(HoverKind::SelectionSlot(index)) => (HOVER_SELECTION_SLOT, index),
+            };
+            let rect = target.map(|t| t.rect).unwrap_or_default();
+            out.push(kind);
+            out.push(index);
+            for value in [rect.left, rect.top, rect.right, rect.bottom] {
+                out.extend_from_slice(&value.to_le_bytes());
+            }
         }
     }
 }
@@ -1401,6 +1467,23 @@ fn decode_event(reader: &mut Reader<'_>) -> Option<Option<EventKind>> {
             let y = data.read_i16::<LE>().ok()?;
             Some(EventKind::Drag(active.then_some((x, y))))
         }
+        EVENT_HOVER => {
+            let kind = data.read_u8().ok()?;
+            let index = data.read_u8().ok()?;
+            let rect = UiRect {
+                left: data.read_i16::<LE>().ok()?,
+                top: data.read_i16::<LE>().ok()?,
+                right: data.read_i16::<LE>().ok()?,
+                bottom: data.read_i16::<LE>().ok()?,
+            };
+            let over = |kind| Some(EventKind::Hover(Some(HoverTarget { kind, rect })));
+            match kind {
+                HOVER_NONE => Some(EventKind::Hover(None)),
+                HOVER_MINIMAP => over(HoverKind::Minimap),
+                HOVER_SELECTION_SLOT => over(HoverKind::SelectionSlot(index)),
+                _ => None,
+            }
+        }
         _ => None,
     };
     Some(event)
@@ -1421,8 +1504,9 @@ pub struct Section {
 /// u32 data_length (not counting these first 8 bytes)
 /// 0x0     u8 format_major (1)
 ///     Readers skip the whole section when this is newer than they know.
-/// 0x1     u8 format_minor (0)
-///     Only additive changes.
+/// 0x1     u8 format_minor (1)
+///     Only additive changes, which readers of an earlier minor skip over: 1.1 added the Hover
+///     event (see `encode_payload`).
 /// 0x2     u16 header_length
 ///     Bytes from the start of the data to the first track entry (0x16 in 1.0).
 /// 0x4     u8 game_id[16]
@@ -1732,8 +1816,8 @@ mod test {
     }
 
     /// A player's input at 60 Hz over a game at Fastest: eased cursor moves with flicks and
-    /// pauses of up to `max_pause_ms`, edge scrolls, camera jumps, clicks, box drags, zoom changes
-    /// and an alt-tab.
+    /// pauses of up to `max_pause_ms`, edge scrolls, camera jumps, clicks, box drags, zoom changes,
+    /// moves over the console's minimap and selection buttons, and an alt-tab.
     fn synthetic_recorder(
         seconds: u32,
         seed: u64,
@@ -1758,6 +1842,7 @@ mod test {
         let mut scroll: Option<((i32, i32), u32)> = None;
         let mut release: Option<(u32, MouseButton, bool)> = None;
         let mut unfocused_until: Option<u32> = None;
+        let mut hover: Option<HoverTarget> = None;
         let mut now = 0u32;
         let mut tick = 0u32;
         while now < total_ms {
@@ -1855,6 +1940,36 @@ mod test {
             } else {
                 CursorRegion::Game
             };
+            // A minimap at the left of the console and a selection's buttons in its middle.
+            let over = match (region, cursor.0 as i16) {
+                (CursorRegion::Ui, 0..400) => Some(HoverTarget {
+                    kind: HoverKind::Minimap,
+                    rect: UiRect {
+                        left: 0,
+                        top: 860,
+                        right: 399,
+                        bottom: 1079,
+                    },
+                }),
+                (CursorRegion::Ui, x @ 800..1568) => {
+                    let slot = (x - 800) / 64;
+                    let left = 800 + slot * 64;
+                    Some(HoverTarget {
+                        kind: HoverKind::SelectionSlot(slot as u8),
+                        rect: UiRect {
+                            left,
+                            top: 900,
+                            right: left + 63,
+                            bottom: 1079,
+                        },
+                    })
+                }
+                _ => None,
+            };
+            if over != hover {
+                hover = over;
+                recorder.push_event(stamp(EventKind::Hover(hover)));
+            }
             recorder.push_sample(Sample {
                 frame,
                 sub,
@@ -2059,7 +2174,7 @@ mod test {
         // 2 ticks a frame over 2 minutes of 42 ms frames.
         assert!(track.ticks.len() > 5500, "{}", track.ticks.len());
         assert!(track.events.len() > 50);
-        for kind in 0..4 {
+        for kind in 0..7 {
             assert!(track.events.iter().any(|e| {
                 matches!(
                     (kind, e.kind),
@@ -2067,6 +2182,21 @@ mod test {
                         | (1, EventKind::Button { .. })
                         | (2, EventKind::Focus(_))
                         | (3, EventKind::Drag(_))
+                        | (4, EventKind::Hover(None))
+                        | (
+                            5,
+                            EventKind::Hover(Some(HoverTarget {
+                                kind: HoverKind::Minimap,
+                                ..
+                            }))
+                        )
+                        | (
+                            6,
+                            EventKind::Hover(Some(HoverTarget {
+                                kind: HoverKind::SelectionSlot(_),
+                                ..
+                            }))
+                        )
                 )
             }));
         }
@@ -2383,6 +2513,126 @@ mod test {
         assert_eq!(section.tracks[0].flags, 0);
     }
 
+    /// The minimap's map of a 4:3 console.
+    fn minimap_hover() -> HoverTarget {
+        HoverTarget {
+            kind: HoverKind::Minimap,
+            rect: UiRect {
+                left: 6,
+                top: 348,
+                right: 134,
+                bottom: 476,
+            },
+        }
+    }
+
+    /// The button of the unit at `index` of a selection of several, on a 4:3 console.
+    fn slot_hover(index: u8) -> HoverTarget {
+        let left = 168 + (index / 2) as i16 * 36;
+        let top = if index.is_multiple_of(2) { 396 } else { 433 };
+        HoverTarget {
+            kind: HoverKind::SelectionSlot(index),
+            rect: UiRect {
+                left,
+                top,
+                right: left + 31,
+                bottom: top + 32,
+            },
+        }
+    }
+
+    #[test]
+    fn hover_events_round_trip() {
+        let off_screen = HoverTarget {
+            kind: HoverKind::SelectionSlot(u8::MAX),
+            rect: UiRect {
+                left: i16::MIN,
+                top: -1,
+                right: i16::MAX,
+                bottom: 0,
+            },
+        };
+        let track = tick_track(
+            2,
+            4,
+            vec![fields((10, 10), (0, 0)); 4],
+            vec![
+                track_event(3, EventKind::Hover(Some(minimap_hover()))),
+                track_event(5, EventKind::Hover(None)),
+                track_event(5, EventKind::Hover(Some(slot_hover(11)))),
+                track_event(9, EventKind::Hover(Some(off_screen))),
+            ],
+        );
+        let columns = encode_columns(&track, &[]).unwrap();
+        #[rustfmt::skip]
+        let first_two = [
+            // Over the minimap's map at 6,348-134,476.
+            EVENT_HOVER, 10, HOVER_MINIMAP, 0, 6, 0, 0x5c, 0x01, 0x86, 0, 0xdc, 0x01,
+            // Off it.
+            EVENT_HOVER, 10, HOVER_NONE, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        assert_eq!(columns.events[..first_two.len()], first_two);
+        assert_eq!(reencode(&track, &[]), track);
+
+        let mut out = Vec::new();
+        write_section(&mut out, [2; 16], std::slice::from_ref(&track)).unwrap();
+        let section = parse_section(section_data(&out)).unwrap();
+        assert_eq!(section.tracks[0].events, track.events);
+    }
+
+    #[test]
+    fn unknown_hover_kinds_skipped() {
+        let mut events = Vec::new();
+        write_event(&mut events, &EventKind::Focus(false));
+        #[rustfmt::skip]
+        events.extend_from_slice(&[
+            // A kind the reader doesn't know, then a known one with an extra trailing byte.
+            EVENT_HOVER, 10, 7, 3, 1, 0, 2, 0, 3, 0, 4, 0,
+            EVENT_HOVER, 11, HOVER_SELECTION_SLOT, 4, 1, 0, 2, 0, 3, 0, 4, 0, 0xee,
+        ]);
+        write_event(&mut events, &EventKind::Focus(true));
+        let event_ticks = [1, 1, 1, 1];
+        let data = payload(
+            1,
+            &[],
+            0,
+            1,
+            [&[0], &[0], &[], &[], &[], &[], &[], &event_ticks, &events],
+        );
+        let decoded = decode(&data);
+        assert!(!decoded.truncated);
+        let slot = HoverTarget {
+            kind: HoverKind::SelectionSlot(4),
+            rect: UiRect {
+                left: 1,
+                top: 2,
+                right: 3,
+                bottom: 4,
+            },
+        };
+        assert_eq!(
+            decoded.events,
+            [
+                track_event(1, EventKind::Focus(false)),
+                track_event(3, EventKind::Hover(Some(slot))),
+                track_event(4, EventKind::Focus(true)),
+            ],
+        );
+
+        // A hover event too short for its rect is malformed, as any known event cut short is.
+        let short = [EVENT_HOVER, 9, HOVER_MINIMAP, 0, 1, 0, 2, 0, 3, 0, 4];
+        let data = payload(
+            1,
+            &[],
+            0,
+            1,
+            [&[0], &[0], &[], &[], &[], &[], &[], &[1], &short],
+        );
+        let decoded = decode(&data);
+        assert!(decoded.truncated);
+        assert!(decoded.events.is_empty());
+    }
+
     #[test]
     fn a_cursor_column_cut_short_keeps_no_room_for_the_missing_ticks() {
         // One good entry, then one that never ends.
@@ -2670,6 +2920,23 @@ mod test {
     }
 
     #[test]
+    fn every_format_minor_is_read() {
+        let track = synthetic_track(2, 8);
+        let mut out = Vec::new();
+        write_section(&mut out, [1; 16], std::slice::from_ref(&track)).unwrap();
+        let mut data = section_data(&out).to_vec();
+        assert_eq!(data[1], FORMAT_MINOR);
+        let expected = reencode(&track, &DEFAULT_QUANTIZATION);
+        for minor in 0..=FORMAT_MINOR + 1 {
+            data[1] = minor;
+            assert_eq!(
+                parse_section(&data).unwrap().tracks,
+                std::slice::from_ref(&expected)
+            );
+        }
+    }
+
+    #[test]
     fn oversized_payloads_skipped() {
         let zeros = vec![0u8; 8 * 1024 * 1024];
         let bomb = compress(&zeros);
@@ -2912,6 +3179,33 @@ mod test {
         // Events after the last tick still apply.
         assert!(!track.view_at(19.9).unwrap().focused);
         assert!(track.view_at(20.0).unwrap().focused);
+    }
+
+    #[test]
+    fn view_holds_the_latest_hover_target() {
+        let track = tick_track(
+            1,
+            10,
+            vec![fields((0, 0), (0, 0)); 10],
+            vec![
+                track_event(12, EventKind::Hover(Some(minimap_hover()))),
+                track_event(13, EventKind::Focus(true)),
+                track_event(14, EventKind::Hover(Some(slot_hover(3)))),
+                track_event(16, EventKind::Hover(None)),
+            ],
+        );
+        let hover = |time: f64| track.view_at(time).unwrap().hover;
+        assert_eq!(hover(10.0), None);
+        assert_eq!(hover(11.9), None);
+        assert_eq!(hover(12.0), Some(minimap_hover()));
+        // Other events after it leave it.
+        assert_eq!(hover(13.5), Some(minimap_hover()));
+        // A target replaces the one before it.
+        assert_eq!(hover(14.0), Some(slot_hover(3)));
+        assert_eq!(hover(15.9), Some(slot_hover(3)));
+        assert_eq!(hover(16.0), None);
+        // Past the last tick.
+        assert_eq!(hover(30.0), None);
     }
 
     #[test]

@@ -302,6 +302,9 @@ pub struct FrameOutput {
     /// The units of the on-screen count's group the pointer is over the label of, by the same
     /// ids, sorted, for the host to light up.
     pub highlighted_units: Vec<u32>,
+    /// Where on screen the selection panel drew each unit of a selection of several, by the
+    /// unit's place in the selection. Empty while the panel isn't up or draws any other reading.
+    pub selection_tiles: Vec<Rect>,
 }
 
 /// The overlay's per-frame state machine. See the module docs.
@@ -700,6 +703,7 @@ impl Shell {
         }
 
         let mut hit_rects = Vec::new();
+        let mut selection_tiles = Vec::new();
         // The ambient layer is drawn before the modal layer so the scrim covers it. The diagnostic
         // network-stats panel is not gated on the mode: nothing puts it on screen but the chat
         // command that asks for it, and a player triaging lag needs it while they are playing.
@@ -733,6 +737,7 @@ impl Shell {
                     replay: &mut self.replay,
                     intents: &mut self.intents,
                     hit_rects: &mut hit_rects,
+                    selection_tiles: &mut selection_tiles,
                 },
             ),
             _ => PlaybackControlsPlacement::default(),
@@ -837,6 +842,7 @@ impl Shell {
             button_click: widgets::take_activation(ctx) || hotkey_activation,
             health_bars,
             highlighted_units,
+            selection_tiles,
         }
     }
 

@@ -210,6 +210,10 @@ pub(super) struct ObserverFrame<'a> {
     pub(super) replay: &'a mut ReplayCommands,
     pub(super) intents: &'a mut Vec<Intent>,
     pub(super) hit_rects: &'a mut Vec<HitRect>,
+    /// Where the selection panel's grid drew each unit (see [`FrameOutput::selection_tiles`]).
+    ///
+    /// [`FrameOutput::selection_tiles`]: super::FrameOutput::selection_tiles
+    pub(super) selection_tiles: &'a mut Vec<Rect>,
 }
 
 impl ObserverPanels {
@@ -284,6 +288,7 @@ impl ObserverPanels {
             replay,
             intents,
             hit_rects,
+            selection_tiles,
         } = shell;
 
         self.map_control_available = view.map_control.is_some();
@@ -512,7 +517,8 @@ impl ObserverPanels {
         );
         spot.drawn(selection.is_some());
         let selection_drawn = selection.is_some();
-        if let Some(outcome) = &selection {
+        if let Some(outcome) = selection {
+            *selection_tiles = outcome.tiles;
             hit_rects.push(HitRect::new(outcome.rect));
             bottom_surfaces.push(outcome.rect);
             match outcome.clicked {
@@ -2216,5 +2222,53 @@ mod tests {
         );
         let ctrl = click_watched(&mut shell, &ctx, &game, pos, Modifiers::CTRL, &mut time);
         assert!(ctrl.contains(&Intent::PickSelectedKind(index)), "{ctrl:?}");
+    }
+
+    #[test]
+    fn the_grid_reports_where_it_drew_each_unit() {
+        let ctx = fresh_ctx();
+        let mut shell = spectating_shell();
+        let playback = replay();
+        let screen = egui::vec2(1920.0, 1080.0);
+        let mut time = 0.0;
+        let settled = |shell: &mut crate::shell::Shell,
+                       game: &crate::observer::ObserverView,
+                       time: &mut f64| {
+            let mut output = None;
+            for _ in 0..6 {
+                *time += 0.5;
+                output = Some(run_watched_frame_at(
+                    shell, &ctx, &playback, game, screen, *time,
+                ));
+            }
+            output.unwrap().selection_tiles
+        };
+
+        let game = (0..12).fold(empty_game(), |game, _| with_a_selection(game));
+        let tiles = settled(&mut shell, &game, &mut time);
+        assert_eq!(tiles.len(), 12);
+        // Column by column: the second unit under the first, the third beside the first.
+        assert_eq!(tiles[1].left(), tiles[0].left());
+        assert!(tiles[1].top() > tiles[0].bottom());
+        assert_eq!(tiles[2].top(), tiles[0].top());
+        assert!(tiles[2].left() > tiles[0].right());
+        for index in [0, 5, 11] {
+            let intents = click_watched(
+                &mut shell,
+                &ctx,
+                &game,
+                tiles[index].center(),
+                Modifiers::NONE,
+                &mut time,
+            );
+            assert!(
+                intents.contains(&Intent::PickSelectedUnit(index)),
+                "{index}: {intents:?}"
+            );
+        }
+
+        // A unit selected alone is drawn large, not in the grid.
+        let one = with_a_selection(empty_game());
+        assert!(settled(&mut shell, &one, &mut time).is_empty());
     }
 }

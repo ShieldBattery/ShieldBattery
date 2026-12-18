@@ -9,8 +9,10 @@
 //! - Render target pixels: what the overlay draws in.
 //!
 //! The cursor over the game view is shown at the same map position for the viewer, which holds
-//! across resolutions, aspect ratios and zoom levels. Over UI it is placed relative to the edge of
-//! the screen the UI under it is anchored to.
+//! across resolutions, aspect ratios and zoom levels. Over the minimap's map, or over the button of
+//! one unit of a selection of several, it is shown at the same place of the viewer's minimap or of
+//! that unit's tile in their selection panel, where they have one on screen. Over any other UI it
+//! is placed relative to the edge of the screen the UI under it is anchored to.
 
 use std::sync::atomic::Ordering;
 
@@ -19,11 +21,14 @@ use libc::c_void;
 use egui::Color32;
 
 use crate::bw::{self, Bw, players::StormPlayerId};
-use crate::first_person::track::{CursorRegion, TrackOwner, UNKNOWN_PLAYER, View, Viewport};
+use crate::first_person::track::{
+    CursorRegion, HoverKind, HoverTarget, TrackOwner, UNKNOWN_PLAYER, UiRect, View, Viewport,
+};
 use crate::first_person::{self, LiveView, PlaybackFrame};
 use crate::game_thread;
 use crate::rollback::selection::fit_for_status_panel;
 
+use super::console::{MINIMAP_DIALOG, MINIMAP_MAP_CONTROL, SELECTION_SLOT_CONTROLS, STATUS_DIALOG};
 use super::draw_overlay::{FirstPersonView, PerspectiveFrame, RecordedPerspective};
 use super::thiscall::Thiscall;
 use super::{BwCursorType, BwScr, Value, can_stay_in_group};
@@ -175,6 +180,11 @@ impl BwScr {
                 }
                 _ => None,
             };
+            let cursor = (clamp_i16(x), clamp_i16(y));
+            let hover = match region {
+                CursorRegion::Game => None,
+                CursorRegion::Ui => hover_target(cursor, self.console_hover_candidates()),
+            };
             let cursor_type = if drag_start.is_some() {
                 BwCursorType::Drag as u8
             } else {
@@ -182,7 +192,7 @@ impl BwScr {
             };
             first_person::record(LiveView {
                 frame: (*game).frame_count,
-                cursor: (clamp_i16(x), clamp_i16(y)),
+                cursor,
                 screen: (
                     self.screen_x.resolve().min(u16::MAX as u32) as u16,
                     self.screen_y.resolve().min(u16::MAX as u32) as u16,
@@ -195,8 +205,46 @@ impl BwScr {
                     zoom,
                 },
                 drag_start,
+                hover,
             });
         }
+    }
+
+    /// The pieces of the local player's console a track records the cursor being over, as shown
+    /// right now: the minimap's map and the buttons of a selection of several units, leaving out
+    /// the ones hidden by the game or by ShieldBattery. Walks the dialogs lazily, as far as it is
+    /// read.
+    fn console_hover_candidates(&self) -> impl Iterator<Item = HoverTarget> {
+        let minimap_shown = !self.minimap_hidden();
+        let status_shown = !self.console_hidden();
+        bw::iter_dialogs(self.dialogs().first())
+            .filter_map(move |dialog| {
+                let control = dialog.as_control();
+                let panel = match control.string() {
+                    MINIMAP_DIALOG if minimap_shown => HoverPanel::Minimap,
+                    STATUS_DIALOG if status_shown => HoverPanel::Status,
+                    _ => return None,
+                };
+                (!control.is_hidden()).then_some((dialog, panel))
+            })
+            .flat_map(|(dialog, panel)| {
+                dialog.children().filter_map(move |control| {
+                    let kind = console_hover_kind(panel, control.id())?;
+                    if control.is_hidden() {
+                        return None;
+                    }
+                    let rect = control.screen_coords();
+                    Some(HoverTarget {
+                        kind,
+                        rect: UiRect {
+                            left: rect.left,
+                            top: rect.top,
+                            right: rect.right,
+                            bottom: rect.bottom,
+                        },
+                    })
+                })
+            })
     }
 
     /// Whether the replay is on its way to a frame the viewer sought to, whether the seek is
@@ -354,11 +402,26 @@ impl BwScr {
             };
 
             let mut cursor = None;
+            let mut hover = None;
             let mut drag_rect = None;
             let mut player_view = None;
             if frame.show_cursor {
                 let visible = view.focused && !view.grab_panning;
                 cursor = visible.then(|| projection.cursor(&view, &viewport));
+                // A tile of the viewer's selection panel is the same unit's as the player's button
+                // only while the viewer's selection is all of the player's.
+                let same_selection = self
+                    .first_person_mirrored_selection
+                    .lock()
+                    .as_ref()
+                    .is_some_and(|x| x.copied.len() == x.units.len());
+                hover = visible
+                    .then(|| console_hover(&view))
+                    .flatten()
+                    .filter(|(kind, _)| match kind {
+                        HoverKind::Minimap => true,
+                        HoverKind::SelectionSlot(_) => same_selection,
+                    });
                 drag_rect = view.drag_start.map(|start| {
                     let start = (start.0 as f32, start.1 as f32);
                     (
@@ -374,6 +437,7 @@ impl BwScr {
                 cursor_scale: self.cursor_scale_factor.resolve(),
                 legacy_cursor_sizing: self.use_legacy_cursor_sizing.load(Ordering::Relaxed),
                 cursor,
+                hover,
                 cursor_type: view.cursor_type,
                 drag_rect,
                 player_view,
@@ -601,6 +665,62 @@ fn anchor_ui_x(x: f32, from_width: f32, to_width: f32) -> f32 {
     }
 }
 
+/// The console dialogs holding the pieces a track records the cursor being over.
+#[derive(Copy, Clone, Debug)]
+enum HoverPanel {
+    Minimap,
+    Status,
+}
+
+/// Which piece of the console a control of `panel` with id `id` is, if it is one a track records
+/// the cursor being over.
+fn console_hover_kind(panel: HoverPanel, id: i16) -> Option<HoverKind> {
+    match panel {
+        HoverPanel::Minimap => (id == MINIMAP_MAP_CONTROL).then_some(HoverKind::Minimap),
+        HoverPanel::Status => SELECTION_SLOT_CONTROLS
+            .contains(&id)
+            .then(|| HoverKind::SelectionSlot((id - SELECTION_SLOT_CONTROLS.start()) as u8)),
+    }
+}
+
+/// The first of `candidates` whose rect holds `cursor`, its edges included.
+fn hover_target(
+    cursor: (i16, i16),
+    candidates: impl IntoIterator<Item = HoverTarget>,
+) -> Option<HoverTarget> {
+    let (x, y) = cursor;
+    candidates.into_iter().find(|target| {
+        let rect = target.rect;
+        (rect.left..=rect.right).contains(&x) && (rect.top..=rect.bottom).contains(&y)
+    })
+}
+
+/// Where `cursor` is in `rect`, as fractions (0..=1) of its width and height from its top-left
+/// corner. `None` outside the rect, its edges included, and for a rect without width or height,
+/// in which no place can be told from another.
+fn hover_fraction(cursor: (f32, f32), rect: UiRect) -> Option<(f32, f32)> {
+    let (left, top) = (rect.left as f32, rect.top as f32);
+    let width = rect.right as f32 - left;
+    let height = rect.bottom as f32 - top;
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    let fraction = ((cursor.0 - left) / width, (cursor.1 - top) / height);
+    let inside = (0.0..=1.0).contains(&fraction.0) && (0.0..=1.0).contains(&fraction.1);
+    inside.then_some(fraction)
+}
+
+/// The piece of the player's console the cursor of `view` is over, with where in it the cursor is
+/// (see [`hover_fraction`]): only while the cursor is over UI and inside the piece's rect, which
+/// the cursor between two ticks can be outside of while the latest hover event still names it.
+fn console_hover(view: &View) -> Option<(HoverKind, (f32, f32))> {
+    if view.region != CursorRegion::Ui {
+        return None;
+    }
+    let target = view.hover?;
+    Some((target.kind, hover_fraction(view.cursor, target.rect)?))
+}
+
 fn clamp_i16(value: i32) -> i16 {
     value.clamp(i16::MIN as i32, i16::MAX as i32) as i16
 }
@@ -632,6 +752,7 @@ mod test {
             focused: true,
             drag_start: None,
             grab_panning: false,
+            hover: None,
         };
         // Both show 854 map pixels across a 16:9 render target.
         let hd = Viewport {
@@ -651,5 +772,119 @@ mod test {
         // The middle of the UI space is the middle of the 854 x 480 map pixel view.
         assert!((a.0 - 1427.0).abs() < 1.0, "{a:?}");
         assert!((a.1 - 2240.0).abs() < 1.0, "{a:?}");
+    }
+
+    fn rect(left: i16, top: i16, right: i16, bottom: i16) -> UiRect {
+        UiRect {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    #[test]
+    fn console_controls_name_their_pieces() {
+        assert_eq!(
+            console_hover_kind(HoverPanel::Minimap, MINIMAP_MAP_CONTROL),
+            Some(HoverKind::Minimap)
+        );
+        assert_eq!(console_hover_kind(HoverPanel::Minimap, 33), None);
+        assert_eq!(
+            console_hover_kind(HoverPanel::Status, 33),
+            Some(HoverKind::SelectionSlot(0))
+        );
+        assert_eq!(
+            console_hover_kind(HoverPanel::Status, 44),
+            Some(HoverKind::SelectionSlot(11))
+        );
+        for id in [MINIMAP_MAP_CONTROL, 32, 45] {
+            assert_eq!(console_hover_kind(HoverPanel::Status, id), None, "{id}");
+        }
+    }
+
+    #[test]
+    fn the_cursor_is_over_the_first_target_holding_it_edges_included() {
+        let minimap = HoverTarget {
+            kind: HoverKind::Minimap,
+            rect: rect(6, 348, 134, 476),
+        };
+        let slot = HoverTarget {
+            kind: HoverKind::SelectionSlot(1),
+            rect: rect(168, 433, 200, 466),
+        };
+        let targets = [minimap, slot];
+        for corner in [(6, 348), (134, 348), (6, 476), (134, 476), (70, 400)] {
+            assert_eq!(hover_target(corner, targets), Some(minimap), "{corner:?}");
+        }
+        for outside in [(5, 400), (135, 400), (70, 347), (70, 477), (150, 450)] {
+            assert_eq!(hover_target(outside, targets), None, "{outside:?}");
+        }
+        assert_eq!(hover_target((200, 466), targets), Some(slot));
+        assert_eq!(hover_target((70, 400), []), None);
+        // Of two holding the cursor, the first.
+        let over_minimap = HoverTarget {
+            kind: HoverKind::SelectionSlot(0),
+            ..minimap
+        };
+        assert_eq!(
+            hover_target((70, 400), [minimap, over_minimap]),
+            Some(minimap)
+        );
+    }
+
+    #[test]
+    fn hover_fraction_spans_the_rect_edges_included() {
+        let minimap = rect(6, 348, 134, 476);
+        assert_eq!(hover_fraction((6.0, 348.0), minimap), Some((0.0, 0.0)));
+        assert_eq!(hover_fraction((134.0, 476.0), minimap), Some((1.0, 1.0)));
+        assert_eq!(hover_fraction((70.0, 380.0), minimap), Some((0.5, 0.25)));
+        for outside in [(5.9, 400.0), (134.1, 400.0), (70.0, 347.5), (70.0, 476.5)] {
+            assert_eq!(hover_fraction(outside, minimap), None, "{outside:?}");
+        }
+        // Nothing to tell places apart by, whether the cursor is on it or not.
+        for degenerate in [
+            rect(10, 10, 10, 20),
+            rect(10, 10, 20, 10),
+            rect(10, 10, 9, 20),
+        ] {
+            assert_eq!(hover_fraction((10.0, 10.0), degenerate), None);
+        }
+    }
+
+    #[test]
+    fn a_hover_counts_while_the_cursor_is_over_ui_inside_it() {
+        let target = HoverTarget {
+            kind: HoverKind::SelectionSlot(5),
+            rect: rect(240, 433, 272, 466),
+        };
+        let view = View {
+            cursor: (256.0, 449.5),
+            screen: (0.0, 0.0),
+            region: CursorRegion::Ui,
+            cursor_type: 0,
+            viewport: None,
+            focused: true,
+            drag_start: None,
+            grab_panning: false,
+            hover: Some(target),
+        };
+        assert_eq!(console_hover(&view), Some((target.kind, (0.5, 0.5))));
+        let game = View {
+            region: CursorRegion::Game,
+            ..view
+        };
+        assert_eq!(console_hover(&game), None);
+        // Interpolated out of the rect before the event saying it left.
+        let left = View {
+            cursor: (280.0, 449.5),
+            ..view
+        };
+        assert_eq!(console_hover(&left), None);
+        let none = View {
+            hover: None,
+            ..view
+        };
+        assert_eq!(console_hover(&none), None);
     }
 }

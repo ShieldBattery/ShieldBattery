@@ -1,3 +1,4 @@
+use std::ops::RangeInclusive;
 use std::sync::atomic::Ordering;
 
 use bw_dat::dialog::Dialog;
@@ -16,6 +17,18 @@ pub const CONSOLE_DIALOGS: &[&str] = &["StatPort", "Minimap", "Stat_F10", "StatB
 /// The minimap's dialog, which has a visibility of its own: observers routinely keep the minimap
 /// while the rest of the console is hidden, which is what SC:R's own observer view renders.
 pub const MINIMAP_DIALOG: &str = "Minimap";
+
+/// The id of the control in the minimap's dialog that the map itself is drawn in. The game makes
+/// it the shape of the map.
+pub const MINIMAP_MAP_CONTROL: i16 = 1;
+
+/// The status panel in the console's middle, which shows the selection.
+pub const STATUS_DIALOG: &str = "StatData";
+
+/// The ids of the status panel's controls that are the buttons of a selection of several units,
+/// one per unit in the order of the selection, laid out column by column. Hidden while the panel
+/// shows anything else.
+pub const SELECTION_SLOT_CONTROLS: RangeInclusive<i16> = 33..=44;
 
 /// The command-button panel, which in a replay carries SC:R's own playback controls.
 ///

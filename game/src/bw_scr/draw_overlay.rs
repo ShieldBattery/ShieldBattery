@@ -584,9 +584,6 @@ pub const OVERLAY_DRAW_LAYER: u16 = 0x6100;
 /// negative.
 pub const SOFTWARE_CURSOR_DRAW_LAYER: u16 = OVERLAY_DRAW_LAYER + 0x100;
 
-/// The id of the control in BW's minimap dialog that the map itself is drawn in.
-const MINIMAP_MAP_CONTROL: i16 = 1;
-
 impl OverlayState {
     pub fn new() -> OverlayState {
         let ctx = egui::Context::default();
@@ -1020,7 +1017,13 @@ impl OverlayState {
                     });
                 }
                 if let Some((view, render_size)) = perspectives.and_then(|x| x.view.as_ref()) {
-                    self.add_first_person_view(view, *render_size, &ctx);
+                    self.add_first_person_view(
+                        view,
+                        *render_size,
+                        bw.map_size,
+                        &frame_output.selection_tiles,
+                        &ctx,
+                    );
                 }
                 if self.show_debug_ui {
                     self.add_debug_ui(bw, &ctx);
@@ -1204,7 +1207,7 @@ impl OverlayState {
         }
         // The map is drawn in a control of its own, inset from the dialog's edges: with the console
         // art hidden, the dialog's margin around it is see-through, so the square is the control's.
-        if let Some(map) = dialog.child_by_id(MINIMAP_MAP_CONTROL) {
+        if let Some(map) = dialog.child_by_id(console::MINIMAP_MAP_CONTROL) {
             let area = map.screen_coords();
             let min = self.bw_dialog_point_to_egui(area.left, area.top);
             let max = self.bw_dialog_point_to_egui(area.right, area.bottom);

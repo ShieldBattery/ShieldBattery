@@ -2,12 +2,13 @@
 //! followed. Their selection and click feedback are shown by the game itself, and the controls for
 //! choosing a perspective are the shell's.
 
-use egui::{Color32, Id, LayerId, Order, Rect, Stroke, TextureHandle, pos2, vec2};
+use egui::{Color32, Id, LayerId, Order, Painter, Pos2, Rect, Stroke, TextureHandle, pos2, vec2};
 use overlay_ui::observer::{PerspectiveChoice, PerspectiveView};
 
 use crate::first_person;
+use crate::first_person::track::HoverKind;
 
-use super::{BwVars, OverlayState};
+use super::{BwVars, MinimapMap, OverlayState};
 
 /// A followed player's perspective for one drawn frame, in render target pixels.
 #[derive(Clone)]
@@ -23,6 +24,10 @@ pub struct FirstPersonView {
     /// The player's cursor, or `None` while it isn't on their game window (alt-tabbed, or outside
     /// the time their recording covers).
     pub cursor: Option<(f32, f32)>,
+    /// While the cursor is shown over a piece of the player's console that the viewer has one of
+    /// as well, which piece, and where in it the cursor is as fractions (0..=1) of its width and
+    /// height from its top-left corner.
+    pub hover: Option<(HoverKind, (f32, f32))>,
     pub cursor_type: u8,
     /// Corners of the selection box the player is dragging.
     pub drag_rect: Option<((f32, f32), (f32, f32))>,
@@ -72,10 +77,17 @@ impl PerspectiveFrame {
 impl OverlayState {
     /// Draws the followed player's perspective, `render_size` being the render target size the
     /// view's coordinates are in.
+    ///
+    /// A cursor over the player's minimap or over a unit of their selection is drawn at the same
+    /// place of the viewer's minimap, for a map `map_size` map pixels across, or of the unit's tile
+    /// among `selection_tiles` (the selection panel's grid, by unit), wherever the viewer has that
+    /// on screen.
     pub(super) fn add_first_person_view(
         &mut self,
         view: &FirstPersonView,
         render_size: (u32, u32),
+        map_size: (u32, u32),
+        selection_tiles: &[Rect],
         ctx: &egui::Context,
     ) {
         if render_size.0 == 0 {
@@ -109,30 +121,56 @@ impl OverlayState {
             );
         }
 
-        if let Some(cursor) = view.cursor {
-            let texture = self
-                .first_person_cursors
-                .get_or_insert_with(|| load_cursor_atlas(ctx))
-                .id();
-            let elapsed = self.start_time.elapsed().as_secs_f64();
-            let sprite = CursorSprite::for_cursor_type(view.cursor_type, elapsed);
-            // Each sprite is drawn at the size of the game's own cursor of its kind, so the
-            // player's cursor is as big as the viewer's and follows the window size and the
-            // viewer's cursor size setting the same way.
-            let art_scale = sprite.art_scale(view.cursor_scale, view.legacy_cursor_sizing);
-            let window_height = self.window_size.1.max(1) as f32;
-            let points_per_pixel = self.screen_size.1 as f32 / window_height;
-            let sprite_scale = art_scale / CURSOR_ATLAS_ART_SCALE * points_per_pixel;
-            let size = CURSOR_CELL * sprite_scale;
-            let top_left = to_egui(cursor) - sprite.hotspot() * sprite_scale;
-            let rect = Rect::from_min_size(top_left, vec2(size, size));
-            for layer in CursorLayer::ALL {
-                let tint = match layer {
-                    CursorLayer::Body => view.color,
-                    CursorLayer::Under | CursorLayer::Over => Color32::WHITE,
-                };
-                painter.image(texture, rect, sprite.uv(layer), tint);
+        let Some(cursor) = view.cursor else {
+            return;
+        };
+        let minimap = self
+            .minimap_place
+            .and_then(|place| MinimapMap::shown_at(place, map_size.0, map_size.1));
+        match console_point(view.hover, minimap.as_ref(), selection_tiles) {
+            Some(point) => {
+                // Above the viewer's panels, which are Foreground areas, as the cursor points
+                // into one of them.
+                let painter = ctx.layer_painter(LayerId::new(
+                    Order::Tooltip,
+                    Id::new("first_person_console_cursor"),
+                ));
+                self.paint_first_person_cursor(&painter, view, point, ctx);
             }
+            None => self.paint_first_person_cursor(&painter, view, to_egui(cursor), ctx),
+        }
+    }
+
+    /// Paints the followed player's cursor with its hotspot at `point`, in overlay points.
+    fn paint_first_person_cursor(
+        &mut self,
+        painter: &Painter,
+        view: &FirstPersonView,
+        point: Pos2,
+        ctx: &egui::Context,
+    ) {
+        let texture = self
+            .first_person_cursors
+            .get_or_insert_with(|| load_cursor_atlas(ctx))
+            .id();
+        let elapsed = self.start_time.elapsed().as_secs_f64();
+        let sprite = CursorSprite::for_cursor_type(view.cursor_type, elapsed);
+        // Each sprite is drawn at the size of the game's own cursor of its kind, so the player's
+        // cursor is as big as the viewer's and follows the window size and the viewer's cursor
+        // size setting the same way.
+        let art_scale = sprite.art_scale(view.cursor_scale, view.legacy_cursor_sizing);
+        let window_height = self.window_size.1.max(1) as f32;
+        let points_per_pixel = self.screen_size.1 as f32 / window_height;
+        let sprite_scale = art_scale / CURSOR_ATLAS_ART_SCALE * points_per_pixel;
+        let size = CURSOR_CELL * sprite_scale;
+        let top_left = point - sprite.hotspot() * sprite_scale;
+        let rect = Rect::from_min_size(top_left, vec2(size, size));
+        for layer in CursorLayer::ALL {
+            let tint = match layer {
+                CursorLayer::Body => view.color,
+                CursorLayer::Under | CursorLayer::Over => Color32::WHITE,
+            };
+            painter.image(texture, rect, sprite.uv(layer), tint);
         }
     }
 
@@ -167,6 +205,22 @@ impl OverlayState {
             sharing: unsafe { super::team_vision_mask(bw, player_id) },
         }
     }
+}
+
+/// Where on the viewer's screen, in overlay points, a cursor `hover`ing over a piece of the
+/// player's console goes: the same place of the viewer's `minimap`, or of the unit's tile among
+/// `selection_tiles`. `None` when the viewer has no such piece on screen.
+fn console_point(
+    hover: Option<(HoverKind, (f32, f32))>,
+    minimap: Option<&MinimapMap>,
+    selection_tiles: &[Rect],
+) -> Option<Pos2> {
+    let (kind, (x, y)) = hover?;
+    let rect = match kind {
+        HoverKind::Minimap => minimap?.area,
+        HoverKind::SelectionSlot(index) => *selection_tiles.get(index as usize)?,
+    };
+    Some(rect.min + vec2(x * rect.width(), y * rect.height()))
 }
 
 /// What the shown perspective asks of a replay's vision.
@@ -338,5 +392,49 @@ mod test {
         assert_eq!(scroll_up.art_scale(1.0, true), 64.0 / 142.0);
         assert_eq!(scroll_up_right.art_scale(1.0, true), 64.0 / 104.0);
         assert_eq!(arrow.art_scale(1.0, false), 1.0);
+    }
+
+    #[test]
+    fn a_console_cursor_goes_to_the_same_place_of_the_viewers_piece() {
+        let minimap = MinimapMap {
+            area: Rect::from_min_max(pos2(10.0, 700.0), pos2(210.0, 800.0)),
+            map_width: 4096,
+            map_height: 2048,
+        };
+        let tiles: Vec<Rect> = (0..3)
+            .map(|i| Rect::from_min_size(pos2(1000.0 + i as f32 * 55.0, 900.0), vec2(47.0, 47.0)))
+            .collect();
+        let over = |kind, fraction| Some((kind, fraction));
+
+        assert_eq!(
+            console_point(
+                over(HoverKind::Minimap, (0.5, 0.25)),
+                Some(&minimap),
+                &tiles
+            ),
+            Some(pos2(110.0, 725.0))
+        );
+        assert_eq!(
+            console_point(over(HoverKind::Minimap, (1.0, 1.0)), Some(&minimap), &[]),
+            Some(pos2(210.0, 800.0))
+        );
+        assert_eq!(
+            console_point(over(HoverKind::SelectionSlot(2), (0.0, 1.0)), None, &tiles),
+            Some(pos2(1110.0, 947.0))
+        );
+        // Nothing of the viewer's to put it on.
+        assert_eq!(
+            console_point(over(HoverKind::Minimap, (0.5, 0.5)), None, &tiles),
+            None
+        );
+        assert_eq!(
+            console_point(
+                over(HoverKind::SelectionSlot(3), (0.5, 0.5)),
+                Some(&minimap),
+                &tiles
+            ),
+            None
+        );
+        assert_eq!(console_point(None, Some(&minimap), &tiles), None);
     }
 }
