@@ -19,11 +19,13 @@
 //!
 //! What no unit holds at all is lost without being counted: shots in flight, cooldowns, timers of
 //! spells, training and research queues, and orders queued beyond the one a unit is saved with.
-//! Larvae are left out too, uncounted, and so is a worker inside a gas building, which the game
-//! keeps off the map until it comes out.
+//! A worker inside a gas building is left out, uncounted, since the game keeps it off the map until
+//! it comes out.
 //!
-//! TODO(sandbox-scenarios): A Zerg building made again has no creep under it. A Hatchery without
-//! creep spreads none and spawns no Larvae, so a Zerg base made again can't make units.
+//! Creep isn't saved either. A Zerg building made again lays the creep a just-completed one lays,
+//! and a Hatchery, Lair, Hive or colony spreads it from there as the game runs, so a base made
+//! again starts with less creep than it was saved with and grows it back. Larvae are left out,
+//! uncounted: a Hatchery made again spawns its own, the first at its first step.
 
 use std::collections::HashMap;
 

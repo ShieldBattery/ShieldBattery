@@ -3472,6 +3472,20 @@ impl BwScr {
         }
     }
 
+    /// The map's per-tile flags, for writing. The game's own code writes them too, so the slice
+    /// must be dropped before any game function is called.
+    #[expect(clippy::mut_from_ref)]
+    unsafe fn map_tile_flags_mut(&self, game: bw_dat::Game) -> Option<&mut [u32]> {
+        unsafe {
+            let flags = self.map_tile_flags.as_ref()?.resolve();
+            if flags.is_null() {
+                return None;
+            }
+            let count = usize::from(game.map_width_tiles()) * usize::from(game.map_height_tiles());
+            Some(std::slice::from_raw_parts_mut(flags, count))
+        }
+    }
+
     /// Zeroes the map tile buffer, which `init_terrain` allocates without clearing, before the
     /// map's chk is read into it.
     ///

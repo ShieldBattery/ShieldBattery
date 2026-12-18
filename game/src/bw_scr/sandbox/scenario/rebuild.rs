@@ -81,7 +81,7 @@ pub unsafe fn rebuild(
                 true => on_tile_grid(unit_type, (unit.x, unit.y)),
                 false => (unit.x, unit.y),
             };
-            let Some(created) = creation.create(unit_type, x, y, player) else {
+            let Some(created) = creation.create(bw, unit_type, x, y, player) else {
                 not_made.push(unit.index);
                 continue;
             };

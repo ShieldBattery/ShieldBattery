@@ -493,7 +493,7 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 let mut first: Option<*const bw::Unit> = None;
                 let rng = SyncedRngEnabled::new(&bw.enable_rng);
                 for &(x, y) in &positions {
-                    let unit = creation.create(unit_id, x, y, player);
+                    let unit = creation.create(bw, unit_id, x, y, player);
                     first.get_or_insert(unit.map_or(null(), |unit| *unit));
                     if let Some(unit) = unit {
                         created += 1;
@@ -980,13 +980,121 @@ pub(super) struct SandboxEngine {
 }
 
 /// The three functions the game makes a unit with: `create_unit` makes it, and the finishing
-/// functions complete it the way the game completes every unit it creates.
+/// functions complete it the way the game completes every unit it creates. Zerg buildings also get
+/// their creep from the two creep functions, when both were found.
 struct UnitCreation {
     create_unit: CreateUnit,
     /// `finish_unit_pre(this = unit)`.
     finish_unit_pre: Thiscall<unsafe extern "C" fn(*mut bw::Unit)>,
     /// `finish_unit_post(this = unit)`.
     finish_unit_post: Thiscall<unsafe extern "C" fn(*mut bw::Unit)>,
+    creep: Option<CreepPlacement>,
+}
+
+/// The game's functions that lay a Zerg building's creep.
+struct CreepPlacement {
+    place_creep_rect: PlaceCreepRect,
+    /// `stop_creep_disappearing_at_building(unit)`.
+    stop_receding: unsafe extern "C" fn(*mut bw::Unit),
+}
+
+/// `place_creep_rect(x_tile, y_tile, width_tiles, height_tiles, skip_corners)`: creep on each
+/// tile of the rectangle that is on the map, can take creep and no building occupies.
+type PlaceCreepRect = unsafe extern "C" fn(i32, i32, i32, i32, u32);
+
+/// The Zerg buildings that spread creep around them once complete: Hatchery, Lair, Hive, Creep
+/// Colony, Spore Colony and Sunken Colony.
+const CREEP_SPREADING: [UnitId; 6] = [
+    bw_dat::unit::HATCHERY,
+    bw_dat::unit::LAIR,
+    bw_dat::unit::HIVE,
+    bw_dat::unit::CREEP_COLONY,
+    bw_dat::unit::SPORE_COLONY,
+    bw_dat::unit::SUNKEN_COLONY,
+];
+
+/// The tile flag of a tile a landed building stands on.
+const OCCUPIED_TILE: u32 = 0x0800_0000;
+
+/// The tiles under a building of `unit_id` standing at `(x, y)`, as `(left, top, width, height)`.
+fn footprint_tiles(unit_id: UnitId, (x, y): (i32, i32)) -> (i32, i32, i32, i32) {
+    let placement = unit_id.placement();
+    let (width, height) = (i32::from(placement.width), i32::from(placement.height));
+    (
+        (x - width / 2) / 32,
+        (y - height / 2) / 32,
+        width / 32,
+        height / 32,
+    )
+}
+
+/// Sets or clears the occupied flag of the on-map tiles of `(left, top, width, height)` that
+/// don't have it so already, and returns the indexes of the tiles it changed.
+unsafe fn set_occupied(
+    bw: &BwScr,
+    (left, top, width, height): (i32, i32, i32, i32),
+    on: bool,
+) -> Vec<usize> {
+    unsafe {
+        let game = bw_dat::Game::from_ptr(bw.game());
+        let map_width = i32::from(game.map_width_tiles());
+        let map_height = i32::from(game.map_height_tiles());
+        let mut changed = Vec::new();
+        for y in top.max(0)..(top + height).min(map_height) {
+            for x in left.max(0)..(left + width).min(map_width) {
+                changed.push((y * map_width + x) as usize);
+            }
+        }
+        let Some(flags) = bw.map_tile_flags_mut(game) else {
+            return Vec::new();
+        };
+        changed.retain(|&i| (flags[i] & OCCUPIED_TILE != 0) != on);
+        set_occupied_at_flags(flags, &changed, on);
+        changed
+    }
+}
+
+/// Sets or clears the occupied flag of the tiles at `indexes`.
+unsafe fn set_occupied_at(bw: &BwScr, indexes: &[usize], on: bool) {
+    unsafe {
+        let game = bw_dat::Game::from_ptr(bw.game());
+        if let Some(flags) = bw.map_tile_flags_mut(game) {
+            set_occupied_at_flags(flags, indexes, on);
+        }
+    }
+}
+
+fn set_occupied_at_flags(flags: &mut [u32], indexes: &[usize], on: bool) {
+    for &i in indexes {
+        match on {
+            true => flags[i] |= OCCUPIED_TILE,
+            false => flags[i] &= !OCCUPIED_TILE,
+        }
+    }
+}
+
+/// The units.dat flag of the types whose creep at completion reaches past their footprint: the
+/// Hatchery, Lair and Hive.
+const WIDE_COMPLETION_CREEP: u32 = 0x8000_0000;
+
+/// The tiles a completed building of `unit_id` standing at `(x, y)` lays creep on, as
+/// `(left, top, width, height, skip_corners)`, or `None` for a type that lays none: what the game
+/// gives a unit its Create Unit trigger makes. A building that spreads creep gets the creep it
+/// lays when it completes: the Hatchery family its footprint widened by two tiles on each side and
+/// one above and below, without the corners, the colonies their footprint. Any other building that
+/// needs creep to stand gets its footprint.
+fn creep_rect(unit_id: UnitId, (x, y): (i32, i32)) -> Option<(i32, i32, i32, i32, u32)> {
+    let spreads = CREEP_SPREADING.contains(&unit_id);
+    if !spreads && !unit_id.require_creep() {
+        return None;
+    }
+    let (left, top, width, height) = footprint_tiles(unit_id, (x, y));
+    Some(
+        match spreads && unit_id.flags() & WIDE_COMPLETION_CREEP != 0 {
+            true => (left - 2, top - 1, width + 4, height + 2, 1),
+            false => (left, top, width, height, 0),
+        },
+    )
 }
 
 /// `create_unit(unit_id, x, y, player, skin)`, which returns null when it could make no unit. Its
@@ -1006,14 +1114,37 @@ fn skin_selector(player: u8) -> u16 {
 }
 
 impl UnitCreation {
-    /// Makes and completes one unit, or returns `None` when the game made none.
-    unsafe fn create(&self, unit_id: UnitId, x: i32, y: i32, player: u8) -> Option<Unit> {
+    /// Makes and completes one unit, or returns `None` when the game made none. A Zerg building
+    /// gets the creep the game's Create Unit trigger gives one, laid before it is finished, and
+    /// kept from receding once it is.
+    unsafe fn create(
+        &self,
+        bw: &BwScr,
+        unit_id: UnitId,
+        x: i32,
+        y: i32,
+        player: u8,
+    ) -> Option<Unit> {
         unsafe {
             let skin = skin_selector(player);
             let unit = (self.create_unit)(u32::from(unit_id.0), x, y, u32::from(player), &skin);
             let unit = Unit::from_ptr(unit)?;
+            let position = (i32::from(unit.position().x), i32::from(unit.position().y));
+            let creep = self.creep.as_ref().zip(creep_rect(unit_id, position));
+            if let Some((creep, (left, top, width, height, skip_corners))) = creep {
+                // The creep goes under the building too, but the game lays none on a tile a
+                // building occupies, as the building just made already does. So the footprint is
+                // taken as free while it is laid, the way the game's own completion of a Zerg
+                // building lays it.
+                let freed = set_occupied(bw, footprint_tiles(unit_id, position), false);
+                (creep.place_creep_rect)(left, top, width, height, skip_corners);
+                set_occupied_at(bw, &freed, true);
+            }
             self.finish_unit_pre.call1(*unit);
             self.finish_unit_post.call1(*unit);
+            if let Some((creep, _)) = creep {
+                (creep.stop_receding)(*unit);
+            }
             Some(unit)
         }
     }
@@ -1025,6 +1156,25 @@ impl SandboxEngine {
         ctx: &'static scarf::OperandContext<'static>,
     ) -> SandboxEngine {
         let cheat_flags = analysis.cheat_flags().map(|op| Value::new(ctx, op));
+        let creep = (|| {
+            let place_creep_rect = analysis.place_creep_rect()?;
+            let stop_receding = analysis.stop_creep_disappearing_at_building()?;
+            Some(CreepPlacement {
+                place_creep_rect: unsafe {
+                    mem::transmute::<usize, PlaceCreepRect>(place_creep_rect.0 as usize)
+                },
+                stop_receding: unsafe {
+                    mem::transmute::<usize, unsafe extern "C" fn(*mut bw::Unit)>(
+                        stop_receding.0 as usize,
+                    )
+                },
+            })
+        })();
+        if creep.is_none() {
+            warn!(
+                "Could not find the creep functions; Zerg buildings the sandbox makes get no creep"
+            );
+        }
         let unit_creation = (|| {
             let create_unit = analysis.create_unit()?;
             let finish_unit_pre = analysis.finish_unit_pre()?;
@@ -1033,6 +1183,7 @@ impl SandboxEngine {
                 create_unit: unsafe { mem::transmute::<usize, CreateUnit>(create_unit.0 as usize) },
                 finish_unit_pre: Thiscall::foreign(finish_unit_pre.0 as usize),
                 finish_unit_post: Thiscall::foreign(finish_unit_post.0 as usize),
+                creep,
             })
         })();
         let kill_unit = analysis

@@ -1345,6 +1345,20 @@ impl<'e> Analysis<'e> {
         self.0.kill_unit()
     }
 
+    /// `place_creep_rect(x_tile, y_tile, width_tiles, height_tiles, skip_corners)`; cdecl on
+    /// 32-bit. Places creep on each tile of the rectangle that is on the map, can take creep and
+    /// isn't occupied by a building, leaving the four corner tiles out when `skip_corners` is
+    /// nonzero.
+    pub fn place_creep_rect(&mut self) -> Option<VirtualAddress> {
+        self.0.place_creep_rect()
+    }
+
+    /// `stop_creep_disappearing_at_building(unit)`; cdecl on 32-bit. Stops the receding of the
+    /// creep in the unit's creep area, for its type and completed state.
+    pub fn stop_creep_disappearing_at_building(&mut self) -> Option<VirtualAddress> {
+        self.0.stop_creep_disappearing_at_building()
+    }
+
     /// The `u32` of cheat flags the game checks its cheats against.
     pub fn cheat_flags(&mut self) -> Option<Operand<'e>> {
         self.0.cheat_flags()
