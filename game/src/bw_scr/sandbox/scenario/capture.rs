@@ -97,7 +97,12 @@ fn saved_as(unit: Unit, built: bool) -> Saved {
     if unit.is_hallucination() {
         return Saved::Left(Some(SimplifiedState::Hallucination));
     }
-    if is_egg(id) && unit.first_queued_unit().is_none() {
+    // An egg is saved with what it hatches into, which has to be one the format takes.
+    if is_egg(id)
+        && unit
+            .first_queued_unit()
+            .is_none_or(|x| !morphs_into(id, x.0))
+    {
         return Saved::Left(None);
     }
     if !unit.is_completed() && !is_egg(id) && !unit.is_morphing_building() {
@@ -179,6 +184,58 @@ fn is_egg(id: UnitId) -> bool {
     id == unit_id::EGG || id == unit_id::COCOON || id == unit_id::LURKER_EGG
 }
 
+// What the app's scenario format lets each unit type's state hold, by units.dat id, as its
+// validator lists it. A state the format doesn't let a unit hold would make the whole scenario
+// one the app refuses to save, so such a state is left out of what is captured.
+
+/// The units that carry others: Dropship, Overlord, Shuttle and Bunker.
+const TRANSPORTS: [u16; 4] = [11, 42, 69, 125];
+const BUNKER: u16 = 125;
+/// The units a Bunker takes: Terran infantry, heroes included.
+const BUNKER_PASSENGERS: [u16; 10] = [0, 1, 7, 10, 16, 20, 32, 34, 99, 100];
+/// The Terran addons.
+const ADDONS: [u16; 6] = [107, 108, 115, 117, 118, 120];
+/// Carriers and Reavers, heroes included, with the most their hangar holds.
+const HANGARS: [(u16, u8); 4] = [(72, 8), (82, 8), (83, 10), (81, 10)];
+/// The buildings that lift off.
+const LIFTING: [u16; 7] = [106, 111, 113, 114, 116, 122, 130];
+const WORKERS: [u16; 3] = [7, 41, 64];
+/// The Hatchery, Lair and Hive.
+const HATCHERIES: [u16; 3] = [131, 132, 133];
+/// The units that stim: Marine, Firebat and their heroes.
+const STIMMERS: [u16; 4] = [0, 10, 20, 32];
+/// What each unit that morphs or hatches can become.
+const MORPHS: [(u16, &[u16]); 7] = [
+    // Egg: Zergling, Hydralisk, Ultralisk, Drone, Overlord, Mutalisk, Queen, Defiler, Scourge.
+    (36, &[37, 38, 39, 41, 42, 43, 45, 46, 47]),
+    // Cocoon: Guardian, Devourer. Lurker Egg: Lurker.
+    (59, &[44, 62]),
+    (97, &[103]),
+    // Hatchery: Lair. Lair: Hive. Creep Colony: Sunken and Spore Colony. Spire: Greater Spire.
+    (131, &[132]),
+    (132, &[133]),
+    (143, &[146, 144]),
+    (141, &[137]),
+];
+
+/// Whether the format lets a unit of type `id` become `into`.
+fn morphs_into(id: UnitId, into: u16) -> bool {
+    MORPHS
+        .iter()
+        .any(|&(from, to)| from == id.0 && to.contains(&into))
+}
+
+/// Whether the format lets `transport` hold `loaded` as it does: a transport of the same owner,
+/// a Bunker only holding infantry, and no transport or addon loaded.
+fn can_hold(transport: Unit, loaded: Unit) -> bool {
+    let (holder, held) = (transport.id().0, loaded.id().0);
+    TRANSPORTS.contains(&holder)
+        && transport.player() == loaded.player()
+        && (holder != BUNKER || BUNKER_PASSENGERS.contains(&held))
+        && !TRANSPORTS.contains(&held)
+        && !ADDONS.contains(&held)
+}
+
 /// What `unit` is building, training or researching that isn't finished (see [`UnitState`]):
 /// `(frames_left, into, training, research)`.
 unsafe fn unfinished(unit: Unit) -> (Option<u16>, Option<u16>, Option<Training>, Option<Research>) {
@@ -253,6 +310,7 @@ unsafe fn unit_state(
     let id = unit.id();
     unsafe {
         let (frames_left, into, training, research) = unfinished(unit);
+        let into = into.filter(|&x| morphs_into(id, x));
         let raw = *unit;
         let players_in = |mask: u8| -> Vec<u8> {
             (0..8u8)
@@ -264,27 +322,39 @@ unsafe fn unit_state(
             burrowed: unit.is_burrowed() && id != unit_id::SPIDER_MINE,
             loaded_in: loaded_in.and_then(|x| index_of_address(*x as usize)),
             attached_to: attached_to.and_then(index_of_address),
-            hangar: Some(unit.fighter_amount())
-                .filter(|&x| x > 0)
-                .map(|x| x.min(u32::from(u8::MAX)) as u8),
+            hangar: HANGARS
+                .iter()
+                .find(|x| x.0 == id.0)
+                .and_then(|&(_, capacity)| {
+                    Some(unit.fighter_amount())
+                        .filter(|&x| x > 0)
+                        .map(|x| x.min(u32::from(capacity)) as u8)
+                }),
             spider_mines: (id == unit_id::VULTURE || id == unit_id::JIM_RAYNOR_VULTURE)
-                .then(|| (**unit).unit_specific.vulture.mines),
-            has_nuke: unit.has_nuke(),
+                .then(|| (**unit).unit_specific.vulture.mines.min(3)),
+            has_nuke: id == unit_id::NUCLEAR_SILO && unit.has_nuke(),
             carrying: match () {
+                _ if !WORKERS.contains(&id.0) => None,
                 _ if unit.is_carrying_minerals() => Some(Carried::Minerals),
                 _ if unit.is_carrying_gas() => Some(Carried::Gas),
                 _ => None,
             },
-            lifted: id.is_building()
+            lifted: LIFTING.contains(&id.0)
                 && id.flags() & FLYING_BUILDING != 0
                 && !unit.is_landed_building(),
-            larvae: larvae.get(&(*unit as usize)).copied(),
+            // A Larva follows the unit that made it, which needn't be one of these: an Infested
+            // Command Center's Larvae.
+            larvae: larvae
+                .get(&(*unit as usize))
+                .copied()
+                .filter(|_| HATCHERIES.contains(&id.0))
+                .map(|x| x.min(3)),
             frames_left,
             into,
             builder: builder.and_then(index_of_address),
             training,
             research,
-            stim: Some((*raw).stim_timer).filter(|&x| x > 0),
+            stim: Some((*raw).stim_timer).filter(|&x| x > 0 && STIMMERS.contains(&id.0)),
             cloaked: CLOAKERS.contains(&id.0)
                 && unit.secondary_order().0 == CLOAK_ORDER
                 && (*raw).flags & CLOAKED != 0,
@@ -366,26 +436,34 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
                 continue;
             };
             let position = unit.position();
-            match saved_as(unit, builders.contains_key(&(*unit as usize))) {
-                Saved::Left(state) => count(state),
-                Saved::As {
-                    unit_type,
-                    simplified,
-                } => {
-                    count(simplified);
-                    if has_unsaved_effect(unit) {
-                        count(Some(SimplifiedState::SpellEffect));
+            let mut entry =
+                |unit: Unit, owner: u8, built: bool, loaded_in: Option<Unit>| match saved_as(
+                    unit, built,
+                ) {
+                    Saved::Left(state) => {
+                        count(state);
+                        false
                     }
-                    entries.push(Entry {
-                        unit,
+                    Saved::As {
                         unit_type,
-                        owner,
-                        position: (position.x, position.y),
-                        keeps_order: unit_type == id,
-                        loaded_in: None,
-                    });
-                }
-            }
+                        simplified,
+                    } => {
+                        count(simplified);
+                        if has_unsaved_effect(unit) {
+                            count(Some(SimplifiedState::SpellEffect));
+                        }
+                        entries.push(Entry {
+                            unit,
+                            unit_type,
+                            owner,
+                            position: (position.x, position.y),
+                            keeps_order: unit_type == unit.id(),
+                            loaded_in,
+                        });
+                        true
+                    }
+                };
+            let saved = entry(unit, owner, builders.contains_key(&(*unit as usize)), None);
             if let Some(array) = &unit_array
                 && unit.has_loaded_units()
             {
@@ -393,14 +471,17 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
                     let Some(owner) = owner_of(loaded.player()) else {
                         continue;
                     };
-                    entries.push(Entry {
-                        unit: loaded,
-                        unit_type: loaded.id(),
-                        owner,
-                        position: (position.x, position.y),
-                        keeps_order: true,
-                        loaded_in: Some(unit),
-                    });
+                    // One the format doesn't let this transport hold (a hero Overlord's, or one of
+                    // another player's) is saved where it is, out of the transport.
+                    let held = saved && can_hold(unit, loaded);
+                    if !held {
+                        debug!(
+                            "Sandbox scenario: unit {:#x} in transport {:#x} saved unloaded",
+                            loaded.id().0,
+                            id.0
+                        );
+                    }
+                    entry(loaded, owner, false, held.then_some(unit));
                 }
             }
         }
@@ -423,7 +504,9 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
                         .is_building_addon()
                         .then(|| entry.unit.currently_building())?
                 })?;
-                Some((*addon as usize, *entry.unit as usize))
+                // The format has an addon of another player's than its building's on its own.
+                (addon.player() == entry.unit.player())
+                    .then_some((*addon as usize, *entry.unit as usize))
             })
             .collect();
         let units = entries
@@ -446,7 +529,13 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
                                 .get(&(*entry.unit as usize))
                                 .copied()
                                 .filter(|_| !attached.contains_key(&(*entry.unit as usize)))
-                                .filter(|_| entry.unit.id().is_building()),
+                                .filter(|_| entry.unit.id().is_building())
+                                .filter(|&builder| {
+                                    // An SCV of the building's owner, as the format has it.
+                                    Unit::from_ptr(builder as *mut _).is_some_and(|x| {
+                                        x.id() == unit_id::SCV && x.player() == entry.unit.player()
+                                    })
+                                }),
                             &owner_of,
                             &index_of_address,
                         ),
@@ -540,10 +629,7 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
                     })
                     .map(|cheat| super::super::conditions::cheat_name(cheat).to_string())
                     .collect(),
-                camera: Point {
-                    x: bw.screen_x.resolve() as i32,
-                    y: bw.screen_y.resolve() as i32,
-                },
+                camera: camera(bw),
                 creep: creep_runs(bw),
                 drill: None,
             },
@@ -720,5 +806,17 @@ unsafe fn scenario_players(bw: &BwScr) -> Vec<GamePlayer> {
             return Vec::new();
         }
         players
+    }
+}
+
+/// The top-left corner of the local player's view, in map pixels. A map smaller than the view has
+/// it left or above the map's edge, which is kept as the edge: a scenario's points are on the map.
+unsafe fn camera(bw: &BwScr) -> Point {
+    unsafe {
+        let (width, height) = super::super::authoring::map_pixels(bw);
+        Point {
+            x: (bw.screen_x.resolve() as i32).clamp(0, width),
+            y: (bw.screen_y.resolve() as i32).clamp(0, height),
+        }
     }
 }

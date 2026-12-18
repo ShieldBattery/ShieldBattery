@@ -426,9 +426,22 @@ fn default_name() -> String {
         "{:04}-{:02}-{:02} {:02}:{:02}",
         now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute
     );
+    name_with_time(&map, &time)
+}
+
+/// The longest a scenario's name can be, in UTF-16 code units.
+const MAX_NAME: usize = 256;
+
+/// `map` followed by `time`, the map's name cut short enough for the whole to be a name a scenario
+/// can have.
+fn name_with_time(map: &str, time: &str) -> String {
     match map.trim() {
-        "" => time,
-        map => format!("{map} {time}"),
+        "" => time.into(),
+        map => {
+            let room = MAX_NAME.saturating_sub(time.encode_utf16().count() + 1);
+            let map = super::authoring::truncate_utf16(map, room);
+            format!("{} {time}", map.trim_end())
+        }
     }
 }
 
@@ -481,5 +494,18 @@ mod test {
         assert_eq!(text, "ffffffff-ffff-4fff-bfff-ffffffffffff");
         let text = uuid_text([0; 16]);
         assert_eq!(text, "00000000-0000-4000-8000-000000000000");
+    }
+
+    #[test]
+    fn a_default_name_fits_a_scenario() {
+        let time = "2026-12-18 20:45";
+        assert_eq!(
+            name_with_time("  Fighting Spirit ", time),
+            "Fighting Spirit 2026-12-18 20:45"
+        );
+        assert_eq!(name_with_time("", time), time);
+        let long = name_with_time(&"\u{1F600}".repeat(200), time);
+        assert!(long.encode_utf16().count() <= MAX_NAME);
+        assert!(long.ends_with(time));
     }
 }
