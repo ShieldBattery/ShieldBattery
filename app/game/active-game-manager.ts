@@ -49,7 +49,7 @@ import {
 import { SbUserId } from '../../common/users/sb-user-id'
 import { gameLogBaseName } from '../log-paths'
 import log from '../logger'
-import { sandboxScenarioStore } from '../sandbox-scenarios'
+import { SandboxScenarioSaveOptions, sandboxScenarioStore } from '../sandbox-scenarios'
 import { applyLaunchOverridesToSettings, startsInSd } from '../scr-launch-overrides'
 import { LocalSettingsManager, ScrSettingsManager } from '../settings'
 import { isRunningUnderWine } from '../wine'
@@ -1263,8 +1263,8 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
   handleSandboxScenarioSave(
     gameId: string,
     requestId: number,
-    overwrite: boolean,
     scenario: unknown,
+    options: SandboxScenarioSaveOptions,
   ) {
     if (!this.gameFor(gameId)) {
       return
@@ -1278,7 +1278,7 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
       return
     }
     sandboxScenarioStore()
-      .save(checked.scenario, overwrite)
+      .save(checked.scenario, options)
       .then(saved => {
         log.info(
           `Saved sandbox scenario ${saved.id} ("${saved.name}") from game ${gameId}: ` +

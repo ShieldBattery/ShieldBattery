@@ -14,6 +14,10 @@ vi.mock('./logger', () => ({
 
 const OTHER_ID = '1f8e2c71-5d3a-4b9e-8c1f-2a6b7d9e4f11'
 
+/** Saved as a new scenario, or over the one saved before, by a game that says what drill it has. */
+const AS_NEW = { overwrite: false, drillKnown: true }
+const OVER = { overwrite: true, drillKnown: true }
+
 function scenario(overrides: Partial<SandboxScenario> = {}): SandboxScenario {
   return { ...(JSON.parse(JSON.stringify(sample)) as SandboxScenario), ...overrides }
 }
@@ -34,7 +38,7 @@ describe('app/sandbox-scenarios', () => {
   test('a saved scenario is listed for its map and read back', async () => {
     const changed = vi.fn()
     store.on('changed', changed)
-    const saved = await store.save(scenario(), false)
+    const saved = await store.save(scenario(), AS_NEW)
     expect(changed).toHaveBeenCalledWith(sample.map.hash)
     expect(await store.list(sample.map.hash)).toMatchObject([
       { id: sample.id, name: sample.name, unitCount: sample.units.length },
@@ -47,39 +51,67 @@ describe('app/sandbox-scenarios', () => {
   })
 
   test('saving over a scenario keeps the name and creation time it has on disk', async () => {
-    await store.save(scenario(), false)
+    await store.save(scenario(), AS_NEW)
     await store.rename(sample.id, 'Renamed in the app')
     const saved = await store.save(
       scenario({ name: 'The name the game had', createdAt: '2030-01-01T00:00:00.000Z' }),
-      true,
+      OVER,
     )
     expect(saved.name).toBe('Renamed in the app')
     expect(saved.createdAt).toBe(sample.createdAt)
     expect(saved.updatedAt).not.toBe(sample.updatedAt)
   })
 
-  test('saving over a drill keeps its drill, whether or not the game sent one', async () => {
+  test('saving over a drill writes the drill the game has, or none if it removed it', async () => {
     const { drill, units } = JSON.parse(JSON.stringify(drillSample)) as SandboxScenario
-    await store.save(scenario({ drill, units }), false)
+    await store.save(scenario({ drill, units }), AS_NEW)
     // A game started from the scenario passes its drill on.
-    const passedOn = await store.save(scenario({ drill, units }), true)
+    const passedOn = await store.save(scenario({ drill, units }), OVER)
     expect(passedOn.drill).toEqual(drill)
-    // One that sent none keeps the drill the file has.
-    const sentNone = await store.save(scenario({ units }), true)
-    expect(sentNone.drill).toEqual(drill)
+    // One whose drill was removed sends none, and the file's goes too.
+    const removed = await store.save(scenario({ units }), OVER)
+    expect(removed.drill).toBeUndefined()
     const read = await store.read(sample.id)
-    expect(read.ok && read.scenario.drill).toEqual(drill)
+    expect(read.ok && read.scenario.drill).toBeUndefined()
+  })
+
+  test('a game that says nothing of a drill keeps the one the file has, if it still fits', async () => {
+    const { drill, units } = JSON.parse(JSON.stringify(drillSample)) as SandboxScenario
+    await store.save(scenario({ drill, units }), AS_NEW)
+    const unknown = { overwrite: true, drillKnown: false }
+    const kept = await store.save(scenario({ units }), unknown)
+    expect(kept.drill).toEqual(drill)
+    // The units it names are no longer there: the scenario is saved without it.
+    const dropped = await store.save(scenario({ units: units.slice(0, 1) }), unknown)
+    expect(dropped.drill).toBeUndefined()
+    expect(dropped.units).toHaveLength(1)
+  })
+
+  test('saving over a scenario whose file was deleted meanwhile saves it anew', async () => {
+    await store.save(scenario(), AS_NEW)
+    await store.rename(sample.id, 'Renamed in the app')
+    await store.delete(sample.id)
+    const saved = await store.save(scenario({ name: 'The name the game had' }), OVER)
+    expect(saved.name).toBe('The name the game had')
+    expect(await store.list(sample.map.hash)).toMatchObject([{ id: sample.id }])
+  })
+
+  test('a file too large to be a scenario is refused unread', async () => {
+    const file = path.join(directory, `${OTHER_ID}.json`)
+    await fsPromises.writeFile(file, '')
+    await fsPromises.truncate(file, 20 * 1024 * 1024 + 1)
+    expect(await store.read(OTHER_ID)).toMatchObject({ ok: false, reason: /larger than/ })
   })
 
   test('a scenario saved as new from a drill keeps the drill the game passed on', async () => {
     const { drill, units } = JSON.parse(JSON.stringify(drillSample)) as SandboxScenario
-    const saved = await store.save(scenario({ id: OTHER_ID, drill, units }), false)
+    const saved = await store.save(scenario({ id: OTHER_ID, drill, units }), AS_NEW)
     expect(saved.drill).toEqual(drill)
     expect(await store.list(sample.map.hash)).toMatchObject([{ id: OTHER_ID, hasDrill: true }])
   })
 
   test('a corrupt, foreign or newer file is left out of the list and refused when read', async () => {
-    await store.save(scenario(), false)
+    await store.save(scenario(), AS_NEW)
     await fsPromises.writeFile(path.join(directory, `${OTHER_ID}.json`), '{ not json')
     const newer = scenario({ id: '2f8e2c71-5d3a-4b9e-8c1f-2a6b7d9e4f12', formatVersion: 99 })
     await fsPromises.writeFile(path.join(directory, `${newer.id}.json`), JSON.stringify(newer))
@@ -104,12 +136,12 @@ describe('app/sandbox-scenarios', () => {
   })
 
   test('an invalid scenario from a game is not written', async () => {
-    await expect(store.save(scenario({ players: [] }), false)).rejects.toThrow()
+    await expect(store.save(scenario({ players: [] }), AS_NEW)).rejects.toThrow()
     expect(await store.list(sample.map.hash)).toEqual([])
   })
 
   test('rename refuses an empty name and delete removes the file', async () => {
-    await store.save(scenario(), false)
+    await store.save(scenario(), AS_NEW)
     await expect(store.rename(sample.id, '   ')).rejects.toThrow()
     await store.delete(sample.id)
     expect(await store.list(sample.map.hash)).toEqual([])
@@ -118,9 +150,9 @@ describe('app/sandbox-scenarios', () => {
   })
 
   test('the list is newest first', async () => {
-    await store.save(scenario(), false)
+    await store.save(scenario(), AS_NEW)
     await new Promise(resolve => setTimeout(resolve, 5))
-    await store.save(scenario({ id: OTHER_ID, name: 'Second' }), false)
+    await store.save(scenario({ id: OTHER_ID, name: 'Second' }), AS_NEW)
     expect((await store.list(sample.map.hash)).map(x => x.id)).toEqual([OTHER_ID, sample.id])
   })
 

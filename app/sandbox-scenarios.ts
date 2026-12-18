@@ -46,6 +46,14 @@ export interface SandboxScenarioStoreEvents {
  * A file is written to a temporary file beside it first and then moved over it, so a scenario is
  * never left half written.
  */
+/** How a scenario a game captured is saved (see {@link SandboxScenarioStore.save}). */
+export interface SandboxScenarioSaveOptions {
+  /** Whether it replaces the file of the scenario saved before, rather than being a new one. */
+  overwrite: boolean
+  /** Whether its drill, or its having none, is the game's own. */
+  drillKnown: boolean
+}
+
 export class SandboxScenarioStore extends EventEmitter<SandboxScenarioStoreEvents> {
   /** The writes in progress, by scenario id, which writes of the same scenario wait on. */
   private writing = new Map<string, Promise<unknown>>()
@@ -170,13 +178,19 @@ export class SandboxScenarioStore extends EventEmitter<SandboxScenarioStoreEvent
    * Saves a scenario a game captured. When `overwrite` is set and the scenario's file exists, the
    * name, description and creation time it has there are kept: the user may have renamed it while
    * the game ran. A game passes on the drill of the scenario it was started from, its unit
-   * indexes made those of the units as captured, so one saved as new keeps it too; the drill in the
-   * file is kept only if the game sent none. Resolves to the scenario as saved.
+   * indexes made those of the units as captured, so one saved as new keeps it too.
+   *
+   * The scenario's drill, or its having none, is what the game has when `drillKnown` is set: a
+   * drill removed in the game is removed from the file too. When it isn't (the game had no drill of
+   * its own to say anything of, or predates saying so), the drill in the file is kept if the game
+   * sent none and the scenario is still valid with it: its unit indexes are those the file's units
+   * had, which the captured units may not have. Resolves to the scenario as saved.
    */
-  save(captured: SandboxScenario, overwrite: boolean): Promise<SandboxScenario> {
+  save(captured: SandboxScenario, options: SandboxScenarioSaveOptions): Promise<SandboxScenario> {
     return this.serialize(captured.id, async () => {
       let scenario: SandboxScenario = { ...captured, updatedAt: new Date().toISOString() }
-      if (overwrite) {
+      let keptDrill = false
+      if (options.overwrite) {
         const existing = await this.read(captured.id)
         if (existing.ok) {
           const { name, description, createdAt, drill } = existing.scenario
@@ -186,12 +200,21 @@ export class SandboxScenarioStore extends EventEmitter<SandboxScenarioStoreEvent
           } else {
             delete scenario.description
           }
-          if (scenario.drill === undefined && drill !== undefined) {
+          if (!options.drillKnown && scenario.drill === undefined && drill !== undefined) {
             scenario.drill = drill
+            keptDrill = true
           }
         }
       }
-      const checked = readSandboxScenario(scenario)
+      let checked = readSandboxScenario(scenario)
+      if (!checked.ok && keptDrill) {
+        log.warning(
+          `Saving sandbox scenario ${scenario.id} without the drill its file had: ` +
+            `${checked.reason}`,
+        )
+        delete scenario.drill
+        checked = readSandboxScenario(scenario)
+      }
       if (!checked.ok) {
         throw new Error(`The scenario isn't valid: ${checked.reason}`)
       }
