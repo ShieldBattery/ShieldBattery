@@ -199,6 +199,7 @@ unsafe extern "system" fn wnd_proc_scr(
                 #[cfg(debug_assertions)]
                 DEBUG_CURSOR_MESSAGE => {
                     DEBUG_CURSOR.store(lparam as u32 as i64, Ordering::Relaxed);
+                    crate::first_person::record_debug_input();
                     return Some(0);
                 }
                 WM_FIX_CLIP_CURSOR => {

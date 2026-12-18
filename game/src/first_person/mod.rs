@@ -190,6 +190,15 @@ pub fn record_focus(focused: bool) {
     record_event(EventKind::Focus(focused));
 }
 
+/// Has the track read as focused from here on if it doesn't: debug tooling steers the mouse of a
+/// game window that stays in the background, where a person's mouse would have focused it.
+#[cfg(debug_assertions)]
+pub fn record_debug_input() {
+    if !WINDOW_FOCUSED.load(Ordering::Relaxed) {
+        record_focus(true);
+    }
+}
+
 fn record_event(kind: EventKind) {
     let mut guard = RECORDING.lock();
     let Some(recording) = guard.as_mut() else {
