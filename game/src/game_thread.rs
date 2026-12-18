@@ -168,6 +168,8 @@ pub enum GameThreadMessage {
     },
     /// The local user reported a player from the in-game alliances screen; the app files it.
     ReportPlayer(crate::app_messages::ReportPlayer),
+    /// The local user saved a sandbox game as a scenario; the app writes its file.
+    SandboxScenarioSave(Box<crate::app_messages::SandboxScenarioSave>),
     /// Current minimap color/terrain toggle values, read once when the game loop ends so they can
     /// be persisted to settings. Either field is `None` if its game global wasn't located.
     MinimapSettings {

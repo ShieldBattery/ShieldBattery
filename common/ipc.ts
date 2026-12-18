@@ -35,6 +35,7 @@ import {
   ReplayPlaylist,
   ReplayTrashResult,
 } from './replays-library'
+import { SandboxScenarioReadResult, SandboxScenarioSummary } from './sandbox/scenario'
 import {
   BlizzardScrSettings,
   BlizzardScrSettingsCopy,
@@ -224,6 +225,16 @@ interface IpcInvokeables {
    * in-game chat. Does nothing if there's no active game.
    */
   activeGameSetBlockedUsers: (blockedUsers: SbUserId[]) => void
+
+  /**
+   * The sandbox scenarios saved on this computer for the map whose hash is `mapHash`, most recently
+   * saved first. Files that aren't scenarios this build can read are left out.
+   */
+  sandboxScenarioList: (mapHash: string) => Promise<SandboxScenarioSummary[]>
+  /** Reads a saved sandbox scenario, checked against the format, to start a game from. */
+  sandboxScenarioRead: (id: string) => Promise<SandboxScenarioReadResult>
+  sandboxScenarioRename: (id: string, name: string) => Promise<void>
+  sandboxScenarioDelete: (id: string) => Promise<void>
 
   /** Zips up the logs for a bug report, along with a replay file when one is given. */
   bugReportCollectFiles: (options?: { replayPath?: string }) => Promise<Uint8Array<ArrayBuffer>>
@@ -520,6 +531,8 @@ interface IpcMainSendables {
    */
   activeGameGraphicsDeviceLost: (gameId: string, info: GraphicsDeviceLostInfo) => void
   activeGameReplaySaved: (gameId: string, replayPath: string) => void
+  /** A sandbox scenario of the map whose hash is `mapHash` was saved, renamed or deleted. */
+  sandboxScenariosChanged: (mapHash: string) => void
   activeGameResult: (data: {
     gameId: string
     result: Record<string, GameClientPlayerResult>

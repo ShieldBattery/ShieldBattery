@@ -3,7 +3,8 @@
 //! simulation to put it back later ([`state`]), showing the whole map ([`reveal`]), and pausing the
 //! simulation or changing its speed ([`pace`]). The game can start with some of the cheats on and
 //! with other resources than usual ([`conditions`]), and its players at start locations its setup
-//! picked ([`start`]).
+//! picked ([`start`]). It can be saved as a scenario, and started from one ([`scenario`]). Nobody
+//! in it is ever defeated ([`defeat`]).
 //!
 //! The overlay's sandbox controls only queue what the player asks for. Everything queued is carried
 //! out at one fixed point, the start of a logic step before it simulates its frame, so every power
@@ -21,7 +22,7 @@
 
 use std::mem;
 use std::ptr::null;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use bw_dat::UnitId;
@@ -37,11 +38,13 @@ use crate::game_thread;
 
 mod computer_ai;
 pub(super) mod conditions;
+mod defeat;
 #[cfg(debug_assertions)]
 mod order_probe;
 mod orders;
 mod pace;
 mod reveal;
+mod scenario;
 mod start;
 mod state;
 
@@ -51,6 +54,7 @@ pub(super) use start::create_starting_units;
 use start::log_starting_players;
 
 pub use pace::{SPEEDS, Speed};
+pub use scenario::saved as scenario_saved;
 pub use state::StatePanel;
 
 /// The bit a cheat sets in the cheat flags global, or `None` for one the sandbox carries out
@@ -114,6 +118,9 @@ pub enum SandboxAction {
     SetPaused(bool),
     /// Simulates one frame while paused.
     StepFrame,
+    /// Saves the game as a scenario, over the one it was started from or last saved as unless
+    /// `as_new` is set (see [`scenario`]).
+    SaveScenario { as_new: bool },
     /// TEMPORARY, debug builds only: runs `order_probe`.
     #[cfg(debug_assertions)]
     OrderProbe,
@@ -127,6 +134,9 @@ static WANTED_CHEAT_FLAGS: AtomicU32 = AtomicU32::new(0);
 /// The cheats a reset to the start replaced, while the state it replaced is the one an Undo puts
 /// back.
 static UNDO_CHEATS: Mutex<Option<CheatSetting>> = Mutex::new(None);
+
+/// Whether this game's Defeat actions have been disabled (see [`defeat`]).
+static DEFEAT_DISABLED: AtomicBool = AtomicBool::new(false);
 
 static CHEAT_FLAG_WATCH: Mutex<CheatFlagWatch> = Mutex::new(CheatFlagWatch {
     written: None,
@@ -167,6 +177,8 @@ pub(super) unsafe fn apply_pending(bw: &BwScr) {
     unsafe {
         watch_cheat_flags(bw, ResetSeen::BetweenSteps);
         apply_starting_conditions(bw);
+        disable_defeat_if_due(bw);
+        scenario::rebuild_if_due(bw);
         log_starting_players(bw);
         state::capture_start_if_due(bw);
         let actions = mem::take(&mut *PENDING.lock());
@@ -218,10 +230,27 @@ pub(super) fn reset_for_game_init() {
     pace::reset_for_game_init();
     conditions::reset_for_game_init();
     computer_ai::reset_for_game_init();
+    scenario::reset_for_game_init();
     #[cfg(debug_assertions)]
     order_probe::reset_for_game_init();
     WANTED_CHEAT_FLAGS.store(0, Ordering::Relaxed);
     *UNDO_CHEATS.lock() = None;
+    DEFEAT_DISABLED.store(false, Ordering::Relaxed);
+}
+
+/// Disables the game's Defeat actions (see [`defeat`]) the first time it is called in a game not
+/// played under the map's own settings.
+unsafe fn disable_defeat_if_due(bw: &BwScr) {
+    if game_thread::is_ums() || game_thread::is_replay() || bw.game().is_null() {
+        return;
+    }
+    if DEFEAT_DISABLED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    match unsafe { defeat::disable_defeat_actions(bw) } {
+        Some(count) => debug!("Sandbox: disabled {count} Defeat actions of the players' triggers"),
+        None => warn!("Sandbox: the trigger lists weren't found; a player can still be defeated"),
+    }
 }
 
 /// Applies the game's starting conditions (see [`conditions`]), the first time it is called with a
@@ -539,6 +568,7 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
             SandboxAction::SetSpeed(speed) => pace::set_speed(bw, speed),
             SandboxAction::SetPaused(paused) => pace::set_paused(bw, paused),
             SandboxAction::StepFrame => pace::ask_for_step(bw),
+            SandboxAction::SaveScenario { as_new } => scenario::save(bw, as_new),
             #[cfg(debug_assertions)]
             SandboxAction::OrderProbe => order_probe::start(bw),
         }
@@ -695,6 +725,8 @@ pub struct PanelState {
     pub nothing_left: bool,
     /// The local player's race, as the game numbers races.
     pub local_race: Option<u8>,
+    /// The scenario controls.
+    pub scenario: overlay_ui::sandbox::ScenarioView,
 }
 
 /// The sandbox controls' view of the sandbox powers, or `None` outside a sandbox game.
@@ -726,6 +758,7 @@ pub(super) unsafe fn panel_state(bw: &BwScr) -> Option<PanelState> {
                 .filter(|&player| player < 8)
                 .map(|player| (*bw.players().add(usize::from(player))).race)
         },
+        scenario: scenario::panel(bw),
     })
 }
 
@@ -751,6 +784,8 @@ pub(super) struct SandboxEngine {
     /// `create_starting_units()`, which makes every player's starting units of a melee game at
     /// their start locations. Hooked to start the players at the start locations the setup picked.
     pub(super) create_starting_units: Option<scr_analysis::VirtualAddress>,
+    /// The address of the eight players' trigger list headers.
+    player_trigger_lists: Option<scarf::Operand<'static>>,
     /// TEMPORARY, read by `order_probe` only: the head of the running AI scripts' list.
     #[cfg(debug_assertions)]
     first_ai_script: Option<Value<*mut u8>>,
@@ -836,6 +871,9 @@ impl SandboxEngine {
             unit_creation,
             kill_unit,
             create_starting_units,
+            player_trigger_lists: analysis
+                .player_trigger_lists()
+                .map(|op| ctx.copy_operand(op)),
             #[cfg(debug_assertions)]
             first_ai_script: analysis.first_ai_script().map(|op| Value::new(ctx, op)),
             #[cfg(debug_assertions)]

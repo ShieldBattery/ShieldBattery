@@ -172,6 +172,22 @@ export class GameServer {
           }
         }
         break
+      case '/game/sandboxScenarioSave':
+        {
+          const { requestId, overwrite, scenario } = payload ?? {}
+          // The scenario itself is checked against the format where it is saved.
+          if (
+            Number.isSafeInteger(requestId) &&
+            typeof overwrite === 'boolean' &&
+            typeof scenario === 'object' &&
+            scenario !== null
+          ) {
+            this.activeGameManager.handleSandboxScenarioSave(gameId, requestId, overwrite, scenario)
+          } else {
+            log.error(`Invalid sandboxScenarioSave payload from game ${gameId}`)
+          }
+        }
+        break
       case '/game/replayUploaded':
         this.activeGameManager.handleReplayUploaded(gameId)
         break

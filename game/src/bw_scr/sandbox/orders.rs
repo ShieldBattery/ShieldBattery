@@ -20,13 +20,6 @@
 //! The commands draw from the synced RNG as a player's would (a stim, a move's path), so they run
 //! with it on, between the logic steps.
 
-// TODO(sandbox-scenarios): only the debug builds' order probe orders units so far; drop this once a
-// scenario's rebuild does in every build.
-#![cfg_attr(
-    not(debug_assertions),
-    expect(dead_code, reason = "only the debug builds' order probe orders units")
-)]
-
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use bw_dat::{OrderId, Unit, order};
@@ -59,11 +52,14 @@ pub enum UnitOrder {
     Patrol { x: i16, y: i16 },
     /// Stay put, attacking only enemies in range.
     HoldPosition,
-    /// Stop what it is doing.
+    /// Stop what it is doing. Only the debug builds' order probe gives it.
+    #[cfg(debug_assertions)]
     Stop,
     /// A worker: gather from one mineral field or gas building.
     Gather(Unit),
-    /// A worker: take what it carries to the nearest town hall.
+    /// A worker: take what it carries to the nearest town hall. Only the debug builds' order probe
+    /// gives it.
+    #[cfg(debug_assertions)]
     ReturnCargo,
 }
 
@@ -123,7 +119,9 @@ pub(super) unsafe fn order_unit(
                 targeted_order(order::HARVEST, (position.x, position.y), tag(target))
             }
             UnitOrder::HoldPosition => vec![HOLD_POSITION, NOT_QUEUED],
+            #[cfg(debug_assertions)]
             UnitOrder::Stop => vec![STOP, NOT_QUEUED],
+            #[cfg(debug_assertions)]
             UnitOrder::ReturnCargo => vec![RETURN_CARGO, NOT_QUEUED],
         };
         let lengths = bw.game_command_lengths();
@@ -167,7 +165,9 @@ pub(super) unsafe fn order_unit(
 const SELECTION_SLOTS: usize = 12;
 
 const HOLD_POSITION: u8 = 0x2b;
+#[cfg(debug_assertions)]
 const STOP: u8 = 0x1a;
+#[cfg(debug_assertions)]
 const RETURN_CARGO: u8 = 0x1e;
 /// The last byte of an order command: the order replaces the unit's orders rather than being
 /// queued after them.
@@ -192,12 +192,8 @@ fn targeted_order(order: OrderId, (x, y): (i16, i16), target: u32) -> Vec<u8> {
 #[derive(Clone, Debug)]
 pub struct UnitOrderState {
     pub current: OrderTarget,
-    /// How far along the current order is; what each value means is the order's own.
-    pub order_state: u8,
     /// The orders queued after the current one, first to run first.
     pub queued: Vec<OrderTarget>,
-    /// The order a unit carries out beside its main one (training, building, cloaking).
-    pub secondary_order: OrderId,
 }
 
 /// An order and what it targets.
@@ -206,8 +202,6 @@ pub struct OrderTarget {
     pub order: OrderId,
     pub position: (i16, i16),
     pub unit: Option<Unit>,
-    /// The unit type the order is to find under the fog at its position, 0xe4 for none.
-    pub fow_unit: u16,
 }
 
 /// Reads the orders of `unit`.
@@ -219,7 +213,6 @@ pub(super) unsafe fn order_state(unit: Unit) -> UnitOrderState {
             order: unit.order(),
             position: (target.pos.x, target.pos.y),
             unit: Unit::from_ptr(target.unit),
-            fow_unit: (*raw).order_fow_unit,
         };
         let mut queued = Vec::new();
         let mut next = (*raw).order_queue_begin;
@@ -229,16 +222,10 @@ pub(super) unsafe fn order_state(unit: Unit) -> UnitOrderState {
                 order: OrderId(entry.order_id),
                 position: (entry.target.pos.x, entry.target.pos.y),
                 unit: Unit::from_ptr(entry.target.unit),
-                fow_unit: entry.unit_id,
             });
             next = entry.next;
         }
-        UnitOrderState {
-            current,
-            order_state: unit.order_state(),
-            queued,
-            secondary_order: unit.secondary_order(),
-        }
+        UnitOrderState { current, queued }
     }
 }
 

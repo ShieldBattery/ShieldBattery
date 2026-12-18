@@ -38,6 +38,10 @@
 //!
 //! The swap is made only for a sandbox game's own simulation. A replay of the game is played
 //! back without it, so its players start where the shuffle put them.
+//!
+//! A game started from a saved scenario makes no starting units at all: its units are the
+//! scenario's, made at its first logic step (see [`scenario`](super::scenario)), and its view
+//! starts where the scenario's was. The player ids its setup's slots play as are kept for that.
 
 use std::fmt::Write;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -49,7 +53,8 @@ use crate::game_thread;
 
 /// Makes the players' starting units through `create_starting_units`, having first moved the
 /// players to the start locations the sandbox game's setup picked for them, then turns the AI off
-/// for the computers the setup asks that of (see [`computer_ai`](super::computer_ai)).
+/// for the computers the setup asks that of (see [`computer_ai`](super::computer_ai)). A game
+/// started from a scenario makes none, and starts its view where the scenario's was.
 ///
 /// The game has already decided where the view starts by then, from the local player's start
 /// location, and keeps it in `Game::screen_pos_x_tiles` and `screen_pos_y_tiles` until the view is
@@ -62,11 +67,23 @@ pub(in crate::bw_scr) unsafe fn create_starting_units(
     unsafe {
         let setup = sandbox_melee_setup();
         let slot_players = setup.and_then(|setup| slot_players(bw, setup));
-        let moved = match (setup, &slot_players) {
-            (Some(setup), Some(slot_players)) => move_to_picked_starts(bw, setup, slot_players),
+        if let Some(slot_players) = &slot_players {
+            super::scenario::set_slot_players(slot_players.ids.clone());
+        }
+        let scenario = super::scenario::launched_scenario();
+        let moved = match (setup, &slot_players, scenario) {
+            (Some(setup), Some(slot_players), None) => {
+                move_to_picked_starts(bw, setup, slot_players)
+            }
             _ => None,
         };
-        create_starting_units();
+        match scenario {
+            Some(scenario) => debug!(
+                "Sandbox start: no starting units are made in a game started from scenario {}",
+                scenario.id
+            ),
+            None => create_starting_units(),
+        }
         if let (Some(setup), Some(slot_players)) = (setup, &slot_players) {
             let players = ai_off_players(&setup.sandbox_options.computers_without_ai, slot_players);
             super::computer_ai::turn_off(bw, &players);
@@ -77,6 +94,11 @@ pub(in crate::bw_scr) unsafe fn create_starting_units(
             warn!("Sandbox: the AI of computers is left on in a game under the map's settings");
         }
         let game = bw.game();
+        if let Some(scenario) = scenario.filter(|_| !game.is_null()) {
+            let tile = |pixels: i32, max: u16| (pixels / 32).clamp(0, i32::from(max)) as u16;
+            (*game).screen_pos_x_tiles = tile(scenario.camera.x, (*game).map_width_tiles);
+            (*game).screen_pos_y_tiles = tile(scenario.camera.y, (*game).map_height_tiles);
+        }
         if let Some((from, to)) = moved.filter(|_| !game.is_null()) {
             let shift = |tiles: u16, from: u16, to: u16, max: u16| {
                 let moved = i32::from(tiles) + (i32::from(to) - i32::from(from)) / 32;
@@ -103,13 +125,9 @@ fn sandbox_melee_setup() -> Option<&'static GameSetupInfo> {
 }
 
 /// The game player id each of the setup's slots plays as (see [`player_ids_of_slots`]), and the
-/// local player's, as the game is about to make the starting units. `None` when there is nothing
-/// to match them for, or no local player to go by.
+/// local player's, as the game is about to make the starting units. `None` without a local player
+/// to go by.
 unsafe fn slot_players(bw: &BwScr, setup: &GameSetupInfo) -> Option<SlotPlayers> {
-    let options = &setup.sandbox_options;
-    if options.start_locations.is_empty() && options.computers_without_ai.is_empty() {
-        return None;
-    }
     unsafe {
         let players = std::slice::from_raw_parts(bw.players(), 8);
         let game_players: Vec<GamePlayer> = players.iter().map(GamePlayer::of).collect();

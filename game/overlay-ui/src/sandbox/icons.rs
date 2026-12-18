@@ -37,6 +37,8 @@ pub(crate) enum Icon {
     Leave,
     /// `undo`.
     Undo,
+    /// `bookmark`.
+    Scenario,
 }
 
 impl Icon {
@@ -69,6 +71,9 @@ impl Icon {
             }
             Icon::Leave => {
                 "M200 840Q167 840 143.5 816.5Q120 793 120 760V200Q120 167 143.5 143.5Q167 120 200 120H480V200H200Q200 200 200 200Q200 200 200 200V760Q200 760 200 760Q200 760 200 760H480V840ZM640 680 585 622 687 520H360V440H687L585 338L640 280L840 480Z"
+            }
+            Icon::Scenario => {
+                "M200 840V200Q200 167 223.5 143.5Q247 120 280 120H680Q713 120 736.5 143.5Q760 167 760 200V840L480 720ZM280 718 480 632 680 718V200H280Z"
             }
             Icon::Undo => {
                 "M280 760V680H564Q627 680 673.5 640Q720 600 720 540Q720 480 673.5 440Q627 400 564 400H312L416 504L360 560L160 360L360 160L416 216L312 320H564Q661 320 730.5 383Q800 446 800 540Q800 634 730.5 697Q661 760 564 760Z"
@@ -158,7 +163,7 @@ pub(crate) fn paint_icon(painter: &Painter, center: Pos2, size: f32, icon: Icon,
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 10] = [
+    const ALL: [Icon; 11] = [
         Icon::Step,
         Icon::Save,
         Icon::Load,
@@ -169,6 +174,7 @@ mod tests {
         Icon::Hide,
         Icon::Leave,
         Icon::Undo,
+        Icon::Scenario,
     ];
 
     #[test]

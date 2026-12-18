@@ -3,8 +3,8 @@
 //! the panels for spawning units and for cheats dropping down from it.
 //!
 //! The bar holds, left to right: the game's time (pause, speed, a single step), its state (save,
-//! load, reset to the start), the powers over what is on the map (spawn, cheats, remove), and the
-//! way out (hide the controls, leave). Where the band it stands in is narrow, its chips show only
+//! load, reset to the start, and saving it as a scenario to play again another day), the powers over
+//! what is on the map (spawn, cheats, remove), and the way out (hide the controls, leave). Where the band it stands in is narrow, its chips show only
 //! their glyph and the name moves to the card the pointer brings up.
 //!
 //! Everything the player asks for goes out as a [`SandboxCommand`]; what the game makes of it comes
@@ -28,7 +28,7 @@ use crate::kit::widgets::{self, TagStyle};
 use crate::kit::{motion, theme, tiers};
 use crate::observer::ProductionIcon;
 use crate::playback_controls::{ARROW_SIZE, SpeedArrow, paint_speed_arrow, play_pause_button};
-use crate::tr;
+use crate::{tr, tr_plural};
 use icons::{Icon, paint_icon};
 
 /// The speeds the game can run at, slowest first, as the bar's stepper names them.
@@ -207,6 +207,164 @@ pub enum StateUnavailable {
     NotSupported,
 }
 
+/// Why the game can't be saved as a scenario.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum ScenarioUnavailable {
+    /// The game is played under the map's own settings, whose triggers a scenario can't hold.
+    MapSettings,
+    /// The game can't for some other reason, such as a build of the game the DLL doesn't fully know.
+    NotSupported,
+}
+
+/// What a unit saved in a scenario had that the scenario couldn't keep (see the host's capture).
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum SimplifiedState {
+    /// Burrowed, saved unburrowed.
+    Burrowed,
+    /// Loaded in a transport or a Bunker, saved standing beside it.
+    Loaded,
+    /// An egg or a cocoon, saved as what hatches from it.
+    Egg,
+    /// A building under construction, left out or saved as the Drone it was.
+    Constructing,
+    /// A building morphing to its next tier, saved as it was before.
+    Morphing,
+    /// A lifted building, saved landed.
+    Lifted,
+    /// A worker carrying minerals or gas, saved empty-handed.
+    Carrying,
+    /// A Carrier or Reaver, saved without its Interceptors or Scarabs.
+    Hangar,
+    /// A Terran addon, saved standing where it was but attached to no building.
+    Addon,
+    /// A hallucination, left out.
+    Hallucination,
+}
+
+impl SimplifiedState {
+    /// How `count` units of this kind are named in the notice of a save.
+    fn count_text(self, count: u32) -> String {
+        match self {
+            SimplifiedState::Burrowed => tr!(
+                "sandbox.simplifiedBurrowed",
+                "{{count}} burrowed",
+                count = count
+            ),
+            SimplifiedState::Loaded => {
+                tr!(
+                    "sandbox.simplifiedLoaded",
+                    "{{count}} loaded",
+                    count = count
+                )
+            }
+            SimplifiedState::Egg => tr_plural!(
+                "sandbox.simplifiedEgg",
+                count,
+                one = "{{count}} egg",
+                other = "{{count}} eggs",
+            ),
+            SimplifiedState::Constructing => tr!(
+                "sandbox.simplifiedConstructing",
+                "{{count}} under construction",
+                count = count
+            ),
+            SimplifiedState::Morphing => tr!(
+                "sandbox.simplifiedMorphing",
+                "{{count}} morphing",
+                count = count
+            ),
+            SimplifiedState::Lifted => {
+                tr!(
+                    "sandbox.simplifiedLifted",
+                    "{{count}} lifted",
+                    count = count
+                )
+            }
+            SimplifiedState::Carrying => tr!(
+                "sandbox.simplifiedCarrying",
+                "{{count}} carrying resources",
+                count = count
+            ),
+            SimplifiedState::Hangar => tr!(
+                "sandbox.simplifiedHangar",
+                "{{count}} with Interceptors or Scarabs",
+                count = count
+            ),
+            SimplifiedState::Addon => tr_plural!(
+                "sandbox.simplifiedAddon",
+                count,
+                one = "{{count}} addon, now unattached",
+                other = "{{count}} addons, now unattached",
+            ),
+            SimplifiedState::Hallucination => tr_plural!(
+                "sandbox.simplifiedHallucination",
+                count,
+                one = "{{count}} hallucination",
+                other = "{{count}} hallucinations",
+            ),
+        }
+    }
+}
+
+/// A scenario as it was saved.
+#[derive(Clone, PartialEq, Debug)]
+pub struct ScenarioSaved {
+    pub name: String,
+    /// How many units of each kind were saved without their state, kinds left out having none.
+    pub simplified: Vec<(SimplifiedState, u32)>,
+}
+
+/// How the last save of the game as a scenario went.
+#[derive(Clone, PartialEq, Debug)]
+pub struct ScenarioSaveView {
+    /// Tells this save from the one before; a new one puts up its notice.
+    pub seq: u32,
+    pub result: Result<ScenarioSaved, ()>,
+}
+
+/// What the host knows of saving the game as a scenario.
+#[derive(Clone, Default)]
+pub struct ScenarioView {
+    /// The scenario Save writes over: the one the game was started from or last saved as.
+    pub name: Option<String>,
+    /// Why the game can't be saved as one, or `None` where it can.
+    pub unavailable: Option<ScenarioUnavailable>,
+    /// Whether a save is being written.
+    pub saving: bool,
+    pub last_save: Option<ScenarioSaveView>,
+}
+
+/// The notice of a scenario save.
+fn scenario_saved_text(save: &ScenarioSaveView) -> String {
+    let saved = match &save.result {
+        Ok(saved) => saved,
+        Err(()) => return tr!("sandbox.scenarioSaveFailed", "Couldn't save the scenario"),
+    };
+    let text = tr!(
+        "sandbox.scenarioSaved",
+        "Saved “{{name}}”",
+        name = saved.name
+    );
+    let total: u32 = saved.simplified.iter().map(|x| x.1).sum();
+    if total == 0 {
+        return text;
+    }
+    let parts = saved
+        .simplified
+        .iter()
+        .map(|&(state, count)| state.count_text(count))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let simplified = tr_plural!(
+        "sandbox.scenarioSimplified",
+        total,
+        one = "{{count}} unit was saved without its state: {{parts}}.",
+        other = "{{count}} units were saved without their state: {{parts}}.",
+        parts = parts,
+    );
+    format!("{text}\n{simplified}")
+}
+
 /// Something the player asked of the sandbox game.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum SandboxCommand {
@@ -223,6 +381,11 @@ pub enum SandboxCommand {
     Reset,
     /// Put back the state the last Load or Reset replaced.
     Undo,
+    /// Save the game as a scenario, over the one it was started from or last saved as unless
+    /// `as_new` is set.
+    SaveScenario {
+        as_new: bool,
+    },
     SetCheat {
         cheat: Cheat,
         on: bool,
@@ -281,6 +444,7 @@ pub struct SandboxView {
     /// Where each unit on the map stands on screen, in the overlay's points: built only while a
     /// removal is armed (see [`SandboxUi::removing`]), for the count over the box being drawn.
     pub unit_points: Vec<Pos2>,
+    pub scenario: ScenarioView,
 }
 
 impl SandboxView {
@@ -313,6 +477,7 @@ pub fn time_text(seconds: u64) -> String {
 enum DropPanel {
     Spawn,
     Cheats,
+    Scenario,
 }
 
 /// What a press on the map does.
@@ -359,13 +524,17 @@ struct Toast {
     text: String,
     /// Whether it offers to undo the change.
     undo: bool,
+    /// Whether it says enough to need longer to read than a few words.
+    long: bool,
     /// When it was first drawn, which is when its hold starts.
     since: Option<f64>,
 }
 
-/// How long a notice stays, in seconds: long enough to reach for its Undo where it has one.
+/// How long a notice stays, in seconds: long enough to reach for its Undo where it has one, or to
+/// read it where it says more than a few words.
 const TOAST_SECS: f64 = 2.0;
 const TOAST_UNDO_SECS: f64 = 6.0;
+const TOAST_LONG_SECS: f64 = 6.0;
 
 /// The controls' own state, which the shell keeps across frames.
 #[derive(Default)]
@@ -385,6 +554,8 @@ pub struct SandboxUi {
     saved_seconds: Option<u64>,
     undo_seconds: Option<u64>,
     game_seconds: u64,
+    /// The scenario save whose notice has been put up.
+    scenario_save_seen: Option<u32>,
 }
 
 /// What a frame of the controls produced.
@@ -432,6 +603,7 @@ impl SandboxUi {
             self.toast = Some(Toast {
                 text,
                 undo,
+                long: false,
                 since: None,
             });
         }
@@ -491,6 +663,18 @@ impl SandboxUi {
         if !view.can_remove && self.armed == Some(Armed::Remove) {
             self.armed = None;
         }
+        if let Some(save) = &view.scenario.last_save
+            && self.scenario_save_seen != Some(save.seq)
+        {
+            self.scenario_save_seen = Some(save.seq);
+            let text = scenario_saved_text(save);
+            self.toast = Some(Toast {
+                long: text.contains('\n'),
+                text,
+                undo: false,
+                since: None,
+            });
+        }
     }
 
     /// Draws the controls for one frame. `game_press` is whether the game took a press of the
@@ -529,6 +713,17 @@ impl SandboxUi {
                 Some(DropPanel::Spawn) => {
                     let rect = self.spawn_panel(ctx, view, &bar);
                     out.hit_rects.push(rect);
+                }
+                Some(DropPanel::Scenario) => {
+                    let rect = scenario_panel(ctx, view, &bar, &mut asked);
+                    out.hit_rects.push(rect);
+                    // Put away for the notice of the save, which stands where the panel does.
+                    if asked
+                        .iter()
+                        .any(|x| matches!(x, SandboxCommand::SaveScenario { .. }))
+                    {
+                        self.open = None;
+                    }
                 }
                 None => {}
             }
@@ -714,6 +909,40 @@ impl SandboxUi {
         );
         if reset.clicked() {
             asked.push(SandboxCommand::Reset);
+        }
+        let scenario_label = tr!("sandbox.scenario", "Scenario");
+        let scenario_open = self.open == Some(DropPanel::Scenario);
+        // Always a glyph alone, named by its card: the bar has no room left for another name at the
+        // narrowest screens it names its chips on.
+        let scenario = chip(
+            ui,
+            ChipSpec::new(Icon::Scenario, &scenario_label, true)
+                .enabled(view.scenario.unavailable.is_none())
+                .open(scenario_open),
+        );
+        places.scenario = scenario.rect;
+        if !scenario_open {
+            let note = match view.scenario.unavailable {
+                Some(ScenarioUnavailable::MapSettings) => tr!(
+                    "sandbox.scenarioUnavailableMapSettings",
+                    "Not available in games played under the map's settings."
+                ),
+                Some(ScenarioUnavailable::NotSupported) => {
+                    tr!("sandbox.stateUnavailable", "Not available in this game.")
+                }
+                None => tr!(
+                    "sandbox.scenarioNote",
+                    "Save this position as a scenario to play it again another day."
+                ),
+            };
+            hint(ui, &scenario, &scenario_label, Some(&note), &[]);
+        }
+        if scenario.clicked() {
+            self.armed = None;
+            self.open = match scenario_open {
+                true => None,
+                false => Some(DropPanel::Scenario),
+            };
         }
         divider(ui);
 
@@ -973,9 +1202,10 @@ impl SandboxUi {
         let toast = self.toast.as_mut()?;
         let now = ctx.input(|input| input.time);
         let since = *toast.since.get_or_insert(now);
-        let hold = match toast.undo {
-            true => TOAST_UNDO_SECS,
-            false => TOAST_SECS,
+        let hold = match (toast.undo, toast.long) {
+            (true, _) => TOAST_UNDO_SECS,
+            (false, true) => TOAST_LONG_SECS,
+            (false, false) => TOAST_SECS,
         };
         let remaining = hold - (now - since);
         if remaining > 0.0 {
@@ -1060,6 +1290,7 @@ const ICON_SIZE: f32 = 18.0;
 /// The width of the spawn and cheat panels.
 const SPAWN_PANEL_WIDTH: f32 = 420.0;
 const CHEATS_PANEL_WIDTH: f32 = 400.0;
+const SCENARIO_PANEL_WIDTH: f32 = 360.0;
 
 /// The width of the spawn form's label column.
 const FORM_LABEL_WIDTH: f32 = 56.0;
@@ -1120,6 +1351,7 @@ impl BarLayout {
 struct BarPlaces {
     bar: Rect,
     play: Rect,
+    scenario: Rect,
     spawn: Rect,
     cheats: Rect,
 }
@@ -1129,6 +1361,7 @@ impl Default for BarPlaces {
         BarPlaces {
             bar: Rect::NOTHING,
             play: Rect::NOTHING,
+            scenario: Rect::NOTHING,
             spawn: Rect::NOTHING,
             cheats: Rect::NOTHING,
         }
@@ -1673,6 +1906,78 @@ fn cheats_panel(
                         "sandbox.cheatsFoot",
                         "Cheats stay on after Load. Reset brings back the ones the game started \
                          with."
+                    )),
+            );
+        },
+    )
+}
+
+/// Draws the scenario panel, returning where it is.
+fn scenario_panel(
+    ctx: &Context,
+    view: &SandboxView,
+    bar: &BarPlaces,
+    asked: &mut Vec<SandboxCommand>,
+) -> Rect {
+    drop_panel(
+        ctx,
+        "sb_sandbox_scenario",
+        bar,
+        bar.scenario,
+        SCENARIO_PANEL_WIDTH,
+        |ui| {
+            ui.spacing_mut().item_spacing = vec2(0.0, 6.0);
+            let scenario = &view.scenario;
+            let (name, note) = match &scenario.name {
+                Some(name) => (
+                    name.clone(),
+                    tr!(
+                        "sandbox.scenarioSaveOverNote",
+                        "Save writes over this scenario. Save as new keeps it as it is."
+                    ),
+                ),
+                None => (
+                    tr!("sandbox.scenarioUnsaved", "Not saved yet"),
+                    tr!(
+                        "sandbox.scenarioSaveNewNote",
+                        "Save makes a new scenario of this position."
+                    ),
+                ),
+            };
+            cheat_row(ui, &name, Some(&note), |_| ());
+            rule(ui);
+            row(ui, theme::HIT_PANEL, |ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = ITEM_GAP;
+                    ui.add_enabled_ui(!scenario.saving, |ui| {
+                        // Laid out from the right, so Save comes first.
+                        for (label, as_new) in [
+                            (tr!("sandbox.scenarioSaveAsNew", "Save as new"), true),
+                            (tr!("sandbox.scenarioSave", "Save"), false),
+                        ] {
+                            let spec = chip_label_spec().with_color(theme::TEXT_SECONDARY);
+                            let width = spec.galley(ui, &label).size().x + 24.0;
+                            let response = widgets::chip_button(
+                                ui,
+                                &spec,
+                                &label,
+                                vec2(width, theme::HIT_PANEL),
+                            );
+                            if response.clicked() {
+                                asked.push(SandboxCommand::SaveScenario { as_new });
+                            }
+                        }
+                    });
+                });
+            });
+            rule(ui);
+            ui.label(
+                text::body(12.0, BodyWeight::Regular)
+                    .with_color(theme::TEXT_DIM)
+                    .job(&tr!(
+                        "sandbox.scenarioFoot",
+                        "Saved scenarios open from the map's sandbox setup, where they can be \
+                         renamed and deleted."
                     )),
             );
         },

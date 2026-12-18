@@ -4,15 +4,21 @@ import { ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
-import { ALL_SANDBOX_CHEATS, SandboxCheat } from '../../common/games/game-launch-config'
 import { MAP_DOWNLOAD_FAILED_MESSAGE } from '../../common/games/game-status'
+import { TypedIpcRenderer } from '../../common/ipc'
 import { filterColorCodes, MapInfoJson, SbMapId, tilesetToName } from '../../common/maps'
 import { ALL_RACE_CHARS, RaceChar, raceCharToLabel } from '../../common/races'
+import { ALL_SANDBOX_CHEATS, SandboxCheat } from '../../common/sandbox/sandbox-cheats'
+import { SandboxScenarioSummary } from '../../common/sandbox/scenario'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { ActiveGameError, ActiveGameQuitError } from '../active-game/wait-for-active-game'
 import { useSelfUser } from '../auth/auth-utils'
 import { ConnectedAvatar } from '../avatars/avatar'
+import { openDialog } from '../dialogs/action-creators'
+import { DialogType } from '../dialogs/dialog-type'
+import { useRelativeTimeText } from '../i18n/date-formats'
 import { TransInterpolation } from '../i18n/i18next'
+import { numberFormat, useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { LoadErrorRow } from '../lists/load-error-row'
 import { isInLobby } from '../lobbies/lobby-reducer'
@@ -27,6 +33,9 @@ import { buttonReset } from '../material/button-reset'
 import { CheckBox } from '../material/check-box'
 import { EllipsizedText } from '../material/ellipsized-text'
 import { FilterChip } from '../material/filter-chip'
+import { DestructiveMenuItem, MenuItem } from '../material/menu/item'
+import { MenuList } from '../material/menu/menu'
+import { Popover, usePopoverController, useRefAnchorPosition } from '../material/popover'
 import { Tooltip } from '../material/tooltip'
 import { push } from '../navigation/routing'
 import { DotsIndicator, LoadingDotsArea } from '../progress/dots'
@@ -73,11 +82,16 @@ const STAGE_MAX = 592
 /** The smallest the stage gets when the window is too narrow for anything else. */
 const STAGE_FLOOR = 200
 
-// The player rows' grid: avatar | name | race picker | start | remove.
+const ipcRenderer = new TypedIpcRenderer()
+
+const amountFormat = numberFormat()
+
+// The player rows' grid: avatar | name | race picker | AI | start | remove.
 const ROW_PADDING = 12
 const ROW_GAP = 12
 const AVATAR_COLUMN = 40
 const RACE_COLUMN = 156
+const AI_COLUMN = 64
 const START_COLUMN = 120
 const REMOVE_COLUMN = 40
 const NAME_MIN = 96
@@ -87,9 +101,10 @@ const RIGHT_COLUMN_MIN =
   2 * ROW_PADDING +
   AVATAR_COLUMN +
   RACE_COLUMN +
+  AI_COLUMN +
   START_COLUMN +
   REMOVE_COLUMN +
-  4 * ROW_GAP +
+  5 * ROW_GAP +
   NAME_MIN
 
 /**
@@ -145,6 +160,8 @@ type ResourceChoice = (typeof RESOURCE_CHOICES)[number]
 interface RememberedSandboxSetup {
   race: RaceChar
   computerRaces: RaceChar[]
+  /** Whether each computer's AI is off, in the order of `computerRaces`. */
+  computerAiOff?: boolean[]
   teams: SandboxTeams
   rules: SandboxRules
   resources?: number
@@ -188,6 +205,9 @@ function validateRememberedSetup(value: unknown): RememberedSandboxSetup | undef
     computerRaces: Array.isArray(v.computerRaces)
       ? v.computerRaces.map(r => toRaceChar(r) ?? 'r').slice(0, 7)
       : [],
+    computerAiOff: Array.isArray(v.computerAiOff)
+      ? v.computerAiOff.map(off => off === true).slice(0, 7)
+      : undefined,
     teams: v.teams === 'versusComputers' ? 'versusComputers' : 'freeForAll',
     rules: v.rules === 'melee' ? 'melee' : 'map',
     resources,
@@ -201,19 +221,27 @@ function validateRememberedSetup(value: unknown): RememberedSandboxSetup | undef
   }
 }
 
-type FailureKind = 'mapDownload' | 'start'
+type Failure =
+  | { kind: 'mapDownload' }
+  | { kind: 'start' }
+  /** The picked scenario's file couldn't be read, for `reason`. */
+  | { kind: 'scenario'; reason: string }
 
 type Phase =
   | { kind: 'ready' }
   | { kind: 'starting'; controller: AbortController }
-  | { kind: 'failed'; failure: FailureKind }
+  | { kind: 'failed'; failure: Failure }
 
-function failureText(failure: FailureKind, t: TFunction) {
-  switch (failure) {
+function failureText(failure: Failure, t: TFunction) {
+  switch (failure.kind) {
     case 'mapDownload':
       return t('sandbox.page.mapDownloadFailed', 'The map could not be downloaded.')
     case 'start':
       return t('sandbox.page.startFailed', 'The game could not be started.')
+    case 'scenario':
+      return t('sandbox.page.scenarioReadFailed', "The scenario couldn't be opened: {{reason}}", {
+        reason: failure.reason,
+      })
     default:
       return failure satisfies never
   }
@@ -428,7 +456,7 @@ const Row = styled.div<{ $selectable?: boolean; $active?: boolean }>`
 
   display: grid;
   grid-template-columns:
-    ${AVATAR_COLUMN}px minmax(0, 1fr) ${RACE_COLUMN}px ${START_COLUMN}px
+    ${AVATAR_COLUMN}px minmax(0, 1fr) ${RACE_COLUMN}px ${AI_COLUMN}px ${START_COLUMN}px
     ${REMOVE_COLUMN}px;
   align-items: center;
   column-gap: ${ROW_GAP}px;
@@ -729,6 +757,233 @@ const LoadErrorArea = styled.div`
   padding: 32px 16px;
 `
 
+const AiCell = styled.div`
+  min-width: 0;
+
+  /* CheckBox's root puts 2px before its box; the box's edge is the column's edge. */
+  & > * {
+    margin-left: -2px;
+  }
+`
+
+const ScenarioItem = styled.div<{ $active: boolean; $disabled: boolean }>`
+  ${containerStyles(ContainerLevel.Low)};
+  min-height: 56px;
+  padding-inline: ${ROW_PADDING}px 4px;
+
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) ${REMOVE_COLUMN}px;
+  align-items: center;
+  column-gap: ${ROW_GAP}px;
+
+  border: 1px solid ${props => (props.$active ? 'var(--theme-amber)' : 'transparent')};
+  border-radius: 8px;
+  cursor: ${props => (props.$disabled ? 'default' : 'pointer')};
+  color: var(--theme-on-surface-variant);
+
+  &:hover {
+    background-color: ${props =>
+      props.$disabled ? 'var(--theme-container-low)' : 'var(--theme-container)'};
+  }
+
+  &:focus-visible {
+    outline: 3px solid var(--theme-grey-blue);
+  }
+`
+
+const ScenarioText = styled.div`
+  min-width: 0;
+  padding-block: 8px;
+
+  display: flex;
+  flex-direction: column;
+`
+
+const ScenarioDetail = styled(EllipsizedText)`
+  ${bodySmall};
+  color: var(--theme-on-surface-variant);
+`
+
+/** One entry of the scenarios list: the blank map, or a saved scenario with its actions. */
+function ScenarioListItem({
+  icon,
+  name,
+  detail,
+  active,
+  disabled,
+  onPick,
+  scenario,
+}: {
+  icon: string
+  name: string
+  detail: string
+  active: boolean
+  disabled: boolean
+  onPick: () => void
+  /** The saved scenario the entry is, which can be renamed and deleted. */
+  scenario?: SandboxScenarioSummary
+}) {
+  const { t } = useTranslation()
+  const dispatch = useAppDispatch()
+  const [anchor, anchorX, anchorY, refreshAnchorPos] = useRefAnchorPosition('right', 'bottom')
+  const [menuOpen, openMenu, closeMenu] = usePopoverController({ refreshAnchorPos })
+  const actionsLabel = t('sandbox.page.scenarioActions', 'Scenario actions')
+
+  // The menu stays outside the entry: React passes events up from a portal to the components
+  // around it, and a click in the menu would otherwise pick the scenario too.
+  return (
+    <>
+      <ScenarioItem
+        role='radio'
+        aria-checked={active}
+        aria-disabled={disabled}
+        tabIndex={disabled ? -1 : 0}
+        $active={active}
+        $disabled={disabled}
+        onClick={disabled ? undefined : onPick}
+        onKeyDown={event => {
+          if (!disabled && (event.key === 'Enter' || event.key === ' ')) {
+            event.preventDefault()
+            onPick()
+          }
+        }}>
+        <MaterialIcon icon={icon} />
+        <ScenarioText>
+          <Name text={name} />
+          <ScenarioDetail text={detail} />
+        </ScenarioText>
+        {scenario ? (
+          <div>
+            <Tooltip text={actionsLabel} position='left' tabIndex={-1} disabled={disabled}>
+              <RemoveButton
+                ref={anchor}
+                icon={<MaterialIcon icon='more_vert' />}
+                ariaLabel={actionsLabel}
+                disabled={disabled}
+                onClick={event => {
+                  // The entry would otherwise pick the scenario.
+                  event.stopPropagation()
+                  openMenu(event)
+                }}
+              />
+            </Tooltip>
+          </div>
+        ) : (
+          <div />
+        )}
+      </ScenarioItem>
+      {scenario ? (
+        <Popover
+          open={menuOpen}
+          onDismiss={closeMenu}
+          anchorX={anchorX ?? 0}
+          anchorY={anchorY ?? 0}
+          originX='right'
+          originY='top'>
+          <MenuList dense={true}>
+            <MenuItem
+              icon={<MaterialIcon icon='edit' />}
+              text={t('common.actions.rename', 'Rename')}
+              onClick={() => {
+                closeMenu()
+                dispatch(
+                  openDialog({
+                    type: DialogType.RenameSandboxScenario,
+                    initData: { scenarioId: scenario.id, currentName: scenario.name },
+                  }),
+                )
+              }}
+            />
+            <DestructiveMenuItem
+              icon={<MaterialIcon icon='delete' />}
+              text={t('common.actions.delete', 'Delete')}
+              onClick={() => {
+                closeMenu()
+                dispatch(
+                  openDialog({
+                    type: DialogType.DeleteSandboxScenario,
+                    initData: { scenarioId: scenario.id, name: scenario.name },
+                  }),
+                )
+              }}
+            />
+          </MenuList>
+        </Popover>
+      ) : undefined}
+    </>
+  )
+}
+
+/** A saved scenario's entry, saying when it was last saved and how many units it holds. */
+function SavedScenarioItem({
+  scenario,
+  active,
+  disabled,
+  onPick,
+}: {
+  scenario: SandboxScenarioSummary
+  active: boolean
+  disabled: boolean
+  onPick: () => void
+}) {
+  const { t } = useTranslation()
+  const saved = useRelativeTimeText(Date.parse(scenario.updatedAt))
+  return (
+    <ScenarioListItem
+      icon='bookmark'
+      name={scenario.name}
+      detail={t('sandbox.page.scenarioDetail', {
+        defaultValue: 'Saved {{saved}} · {{count}} units',
+        defaultValue_one: 'Saved {{saved}} · {{count}} unit',
+        saved,
+        count: scenario.unitCount,
+      })}
+      active={active}
+      disabled={disabled}
+      onPick={onPick}
+      scenario={scenario}
+    />
+  )
+}
+
+/**
+ * The scenarios saved for the map whose hash is `mapHash`, kept up to date as games save them and
+ * as they are renamed or deleted. `undefined` until first read.
+ */
+function useSavedScenarios(mapHash: string): SandboxScenarioSummary[] | undefined {
+  const [scenarios, setScenarios] = useState<SandboxScenarioSummary[]>()
+  useEffect(() => {
+    let current = true
+    const load = () => {
+      ipcRenderer
+        .invoke('sandboxScenarioList', mapHash)
+        ?.then(list => {
+          if (current) {
+            setScenarios(list)
+          }
+        })
+        .catch(err => {
+          logger.error(`Error listing sandbox scenarios: ${err?.stack ?? err}`)
+          if (current) {
+            setScenarios([])
+          }
+        })
+    }
+    const onChanged = (_event: unknown, changedHash: string) => {
+      if (changedHash === mapHash) {
+        load()
+      }
+    }
+    load()
+    ipcRenderer.on('sandboxScenariosChanged', onChanged)
+    return () => {
+      current = false
+      ipcRenderer.removeListener('sandboxScenariosChanged', onChanged)
+    }
+  }, [mapHash])
+  return scenarios
+}
+
 export interface SandboxPageProps {
   /** The map file the sandbox game is played on. */
   mapId: SbMapId
@@ -884,7 +1139,12 @@ function SandboxSetupPage({
       } else if (location !== undefined) {
         taken.add(location)
       }
-      return { id: i + 1, race: computerRace, startLocation: location }
+      return {
+        id: i + 1,
+        race: computerRace,
+        startLocation: location,
+        aiOff: remembered.computerAiOff?.[i] === true,
+      }
     })
   })
   const [active, setActive] = useState<typeof YOU | number>(YOU)
@@ -897,6 +1157,11 @@ function SandboxSetupPage({
   const [resources, setResources] = useState<ResourceChoice>(remembered.resources as ResourceChoice)
   const [cheats, setCheats] = useState<ReadonlyArray<SandboxCheat>>(remembered.cheats)
   const [phase, setPhase] = useState<Phase>({ kind: 'ready' })
+  const amounts = useFormat(amountFormat)
+  const savedScenarios = useSavedScenarios(map.hash)
+  const [pickedScenarioId, setPickedScenarioId] = useState<string>()
+  // A scenario deleted while picked leaves the blank map picked.
+  const scenario = savedScenarios?.find(s => s.id === pickedScenarioId)
 
   const mounted = useRef(false)
   useEffect(() => {
@@ -906,7 +1171,9 @@ function SandboxSetupPage({
     }
   }, [])
 
-  const rules: SandboxRules = hasUmsContent && humanSlots.length ? chosenRules : 'melee'
+  // A scenario is always played as melee.
+  const rules: SandboxRules =
+    hasUmsContent && humanSlots.length && !scenario ? chosenRules : 'melee'
   const melee = rules === 'melee'
   const starting = phase.kind === 'starting'
   const playedSlot = humanSlots.find(s => s.playerId === umsPlayerId)
@@ -955,6 +1222,16 @@ function SandboxSetupPage({
     }
   }
 
+  const pickScenario = (picked: SandboxScenarioSummary | undefined) => {
+    setPickedScenarioId(picked?.id)
+    if (picked) {
+      setCheats(picked.cheats)
+    }
+    if (phase.kind === 'failed') {
+      setPhase({ kind: 'ready' })
+    }
+  }
+
   const toggleCheat = (cheat: SandboxCheat, on: boolean) => {
     setCheats(ALL_SANDBOX_CHEATS.filter(c => (c === cheat ? on : cheats.includes(c))))
   }
@@ -976,18 +1253,62 @@ function SandboxSetupPage({
     logger.error(`Error starting a sandbox game on map [${map.id}]: ${err?.stack ?? err}`)
     setPhase({
       kind: 'failed',
-      failure:
-        err instanceof ActiveGameError && err.message.includes(MAP_DOWNLOAD_FAILED_MESSAGE)
-          ? 'mapDownload'
-          : 'start',
+      failure: {
+        kind:
+          err instanceof ActiveGameError && err.message.includes(MAP_DOWNLOAD_FAILED_MESSAGE)
+            ? 'mapDownload'
+            : 'start',
+      },
     })
+  }
+
+  const launch = (setup: SandboxSetup) => {
+    const controller = new AbortController()
+    setPhase({ kind: 'starting', controller })
+    dispatch(
+      startSandboxGame(map, setup, {
+        signal: controller.signal,
+        onSuccess: () => {
+          if (mounted.current) {
+            setPhase({ kind: 'ready' })
+          }
+        },
+        onError: onStartError,
+      }),
+    )
+  }
+
+  const startScenario = async (picked: SandboxScenarioSummary) => {
+    const controller = new AbortController()
+    setPhase({ kind: 'starting', controller })
+    let result
+    try {
+      result = await ipcRenderer.invoke('sandboxScenarioRead', picked.id)
+    } catch (err) {
+      result = { ok: false as const, reason: String((err as Error)?.message ?? err) }
+    }
+    if (!mounted.current || controller.signal.aborted) {
+      return
+    }
+    if (!result?.ok) {
+      const reason = result?.reason ?? 'The app is not available.'
+      logger.error(`Error reading sandbox scenario [${picked.id}]: ${reason}`)
+      setPhase({ kind: 'failed', failure: { kind: 'scenario', reason } })
+      return
+    }
+    launch({ rules: 'scenario', scenario: result.scenario, cheats })
   }
 
   const onStart = () =>
     healthChecked(() => {
+      if (scenario) {
+        startScenario(scenario).catch(onStartError)
+        return
+      }
       storeRemembered({
         race,
         computerRaces: computers.map(c => c.race),
+        computerAiOff: computers.map(c => c.aiOff === true),
         teams,
         rules: chosenRules,
         resources,
@@ -1004,23 +1325,15 @@ function SandboxSetupPage({
             rules: 'melee',
             race,
             startLocation,
-            computers: computers.map(c => ({ race: c.race, startLocation: c.startLocation })),
+            computers: computers.map(c => ({
+              race: c.race,
+              startLocation: c.startLocation,
+              aiOff: c.aiOff,
+            })),
             teams: effectiveTeams,
           }
         : { ...conditions, rules: 'map', race, umsPlayerId }
-      const controller = new AbortController()
-      setPhase({ kind: 'starting', controller })
-      dispatch(
-        startSandboxGame(map, setup, {
-          signal: controller.signal,
-          onSuccess: () => {
-            if (mounted.current) {
-              setPhase({ kind: 'ready' })
-            }
-          },
-          onError: onStartError,
-        }),
-      )
+      launch(setup)
     })()
 
   const onCancel = () => {
@@ -1032,7 +1345,9 @@ function SandboxSetupPage({
 
   // The stage
   const marks: StageMark[] = []
-  if (melee) {
+  if (scenario) {
+    // The scenario's units stand where they were saved; no start location is picked.
+  } else if (melee) {
     for (const location of locations) {
       const holderIndex = computers.findIndex(c => c.startLocation === location.slot)
       const isYours = startLocation === location.slot
@@ -1120,7 +1435,12 @@ function SandboxSetupPage({
   }
 
   let hint: ReactNode
-  if (melee && !locations.length) {
+  if (scenario) {
+    hint = t(
+      'sandbox.page.scenarioHint',
+      "The scenario's units start where they were saved, with the orders they had.",
+    )
+  } else if (melee && !locations.length) {
     hint = t(
       'sandbox.page.noStartLocations',
       "Start locations aren't known for this map yet. Everyone starts at random.",
@@ -1179,6 +1499,73 @@ function SandboxSetupPage({
     )
   }
 
+  const aiCell = (
+    name: string,
+    on: boolean,
+    disabled: boolean,
+    onChange?: (on: boolean) => void,
+    tooltip?: string,
+  ) => (
+    <AiCell>
+      <Tooltip
+        text={
+          tooltip ??
+          (on
+            ? t('sandbox.page.aiOn', '{{name}} plays with its AI.', { name })
+            : t(
+                'sandbox.page.aiOff',
+                "{{name}}'s AI is off: its units only do what they're told and fight back.",
+                { name },
+              ))
+        }
+        position='bottom'
+        tabIndex={-1}>
+        <CheckBox
+          checked={on}
+          label={t('sandbox.page.ai', 'AI')}
+          disabled={disabled}
+          onChange={event => onChange?.(event.target.checked)}
+        />
+      </Tooltip>
+    </AiCell>
+  )
+
+  const scenarioRows = scenario
+    ? scenario.players.map((player, i) =>
+        player.kind === 'you' ? (
+          <Row key={i}>
+            <SelfAvatar userId={selfUser.id} showLiveIndicator={false} />
+            <Name text={selfUser.name} />
+            {raceValue(player.race)}
+            <div />
+            <div />
+            <div />
+          </Row>
+        ) : (
+          <Row key={i}>
+            <ComputerAvatar>
+              <MaterialIcon icon='memory' />
+            </ComputerAvatar>
+            <Name text={computerName(i - 1, t)} />
+            {raceValue(player.race)}
+            {aiCell(
+              computerName(i - 1, t),
+              false,
+              true,
+              undefined,
+              t(
+                'sandbox.page.scenarioAiOff',
+                "A scenario's computers play with their AI off: their units only do what " +
+                  "they're told and fight back.",
+              ),
+            )}
+            <div />
+            <div />
+          </Row>
+        ),
+      )
+    : []
+
   const meleeRows = [
     <Row
       key={YOU}
@@ -1188,6 +1575,7 @@ function SandboxSetupPage({
       <SelfAvatar userId={selfUser.id} showLiveIndicator={false} />
       <Name text={selfUser.name} />
       <RowRacePicker race={race} allowInteraction={!starting} onSetRace={setRace} />
+      <div />
       {startCell(selfUser.name, startLocation, () => setStartLocation(undefined))}
       <div />
     </Row>,
@@ -1209,6 +1597,7 @@ function SandboxSetupPage({
             allowInteraction={!starting}
             onSetRace={(computerRace: RaceChar) => setComputer(computer.id, { race: computerRace })}
           />
+          {aiCell(name, !computer.aiOff, starting, on => setComputer(computer.id, { aiOff: !on }))}
           {startCell(name, computer.startLocation, () =>
             setComputer(computer.id, { startLocation: undefined }),
           )}
@@ -1249,6 +1638,7 @@ function SandboxSetupPage({
               {raceValue(slot.forcedRace ?? 'r')}
               <div />
               <div />
+              <div />
             </Row>,
           )
         } else if (slot.playerId === playedSlot?.playerId) {
@@ -1261,6 +1651,7 @@ function SandboxSetupPage({
               ) : (
                 <RowRacePicker race={race} allowInteraction={!starting} onSetRace={setRace} />
               )}
+              <div />
               <div />
               <div />
             </Row>,
@@ -1277,6 +1668,7 @@ function SandboxSetupPage({
                 text={t('sandbox.page.openSlot', 'Open slot {{slot}}', { slot: slotNumber })}
               />
               {raceValue(slot.forcedRace ?? 'r')}
+              <div />
               <StartCell>
                 {starting ? null : (
                   <PlayThisSlot text={t('sandbox.page.playThisSlot', 'Play this slot')} />
@@ -1288,6 +1680,13 @@ function SandboxSetupPage({
         }
       }
     })
+  }
+
+  let playerRows: ReactNode[]
+  if (scenario) {
+    playerRows = scenarioRows
+  } else {
+    playerRows = melee ? meleeRows : umsRows
   }
 
   // The status bar
@@ -1329,7 +1728,19 @@ function SandboxSetupPage({
   } else {
     headline = t('sandbox.page.ready', 'Ready to start')
     const parts: string[] = []
-    if (melee) {
+    if (scenario) {
+      const scenarioComputers = scenario.players.length - 1
+      parts.push(
+        t('sandbox.page.summaryScenario', 'Scenario “{{name}}”', { name: scenario.name }),
+        scenarioComputers
+          ? t('sandbox.page.summaryComputers', {
+              defaultValue: '{{count}} computers',
+              defaultValue_one: '{{count}} computer',
+              count: scenarioComputers,
+            })
+          : t('sandbox.page.summaryNoComputers', 'No computers'),
+      )
+    } else if (melee) {
       const at = locations.find(l => l.slot === startLocation)
       parts.push(
         t('sandbox.page.summaryMelee', 'Melee'),
@@ -1418,7 +1829,39 @@ function SandboxSetupPage({
           </Hint>
         </StageColumn>
         <RightColumn>
-          {hasUmsContent ? (
+          <Section>
+            <SectionHeader>
+              <Overline>{t('sandbox.page.scenario', 'Scenario')}</Overline>
+            </SectionHeader>
+            <List role='radiogroup' aria-label={t('sandbox.page.scenario', 'Scenario')}>
+              <ScenarioListItem
+                icon='map'
+                name={t('sandbox.page.blankMap', 'Blank map')}
+                detail={t('sandbox.page.blankMapDetail', 'Everyone starts with the usual units.')}
+                active={!scenario}
+                disabled={starting}
+                onPick={() => pickScenario(undefined)}
+              />
+              {savedScenarios?.map(saved => (
+                <SavedScenarioItem
+                  key={saved.id}
+                  scenario={saved}
+                  active={saved.id === scenario?.id}
+                  disabled={starting}
+                  onPick={() => pickScenario(saved)}
+                />
+              ))}
+            </List>
+            {savedScenarios && !savedScenarios.length ? (
+              <Helper>
+                {t(
+                  'sandbox.page.noScenarios',
+                  'Save a sandbox game on this map as a scenario to play it again from here.',
+                )}
+              </Helper>
+            ) : null}
+          </Section>
+          {hasUmsContent && !scenario ? (
             <Section>
               <SectionHeader>
                 <Overline>{t('sandbox.page.rules', 'Rules')}</Overline>
@@ -1470,15 +1913,15 @@ function SandboxSetupPage({
               {melee ? (
                 <SectionDetail>
                   {t('sandbox.page.slotsUsed', '{{used}} of {{total}} slots', {
-                    used: computers.length + 1,
+                    used: scenario ? scenario.players.length : computers.length + 1,
                     total: totalSlots,
                   })}
                 </SectionDetail>
               ) : null}
             </SectionHeader>
             <List>
-              {melee ? meleeRows : umsRows}
-              {melee ? (
+              {playerRows}
+              {melee && !scenario ? (
                 <AddRow
                   type='button'
                   disabled={slotsFull || starting}
@@ -1495,7 +1938,15 @@ function SandboxSetupPage({
                 </AddRow>
               ) : null}
             </List>
-            {melee && computers.length >= 2 ? (
+            {scenario ? (
+              <Helper>
+                {t(
+                  'sandbox.page.scenarioPlayers',
+                  'The players, their races and teams are the ones the scenario was saved with.',
+                )}
+              </Helper>
+            ) : null}
+            {melee && !scenario && computers.length >= 2 ? (
               <ChoiceLine>
                 <ChoiceLabel>{t('sandbox.page.teams', 'Teams')}</ChoiceLabel>
                 <Chips>
@@ -1523,18 +1974,31 @@ function SandboxSetupPage({
             </SectionHeader>
             <ChoiceLine>
               <ChoiceLabel>{t('sandbox.page.resources', 'Resources')}</ChoiceLabel>
-              <Chips>
-                {RESOURCE_CHOICES.map(choice => (
-                  <FilterChip
-                    key={choice ?? 'normal'}
-                    label={resourcesLabel(choice, t)}
-                    selected={resources === choice}
-                    checkmark={false}
-                    disabled={starting}
-                    onClick={() => setResources(choice)}
-                  />
-                ))}
-              </Chips>
+              {scenario ? (
+                <SecondaryText
+                  text={t(
+                    'sandbox.page.resourcesAsSaved',
+                    'As saved: {{minerals}} minerals, {{gas}} gas',
+                    {
+                      minerals: amounts.format(scenario.players[0].minerals),
+                      gas: amounts.format(scenario.players[0].gas),
+                    },
+                  )}
+                />
+              ) : (
+                <Chips>
+                  {RESOURCE_CHOICES.map(choice => (
+                    <FilterChip
+                      key={choice ?? 'normal'}
+                      label={resourcesLabel(choice, t)}
+                      selected={resources === choice}
+                      checkmark={false}
+                      disabled={starting}
+                      onClick={() => setResources(choice)}
+                    />
+                  ))}
+                </Chips>
+              )}
             </ChoiceLine>
             <Checks>
               {ALL_SANDBOX_CHEATS.map(cheat => (

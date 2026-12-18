@@ -2,17 +2,14 @@ import { nanoid } from 'nanoid'
 import { ReadonlyDeep } from 'type-fest'
 import { isAbortError, raceAbort } from '../../common/async/abort-signals'
 import swallowNonBuiltins from '../../common/async/swallow-non-builtins'
-import {
-  GameSetup,
-  PlayerInfo,
-  SandboxCheat,
-  SandboxOptions,
-} from '../../common/games/game-launch-config'
+import { GameSetup, PlayerInfo, SandboxOptions } from '../../common/games/game-launch-config'
 import { GameType } from '../../common/games/game-type'
 import { TypedIpcRenderer } from '../../common/ipc'
 import { SlotType } from '../../common/lobbies/slot'
 import { MapForce, MapInfoJson } from '../../common/maps'
 import { RaceChar } from '../../common/races'
+import { SandboxCheat } from '../../common/sandbox/sandbox-cheats'
+import { SandboxScenario } from '../../common/sandbox/scenario'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { GameClientState, isInParticipatingGame } from '../active-game/game-client-reducer'
 import { waitForActiveGame } from '../active-game/wait-for-active-game'
@@ -87,6 +84,18 @@ export type SandboxSetup = SandboxConditions &
          * Defaults to the first of them.
          */
         umsPlayerId?: number
+      }
+    | {
+        /**
+         * A melee game rebuilt from a saved scenario: its players, their units and resources are the
+         * scenario's, and only the cheats chosen here replace the ones it was saved with.
+         */
+        rules: 'scenario'
+        /**
+         * The scenario. Its computers play with their AI off whatever it says: a computer's AI only
+         * starts from the starting units the game makes it, and a scenario's game makes none.
+         */
+        scenario: SandboxScenario
       }
   )
 
@@ -199,6 +208,40 @@ function umsSlots(
 }
 
 /**
+ * Lays out a scenario's slots: one per player of the scenario, in its order (the local user
+ * first), on the teams it was saved with. The game knows a scenario's players by these slots.
+ */
+function scenarioSlots(userId: SbUserId, scenario: SandboxScenario) {
+  let human: PlayerInfo | undefined
+  const slots = scenario.players.map((player): PlayerInfo => {
+    if (player.kind === 'you') {
+      human = {
+        id: nanoid(),
+        type: SlotType.Human,
+        typeId: 6,
+        race: player.race,
+        teamId: player.team,
+        userId,
+      }
+      return human
+    }
+    return {
+      id: nanoid(),
+      type: SlotType.Computer,
+      typeId: 0,
+      race: player.race,
+      teamId: player.team,
+    }
+  })
+  return {
+    human: human!,
+    slots,
+    gameType: scenario.gameType,
+    gameSubType: scenario.gameSubType ?? 0,
+  }
+}
+
+/**
  * Returns the launch's sandbox options for `sandbox`. A melee game's slots are laid out by
  * {@link meleeSlots}: the user first, then the computers in order, which is what the start
  * locations' slot indexes refer to.
@@ -225,7 +268,15 @@ function sandboxOptionsFor(sandbox: SandboxSetup): SandboxOptions {
       options.computersWithoutAi = computersWithoutAi
     }
   }
-  if (sandbox.resources !== undefined) {
+  if (sandbox.rules === 'scenario') {
+    options.scenario = sandbox.scenario
+    const computersWithoutAi = sandbox.scenario.players.flatMap((player, i) =>
+      player.kind === 'computer' ? [i] : [],
+    )
+    if (computersWithoutAi.length) {
+      options.computersWithoutAi = computersWithoutAi
+    }
+  } else if (sandbox.resources !== undefined) {
     options.resources = sandbox.resources
   }
   if (sandbox.cheats.length) {
@@ -264,10 +315,20 @@ export function startSandboxGame(
       throw new Error('Not logged in')
     }
 
-    const layout =
-      sandbox.rules === 'map'
-        ? umsSlots(map.mapData.umsForces, self.user.id, sandbox.race, sandbox.umsPlayerId)
-        : meleeSlots(self.user.id, sandbox.race, sandbox.computers, sandbox.teams)
+    let layout
+    switch (sandbox.rules) {
+      case 'map':
+        layout = umsSlots(map.mapData.umsForces, self.user.id, sandbox.race, sandbox.umsPlayerId)
+        break
+      case 'melee':
+        layout = meleeSlots(self.user.id, sandbox.race, sandbox.computers, sandbox.teams)
+        break
+      case 'scenario':
+        layout = scenarioSlots(self.user.id, sandbox.scenario)
+        break
+      default:
+        layout = sandbox satisfies never
+    }
     if (!layout) {
       throw new Error('The map has no player slot a person can take under its own settings')
     }

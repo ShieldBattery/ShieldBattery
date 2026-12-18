@@ -3388,6 +3388,11 @@
   "sandbox": {
     "page": {
       "addComputer": "Add a computer",
+      "ai": "AI",
+      "aiOff": "{{name}}'s AI is off: its units only do what they're told and fight back.",
+      "aiOn": "{{name}} plays with its AI.",
+      "blankMap": "Blank map",
+      "blankMapDetail": "Everyone starts with the usual units.",
       "cantStart": "Can't start right now",
       "cheat": {
         "fastBuild": "Fast build",
@@ -3412,6 +3417,7 @@
       "melee": "Melee",
       "meleeHelper": "Plain melee on this map: its triggers don't run.",
       "noHumanSlot": "This map has no player slot a person can take under its own settings.",
+      "noScenarios": "Save a sandbox game on this map as a scenario to play it again from here.",
       "noStartLocations": "Start locations aren't known for this map yet. Everyone starts at random.",
       "numberedLocation": "Location {{number}}",
       "openSlot": "Open slot {{slot}}",
@@ -3431,8 +3437,17 @@
       "resources": "Resources",
       "resources100k": "100,000",
       "resources10k": "10,000",
+      "resourcesAsSaved": "As saved: {{minerals}} minerals, {{gas}} gas",
       "resourcesNormal": "Normal",
       "rules": "Rules",
+      "scenario": "Scenario",
+      "scenarioActions": "Scenario actions",
+      "scenarioAiOff": "A scenario's computers play with their AI off: their units only do what they're told and fight back.",
+      "scenarioDetail_one": "Saved {{saved}} · {{count}} unit",
+      "scenarioDetail_other": "Saved {{saved}} · {{count}} units",
+      "scenarioHint": "The scenario's units start where they were saved, with the orders they had.",
+      "scenarioPlayers": "The players, their races and teams are the ones the scenario was saved with.",
+      "scenarioReadFailed": "The scenario couldn't be opened: {{reason}}",
       "slotsFull_one": "This map has room for {{count}} player",
       "slotsFull_other": "This map has room for {{count}} players",
       "slotsUsed": "{{used}} of {{total}} slots",
@@ -3447,6 +3462,7 @@
       "summaryNoComputers": "No computers",
       "summaryRaceAt": "{{race}} at {{location}}",
       "summaryRandomStart": "a random start",
+      "summaryScenario": "Scenario “{{name}}”",
       "summarySlot": "Slot {{slot}}",
       "summarySlotForce": "Slot {{slot}}, {{force}}",
       "teams": "Teams",
@@ -3454,6 +3470,15 @@
       "teamsVersusComputers": "You vs computers",
       "title": "Sandbox",
       "tryAgain": "Try again"
+    },
+    "scenario": {
+      "deleteBody": "Delete \"{{name}}\"? This can't be undone.",
+      "deleteError": "Couldn't delete the scenario: {{errorMessage}}",
+      "deleteTitle": "Delete scenario?",
+      "nameLabel": "Scenario name",
+      "nameRequired": "Enter a scenario name",
+      "renameError": "Couldn't rename the scenario: {{errorMessage}}",
+      "renameTitle": "Rename scenario"
     }
   },
   "settings": {

@@ -46,6 +46,7 @@ vi.mock('../settings', () => ({
   ScrSettingsManager: class {},
 }))
 vi.mock('./map-store', () => ({ MapStore: class {} }))
+vi.mock('../sandbox-scenarios', () => ({ sandboxScenarioStore: vi.fn() }))
 vi.mock('../wine', () => ({ isRunningUnderWine: async () => false }))
 vi.mock('./gpu-resets', () => ({ logGpuResets: vi.fn(async () => {}) }))
 vi.mock('./windows-crash-events', () => ({ findRecentGameCrashEvents: async () => [] }))

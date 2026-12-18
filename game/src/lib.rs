@@ -93,6 +93,7 @@ mod rollback_live;
 mod rollback_probe;
 #[cfg(debug_assertions)]
 mod rollback_soak;
+mod sandbox_scenario;
 mod scr_stdout;
 mod snp;
 mod stall_watch;
@@ -598,6 +599,12 @@ async fn handle_messages_from_game_thread(
                     }
                     GameThreadMessage::ReportPlayer(report) => {
                         let msg = app_socket::encode_message("/game/reportPlayer", report);
+                        if let Some(msg) = msg {
+                            let _ = ws_send.send(msg).await;
+                        }
+                    }
+                    GameThreadMessage::SandboxScenarioSave(save) => {
+                        let msg = app_socket::encode_message("/game/sandboxScenarioSave", save);
                         if let Some(msg) = msg {
                             let _ = ws_send.send(msg).await;
                         }

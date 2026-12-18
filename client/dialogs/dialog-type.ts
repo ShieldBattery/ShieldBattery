@@ -44,6 +44,7 @@ export enum DialogType {
   CreatePlaylist = 'createPlaylist',
   DeleteAccount = 'deleteAccount',
   DeletePlaylist = 'deletePlaylist',
+  DeleteSandboxScenario = 'deleteSandboxScenario',
   DiscordActivityPrompt = 'discordActivityPrompt',
   Download = 'download',
   EmailVerification = 'emailVerification',
@@ -98,6 +99,7 @@ export enum DialogType {
   RefundGamePoints = 'refundGamePoints',
   RemoveUserAvatar = 'removeUserAvatar',
   RenamePlaylist = 'renamePlaylist',
+  RenameSandboxScenario = 'renameSandboxScenario',
   ReplayInfo = 'replayInfo',
   ReplayLoad = 'replayLoad',
   ReportGame = 'reportGame',
@@ -283,6 +285,13 @@ type DeletePlaylistDialogPayload = BaseDialogPayload<
   typeof DialogType.DeletePlaylist,
   {
     playlistId: number
+    name: string
+  }
+>
+type DeleteSandboxScenarioDialogPayload = BaseDialogPayload<
+  typeof DialogType.DeleteSandboxScenario,
+  {
+    scenarioId: string
     name: string
   }
 >
@@ -743,6 +752,13 @@ type RenamePlaylistDialogPayload = BaseDialogPayload<
     currentName: string
   }
 >
+type RenameSandboxScenarioDialogPayload = BaseDialogPayload<
+  typeof DialogType.RenameSandboxScenario,
+  {
+    scenarioId: string
+    currentName: string
+  }
+>
 type ReplayInfoDialogPayload = BaseDialogPayload<
   typeof DialogType.ReplayInfo,
   {
@@ -840,6 +856,7 @@ export type DialogPayload =
   | CreatePlaylistDialogPayload
   | DeleteAccountDialogPayload
   | DeletePlaylistDialogPayload
+  | DeleteSandboxScenarioDialogPayload
   | DiscordActivityPromptDialogPayload
   | DownloadDialogPayload
   | EmailVerificationDialogPayload
@@ -894,6 +911,7 @@ export type DialogPayload =
   | RefundGamePointsDialogPayload
   | RemoveUserAvatarDialogPayload
   | RenamePlaylistDialogPayload
+  | RenameSandboxScenarioDialogPayload
   | ReplayInfoDialogPayload
   | ReplayLoadDialogPayload
   | ReportGameDialogPayload

@@ -467,6 +467,30 @@ pub enum ReportReason {
     AbusiveChat,
 }
 
+/// Asks the app to save a sandbox game's scenario to its file.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxScenarioSave {
+    /// Names the request in the app's answer, [`SandboxScenarioSaved`].
+    pub request_id: u32,
+    /// Whether the scenario is one saved before, whose file it replaces, rather than a new one.
+    pub overwrite: bool,
+    pub scenario: Box<crate::sandbox_scenario::Scenario>,
+}
+
+/// Sent by the app once it has saved (or failed to save) a [`SandboxScenarioSave`].
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxScenarioSaved {
+    pub request_id: u32,
+    pub id: String,
+    /// The scenario's name as saved, which can be one the user gave it in the app since.
+    pub name: String,
+    /// Why it couldn't be saved, if it couldn't.
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
 /// Sent by the app once it has filed (or failed to file) a [`ReportPlayer`] request.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -507,7 +531,7 @@ pub enum BlockFailureReason {
     Error,
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GameType {
     Melee,
@@ -579,6 +603,11 @@ pub struct SandboxOptions {
     /// otherwise behave like an idle player's.
     #[serde(default)]
     pub computers_without_ai: Vec<u32>,
+    /// The saved scenario the game is rebuilt from, in place of the usual starting units, in a game
+    /// that isn't played under the map's own settings. Its players are [`GameSetupInfo::slots`] in
+    /// the same order.
+    #[serde(default)]
+    pub scenario: Option<Box<crate::sandbox_scenario::Scenario>>,
 }
 
 /// The start location picked for one player of a sandbox game.
@@ -1082,6 +1111,20 @@ mod tests {
         assert_eq!(options.resources, None);
         assert!(options.cheats.is_empty());
         assert!(options.computers_without_ai.is_empty());
+        assert!(options.scenario.is_none());
+    }
+
+    #[test]
+    fn sandbox_options_read_a_scenario() {
+        let scenario: serde_json::Value =
+            serde_json::from_str(include_str!("../../common/sandbox/scenario-sample.json"))
+                .unwrap();
+        let options: SandboxOptions =
+            serde_json::from_value(serde_json::json!({ "scenario": scenario }))
+                .expect("valid sandbox options");
+        let scenario = options.scenario.expect("a scenario");
+        assert_eq!(scenario.players.len(), 2);
+        assert_eq!(scenario.game_type, GameType::TopVBottom);
     }
 
     #[test]

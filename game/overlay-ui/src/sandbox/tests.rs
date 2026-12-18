@@ -220,3 +220,59 @@ fn names_that_share_no_word_are_kept_whole() {
         Some(4)
     );
 }
+
+#[test]
+fn a_scenario_save_puts_up_its_notice_once() {
+    let ctx = context();
+    let mut ui = SandboxUi::default();
+    let mut view = SandboxView::default();
+    let size = vec2(1920.0, 1080.0);
+    frame(&ctx, &mut ui, &view, size);
+    assert!(ui.toast.is_none());
+    view.scenario.last_save = Some(ScenarioSaveView {
+        seq: 1,
+        result: Ok(ScenarioSaved {
+            name: "The Gardens 2026-12-18 14:03".into(),
+            simplified: vec![],
+        }),
+    });
+    frame(&ctx, &mut ui, &view, size);
+    assert_eq!(
+        ui.toast.as_ref().map(|x| x.text.as_str()),
+        Some("Saved “The Gardens 2026-12-18 14:03”")
+    );
+    ui.toast = None;
+    frame(&ctx, &mut ui, &view, size);
+    assert!(ui.toast.is_none(), "the same save's notice is put up once");
+}
+
+#[test]
+fn a_scenario_save_counts_what_it_simplified() {
+    let save = ScenarioSaveView {
+        seq: 2,
+        result: Ok(ScenarioSaved {
+            name: "Mutas".into(),
+            simplified: vec![(SimplifiedState::Burrowed, 2), (SimplifiedState::Loaded, 1)],
+        }),
+    };
+    assert_eq!(
+        scenario_saved_text(&save),
+        "Saved “Mutas”\n3 units were saved without their state: 2 burrowed, 1 loaded."
+    );
+    let one = ScenarioSaveView {
+        seq: 3,
+        result: Ok(ScenarioSaved {
+            name: "Mutas".into(),
+            simplified: vec![(SimplifiedState::Egg, 1)],
+        }),
+    };
+    assert_eq!(
+        scenario_saved_text(&one),
+        "Saved “Mutas”\n1 unit was saved without its state: 1 egg."
+    );
+    let failed = ScenarioSaveView {
+        seq: 4,
+        result: Err(()),
+    };
+    assert_eq!(scenario_saved_text(&failed), "Couldn't save the scenario");
+}

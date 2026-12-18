@@ -31,6 +31,7 @@ use winapi::um::winnt::FILE_ATTRIBUTE_DIRECTORY;
 use init::{bw_free, bw_malloc, get_exe_build};
 use network::NetcodeV2Bw;
 pub(crate) use replay_skins::ReplaySkinSnapshot;
+pub(crate) use sandbox::scenario_saved as sandbox_scenario_saved;
 use scr_analysis::{VirtualAddress, scarf};
 use sdf_cache::InitSdfCache;
 pub(crate) use selection::SelectedUnit;

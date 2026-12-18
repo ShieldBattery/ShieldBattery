@@ -1,0 +1,353 @@
+//! Saved scenarios: a sandbox game saved as a position to be played again another day, and a
+//! sandbox game rebuilt from one (see [`crate::sandbox_scenario`] for what one holds).
+//!
+//! Saving captures what is on the map ([`capture`]) and sends it to the app, which writes it to a
+//! file of its own and answers with how that went. Save writes over the scenario the game was
+//! started from, or the one it was last saved as; a game started without one, and Save as new,
+//! make a new one.
+//!
+//! A game started from a scenario makes none of the usual starting units (see
+//! [`start`](super::start)); at its first logic step, before the state it started from is taken,
+//! the scenario's units are made and given their orders again ([`rebuild`]). So a reset to the
+//! start goes back to the scenario as it was rebuilt.
+//!
+//! A scenario's players are the setup's slots, in order: the app sets a scenario's game up with
+//! one slot per player of the scenario, and a game's players are saved in the order of its setup's
+//! slots. The game player id each slot plays as is only known once the game has shuffled them,
+//! as it makes the starting units, and is kept here from then on.
+
+mod capture;
+mod intent;
+mod rebuild;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use overlay_ui::sandbox::{
+    ScenarioSaveView, ScenarioSaved, ScenarioUnavailable, ScenarioView, SimplifiedState,
+};
+use parking_lot::Mutex;
+
+use crate::app_messages::{SandboxScenarioSave, SandboxScenarioSaved};
+use crate::bw::Bw;
+use crate::bw_scr::BwScr;
+use crate::game_thread::{self, GameThreadMessage};
+use crate::sandbox_scenario::Scenario;
+
+/// The game player id each of the setup's slots plays as, `None` for a slot that is no player.
+static SLOT_PLAYERS: Mutex<Vec<Option<u8>>> = Mutex::new(Vec::new());
+
+/// Whether the scenario the game was started from has been rebuilt.
+static REBUILT: AtomicBool = AtomicBool::new(false);
+
+/// The scenario Save writes over, once the game has been saved as one.
+static SAVED_AS: Mutex<Option<Identity>> = Mutex::new(None);
+
+static SAVES: Mutex<Saves> = Mutex::new(Saves {
+    next_request: 1,
+    in_flight: None,
+    last: None,
+});
+
+/// How long the app is given to answer a save before it counts as failed.
+const SAVE_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// What a scenario is known by, beyond what is on the map.
+#[derive(Clone, Debug)]
+struct Identity {
+    id: String,
+    name: String,
+    description: Option<String>,
+    created_at: String,
+}
+
+struct Saves {
+    next_request: u32,
+    in_flight: Option<InFlight>,
+    /// How the last save went, numbered by its request.
+    last: Option<ScenarioSaveView>,
+}
+
+struct InFlight {
+    request_id: u32,
+    since: Instant,
+    simplified: Vec<(SimplifiedState, u32)>,
+    identity: Identity,
+}
+
+/// Forgets the scenario of the game before, as a game starts.
+pub(super) fn reset_for_game_init() {
+    SLOT_PLAYERS.lock().clear();
+    REBUILT.store(false, Ordering::Relaxed);
+    *SAVED_AS.lock() = None;
+    let mut saves = SAVES.lock();
+    saves.in_flight = None;
+    saves.last = None;
+}
+
+/// Keeps the game player id each of the setup's slots plays as, once the game has decided them.
+pub(super) fn set_slot_players(ids: Vec<Option<u8>>) {
+    *SLOT_PLAYERS.lock() = ids;
+}
+
+/// The scenario the game is started from, in a sandbox game that has one and isn't played under
+/// the map's own settings.
+pub(super) fn launched_scenario() -> Option<&'static Scenario> {
+    if !game_thread::is_sandbox() || game_thread::is_replay() || game_thread::is_ums() {
+        return None;
+    }
+    game_thread::setup_info()?
+        .sandbox_options
+        .scenario
+        .as_deref()
+}
+
+/// Rebuilds the scenario the game is started from, the first time it is called in such a game.
+/// Must run between logic steps, before the game's start state is taken.
+pub(super) unsafe fn rebuild_if_due(bw: &BwScr) {
+    let Some(scenario) = launched_scenario() else {
+        return;
+    };
+    unsafe {
+        let game = bw.game();
+        if game.is_null() || REBUILT.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let slot_players = SLOT_PLAYERS.lock().clone();
+        rebuild::rebuild(bw, scenario, &slot_players);
+    }
+}
+
+/// Why this game can't be saved as a scenario, or `None` when it can.
+fn unavailable(bw: &BwScr) -> Option<ScenarioUnavailable> {
+    if game_thread::is_ums() {
+        return Some(ScenarioUnavailable::MapSettings);
+    }
+    if bw.sandbox.unit_creation.is_none() || game_thread::is_replay() {
+        return Some(ScenarioUnavailable::NotSupported);
+    }
+    None
+}
+
+/// What the scenario controls show.
+pub(super) fn panel(bw: &BwScr) -> ScenarioView {
+    let mut saves = SAVES.lock();
+    if saves
+        .in_flight
+        .as_ref()
+        .is_some_and(|x| x.since.elapsed() > SAVE_TIMEOUT)
+    {
+        let request = saves.in_flight.take().map_or(0, |x| x.request_id);
+        warn!("Sandbox scenario: the app never answered save request {request}");
+        saves.last = Some(ScenarioSaveView {
+            seq: request,
+            result: Err(()),
+        });
+    }
+    ScenarioView {
+        name: current_identity().map(|x| x.name),
+        unavailable: unavailable(bw),
+        saving: saves.in_flight.is_some(),
+        last_save: saves.last.clone(),
+    }
+}
+
+/// The scenario Save writes over: the one last saved, or the one the game was started from.
+fn current_identity() -> Option<Identity> {
+    if let Some(saved) = SAVED_AS.lock().clone() {
+        return Some(saved);
+    }
+    launched_scenario().map(|scenario| Identity {
+        id: scenario.id.clone(),
+        name: scenario.name.clone(),
+        description: scenario.description.clone(),
+        created_at: scenario.created_at.clone(),
+    })
+}
+
+/// Captures the game as a scenario and sends it to the app to save, writing over the current one
+/// unless `as_new` is set or there is none. Must run between logic steps.
+pub(super) unsafe fn save(bw: &BwScr, as_new: bool) {
+    if let Some(reason) = unavailable(bw) {
+        debug!("Sandbox scenario: not saved: {reason:?}");
+        return;
+    }
+    let mut saves = SAVES.lock();
+    if saves.in_flight.is_some() {
+        debug!("Sandbox scenario: not saved: a save is already in flight");
+        return;
+    }
+    let now = now_iso();
+    let overwrite = current_identity().filter(|_| !as_new);
+    let identity = overwrite.clone().unwrap_or_else(|| Identity {
+        id: new_uuid(),
+        name: default_name(),
+        description: None,
+        created_at: now.clone(),
+    });
+    let request_id = saves.next_request;
+    saves.next_request += 1;
+    let Some(captured) = (unsafe { capture::capture(bw) }) else {
+        warn!("Sandbox scenario: nothing could be captured");
+        saves.last = Some(ScenarioSaveView {
+            seq: request_id,
+            result: Err(()),
+        });
+        return;
+    };
+    let capture::Captured {
+        mut scenario,
+        simplified,
+    } = captured;
+    scenario.id = identity.id.clone();
+    scenario.name = identity.name.clone();
+    scenario.description = identity.description.clone();
+    scenario.created_at = identity.created_at.clone();
+    scenario.updated_at = now;
+    info!(
+        "Sandbox scenario: saving {} \"{}\" (request {request_id}, {}): {} players, {} units, {} \
+         resources, simplified {simplified:?}",
+        scenario.id,
+        scenario.name,
+        if overwrite.is_some() {
+            "over the current one"
+        } else {
+            "as new"
+        },
+        scenario.players.len(),
+        scenario.units.len(),
+        scenario.resources.len(),
+    );
+    saves.in_flight = Some(InFlight {
+        request_id,
+        since: Instant::now(),
+        simplified,
+        identity,
+    });
+    game_thread::send_game_msg_to_async(GameThreadMessage::SandboxScenarioSave(Box::new(
+        SandboxScenarioSave {
+            request_id,
+            overwrite: overwrite.is_some(),
+            scenario: Box::new(scenario),
+        },
+    )));
+}
+
+/// Takes in the app's answer to a save.
+pub fn saved(answer: &SandboxScenarioSaved) {
+    let mut saves = SAVES.lock();
+    let Some(in_flight) = saves
+        .in_flight
+        .take_if(|x| x.request_id == answer.request_id)
+    else {
+        warn!(
+            "Sandbox scenario: an answer to save request {} came with none in flight",
+            answer.request_id
+        );
+        return;
+    };
+    let result = match &answer.error {
+        None => {
+            info!(
+                "Sandbox scenario: saved {} as \"{}\" (request {})",
+                answer.id, answer.name, answer.request_id
+            );
+            *SAVED_AS.lock() = Some(Identity {
+                id: answer.id.clone(),
+                name: answer.name.clone(),
+                ..in_flight.identity
+            });
+            Ok(ScenarioSaved {
+                name: answer.name.clone(),
+                simplified: in_flight.simplified,
+            })
+        }
+        Some(error) => {
+            warn!(
+                "Sandbox scenario: the app couldn't save request {}: {error}",
+                answer.request_id
+            );
+            Err(())
+        }
+    };
+    saves.last = Some(ScenarioSaveView {
+        seq: answer.request_id,
+        result,
+    });
+}
+
+/// A new scenario's name: the map's, then the local date and time.
+fn default_name() -> String {
+    let map = game_thread::setup_info()
+        .and_then(|setup| match &setup.map {
+            crate::app_messages::MapInfo::Game(info) => Some(info.name.clone()),
+            crate::app_messages::MapInfo::Replay(_) => None,
+        })
+        .unwrap_or_default();
+    // Not chrono::Local, which can panic on zones Wine describes oddly; GetLocalTime can't fail.
+    let now = unsafe {
+        let mut now: winapi::um::minwinbase::SYSTEMTIME = std::mem::zeroed();
+        winapi::um::sysinfoapi::GetLocalTime(&mut now);
+        now
+    };
+    let time = format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute
+    );
+    match map.trim() {
+        "" => time,
+        map => format!("{map} {time}"),
+    }
+}
+
+/// The time now as an ISO 8601 date, read without the game's hooked clock.
+fn now_iso() -> String {
+    /// FILETIME of 1970-01-01 00:00:00 UTC.
+    const UNIX_EPOCH_FILETIME: u64 = 116_444_736_000_000_000;
+    let since_epoch = crate::windows::precise_system_time().saturating_sub(UNIX_EPOCH_FILETIME);
+    let secs = (since_epoch / 10_000_000) as i64;
+    let nanos = (since_epoch % 10_000_000) as u32 * 100;
+    chrono::DateTime::from_timestamp(secs, nanos)
+        .unwrap_or_default()
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+/// A random (version 4) UUID.
+fn new_uuid() -> String {
+    let mut bytes = [0u8; 16];
+    if let Err(e) = getrandom::fill(&mut bytes) {
+        warn!("Sandbox scenario: no OS randomness for a new id: {e}");
+        let time = crate::windows::precise_system_time().to_le_bytes();
+        bytes[..8].copy_from_slice(&time);
+        bytes[8..].copy_from_slice(&std::process::id().to_le_bytes().repeat(2));
+    }
+    uuid_text(bytes)
+}
+
+/// `bytes` as the text of a version 4 UUID.
+fn uuid_text(mut bytes: [u8; 16]) -> String {
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn a_uuid_is_written_as_version_4() {
+        let text = uuid_text([0xff; 16]);
+        assert_eq!(text, "ffffffff-ffff-4fff-bfff-ffffffffffff");
+        let text = uuid_text([0; 16]);
+        assert_eq!(text, "00000000-0000-4000-8000-000000000000");
+    }
+}

@@ -1,0 +1,460 @@
+//! Capturing a sandbox game as a scenario: its players, every unit of theirs with what it was doing,
+//! the resources left on the map, the cheats and the view.
+//!
+//! A scenario holds what can be made again: a unit of a type at a place, with its hit points,
+//! shields and energy, given an order. What a unit is in the middle of that no order can bring
+//! back is saved the plainest way it can be, and counted, for the player to be told:
+//!
+//! - A unit loaded in a transport or a Bunker stands where its transport is.
+//! - A burrowed unit stands unburrowed. A Spider Mine is the exception: it burrows again by itself.
+//! - An egg, a cocoon or a Lurker egg is the unit hatching from it.
+//! - A building under construction is left out; a Zerg one, which a Drone became, is that Drone.
+//! - A Zerg building morphing to its next tier is the building it morphs from.
+//! - A lifted Terran building is landed where it flies, on the tile grid.
+//! - A worker carrying minerals or gas carries nothing.
+//! - A Carrier's Interceptors and a Reaver's Scarabs are left out.
+//! - A Terran addon stands where it was, attached to no building: a unit made on its own is.
+//! - A hallucination is left out.
+//!
+//! What no unit holds at all is lost without being counted: shots in flight, cooldowns, timers of
+//! spells, training and research queues, and orders queued beyond the one a unit is saved with.
+//! Larvae are left out too, uncounted.
+//!
+//! TODO(sandbox-scenarios): A Zerg building made again has no creep under it. A Hatchery without
+//! creep spreads none and spawns no Larvae, so a Zerg base made again can't make units.
+
+use std::collections::HashMap;
+
+use bw_dat::{Unit, UnitId, unit as unit_id};
+use overlay_ui::sandbox::SimplifiedState;
+
+use super::super::orders;
+use super::intent::{self, OrderStep, UnitOrders};
+use crate::app_messages::{GameType, MapInfo};
+use crate::bw::{self, Bw};
+use crate::bw_scr::BwScr;
+use crate::game_thread;
+use crate::sandbox_scenario::{
+    FORMAT_VERSION, PlayerKind, Point, Race, Scenario, ScenarioMap, ScenarioOrder, ScenarioPlayer,
+    ScenarioResource, ScenarioUnit, ScenarioUpgrade, points,
+};
+
+/// A game captured as a scenario, its identity left blank for the caller, and how many units of
+/// each kind were saved without their state.
+pub struct Captured {
+    pub scenario: Scenario,
+    pub simplified: Vec<(SimplifiedState, u32)>,
+}
+
+/// The units.dat flag of a building that can lift off.
+const FLYING_BUILDING: u32 = 0x20;
+/// How many upgrades and techs the game has.
+const UPGRADE_COUNT: u16 = 61;
+const TECH_COUNT: u16 = 44;
+
+/// How a unit on the map is saved.
+enum Saved {
+    /// As a unit of this type, `simplified` saying what of its state was given up if any.
+    As {
+        unit_type: UnitId,
+        simplified: Option<SimplifiedState>,
+    },
+    /// Not at all, counted under `simplified` if that is something the player loses.
+    Left(Option<SimplifiedState>),
+}
+
+/// How `unit`, standing on the map, is saved (see the module's docs).
+fn saved_as(unit: Unit) -> Saved {
+    let id = unit.id();
+    if id.is_subunit() || unit.is_dying() || id == unit_id::LARVA {
+        return Saved::Left(None);
+    }
+    if id == unit_id::INTERCEPTOR || id == unit_id::SCARAB || id == unit_id::NUCLEAR_MISSILE {
+        return Saved::Left(None);
+    }
+    if unit.is_hallucination() {
+        return Saved::Left(Some(SimplifiedState::Hallucination));
+    }
+    if id == unit_id::EGG || id == unit_id::COCOON || id == unit_id::LURKER_EGG {
+        return match unit.first_queued_unit() {
+            Some(hatching) => Saved::As {
+                unit_type: hatching,
+                simplified: Some(SimplifiedState::Egg),
+            },
+            None => Saved::Left(Some(SimplifiedState::Egg)),
+        };
+    }
+    if !unit.is_completed() {
+        if unit.is_morphing_building() {
+            return Saved::As {
+                unit_type: id,
+                simplified: Some(SimplifiedState::Morphing),
+            };
+        }
+        if id.is_building() {
+            return match id.primary_race() {
+                Some(bw_dat::Race::Zerg) => Saved::As {
+                    unit_type: unit_id::DRONE,
+                    simplified: Some(SimplifiedState::Constructing),
+                },
+                _ => Saved::Left(Some(SimplifiedState::Constructing)),
+            };
+        }
+        return Saved::As {
+            unit_type: id,
+            simplified: Some(SimplifiedState::Constructing),
+        };
+    }
+    let simplified = if unit.is_burrowed() && id != unit_id::SPIDER_MINE {
+        Some(SimplifiedState::Burrowed)
+    } else if id.is_building() && id.flags() & FLYING_BUILDING != 0 && !unit.is_landed_building() {
+        Some(SimplifiedState::Lifted)
+    } else if id.is_addon() {
+        Some(SimplifiedState::Addon)
+    } else if unit.uses_fighters() && unit.fighter_amount() > 0 {
+        Some(SimplifiedState::Hangar)
+    } else if unit.is_carrying_minerals() || unit.is_carrying_gas() {
+        Some(SimplifiedState::Carrying)
+    } else {
+        None
+    };
+    Saved::As {
+        unit_type: id,
+        simplified,
+    }
+}
+
+/// One unit to be saved.
+struct Entry {
+    unit: Unit,
+    unit_type: UnitId,
+    owner: u8,
+    position: (i16, i16),
+    /// Whether its order is saved: not for a unit saved as something it isn't yet, or out of
+    /// a transport.
+    keeps_order: bool,
+}
+
+/// Captures the game as a scenario. `None` without a game to capture.
+pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
+    unsafe {
+        let game = bw.game();
+        let setup = game_thread::setup_info()?;
+        if game.is_null() {
+            return None;
+        }
+        let game = bw_dat::Game::from_ptr(game);
+        let players = scenario_players(bw);
+        if players.is_empty() {
+            warn!("Sandbox scenario: no players to capture");
+            return None;
+        }
+        let owner_of = |player: u8| players.iter().position(|x| x.id == player).map(|x| x as u8);
+
+        let mut simplified: Vec<(SimplifiedState, u32)> = Vec::new();
+        let mut count = |state: Option<SimplifiedState>| {
+            let Some(state) = state else {
+                return;
+            };
+            match simplified.iter_mut().find(|x| x.0 == state) {
+                Some(entry) => entry.1 += 1,
+                None => simplified.push((state, 1)),
+            }
+        };
+        let unit_array = bw.unit_array();
+        let mut entries: Vec<Entry> = Vec::new();
+        let mut resources = Vec::new();
+        for unit in bw.active_units() {
+            let id = unit.id();
+            if id.is_resource_container() && unit.is_completed() {
+                let position = unit.position();
+                resources.push(ScenarioResource {
+                    x: position.x.into(),
+                    y: position.y.into(),
+                    amount: unit.resource_amount(),
+                });
+            }
+            let Some(owner) = owner_of(unit.player()) else {
+                continue;
+            };
+            let position = unit.position();
+            match saved_as(unit) {
+                Saved::Left(state) => count(state),
+                Saved::As {
+                    unit_type,
+                    simplified,
+                } => {
+                    count(simplified);
+                    let position = match simplified {
+                        Some(SimplifiedState::Lifted) => on_tile_grid(unit_type, position),
+                        _ => (position.x, position.y),
+                    };
+                    entries.push(Entry {
+                        unit,
+                        unit_type,
+                        owner,
+                        position,
+                        keeps_order: unit_type == id,
+                    });
+                }
+            }
+            if let Some(array) = &unit_array
+                && unit.has_loaded_units()
+            {
+                for loaded in unit.loaded_units(array) {
+                    let Some(owner) = owner_of(loaded.player()) else {
+                        continue;
+                    };
+                    count(Some(SimplifiedState::Loaded));
+                    entries.push(Entry {
+                        unit: loaded,
+                        unit_type: loaded.id(),
+                        owner,
+                        position: (position.x, position.y),
+                        keeps_order: false,
+                    });
+                }
+            }
+        }
+
+        let indexes: HashMap<usize, u32> = entries
+            .iter()
+            .enumerate()
+            .map(|(i, entry)| (*entry.unit as usize, i as u32))
+            .collect();
+        let index_of = |unit: Option<Unit>| unit.and_then(|x| indexes.get(&(*x as usize)).copied());
+        let units = entries
+            .iter()
+            .enumerate()
+            .map(|(i, entry)| {
+                let order = match entry.keeps_order {
+                    true => intent::intent(&unit_orders(entry.unit, &index_of)),
+                    false => ScenarioOrder::None,
+                };
+                let unit = entry.unit;
+                let raw = *unit;
+                ScenarioUnit {
+                    index: i as u32,
+                    unit_type: entry.unit_type.0,
+                    owner: entry.owner,
+                    x: entry.position.0.into(),
+                    y: entry.position.1.into(),
+                    hit_points: points((*raw).flingy.hitpoints),
+                    shields: match entry.unit_type.has_shields() {
+                        true => points((*raw).shields),
+                        false => 0.0,
+                    },
+                    energy: points(i32::from((*raw).energy)),
+                    order,
+                }
+            })
+            .collect();
+
+        let scenario_players = players
+            .iter()
+            .map(|player| ScenarioPlayer {
+                kind: match player.local {
+                    true => PlayerKind::You,
+                    false => PlayerKind::Computer,
+                },
+                race: player.race,
+                ai_off: super::super::computer_ai::is_ai_off(player.id),
+                team: player.team,
+                minerals: game.minerals(player.id),
+                gas: game.gas(player.id),
+                upgrades: (0..UPGRADE_COUNT)
+                    .filter_map(|id| {
+                        let level = game.upgrade_level(player.id, bw_dat::UpgradeId(id));
+                        (level > 0).then_some(ScenarioUpgrade {
+                            id: id as u8,
+                            level,
+                        })
+                    })
+                    .collect(),
+                tech: (0..TECH_COUNT)
+                    .filter(|&id| game.tech_researched(player.id, bw_dat::TechId(id)))
+                    .map(|id| id as u8)
+                    .collect(),
+            })
+            .collect();
+
+        let (map_hash, map_name, width, height) = match &setup.map {
+            MapInfo::Game(info) => (
+                info.hash.clone(),
+                info.name.clone(),
+                info.map_data.width,
+                info.map_data.height,
+            ),
+            MapInfo::Replay(_) => return None,
+        };
+        let cheats = super::super::cheat_setting();
+        Some(Captured {
+            scenario: Scenario {
+                format_version: FORMAT_VERSION,
+                id: String::new(),
+                name: String::new(),
+                description: None,
+                created_at: String::new(),
+                updated_at: String::new(),
+                map: ScenarioMap {
+                    hash: map_hash,
+                    name: map_name,
+                    width,
+                    height,
+                },
+                game_type: setup.game_type,
+                game_sub_type: setup
+                    .game_sub_type
+                    .filter(|_| has_sub_type(setup.game_type)),
+                players: scenario_players,
+                units,
+                resources,
+                cheats: overlay_ui::sandbox::Cheat::ALL
+                    .into_iter()
+                    .filter(|&cheat| match super::super::cheat_flag(cheat) {
+                        Some(bit) => cheats.flags & bit != 0,
+                        None => cheats.reveal_map,
+                    })
+                    .map(|cheat| super::super::conditions::cheat_name(cheat).to_string())
+                    .collect(),
+                camera: Point {
+                    x: bw.screen_x.resolve() as i32,
+                    y: bw.screen_y.resolve() as i32,
+                },
+            },
+            simplified,
+        })
+    }
+}
+
+/// Whether a game type takes a sub type: the number of teams, or of players a team has.
+fn has_sub_type(game_type: GameType) -> bool {
+    matches!(
+        game_type,
+        GameType::TopVBottom | GameType::TeamMelee | GameType::TeamFfa
+    )
+}
+
+/// Where a building of `unit_type` standing at `position` lands: its box's top-left corner on a
+/// tile corner, the way the game places one.
+fn on_tile_grid(unit_type: UnitId, position: bw::Point) -> (i16, i16) {
+    let placement = unit_type.placement();
+    let snap = |center: i16, size: u16| {
+        let half = i32::from(size) / 2;
+        let left = (i32::from(center) - half + 16).div_euclid(32) * 32;
+        (left + half) as i16
+    };
+    (
+        snap(position.x, placement.width),
+        snap(position.y, placement.height),
+    )
+}
+
+/// The orders of `unit`, the units they target named by their scenario index.
+unsafe fn unit_orders(unit: Unit, index_of: &impl Fn(Option<Unit>) -> Option<u32>) -> UnitOrders {
+    unsafe {
+        let state = orders::order_state(unit);
+        let step = |target: &orders::OrderTarget| OrderStep {
+            order: target.order,
+            position: target.position,
+            target: index_of(target.unit),
+        };
+        let position = unit.position();
+        UnitOrders {
+            current: step(&state.current),
+            queued: state.queued.iter().map(step).collect(),
+            position: (position.x, position.y),
+            harvest_target: harvest_target(unit),
+        }
+    }
+}
+
+/// Where the resource a worker gathers from stands.
+unsafe fn harvest_target(unit: Unit) -> Option<(i16, i16)> {
+    if !unit.id().is_worker() {
+        return None;
+    }
+    unsafe {
+        let raw = *unit;
+        let worker = (*raw).unit_specific.worker;
+        let target = Unit::from_ptr(worker.current_harvest_target)
+            .or_else(|| Unit::from_ptr((*raw).unit_specific2.worker.harvest_target))
+            .filter(|x| x.id().is_resource_container());
+        match target {
+            Some(target) => {
+                let position = target.position();
+                Some((position.x, position.y))
+            }
+            None => {
+                let position = worker.harvest_target_pos;
+                (position.x != 0 || position.y != 0).then_some((position.x, position.y))
+            }
+        }
+    }
+}
+
+/// One player of the game, as a scenario saves them.
+struct GamePlayer {
+    id: u8,
+    local: bool,
+    race: Race,
+    team: u8,
+}
+
+/// The game's players in the order a scenario saves them: those of the setup's slots in its order,
+/// the local player moved first, each with the team the setup gave their slot. A game whose slots
+/// were never matched with its players (its starting units were made without the sandbox) saves
+/// the local player, then the computers by player id.
+unsafe fn scenario_players(bw: &BwScr) -> Vec<GamePlayer> {
+    unsafe {
+        let Ok(local) = u8::try_from(bw.local_player_id.resolve()) else {
+            return Vec::new();
+        };
+        let slots = game_thread::setup_info().map_or(&[][..], |x| &x.slots[..]);
+        let player_ids = super::SLOT_PLAYERS.lock().clone();
+        let race = |id: u8| Race::from_bw((*bw.players().add(usize::from(id))).race);
+        let mut players: Vec<GamePlayer> = if !player_ids.is_empty() {
+            player_ids
+                .iter()
+                .enumerate()
+                .filter_map(|(slot, &id)| {
+                    let id = id?;
+                    Some(GamePlayer {
+                        id,
+                        local: id == local,
+                        race: race(id)?,
+                        team: slots.get(slot).map_or(0, |x| x.team_id),
+                    })
+                })
+                .collect()
+        } else {
+            (0..8u8)
+                .filter(|&id| {
+                    let player_type = (*bw.players().add(usize::from(id))).player_type;
+                    id == local
+                        || matches!(
+                            player_type,
+                            bw::PLAYER_TYPE_COMPUTER | bw::PLAYER_TYPE_LOBBY_COMPUTER
+                        )
+                        || super::super::computer_ai::is_ai_off(id)
+                })
+                .filter_map(|id| {
+                    Some(GamePlayer {
+                        id,
+                        local: id == local,
+                        race: race(id)?,
+                        team: 0,
+                    })
+                })
+                .collect()
+        };
+        players.sort_by_key(|x| !x.local);
+        if !players.first().is_some_and(|x| x.local) {
+            warn!(
+                "Sandbox scenario: the local player {local} is none of the players {player_ids:?}"
+            );
+            return Vec::new();
+        }
+        players
+    }
+}

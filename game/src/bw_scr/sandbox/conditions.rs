@@ -83,6 +83,18 @@ pub fn cheat_named(name: &str) -> Option<Cheat> {
     })
 }
 
+/// The name a sandbox game's setup gives `cheat`.
+pub fn cheat_name(cheat: Cheat) -> &'static str {
+    match cheat {
+        Cheat::RevealMap => "revealMap",
+        Cheat::Invincible => "invincible",
+        Cheat::FastBuild => "fastBuild",
+        Cheat::NoSupplyLimit => "noSupplyLimit",
+        Cheat::NoTechRequirements => "noTechRequirements",
+        Cheat::UnlimitedEnergy => "unlimitedEnergy",
+    }
+}
+
 /// The conditions this game's setup asks for, warning of each cheat named that this build doesn't
 /// know when `warn_unknown` is set.
 fn of_this_game(warn_unknown: bool) -> StartingConditions {
@@ -142,6 +154,7 @@ mod test {
         ];
         for (name, cheat) in names {
             assert_eq!(cheat_named(name), Some(cheat), "{name}");
+            assert_eq!(cheat_name(cheat), name);
         }
         assert_eq!(names.len(), Cheat::ALL.len());
         assert_eq!(cheat_named("RevealMap"), None);

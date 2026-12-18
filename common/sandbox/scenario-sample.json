@@ -1,0 +1,123 @@
+{
+  "formatVersion": 1,
+  "id": "0f8e2c71-5d3a-4b9e-8c1f-2a6b7d9e4f10",
+  "name": "The Gardens 2026-12-18 14:03",
+  "description": "Mutas against a marine ball.",
+  "createdAt": "2026-12-18T13:03:12.250Z",
+  "updatedAt": "2026-12-18T13:20:45.000Z",
+  "map": {
+    "hash": "6a2f4e1c9b8d7a6f5e4d3c2b1a0f9e8d7c6b5a49382716051a2b3c4d5e6f7081",
+    "name": "The Gardens",
+    "width": 128,
+    "height": 128
+  },
+  "gameType": "topVBottom",
+  "gameSubType": 1,
+  "players": [
+    {
+      "kind": "you",
+      "race": "z",
+      "aiOff": false,
+      "team": 1,
+      "minerals": 10000,
+      "gas": 9875,
+      "upgrades": [{ "id": 11, "level": 1 }],
+      "tech": [11, 12]
+    },
+    {
+      "kind": "computer",
+      "race": "t",
+      "aiOff": true,
+      "team": 2,
+      "minerals": 50,
+      "gas": 0,
+      "upgrades": [],
+      "tech": [0, 5]
+    }
+  ],
+  "units": [
+    {
+      "index": 0,
+      "unitType": 43,
+      "owner": 0,
+      "x": 1200,
+      "y": 840,
+      "hitPoints": 120,
+      "shields": 0,
+      "energy": 0,
+      "order": { "kind": "attackMove", "x": 3000, "y": 3100 }
+    },
+    {
+      "index": 1,
+      "unitType": 43,
+      "owner": 0,
+      "x": 1216,
+      "y": 852,
+      "hitPoints": 87.5,
+      "shields": 0,
+      "energy": 0,
+      "order": { "kind": "attackUnit", "target": 3 }
+    },
+    {
+      "index": 2,
+      "unitType": 41,
+      "owner": 0,
+      "x": 1050,
+      "y": 600,
+      "hitPoints": 40,
+      "shields": 0,
+      "energy": 0,
+      "order": { "kind": "gather", "x": 1008, "y": 528 }
+    },
+    {
+      "index": 3,
+      "unitType": 0,
+      "owner": 1,
+      "x": 3010,
+      "y": 3090,
+      "hitPoints": 40,
+      "shields": 0,
+      "energy": 0,
+      "order": { "kind": "hold" }
+    },
+    {
+      "index": 4,
+      "unitType": 0,
+      "owner": 1,
+      "x": 2900,
+      "y": 3000,
+      "hitPoints": 33,
+      "shields": 0,
+      "energy": 0,
+      "order": { "kind": "patrol", "x": 2700, "y": 2900, "returnX": 3100, "returnY": 3150 }
+    },
+    {
+      "index": 5,
+      "unitType": 0,
+      "owner": 1,
+      "x": 2950,
+      "y": 3050,
+      "hitPoints": 40,
+      "shields": 0,
+      "energy": 0,
+      "order": { "kind": "move", "x": 3200, "y": 3300 }
+    },
+    {
+      "index": 6,
+      "unitType": 124,
+      "owner": 1,
+      "x": 3056,
+      "y": 3136,
+      "hitPoints": 200,
+      "shields": 0,
+      "energy": 0,
+      "order": { "kind": "none" }
+    }
+  ],
+  "resources": [
+    { "x": 1008, "y": 528, "amount": 1460 },
+    { "x": 1040, "y": 520, "amount": 1500 }
+  ],
+  "cheats": ["revealMap", "noSupplyLimit"],
+  "camera": { "x": 800, "y": 480 }
+}

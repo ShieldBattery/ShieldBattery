@@ -1,5 +1,5 @@
-//! TEMPORARY, debug builds only; delete this module, its `SandboxAction::OrderProbe`, the Insert
-//! key that queues it and the `census` call once the scenario rebuild orders units itself.
+//! Debug builds only: a probe of ordering units by hand, until the sandbox has controls of its own
+//! for ordering another player's units.
 //!
 //! Exercises [`orders`](super::orders) and [`computer_ai`](super::computer_ai) in a live game and
 //! logs what came of it, every line starting `Sandbox probe:`.
@@ -481,11 +481,10 @@ unsafe fn report(bw: &BwScr, probe: &Probe, frame: u32) {
                     )
                 });
                 format!(
-                    "{:#x} at {:?}{} fow {:#x}",
+                    "{:#x} at {:?}{}",
                     target.order.0,
                     target.position,
                     unit.unwrap_or_default(),
-                    target.fow_unit,
                 )
             };
             let queued: Vec<String> = state.queued.iter().map(describe).collect();
@@ -501,8 +500,8 @@ unsafe fn report(bw: &BwScr, probe: &Probe, frame: u32) {
                 distance(p, hall),
                 unit.hitpoints() >> 8,
                 describe(&state.current),
-                state.order_state,
-                state.secondary_order.0,
+                unit.order_state(),
+                unit.secondary_order().0,
                 unit.kills(),
                 unit.is_carrying_minerals(),
             );

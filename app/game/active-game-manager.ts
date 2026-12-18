@@ -34,6 +34,7 @@ import {
 import { NetcodeV2ServerSetup, NetcodeV2Setup } from '../../common/games/netcode-v2'
 import { GameClientPlayerResult } from '../../common/games/results'
 import { GameBlockRequestFailure, InGameReportRequest, InGameReportResult } from '../../common/ipc'
+import { readSandboxScenario } from '../../common/sandbox/scenario'
 import { DEFAULT_LOCAL_SETTINGS } from '../../common/settings/default-settings'
 import { keepsReplaysAlongsideGames, LocalSettings } from '../../common/settings/local-settings'
 import {
@@ -47,6 +48,7 @@ import {
 import { SbUserId } from '../../common/users/sb-user-id'
 import { gameLogBaseName } from '../log-paths'
 import log from '../logger'
+import { sandboxScenarioStore } from '../sandbox-scenarios'
 import { applyLaunchOverridesToSettings, startsInSd } from '../scr-launch-overrides'
 import { LocalSettingsManager, ScrSettingsManager } from '../settings'
 import { isRunningUnderWine } from '../wine'
@@ -1206,6 +1208,42 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     }
 
     this.emit('setUserBlocked', gameId, userId, blocked)
+  }
+
+  /**
+   * Saves the scenario a sandbox game captured, then tells the game how that went. `scenario` comes
+   * straight from the game and is checked against the format before it is written.
+   */
+  handleSandboxScenarioSave(
+    gameId: string,
+    requestId: number,
+    overwrite: boolean,
+    scenario: unknown,
+  ) {
+    if (!this.gameFor(gameId)) {
+      return
+    }
+    const reply = (saved: { id: string; name: string; error?: string }) =>
+      this.emit('gameCommand', gameId, 'sandboxScenarioSaved', { requestId, ...saved })
+    const checked = readSandboxScenario(scenario)
+    if (!checked.ok) {
+      log.error(`Sandbox scenario from game ${gameId} is invalid: ${checked.reason}`)
+      reply({ id: '', name: '', error: checked.reason })
+      return
+    }
+    sandboxScenarioStore()
+      .save(checked.scenario, overwrite)
+      .then(saved => {
+        log.info(
+          `Saved sandbox scenario ${saved.id} ("${saved.name}") from game ${gameId}: ` +
+            `${saved.units.length} units`,
+        )
+        reply({ id: saved.id, name: saved.name })
+      })
+      .catch(err => {
+        log.error(`Error saving sandbox scenario from game ${gameId}: ${getErrorStack(err)}`)
+        reply({ id: checked.scenario.id, name: checked.scenario.name, error: String(err) })
+      })
   }
 
   handleReportPlayer(gameId: string, request: InGameReportRequest) {

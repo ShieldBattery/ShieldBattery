@@ -233,6 +233,12 @@ const DiscordActivityPromptDialog = React.lazy(async () => ({
 const RenamePlaylistDialog = React.lazy(async () => ({
   default: (await import('../replays/playlist-dialogs')).RenamePlaylistDialog,
 }))
+const DeleteSandboxScenarioDialog = React.lazy(async () => ({
+  default: (await import('../sandbox/scenario-dialogs')).DeleteSandboxScenarioDialog,
+}))
+const RenameSandboxScenarioDialog = React.lazy(async () => ({
+  default: (await import('../sandbox/scenario-dialogs')).RenameSandboxScenarioDialog,
+}))
 const ReplayInfoDialog = React.lazy(async () => ({
   default: (await import('../replays/replay-info-display')).ReplayInfoDialog,
 }))
@@ -352,6 +358,8 @@ function getDialog(dialogType: DialogType): {
       return { component: DeleteAccountDialog }
     case DialogType.DeletePlaylist:
       return { component: DeletePlaylistDialog }
+    case DialogType.DeleteSandboxScenario:
+      return { component: DeleteSandboxScenarioDialog }
     case DialogType.DiscordActivityPrompt:
       // Modal, so a click outside it can't close it without going through its own cancel, which
       // records the closing as declining.
@@ -460,6 +468,8 @@ function getDialog(dialogType: DialogType): {
       return { component: RemoveUserAvatarDialog }
     case DialogType.RenamePlaylist:
       return { component: RenamePlaylistDialog }
+    case DialogType.RenameSandboxScenario:
+      return { component: RenameSandboxScenarioDialog }
     case DialogType.RefundGamePoints:
       return { component: RefundGamePointsDialog }
     case DialogType.ReplayInfo:

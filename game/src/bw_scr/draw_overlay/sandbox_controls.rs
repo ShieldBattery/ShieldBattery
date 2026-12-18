@@ -80,6 +80,7 @@ pub(super) fn build_view(
         units,
         nothing_left: state.nothing_left,
         unit_points,
+        scenario: state.scenario.clone(),
     }
 }
 
@@ -137,6 +138,7 @@ pub(super) fn action_for(
         SandboxCommand::Load => SandboxAction::RestoreState,
         SandboxCommand::Reset => SandboxAction::ResetToStart,
         SandboxCommand::Undo => SandboxAction::Undo,
+        SandboxCommand::SaveScenario { as_new } => SandboxAction::SaveScenario { as_new },
         SandboxCommand::SetCheat { cheat, on } => match cheat_flag(cheat) {
             Some(bit) => SandboxAction::SetCheatFlag { bit, on },
             None => SandboxAction::SetRevealMap(on),
@@ -208,6 +210,7 @@ mod tests {
             paused: false,
             nothing_left: false,
             local_race: None,
+            scenario: Default::default(),
         }
     }
 

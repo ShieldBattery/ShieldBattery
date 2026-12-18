@@ -66,6 +66,7 @@ import { RenderedMapImage, WorkerMapImageRenderer } from './map-library/worker/m
 import { ReplayLibraryService, setupReplayLibrary } from './replay-library'
 import { parseReplayChat, parseReplayMetadata } from './replay-library/replay-parser'
 import { findNewestGameLog, findPreviousAppLogForShortCurrent } from './report-logs'
+import { sandboxScenarioStore } from './sandbox-scenarios'
 import { readScrInstallFile } from './scr-install-files'
 import { LocalSettingsManager, ScrSettingsManager } from './settings'
 import type { NewInstanceNotification } from './single-instance'
@@ -1091,6 +1092,19 @@ function setupIpc(localSettings: LocalSettingsManager, scrSettings: ScrSettingsM
   ipcMain.handle('activeGameReportResult', (event, gameId, result) =>
     activeGameManager.reportResult(gameId, result),
   )
+  const scenarios = sandboxScenarioStore()
+  scenarios.on('changed', mapHash => {
+    TypedIpcSender.from(mainWindow?.webContents).send('sandboxScenariosChanged', mapHash)
+  })
+  ipcMain.handle('sandboxScenarioList', (event, mapHash) => {
+    if (typeof mapHash !== 'string') {
+      throw new Error('Invalid map hash')
+    }
+    return scenarios.list(mapHash)
+  })
+  ipcMain.handle('sandboxScenarioRead', (event, id) => scenarios.read(id))
+  ipcMain.handle('sandboxScenarioRename', (event, id, name) => scenarios.rename(id, name))
+  ipcMain.handle('sandboxScenarioDelete', (event, id) => scenarios.delete(id))
   if (isDev) {
     // Dev-only handlers: a release game build doesn't implement the underlying commands anyway,
     // but there's no reason to expose these outside of development.

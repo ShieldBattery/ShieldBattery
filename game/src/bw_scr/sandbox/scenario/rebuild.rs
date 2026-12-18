@@ -1,0 +1,250 @@
+//! Rebuilding a scenario in a game started from it, at its first logic step: the players'
+//! resources, upgrades and tech first, so that the units made next have their upgrades from the
+//! start; the resources the map's mineral fields and geysers hold, taking off those mined out; the
+//! units, with their hit points, shields and energy; and once every unit exists, their orders,
+//! which can name each other. The view is moved where it was.
+//!
+//! The units are made and ordered with the synced RNG on, the way the sandbox's other powers make
+//! and order units between the logic steps.
+
+use std::collections::HashMap;
+
+use bw_dat::{Unit, UnitId};
+
+use super::super::SyncedRngEnabled;
+use super::super::orders::{self, UnitOrder};
+use crate::bw::{self, Bw};
+use crate::bw_scr::BwScr;
+use crate::sandbox_scenario::{Scenario, ScenarioOrder, raw_points};
+
+const PATROL: u8 = 0x98;
+
+/// Rebuilds `scenario`, its players being the game player ids `slot_players` has for the setup's
+/// slots in the same order.
+pub unsafe fn rebuild(bw: &BwScr, scenario: &Scenario, slot_players: &[Option<u8>]) {
+    unsafe {
+        let game = bw_dat::Game::from_ptr(bw.game());
+        let player_of = |owner: u8| slot_players.get(usize::from(owner)).copied().flatten();
+        for (i, player) in scenario.players.iter().enumerate() {
+            let Some(id) = player_of(i as u8) else {
+                warn!("Sandbox scenario: player {i} of the scenario has no player in the game");
+                continue;
+            };
+            game.set_minerals(id, player.minerals);
+            game.set_gas(id, player.gas);
+            for upgrade in &player.upgrades {
+                game.set_upgrade_level(id, bw_dat::UpgradeId(upgrade.id.into()), upgrade.level);
+            }
+            for &tech in &player.tech {
+                game.set_tech_level(id, bw_dat::TechId(tech.into()), 1);
+            }
+        }
+
+        let Some(creation) = &bw.sandbox.unit_creation else {
+            warn!("Sandbox scenario: unit creation unavailable; nothing rebuilt");
+            return;
+        };
+        let rng = SyncedRngEnabled::new(&bw.enable_rng);
+        let mined_out = remove_mined_out(bw, scenario);
+        let mut made: HashMap<u32, Unit> = HashMap::new();
+        let mut not_made = Vec::new();
+        for unit in &scenario.units {
+            let Some(player) = player_of(unit.owner) else {
+                not_made.push(unit.index);
+                continue;
+            };
+            let unit_type = UnitId(unit.unit_type);
+            let Some(created) = creation.create(unit_type, unit.x, unit.y, player) else {
+                not_made.push(unit.index);
+                continue;
+            };
+            let raw = *created;
+            let max_hit_points = unit_type.hitpoints().max(1);
+            (*raw).flingy.hitpoints = raw_points(unit.hit_points).clamp(1, max_hit_points);
+            if unit_type.has_shields() {
+                (*raw).shields = raw_points(unit.shields).min(unit_type.shields());
+            }
+            (*raw).energy = raw_points(unit.energy).min(i32::from(u16::MAX)) as u16;
+            made.insert(unit.index, created);
+        }
+        let amounts_set = set_resource_amounts(bw, scenario);
+        drop(rng);
+
+        let mut ordered = 0;
+        let mut not_ordered = Vec::new();
+        for unit in &scenario.units {
+            let Some(&created) = made.get(&unit.index) else {
+                continue;
+            };
+            let Some(order) = unit_order(bw, unit.order, &made) else {
+                if unit.order != ScenarioOrder::None {
+                    not_ordered.push(unit.index);
+                }
+                continue;
+            };
+            match orders::order_unit(bw, created, order) {
+                Ok(()) => {
+                    ordered += 1;
+                    if let ScenarioOrder::Patrol {
+                        return_x, return_y, ..
+                    } = unit.order
+                    {
+                        set_patrol_return(created, return_x, return_y);
+                    }
+                }
+                Err(e) => {
+                    debug!("Sandbox scenario: unit {} not ordered: {e:?}", unit.index);
+                    not_ordered.push(unit.index);
+                }
+            }
+        }
+
+        let camera = scenario.camera;
+        let width = bw.game_screen_width_bwpx.resolve() as i32;
+        let height = bw.game_screen_height_bwpx.resolve() as i32;
+        bw.center_screen(&bw::Point {
+            x: (camera.x + width / 2).clamp(0, i32::from(i16::MAX)) as i16,
+            y: (camera.y + height / 2).clamp(0, i32::from(i16::MAX)) as i16,
+        });
+
+        info!(
+            "Sandbox scenario: rebuilt {} \"{}\": players {slot_players:?}, {} of {} units made \
+             (not made: {not_made:?}), {ordered} ordered (not ordered: {not_ordered:?}), {} \
+             resource amounts set, {mined_out} mined-out resources taken off, view at {:?}",
+            scenario.id,
+            scenario.name,
+            made.len(),
+            scenario.units.len(),
+            amounts_set,
+            (bw.screen_x.resolve(), bw.screen_y.resolve()),
+        );
+    }
+}
+
+/// The order a unit saved with `order` is given, its targets found among the units `made`.
+unsafe fn unit_order(
+    bw: &BwScr,
+    order: ScenarioOrder,
+    made: &HashMap<u32, Unit>,
+) -> Option<UnitOrder> {
+    let point = |x: i32, y: i32| (clamp_i16(x), clamp_i16(y));
+    Some(match order {
+        ScenarioOrder::None => return None,
+        ScenarioOrder::Move { x, y } => {
+            let (x, y) = point(x, y);
+            UnitOrder::Move { x, y }
+        }
+        ScenarioOrder::AttackMove { x, y } => {
+            let (x, y) = point(x, y);
+            UnitOrder::AttackMove { x, y }
+        }
+        ScenarioOrder::Patrol { x, y, .. } => {
+            let (x, y) = point(x, y);
+            UnitOrder::Patrol { x, y }
+        }
+        ScenarioOrder::Hold => UnitOrder::HoldPosition,
+        ScenarioOrder::AttackUnit { target } => UnitOrder::Attack(*made.get(&target)?),
+        ScenarioOrder::Gather { x, y } => UnitOrder::Gather(unsafe { resource_at(bw, x, y)? }),
+    })
+}
+
+fn clamp_i16(value: i32) -> i16 {
+    value.clamp(0, i32::from(i16::MAX)) as i16
+}
+
+/// The mineral field or gas building standing at `(x, y)`, a player's gas building before the
+/// geyser it stands on.
+unsafe fn resource_at(bw: &BwScr, x: i32, y: i32) -> Option<Unit> {
+    unsafe {
+        let mut found: Option<Unit> = None;
+        for unit in bw.active_units() {
+            let position = unit.position();
+            if !unit.id().is_resource_container()
+                || i32::from(position.x) != x
+                || i32::from(position.y) != y
+            {
+                continue;
+            }
+            if found.is_none_or(|x| x.player() >= 8) {
+                found = Some(unit);
+            }
+        }
+        found
+    }
+}
+
+/// Points the way back of a patrol just ordered at `(x, y)`: the order queues it to where the unit
+/// stood when ordered, which for a rebuilt unit is partway along its patrol.
+unsafe fn set_patrol_return(unit: Unit, x: i32, y: i32) {
+    unsafe {
+        let mut next = (**unit).order_queue_begin;
+        while !next.is_null() {
+            if (*next).order_id == PATROL {
+                (*next).target.pos = bw::Point {
+                    x: clamp_i16(x),
+                    y: clamp_i16(y),
+                };
+                return;
+            }
+            next = (*next).next;
+        }
+    }
+}
+
+/// Sets how much each mineral field, geyser and gas building the scenario lists holds, returning
+/// how many it set.
+unsafe fn set_resource_amounts(bw: &BwScr, scenario: &Scenario) -> u32 {
+    unsafe {
+        let amounts: HashMap<(i32, i32), u16> = scenario
+            .resources
+            .iter()
+            .map(|x| ((x.x, x.y), x.amount))
+            .collect();
+        let mut set = 0;
+        for unit in bw.active_units() {
+            if !unit.id().is_resource_container() {
+                continue;
+            }
+            let position = unit.position();
+            if let Some(&amount) = amounts.get(&(position.x.into(), position.y.into())) {
+                (**unit).unit_specific2.resource.amount = amount;
+                set += 1;
+            }
+        }
+        set
+    }
+}
+
+/// Takes off the map's mineral fields the scenario has none of: they were mined out. Geysers are
+/// never mined out, and a scenario with no resources listed at all is taken as not saying.
+/// Returns how many it took off.
+unsafe fn remove_mined_out(bw: &BwScr, scenario: &Scenario) -> u32 {
+    if scenario.resources.is_empty() {
+        return 0;
+    }
+    let Some(kill_unit) = bw.sandbox.kill_unit else {
+        return 0;
+    };
+    unsafe {
+        let mined_out: Vec<Unit> = bw
+            .active_units()
+            .filter(|unit| {
+                let position = unit.position();
+                is_mineral_field(unit.id())
+                    && !scenario
+                        .resources
+                        .iter()
+                        .any(|x| x.x == i32::from(position.x) && x.y == i32::from(position.y))
+            })
+            .collect();
+        for &unit in &mined_out {
+            kill_unit.call1(*unit);
+        }
+        mined_out.len() as u32
+    }
+}
+
+fn is_mineral_field(id: UnitId) -> bool {
+    use bw_dat::unit::{MINERAL_FIELD_1, MINERAL_FIELD_2, MINERAL_FIELD_3};
+    id == MINERAL_FIELD_1 || id == MINERAL_FIELD_2 || id == MINERAL_FIELD_3
+}

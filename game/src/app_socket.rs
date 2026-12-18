@@ -248,6 +248,13 @@ fn handle_app_message(text: String) -> Result<MessageResult, HandleMessageError>
                 serde_json::from_value(payload).context(("Invalid report result", &*text))?;
             Ok(MessageResult::Game(GameStateMessage::ReportResult(result)))
         }
+        "sandboxScenarioSaved" => {
+            let saved = serde_json::from_value(payload)
+                .context(("Invalid sandbox scenario save result", &*text))?;
+            Ok(MessageResult::Game(GameStateMessage::SandboxScenarioSaved(
+                saved,
+            )))
+        }
         "serverConfig" => {
             let config = parse_payload(payload, "Invalid server config", err_input, sensitive)?;
             Ok(MessageResult::Game(GameStateMessage::SetServerConfig(

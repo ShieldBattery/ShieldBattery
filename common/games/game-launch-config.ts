@@ -3,6 +3,8 @@ import { MapInfoJson } from '../maps'
 import { MatchmakingDivision, MatchmakingType } from '../matchmaking'
 import { BwTurnRate, BwUserLatency } from '../network'
 import { RaceChar } from '../races'
+import { SandboxCheat } from '../sandbox/sandbox-cheats'
+import { SandboxScenario } from '../sandbox/scenario'
 import { SbUser } from '../users/sb-user'
 import { SbUserId } from '../users/sb-user-id'
 import { GameType } from './game-type'
@@ -72,24 +74,6 @@ export function isReplayMapInfo(map: MapInfoJson | ReplayMapInfo): map is Replay
   return (map as ReplayMapInfo).isReplay
 }
 
-/** A cheat a sandbox game can start with turned on. */
-export type SandboxCheat =
-  | 'revealMap'
-  | 'invincible'
-  | 'fastBuild'
-  | 'noSupplyLimit'
-  | 'noTechRequirements'
-  | 'unlimitedEnergy'
-
-export const ALL_SANDBOX_CHEATS: ReadonlyArray<SandboxCheat> = [
-  'revealMap',
-  'invincible',
-  'fastBuild',
-  'noSupplyLimit',
-  'noTechRequirements',
-  'unlimitedEnergy',
-]
-
 /**
  * How a sandbox game (see {@link GameSetup.isSandbox}) starts, beyond what the rest of its setup
  * says. Everything left out starts the way any game would.
@@ -113,6 +97,13 @@ export interface SandboxOptions {
    * A computer left out plays with its AI.
    */
   computersWithoutAi?: number[]
+  /**
+   * The saved scenario the game is rebuilt from, in a game not played under the map's own settings.
+   * Its players are `GameSetup.slots` in the same order, and the game starts with its units, their
+   * orders and every player's resources, upgrades and tech in place of the usual starting units.
+   * `startLocations` and `resources` are left out of a game with a scenario.
+   */
+  scenario?: SandboxScenario
 }
 
 export interface GameSetup {
