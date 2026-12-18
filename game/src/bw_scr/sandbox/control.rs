@@ -21,11 +21,20 @@
 //! Selecting a unit of another player while editing makes the person act as that player, so a
 //! click on one of their units is all it takes to command them, and a click on one of the person's
 //! own takes them back. Leaving the edit for Test, or the game, makes them themselves again.
+//!
+//! Of a box over units that aren't the player acted as's, the game selects just one, and a double
+//! click or a Ctrl+click on one of them selects only it. So the press that made such a selection
+//! is kept (see [`note_gesture`]), and the selection that follows it is widened to every unit of
+//! that unit's owner the box covers, or of its kind on screen, before the person acts as them. A
+//! box that covers units of the player acted as keeps to those, as the game's own selection does.
+
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
 use super::mode::{self, Mode};
-use super::{SandboxAction, queue};
+use super::orders::SELECTION_SLOTS;
+use super::{MapArea, SandboxAction, queue};
 use crate::bw::Bw;
 use crate::bw::unit::Unit;
 use crate::bw_scr::BwScr;
@@ -42,6 +51,74 @@ static CONTROL: Mutex<Control> = Mutex::new(Control {
     acting_as: None,
     person: None,
 });
+
+/// What the person's last press on the map asked of the game's selection, past the unit the game
+/// picks with it.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub(in crate::bw_scr) enum SelectGesture {
+    /// A box drawn over `area`.
+    Box(MapArea),
+    /// A double click or a Ctrl+click, which selects every unit of the kind clicked in `area`, the
+    /// part of the map on screen.
+    SameKind(MapArea),
+}
+
+/// The last press's gesture, and when it was made.
+static GESTURE: Mutex<Option<(SelectGesture, Instant)>> = Mutex::new(None);
+
+/// How long after a press the selection it made is still taken to come from it.
+const GESTURE_LIFETIME: Duration = Duration::from_secs(1);
+
+/// Keeps what the person's press on the map that the game is taking asks of its selection, or
+/// `None` for a plain click, which asks for just the unit clicked.
+pub(in crate::bw_scr) fn note_gesture(gesture: Option<SelectGesture>) {
+    *GESTURE.lock() = gesture.map(|x| (x, Instant::now()));
+}
+
+/// The gesture of the last press, while it is fresh.
+fn recent_gesture() -> Option<SelectGesture> {
+    GESTURE
+        .lock()
+        .filter(|&(_, at)| at.elapsed() < GESTURE_LIFETIME)
+        .map(|(gesture, _)| gesture)
+}
+
+/// The units `gesture` selects along with `picked`, the one unit the game picked: the units of its
+/// owner that the box covers, or of its kind on screen, that the person can see and the game would
+/// select together. Just `picked` when it can't be selected with others.
+unsafe fn widened(bw: &BwScr, gesture: SelectGesture, picked: Unit) -> Vec<Unit> {
+    use crate::bw_scr::selection::can_be_group_selected;
+    unsafe {
+        if !can_be_group_selected(*picked) {
+            return vec![picked];
+        }
+        let (area, kind) = match gesture {
+            SelectGesture::Box(area) => (area, None),
+            SelectGesture::SameKind(area) => (area, Some(picked.id())),
+        };
+        let visions = bw.local_visions.resolve();
+        let mut units = vec![picked];
+        for unit in bw.active_units() {
+            if units.len() == SELECTION_SLOTS {
+                break;
+            }
+            let seen = unit
+                .sprite()
+                .is_some_and(|sprite| (**sprite).visibility_mask & visions != 0);
+            if *unit != *picked
+                && unit.player() == picked.player()
+                && kind.is_none_or(|kind| unit.id() == kind)
+                && !super::is_dying_or_erased(unit)
+                && seen
+                && area.touches(unit)
+                && can_be_group_selected(*unit)
+            {
+                units.push(unit);
+            }
+        }
+        units
+    }
+}
 
 /// Puts the person's own identity back for as long as `f` runs, and the identity of the player
 /// they act as back once it has returned.
@@ -137,13 +214,33 @@ unsafe fn follow_selection(bw: &BwScr) -> Option<Vec<*mut crate::bw::Unit>> {
         if mode::mode() != Mode::Edit || bw.game().is_null() {
             return None;
         }
-        let selected: Vec<Unit> = bw.client_selection().into_iter().flatten().collect();
+        let mut selected: Vec<Unit> = bw.client_selection().into_iter().flatten().collect();
         let owner = selected.first()?.player();
         if owner >= 8 || selected.iter().any(|x| x.player() != owner) {
             return None;
         }
+        let widen = match (selected.as_slice(), recent_gesture()) {
+            ([picked], Some(gesture)) => {
+                note_gesture(None);
+                Some(widened(bw, gesture, *picked))
+            }
+            _ => None,
+        };
         if acting_as(bw) == Some(owner) {
-            return None;
+            // The game widens a gesture over the units of who the person acts as itself, but not
+            // a double click whose first click made them act as the owner.
+            let units = widen.filter(|x| x.len() > 1)?;
+            // Queued behind the click's own selection command, which is queued too.
+            if let Some(commands) = super::orders::select_command(bw, &units) {
+                queue(SandboxAction::RunCommands {
+                    player: owner,
+                    commands,
+                });
+            }
+            return Some(units.iter().map(|x| **x).collect());
+        }
+        if let Some(units) = widen {
+            selected = units;
         }
         let person = person(bw);
         CONTROL.lock().acting_as = (Some(owner) != person).then_some(owner);
@@ -171,6 +268,7 @@ pub(super) fn reset_for_game_init() {
         acting_as: None,
         person: None,
     };
+    note_gesture(None);
 }
 
 /// Whether the game's command `id` acts on units: selections, orders, training, building,

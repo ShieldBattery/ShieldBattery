@@ -11,7 +11,9 @@ use overlay_ui::sandbox::{
 
 use super::{BwVars, MapView, production, stats};
 use crate::app_messages::{GameSetupInfo, MapInfo};
-use crate::bw_scr::sandbox::{self, PanelState, SPEEDS, SandboxAction, cheat_flag};
+use crate::bw_scr::sandbox::{
+    self, MapArea, PanelState, SPEEDS, SandboxAction, SelectGesture, cheat_flag, note_gesture,
+};
 
 /// The view of a sandbox game the controls draw, `removing` saying whether they need to know where
 /// every unit stands on `screen`.
@@ -170,6 +172,36 @@ fn to_map(view: MapView, screen: Rect, point: Pos2) -> (i32, i32) {
         (view.left as f32 + (point.x - screen.left()) / scale).round() as i32,
         (view.top as f32 + (point.y - screen.top()) / scale).round() as i32,
     )
+}
+
+/// How far a press has to move before its release to have drawn a box, in the overlay's points.
+const BOX_MIN: f32 = 4.0;
+
+/// The part of the map `rect` of `screen` shows.
+fn map_area(view: MapView, screen: Rect, rect: Rect) -> MapArea {
+    let (left, top) = to_map(view, screen, rect.min);
+    let (right, bottom) = to_map(view, screen, rect.max);
+    MapArea {
+        left,
+        top,
+        right,
+        bottom,
+    }
+}
+
+/// Notes what a primary press the game takes on the map of a sandbox game asks of its selection:
+/// every unit of the kind clicked on screen for a double click or a Ctrl+click (`same_kind`), or
+/// just the unit clicked, unless the press turns into a box.
+pub(super) fn game_pressed(view: MapView, screen: Rect, same_kind: bool) {
+    note_gesture(same_kind.then(|| SelectGesture::SameKind(map_area(view, screen, screen))));
+}
+
+/// Notes the box the release of a primary press the game took at `from` drew, if it moved.
+pub(super) fn game_released(view: MapView, screen: Rect, from: Pos2, to: Pos2) {
+    if from.distance(to) >= BOX_MIN {
+        let rect = Rect::from_two_pos(from, to);
+        note_gesture(Some(SelectGesture::Box(map_area(view, screen, rect))));
+    }
 }
 
 /// What the sandbox's powers are asked to do for `command`, with the screen the overlay is drawn

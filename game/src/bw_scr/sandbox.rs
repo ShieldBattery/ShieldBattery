@@ -51,6 +51,7 @@ mod state;
 
 use conditions::CheatSetting;
 pub(super) use control::intercept as intercept_command;
+pub(super) use control::{SelectGesture, note_gesture};
 pub use mode::Mode;
 pub(super) use orders::running_commands;
 pub(super) use start::create_starting_units;
@@ -463,8 +464,9 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 for &(x, y) in &positions {
                     let unit = creation.create(unit_id, x, y, player);
                     first.get_or_insert(unit.map_or(null(), |unit| *unit));
-                    if unit.is_some() {
+                    if let Some(unit) = unit {
                         created += 1;
+                        show_to_who_sees_it(bw, unit);
                     }
                 }
                 let rng_enable = rng.previous;
@@ -495,19 +497,16 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 right,
                 bottom,
             } => {
-                // A unit is in the area when any of its body is, as the game's own selection box
-                // decides, so a click anywhere on a unit erases it.
+                // Any of a unit's body in the area counts, so a click anywhere on a unit erases it.
+                let area = MapArea {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                };
                 let inside: Vec<Unit> = bw
                     .active_units()
-                    .filter(|unit| {
-                        let position = unit.position();
-                        let (x, y) = (i32::from(position.x), i32::from(position.y));
-                        let body = unit.id().dimensions();
-                        x - i32::from(body.left) <= right
-                            && x + i32::from(body.right) >= left
-                            && y - i32::from(body.top) <= bottom
-                            && y + i32::from(body.bottom) >= top
-                    })
+                    .filter(|&unit| area.touches(unit))
                     .collect();
                 let erased = erase(bw, &inside, "erase in an area");
                 debug!(
@@ -520,7 +519,7 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 let selected: Vec<Unit> = bw.client_selection().into_iter().flatten().collect();
                 let percent = i32::from(percent.clamp(1, 100));
                 for &unit in &selected {
-                    if unit.is_dying() {
+                    if is_dying_or_erased(unit) {
                         continue;
                     }
                     let most = unit.id().hitpoints().max(1);
@@ -568,6 +567,75 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
     }
 }
 
+/// A rectangle of the map, in map pixels, its edges included.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub(in crate::bw_scr) struct MapArea {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+impl MapArea {
+    /// Whether any of `unit`'s body is in the area, as the game's own selection box decides.
+    pub(in crate::bw_scr) fn touches(&self, unit: Unit) -> bool {
+        let position = unit.position();
+        let (x, y) = (i32::from(position.x), i32::from(position.y));
+        let body = unit.id().dimensions();
+        x - i32::from(body.left) <= self.right
+            && x + i32::from(body.right) >= self.left
+            && y - i32::from(body.top) <= self.bottom
+            && y + i32::from(body.bottom) >= self.top
+    }
+}
+
+/// Whether `unit` has been killed or erased: its death order is given, whether or not a logic step
+/// has started running it. A held-still world keeps an erased unit on the map, with that order not
+/// yet started, until its next step; `Unit::is_dying` waits for the order to start.
+pub(in crate::bw_scr) fn is_dying_or_erased(unit: Unit) -> bool {
+    unit.order() == bw_dat::order::DIE
+}
+
+/// Makes a unit just created drawn for the players who can see where it stands. The game works its
+/// sprite's vision mask out at its next step, which an edited game, held still, doesn't take; until
+/// then a building another player owns would be drawn for nobody.
+unsafe fn show_to_who_sees_it(bw: &BwScr, unit: Unit) {
+    unsafe {
+        let game = bw_dat::Game::from_ptr(bw.game());
+        let Some(flags) = bw.map_tile_flags_slice(game) else {
+            return;
+        };
+        let width = i32::from(game.map_width_tiles());
+        let height = i32::from(game.map_height_tiles());
+        let position = unit.position();
+        let (x, y) = (i32::from(position.x), i32::from(position.y));
+        let body = unit.id().dimensions();
+        let tile = |pixel: i32, tiles: i32| (pixel / 32).clamp(0, tiles - 1);
+        let (left, right) = (
+            tile(x - i32::from(body.left), width),
+            tile(x + i32::from(body.right), width),
+        );
+        let (top, bottom) = (
+            tile(y - i32::from(body.top), height),
+            tile(y + i32::from(body.bottom), height),
+        );
+        // Each tile's low byte has a bit set for every player who can't see it.
+        let mut seen_by = 0u8;
+        for y in top..=bottom {
+            for x in left..=right {
+                if let Some(&flags) = flags.get((y * width + x) as usize) {
+                    seen_by |= !(flags as u8);
+                }
+            }
+        }
+        for part in [Some(unit), unit.subunit_linked()].into_iter().flatten() {
+            if let Some(sprite) = part.sprite() {
+                (**sprite).visibility_mask |= seen_by;
+            }
+        }
+    }
+}
+
 /// Erases `units`: each living one is removed the way a map's Remove Unit trigger removes it, with
 /// no death and nothing left behind. A held-still world takes it off the map only at its next logic
 /// step, so until then it is kept from being drawn and is taken out of the local player's selection.
@@ -583,8 +651,8 @@ unsafe fn erase(bw: &BwScr, units: &[Unit], asked: &str) -> Option<usize> {
         let rng = SyncedRngEnabled::new(&bw.enable_rng);
         let mut erased = Vec::new();
         for &unit in units {
-            // A unit already dying is left to finish.
-            if unit.is_dying() {
+            // A unit already dying or erased is left to finish.
+            if is_dying_or_erased(unit) {
                 continue;
             }
             (**unit).order_flags |= REMOVE;

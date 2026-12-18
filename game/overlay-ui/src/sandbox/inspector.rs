@@ -122,7 +122,22 @@ fn header(ui: &mut Ui, sandbox: &SandboxUi, view: &SandboxView) -> f32 {
         Glyph(Icon),
         Unit(Option<crate::observer::ProductionIcon>),
     }
+    let picked = sandbox
+        .palette
+        .unit
+        .and_then(|unit_id| view.unit(unit_id))
+        .filter(|_| sandbox.tool() == Tool::Units);
     let (lead, title, subtitle) = match (sandbox.tool(), &view.selection) {
+        (Tool::Units, _) if let Some(unit) = picked => (
+            Lead::Unit(unit.icon),
+            unit.name.clone(),
+            tr!(
+                "sandbox.unitsPickedSubtitle",
+                "×{{count}} for {{owner}}",
+                count = sandbox.palette.count(),
+                owner = view.player_name(sandbox.palette.owner(view))
+            ),
+        ),
         (Tool::Units, _) => (
             Lead::Glyph(Icon::Units),
             tr!("sandbox.toolUnits", "Units"),
@@ -593,8 +608,7 @@ fn units(ui: &mut Ui, sandbox: &mut SandboxUi, view: &SandboxView) {
         },
     );
     if let Some(id) = picked_owner {
-        palette.owner = Some(id);
-        palette.race = None;
+        palette.pick_owner(id, view);
     }
     let race = palette.race(view);
     let mut race_index = SpawnRace::ALL.iter().position(|&x| x == race).unwrap_or(0);

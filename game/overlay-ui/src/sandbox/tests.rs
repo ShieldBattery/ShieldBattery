@@ -232,6 +232,23 @@ fn the_palette_places_for_the_person_until_another_owner_is_picked() {
 }
 
 #[test]
+fn picking_an_owner_keeps_the_race_listed() {
+    let (_, view) = busiest();
+    let mut palette = Palette::default();
+    assert_eq!(palette.race(&view), SpawnRace::Zerg);
+    let mut view = view;
+    let computer = view.players.iter_mut().find(|x| !x.you).unwrap();
+    computer.race = Some(SpawnRace::Terran);
+    let computer = computer.id;
+    palette.pick_owner(computer, &view);
+    assert_eq!(palette.owner(&view), computer);
+    assert_eq!(palette.race(&view), SpawnRace::Zerg);
+    palette.race = Some(SpawnRace::Protoss);
+    palette.pick_owner(NEUTRAL_PLAYER, &view);
+    assert_eq!(palette.race(&view), SpawnRace::Protoss);
+}
+
+#[test]
 fn the_palette_remembers_the_units_placed_last_once_each() {
     let mut palette = Palette::default();
     for unit in [37, 38, 37, 1, 2, 3, 5, 7, 8] {
@@ -359,4 +376,15 @@ fn testing_a_map_that_cant_go_back_says_so() {
     ui.remember(&view);
     ui.issue(SandboxCommand::SetMode(Mode::Test));
     assert!(ui.toast.is_none());
+}
+
+#[test]
+fn keeping_the_position_says_edit_starts_from_it() {
+    let (mut ui, view) = busiest();
+    ui.remember(&view);
+    ui.issue(SandboxCommand::KeepPosition);
+    assert_eq!(
+        ui.toast.as_ref().map(|x| x.text.as_str()),
+        Some("Position kept. Edit now starts from here.")
+    );
 }

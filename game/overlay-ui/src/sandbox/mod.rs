@@ -622,7 +622,7 @@ pub enum Tool {
 struct Palette {
     /// Whose units it makes, or `None` for the person's.
     owner: Option<u8>,
-    /// The race listed, or `None` for the owner's own.
+    /// The race listed, or `None` for the person's own until one is picked.
     race: Option<SpawnRace>,
     /// Where on [`PLACE_COUNTS`] the count is.
     count: usize,
@@ -650,6 +650,13 @@ impl Palette {
             .unwrap_or(SpawnRace::Terran)
     }
 
+    /// Makes `owner` the one the units are made for. The race listed stays as it is, so the grid
+    /// under the pointer doesn't change.
+    fn pick_owner(&mut self, owner: u8, view: &SandboxView) {
+        self.race = Some(self.race(view));
+        self.owner = Some(owner);
+    }
+
     fn count(&self) -> u8 {
         PLACE_COUNTS[self.count.min(PLACE_COUNTS.len() - 1)]
     }
@@ -661,7 +668,7 @@ impl Palette {
     }
 }
 
-/// The notice of a scenario save, under the bar.
+/// A notice under the bar: of a scenario save, a kept position, or a Test that can't go back.
 #[derive(Clone, Debug)]
 struct Toast {
     text: String,
@@ -724,6 +731,16 @@ impl SandboxUi {
             self.save_menu_open = false;
             self.palette.unit = None;
             self.drag_origin = None;
+        }
+        if let SandboxCommand::KeepPosition = command {
+            self.toast = Some(Toast {
+                text: tr!(
+                    "sandbox.positionKept",
+                    "Position kept. Edit now starts from here."
+                ),
+                long: false,
+                since: None,
+            });
         }
         self.pending.push(command);
     }
@@ -950,7 +967,7 @@ impl SandboxUi {
             let can_keep = view.state_unavailable.is_none();
             let keep = chip(
                 ui,
-                ChipSpec::new(Icon::Keep, &keep_label, compact).enabled(can_keep),
+                ChipSpec::new(Icon::Keep, &keep_label, false).enabled(can_keep),
             );
             let keep_note = match view.state_unavailable {
                 None => tr!(
@@ -968,9 +985,11 @@ impl SandboxUi {
             }
         }
 
-        divider(ui);
-        let save = self.save_button(ui, view, compact);
-        places.save = save;
+        // A narrow screen has no room for Save beside Test's named Keep, and Test can't save.
+        if !(compact && view.mode == Mode::Test) {
+            divider(ui);
+            places.save = self.save_button(ui, view, compact);
+        }
         divider(ui);
         let hide = hide_button(ui);
         hint(
@@ -1302,6 +1321,8 @@ const ICON_SIZE: f32 = 18.0;
 /// How wide the scenario's name may run on the bar.
 const TITLE_WIDTH: f32 = 260.0;
 const TITLE_WIDTH_COMPACT: f32 = 150.0;
+/// Test's controls leave a narrow screen's bar less room for the title.
+const TITLE_WIDTH_COMPACT_TEST: f32 = 110.0;
 
 /// How wide Save is, and the menu under its chevron.
 const SAVE_WIDTH: f32 = 96.0;
@@ -1478,9 +1499,10 @@ fn mode_switch(ui: &mut Ui, view: &SandboxView, compact: bool) -> Option<Mode> {
 
 /// The scenario's name, which only the save names, and the map it is on under it.
 fn scenario_title(ui: &mut Ui, view: &SandboxView, compact: bool) {
-    let max = match compact {
-        true => TITLE_WIDTH_COMPACT,
-        false => TITLE_WIDTH,
+    let max = match (compact, view.mode) {
+        (true, Mode::Test) => TITLE_WIDTH_COMPACT_TEST,
+        (true, Mode::Edit) => TITLE_WIDTH_COMPACT,
+        (false, _) => TITLE_WIDTH,
     };
     let name_spec = text::player_name(17.0);
     let map_spec = text::body(11.5, BodyWeight::Regular).with_color(theme::TEXT_DIM);

@@ -135,6 +135,10 @@ pub struct OverlayState {
     screen_size: (u32, u32),
     /// Winapi coords, egui coords
     last_mouse_pos: ((i16, i16), Pos2),
+    /// The part of the map on screen as of the last frame, in a sandbox game.
+    sandbox_map_view: Option<MapView>,
+    /// Where and when the game took the last primary press, in a sandbox game.
+    sandbox_last_press: Option<(Pos2, Instant)>,
     /// Whether SC:R's mouse scaling is on, which changes where a window position is in the game.
     mouse_scaling: bool,
     replay_ui_values: ReplayUiValues,
@@ -656,6 +660,8 @@ impl OverlayState {
             window_size: (100, 100),
             screen_size: (100, 100),
             last_mouse_pos: ((0, 0), Pos2 { x: 0.0, y: 0.0 }),
+            sandbox_map_view: None,
+            sandbox_last_press: None,
             mouse_scaling: false,
             replay_ui_values: ReplayUiValues {
                 statbtn_dialog_offset: (0, 0),
@@ -1018,6 +1024,7 @@ impl OverlayState {
             lists.brightness_fullscreen_only = brightness_fullscreen_only;
             *option_lists.lock() = option_lists_view.clone();
         }
+        self.sandbox_map_view = bw.sandbox.is_some().then_some(bw.map_view);
         let sandbox_view = bw.sandbox.as_ref().map(|state| {
             sandbox_controls::build_view(
                 bw,
@@ -1874,6 +1881,17 @@ impl OverlayState {
                     self.events.push(Event::PointerMoved(pos));
                     None
                 }
+                // The second press of a double click, which goes to the game as before.
+                WM_LBUTTONDBLCLK => {
+                    let x = lparam as i16;
+                    let y = (lparam >> 16) as i16;
+                    let pos = self.window_pos_to_egui(x as i32, y as i32);
+                    let over_ui = self.ui_rects.iter().any(|x| x.area.contains(pos));
+                    if !over_ui && !self.capture.blocks_game_pointer() {
+                        self.sandbox_selection_press(true, pos);
+                    }
+                    None
+                }
                 WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP => {
                     crate::first_person::viewer_used_mouse();
                     let (button, button_idx) = match msg {
@@ -1911,6 +1929,9 @@ impl OverlayState {
                                 _ => MouseButton::Right,
                             };
                             crate::first_person::record_button(button, pressed);
+                        }
+                        if deliver && button == PointerButton::Primary {
+                            self.sandbox_selection_press(pressed, pos);
                         }
                         return if deliver { None } else { Some(0) };
                     }
@@ -2104,6 +2125,32 @@ impl OverlayState {
                     Some(0)
                 }
                 _ => None,
+            }
+        }
+    }
+
+    /// Tells a sandbox game what a primary press or release the game takes on the map asks of
+    /// its selection (see [`sandbox_controls::game_pressed`]).
+    unsafe fn sandbox_selection_press(&mut self, pressed: bool, pos: Pos2) {
+        unsafe {
+            let Some(view) = self.sandbox_map_view else {
+                return;
+            };
+            let screen = self.ctx.viewport_rect();
+            let now = Instant::now();
+            if pressed {
+                let double_click =
+                    Duration::from_millis(winapi::um::winuser::GetDoubleClickTime().into());
+                let double = self.sandbox_last_press.is_some_and(|(at, when)| {
+                    now.duration_since(when) < double_click && at.distance(pos) < 4.0
+                });
+                let ctrl = winapi::um::winuser::GetKeyState(winapi::um::winuser::VK_CONTROL) as u16
+                    & 0x8000
+                    != 0;
+                sandbox_controls::game_pressed(view, screen, double || ctrl);
+                self.sandbox_last_press = Some((pos, now));
+            } else if let Some((from, _)) = self.sandbox_last_press {
+                sandbox_controls::game_released(view, screen, from, pos);
             }
         }
     }

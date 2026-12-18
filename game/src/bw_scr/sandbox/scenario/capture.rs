@@ -28,7 +28,7 @@ use std::collections::HashMap;
 use bw_dat::{Unit, UnitId, unit as unit_id};
 use overlay_ui::sandbox::SimplifiedState;
 
-use super::super::orders;
+use super::super::{is_dying_or_erased, orders};
 use super::intent::{self, OrderStep, UnitOrders};
 use crate::app_messages::{GameType, MapInfo};
 use crate::bw::{self, Bw};
@@ -66,7 +66,7 @@ enum Saved {
 /// How `unit`, standing on the map, is saved (see the module's docs).
 fn saved_as(unit: Unit) -> Saved {
     let id = unit.id();
-    if id.is_subunit() || unit.is_dying() || id == unit_id::LARVA {
+    if id.is_subunit() || is_dying_or_erased(unit) || id == unit_id::LARVA {
         return Saved::Left(None);
     }
     if id == unit_id::INTERCEPTOR || id == unit_id::SCARAB || id == unit_id::NUCLEAR_MISSILE {

@@ -175,15 +175,21 @@ pub(super) unsafe fn run_commands(
 /// Must run between logic steps, where the sandbox's queued actions run.
 pub(super) unsafe fn select_as(bw: &BwScr, player: u8, units: &[Unit]) -> Result<(), OrderRefused> {
     unsafe {
-        let Some(array) = bw.unit_array() else {
-            return Err(OrderRefused::NoGame);
-        };
+        let commands = select_command(bw, units).ok_or(OrderRefused::NoGame)?;
+        run_commands(bw, player, &commands)
+    }
+}
+
+/// The game's command that selects `units`, or `None` outside a game.
+pub(super) unsafe fn select_command(bw: &BwScr, units: &[Unit]) -> Option<Vec<u8>> {
+    unsafe {
+        let array = bw.unit_array()?;
         let units = &units[..units.len().min(SELECTION_SLOTS)];
         let mut commands = vec![command::SELECT_EXTENDED, units.len() as u8];
         for &unit in units {
             commands.extend_from_slice(&array.to_unique_id(unit).to_le_bytes());
         }
-        run_commands(bw, player, &commands)
+        Some(commands)
     }
 }
 
@@ -205,7 +211,7 @@ unsafe fn process_as(bw: &BwScr, player: u8, commands: &[u8]) {
 }
 
 /// Units a player's selection holds at most.
-const SELECTION_SLOTS: usize = 12;
+pub(super) const SELECTION_SLOTS: usize = 12;
 
 const HOLD_POSITION: u8 = 0x2b;
 /// The last byte of an order command: the order replaces the unit's orders rather than being
