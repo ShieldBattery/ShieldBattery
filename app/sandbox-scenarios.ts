@@ -169,7 +169,9 @@ export class SandboxScenarioStore extends EventEmitter<SandboxScenarioStoreEvent
   /**
    * Saves a scenario a game captured. When `overwrite` is set and the scenario's file exists, the
    * name, description and creation time it has there are kept: the user may have renamed it while
-   * the game ran. Resolves to the scenario as saved.
+   * the game ran. A game passes on the drill of the scenario it was started from, its unit
+   * indexes made those of the units as captured, so one saved as new keeps it too; the drill in the
+   * file is kept only if the game sent none. Resolves to the scenario as saved.
    */
   save(captured: SandboxScenario, overwrite: boolean): Promise<SandboxScenario> {
     return this.serialize(captured.id, async () => {
@@ -177,12 +179,15 @@ export class SandboxScenarioStore extends EventEmitter<SandboxScenarioStoreEvent
       if (overwrite) {
         const existing = await this.read(captured.id)
         if (existing.ok) {
-          const { name, description, createdAt } = existing.scenario
+          const { name, description, createdAt, drill } = existing.scenario
           scenario = { ...scenario, name, createdAt }
           if (description !== undefined) {
             scenario.description = description
           } else {
             delete scenario.description
+          }
+          if (scenario.drill === undefined && drill !== undefined) {
+            scenario.drill = drill
           }
         }
       }

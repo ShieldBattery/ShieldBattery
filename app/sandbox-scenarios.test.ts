@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { SandboxScenario } from '../common/sandbox/scenario'
+import drillSample from '../common/sandbox/scenario-drill-sample.json'
 import sample from '../common/sandbox/scenario-sample.json'
 import { SandboxScenarioStore } from './sandbox-scenarios'
 
@@ -55,6 +56,26 @@ describe('app/sandbox-scenarios', () => {
     expect(saved.name).toBe('Renamed in the app')
     expect(saved.createdAt).toBe(sample.createdAt)
     expect(saved.updatedAt).not.toBe(sample.updatedAt)
+  })
+
+  test('saving over a drill keeps its drill, whether or not the game sent one', async () => {
+    const { drill, units } = JSON.parse(JSON.stringify(drillSample)) as SandboxScenario
+    await store.save(scenario({ drill, units }), false)
+    // A game started from the scenario passes its drill on.
+    const passedOn = await store.save(scenario({ drill, units }), true)
+    expect(passedOn.drill).toEqual(drill)
+    // One that sent none keeps the drill the file has.
+    const sentNone = await store.save(scenario({ units }), true)
+    expect(sentNone.drill).toEqual(drill)
+    const read = await store.read(sample.id)
+    expect(read.ok && read.scenario.drill).toEqual(drill)
+  })
+
+  test('a scenario saved as new from a drill keeps the drill the game passed on', async () => {
+    const { drill, units } = JSON.parse(JSON.stringify(drillSample)) as SandboxScenario
+    const saved = await store.save(scenario({ id: OTHER_ID, drill, units }), false)
+    expect(saved.drill).toEqual(drill)
+    expect(await store.list(sample.map.hash)).toMatchObject([{ id: OTHER_ID, hasDrill: true }])
   })
 
   test('a corrupt, foreign or newer file is left out of the list and refused when read', async () => {

@@ -1,9 +1,10 @@
 //! A sandbox game's controls ([`overlay_ui::sandbox`]): the bar, and while the game is edited the
 //! tool rail and the inspector, for each tool and for a selection of another player's units.
 
-use egui::{Color32, Rect};
+use egui::{Color32, Rect, pos2};
 use overlay_ui::sandbox::{
-    Cheat, Mode, OrderView, PlayerView, SandboxView, ScenarioView, SelectionView, SpawnRace,
+    Cheat, CoachMark, CoachView, DrillGoalView, DrillPhase, DrillView, GoalKind, GoalState, Mode,
+    OrderView, PlayerView, RepView, SandboxView, ScenarioView, SelectionView, SpawnRace,
     StateUnavailable, Tool, spawn_units,
 };
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,26 @@ pub struct Knobs {
     pub named: bool,
     /// Whether the map runs EUD triggers, so leaving Test can't go back.
     pub eud: bool,
+    /// The drill being played, if one is.
+    pub drill: DrillKnob,
+}
+
+/// The state of a drill being played, as the preview persists it.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DrillKnob {
+    None,
+    /// The start card.
+    Card,
+    /// A rep at 0.5x, the coaching marking where to move.
+    Move,
+    /// The game holding still on the attack step.
+    Waiting,
+    /// A rep at full speed, nothing drawn.
+    Full,
+    /// The result of a rep that failed.
+    Failed,
+    /// The result of the rep that passed the drill.
+    Passed,
 }
 
 impl Default for Knobs {
@@ -32,6 +53,7 @@ impl Default for Knobs {
             selection: false,
             named: false,
             eud: false,
+            drill: DrillKnob::None,
         }
     }
 }
@@ -70,16 +92,28 @@ pub enum Preset {
     Test,
     /// Tested on a map whose position Test can't return from.
     TestNoReturn,
+    DrillCard,
+    DrillMove,
+    DrillWaiting,
+    DrillFull,
+    DrillFailed,
+    DrillPassed,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 6] = [
+    pub const ALL: [Preset; 12] = [
         Preset::Edit,
         Preset::Units,
         Preset::Selection,
         Preset::Erase,
         Preset::Test,
         Preset::TestNoReturn,
+        Preset::DrillCard,
+        Preset::DrillMove,
+        Preset::DrillWaiting,
+        Preset::DrillFull,
+        Preset::DrillFailed,
+        Preset::DrillPassed,
     ];
 
     pub fn label(self) -> &'static str {
@@ -90,6 +124,12 @@ impl Preset {
             Preset::Erase => "erase",
             Preset::Test => "test",
             Preset::TestNoReturn => "test-no-return",
+            Preset::DrillCard => "drill-card",
+            Preset::DrillMove => "drill-move",
+            Preset::DrillWaiting => "drill-waiting",
+            Preset::DrillFull => "drill-full-speed",
+            Preset::DrillFailed => "drill-failed",
+            Preset::DrillPassed => "drill-passed",
         }
     }
 
@@ -115,8 +155,134 @@ impl Preset {
                 sandbox.paused = true;
                 sandbox.eud = true;
             }
+            Preset::DrillCard => sandbox.drill = DrillKnob::Card,
+            Preset::DrillMove => sandbox.drill = DrillKnob::Move,
+            Preset::DrillWaiting => sandbox.drill = DrillKnob::Waiting,
+            Preset::DrillFull => sandbox.drill = DrillKnob::Full,
+            Preset::DrillFailed => sandbox.drill = DrillKnob::Failed,
+            Preset::DrillPassed => sandbox.drill = DrillKnob::Passed,
         }
     }
+}
+
+/// The drill the knob describes, its marks placed for `screen`, as the game would build it for
+/// the muta drill on The Gardens.
+fn drill_view(knob: DrillKnob, screen: Rect) -> Option<DrillView> {
+    // Marks are placed in shares of a 1080p screen, so they land on the same part of the backdrop
+    // at any size.
+    let at = |x: f32, y: f32| {
+        pos2(
+            screen.left() + screen.width() * x / 1920.0,
+            screen.top() + screen.height() * y / 1080.0,
+        )
+    };
+    let scale = screen.width() / 1920.0;
+    let goal = |kind, label: &str, value, target, state| DrillGoalView {
+        kind,
+        label: Some(label.into()),
+        value,
+        target,
+        state,
+    };
+    let goals = |killed, lost, killed_state, lost_state| {
+        vec![
+            goal(GoalKind::Kill, "Marines", killed, 8, killed_state),
+            goal(GoalKind::Lost, "Mutalisks", lost, 2, lost_state),
+        ]
+    };
+    let rep = |rep, passed, seconds, speed, killed, lost| RepView {
+        rep,
+        passed,
+        seconds,
+        speed,
+        progress: killed as f32 / 8.0,
+        goals: match passed {
+            true => goals(killed, lost, GoalState::Met, GoalState::Met),
+            false => goals(killed, lost, GoalState::Failed, GoalState::Failed),
+        },
+    };
+    let mut view = DrillView {
+        name: "Muta micro vs marines".into(),
+        aim: "Pick off marines at the edge of the group, then pull back before they fire.".into(),
+        phase: DrillPhase::Card,
+        rep: 0,
+        speed: 0.5,
+        speeds: vec![0.5, 1.0],
+        goals: goals(0, 0, GoalState::Pending, GoalState::Pending),
+        coach: None,
+        result: None,
+        history: Vec::new(),
+        drill_passed: false,
+        passes_in_row: 0,
+        stepped_up: None,
+        unavailable: None,
+    };
+    match knob {
+        DrillKnob::None => return None,
+        DrillKnob::Card => {}
+        DrillKnob::Move => {
+            view.phase = DrillPhase::Running;
+            view.rep = 2;
+            view.goals = goals(2, 0, GoalState::Pending, GoalState::Pending);
+            view.coach = Some(CoachView {
+                mark: CoachMark::Move {
+                    from: Some(at(1480.0, 420.0)),
+                    to: at(1260.0, 330.0),
+                    radius: 64.0 * scale,
+                },
+                caption: Some("Move just outside the marines' range".into()),
+                step: 0,
+            });
+        }
+        DrillKnob::Waiting => {
+            view.phase = DrillPhase::Waiting;
+            view.rep = 2;
+            view.goals = goals(2, 0, GoalState::Pending, GoalState::Pending);
+            view.coach = Some(CoachView {
+                mark: CoachMark::Attack {
+                    at: at(1185.0, 385.0),
+                    radius: 30.0 * scale,
+                },
+                caption: Some("Attack the marine at the edge".into()),
+                step: 1,
+            });
+        }
+        DrillKnob::Full => {
+            view.phase = DrillPhase::Running;
+            view.rep = 5;
+            view.speed = 1.0;
+            view.goals = goals(4, 1, GoalState::Pending, GoalState::Pending);
+            view.stepped_up = Some((1, 1.0));
+        }
+        DrillKnob::Failed => {
+            view.phase = DrillPhase::Ended;
+            view.rep = 3;
+            view.history = vec![
+                rep(1, false, 21.4, 0.5, 3, 3),
+                rep(2, true, 34.0, 0.5, 8, 1),
+                rep(3, false, 26.8, 0.5, 5, 3),
+            ];
+            view.result = view.history.last().cloned();
+            view.goals = view.result.as_ref().unwrap().goals.clone();
+        }
+        DrillKnob::Passed => {
+            view.phase = DrillPhase::Ended;
+            view.rep = 6;
+            view.speed = 1.0;
+            view.drill_passed = true;
+            view.passes_in_row = 1;
+            view.history = vec![
+                rep(2, true, 34.0, 0.5, 8, 1),
+                rep(3, false, 26.8, 0.5, 5, 3),
+                rep(4, true, 31.2, 0.5, 8, 0),
+                rep(5, true, 29.5, 0.5, 8, 2),
+                rep(6, true, 17.9, 1.0, 8, 1),
+            ];
+            view.result = view.history.last().cloned();
+            view.goals = view.result.as_ref().unwrap().goals.clone();
+        }
+    }
+    Some(view)
 }
 
 /// The view the game would build for the knobs.
@@ -160,7 +326,7 @@ pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
             false => Mode::Edit,
         },
         paused: knobs.paused,
-        speed: 1,
+        speed: 2,
         state_unavailable: knobs.eud.then_some(StateUnavailable::EudTriggers),
         cheats: Cheat::ALL
             .into_iter()
@@ -196,9 +362,13 @@ pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
         map_name: "The Gardens".into(),
         points_per_pixel: screen.width() / 853.0,
         scenario: ScenarioView {
-            name: knobs.named.then(|| "The Gardens lings rush".into()),
+            name: match knobs.drill {
+                DrillKnob::None => knobs.named.then(|| "The Gardens lings rush".into()),
+                _ => Some("Muta micro vs marines".into()),
+            },
             ..ScenarioView::default()
         },
+        drill: drill_view(knobs.drill, screen),
         ..SandboxView::default()
     }
 }
@@ -221,6 +391,22 @@ pub fn knobs_ui(knobs: &mut crate::knobs::Knobs, ui: &mut egui::Ui) -> bool {
     changed |= ui.checkbox(&mut sandbox.selection, "selection").changed();
     changed |= ui.checkbox(&mut sandbox.named, "saved scenario").changed();
     changed |= ui.checkbox(&mut sandbox.eud, "EUD map").changed();
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Drill:");
+        for (drill, label) in [
+            (DrillKnob::None, "none"),
+            (DrillKnob::Card, "card"),
+            (DrillKnob::Move, "move"),
+            (DrillKnob::Waiting, "waiting"),
+            (DrillKnob::Full, "1x"),
+            (DrillKnob::Failed, "failed"),
+            (DrillKnob::Passed, "passed"),
+        ] {
+            changed |= ui
+                .selectable_value(&mut sandbox.drill, drill, label)
+                .changed();
+        }
+    });
     ui.horizontal(|ui| {
         ui.label("Tool:");
         for (tool, label) in [

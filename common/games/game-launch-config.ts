@@ -104,6 +104,12 @@ export interface SandboxOptions {
    * `startLocations` and `resources` are left out of a game with a scenario.
    */
   scenario?: SandboxScenario
+  /**
+   * Whether the scenario's drill is played rather than the scenario edited: the game opens on the
+   * drill's start card, with none of the builder's tools. Only read with a `scenario` that has a
+   * `drill`.
+   */
+  playDrill?: boolean
 }
 
 export interface GameSetup {

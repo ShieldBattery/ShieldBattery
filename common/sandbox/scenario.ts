@@ -43,7 +43,82 @@ export interface SandboxScenario {
   cheats: SandboxCheat[]
   /** The top-left corner of the local player's view, in map pixels. */
   camera: ScenarioPoint
+  /**
+   * What makes the scenario a drill to be played: its aim, the goals a try has to meet and the
+   * coaching shown while trying. A scenario without one is only opened to be edited.
+   */
+  drill?: ScenarioDrill
 }
+
+/** The speeds a drill can be played at, as multiples of the game's Fastest speed. */
+export const ALL_DRILL_SPEEDS: ReadonlyArray<number> = [0.25, 0.5, 1]
+
+/**
+ * A drill: a scenario played again and again, each try (a rep) starting from the scenario's
+ * position, until its goals are met at full speed.
+ */
+export interface ScenarioDrill {
+  /** One line saying what the drill practises. */
+  aim: string
+  /** What a rep has to do to pass: every one of them. */
+  goals: DrillGoal[]
+  /**
+   * The coaching, shown one step at a time, in order. Once the last is done the coaching goes on
+   * from `repeatFrom`, if given.
+   */
+  steps: DrillStep[]
+  /** The step the coaching goes back to once the last is done, as an index into `steps`. */
+  repeatFrom?: number
+  /**
+   * The speeds the reps step up through, slowest first, each one of `ALL_DRILL_SPEEDS`. Two reps
+   * passed in a row at one speed move the next rep to the next. A rep at full speed (1) shows no
+   * coaching.
+   */
+  speeds: number[]
+}
+
+/**
+ * A goal of a drill. `label` names what is counted for the player ("Marines"), in the language
+ * the drill is written in; without one, the goal is named generically.
+ */
+export type DrillGoal =
+  /** Kill `count` units of the scenario's player `owner`, of type `unitType` if given. */
+  | { kind: 'kill'; count: number; owner: number; unitType?: number; label?: string }
+  /** Lose at most `count` of your own units, of type `unitType` if given. */
+  | { kind: 'loseAtMost'; count: number; unitType?: number; label?: string }
+  /** Meet the other goals within `seconds` of game time. */
+  | { kind: 'within'; seconds: number; label?: string }
+
+export const ALL_DRILL_GOAL_KINDS: ReadonlyArray<DrillGoal['kind']> = [
+  'kill',
+  'loseAtMost',
+  'within',
+]
+
+/** One step of a drill's coaching. */
+export interface DrillStep {
+  /** One short line saying what to do. */
+  caption?: string
+  mark: DrillMark
+  /** Whether the game holds still once this step comes up, until the player does it. */
+  wait: boolean
+}
+
+/**
+ * What a step of the coaching marks in the world, and so what doing it means.
+ * - `moveTo`: move your units into the circle of `radius` map pixels around `(x, y)`; done when
+ *   most of them are inside it.
+ * - `attack`: attack the first of the units `targets` names (by `ScenarioUnit.index`) still alive;
+ *   done when you order an attack on it or it takes damage.
+ * - `none`: no mark, only the caption; done after about three seconds, or by any order while the
+ *   game waits on it.
+ */
+export type DrillMark =
+  | { kind: 'none' }
+  | { kind: 'moveTo'; x: number; y: number; radius: number }
+  | { kind: 'attack'; targets: number[] }
+
+export const ALL_DRILL_MARK_KINDS: ReadonlyArray<DrillMark['kind']> = ['none', 'moveTo', 'attack']
 
 export interface ScenarioMap {
   /** The map file's hash, as the app knows it. */
@@ -147,6 +222,8 @@ export interface SandboxScenarioSummary {
   players: Array<Pick<ScenarioPlayer, 'kind' | 'race' | 'aiOff' | 'team' | 'minerals' | 'gas'>>
   unitCount: number
   cheats: SandboxCheat[]
+  /** Whether the scenario is a drill, which can be played as well as edited. */
+  hasDrill: boolean
 }
 
 export function summarizeSandboxScenario(scenario: SandboxScenario): SandboxScenarioSummary {
@@ -167,6 +244,7 @@ export function summarizeSandboxScenario(scenario: SandboxScenario): SandboxScen
     })),
     unitCount: scenario.units.length,
     cheats: scenario.cheats,
+    hasDrill: scenario.drill !== undefined,
   }
 }
 
@@ -332,6 +410,142 @@ function readUnit(value: unknown, path: string, players: number): ScenarioUnit {
   }
 }
 
+const MAX_DRILL_GOALS = 8
+const MAX_DRILL_STEPS = 32
+/** The longest a drill's aim or a step's caption can be. */
+const MAX_DRILL_LINE = 120
+/** The longest a goal's label can be. */
+const MAX_GOAL_LABEL = 24
+/** The longest a drill's time goal can be, in seconds: an hour. */
+const MAX_DRILL_SECONDS = 3600
+
+function optionalLine(value: unknown, path: string, maxLength: number): string | undefined {
+  return value === undefined ? undefined : string(value, path, maxLength)
+}
+
+function readGoal(value: unknown, path: string, players: number): DrillGoal {
+  const goal = record(value, path)
+  const kind = oneOf(goal.kind, `${path}.kind`, ALL_DRILL_GOAL_KINDS)
+  const label = optionalLine(goal.label, `${path}.label`, MAX_GOAL_LABEL)
+  const unitType =
+    goal.unitType === undefined
+      ? undefined
+      : integer(goal.unitType, `${path}.unitType`, 0, UNIT_TYPE_COUNT - 1)
+  const extras = {
+    ...(unitType !== undefined ? { unitType } : {}),
+    ...(label !== undefined ? { label } : {}),
+  }
+  switch (kind) {
+    case 'kill': {
+      const owner = integer(goal.owner, `${path}.owner`, 0, players - 1)
+      if (owner === 0) {
+        fail(`${path}.owner`, 'is the local player, whose units are not there to be killed')
+      }
+      // Not bounded by the units the scenario has: a position edited down to fewer still saves,
+      // with a drill that can't be passed until the units are put back.
+      return {
+        kind,
+        count: integer(goal.count, `${path}.count`, 1, MAX_UNITS),
+        owner,
+        ...extras,
+      }
+    }
+    case 'loseAtMost':
+      return { kind, count: integer(goal.count, `${path}.count`, 0, MAX_UNITS), ...extras }
+    case 'within':
+      return {
+        kind,
+        seconds: integer(goal.seconds, `${path}.seconds`, 1, MAX_DRILL_SECONDS),
+        ...(label !== undefined ? { label } : {}),
+      }
+    default:
+      return kind satisfies never
+  }
+}
+
+function readMark(value: unknown, path: string, unitIndexes: ReadonlySet<number>): DrillMark {
+  const mark = record(value, path)
+  const kind = oneOf(mark.kind, `${path}.kind`, ALL_DRILL_MARK_KINDS)
+  switch (kind) {
+    case 'none':
+      return { kind }
+    case 'moveTo':
+      return {
+        kind,
+        x: pixel(mark.x, `${path}.x`),
+        y: pixel(mark.y, `${path}.y`),
+        radius: integer(mark.radius, `${path}.radius`, 16, 1024),
+      }
+    case 'attack': {
+      const targets = array(mark.targets, `${path}.targets`, 64).map((target, i) => {
+        const index = integer(target, `${path}.targets[${i}]`, 0, MAX_UNITS - 1)
+        if (!unitIndexes.has(index)) {
+          fail(`${path}.targets[${i}]`, 'names no unit of the scenario')
+        }
+        return index
+      })
+      if (!targets.length) {
+        fail(`${path}.targets`, 'is empty')
+      }
+      return { kind, targets }
+    }
+    default:
+      return kind satisfies never
+  }
+}
+
+function readDrill(
+  value: unknown,
+  players: number,
+  unitIndexes: ReadonlySet<number>,
+): ScenarioDrill {
+  const drill = record(value, 'drill')
+  const goals = array(drill.goals, 'drill.goals', MAX_DRILL_GOALS).map((goal, i) =>
+    readGoal(goal, `drill.goals[${i}]`, players),
+  )
+  if (!goals.length) {
+    fail('drill.goals', 'is empty')
+  }
+  const steps = array(drill.steps, 'drill.steps', MAX_DRILL_STEPS).map((value, i) => {
+    const step = record(value, `drill.steps[${i}]`)
+    if (typeof step.wait !== 'boolean') {
+      fail(`drill.steps[${i}].wait`, 'is not true or false')
+    }
+    const caption = optionalLine(step.caption, `drill.steps[${i}].caption`, MAX_DRILL_LINE)
+    return {
+      ...(caption !== undefined ? { caption } : {}),
+      mark: readMark(step.mark, `drill.steps[${i}].mark`, unitIndexes),
+      wait: step.wait,
+    }
+  })
+  const repeatFrom =
+    drill.repeatFrom === undefined
+      ? undefined
+      : integer(drill.repeatFrom, 'drill.repeatFrom', 0, Math.max(steps.length - 1, 0))
+  if (repeatFrom !== undefined && !steps.length) {
+    fail('drill.repeatFrom', 'names a step of a drill that has none')
+  }
+  const speeds = array(drill.speeds, 'drill.speeds', ALL_DRILL_SPEEDS.length).map((speed, i) => {
+    if (typeof speed !== 'number' || !ALL_DRILL_SPEEDS.includes(speed)) {
+      fail(`drill.speeds[${i}]`, `is not one of ${ALL_DRILL_SPEEDS.join(', ')}`)
+    }
+    return speed
+  })
+  if (!speeds.length) {
+    fail('drill.speeds', 'is empty')
+  }
+  if (speeds.some((speed, i) => i > 0 && speed <= speeds[i - 1])) {
+    fail('drill.speeds', 'is not slowest first, each speed once')
+  }
+  return {
+    aim: string(drill.aim, 'drill.aim', MAX_DRILL_LINE),
+    goals,
+    steps,
+    ...(repeatFrom !== undefined ? { repeatFrom } : {}),
+    speeds,
+  }
+}
+
 /**
  * Checks that `value` (a parsed scenario file) is a scenario this build can rebuild, returning it
  * with only the fields the format has. Refuses a file of another format version.
@@ -386,6 +600,8 @@ export function readSandboxScenario(value: unknown): SandboxScenarioReadResult {
       file.description === undefined ? undefined : string(file.description, 'description', 4096)
     const gameSubType =
       file.gameSubType === undefined ? undefined : integer(file.gameSubType, 'gameSubType', 1, 7)
+    const drill =
+      file.drill === undefined ? undefined : readDrill(file.drill, players.length, indexes)
 
     const scenario: SandboxScenario = {
       formatVersion: version,
@@ -411,6 +627,7 @@ export function readSandboxScenario(value: unknown): SandboxScenarioReadResult {
         oneOf(value, `cheats[${i}]`, ALL_SANDBOX_CHEATS),
       ),
       camera: { x: pixel(camera.x, 'camera.x'), y: pixel(camera.y, 'camera.y') },
+      ...(drill !== undefined ? { drill } : {}),
     }
     if (scenario.gameType === GameType.UseMapSettings) {
       fail('gameType', 'is Use map settings, which scenarios are not saved for')

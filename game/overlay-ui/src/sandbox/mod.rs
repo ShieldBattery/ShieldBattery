@@ -17,6 +17,7 @@
 //! controls' own: the tool, what the unit palette has picked, whether the save menu is open, the
 //! notice of the last save, and whether the whole thing is hidden.
 
+mod drill;
 mod icons;
 mod inspector;
 pub mod loading;
@@ -36,11 +37,15 @@ use crate::kit::{motion, theme};
 use crate::observer::ProductionIcon;
 use crate::playback_controls::{ARROW_SIZE, SpeedArrow, paint_speed_arrow, play_pause_button};
 use crate::{tr, tr_plural};
+pub use drill::{
+    CoachMark, CoachView, DrillGoalView, DrillPhase, DrillView, GoalKind, GoalState, RESTART_KEY,
+    RepView, speed_text,
+};
 use icons::{Icon, paint_icon};
 pub use placement::spawn_positions;
 
 /// The speeds the game can run at, slowest first, as the bar's stepper names them.
-pub const SPEED_LABELS: [&str; 5] = ["×0.5", "×1", "×2", "×4", "×8"];
+pub const SPEED_LABELS: [&str; 6] = ["×0.25", "×0.5", "×1", "×2", "×4", "×8"];
 
 /// How many units one placement can make, as the palette's count steps through them.
 pub const PLACE_COUNTS: [u8; 11] = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24];
@@ -419,6 +424,10 @@ pub enum SandboxCommand {
     SetSelectionHealth(u8),
     /// Act as this player: select and command their units.
     ActAs(u8),
+    /// Start the first rep of the drill being played.
+    StartDrill,
+    /// Play a new rep of the drill from its start.
+    RetryDrill,
     /// Close the game.
     Leave,
 }
@@ -545,6 +554,9 @@ pub struct SandboxView {
     /// erasing (see [`SandboxUi::removing`]), for the count over the box being drawn.
     pub unit_points: Vec<Pos2>,
     pub scenario: ScenarioView,
+    /// The drill being played, in a game started to play one: its controls stand in for the
+    /// builder's.
+    pub drill: Option<DrillView>,
 }
 
 impl Default for SandboxView {
@@ -552,7 +564,7 @@ impl Default for SandboxView {
         SandboxView {
             mode: Mode::Edit,
             paused: true,
-            speed: 1,
+            speed: 2,
             can_change_speed: true,
             state_unavailable: None,
             cheats: Vec::new(),
@@ -566,6 +578,7 @@ impl Default for SandboxView {
             points_per_pixel: 2.25,
             unit_points: Vec::new(),
             scenario: ScenarioView::default(),
+            drill: None,
         }
     }
 }
@@ -702,6 +715,8 @@ pub struct SandboxUi {
     no_return: bool,
     /// The scenario save whose notice has been put up.
     scenario_save_seen: Option<u32>,
+    /// Where the drill being played was, as of the last frame.
+    drill_phase: Option<DrillPhase>,
 }
 
 /// What a frame of the controls produced.
@@ -766,6 +781,18 @@ impl SandboxUi {
         }
     }
 
+    /// Plays a new rep of the drill being played, as its restart key does, returning whether a
+    /// drill is played and past its start card.
+    pub fn restart_drill(&mut self) -> bool {
+        match self.drill_phase {
+            None | Some(DrillPhase::Card) => false,
+            Some(_) => {
+                self.issue(SandboxCommand::RetryDrill);
+                true
+            }
+        }
+    }
+
     /// Removes the local player's selected units, as Delete does while the game is edited,
     /// returning whether it could.
     pub fn remove_selection(&mut self) -> bool {
@@ -802,6 +829,7 @@ impl SandboxUi {
     }
 
     fn remember(&mut self, view: &SandboxView) {
+        self.drill_phase = view.drill.as_ref().map(|x| x.phase);
         self.mode = view.mode;
         self.paused = view.paused;
         self.can_remove = view.can_remove;
@@ -841,6 +869,15 @@ impl SandboxUi {
             out.hit_rects
                 .push(hidden_bar(ctx, layout.origin, &mut self.hidden));
             self.toast = None;
+            out.commands = std::mem::take(&mut self.pending);
+            return out;
+        }
+        if let Some(drill) = &view.drill {
+            let outcome = drill::frame(ctx, drill, &layout);
+            out.hit_rects.extend(outcome.hit_rects);
+            for command in outcome.commands {
+                self.issue(command);
+            }
             out.commands = std::mem::take(&mut self.pending);
             return out;
         }
@@ -1313,7 +1350,7 @@ const MODE_WIDTH_COMPACT: f32 = 70.0;
 const PLAY_SIZE: Vec2 = vec2(42.0, 34.0);
 
 /// The width of the speed stepper's rung, which fits the widest of [`SPEED_LABELS`].
-const RUNG_WIDTH: f32 = 30.0;
+const RUNG_WIDTH: f32 = 42.0;
 
 /// The size of a chip's glyph.
 const ICON_SIZE: f32 = 18.0;

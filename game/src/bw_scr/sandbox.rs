@@ -41,6 +41,7 @@ mod computer_ai;
 pub(super) mod conditions;
 mod control;
 mod defeat;
+mod drill;
 mod mode;
 mod orders;
 mod pace;
@@ -57,6 +58,9 @@ pub(super) use orders::running_commands;
 pub(super) use start::create_starting_units;
 use start::log_starting_players;
 
+pub use drill::{
+    CoachMarkPanel, DrillPanel, GoalKind, GoalPanel, GoalState, Phase as DrillPhase, RepRecord,
+};
 pub use pace::{SPEEDS, Speed};
 pub use scenario::saved as scenario_saved;
 pub use state::StatePanel;
@@ -129,6 +133,10 @@ pub enum SandboxAction {
     /// Saves the edited position as a scenario, over the one it was started from or last saved as
     /// unless `as_new` is set (see [`scenario`]).
     SaveScenario { as_new: bool },
+    /// Starts the first rep of the drill being played, from its start card (see [`drill`]).
+    StartDrill,
+    /// Plays a new rep of the drill from its start.
+    RetryDrill,
 }
 
 static PENDING: Mutex<Vec<SandboxAction>> = Mutex::new(Vec::new());
@@ -203,6 +211,7 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
         assert_cheat_flags(bw);
         reveal::keep(bw);
         state::after_step(bw);
+        drill::after_step(bw);
     }
 }
 
@@ -241,6 +250,7 @@ pub(super) fn reset_for_game_init() {
     computer_ai::reset_for_game_init();
     scenario::reset_for_game_init();
     mode::reset_for_game_init();
+    drill::reset_for_game_init();
     control::reset_for_game_init();
     WANTED_CHEAT_FLAGS.store(0, Ordering::Relaxed);
     DEFEAT_DISABLED.store(false, Ordering::Relaxed);
@@ -547,22 +557,30 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                         commands.first().copied().unwrap_or(0)
                     );
                 }
+                drill::after_commands(bw);
             }
             SandboxAction::SetRevealMap(on) => reveal::set(bw, on),
             SandboxAction::SetSpeed(speed) => pace::set_speed(bw, speed),
-            // An edited game is held still; only Test runs and pauses.
+            // An edited game is held still, and a drill's pace is the drill's; only Test runs and
+            // pauses.
             SandboxAction::SetPaused(paused) => match mode::mode() {
                 Mode::Test => pace::set_paused(bw, paused),
-                Mode::Edit => debug!("Sandbox: set paused to {paused}: the game is edited"),
+                Mode::Edit | Mode::Play => {
+                    debug!("Sandbox: set paused to {paused}: the game isn't tested")
+                }
             },
             SandboxAction::StepFrame => match mode::mode() {
                 Mode::Test => pace::ask_for_step(bw),
-                Mode::Edit => debug!("Sandbox: step a frame: the game is edited"),
+                Mode::Edit | Mode::Play => debug!("Sandbox: step a frame: the game isn't tested"),
             },
             SandboxAction::SaveScenario { as_new } => match mode::mode() {
                 Mode::Edit => scenario::save(bw, as_new),
-                Mode::Test => debug!("Sandbox: save the scenario: only the edited position saves"),
+                Mode::Test | Mode::Play => {
+                    debug!("Sandbox: save the scenario: only the edited position saves")
+                }
             },
+            SandboxAction::StartDrill => drill::start(bw),
+            SandboxAction::RetryDrill => drill::retry(bw),
         }
     }
 }
@@ -751,6 +769,8 @@ pub struct PanelState {
     pub selection_order: Option<OrderView>,
     /// The scenario controls.
     pub scenario: overlay_ui::sandbox::ScenarioView,
+    /// The drill being played, in a game started to play one.
+    pub drill: Option<DrillPanel>,
 }
 
 /// One player of a sandbox game, as the controls show them.
@@ -798,6 +818,7 @@ pub(super) unsafe fn panel_state(bw: &BwScr) -> Option<PanelState> {
                 .next()
                 .map(|unit| order_view(unit)),
             scenario: scenario::panel(bw),
+            drill: drill::panel(bw),
         })
     }
 }

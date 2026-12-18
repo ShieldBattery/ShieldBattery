@@ -12,7 +12,7 @@
 
 use parking_lot::Mutex;
 
-use super::{control, keep_wanted_cheat_flags, pace, reveal, state};
+use super::{control, drill, keep_wanted_cheat_flags, pace, reveal, state};
 use crate::bw_scr::BwScr;
 
 /// Whether the game is being edited or tested.
@@ -20,6 +20,8 @@ use crate::bw_scr::BwScr;
 pub enum Mode {
     Edit,
     Test,
+    /// The scenario's drill is played (see [`super::drill`]): nothing of it is edited.
+    Play,
 }
 
 struct ModeState {
@@ -50,12 +52,16 @@ pub(super) unsafe fn start_if_due(bw: &BwScr) {
     unsafe {
         pace::set_paused(bw, true);
         state::prepare(bw);
+        if drill::is_play() {
+            MODE.lock().mode = Mode::Play;
+            drill::open(bw);
+        }
     }
 }
 
 /// Runs the game from the edited position, keeping that position to come back to.
 pub(super) unsafe fn enter_test(bw: &BwScr) {
-    if mode() == Mode::Test {
+    if mode() != Mode::Edit {
         return;
     }
     unsafe {
@@ -69,7 +75,7 @@ pub(super) unsafe fn enter_test(bw: &BwScr) {
 
 /// Holds the world still again, back at the edited position where it was kept.
 pub(super) unsafe fn leave_test(bw: &BwScr) {
-    if mode() == Mode::Edit {
+    if mode() != Mode::Test {
         return;
     }
     unsafe {

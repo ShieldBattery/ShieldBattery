@@ -279,10 +279,10 @@ fn acts_on_units(id: u8) -> bool {
 }
 
 /// Takes `command`, which the local player's input is about to send, out of the game's turn when
-/// the game is being edited and it acts on units, queueing it to run as the player the person acts
-/// as. Returns whether it took it.
+/// the game is being edited or a drill holds the world still for the player, and it acts on units,
+/// queueing it to run as the player the person acts as. Returns whether it took it.
 pub(in crate::bw_scr) unsafe fn intercept(bw: &BwScr, command: &[u8]) -> bool {
-    if !game_thread::is_sandbox() || mode::mode() != Mode::Edit {
+    if !game_thread::is_sandbox() || (mode::mode() != Mode::Edit && !super::drill::holding()) {
         return false;
     }
     let Some(&id) = command.first() else {

@@ -20,8 +20,12 @@ use crate::sandbox_scenario::{Scenario, ScenarioOrder, raw_points};
 const PATROL: u8 = 0x98;
 
 /// Rebuilds `scenario`, its players being the game player ids `slot_players` has for the setup's
-/// slots in the same order.
-pub unsafe fn rebuild(bw: &BwScr, scenario: &Scenario, slot_players: &[Option<u8>]) {
+/// slots in the same order. Returns the unit made for each of the scenario's units, by its index.
+pub unsafe fn rebuild(
+    bw: &BwScr,
+    scenario: &Scenario,
+    slot_players: &[Option<u8>],
+) -> HashMap<u32, Unit> {
     unsafe {
         let game = bw_dat::Game::from_ptr(bw.game());
         let player_of = |owner: u8| slot_players.get(usize::from(owner)).copied().flatten();
@@ -42,7 +46,7 @@ pub unsafe fn rebuild(bw: &BwScr, scenario: &Scenario, slot_players: &[Option<u8
 
         let Some(creation) = &bw.sandbox.unit_creation else {
             warn!("Sandbox scenario: unit creation unavailable; nothing rebuilt");
-            return;
+            return HashMap::new();
         };
         let rng = SyncedRngEnabled::new(&bw.enable_rng);
         let mined_out = remove_mined_out(bw, scenario);
@@ -118,6 +122,7 @@ pub unsafe fn rebuild(bw: &BwScr, scenario: &Scenario, slot_players: &[Option<u8
             amounts_set,
             (bw.screen_x.resolve(), bw.screen_y.resolve()),
         );
+        made
     }
 }
 

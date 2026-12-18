@@ -38,7 +38,7 @@ fn busiest() -> (SandboxUi, SandboxView) {
     let view = SandboxView {
         mode: Mode::Test,
         paused: true,
-        speed: 4,
+        speed: 0,
         cheats: Cheat::ALL.iter().map(|&cheat| (cheat, true)).collect(),
         players: vec![player(0, "claude-2", true), player(1, "Computer", false)],
         acting_as: Some(0),
@@ -387,4 +387,136 @@ fn keeping_the_position_says_edit_starts_from_it() {
         ui.toast.as_ref().map(|x| x.text.as_str()),
         Some("Position kept. Edit now starts from here.")
     );
+}
+
+fn drill_goal(kind: GoalKind, label: &str, value: u32, target: u32) -> DrillGoalView {
+    DrillGoalView {
+        kind,
+        label: Some(label.into()),
+        value,
+        target,
+        state: GoalState::Pending,
+    }
+}
+
+/// A drill as played: a long name, a goal of each kind, and a result with a full history.
+fn drill_view(phase: DrillPhase) -> SandboxView {
+    let goals = vec![
+        drill_goal(GoalKind::Kill, "Marines", 3, 8),
+        drill_goal(GoalKind::Lost, "Mutalisks", 1, 2),
+        drill_goal(GoalKind::Time, "Time", 75, 120),
+    ];
+    let rep = |rep| RepView {
+        rep,
+        passed: rep % 2 == 0,
+        seconds: 31.0,
+        speed: 0.5,
+        progress: 0.5,
+        goals: goals.clone(),
+    };
+    let (mut view, _) = (busiest().1, ());
+    view.scenario.name = Some("Muta micro vs marines at the natural".into());
+    view.drill = Some(DrillView {
+        name: "Muta micro vs marines at the natural".into(),
+        aim: "Pick off marines at the edge of the group, then pull back before they fire.".into(),
+        phase,
+        rep: 12,
+        speed: 0.25,
+        speeds: vec![0.25, 0.5, 1.0],
+        goals: goals.clone(),
+        coach: Some(CoachView {
+            mark: CoachMark::Attack {
+                at: pos2(900.0, 400.0),
+                radius: 20.0,
+            },
+            caption: Some("Attack the marine at the edge".into()),
+            step: 1,
+        }),
+        result: (phase == DrillPhase::Ended).then(|| rep(12)),
+        history: (8..=12).map(rep).collect(),
+        drill_passed: false,
+        passes_in_row: 1,
+        stepped_up: None,
+        unavailable: None,
+    });
+    view
+}
+
+fn drill_rects(phase: DrillPhase, size: Vec2) -> (SandboxFrame, Option<Rect>, Option<Rect>) {
+    let ctx = context();
+    let mut ui = SandboxUi::default();
+    let view = drill_view(phase);
+    frame(&ctx, &mut ui, &view, size);
+    let out = frame(&ctx, &mut ui, &view, size);
+    let hud = ctx.memory(|memory| memory.area_rect(Id::new("sb_drill_hud")));
+    let panel = ctx.memory(|memory| {
+        memory
+            .area_rect(Id::new("sb_drill_card"))
+            .or_else(|| memory.area_rect(Id::new("sb_drill_result")))
+    });
+    (out, hud, panel)
+}
+
+#[test]
+fn the_drill_hud_fits_the_bars_band_at_1080p_and_720p() {
+    for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
+        let (_, hud, _) = drill_rects(DrillPhase::Running, size);
+        let hud = hud.unwrap();
+        let band_end = size.x - RESOURCES_WIDTH * size.y / 1080.0;
+        assert!(hud.right() <= band_end, "{size:?}: {hud:?} past {band_end}");
+        assert!(hud.left() >= BAND_START * size.y / 1080.0);
+    }
+}
+
+#[test]
+fn a_played_drill_draws_none_of_the_builders_controls() {
+    let ctx = context();
+    let mut ui = SandboxUi::default();
+    let view = drill_view(DrillPhase::Running);
+    frame(&ctx, &mut ui, &view, vec2(1920.0, 1080.0));
+    frame(&ctx, &mut ui, &view, vec2(1920.0, 1080.0));
+    assert!(
+        ctx.memory(|memory| memory.area_rect(Id::new("sb_sandbox_bar")))
+            .is_none()
+    );
+}
+
+#[test]
+fn the_start_card_stands_under_the_hud_above_the_console() {
+    for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
+        let (out, hud, card) = drill_rects(DrillPhase::Card, size);
+        let (hud, card) = (hud.unwrap(), card.unwrap());
+        assert!(card.top() > hud.bottom());
+        assert!(card.bottom() < size.y * CONSOLE_TOP, "{size:?}: {card:?}");
+        assert!((card.center().x - size.x * 0.5).abs() < 1.0);
+        assert!(out.hit_rects.contains(&card));
+    }
+}
+
+#[test]
+fn the_result_stands_where_the_inspector_does_above_the_command_card() {
+    for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
+        let (_, _, panel) = drill_rects(DrillPhase::Ended, size);
+        let panel = panel.unwrap();
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), size);
+        let (origin, _) = inspector::place(screen);
+        assert_eq!(panel.min, origin);
+        // The command card's top on both screens.
+        let card_top = size.y * 733.0 / 1080.0;
+        assert!(panel.bottom() < card_top, "{size:?}: {panel:?}");
+    }
+}
+
+#[test]
+fn the_restart_key_plays_a_new_rep_only_once_the_drill_has_started() {
+    let ctx = context();
+    let mut ui = SandboxUi::default();
+    let card = drill_view(DrillPhase::Card);
+    frame(&ctx, &mut ui, &card, vec2(1920.0, 1080.0));
+    assert!(!ui.restart_drill());
+    let running = drill_view(DrillPhase::Running);
+    frame(&ctx, &mut ui, &running, vec2(1920.0, 1080.0));
+    assert!(ui.restart_drill());
+    let out = frame(&ctx, &mut ui, &running, vec2(1920.0, 1080.0));
+    assert_eq!(out.commands, vec![SandboxCommand::RetryDrill]);
 }

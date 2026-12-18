@@ -753,6 +753,20 @@ const StatusOutlinedButton = styled(OutlinedButton)`
   }
 `
 
+const StatusButtons = styled.div`
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+`
+
+const StatusEditButton = styled(OutlinedButton)`
+  && {
+    min-width: 120px;
+    min-height: 48px;
+  }
+`
+
 const LoadErrorArea = styled.div`
   padding: 32px 16px;
 `
@@ -932,12 +946,21 @@ function SavedScenarioItem({
     <ScenarioListItem
       icon='bookmark'
       name={scenario.name}
-      detail={t('sandbox.page.scenarioDetail', {
-        defaultValue: 'Saved {{saved}} · {{count}} units',
-        defaultValue_one: 'Saved {{saved}} · {{count}} unit',
-        saved,
-        count: scenario.unitCount,
-      })}
+      detail={
+        scenario.hasDrill
+          ? t('sandbox.page.drillDetail', {
+              defaultValue: 'Drill · Saved {{saved}} · {{count}} units',
+              defaultValue_one: 'Drill · Saved {{saved}} · {{count}} unit',
+              saved,
+              count: scenario.unitCount,
+            })
+          : t('sandbox.page.scenarioDetail', {
+              defaultValue: 'Saved {{saved}} · {{count}} units',
+              defaultValue_one: 'Saved {{saved}} · {{count}} unit',
+              saved,
+              count: scenario.unitCount,
+            })
+      }
       active={active}
       disabled={disabled}
       onPick={onPick}
@@ -1278,7 +1301,7 @@ function SandboxSetupPage({
     )
   }
 
-  const startScenario = async (picked: SandboxScenarioSummary) => {
+  const startScenario = async (picked: SandboxScenarioSummary, playDrill: boolean) => {
     const controller = new AbortController()
     setPhase({ kind: 'starting', controller })
     let result
@@ -1296,13 +1319,14 @@ function SandboxSetupPage({
       setPhase({ kind: 'failed', failure: { kind: 'scenario', reason } })
       return
     }
-    launch({ rules: 'scenario', scenario: result.scenario, cheats })
+    launch({ rules: 'scenario', scenario: result.scenario, cheats, playDrill })
   }
 
-  const onStart = () =>
+  // A scenario that is a drill is played by default; Edit opens it in the builder instead.
+  const onStart = ({ edit = false }: { edit?: boolean } = {}) =>
     healthChecked(() => {
       if (scenario) {
-        startScenario(scenario).catch(onStartError)
+        startScenario(scenario, scenario.hasDrill && !edit).catch(onStartError)
         return
       }
       storeRemembered({
@@ -1722,7 +1746,7 @@ function SandboxSetupPage({
       <StatusFilledButton
         label={t('sandbox.page.tryAgain', 'Try again')}
         testName='sandbox-start-button'
-        onClick={onStart}
+        onClick={() => onStart()}
       />
     )
   } else {
@@ -1731,7 +1755,9 @@ function SandboxSetupPage({
     if (scenario) {
       const scenarioComputers = scenario.players.length - 1
       parts.push(
-        t('sandbox.page.summaryScenario', 'Scenario “{{name}}”', { name: scenario.name }),
+        scenario.hasDrill
+          ? t('sandbox.page.summaryDrill', 'Drill “{{name}}”', { name: scenario.name })
+          : t('sandbox.page.summaryScenario', 'Scenario “{{name}}”', { name: scenario.name }),
         scenarioComputers
           ? t('sandbox.page.summaryComputers', {
               defaultValue: '{{count}} computers',
@@ -1781,11 +1807,26 @@ function SandboxSetupPage({
       parts.push(t('sandbox.page.closesForMatch', 'Closes by itself when your match starts.'))
     }
     detail = parts.join(' · ')
-    button = (
+    button = scenario?.hasDrill ? (
+      <StatusButtons>
+        <StatusEditButton
+          label={t('sandbox.page.editDrill', 'Edit')}
+          iconStart='edit'
+          testName='sandbox-edit-button'
+          onClick={() => onStart({ edit: true })}
+        />
+        <StatusFilledButton
+          label={t('sandbox.page.playDrill', 'Play')}
+          iconStart='play_arrow'
+          testName='sandbox-start-button'
+          onClick={() => onStart()}
+        />
+      </StatusButtons>
+    ) : (
       <StatusFilledButton
         label={t('sandbox.page.start', 'Start sandbox')}
         testName='sandbox-start-button'
-        onClick={onStart}
+        onClick={() => onStart()}
       />
     )
   }

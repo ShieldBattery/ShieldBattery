@@ -42,6 +42,11 @@ static SLOT_PLAYERS: Mutex<Vec<Option<u8>>> = Mutex::new(Vec::new());
 /// Whether the scenario the game was started from has been rebuilt.
 static REBUILT: AtomicBool = AtomicBool::new(false);
 
+/// The address of the unit made for each of the scenario's units, by its index in the scenario.
+/// A unit keeps its address for as long as it lives, through every state put back since, so this
+/// names a scenario unit for as long as the game runs.
+static REBUILT_UNITS: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
+
 /// The scenario Save writes over, once the game has been saved as one.
 static SAVED_AS: Mutex<Option<Identity>> = Mutex::new(None);
 
@@ -81,6 +86,7 @@ struct InFlight {
 pub(super) fn reset_for_game_init() {
     SLOT_PLAYERS.lock().clear();
     REBUILT.store(false, Ordering::Relaxed);
+    REBUILT_UNITS.lock().clear();
     *SAVED_AS.lock() = None;
     let mut saves = SAVES.lock();
     saves.in_flight = None;
@@ -116,8 +122,56 @@ pub(super) unsafe fn rebuild_if_due(bw: &BwScr) {
             return;
         }
         let slot_players = SLOT_PLAYERS.lock().clone();
-        rebuild::rebuild(bw, scenario, &slot_players);
+        let made = rebuild::rebuild(bw, scenario, &slot_players);
+        let mut units: Vec<(u32, usize)> = made
+            .into_iter()
+            .map(|(index, unit)| (index, *unit as usize))
+            .collect();
+        units.sort_unstable();
+        *REBUILT_UNITS.lock() = units;
     }
+}
+
+/// The address of the unit made for the scenario's unit `index`, if one was made. It may have died
+/// since: check it is alive and still the same unit before using it.
+pub(super) fn rebuilt_unit(index: u32) -> Option<usize> {
+    let units = REBUILT_UNITS.lock();
+    units
+        .binary_search_by_key(&index, |x| x.0)
+        .ok()
+        .map(|i| units[i].1)
+}
+
+/// The game player id each of the setup's slots plays as.
+pub(super) fn slot_players() -> Vec<Option<u8>> {
+    SLOT_PLAYERS.lock().clone()
+}
+
+/// The drill of the scenario the game was started from, its attack marks naming the units by the
+/// indexes `indexes` gives their addresses now. A target no longer on the map is left out, and a
+/// mark left with no targets marks nothing.
+fn drill_for_save(
+    indexes: &std::collections::HashMap<usize, u32>,
+) -> Option<crate::sandbox_scenario::ScenarioDrill> {
+    use crate::sandbox_scenario::DrillMark;
+    let mut drill = launched_scenario()?.drill.clone()?;
+    for step in &mut drill.steps {
+        if let DrillMark::Attack { targets } = &mut step.mark {
+            targets.retain_mut(|target| {
+                match rebuilt_unit(*target).and_then(|unit| indexes.get(&unit)) {
+                    Some(&index) => {
+                        *target = index;
+                        true
+                    }
+                    None => false,
+                }
+            });
+            if targets.is_empty() {
+                step.mark = DrillMark::None;
+            }
+        }
+    }
+    Some(drill)
 }
 
 /// The orders of `unit`, as a scenario would read them: any unit an order targets counts as one
@@ -206,7 +260,9 @@ pub(super) unsafe fn save(bw: &BwScr, as_new: bool) {
     let capture::Captured {
         mut scenario,
         simplified,
+        indexes,
     } = captured;
+    scenario.drill = drill_for_save(&indexes);
     scenario.id = identity.id.clone();
     scenario.name = identity.name.clone();
     scenario.description = identity.description.clone();

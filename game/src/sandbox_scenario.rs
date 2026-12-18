@@ -40,6 +40,90 @@ pub struct Scenario {
     pub cheats: Vec<String>,
     /// The top-left corner of the local player's view, in map pixels.
     pub camera: Point,
+    /// What makes the scenario a drill to be played, if it is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drill: Option<ScenarioDrill>,
+}
+
+/// A drill: the scenario played again and again, each try (a rep) from its position, until its
+/// goals are met at full speed (see `bw_scr::sandbox::drill`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScenarioDrill {
+    /// One line saying what the drill practises.
+    pub aim: String,
+    /// What a rep has to do to pass: every one of them.
+    pub goals: Vec<DrillGoal>,
+    /// The coaching, shown one step at a time, in order.
+    pub steps: Vec<DrillStep>,
+    /// The step the coaching goes back to once the last is done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat_from: Option<u32>,
+    /// The speeds the reps step up through, slowest first, as multiples of the Fastest speed.
+    pub speeds: Vec<f64>,
+}
+
+/// A goal of a drill. `label` names what is counted for the player, in the drill's language.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum DrillGoal {
+    /// Kill `count` units of the scenario's player `owner` (an index into [`Scenario::players`]),
+    /// of type `unit_type` if given.
+    Kill {
+        count: u32,
+        owner: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unit_type: Option<u16>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
+    /// Lose at most `count` of the local player's own units, of type `unit_type` if given.
+    LoseAtMost {
+        count: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unit_type: Option<u16>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
+    /// Meet the other goals within `seconds` of game time.
+    Within {
+        seconds: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
+}
+
+/// One step of a drill's coaching.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrillStep {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    pub mark: DrillMark,
+    /// Whether the game holds still once this step comes up, until the player does it.
+    pub wait: bool,
+}
+
+/// What a step of the coaching marks in the world, and so what doing it means.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum DrillMark {
+    /// No mark: done with the player's next order.
+    None,
+    /// Move into the circle of `radius` map pixels around `(x, y)`: done when most of the player's
+    /// units are inside it.
+    MoveTo { x: i32, y: i32, radius: i32 },
+    /// Attack the first of the units `targets` names (by [`ScenarioUnit::index`]) still alive: done
+    /// when the player orders an attack on it or it takes damage.
+    Attack { targets: Vec<u32> },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -226,6 +310,66 @@ mod test {
         let sample: serde_json::Value = serde_json::from_str(SAMPLE).unwrap();
         assert_eq!(numbers_as_floats(written), numbers_as_floats(sample));
         assert_eq!(scenario.format_version, FORMAT_VERSION);
+    }
+
+    const DRILL_SAMPLE: &str = include_str!("../../common/sandbox/scenario-drill-sample.json");
+
+    #[test]
+    fn the_shared_drill_sample_reads_back_exactly_as_it_is_written() {
+        let scenario: Scenario = serde_json::from_str(DRILL_SAMPLE).expect("The sample reads");
+        let written = serde_json::to_value(&scenario).expect("The sample writes");
+        let sample: serde_json::Value = serde_json::from_str(DRILL_SAMPLE).unwrap();
+        assert_eq!(numbers_as_floats(written), numbers_as_floats(sample));
+        let drill = scenario.drill.expect("The drill sample has a drill");
+        assert!(
+            drill
+                .goals
+                .iter()
+                .any(|x| matches!(x, DrillGoal::Kill { .. }))
+        );
+        assert!(
+            drill
+                .goals
+                .iter()
+                .any(|x| matches!(x, DrillGoal::LoseAtMost { .. }))
+        );
+        let has = |f: fn(&DrillMark) -> bool| drill.steps.iter().any(|x| f(&x.mark));
+        assert!(has(|x| matches!(x, DrillMark::MoveTo { .. })));
+        assert!(has(|x| matches!(x, DrillMark::Attack { .. })));
+        assert!(drill.steps.iter().any(|x| x.wait));
+    }
+
+    #[test]
+    fn a_scenario_without_a_drill_writes_none() {
+        let scenario: Scenario = serde_json::from_str(SAMPLE).unwrap();
+        assert_eq!(scenario.drill, None);
+        let written = serde_json::to_value(&scenario).unwrap();
+        assert!(written.get("drill").is_none());
+    }
+
+    #[test]
+    fn a_goal_and_a_mark_are_written_with_their_kind_beside_their_fields() {
+        let goal = DrillGoal::Kill {
+            count: 8,
+            owner: 1,
+            unit_type: Some(0),
+            label: Some("Marines".into()),
+        };
+        assert_eq!(
+            serde_json::to_value(goal).unwrap(),
+            serde_json::json!({
+                "kind": "kill", "count": 8, "owner": 1, "unitType": 0, "label": "Marines"
+            }),
+        );
+        let mark = DrillMark::MoveTo {
+            x: 1,
+            y: 2,
+            radius: 64,
+        };
+        assert_eq!(
+            serde_json::to_value(mark).unwrap(),
+            serde_json::json!({ "kind": "moveTo", "x": 1, "y": 2, "radius": 64 }),
+        );
     }
 
     #[test]

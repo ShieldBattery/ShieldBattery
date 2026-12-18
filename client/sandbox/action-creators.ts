@@ -96,6 +96,8 @@ export type SandboxSetup = SandboxConditions &
          * starts from the starting units the game makes it, and a scenario's game makes none.
          */
         scenario: SandboxScenario
+        /** Whether the scenario's drill is played rather than the scenario edited. */
+        playDrill?: boolean
       }
   )
 
@@ -270,6 +272,9 @@ function sandboxOptionsFor(sandbox: SandboxSetup): SandboxOptions {
   }
   if (sandbox.rules === 'scenario') {
     options.scenario = sandbox.scenario
+    if (sandbox.playDrill && sandbox.scenario.drill) {
+      options.playDrill = true
+    }
     const computersWithoutAi = sandbox.scenario.players.flatMap((player, i) =>
       player.kind === 'computer' ? [i] : [],
     )

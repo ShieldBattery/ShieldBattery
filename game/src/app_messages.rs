@@ -608,6 +608,10 @@ pub struct SandboxOptions {
     /// the same order.
     #[serde(default)]
     pub scenario: Option<Box<crate::sandbox_scenario::Scenario>>,
+    /// Whether the scenario's drill is played rather than the scenario edited. Only read with a
+    /// `scenario` that has a drill.
+    #[serde(default)]
+    pub play_drill: bool,
 }
 
 /// The start location picked for one player of a sandbox game.
@@ -1125,6 +1129,20 @@ mod tests {
         let scenario = options.scenario.expect("a scenario");
         assert_eq!(scenario.players.len(), 2);
         assert_eq!(scenario.game_type, GameType::TopVBottom);
+        assert!(!options.play_drill);
+    }
+
+    #[test]
+    fn sandbox_options_read_a_drill_to_play() {
+        let scenario: serde_json::Value = serde_json::from_str(include_str!(
+            "../../common/sandbox/scenario-drill-sample.json"
+        ))
+        .unwrap();
+        let options: SandboxOptions =
+            serde_json::from_value(serde_json::json!({ "scenario": scenario, "playDrill": true }))
+                .expect("valid sandbox options");
+        assert!(options.play_drill);
+        assert!(options.scenario.expect("a scenario").drill.is_some());
     }
 
     #[test]

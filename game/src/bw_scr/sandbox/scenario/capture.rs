@@ -44,6 +44,8 @@ use crate::sandbox_scenario::{
 pub struct Captured {
     pub scenario: Scenario,
     pub simplified: Vec<(SimplifiedState, u32)>,
+    /// The index each unit saved was given, by its address.
+    pub indexes: HashMap<usize, u32>,
 }
 
 /// The units.dat flag of a building that can lift off.
@@ -321,8 +323,10 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
                     x: bw.screen_x.resolve() as i32,
                     y: bw.screen_y.resolve() as i32,
                 },
+                drill: None,
             },
             simplified,
+            indexes,
         })
     }
 }

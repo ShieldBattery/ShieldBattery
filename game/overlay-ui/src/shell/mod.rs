@@ -683,6 +683,14 @@ impl Shell {
         if key == Key::Delete && modifiers.is_none() && self.sandbox_keys_active() {
             return self.sandbox.remove_selection();
         }
+        // A drill restarts its rep on a key no race's command card or the game's own keys use.
+        if key == Key::F5
+            && modifiers.is_none()
+            && self.sandbox_keys_active()
+            && self.sandbox.restart_drill()
+        {
+            return true;
+        }
         if !self.hotkeys_active() {
             return false;
         }
