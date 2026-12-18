@@ -740,6 +740,12 @@ unsafe fn erase(bw: &BwScr, units: &[Unit], asked: &str) -> Option<usize> {
             }
             (**unit).order_flags |= REMOVE_WITHOUT_DEATH;
             kill_unit.call1(*unit);
+            // The game refuses Die to a unit when its order pool runs low. Such a unit lives on,
+            // and is to die the usual way when it is killed later.
+            if !is_dying_or_erased(unit) {
+                (**unit).order_flags &= !REMOVE_WITHOUT_DEATH;
+                continue;
+            }
             erased.push(*unit);
         }
         let removed_at_once = match bw.sandbox.order_die {
@@ -755,8 +761,7 @@ unsafe fn erase(bw: &BwScr, units: &[Unit], asked: &str) -> Option<usize> {
                         continue;
                     }
                     taken.push(unit);
-                    // The game refuses Die to a unit when its order pool runs low; such a unit is
-                    // left as it is.
+                    // Only a Die order that hasn't started running is run here.
                     let given_die = Unit::from_ptr(unit).is_some_and(|x| {
                         x.order() == bw_dat::order::DIE && (*unit).order_state == 0
                     });
