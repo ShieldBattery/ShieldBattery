@@ -32,6 +32,8 @@ use crate::app_messages::GameSetupInfo;
 use crate::bw::Bw;
 use crate::bw::apm_stats::ApmStats;
 use crate::bw::players::BwPlayerId;
+use crate::bw::unit::Unit;
+use crate::bw_scr::selection::SelectedUnit;
 use crate::bw_scr::{BwScr, ReplaySkinSnapshot, sent_group_changes};
 use crate::game_thread;
 use crate::netcode_v2;
@@ -403,8 +405,61 @@ pub(super) unsafe fn save(bw: &BwScr) -> bool {
     }
 }
 
-/// Puts the edited position back, returning whether it could.
+/// Puts the edited position back, returning whether it could, with the selection of the player the
+/// person acts as kept as it was rather than as the position had it.
+///
+/// The game sends a selection command only for a selection that differs from the last one it
+/// sent, and the last one it sent is what that player's selection was before the position went
+/// back. Were the position's own selection kept, selecting the same units again would send
+/// nothing, and the next orders would reach the units the position had selected instead of the
+/// ones the person sees selected.
 pub(super) unsafe fn restore(bw: &BwScr) -> bool {
+    unsafe {
+        let player = super::control::acting_as(bw);
+        let selected = player.map_or_else(Vec::new, |x| bw.simulated_selection_of(x.into()));
+        let restored = restore_position(bw);
+        if let (true, Some(player)) = (restored, player) {
+            keep_selection(bw, player, selected);
+        }
+        restored
+    }
+}
+
+/// Makes the units of `selected` that the position put back still has, and that are `player`'s
+/// own, `player`'s selection in the simulation and the local selection.
+///
+/// Another player's unit is left out: a box over another player's units selects one of them as
+/// the player before the editor acts as their owner (see [`super::control`]), and selected
+/// locally again it would have the editor act as that owner with that one unit.
+unsafe fn keep_selection(bw: &BwScr, player: u8, selected: Vec<SelectedUnit>) {
+    unsafe {
+        let selected = selected
+            .into_iter()
+            .filter(|x| {
+                x.is_current()
+                    && (*x.unit()).player == player
+                    && (*x.unit()).order != bw_dat::order::DIE.0
+            })
+            .collect::<Vec<_>>();
+        let units = selected
+            .iter()
+            .filter_map(|x| Unit::from_ptr(x.unit()))
+            .collect::<Vec<_>>();
+        if let Err(e) = super::orders::select_as(bw, player, &units) {
+            warn!(
+                "Sandbox: couldn't keep player {player}'s selection over the position put back: {e:?}"
+            );
+        }
+        bw.rollback_select_local(&selected);
+        debug!(
+            "Sandbox: kept player {player}'s selection of {} units over the position put back",
+            selected.len()
+        );
+    }
+}
+
+/// Puts the edited position back, as the state has it, returning whether it could.
+unsafe fn restore_position(bw: &BwScr) -> bool {
     unsafe {
         let mut states = STATES.lock();
         let Some(from) = bw.rollback_frame_count() else {

@@ -24,7 +24,7 @@ use bw_dat::{Unit, UnitId, order};
 use parking_lot::Mutex;
 
 use super::pace::{self, Speed};
-use super::{keep_wanted_cheat_flags, orders, reveal, scenario, state};
+use super::{keep_wanted_cheat_flags, reveal, scenario, state};
 use crate::bw::Bw;
 use crate::bw_scr::BwScr;
 use crate::game_thread;
@@ -300,29 +300,12 @@ pub(super) unsafe fn retry(bw: &BwScr) {
             start(bw);
             return;
         }
-        // The game sends a selection only when it differs from the last one it sent, so the
-        // start position, which has the selection the person had when it was kept, is given the
-        // one they have now. Otherwise selecting the same units again sends nothing, and their
-        // next orders reach the units the start position has selected instead.
-        let selected = bw.rollback_simulated_selection();
         if !state::restore(bw) {
             warn!("Sandbox drill: retry: the start position couldn't be put back");
             return;
         }
         keep_wanted_cheat_flags(bw);
         reveal::after_restore(bw);
-        let selected = selected
-            .into_iter()
-            .filter(|x| x.is_current() && (*x.unit()).order != order::DIE.0)
-            .collect::<Vec<_>>();
-        let units = selected
-            .iter()
-            .filter_map(|x| Unit::from_ptr(x.unit()))
-            .collect::<Vec<_>>();
-        if let Err(e) = orders::select_as(bw, play.person, &units) {
-            warn!("Sandbox drill: retry: couldn't keep the person's selection: {e:?}");
-        }
-        bw.rollback_select_local(&selected);
         begin_rep(bw, play);
     }
 }

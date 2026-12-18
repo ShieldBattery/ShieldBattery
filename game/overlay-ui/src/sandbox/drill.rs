@@ -179,36 +179,52 @@ fn goal_label(goal: &DrillGoalView) -> String {
     }
 }
 
-/// A goal as a sentence, for the start card.
-fn goal_sentence(goal: &DrillGoalView) -> String {
+/// A goal as its rule, for the start card: what it counts, then what it asks of it. The count
+/// stands after the label rather than in front of it, since the label is the author's own text,
+/// in the one form whatever the count.
+fn goal_rule(goal: &DrillGoalView) -> String {
     let units = || {
         goal.label
             .clone()
-            .unwrap_or_else(|| tr!("sandbox.drillUnits", "units"))
+            .unwrap_or_else(|| tr!("sandbox.drillUnits", "Units"))
     };
     match goal.kind {
         GoalKind::Kill => tr!(
             "sandbox.drillGoalKill",
-            "Kill {{count}} {{units}}",
+            "{{units}} to kill: {{count}}",
             count = goal.target,
             units = units()
         ),
         GoalKind::Lost if goal.target == 0 => tr!(
             "sandbox.drillGoalLoseNone",
-            "Lose no {{units}}",
+            "{{units}} lost: none",
             units = units()
         ),
         GoalKind::Lost => tr!(
             "sandbox.drillGoalLose",
-            "Lose at most {{count}} {{units}}",
+            "{{units}} lost: at most {{count}}",
             count = goal.target,
             units = units()
         ),
         GoalKind::Time => tr!(
             "sandbox.drillGoalTime",
-            "Within {{time}}",
+            "Time limit: {{time}}",
             time = clock(goal.target as f32)
         ),
+    }
+}
+
+/// What a goal counted, for a row of the result beside its counter.
+fn goal_counted(goal: &DrillGoalView) -> String {
+    let units = || {
+        goal.label
+            .clone()
+            .unwrap_or_else(|| tr!("sandbox.drillUnits", "Units"))
+    };
+    match goal.kind {
+        GoalKind::Kill => tr!("sandbox.drillKilled", "{{units}} killed", units = units()),
+        GoalKind::Lost => tr!("sandbox.drillLostLabel", "{{units}} lost", units = units()),
+        GoalKind::Time => tr!("sandbox.drillTime", "Time"),
     }
 }
 
@@ -251,7 +267,7 @@ pub(super) fn frame(ctx: &Context, drill: &DrillView, layout: &BarLayout) -> Dri
     match drill.phase {
         DrillPhase::Card => {
             out.hit_rects
-                .push(start_card(ctx, drill, hud, &mut out.commands));
+                .push(start_card(ctx, drill, screen, &mut out.commands));
         }
         DrillPhase::Waiting => waiting_tag(ctx, hud),
         DrillPhase::Running => step_up_notice(ctx, drill, hud),
@@ -503,21 +519,16 @@ fn restart_button(ui: &mut Ui, compact: bool) -> Response {
     response
 }
 
-/// How wide the start card is: narrow enough to leave most of the screen's middle, where a drill's
-/// units usually stand, in view.
-const CARD_WIDTH: f32 = 420.0;
-
-/// The start card, at the top of the screen's middle under the HUD, the world held still behind
-/// it. Returns where it is.
+/// The start card, where the result of a rep stands later (the inspector's place in the builder,
+/// on the right under the resource readout), the world held still behind it. Returns where it is.
 fn start_card(
     ctx: &Context,
     drill: &DrillView,
-    hud: Rect,
+    screen: Rect,
     asked: &mut Vec<SandboxCommand>,
 ) -> Rect {
-    let screen = ctx.viewport_rect();
-    let width = CARD_WIDTH;
-    let origin = pos2(screen.center().x - width * 0.5, hud.bottom() + 12.0);
+    let (origin, _) = inspector::place(screen);
+    let width = inspector::WIDTH;
     Area::new(Id::new("sb_drill_card"))
         .order(Order::Middle)
         .constrain(false)
@@ -528,9 +539,9 @@ fn start_card(
                 .fill(theme::alpha(BLUE10, 0.94))
                 .corner_radius(corner_radius)
                 .shadow(PANEL_SHADOW)
-                .inner_margin(Margin::same(18))
+                .inner_margin(Margin::same(16))
                 .show(ui, |ui| {
-                    let content = width - 36.0;
+                    let content = width - 32.0;
                     ui.set_width(content);
                     ui.spacing_mut().item_spacing = vec2(0.0, 6.0);
                     ui.label(text::panel_title().job(&tr!("sandbox.drillOverline", "Drill")));
@@ -547,7 +558,7 @@ fn start_card(
                     for goal in &drill.goals {
                         ui.label(
                             text::body(15.0, BodyWeight::Medium)
-                                .job_wrapped(&goal_sentence(goal), content),
+                                .job_wrapped(&goal_rule(goal), content),
                         );
                     }
                     ui.add_space(4.0);
@@ -1043,7 +1054,7 @@ fn status_chip(ui: &mut Ui, label: &str, color: Color32) {
 fn result_goal_row(ui: &mut Ui, goal: &DrillGoalView, content: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(content, 26.0), Sense::hover());
     let label_spec = text::body(14.0, BodyWeight::Medium);
-    let label = label_spec.galley(ui, &goal_sentence(goal));
+    let label = label_spec.galley(ui, &goal_counted(goal));
     let (value, of) = goal_counter(goal);
     let value_spec = text::numeral_strong(18.0).with_color(goal_color(goal.state));
     let value = value_spec.galley(ui, &format!("{value}{of}"));

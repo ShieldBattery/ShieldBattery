@@ -482,28 +482,20 @@ fn a_played_drill_draws_none_of_the_builders_controls() {
 }
 
 #[test]
-fn the_start_card_stands_under_the_hud_above_the_console() {
-    for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
-        let (out, hud, card) = drill_rects(DrillPhase::Card, size);
-        let (hud, card) = (hud.unwrap(), card.unwrap());
-        assert!(card.top() > hud.bottom());
-        assert!(card.bottom() < size.y * CONSOLE_TOP, "{size:?}: {card:?}");
-        assert!((card.center().x - size.x * 0.5).abs() < 1.0);
-        assert!(out.hit_rects.contains(&card));
-    }
-}
-
-#[test]
-fn the_result_stands_where_the_inspector_does_above_the_command_card() {
-    for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
-        let (_, _, panel) = drill_rects(DrillPhase::Ended, size);
-        let panel = panel.unwrap();
-        let screen = Rect::from_min_size(pos2(0.0, 0.0), size);
-        let (origin, _) = inspector::place(screen);
-        assert_eq!(panel.min, origin);
-        // The command card's top on both screens.
-        let card_top = size.y * 733.0 / 1080.0;
-        assert!(panel.bottom() < card_top, "{size:?}: {panel:?}");
+fn the_start_card_and_the_result_stand_where_the_inspector_does_above_the_command_card() {
+    for phase in [DrillPhase::Card, DrillPhase::Ended] {
+        for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
+            let (out, _, panel) = drill_rects(phase, size);
+            let panel = panel.unwrap();
+            let screen = Rect::from_min_size(pos2(0.0, 0.0), size);
+            let (origin, _) = inspector::place(screen);
+            assert_eq!(panel.min, origin, "{phase:?}");
+            assert_eq!(panel.width(), inspector::WIDTH, "{phase:?}");
+            // The command card's top on both screens.
+            let card_top = size.y * 733.0 / 1080.0;
+            assert!(panel.bottom() < card_top, "{phase:?} {size:?}: {panel:?}");
+            assert!(out.hit_rects.contains(&panel));
+        }
     }
 }
 
