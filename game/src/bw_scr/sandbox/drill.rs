@@ -437,7 +437,8 @@ fn is_alive(unit: Unit) -> bool {
 }
 
 /// The units each goal counts, alive now: those a kill or loss goal counts, and for a time goal
-/// none.
+/// none. A unit loaded in a transport or a Bunker counts as one on the map, so one that dies with
+/// its transport counts as killed or lost.
 unsafe fn alive_counts(bw: &BwScr, play: &Play) -> Vec<u32> {
     unsafe {
         let counted: Vec<Option<Counted>> = play
@@ -447,7 +448,7 @@ unsafe fn alive_counts(bw: &BwScr, play: &Play) -> Vec<u32> {
             .map(|goal| counted_by(goal, play.person))
             .collect();
         let mut counts = vec![0; counted.len()];
-        for unit in bw.active_units() {
+        for unit in super::units_with_loaded(bw) {
             if !is_alive(unit) {
                 continue;
             }

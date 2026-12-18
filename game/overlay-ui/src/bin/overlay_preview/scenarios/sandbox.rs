@@ -359,6 +359,8 @@ fn draft_view(screen: Rect, points_per_pixel: f32) -> DrillDraftView {
         owner,
         label: label.map(String::from),
         amount,
+        // Three of the zerglings to kill were erased since the goal was set.
+        available: (kind == GoalKind::Kill).then(|| amount.saturating_sub(3)),
     };
     let step = |caption: &str, wait, mark| DraftStepView {
         caption: caption.into(),

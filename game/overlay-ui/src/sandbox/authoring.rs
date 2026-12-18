@@ -80,6 +80,9 @@ pub struct DraftGoalView {
     pub label: Option<String>,
     /// The units to kill or that may be lost, or a time limit's seconds.
     pub amount: u32,
+    /// For a Kill goal, how many units it counts are on the map now, those loaded in a transport
+    /// included.
+    pub available: Option<u32>,
 }
 
 impl DraftGoalView {
@@ -796,6 +799,22 @@ fn goal_row(
             edit(DrillEdit::RemoveGoal(index));
         }
     });
+    if let Some(available) = goal.available.filter(|&x| x < goal.amount) {
+        let width = ui.available_width();
+        ui.label(
+            text::body(12.5, BodyWeight::Regular)
+                .with_color(theme::TEXT_WARNING)
+                .job_wrapped(
+                    &tr_plural!(
+                        "sandbox.drillGoalShort",
+                        u64::from(available),
+                        one = "Only {{count}} on the map now: no rep can pass",
+                        other = "Only {{count}} on the map now: no rep can pass"
+                    ),
+                    width,
+                ),
+        );
+    }
 }
 
 /// A square chip holding a glyph, `size` across.
@@ -1012,6 +1031,7 @@ fn goal_form(
         owner: None,
         label: form.unit_type.and_then(|x| unit_label(view, x)),
         amount: form.amount,
+        available: None,
     };
     let rule = preview.rule();
     let label = match form.kind {
@@ -1477,15 +1497,23 @@ fn step_editor(
                 ),
             );
         }
-        DraftMark::Attack { targets } => {
+        DraftMark::Attack { .. } | DraftMark::None => {
+            let targets = match &step.mark {
+                DraftMark::Attack { targets } => Some(targets.len()),
+                _ => None,
+            };
             row(ui, CHIP_ROW, |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
-                let (text, color) = match targets.len() {
-                    0 => (
+                let (text, color) = match targets {
+                    None => (
+                        tr!("sandbox.drillStepNoMark", "Marks nothing"),
+                        theme::TEXT_SECONDARY,
+                    ),
+                    Some(0) => (
                         tr!("sandbox.drillStepNoTargets", "No targets left"),
                         theme::TEXT_NEGATIVE,
                     ),
-                    count => (
+                    Some(count) => (
                         tr_plural!(
                             "sandbox.drillStepTargets",
                             count as u64,
@@ -1505,10 +1533,14 @@ fn step_editor(
                     spec.color,
                 );
                 let picking = authoring.arm == Some(Arm::PickTargets { step: Some(index) });
+                let label = match targets {
+                    None => tr!("sandbox.drillStepAttackThese", "Attack these"),
+                    Some(_) => tr!("sandbox.drillStepRepick", "Re-pick"),
+                };
                 let repick = choice_chip(
                     ui,
                     Id::new(("sb_drill_repick", index)),
-                    &tr!("sandbox.drillStepRepick", "Re-pick"),
+                    &label,
                     None,
                     picking,
                     ui.available_width(),
@@ -1516,7 +1548,7 @@ fn step_editor(
                 hint(
                     ui,
                     &repick,
-                    &tr!("sandbox.drillStepRepick", "Re-pick"),
+                    &label,
                     Some(&tr!(
                         "sandbox.drillStepRepickNote",
                         "Marks the other player's units selected, or those you click or box next."
@@ -1538,7 +1570,7 @@ fn step_editor(
                     }
                 }
             });
-            if targets.is_empty() {
+            if targets == Some(0) {
                 note(
                     ui,
                     &tr!(
@@ -1549,7 +1581,6 @@ fn step_editor(
                 );
             }
         }
-        DraftMark::None => {}
     }
     row(ui, theme::HIT_PANEL, |ui| {
         ui.spacing_mut().item_spacing.x = 6.0;

@@ -628,6 +628,28 @@ pub(in crate::bw_scr) fn is_dying_or_erased(unit: Unit) -> bool {
     unit.order() == bw_dat::order::DIE
 }
 
+/// The units on the map, followed by those loaded in a transport or a Bunker on it: a loaded unit
+/// isn't among the game's active units, but is still there to be killed, dying with its transport
+/// if that dies first.
+pub(in crate::bw_scr) unsafe fn units_with_loaded(bw: &BwScr) -> Vec<Unit> {
+    unsafe {
+        let mut units: Vec<Unit> = bw.active_units().collect();
+        if let Some(array) = bw.unit_array() {
+            let loaded: Vec<Unit> = units
+                .iter()
+                .filter(|x| x.has_loaded_units())
+                .flat_map(|x| x.loaded_units(&array))
+                .collect();
+            for unit in loaded {
+                if !units.contains(&unit) {
+                    units.push(unit);
+                }
+            }
+        }
+        units
+    }
+}
+
 /// Makes a unit just created drawn for the players who can see where it stands. The game works its
 /// sprite's vision mask out at its next step, which an edited game, held still, doesn't take; until
 /// then a building another player owns would be drawn for nobody.

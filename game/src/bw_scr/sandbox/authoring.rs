@@ -619,13 +619,13 @@ fn edit(drill: &mut LiveDrill, change: Change, targets: Vec<Target>) {
             }
         }
         Change::SetTargets { step, .. } => {
-            if let Some(Step {
-                mark: Mark::Attack { targets: marked },
-                ..
-            }) = drill.steps.get_mut(step)
+            // A caption-only step given targets becomes an attack step; a move step keeps its
+            // circle.
+            if let Some(step) = drill.steps.get_mut(step)
                 && !targets.is_empty()
+                && !matches!(step.mark, Mark::MoveTo { .. })
             {
-                *marked = targets;
+                step.mark = Mark::Attack { targets };
             }
         }
         Change::MoveStep { step, up } => {
@@ -699,8 +699,9 @@ pub(super) unsafe fn drop_gone_targets(bw: &BwScr) {
         return;
     }
     unsafe {
-        let alive: Vec<Unit> = bw
-            .active_units()
+        // A unit loaded in a transport is kept: it is marked again once it is unloaded.
+        let alive: Vec<Unit> = super::units_with_loaded(bw)
+            .into_iter()
             .filter(|&unit| !is_dying_or_erased(unit))
             .collect();
         for (index, step) in drill.steps.iter_mut().enumerate() {
@@ -725,6 +726,8 @@ pub struct GoalDraft {
     pub owner: Option<u8>,
     pub label: Option<String>,
     pub amount: u32,
+    /// For a Kill goal, how many units it counts are on the map now.
+    pub available: Option<u32>,
 }
 
 /// What a step marks, in map pixels: the units to attack where they stand now, each with how far
@@ -772,6 +775,13 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<DraftPanel> {
             true => bw.active_units().collect(),
             false => Vec::new(),
         };
+        let on_map: Vec<Unit> = match drill.goals.iter().any(|x| matches!(x, Goal::Kill { .. })) {
+            true => super::units_with_loaded(bw)
+                .into_iter()
+                .filter(|&x| !is_dying_or_erased(x))
+                .collect(),
+            false => Vec::new(),
+        };
         Some(DraftPanel {
             aim: drill.aim.clone(),
             goals: drill
@@ -781,25 +791,38 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<DraftPanel> {
                     Goal::Kill {
                         count,
                         player,
+                        unit_type,
                         label,
-                        ..
                     } => GoalDraft {
                         kind: super::GoalKind::Kill,
                         owner: *player,
                         label: label.clone(),
                         amount: *count,
+                        available: player.map(|player| {
+                            on_map
+                                .iter()
+                                .filter(|unit| {
+                                    unit.player() == player
+                                        && unit_type.is_none_or(|x| unit.id().0 == x)
+                                        && !unit.id().is_subunit()
+                                        && !unit.is_hallucination()
+                                })
+                                .count() as u32
+                        }),
                     },
                     Goal::LoseAtMost { count, label, .. } => GoalDraft {
                         kind: super::GoalKind::Lost,
                         owner: None,
                         label: label.clone(),
                         amount: *count,
+                        available: None,
                     },
                     Goal::Within { seconds, label } => GoalDraft {
                         kind: super::GoalKind::Time,
                         owner: None,
                         label: label.clone(),
                         amount: *seconds,
+                        available: None,
                     },
                 })
                 .collect(),
@@ -844,7 +867,7 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<DraftPanel> {
 pub(super) unsafe fn roster(bw: &BwScr, players: &[u8]) -> Vec<(u8, u16, u32)> {
     let mut counts: Vec<(u8, u16, u32)> = Vec::new();
     unsafe {
-        for unit in bw.active_units() {
+        for unit in super::units_with_loaded(bw) {
             let player = unit.player();
             if !players.contains(&player)
                 || is_dying_or_erased(unit)
@@ -941,6 +964,45 @@ mod test {
         assert_eq!(live.to_scenario(Some, |_| Some(0)), None);
         assert!(!live.is_blank());
         assert!(LiveDrill::empty().is_blank());
+    }
+
+    #[test]
+    fn a_caption_step_given_targets_becomes_an_attack_and_a_move_keeps_its_circle() {
+        let mut live = LiveDrill::empty();
+        live.steps.push(Step {
+            caption: Some("Focus".into()),
+            mark: Mark::None,
+            wait: true,
+        });
+        let circle = Mark::MoveTo {
+            x: 10,
+            y: 20,
+            radius: 48,
+        };
+        live.steps.push(Step {
+            caption: None,
+            mark: circle.clone(),
+            wait: false,
+        });
+        for step in 0..2 {
+            edit(
+                &mut live,
+                Change::SetTargets {
+                    step,
+                    pick: Pick::Selection,
+                },
+                vec![target(7)],
+            );
+        }
+        assert_eq!(
+            live.steps[0].mark,
+            Mark::Attack {
+                targets: vec![target(7)]
+            }
+        );
+        assert_eq!(live.steps[0].caption.as_deref(), Some("Focus"));
+        assert!(live.steps[0].wait);
+        assert_eq!(live.steps[1].mark, circle);
     }
 
     #[test]

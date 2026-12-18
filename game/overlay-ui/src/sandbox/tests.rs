@@ -524,6 +524,7 @@ fn draft() -> DrillDraftView {
         owner,
         label: label.map(String::from),
         amount,
+        available: None,
     };
     let step = |caption: &str, wait, mark| DraftStepView {
         caption: caption.into(),

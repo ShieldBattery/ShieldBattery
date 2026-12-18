@@ -139,6 +139,7 @@ fn draft_view(bw: &BwVars, draft: &sandbox::DraftPanel, screen: Rect) -> DrillDr
                 owner: goal.owner,
                 label: goal.label.clone(),
                 amount: goal.amount,
+                available: goal.available,
             })
             .collect(),
         steps: draft
