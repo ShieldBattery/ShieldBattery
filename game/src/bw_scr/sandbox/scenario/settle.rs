@@ -875,8 +875,8 @@ struct Waits {
 impl Waits {
     /// Whether `task` waits on another unit's before its next command: a transport goes back to
     /// where it was once every passenger is in, and an addon is built once every building that
-    /// flies has lifted off, as each is made landed where it flies and may stand where the addon
-    /// goes.
+    /// flies has lifted off, as each is made landed near where it flies and may stand where the
+    /// addon goes.
     fn holds(&self, task: &Task) -> bool {
         match task.goal {
             Goal::Return { .. } => self.loads.contains(&task.unit),
@@ -970,6 +970,10 @@ unsafe fn step_task(
                 2 => {
                     let position = unit.position();
                     let here = (position.x - x).abs() <= 1 && (position.y - y).abs() <= 1;
+                    // A building made away from where it flies is on its way while it moves.
+                    if !is_idle(unit) {
+                        task.progressed_at = steps;
+                    }
                     (here && is_idle(unit)).then_some(Outcome::Reached)
                 }
                 _ => None,

@@ -6,8 +6,8 @@
 //!
 //! A unit saved in a state (see [`crate::sandbox_scenario::UnitState`]) is made plain, and brought
 //! to its state by the settle (see [`super::settle`]), which gives every unit its order once it is
-//! done. A lifted building is made landed where it flies, on the tile grid, and lifts off from
-//! there; an attached addon isn't made, its building builds it, and it starts its research once
+//! done. A lifted building is made last, landed on the free ground nearest where it flies, and
+//! lifts off and flies there; an attached addon isn't made, its building builds it, and it starts its research once
 //! complete; a loaded unit is made beside its transport. A Hatchery, Lair or Hive spawns its Larvae in the settle. A unit's kills, who
 //! parasited or blinded it and a building's rally point are set as it is made, as fields of the
 //! unit's that the game reads as they are.
@@ -68,14 +68,17 @@ pub unsafe fn rebuild(
         let mut made: HashMap<u32, Unit> = HashMap::new();
         let mut not_made = Vec::new();
         // An addon attached to a building made is built by it, and a Terran building under
-        // construction by its SCV, so the units that build are made first.
+        // construction by its SCV, so the units that build are made first. A lifted building is
+        // made last, on ground the others leave free.
         let (first, then): (Vec<&ScenarioUnit>, Vec<&ScenarioUnit>) = scenario
             .units
             .iter()
             .partition(|x| x.state.attached_to.is_none() && x.state.builder.is_none());
+        let (lifted, first): (Vec<&ScenarioUnit>, Vec<&ScenarioUnit>) =
+            first.into_iter().partition(|x| x.state.lifted);
         let mut built_by_building = Vec::new();
         let mut built_by_scv = Vec::new();
-        for unit in first.into_iter().chain(then) {
+        for unit in first.into_iter().chain(then).chain(lifted) {
             let Some(player) = player_of(unit.owner) else {
                 not_made.push(unit.index);
                 continue;
@@ -92,7 +95,7 @@ pub unsafe fn rebuild(
             }
             let unit_type = made_as(unit);
             let (x, y) = match unit.state.lifted {
-                true => on_tile_grid(unit_type, (unit.x, unit.y)),
+                true => landing_place(bw, unit_type, (unit.x, unit.y)),
                 false => (unit.x, unit.y),
             };
             let Some(created) = creation.create(bw, unit_type, x, y, player) else {
@@ -518,6 +521,65 @@ pub(super) fn is_hatchery(id: UnitId) -> bool {
 pub(super) fn is_mineral_field(id: UnitId) -> bool {
     use bw_dat::unit::{MINERAL_FIELD_1, MINERAL_FIELD_2, MINERAL_FIELD_3};
     id == MINERAL_FIELD_1 || id == MINERAL_FIELD_2 || id == MINERAL_FIELD_3
+}
+
+/// The tile flags of ground a building can't land on: another building's, unbuildable, and creep.
+const NO_LANDING_TILE: u32 = 0x0800_0000 | 0x0080_0000 | 0x0040_0000;
+/// How far, in tiles, from where a lifted building flies the ground it is made on is looked for.
+const LANDING_SEARCH_TILES: i32 = 12;
+
+/// Where a lifted building of `unit_type` flying at `position` is made, landed, to lift off and
+/// fly there: the place on the tile grid nearest it whose tiles are on the map and can be landed
+/// on, and that no unit on the ground stands on, as the game lets a building land only there. Made
+/// anywhere else, it would stand on another building or on units. Where it flies if no such place
+/// is near.
+unsafe fn landing_place(bw: &BwScr, unit_type: UnitId, position: (i32, i32)) -> (i32, i32) {
+    unsafe {
+        let (x, y) = on_tile_grid(unit_type, position);
+        let game = bw_dat::Game::from_ptr(bw.game());
+        let Some(flags) = bw.map_tile_flags_slice(game) else {
+            return (x, y);
+        };
+        let map_width = i32::from(game.map_width_tiles());
+        let map_height = i32::from(game.map_height_tiles());
+        let placement = unit_type.placement();
+        let (width, height) = (i32::from(placement.width), i32::from(placement.height));
+        let ground_units: Vec<bw::Rect> = bw
+            .active_units()
+            .filter(|x| !x.is_air() && !(x.id().is_building() && !x.is_landed_building()))
+            .map(|x| x.collision_rect())
+            .collect();
+        let free = |(x, y): (i32, i32)| {
+            let (left, top) = (x - width / 2, y - height / 2);
+            let (right, bottom) = (left + width, top + height);
+            if left < 0 || top < 0 || right > map_width * 32 || bottom > map_height * 32 {
+                return false;
+            }
+            let tiles_free = (top / 32..bottom / 32).all(|tile_y| {
+                (left / 32..right / 32).all(|tile_x| {
+                    flags[(tile_y * map_width + tile_x) as usize] & NO_LANDING_TILE == 0
+                })
+            });
+            tiles_free
+                && !ground_units.iter().any(|rect| {
+                    i32::from(rect.left) < right
+                        && i32::from(rect.right) > left
+                        && i32::from(rect.top) < bottom
+                        && i32::from(rect.bottom) > top
+                })
+        };
+        let reach = -LANDING_SEARCH_TILES..=LANDING_SEARCH_TILES;
+        let mut offsets: Vec<(i32, i32)> = reach
+            .clone()
+            .flat_map(|dy| reach.clone().map(move |dx| (dx, dy)))
+            .collect();
+        offsets.sort_by_key(|&(dx, dy)| (dx * dx + dy * dy, dy, dx));
+        offsets
+            .into_iter()
+            .map(|(dx, dy)| (x + dx * 32, y + dy * 32))
+            .find(|&place| free(place))
+            .unwrap_or((x, y))
+    }
 }
 
 /// Where a building of `unit_type` standing at `position` lands: its box's top-left corner on a
