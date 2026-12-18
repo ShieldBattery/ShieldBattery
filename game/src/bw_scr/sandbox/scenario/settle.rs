@@ -679,6 +679,7 @@ unsafe fn advance(bw: &BwScr, settle: &mut Settle) {
             true => super::capture::larvae_by_hatchery(bw),
             false => HashMap::new(),
         };
+        hold_no_tech_requirements(bw, settle);
         hold_larva_timers(settle, &larvae);
         set_timers_again(settle);
         hold_creep_spread(bw);
@@ -701,6 +702,28 @@ unsafe fn advance(bw: &BwScr, settle: &mut Settle) {
         settle.timers.extend(done.timers);
         for (index, addon) in done.built {
             settle.made.insert(index, addon);
+        }
+    }
+}
+
+/// Turns the cheat that lifts tech requirements on again if the settle turned it on and a step has
+/// cleared it since: the game can clear the cheat flags as it runs a step.
+unsafe fn hold_no_tech_requirements(bw: &BwScr, settle: &Settle) {
+    if !settle.lifted_requirements {
+        return;
+    }
+    let Some(flags) = bw.sandbox.cheat_flags else {
+        return;
+    };
+    unsafe {
+        let value = flags.resolve();
+        if value & NO_TECH_REQUIREMENTS == 0 {
+            debug!(
+                "Sandbox scenario: the cheat flags were cleared ({value:#010x}) by step {}; no \
+                 tech requirements turned on again",
+                settle.steps,
+            );
+            flags.write(value | NO_TECH_REQUIREMENTS);
         }
     }
 }
