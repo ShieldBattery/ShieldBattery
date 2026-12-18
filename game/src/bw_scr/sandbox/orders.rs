@@ -1,4 +1,5 @@
-//! Ordering a unit of any player, and reading the order a unit is carrying out.
+//! Ordering a unit of any player, running a player's commands as theirs, and reading the order a
+//! unit is carrying out.
 //!
 //! An order is given by running the command a player's client would send for it through the
 //! game's command processor, as the unit's owner: a selection of just that unit, then the order.
@@ -52,15 +53,8 @@ pub enum UnitOrder {
     Patrol { x: i16, y: i16 },
     /// Stay put, attacking only enemies in range.
     HoldPosition,
-    /// Stop what it is doing. Only the debug builds' order probe gives it.
-    #[cfg(debug_assertions)]
-    Stop,
     /// A worker: gather from one mineral field or gas building.
     Gather(Unit),
-    /// A worker: take what it carries to the nearest town hall. Only the debug builds' order probe
-    /// gives it.
-    #[cfg(debug_assertions)]
-    ReturnCargo,
 }
 
 /// Why an order wasn't given.
@@ -119,10 +113,6 @@ pub(super) unsafe fn order_unit(
                 targeted_order(order::HARVEST, (position.x, position.y), tag(target))
             }
             UnitOrder::HoldPosition => vec![HOLD_POSITION, NOT_QUEUED],
-            #[cfg(debug_assertions)]
-            UnitOrder::Stop => vec![STOP, NOT_QUEUED],
-            #[cfg(debug_assertions)]
-            UnitOrder::ReturnCargo => vec![RETURN_CARGO, NOT_QUEUED],
         };
         let lengths = bw.game_command_lengths();
         let id = order_command[0];
@@ -143,6 +133,63 @@ pub(super) unsafe fn order_unit(
         for (i, slot) in selection.iter_mut().enumerate() {
             *slot = *row.add(i);
         }
+        process_as(bw, player, &commands);
+        for (i, &slot) in selection.iter().enumerate() {
+            *row.add(i) = slot;
+        }
+        Ok(())
+    }
+}
+
+/// Runs `commands`, as the local player's input sent them, as `player`'s: the way their own client
+/// would have, for the units they own. Unlike an order given with [`order_unit`], a selection among
+/// them stays the player's selection in the simulation, which the orders after it act on.
+///
+/// Must run between logic steps, where the sandbox's queued actions run.
+pub(super) unsafe fn run_commands(
+    bw: &BwScr,
+    player: u8,
+    commands: &[u8],
+) -> Result<(), OrderRefused> {
+    unsafe {
+        if player >= 8 {
+            return Err(OrderRefused::NotAPlayersUnit);
+        }
+        let id = *commands.first().ok_or(OrderRefused::NoGame)?;
+        let length = crate::bw::commands::command_length(commands, bw.game_command_lengths());
+        if length != Some(commands.len()) {
+            return Err(OrderRefused::UnknownCommandLength {
+                id,
+                game: length.map(|x| x as u32),
+                built: commands.len(),
+            });
+        }
+        process_as(bw, player, commands);
+        Ok(())
+    }
+}
+
+/// Makes `units` `player`'s selection in the simulation, which the commands they are given next
+/// act on.
+///
+/// Must run between logic steps, where the sandbox's queued actions run.
+pub(super) unsafe fn select_as(bw: &BwScr, player: u8, units: &[Unit]) -> Result<(), OrderRefused> {
+    unsafe {
+        let Some(array) = bw.unit_array() else {
+            return Err(OrderRefused::NoGame);
+        };
+        let units = &units[..units.len().min(SELECTION_SLOTS)];
+        let mut commands = vec![command::SELECT_EXTENDED, units.len() as u8];
+        for &unit in units {
+            commands.extend_from_slice(&array.to_unique_id(unit).to_le_bytes());
+        }
+        run_commands(bw, player, &commands)
+    }
+}
+
+/// Runs `commands` through the game's command processor as `player`, with the synced RNG on.
+unsafe fn process_as(bw: &BwScr, player: u8, commands: &[u8]) {
+    unsafe {
         let rng = SyncedRngEnabled::new(&bw.enable_rng);
         bw.command_user.write(u32::from(player));
         bw.unique_command_user.write(u32::from(player));
@@ -154,10 +201,6 @@ pub(super) unsafe fn order_unit(
         bw.unique_command_user
             .write(bw.local_unique_player_id.resolve());
         drop(rng);
-        for (i, &slot) in selection.iter().enumerate() {
-            *row.add(i) = slot;
-        }
-        Ok(())
     }
 }
 
@@ -165,10 +208,6 @@ pub(super) unsafe fn order_unit(
 const SELECTION_SLOTS: usize = 12;
 
 const HOLD_POSITION: u8 = 0x2b;
-#[cfg(debug_assertions)]
-const STOP: u8 = 0x1a;
-#[cfg(debug_assertions)]
-const RETURN_CARGO: u8 = 0x1e;
 /// The last byte of an order command: the order replaces the unit's orders rather than being
 /// queued after them.
 const NOT_QUEUED: u8 = 0;

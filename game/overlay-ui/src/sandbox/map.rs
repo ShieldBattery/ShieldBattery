@@ -1,17 +1,17 @@
-//! What the sandbox draws over the map itself: where an armed placement will put its units, the box
-//! an armed removal is drawn with, the card naming the keys either takes, and the notice that the
-//! player has nothing left.
+//! What the sandbox draws over the map itself while the game is edited: where a placement will put
+//! its units, the box an erase is drawn with, and the line above the console saying what the tool
+//! in use does with the map.
 
 use egui::{
     Align2, Area, Color32, Context, Frame, Id, Margin, Order, Pos2, Rect, Sense, Shape, Stroke,
     StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
-use super::{Armed, SandboxCommand, SandboxView, SpawnForm, time_text};
+use super::{Palette, SandboxCommand, SandboxView, Tool, spawn_positions};
+use crate::colors::BLUE80;
 use crate::kit::text::{self, BodyWeight};
-use crate::kit::widgets::{self, ButtonPlate};
 use crate::kit::{theme, tiers};
-use crate::tr;
+use crate::{tr, tr_plural};
 
 /// What the layer over the map did this frame.
 #[derive(Default)]
@@ -19,37 +19,35 @@ pub(super) struct ArmedOutcome {
     pub(super) commands: Vec<SandboxCommand>,
     /// The part of the screen the layer takes presses on.
     pub(super) hit_rect: Option<Rect>,
-    /// Whether the player let go of what was armed.
+    /// Whether the player let go of the unit being placed.
     pub(super) disarm: bool,
 }
 
-/// How far a placement's circle reaches from its middle on a 1080-point-tall screen.
-const GHOST_RADIUS: f32 = 70.0;
-
-/// The size a placement's unit icon is drawn at over the map.
-const GHOST_ICON: Vec2 = vec2(45.0, 42.5);
-
-/// How far above the console the card naming the keys stands.
-const KEYS_GAP: f32 = 14.0;
+/// How far above the console the tool's line stands.
+const HINT_GAP: f32 = 12.0;
 
 /// A press that moves less than this far is a click rather than a box.
 const BOX_MIN: f32 = 4.0;
 
-/// The box a click with an armed removal stands for, around the point clicked.
+/// The box a click with Erase stands for, around the point clicked.
 const CLICK_BOX: f32 = 16.0;
+
+/// The size a placement's unit icon is drawn at over the map.
+const GHOST_ICON: Vec2 = vec2(30.0, 28.0);
 
 /// Where the console's top is, as the host has said or as it usually is.
 fn console_top(ctx: &Context, screen: Rect) -> f32 {
     tiers::console_top(ctx).unwrap_or(screen.bottom() - screen.height() * 0.26)
 }
 
-/// Takes presses on the map above the console while a placement or removal is armed, and draws what
-/// it will do.
+/// Takes presses on the map above the console while units are being placed or erased, and draws
+/// what a press will do. A placement stays picked after a click, so one unit can be placed again
+/// and again; a right click or `Esc` lets go of it.
 pub(super) fn armed_layer(
     ctx: &Context,
-    armed: Armed,
+    tool: Tool,
     view: &SandboxView,
-    form: &SpawnForm,
+    palette: &Palette,
     drag_origin: &mut Option<Pos2>,
 ) -> ArmedOutcome {
     let screen = ctx.viewport_rect();
@@ -64,33 +62,33 @@ pub(super) fn armed_layer(
         .fixed_pos(field.min)
         .show(ctx, |ui| {
             let response = ui.allocate_rect(field, Sense::click_and_drag());
-            if response.secondary_clicked() {
-                outcome.disarm = true;
-                return;
-            }
-            match armed {
-                Armed::Place => {
-                    let Some(unit_id) = form.unit else {
-                        outcome.disarm = true;
+            match tool {
+                Tool::Units => {
+                    let Some(unit_id) = palette.unit else {
                         return;
                     };
+                    if response.secondary_clicked() {
+                        outcome.disarm = true;
+                        return;
+                    }
                     if response.clicked()
                         && let Some(at) = response.interact_pointer_pos()
                     {
                         outcome.commands.push(SandboxCommand::Spawn {
                             unit_id,
-                            owner: form.owner(),
-                            count: form.count(),
+                            owner: palette.owner(view),
+                            count: palette.count(),
                             at,
                         });
-                        outcome.disarm = !ui.input(|input| input.modifiers.shift);
                     }
-                    if let Some(pointer) = ctx.pointer_hover_pos().filter(|at| field.contains(*at))
+                    // Not drawn while the pointer is over a panel standing on the map.
+                    if response.hovered()
+                        && let Some(pointer) = ctx.pointer_hover_pos()
                     {
-                        paint_ghost(ui, view, form, unit_id, pointer, screen);
+                        paint_ghost(ui, view, palette, unit_id, pointer);
                     }
                 }
-                Armed::Remove => {
+                Tool::Erase => {
                     // Kept from the press itself: the input forgets where a press started as soon
                     // as the button comes up, which is the frame the box is wanted.
                     if response.drag_started() {
@@ -107,7 +105,7 @@ pub(super) fn armed_layer(
                                 outcome.commands.push(SandboxCommand::RemoveIn(rect));
                             }
                         } else {
-                            paint_removal_box(ui, view, rect);
+                            paint_erase_box(ui, view, rect);
                         }
                     } else if response.clicked()
                         && let Some(at) = response.interact_pointer_pos()
@@ -120,47 +118,54 @@ pub(super) fn armed_layer(
                             )));
                     }
                 }
+                Tool::Select => {}
             }
         });
-    if !outcome.disarm {
-        keys_card(ctx, armed, screen);
-    }
     outcome
 }
 
-/// Draws where a placement at `at` puts its units: a dashed circle in the owner's color, the unit's
-/// icon in it and how many it makes.
-fn paint_ghost(
-    ui: &Ui,
-    view: &SandboxView,
-    form: &SpawnForm,
-    unit_id: u16,
-    at: Pos2,
-    screen: Rect,
-) {
-    let color = form.owner().color();
-    let radius = GHOST_RADIUS * screen.height() / crate::kit::pixels::REFERENCE_HEIGHT;
-    let painter = ui.painter();
-    painter.circle(
-        at,
-        radius,
-        theme::alpha(color, 0.14),
-        Stroke::new(4.0, Color32::from_black_alpha(115)),
+/// Draws where a placement at `at` puts its units: each one's box where the game will make it,
+/// filled in the owner's color and outlined in the blue the sandbox marks what it authors with, and
+/// a label naming what is placed.
+fn paint_ghost(ui: &Ui, view: &SandboxView, palette: &Palette, unit_id: u16, at: Pos2) {
+    let Some(unit) = view.unit(unit_id) else {
+        return;
+    };
+    let owner = palette.owner(view);
+    let color = view.player_color(owner);
+    let count = palette.count();
+    // Placed around the middle of a map far larger than any, so that no box is moved to stay on
+    // the map and the offsets are the grid's own.
+    const MIDDLE: i32 = 1 << 20;
+    let positions = spawn_positions(
+        (MIDDLE, MIDDLE),
+        u32::from(count),
+        unit.footprint,
+        unit.is_building,
+        (1 << 21, 1 << 21),
     );
-    let points: Vec<Pos2> = (0..=96)
-        .map(|step| {
-            let angle = step as f32 / 96.0 * std::f32::consts::TAU;
-            at + vec2(angle.cos(), angle.sin()) * radius
-        })
-        .collect();
-    painter.extend(Shape::dashed_line(
-        &points,
-        Stroke::new(2.0, color),
-        8.0,
-        6.0,
-    ));
-    if let Some(icon) = view.unit(unit_id).and_then(|unit| unit.icon)
+    let scale = view.points_per_pixel;
+    let size = vec2(
+        f32::from(unit.footprint.0.max(8)),
+        f32::from(unit.footprint.1.max(8)),
+    ) * scale;
+    let painter = ui.painter();
+    let mut bounds = Rect::NOTHING;
+    for (x, y) in positions {
+        let center = at + vec2((x - MIDDLE) as f32, (y - MIDDLE) as f32) * scale;
+        let rect = Rect::from_center_size(center, size);
+        bounds = bounds.union(rect);
+        painter.rect_filled(rect, theme::radius(2), theme::alpha(color, 0.28));
+        painter.add(Shape::rect_stroke(
+            rect,
+            theme::radius(2),
+            Stroke::new(1.5, BLUE80),
+            StrokeKind::Outside,
+        ));
+    }
+    if let Some(icon) = unit.icon
         && let Some(texture) = icon.texture
+        && count == 1
     {
         icon.paint(
             painter,
@@ -169,21 +174,35 @@ fn paint_ghost(
             super::COMMAND_ICON_TINT,
         );
     }
-    let count = text::numeral_strong(24.0);
-    let label = format!("×{}", form.count());
-    let origin = at + vec2(GHOST_ICON.x * 0.5 + 5.0, -30.0);
-    let shadow = count.galley(ui, &label);
-    painter.galley_with_override_text_color(
-        origin + vec2(0.0, 1.0),
-        shadow,
-        Color32::from_black_alpha(230),
+    let label = tr!(
+        "sandbox.ghostLabel",
+        "×{{count}} {{name}} · {{owner}}",
+        count = count,
+        name = unit.name,
+        owner = view.player_name(owner)
     );
-    let galley = count.galley(ui, &label);
-    painter.galley_with_override_text_color(origin, galley, color);
+    let spec = text::body(13.0, BodyWeight::Semibold);
+    let galley = spec.galley(ui, &label);
+    let pill = Rect::from_min_size(
+        pos2(
+            bounds.center().x - galley.size().x * 0.5 - 8.0,
+            bounds.bottom() + 8.0,
+        ),
+        galley.size() + vec2(16.0, 6.0),
+    );
+    let corner_radius = theme::radius(theme::RADIUS_CHIP);
+    painter.rect_filled(pill, corner_radius, theme::alpha(theme::TIER0_FILL, 0.92));
+    painter.add(Shape::rect_stroke(
+        pill,
+        corner_radius,
+        Stroke::new(theme::HAIRLINE, theme::alpha(BLUE80, 0.6)),
+        StrokeKind::Inside,
+    ));
+    painter.galley(pill.min + vec2(8.0, 3.0), galley, spec.color);
 }
 
-/// Draws the box an armed removal is being dragged out as, with how many units it holds over it.
-fn paint_removal_box(ui: &Ui, view: &SandboxView, rect: Rect) {
+/// Draws the box an erase is being dragged out as, with how many units it holds over it.
+fn paint_erase_box(ui: &Ui, view: &SandboxView, rect: Rect) {
     let painter = ui.painter();
     painter.rect_filled(rect, 0.0, theme::alpha(theme::TEXT_NEGATIVE, 0.12));
     painter.add(Shape::rect_stroke(
@@ -197,7 +216,7 @@ fn paint_removal_box(ui: &Ui, view: &SandboxView, rect: Rect) {
         .iter()
         .filter(|point| rect.contains(**point))
         .count();
-    let label = crate::tr_plural!(
+    let label = tr_plural!(
         "sandbox.removeCount",
         count as u64,
         one = "{{count}} unit",
@@ -224,10 +243,37 @@ fn paint_removal_box(ui: &Ui, view: &SandboxView, rect: Rect) {
     );
 }
 
-/// The card over the console naming the keys an armed placement or removal takes.
-fn keys_card(ctx: &Context, armed: Armed, screen: Rect) {
-    let bottom = console_top(ctx, screen) - KEYS_GAP;
-    Area::new(Id::new("sb_sandbox_keys"))
+/// The text of the line above the console for `tool`.
+pub(super) fn tool_hint_text(tool: Tool, palette: &Palette, view: &SandboxView) -> String {
+    match tool {
+        Tool::Select => tr!(
+            "sandbox.hintSelect",
+            "Select any player's units and right-click to order them · Delete erases them"
+        ),
+        Tool::Units => match palette.unit.and_then(|unit| view.unit(unit)) {
+            Some(unit) => tr!(
+                "sandbox.hintPlace",
+                "Click to place {{name}} · Right-click or Esc to stop",
+                name = unit.name
+            ),
+            None => tr!(
+                "sandbox.hintPickUnit",
+                "Pick a unit in the palette to place it"
+            ),
+        },
+        Tool::Erase => tr!(
+            "sandbox.hintErase",
+            "Click a unit or drag a box to erase · Esc for Select"
+        ),
+    }
+}
+
+/// The quiet line above the console saying what the tool in use does with the map.
+pub(super) fn tool_hint(ctx: &Context, tool: Tool, palette: &Palette, view: &SandboxView) {
+    let screen = ctx.viewport_rect();
+    let bottom = console_top(ctx, screen) - HINT_GAP;
+    let label = tool_hint_text(tool, palette, view);
+    Area::new(Id::new("sb_sandbox_tool_hint"))
         .order(Order::Middle)
         .interactable(false)
         .constrain(false)
@@ -235,159 +281,16 @@ fn keys_card(ctx: &Context, armed: Armed, screen: Rect) {
         .fixed_pos(pos2(screen.center().x, bottom))
         .show(ctx, |ui| {
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-            let corner_radius = theme::radius(theme::RADIUS_PANEL);
-            let background = ui.painter().add(Shape::Noop);
-            let inner = Frame::NONE
-                .inner_margin(Margin::symmetric(10, 8))
+            Frame::NONE
+                .fill(Color32::from_black_alpha(150))
+                .corner_radius(theme::radius(theme::RADIUS_CHIP))
+                .inner_margin(Margin::symmetric(10, 4))
                 .show(ui, |ui| {
-                    super::row(ui, 22.0, |ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        let words = |ui: &mut Ui, text: &str| {
-                            ui.label(
-                                text::body(12.5, BodyWeight::Regular)
-                                    .with_color(theme::TEXT_SECONDARY)
-                                    .job(text),
-                            );
-                        };
-                        let dot = |ui: &mut Ui| {
-                            ui.label(
-                                text::body(12.5, BodyWeight::Regular)
-                                    .with_color(theme::TEXT_DIM)
-                                    .job("·"),
-                            );
-                        };
-                        let click = tr!("sandbox.keyClick", "Click");
-                        match armed {
-                            Armed::Place => {
-                                widgets::kbd(ui, &click);
-                                words(ui, &tr!("sandbox.keysPlace", "place"));
-                                dot(ui);
-                                widgets::kbd(ui, &tr!("sandbox.keyShift", "Shift"));
-                                words(ui, "+");
-                                widgets::kbd(ui, &click);
-                                words(ui, &tr!("sandbox.keysKeepPlacing", "keep placing"));
-                            }
-                            Armed::Remove => {
-                                widgets::kbd(ui, &tr!("sandbox.keyDrag", "Drag"));
-                                words(ui, &tr!("sandbox.keysRemove", "over units to remove them"));
-                            }
-                        }
-                        dot(ui);
-                        widgets::kbd(ui, "Esc");
-                        words(ui, &tr!("sandbox.keysCancel", "cancel"));
-                    });
-                });
-            let rect = inner.response.rect;
-            ui.painter().set(
-                background,
-                Shape::Vec(vec![
-                    tiers::gradient_round_rect(
-                        rect,
-                        corner_radius,
-                        [theme::TIER1_FILL_TOP, theme::TIER1_FILL_BOTTOM],
-                    ),
-                    Shape::rect_stroke(
-                        rect,
-                        corner_radius,
-                        Stroke::new(theme::HAIRLINE, theme::TIER1_STROKE),
-                        StrokeKind::Inside,
-                    ),
-                ]),
-            );
-        });
-}
-
-/// How wide the notice that the player has nothing left is.
-const NOTICE_WIDTH: f32 = 420.0;
-
-/// Where the notice's middle is on a 1080-point-tall screen: above the middle, clear of where the
-/// player's base usually is on screen.
-const NOTICE_CENTER_Y: f32 = 380.0;
-
-/// The notice that the local player has nothing left on the map, which ends nothing: it offers the
-/// ways back. Returns where it is.
-pub(super) fn nothing_left(
-    ctx: &Context,
-    view: &SandboxView,
-    asked: &mut Vec<SandboxCommand>,
-) -> Option<Rect> {
-    let screen = ctx.viewport_rect();
-    let center = pos2(
-        screen.center().x,
-        screen.top() + NOTICE_CENTER_Y * screen.height() / crate::kit::pixels::REFERENCE_HEIGHT,
-    );
-    let response = Area::new(Id::new("sb_sandbox_nothing_left"))
-        .order(Order::Middle)
-        .constrain(false)
-        .pivot(Align2::CENTER_CENTER)
-        .fixed_pos(center)
-        .show(ctx, |ui| {
-            let corner_radius = theme::radius(theme::RADIUS_PANEL);
-            let background = ui.painter().add(Shape::Noop);
-            let inner = Frame::NONE
-                .inner_margin(Margin {
-                    left: 20,
-                    right: 20,
-                    top: 18,
-                    bottom: 20,
-                })
-                .show(ui, |ui| {
-                    ui.set_width(NOTICE_WIDTH - 40.0);
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    tiers::glowing_text(
-                        ui,
-                        &text::headline(22.0),
-                        &tr!("sandbox.nothingLeftTitle", "Nothing left"),
-                        theme::alpha(theme::ACCENT, 0.35),
-                    );
-                    ui.add_space(8.0);
                     ui.label(
-                        text::body(14.0, BodyWeight::Regular)
+                        text::body(12.5, BodyWeight::Regular)
                             .with_color(theme::TEXT_SECONDARY)
-                            .job_wrapped(
-                                &tr!(
-                                    "sandbox.nothingLeftBody",
-                                    "All your units and buildings are gone.\nThe game keeps \
-                                     running."
-                                ),
-                                NOTICE_WIDTH - 40.0,
-                            ),
+                            .job(&label),
                     );
-                    if view.state_unavailable.is_none() {
-                        ui.add_space(18.0);
-                        notice_buttons(ui, view, asked);
-                    }
                 });
-            let rect = inner.response.rect;
-            ui.painter()
-                .set(background, tiers::tier1_chrome(rect, corner_radius));
-            rect
         });
-    Some(response.inner)
-}
-
-/// The notice's ways back: to the saved state where there is one, and to the start.
-fn notice_buttons(ui: &mut Ui, view: &SandboxView, asked: &mut Vec<SandboxCommand>) {
-    let spec = text::button_label(13.0).with_letter_spacing(1.8);
-    let gap = 12.0;
-    let buttons = 1 + usize::from(view.saved_seconds.is_some());
-    let width = (ui.available_width() - gap * (buttons - 1) as f32) / buttons as f32;
-    let size = vec2(width, 42.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        if let Some(seconds) = view.saved_seconds {
-            let label = tr!(
-                "sandbox.loadTime",
-                "Load {{time}}",
-                time = time_text(seconds)
-            );
-            if widgets::plate_button(ui, &spec, &label, size, ButtonPlate::standard()).clicked() {
-                asked.push(SandboxCommand::Load);
-            }
-        }
-        let label = tr!("sandbox.resetToStart", "Reset to start");
-        if widgets::plate_button(ui, &spec, &label, size, ButtonPlate::primary()).clicked() {
-            asked.push(SandboxCommand::Reset);
-        }
-    });
 }

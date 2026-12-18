@@ -1,4 +1,4 @@
-use egui::{Context, Id, RawInput, Rect, pos2, vec2};
+use egui::{Color32, Context, Id, RawInput, Rect, pos2, vec2};
 
 use super::*;
 
@@ -13,42 +13,50 @@ fn frame(ctx: &Context, ui: &mut SandboxUi, view: &SandboxView, size: Vec2) -> S
         screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), size)),
         ..Default::default()
     });
-    let out = ui.frame(ctx, view, 17, false);
+    let out = ui.frame(ctx, view, None);
     let mut pass = ctx.end_pass();
     let _ = ctx.tessellate(pass.shapes, ctx.pixels_per_point());
     pass.textures_delta.clear();
     out
 }
 
-/// The busiest the bar gets: paused, placing a unit with a long name, every cheat on.
+fn player(id: u8, name: &str, you: bool) -> PlayerView {
+    PlayerView {
+        id,
+        name: name.into(),
+        color: Color32::RED,
+        race: Some(SpawnRace::Zerg),
+        you,
+        ai_off: !you,
+        minerals: 50,
+        gas: 0,
+    }
+}
+
+/// The busiest the bar gets: testing paused, a scenario with a long name.
 fn busiest() -> (SandboxUi, SandboxView) {
     let view = SandboxView {
+        mode: Mode::Test,
         paused: true,
         speed: 4,
-        can_change_speed: true,
-        saved_seconds: Some(17),
         cheats: Cheat::ALL.iter().map(|&cheat| (cheat, true)).collect(),
-        can_add_resources: true,
-        can_spawn: true,
-        can_remove: true,
-        local_race: Some(SpawnRace::Terran),
+        players: vec![player(0, "claude-2", true), player(1, "Computer", false)],
+        acting_as: Some(0),
         units: vec![SpawnUnitView {
-            unit_id: 9,
-            name: "Science Vessel".into(),
+            unit_id: 37,
+            name: "Zergling".into(),
             icon: None,
+            footprint: (16, 16),
+            is_building: false,
         }],
+        map_name: "The Gardens".into(),
+        scenario: ScenarioView {
+            name: Some("The Gardens 2026-12-18 14:03 lings".into()),
+            ..ScenarioView::default()
+        },
         ..SandboxView::default()
     };
-    let ui = SandboxUi {
-        armed: Some(Armed::Place),
-        form: SpawnForm {
-            unit: Some(9),
-            count: 2,
-            ..SpawnForm::default()
-        },
-        ..SandboxUi::default()
-    };
-    (ui, view)
+    (SandboxUi::default(), view)
 }
 
 /// Where the bar ends and where the band it stands in ends, on a screen of `size`.
@@ -88,29 +96,74 @@ fn a_four_by_three_screen_gets_the_glyph_bar() {
     assert!(BarLayout::for_screen(screen).compact);
 }
 
+/// Where the rail and the inspector are when the game is edited on a screen of `size`.
+fn edit_panels(size: Vec2) -> (Rect, Rect) {
+    let ctx = context();
+    let (mut ui, mut view) = busiest();
+    view.mode = Mode::Edit;
+    frame(&ctx, &mut ui, &view, size);
+    frame(&ctx, &mut ui, &view, size);
+    let area = |id: &str| ctx.memory(|memory| memory.area_rect(Id::new(id))).unwrap();
+    (area("sb_sandbox_rail"), area("sb_sandbox_inspector"))
+}
+
 #[test]
-fn escape_lets_go_of_what_is_armed_before_the_panel() {
-    let mut ui = SandboxUi {
-        armed: Some(Armed::Place),
-        open: Some(DropPanel::Spawn),
-        ..SandboxUi::default()
-    };
+fn the_rail_stands_above_the_console_and_the_inspector_above_the_command_card() {
+    for (size, console_top, command_card_top) in [
+        (vec2(1920.0, 1080.0), 700.0, 733.0),
+        (vec2(1280.0, 720.0), 466.0, 488.0),
+    ] {
+        let (rail, inspector) = edit_panels(size);
+        assert!(rail.bottom() <= console_top, "{size:?}: {rail:?}");
+        assert!(rail.left() >= 0.0);
+        assert!(inspector.right() <= size.x, "{size:?}: {inspector:?}");
+        assert!(
+            inspector.top() >= 46.0 * size.y / 1080.0,
+            "{size:?}: {inspector:?}"
+        );
+        assert!(
+            inspector.bottom() <= command_card_top,
+            "{size:?}: {inspector:?}"
+        );
+    }
+}
+
+#[test]
+fn test_draws_neither_the_rail_nor_the_inspector() {
+    let ctx = context();
+    let (mut ui, view) = busiest();
+    let size = vec2(1920.0, 1080.0);
+    frame(&ctx, &mut ui, &view, size);
+    let out = frame(&ctx, &mut ui, &view, size);
+    assert_eq!(out.hit_rects.len(), 1, "only the bar");
+}
+
+#[test]
+fn escape_lets_go_of_the_unit_then_the_tool() {
+    let (_, mut view) = busiest();
+    view.mode = Mode::Edit;
+    let mut ui = SandboxUi::default();
+    ui.remember(&view);
+    ui.tool = Tool::Units;
+    ui.palette.unit = Some(37);
     assert!(ui.escape());
-    assert_eq!(ui.armed, None);
-    assert_eq!(ui.open, Some(DropPanel::Spawn));
+    assert_eq!(ui.palette.unit, None);
+    assert_eq!(ui.tool, Tool::Units);
     assert!(ui.escape());
-    assert_eq!(ui.open, None);
+    assert_eq!(ui.tool, Tool::Select);
     assert!(!ui.escape());
 }
 
 #[test]
 fn hiding_lets_go_of_everything_and_draws_only_the_reminder() {
     let ctx = context();
-    let (mut ui, view) = busiest();
-    ui.open = Some(DropPanel::Cheats);
+    let (mut ui, mut view) = busiest();
+    view.mode = Mode::Edit;
+    ui.palette.unit = Some(37);
+    ui.save_menu_open = true;
     ui.toggle_hidden();
-    assert_eq!(ui.armed, None);
-    assert_eq!(ui.open, None);
+    assert_eq!(ui.palette.unit, None);
+    assert!(!ui.save_menu_open);
     let out = frame(&ctx, &mut ui, &view, vec2(1920.0, 1080.0));
     assert_eq!(out.hit_rects.len(), 1);
     assert!(out.commands.is_empty());
@@ -120,19 +173,12 @@ fn hiding_lets_go_of_everything_and_draws_only_the_reminder() {
 fn keys_between_frames_go_out_with_the_next_frame() {
     let ctx = context();
     let (mut ui, mut view) = busiest();
-    ui.armed = None;
     view.paused = false;
     frame(&ctx, &mut ui, &view, vec2(1920.0, 1080.0));
     ui.toggle_paused();
-    assert!(ui.remove_selection());
+    assert!(!ui.remove_selection(), "Delete erases only while editing");
     let out = frame(&ctx, &mut ui, &view, vec2(1920.0, 1080.0));
-    assert_eq!(
-        out.commands,
-        [
-            SandboxCommand::SetPaused(true),
-            SandboxCommand::RemoveSelection
-        ]
-    );
+    assert_eq!(out.commands, [SandboxCommand::SetPaused(true)]);
     assert!(
         frame(&ctx, &mut ui, &view, vec2(1920.0, 1080.0))
             .commands
@@ -141,34 +187,57 @@ fn keys_between_frames_go_out_with_the_next_frame() {
 }
 
 #[test]
-fn a_load_or_reset_offers_its_undo_and_a_save_does_not() {
-    let (mut ui, view) = busiest();
-    ui.remember(&view, 95);
-    ui.issue(SandboxCommand::Save);
-    let toast = ui.toast.clone().unwrap();
-    assert_eq!(toast.text, "Saved at 01:35");
-    assert!(!toast.undo);
-    ui.issue(SandboxCommand::Load);
-    let toast = ui.toast.clone().unwrap();
-    assert_eq!(toast.text, "Loaded 00:17");
-    assert!(toast.undo);
-    ui.issue(SandboxCommand::Reset);
-    assert!(ui.toast.as_ref().unwrap().undo);
-}
-
-#[test]
-fn an_armed_placement_ends_with_the_power_it_needs() {
+fn an_edited_game_takes_delete_but_not_pause() {
+    let ctx = context();
     let (mut ui, mut view) = busiest();
-    view.can_spawn = false;
-    ui.remember(&view, 0);
-    assert_eq!(ui.armed, None);
+    view.mode = Mode::Edit;
+    frame(&ctx, &mut ui, &view, vec2(1920.0, 1080.0));
+    ui.toggle_paused();
+    assert!(ui.remove_selection());
+    let out = frame(&ctx, &mut ui, &view, vec2(1920.0, 1080.0));
+    assert_eq!(out.commands, [SandboxCommand::RemoveSelection]);
 }
 
 #[test]
-fn game_time_is_written_in_two_digit_fields() {
-    assert_eq!(time_text(17), "00:17");
-    assert_eq!(time_text(754), "12:34");
-    assert_eq!(time_text(3930), "1:05:30");
+fn placing_ends_with_the_power_it_needs() {
+    let (mut ui, mut view) = busiest();
+    view.mode = Mode::Edit;
+    ui.tool = Tool::Units;
+    ui.palette.unit = Some(37);
+    view.can_spawn = false;
+    ui.remember(&view);
+    assert_eq!(ui.palette.unit, None);
+}
+
+#[test]
+fn switching_mode_lets_go_of_the_unit_being_placed() {
+    let (mut ui, _) = busiest();
+    ui.tool = Tool::Units;
+    ui.palette.unit = Some(37);
+    ui.issue(SandboxCommand::SetMode(Mode::Test));
+    assert_eq!(ui.palette.unit, None);
+    assert_eq!(ui.pending, [SandboxCommand::SetMode(Mode::Test)]);
+}
+
+#[test]
+fn the_palette_places_for_the_person_until_another_owner_is_picked() {
+    let (_, view) = busiest();
+    let mut palette = Palette::default();
+    assert_eq!(palette.owner(&view), 0);
+    assert_eq!(palette.race(&view), SpawnRace::Zerg);
+    palette.owner = Some(NEUTRAL_PLAYER);
+    assert_eq!(palette.owner(&view), NEUTRAL_PLAYER);
+    palette.owner = Some(5);
+    assert_eq!(palette.owner(&view), 0, "a player not in the game");
+}
+
+#[test]
+fn the_palette_remembers_the_units_placed_last_once_each() {
+    let mut palette = Palette::default();
+    for unit in [37, 38, 37, 1, 2, 3, 5, 7, 8] {
+        palette.note_placed(unit);
+    }
+    assert_eq!(palette.recent, [8, 7, 5, 3, 2, 1]);
 }
 
 #[test]
@@ -180,7 +249,7 @@ fn resource_amounts_are_grouped_by_thousands() {
 
 #[test]
 fn every_spawnable_unit_is_listed_once() {
-    let mut ids: Vec<u16> = spawn_units(|_| (String::new(), None))
+    let mut ids: Vec<u16> = spawn_units(|_| (String::new(), None, (16, 16), false))
         .iter()
         .map(|unit| unit.unit_id)
         .collect();
@@ -190,7 +259,7 @@ fn every_spawnable_unit_is_listed_once() {
     assert_eq!(ids.len(), count);
     for race in SpawnRace::ALL {
         for buildings in [false, true] {
-            assert!(roster(race, buildings).len() <= TILE_COLUMNS * 3);
+            assert!(roster(race, buildings).len() <= inspector::TILE_COLUMNS * 3);
         }
     }
 }
@@ -203,7 +272,7 @@ fn a_race_word_every_unit_shares_is_left_off() {
             37..=47 | 62 | 103 | 131..=144 => "Zerg",
             _ => "Protoss",
         };
-        (format!("{race} Unit {id}"), None)
+        (format!("{race} Unit {id}"), None, (16, 16), false)
     });
     assert!(units.iter().all(|unit| unit.name.starts_with("Unit ")));
 }
@@ -275,4 +344,19 @@ fn a_scenario_save_counts_what_it_simplified() {
         result: Err(()),
     };
     assert_eq!(scenario_saved_text(&failed), "Couldn't save the scenario");
+}
+
+#[test]
+fn testing_a_map_that_cant_go_back_says_so() {
+    let (mut ui, mut view) = busiest();
+    view.mode = Mode::Edit;
+    view.state_unavailable = Some(StateUnavailable::EudTriggers);
+    ui.remember(&view);
+    ui.issue(SandboxCommand::SetMode(Mode::Test));
+    assert!(ui.toast.is_some());
+    let (mut ui, mut view) = busiest();
+    view.mode = Mode::Edit;
+    ui.remember(&view);
+    ui.issue(SandboxCommand::SetMode(Mode::Test));
+    assert!(ui.toast.is_none());
 }

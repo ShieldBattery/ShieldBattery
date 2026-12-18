@@ -351,7 +351,10 @@ fn on_tile_grid(unit_type: UnitId, position: bw::Point) -> (i16, i16) {
 }
 
 /// The orders of `unit`, the units they target named by their scenario index.
-unsafe fn unit_orders(unit: Unit, index_of: &impl Fn(Option<Unit>) -> Option<u32>) -> UnitOrders {
+pub(super) unsafe fn unit_orders(
+    unit: Unit,
+    index_of: &impl Fn(Option<Unit>) -> Option<u32>,
+) -> UnitOrders {
     unsafe {
         let state = orders::order_state(unit);
         let step = |target: &orders::OrderTarget| OrderStep {

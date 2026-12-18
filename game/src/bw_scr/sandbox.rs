@@ -1,10 +1,12 @@
-//! Powers over a sandbox game, which the local player plays alone: setting the cheat flags, adding
-//! resources, creating units, killing the selected ones or those in an area, saving the whole
-//! simulation to put it back later ([`state`]), showing the whole map ([`reveal`]), and pausing the
-//! simulation or changing its speed ([`pace`]). The game can start with some of the cheats on and
-//! with other resources than usual ([`conditions`]), and its players at start locations its setup
-//! picked ([`start`]). It can be saved as a scenario, and started from one ([`scenario`]). Nobody
-//! in it is ever defeated ([`defeat`]).
+//! Powers over a sandbox game, which the local player plays alone: editing it with the world held
+//! still and testing it from the edited position ([`mode`], [`state`]), setting the cheat flags and
+//! each player's resources, creating units for any player, killing the selected ones or those in an
+//! area, setting their health, acting as another player to command their units ([`control`]),
+//! showing the whole map ([`reveal`]), and pausing the simulation or changing its speed while it is
+//! tested ([`pace`]). The game can start with some of the cheats on and with other resources than
+//! usual ([`conditions`]), and its players at start locations its setup picked ([`start`]). It can
+//! be saved as a scenario, and started from one ([`scenario`]). Nobody in it is ever defeated
+//! ([`defeat`]).
 //!
 //! The overlay's sandbox controls only queue what the player asks for. Everything queued is carried
 //! out at one fixed point, the start of a logic step before it simulates its frame, so every power
@@ -12,8 +14,7 @@
 //! is paused, that point is each time the game loop calls for a logic step that doesn't run. The
 //! starting conditions are applied at that point too, at the first logic step.
 //!
-//! The cheats the player has on outlast putting back a saved state, but a reset to the start puts
-//! back the cheats the game started with, and an Undo of that reset the cheats it replaced.
+//! The cheats the player has on outlast putting the edited position back.
 //!
 //! The game can clear the cheat flags after they are written, so the flags the player turned on are
 //! kept as a wanted mask and written into the game again on both sides of every logic step. Each
@@ -26,7 +27,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use bw_dat::UnitId;
-use overlay_ui::sandbox::{Cheat, SpawnOwner};
+use overlay_ui::sandbox::{Cheat, OrderView, SpawnRace, spawn_positions};
 use parking_lot::Mutex;
 use scr_analysis::{Analysis, scarf};
 
@@ -38,9 +39,9 @@ use crate::game_thread;
 
 mod computer_ai;
 pub(super) mod conditions;
+mod control;
 mod defeat;
-#[cfg(debug_assertions)]
-mod order_probe;
+mod mode;
 mod orders;
 mod pace;
 mod reveal;
@@ -49,6 +50,8 @@ mod start;
 mod state;
 
 use conditions::CheatSetting;
+pub(super) use control::intercept as intercept_command;
+pub use mode::Mode;
 pub(super) use orders::running_commands;
 pub(super) use start::create_starting_units;
 use start::log_starting_players;
@@ -81,13 +84,13 @@ pub enum SandboxAction {
     /// Adds (`on`) one bit to the wanted cheat flags or takes it out of them, clearing it in the
     /// cheat flags global as well.
     SetCheatFlag { bit: u32, on: bool },
-    /// Adds to the local player's minerals and gas.
-    AddResources { minerals: u32, gas: u32 },
-    /// Creates `count` finished units of `unit_id` for `owner`, spread out around the map pixel
-    /// `(x, y)`.
+    /// Sets one player's minerals and gas.
+    SetResources { player: u8, minerals: u32, gas: u32 },
+    /// Creates `count` finished units of `unit_id` for player `owner`, spread out around the map
+    /// pixel `(x, y)`.
     SpawnUnits {
         unit_id: UnitId,
-        owner: SpawnOwner,
+        owner: u8,
         count: u32,
         x: i32,
         y: i32,
@@ -102,14 +105,18 @@ pub enum SandboxAction {
         right: i32,
         bottom: i32,
     },
-    /// Saves the simulation's state, in place of the one saved before.
-    SaveState,
-    /// Puts back the state saved last.
-    RestoreState,
-    /// Puts back the state the game started from, and the cheats it started with.
-    ResetToStart,
-    /// Puts back the state the last restore replaced, and the cheats a reset replaced.
-    Undo,
+    /// Sets the hit points of every unit the local player has selected to `percent` of their most.
+    SetSelectionHealth { percent: u8 },
+    /// Runs the game from the edited position (see [`mode`]).
+    EnterTest,
+    /// Holds the world still again, back at the edited position.
+    LeaveTest,
+    /// Makes the position Test has reached the edited one.
+    KeepPosition,
+    /// Acts as `player` while editing, or as the person themselves for `None` (see [`control`]).
+    ActAs(Option<u8>),
+    /// Runs a command the local player's input sent as `player`'s (see [`control`]).
+    RunCommands { player: u8, commands: Vec<u8> },
     /// Shows the local player the whole map (`true`) or only what they see again.
     SetRevealMap(bool),
     /// Sets the speed the simulation runs at.
@@ -118,22 +125,15 @@ pub enum SandboxAction {
     SetPaused(bool),
     /// Simulates one frame while paused.
     StepFrame,
-    /// Saves the game as a scenario, over the one it was started from or last saved as unless
-    /// `as_new` is set (see [`scenario`]).
+    /// Saves the edited position as a scenario, over the one it was started from or last saved as
+    /// unless `as_new` is set (see [`scenario`]).
     SaveScenario { as_new: bool },
-    /// TEMPORARY, debug builds only: runs `order_probe`.
-    #[cfg(debug_assertions)]
-    OrderProbe,
 }
 
 static PENDING: Mutex<Vec<SandboxAction>> = Mutex::new(Vec::new());
 
 /// The cheat flags the player has turned on, which every logic step writes into the game again.
 static WANTED_CHEAT_FLAGS: AtomicU32 = AtomicU32::new(0);
-
-/// The cheats a reset to the start replaced, while the state it replaced is the one an Undo puts
-/// back.
-static UNDO_CHEATS: Mutex<Option<CheatSetting>> = Mutex::new(None);
 
 /// Whether this game's Defeat actions have been disabled (see [`defeat`]).
 static DEFEAT_DISABLED: AtomicBool = AtomicBool::new(false);
@@ -180,13 +180,11 @@ pub(super) unsafe fn apply_pending(bw: &BwScr) {
         disable_defeat_if_due(bw);
         scenario::rebuild_if_due(bw);
         log_starting_players(bw);
-        state::capture_start_if_due(bw);
+        mode::start_if_due(bw);
         let actions = mem::take(&mut *PENDING.lock());
         for action in actions {
             apply(bw, action);
         }
-        #[cfg(debug_assertions)]
-        order_probe::on_step(bw);
         assert_cheat_flags(bw);
         reveal::keep(bw);
     }
@@ -209,12 +207,21 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
 
 /// Runs what a call of the game loop for a logic step comes to, `step` running one logic step
 /// followed by [`after_step`]: just that one outside a sandbox game and for its first step, and
-/// otherwise as many as the sandbox's pause and speed call for (see [`pace`]).
+/// otherwise as many as the sandbox's pause and speed call for (see [`pace`]), as the person
+/// themselves even while they act as another player (see [`control`]).
 pub(super) unsafe fn run_logic_steps(bw: &BwScr, mut step: impl FnMut() -> usize) -> usize {
     if !game_thread::is_sandbox() || !bw.first_game_logic_frame_done.load(Ordering::Relaxed) {
         return step();
     }
-    unsafe { pace::run(bw, step) }
+    unsafe { control::as_person(bw, || pace::run(bw, step)) }
+}
+
+/// Makes the person themselves again as they leave the game, so nothing that ends it sees another
+/// player as the local one.
+pub(super) unsafe fn before_leaving(bw: &BwScr) {
+    if game_thread::is_sandbox() {
+        unsafe { control::as_person(bw, || control::release(bw)) };
+    }
 }
 
 /// Whether the fog mask is to draw no fog: the map of a sandbox game is revealed.
@@ -222,8 +229,9 @@ pub(super) fn map_revealed() -> bool {
     game_thread::is_sandbox() && reveal::is_revealed()
 }
 
-/// Forgets the states saved in the previous game, and puts the cheats, the map's reveal, the pause
-/// and the speed back as a game starts, which applies its starting conditions again.
+/// Forgets the position kept in the previous game, and puts the cheats, the map's reveal, the
+/// pause, the speed, the mode and who the person acts as back as a game starts, which applies its
+/// starting conditions again.
 pub(super) fn reset_for_game_init() {
     state::reset_for_game_init();
     reveal::reset_for_game_init();
@@ -231,10 +239,9 @@ pub(super) fn reset_for_game_init() {
     conditions::reset_for_game_init();
     computer_ai::reset_for_game_init();
     scenario::reset_for_game_init();
-    #[cfg(debug_assertions)]
-    order_probe::reset_for_game_init();
+    mode::reset_for_game_init();
+    control::reset_for_game_init();
     WANTED_CHEAT_FLAGS.store(0, Ordering::Relaxed);
-    *UNDO_CHEATS.lock() = None;
     DEFEAT_DISABLED.store(false, Ordering::Relaxed);
 }
 
@@ -405,18 +412,21 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                     flags.resolve(),
                 );
             }
-            SandboxAction::AddResources { minerals, gas } => {
-                let Some((game, player)) = game_and_local_player(bw) else {
-                    debug!("Sandbox: add {minerals} minerals and {gas} gas: no game or player");
+            SandboxAction::SetResources {
+                player,
+                minerals,
+                gas,
+            } => {
+                let game = bw.game();
+                if game.is_null() || player >= 8 {
+                    debug!("Sandbox: set player {player}'s resources: no game or player");
                     return;
-                };
-                game.set_minerals(player, game.minerals(player).saturating_add(minerals));
-                game.set_gas(player, game.gas(player).saturating_add(gas));
+                }
+                let game = bw_dat::Game::from_ptr(game);
+                game.set_minerals(player, minerals);
+                game.set_gas(player, gas);
                 debug!(
-                    "Sandbox: add {minerals} minerals and {gas} gas to player {player}: now {} \
-                     minerals, {} gas",
-                    game.minerals(player),
-                    game.gas(player),
+                    "Sandbox: set player {player}'s resources to {minerals} minerals, {gas} gas"
                 );
             }
             SandboxAction::SpawnUnits {
@@ -426,10 +436,7 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 x,
                 y,
             } => {
-                let Some(player) = spawn_player(bw, owner) else {
-                    debug!("Sandbox: spawn for {owner:?}: no local player");
-                    return;
-                };
+                let player = owner;
                 let asked = format!(
                     "spawn {count} of unit {:#x} for player {player} around ({x}, {y})",
                     unit_id.0,
@@ -475,26 +482,10 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 );
             }
             SandboxAction::KillSelection => {
-                let Some(kill_unit) = bw.sandbox.kill_unit else {
-                    debug!("Sandbox: kill selection: kill_unit unavailable");
-                    return;
-                };
                 let selected: Vec<Unit> = bw.client_selection().into_iter().flatten().collect();
-                let mut killed = 0;
-                let rng = SyncedRngEnabled::new(&bw.enable_rng);
-                for &unit in &selected {
-                    // Only a living unit is killed; one already dying is left to finish.
-                    if unit.is_dying() {
-                        continue;
-                    }
-                    kill_unit.call1(*unit);
-                    killed += 1;
-                }
-                let rng_enable = rng.previous;
-                drop(rng);
+                let erased = erase(bw, &selected, "erase the selection");
                 debug!(
-                    "Sandbox: kill selection: killed {killed} of {} selected units; rng_enable \
-                     {rng_enable} -> 1 while killing",
+                    "Sandbox: erase the selection: erased {erased:?} of {} selected units",
                     selected.len(),
                 );
             }
@@ -504,74 +495,122 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 right,
                 bottom,
             } => {
-                let Some(kill_unit) = bw.sandbox.kill_unit else {
-                    debug!("Sandbox: kill in area: kill_unit unavailable");
-                    return;
-                };
+                // A unit is in the area when any of its body is, as the game's own selection box
+                // decides, so a click anywhere on a unit erases it.
                 let inside: Vec<Unit> = bw
                     .active_units()
                     .filter(|unit| {
                         let position = unit.position();
-                        (left..=right).contains(&i32::from(position.x))
-                            && (top..=bottom).contains(&i32::from(position.y))
-                            && !unit.is_dying()
+                        let (x, y) = (i32::from(position.x), i32::from(position.y));
+                        let body = unit.id().dimensions();
+                        x - i32::from(body.left) <= right
+                            && x + i32::from(body.right) >= left
+                            && y - i32::from(body.top) <= bottom
+                            && y + i32::from(body.bottom) >= top
                     })
                     .collect();
-                let rng = SyncedRngEnabled::new(&bw.enable_rng);
-                for &unit in &inside {
-                    kill_unit.call1(*unit);
-                }
-                drop(rng);
+                let erased = erase(bw, &inside, "erase in an area");
                 debug!(
-                    "Sandbox: kill in ({left}, {top})-({right}, {bottom}): killed {} units",
+                    "Sandbox: erase in ({left}, {top})-({right}, {bottom}): erased {erased:?} of {} \
+                     units",
                     inside.len(),
                 );
             }
-            SandboxAction::SaveState => state::save(bw),
-            SandboxAction::RestoreState => {
-                let restored = state::restore(bw, state::Slot::Saved);
-                // A load leaves the cheats as they are, so an Undo of it has none to put back.
-                if restored.is_some_and(|x| x.undo_replaced) {
-                    *UNDO_CHEATS.lock() = None;
-                }
-                keep_wanted_cheat_flags(bw);
-                reveal::after_restore(bw);
-            }
-            SandboxAction::ResetToStart => {
-                let before = cheat_setting();
-                if let Some(restored) = state::restore(bw, state::Slot::Start) {
-                    if restored.undo_replaced {
-                        *UNDO_CHEATS.lock() = Some(before);
+            SandboxAction::SetSelectionHealth { percent } => {
+                let selected: Vec<Unit> = bw.client_selection().into_iter().flatten().collect();
+                let percent = i32::from(percent.clamp(1, 100));
+                for &unit in &selected {
+                    if unit.is_dying() {
+                        continue;
                     }
-                    let start = conditions::starting_cheats();
-                    set_cheats(bw, start);
-                    debug!("Sandbox: reset the cheats from {before:?} to the start's {start:?}");
+                    let most = unit.id().hitpoints().max(1);
+                    // At least one whole hit point: the game kills a unit left with none.
+                    let points = (i64::from(most) * i64::from(percent) / 100).max(256);
+                    (**unit).flingy.hitpoints = points as i32;
                 }
-                keep_wanted_cheat_flags(bw);
-                reveal::after_restore(bw);
+                debug!(
+                    "Sandbox: set the health of {} selected units to {percent}%",
+                    selected.len()
+                );
             }
-            SandboxAction::Undo => {
-                let restored = state::restore(bw, state::Slot::Undo);
-                let replaced = restored.and_then(|_| UNDO_CHEATS.lock().take());
-                if let Some(cheats) = replaced {
-                    let before = cheat_setting();
-                    set_cheats(bw, cheats);
-                    debug!(
-                        "Sandbox: put back the cheats {cheats:?} a reset replaced, in place of \
-                         {before:?}"
+            SandboxAction::EnterTest => mode::enter_test(bw),
+            SandboxAction::LeaveTest => mode::leave_test(bw),
+            SandboxAction::KeepPosition => mode::keep_position(bw),
+            SandboxAction::ActAs(player) => {
+                if mode::mode() == Mode::Edit {
+                    control::act_as(bw, player);
+                }
+            }
+            SandboxAction::RunCommands { player, commands } => {
+                if let Err(e) = orders::run_commands(bw, player, &commands) {
+                    warn!(
+                        "Sandbox: couldn't run command {:#04x} as player {player}: {e:?}",
+                        commands.first().copied().unwrap_or(0)
                     );
                 }
-                keep_wanted_cheat_flags(bw);
-                reveal::after_restore(bw);
             }
             SandboxAction::SetRevealMap(on) => reveal::set(bw, on),
             SandboxAction::SetSpeed(speed) => pace::set_speed(bw, speed),
-            SandboxAction::SetPaused(paused) => pace::set_paused(bw, paused),
-            SandboxAction::StepFrame => pace::ask_for_step(bw),
-            SandboxAction::SaveScenario { as_new } => scenario::save(bw, as_new),
-            #[cfg(debug_assertions)]
-            SandboxAction::OrderProbe => order_probe::start(bw),
+            // An edited game is held still; only Test runs and pauses.
+            SandboxAction::SetPaused(paused) => match mode::mode() {
+                Mode::Test => pace::set_paused(bw, paused),
+                Mode::Edit => debug!("Sandbox: set paused to {paused}: the game is edited"),
+            },
+            SandboxAction::StepFrame => match mode::mode() {
+                Mode::Test => pace::ask_for_step(bw),
+                Mode::Edit => debug!("Sandbox: step a frame: the game is edited"),
+            },
+            SandboxAction::SaveScenario { as_new } => match mode::mode() {
+                Mode::Edit => scenario::save(bw, as_new),
+                Mode::Test => debug!("Sandbox: save the scenario: only the edited position saves"),
+            },
         }
+    }
+}
+
+/// Erases `units`: each living one is removed the way a map's Remove Unit trigger removes it, with
+/// no death and nothing left behind. A held-still world takes it off the map only at its next logic
+/// step, so until then it is kept from being drawn and is taken out of the local player's selection.
+/// Returns how many were erased, or `None` without the engine function that does it.
+unsafe fn erase(bw: &BwScr, units: &[Unit], asked: &str) -> Option<usize> {
+    /// `Unit::order_flags`: the unit is removed rather than killed when its death order runs.
+    const REMOVE: u8 = 0x4;
+    unsafe {
+        let Some(kill_unit) = bw.sandbox.kill_unit else {
+            debug!("Sandbox: {asked}: kill_unit unavailable");
+            return None;
+        };
+        let rng = SyncedRngEnabled::new(&bw.enable_rng);
+        let mut erased = Vec::new();
+        for &unit in units {
+            // A unit already dying is left to finish.
+            if unit.is_dying() {
+                continue;
+            }
+            (**unit).order_flags |= REMOVE;
+            kill_unit.call1(*unit);
+            for part in [Some(unit), unit.subunit_linked()].into_iter().flatten() {
+                // What is drawn follows the sprite's vision mask, which the game works out again
+                // at its next step. The sprite's hidden flag is left for the removal to set: the
+                // step that removes a unit whose sprite already has it crashes.
+                if let Some(sprite) = part.sprite() {
+                    (**sprite).visibility_mask = 0;
+                }
+            }
+            erased.push(*unit);
+        }
+        drop(rng);
+        if !erased.is_empty() {
+            let left: Vec<*mut bw::Unit> = bw
+                .client_selection()
+                .into_iter()
+                .flatten()
+                .map(|unit| *unit)
+                .filter(|unit| !erased.contains(unit))
+                .collect();
+            bw.engine_select(&left);
+        }
+        Some(erased.len())
     }
 }
 
@@ -604,41 +643,6 @@ impl Drop for SyncedRngEnabled<'_> {
     }
 }
 
-/// The player whose units a spawn for `owner` makes, or `None` without a local player to go by.
-unsafe fn spawn_player(bw: &BwScr, owner: SpawnOwner) -> Option<u8> {
-    unsafe {
-        let local = u8::try_from(bw.local_player_id.resolve())
-            .ok()
-            .filter(|&player| player < 8)?;
-        Some(match owner {
-            SpawnOwner::You => local,
-            SpawnOwner::Neutral => NEUTRAL_PLAYER,
-            SpawnOwner::Enemy => enemy_player(bw.players(), local),
-        })
-    }
-}
-
-/// The player id the map's neutral units belong to.
-const NEUTRAL_PLAYER: u8 = 11;
-
-/// The player type of a slot the game's AI plays.
-const COMPUTER_PLAYER_TYPE: u8 = 1;
-
-/// The player an enemy unit is made for: the game's first computer player, its AI on or off, which
-/// is at war with the local player from the start, or in a game without one the first slot the
-/// local player isn't in. An empty slot's player is at war with everyone, and owns no units the
-/// game would act for.
-unsafe fn enemy_player(players: *mut bw::Player, local: u8) -> u8 {
-    let others = || (0..8u8).filter(move |&player| player != local);
-    others()
-        .find(|&player| unsafe {
-            (*players.add(usize::from(player))).player_type == COMPUTER_PLAYER_TYPE
-                || computer_ai::is_ai_off(player)
-        })
-        .or_else(|| others().next())
-        .unwrap_or(local)
-}
-
 /// The game, and the local player's id when it is one of the eight players that hold resources.
 unsafe fn game_and_local_player(bw: &BwScr) -> Option<(bw_dat::Game, u8)> {
     unsafe {
@@ -648,57 +652,6 @@ unsafe fn game_and_local_player(bw: &BwScr) -> Option<(bw_dat::Game, u8)> {
             .filter(|&player| player < 8)?;
         (!game.is_null()).then(|| (bw_dat::Game::from_ptr(game), player))
     }
-}
-
-/// Where `count` units with a placement box of `footprint` go around the map pixel `center`: on a
-/// grid as near to square as it can be, its cells one footprint apart plus a gap so that no unit is
-/// made on top of another, each kept on the map. A building is put on the tile grid the way the
-/// game places one, its box's top-left corner on a tile corner.
-fn spawn_positions(
-    center: (i32, i32),
-    count: u32,
-    footprint: (u16, u16),
-    is_building: bool,
-    map_size: (u32, u32),
-) -> Vec<(i32, i32)> {
-    const TILE: i32 = 32;
-    const GAP: i32 = 8;
-    let (width, height) = (i32::from(footprint.0).max(1), i32::from(footprint.1).max(1));
-    let (step_x, step_y) = if is_building {
-        (round_up(width, TILE), round_up(height, TILE))
-    } else {
-        (width + GAP, height + GAP)
-    };
-    let columns = (1..=count).find(|c| c * c >= count).unwrap_or(1) as i32;
-    let rows = (count as i32 + columns - 1) / columns.max(1);
-    let map_width = i32::try_from(map_size.0).unwrap_or(i32::MAX);
-    let map_height = i32::try_from(map_size.1).unwrap_or(i32::MAX);
-    (0..count as i32)
-        .map(|i| {
-            let x = center.0 - (columns - 1) * step_x / 2 + (i % columns) * step_x;
-            let y = center.1 - (rows - 1) * step_y / 2 + (i / columns) * step_y;
-            let (x, y) = if is_building {
-                (
-                    snap_to_tiles(x - width / 2, TILE) + width / 2,
-                    snap_to_tiles(y - height / 2, TILE) + height / 2,
-                )
-            } else {
-                (x, y)
-            };
-            (
-                x.clamp(width / 2, (map_width - (width + 1) / 2).max(width / 2)),
-                y.clamp(height / 2, (map_height - (height + 1) / 2).max(height / 2)),
-            )
-        })
-        .collect()
-}
-
-fn round_up(value: i32, multiple: i32) -> i32 {
-    (value + multiple - 1) / multiple * multiple
-}
-
-fn snap_to_tiles(value: i32, tile: i32) -> i32 {
-    (value + tile / 2).div_euclid(tile) * tile
 }
 
 /// What the overlay's sandbox controls show of a sandbox game's powers for one frame.
@@ -711,7 +664,7 @@ pub struct PanelState {
     pub can_spawn: bool,
     /// Whether units can be killed: `kill_unit` was found.
     pub can_kill: bool,
-    /// The saved states.
+    /// The edited position.
     pub state: StatePanel,
     /// Whether the map is revealed.
     pub map_revealed: bool,
@@ -721,12 +674,27 @@ pub struct PanelState {
     pub can_change_speed: bool,
     /// Whether the simulation is paused.
     pub paused: bool,
-    /// Whether the local player has no unit left on the map.
-    pub nothing_left: bool,
-    /// The local player's race, as the game numbers races.
-    pub local_race: Option<u8>,
+    pub mode: Mode,
+    /// The players of the game: the person, then the computers.
+    pub players: Vec<PlayerPanel>,
+    /// The player the person acts as, themselves included.
+    pub acting_as: Option<u8>,
+    /// What the first selected unit is doing.
+    pub selection_order: Option<OrderView>,
     /// The scenario controls.
     pub scenario: overlay_ui::sandbox::ScenarioView,
+}
+
+/// One player of a sandbox game, as the controls show them.
+pub struct PlayerPanel {
+    pub id: u8,
+    pub race: Option<SpawnRace>,
+    /// Whether this is the person playing.
+    pub you: bool,
+    /// Whether this is a computer whose AI is off.
+    pub ai_off: bool,
+    pub minerals: u32,
+    pub gas: u32,
 }
 
 /// The sandbox controls' view of the sandbox powers, or `None` outside a sandbox game.
@@ -741,38 +709,104 @@ pub(super) unsafe fn panel_state(bw: &BwScr) -> Option<PanelState> {
         true => CheatSetting::default(),
         false => conditions::cheats_pending(),
     };
-    Some(PanelState {
-        map_revealed: reveal::is_revealed() || pending.reveal_map,
-        speed,
-        can_change_speed: bw.next_game_step_tick.is_some(),
-        paused,
-        has_cheat_flags: bw.sandbox.cheat_flags.is_some(),
-        wanted_cheat_flags: WANTED_CHEAT_FLAGS.load(Ordering::Relaxed) | pending.flags,
-        can_spawn: bw.sandbox.unit_creation.is_some(),
-        can_kill: bw.sandbox.kill_unit.is_some(),
-        state: state::panel(),
-        nothing_left: nothing_left(bw),
-        local_race: unsafe {
-            u8::try_from(bw.local_player_id.resolve())
-                .ok()
-                .filter(|&player| player < 8)
-                .map(|player| (*bw.players().add(usize::from(player))).race)
-        },
-        scenario: scenario::panel(bw),
-    })
-}
-
-/// Whether the local player has nothing left on the map, once the game has made their starting
-/// units.
-unsafe fn nothing_left(bw: &BwScr) -> bool {
     unsafe {
-        let Some((_, local)) = game_and_local_player(bw) else {
-            return false;
-        };
-        bw.first_game_logic_frame_done.load(Ordering::Relaxed)
-            && !bw.active_units().any(|unit| unit.player() == local)
+        Some(PanelState {
+            map_revealed: reveal::is_revealed() || pending.reveal_map,
+            speed,
+            can_change_speed: bw.next_game_step_tick.is_some(),
+            paused,
+            has_cheat_flags: bw.sandbox.cheat_flags.is_some(),
+            wanted_cheat_flags: WANTED_CHEAT_FLAGS.load(Ordering::Relaxed) | pending.flags,
+            can_spawn: bw.sandbox.unit_creation.is_some(),
+            can_kill: bw.sandbox.kill_unit.is_some(),
+            state: state::panel(),
+            mode: mode::mode(),
+            players: players(bw),
+            acting_as: control::acting_as(bw),
+            selection_order: bw
+                .client_selection()
+                .into_iter()
+                .flatten()
+                .next()
+                .map(|unit| order_view(unit)),
+            scenario: scenario::panel(bw),
+        })
     }
 }
+
+/// The game's players as the controls list them: the person first, then each computer, its AI on
+/// or off.
+unsafe fn players(bw: &BwScr) -> Vec<PlayerPanel> {
+    unsafe {
+        let game = bw.game();
+        if game.is_null() {
+            return Vec::new();
+        }
+        let game = bw_dat::Game::from_ptr(game);
+        let person = control::person(bw);
+        let mut players: Vec<PlayerPanel> = (0..8u8)
+            .filter(|&id| {
+                let player_type = (*bw.players().add(usize::from(id))).player_type;
+                Some(id) == person
+                    || matches!(
+                        player_type,
+                        bw::PLAYER_TYPE_COMPUTER | bw::PLAYER_TYPE_LOBBY_COMPUTER
+                    )
+                    || computer_ai::is_ai_off(id)
+            })
+            .map(|id| PlayerPanel {
+                id,
+                race: match (*bw.players().add(usize::from(id))).race {
+                    0 => Some(SpawnRace::Zerg),
+                    1 => Some(SpawnRace::Terran),
+                    2 => Some(SpawnRace::Protoss),
+                    _ => None,
+                },
+                you: Some(id) == person,
+                ai_off: computer_ai::is_ai_off(id),
+                minerals: game.minerals(id),
+                gas: game.gas(id),
+            })
+            .collect();
+        players.sort_by_key(|x| !x.you);
+        players
+    }
+}
+
+/// What `unit` is doing, as the order a player would have given it.
+unsafe fn order_view(unit: Unit) -> OrderView {
+    use crate::sandbox_scenario::ScenarioOrder;
+    unsafe {
+        let orders = scenario::unit_orders(unit);
+        let current = orders.current.order.0;
+        match scenario::intent(&orders) {
+            ScenarioOrder::Move { x, y } => OrderView::Move { x, y },
+            ScenarioOrder::AttackMove { x, y } => OrderView::AttackMove { x, y },
+            ScenarioOrder::Patrol { x, y, .. } => OrderView::Patrol { x, y },
+            ScenarioOrder::Hold => OrderView::Hold,
+            ScenarioOrder::AttackUnit { .. } => OrderView::Attack,
+            ScenarioOrder::Gather { .. } if (0x51..=0x54).contains(&current) => {
+                OrderView::GatherGas
+            }
+            ScenarioOrder::Gather { .. } => OrderView::GatherMinerals,
+            ScenarioOrder::None
+                if IDLE_ORDERS.contains(&current)
+                    || [
+                        unit.id().human_init_order().0,
+                        unit.id().return_to_idle_order().0,
+                    ]
+                    .contains(&current) =>
+            {
+                OrderView::Idle
+            }
+            ScenarioOrder::None => OrderView::Busy,
+        }
+    }
+}
+
+/// The orders a unit waits on while it has been given none: stopping, the guard orders of units,
+/// turrets and bunkers, and a building's. A unit's own first and idle orders count as well.
+const IDLE_ORDERS: [u8; 6] = [0x01, 0x02, 0x03, 0x04, 0x05, 0x17];
 
 /// The engine function and global pointers the powers act through, each `None` where the analysis
 /// could not find it. A power whose engine pieces are missing is left unavailable.
@@ -786,12 +820,6 @@ pub(super) struct SandboxEngine {
     pub(super) create_starting_units: Option<scr_analysis::VirtualAddress>,
     /// The address of the eight players' trigger list headers.
     player_trigger_lists: Option<scarf::Operand<'static>>,
-    /// TEMPORARY, read by `order_probe` only: the head of the running AI scripts' list.
-    #[cfg(debug_assertions)]
-    first_ai_script: Option<Value<*mut u8>>,
-    /// TEMPORARY, read by `order_probe` only: the address of the eight players' AI town lists.
-    #[cfg(debug_assertions)]
-    player_ai_towns: Option<Value<*mut u8>>,
 }
 
 /// The three functions the game makes a unit with: `create_unit` makes it, and the finishing
@@ -874,10 +902,6 @@ impl SandboxEngine {
             player_trigger_lists: analysis
                 .player_trigger_lists()
                 .map(|op| ctx.copy_operand(op)),
-            #[cfg(debug_assertions)]
-            first_ai_script: analysis.first_ai_script().map(|op| Value::new(ctx, op)),
-            #[cfg(debug_assertions)]
-            player_ai_towns: analysis.player_ai_towns().map(|op| Value::new(ctx, op)),
         }
     }
 }
@@ -886,9 +910,7 @@ impl SandboxEngine {
 mod test {
     use overlay_ui::sandbox::Cheat;
 
-    use super::{cheat_flag, panel_cheat_flags, skin_selector, spawn_positions};
-
-    const MAP: (u32, u32) = (4096, 4096);
+    use super::{cheat_flag, panel_cheat_flags, skin_selector};
 
     #[test]
     fn a_skin_selector_names_its_player_in_both_bytes() {
@@ -901,43 +923,5 @@ mod test {
     fn every_flag_cheat_has_its_own_bit() {
         let bits: Vec<u32> = Cheat::ALL.into_iter().filter_map(cheat_flag).collect();
         assert_eq!(panel_cheat_flags().count_ones() as usize, bits.len());
-    }
-
-    #[test]
-    fn one_unit_is_made_at_the_center() {
-        assert_eq!(
-            spawn_positions((1000, 900), 1, (17, 20), false, MAP),
-            vec![(1000, 900)]
-        );
-    }
-
-    #[test]
-    fn several_units_are_made_apart_from_each_other() {
-        let positions = spawn_positions((1000, 900), 12, (17, 20), false, MAP);
-        assert_eq!(positions.len(), 12);
-        for (i, a) in positions.iter().enumerate() {
-            for b in &positions[i + 1..] {
-                assert!(
-                    (a.0 - b.0).abs() >= 17 || (a.1 - b.1).abs() >= 20,
-                    "{a:?} {b:?}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn a_building_has_its_box_on_the_tile_grid() {
-        for (x, y) in spawn_positions((1013, 901), 5, (64, 64), true, MAP) {
-            assert_eq!((x - 32) % 32, 0, "{x}");
-            assert_eq!((y - 32) % 32, 0, "{y}");
-        }
-    }
-
-    #[test]
-    fn units_are_kept_on_the_map() {
-        for (x, y) in spawn_positions((2, 4090), 12, (17, 20), false, MAP) {
-            assert!((8..=4096 - 9).contains(&x), "{x}");
-            assert!((10..=4096 - 10).contains(&y), "{y}");
-        }
     }
 }

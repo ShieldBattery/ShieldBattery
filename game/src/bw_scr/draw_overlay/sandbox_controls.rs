@@ -4,14 +4,14 @@
 
 use bw_dat::UnitId;
 use egui::{Pos2, Rect, pos2};
-use overlay_ui::playback_controls;
 use overlay_ui::sandbox::{
-    Cheat, SandboxCommand, SandboxView, SpawnRace, StateUnavailable, spawn_units,
+    Cheat, Mode, PlayerView, SandboxCommand, SandboxView, SelectionView, StateUnavailable,
+    spawn_units,
 };
 
-use super::{BwVars, FASTEST_GAME_SPEED, MapView, production};
-use crate::app_messages::GameSetupInfo;
-use crate::bw_scr::sandbox::{PanelState, SPEEDS, SandboxAction, cheat_flag};
+use super::{BwVars, MapView, production, stats};
+use crate::app_messages::{GameSetupInfo, MapInfo};
+use crate::bw_scr::sandbox::{self, PanelState, SPEEDS, SandboxAction, cheat_flag};
 
 /// The view of a sandbox game the controls draw, `removing` saying whether they need to know where
 /// every unit stands on `screen`.
@@ -22,7 +22,6 @@ pub(super) fn build_view(
     removing: bool,
     screen: Rect,
 ) -> SandboxView {
-    let seconds = |frame: u32| playback_controls::frames_to_seconds(frame, FASTEST_GAME_SPEED);
     let state_unavailable = if setup.is_some_and(GameSetupInfo::runs_eud_triggers) {
         Some(StateUnavailable::EudTriggers)
     } else {
@@ -32,15 +31,15 @@ pub(super) fn build_view(
             .as_ref()
             .map(|_| StateUnavailable::NotSupported)
     };
-    let cheats = cheat_switches(state);
     let units = spawn_units(|unit_id| {
         let id = UnitId(unit_id);
-        // SAFETY: The overlay is built in the game's draw, on its main thread.
-        let name = bw
-            .stat_txt
-            .and_then(|stat_txt| unsafe { stat_txt.unit_name(id) })
-            .unwrap_or_default();
-        (name, Some(production::unit_icon(id, bw)))
+        let placement = id.placement();
+        (
+            unit_name(bw, id),
+            Some(production::unit_icon(id, bw)),
+            (placement.width, placement.height),
+            id.is_building(),
+        )
     });
     let unit_points = match removing {
         true => bw
@@ -57,7 +56,15 @@ pub(super) fn build_view(
             .collect(),
         false => Vec::new(),
     };
+    let map_name = match setup.map(|setup| &setup.map) {
+        Some(MapInfo::Game(map)) => map.name.clone(),
+        _ => String::new(),
+    };
     SandboxView {
+        mode: match state.mode {
+            sandbox::Mode::Edit => Mode::Edit,
+            sandbox::Mode::Test => Mode::Test,
+        },
         paused: state.paused,
         speed: SPEEDS
             .iter()
@@ -65,23 +72,65 @@ pub(super) fn build_view(
             .unwrap_or(1),
         can_change_speed: state.can_change_speed,
         state_unavailable,
-        saved_seconds: state.state.saved.map(|saved| seconds(saved.frame)),
-        undo_seconds: state.state.undo.map(|undo| seconds(undo.frame)),
-        cheats,
-        can_add_resources: true,
+        cheats: cheat_switches(state),
         can_spawn: state.can_spawn,
         can_remove: state.can_kill,
-        local_race: state.local_race.and_then(|race| match race {
-            0 => Some(SpawnRace::Zerg),
-            1 => Some(SpawnRace::Terran),
-            2 => Some(SpawnRace::Protoss),
-            _ => None,
-        }),
+        players: state
+            .players
+            .iter()
+            .map(|player| PlayerView {
+                id: player.id,
+                name: stats::player_name(bw, player.id),
+                color: stats::player_color(bw, player.id),
+                race: player.race,
+                you: player.you,
+                ai_off: player.ai_off,
+                minerals: player.minerals,
+                gas: player.gas,
+            })
+            .collect(),
+        acting_as: state.acting_as,
         units,
-        nothing_left: state.nothing_left,
+        selection: selection(bw, state),
+        map_name,
+        points_per_pixel: points_per_pixel(bw.map_view, screen),
         unit_points,
         scenario: state.scenario.clone(),
     }
+}
+
+/// What the game calls a unit, in the game's language.
+fn unit_name(bw: &BwVars, id: UnitId) -> String {
+    // SAFETY: The overlay is built in the game's draw, on its main thread.
+    bw.stat_txt
+        .and_then(|stat_txt| unsafe { stat_txt.unit_name(id) })
+        .unwrap_or_default()
+}
+
+/// The units the local player has selected, as the inspector shows them.
+fn selection(bw: &BwVars, state: &PanelState) -> Option<SelectionView> {
+    let units: Vec<_> = bw.client_selection.iter().flatten().copied().collect();
+    let first = *units.first()?;
+    let kind = first.id();
+    let one_kind = units.iter().all(|unit| unit.id() == kind);
+    // Hit points are kept in 256ths; the game shows a unit with any fraction left as one more.
+    let hit_points = units
+        .iter()
+        .map(|unit| (unit.hitpoints().max(0) as u32).div_ceil(256))
+        .sum();
+    let max_hit_points = units
+        .iter()
+        .map(|unit| (unit.id().hitpoints().max(0) as u32) / 256)
+        .sum();
+    Some(SelectionView {
+        count: units.len(),
+        name: one_kind.then(|| unit_name(bw, kind)),
+        icon: one_kind.then(|| production::unit_icon(kind, bw)),
+        owner: first.player(),
+        hit_points,
+        max_hit_points,
+        order: state.selection_order,
+    })
 }
 
 /// The cheats the controls offer, and whether each is on: every one the sandbox carries out itself,
@@ -131,21 +180,25 @@ pub(super) fn action_for(
     screen: Rect,
 ) -> Option<SandboxAction> {
     Some(match command {
+        SandboxCommand::SetMode(Mode::Edit) => SandboxAction::LeaveTest,
+        SandboxCommand::SetMode(Mode::Test) => SandboxAction::EnterTest,
+        SandboxCommand::KeepPosition => SandboxAction::KeepPosition,
         SandboxCommand::SetPaused(paused) => SandboxAction::SetPaused(paused),
         SandboxCommand::StepFrame => SandboxAction::StepFrame,
         SandboxCommand::SetSpeed(index) => SandboxAction::SetSpeed(*SPEEDS.get(index)?),
-        SandboxCommand::Save => SandboxAction::SaveState,
-        SandboxCommand::Load => SandboxAction::RestoreState,
-        SandboxCommand::Reset => SandboxAction::ResetToStart,
-        SandboxCommand::Undo => SandboxAction::Undo,
         SandboxCommand::SaveScenario { as_new } => SandboxAction::SaveScenario { as_new },
         SandboxCommand::SetCheat { cheat, on } => match cheat_flag(cheat) {
             Some(bit) => SandboxAction::SetCheatFlag { bit, on },
             None => SandboxAction::SetRevealMap(on),
         },
-        SandboxCommand::AddResources(amount) => SandboxAction::AddResources {
-            minerals: amount,
-            gas: amount,
+        SandboxCommand::SetResources {
+            player,
+            minerals,
+            gas,
+        } => SandboxAction::SetResources {
+            player,
+            minerals,
+            gas,
         },
         SandboxCommand::Spawn {
             unit_id,
@@ -154,15 +207,6 @@ pub(super) fn action_for(
             at,
         } => {
             let (x, y) = to_map(bw.map_view, screen, at);
-            debug!(
-                "Sandbox: a spawn at screen point ({:.0}, {:.0}) of {:.0}x{:.0} is map pixel \
-                 ({x}, {y}) of the view {:?}",
-                at.x,
-                at.y,
-                screen.width(),
-                screen.height(),
-                bw.map_view,
-            );
             SandboxAction::SpawnUnits {
                 unit_id: UnitId(unit_id),
                 owner,
@@ -182,6 +226,10 @@ pub(super) fn action_for(
             }
         }
         SandboxCommand::RemoveSelection => SandboxAction::KillSelection,
+        SandboxCommand::SetSelectionHealth(percent) => {
+            SandboxAction::SetSelectionHealth { percent }
+        }
+        SandboxCommand::ActAs(player) => SandboxAction::ActAs(Some(player)),
         SandboxCommand::Leave => return None,
     })
 }
@@ -208,8 +256,10 @@ mod tests {
             speed: SPEEDS[1],
             can_change_speed: true,
             paused: false,
-            nothing_left: false,
-            local_race: None,
+            mode: sandbox::Mode::Edit,
+            players: Vec::new(),
+            acting_as: None,
+            selection_order: None,
             scenario: Default::default(),
         }
     }

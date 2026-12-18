@@ -80,16 +80,16 @@ pub struct GameMenuOutcome {
     /// Whether the player asked to leave the game: at once in a replay, and by way of the leave
     /// question otherwise (see [`leave_asks_first`]).
     pub leave: bool,
-    /// Whether the player asked for a sandbox game to go back to its start.
-    pub reset: bool,
+    /// Whether the player asked for a sandbox game being tested to go back to Edit.
+    pub back_to_edit: bool,
 }
 
 /// What the menu offers in a sandbox game, in place of what only a game with other players in it
-/// has: no alliances, no objectives, and a way back to the start.
+/// has: no alliances, no objectives, and, while the game is tested, the way back to Edit.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub struct SandboxMenu {
-    /// Whether the game can go back to its start.
-    pub can_reset: bool,
+    /// Whether the game is being tested rather than edited.
+    pub testing: bool,
 }
 
 /// Draws the in-game menu over the game.
@@ -217,8 +217,8 @@ fn draw_actions(ui: &mut Ui, playing: bool, pause: Option<PauseControl>) -> Game
     outcome
 }
 
-/// A sandbox game's stack: Options, pausing, back to the start, leaving at once, and the way back
-/// to the game, in the order a game's own menu would have them.
+/// A sandbox game's stack: Options, pausing, back to Edit, leaving at once, and the way back to the
+/// game, in the order a game's own menu would have them.
 fn draw_sandbox_actions(
     ui: &mut Ui,
     pause: Option<PauseControl>,
@@ -249,12 +249,12 @@ fn draw_sandbox_actions(
             outcome.set_paused = Some(pausing);
         }
     }
-    if sandbox.can_reset {
+    if sandbox.testing {
         ui.add_space(BUTTON_GAP);
-        outcome.reset = widgets::plate_button(
+        outcome.back_to_edit = widgets::plate_button(
             ui,
             &spec,
-            &tr!("gameMenu.resetToStart", "Reset to start"),
+            &tr!("gameMenu.backToEdit", "Back to Edit"),
             size,
             ButtonPlate::standard(),
         )

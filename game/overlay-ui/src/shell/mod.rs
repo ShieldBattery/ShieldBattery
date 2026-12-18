@@ -482,6 +482,12 @@ impl Shell {
         self.options_section
     }
 
+    /// Picks a sandbox game's tool, and the unit it places and how many, for a host restoring what a
+    /// player had picked.
+    pub fn set_sandbox_tool(&mut self, tool: crate::sandbox::Tool, unit: Option<(u16, u8)>) {
+        self.sandbox.set_tool(tool, unit);
+    }
+
     /// Opens or closes a menu on the alliances screen, for a host restoring what a player had open.
     pub fn set_alliances_menu(&mut self, menu: Option<AlliancesMenu>) {
         self.alliances_menu = menu;
@@ -867,12 +873,7 @@ impl Shell {
             .sandbox
             .filter(|_| self.host.sandbox && self.host.game_started)
         {
-            let out = self.sandbox.frame(
-                ctx,
-                view,
-                self.host.game_seconds,
-                game_primary_press.is_some(),
-            );
+            let out = self.sandbox.frame(ctx, view, self.host.minimap_rect);
             hit_rects.extend(out.hit_rects.into_iter().map(HitRect::new));
             self.intents
                 .extend(out.commands.into_iter().map(Intent::Sandbox));
@@ -987,8 +988,9 @@ impl Shell {
         if let Some(paused) = outcome.set_paused {
             self.set_paused(paused);
         }
-        if outcome.sandbox_reset {
-            self.sandbox.issue(SandboxCommand::Reset);
+        if outcome.sandbox_back_to_edit {
+            self.sandbox
+                .issue(SandboxCommand::SetMode(crate::sandbox::Mode::Edit));
             if self.top_modal() == Some(id) {
                 self.dismiss_top_modal();
             }

@@ -92,6 +92,11 @@ impl BwScr {
                     let game = self.game();
                     if !game.is_null() && !data.is_null() {
                         let command = std::slice::from_raw_parts(data, len);
+                        // A sandbox game being edited runs the commands that act on units at once,
+                        // and outside the turns it never takes.
+                        if super::sandbox::intercept_command(self, command) {
+                            return;
+                        }
                         self.note_command_sent(command);
                         #[cfg(debug_assertions)]
                         {

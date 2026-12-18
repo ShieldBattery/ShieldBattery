@@ -21,6 +21,7 @@ impl BwScr {
     /// the flag, and a stalled step lets it go too (see `end_session_for_requested_exit`).
     unsafe fn leave_game_loop(&self) {
         unsafe {
+            super::sandbox::before_leaving(self);
             self.netcode_v2.continue_game_loop.write(0);
         }
     }

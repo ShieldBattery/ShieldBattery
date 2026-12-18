@@ -1,8 +1,9 @@
-//! Saving a sandbox game's whole simulation and putting it back later.
+//! Keeping a sandbox game's edited position while it is tested, and putting it back after.
 //!
-//! A sandbox game keeps two states of its simulation: the one the player saved last, and the one
-//! the game started from, taken before the first logic step of frame 0. Either can be put back at
-//! any time, as often as the player likes, and the game plays on from it like from any other frame.
+//! A sandbox game keeps one state of its simulation: the edited position, taken as Test starts and
+//! again each time Keep this position replaces it (see [`super::mode`]). It is put back each time
+//! Test ends, as often as the person likes, and the game plays on from it like from any other
+//! frame.
 //!
 //! A state is a snapshot of the rollback engine's layout ([`Snapshots`]), compressed and kept for
 //! as long as the game runs the way replay seeking keeps its keyframes ([`crate::replay_seek`]),
@@ -13,8 +14,7 @@
 //!
 //! Putting a state back keeps what is the player's rather than the simulation's: where the camera
 //! is and whether the game is paused. Which cheats are on afterwards is the sandbox's to decide
-//! (see [`super`]), whatever cheat flags a state held. The start is taken after the game's starting
-//! conditions are applied, so it holds the resources they gave. The local selection becomes
+//! (see [`super`]), whatever cheat flags a state held. The local selection becomes
 //! the selection the restored simulation holds for the player, since that is what the commands
 //! they give next act on. The player's own turns still waiting to run were made against the state
 //! that was replaced, so they run as keep-alives instead, and the control group changes they were
@@ -38,27 +38,6 @@ use crate::netcode_v2;
 use crate::replay_seek::Codec;
 use crate::rollback::snapshot::{SnapshotExtras, Snapshots};
 use crate::rollback::tick::with_ui_images_off;
-
-/// Which of a sandbox game's states an action puts back.
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-pub enum Slot {
-    /// The state the player saved last.
-    Saved,
-    /// The state the game started from.
-    Start,
-    /// The state the last restore of one of the others replaced.
-    Undo,
-}
-
-impl Slot {
-    fn describe(self) -> &'static str {
-        match self {
-            Slot::Saved => "the saved state",
-            Slot::Start => "the start",
-            Slot::Undo => "the state before the last restore",
-        }
-    }
-}
 
 /// One state of the simulation, kept outside the snapshot layout's slots.
 struct SavedState {
@@ -91,26 +70,13 @@ impl SavedState {
             + self.apm.as_ref().map_or(0, ApmStats::heap_bytes)
             + self.recorded_commands.as_ref().map_or(0, |x| x.len())
     }
-
-    fn summary(&self) -> SavedSummary {
-        SavedSummary { frame: self.frame }
-    }
 }
 
-/// What the sandbox controls show of one saved state.
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-pub struct SavedSummary {
-    pub frame: u32,
-}
-
-/// What the sandbox controls show of the saved states.
+/// What the sandbox controls show of the edited position.
 #[derive(Clone, Debug, Default)]
 pub struct StatePanel {
-    /// Why this game can't save its state, once that is known.
+    /// Why this game can't keep its state, once that is known.
     pub unavailable: Option<String>,
-    pub saved: Option<SavedSummary>,
-    /// The state an Undo puts back.
-    pub undo: Option<SavedSummary>,
 }
 
 /// Why a state couldn't be taken.
@@ -139,15 +105,9 @@ struct States {
     codec: Option<Codec>,
     /// Why this game can't save its state, once that is known.
     unavailable: Option<String>,
-    /// Whether taking the start of the game is over with, done or refused.
-    start_attempted: bool,
-    start: Option<SavedState>,
-    saved: Option<SavedState>,
-    /// The state the last restore of the saved state or the start replaced.
-    undo: Option<SavedState>,
-    /// The state put back last and the frame it was on, until a logic step has simulated on from
-    /// it.
-    awaiting_first_step: Option<(Slot, u32)>,
+    edited: Option<SavedState>,
+    /// The frame the edited position was put back on, until a logic step has simulated on from it.
+    awaiting_first_step: Option<u32>,
 }
 
 static STATES: Mutex<States> = Mutex::new(States::new());
@@ -158,10 +118,7 @@ impl States {
             layout: None,
             codec: None,
             unavailable: None,
-            start_attempted: false,
-            start: None,
-            saved: None,
-            undo: None,
+            edited: None,
             awaiting_first_step: None,
         }
     }
@@ -233,23 +190,16 @@ impl States {
         }
     }
 
-    /// Puts the state in `slot` back. Returns what it did, for the log.
-    unsafe fn restore(&mut self, bw: &BwScr, slot: Slot) -> Result<Restored, String> {
+    /// Puts the edited position back. Returns what it did, for the log.
+    unsafe fn restore(&mut self, bw: &BwScr) -> Result<Restored, String> {
         unsafe {
             let States {
                 layout,
                 codec,
-                start,
-                saved,
-                undo,
+                edited,
                 ..
             } = self;
-            let state = match slot {
-                Slot::Saved => saved.as_mut(),
-                Slot::Start => start.as_mut(),
-                Slot::Undo => undo.as_mut(),
-            }
-            .ok_or("nothing is saved there")?;
+            let state = edited.as_mut().ok_or("no position is kept")?;
             let (Some(layout), Some(codec)) = (layout, codec) else {
                 return Err("there is no snapshot layout".into());
             };
@@ -297,7 +247,11 @@ impl States {
             if let (Some(is_paused), Some(paused)) = (&bw.is_paused, paused) {
                 is_paused.write(paused);
             }
-            bw.rollback_select_local(&bw.rollback_simulated_selection());
+            // A unit erased while the game was edited is still dying in the state, until its
+            // next step takes it off the map; the simulation's selection can still hold it.
+            let mut selection = bw.rollback_simulated_selection();
+            selection.retain(|x| (*x.unit()).order != bw_dat::order::DIE.0);
+            bw.rollback_select_local(&selection);
             let neutralized_turns =
                 netcode_v2::with_turn_state(|s| s.neutralize_queued_local_turns()).unwrap_or(0);
             sent_group_changes::reset();
@@ -317,8 +271,6 @@ impl States {
     fn panel(&self) -> StatePanel {
         StatePanel {
             unavailable: self.unavailable.clone(),
-            saved: self.saved.as_ref().map(SavedState::summary),
-            undo: self.undo.as_ref().map(SavedState::summary),
         }
     }
 }
@@ -398,53 +350,30 @@ unsafe fn probe(bw: &BwScr) -> String {
     }
 }
 
-/// Takes the state the game starts from, the first time this runs in a game: right before the
-/// first logic step of frame 0, the earliest point the game's state is complete and between steps,
-/// as everything a state is taken from has to be. A game with no state yet is tried again on the
-/// next step.
-pub(super) unsafe fn capture_start_if_due(bw: &BwScr) {
+/// Builds the snapshot layout, the first time this runs in a game, so that the first position kept
+/// doesn't wait on it. A game with no state yet is tried again on the next call; one that can't
+/// keep its state says why once.
+pub(super) unsafe fn prepare(bw: &BwScr) {
     unsafe {
         let mut states = STATES.lock();
-        if states.start_attempted {
-            return;
-        }
-        let Some(frame) = bw.rollback_frame_count() else {
-            return;
-        };
         let started = Instant::now();
-        match states.capture(bw, frame) {
-            Ok(state) => {
-                let elapsed = started.elapsed();
-                debug!(
-                    "Sandbox: captured the start at frame {frame}, before its first logic step: \
-                     {} raw bytes, {} compressed, {} kept, in {:.2} ms; state {}",
-                    state.raw_bytes,
-                    state.data.len(),
-                    state.kept_bytes(),
-                    elapsed.as_secs_f64() * 1000.0,
-                    probe(bw),
-                );
-                states.start = Some(state);
-                states.start_attempted = true;
-            }
-            Err(Refused::NotYet) => (),
-            Err(refused) => {
-                debug!(
-                    "Sandbox: couldn't capture the start at frame {frame}: {}",
-                    refused.describe()
-                );
-                states.start_attempted = true;
-            }
+        match states.ensure_layout(bw) {
+            Ok(()) => debug!(
+                "Sandbox: the snapshot layout is ready, in {:.2} ms",
+                started.elapsed().as_secs_f64() * 1000.0
+            ),
+            Err(refused) => debug!("Sandbox: no snapshot layout yet: {}", refused.describe()),
         }
     }
 }
 
-/// Takes the simulation's state as it is now into the save slot, in place of what was there.
-pub(super) unsafe fn save(bw: &BwScr) {
+/// Takes the simulation's state as it is now as the edited position, in place of the one kept
+/// before. Returns whether it could.
+pub(super) unsafe fn save(bw: &BwScr) -> bool {
     unsafe {
         let Some(frame) = bw.rollback_frame_count() else {
-            debug!("Sandbox: save state: no game");
-            return;
+            debug!("Sandbox: keep the position: no game");
+            return false;
         };
         let mut states = STATES.lock();
         let started = Instant::now();
@@ -452,7 +381,7 @@ pub(super) unsafe fn save(bw: &BwScr) {
             Ok(state) => {
                 let elapsed = started.elapsed();
                 debug!(
-                    "Sandbox: saved the state at frame {frame}: {} raw bytes, {} compressed, {} \
+                    "Sandbox: kept the position at frame {frame}: {} raw bytes, {} compressed, {} \
                      kept, in {:.2} ms; state {}",
                     state.raw_bytes,
                     state.data.len(),
@@ -460,61 +389,33 @@ pub(super) unsafe fn save(bw: &BwScr) {
                     elapsed.as_secs_f64() * 1000.0,
                     probe(bw),
                 );
-                states.saved = Some(state);
+                states.edited = Some(state);
+                true
             }
             Err(refused) => {
                 debug!(
-                    "Sandbox: couldn't save the state at frame {frame}: {}",
+                    "Sandbox: couldn't keep the position at frame {frame}: {}",
                     refused.describe()
                 );
+                false
             }
         }
     }
 }
 
-/// What putting a state back did besides, once it has.
-#[derive(Copy, Clone, Debug)]
-pub(super) struct RestoreDone {
-    /// Whether the state it replaced is now the one an Undo puts back.
-    pub undo_replaced: bool,
-}
-
-/// Puts the state in `slot` back, returning `None` if it couldn't. Putting back the saved state or
-/// the start first keeps the state it replaces, for an Undo to put back; an Undo is undone by
-/// nothing.
-pub(super) unsafe fn restore(bw: &BwScr, slot: Slot) -> Option<RestoreDone> {
+/// Puts the edited position back, returning whether it could.
+pub(super) unsafe fn restore(bw: &BwScr) -> bool {
     unsafe {
         let mut states = STATES.lock();
         let Some(from) = bw.rollback_frame_count() else {
-            debug!("Sandbox: restore {}: no game", slot.describe());
-            return None;
+            debug!("Sandbox: put the edited position back: no game");
+            return false;
         };
-        let has_state = match slot {
-            Slot::Saved => states.saved.is_some(),
-            Slot::Start => states.start.is_some(),
-            Slot::Undo => states.undo.is_some(),
-        };
-        let mut undo_replaced = false;
-        if slot != Slot::Undo && has_state {
-            match states.capture(bw, from) {
-                Ok(state) => {
-                    states.undo = Some(state);
-                    undo_replaced = true;
-                }
-                Err(refused) => debug!(
-                    "Sandbox: couldn't keep frame {from} for an undo: {}",
-                    refused.describe()
-                ),
-            }
-        }
         let started = Instant::now();
-        match states.restore(bw, slot) {
+        match states.restore(bw) {
             Ok(restored) => {
                 let elapsed = started.elapsed();
-                states.awaiting_first_step = Some((slot, restored.frame));
-                if slot == Slot::Undo {
-                    states.undo = None;
-                }
+                states.awaiting_first_step = Some(restored.frame);
                 if !restored.recorded_commands_kept {
                     warn!(
                         "Sandbox: the replay recorder's buffer couldn't take back the restored \
@@ -522,10 +423,9 @@ pub(super) unsafe fn restore(bw: &BwScr, slot: Slot) -> Option<RestoreDone> {
                     );
                 }
                 debug!(
-                    "Sandbox: restored {} at frame {} from frame {from}: {} raw bytes, {} \
-                     compressed, in {:.2} ms; {} queued turns of the player's own made \
+                    "Sandbox: put the edited position back at frame {} from frame {from}: {} raw \
+                     bytes, {} compressed, in {:.2} ms; {} queued turns of the player's own made \
                      keep-alives; state {}",
-                    slot.describe(),
                     restored.frame,
                     restored.raw_bytes,
                     restored.compressed_bytes,
@@ -533,24 +433,21 @@ pub(super) unsafe fn restore(bw: &BwScr, slot: Slot) -> Option<RestoreDone> {
                     restored.neutralized_turns,
                     probe(bw),
                 );
-                Some(RestoreDone { undo_replaced })
+                true
             }
             Err(reason) => {
-                debug!(
-                    "Sandbox: couldn't restore {} at frame {from}: {reason}",
-                    slot.describe()
-                );
-                None
+                debug!("Sandbox: couldn't put the edited position back at frame {from}: {reason}");
+                false
             }
         }
     }
 }
 
-/// Logs the first logic step that simulates on from a state put back, once it has.
+/// Logs the first logic step that simulates on from the edited position put back, once it has.
 pub(super) unsafe fn after_step(bw: &BwScr) {
     unsafe {
         let mut states = STATES.lock();
-        let Some((slot, restored)) = states.awaiting_first_step else {
+        let Some(restored) = states.awaiting_first_step else {
             return;
         };
         // A paused game steps without simulating a frame.
@@ -559,13 +456,12 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
         };
         states.awaiting_first_step = None;
         debug!(
-            "Sandbox: first step after restoring {} simulated frame {frame} from frame {restored}",
-            slot.describe(),
+            "Sandbox: first step from the edited position simulated frame {frame} from frame {restored}"
         );
     }
 }
 
-/// What the sandbox controls show of the saved states.
+/// What the sandbox controls show of the edited position.
 pub(super) fn panel() -> StatePanel {
     STATES.lock().panel()
 }

@@ -20,6 +20,8 @@ mod capture;
 mod intent;
 mod rebuild;
 
+pub(super) use intent::intent;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -116,6 +118,12 @@ pub(super) unsafe fn rebuild_if_due(bw: &BwScr) {
         let slot_players = SLOT_PLAYERS.lock().clone();
         rebuild::rebuild(bw, scenario, &slot_players);
     }
+}
+
+/// The orders of `unit`, as a scenario would read them: any unit an order targets counts as one
+/// saved.
+pub(super) unsafe fn unit_orders(unit: crate::bw::unit::Unit) -> intent::UnitOrders {
+    unsafe { capture::unit_orders(unit, &|target| target.map(|_| 0)) }
 }
 
 /// Why this game can't be saved as a scenario, or `None` when it can.

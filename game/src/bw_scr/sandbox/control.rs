@@ -1,0 +1,243 @@
+//! Acting as another player of a sandbox game while it is being edited: selecting their units with
+//! the game's own selection, giving them orders from the command card, the hotkeys and a right
+//! click, and having every such command take effect at once, though no logic step runs.
+//!
+//! What makes the game's UI act for a player is the local player id: box selection keeps to that
+//! player's units, the command card and the hotkeys are offered for them, and the resources shown
+//! are theirs. So while the person acts as another player, that id is the other player's, but only
+//! between the game loop's calls for a logic step. Each call puts the person's own id back for its
+//! whole length (see [`as_person`]), so everything the sandbox carries out there (its queued
+//! actions, the states it takes and puts back, a scenario's capture) and every logic step sees the
+//! person as the local player, and nothing of the other identity reaches the simulation or what is
+//! saved of it. The person's storm id is never changed.
+//!
+//! The commands the person gives while the game is edited go out through the game's command
+//! sender. The game would keep them for its next turn, which an edited game never takes, and run
+//! them as the person: so each one that acts on units (selecting them, ordering them, training,
+//! building, research and control groups) is taken out there and run between steps as the player
+//! acted as (see [`super::orders::run_commands`]). The orders it gives are part of the edited
+//! position from then on: Test starts from them, and a scenario saved keeps them.
+//!
+//! Selecting a unit of another player while editing makes the person act as that player, so a
+//! click on one of their units is all it takes to command them, and a click on one of the person's
+//! own takes them back. Leaving the edit for Test, or the game, makes them themselves again.
+
+use parking_lot::Mutex;
+
+use super::mode::{self, Mode};
+use super::{SandboxAction, queue};
+use crate::bw::Bw;
+use crate::bw::unit::Unit;
+use crate::bw_scr::BwScr;
+use crate::game_thread;
+
+struct Control {
+    /// The player the person acts as, while it isn't themselves.
+    acting_as: Option<u8>,
+    /// The person's own local player id while another one is written in its place.
+    person: Option<u8>,
+}
+
+static CONTROL: Mutex<Control> = Mutex::new(Control {
+    acting_as: None,
+    person: None,
+});
+
+/// Puts the person's own identity back for as long as `f` runs, and the identity of the player
+/// they act as back once it has returned.
+pub(super) unsafe fn as_person<R>(bw: &BwScr, f: impl FnOnce() -> R) -> R {
+    unsafe {
+        lift(bw);
+        let result = f();
+        let reselect = follow_selection(bw);
+        apply(bw);
+        // Selected again only now, so the console is rebuilt for who the person acts as.
+        if let Some(units) = reselect {
+            bw.engine_select(&units);
+        }
+        result
+    }
+}
+
+/// The person's own player id: the local player id, or what it was before another was written in
+/// its place. `None` for an observer, or before the game has one.
+pub(super) unsafe fn person(bw: &BwScr) -> Option<u8> {
+    let control = CONTROL.lock();
+    match control.person {
+        Some(person) => Some(person),
+        None => u8::try_from(unsafe { bw.local_player_id.resolve() })
+            .ok()
+            .filter(|&x| x < 8),
+    }
+}
+
+/// The player the person acts as.
+pub(super) unsafe fn acting_as(bw: &BwScr) -> Option<u8> {
+    let acting_as = CONTROL.lock().acting_as;
+    acting_as.or_else(|| unsafe { person(bw) })
+}
+
+/// Writes the person's own id back, if another is written.
+unsafe fn lift(bw: &BwScr) {
+    let mut control = CONTROL.lock();
+    if let Some(person) = control.person.take() {
+        unsafe { bw.local_player_id.write(u32::from(person)) };
+    }
+}
+
+/// Writes the id of the player the person acts as in place of their own, if they act as another.
+unsafe fn apply(bw: &BwScr) {
+    let mut control = CONTROL.lock();
+    let Some(player) = control.acting_as else {
+        return;
+    };
+    unsafe {
+        let Some(own) = u8::try_from(bw.local_player_id.resolve())
+            .ok()
+            .filter(|&x| x < 8)
+        else {
+            control.acting_as = None;
+            return;
+        };
+        if own == player {
+            control.acting_as = None;
+            return;
+        }
+        control.person = Some(own);
+        bw.local_player_id.write(u32::from(player));
+    }
+}
+
+/// Makes the person act as `player`, or as themselves. Runs between steps, with the person's own
+/// identity in place. The selection is emptied, since it holds the units of who they acted as
+/// before; the game's UI is rebuilt for the new identity on the next selection.
+pub(super) unsafe fn act_as(bw: &BwScr, player: Option<u8>) {
+    unsafe {
+        let person = person(bw);
+        let player = player.filter(|&x| x < 8 && Some(x) != person);
+        let mut control = CONTROL.lock();
+        if control.acting_as == player {
+            return;
+        }
+        let before = control.acting_as;
+        control.acting_as = player;
+        drop(control);
+        bw.engine_select(&[]);
+        debug!("Sandbox: acting as {player:?} (the person is {person:?}), was {before:?}");
+    }
+}
+
+/// While the game is edited, makes the person act as the owner of the units they have selected,
+/// when those are all one other player's. The owner's selection in the simulation is made the same
+/// units, since the selection command the game sent for them ran as the player acted as before.
+/// Returns the units to select again once the new identity is in place, which rebuilds the console
+/// for it.
+unsafe fn follow_selection(bw: &BwScr) -> Option<Vec<*mut crate::bw::Unit>> {
+    unsafe {
+        if mode::mode() != Mode::Edit || bw.game().is_null() {
+            return None;
+        }
+        let selected: Vec<Unit> = bw.client_selection().into_iter().flatten().collect();
+        let owner = selected.first()?.player();
+        if owner >= 8 || selected.iter().any(|x| x.player() != owner) {
+            return None;
+        }
+        if acting_as(bw) == Some(owner) {
+            return None;
+        }
+        let person = person(bw);
+        CONTROL.lock().acting_as = (Some(owner) != person).then_some(owner);
+        if let Err(e) = super::orders::select_as(bw, owner, &selected) {
+            warn!("Sandbox: couldn't select the units of player {owner} as them: {e:?}");
+        }
+        debug!(
+            "Sandbox: the selection is {} units of player {owner}; acting as them (the person is \
+             {person:?})",
+            selected.len(),
+        );
+        Some(selected.iter().map(|x| **x).collect())
+    }
+}
+
+/// Makes the person themselves again, as leaving the edit does. Runs between steps, with the
+/// person's own identity in place.
+pub(super) unsafe fn release(bw: &BwScr) {
+    unsafe { act_as(bw, None) };
+}
+
+/// Forgets who the person acted as, for a new game.
+pub(super) fn reset_for_game_init() {
+    *CONTROL.lock() = Control {
+        acting_as: None,
+        person: None,
+    };
+}
+
+/// Whether the game's command `id` acts on units: selections, orders, training, building,
+/// research and control groups. Pausing, chat, alliances, vision, leaving and the network's own
+/// commands are left to the game.
+fn acts_on_units(id: u8) -> bool {
+    matches!(id, 0x09..=0x0c | 0x13..=0x15 | 0x18..=0x36 | 0x5a | 0x60..=0x65)
+}
+
+/// Takes `command`, which the local player's input is about to send, out of the game's turn when
+/// the game is being edited and it acts on units, queueing it to run as the player the person acts
+/// as. Returns whether it took it.
+pub(in crate::bw_scr) unsafe fn intercept(bw: &BwScr, command: &[u8]) -> bool {
+    if !game_thread::is_sandbox() || mode::mode() != Mode::Edit {
+        return false;
+    }
+    let Some(&id) = command.first() else {
+        return false;
+    };
+    if !acts_on_units(id) {
+        return false;
+    }
+    let Some(player) = (unsafe { acting_as(bw) }) else {
+        return false;
+    };
+    queue(SandboxAction::RunCommands {
+        player,
+        commands: command.to_vec(),
+    });
+    true
+}
+
+#[cfg(test)]
+mod test {
+    use super::acts_on_units;
+    use crate::bw::commands::id;
+
+    #[test]
+    fn unit_commands_are_taken_and_the_rest_left_to_the_game() {
+        for taken in [
+            id::SELECT,
+            id::SELECT_ADD,
+            id::HOTKEY,
+            id::RIGHT_CLICK,
+            id::TARGETED_ORDER,
+            id::UNLOAD,
+            id::RIGHT_CLICK_EXTENDED,
+            id::TARGETED_ORDER_EXTENDED,
+            id::SELECT_EXTENDED,
+        ] {
+            assert!(acts_on_units(taken), "{taken:#x}");
+        }
+        for left in [
+            id::NOP,
+            id::VISION,
+            id::ALLIANCE,
+            id::PAUSE,
+            id::RESUME,
+            id::CHEAT,
+            id::SYNC,
+            id::LEAVE_GAME,
+            id::MINIMAP_PING,
+            id::CHAT,
+            id::SET_TURN_RATE,
+            id::SET_NETWORK_SPEED,
+        ] {
+            assert!(!acts_on_units(left), "{left:#x}");
+        }
+    }
+}

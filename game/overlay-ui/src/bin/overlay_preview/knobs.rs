@@ -84,6 +84,7 @@ pub struct Knobs {
     pub kitchen_sink: kitchen_sink::Knobs,
     pub netstat: netstat::Knobs,
     pub observer: observer::Knobs,
+    pub sandbox: scenarios::sandbox::Knobs,
     pub sandbox_loading: sandbox_loading::Knobs,
     pub shell: scenarios::shell::Knobs,
     pub playback_controls: playback_controls::Knobs,

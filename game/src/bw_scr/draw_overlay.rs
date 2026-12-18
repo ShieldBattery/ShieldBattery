@@ -871,12 +871,15 @@ impl OverlayState {
                 bw.replay
                     .map_or(FASTEST_GAME_SPEED, |replay| replay.game_speed),
             ),
-            // A sandbox game pauses with its own controls, which keep the game's pauses unspent.
+            // A sandbox game pauses with its own controls, which keep the game's pauses unspent,
+            // and only while it is tested: an edited game is always held still.
             pause_control: match &bw.sandbox {
-                Some(sandbox) => Some(match sandbox.paused {
-                    true => PauseControl::Resume,
-                    false => PauseControl::Pause { left: None },
-                }),
+                Some(sandbox) => (sandbox.mode == crate::bw_scr::sandbox::Mode::Test).then_some(
+                    match sandbox.paused {
+                        true => PauseControl::Resume,
+                        false => PauseControl::Pause { left: None },
+                    },
+                ),
                 None => bw.pause_control,
             },
             minimap_rect: self.minimap_place(bw).map(|place| place.rect),
@@ -1983,17 +1986,6 @@ impl OverlayState {
                                     self.shell.sandbox_pause_key();
                                 }
                             }
-                        }
-                        return Some(0);
-                    }
-                    // TEMPORARY, debug builds only: Insert runs the sandbox's order probe. Remove
-                    // with `sandbox::order_probe`.
-                    #[cfg(debug_assertions)]
-                    if vkey == winapi::um::winuser::VK_INSERT && crate::game_thread::is_sandbox() {
-                        if pressed && lparam & (1 << 30) == 0 {
-                            crate::bw_scr::sandbox::queue(
-                                crate::bw_scr::sandbox::SandboxAction::OrderProbe,
-                            );
                         }
                         return Some(0);
                     }
