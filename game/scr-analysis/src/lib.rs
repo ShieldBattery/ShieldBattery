@@ -1345,6 +1345,13 @@ impl<'e> Analysis<'e> {
         self.0.kill_unit()
     }
 
+    /// `order_die(this = unit)`: the Die order's step, which a unit given Die runs at its next
+    /// order step. With order flag 4 set it hides the unit and destroys it at once, with no death
+    /// animation, leaving it on the dying list for the next unit step to free.
+    pub fn order_die(&mut self) -> Option<VirtualAddress> {
+        self.0.order_function(0x00)
+    }
+
     /// `place_creep_rect(x_tile, y_tile, width_tiles, height_tiles, skip_corners)`; cdecl on
     /// 32-bit. Places creep on each tile of the rectangle that is on the map, can take creep and
     /// isn't occupied by a building, leaving the four corner tiles out when `skip_corners` is

@@ -703,36 +703,73 @@ unsafe fn show_to_who_sees_it(bw: &BwScr, unit: Unit) {
 }
 
 /// Erases `units`: each living one is removed the way a map's Remove Unit trigger removes it, with
-/// no death and nothing left behind. A held-still world takes it off the map only at its next logic
-/// step, so until then it is kept from being drawn and is taken out of the local player's selection.
-/// Returns how many were erased, or `None` without the engine function that does it.
+/// no death and nothing left behind. The Die order it is given is then run at once, as the game's
+/// next step would run it, so that the unit is off the map, out of the supply counts and every
+/// selection, and forgotten by other units' orders before anything else happens: a held-still
+/// world takes no step. Units that die with an erased one (the passengers of a transport, a
+/// Carrier's or Reaver's hangar, a silo's missile, a unit in training) are removed along with it.
+/// The slots are freed by the game's next unit step. Returns how many were erased, or `None`
+/// without the engine function that does it.
 unsafe fn erase(bw: &BwScr, units: &[Unit], asked: &str) -> Option<usize> {
-    /// `Unit::order_flags`: the unit is removed rather than killed when its death order runs.
-    const REMOVE: u8 = 0x4;
     unsafe {
         let Some(kill_unit) = bw.sandbox.kill_unit else {
             debug!("Sandbox: {asked}: kill_unit unavailable");
             return None;
         };
         let rng = SyncedRngEnabled::new(&bw.enable_rng);
+        // Units that were already waiting to die are left to the game.
+        let waiting = waiting_to_die(bw);
         let mut erased = Vec::new();
         for &unit in units {
             // A unit already dying or erased is left to finish.
             if is_dying_or_erased(unit) {
                 continue;
             }
-            (**unit).order_flags |= REMOVE;
+            (**unit).order_flags |= REMOVE_WITHOUT_DEATH;
             kill_unit.call1(*unit);
-            for part in [Some(unit), unit.subunit_linked()].into_iter().flatten() {
-                // What is drawn follows the sprite's vision mask, which the game works out again
-                // at its next step. The sprite's hidden flag is left for the removal to set: the
-                // step that removes a unit whose sprite already has it crashes.
-                if let Some(sprite) = part.sprite() {
-                    (**sprite).visibility_mask = 0;
-                }
-            }
             erased.push(*unit);
         }
+        let removed_at_once = match bw.sandbox.order_die {
+            Some(order_die) => {
+                let mut pending = erased.clone();
+                let mut removed = 0;
+                while let Some(unit) = pending.pop() {
+                    // The game refuses Die to a unit when its order pool runs low; such a unit is
+                    // left as it is.
+                    let given_die = Unit::from_ptr(unit).is_some_and(|x| {
+                        x.order() == bw_dat::order::DIE && (*unit).order_state == 0
+                    });
+                    if !given_die {
+                        continue;
+                    }
+                    order_die.call1(unit);
+                    removed += 1;
+                    for killed in waiting_to_die(bw) {
+                        if !waiting.contains(&killed) && !pending.contains(&killed) {
+                            (*killed).order_flags |= REMOVE_WITHOUT_DEATH;
+                            pending.push(killed);
+                        }
+                    }
+                }
+                removed
+            }
+            None => {
+                // Without the Die order's step the game removes them at its next step; until then
+                // they are kept from being drawn. What is drawn follows the sprite's vision mask,
+                // which the game works out again at that step. The sprite's hidden flag is left for
+                // the removal to set: the step that removes a unit whose sprite already has it
+                // crashes.
+                for &unit in &erased {
+                    let unit = Unit::from_ptr(unit).expect("erased units aren't null");
+                    for part in [Some(unit), unit.subunit_linked()].into_iter().flatten() {
+                        if let Some(sprite) = part.sprite() {
+                            (**sprite).visibility_mask = 0;
+                        }
+                    }
+                }
+                0
+            }
+        };
         drop(rng);
         if !erased.is_empty() {
             let left: Vec<*mut bw::Unit> = bw
@@ -744,7 +781,34 @@ unsafe fn erase(bw: &BwScr, units: &[Unit], asked: &str) -> Option<usize> {
                 .collect();
             bw.engine_select(&left);
         }
+        debug!(
+            "Sandbox: {asked}: {} erased, {removed_at_once} taken off the map at once",
+            erased.len(),
+        );
         Some(erased.len())
+    }
+}
+
+/// `Unit::order_flags`: the unit is removed rather than killed when its death order runs.
+const REMOVE_WITHOUT_DEATH: u8 = 0x4;
+
+/// Every unit that has been given the Die order and hasn't run it yet: one with a sprite, the Die
+/// order and its first order state. A unit whose Die order ran has the next state, and a freed
+/// slot has no sprite.
+unsafe fn waiting_to_die(bw: &BwScr) -> Vec<*mut bw::Unit> {
+    unsafe {
+        let Some(array) = bw.unit_array() else {
+            return Vec::new();
+        };
+        (0..array.len() as u32)
+            .filter_map(|i| array.get_by_index(i))
+            .filter(|&unit| {
+                unit.sprite().is_some()
+                    && unit.order() == bw_dat::order::DIE
+                    && (**unit).order_state == 0
+            })
+            .map(|unit| *unit)
+            .collect()
     }
 }
 
@@ -972,6 +1036,8 @@ pub(super) struct SandboxEngine {
     unit_creation: Option<UnitCreation>,
     /// `kill_unit(this = unit)`.
     kill_unit: Option<Thiscall<unsafe extern "C" fn(*mut bw::Unit)>>,
+    /// `order_die(this = unit)`, which takes a unit given Die off the map at once.
+    order_die: Option<Thiscall<unsafe extern "C" fn(*mut bw::Unit)>>,
     /// `create_starting_units()`, which makes every player's starting units of a melee game at
     /// their start locations. Hooked to start the players at the start locations the setup picked.
     pub(super) create_starting_units: Option<scr_analysis::VirtualAddress>,
@@ -1189,6 +1255,12 @@ impl SandboxEngine {
         let kill_unit = analysis
             .kill_unit()
             .map(|kill_unit| Thiscall::foreign(kill_unit.0 as usize));
+        let order_die = analysis
+            .order_die()
+            .map(|order_die| Thiscall::foreign(order_die.0 as usize));
+        if order_die.is_none() {
+            warn!("Could not find order_die; an erased unit stays until the game's next step");
+        }
         if cheat_flags.is_none() || unit_creation.is_none() || kill_unit.is_none() {
             warn!(
                 "Could not find all of the sandbox powers' engine pieces: cheat_flags={}, \
@@ -1206,6 +1278,7 @@ impl SandboxEngine {
             cheat_flags,
             unit_creation,
             kill_unit,
+            order_die,
             create_starting_units,
             player_trigger_lists: analysis
                 .player_trigger_lists()
