@@ -151,4 +151,116 @@ describe('common/sandbox/scenario', () => {
       expect(plain.ok && summarizeSandboxScenario(plain.scenario).hasDrill).toBe(false)
     })
   })
+
+  describe('unit states', () => {
+    /** The sample with a unit added at index 100: a Marine of player 1's, with `fields` over it. */
+    function withUnit(fields: Record<string, unknown>): any {
+      const file = copyOfSample()
+      file.units.push({
+        index: 100,
+        unitType: 0,
+        owner: 1,
+        x: 100,
+        y: 100,
+        hitPoints: 40,
+        shields: 0,
+        energy: 0,
+        order: { kind: 'none' },
+        ...fields,
+      })
+      return file
+    }
+
+    /** Adds a unit to `file`, a Marine of player 1's with `fields` over it, and returns it. */
+    function unit(file: any, fields: Record<string, unknown>): any {
+      file.units.push({
+        index: file.units.length + 200,
+        unitType: 0,
+        owner: 1,
+        x: 100,
+        y: 100,
+        hitPoints: 40,
+        shields: 0,
+        energy: 0,
+        order: { kind: 'none' },
+        ...fields,
+      })
+      return file.units[file.units.length - 1]
+    }
+
+    test('a unit in each state reads back exactly as it is written', () => {
+      const file = copyOfSample()
+      const bunker = unit(file, { unitType: 125 })
+      unit(file, { loadedIn: bunker.index })
+      const commandCenter = unit(file, { unitType: 106 })
+      unit(file, { unitType: 108, attachedTo: commandCenter.index, hasNuke: true })
+      unit(file, { unitType: 72, hangar: 8 })
+      unit(file, { unitType: 2, spiderMines: 1 })
+      unit(file, { unitType: 7, carrying: 'gas' })
+      unit(file, { unitType: 111, lifted: true })
+      unit(file, { unitType: 103, owner: 0, burrowed: true })
+      const result = readSandboxScenario(file)
+      expect(result.ok ? undefined : result.reason).toBe(undefined)
+      expect(result.ok && JSON.parse(JSON.stringify(result.scenario))).toEqual(file)
+    })
+
+    test('a state set to false reads as unset', () => {
+      const result = readSandboxScenario(withUnit({ burrowed: false }))
+      expect(result.ok && 'burrowed' in result.scenario.units.at(-1)!).toBe(false)
+    })
+
+    test('a loaded unit must name a transport of its owner that takes it', () => {
+      const file = copyOfSample()
+      const dropship = unit(file, { unitType: 11 })
+      const marine = unit(file, { loadedIn: dropship.index })
+      expect(readSandboxScenario(file).ok).toBe(true)
+      marine.loadedIn = 999
+      expect(readSandboxScenario(file).ok).toBe(false)
+      marine.loadedIn = marine.index
+      expect(readSandboxScenario(file).ok).toBe(false)
+      const zergling = unit(file, { unitType: 37, owner: 0 })
+      marine.loadedIn = zergling.index
+      expect(readSandboxScenario(file).ok).toBe(false)
+      dropship.owner = 0
+      marine.loadedIn = dropship.index
+      expect(readSandboxScenario(file).ok).toBe(false)
+      const bunker = unit(file, { unitType: 125, owner: 0 })
+      const zealot = unit(file, { unitType: 65, owner: 0, loadedIn: bunker.index })
+      marine.loadedIn = undefined
+      expect(readSandboxScenario(file).ok).toBe(false)
+      zealot.loadedIn = undefined
+      expect(readSandboxScenario(file).ok).toBe(true)
+    })
+
+    test('an addon must name a building of its owner it attaches to, one addon each', () => {
+      const file = copyOfSample()
+      const factory = unit(file, { unitType: 113 })
+      const shop = unit(file, { unitType: 120, attachedTo: factory.index })
+      expect(readSandboxScenario(file).ok).toBe(true)
+      const starport = unit(file, { unitType: 114 })
+      shop.attachedTo = starport.index
+      expect(readSandboxScenario(file).ok).toBe(false)
+      shop.attachedTo = factory.index
+      unit(file, { unitType: 120, attachedTo: factory.index })
+      expect(readSandboxScenario(file).ok).toBe(false)
+      file.units.pop()
+      factory.owner = 0
+      expect(readSandboxScenario(file).ok).toBe(false)
+      factory.owner = 1
+      factory.lifted = true
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('a state is refused on a unit that has no such state', () => {
+      expect(readSandboxScenario(withUnit({ attachedTo: 0 })).ok).toBe(false)
+      expect(readSandboxScenario(withUnit({ hangar: 2 })).ok).toBe(false)
+      expect(readSandboxScenario(withUnit({ unitType: 72, hangar: 9 })).ok).toBe(false)
+      expect(readSandboxScenario(withUnit({ spiderMines: 2 })).ok).toBe(false)
+      expect(readSandboxScenario(withUnit({ hasNuke: true })).ok).toBe(false)
+      expect(readSandboxScenario(withUnit({ carrying: 'minerals' })).ok).toBe(false)
+      expect(readSandboxScenario(withUnit({ unitType: 7, carrying: 'ore' })).ok).toBe(false)
+      expect(readSandboxScenario(withUnit({ lifted: true })).ok).toBe(false)
+      expect(readSandboxScenario(withUnit({ burrowed: 'yes' })).ok).toBe(false)
+    })
+  })
 })

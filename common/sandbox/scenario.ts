@@ -174,7 +174,57 @@ export interface ScenarioUnit {
   shields: number
   energy: number
   order: ScenarioOrder
+  // The state the unit is in beyond what its order gives it, as a player would name it. Each is
+  // left out where the unit isn't in it.
+  /** Burrowed where it stands. */
+  burrowed?: true
+  /** Loaded in the transport or Bunker whose `index` this is; `x` and `y` are where that stands. */
+  loadedIn?: number
+  /** A Terran addon attached to the building whose `index` this is. */
+  attachedTo?: number
+  /** The Interceptors a Carrier has or the Scarabs a Reaver holds. */
+  hangar?: number
+  /** The Spider Mines a Vulture has left to lay. */
+  spiderMines?: number
+  /** A Nuclear Silo holding a Nuclear Missile ready to launch. */
+  hasNuke?: true
+  /** A worker carrying minerals or gas back. */
+  carrying?: 'minerals' | 'gas'
+  /** A Terran building lifted off, flying where it stands. */
+  lifted?: true
 }
+
+/** The units.dat ids of the units that carry others: Dropship, Overlord, Shuttle and Bunker. */
+const TRANSPORT_TYPES: ReadonlyArray<number> = [11, 42, 69, 125]
+const BUNKER = 125
+/** The units.dat ids of the units a Bunker takes: Terran infantry, heroes included. */
+const BUNKER_PASSENGERS: ReadonlyArray<number> = [0, 1, 7, 10, 16, 20, 32, 34, 99, 100]
+/** Each Terran addon's units.dat id, with the ids of the buildings it attaches to. */
+const ADDON_BUILDINGS: ReadonlyMap<number, ReadonlyArray<number>> = new Map([
+  // Comsat Station and Nuclear Silo: Command Center.
+  [107, [106]],
+  [108, [106]],
+  // Control Tower: Starport.
+  [115, [114]],
+  // Covert Ops and Physics Lab: Science Facility.
+  [117, [116]],
+  [118, [116]],
+  // Machine Shop: Factory.
+  [120, [113]],
+])
+/** The units.dat ids of Carriers and Reavers, heroes included, and the most their hangar holds. */
+const HANGAR_CAPACITY: ReadonlyMap<number, number> = new Map([
+  [72, 8],
+  [82, 8],
+  [83, 10],
+  [81, 10],
+])
+const VULTURES: ReadonlyArray<number> = [2, 19]
+const NUCLEAR_SILO = 108
+/** The units.dat ids of the buildings that lift off. */
+const LIFTING_BUILDINGS: ReadonlyArray<number> = [106, 111, 113, 114, 116, 122, 130]
+/** The units.dat ids of workers. */
+const WORKERS: ReadonlyArray<number> = [7, 41, 64]
 
 /**
  * What a unit was doing, as the player would have ordered it, rather than the steps of the order
@@ -395,11 +445,63 @@ function readOrder(value: unknown, path: string): ScenarioOrder {
   }
 }
 
+/** An optional flag, which the file holds as `true` where it is set: `false` reads as unset. */
+function flag(value: unknown, path: string): true | undefined {
+  if (value === undefined || value === false) {
+    return undefined
+  }
+  if (value !== true) {
+    fail(path, 'is not true or false')
+  }
+  return true
+}
+
 function readUnit(value: unknown, path: string, players: number): ScenarioUnit {
   const unit = record(value, path)
+  const unitType = integer(unit.unitType, `${path}.unitType`, 0, UNIT_TYPE_COUNT - 1)
+  const burrowed = flag(unit.burrowed, `${path}.burrowed`)
+  const loadedIn =
+    unit.loadedIn === undefined
+      ? undefined
+      : integer(unit.loadedIn, `${path}.loadedIn`, 0, MAX_UNITS - 1)
+  const attachedTo =
+    unit.attachedTo === undefined
+      ? undefined
+      : integer(unit.attachedTo, `${path}.attachedTo`, 0, MAX_UNITS - 1)
+  if (attachedTo !== undefined && !ADDON_BUILDINGS.has(unitType)) {
+    fail(`${path}.attachedTo`, 'is set on a unit that is no addon')
+  }
+  const hangarCapacity = HANGAR_CAPACITY.get(unitType)
+  const hangar =
+    unit.hangar === undefined ? undefined : integer(unit.hangar, `${path}.hangar`, 0, 10)
+  if (hangar !== undefined && (hangarCapacity === undefined || hangar > hangarCapacity)) {
+    fail(`${path}.hangar`, 'is more than the unit can hold')
+  }
+  const spiderMines =
+    unit.spiderMines === undefined
+      ? undefined
+      : integer(unit.spiderMines, `${path}.spiderMines`, 0, 3)
+  if (spiderMines !== undefined && !VULTURES.includes(unitType)) {
+    fail(`${path}.spiderMines`, 'is set on a unit that is no Vulture')
+  }
+  const hasNuke = flag(unit.hasNuke, `${path}.hasNuke`)
+  if (hasNuke && unitType !== NUCLEAR_SILO) {
+    fail(`${path}.hasNuke`, 'is set on a unit that is no Nuclear Silo')
+  }
+  const carrying =
+    unit.carrying === undefined
+      ? undefined
+      : oneOf(unit.carrying, `${path}.carrying`, ['minerals', 'gas'] as const)
+  if (carrying !== undefined && !WORKERS.includes(unitType)) {
+    fail(`${path}.carrying`, 'is set on a unit that is no worker')
+  }
+  const lifted = flag(unit.lifted, `${path}.lifted`)
+  if (lifted && !LIFTING_BUILDINGS.includes(unitType)) {
+    fail(`${path}.lifted`, 'is set on a unit that can not lift off')
+  }
   return {
     index: integer(unit.index, `${path}.index`, 0, MAX_UNITS - 1),
-    unitType: integer(unit.unitType, `${path}.unitType`, 0, UNIT_TYPE_COUNT - 1),
+    unitType,
     owner: integer(unit.owner, `${path}.owner`, 0, players - 1),
     x: pixel(unit.x, `${path}.x`),
     y: pixel(unit.y, `${path}.y`),
@@ -407,6 +509,61 @@ function readUnit(value: unknown, path: string, players: number): ScenarioUnit {
     shields: amount(unit.shields, `${path}.shields`),
     energy: amount(unit.energy, `${path}.energy`),
     order: readOrder(unit.order, `${path}.order`),
+    ...(burrowed ? { burrowed } : {}),
+    ...(loadedIn !== undefined ? { loadedIn } : {}),
+    ...(attachedTo !== undefined ? { attachedTo } : {}),
+    ...(hangar !== undefined ? { hangar } : {}),
+    ...(spiderMines !== undefined ? { spiderMines } : {}),
+    ...(hasNuke ? { hasNuke } : {}),
+    ...(carrying !== undefined ? { carrying } : {}),
+    ...(lifted ? { lifted } : {}),
+  }
+}
+
+/**
+ * Checks the units the units' states name: a loaded unit's transport, and an addon's building,
+ * each a unit of the scenario of the same owner that can hold it.
+ */
+function checkUnitReferences(units: ReadonlyArray<ScenarioUnit>) {
+  const byIndex = new Map(units.map(unit => [unit.index, unit]))
+  const addonOf = new Map<number, number>()
+  for (const [i, unit] of units.entries()) {
+    if (unit.loadedIn !== undefined) {
+      const path = `units[${i}].loadedIn`
+      const transport = byIndex.get(unit.loadedIn)
+      if (!transport || transport.index === unit.index) {
+        fail(path, 'names no other unit of the scenario')
+      }
+      if (!TRANSPORT_TYPES.includes(transport.unitType) || transport.loadedIn !== undefined) {
+        fail(path, 'names a unit that carries no others')
+      }
+      if (transport.owner !== unit.owner) {
+        fail(path, "names another player's unit")
+      }
+      if (transport.unitType === BUNKER && !BUNKER_PASSENGERS.includes(unit.unitType)) {
+        fail(path, 'names a Bunker, which takes no unit of this type')
+      }
+      if (TRANSPORT_TYPES.includes(unit.unitType) || ADDON_BUILDINGS.has(unit.unitType)) {
+        fail(path, 'is set on a unit no transport carries')
+      }
+    }
+    if (unit.attachedTo !== undefined) {
+      const path = `units[${i}].attachedTo`
+      const building = byIndex.get(unit.attachedTo)
+      if (!building) {
+        fail(path, 'names no unit of the scenario')
+      }
+      if (!ADDON_BUILDINGS.get(unit.unitType)?.includes(building.unitType) || building.lifted) {
+        fail(path, 'names a unit this addon does not attach to')
+      }
+      if (building.owner !== unit.owner) {
+        fail(path, "names another player's unit")
+      }
+      if (addonOf.has(unit.attachedTo)) {
+        fail(path, 'names a building another addon is attached to')
+      }
+      addonOf.set(unit.attachedTo, unit.index)
+    }
   }
 }
 
@@ -595,6 +752,7 @@ export function readSandboxScenario(value: unknown): SandboxScenarioReadResult {
         fail(`units[${i}].order.target`, 'names no unit of the scenario')
       }
     }
+    checkUnitReferences(units)
     const camera = record(file.camera, 'camera')
     const description =
       file.description === undefined ? undefined : string(file.description, 'description', 4096)
