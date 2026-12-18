@@ -344,8 +344,11 @@ calls time out with "it may not be a debug build"): `queryGameState(gameId)`,
 `toggleNetStats(gameId)`, `forceQuit(gameId)`, `forceUnsyncedLeave(gameId, slot)`,
 `forceDesync(gameId)`, `crash(gameId, kind)`, and
 `setRollback(gameId, depth, { [stormPlayer]: frames })` (only in a replay launched with
-`SB_ROLLBACK_HARNESS`; depth 0 turns rolling back off). The game id is
-`window.__sbReduxStore.getState().gameClient.gameId`.
+`SB_ROLLBACK_HARNESS`; depth 0 turns rolling back off). In a sandbox game,
+`sandbox(gameId, { kind })` asks for what an overlay control asks (`save`, `test`, `edit`,
+`startDrill`, `retryDrill`), and `queryGameState`'s `sandbox` field reports the mode, frame, settle
+report, kept and put-back positions' state hashes, drill reps and saves (the **sandbox-roundtrip**
+skill drives these). The game id is `window.__sbReduxStore.getState().gameClient.gameId`.
 
 **Input injection:** `input(gameId, events)` posts `{type:'key',vkey,down}`, `{type:'char',code}`,
 `{type:'mouseMove',x,y}`, `{type:'mouseButton',x,y,button:'left'|'right',down}` and

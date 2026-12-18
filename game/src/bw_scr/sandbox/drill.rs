@@ -364,14 +364,16 @@ unsafe fn begin_rep(bw: &BwScr, play: &mut Play) {
             play.phase = Phase::Held;
         }
         pace::set_paused(bw, holds);
+        let probed = bw
+            .rollback_sync_probe(None)
+            .map_or_else(|| "unknown".into(), |probe| probe.to_string());
         info!(
             "Sandbox drill: rep {} started at frame {frame}, {speed}x, coached {coached}; baseline \
-             {:?}; state {}",
-            play.rep,
-            play.baseline,
-            bw.rollback_sync_probe(None)
-                .map_or_else(|| "unknown".into(), |probe| probe.to_string()),
+             {:?}; state {probed}",
+            play.rep, play.baseline,
         );
+        #[cfg(debug_assertions)]
+        super::debug::note_rep(play.rep, frame, &probed);
     }
 }
 

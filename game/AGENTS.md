@@ -79,6 +79,10 @@ Release clippy matters because debug-only knobs can leave code that is dead in r
 obvious. A locked DLL (a running game) is reported as such. `--only a,b` and `--skip a,b` select
 steps (`fmt`, `clippy`, `clippy-release`, `test`, `clippy-release-x86`, `build`, `build-x86`).
 
+**A change to the sandbox, the scenario format or the app's scenario handling runs
+`node .claude/skills/sandbox-roundtrip/roundtrip.mjs`** before and after (and with `--x86`): it
+checks in a live game that saved positions come back exactly (see that skill's `SKILL.md`).
+
 **`scr-analysis` is a thin wrapper, not the analysis itself.** It exists to keep compile times fast
 (samase_scarf's macro-heavy code compiles once, optimized, in its own crate) and only wraps the
 `Analysis` methods the game crate actually uses. Before deciding a binary analysis is "missing,"

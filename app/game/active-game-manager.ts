@@ -11,6 +11,7 @@ import { getErrorStack } from '../../common/errors'
 import { BattleNetLaunchFailure } from '../../common/games/battle-net-launch'
 import {
   GameDebugInputEvent,
+  GameDebugSandboxAction,
   GameDebugScreenshot,
   GameDebugScreenshotReply,
   GameDebugState,
@@ -992,6 +993,20 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     }
 
     this.emit('gameCommand', gameId, 'debugControl', { type: 'input', events })
+  }
+
+  /**
+   * Asks the active sandbox game for what one of its overlay controls asks (debug game builds
+   * only), queued the way that control queues it. Fire-and-forget: there's no reply; verify via
+   * {@link debugQueryState}'s `sandbox`.
+   */
+  debugSandbox(gameId: string, action: GameDebugSandboxAction): void {
+    if (!this.gameFor(gameId)) {
+      log.verbose(`Got debugSandbox for ${gameId}, but it is not an active game`)
+      return
+    }
+
+    this.emit('gameCommand', gameId, 'debugControl', { type: 'sandbox', action })
   }
 
   /**

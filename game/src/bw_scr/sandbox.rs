@@ -42,6 +42,8 @@ mod authoring;
 mod computer_ai;
 pub(super) mod conditions;
 mod control;
+#[cfg(debug_assertions)]
+pub(crate) mod debug;
 mod defeat;
 mod drill;
 mod mode;
@@ -225,6 +227,8 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
         reveal::keep(bw);
         state::after_step(bw);
         drill::after_step(bw);
+        #[cfg(debug_assertions)]
+        debug::note_frame(bw);
     }
 }
 
@@ -276,6 +280,8 @@ pub(super) fn reset_for_game_init() {
     drill::reset_for_game_init();
     authoring::reset_for_game_init();
     control::reset_for_game_init();
+    #[cfg(debug_assertions)]
+    debug::reset_for_game_init();
     WANTED_CHEAT_FLAGS.store(0, Ordering::Relaxed);
     DEFEAT_DISABLED.store(false, Ordering::Relaxed);
 }

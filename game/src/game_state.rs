@@ -1023,7 +1023,11 @@ impl GameState {
                     }
                     DebugControlCommand::QueryState => {
                         let turn_state = crate::netcode_v2::with_turn_state(|s| s.debug_snapshot());
-                        let response = crate::debug_control::DebugStateResponse { turn_state };
+                        let sandbox = crate::bw_scr::sandbox_debug::snapshot();
+                        let response = crate::debug_control::DebugStateResponse {
+                            turn_state,
+                            sandbox,
+                        };
                         return app_socket::send_message(
                             &self.ws_send,
                             "/game/debug/state",
@@ -1164,6 +1168,11 @@ impl GameState {
                             .await;
                         }
                         .boxed();
+                    }
+                    DebugControlCommand::Sandbox { action } => {
+                        // Queued like the overlay control's request, carried out at the start of
+                        // the next logic step. No reply — verify via queryState's `sandbox`.
+                        crate::bw_scr::sandbox_debug::act(action);
                     }
                     DebugControlCommand::Input { events } => {
                         // The sequence can sleep between events, so it runs off the async thread

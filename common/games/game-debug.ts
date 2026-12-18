@@ -147,6 +147,54 @@ export interface GameTurnStateSnapshot {
 export interface GameDebugState {
   /** `null` if there is no live session to report on. */
   turnState: GameTurnStateSnapshot | null
+  /**
+   * `null` outside a sandbox game. Optional so a still-running older DLL that predates this field
+   * doesn't fail to deserialize.
+   */
+  sandbox?: GameSandboxDebugState | null
+}
+
+/**
+ * What a sandbox game has done that a check compares. The simulation's state is given as the sync
+ * probe reads it, the same text the game log shows: equal states read the same. The lists keep only
+ * the most recent entries, numbered by `seq` across all of them, so a check can wait for an entry
+ * newer than the last it saw.
+ */
+export interface GameSandboxDebugState {
+  mode: 'edit' | 'test' | 'play'
+  /** The frame the last logic step left the simulation at, or `null` before the first. */
+  frame: number | null
+  /**
+   * Whether the units of the scenario the game was started from have been made and brought to
+   * their saved states. Always `true` in a game started without a scenario.
+   */
+  settled: boolean
+  /**
+   * How bringing the scenario's units to their saved states went, or `null` where none had a state
+   * to be brought to.
+   */
+  settle: {
+    steps: number
+    reached: number
+    total: number
+    /** Each state given up on: the scenario unit's index, the state and why. */
+    givenUp: string[]
+  } | null
+  /** Each time a position was kept to come back to (entering Test, starting a drill) or put back. */
+  positions: Array<{ seq: number; kind: 'kept' | 'putBack'; frame: number; state: string }>
+  /** Each drill rep started, with the state it started from. */
+  reps: Array<{ seq: number; rep: number; frame: number; state: string }>
+  /** Each save the app answered, or that failed before it could be sent. */
+  saves: Array<{ seq: number; id: string | null; error: string | null }>
+}
+
+/**
+ * What a `debugControl`/`sandbox` request asks of a sandbox game, queued the way the overlay control
+ * that asks the same queues it: save over the scenario it was started from, test from or go back to
+ * the edited position, start or retry a drill rep.
+ */
+export type GameDebugSandboxAction = {
+  kind: 'save' | 'test' | 'edit' | 'startDrill' | 'retryDrill'
 }
 
 /** The reply payload for a `debugControl`/`screenshot` request, sent as `/game/debug/screenshot`. */

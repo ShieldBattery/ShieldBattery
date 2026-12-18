@@ -101,6 +101,8 @@ mod replay_save;
 mod replay_skins;
 mod replay_vision_choice;
 mod sandbox;
+#[cfg(debug_assertions)]
+pub(crate) use sandbox::debug as sandbox_debug;
 mod sdf_cache;
 mod selection;
 pub(crate) mod sent_group_changes;

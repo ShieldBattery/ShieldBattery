@@ -454,6 +454,38 @@ mod test {
 
     const DRILL_SAMPLE: &str = include_str!("../../common/sandbox/scenario-drill-sample.json");
 
+    /// The scenarios the sandbox round-trip check opens in the game, which between them hold every
+    /// state a unit can be saved in.
+    const ROUND_TRIP_FIXTURES: [(&str, &str); 3] = [
+        (
+            "terran",
+            include_str!("../../common/sandbox/round-trip-fixtures/terran.json"),
+        ),
+        (
+            "zerg",
+            include_str!("../../common/sandbox/round-trip-fixtures/zerg.json"),
+        ),
+        (
+            "protoss",
+            include_str!("../../common/sandbox/round-trip-fixtures/protoss.json"),
+        ),
+    ];
+
+    #[test]
+    fn the_round_trip_fixtures_read_back_exactly_as_they_are_written() {
+        for (name, text) in ROUND_TRIP_FIXTURES {
+            let scenario: Scenario =
+                serde_json::from_str(text).unwrap_or_else(|e| panic!("{name} reads: {e}"));
+            let written = serde_json::to_value(&scenario).expect("The fixture writes");
+            let fixture: serde_json::Value = serde_json::from_str(text).unwrap();
+            assert_eq!(
+                numbers_as_floats(written),
+                numbers_as_floats(fixture),
+                "{name}"
+            );
+        }
+    }
+
     #[test]
     fn the_shared_drill_sample_reads_back_exactly_as_it_is_written() {
         let scenario: Scenario = serde_json::from_str(DRILL_SAMPLE).expect("The sample reads");

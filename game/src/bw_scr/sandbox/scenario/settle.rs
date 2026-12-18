@@ -550,6 +550,16 @@ pub(in crate::bw_scr::sandbox) unsafe fn run(
         if !given_up.is_empty() {
             warn!("Sandbox scenario: units not brought to their saved states: {given_up:?}");
         }
+        #[cfg(debug_assertions)]
+        crate::bw_scr::sandbox::debug::note_settled(
+            settle.steps,
+            (settle.tasks.len() - given_up.len()) as u32,
+            settle.tasks.len() as u32,
+            given_up
+                .iter()
+                .map(|(index, goal, why)| format!("unit {index} {goal:?}: {why}"))
+                .collect(),
+        );
         put_back(bw, &settle);
         finish(bw, settle);
         RUNNING.store(false, Ordering::Relaxed);

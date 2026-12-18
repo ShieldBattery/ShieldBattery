@@ -104,6 +104,27 @@ pub enum DebugControlCommand {
     /// the game follows them only while its window is not the foreground window: in the foreground
     /// it reads the real cursor.
     Input { events: Vec<DebugInputEvent> },
+    /// Ask a sandbox game for what one of its overlay controls asks: the request is queued exactly
+    /// as the control queues it, and carried out at the start of the next logic step. No reply —
+    /// verify via `queryState`'s `sandbox`. Does nothing outside a sandbox game.
+    Sandbox { action: DebugSandboxAction },
+}
+
+/// What a [`DebugControlCommand::Sandbox`] asks of the sandbox game.
+#[derive(Debug, Deserialize, Clone, Copy, Eq, PartialEq)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum DebugSandboxAction {
+    /// Save the edited position over the scenario the game was started from or last saved as (a
+    /// game started without one saves a new one).
+    Save,
+    /// Run the game from the edited position.
+    Test,
+    /// Hold the world still again, back at the edited position.
+    Edit,
+    /// Start the first rep of the drill being played.
+    StartDrill,
+    /// Play a new rep of the drill from its start.
+    RetryDrill,
 }
 
 /// One step of a [`DebugControlCommand::Input`] sequence.
@@ -354,6 +375,88 @@ pub enum DebugChatTarget {
 pub struct DebugStateResponse {
     /// `None` when no netcode v2 session is live (native/legacy transport, or the turn state is gone).
     pub turn_state: Option<TurnStateSnapshot>,
+    /// `None` outside a sandbox game.
+    pub sandbox: Option<SandboxSnapshot>,
+}
+
+/// What a sandbox game has done that a check compares, for `queryState` verification. The
+/// simulation's state is given as the sync probe reads it, the same text the game log shows: equal
+/// states read the same. The lists keep only the most recent entries, numbered by `seq` across all
+/// of them, so a check can wait for an entry newer than the last it saw.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxSnapshot {
+    pub mode: SandboxSnapshotMode,
+    /// The frame the last logic step left the simulation at, or `None` before the first.
+    pub frame: Option<u32>,
+    /// Whether the units of the scenario the game was started from have been made and brought to
+    /// their saved states. Always `true` in a game started without a scenario.
+    pub settled: bool,
+    /// How bringing the scenario's units to their saved states went, or `None` where none had a
+    /// state to be brought to.
+    pub settle: Option<SandboxSettleReport>,
+    /// Each time a position was kept to come back to (entering Test, starting a drill) or put back.
+    pub positions: Vec<SandboxPositionNote>,
+    /// Each drill rep started, with the state it started from.
+    pub reps: Vec<SandboxRepNote>,
+    /// Each save the app answered, or that failed before it could be sent.
+    pub saves: Vec<SandboxSaveNote>,
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SandboxSnapshotMode {
+    Edit,
+    Test,
+    Play,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxSettleReport {
+    /// The logic steps it took.
+    pub steps: u32,
+    /// The states reached, of `total`.
+    pub reached: u32,
+    pub total: u32,
+    /// Each state given up on: the scenario unit's index, the state and why.
+    pub given_up: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SandboxPositionKind {
+    Kept,
+    PutBack,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxPositionNote {
+    pub seq: u32,
+    pub kind: SandboxPositionKind,
+    /// The frame of the position kept or put back.
+    pub frame: u32,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxRepNote {
+    pub seq: u32,
+    pub rep: u32,
+    pub frame: u32,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxSaveNote {
+    pub seq: u32,
+    /// The scenario saved, or `None` if it wasn't.
+    pub id: Option<String>,
+    /// Why it wasn't saved.
+    pub error: Option<String>,
 }
 
 /// A point-in-time read of [`crate::netcode_v2::TurnState`], for verification tooling.
@@ -721,6 +824,26 @@ mod tests {
     }
 
     #[test]
+    fn sandbox_command_parses_camel_case_actions() {
+        let cmd: DebugControlCommand =
+            serde_json::from_str(r#"{"type":"sandbox","action":{"kind":"retryDrill"}}"#).unwrap();
+        assert_eq!(
+            cmd,
+            DebugControlCommand::Sandbox {
+                action: DebugSandboxAction::RetryDrill
+            }
+        );
+        let cmd: DebugControlCommand =
+            serde_json::from_str(r#"{"type":"sandbox","action":{"kind":"save"}}"#).unwrap();
+        assert_eq!(
+            cmd,
+            DebugControlCommand::Sandbox {
+                action: DebugSandboxAction::Save
+            }
+        );
+    }
+
+    #[test]
     fn force_desync_command_parses_camel_case() {
         let cmd: DebugControlCommand = serde_json::from_str(r#"{"type":"forceDesync"}"#).unwrap();
         assert_eq!(cmd, DebugControlCommand::ForceDesync);
@@ -840,6 +963,29 @@ mod tests {
                     }],
                 },
             }),
+            sandbox: Some(SandboxSnapshot {
+                mode: SandboxSnapshotMode::Edit,
+                frame: Some(1),
+                settled: true,
+                settle: Some(SandboxSettleReport {
+                    steps: 32,
+                    reached: 3,
+                    total: 3,
+                    given_up: vec![],
+                }),
+                positions: vec![SandboxPositionNote {
+                    seq: 1,
+                    kind: SandboxPositionKind::PutBack,
+                    frame: 1,
+                    state: "hash 0123456789abcdef".to_string(),
+                }],
+                reps: vec![],
+                saves: vec![SandboxSaveNote {
+                    seq: 2,
+                    id: None,
+                    error: Some("no".to_string()),
+                }],
+            }),
         };
 
         let json = serde_json::to_value(&response).unwrap();
@@ -892,6 +1038,20 @@ mod tests {
                             "departed": "dropped",
                         }],
                     },
+                },
+                "sandbox": {
+                    "mode": "edit",
+                    "frame": 1,
+                    "settled": true,
+                    "settle": { "steps": 32, "reached": 3, "total": 3, "givenUp": [] },
+                    "positions": [{
+                        "seq": 1,
+                        "kind": "putBack",
+                        "frame": 1,
+                        "state": "hash 0123456789abcdef",
+                    }],
+                    "reps": [],
+                    "saves": [{ "seq": 2, "id": null, "error": "no" }],
                 },
             })
         );

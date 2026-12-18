@@ -149,6 +149,13 @@ pub(super) fn is_settled() -> bool {
     !settle::is_settling()
 }
 
+/// Whether the scenario the game was started from has been rebuilt and is settled, or the game
+/// was started without one.
+#[cfg(debug_assertions)]
+pub(super) fn is_rebuilt_and_settled() -> bool {
+    (launched_scenario().is_none() || REBUILT.load(Ordering::Relaxed)) && is_settled()
+}
+
 /// Runs the logic steps that bring the rebuilt scenario's units to their saved states, if they
 /// are due, with `step`, which runs one. Returns the last step's return value, or `None` when none
 /// ran.
@@ -200,6 +207,8 @@ pub(super) fn panel(bw: &BwScr) -> ScenarioView {
     {
         let request = saves.in_flight.take().map_or(0, |x| x.request_id);
         warn!("Sandbox scenario: the app never answered save request {request}");
+        #[cfg(debug_assertions)]
+        super::debug::note_saved(Err("the app never answered"));
         saves.last = Some(ScenarioSaveView {
             seq: request,
             result: Err(()),
@@ -231,11 +240,15 @@ fn current_identity() -> Option<Identity> {
 pub(super) unsafe fn save(bw: &BwScr, as_new: bool) {
     if let Some(reason) = unavailable(bw) {
         debug!("Sandbox scenario: not saved: {reason:?}");
+        #[cfg(debug_assertions)]
+        super::debug::note_saved(Err(&format!("{reason:?}")));
         return;
     }
     let mut saves = SAVES.lock();
     if saves.in_flight.is_some() {
         debug!("Sandbox scenario: not saved: a save is already in flight");
+        #[cfg(debug_assertions)]
+        super::debug::note_saved(Err("a save is already in flight"));
         return;
     }
     let now = now_iso();
@@ -250,6 +263,8 @@ pub(super) unsafe fn save(bw: &BwScr, as_new: bool) {
     saves.next_request += 1;
     let Some(captured) = (unsafe { capture::capture(bw) }) else {
         warn!("Sandbox scenario: nothing could be captured");
+        #[cfg(debug_assertions)]
+        super::debug::note_saved(Err("nothing could be captured"));
         saves.last = Some(ScenarioSaveView {
             seq: request_id,
             result: Err(()),
@@ -330,6 +345,8 @@ pub fn saved(answer: &SandboxScenarioSaved) {
                 "Sandbox scenario: saved {} as \"{}\" (request {})",
                 answer.id, answer.name, answer.request_id
             );
+            #[cfg(debug_assertions)]
+            super::debug::note_saved(Ok(&answer.id));
             *SAVED_AS.lock() = Some(Identity {
                 id: answer.id.clone(),
                 name: answer.name.clone(),
@@ -346,6 +363,8 @@ pub fn saved(answer: &SandboxScenarioSaved) {
                 "Sandbox scenario: the app couldn't save request {}: {error}",
                 answer.request_id
             );
+            #[cfg(debug_assertions)]
+            super::debug::note_saved(Err(error));
             Err(())
         }
     };

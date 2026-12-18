@@ -382,14 +382,20 @@ pub(super) unsafe fn save(bw: &BwScr) -> bool {
         match states.capture(bw, frame) {
             Ok(state) => {
                 let elapsed = started.elapsed();
+                let probed = probe(bw);
                 debug!(
                     "Sandbox: kept the position at frame {frame}: {} raw bytes, {} compressed, {} \
-                     kept, in {:.2} ms; state {}",
+                     kept, in {:.2} ms; state {probed}",
                     state.raw_bytes,
                     state.data.len(),
                     state.kept_bytes(),
                     elapsed.as_secs_f64() * 1000.0,
-                    probe(bw),
+                );
+                #[cfg(debug_assertions)]
+                super::debug::note_position(
+                    crate::debug_control::SandboxPositionKind::Kept,
+                    frame,
+                    &probed,
                 );
                 states.edited = Some(state);
                 true
@@ -477,16 +483,22 @@ unsafe fn restore_position(bw: &BwScr) -> bool {
                          state's bytes; the replay recorded from here may not play back"
                     );
                 }
+                let probed = probe(bw);
                 debug!(
                     "Sandbox: put the edited position back at frame {} from frame {from}: {} raw \
                      bytes, {} compressed, in {:.2} ms; {} queued turns of the player's own made \
-                     keep-alives; state {}",
+                     keep-alives; state {probed}",
                     restored.frame,
                     restored.raw_bytes,
                     restored.compressed_bytes,
                     elapsed.as_secs_f64() * 1000.0,
                     restored.neutralized_turns,
-                    probe(bw),
+                );
+                #[cfg(debug_assertions)]
+                super::debug::note_position(
+                    crate::debug_control::SandboxPositionKind::PutBack,
+                    restored.frame,
+                    &probed,
                 );
                 true
             }
