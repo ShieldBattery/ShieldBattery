@@ -61,9 +61,12 @@ pub struct DrillDraftView {
 }
 
 impl DrillDraftView {
-    /// Whether the drill can be played: a rep is only judged against goals.
+    /// Whether the drill can be played: a rep of it can end, on a Kill goal met or its time limit
+    /// reached.
     pub fn playable(&self) -> bool {
-        !self.goals.is_empty()
+        self.goals
+            .iter()
+            .any(|x| matches!(x.kind, GoalKind::Kill | GoalKind::Time))
     }
 
     fn has_time_limit(&self) -> bool {
@@ -659,13 +662,31 @@ pub(super) fn goals(
         goal_row(ui, view, index, goal, &mut edit);
     }
     if !draft.goals.is_empty() && !draft.goals.iter().any(|x| x.kind == GoalKind::Kill) {
-        note(
-            ui,
-            &tr!(
-                "sandbox.drillNoKillGoal",
-                "A rep passes once every Kill goal is met. Without one it can only fail."
+        match draft.has_time_limit() {
+            true => note(
+                ui,
+                &tr!(
+                    "sandbox.drillPassesAtTimeLimit",
+                    "With no Kill goal, a rep passes once its time limit is reached with no other \
+                     goal failed."
+                ),
             ),
-        );
+            false => {
+                let width = ui.available_width();
+                ui.label(
+                    text::body(12.5, BodyWeight::Regular)
+                        .with_color(theme::TEXT_WARNING)
+                        .job_wrapped(
+                            &tr!(
+                                "sandbox.drillNoEnd",
+                                "A rep can't end without a Kill goal or a time limit. Add one to \
+                                 play or save the drill."
+                            ),
+                            width,
+                        ),
+                );
+            }
+        }
     }
 
     match authoring.goal_form.clone() {

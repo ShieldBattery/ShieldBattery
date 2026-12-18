@@ -427,6 +427,9 @@ pub(super) unsafe fn restore(bw: &BwScr) -> bool {
         if let (true, Some(player)) = (restored, player) {
             keep_selection(bw, player, selected);
         }
+        if restored {
+            super::authoring::forget_lost_while_running();
+        }
         restored
     }
 }

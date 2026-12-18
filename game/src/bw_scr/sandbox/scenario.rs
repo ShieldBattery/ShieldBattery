@@ -53,8 +53,13 @@ static REBUILT_UNITS: Mutex<Vec<(u32, UnitTag)>> = Mutex::new(Vec::new());
 /// id, so a unit kept by its tag across logic steps is never taken for whatever was made in its
 /// place. Both parts are held in the unit's own memory, so a kept position put back gives each
 /// unit back the id it had.
+///
+/// The count is 5 bits, so the 32nd unit to take a slot after the tagged one has its id again.
+/// Slots are taken again soon after they are freed (Scarabs and Spider Mines come and go), so a
+/// tag kept while the world runs is to be checked every logic step and given up the first time
+/// it names no unit, never resolved again after that.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
-pub(super) struct UnitTag(u32);
+pub struct UnitTag(pub(super) u32);
 
 impl UnitTag {
     /// The tag of `unit`, or `None` outside a game.
@@ -299,15 +304,21 @@ pub(super) unsafe fn save(bw: &BwScr, as_new: bool) {
         indexes,
         player_ids,
     } = captured;
-    let (drill, drill_left_out) = super::authoring::for_save(
+    let drill = super::authoring::for_save(
+        unsafe { super::authoring::map_pixels(bw) },
         |player| {
             player_ids
                 .iter()
                 .position(|&x| x == player)
                 .map(|x| x as u8)
         },
-        |target| indexes.get(&target.address).copied(),
+        |target| {
+            let unit = unsafe { target.unit(bw)? };
+            indexes.get(&(*unit as usize)).copied()
+        },
     );
+    let drill_known = drill.is_some();
+    let (drill, drill_left_out) = drill.unwrap_or((None, false));
     scenario.drill = drill;
     scenario.id = identity.id.clone();
     scenario.name = identity.name.clone();
@@ -343,6 +354,7 @@ pub(super) unsafe fn save(bw: &BwScr, as_new: bool) {
         SandboxScenarioSave {
             request_id,
             overwrite: overwrite.is_some(),
+            drill_known,
             scenario: Box::new(scenario),
         },
     )));

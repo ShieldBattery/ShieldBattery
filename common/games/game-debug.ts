@@ -184,6 +184,24 @@ export interface GameSandboxDebugState {
   positions: Array<{ seq: number; kind: 'kept' | 'putBack'; frame: number; state: string }>
   /** Each drill rep started, with the state it started from. */
   reps: Array<{ seq: number; rep: number; frame: number; state: string }>
+  /**
+   * Each drill rep ended, with how its goals stood (what was counted: units killed or lost, or
+   * whole seconds) and the state it ended in. Optional so a still-running older DLL that predates
+   * this field doesn't fail to deserialize.
+   */
+  repEnds?: Array<{
+    seq: number
+    rep: number
+    frame: number
+    passed: boolean
+    goals: Array<{
+      kind: 'kill' | 'lost' | 'time'
+      value: number
+      target: number
+      state: 'pending' | 'met' | 'failed'
+    }>
+    state: string
+  }>
   /** Each save the app answered, or that failed before it could be sent. */
   saves: Array<{ seq: number; id: string | null; error: string | null }>
 }
@@ -191,11 +209,14 @@ export interface GameSandboxDebugState {
 /**
  * What a `debugControl`/`sandbox` request asks of a sandbox game, queued the way the overlay control
  * that asks the same queues it: save over the scenario it was started from, test from or go back to
- * the edited position, start or retry a drill rep.
+ * the edited position, start or retry a drill rep, remove a goal of the drill being made. `command`
+ * sends what the local player's input sends to give the person's units of `unitType` the game
+ * command `command` (its bytes): a selection of them, then the command.
  */
-export type GameDebugSandboxAction = {
-  kind: 'save' | 'test' | 'edit' | 'startDrill' | 'retryDrill'
-}
+export type GameDebugSandboxAction =
+  | { kind: 'save' | 'test' | 'edit' | 'startDrill' | 'retryDrill' }
+  | { kind: 'command'; unitType: number; command: number[] }
+  | { kind: 'removeDrillGoal'; goal: number }
 
 /** The reply payload for a `debugControl`/`screenshot` request, sent as `/game/debug/screenshot`. */
 export interface GameDebugScreenshotReply {

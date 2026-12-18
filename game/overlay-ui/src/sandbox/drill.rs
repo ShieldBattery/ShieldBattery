@@ -104,6 +104,15 @@ pub struct RepView {
     pub goals: Vec<DrillGoalView>,
 }
 
+/// Why a drill can't be played in this game.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum DrillUnavailable {
+    /// The game can't put the start position back after a rep.
+    NoReturn,
+    /// It has neither a Kill goal nor a time limit, so no rep of it can end.
+    NoEnd,
+}
+
 /// What the host knows of the drill being played.
 #[derive(Clone, PartialEq, Debug)]
 pub struct DrillView {
@@ -128,7 +137,7 @@ pub struct DrillView {
     /// Counts up each time the speed steps up, beside the speed it stepped up to.
     pub stepped_up: Option<(u32, f32)>,
     /// Why the drill can't be played here, if it can't.
-    pub unavailable: Option<String>,
+    pub unavailable: Option<DrillUnavailable>,
     /// Whether it is played from the builder, which `Esc` goes back to.
     pub testing: bool,
 }
@@ -595,18 +604,23 @@ fn start_card(
                                 asked.push(SandboxCommand::StartDrill);
                             }
                         }
-                        Some(_) => {
+                        Some(why) => {
+                            let why = match why {
+                                DrillUnavailable::NoReturn => tr!(
+                                    "sandbox.drillUnavailable",
+                                    "This game can't put the drill's start position back after a \
+                                     rep, so the drill can't be played here."
+                                ),
+                                DrillUnavailable::NoEnd => tr!(
+                                    "sandbox.drillCantEnd",
+                                    "This drill has no Kill goal and no time limit, so a rep of it \
+                                     can't end."
+                                ),
+                            };
                             ui.label(
                                 text::body(14.0, BodyWeight::Medium)
                                     .with_color(theme::TEXT_NEGATIVE)
-                                    .job_wrapped(
-                                        &tr!(
-                                            "sandbox.drillUnavailable",
-                                            "This game can't put the drill's start position back \
-                                             after a rep, so the drill can't be played here."
-                                        ),
-                                        content,
-                                    ),
+                                    .job_wrapped(&why, content),
                             );
                         }
                     }

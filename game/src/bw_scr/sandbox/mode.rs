@@ -87,6 +87,9 @@ pub(super) unsafe fn leave_test(bw: &BwScr) {
         if restored {
             keep_wanted_cheat_flags(bw);
             reveal::after_restore(bw);
+        } else {
+            // The position Test reached stays the edited one.
+            authoring::drop_lost_while_running();
         }
         MODE.lock().mode = Mode::Edit;
         pace::set_paused(bw, true);
@@ -135,6 +138,8 @@ pub(super) unsafe fn leave_play(bw: &BwScr) {
         if restored {
             keep_wanted_cheat_flags(bw);
             reveal::after_restore(bw);
+        } else {
+            authoring::drop_lost_while_running();
         }
         if let Some(speed) = speed {
             pace::set_speed(bw, speed);
@@ -152,6 +157,9 @@ pub(super) unsafe fn keep_position(bw: &BwScr) {
         return;
     }
     let kept = unsafe { state::save(bw) };
+    if kept {
+        authoring::drop_lost_while_running();
+    }
     debug!("Sandbox: kept the position Test reached as the edited one: {kept}");
 }
 

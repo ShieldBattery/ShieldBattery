@@ -6,9 +6,9 @@ use bw_dat::UnitId;
 use egui::{Pos2, Rect, pos2};
 use overlay_ui::sandbox::{
     Cheat, CoachMark, CoachView, DraftGoalView, DraftMark, DraftStepView, DrillDraftView,
-    DrillEdit, DrillGoalView, DrillPhase, DrillView, GoalKind, GoalState, Mode, NewStep,
-    PlayerView, RepView, RosterEntry, SandboxCommand, SandboxView, SelectionView, StateUnavailable,
-    TargetPick, spawn_units,
+    DrillEdit, DrillGoalView, DrillPhase, DrillUnavailable, DrillView, GoalKind, GoalState, Mode,
+    NewStep, PlayerView, RepView, RosterEntry, SandboxCommand, SandboxView, SelectionView,
+    StateUnavailable, TargetPick, spawn_units,
 };
 
 use super::{BwVars, MapView, production, stats};
@@ -239,7 +239,11 @@ fn drill_view(
         drill_passed: drill.drill_passed,
         passes_in_row: drill.passes_in_row,
         stepped_up: drill.stepped_up.map(|(count, speed)| (count, speed as f32)),
-        unavailable: drill.unavailable.clone(),
+        unavailable: match (drill.no_end, &drill.unavailable) {
+            (true, _) => Some(DrillUnavailable::NoEnd),
+            (false, Some(_)) => Some(DrillUnavailable::NoReturn),
+            (false, None) => None,
+        },
         testing: drill.testing,
     }
 }

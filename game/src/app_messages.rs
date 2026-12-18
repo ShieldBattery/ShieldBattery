@@ -475,6 +475,10 @@ pub struct SandboxScenarioSave {
     pub request_id: u32,
     /// Whether the scenario is one saved before, whose file it replaces, rather than a new one.
     pub overwrite: bool,
+    /// Whether the scenario's drill, or its having none, is the game's: a drill removed in the game
+    /// is to be removed from the file it replaces too. When not, the game has no drill of its own
+    /// to save, and the file's drill is kept.
+    pub drill_known: bool,
     pub scenario: Box<crate::sandbox_scenario::Scenario>,
 }
 

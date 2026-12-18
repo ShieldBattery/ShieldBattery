@@ -43,8 +43,8 @@ pub use authoring::{
     NewStep, RosterEntry, TargetPick,
 };
 pub use drill::{
-    CoachMark, CoachView, DrillGoalView, DrillPhase, DrillView, GoalKind, GoalState, RESTART_KEY,
-    RepView, speed_text,
+    CoachMark, CoachView, DrillGoalView, DrillPhase, DrillUnavailable, DrillView, GoalKind,
+    GoalState, RESTART_KEY, RepView, speed_text,
 };
 use icons::{Icon, paint_icon};
 pub use placement::spawn_positions;
@@ -319,8 +319,8 @@ fn scenario_saved_text(save: &ScenarioSaveView) -> String {
         true => format!(
             "{text}\n{}",
             tr!(
-                "sandbox.scenarioDrillLeftOut",
-                "The drill wasn't saved: it needs a goal."
+                "sandbox.scenarioDrillNoEnd",
+                "The drill wasn't saved: it needs a Kill goal or a time limit."
             )
         ),
         false => text,
@@ -1484,8 +1484,8 @@ fn play_unavailable(view: &SandboxView) -> Option<String> {
             "This map can't go back to the edited position, so its drill can't be played here."
         )),
         Some(draft) if !draft.playable() => Some(tr!(
-            "sandbox.modePlayNoGoal",
-            "Add a goal with the Goals tool first: a rep is judged against the goals."
+            "sandbox.modePlayNoEnd",
+            "Add a Kill goal or a time limit with the Goals tool first: a rep ends on one of them."
         )),
         Some(_) => None,
     }

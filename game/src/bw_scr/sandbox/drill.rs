@@ -14,17 +14,29 @@
 //! doesn't let the world go on.
 //!
 //! A rep ends once every goal is met, which passes it, or as soon as one can't be met any more:
-//! too many units lost, the time up, or none of the player's units left. Two reps passed in a row at
-//! one speed move the next rep to the drill's next speed, and at full speed nothing is drawn.
+//! too many units lost, the time up, or none of the player's units left. A drill with no Kill goal
+//! has nothing to meet before its time limit, so its rep passes once the time limit is reached with
+//! no other goal failed; a drill with neither a Kill goal nor a time limit has no rep that can end,
+//! and can't be played. Two reps passed in a row at one speed move the next rep to the drill's next
+//! speed, and at full speed nothing is drawn.
+//!
+//! The goals count the units there were as the rep started, each followed by the game's unique id
+//! for it (see [`UnitTag`]): one is killed or lost once it is gone, or another player's. A unit
+//! that changes type (a Siege Tank sieging, a Larva or a Drone morphing, an Egg hatching) is still
+//! the unit it was, a goal naming a unit type counting the units of that type as the rep started; a
+//! worker inside a gas building and a unit loaded in a transport or a Bunker are still there. A
+//! unit made during the rep is counted by no goal. A Drone that becomes an Extractor, and a Templar
+//! merged into an Archon or a Dark Archon, aren't lost: they are part of what they made.
 //!
 //! Everything here reads the game between logic steps, where the sandbox carries out what the
 //! player asks for: after each step to follow the rep, and after the commands run while it holds.
 
-use bw_dat::{Unit, UnitId, order, unit as unit_id};
+use bw_dat::{OrderId, Unit, UnitId, order, unit as unit_id};
 use parking_lot::Mutex;
 
 use super::authoring::{self, Goal, LiveDrill, Mark, Step, Target};
 use super::pace::{self, Speed};
+use super::scenario::UnitTag;
 use super::{keep_wanted_cheat_flags, reveal, scenario, state};
 use crate::bw::Bw;
 use crate::bw_scr::BwScr;
@@ -149,6 +161,8 @@ pub struct DrillPanel {
     pub stepped_up: Option<(u32, f64)>,
     /// Why the drill can't be played in this game, if it can't.
     pub unavailable: Option<String>,
+    /// Whether that is because a rep of it can't end: it has neither a Kill goal nor a time limit.
+    pub no_end: bool,
     /// Whether it is played from the builder, to go back to editing it.
     pub testing: bool,
 }
@@ -161,9 +175,52 @@ struct Counted {
 }
 
 impl Counted {
-    fn counts(&self, unit: Unit) -> bool {
-        unit.player() == self.player && self.unit_type.is_none_or(|x| unit.id() == x)
+    fn counts(&self, unit: &Tracked) -> bool {
+        unit.player == self.player && self.unit_type.is_none_or(|x| unit.unit_type == x)
     }
+}
+
+/// A unit the goals count, as the rep started: followed by its id, with the owner and the type it
+/// had then, until it is gone.
+struct Tracked {
+    tag: UnitTag,
+    player: u8,
+    unit_type: UnitId,
+    /// What it was doing when last seen, to tell a unit that became part of another from one lost.
+    last: LastSeen,
+    fate: Fate,
+}
+
+#[derive(Copy, Clone, Debug)]
+struct LastSeen {
+    unit_type: UnitId,
+    order: OrderId,
+    position: (i32, i32),
+    target: (i32, i32),
+}
+
+impl LastSeen {
+    fn of(unit: Unit) -> LastSeen {
+        LastSeen {
+            unit_type: unit.id(),
+            order: unit.order(),
+            position: point(unit.position()),
+            target: point(unit.target_pos()),
+        }
+    }
+}
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+enum Fate {
+    Here,
+    /// Killed, removed, or taken by another player.
+    Lost,
+    /// Became part of a unit it made: an Extractor, an Archon or a Dark Archon.
+    Merged,
+}
+
+fn point(point: crate::bw::Point) -> (i32, i32) {
+    (i32::from(point.x), i32::from(point.y))
 }
 
 /// The live state of a drill being played.
@@ -183,15 +240,18 @@ struct Play {
     history: Vec<RepRecord>,
     result: Option<RepRecord>,
     unavailable: Option<String>,
+    no_end: bool,
     // The rep being played.
     step: usize,
     /// The frame the current step came up on.
     step_frame: u32,
-    /// The hit points of the unit the current attack step marks, as they were when it came up.
-    step_target_hp: Option<(usize, i32)>,
+    /// The unit the current attack step marks, with its hit points as they were when it came up.
+    step_target_hp: Option<(Target, i32)>,
     start_frame: u32,
-    /// How many units each goal counts were alive as the rep started, by goal.
-    baseline: Vec<u32>,
+    /// The units the goals count, as the rep started.
+    tracked: Vec<Tracked>,
+    /// The units the attack steps mark that are gone this rep, never to be looked up again.
+    lost_targets: Vec<Target>,
     goals: Vec<GoalPanel>,
 }
 
@@ -212,6 +272,13 @@ pub(super) fn reset_for_game_init() {
 /// once.
 pub(super) fn holding() -> bool {
     PLAY.lock().as_ref().is_some_and(|x| x.phase == Phase::Held)
+}
+
+/// Whether the world is held still between reps: the start card or a rep's result is up.
+pub(super) fn between_reps() -> bool {
+    PLAY.lock()
+        .as_ref()
+        .is_some_and(|x| matches!(x.phase, Phase::Card | Phase::Ended))
 }
 
 /// Opens the drill the game was started to play on its start card, the world held still. Runs
@@ -255,10 +322,19 @@ unsafe fn open_drill(bw: &BwScr, drill: LiveDrill, builder_speed: Option<Speed>)
             warn!("Sandbox drill: no local player; the drill can't be played");
             return;
         };
-        let unavailable = state::panel().unavailable.map(|reason| {
-            info!("Sandbox drill: can't be played, the start can't be kept: {reason}");
-            reason
-        });
+        let no_end = !drill.can_end();
+        let unavailable = match no_end {
+            true => {
+                info!(
+                    "Sandbox drill: can't be played, a rep can't end: no Kill goal or time limit"
+                );
+                Some("a rep of it can't end: it has no Kill goal or time limit".into())
+            }
+            false => state::panel().unavailable.map(|reason| {
+                info!("Sandbox drill: can't be played, the start can't be kept: {reason}");
+                reason
+            }),
+        };
         info!(
             "Sandbox drill: opened \"{}\"{}: {} goals, {} steps, speeds {:?}",
             drill.aim,
@@ -283,15 +359,17 @@ unsafe fn open_drill(bw: &BwScr, drill: LiveDrill, builder_speed: Option<Speed>)
             history: Vec::new(),
             result: None,
             unavailable,
+            no_end,
             step: 0,
             step_frame: 0,
             step_target_hp: None,
             start_frame: 0,
-            baseline: Vec::new(),
+            tracked: Vec::new(),
+            lost_targets: Vec::new(),
             goals: Vec::new(),
         };
-        play.baseline = baseline(bw, &play);
-        play.goals = evaluate_goals(bw, &play, 0);
+        play.tracked = tracked_units(bw, &play);
+        play.goals = evaluate_goals(&play, 0);
         *PLAY.lock() = Some(play);
     }
 }
@@ -306,6 +384,15 @@ pub(super) unsafe fn start(bw: &BwScr) {
         if play.phase != Phase::Card || play.unavailable.is_some() {
             debug!("Sandbox drill: start: the card isn't up or the drill can't be played");
             return;
+        }
+        // What the player's turns still hold from before the start would run in the first rep
+        // alone: every later one starts from the position put back, without them.
+        let neutralized =
+            crate::netcode_v2::with_turn_state(|s| s.neutralize_queued_local_turns()).unwrap_or(0);
+        if neutralized != 0 {
+            debug!(
+                "Sandbox drill: start: {neutralized} queued turns of the player's made keep-alives"
+            );
         }
         if !state::save(bw) {
             let reason = state::panel()
@@ -350,8 +437,9 @@ unsafe fn begin_rep(bw: &BwScr, play: &mut Play) {
         play.phase = Phase::Running;
         play.result = None;
         play.start_frame = frame;
-        play.baseline = baseline(bw, play);
-        play.goals = evaluate_goals(bw, play, frame);
+        play.tracked = tracked_units(bw, play);
+        play.lost_targets.clear();
+        play.goals = evaluate_goals(play, frame);
         let speed = play.speed();
         let coached = Speed::of_multiple(speed).is_some_and(Speed::is_slow);
         set_step(bw, play, 0, frame);
@@ -368,9 +456,10 @@ unsafe fn begin_rep(bw: &BwScr, play: &mut Play) {
             .rollback_sync_probe(None)
             .map_or_else(|| "unknown".into(), |probe| probe.to_string());
         info!(
-            "Sandbox drill: rep {} started at frame {frame}, {speed}x, coached {coached}; baseline \
-             {:?}; state {probed}",
-            play.rep, play.baseline,
+            "Sandbox drill: rep {} started at frame {frame}, {speed}x, coached {coached}; {} units \
+             counted; state {probed}",
+            play.rep,
+            play.tracked.len(),
         );
         #[cfg(debug_assertions)]
         super::debug::note_rep(play.rep, frame, &probed);
@@ -413,24 +502,46 @@ unsafe fn set_step(bw: &BwScr, play: &mut Play, mut index: usize, frame: u32) {
         play.step = index;
         play.step_frame = frame;
         play.step_target_hp = match play.current_step().map(|x| &x.mark) {
-            Some(Mark::Attack { targets }) => {
-                attack_target(bw, targets).map(|target| (*target as usize, target.hitpoints()))
-            }
+            Some(Mark::Attack { targets }) => attack_target(bw, targets, &play.lost_targets)
+                .map(|(target, unit)| (target, unit.hitpoints())),
             _ => None,
         };
     }
 }
 
-/// The first of `targets` still alive on the map.
-unsafe fn attack_target(bw: &BwScr, targets: &[Target]) -> Option<Unit> {
+/// The first of `targets` still alive that isn't one of `lost`, and its unit. A unit loaded in a
+/// transport or a Bunker is still alive (see [`stand_in`]).
+unsafe fn attack_target(bw: &BwScr, targets: &[Target], lost: &[Target]) -> Option<(Target, Unit)> {
     unsafe {
-        let alive: Vec<Unit> = bw
-            .active_units()
-            .filter(|&unit| is_alive(unit) && targets.iter().any(|x| x.is(unit)))
-            .collect();
         targets
             .iter()
-            .find_map(|target| alive.iter().copied().find(|&x| target.is(x)))
+            .filter(|target| !lost.contains(target))
+            .find_map(|&target| Some((target, target.unit(bw).filter(|&x| is_alive(x))?)))
+    }
+}
+
+/// What stands for `unit` on the map: the transport or Bunker it is loaded in, or itself.
+fn stand_in(unit: Unit) -> Unit {
+    match unit.in_transport() {
+        true => unit.related().unwrap_or(unit),
+        false => unit,
+    }
+}
+
+/// Notes the units the attack steps mark that are gone, never to look them up again this rep: the
+/// slot of one gone is soon taken again, and would in time give a new unit its id (see
+/// [`UnitTag`]).
+unsafe fn follow_targets(bw: &BwScr, play: &mut Play) {
+    unsafe {
+        for step in &play.drill.steps {
+            if let Mark::Attack { targets } = &step.mark {
+                for &target in targets {
+                    if !play.lost_targets.contains(&target) && target.unit(bw).is_none() {
+                        play.lost_targets.push(target);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -438,40 +549,124 @@ fn is_alive(unit: Unit) -> bool {
     unit.order() != order::DIE && unit.hitpoints() > 0
 }
 
-/// The units each goal counts, alive now: those a kill or loss goal counts, and for a time goal
-/// none. A unit loaded in a transport or a Bunker counts as one on the map, so one that dies with
-/// its transport counts as killed or lost. A turret, an Interceptor, a Scarab, a Nuclear Missile
-/// and a hallucination are no unit of the player's to count.
-unsafe fn alive_counts(bw: &BwScr, play: &Play) -> Vec<u32> {
+/// Whether the goals count `unit`: a player's unit, alive, and none of what comes and goes as a
+/// weapon or a spell does, or can't be harmed: a turret, an Interceptor, a Scarab, a Spider Mine, a
+/// Nuclear Missile, a hallucination, a Dark Swarm, a Disruption Web, a beacon or a power-up.
+fn is_counted(unit: Unit) -> bool {
+    /// The units.dat flag of the unit types that can't be harmed.
+    const INVINCIBLE: u32 = 0x0020_0000;
+    let id = unit.id();
+    unit.player() < 8
+        && is_alive(unit)
+        && !id.is_subunit()
+        && !unit.is_hallucination()
+        && id.flags() & INVINCIBLE == 0
+        && ![
+            unit_id::INTERCEPTOR,
+            unit_id::SCARAB,
+            unit_id::SPIDER_MINE,
+            unit_id::NUCLEAR_MISSILE,
+        ]
+        .contains(&id)
+}
+
+/// Every unit in the game: those on the map, those loaded in a transport or a Bunker, and those
+/// hidden for a while, such as a worker inside a gas building.
+unsafe fn units_in_game(bw: &BwScr) -> Vec<Unit> {
     unsafe {
-        let counted: Vec<Option<Counted>> = play
+        let Some(array) = bw.unit_array() else {
+            return Vec::new();
+        };
+        (0..array.len() as u32)
+            .filter_map(|index| array.get_by_index(index))
+            .filter(|unit| unit.sprite().is_some() && !unit.is_dying())
+            .collect()
+    }
+}
+
+/// The units the goals count, as they are now: those of every player a kill or loss goal counts.
+unsafe fn tracked_units(bw: &BwScr, play: &Play) -> Vec<Tracked> {
+    unsafe {
+        let players: Vec<u8> = play
             .drill
             .goals
             .iter()
-            .map(|goal| counted_by(goal, play.person))
+            .filter_map(|goal| Some(counted_by(goal, play.person)?.player))
             .collect();
-        let mut counts = vec![0; counted.len()];
-        for unit in super::units_with_loaded(bw) {
-            let id = unit.id();
-            if !is_alive(unit)
-                || id.is_subunit()
-                || unit.is_hallucination()
-                || [
-                    unit_id::INTERCEPTOR,
-                    unit_id::SCARAB,
-                    unit_id::NUCLEAR_MISSILE,
-                ]
-                .contains(&id)
-            {
-                continue;
-            }
-            for (count, counted) in counts.iter_mut().zip(&counted) {
-                if counted.is_some_and(|x| x.counts(unit)) {
-                    *count += 1;
+        units_in_game(bw)
+            .into_iter()
+            .filter(|&unit| players.contains(&unit.player()) && is_counted(unit))
+            .filter_map(|unit| {
+                Some(Tracked {
+                    tag: UnitTag::of(bw, unit)?,
+                    player: unit.player(),
+                    unit_type: unit.id(),
+                    last: LastSeen::of(unit),
+                    fate: Fate::Here,
+                })
+            })
+            .collect()
+    }
+}
+
+/// Follows the units the goals count to the state the logic step just run left them in.
+unsafe fn follow_tracked(bw: &BwScr, tracked: &mut [Tracked]) {
+    unsafe {
+        for unit in tracked.iter_mut().filter(|x| x.fate == Fate::Here) {
+            match unit.tag.unit(bw) {
+                Some(now) if now.player() == unit.player => {
+                    if now.id() != unit.last.unit_type {
+                        debug!(
+                            "Sandbox drill: unit {:#x} of player {} is a {:#x} now, was a {:#x}",
+                            unit.tag.0,
+                            unit.player,
+                            now.id().0,
+                            unit.last.unit_type.0
+                        );
+                    }
+                    unit.last = LastSeen::of(now);
+                }
+                Some(_) => unit.fate = Fate::Lost,
+                None => {
+                    unit.fate = match merged(bw, unit) {
+                        true => Fate::Merged,
+                        false => Fate::Lost,
+                    };
+                    debug!(
+                        "Sandbox drill: unit {:#x} of player {}, a {:#x}, is gone: {:?}",
+                        unit.tag.0, unit.player, unit.last.unit_type.0, unit.fate
+                    );
                 }
             }
         }
-        counts
+    }
+}
+
+/// Whether `unit`, gone, became part of a unit it made rather than being lost: a Drone that was
+/// building on a geyser where its owner now has an Extractor, or a Templar that was merging where
+/// its owner now has an Archon or a Dark Archon. The game takes such a unit off the map without a
+/// death.
+unsafe fn merged(bw: &BwScr, unit: &Tracked) -> bool {
+    let near = |(x, y): (i32, i32), at: Unit, reach: i64| {
+        let (ax, ay) = point(at.position());
+        let (dx, dy) = (i64::from(ax - x), i64::from(ay - y));
+        dx * dx + dy * dy <= reach * reach
+    };
+    let (made, around) = match unit.last.order {
+        order::DRONE_BUILD | order::DRONE_BUILD2 => (&[unit_id::EXTRACTOR][..], unit.last.target),
+        order::ARCHON_WARP | order::DARK_ARCHON_MELD => (
+            &[unit_id::ARCHON, unit_id::DARK_ARCHON][..],
+            unit.last.position,
+        ),
+        _ => return false,
+    };
+    unsafe {
+        bw.active_units().any(|x| {
+            x.player() == unit.player
+                && made.contains(&x.id())
+                && is_alive(x)
+                && near(around, x, 96)
+        })
     }
 }
 
@@ -492,79 +687,82 @@ fn counted_by(goal: &Goal, person: u8) -> Option<Counted> {
     }
 }
 
-unsafe fn baseline(bw: &BwScr, play: &Play) -> Vec<u32> {
-    unsafe { alive_counts(bw, play) }
-}
-
 /// Game seconds between frames `from` and `to`.
 fn seconds_between(from: u32, to: u32) -> f32 {
     to.saturating_sub(from) as f32 * FRAME_MS as f32 / 1000.0
 }
 
-/// How each goal stands at frame `frame`.
-unsafe fn evaluate_goals(bw: &BwScr, play: &Play, frame: u32) -> Vec<GoalPanel> {
-    unsafe {
-        let alive = alive_counts(bw, play);
-        let seconds = seconds_between(play.start_frame, frame);
-        play.drill
-            .goals
-            .iter()
-            .enumerate()
-            .map(|(i, goal)| {
-                let gone = play
-                    .baseline
-                    .get(i)
-                    .copied()
-                    .unwrap_or(0)
-                    .saturating_sub(alive.get(i).copied().unwrap_or(0));
-                match goal {
-                    Goal::Kill { count, label, .. } => GoalPanel {
-                        kind: GoalKind::Kill,
-                        label: label.clone(),
-                        value: gone,
-                        target: *count,
-                        state: match gone >= *count {
-                            true => GoalState::Met,
-                            false => GoalState::Pending,
-                        },
+/// How each goal stands at frame `frame`, the units it counts followed up to it. Without a Kill
+/// goal, the time limit is met once it is reached: the rep has nothing else to do.
+fn evaluate_goals(play: &Play, frame: u32) -> Vec<GoalPanel> {
+    let seconds = seconds_between(play.start_frame, frame);
+    let has_kill = play
+        .drill
+        .goals
+        .iter()
+        .any(|x| matches!(x, Goal::Kill { .. }));
+    play.drill
+        .goals
+        .iter()
+        .map(|goal| {
+            let gone = counted_by(goal, play.person).map_or(0, |counted| {
+                play.tracked
+                    .iter()
+                    .filter(|x| x.fate == Fate::Lost && counted.counts(x))
+                    .count() as u32
+            });
+            match goal {
+                Goal::Kill { count, label, .. } => GoalPanel {
+                    kind: GoalKind::Kill,
+                    label: label.clone(),
+                    value: gone,
+                    target: *count,
+                    state: match gone >= *count {
+                        true => GoalState::Met,
+                        false => GoalState::Pending,
                     },
-                    Goal::LoseAtMost { count, label, .. } => GoalPanel {
-                        kind: GoalKind::Lost,
-                        label: label.clone(),
-                        value: gone,
-                        target: *count,
-                        state: match gone > *count {
-                            true => GoalState::Failed,
-                            false => GoalState::Pending,
-                        },
+                },
+                Goal::LoseAtMost { count, label, .. } => GoalPanel {
+                    kind: GoalKind::Lost,
+                    label: label.clone(),
+                    value: gone,
+                    target: *count,
+                    state: match gone > *count {
+                        true => GoalState::Failed,
+                        false => GoalState::Pending,
                     },
-                    Goal::Within {
-                        seconds: limit,
-                        label,
-                    } => GoalPanel {
-                        kind: GoalKind::Time,
-                        label: label.clone(),
-                        value: seconds as u32,
-                        target: *limit,
-                        state: match seconds > *limit as f32 {
-                            true => GoalState::Failed,
-                            false => GoalState::Pending,
-                        },
+                },
+                Goal::Within {
+                    seconds: limit,
+                    label,
+                } => GoalPanel {
+                    kind: GoalKind::Time,
+                    label: label.clone(),
+                    value: seconds as u32,
+                    target: *limit,
+                    state: match (has_kill, seconds) {
+                        (true, seconds) if seconds > *limit as f32 => GoalState::Failed,
+                        (false, seconds) if seconds >= *limit as f32 => GoalState::Met,
+                        _ => GoalState::Pending,
                     },
-                }
-            })
-            .collect()
-    }
+                },
+            }
+        })
+        .collect()
 }
 
-/// How a rep stands: `Some(true)` passed, `Some(false)` failed, `None` still going.
+/// How a rep stands: `Some(true)` passed, `Some(false)` failed, `None` still going. With no Kill
+/// goal it passes once its time limit is met, the other goals not failed.
 fn rep_outcome(goals: &[GoalPanel], units_left: bool) -> Option<bool> {
     if !units_left || goals.iter().any(|x| x.state == GoalState::Failed) {
         return Some(false);
     }
     let kills: Vec<&GoalPanel> = goals.iter().filter(|x| x.kind == GoalKind::Kill).collect();
     match kills.is_empty() {
-        true => None,
+        true => goals
+            .iter()
+            .any(|x| x.kind == GoalKind::Time && x.state == GoalState::Met)
+            .then_some(true),
         false => kills
             .iter()
             .all(|x| x.state == GoalState::Met)
@@ -585,8 +783,18 @@ fn settle_goals(goals: &mut [GoalPanel]) {
     }
 }
 
-/// The person's units that can move, alive.
-unsafe fn own_mobile_units(bw: &BwScr, person: u8) -> Vec<Unit> {
+/// Whether the person has any unit the goals would count left: one on the map, a building, or one
+/// loaded in a transport or a Bunker or inside a gas building.
+unsafe fn units_left(bw: &BwScr, person: u8) -> bool {
+    unsafe {
+        units_in_game(bw)
+            .into_iter()
+            .any(|unit| unit.player() == person && is_counted(unit))
+    }
+}
+
+/// The person's units on the map that aren't buildings, alive: those that can be ordered to attack.
+unsafe fn own_units(bw: &BwScr, person: u8) -> Vec<Unit> {
     unsafe {
         bw.active_units()
             .filter(|&unit| unit.player() == person && is_alive(unit) && !unit.id().is_building())
@@ -594,48 +802,89 @@ unsafe fn own_mobile_units(bw: &BwScr, person: u8) -> Vec<Unit> {
     }
 }
 
-/// Whether most of `units` (three in four) are within `radius` of `(x, y)`.
-fn most_inside(units: &[Unit], (x, y): (i32, i32), radius: i32) -> bool {
-    if units.is_empty() {
-        return false;
-    }
-    let inside = units
-        .iter()
-        .filter(|unit| {
-            let position = unit.position();
-            let dx = i64::from(position.x) - i64::from(x);
-            let dy = i64::from(position.y) - i64::from(y);
-            dx * dx + dy * dy <= i64::from(radius) * i64::from(radius)
-        })
-        .count();
-    inside * 4 >= units.len() * 3
+/// One of the person's units that the player moves: where it stands and the point its order heads
+/// for. A unit loaded in a transport or a Bunker stands and heads where that does.
+#[derive(Copy, Clone, Debug)]
+struct Mover {
+    position: (i32, i32),
+    heading: (i32, i32),
 }
 
-/// Whether any of `units` has been ordered to attack `target`.
+/// The person's units that the player moves, alive: none that is a building, a turret or a
+/// hallucination, or that moves on its own or not at all: a Larva, an Egg, a Cocoon, a Lurker Egg,
+/// a Spider Mine, an Interceptor, a Scarab or a Nuclear Missile.
+unsafe fn own_movers(bw: &BwScr, person: u8) -> Vec<Mover> {
+    const NOT_MOVED: [UnitId; 8] = [
+        unit_id::LARVA,
+        unit_id::EGG,
+        unit_id::COCOON,
+        unit_id::LURKER_EGG,
+        unit_id::SPIDER_MINE,
+        unit_id::INTERCEPTOR,
+        unit_id::SCARAB,
+        unit_id::NUCLEAR_MISSILE,
+    ];
+    unsafe {
+        super::units_with_loaded(bw)
+            .into_iter()
+            .filter(|&unit| {
+                let id = unit.id();
+                unit.player() == person
+                    && is_alive(unit)
+                    && !id.is_building()
+                    && !id.is_subunit()
+                    && !unit.is_hallucination()
+                    && !NOT_MOVED.contains(&id)
+            })
+            .map(|unit| {
+                let standing = stand_in(unit);
+                Mover {
+                    position: point(standing.position()),
+                    heading: point(standing.target_pos()),
+                }
+            })
+            .collect()
+    }
+}
+
+/// Whether most of `points` (three in four) are within `radius` of `(x, y)`.
+fn most_within(points: &[(i32, i32)], (x, y): (i32, i32), radius: i64) -> bool {
+    let total = points.len();
+    if total == 0 {
+        return false;
+    }
+    let inside = points
+        .iter()
+        .filter(|&&(px, py)| {
+            let dx = i64::from(px) - i64::from(x);
+            let dy = i64::from(py) - i64::from(y);
+            dx * dx + dy * dy <= radius * radius
+        })
+        .count();
+    inside * 4 >= total * 3
+}
+
+/// Whether most of `units` (three in four) stand within `radius` of `center`.
+fn most_inside(units: &[Mover], center: (i32, i32), radius: i32) -> bool {
+    let points: Vec<(i32, i32)> = units.iter().map(|x| x.position).collect();
+    most_within(&points, center, i64::from(radius))
+}
+
+/// Whether any of `units` has been ordered to attack `target`, or what it is loaded in.
 fn ordered_to_attack(units: &[Unit], target: Unit) -> bool {
+    let standing = stand_in(target);
     units.iter().any(|unit| {
-        unit.target().is_some_and(|x| *x == *target)
+        unit.target()
+            .is_some_and(|x| *x == *target || *x == *standing)
             && unit.order() != order::MOVE
             && unit.order() != order::DIE
     })
 }
 
 /// Whether most of `units` are headed into the circle: their order's target point is in it.
-fn headed_inside(units: &[Unit], (x, y): (i32, i32), radius: i32) -> bool {
-    if units.is_empty() {
-        return false;
-    }
-    let reach = i64::from(radius) * 3 / 2;
-    let headed = units
-        .iter()
-        .filter(|unit| {
-            let point = unit.target_pos();
-            let dx = i64::from(point.x) - i64::from(x);
-            let dy = i64::from(point.y) - i64::from(y);
-            dx * dx + dy * dy <= reach * reach
-        })
-        .count();
-    headed * 4 >= units.len() * 3
+fn headed_inside(units: &[Mover], center: (i32, i32), radius: i32) -> bool {
+    let points: Vec<(i32, i32)> = units.iter().map(|x| x.heading).collect();
+    most_within(&points, center, i64::from(radius) * 3 / 2)
 }
 
 /// Whether the current step has been done, at frame `frame`.
@@ -644,23 +893,24 @@ unsafe fn step_done(bw: &BwScr, play: &Play, frame: u32) -> bool {
         let Some(step) = play.current_step() else {
             return false;
         };
-        let units = own_mobile_units(bw, play.person);
         match &step.mark {
             Mark::None => frame.saturating_sub(play.step_frame) >= UNMARKED_STEP_FRAMES,
-            Mark::MoveTo { x, y, radius } => most_inside(&units, (*x, *y), *radius),
+            Mark::MoveTo { x, y, radius } => {
+                most_inside(&own_movers(bw, play.person), (*x, *y), *radius)
+            }
             Mark::Attack { targets } => {
-                let Some(target) = attack_target(bw, targets) else {
+                let Some((target, unit)) = attack_target(bw, targets, &play.lost_targets) else {
                     // Every unit it marks is gone: nothing is left to attack.
                     return true;
                 };
-                let damaged = play.step_target_hp.is_some_and(|(address, hp)| {
-                    address == *target as usize && target.hitpoints() < hp
-                });
+                let damaged = play
+                    .step_target_hp
+                    .is_some_and(|(marked, hp)| marked == target && unit.hitpoints() < hp);
                 // A marked unit killed since the step came up makes the next one the target.
                 let replaced = play
                     .step_target_hp
-                    .is_some_and(|(address, _)| address != *target as usize);
-                damaged || replaced || ordered_to_attack(&units, target)
+                    .is_some_and(|(marked, _)| marked != target);
+                damaged || replaced || ordered_to_attack(&own_units(bw, play.person), unit)
             }
         }
     }
@@ -680,8 +930,10 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
         let Some(frame) = bw.rollback_frame_count() else {
             return;
         };
-        play.goals = evaluate_goals(bw, play, frame);
-        let units_left = !own_mobile_units(bw, play.person).is_empty();
+        follow_tracked(bw, &mut play.tracked);
+        follow_targets(bw, play);
+        play.goals = evaluate_goals(play, frame);
+        let units_left = units_left(bw, play.person);
         if let Some(passed) = rep_outcome(&play.goals, units_left) {
             end_rep(bw, play, passed, frame);
             return;
@@ -723,12 +975,13 @@ pub(super) unsafe fn after_commands(bw: &BwScr) {
             return;
         };
         let frame = bw.rollback_frame_count().unwrap_or(0);
-        let units = own_mobile_units(bw, play.person);
         let released = match &step.mark {
             Mark::None => true,
-            Mark::MoveTo { x, y, radius } => headed_inside(&units, (*x, *y), *radius),
-            Mark::Attack { targets } => match attack_target(bw, targets) {
-                Some(target) => ordered_to_attack(&units, target),
+            Mark::MoveTo { x, y, radius } => {
+                headed_inside(&own_movers(bw, play.person), (*x, *y), *radius)
+            }
+            Mark::Attack { targets } => match attack_target(bw, targets, &play.lost_targets) {
+                Some((_, unit)) => ordered_to_attack(&own_units(bw, play.person), unit),
                 None => true,
             },
         };
@@ -813,6 +1066,13 @@ unsafe fn end_rep(bw: &BwScr, play: &mut Play, passed: bool, frame: u32) {
             play.passes_in_row,
             play.drill_passed,
         );
+        #[cfg(debug_assertions)]
+        {
+            let probed = bw
+                .rollback_sync_probe(None)
+                .map_or_else(|| "unknown".into(), |probe| probe.to_string());
+            super::debug::note_rep_end(record.rep, frame, passed, &record.goals, &probed);
+        }
         play.history.push(record.clone());
         if play.history.len() > HISTORY_LEN {
             play.history.remove(0);
@@ -844,6 +1104,7 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<DrillPanel> {
             passes_in_row: play.passes_in_row,
             stepped_up: play.stepped_up,
             unavailable: play.unavailable.clone(),
+            no_end: play.no_end,
             testing: play.builder_speed.is_some(),
         })
     }
@@ -856,12 +1117,14 @@ unsafe fn coach_panel(bw: &BwScr, play: &Play) -> Option<CoachPanel> {
         let mark = match &step.mark {
             Mark::None => CoachMarkPanel::None,
             Mark::MoveTo { x, y, radius } => {
-                let units = own_mobile_units(bw, play.person);
+                let units = own_movers(bw, play.person);
                 let from = (!units.is_empty()).then(|| {
                     let count = units.len() as i64;
                     let (sx, sy) = units.iter().fold((0i64, 0i64), |(sx, sy), unit| {
-                        let position = unit.position();
-                        (sx + i64::from(position.x), sy + i64::from(position.y))
+                        (
+                            sx + i64::from(unit.position.0),
+                            sy + i64::from(unit.position.1),
+                        )
                     });
                     ((sx / count) as i32, (sy / count) as i32)
                 });
@@ -872,7 +1135,8 @@ unsafe fn coach_panel(bw: &BwScr, play: &Play) -> Option<CoachPanel> {
                 }
             }
             Mark::Attack { targets } => {
-                let target = attack_target(bw, targets)?;
+                let (_, target) = attack_target(bw, targets, &play.lost_targets)?;
+                let target = stand_in(target);
                 let position = target.position();
                 let radius = authoring::body_reach(target.id());
                 CoachMarkPanel::Attack {
@@ -926,6 +1190,35 @@ mod test {
         assert_eq!(rep_outcome(&goals, true), Some(false));
         let fine = [goal(GoalKind::Kill, 2, 8, GoalState::Pending)];
         assert_eq!(rep_outcome(&fine, false), Some(false));
+    }
+
+    #[test]
+    fn a_rep_with_no_kill_goal_passes_at_its_time_limit() {
+        let running = [
+            goal(GoalKind::Lost, 0, 0, GoalState::Pending),
+            goal(GoalKind::Time, 9, 10, GoalState::Pending),
+        ];
+        assert_eq!(rep_outcome(&running, true), None);
+        let reached = [
+            goal(GoalKind::Lost, 0, 0, GoalState::Pending),
+            goal(GoalKind::Time, 10, 10, GoalState::Met),
+        ];
+        assert_eq!(rep_outcome(&reached, true), Some(true));
+        let lost = [
+            goal(GoalKind::Lost, 1, 0, GoalState::Failed),
+            goal(GoalKind::Time, 10, 10, GoalState::Met),
+        ];
+        assert_eq!(rep_outcome(&lost, true), Some(false));
+        let no_end = [goal(GoalKind::Lost, 0, 0, GoalState::Pending)];
+        assert_eq!(rep_outcome(&no_end, true), None);
+    }
+
+    #[test]
+    fn most_counts_three_in_four() {
+        let points = [(0, 0), (10, 0), (0, 10), (500, 500)];
+        assert!(most_within(&points, (0, 0), 16));
+        assert!(!most_within(&[(0, 0), (10, 0), (500, 0)], (0, 0), 16));
+        assert!(!most_within(&[], (0, 0), 16));
     }
 
     #[test]

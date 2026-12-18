@@ -278,11 +278,30 @@ fn acts_on_units(id: u8) -> bool {
     matches!(id, 0x09..=0x0c | 0x13..=0x15 | 0x18..=0x36 | 0x5a | 0x60..=0x65)
 }
 
+/// Whether the command with id `id` only changes what the player has selected.
+fn selects(id: u8) -> bool {
+    use crate::bw::commands::id;
+    matches!(
+        id,
+        id::SELECT
+            | id::SELECT_ADD
+            | id::SELECT_REMOVE
+            | id::HOTKEY
+            | id::SELECT_EXTENDED
+            | id::SELECT_ADD_EXTENDED
+            | id::SELECT_REMOVE_EXTENDED
+    )
+}
+
 /// Takes `command`, which the local player's input is about to send, out of the game's turn when
 /// the game is being edited or a drill holds the world still for the player, and it acts on units,
 /// queueing it to run as the player the person acts as. Returns whether it took it.
+///
+/// Between a drill's reps, its start card or a rep's result up, only a selection is run: any other
+/// command acting on units is dropped. Left in the turn it would run as the next rep starts, and a
+/// rep is to start from the very position every other rep starts from.
 pub(in crate::bw_scr) unsafe fn intercept(bw: &BwScr, command: &[u8]) -> bool {
-    if !game_thread::is_sandbox() || (mode::mode() != Mode::Edit && !super::drill::holding()) {
+    if !game_thread::is_sandbox() {
         return false;
     }
     let Some(&id) = command.first() else {
@@ -290,6 +309,15 @@ pub(in crate::bw_scr) unsafe fn intercept(bw: &BwScr, command: &[u8]) -> bool {
     };
     if !acts_on_units(id) {
         return false;
+    }
+    if mode::mode() != Mode::Edit && !super::drill::holding() {
+        if !super::drill::between_reps() {
+            return false;
+        }
+        if !selects(id) {
+            debug!("Sandbox drill: command {command:x?} given between reps; dropped");
+            return true;
+        }
     }
     let Some(player) = (unsafe { acting_as(bw) }) else {
         return false;
@@ -305,6 +333,26 @@ pub(in crate::bw_scr) unsafe fn intercept(bw: &BwScr, command: &[u8]) -> bool {
 mod test {
     use super::acts_on_units;
     use crate::bw::commands::id;
+
+    #[test]
+    fn only_selections_count_as_selecting() {
+        for selection in [
+            id::SELECT,
+            id::HOTKEY,
+            id::SELECT_EXTENDED,
+            id::SELECT_REMOVE_EXTENDED,
+        ] {
+            assert!(super::selects(selection), "{selection:#x}");
+        }
+        for order in [
+            id::RIGHT_CLICK,
+            id::TARGETED_ORDER,
+            id::UNLOAD,
+            id::RIGHT_CLICK_EXTENDED,
+        ] {
+            assert!(!super::selects(order), "{order:#x}");
+        }
+    }
 
     #[test]
     fn unit_commands_are_taken_and_the_rest_left_to_the_game() {

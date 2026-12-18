@@ -12,10 +12,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use parking_lot::Mutex;
 
 use super::{Mode, SandboxAction};
+use crate::bw::Bw;
 use crate::bw_scr::BwScr;
 use crate::debug_control::{
-    DebugSandboxAction, SandboxPositionKind, SandboxPositionNote, SandboxRepNote, SandboxSaveNote,
-    SandboxSettleReport, SandboxSnapshot, SandboxSnapshotMode,
+    DebugSandboxAction, SandboxGoalNote, SandboxPositionKind, SandboxPositionNote,
+    SandboxRepEndNote, SandboxRepNote, SandboxSaveNote, SandboxSettleReport, SandboxSnapshot,
+    SandboxSnapshotMode,
 };
 use crate::game_thread;
 
@@ -32,6 +34,7 @@ static NOTES: Mutex<Notes> = Mutex::new(Notes {
     settle: None,
     positions: Vec::new(),
     reps: Vec::new(),
+    rep_ends: Vec::new(),
     saves: Vec::new(),
 });
 
@@ -40,6 +43,7 @@ struct Notes {
     settle: Option<SandboxSettleReport>,
     positions: Vec<SandboxPositionNote>,
     reps: Vec<SandboxRepNote>,
+    rep_ends: Vec<SandboxRepEndNote>,
     saves: Vec<SandboxSaveNote>,
 }
 
@@ -65,6 +69,7 @@ pub(super) fn reset_for_game_init() {
     notes.settle = None;
     notes.positions.clear();
     notes.reps.clear();
+    notes.rep_ends.clear();
     notes.saves.clear();
 }
 
@@ -112,6 +117,49 @@ pub(super) fn note_rep(rep: u32, frame: u32, state: &str) {
     );
 }
 
+/// Notes a drill rep that ended on `frame`, with its goals as they stood and the state it ended in.
+pub(super) fn note_rep_end(
+    rep: u32,
+    frame: u32,
+    passed: bool,
+    goals: &[super::GoalPanel],
+    state: &str,
+) {
+    use super::{GoalKind, GoalState};
+    let mut notes = NOTES.lock();
+    let seq = notes.seq();
+    let goals = goals
+        .iter()
+        .map(|goal| SandboxGoalNote {
+            kind: match goal.kind {
+                GoalKind::Kill => "kill",
+                GoalKind::Lost => "lost",
+                GoalKind::Time => "time",
+            }
+            .into(),
+            value: goal.value,
+            target: goal.target,
+            state: match goal.state {
+                GoalState::Pending => "pending",
+                GoalState::Met => "met",
+                GoalState::Failed => "failed",
+            }
+            .into(),
+        })
+        .collect();
+    push(
+        &mut notes.rep_ends,
+        SandboxRepEndNote {
+            seq,
+            rep,
+            frame,
+            passed,
+            goals,
+            state: state.into(),
+        },
+    );
+}
+
 /// Notes how a save went: the scenario it saved, or why it didn't.
 pub(super) fn note_saved(result: Result<&str, &str>) {
     let mut notes = NOTES.lock();
@@ -135,6 +183,13 @@ pub fn act(action: DebugSandboxAction) {
         DebugSandboxAction::Edit => SandboxAction::LeaveTest,
         DebugSandboxAction::StartDrill => SandboxAction::StartDrill,
         DebugSandboxAction::RetryDrill => SandboxAction::RetryDrill,
+        DebugSandboxAction::RemoveDrillGoal { goal } => {
+            SandboxAction::Drill(super::DrillChange::RemoveGoal(goal))
+        }
+        DebugSandboxAction::Command { unit_type, command } => SandboxAction::DebugCommand {
+            unit_type: bw_dat::UnitId(unit_type),
+            command,
+        },
     });
 }
 
@@ -155,6 +210,44 @@ pub fn snapshot() -> Option<SandboxSnapshot> {
         settle: notes.settle.clone(),
         positions: notes.positions.clone(),
         reps: notes.reps.clone(),
+        rep_ends: notes.rep_ends.clone(),
         saves: notes.saves.clone(),
     })
+}
+
+/// Sends, through the game's command sender as the local player's input does, a selection of the
+/// person's units of `unit_type` and then `command`. A burrowed unit isn't selected, as most
+/// commands are refused to one. A command of another length than the game reads is dropped, as the
+/// game would misread the turn holding it.
+pub(super) unsafe fn send_command(bw: &BwScr, unit_type: bw_dat::UnitId, command: &[u8]) {
+    unsafe {
+        let Some(person) = super::control::person(bw) else {
+            return;
+        };
+        let length = crate::bw::commands::command_length(command, bw.game_command_lengths());
+        if length != Some(command.len()) {
+            warn!("debugControl: sandbox command {command:x?} isn't one the game reads; dropped");
+            return;
+        }
+        let units: Vec<crate::bw::unit::Unit> = bw
+            .active_units()
+            .filter(|x| {
+                x.player() == person
+                    && x.id() == unit_type
+                    && !x.is_burrowed()
+                    && !super::is_dying_or_erased(*x)
+            })
+            .take(super::orders::SELECTION_SLOTS)
+            .collect();
+        let Some(select) = super::orders::select_command(bw, &units) else {
+            return;
+        };
+        debug!(
+            "debugControl: sending a selection of {} units of type {:#x}, then {command:x?}",
+            units.len(),
+            unit_type.0
+        );
+        (bw.send_command)(select.as_ptr(), select.len());
+        (bw.send_command)(command.as_ptr(), command.len());
+    }
 }

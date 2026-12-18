@@ -111,8 +111,12 @@ pub enum DebugControlCommand {
 }
 
 /// What a [`DebugControlCommand::Sandbox`] asks of the sandbox game.
-#[derive(Debug, Deserialize, Clone, Copy, Eq, PartialEq)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[derive(Debug, Deserialize, Clone, Eq, PartialEq)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum DebugSandboxAction {
     /// Save the edited position over the scenario the game was started from or last saved as (a
     /// game started without one saves a new one).
@@ -125,6 +129,14 @@ pub enum DebugSandboxAction {
     StartDrill,
     /// Play a new rep of the drill from its start.
     RetryDrill,
+    /// Send what the local player's input sends to give the game command `command` to the
+    /// person's units of `unit_type`: a selection of them (as many as a selection holds, first in
+    /// the unit array first), then the command. Both go through the game's command sender, as a
+    /// click on the command card's do. A command of another length than the game reads is dropped.
+    Command { unit_type: u16, command: Vec<u8> },
+    /// Removes the goal at index `goal` of the drill being made, as its inspector's remove button
+    /// does. Only an edited game changes its drill.
+    RemoveDrillGoal { goal: usize },
 }
 
 /// One step of a [`DebugControlCommand::Input`] sequence.
@@ -399,6 +411,8 @@ pub struct SandboxSnapshot {
     pub positions: Vec<SandboxPositionNote>,
     /// Each drill rep started, with the state it started from.
     pub reps: Vec<SandboxRepNote>,
+    /// Each drill rep ended, with how its goals stood and the state it ended in.
+    pub rep_ends: Vec<SandboxRepEndNote>,
     /// Each save the app answered, or that failed before it could be sent.
     pub saves: Vec<SandboxSaveNote>,
 }
@@ -446,6 +460,29 @@ pub struct SandboxRepNote {
     pub seq: u32,
     pub rep: u32,
     pub frame: u32,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxRepEndNote {
+    pub seq: u32,
+    pub rep: u32,
+    /// The frame it ended on.
+    pub frame: u32,
+    pub passed: bool,
+    /// Each goal as it stood at the end: `kind` is `kill`, `lost` or `time`, `value` what was
+    /// counted (units, or whole seconds) and `state` `pending`, `met` or `failed`.
+    pub goals: Vec<SandboxGoalNote>,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxGoalNote {
+    pub kind: String,
+    pub value: u32,
+    pub target: u32,
     pub state: String,
 }
 
@@ -841,6 +878,19 @@ mod tests {
                 action: DebugSandboxAction::Save
             }
         );
+        let cmd: DebugControlCommand = serde_json::from_str(
+            r#"{"type":"sandbox","action":{"kind":"command","unitType":30,"command":[37,0]}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            cmd,
+            DebugControlCommand::Sandbox {
+                action: DebugSandboxAction::Command {
+                    unit_type: 30,
+                    command: vec![37, 0],
+                }
+            }
+        );
     }
 
     #[test]
@@ -980,6 +1030,7 @@ mod tests {
                     state: "hash 0123456789abcdef".to_string(),
                 }],
                 reps: vec![],
+                rep_ends: vec![],
                 saves: vec![SandboxSaveNote {
                     seq: 2,
                     id: None,
@@ -1051,6 +1102,7 @@ mod tests {
                         "state": "hash 0123456789abcdef",
                     }],
                     "reps": [],
+                    "repEnds": [],
                     "saves": [{ "seq": 2, "id": null, "error": "no" }],
                 },
             })

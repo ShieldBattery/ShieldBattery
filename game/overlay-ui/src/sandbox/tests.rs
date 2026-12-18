@@ -604,6 +604,23 @@ fn play_waits_for_a_goal_and_a_position_to_come_back_to() {
     assert!(play_unavailable(&view).is_some(), "no drill can be made");
     view.drill_draft = Some(DrillDraftView::default());
     assert!(play_unavailable(&view).is_some(), "no goal yet");
+    let mut losses_only = draft();
+    losses_only.goals.retain(|x| x.kind == GoalKind::Lost);
+    view.drill_draft = Some(losses_only.clone());
+    assert!(play_unavailable(&view).is_some(), "no rep can end");
+    let mut timed = losses_only;
+    timed.goals.extend(
+        draft()
+            .goals
+            .into_iter()
+            .filter(|x| x.kind == GoalKind::Time),
+    );
+    view.drill_draft = Some(timed);
+    assert_eq!(
+        play_unavailable(&view),
+        None,
+        "a rep ends at its time limit"
+    );
     view.drill_draft = Some(draft());
     assert_eq!(play_unavailable(&view), None);
     view.state_unavailable = Some(StateUnavailable::EudTriggers);

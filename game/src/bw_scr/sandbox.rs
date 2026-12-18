@@ -148,6 +148,10 @@ pub enum SandboxAction {
     EnterPlay,
     /// Changes the drill being made (see [`authoring`]).
     Drill(DrillChange),
+    /// Sends a selection of the person's units of `unit_type` and then `command` through the
+    /// game's command sender, as their input would (see [`debug`]).
+    #[cfg(debug_assertions)]
+    DebugCommand { unit_type: UnitId, command: Vec<u8> },
 }
 
 static PENDING: Mutex<Vec<SandboxAction>> = Mutex::new(Vec::new());
@@ -208,7 +212,7 @@ pub(super) unsafe fn apply_pending(bw: &BwScr) {
         for action in actions {
             apply(bw, action);
         }
-        authoring::drop_gone_targets(bw);
+        authoring::follow_targets(bw);
         assert_cheat_flags(bw);
         reveal::keep(bw);
     }
@@ -226,6 +230,7 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
         assert_cheat_flags(bw);
         reveal::keep(bw);
         state::after_step(bw);
+        authoring::follow_targets(bw);
         drill::after_step(bw);
         #[cfg(debug_assertions)]
         debug::note_frame(bw);
@@ -620,6 +625,10 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
             SandboxAction::RetryDrill => drill::retry(bw),
             SandboxAction::EnterPlay => mode::enter_play(bw),
             SandboxAction::Drill(change) => authoring::apply(bw, change),
+            #[cfg(debug_assertions)]
+            SandboxAction::DebugCommand { unit_type, command } => {
+                debug::send_command(bw, unit_type, &command)
+            }
         }
     }
 }
