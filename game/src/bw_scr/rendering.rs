@@ -165,6 +165,8 @@ impl BwScr {
                     let followed = if second_draw == 0 && self.is_replay.resolve() != 0 {
                         let followed = self.first_person_follow();
                         self.first_person_mirror_selection(followed.as_ref());
+                        self.placement_preview
+                            .set_followed(self.first_person_placement(followed.as_ref()));
                         followed
                     } else {
                         None

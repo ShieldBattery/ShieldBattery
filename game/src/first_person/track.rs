@@ -17,7 +17,7 @@ pub const TRACK_FLAG_TRUNCATED: u8 = 0x4;
 pub const UNKNOWN_PLAYER: u8 = 0xff;
 
 const FORMAT_MAJOR: u8 = 1;
-const FORMAT_MINOR: u8 = 1;
+const FORMAT_MINOR: u8 = 2;
 const SECTION_HEADER_LENGTH: u16 = 0x16;
 const ENTRY_HEADER_LENGTH: u16 = 0x1c;
 /// Codec of payloads holding a track's ticks (see `encode_payload`).
@@ -64,6 +64,7 @@ const EVENT_BUTTON: u8 = 2;
 const EVENT_FOCUS: u8 = 3;
 const EVENT_DRAG: u8 = 4;
 const EVENT_HOVER: u8 = 5;
+const EVENT_PLACEMENT: u8 = 6;
 
 /// The kinds a hover event's data names (see `encode_payload`).
 const HOVER_NONE: u8 = 0;
@@ -229,6 +230,97 @@ pub struct HoverTarget {
     pub rect: UiRect,
 }
 
+/// Most tiles across a building's footprint can be.
+pub const MAX_FOOTPRINT_WIDTH: u8 = 6;
+/// Most tiles down a building's footprint can be.
+pub const MAX_FOOTPRINT_HEIGHT: u8 = 8;
+
+/// One building's footprint in a placement preview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Footprint {
+    pub unit_id: u16,
+    /// Top-left tile of the footprint, in 32 pixel map tiles. Can be off the map, negative too.
+    pub tile: (i16, i16),
+    /// Tiles across, 1..=[`MAX_FOOTPRINT_WIDTH`].
+    pub width: u8,
+    /// Tiles down, 1..=[`MAX_FOOTPRINT_HEIGHT`].
+    pub height: u8,
+    /// The tiles the building can't be placed on, a bit per tile in row-major order: bit
+    /// `row * width + col`. Bits from `width * height` up are clear.
+    pub blocked: u64,
+}
+
+impl Footprint {
+    /// The footprint of building `unit_id` with its top-left tile at `tile`, `size` tiles across
+    /// and down, as the game's placement check leaves `tile_state` for it: a byte per tile at
+    /// `row * MAX_FOOTPRINT_WIDTH + col`, 0 where the building can go and anything else where it
+    /// can't. Tiles past the i16 range are clamped to it.
+    ///
+    /// `None` for a size of 0 or past [`MAX_FOOTPRINT_WIDTH`] x [`MAX_FOOTPRINT_HEIGHT`], or for a
+    /// `tile_state` too short to hold every tile of it.
+    pub fn from_tile_state(
+        unit_id: u16,
+        tile: (i32, i32),
+        size: (u32, u32),
+        tile_state: &[u8],
+    ) -> Option<Footprint> {
+        let width = u8::try_from(size.0).ok()?;
+        let height = u8::try_from(size.1).ok()?;
+        if !footprint_size_is_valid(width, height) {
+            return None;
+        }
+        let mut blocked = 0u64;
+        for row in 0..height as usize {
+            for col in 0..width as usize {
+                let state = *tile_state.get(row * MAX_FOOTPRINT_WIDTH as usize + col)?;
+                if state != 0 {
+                    blocked |= 1 << (row * width as usize + col);
+                }
+            }
+        }
+        let clamp = |value: i32| value.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+        Some(Footprint {
+            unit_id,
+            tile: (clamp(tile.0), clamp(tile.1)),
+            width,
+            height,
+            blocked,
+        })
+    }
+
+    /// Whether the building can't be placed on the tile `col` tiles across and `row` down from
+    /// the footprint's top-left. Tiles outside the footprint aren't blocked.
+    pub fn is_blocked(&self, col: u8, row: u8) -> bool {
+        let bit = row as u32 * self.width as u32 + col as u32;
+        col < self.width
+            && row < self.height
+            && self
+                .blocked
+                .checked_shr(bit)
+                .is_some_and(|bits| bits & 1 != 0)
+    }
+
+    /// The bits of [`Footprint::blocked`] that are tiles of a footprint this size: all of them
+    /// for a size with 64 tiles or more, which no valid footprint has.
+    fn tile_bits(&self) -> u64 {
+        let tiles = self.width as u32 * self.height as u32;
+        1u64.checked_shl(tiles).map_or(u64::MAX, |bit| bit - 1)
+    }
+}
+
+/// Whether a footprint `width` x `height` tiles is one a track holds.
+fn footprint_size_is_valid(width: u8, height: u8) -> bool {
+    (1..=MAX_FOOTPRINT_WIDTH).contains(&width) && (1..=MAX_FOOTPRINT_HEIGHT).contains(&height)
+}
+
+/// A building placement preview: where the building being placed would go, tile by tile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Placement {
+    pub building: Footprint,
+    /// For an addon, the building it would attach to, which the game previews along with it.
+    pub addon_parent: Option<Footprint>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EventKind {
     Viewport(Viewport),
@@ -242,6 +334,8 @@ pub enum EventKind {
     Drag(Option<(i16, i16)>),
     /// The cursor came over a piece of the player's console (`Some`) or left it (`None`).
     Hover(Option<HoverTarget>),
+    /// The player's building placement preview changed (`Some`) or they stopped placing (`None`).
+    Placement(Option<Placement>),
 }
 
 /// One raw event, as recorded.
@@ -321,6 +415,8 @@ pub struct View {
     /// cursor is over. Only an event's word for it: the cursor between ticks can be outside the
     /// target's rect.
     pub hover: Option<HoverTarget>,
+    /// The building placement preview the latest placement event at or before this time shows.
+    pub placement: Option<Placement>,
 }
 
 impl Track {
@@ -481,6 +577,7 @@ impl Track {
         let mut drag = None;
         let mut middle = None;
         let mut hover = None;
+        let mut placement = None;
         for event in self.events[..end].iter().rev() {
             match event.kind {
                 EventKind::Viewport(v) if viewport.is_none() => viewport = Some(v),
@@ -496,6 +593,7 @@ impl Track {
                     down,
                 } if middle.is_none() => middle = Some(down),
                 EventKind::Hover(h) if hover.is_none() => hover = Some(h),
+                EventKind::Placement(p) if placement.is_none() => placement = Some(p),
                 _ => (),
             }
             if viewport.is_some()
@@ -503,6 +601,7 @@ impl Track {
                 && drag.is_some()
                 && middle.is_some()
                 && hover.is_some()
+                && placement.is_some()
             {
                 break;
             }
@@ -518,6 +617,7 @@ impl Track {
             drag_start: drag.flatten(),
             grab_panning: middle.unwrap_or(false),
             hover: hover.flatten(),
+            placement: placement.flatten(),
         })
     }
 
@@ -964,6 +1064,17 @@ impl Columns {
 ///         its edges included. kind 0: none, the cursor left it (index and rect are 0);
 ///         1: the minimap's map (index is 0); 2: the button of the unit at index of a selection
 ///         of several.
+///     6 Placement { u8 count, count x footprint } (since 1.2)
+///         The building placement preview: count 0 when the player stopped placing, 1 for the
+///         building being placed, 2 for an addon followed by the building it would attach to.
+///         footprint { u16 unit_id, i16 x_tile, i16 y_tile, u8 width, u8 height,
+///                     u8 blocked[ceil(width * height / 8)] }
+///             Its top-left tile in 32 pixel map tiles, which can be off the map; its size in
+///             tiles, width 1..=6 and height 1..=8; and a bit per tile, least significant bit
+///             first in row-major order (bit row * width + col), set where the building can't go.
+///             Bits of the last byte past width * height are ignored.
+///         Readers skip a placement with a count over 2, a size out of range, or data shorter
+///         than its footprints.
 ///     Readers skip unknown types and hover kinds, and data past what they know of a type.
 /// ```
 /// Before the first tick the camera is at (0, 0), the region is Game and the cursor type 0, so
@@ -1105,7 +1216,36 @@ fn write_event(out: &mut Vec<u8>, kind: &EventKind) {
                 out.extend_from_slice(&value.to_le_bytes());
             }
         }
+        EventKind::Placement(placement) => {
+            let footprints = placement
+                .map(|p| [Some(p.building), p.addon_parent])
+                .unwrap_or_default();
+            let footprints = footprints.iter().flatten();
+            let mut data = vec![footprints.clone().count() as u8];
+            for footprint in footprints {
+                data.extend_from_slice(&footprint.unit_id.to_le_bytes());
+                data.extend_from_slice(&footprint.tile.0.to_le_bytes());
+                data.extend_from_slice(&footprint.tile.1.to_le_bytes());
+                data.push(footprint.width);
+                data.push(footprint.height);
+                // A footprint of a size readers don't accept is written short of its bits, which
+                // has readers skip the event rather than misread the ones after it.
+                let blocked = footprint.blocked & footprint.tile_bits();
+                let length = blocked_length(footprint.width, footprint.height).min(8);
+                data.extend_from_slice(&blocked.to_le_bytes()[..length]);
+            }
+            out.push(EVENT_PLACEMENT);
+            // A count and at most two footprints of 16 bytes.
+            write_varint(out, data.len() as u32);
+            out.extend_from_slice(&data);
+        }
     }
+}
+
+/// Bytes the blocked bits of a footprint `width` x `height` tiles take in a placement event: a
+/// bit per tile.
+fn blocked_length(width: u8, height: u8) -> usize {
+    (width as usize * height as usize).div_ceil(8)
 }
 
 /// Encodes and zstd-compresses a track, returning the compressed payload and its uncompressed
@@ -1484,9 +1624,58 @@ fn decode_event(reader: &mut Reader<'_>) -> Option<Option<EventKind>> {
                 _ => None,
             }
         }
+        EVENT_PLACEMENT => {
+            let count = data.read_u8().ok()?;
+            decode_placement(count, &mut data).map(EventKind::Placement)
+        }
         _ => None,
     };
     Some(event)
+}
+
+/// The placement of a placement event with `count` footprints read from `data`: `Some(None)` for
+/// none, `None` for an event to skip (see `encode_payload`).
+fn decode_placement(count: u8, data: &mut &[u8]) -> Option<Option<Placement>> {
+    let placement = match count {
+        0 => None,
+        1 => Some(Placement {
+            building: decode_footprint(data)?,
+            addon_parent: None,
+        }),
+        2 => Some(Placement {
+            building: decode_footprint(data)?,
+            addon_parent: Some(decode_footprint(data)?),
+        }),
+        _ => return None,
+    };
+    Some(placement)
+}
+
+/// One footprint of a placement event, or `None` for one of a size a track doesn't hold or with
+/// fewer bytes than it needs. Bits past its tiles are padding, which is ignored.
+fn decode_footprint(data: &mut &[u8]) -> Option<Footprint> {
+    let unit_id = data.read_u16::<LE>().ok()?;
+    let x_tile = data.read_i16::<LE>().ok()?;
+    let y_tile = data.read_i16::<LE>().ok()?;
+    let width = data.read_u8().ok()?;
+    let height = data.read_u8().ok()?;
+    if !footprint_size_is_valid(width, height) {
+        return None;
+    }
+    let length = blocked_length(width, height);
+    let (bytes, rest) = data.split_at_checked(length)?;
+    *data = rest;
+    let mut blocked = [0; 8];
+    blocked[..length].copy_from_slice(bytes);
+    let mut footprint = Footprint {
+        unit_id,
+        tile: (x_tile, y_tile),
+        width,
+        height,
+        blocked: u64::from_le_bytes(blocked),
+    };
+    footprint.blocked &= footprint.tile_bits();
+    Some(footprint)
 }
 
 /// A parsed `SbFp` section.
@@ -1504,9 +1693,9 @@ pub struct Section {
 /// u32 data_length (not counting these first 8 bytes)
 /// 0x0     u8 format_major (1)
 ///     Readers skip the whole section when this is newer than they know.
-/// 0x1     u8 format_minor (1)
+/// 0x1     u8 format_minor (2)
 ///     Only additive changes, which readers of an earlier minor skip over: 1.1 added the Hover
-///     event (see `encode_payload`).
+///     event and 1.2 the Placement event (see `encode_payload`).
 /// 0x2     u16 header_length
 ///     Bytes from the start of the data to the first track entry (0x16 in 1.0).
 /// 0x4     u8 game_id[16]
@@ -1817,7 +2006,8 @@ mod test {
 
     /// A player's input at 60 Hz over a game at Fastest: eased cursor moves with flicks and
     /// pauses of up to `max_pause_ms`, edge scrolls, camera jumps, clicks, box drags, zoom changes,
-    /// moves over the console's minimap and selection buttons, and an alt-tab.
+    /// moves over the console's minimap and selection buttons, building and addon placements, and
+    /// an alt-tab.
     fn synthetic_recorder(
         seconds: u32,
         seed: u64,
@@ -1843,6 +2033,7 @@ mod test {
         let mut release: Option<(u32, MouseButton, bool)> = None;
         let mut unfocused_until: Option<u32> = None;
         let mut hover: Option<HoverTarget> = None;
+        let mut placement: Option<Placement> = None;
         let mut now = 0u32;
         let mut tick = 0u32;
         while now < total_ms {
@@ -1969,6 +2160,36 @@ mod test {
             if over != hover {
                 hover = over;
                 recorder.push_event(stamp(EventKind::Hover(hover)));
+            }
+            // A few seconds of placing a building every 20 seconds, an addon every other time,
+            // at the tile under the cursor.
+            let placing = region == CursorRegion::Game && tick % 1200 >= 1000;
+            let preview = placing.then(|| {
+                let tile = (
+                    (screen.0 + cursor.0 as i32) / 32,
+                    (screen.1 + cursor.1 as i32) / 32,
+                );
+                let footprint = |unit_id, tile: (i32, i32), size| {
+                    let state: Vec<u8> = (0..48)
+                        .map(|i| ((tile.0 + tile.1 + i) % 5 == 0) as u8)
+                        .collect();
+                    Footprint::from_tile_state(unit_id, tile, size, &state).unwrap()
+                };
+                if (tick / 1200).is_multiple_of(2) {
+                    Placement {
+                        building: footprint(106, tile, (4, 3)),
+                        addon_parent: None,
+                    }
+                } else {
+                    Placement {
+                        building: footprint(107, tile, (2, 2)),
+                        addon_parent: Some(footprint(106, (tile.0 - 4, tile.1 - 1), (4, 3))),
+                    }
+                }
+            });
+            if preview != placement {
+                placement = preview;
+                recorder.push_event(stamp(EventKind::Placement(placement)));
             }
             recorder.push_sample(Sample {
                 frame,
@@ -2174,31 +2395,49 @@ mod test {
         // 2 ticks a frame over 2 minutes of 42 ms frames.
         assert!(track.ticks.len() > 5500, "{}", track.ticks.len());
         assert!(track.events.len() > 50);
-        for kind in 0..7 {
-            assert!(track.events.iter().any(|e| {
-                matches!(
-                    (kind, e.kind),
-                    (0, EventKind::Viewport(_))
-                        | (1, EventKind::Button { .. })
-                        | (2, EventKind::Focus(_))
-                        | (3, EventKind::Drag(_))
-                        | (4, EventKind::Hover(None))
-                        | (
-                            5,
-                            EventKind::Hover(Some(HoverTarget {
-                                kind: HoverKind::Minimap,
-                                ..
-                            }))
-                        )
-                        | (
-                            6,
-                            EventKind::Hover(Some(HoverTarget {
-                                kind: HoverKind::SelectionSlot(_),
-                                ..
-                            }))
-                        )
-                )
-            }));
+        for kind in 0..10 {
+            assert!(
+                track.events.iter().any(|e| {
+                    matches!(
+                        (kind, e.kind),
+                        (0, EventKind::Viewport(_))
+                            | (1, EventKind::Button { .. })
+                            | (2, EventKind::Focus(_))
+                            | (3, EventKind::Drag(_))
+                            | (4, EventKind::Hover(None))
+                            | (
+                                5,
+                                EventKind::Hover(Some(HoverTarget {
+                                    kind: HoverKind::Minimap,
+                                    ..
+                                }))
+                            )
+                            | (
+                                6,
+                                EventKind::Hover(Some(HoverTarget {
+                                    kind: HoverKind::SelectionSlot(_),
+                                    ..
+                                }))
+                            )
+                            | (7, EventKind::Placement(None))
+                            | (
+                                8,
+                                EventKind::Placement(Some(Placement {
+                                    addon_parent: None,
+                                    ..
+                                }))
+                            )
+                            | (
+                                9,
+                                EventKind::Placement(Some(Placement {
+                                    addon_parent: Some(_),
+                                    ..
+                                }))
+                            )
+                    )
+                }),
+                "{kind}"
+            );
         }
         assert!(track.events.windows(2).any(|w| w[0].tick == w[1].tick));
         let jump = |w: &[SampleFields]| (w[0].screen.0 as i32 - w[1].screen.0 as i32).abs();
@@ -2631,6 +2870,244 @@ mod test {
         let decoded = decode(&data);
         assert!(decoded.truncated);
         assert!(decoded.events.is_empty());
+    }
+
+    /// A command center 4 x 3 tiles, two tiles left of the map, that can't go on its first and
+    /// third tiles of the top row or on its last tile.
+    fn command_center() -> Footprint {
+        Footprint {
+            unit_id: 106,
+            tile: (-2, 300),
+            width: 4,
+            height: 3,
+            blocked: 0b1000_0000_0101,
+        }
+    }
+
+    /// A comsat station 2 x 2 tiles beside `command_center`, with the command center moved to
+    /// where it would attach.
+    fn comsat_placement() -> Placement {
+        Placement {
+            building: Footprint {
+                unit_id: 107,
+                tile: (2, 301),
+                width: 2,
+                height: 2,
+                blocked: 0b0010,
+            },
+            addon_parent: Some(command_center()),
+        }
+    }
+
+    fn placement_event(tick: u32, placement: Option<Placement>) -> TrackEvent {
+        track_event(tick, EventKind::Placement(placement))
+    }
+
+    #[test]
+    fn placement_events_round_trip() {
+        let building = Placement {
+            building: command_center(),
+            addon_parent: None,
+        };
+        let largest = |blocked| Footprint {
+            unit_id: u16::MAX,
+            tile: (i16::MIN, i16::MAX),
+            width: MAX_FOOTPRINT_WIDTH,
+            height: MAX_FOOTPRINT_HEIGHT,
+            blocked,
+        };
+        let track = tick_track(
+            2,
+            4,
+            vec![fields((10, 10), (0, 0)); 4],
+            vec![
+                placement_event(3, Some(building)),
+                placement_event(5, None),
+                placement_event(5, Some(comsat_placement())),
+                placement_event(
+                    6,
+                    Some(Placement {
+                        building: largest((1 << 48) - 1),
+                        addon_parent: Some(largest(0xa5a5_0000_5a5a)),
+                    }),
+                ),
+                placement_event(9, None),
+            ],
+        );
+        let columns = encode_columns(&track, &[]).unwrap();
+        #[rustfmt::skip]
+        let first_two = [
+            // A command center at tile (-2, 300), its 12 tiles' bits in 2 bytes.
+            EVENT_PLACEMENT, 11, 1, 106, 0, 0xfe, 0xff, 0x2c, 0x01, 4, 3, 0x05, 0x08,
+            // No longer placing.
+            EVENT_PLACEMENT, 1, 0,
+        ];
+        assert_eq!(columns.events[..first_two.len()], first_two);
+        assert_eq!(reencode(&track, &[]), track);
+
+        let mut out = Vec::new();
+        write_section(&mut out, [2; 16], std::slice::from_ref(&track)).unwrap();
+        let section = parse_section(section_data(&out)).unwrap();
+        assert_eq!(section.tracks[0].events, track.events);
+    }
+
+    #[test]
+    fn placement_bits_past_the_tiles_are_not_written() {
+        let stray = Footprint {
+            blocked: 0xffff_0000_0000_f005,
+            ..command_center()
+        };
+        let mut events = Vec::new();
+        write_event(
+            &mut events,
+            &EventKind::Placement(Some(Placement {
+                building: stray,
+                addon_parent: None,
+            })),
+        );
+        assert_eq!(events[events.len() - 2..], [0x05, 0x00]);
+    }
+
+    #[test]
+    fn malformed_placements_skipped() {
+        let mut events = Vec::new();
+        write_event(&mut events, &EventKind::Focus(false));
+        #[rustfmt::skip]
+        events.extend_from_slice(&[
+            // A count the reader doesn't know of, with a footprint.
+            EVENT_PLACEMENT, 11, 3, 106, 0, 0, 0, 0, 0, 4, 3, 0, 0,
+            // Widths and heights of 0 and past the largest.
+            EVENT_PLACEMENT, 10, 1, 106, 0, 0, 0, 0, 0, 0, 3, 0,
+            EVENT_PLACEMENT, 12, 1, 106, 0, 0, 0, 0, 0, 7, 3, 0, 0, 0,
+            EVENT_PLACEMENT, 10, 1, 106, 0, 0, 0, 0, 0, 4, 0, 0,
+            EVENT_PLACEMENT, 14, 1, 106, 0, 0, 0, 0, 0, 4, 9, 0, 0, 0, 0, 0,
+            // One byte short of a command center's bits, and a count of 2 with one footprint.
+            EVENT_PLACEMENT, 10, 1, 106, 0, 0, 0, 0, 0, 4, 3, 0,
+            EVENT_PLACEMENT, 11, 2, 106, 0, 0, 0, 0, 0, 4, 3, 0, 0,
+            // A known one with bits set past its tiles and an extra trailing byte.
+            EVENT_PLACEMENT, 12, 1, 106, 0, 0xfe, 0xff, 0x2c, 0x01, 4, 3, 0x05, 0xf8, 0xee,
+        ]);
+        write_event(&mut events, &EventKind::Focus(true));
+        let event_ticks = [1, 1, 0, 0, 0, 0, 0, 0, 1, 1];
+        let data = payload(
+            1,
+            &[],
+            0,
+            1,
+            [&[0], &[0], &[], &[], &[], &[], &[], &event_ticks, &events],
+        );
+        let decoded = decode(&data);
+        assert!(!decoded.truncated);
+        assert_eq!(
+            decoded.events,
+            [
+                track_event(1, EventKind::Focus(false)),
+                placement_event(
+                    3,
+                    Some(Placement {
+                        building: command_center(),
+                        addon_parent: None,
+                    })
+                ),
+                track_event(4, EventKind::Focus(true)),
+            ],
+        );
+
+        // A placement event without its count is malformed, as any known event cut short is.
+        let short = [EVENT_PLACEMENT, 0];
+        let data = payload(
+            1,
+            &[],
+            0,
+            1,
+            [&[0], &[0], &[], &[], &[], &[], &[], &[1], &short],
+        );
+        let decoded = decode(&data);
+        assert!(decoded.truncated);
+        assert!(decoded.events.is_empty());
+    }
+
+    #[test]
+    fn view_holds_the_latest_placement() {
+        let building = Placement {
+            building: command_center(),
+            addon_parent: None,
+        };
+        let track = tick_track(
+            1,
+            10,
+            vec![fields((0, 0), (0, 0)); 10],
+            vec![
+                placement_event(12, Some(building)),
+                track_event(13, EventKind::Hover(None)),
+                placement_event(14, Some(comsat_placement())),
+                placement_event(16, None),
+            ],
+        );
+        let placement = |time: f64| track.view_at(time).unwrap().placement;
+        assert_eq!(placement(10.0), None);
+        assert_eq!(placement(11.9), None);
+        assert_eq!(placement(12.0), Some(building));
+        // Other events after it leave it.
+        assert_eq!(placement(13.5), Some(building));
+        // A placement replaces the one before it.
+        assert_eq!(placement(14.0), Some(comsat_placement()));
+        assert_eq!(placement(15.9), Some(comsat_placement()));
+        assert_eq!(placement(16.0), None);
+        // Past the last tick.
+        assert_eq!(placement(30.0), None);
+    }
+
+    #[test]
+    fn footprints_from_the_games_tile_state() {
+        // The game's grid is 6 tiles a row whatever the building's width.
+        #[rustfmt::skip]
+        let state = [
+            0, 0, 1, 0, 9, 9,
+            0, 0, 0, 0, 9, 9,
+            0, 0, 0, 0xff, 9, 9,
+            9, 9, 9, 9, 9, 9,
+            9, 9, 9, 9, 9, 9,
+            9, 9, 9, 9, 9, 9,
+            9, 9, 9, 9, 9, 9,
+            9, 9, 9, 9, 9, 9,
+        ];
+        let footprint = Footprint::from_tile_state(106, (-2, 300), (4, 3), &state).unwrap();
+        assert_eq!(
+            footprint,
+            Footprint {
+                blocked: 0b1000_0000_0100,
+                ..command_center()
+            }
+        );
+        let blocked: Vec<(u8, u8)> = (0..3)
+            .flat_map(|row| (0..4).map(move |col| (col, row)))
+            .filter(|&(col, row)| footprint.is_blocked(col, row))
+            .collect();
+        assert_eq!(blocked, [(2, 0), (3, 2)]);
+        // Outside the footprint nothing is.
+        assert!(!footprint.is_blocked(4, 0) && !footprint.is_blocked(0, 3));
+
+        // Every tile of the largest footprint, and tiles past the i16 range.
+        let all = [1; 0x30];
+        let largest = Footprint::from_tile_state(1, (-40_000, 40_000), (6, 8), &all).unwrap();
+        assert_eq!(largest.tile, (i16::MIN, i16::MAX));
+        assert_eq!(largest.blocked, (1 << 48) - 1);
+        assert!(largest.is_blocked(5, 7));
+
+        // Sizes a track can't hold, and a state too short for the size.
+        for size in [(0, 3), (4, 0), (7, 3), (4, 9), (u32::MAX, 1), (256, 1)] {
+            assert_eq!(
+                Footprint::from_tile_state(106, (0, 0), size, &all),
+                None,
+                "{size:?}"
+            );
+        }
+        assert_eq!(
+            Footprint::from_tile_state(106, (0, 0), (4, 3), &all[..15]),
+            None
+        );
+        assert!(Footprint::from_tile_state(106, (0, 0), (4, 3), &all[..16]).is_some());
     }
 
     #[test]

@@ -16,13 +16,14 @@
 
 use std::sync::atomic::Ordering;
 
-use libc::c_void;
-
+use bw_dat::{Race, UnitId, unit};
 use egui::Color32;
+use libc::c_void;
 
 use crate::bw::{self, Bw, players::StormPlayerId};
 use crate::first_person::track::{
-    CursorRegion, HoverKind, HoverTarget, TrackOwner, UNKNOWN_PLAYER, UiRect, View, Viewport,
+    CursorRegion, HoverKind, HoverTarget, Placement, TrackOwner, UNKNOWN_PLAYER, UiRect, View,
+    Viewport,
 };
 use crate::first_person::{self, LiveView, PlaybackFrame};
 use crate::game_thread;
@@ -30,6 +31,7 @@ use crate::rollback::selection::fit_for_status_panel;
 
 use super::console::{MINIMAP_DIALOG, MINIMAP_MAP_CONTROL, SELECTION_SLOT_CONTROLS, STATUS_DIALOG};
 use super::draw_overlay::{FirstPersonView, PerspectiveFrame, RecordedPerspective};
+use super::placement_preview::FollowedPlacement;
 use super::thiscall::Thiscall;
 use super::{BwCursorType, BwScr, Value, can_stay_in_group};
 
@@ -206,6 +208,7 @@ impl BwScr {
                 },
                 drag_start,
                 hover,
+                placement: self.placement_preview.live(),
             });
         }
     }
@@ -313,6 +316,39 @@ impl BwScr {
             (self.move_screen)(x as u32, y as u32);
             first_person::camera_moved_to((self.screen_x.resolve(), self.screen_y.resolve()));
             Some(followed)
+        }
+    }
+
+    /// What to show of the followed player's building placement on the frame about to be drawn.
+    ///
+    /// The game shows a player their pylons' power fields while they place a Protoss building
+    /// (also while the preview itself is hidden, their cursor being over the console), and while
+    /// they have one of their finished pylons selected.
+    pub(super) unsafe fn first_person_placement(
+        &self,
+        followed: Option<&FollowedFrame>,
+    ) -> Option<FollowedPlacement> {
+        unsafe {
+            let frame = &followed?.frame;
+            if !frame.show_cursor {
+                return None;
+            }
+            let player = self
+                .first_person_owner_slot(&frame.track.owner)
+                .filter(|&player| player < 8)?;
+            let view = frame.track.view_at(frame.time)?;
+            let placing_protoss = view
+                .placement
+                .and_then(|placement| UnitId::optional(placement.building.unit_id as u32))
+                .is_some_and(|building| building.primary_race() == Some(Race::Protoss));
+            let pylon_selected = self.client_selection().iter().flatten().any(|unit| {
+                unit.id() == unit::PYLON && unit.player() == player && unit.is_completed()
+            });
+            Some(FollowedPlacement {
+                player,
+                preview: shown_placement(&view),
+                power_fields: placing_protoss || pylon_selected,
+            })
         }
     }
 
@@ -721,6 +757,13 @@ fn console_hover(view: &View) -> Option<(HoverKind, (f32, f32))> {
     Some((target.kind, hover_fraction(view.cursor, target.rect)?))
 }
 
+/// The building placement preview the game shows the player of `view`, which it hides while their
+/// cursor is: off their game window, hidden by grab panning, or over the console.
+fn shown_placement(view: &View) -> Option<Placement> {
+    let shown = view.focused && !view.grab_panning && view.region == CursorRegion::Game;
+    view.placement.filter(|_| shown)
+}
+
 fn clamp_i16(value: i32) -> i16 {
     value.clamp(i16::MIN as i32, i16::MAX as i32) as i16
 }
@@ -728,6 +771,7 @@ fn clamp_i16(value: i32) -> i16 {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::first_person::track::Footprint;
 
     #[test]
     fn anchor_ui_x_keeps_edge_distances() {
@@ -753,6 +797,7 @@ mod test {
             drag_start: None,
             grab_panning: false,
             hover: None,
+            placement: None,
         };
         // Both show 854 map pixels across a 16:9 render target.
         let hd = Viewport {
@@ -852,6 +897,57 @@ mod test {
         }
     }
 
+    fn command_center(tile: (i16, i16)) -> Footprint {
+        Footprint {
+            unit_id: 106,
+            tile,
+            width: 4,
+            height: 3,
+            blocked: 0b1000_0000_0101,
+        }
+    }
+
+    #[test]
+    fn a_placement_shows_while_the_cursor_is_shown_over_the_game() {
+        let placement = Placement {
+            building: command_center((10, 20)),
+            addon_parent: None,
+        };
+        let view = View {
+            cursor: (300.0, 200.0),
+            screen: (0.0, 0.0),
+            region: CursorRegion::Game,
+            cursor_type: 0,
+            viewport: None,
+            focused: true,
+            drag_start: None,
+            grab_panning: false,
+            hover: None,
+            placement: Some(placement),
+        };
+        assert_eq!(shown_placement(&view), Some(placement));
+        for hidden in [
+            View {
+                region: CursorRegion::Ui,
+                ..view
+            },
+            View {
+                focused: false,
+                ..view
+            },
+            View {
+                grab_panning: true,
+                ..view
+            },
+            View {
+                placement: None,
+                ..view
+            },
+        ] {
+            assert_eq!(shown_placement(&hidden), None);
+        }
+    }
+
     #[test]
     fn a_hover_counts_while_the_cursor_is_over_ui_inside_it() {
         let target = HoverTarget {
@@ -868,6 +964,7 @@ mod test {
             drag_start: None,
             grab_panning: false,
             hover: Some(target),
+            placement: None,
         };
         assert_eq!(console_hover(&view), Some((target.kind, (0.5, 0.5))));
         let game = View {

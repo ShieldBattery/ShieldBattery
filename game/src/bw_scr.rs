@@ -92,6 +92,7 @@ mod monitors;
 mod network;
 mod patching;
 mod pe_image;
+mod placement_preview;
 mod rendering;
 mod replay_playback;
 mod replay_save;
@@ -560,6 +561,9 @@ pub struct BwScr {
     /// The replay player's selection last copied to the viewer's, see
     /// [`BwScr::first_person_mirror_selection`].
     first_person_mirrored_selection: Mutex<Option<first_person::MirroredSelection>>,
+    /// The game's building placement preview, recorded for the local player of a live game and
+    /// shown for the replay player being followed.
+    placement_preview: placement_preview::PlacementPreview,
     /// Whether the user's custom grab pan sensitivity replaces the game's built-in pan behavior
     /// (which moves the camera across the map's entire scrollable extent in 100 pixels of mouse
     /// travel). When false the built-in behavior runs unmodified.
@@ -6839,6 +6843,11 @@ mod hooks {
         !0 => SpritePoolInit();
         !0 => ShowPylonAuras();
         !0 => RefreshPylonAuraVisibility();
+    );
+
+    // The game's per-frame update of its building placement preview. cdecl, no arguments.
+    whack_hooks!(0, // cdecl
+        !0 => UpdateBuildingPlacementPreview();
     );
 
     // The rest of what the client-only sprite pool hooks, each taking its one argument in ecx on

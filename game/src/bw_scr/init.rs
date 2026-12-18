@@ -25,6 +25,7 @@ use crate::sync::DumbSpinLock;
 use crate::windows;
 
 use super::client_sprite_pool::{ClientSpritePool, ClientSpritePoolAnalysis};
+use super::placement_preview::PlacementPreview;
 use super::{
     BottomOverpan, BwInitError, BwScr, ChatInjection, ClickFeedback, GrabPan, LinkedList,
     MinimapDrawHooks, ObserverUiCallbacks, PaletteColorLookup, PlacementOverlayPools, PylonAuras,
@@ -625,6 +626,7 @@ impl BwScr {
         let is_outside_game_screen = analysis.is_outside_game_screen();
         let is_selecting = analysis.is_selecting();
         let select_start = analysis.select_start_x().zip(analysis.select_start_y());
+        let placement_preview = PlacementPreview::analyze(&mut analysis, ctx);
         let game_cursor_visibility = analysis.hide_game_cursor().zip(analysis.show_game_cursor());
         if game_cursor_visibility.is_none() {
             warn!("Could not find hide/show_game_cursor, the replay viewer's cursor won't hide");
@@ -847,6 +849,7 @@ impl BwScr {
             }),
             viewer_cursor_hidden: AtomicBool::new(false),
             first_person_mirrored_selection: Mutex::new(None),
+            placement_preview,
             grab_pan_sensitivity_on: AtomicBool::new(false),
             grab_pan_gain: AtomicU32::new(1.0f32.to_bits()),
             grab_pan_inverted: AtomicBool::new(false),

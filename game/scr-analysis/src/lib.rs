@@ -176,6 +176,60 @@ impl<'e> Analysis<'e> {
         self.0.is_paused()
     }
 
+    /// `()`: called every drawn frame, and while the local player is placing a building moves
+    /// the placement preview to the tile under the mouse and draws it.
+    pub fn update_building_placement_preview(&mut self) -> Option<VirtualAddress> {
+        self.0.update_building_placement_preview()
+    }
+
+    /// `(layer, unit id, unit index)`: sets the building a layer of the placement preview shows,
+    /// layer 1 being the building placed and 0 the parent building of an addon.
+    pub fn configure_building_placement_preview_layer(&mut self) -> Option<VirtualAddress> {
+        self.0.configure_building_placement_preview_layer()
+    }
+
+    /// `(layer, position, parent offset)`: draws a layer of the placement preview.
+    pub fn render_building_placement_preview_layer(&mut self) -> Option<VirtualAddress> {
+        self.0.render_building_placement_preview_layer()
+    }
+
+    /// `(layer)`: stops a layer of the placement preview from showing.
+    pub fn clear_building_placement_preview_layer(&mut self) -> Option<VirtualAddress> {
+        self.0.clear_building_placement_preview_layer()
+    }
+
+    /// u32 that is nonzero while the local player is choosing where a building goes.
+    pub fn is_placing_building(&mut self) -> Option<Operand<'e>> {
+        self.0.is_placing_building()
+    }
+
+    /// u16 x of the top-left tile of the building placement preview.
+    pub fn building_placement_x_tile(&mut self) -> Option<Operand<'e>> {
+        self.0.building_placement_x_tile()
+    }
+
+    /// u16 y of the top-left tile of the building placement preview.
+    pub fn building_placement_y_tile(&mut self) -> Option<Operand<'e>> {
+        self.0.building_placement_y_tile()
+    }
+
+    /// Address of a `u16[2]`: the unit id of the parent building while an addon is being placed,
+    /// then the unit id of the building being placed.
+    pub fn building_placement_unit_ids(&mut self) -> Option<Operand<'e>> {
+        self.0.building_placement_unit_ids()
+    }
+
+    /// u32 that is nonzero while the placement preview shows an addon's parent building too.
+    pub fn building_placement_has_parent(&mut self) -> Option<Operand<'e>> {
+        self.0.building_placement_has_parent()
+    }
+
+    /// Address of a `u8[2][0x30]`: for the addon parent and then for the building being placed,
+    /// the placement state of each tile of its footprint at `y * 6 + x`, 0 where it can go.
+    pub fn building_placement_tile_states(&mut self) -> Option<Operand<'e>> {
+        self.0.building_placement_tile_states()
+    }
+
     pub fn select_map_entry(&mut self) -> Option<VirtualAddress> {
         self.0.select_map_entry()
     }

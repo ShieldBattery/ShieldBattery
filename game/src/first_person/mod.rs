@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 
 use self::track::{
-    CursorRegion, Event, EventKind, HoverTarget, MouseButton, Sample, Track, TrackOwner,
+    CursorRegion, Event, EventKind, HoverTarget, MouseButton, Placement, Sample, Track, TrackOwner,
     TrackRecorder, UNKNOWN_PLAYER, Viewport,
 };
 
@@ -61,6 +61,7 @@ struct Recording {
     viewport: Option<Viewport>,
     drag_start: Option<(i16, i16)>,
     hover: Option<HoverTarget>,
+    placement: Option<Placement>,
     last_sample_at: Option<Instant>,
 }
 
@@ -89,6 +90,8 @@ pub struct LiveView {
     pub drag_start: Option<(i16, i16)>,
     /// The piece of the console the cursor is over, if it is over one a track records.
     pub hover: Option<HoverTarget>,
+    /// The building placement preview the game shows, if the player is placing a building.
+    pub placement: Option<Placement>,
 }
 
 /// Starts recording the local player's perspective, discarding any earlier recording.
@@ -111,6 +114,7 @@ pub fn start_recording(owner: TrackOwner, game_speed: u8) {
         viewport: None,
         drag_start: None,
         hover: None,
+        placement: None,
         last_sample_at: None,
     });
 }
@@ -163,6 +167,14 @@ pub fn record(view: LiveView) {
             frame,
             sub,
             kind: EventKind::Hover(view.hover),
+        });
+    }
+    if recording.placement != view.placement {
+        recording.placement = view.placement;
+        recording.recorder.push_event(Event {
+            frame,
+            sub,
+            kind: EventKind::Placement(view.placement),
         });
     }
     recording.recorder.push_sample(Sample {

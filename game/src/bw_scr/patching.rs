@@ -464,6 +464,7 @@ impl BwScr {
                 address,
             );
             self.install_client_sprite_pool_hooks(&mut exe, base);
+            self.install_placement_preview_hooks(&mut exe, base);
             match self
                 .update_unit_visibility
                 .filter(|_| self.replay_skins.is_some())
