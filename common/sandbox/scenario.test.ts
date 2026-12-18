@@ -144,11 +144,313 @@ describe('common/sandbox/scenario', () => {
       expect(readSandboxScenario(repeat).ok).toBe(false)
     })
 
+    test('a drill without full speed is refused', () => {
+      const file = copyOfDrillSample()
+      for (const speeds of [[0.5], [0.25], [0.25, 0.5]]) {
+        file.drill.speeds = speeds
+        expect(readSandboxScenario(file).ok).toBe(false)
+      }
+      for (const speeds of [[1], [0.5, 1], [0.25, 0.5, 1]]) {
+        file.drill.speeds = speeds
+        expect(readSandboxScenario(file).ok).toBe(true)
+      }
+      file.drill.speeds = []
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('a goal count and time must be within range', () => {
+      const file = copyOfDrillSample()
+      const kill = file.drill.goals[0]
+      kill.count = 0
+      expect(readSandboxScenario(file).ok).toBe(false)
+      kill.count = 1
+      expect(readSandboxScenario(file).ok).toBe(true)
+      file.drill.goals = [{ kind: 'within', seconds: 3600 }]
+      expect(readSandboxScenario(file).ok).toBe(true)
+      file.drill.goals = [{ kind: 'within', seconds: 3601 }]
+      expect(readSandboxScenario(file).ok).toBe(false)
+      file.drill.goals = [{ kind: 'within', seconds: 0 }]
+      expect(readSandboxScenario(file).ok).toBe(false)
+      file.drill.goals = [{ kind: 'loseAtMost', count: 0 }]
+      expect(readSandboxScenario(file).ok).toBe(true)
+      file.drill.goals = [{ kind: 'loseAtMost', count: -1 }]
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('a kill goal must name a player of the scenario', () => {
+      const file = copyOfDrillSample()
+      file.drill.goals[0].owner = 2
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('a goal label is at most 24 characters', () => {
+      const file = copyOfDrillSample()
+      file.drill.goals[0].label = 'x'.repeat(24)
+      expect(readSandboxScenario(file).ok).toBe(true)
+      file.drill.goals[0].label = 'x'.repeat(25)
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('the aim and each step caption are at most 120 characters', () => {
+      const file = copyOfDrillSample()
+      file.drill.aim = 'x'.repeat(120)
+      file.drill.steps[0].caption = 'x'.repeat(120)
+      expect(readSandboxScenario(file).ok).toBe(true)
+      file.drill.aim = 'x'.repeat(121)
+      expect(readSandboxScenario(file).ok).toBe(false)
+      file.drill.aim = 'x'
+      file.drill.steps[0].caption = 'x'.repeat(121)
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('a drill has at most 8 goals and 32 steps', () => {
+      const goal = { kind: 'within', seconds: 60 }
+      const step = { mark: { kind: 'none' }, wait: false }
+      const file = copyOfDrillSample()
+      file.drill.goals = Array.from({ length: 8 }, () => goal)
+      file.drill.steps = Array.from({ length: 32 }, () => step)
+      expect(readSandboxScenario(file).ok).toBe(true)
+      file.drill.goals.push(goal)
+      expect(readSandboxScenario(file).ok).toBe(false)
+      file.drill.goals.pop()
+      file.drill.steps.push(step)
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('a step needs a true or false wait', () => {
+      for (const wait of ['yes', 1, null, undefined]) {
+        const file = copyOfDrillSample()
+        file.drill.steps[0].wait = wait
+        expect(readSandboxScenario(file).ok).toBe(false)
+      }
+    })
+
+    test('an attack mark names at least one target', () => {
+      const file = copyOfDrillSample()
+      const step = file.drill.steps.find((s: any) => s.mark.kind === 'attack')
+      step.mark.targets = []
+      expect(readSandboxScenario(file).ok).toBe(false)
+      step.mark.targets = [0]
+      expect(readSandboxScenario(file).ok).toBe(true)
+      delete step.mark.targets
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('a moveTo radius is from 16 to 1024 pixels', () => {
+      const file = copyOfDrillSample()
+      const mark = file.drill.steps[0].mark
+      for (const [radius, ok] of [
+        [15, false],
+        [16, true],
+        [1024, true],
+        [1025, false],
+        [48.5, false],
+      ] as const) {
+        mark.radius = radius
+        expect(readSandboxScenario(file).ok).toBe(ok)
+      }
+      mark.radius = 48
+      mark.x = 8193
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('a mark of an unknown kind is refused', () => {
+      const file = copyOfDrillSample()
+      file.drill.steps[0].mark = { kind: 'follow' }
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
     test('a drill is summarized as one', () => {
       const result = readSandboxScenario(copyOfDrillSample())
       expect(result.ok && summarizeSandboxScenario(result.scenario).hasDrill).toBe(true)
       const plain = readSandboxScenario(copyOfSample())
       expect(plain.ok && summarizeSandboxScenario(plain.scenario).hasDrill).toBe(false)
+    })
+  })
+
+  describe('players', () => {
+    test('there are at most 8 players, and at least one', () => {
+      const file = copyOfSample()
+      file.players = [file.players[0], ...Array.from({ length: 7 }, () => file.players[1])]
+      expect(readSandboxScenario(file).ok).toBe(true)
+      file.players.push(file.players[1])
+      expect(readSandboxScenario(file).ok).toBe(false)
+      file.players = []
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('the local player is there only once', () => {
+      const file = copyOfSample()
+      file.players[1].kind = 'you'
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('a player kind, race and AI flag must be known', () => {
+      for (const [field, value] of [
+        ['kind', 'human'],
+        ['race', 'x'],
+        ['aiOff', 'yes'],
+        ['aiOff', undefined],
+      ] as const) {
+        const file = copyOfSample()
+        file.players[1][field] = value
+        expect(readSandboxScenario(file).ok).toBe(false)
+      }
+    })
+
+    test('a team, minerals and gas are whole numbers within range', () => {
+      const ranges = [
+        ['team', 255],
+        ['minerals', 0xffff_ffff],
+        ['gas', 0xffff_ffff],
+      ] as const
+      for (const [field, max] of ranges) {
+        const file = copyOfSample()
+        file.players[1][field] = max
+        expect(readSandboxScenario(file).ok).toBe(true)
+        for (const bad of [max + 1, -1, 1.5, '1']) {
+          file.players[1][field] = bad
+          expect(readSandboxScenario(file).ok).toBe(false)
+        }
+      }
+    })
+
+    test('an upgrade id is below 61 and its level at most 255', () => {
+      const file = copyOfSample()
+      file.players[1].upgrades = [{ id: 60, level: 255 }]
+      expect(readSandboxScenario(file).ok).toBe(true)
+      file.players[1].upgrades = [{ id: 61, level: 1 }]
+      expect(readSandboxScenario(file).ok).toBe(false)
+      file.players[1].upgrades = [{ id: -1, level: 1 }]
+      expect(readSandboxScenario(file).ok).toBe(false)
+      file.players[1].upgrades = [{ id: 0, level: 256 }]
+      expect(readSandboxScenario(file).ok).toBe(false)
+      file.players[1].upgrades = [{ id: 0, level: -1 }]
+      expect(readSandboxScenario(file).ok).toBe(false)
+      file.players[1].upgrades = [{ id: 0 }]
+      expect(readSandboxScenario(file).ok).toBe(false)
+      file.players[1].upgrades = Array.from({ length: 62 }, () => ({ id: 0, level: 1 }))
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('a tech id is below 44', () => {
+      const file = copyOfSample()
+      file.players[1].tech = [43]
+      expect(readSandboxScenario(file).ok).toBe(true)
+      file.players[1].tech = [44]
+      expect(readSandboxScenario(file).ok).toBe(false)
+      file.players[1].tech = [-1]
+      expect(readSandboxScenario(file).ok).toBe(false)
+      file.players[1].tech = Array.from({ length: 45 }, () => 0)
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+  })
+
+  describe('game type and cheats', () => {
+    test('the game type must be a known one, and not Use map settings', () => {
+      const file = copyOfSample()
+      file.gameType = 'melee'
+      expect(readSandboxScenario(file).ok).toBe(true)
+      file.gameType = 'ums'
+      expect(readSandboxScenario(file).ok).toBe(false)
+      file.gameType = 'bogus'
+      expect(readSandboxScenario(file).ok).toBe(false)
+      delete file.gameType
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('a game sub type is from 1 to 7', () => {
+      const file = copyOfSample()
+      for (const [subType, ok] of [
+        [1, true],
+        [7, true],
+        [0, false],
+        [8, false],
+        [1.5, false],
+        ['1', false],
+      ] as const) {
+        file.gameSubType = subType
+        expect(readSandboxScenario(file).ok).toBe(ok)
+      }
+      delete file.gameSubType
+      expect(readSandboxScenario(file).ok).toBe(true)
+    })
+
+    test('there are no more cheats than the game has', () => {
+      const file = copyOfSample()
+      file.cheats = [
+        'revealMap',
+        'invincible',
+        'fastBuild',
+        'noSupplyLimit',
+        'noTechRequirements',
+        'unlimitedEnergy',
+      ]
+      expect(readSandboxScenario(file).ok).toBe(true)
+      file.cheats.push('revealMap')
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('a cheat is named once', () => {
+      const file = copyOfSample()
+      file.cheats = ['revealMap', 'fastBuild', 'revealMap']
+      expect(readSandboxScenario(file)).toMatchObject({
+        ok: false,
+        reason: 'cheats[2] names a cheat named before it',
+      })
+    })
+  })
+
+  describe('orders', () => {
+    /** The sample with its first unit given `order`. */
+    function withOrder(order: unknown): any {
+      const file = copyOfSample()
+      file.units[0].order = order
+      return file
+    }
+
+    const complete: Record<string, any> = {
+      none: { kind: 'none' },
+      hold: { kind: 'hold' },
+      move: { kind: 'move', x: 10, y: 20 },
+      attackMove: { kind: 'attackMove', x: 10, y: 20 },
+      gather: { kind: 'gather', x: 10, y: 20 },
+      patrol: { kind: 'patrol', x: 10, y: 20, returnX: 30, returnY: 40 },
+      attackUnit: { kind: 'attackUnit', target: 3 },
+    }
+
+    test('every kind of order reads when complete', () => {
+      for (const order of Object.values(complete)) {
+        expect(readSandboxScenario(withOrder(order)).ok).toBe(true)
+      }
+    })
+
+    test('an order missing a field it needs is refused', () => {
+      for (const order of Object.values(complete)) {
+        for (const field of Object.keys(order).filter(key => key !== 'kind')) {
+          const { [field]: _, ...without } = order
+          expect(readSandboxScenario(withOrder(without)).ok).toBe(false)
+        }
+      }
+      expect(readSandboxScenario(withOrder(undefined)).ok).toBe(false)
+      expect(readSandboxScenario(withOrder({})).ok).toBe(false)
+    })
+
+    test('an order coordinate is a whole number of pixels within the largest map', () => {
+      for (const order of Object.values(complete)) {
+        for (const field of Object.keys(order).filter(key => key !== 'kind' && key !== 'target')) {
+          expect(readSandboxScenario(withOrder({ ...order, [field]: 8192 })).ok).toBe(true)
+          for (const bad of [8193, -1, 1.5, '10']) {
+            expect(readSandboxScenario(withOrder({ ...order, [field]: bad })).ok).toBe(false)
+          }
+        }
+      }
+    })
+
+    test('an attack order names a unit index below 3400', () => {
+      for (const target of [-1, 3400, 1.5, '3']) {
+        expect(readSandboxScenario(withOrder({ kind: 'attackUnit', target })).ok).toBe(false)
+      }
     })
   })
 
@@ -259,6 +561,98 @@ describe('common/sandbox/scenario', () => {
       factory.owner = 1
       factory.lifted = true
       expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('a building under construction names an SCV of its owner as its builder', () => {
+      const file = copyOfSample()
+      const scv = unit(file, { unitType: 7 })
+      const building = unit(file, { unitType: 109, framesLeft: 300, builder: scv.index })
+      expect(readSandboxScenario(file).ok).toBe(true)
+      scv.owner = 0
+      expect(readSandboxScenario(file).ok).toBe(false)
+      scv.owner = 1
+      scv.unitType = 41
+      expect(readSandboxScenario(file).ok).toBe(false)
+      scv.unitType = 7
+      building.builder = 9999
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('a morph names a unit the unit becomes', () => {
+      const file = copyOfSample()
+      const hatchery = unit(file, { unitType: 131, owner: 0, into: 132, framesLeft: 100 })
+      expect(readSandboxScenario(file).ok).toBe(true)
+      for (const into of [133, 131, 37]) {
+        hatchery.into = into
+        expect(readSandboxScenario(file).ok).toBe(false)
+      }
+      hatchery.into = 132
+      const egg = unit(file, { unitType: 36, owner: 0, into: 47, framesLeft: 100 })
+      expect(readSandboxScenario(file).ok).toBe(true)
+      egg.into = 44
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('a building trains at most 5 units', () => {
+      const file = copyOfSample()
+      const building = unit(file, {
+        unitType: 111,
+        training: { queue: [0, 0, 0, 0, 0], framesLeft: 9 },
+      })
+      expect(readSandboxScenario(file).ok).toBe(true)
+      building.training.queue.push(0)
+      expect(readSandboxScenario(file).ok).toBe(false)
+      building.training.queue = [228]
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('a stim is from 1 to 255, on a unit that stims', () => {
+      for (const [stim, ok] of [
+        [1, true],
+        [255, true],
+        [0, false],
+        [256, false],
+        [1.5, false],
+      ] as const) {
+        expect(readSandboxScenario(withUnit({ stim })).ok).toBe(ok)
+      }
+      expect(readSandboxScenario(withUnit({ unitType: 10, stim: 20 })).ok).toBe(true)
+      expect(readSandboxScenario(withUnit({ unitType: 3, stim: 20 })).ok).toBe(false)
+    })
+
+    test('kills are from 1 to 255', () => {
+      for (const [kills, ok] of [
+        [1, true],
+        [255, true],
+        [0, false],
+        [256, false],
+        [-1, false],
+      ] as const) {
+        expect(readSandboxScenario(withUnit({ kills })).ok).toBe(ok)
+      }
+    })
+
+    test('a hangar holds as many as the unit can', () => {
+      for (const [unitType, hangar, ok] of [
+        [83, 10, true],
+        [83, 11, false],
+        [81, 10, true],
+        [72, 8, true],
+        [72, 9, false],
+        [82, 8, true],
+        [82, 9, false],
+      ] as const) {
+        expect(readSandboxScenario(withUnit({ unitType, hangar })).ok).toBe(ok)
+      }
+    })
+
+    test('an addon is not attached to a lifted building', () => {
+      const file = copyOfSample()
+      const factory = unit(file, { unitType: 113, lifted: true })
+      unit(file, { unitType: 120, attachedTo: factory.index })
+      expect(readSandboxScenario(file).ok).toBe(false)
+      delete factory.lifted
+      expect(readSandboxScenario(file).ok).toBe(true)
     })
 
     test('a state is refused on a unit that has no such state', () => {

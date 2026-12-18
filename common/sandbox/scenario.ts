@@ -899,6 +899,9 @@ function readDrill(
   if (speeds.some((speed, i) => i > 0 && speed <= speeds[i - 1])) {
     fail('drill.speeds', 'is not slowest first, each speed once')
   }
+  if (!speeds.includes(1)) {
+    fail('drill.speeds', 'does not hold full speed, 1, which a drill is passed at')
+  }
   return {
     aim: string(drill.aim, 'drill.aim', MAX_DRILL_LINE),
     goals,
@@ -988,9 +991,13 @@ export function readSandboxScenario(value: unknown): SandboxScenarioReadResult {
           amount: integer(resource.amount, `resources[${i}].amount`, 0, 0xffff),
         }
       }),
-      cheats: array(file.cheats, 'cheats', ALL_SANDBOX_CHEATS.length).map((value, i) =>
-        oneOf(value, `cheats[${i}]`, ALL_SANDBOX_CHEATS),
-      ),
+      cheats: array(file.cheats, 'cheats', ALL_SANDBOX_CHEATS.length).map((value, i, all) => {
+        const cheat = oneOf(value, `cheats[${i}]`, ALL_SANDBOX_CHEATS)
+        if (all.indexOf(value) !== i) {
+          fail(`cheats[${i}]`, 'names a cheat named before it')
+        }
+        return cheat
+      }),
       camera: { x: pixel(camera.x, 'camera.x'), y: pixel(camera.y, 'camera.y') },
       ...(creep?.length ? { creep } : {}),
       ...(drill !== undefined ? { drill } : {}),
