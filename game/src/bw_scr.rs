@@ -3128,6 +3128,27 @@ impl BwScr {
         }
     }
 
+    /// Which players (a bit each) have explored every map tile in `area`: tiles `left` to
+    /// `left + width` across and `top` to `top + height` down, parts off the map left out.
+    pub(crate) unsafe fn players_exploring_tiles(&self, area: TileArea) -> u8 {
+        unsafe {
+            let game = bw_dat::Game::from_ptr(self.game());
+            let Some(flags) = self.map_tile_flags_slice(game) else {
+                return 0;
+            };
+            let map_width = i32::from(game.map_width_tiles());
+            let map_height = i32::from(game.map_height_tiles());
+            let mut unexplored = 0;
+            for y in area.top.max(0)..(area.top + area.height).min(map_height) {
+                for x in area.left.max(0)..(area.left + area.width).min(map_width) {
+                    // The second byte holds a bit for each player that hasn't explored the tile.
+                    unexplored |= (flags[(y * map_width + x) as usize] >> 8) as u8;
+                }
+            }
+            !unexplored
+        }
+    }
+
     /// The position SC:R draws `sprite` at.
     pub(crate) unsafe fn sprite_pixel_position(&self, sprite: *const scr::Sprite) -> (i16, i16) {
         unsafe {

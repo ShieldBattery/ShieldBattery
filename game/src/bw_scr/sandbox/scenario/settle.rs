@@ -1,0 +1,788 @@
+//! Bringing the units of a rebuilt scenario into the states they were saved in (see
+//! [`UnitState`]) before the position is first shown.
+//!
+//! Most states are reached the way a player reaches them, with the commands the owner would give:
+//! a unit burrows, a passenger is right-clicked onto its transport, a building lifts off and flies
+//! where it was, a building builds its addon, a Carrier or a Reaver trains what its hangar held, a
+//! Nuclear Silo trains its missile, a worker gathers until it carries what it carried and walks
+//! back. That takes game time, so the game runs logic steps for it, all within the call of the game
+//! loop that ran the first one, before anything is drawn: the settle. While it runs every player is
+//! allied with every other, so no unit fights, every player has the resources the training costs,
+//! and no unit but the ones reaching a state has an order. A building under construction is
+//! finished on its next step, by its construction timer being cut short, as is a unit being
+//! trained for a hangar or a silo.
+//!
+//! Once every state is reached, or the settle gives up on one, the alliances, the resources and
+//! the amounts the map's resources hold are put back as the scenario has them, every unit's hit
+//! points, shields and energy are set again, and the units are given their saved orders. A Vulture's
+//! Spider Mines are set as the unit is made: no command lays a mine without leaving it on the map.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use bw_dat::{Unit, UnitId, order, unit as unit_id};
+use parking_lot::Mutex;
+
+use super::super::orders::{self, UnitOrder};
+use crate::bw::Bw;
+use crate::bw_scr::BwScr;
+use crate::remembered_buildings::TileArea;
+use crate::sandbox_scenario::{Carried, Scenario};
+
+/// The most logic steps a settle runs before it gives up on the states not reached by then.
+const MAX_STEPS: u32 = 1500;
+/// The most steps one state is given to make progress before it is given up.
+const STALL_STEPS: u32 = 240;
+/// How long a building told to build its addon is given to start it before it is told again.
+const ADDON_RETRY_STEPS: u32 = 16;
+/// How many times a building is told to build its addon before it is given up: each refusal shows
+/// the person the game's error.
+const ADDON_TRIES: u8 = 3;
+
+/// The game commands the states are reached with, as the game reads them.
+mod command {
+    pub const BUILD: u8 = 0x0c;
+    pub const TRAIN: u8 = 0x1f;
+    pub const TRAIN_FIGHTER: u8 = 0x27;
+    pub const BURROW: u8 = 0x2c;
+    pub const LIFT: u8 = 0x2f;
+    pub const RIGHT_CLICK_EXTENDED: u8 = 0x60;
+    /// The order a Build command builds an addon with.
+    pub const PLACE_ADDON: u8 = 0x24;
+    /// The fog unit id of a command that names no unit type to find under the fog.
+    pub const NO_FOW_UNIT: u16 = 0xe4;
+}
+
+/// What a unit is brought to.
+#[derive(Copy, Clone, Debug)]
+enum Goal {
+    Burrow,
+    /// Loaded in the unit at this address.
+    Load {
+        transport: usize,
+    },
+    /// Back at where it was saved once its passengers are in, having moved to pick them up.
+    Return {
+        x: i16,
+        y: i16,
+    },
+    /// Lifted off and flying at `(x, y)`.
+    Lift {
+        x: i16,
+        y: i16,
+    },
+    /// A building with its addon of `addon` attached, for the scenario's unit `index`, holding a
+    /// Nuclear Missile if `nuke`.
+    Addon {
+        addon: UnitId,
+        index: u32,
+        nuke: bool,
+    },
+    /// Holding `count` Interceptors or Scarabs.
+    Hangar {
+        count: u8,
+    },
+    /// A worker carrying `kind`, back at `(x, y)`.
+    Carry {
+        kind: Carried,
+        x: i16,
+        y: i16,
+    },
+}
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+enum Outcome {
+    Reached,
+    GivenUp(&'static str),
+}
+
+#[derive(Debug)]
+struct Task {
+    /// The unit's address, and its type and owner to know it is still the same unit by.
+    unit: usize,
+    unit_type: UnitId,
+    player: u8,
+    /// The scenario's index of the unit.
+    index: u32,
+    goal: Goal,
+    /// How far along the goal the unit is, which each goal counts its own way.
+    phase: u8,
+    /// The step the unit last made progress at.
+    progressed_at: u32,
+    /// How many times the command for the goal was given, for goals that give it again.
+    tries: u8,
+    outcome: Option<Outcome>,
+}
+
+struct Settle {
+    scenario: &'static Scenario,
+    /// The game player id each of the scenario's players is.
+    players: Vec<Option<u8>>,
+    tasks: Vec<Task>,
+    /// The unit made for each of the scenario's units, by its index, addons once they are built.
+    made: HashMap<u32, usize>,
+    steps: u32,
+    alliances: Vec<u8>,
+}
+
+// Holds unit addresses only, read on the game thread.
+static SETTLE: Mutex<Option<Settle>> = Mutex::new(None);
+/// Whether the settle's steps are running: [`SETTLE`] is taken out for them, and the steps ask
+/// [`is_settling`].
+static RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Whether a settle is due or running.
+pub(super) fn is_settling() -> bool {
+    RUNNING.load(Ordering::Relaxed) || SETTLE.lock().is_some()
+}
+
+/// Forgets the settle of the game before.
+pub(super) fn reset_for_game_init() {
+    *SETTLE.lock() = None;
+    RUNNING.store(false, Ordering::Relaxed);
+}
+
+/// The units the scenario's units with a state are brought to it from: the unit itself, or for an
+/// attached addon the building that builds it.
+pub(super) struct Wanted {
+    pub index: u32,
+    pub unit: Unit,
+    pub goal: WantedGoal,
+}
+
+#[derive(Copy, Clone, Debug)]
+pub(super) enum WantedGoal {
+    Burrow,
+    Load { transport: Unit },
+    Lift { x: i16, y: i16 },
+    Addon { addon: UnitId, nuke: bool },
+    Hangar { count: u8 },
+    Carry { kind: Carried, x: i16, y: i16 },
+}
+
+/// Starts bringing the units `wanted` names to their states, issuing the first command of each.
+/// Returns whether a settle is due: `false` when none is wanted, or none of them could be started.
+///
+/// Must run between logic steps.
+pub(super) unsafe fn begin(
+    bw: &BwScr,
+    scenario: &'static Scenario,
+    players: &[Option<u8>],
+    made: &HashMap<u32, Unit>,
+    wanted: Vec<Wanted>,
+) -> bool {
+    if wanted.is_empty() {
+        return false;
+    }
+    unsafe {
+        let game = bw_dat::Game::from_ptr(bw.game());
+        let alliances = (0..8u8)
+            .flat_map(|a| (0..8u8).map(move |b| (a, b)))
+            .map(|(a, b)| (**game).alliances[usize::from(a)][usize::from(b)])
+            .collect();
+        for a in 0..8u8 {
+            for b in 0..8u8 {
+                game.set_alliance(a, b, true);
+            }
+        }
+        for player in players.iter().flatten() {
+            game.set_minerals(
+                *player,
+                game.minerals(*player).max(RESOURCES_WHILE_SETTLING),
+            );
+            game.set_gas(*player, game.gas(*player).max(RESOURCES_WHILE_SETTLING));
+        }
+        let mut tasks = Vec::new();
+        let mut transports: HashMap<usize, (Unit, u32)> = HashMap::new();
+        for wanted in wanted {
+            let unit = wanted.unit;
+            let goal = match wanted.goal {
+                WantedGoal::Burrow => Goal::Burrow,
+                WantedGoal::Load { transport } => {
+                    let index = made
+                        .iter()
+                        .find(|x| *x.1 == transport)
+                        .map_or(u32::MAX, |x| *x.0);
+                    transports.insert(*transport as usize, (transport, index));
+                    Goal::Load {
+                        transport: *transport as usize,
+                    }
+                }
+                WantedGoal::Lift { x, y } => Goal::Lift { x, y },
+                WantedGoal::Addon { addon, nuke } => Goal::Addon {
+                    addon,
+                    index: wanted.index,
+                    nuke,
+                },
+                WantedGoal::Hangar { count } => Goal::Hangar { count },
+                WantedGoal::Carry { kind, x, y } => Goal::Carry { kind, x, y },
+            };
+            let index = match goal {
+                // The addon's index is in the goal; the unit acting is its building.
+                Goal::Addon { .. } => made
+                    .iter()
+                    .find(|x| *x.1 == unit)
+                    .map_or(u32::MAX, |x| *x.0),
+                _ => wanted.index,
+            };
+            tasks.push(Task {
+                unit: *unit as usize,
+                unit_type: unit.id(),
+                player: unit.player(),
+                index,
+                goal,
+                phase: 0,
+                progressed_at: 0,
+                tries: 0,
+                outcome: None,
+            });
+        }
+        for (address, (transport, index)) in transports {
+            let position = transport.position();
+            if !transport.id().is_building() {
+                tasks.push(Task {
+                    unit: address,
+                    unit_type: transport.id(),
+                    player: transport.player(),
+                    index,
+                    goal: Goal::Return {
+                        x: position.x,
+                        y: position.y,
+                    },
+                    phase: 0,
+                    progressed_at: 0,
+                    tries: 0,
+                    outcome: None,
+                });
+            }
+        }
+        let mut settle = Settle {
+            scenario,
+            players: players.to_vec(),
+            tasks,
+            made: made.iter().map(|(&i, &x)| (i, *x as usize)).collect(),
+            steps: 0,
+            alliances,
+        };
+        advance(bw, &mut settle);
+        info!(
+            "Sandbox scenario: settling {} units into their saved states: {:?}",
+            settle.tasks.len(),
+            settle
+                .tasks
+                .iter()
+                .map(|x| (x.index, x.goal))
+                .collect::<Vec<_>>(),
+        );
+        *SETTLE.lock() = Some(settle);
+        true
+    }
+}
+
+/// What the players are given to train with while settling, unless they have more.
+const RESOURCES_WHILE_SETTLING: u32 = 100_000;
+
+/// Runs the settle's logic steps with `step`, which runs one, until every state is reached or
+/// given up, then finishes it. Returns the last step's return value, or `None` with no settle due.
+///
+/// Must run between logic steps, from the game loop's call for one.
+pub(in crate::bw_scr::sandbox) unsafe fn run(
+    bw: &BwScr,
+    step: &mut impl FnMut() -> usize,
+) -> Option<usize> {
+    let mut settle = SETTLE.lock().take()?;
+    RUNNING.store(true, Ordering::Relaxed);
+    unsafe {
+        let started = std::time::Instant::now();
+        let mut ret = 0;
+        while settle.tasks.iter().any(|x| x.outcome.is_none()) && settle.steps < MAX_STEPS {
+            ret = step();
+            settle.steps += 1;
+            advance(bw, &mut settle);
+        }
+        for task in settle.tasks.iter_mut().filter(|x| x.outcome.is_none()) {
+            task.outcome = Some(Outcome::GivenUp("the settle ran out of steps"));
+        }
+        let given_up: Vec<_> = settle
+            .tasks
+            .iter()
+            .filter_map(|x| match x.outcome {
+                Some(Outcome::GivenUp(why)) => Some((x.index, x.goal, why)),
+                _ => None,
+            })
+            .collect();
+        info!(
+            "Sandbox scenario: settled in {} steps, {:.1} ms; {} of {} states reached, given up: \
+             {given_up:?}",
+            settle.steps,
+            started.elapsed().as_secs_f64() * 1000.0,
+            settle.tasks.len() - given_up.len(),
+            settle.tasks.len(),
+        );
+        if !given_up.is_empty() {
+            warn!("Sandbox scenario: units not brought to their saved states: {given_up:?}");
+        }
+        finish(bw, settle);
+        RUNNING.store(false, Ordering::Relaxed);
+        Some(ret)
+    }
+}
+
+/// The unit at `address` if it is still the unit a task was made for, alive.
+unsafe fn resolve(address: usize, unit_type: UnitId, player: u8) -> Option<Unit> {
+    let unit = unsafe { Unit::from_ptr(address as *mut crate::bw::Unit)? };
+    (unit.id() == unit_type && unit.player() == player && unit.order() != order::DIE)
+        .then_some(unit)
+}
+
+/// Moves every task on by what the last step did, giving the next command where one is due.
+unsafe fn advance(bw: &BwScr, settle: &mut Settle) {
+    unsafe {
+        let pending = |of: fn(&Task) -> Option<usize>| -> Vec<usize> {
+            settle
+                .tasks
+                .iter()
+                .filter(|x| x.outcome.is_none())
+                .filter_map(of)
+                .collect()
+        };
+        let waits = Waits {
+            loads: pending(|x| match x.goal {
+                Goal::Load { transport } => Some(transport),
+                _ => None,
+            }),
+            hangars: pending(|x| matches!(x.goal, Goal::Hangar { .. }).then_some(x.unit)),
+            lifting: settle
+                .tasks
+                .iter()
+                .any(|x| matches!(x.goal, Goal::Lift { .. }) && x.outcome.is_none() && x.phase < 2),
+        };
+        let steps = settle.steps;
+        let mut built_addons = Vec::new();
+        for task in settle.tasks.iter_mut().filter(|x| x.outcome.is_none()) {
+            let Some(unit) = resolve(task.unit, task.unit_type, task.player) else {
+                task.outcome = Some(Outcome::GivenUp("the unit is gone"));
+                continue;
+            };
+            let before = task.phase;
+            let outcome = step_task(bw, task, unit, steps, &waits, &mut built_addons);
+            if task.phase != before || waits.holds(task) {
+                task.progressed_at = steps;
+            }
+            task.outcome = outcome.or_else(|| {
+                (steps.saturating_sub(task.progressed_at) > STALL_STEPS)
+                    .then_some(Outcome::GivenUp("it made no progress"))
+            });
+        }
+        for (index, addon) in built_addons {
+            settle.made.insert(index, addon);
+        }
+    }
+}
+
+/// The units whose tasks wait on others that aren't done yet.
+struct Waits {
+    /// The transports of the passengers not loaded yet.
+    loads: Vec<usize>,
+    /// The Carriers and Reavers whose hangars aren't filled yet.
+    hangars: Vec<usize>,
+    /// Whether a building that flies is still to lift off from where it was made.
+    lifting: bool,
+}
+
+impl Waits {
+    /// Whether `task` waits on another before its next command: a transport goes back to where it
+    /// was once every passenger is in, a Reaver fills its hangar before it loads, as it can't
+    /// train inside a Shuttle, and an addon is built once every building that flies has lifted
+    /// off, as each is made landed where it flies and may stand where the addon goes.
+    fn holds(&self, task: &Task) -> bool {
+        match task.goal {
+            Goal::Return { .. } => self.loads.contains(&task.unit),
+            Goal::Load { .. } => task.phase == 0 && self.hangars.contains(&task.unit),
+            Goal::Addon { .. } => task.phase == 0 && self.lifting,
+            _ => false,
+        }
+    }
+}
+
+/// Gives `task` the command it is due, if any, and says whether its goal is reached or can't be.
+unsafe fn step_task(
+    bw: &BwScr,
+    task: &mut Task,
+    unit: Unit,
+    steps: u32,
+    waits: &Waits,
+    built_addons: &mut Vec<(u32, usize)>,
+) -> Option<Outcome> {
+    if waits.holds(task) {
+        return None;
+    }
+    unsafe {
+        let refused = |result: Result<(), orders::OrderRefused>| match result {
+            Ok(()) => None,
+            Err(e) => {
+                debug!("Sandbox scenario: settling unit {}: {e:?}", task.index);
+                Some(Outcome::GivenUp("the command was refused"))
+            }
+        };
+        match task.goal {
+            Goal::Burrow => match task.phase {
+                0 => {
+                    task.phase = 1;
+                    refused(orders::command_unit(bw, unit, &[command::BURROW, 0]))
+                }
+                _ if unit.is_burrowed() && unit.order() == order::BURROWED => {
+                    Some(Outcome::Reached)
+                }
+                _ if unit.order() != order::BURROW && unit.order() != order::BURROWED => {
+                    Some(Outcome::GivenUp("the unit didn't take the burrow command"))
+                }
+                _ => None,
+            },
+            Goal::Load { transport } => {
+                let transport_unit = Unit::from_ptr(transport as *mut crate::bw::Unit)?;
+                match task.phase {
+                    0 => {
+                        task.phase = 1;
+                        refused(right_click(bw, unit, transport_unit))
+                    }
+                    _ if unit.in_transport() || unit.in_bunker() || is_loaded(bw, unit) => {
+                        Some(Outcome::Reached)
+                    }
+                    _ if unit.order() != order::ENTER_TRANSPORT => {
+                        Some(Outcome::GivenUp("the unit didn't take the load"))
+                    }
+                    _ => None,
+                }
+            }
+            Goal::Return { x, y } => {
+                let position = unit.position();
+                let here = (position.x - x).abs() <= 1 && (position.y - y).abs() <= 1;
+                match task.phase {
+                    _ if here && is_idle(unit) => Some(Outcome::Reached),
+                    0 => {
+                        task.phase = 1;
+                        refused(orders::order_unit(bw, unit, UnitOrder::Move { x, y }))
+                    }
+                    _ => None,
+                }
+            }
+            Goal::Lift { x, y } => match task.phase {
+                0 => {
+                    task.phase = 1;
+                    let position = unit.position();
+                    let mut lift = vec![command::LIFT];
+                    lift.extend_from_slice(&position.x.to_le_bytes());
+                    lift.extend_from_slice(&position.y.to_le_bytes());
+                    refused(orders::command_unit(bw, unit, &lift))
+                }
+                1 if !unit.is_landed_building() && unit.order() != order::LIFTOFF => {
+                    task.phase = 2;
+                    refused(orders::order_unit(bw, unit, UnitOrder::Move { x, y }))
+                }
+                1 if unit.is_landed_building() && unit.order() != order::LIFTOFF => {
+                    Some(Outcome::GivenUp("the building didn't lift off"))
+                }
+                2 => {
+                    let position = unit.position();
+                    let here = (position.x - x).abs() <= 1 && (position.y - y).abs() <= 1;
+                    (here && is_idle(unit)).then_some(Outcome::Reached)
+                }
+                _ => None,
+            },
+            Goal::Addon { addon, index, nuke } => match task.phase {
+                // A unit standing where the addon goes, or on the building, may yet move off; the
+                // command isn't given while one does, as the game would refuse it and tell the
+                // player so.
+                0 if let Some(blocker) = addon_place_taken(bw, unit, addon) => {
+                    if steps.is_multiple_of(ADDON_RETRY_STEPS) {
+                        debug!(
+                            "Sandbox scenario: settling unit {}: its addon's place is taken by a \
+                             {:?} at {:?}",
+                            task.index,
+                            blocker.id(),
+                            blocker.position(),
+                        );
+                    }
+                    None
+                }
+                // The game refuses a building where its owner hasn't explored, and the units just
+                // made may not have explored around them yet.
+                0 if !addon_place_explored(bw, unit, addon) => None,
+                0 => {
+                    task.phase = 1;
+                    task.tries += 1;
+                    refused(build_addon(bw, unit, addon))
+                }
+                1 => {
+                    let building = unit
+                        .addon()
+                        .or_else(|| {
+                            unit.is_building_addon()
+                                .then(|| unit.currently_building())?
+                        })
+                        .filter(|x| x.id() == addon);
+                    let Some(built) = building else {
+                        let placing = unit.order() == order::PLACE_ADDON;
+                        if !placing && steps.is_multiple_of(ADDON_RETRY_STEPS) {
+                            if task.tries >= ADDON_TRIES {
+                                return Some(Outcome::GivenUp("the game refused the addon"));
+                            }
+                            task.phase = 0;
+                        }
+                        return None;
+                    };
+                    if built.is_completed() && unit.addon() == Some(built) {
+                        debug!(
+                            "Sandbox scenario: settling unit {}: addon built at step {steps} \
+                             after {} tries",
+                            task.index, task.tries,
+                        );
+                        built_addons.push((index, *built as usize));
+                        task.phase = 2;
+                        return None;
+                    }
+                    // At full hit points, so that it isn't shown burning as it completes: the game
+                    // adds the flames of a damaged building then, from what it has built up so far.
+                    (**built).flingy.hitpoints = built.id().hitpoints();
+                    cut_short(built);
+                    None
+                }
+                2 if !nuke => Some(Outcome::Reached),
+                2 => {
+                    let silo = unit.addon()?;
+                    task.phase = 3;
+                    let mut train = vec![command::TRAIN];
+                    train.extend_from_slice(&unit_id::NUCLEAR_MISSILE.0.to_le_bytes());
+                    refused(orders::command_unit(bw, silo, &train))
+                }
+                _ => {
+                    let silo = unit.addon()?;
+                    if silo.has_nuke() {
+                        return Some(Outcome::Reached);
+                    }
+                    cut_short(silo);
+                    if let Some(missile) = Unit::from_ptr((**silo).unit_specific2.nuke_silo.nuke) {
+                        cut_short(missile);
+                    }
+                    None
+                }
+            },
+            Goal::Hangar { count } => {
+                let held = unit.fighter_amount();
+                if held >= u32::from(count) {
+                    return Some(Outcome::Reached);
+                }
+                if held as u8 != task.phase {
+                    task.phase = held as u8;
+                }
+                let queued = (0..5)
+                    .filter(|&i| unit.nth_queued_unit(i).is_some())
+                    .count() as u32;
+                if held + queued < u32::from(count)
+                    && queued < 5
+                    && let Some(outcome) =
+                        refused(orders::command_unit(bw, unit, &[command::TRAIN_FIGHTER]))
+                {
+                    return Some(outcome);
+                }
+                cut_short(unit);
+                None
+            }
+            Goal::Carry { kind, x, y } => {
+                let carrying = match kind {
+                    Carried::Minerals => unit.is_carrying_minerals(),
+                    Carried::Gas => unit.is_carrying_gas(),
+                };
+                match task.phase {
+                    0 => {
+                        task.phase = 1;
+                        let Some(resource) = nearest_resource(bw, unit, kind) else {
+                            return Some(Outcome::GivenUp("there is nothing to gather from"));
+                        };
+                        refused(orders::order_unit(bw, unit, UnitOrder::Gather(resource)))
+                    }
+                    1 if carrying => {
+                        task.phase = 2;
+                        refused(orders::order_unit(bw, unit, UnitOrder::Move { x, y }))
+                    }
+                    2 => {
+                        let position = unit.position();
+                        let here = (position.x - x).abs() <= 2 && (position.y - y).abs() <= 2;
+                        (here && is_idle(unit)).then_some(Outcome::Reached)
+                    }
+                    _ => None,
+                }
+            }
+        }
+    }
+}
+
+/// Whether `unit` has stopped where its last order took it.
+fn is_idle(unit: Unit) -> bool {
+    let current = unit.order();
+    current != order::MOVE && current != order::LIFTOFF && current != order::ENTER_TRANSPORT
+}
+
+/// Whether `unit` is in a transport's cargo.
+unsafe fn is_loaded(bw: &BwScr, unit: Unit) -> bool {
+    unsafe {
+        let Some(array) = bw.unit_array() else {
+            return false;
+        };
+        bw.active_units()
+            .filter(|x| x.has_loaded_units())
+            .any(|x| x.loaded_units(&array).any(|loaded| loaded == unit))
+    }
+}
+
+/// Cuts the time left building or training at `unit` short, so its next step finishes it.
+unsafe fn cut_short(unit: Unit) {
+    unsafe {
+        let raw = *unit;
+        if (*raw).remaining_build_time > 1 {
+            (*raw).remaining_build_time = 1;
+        }
+    }
+}
+
+/// Tells `building` to build an addon of type `addon` where its addons go.
+unsafe fn build_addon(
+    bw: &BwScr,
+    building: Unit,
+    addon: UnitId,
+) -> Result<(), orders::OrderRefused> {
+    let (tile_x, tile_y) = top_left_tile(building);
+    let mut build = vec![command::BUILD, command::PLACE_ADDON];
+    build.extend_from_slice(&(tile_x + 4).to_le_bytes());
+    build.extend_from_slice(&(tile_y + 1).to_le_bytes());
+    build.extend_from_slice(&addon.0.to_le_bytes());
+    unsafe { orders::command_unit(bw, building, &build) }
+}
+
+/// The tiles where the addon of type `addon` of `building` goes.
+fn addon_place(building: Unit, addon: UnitId) -> TileArea {
+    let (tile_x, tile_y) = top_left_tile(building);
+    let placement = addon.placement();
+    TileArea {
+        left: i32::from(tile_x) + 4,
+        top: i32::from(tile_y) + 1,
+        width: (i32::from(placement.width) + 31) / 32,
+        height: (i32::from(placement.height) + 31) / 32,
+    }
+}
+
+/// Whether the owner of `building` has explored where its addon of type `addon` goes.
+unsafe fn addon_place_explored(bw: &BwScr, building: Unit, addon: UnitId) -> bool {
+    let explored = unsafe { bw.players_exploring_tiles(addon_place(building, addon)) };
+    explored & (1 << building.player()) != 0
+}
+
+/// A unit on the ground other than `building` that is in the way of its addon of type `addon`:
+/// one that stands where the addon goes, or on the building itself, as a unit made there with it
+/// may. The game refuses the addon for either.
+unsafe fn addon_place_taken(bw: &BwScr, building: Unit, addon: UnitId) -> Option<Unit> {
+    let place = addon_place(building, addon);
+    let left = place.left * 32;
+    let top = place.top * 32;
+    let right = (place.left + place.width) * 32;
+    let bottom = (place.top + place.height) * 32;
+    let (tile_x, tile_y) = top_left_tile(building);
+    let placement = building.id().placement();
+    let on_building = |x: Unit| {
+        let position = x.position();
+        let (x, y) = (i32::from(position.x), i32::from(position.y));
+        let (left, top) = (i32::from(tile_x) * 32, i32::from(tile_y) * 32);
+        x >= left
+            && x < left + i32::from(placement.width)
+            && y >= top
+            && y < top + i32::from(placement.height)
+    };
+    unsafe {
+        bw.active_units()
+            .filter(|&x| {
+                let flying_building = x.id().is_building() && !x.is_landed_building();
+                x != building && !x.is_air() && !flying_building
+            })
+            .find(|&x| {
+                let rect = x.collision_rect();
+                let on_place = i32::from(rect.left) < right
+                    && i32::from(rect.right) > left
+                    && i32::from(rect.top) < bottom
+                    && i32::from(rect.bottom) > top;
+                on_place || on_building(x)
+            })
+    }
+}
+
+/// The tile the top-left corner of a landed building stands on.
+fn top_left_tile(unit: Unit) -> (u16, u16) {
+    let placement = unit.id().placement();
+    let position = unit.position();
+    let corner =
+        |center: i16, size: u16| ((i32::from(center) - i32::from(size) / 2).max(0) / 32) as u16;
+    (
+        corner(position.x, placement.width),
+        corner(position.y, placement.height),
+    )
+}
+
+/// Right-clicks `target` with `unit` as its owner would.
+unsafe fn right_click(bw: &BwScr, unit: Unit, target: Unit) -> Result<(), orders::OrderRefused> {
+    unsafe {
+        let array = bw.unit_array().ok_or(orders::OrderRefused::NoGame)?;
+        let position = target.position();
+        let mut click = vec![command::RIGHT_CLICK_EXTENDED];
+        click.extend_from_slice(&position.x.to_le_bytes());
+        click.extend_from_slice(&position.y.to_le_bytes());
+        click.extend_from_slice(&array.to_unique_id(target).to_le_bytes());
+        click.extend_from_slice(&command::NO_FOW_UNIT.to_le_bytes());
+        click.push(0);
+        orders::command_unit(bw, unit, &click)
+    }
+}
+
+/// The nearest a worker can gather `kind` from: a mineral field, or a completed gas building of
+/// its owner's.
+unsafe fn nearest_resource(bw: &BwScr, worker: Unit, kind: Carried) -> Option<Unit> {
+    unsafe {
+        let from = worker.position();
+        bw.active_units()
+            .filter(|x| match kind {
+                Carried::Minerals => super::rebuild::is_mineral_field(x.id()),
+                Carried::Gas => {
+                    x.id().is_resource_container()
+                        && x.player() == worker.player()
+                        && x.is_completed()
+                        && x.id() != unit_id::VESPENE_GEYSER
+                }
+            })
+            .min_by_key(|x| {
+                let position = x.position();
+                let dx = i32::from(position.x) - i32::from(from.x);
+                let dy = i32::from(position.y) - i32::from(from.y);
+                dx * dx + dy * dy
+            })
+    }
+}
+
+/// Puts back what the settle changed beyond the states, and gives every unit its saved order.
+unsafe fn finish(bw: &BwScr, settle: Settle) {
+    unsafe {
+        let game = bw_dat::Game::from_ptr(bw.game());
+        for a in 0..8u8 {
+            for b in 0..8u8 {
+                let allied = settle.alliances[usize::from(a) * 8 + usize::from(b)];
+                (**game).alliances[usize::from(a)][usize::from(b)] = allied;
+            }
+        }
+        let made: HashMap<u32, Unit> = settle
+            .made
+            .iter()
+            .filter_map(|(&index, &address)| {
+                Some((index, Unit::from_ptr(address as *mut crate::bw::Unit)?))
+            })
+            .collect();
+        super::rebuild::after_settle(bw, settle.scenario, &settle.players, &made);
+    }
+}

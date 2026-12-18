@@ -4,6 +4,12 @@
 //! units, with their hit points, shields and energy; and once every unit exists, their orders,
 //! which can name each other. The view is moved where it was.
 //!
+//! A unit saved in a state (see [`crate::sandbox_scenario::UnitState`]) is made plain, and brought
+//! to its state by the settle (see [`super::settle`]), which gives every unit its order once it is
+//! done. A lifted building is made landed where it flies, on the tile grid, and lifts off from
+//! there; an attached addon isn't made, its building builds it; a loaded unit is made beside its
+//! transport.
+//!
 //! The units are made and ordered with the synced RNG on, the way the sandbox's other powers make
 //! and order units between the logic steps.
 
@@ -13,19 +19,22 @@ use bw_dat::{Unit, UnitId};
 
 use super::super::SyncedRngEnabled;
 use super::super::orders::{self, UnitOrder};
+use super::capture::FLYING_BUILDING;
+use super::settle::{self, Wanted, WantedGoal};
 use crate::bw::{self, Bw};
 use crate::bw_scr::BwScr;
-use crate::sandbox_scenario::{Scenario, ScenarioOrder, raw_points};
+use crate::sandbox_scenario::{Scenario, ScenarioOrder, ScenarioUnit, raw_points};
 
 const PATROL: u8 = 0x98;
 
 /// Rebuilds `scenario`, its players being the game player ids `slot_players` has for the setup's
-/// slots in the same order. Returns the unit made for each of the scenario's units, by its index.
+/// slots in the same order. Returns the unit made for each of the scenario's units, by its index,
+/// and whether a settle is due, which gives the units their orders once it is done.
 pub unsafe fn rebuild(
     bw: &BwScr,
-    scenario: &Scenario,
+    scenario: &'static Scenario,
     slot_players: &[Option<u8>],
-) -> HashMap<u32, Unit> {
+) -> (HashMap<u32, Unit>, bool) {
     unsafe {
         let game = bw_dat::Game::from_ptr(bw.game());
         let player_of = |owner: u8| slot_players.get(usize::from(owner)).copied().flatten();
@@ -46,41 +55,184 @@ pub unsafe fn rebuild(
 
         let Some(creation) = &bw.sandbox.unit_creation else {
             warn!("Sandbox scenario: unit creation unavailable; nothing rebuilt");
-            return HashMap::new();
+            return (HashMap::new(), false);
         };
         let rng = SyncedRngEnabled::new(&bw.enable_rng);
         let mined_out = remove_mined_out(bw, scenario);
         let mut made: HashMap<u32, Unit> = HashMap::new();
         let mut not_made = Vec::new();
-        for unit in &scenario.units {
+        // An addon attached to a building made is built by it, so the buildings are made first.
+        let (first, then): (Vec<&ScenarioUnit>, Vec<&ScenarioUnit>) = scenario
+            .units
+            .iter()
+            .partition(|x| x.state.attached_to.is_none());
+        let mut built_by_building = Vec::new();
+        for unit in first.into_iter().chain(then) {
             let Some(player) = player_of(unit.owner) else {
                 not_made.push(unit.index);
                 continue;
             };
+            if let Some(building) = unit.state.attached_to.and_then(|x| made.get(&x)) {
+                built_by_building.push((unit, *building));
+                continue;
+            }
             let unit_type = UnitId(unit.unit_type);
-            let Some(created) = creation.create(unit_type, unit.x, unit.y, player) else {
+            let (x, y) = match unit.state.lifted {
+                true => on_tile_grid(unit_type, (unit.x, unit.y)),
+                false => (unit.x, unit.y),
+            };
+            let Some(created) = creation.create(unit_type, x, y, player) else {
                 not_made.push(unit.index);
                 continue;
             };
-            let raw = *created;
-            let max_hit_points = unit_type.hitpoints().max(1);
-            (*raw).flingy.hitpoints = raw_points(unit.hit_points).clamp(1, max_hit_points);
-            if unit_type.has_shields() {
-                (*raw).shields = raw_points(unit.shields).min(unit_type.shields());
-            }
-            (*raw).energy = raw_points(unit.energy).min(i32::from(u16::MAX)) as u16;
+            set_points(created, unit);
             made.insert(unit.index, created);
         }
         let amounts_set = set_resource_amounts(bw, scenario);
         drop(rng);
 
+        let mut wanted = Vec::new();
+        for unit in &scenario.units {
+            let Some(&created) = made.get(&unit.index) else {
+                continue;
+            };
+            let state = &unit.state;
+            let (x, y) = (clamp_i16(unit.x), clamp_i16(unit.y));
+            let mut want = |goal| {
+                wanted.push(Wanted {
+                    index: unit.index,
+                    unit: created,
+                    goal,
+                })
+            };
+            if state.burrowed {
+                want(WantedGoal::Burrow);
+            }
+            if let Some(transport) = state.loaded_in.and_then(|x| made.get(&x)) {
+                want(WantedGoal::Load {
+                    transport: *transport,
+                });
+            }
+            if state.lifted && created.id().flags() & FLYING_BUILDING != 0 {
+                want(WantedGoal::Lift { x, y });
+            }
+            if let Some(count) = state.hangar.filter(|&x| x > 0) {
+                want(WantedGoal::Hangar { count });
+            }
+            if let Some(kind) = state.carrying
+                && created.id().is_worker()
+            {
+                want(WantedGoal::Carry { kind, x, y });
+            }
+        }
+        for (addon, building) in built_by_building {
+            wanted.push(Wanted {
+                index: addon.index,
+                unit: building,
+                goal: WantedGoal::Addon {
+                    addon: UnitId(addon.unit_type),
+                    nuke: addon.state.has_nuke,
+                },
+            });
+        }
+        let settling = settle::begin(bw, scenario, slot_players, &made, wanted);
+        let (ordered, not_ordered) = match settling {
+            true => (0, Vec::new()),
+            false => give_orders(bw, scenario, &made),
+        };
+
+        let camera = scenario.camera;
+        let width = bw.game_screen_width_bwpx.resolve() as i32;
+        let height = bw.game_screen_height_bwpx.resolve() as i32;
+        bw.center_screen(&bw::Point {
+            x: (camera.x + width / 2).clamp(0, i32::from(i16::MAX)) as i16,
+            y: (camera.y + height / 2).clamp(0, i32::from(i16::MAX)) as i16,
+        });
+
+        info!(
+            "Sandbox scenario: rebuilt {} \"{}\": players {slot_players:?}, {} of {} units made \
+             (not made: {not_made:?}), {ordered} ordered (not ordered: {not_ordered:?}), {} \
+             resource amounts set, {mined_out} mined-out resources taken off, view at {:?}, \
+             settling {settling}",
+            scenario.id,
+            scenario.name,
+            made.len(),
+            scenario.units.len(),
+            amounts_set,
+            (bw.screen_x.resolve(), bw.screen_y.resolve()),
+        );
+        (made, settling)
+    }
+}
+
+/// Puts back what a settle changed beyond the states it brought the units to: the players'
+/// resources, the amounts the map's resources hold and every unit's hit points, shields and
+/// energy. Then gives every unit its saved order, and keeps `made` as the units the scenario's are.
+pub(super) unsafe fn after_settle(
+    bw: &BwScr,
+    scenario: &Scenario,
+    slot_players: &[Option<u8>],
+    made: &HashMap<u32, Unit>,
+) {
+    unsafe {
+        let game = bw_dat::Game::from_ptr(bw.game());
+        for (i, player) in scenario.players.iter().enumerate() {
+            if let Some(Some(id)) = slot_players.get(i) {
+                game.set_minerals(*id, player.minerals);
+                game.set_gas(*id, player.gas);
+            }
+        }
+        set_resource_amounts(bw, scenario);
+        for unit in &scenario.units {
+            if let Some(&created) = made.get(&unit.index) {
+                set_points(created, unit);
+            }
+        }
+        let (ordered, not_ordered) = give_orders(bw, scenario, made);
+        super::set_rebuilt_units(made);
+        info!(
+            "Sandbox scenario: after settling, {} units, {ordered} ordered (not ordered: \
+             {not_ordered:?})",
+            made.len(),
+        );
+    }
+}
+
+/// Sets the hit points, shields and energy of `created`, made for `unit`, and a Vulture's Spider
+/// Mines.
+unsafe fn set_points(created: Unit, unit: &ScenarioUnit) {
+    unsafe {
+        let unit_type = created.id();
+        let raw = *created;
+        let max_hit_points = unit_type.hitpoints().max(1);
+        (*raw).flingy.hitpoints = raw_points(unit.hit_points).clamp(1, max_hit_points);
+        if unit_type.has_shields() {
+            (*raw).shields = raw_points(unit.shields).min(unit_type.shields());
+        }
+        (*raw).energy = raw_points(unit.energy).min(i32::from(u16::MAX)) as u16;
+        if let Some(mines) = unit.state.spider_mines
+            && (unit_type == bw_dat::unit::VULTURE || unit_type == bw_dat::unit::JIM_RAYNOR_VULTURE)
+        {
+            (*raw).unit_specific.vulture.mines = mines.min(3);
+        }
+    }
+}
+
+/// Gives each unit `made` its saved order. Returns how many were ordered, and the indexes of those
+/// that had one but weren't.
+unsafe fn give_orders(
+    bw: &BwScr,
+    scenario: &Scenario,
+    made: &HashMap<u32, Unit>,
+) -> (u32, Vec<u32>) {
+    unsafe {
         let mut ordered = 0;
         let mut not_ordered = Vec::new();
         for unit in &scenario.units {
             let Some(&created) = made.get(&unit.index) else {
                 continue;
             };
-            let Some(order) = unit_order(bw, unit.order, &made) else {
+            let Some(order) = unit_order(bw, unit.order, made) else {
                 if unit.order != ScenarioOrder::None {
                     not_ordered.push(unit.index);
                 }
@@ -102,27 +254,7 @@ pub unsafe fn rebuild(
                 }
             }
         }
-
-        let camera = scenario.camera;
-        let width = bw.game_screen_width_bwpx.resolve() as i32;
-        let height = bw.game_screen_height_bwpx.resolve() as i32;
-        bw.center_screen(&bw::Point {
-            x: (camera.x + width / 2).clamp(0, i32::from(i16::MAX)) as i16,
-            y: (camera.y + height / 2).clamp(0, i32::from(i16::MAX)) as i16,
-        });
-
-        info!(
-            "Sandbox scenario: rebuilt {} \"{}\": players {slot_players:?}, {} of {} units made \
-             (not made: {not_made:?}), {ordered} ordered (not ordered: {not_ordered:?}), {} \
-             resource amounts set, {mined_out} mined-out resources taken off, view at {:?}",
-            scenario.id,
-            scenario.name,
-            made.len(),
-            scenario.units.len(),
-            amounts_set,
-            (bw.screen_x.resolve(), bw.screen_y.resolve()),
-        );
-        made
+        (ordered, not_ordered)
     }
 }
 
@@ -249,7 +381,19 @@ unsafe fn remove_mined_out(bw: &BwScr, scenario: &Scenario) -> u32 {
     }
 }
 
-fn is_mineral_field(id: UnitId) -> bool {
+pub(super) fn is_mineral_field(id: UnitId) -> bool {
     use bw_dat::unit::{MINERAL_FIELD_1, MINERAL_FIELD_2, MINERAL_FIELD_3};
     id == MINERAL_FIELD_1 || id == MINERAL_FIELD_2 || id == MINERAL_FIELD_3
+}
+
+/// Where a building of `unit_type` standing at `position` lands: its box's top-left corner on a
+/// tile corner, the way the game places one.
+fn on_tile_grid(unit_type: UnitId, (x, y): (i32, i32)) -> (i32, i32) {
+    let placement = unit_type.placement();
+    let snap = |center: i32, size: u16| {
+        let half = i32::from(size) / 2;
+        let left = (center - half + 16).div_euclid(32) * 32;
+        left + half
+    };
+    (snap(x, placement.width), snap(y, placement.height))
 }

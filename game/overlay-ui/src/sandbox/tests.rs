@@ -339,13 +339,16 @@ fn a_scenario_save_counts_what_it_simplified() {
         seq: 2,
         result: Ok(ScenarioSaved {
             name: "Mutas".into(),
-            simplified: vec![(SimplifiedState::Burrowed, 2), (SimplifiedState::Loaded, 1)],
+            simplified: vec![
+                (SimplifiedState::Constructing, 2),
+                (SimplifiedState::Morphing, 1),
+            ],
             drill_left_out: false,
         }),
     };
     assert_eq!(
         scenario_saved_text(&save),
-        "Saved “Mutas”\n3 units were saved without their state: 2 burrowed, 1 loaded."
+        "Saved “Mutas”\n3 units were saved without their state: 2 under construction, 1 morphing."
     );
     let one = ScenarioSaveView {
         seq: 3,

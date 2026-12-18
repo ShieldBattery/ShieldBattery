@@ -194,9 +194,11 @@ pub(super) unsafe fn apply_pending(bw: &BwScr) {
         apply_starting_conditions(bw);
         disable_defeat_if_due(bw);
         scenario::rebuild_if_due(bw);
-        authoring::start_if_due(bw);
-        log_starting_players(bw);
-        mode::start_if_due(bw);
+        if scenario::is_settled() {
+            authoring::start_if_due(bw);
+            log_starting_players(bw);
+            mode::start_if_due(bw);
+        }
         let actions = mem::take(&mut *PENDING.lock());
         for action in actions {
             apply(bw, action);
@@ -224,14 +226,24 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
 }
 
 /// Runs what a call of the game loop for a logic step comes to, `step` running one logic step
-/// followed by [`after_step`]: just that one outside a sandbox game and for its first step, and
-/// otherwise as many as the sandbox's pause and speed call for (see [`pace`]), as the person
-/// themselves even while they act as another player (see [`control`]).
+/// followed by [`after_step`]: just that one outside a sandbox game and for its first step, then
+/// in a game rebuilt from a scenario the steps that bring its units to their saved states (see
+/// [`scenario`]), and otherwise as many as the sandbox's pause and speed call for (see [`pace`]),
+/// as the person themselves even while they act as another player (see [`control`]).
 pub(super) unsafe fn run_logic_steps(bw: &BwScr, mut step: impl FnMut() -> usize) -> usize {
-    if !game_thread::is_sandbox() || !bw.first_game_logic_frame_done.load(Ordering::Relaxed) {
+    if !game_thread::is_sandbox() {
         return step();
     }
-    unsafe { control::as_person(bw, || pace::run(bw, step)) }
+    if !bw.first_game_logic_frame_done.load(Ordering::Relaxed) {
+        let ret = step();
+        return unsafe { scenario::settle(bw, &mut step) }.unwrap_or(ret);
+    }
+    unsafe {
+        if let Some(ret) = scenario::settle(bw, &mut step) {
+            return ret;
+        }
+        control::as_person(bw, || pace::run(bw, step))
+    }
 }
 
 /// Makes the person themselves again as they leave the game, so nothing that ends it sees another

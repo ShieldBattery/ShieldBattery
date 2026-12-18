@@ -242,24 +242,12 @@ pub enum ScenarioUnavailable {
 /// What a unit saved in a scenario had that the scenario couldn't keep (see the host's capture).
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum SimplifiedState {
-    /// Burrowed, saved unburrowed.
-    Burrowed,
-    /// Loaded in a transport or a Bunker, saved standing beside it.
-    Loaded,
     /// An egg or a cocoon, saved as what hatches from it.
     Egg,
     /// A building under construction, left out or saved as the Drone it was.
     Constructing,
     /// A building morphing to its next tier, saved as it was before.
     Morphing,
-    /// A lifted building, saved landed.
-    Lifted,
-    /// A worker carrying minerals or gas, saved empty-handed.
-    Carrying,
-    /// A Carrier or Reaver, saved without its Interceptors or Scarabs.
-    Hangar,
-    /// A Terran addon, saved standing where it was but attached to no building.
-    Addon,
     /// A hallucination, left out.
     Hallucination,
 }
@@ -268,18 +256,6 @@ impl SimplifiedState {
     /// How `count` units of this kind are named in the notice of a save.
     fn count_text(self, count: u32) -> String {
         match self {
-            SimplifiedState::Burrowed => tr!(
-                "sandbox.simplifiedBurrowed",
-                "{{count}} burrowed",
-                count = count
-            ),
-            SimplifiedState::Loaded => {
-                tr!(
-                    "sandbox.simplifiedLoaded",
-                    "{{count}} loaded",
-                    count = count
-                )
-            }
             SimplifiedState::Egg => tr_plural!(
                 "sandbox.simplifiedEgg",
                 count,
@@ -295,29 +271,6 @@ impl SimplifiedState {
                 "sandbox.simplifiedMorphing",
                 "{{count}} morphing",
                 count = count
-            ),
-            SimplifiedState::Lifted => {
-                tr!(
-                    "sandbox.simplifiedLifted",
-                    "{{count}} lifted",
-                    count = count
-                )
-            }
-            SimplifiedState::Carrying => tr!(
-                "sandbox.simplifiedCarrying",
-                "{{count}} carrying resources",
-                count = count
-            ),
-            SimplifiedState::Hangar => tr!(
-                "sandbox.simplifiedHangar",
-                "{{count}} with Interceptors or Scarabs",
-                count = count
-            ),
-            SimplifiedState::Addon => tr_plural!(
-                "sandbox.simplifiedAddon",
-                count,
-                one = "{{count}} addon, now unattached",
-                other = "{{count}} addons, now unattached",
             ),
             SimplifiedState::Hallucination => tr_plural!(
                 "sandbox.simplifiedHallucination",

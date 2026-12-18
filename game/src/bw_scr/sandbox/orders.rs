@@ -85,18 +85,10 @@ pub(super) unsafe fn order_unit(
     order: UnitOrder,
 ) -> Result<(), OrderRefused> {
     unsafe {
-        let player = unit.player();
-        if player >= 8 {
-            return Err(OrderRefused::NotAPlayersUnit);
-        }
-        let (Some(units), Some(selections)) =
-            (bw.unit_array(), bw.selection.simulated_selections.as_ref())
-        else {
+        let Some(units) = bw.unit_array() else {
             return Err(OrderRefused::NoGame);
         };
         let tag = |unit: Unit| units.to_unique_id(unit);
-        let mut commands = vec![command::SELECT_EXTENDED, 1];
-        commands.extend_from_slice(&tag(unit).to_le_bytes());
         let order_command = match order {
             UnitOrder::Move { x, y } => targeted_order(order::MOVE, (x, y), 0),
             // Attack-move is its own order: Attack (0x08) without a target becomes Guard, which
@@ -114,17 +106,42 @@ pub(super) unsafe fn order_unit(
             }
             UnitOrder::HoldPosition => vec![HOLD_POSITION, NOT_QUEUED],
         };
+        command_unit(bw, unit, &order_command)
+    }
+}
+
+/// Runs the game command `command` for `unit` alone, as its owner would after selecting just it,
+/// putting the owner's selection back after. The game may refuse it as it refuses a player's.
+///
+/// Must run between logic steps, where the sandbox's queued actions run.
+pub(super) unsafe fn command_unit(
+    bw: &BwScr,
+    unit: Unit,
+    command: &[u8],
+) -> Result<(), OrderRefused> {
+    unsafe {
+        let player = unit.player();
+        if player >= 8 {
+            return Err(OrderRefused::NotAPlayersUnit);
+        }
+        let (Some(units), Some(selections)) =
+            (bw.unit_array(), bw.selection.simulated_selections.as_ref())
+        else {
+            return Err(OrderRefused::NoGame);
+        };
+        let id = *command.first().ok_or(OrderRefused::NoGame)?;
         let lengths = bw.game_command_lengths();
-        let id = order_command[0];
         let game = lengths.get(usize::from(id)).copied();
-        if game != Some(order_command.len() as u32) {
+        if game != Some(command.len() as u32) {
             return Err(OrderRefused::UnknownCommandLength {
                 id,
                 game,
-                built: order_command.len(),
+                built: command.len(),
             });
         }
-        commands.extend_from_slice(&order_command);
+        let mut commands = vec![command::SELECT_EXTENDED, 1];
+        commands.extend_from_slice(&units.to_unique_id(unit).to_le_bytes());
+        commands.extend_from_slice(command);
 
         let row = selections
             .resolve()

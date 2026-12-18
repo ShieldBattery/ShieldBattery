@@ -215,6 +215,52 @@ pub struct ScenarioUnit {
     pub shields: f64,
     pub energy: f64,
     pub order: ScenarioOrder,
+    /// The state it is in beyond what an order gives it. A unit with none is written without it.
+    #[serde(flatten)]
+    pub state: UnitState,
+}
+
+/// What a unit is in the middle of that no order of the player's brings back by itself, as a player
+/// would say it. Each is left out of the file where the unit isn't in it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnitState {
+    /// Burrowed where it stands.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub burrowed: bool,
+    /// Loaded in the transport or Bunker whose [`ScenarioUnit::index`] this is, where it is
+    /// saved standing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loaded_in: Option<u32>,
+    /// A Terran addon attached to the building whose [`ScenarioUnit::index`] this is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attached_to: Option<u32>,
+    /// The Interceptors a Carrier has or the Scarabs a Reaver holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hangar: Option<u8>,
+    /// The Spider Mines a Vulture has left to lay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spider_mines: Option<u8>,
+    /// A Nuclear Silo holding a Nuclear Missile ready to launch.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub has_nuke: bool,
+    /// A worker carrying minerals or gas back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carrying: Option<Carried>,
+    /// A Terran building lifted off, flying where it is saved standing.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub lifted: bool,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Carried {
+    Minerals,
+    Gas,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// What a unit was doing, as a player would have ordered it, rather than the steps of the order it
@@ -337,6 +383,44 @@ mod test {
         assert!(has(|x| matches!(x, DrillMark::MoveTo { .. })));
         assert!(has(|x| matches!(x, DrillMark::Attack { .. })));
         assert!(drill.steps.iter().any(|x| x.wait));
+    }
+
+    #[test]
+    fn a_unit_writes_only_the_states_it_is_in() {
+        let scenario: Scenario = serde_json::from_str(SAMPLE).unwrap();
+        let mut unit = scenario.units[0].clone();
+        let plain = serde_json::to_value(&unit).unwrap();
+        assert_eq!(
+            plain.as_object().unwrap().keys().collect::<Vec<_>>(),
+            [
+                "energy",
+                "hitPoints",
+                "index",
+                "order",
+                "owner",
+                "shields",
+                "unitType",
+                "x",
+                "y"
+            ],
+        );
+        unit.state = UnitState {
+            burrowed: true,
+            loaded_in: Some(3),
+            attached_to: Some(4),
+            hangar: Some(8),
+            spider_mines: Some(0),
+            has_nuke: true,
+            carrying: Some(Carried::Gas),
+            lifted: true,
+        };
+        let written = serde_json::to_value(&unit).unwrap();
+        assert_eq!(written["loadedIn"], 3);
+        assert_eq!(written["spiderMines"], 0);
+        assert_eq!(written["carrying"], "gas");
+        assert_eq!(written["hasNuke"], true);
+        let read: ScenarioUnit = serde_json::from_value(written).unwrap();
+        assert_eq!(read, unit);
     }
 
     #[test]

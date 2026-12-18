@@ -2,23 +2,25 @@
 //! the resources left on the map, the cheats and the view.
 //!
 //! A scenario holds what can be made again: a unit of a type at a place, with its hit points,
-//! shields and energy, given an order. What a unit is in the middle of that no order can bring
-//! back is saved the plainest way it can be, and counted, for the player to be told:
+//! shields and energy, given an order, and the state it is in that a player would name (see
+//! [`UnitState`]): burrowed, loaded in a transport or a Bunker, an addon attached to its building,
+//! the Interceptors or Scarabs it holds, its Spider Mines, a Nuclear Silo's missile, a worker's
+//! cargo, a building lifted off. A Spider Mine burrows again by itself and is saved as a plain
+//! unit. A Carrier's Interceptors and a Reaver's Scarabs are saved as the count it holds, not as
+//! units.
 //!
-//! - A unit loaded in a transport or a Bunker stands where its transport is.
-//! - A burrowed unit stands unburrowed. A Spider Mine is the exception: it burrows again by itself.
+//! What a unit is in the middle of that no state names is saved the plainest way it can be, and
+//! counted, for the player to be told:
+//!
 //! - An egg, a cocoon or a Lurker egg is the unit hatching from it.
 //! - A building under construction is left out; a Zerg one, which a Drone became, is that Drone.
 //! - A Zerg building morphing to its next tier is the building it morphs from.
-//! - A lifted Terran building is landed where it flies, on the tile grid.
-//! - A worker carrying minerals or gas carries nothing.
-//! - A Carrier's Interceptors and a Reaver's Scarabs are left out.
-//! - A Terran addon stands where it was, attached to no building: a unit made on its own is.
 //! - A hallucination is left out.
 //!
 //! What no unit holds at all is lost without being counted: shots in flight, cooldowns, timers of
 //! spells, training and research queues, and orders queued beyond the one a unit is saved with.
-//! Larvae are left out too, uncounted.
+//! Larvae are left out too, uncounted, and so is a worker inside a gas building, which the game
+//! keeps off the map until it comes out.
 //!
 //! TODO(sandbox-scenarios): A Zerg building made again has no creep under it. A Hatchery without
 //! creep spreads none and spawns no Larvae, so a Zerg base made again can't make units.
@@ -35,8 +37,8 @@ use crate::bw::{self, Bw};
 use crate::bw_scr::BwScr;
 use crate::game_thread;
 use crate::sandbox_scenario::{
-    FORMAT_VERSION, PlayerKind, Point, Race, Scenario, ScenarioMap, ScenarioOrder, ScenarioPlayer,
-    ScenarioResource, ScenarioUnit, ScenarioUpgrade, points,
+    Carried, FORMAT_VERSION, PlayerKind, Point, Race, Scenario, ScenarioMap, ScenarioOrder,
+    ScenarioPlayer, ScenarioResource, ScenarioUnit, ScenarioUpgrade, UnitState, points,
 };
 
 /// A game captured as a scenario, its identity left blank for the caller, and how many units of
@@ -51,7 +53,7 @@ pub struct Captured {
 }
 
 /// The units.dat flag of a building that can lift off.
-const FLYING_BUILDING: u32 = 0x20;
+pub(super) const FLYING_BUILDING: u32 = 0x20;
 /// How many upgrades and techs the game has.
 const UPGRADE_COUNT: u16 = 61;
 const TECH_COUNT: u16 = 44;
@@ -109,22 +111,41 @@ fn saved_as(unit: Unit) -> Saved {
             simplified: Some(SimplifiedState::Constructing),
         };
     }
-    let simplified = if unit.is_burrowed() && id != unit_id::SPIDER_MINE {
-        Some(SimplifiedState::Burrowed)
-    } else if id.is_building() && id.flags() & FLYING_BUILDING != 0 && !unit.is_landed_building() {
-        Some(SimplifiedState::Lifted)
-    } else if id.is_addon() {
-        Some(SimplifiedState::Addon)
-    } else if unit.uses_fighters() && unit.fighter_amount() > 0 {
-        Some(SimplifiedState::Hangar)
-    } else if unit.is_carrying_minerals() || unit.is_carrying_gas() {
-        Some(SimplifiedState::Carrying)
-    } else {
-        None
-    };
     Saved::As {
         unit_type: id,
-        simplified,
+        simplified: None,
+    }
+}
+
+/// The state `unit`, saved as itself, is in (see [`UnitState`]), the units it names given by
+/// `index_of_address`.
+unsafe fn unit_state(
+    unit: Unit,
+    loaded_in: Option<Unit>,
+    attached_to: Option<usize>,
+    index_of_address: &impl Fn(usize) -> Option<u32>,
+) -> UnitState {
+    let id = unit.id();
+    unsafe {
+        UnitState {
+            burrowed: unit.is_burrowed() && id != unit_id::SPIDER_MINE,
+            loaded_in: loaded_in.and_then(|x| index_of_address(*x as usize)),
+            attached_to: attached_to.and_then(index_of_address),
+            hangar: Some(unit.fighter_amount())
+                .filter(|&x| x > 0)
+                .map(|x| x.min(u32::from(u8::MAX)) as u8),
+            spider_mines: (id == unit_id::VULTURE || id == unit_id::JIM_RAYNOR_VULTURE)
+                .then(|| (**unit).unit_specific.vulture.mines),
+            has_nuke: unit.has_nuke(),
+            carrying: match () {
+                _ if unit.is_carrying_minerals() => Some(Carried::Minerals),
+                _ if unit.is_carrying_gas() => Some(Carried::Gas),
+                _ => None,
+            },
+            lifted: id.is_building()
+                && id.flags() & FLYING_BUILDING != 0
+                && !unit.is_landed_building(),
+        }
     }
 }
 
@@ -134,9 +155,10 @@ struct Entry {
     unit_type: UnitId,
     owner: u8,
     position: (i16, i16),
-    /// Whether its order is saved: not for a unit saved as something it isn't yet, or out of
-    /// a transport.
+    /// Whether its order and state are saved: not for a unit saved as something it isn't yet.
     keeps_order: bool,
+    /// The transport or Bunker it is loaded in.
+    loaded_in: Option<Unit>,
 }
 
 /// Captures the game as a scenario. `None` without a game to capture.
@@ -189,16 +211,13 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
                     simplified,
                 } => {
                     count(simplified);
-                    let position = match simplified {
-                        Some(SimplifiedState::Lifted) => on_tile_grid(unit_type, position),
-                        _ => (position.x, position.y),
-                    };
                     entries.push(Entry {
                         unit,
                         unit_type,
                         owner,
-                        position,
+                        position: (position.x, position.y),
                         keeps_order: unit_type == id,
+                        loaded_in: None,
                     });
                 }
             }
@@ -209,13 +228,13 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
                     let Some(owner) = owner_of(loaded.player()) else {
                         continue;
                     };
-                    count(Some(SimplifiedState::Loaded));
                     entries.push(Entry {
                         unit: loaded,
                         unit_type: loaded.id(),
                         owner,
                         position: (position.x, position.y),
-                        keeps_order: false,
+                        keeps_order: true,
+                        loaded_in: Some(unit),
                     });
                 }
             }
@@ -227,13 +246,34 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
             .map(|(i, entry)| (*entry.unit as usize, i as u32))
             .collect();
         let index_of = |unit: Option<Unit>| unit.and_then(|x| indexes.get(&(*x as usize)).copied());
+        let index_of_address = |address: usize| indexes.get(&address).copied();
+        // The building each attached addon is attached to, by the addon's address.
+        let attached: HashMap<usize, usize> = entries
+            .iter()
+            .filter_map(|entry| {
+                let addon = entry.unit.addon()?;
+                Some((*addon as usize, *entry.unit as usize))
+            })
+            .collect();
         let units = entries
             .iter()
             .enumerate()
             .map(|(i, entry)| {
-                let order = match entry.keeps_order {
-                    true => intent::intent(&unit_orders(entry.unit, &index_of)),
-                    false => ScenarioOrder::None,
+                let (order, state) = match entry.keeps_order {
+                    true => (
+                        match entry.loaded_in {
+                            // What a loaded unit was ordered to do is done: it is in.
+                            Some(_) => ScenarioOrder::None,
+                            None => intent::intent(&unit_orders(entry.unit, &index_of)),
+                        },
+                        unit_state(
+                            entry.unit,
+                            entry.loaded_in,
+                            attached.get(&(*entry.unit as usize)).copied(),
+                            &index_of_address,
+                        ),
+                    ),
+                    false => (ScenarioOrder::None, UnitState::default()),
                 };
                 let unit = entry.unit;
                 let raw = *unit;
@@ -250,6 +290,7 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
                     },
                     energy: points(i32::from((*raw).energy)),
                     order,
+                    state,
                 }
             })
             .collect();
@@ -339,21 +380,6 @@ fn has_sub_type(game_type: GameType) -> bool {
     matches!(
         game_type,
         GameType::TopVBottom | GameType::TeamMelee | GameType::TeamFfa
-    )
-}
-
-/// Where a building of `unit_type` standing at `position` lands: its box's top-left corner on a
-/// tile corner, the way the game places one.
-fn on_tile_grid(unit_type: UnitId, position: bw::Point) -> (i16, i16) {
-    let placement = unit_type.placement();
-    let snap = |center: i16, size: u16| {
-        let half = i32::from(size) / 2;
-        let left = (i32::from(center) - half + 16).div_euclid(32) * 32;
-        (left + half) as i16
-    };
-    (
-        snap(position.x, placement.width),
-        snap(position.y, placement.height),
     )
 }
 

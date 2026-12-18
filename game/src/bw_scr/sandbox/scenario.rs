@@ -8,7 +8,8 @@
 //!
 //! A game started from a scenario makes none of the usual starting units (see
 //! [`start`](super::start)); at its first logic step, before the state it started from is taken,
-//! the scenario's units are made and given their orders again ([`rebuild`]). So a reset to the
+//! the scenario's units are made and given their orders again ([`rebuild`]), and those saved in a
+//! state are brought to it before the position is first shown ([`settle`]). So a reset to the
 //! start goes back to the scenario as it was rebuilt.
 //!
 //! A scenario's players are the setup's slots, in order: the app sets a scenario's game up with
@@ -19,6 +20,7 @@
 mod capture;
 mod intent;
 mod rebuild;
+mod settle;
 
 pub(super) use intent::intent;
 
@@ -88,6 +90,7 @@ struct InFlight {
 pub(super) fn reset_for_game_init() {
     SLOT_PLAYERS.lock().clear();
     REBUILT.store(false, Ordering::Relaxed);
+    settle::reset_for_game_init();
     REBUILT_UNITS.lock().clear();
     *SAVED_AS.lock() = None;
     let mut saves = SAVES.lock();
@@ -124,14 +127,35 @@ pub(super) unsafe fn rebuild_if_due(bw: &BwScr) {
             return;
         }
         let slot_players = SLOT_PLAYERS.lock().clone();
-        let made = rebuild::rebuild(bw, scenario, &slot_players);
-        let mut units: Vec<(u32, usize)> = made
-            .into_iter()
-            .map(|(index, unit)| (index, *unit as usize))
-            .collect();
-        units.sort_unstable();
-        *REBUILT_UNITS.lock() = units;
+        let (made, _) = rebuild::rebuild(bw, scenario, &slot_players);
+        set_rebuilt_units(&made);
     }
+}
+
+/// Keeps `made` as the unit made for each of the scenario's units, by its index.
+fn set_rebuilt_units(made: &std::collections::HashMap<u32, crate::bw::unit::Unit>) {
+    let mut units: Vec<(u32, usize)> = made
+        .iter()
+        .map(|(&index, &unit)| (index, *unit as usize))
+        .collect();
+    units.sort_unstable();
+    *REBUILT_UNITS.lock() = units;
+}
+
+/// Whether the scenario's units are all in the states they were saved in, or as near as they
+/// could be brought: no settle is due or running. What starts from the rebuilt position (the
+/// drill, the first edit) waits for this.
+pub(super) fn is_settled() -> bool {
+    !settle::is_settling()
+}
+
+/// Runs the logic steps that bring the rebuilt scenario's units to their saved states, if they
+/// are due, with `step`, which runs one. Returns the last step's return value, or `None` when none
+/// are due.
+///
+/// Must run between logic steps, from the game loop's call for one.
+pub(super) unsafe fn settle(bw: &BwScr, step: &mut impl FnMut() -> usize) -> Option<usize> {
+    unsafe { settle::run(bw, step) }
 }
 
 /// The address of the unit made for the scenario's unit `index`, if one was made. It may have died

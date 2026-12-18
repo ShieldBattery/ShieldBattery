@@ -20,7 +20,7 @@
 //! Everything here reads the game between logic steps, where the sandbox carries out what the
 //! player asks for: after each step to follow the rep, and after the commands run while it holds.
 
-use bw_dat::{Unit, UnitId, order};
+use bw_dat::{Unit, UnitId, order, unit as unit_id};
 use parking_lot::Mutex;
 
 use super::authoring::{self, Goal, LiveDrill, Mark, Step, Target};
@@ -438,7 +438,8 @@ fn is_alive(unit: Unit) -> bool {
 
 /// The units each goal counts, alive now: those a kill or loss goal counts, and for a time goal
 /// none. A unit loaded in a transport or a Bunker counts as one on the map, so one that dies with
-/// its transport counts as killed or lost.
+/// its transport counts as killed or lost. A turret, an Interceptor, a Scarab, a Nuclear Missile
+/// and a hallucination are no unit of the player's to count.
 unsafe fn alive_counts(bw: &BwScr, play: &Play) -> Vec<u32> {
     unsafe {
         let counted: Vec<Option<Counted>> = play
@@ -449,7 +450,17 @@ unsafe fn alive_counts(bw: &BwScr, play: &Play) -> Vec<u32> {
             .collect();
         let mut counts = vec![0; counted.len()];
         for unit in super::units_with_loaded(bw) {
-            if !is_alive(unit) {
+            let id = unit.id();
+            if !is_alive(unit)
+                || id.is_subunit()
+                || unit.is_hallucination()
+                || [
+                    unit_id::INTERCEPTOR,
+                    unit_id::SCARAB,
+                    unit_id::NUCLEAR_MISSILE,
+                ]
+                .contains(&id)
+            {
                 continue;
             }
             for (count, counted) in counts.iter_mut().zip(&counted) {
