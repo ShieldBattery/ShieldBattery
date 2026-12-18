@@ -887,9 +887,7 @@ impl SandboxUi {
             self.tool = Tool::Select;
         }
         let steps = view.drill_draft.as_ref().map_or(0, |x| x.steps.len());
-        if self.authoring.step.is_some_and(|x| x >= steps) {
-            self.authoring.step = steps.checked_sub(1);
-        }
+        self.authoring.steps_changed(steps);
         if let Some(save) = &view.scenario.last_save
             && self.scenario_save_seen != Some(save.seq)
         {

@@ -2119,7 +2119,11 @@ impl OverlayState {
                         // debug stuff
                         return Some(0);
                     }
-                    if let Some(c) = char::from_u32(wparam as u32) {
+                    // Backspace, Tab, Enter and Ctrl chords also come as characters; what they do
+                    // arrives as their key, and as text they would be typed into the field.
+                    if let Some(c) = char::from_u32(wparam as u32)
+                        && !c.is_control()
+                    {
                         self.events.push(Event::Text(c.into()));
                     }
                     Some(0)

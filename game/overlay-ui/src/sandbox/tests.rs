@@ -735,3 +735,19 @@ fn a_step_picked_past_the_last_is_let_go_of() {
     frame(&ctx, &mut ui, &view, size);
     assert_eq!(ui.authoring.step, Some(1));
 }
+
+#[test]
+fn a_step_being_added_stays_picked_until_the_view_has_it() {
+    let ctx = context();
+    let size = vec2(1920.0, 1080.0);
+    let (mut ui, mut view) = editing_with_draft(Some(draft()));
+    ui.set_tool(Tool::Coach, None);
+    frame(&ctx, &mut ui, &view, size);
+    ui.set_drill_step(Some(4));
+    frame(&ctx, &mut ui, &view, size);
+    assert_eq!(ui.authoring.step, Some(4), "the host hasn't added it yet");
+    let draft = view.drill_draft.as_mut().unwrap();
+    draft.steps.push(draft.steps[2].clone());
+    frame(&ctx, &mut ui, &view, size);
+    assert_eq!(ui.authoring.step, Some(4));
+}

@@ -669,9 +669,16 @@ fn add_step(drill: &mut LiveDrill, mark: Mark) {
     }
 }
 
-/// `text` on one line: a line break, which a line of a drill can't hold, read as a space.
+/// `text` on one line: a line break or a tab, which a line of a drill can't hold, read as a space,
+/// and any other control character left out.
 fn one_line(text: &str) -> String {
-    text.replace(['\r', '\n', '\t'], " ")
+    text.chars()
+        .filter_map(|c| match c {
+            '\r' | '\n' | '\t' => Some(' '),
+            c if c.is_control() => None,
+            c => Some(c),
+        })
+        .collect()
 }
 
 /// Drops every unit an attack step marks that isn't on the map any more. Only while the game is
@@ -1032,6 +1039,11 @@ mod test {
         assert_eq!(live.repeat_from, None);
         edit(&mut live, Change::SetRepeatFrom(Some(5)), Vec::new());
         assert_eq!(live.repeat_from, None);
+    }
+
+    #[test]
+    fn a_line_keeps_no_control_characters() {
+        assert_eq!(one_line("a\tb\r\nc\u{8}d"), "a b  cd");
     }
 
     #[test]

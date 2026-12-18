@@ -268,6 +268,8 @@ pub(super) struct Authoring {
     /// Whether the inspector is to scroll the picked step's editor into view when it next draws
     /// it.
     pub(super) reveal_step: bool,
+    /// How many steps the drill had as of the last view.
+    steps_seen: usize,
 }
 
 impl Authoring {
@@ -287,6 +289,15 @@ impl Authoring {
         self.drag = None;
         self.box_origin = None;
         self.editing = None;
+    }
+
+    /// Keeps the step picked to the drill's `steps`. A step picked as it is being added stays
+    /// picked until the view has it; one past the last once steps went away is let go of.
+    pub(super) fn steps_changed(&mut self, steps: usize) {
+        if steps < self.steps_seen && self.step.is_some_and(|x| x >= steps) {
+            self.step = steps.checked_sub(1);
+        }
+        self.steps_seen = steps;
     }
 
     /// Picks the step at `index` and lets go of what was armed for another.
@@ -402,11 +413,23 @@ pub fn step_radius(radius: u32, delta: i32) -> u32 {
     }
 }
 
+/// `text` on one line: a line break or a tab read as a space, and any other control character left
+/// out.
+fn one_line(text: &str) -> String {
+    text.chars()
+        .filter_map(|c| match c {
+            '\r' | '\n' | '\t' => Some(' '),
+            c if c.is_control() => None,
+            c => Some(c),
+        })
+        .collect()
+}
+
 /// A one-line text field in the kit's chip outline, lit in the kit's blue while it has the
 /// keyboard. Its text wraps rather than scrolling. `Enter` and `Esc` leave it.
 ///
 /// While it has the keyboard it keeps its own copy of the text in `editing`, so a host that answers
-/// a frame late never takes back what was typed. Returns the text once it changed.
+/// a frame late never takes back what was typed. Returns the text on the frame it was changed.
 fn text_field(
     ui: &mut Ui,
     id: Id,
@@ -415,10 +438,11 @@ fn text_field(
     placeholder: &str,
     max: usize,
 ) -> Option<String> {
-    let mut text = match editing {
+    let before = match editing {
         Some((editing_id, text)) if *editing_id == id => text.clone(),
         _ => value.to_string(),
     };
+    let mut text = before.clone();
     let spec = text::body(14.0, BodyWeight::Regular);
     let placeholder = text::body(14.0, BodyWeight::Regular)
         .with_color(theme::TEXT_DIM)
@@ -459,9 +483,9 @@ fn text_field(
         Stroke::new(theme::HAIRLINE, edge),
         StrokeKind::Inside,
     ));
-    // A line of the drill can't hold a line break, and a paste could bring one.
-    if text.contains(['\n', '\r']) {
-        text = text.replace(['\r', '\n'], " ");
+    // A line of the drill can't hold a line break or a tab, and a paste could bring one.
+    if text.contains(char::is_control) {
+        text = one_line(&text);
     }
     // Counted as the app counts, which a character outside the basic plane counts twice in.
     if text.encode_utf16().count() > max {
@@ -470,7 +494,7 @@ fn text_field(
     if focused && ui.input(|input| input.key_pressed(Key::Enter)) {
         ui.memory_mut(|memory| memory.surrender_focus(id));
     }
-    let changed = text != value;
+    let changed = text != before;
     match focused {
         true => *editing = Some((id, text.clone())),
         false => {
@@ -1892,6 +1916,11 @@ const INK: Color32 = AMBER60;
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn a_line_keeps_no_control_characters() {
+        assert_eq!(one_line("a\tb\r\nc\u{8}d"), "a b  cd");
+    }
 
     #[test]
     fn lines_are_cut_as_the_app_counts_them() {
