@@ -217,8 +217,9 @@ pub fn snapshot() -> Option<SandboxSnapshot> {
 
 /// Sends, through the game's command sender as the local player's input does, a selection of the
 /// person's units of `unit_type` and then `command`. A burrowed unit isn't selected, as most
-/// commands are refused to one. A command of another length than the game reads is dropped, as the
-/// game would misread the turn holding it.
+/// commands are refused to one, and a command the game refuses to more than one unit selected (a
+/// Build, a Train, a Lift off, a Research, an Upgrade or a building's morph) gets one. A command of
+/// another length than the game reads is dropped, as the game would misread the turn holding it.
 pub(super) unsafe fn send_command(bw: &BwScr, unit_type: bw_dat::UnitId, command: &[u8]) {
     unsafe {
         let Some(person) = super::control::person(bw) else {
@@ -229,6 +230,11 @@ pub(super) unsafe fn send_command(bw: &BwScr, unit_type: bw_dat::UnitId, command
             warn!("debugControl: sandbox command {command:x?} isn't one the game reads; dropped");
             return;
         }
+        const ONE_UNIT_COMMANDS: [u8; 6] = [0x0c, 0x1f, 0x2f, 0x30, 0x32, 0x35];
+        let most = match ONE_UNIT_COMMANDS.contains(&command[0]) {
+            true => 1,
+            false => super::orders::SELECTION_SLOTS,
+        };
         let units: Vec<crate::bw::unit::Unit> = bw
             .active_units()
             .filter(|x| {
@@ -237,7 +243,7 @@ pub(super) unsafe fn send_command(bw: &BwScr, unit_type: bw_dat::UnitId, command
                     && !x.is_burrowed()
                     && !super::is_dying_or_erased(*x)
             })
-            .take(super::orders::SELECTION_SLOTS)
+            .take(most)
             .collect();
         let Some(select) = super::orders::select_command(bw, &units) else {
             return;
