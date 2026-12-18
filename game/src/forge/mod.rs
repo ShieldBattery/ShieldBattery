@@ -2,6 +2,8 @@ use std::cell::Cell;
 use std::mem;
 use std::ptr::null_mut;
 use std::sync::Mutex;
+#[cfg(debug_assertions)]
+use std::sync::atomic::AtomicI64;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -78,6 +80,12 @@ static FAKE_PRIMARY_MONITOR: AtomicBool = AtomicBool::new(false);
 /// already handed off to the game, so they would move a cursor the player is already using. SB
 /// places the cursor itself at the handoff instead ([`center_cursor_in_game_window`]).
 static SUPPRESS_SCR_CURSOR_MOVES: AtomicBool = AtomicBool::new(false);
+/// The client-area point debug tooling last put the cursor at, packed the way a mouse message's
+/// `lparam` packs one, or [`NO_DEBUG_CURSOR`]. See [`debug_cursor`].
+#[cfg(debug_assertions)]
+static DEBUG_CURSOR: AtomicI64 = AtomicI64::new(NO_DEBUG_CURSOR);
+#[cfg(debug_assertions)]
+const NO_DEBUG_CURSOR: i64 = i64::MIN;
 /// Set by [`BACKGROUND_ENV_VAR`]. See [`stay_in_background`].
 static BACKGROUND: AtomicBool = AtomicBool::new(false);
 /// Set to `1` to launch the game in the background, for test games run on a machine someone else is
@@ -159,6 +167,12 @@ unsafe extern "system" fn wnd_proc_scr(
             if raw_mouse::drops_message(window, msg) {
                 return Some(0);
             }
+            // The real cursor is somewhere else than the one debug tooling steers, so Windows
+            // reports it leaving the window after every mouse move posted for that one.
+            #[cfg(debug_assertions)]
+            if msg == WM_MOUSELEAVE && debug_cursor().is_some() {
+                return Some(0);
+            }
             if is_forge_window(window) {
                 mouse_speed::window_message(msg);
             }
@@ -180,6 +194,11 @@ unsafe extern "system" fn wnd_proc_scr(
                 }
                 WM_COUNTDOWN_BEEP => {
                     get_bw().play_sound(COUNTDOWN_BEEP);
+                    return Some(0);
+                }
+                #[cfg(debug_assertions)]
+                DEBUG_CURSOR_MESSAGE => {
+                    DEBUG_CURSOR.store(lparam as u32 as i64, Ordering::Relaxed);
                     return Some(0);
                 }
                 WM_FIX_CLIP_CURSOR => {
@@ -713,9 +732,41 @@ fn peek_message_w(
     result
 }
 
+/// Where debug tooling put the cursor (see [`DEBUG_CURSOR_MESSAGE`]), in screen coordinates, for
+/// as long as the game window stays out of the foreground. The window coming to the foreground
+/// drops the position, so a person using the window gets the real cursor.
+#[cfg(debug_assertions)]
+fn debug_cursor() -> Option<POINT> {
+    let packed = DEBUG_CURSOR.load(Ordering::Relaxed);
+    if packed == NO_DEBUG_CURSOR {
+        return None;
+    }
+    if game_window_in_front() {
+        DEBUG_CURSOR.store(NO_DEBUG_CURSOR, Ordering::Relaxed);
+        return None;
+    }
+    let window = game_window_handle()?;
+    let mut point = POINT {
+        x: packed as i16 as i32,
+        y: (packed >> 16) as i16 as i32,
+    };
+    (unsafe { ClientToScreen(window, &mut point) } != 0).then_some(point)
+}
+
 /// Reports the position [`wnd_proc_scr`] set for SC:R's window procedure to read for the mouse
-/// message it's handling, once; every other call gets the cursor's current position.
+/// message it's handling, once; every other call gets the cursor's current position. A cursor
+/// debug tooling placed replaces both for all of SC:R's calls.
 fn get_cursor_pos(point: *mut POINT, orig: unsafe extern "C" fn(*mut POINT) -> i32) -> i32 {
+    #[cfg(debug_assertions)]
+    if !point.is_null()
+        && !scr_hooks_disabled()
+        && let Some(cursor) = debug_cursor()
+    {
+        unsafe {
+            *point = cursor;
+        }
+        return 1;
+    }
     if !point.is_null()
         && !scr_hooks_disabled()
         && let Some((depth, dispatched)) = DISPATCHED_MOUSE_POINT.get()
@@ -1118,6 +1169,13 @@ const WM_BRING_WINDOW_FORWARD: u32 = WM_FIRST_CUSTOM + 1;
 const WM_GAME_STARTED: u32 = WM_FIRST_CUSTOM + 2;
 const WM_FIX_CLIP_CURSOR: u32 = WM_FIRST_CUSTOM + 3;
 const WM_COUNTDOWN_BEEP: u32 = WM_FIRST_CUSTOM + 4;
+/// Posted to the game window by debug tooling ahead of a mouse message, to put the cursor SC:R
+/// reads at the client-area point in its `lparam` (packed the way a mouse message packs one).
+/// SC:R's window procedure ignores a mouse message's own coordinates and asks Windows where the
+/// cursor is, which for a posted message is wherever the real cursor happens to be. The cursor
+/// stays where the last of these put it; see [`debug_cursor`].
+#[cfg(debug_assertions)]
+pub const DEBUG_CURSOR_MESSAGE: u32 = WM_FIRST_CUSTOM + 5;
 
 const COUNTDOWN_BEEP: &str = "GLUSND_CHAT_COUNTDOWN";
 

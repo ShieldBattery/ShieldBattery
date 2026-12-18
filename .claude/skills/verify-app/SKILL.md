@@ -351,26 +351,38 @@ calls time out with "it may not be a debug build"): `queryGameState(gameId)`,
 `{type:'mouseMove',x,y}`, `{type:'mouseButton',x,y,button:'left'|'right',down}` and
 `{type:'wait',ms}` to the game window, with `pressKey(gameId, vkey)` and
 `click(gameId, x, y, button = 'left')` as helpers. Coordinates are game-window client pixels, as in
-the `screenshot`. Posted input reaches both our overlay UI and SC:R's own input, also while the game
-is in the background, so a game can be played for real with nobody at the mouse:
+the `screenshot`. Posted input reaches both our overlay UI and SC:R's own input while the game
+window is in the background, so a game can be played for real with nobody at the mouse.
 
+SC:R takes the mouse position from the cursor, not from mouse messages, so the DLL keeps a cursor
+of its own for posted input. Every posted mouse event moves it, and the game reads it in place of
+the real cursor for as long as the game window is not the foreground window. Once the window is in
+the foreground the real cursor takes over and posted coordinates are ignored, so leave the game in
+the background.
+
+- **Start each game with a bare `mouseMove` and a 200 ms `wait`.** Until the first posted mouse
+  event the game reads the real cursor, which is wherever the user has it, and a click posted in
+  the same batch as that first move is lost.
 - **Selecting and ordering units works.** A drag-select (button down, two or three `mouseMove`s
   with short waits, button up) selects units, a click selects a building, a click on a wireframe in
   the selection panel narrows to that unit, and a right-click issues the default order (e.g. gather
   on a mineral field). Check the result with a `screenshot`: the selection panel and command card
   show what is selected.
-- **Minimap clicks work.** A unit hotkey followed by a left-click on the minimap targets that map
-  position (`A` then a minimap click is an attack-move across the map).
+- **Minimap clicks work.** A left-click on the minimap moves the camera there, and a unit hotkey
+  followed by one targets that map position (`A` then a minimap click is an attack-move across the
+  map).
+- **Command card buttons and building placement work.** Click the button, `mouseMove` to the spot
+  (the placement preview's top-left tile sits at the cursor), `wait`, then click.
+- **Hovering works**: the game's cursor changes over units and tooltips show (the wireframe
+  tooltip, for one).
 - **Keys work**: F10 opens the menu and its hotkeys follow; unit and building hotkeys issue commands
-  (a selected command center + `S` trains an SCV; a hatchery + `S` then `D` morphs a drone).
-- **Building placement is the exception.** The placement preview follows the *real* cursor, not the
-  posted coordinates, and its top-left tile sits at the cursor. To place a building, move the real
-  cursor over the game window (`SetCursorPos` at `ClientToScreen` of the client point) onto the
-  target's top-left tile, post the left click at the same point, and restore the cursor straight
-  away. That takes the user's cursor for about half a second, so keep it to what the test needs
-  (e.g. one refinery for a non-zero gas number).
-- Posted modifiers don't change the game's key state, so shifted combos can't be driven, and hover
-  tooltips don't render from a posted mouse move.
+  (a selected command center + `S` trains an SCV; a hatchery + `S` then `D` morphs a drone). Check
+  that a hotkey took: `B` opened a probe's build menu but `P` then did not start a pylon, where
+  clicking the pylon button did.
+- Posted modifiers don't change the game's key state, so shifted combos can't be driven.
+- **Leave through the menu when the replay is wanted.** `forceQuit` (and `sb-app end`) saves no
+  replay. F10, `E`, `Q` (`pressKey` 121, 69, 81) leaves the way a player does, and the replay is
+  then at `Documents\StarCraft\Maps\Replays\LastReplay.rep`.
 
 Getting real numbers out of a game (kills, losses, production, resources): the camera starts on the
 player's town hall with the workers beside it, so at 1920x1080 a box from about (600,250) to

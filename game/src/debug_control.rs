@@ -11,6 +11,7 @@
 use std::mem;
 use std::ptr::null_mut;
 use std::slice;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use base64::prelude::{BASE64_STANDARD, Engine as _};
@@ -99,7 +100,9 @@ pub enum DebugControlCommand {
     /// The messages are posted, not injected into the OS input queue, so the game's
     /// `GetKeyState`/`GetAsyncKeyState` reads never see them: posting `VK_SHIFT` (or any other
     /// modifier) does not change key state, so shifted or ctrl/alt combinations can't be driven this
-    /// way. Mouse coordinates are client-area pixels of the game window, as in a screenshot.
+    /// way. Mouse coordinates are client-area pixels of the game window, as in a screenshot, and
+    /// the game follows them only while its window is not the foreground window: in the foreground
+    /// it reads the real cursor.
     Input { events: Vec<DebugInputEvent> },
 }
 
@@ -166,24 +169,42 @@ fn post_input_event(hwnd: HWND, event: DebugInputEvent) -> bool {
             post(hwnd, message, vkey as usize, key_lparam(vkey, down))
         }
         DebugInputEvent::Char { code } => post(hwnd, WM_CHAR, code as usize, 1),
-        DebugInputEvent::MouseMove { x, y } => post(hwnd, WM_MOUSEMOVE, 0, mouse_lparam(x, y)),
+        DebugInputEvent::MouseMove { x, y } => post_mouse_move(hwnd, x, y),
         DebugInputEvent::MouseButton { x, y, button, down } => {
-            if !post(hwnd, WM_MOUSEMOVE, 0, mouse_lparam(x, y)) {
+            if !post_mouse_move(hwnd, x, y) {
                 return false;
             }
-            let (message, wparam) = match (button, down) {
+            let (message, flag) = match (button, down) {
                 (DebugMouseButton::Left, true) => (WM_LBUTTONDOWN, MK_LBUTTON),
-                (DebugMouseButton::Left, false) => (WM_LBUTTONUP, 0),
+                (DebugMouseButton::Left, false) => (WM_LBUTTONUP, MK_LBUTTON),
                 (DebugMouseButton::Right, true) => (WM_RBUTTONDOWN, MK_RBUTTON),
-                (DebugMouseButton::Right, false) => (WM_RBUTTONUP, 0),
+                (DebugMouseButton::Right, false) => (WM_RBUTTONUP, MK_RBUTTON),
             };
-            post(hwnd, message, wparam, mouse_lparam(x, y))
+            let held = match down {
+                true => HELD_MOUSE_BUTTONS.fetch_or(flag, Ordering::Relaxed) | flag,
+                false => HELD_MOUSE_BUTTONS.fetch_and(!flag, Ordering::Relaxed) & !flag,
+            };
+            post(hwnd, message, held, mouse_lparam(x, y))
         }
         DebugInputEvent::Wait { ms } => {
             std::thread::sleep(Duration::from_millis(ms as u64));
             true
         }
     }
+}
+
+/// The mouse buttons posted input holds down, as the `MK_*` flags a mouse message's `wparam`
+/// carries. The game ends a drag on a mouse move that doesn't say the button is still held.
+static HELD_MOUSE_BUTTONS: AtomicUsize = AtomicUsize::new(0);
+
+/// Moves the cursor the game reads to client-area pixel (`x`, `y`) and posts the mouse move for
+/// it. The game takes a mouse message's position from the cursor rather than from the message, so
+/// the cursor has to be put there first.
+fn post_mouse_move(hwnd: HWND, x: i32, y: i32) -> bool {
+    let point = mouse_lparam(x, y);
+    let held = HELD_MOUSE_BUTTONS.load(Ordering::Relaxed);
+    post(hwnd, crate::forge::DEBUG_CURSOR_MESSAGE, 0, point)
+        && post(hwnd, WM_MOUSEMOVE, held, point)
 }
 
 fn post(hwnd: HWND, message: u32, wparam: usize, lparam: isize) -> bool {
