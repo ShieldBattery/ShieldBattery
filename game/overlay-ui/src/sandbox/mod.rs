@@ -389,7 +389,12 @@ pub enum SandboxCommand {
         at: Pos2,
     },
     /// Remove every unit standing inside this screen rect, in the overlay's points, whoever owns it.
-    RemoveIn(Rect),
+    /// A box drawn (`boxed`) leaves the map's mineral fields and geysers alone; a click, whose
+    /// rect is the small one around where it landed, takes whatever is there.
+    RemoveIn {
+        rect: Rect,
+        boxed: bool,
+    },
     /// Remove the units the local player has selected.
     RemoveSelection,
     /// Set the selected units' health to this percent of their most.

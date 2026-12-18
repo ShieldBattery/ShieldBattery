@@ -392,7 +392,7 @@ pub(super) fn action_for(
                 y,
             }
         }
-        SandboxCommand::RemoveIn(rect) => {
+        SandboxCommand::RemoveIn { rect, boxed } => {
             let (left, top) = to_map(bw.map_view, screen, rect.min);
             let (right, bottom) = to_map(bw.map_view, screen, rect.max);
             SandboxAction::KillInArea {
@@ -400,6 +400,7 @@ pub(super) fn action_for(
                 top,
                 right,
                 bottom,
+                boxed,
             }
         }
         SandboxCommand::RemoveSelection => SandboxAction::KillSelection,

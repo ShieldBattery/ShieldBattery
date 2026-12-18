@@ -105,12 +105,14 @@ pub enum SandboxAction {
     /// Kills every unit the local player has selected.
     KillSelection,
     /// Kills every unit, whoever owns it, standing inside the map pixels from `(left, top)` to
-    /// `(right, bottom)`.
+    /// `(right, bottom)`. A box drawn over the map (`boxed`) leaves the map's mineral fields and
+    /// geysers alone, so that clearing an area doesn't take its resources with it.
     KillInArea {
         left: i32,
         top: i32,
         right: i32,
         bottom: i32,
+        boxed: bool,
     },
     /// Sets the hit points of every unit the local player has selected to `percent` of their most.
     SetSelectionHealth { percent: u8 },
@@ -527,6 +529,7 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 top,
                 right,
                 bottom,
+                boxed,
             } => {
                 // Any of a unit's body in the area counts, so a click anywhere on a unit erases it.
                 let area = MapArea {
@@ -535,15 +538,16 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                     right,
                     bottom,
                 };
-                let inside: Vec<Unit> = bw
+                let (resources, inside): (Vec<Unit>, Vec<Unit>) = bw
                     .active_units()
                     .filter(|&unit| area.touches(unit))
-                    .collect();
+                    .partition(|&unit| boxed && is_map_resource(unit));
                 let erased = erase(bw, &inside, "erase in an area");
                 debug!(
-                    "Sandbox: erase in ({left}, {top})-({right}, {bottom}): erased {erased:?} of {} \
-                     units",
+                    "Sandbox: erase in ({left}, {top})-({right}, {bottom}), boxed {boxed}: erased \
+                     {erased:?} of {} units, {} of the map's resources left alone",
                     inside.len(),
+                    resources.len(),
                 );
             }
             SandboxAction::SetSelectionHealth { percent } => {
@@ -788,6 +792,15 @@ unsafe fn erase(bw: &BwScr, units: &[Unit], asked: &str) -> Option<usize> {
         Some(erased.len())
     }
 }
+
+/// Whether `unit` is one of the map's mineral fields or geysers: a neutral unit that holds
+/// resources. A gas building holds them too, but is a player's.
+fn is_map_resource(unit: Unit) -> bool {
+    unit.player() == NEUTRAL_PLAYER && unit.id().is_resource_container()
+}
+
+/// The player the map's neutral units belong to.
+const NEUTRAL_PLAYER: u8 = 11;
 
 /// `Unit::order_flags`: the unit is removed rather than killed when its death order runs.
 const REMOVE_WITHOUT_DEATH: u8 = 0x4;

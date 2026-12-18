@@ -103,7 +103,9 @@ pub(super) fn armed_layer(
                         if response.drag_stopped() {
                             *drag_origin = None;
                             if rect.width().max(rect.height()) >= BOX_MIN {
-                                outcome.commands.push(SandboxCommand::RemoveIn(rect));
+                                outcome
+                                    .commands
+                                    .push(SandboxCommand::RemoveIn { rect, boxed: true });
                             }
                         } else {
                             paint_erase_box(ui, view, rect);
@@ -111,12 +113,10 @@ pub(super) fn armed_layer(
                     } else if response.clicked()
                         && let Some(at) = response.interact_pointer_pos()
                     {
-                        outcome
-                            .commands
-                            .push(SandboxCommand::RemoveIn(Rect::from_center_size(
-                                at,
-                                Vec2::splat(CLICK_BOX),
-                            )));
+                        outcome.commands.push(SandboxCommand::RemoveIn {
+                            rect: Rect::from_center_size(at, Vec2::splat(CLICK_BOX)),
+                            boxed: false,
+                        });
                     }
                 }
                 Tool::Select | Tool::Coach | Tool::Goals => {}
