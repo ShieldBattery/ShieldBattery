@@ -65,7 +65,7 @@ pub unsafe fn rebuild(
         };
         let rng = SyncedRngEnabled::new(&bw.enable_rng);
         let mined_out = remove_mined_out(bw, scenario);
-        let creep_laid = creation.place_creep(&scenario.creep);
+        let creep_laid = creation.place_creep(bw, &scenario.creep);
         if !creep_laid && !scenario.creep.is_empty() {
             warn!("Sandbox scenario: the creep function is unavailable; no creep laid");
         }

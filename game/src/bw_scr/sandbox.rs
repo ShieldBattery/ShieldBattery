@@ -1272,24 +1272,43 @@ impl UnitCreation {
 
     /// Lays creep on the tiles of each run, with the game's own function for a rectangle of creep:
     /// on each that can take creep and no building occupies. Returns `false`, laying none, when
-    /// that function wasn't found.
-    unsafe fn place_creep(&self, runs: &[CreepRun]) -> bool {
+    /// that function wasn't found. Each run is cut to the map first: the game writes the tiles it
+    /// is given without looking at where the map ends, and a scenario's map can be one of another
+    /// size under the same name.
+    unsafe fn place_creep(&self, bw: &BwScr, runs: &[CreepRun]) -> bool {
         let Some(creep) = &self.creep else {
             return false;
         };
+        let (width, height) = unsafe {
+            let game = bw_dat::Game::from_ptr(bw.game());
+            (game.map_width_tiles(), game.map_height_tiles())
+        };
+        let mut cut = 0;
         for run in runs {
+            let Some((x, y, length)) = creep_run_on_map(run, (width, height)) else {
+                cut += 1;
+                continue;
+            };
             unsafe {
-                (creep.place_creep_rect)(
-                    i32::from(run.x()),
-                    i32::from(run.y()),
-                    i32::from(run.length()),
-                    1,
-                    0,
-                );
+                (creep.place_creep_rect)(i32::from(x), i32::from(y), i32::from(length), 1, 0);
             }
+        }
+        if cut != 0 {
+            warn!("Sandbox scenario: {cut} creep runs off the {width}x{height} map left out");
         }
         true
     }
+}
+
+/// `run` as `(x, y, length)` in tiles, cut to a map `width` by `height` tiles: `None` when none of
+/// it is on the map.
+fn creep_run_on_map(run: &CreepRun, (width, height): (u16, u16)) -> Option<(u16, u16, u16)> {
+    let (x, y) = (run.x(), run.y());
+    if x >= width || y >= height {
+        return None;
+    }
+    let length = run.length().min(width - x);
+    (length > 0).then_some((x, y, length))
 }
 
 impl SandboxEngine {
@@ -1367,7 +1386,21 @@ impl SandboxEngine {
 mod test {
     use overlay_ui::sandbox::Cheat;
 
-    use super::{cheat_flag, panel_cheat_flags, skin_selector};
+    use super::{cheat_flag, creep_run_on_map, panel_cheat_flags, skin_selector};
+    use crate::sandbox_scenario::CreepRun;
+
+    #[test]
+    fn creep_runs_are_cut_to_the_map() {
+        let map = (64, 32);
+        assert_eq!(creep_run_on_map(&CreepRun(3, 10, 5), map), Some((10, 3, 5)));
+        assert_eq!(
+            creep_run_on_map(&CreepRun(3, 60, 10), map),
+            Some((60, 3, 4))
+        );
+        assert_eq!(creep_run_on_map(&CreepRun(32, 0, 4), map), None);
+        assert_eq!(creep_run_on_map(&CreepRun(0, 64, 4), map), None);
+        assert_eq!(creep_run_on_map(&CreepRun(0, 0, 0), map), None);
+    }
 
     #[test]
     fn a_skin_selector_names_its_player_in_both_bytes() {
