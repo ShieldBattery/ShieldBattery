@@ -52,6 +52,7 @@ use bw_dat::{Unit, UnitId, order, unit as unit_id};
 use parking_lot::Mutex;
 
 use super::super::orders::{self, UnitOrder};
+use super::UnitTag;
 use crate::bw::Bw;
 use crate::bw_scr::BwScr;
 use crate::remembered_buildings::TileArea;
@@ -95,9 +96,9 @@ mod command {
 #[derive(Copy, Clone, Debug)]
 enum Goal {
     Burrow,
-    /// Loaded in the unit at this address.
+    /// Loaded in this unit.
     Load {
-        transport: usize,
+        transport: UnitTag,
     },
     /// Back at where it was saved once its passengers are in, having moved to pick them up.
     Return {
@@ -183,10 +184,9 @@ enum Outcome {
 
 #[derive(Debug)]
 struct Task {
-    /// The unit's address, and its type and owner to know it is still the same unit by.
-    unit: usize,
+    unit: UnitTag,
+    /// The type the unit last had, which a morph changes.
     unit_type: UnitId,
-    player: u8,
     /// The scenario's index of the unit.
     index: u32,
     goal: Goal,
@@ -207,11 +207,11 @@ struct Settle {
     players: Vec<Option<u8>>,
     tasks: Vec<Task>,
     /// The unit made for each of the scenario's units, by its index, addons once they are built.
-    made: HashMap<u32, usize>,
+    made: BTreeMap<u32, UnitTag>,
     steps: u32,
     alliances: Vec<u8>,
     /// The timers tasks set, to be set again after each step.
-    timers: Vec<(usize, Timer)>,
+    timers: Vec<(UnitTag, Timer)>,
     /// Each player's supply provided and most of each race, by game player id, before the settle
     /// raised them.
     supply: Vec<(u8, bw_dat::Race, u32, u32)>,
@@ -222,7 +222,7 @@ struct Settle {
 /// The cheat flag of Modify the Phase Variance, which lifts every tech requirement.
 const NO_TECH_REQUIREMENTS: u32 = 0x2000;
 
-// Holds unit addresses only, read on the game thread.
+// Holds unit tags only, read on the game thread.
 static SETTLE: Mutex<Option<Settle>> = Mutex::new(None);
 /// Whether the settle's steps are running: [`SETTLE`] is taken out for them, and the steps ask
 /// [`is_settling`].
@@ -349,22 +349,34 @@ pub(super) unsafe fn begin(
             }
             _ => false,
         };
+        let made: BTreeMap<u32, UnitTag> = made
+            .iter()
+            .filter_map(|(&index, &unit)| Some((index, UnitTag::of(bw, unit)?)))
+            .collect();
+        let index_of = |unit: Unit| {
+            let tag = UnitTag::of(bw, unit);
+            made.iter()
+                .find(|x| Some(*x.1) == tag)
+                .map_or(u32::MAX, |x| *x.0)
+        };
         let mut tasks = Vec::new();
         // By the scenario index of each, so that their tasks, and the commands those give, which
         // draw from the synced RNG, come in the same order in every game.
         let mut transports: BTreeMap<u32, Unit> = BTreeMap::new();
         for wanted in wanted {
             let unit = wanted.unit;
+            let Some(tag) = UnitTag::of(bw, unit) else {
+                continue;
+            };
             let goal = match wanted.goal {
                 WantedGoal::Burrow => Goal::Burrow,
                 WantedGoal::Load { transport } => {
-                    let index = made
-                        .iter()
-                        .find(|x| *x.1 == transport)
-                        .map_or(u32::MAX, |x| *x.0);
-                    transports.insert(index, transport);
+                    let Some(transport_tag) = UnitTag::of(bw, transport) else {
+                        continue;
+                    };
+                    transports.insert(index_of(transport), transport);
                     Goal::Load {
-                        transport: *transport as usize,
+                        transport: transport_tag,
                     }
                 }
                 WantedGoal::Lift { x, y } => Goal::Lift { x, y },
@@ -417,10 +429,7 @@ pub(super) unsafe fn begin(
             };
             let index = match goal {
                 // The index of what is built is in the goal; the unit acting is its builder.
-                Goal::Addon { .. } | Goal::Construct { .. } => made
-                    .iter()
-                    .find(|x| *x.1 == unit)
-                    .map_or(u32::MAX, |x| *x.0),
+                Goal::Addon { .. } | Goal::Construct { .. } => index_of(unit),
                 _ => wanted.index,
             };
             let home = match goal {
@@ -447,9 +456,8 @@ pub(super) unsafe fn begin(
                 }
             };
             tasks.push(Task {
-                unit: *unit as usize,
+                unit: tag,
                 unit_type: unit.id(),
-                player: unit.player(),
                 index,
                 goal,
                 phase: 0,
@@ -461,11 +469,12 @@ pub(super) unsafe fn begin(
         }
         for (index, transport) in transports {
             let position = transport.position();
-            if !transport.id().is_building() {
+            if let Some(tag) = UnitTag::of(bw, transport)
+                && !transport.id().is_building()
+            {
                 tasks.push(Task {
-                    unit: *transport as usize,
+                    unit: tag,
                     unit_type: transport.id(),
-                    player: transport.player(),
                     index,
                     goal: Goal::Return {
                         x: position.x,
@@ -483,7 +492,7 @@ pub(super) unsafe fn begin(
             scenario,
             players: players.to_vec(),
             tasks,
-            made: made.iter().map(|(&i, &x)| (i, *x as usize)).collect(),
+            made,
             steps: 0,
             alliances,
             timers: Vec::new(),
@@ -577,7 +586,7 @@ unsafe fn put_back(bw: &BwScr, settle: &Settle) {
             let Some((x, y)) = task.home else {
                 continue;
             };
-            let Some(unit) = resolve(task.unit, task.unit_type, task.player) else {
+            let Some(unit) = task.unit.unit(bw) else {
                 continue;
             };
             // An SCV that went on building as it walked around the building is put back where it
@@ -615,41 +624,18 @@ unsafe fn put_back(bw: &BwScr, settle: &Settle) {
     }
 }
 
-/// The unit at `address` if it is still the unit a task was made for, alive.
-unsafe fn resolve(address: usize, unit_type: UnitId, player: u8) -> Option<Unit> {
-    let unit = unsafe { Unit::from_ptr(address as *mut crate::bw::Unit)? };
-    (unit.id() == unit_type && unit.player() == player && unit.order() != order::DIE)
-        .then_some(unit)
-}
-
-/// The unit of `task` if it is still the unit the task was made for, alive, taking the type it
-/// becomes as it morphs or a Drone becomes its building as the same unit.
-unsafe fn resolve_task(task: &mut Task) -> Option<Unit> {
-    unsafe {
-        if let Some(unit) = resolve(task.unit, task.unit_type, task.player) {
-            return Some(unit);
-        }
-        let becomes = match task.goal {
-            Goal::Morph { .. } => [unit_id::EGG, unit_id::COCOON, unit_id::LURKER_EGG]
-                .contains(&Unit::from_ptr(task.unit as *mut crate::bw::Unit)?.id()),
-            Goal::Construct { unit_type, .. } => {
-                Unit::from_ptr(task.unit as *mut crate::bw::Unit)?.id() == unit_type
-            }
-            _ => false,
-        };
-        let unit = Unit::from_ptr(task.unit as *mut crate::bw::Unit)?;
-        if !becomes || unit.player() != task.player || unit.order() == order::DIE {
-            return None;
-        }
-        task.unit_type = unit.id();
-        Some(unit)
-    }
+/// The unit of `task` if it lives, noting the type it has: a unit that morphs, or a Drone that
+/// becomes its building, is the same unit.
+unsafe fn resolve_task(bw: &BwScr, task: &mut Task) -> Option<Unit> {
+    let unit = unsafe { task.unit.unit(bw)? };
+    task.unit_type = unit.id();
+    Some(unit)
 }
 
 /// Moves every task on by what the last step did, giving the next command where one is due.
 unsafe fn advance(bw: &BwScr, settle: &mut Settle) {
     unsafe {
-        let pending = |of: fn(&Task) -> Option<usize>| -> Vec<usize> {
+        let pending = |of: fn(&Task) -> Option<UnitTag>| -> Vec<UnitTag> {
             settle
                 .tasks
                 .iter()
@@ -680,12 +666,12 @@ unsafe fn advance(bw: &BwScr, settle: &mut Settle) {
             false => HashMap::new(),
         };
         hold_no_tech_requirements(bw, settle);
-        hold_larva_timers(settle, &larvae);
-        set_timers_again(settle);
+        hold_larva_timers(bw, settle, &larvae);
+        set_timers_again(bw, settle);
         hold_creep_spread(bw);
         let mut done = Done::default();
         for task in settle.tasks.iter_mut().filter(|x| x.outcome.is_none()) {
-            let Some(unit) = resolve_task(task) else {
+            let Some(unit) = resolve_task(bw, task) else {
                 task.outcome = Some(Outcome::GivenUp("the unit is gone"));
                 continue;
             };
@@ -699,9 +685,16 @@ unsafe fn advance(bw: &BwScr, settle: &mut Settle) {
                     .then_some(Outcome::GivenUp("it made no progress"))
             });
         }
-        settle.timers.extend(done.timers);
-        for (index, addon) in done.built {
-            settle.made.insert(index, addon);
+        // Kept by tag: a unit's address names whatever its slot holds after a step.
+        for (unit, timer) in done.timers {
+            if let Some(tag) = UnitTag::of(bw, unit) {
+                settle.timers.push((tag, timer));
+            }
+        }
+        for (index, built) in done.built {
+            if let Some(tag) = UnitTag::of(bw, built) {
+                settle.made.insert(index, tag);
+            }
         }
     }
 }
@@ -733,15 +726,16 @@ const LARVA_TIMER_FULL: u8 = 37;
 
 /// Cuts short the timer to the next Larva of each Hatchery, Lair or Hive still short of the Larvae
 /// it was saved with, and holds it full for the others (see the module's docs).
-unsafe fn hold_larva_timers(settle: &Settle, larvae: &HashMap<usize, u8>) {
+unsafe fn hold_larva_timers(bw: &BwScr, settle: &Settle, larvae: &HashMap<usize, u8>) {
     for task in &settle.tasks {
         let Goal::Larvae { count } = task.goal else {
             continue;
         };
-        let Some(unit) = (unsafe { resolve(task.unit, task.unit_type, task.player) }) else {
+        let Some(unit) = (unsafe { task.unit.unit(bw) }) else {
             continue;
         };
-        let short = task.outcome.is_none() && larvae.get(&task.unit).copied().unwrap_or(0) < count;
+        let has = larvae.get(&(*unit as usize)).copied().unwrap_or(0);
+        let short = task.outcome.is_none() && has < count;
         unsafe {
             (**unit).unit_specific.building.larva_timer = match short {
                 true => 0,
@@ -772,15 +766,15 @@ unsafe fn hold_creep_spread(bw: &BwScr) {
 /// The units whose tasks wait on others that aren't done yet.
 struct Waits {
     /// The transports of the passengers not loaded yet.
-    loads: Vec<usize>,
+    loads: Vec<UnitTag>,
     /// The Carriers and Reavers whose hangars aren't filled yet.
-    hangars: Vec<usize>,
+    hangars: Vec<UnitTag>,
     /// Whether a building that flies is still to lift off from where it was made.
     lifting: bool,
     /// The Hatcheries, Lairs and Hives still short of their Larvae.
-    larvae: Vec<usize>,
+    larvae: Vec<UnitTag>,
     /// The buildings whose addons aren't built yet.
-    addons: Vec<usize>,
+    addons: Vec<UnitTag>,
 }
 
 impl Waits {
@@ -838,7 +832,9 @@ unsafe fn step_task(
                 _ => None,
             },
             Goal::Load { transport } => {
-                let transport_unit = Unit::from_ptr(transport as *mut crate::bw::Unit)?;
+                let Some(transport_unit) = transport.unit(bw) else {
+                    return Some(Outcome::GivenUp("the transport is gone"));
+                };
                 match task.phase {
                     0 => {
                         task.phase = 1;
@@ -948,7 +944,7 @@ unsafe fn step_task(
                     };
                     if let Some(frames_left) = frames_left {
                         done.set_build_time(built, frames_left);
-                        done.built.push((index, *built as usize));
+                        done.built.push((index, built));
                         return Some(Outcome::Reached);
                     }
                     if built.is_completed() && unit.addon() == Some(built) {
@@ -957,7 +953,7 @@ unsafe fn step_task(
                              after {} tries",
                             task.index, task.tries,
                         );
-                        done.built.push((index, *built as usize));
+                        done.built.push((index, built));
                         task.phase = 2;
                         return None;
                     }
@@ -1040,7 +1036,7 @@ unsafe fn step_task(
             }
             Goal::Larvae { count } => {
                 // Each Larva spawned is progress; the timer is cut short in `hold_larva_timers`.
-                let has = larvae.get(&task.unit).copied().unwrap_or(0);
+                let has = larvae.get(&(*unit as usize)).copied().unwrap_or(0);
                 task.phase = has;
                 (has >= count).then_some(Outcome::Reached)
             }
@@ -1096,7 +1092,7 @@ unsafe fn step_task(
                         .filter(|_| unit.is_constructing_building())
                         .filter(|x| x.id() == unit_type && !x.is_completed())?;
                     done.set_build_time(building, frames_left);
-                    done.built.push((index, *building as usize));
+                    done.built.push((index, building));
                     Some(Outcome::Reached)
                 }
             },
@@ -1124,7 +1120,7 @@ unsafe fn step_task(
                     done.set_build_time(child, frames_left);
                     set_trained_hit_points(child, frames_left);
                     done.timers
-                        .push((*child as usize, Timer::TrainedHitPoints(frames_left)));
+                        .push((child, Timer::TrainedHitPoints(frames_left)));
                     Some(Outcome::Reached)
                 }
             },
@@ -1149,8 +1145,7 @@ unsafe fn step_task(
                     return Some(Outcome::GivenUp("the research didn't start"));
                 }
                 (**unit).unit_specific.building.research_time_remaining = frames_left;
-                done.timers
-                    .push((*unit as usize, Timer::Research(frames_left)));
+                done.timers.push((unit, Timer::Research(frames_left)));
                 Some(Outcome::Reached)
             }
             Goal::Stim { timer } => {
@@ -1171,7 +1166,7 @@ unsafe fn step_task(
                     return Some(Outcome::GivenUp("the unit didn't stim"));
                 }
                 (**unit).stim_timer = timer;
-                done.timers.push((*unit as usize, Timer::Stim(timer)));
+                done.timers.push((unit, Timer::Stim(timer)));
                 Some(Outcome::Reached)
             }
             Goal::Cloak => match task.phase {
@@ -1200,12 +1195,13 @@ unsafe fn step_task(
     }
 }
 
-/// What a step's tasks built that the settle keeps, and the timers they set.
+/// What a step's tasks built that the settle keeps, and the timers they set, until the settle keeps
+/// them by tag before the next step.
 #[derive(Default)]
 struct Done {
     /// The units built for the scenario's units, by their index.
-    built: Vec<(u32, usize)>,
-    timers: Vec<(usize, Timer)>,
+    built: Vec<(u32, Unit)>,
+    timers: Vec<(Unit, Timer)>,
 }
 
 impl Done {
@@ -1215,8 +1211,7 @@ impl Done {
         unsafe {
             (**unit).remaining_build_time = frames_left;
         }
-        self.timers
-            .push((*unit as usize, Timer::Build(frames_left)));
+        self.timers.push((unit, Timer::Build(frames_left)));
     }
 }
 
@@ -1235,15 +1230,12 @@ enum Timer {
 }
 
 /// Sets each timer the tasks set again, on the units still alive (see [`Timer`]).
-unsafe fn set_timers_again(settle: &Settle) {
-    for &(address, timer) in &settle.timers {
+unsafe fn set_timers_again(bw: &BwScr, settle: &Settle) {
+    for &(tag, timer) in &settle.timers {
         unsafe {
-            let Some(unit) = Unit::from_ptr(address as *mut crate::bw::Unit) else {
+            let Some(unit) = tag.unit(bw) else {
                 continue;
             };
-            if unit.order() == order::DIE {
-                continue;
-            }
             match timer {
                 Timer::Build(frames_left) => (**unit).remaining_build_time = frames_left,
                 Timer::TrainedHitPoints(frames_left) => set_trained_hit_points(unit, frames_left),
@@ -1549,9 +1541,7 @@ unsafe fn finish(bw: &BwScr, settle: Settle) {
         let made: HashMap<u32, Unit> = settle
             .made
             .iter()
-            .filter_map(|(&index, &address)| {
-                Some((index, Unit::from_ptr(address as *mut crate::bw::Unit)?))
-            })
+            .filter_map(|(&index, &tag)| Some((index, tag.unit(bw)?)))
             .collect();
         super::rebuild::after_settle(bw, settle.scenario, &settle.players, &made);
     }

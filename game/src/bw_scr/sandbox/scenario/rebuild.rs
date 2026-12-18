@@ -298,7 +298,7 @@ pub(super) unsafe fn after_settle(
             }
         }
         let (ordered, not_ordered) = give_orders(bw, scenario, made);
-        super::set_rebuilt_units(made);
+        super::set_rebuilt_units(bw, made);
         info!(
             "Sandbox scenario: after settling, {} units, {ordered} ordered (not ordered: \
              {not_ordered:?})",

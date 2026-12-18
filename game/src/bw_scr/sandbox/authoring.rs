@@ -420,11 +420,8 @@ pub(super) unsafe fn launched_drill(bw: &BwScr) -> Option<LiveDrill> {
     unsafe {
         let units: Vec<Unit> = bw.active_units().collect();
         Some(LiveDrill::from_scenario(drill, &slot_players, |index| {
-            let address = scenario::rebuilt_unit(index)?;
-            units
-                .iter()
-                .find(|&&unit| *unit as usize == address)
-                .map(|&unit| Target::of(unit))
+            let unit = scenario::rebuilt_unit(bw, index)?;
+            units.contains(&unit).then(|| Target::of(unit))
         }))
     }
 }

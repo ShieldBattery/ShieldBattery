@@ -34,6 +34,7 @@ use parking_lot::Mutex;
 
 use crate::app_messages::{SandboxScenarioSave, SandboxScenarioSaved};
 use crate::bw::Bw;
+use crate::bw::unit::Unit;
 use crate::bw_scr::BwScr;
 use crate::game_thread::{self, GameThreadMessage};
 use crate::sandbox_scenario::Scenario;
@@ -44,10 +45,31 @@ static SLOT_PLAYERS: Mutex<Vec<Option<u8>>> = Mutex::new(Vec::new());
 /// Whether the scenario the game was started from has been rebuilt.
 static REBUILT: AtomicBool = AtomicBool::new(false);
 
-/// The address of the unit made for each of the scenario's units, by its index in the scenario.
-/// A unit keeps its address for as long as it lives, through every state put back since, so this
-/// names a scenario unit for as long as the game runs.
-static REBUILT_UNITS: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
+/// The unit made for each of the scenario's units, by its index in the scenario.
+static REBUILT_UNITS: Mutex<Vec<(u32, UnitTag)>> = Mutex::new(Vec::new());
+
+/// A unit as the game's unique id names it: its slot in the unit array and how many units the
+/// slot has held. A slot freed by a unit's death and taken by another gives the new one another
+/// id, so a unit kept by its tag across logic steps is never taken for whatever was made in its
+/// place. Both parts are held in the unit's own memory, so a kept position put back gives each
+/// unit back the id it had.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub(super) struct UnitTag(u32);
+
+impl UnitTag {
+    /// The tag of `unit`, or `None` outside a game.
+    pub(super) unsafe fn of(bw: &BwScr, unit: Unit) -> Option<UnitTag> {
+        unsafe { Some(UnitTag(bw.unit_array()?.to_unique_id(unit))) }
+    }
+
+    /// The unit tagged, while it lives: not dying, and not given the order to.
+    pub(super) unsafe fn unit(self, bw: &BwScr) -> Option<Unit> {
+        unsafe {
+            let unit = bw.unit_array()?.get_by_unique_id(self.0)?;
+            (unit.order() != bw_dat::order::DIE).then_some(unit)
+        }
+    }
+}
 
 /// The scenario Save writes over, once the game has been saved as one.
 static SAVED_AS: Mutex<Option<Identity>> = Mutex::new(None);
@@ -128,17 +150,17 @@ pub(super) unsafe fn rebuild_if_due(bw: &BwScr) {
         }
         let slot_players = SLOT_PLAYERS.lock().clone();
         let (made, _) = rebuild::rebuild(bw, scenario, &slot_players);
-        set_rebuilt_units(&made);
+        set_rebuilt_units(bw, &made);
     }
 }
 
 /// Keeps `made` as the unit made for each of the scenario's units, by its index.
-fn set_rebuilt_units(made: &std::collections::HashMap<u32, crate::bw::unit::Unit>) {
-    let mut units: Vec<(u32, usize)> = made
+unsafe fn set_rebuilt_units(bw: &BwScr, made: &std::collections::HashMap<u32, Unit>) {
+    let mut units: Vec<(u32, UnitTag)> = made
         .iter()
-        .map(|(&index, &unit)| (index, *unit as usize))
+        .filter_map(|(&index, &unit)| Some((index, unsafe { UnitTag::of(bw, unit)? })))
         .collect();
-    units.sort_unstable();
+    units.sort_unstable_by_key(|x| x.0);
     *REBUILT_UNITS.lock() = units;
 }
 
@@ -165,14 +187,14 @@ pub(super) unsafe fn settle(bw: &BwScr, step: &mut impl FnMut() -> usize) -> Opt
     unsafe { settle::run(bw, step) }
 }
 
-/// The address of the unit made for the scenario's unit `index`, if one was made. It may have died
-/// since: check it is alive and still the same unit before using it.
-pub(super) fn rebuilt_unit(index: u32) -> Option<usize> {
-    let units = REBUILT_UNITS.lock();
-    units
-        .binary_search_by_key(&index, |x| x.0)
-        .ok()
-        .map(|i| units[i].1)
+/// The unit made for the scenario's unit `index`, if one was made and it still lives.
+pub(super) unsafe fn rebuilt_unit(bw: &BwScr, index: u32) -> Option<Unit> {
+    let tag = {
+        let units = REBUILT_UNITS.lock();
+        let i = units.binary_search_by_key(&index, |x| x.0).ok()?;
+        units[i].1
+    };
+    unsafe { tag.unit(bw) }
 }
 
 /// The game player id each of the setup's slots plays as.
