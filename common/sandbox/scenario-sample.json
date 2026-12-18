@@ -112,6 +112,18 @@
       "shields": 0,
       "energy": 0,
       "order": { "kind": "none" }
+    },
+    {
+      "index": 7,
+      "unitType": 131,
+      "owner": 0,
+      "x": 1088,
+      "y": 720,
+      "hitPoints": 1250,
+      "shields": 0,
+      "energy": 0,
+      "order": { "kind": "none" },
+      "larvae": 2
     }
   ],
   "resources": [
@@ -119,5 +131,10 @@
     { "x": 1040, "y": 520, "amount": 1500 }
   ],
   "cheats": ["revealMap", "noSupplyLimit"],
-  "camera": { "x": 800, "y": 480 }
+  "camera": { "x": 800, "y": 480 },
+  "creep": [
+    [21, 31, 6],
+    [22, 30, 8],
+    [23, 30, 8]
+  ]
 }

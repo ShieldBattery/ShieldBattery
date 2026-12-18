@@ -151,7 +151,7 @@ pub(super) fn is_settled() -> bool {
 
 /// Runs the logic steps that bring the rebuilt scenario's units to their saved states, if they
 /// are due, with `step`, which runs one. Returns the last step's return value, or `None` when none
-/// are due.
+/// ran.
 ///
 /// Must run between logic steps, from the game loop's call for one.
 pub(super) unsafe fn settle(bw: &BwScr, step: &mut impl FnMut() -> usize) -> Option<usize> {

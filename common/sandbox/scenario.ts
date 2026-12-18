@@ -44,6 +44,11 @@ export interface SandboxScenario {
   /** The top-left corner of the local player's view, in map pixels. */
   camera: ScenarioPoint
   /**
+   * The tiles creep covers, as runs along the map's rows: `[y, x, length]` is `length` tiles of
+   * row `y` from column `x` on. Left out where there is none.
+   */
+  creep?: ScenarioCreepRun[]
+  /**
    * What makes the scenario a drill to be played: its aim, the goals a try has to meet and the
    * coaching shown while trying. A scenario without one is only opened to be edited.
    */
@@ -154,6 +159,8 @@ export interface ScenarioUpgrade {
   level: number
 }
 
+export type ScenarioCreepRun = [y: number, x: number, length: number]
+
 export interface ScenarioPoint {
   x: number
   y: number
@@ -192,6 +199,8 @@ export interface ScenarioUnit {
   carrying?: 'minerals' | 'gas'
   /** A Terran building lifted off, flying where it stands. */
   lifted?: true
+  /** The Larvae a Hatchery, Lair or Hive has, from 1 to 3. */
+  larvae?: number
 }
 
 /** The units.dat ids of the units that carry others: Dropship, Overlord, Shuttle and Bunker. */
@@ -225,6 +234,8 @@ const NUCLEAR_SILO = 108
 const LIFTING_BUILDINGS: ReadonlyArray<number> = [106, 111, 113, 114, 116, 122, 130]
 /** The units.dat ids of workers. */
 const WORKERS: ReadonlyArray<number> = [7, 41, 64]
+/** The units.dat ids of the Hatchery, Lair and Hive. */
+const HATCHERIES: ReadonlyArray<number> = [131, 132, 133]
 
 /**
  * What a unit was doing, as the player would have ordered it, rather than the steps of the order
@@ -499,6 +510,11 @@ function readUnit(value: unknown, path: string, players: number): ScenarioUnit {
   if (lifted && !LIFTING_BUILDINGS.includes(unitType)) {
     fail(`${path}.lifted`, 'is set on a unit that can not lift off')
   }
+  const larvae =
+    unit.larvae === undefined ? undefined : integer(unit.larvae, `${path}.larvae`, 1, 3)
+  if (larvae !== undefined && !HATCHERIES.includes(unitType)) {
+    fail(`${path}.larvae`, 'is set on a unit that is no Hatchery, Lair or Hive')
+  }
   return {
     index: integer(unit.index, `${path}.index`, 0, MAX_UNITS - 1),
     unitType,
@@ -517,7 +533,23 @@ function readUnit(value: unknown, path: string, players: number): ScenarioUnit {
     ...(hasNuke ? { hasNuke } : {}),
     ...(carrying !== undefined ? { carrying } : {}),
     ...(lifted ? { lifted } : {}),
+    ...(larvae !== undefined ? { larvae } : {}),
   }
+}
+
+/** The creep runs of a scenario on `map`: each on one of its rows, within its columns. */
+function readCreep(value: unknown, map: ScenarioMap): ScenarioCreepRun[] {
+  return array(value, 'creep', 256 * 256).map((value, i) => {
+    const path = `creep[${i}]`
+    const run = array(value, path, 3)
+    if (run.length !== 3) {
+      fail(path, 'is not a row, a column and a length')
+    }
+    const y = integer(run[0], `${path}[0]`, 0, map.height - 1)
+    const x = integer(run[1], `${path}[1]`, 0, map.width - 1)
+    const length = integer(run[2], `${path}[2]`, 1, map.width - x)
+    return [y, x, length]
+  })
 }
 
 /**
@@ -760,6 +792,8 @@ export function readSandboxScenario(value: unknown): SandboxScenarioReadResult {
       file.gameSubType === undefined ? undefined : integer(file.gameSubType, 'gameSubType', 1, 7)
     const drill =
       file.drill === undefined ? undefined : readDrill(file.drill, players.length, indexes)
+    const map = readMap(file.map)
+    const creep = file.creep === undefined ? undefined : readCreep(file.creep, map)
 
     const scenario: SandboxScenario = {
       formatVersion: version,
@@ -768,7 +802,7 @@ export function readSandboxScenario(value: unknown): SandboxScenarioReadResult {
       ...(description !== undefined ? { description } : {}),
       createdAt: date(file.createdAt, 'createdAt'),
       updatedAt: date(file.updatedAt, 'updatedAt'),
-      map: readMap(file.map),
+      map,
       gameType: oneOf(file.gameType, 'gameType', ALL_GAME_TYPES),
       ...(gameSubType !== undefined ? { gameSubType } : {}),
       players,
@@ -785,6 +819,7 @@ export function readSandboxScenario(value: unknown): SandboxScenarioReadResult {
         oneOf(value, `cheats[${i}]`, ALL_SANDBOX_CHEATS),
       ),
       camera: { x: pixel(camera.x, 'camera.x'), y: pixel(camera.y, 'camera.y') },
+      ...(creep?.length ? { creep } : {}),
       ...(drill !== undefined ? { drill } : {}),
     }
     if (scenario.gameType === GameType.UseMapSettings) {

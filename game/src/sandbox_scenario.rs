@@ -40,6 +40,9 @@ pub struct Scenario {
     pub cheats: Vec<String>,
     /// The top-left corner of the local player's view, in map pixels.
     pub camera: Point,
+    /// The tiles creep covers, as runs along the map's rows. Left out where there is none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub creep: Vec<CreepRun>,
     /// What makes the scenario a drill to be played, if it is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drill: Option<ScenarioDrill>,
@@ -191,6 +194,25 @@ pub struct ScenarioUpgrade {
     pub level: u8,
 }
 
+/// `length` tiles of creep along the row of tiles `y`, the first at column `x`: written as
+/// `[y, x, length]`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreepRun(pub u16, pub u16, pub u16);
+
+impl CreepRun {
+    pub fn y(self) -> u16 {
+        self.0
+    }
+
+    pub fn x(self) -> u16 {
+        self.1
+    }
+
+    pub fn length(self) -> u16 {
+        self.2
+    }
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Point {
     pub x: i32,
@@ -250,6 +272,9 @@ pub struct UnitState {
     /// A Terran building lifted off, flying where it is saved standing.
     #[serde(default, skip_serializing_if = "is_false")]
     pub lifted: bool,
+    /// The Larvae a Hatchery, Lair or Hive has, from 1 to 3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub larvae: Option<u8>,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -413,14 +438,36 @@ mod test {
             has_nuke: true,
             carrying: Some(Carried::Gas),
             lifted: true,
+            larvae: Some(2),
         };
         let written = serde_json::to_value(&unit).unwrap();
         assert_eq!(written["loadedIn"], 3);
         assert_eq!(written["spiderMines"], 0);
         assert_eq!(written["carrying"], "gas");
         assert_eq!(written["hasNuke"], true);
+        assert_eq!(written["larvae"], 2);
         let read: ScenarioUnit = serde_json::from_value(written).unwrap();
         assert_eq!(read, unit);
+    }
+
+    #[test]
+    fn creep_is_written_as_rows_of_runs() {
+        let scenario: Scenario = serde_json::from_str(SAMPLE).unwrap();
+        assert!(!scenario.creep.is_empty());
+        let run = CreepRun(12, 19, 8);
+        assert_eq!(
+            serde_json::to_value(run).unwrap(),
+            serde_json::json!([12, 19, 8])
+        );
+        assert_eq!((run.y(), run.x(), run.length()), (12, 19, 8));
+        let mut without = scenario.clone();
+        without.creep.clear();
+        assert!(
+            serde_json::to_value(&without)
+                .unwrap()
+                .get("creep")
+                .is_none()
+        );
     }
 
     #[test]

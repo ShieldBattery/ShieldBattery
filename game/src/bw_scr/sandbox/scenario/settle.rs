@@ -5,12 +5,17 @@
 //! a unit burrows, a passenger is right-clicked onto its transport, a building lifts off and flies
 //! where it was, a building builds its addon, a Carrier or a Reaver trains what its hangar held, a
 //! Nuclear Silo trains its missile, a worker gathers until it carries what it carried and walks
-//! back. That takes game time, so the game runs logic steps for it, all within the call of the game
+//! back, a Hatchery spawns its Larvae. That takes game time, so the game runs logic steps for it, all within the call of the game
 //! loop that ran the first one, before anything is drawn: the settle. While it runs every player is
 //! allied with every other, so no unit fights, every player has the resources the training costs,
 //! and no unit but the ones reaching a state has an order. A building under construction is
 //! finished on its next step, by its construction timer being cut short, as is a unit being
-//! trained for a hangar or a silo.
+//! trained for a hangar or a silo. A Hatchery, Lair or Hive with fewer Larvae than it was saved
+//! with has the timer to its next one cut short, which the game counts down at each of its checks
+//! for a Larva, so that it spawns one at its next check; one with as many has the timer held full
+//! for the rest of the settle, and is left with it full, as if it had just spawned one. No
+//! building's creep spreads while settling: the timer to its next spread is kept from running out,
+//! so the creep is as the scenario has it.
 //!
 //! A command is given only once the game is known to take it, so that no refusal of the game's
 //! reaches the player as its message and sound: an addon is built once its place passes the tests
@@ -102,6 +107,10 @@ enum Goal {
         x: i16,
         y: i16,
     },
+    /// A Hatchery, Lair or Hive with `count` Larvae.
+    Larvae {
+        count: u8,
+    },
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -182,6 +191,7 @@ pub(super) enum WantedGoal {
     Addon { addon: UnitId, nuke: bool },
     Hangar { count: u8 },
     Carry { kind: Carried, x: i16, y: i16 },
+    Larvae { count: u8 },
 }
 
 /// Starts bringing the units `wanted` names to their states, issuing the first command of each.
@@ -254,6 +264,7 @@ pub(super) unsafe fn begin(
                 },
                 WantedGoal::Hangar { count } => Goal::Hangar { count },
                 WantedGoal::Carry { kind, x, y } => Goal::Carry { kind, x, y },
+                WantedGoal::Larvae { count } => Goal::Larvae { count },
             };
             let index = match goal {
                 // The addon's index is in the goal; the unit acting is its building.
@@ -270,9 +281,11 @@ pub(super) unsafe fn begin(
                     Some((position.x, position.y))
                 }
                 Goal::Lift { x, y } | Goal::Carry { x, y, .. } => Some((x, y)),
-                Goal::Burrow | Goal::Addon { .. } | Goal::Hangar { .. } | Goal::Return { .. } => {
-                    None
-                }
+                Goal::Burrow
+                | Goal::Addon { .. }
+                | Goal::Hangar { .. }
+                | Goal::Return { .. }
+                | Goal::Larvae { .. } => None,
             };
             tasks.push(Task {
                 unit: *unit as usize,
@@ -339,7 +352,8 @@ const RESOURCES_WHILE_SETTLING: u32 = 100_000;
 const SUPPLY_WHILE_SETTLING: u32 = 2 * 216;
 
 /// Runs the settle's logic steps with `step`, which runs one, until every state is reached or
-/// given up, then finishes it. Returns the last step's return value, or `None` with no settle due.
+/// given up, then finishes it. Returns the last step's return value, or `None` with no settle due
+/// or none of its states needing a step.
 ///
 /// Must run between logic steps, from the game loop's call for one.
 pub(in crate::bw_scr::sandbox) unsafe fn run(
@@ -350,9 +364,9 @@ pub(in crate::bw_scr::sandbox) unsafe fn run(
     RUNNING.store(true, Ordering::Relaxed);
     unsafe {
         let started = std::time::Instant::now();
-        let mut ret = 0;
+        let mut ret = None;
         while settle.tasks.iter().any(|x| x.outcome.is_none()) && settle.steps < MAX_STEPS {
-            ret = step();
+            ret = Some(step());
             settle.steps += 1;
             advance(bw, &mut settle);
         }
@@ -381,7 +395,7 @@ pub(in crate::bw_scr::sandbox) unsafe fn run(
         put_back_given_up(bw, &settle);
         finish(bw, settle);
         RUNNING.store(false, Ordering::Relaxed);
-        Some(ret)
+        ret
     }
 }
 
@@ -449,6 +463,16 @@ unsafe fn advance(bw: &BwScr, settle: &mut Settle) {
                 .any(|x| matches!(x.goal, Goal::Lift { .. }) && x.outcome.is_none() && x.phase < 2),
         };
         let steps = settle.steps;
+        let larvae = match settle
+            .tasks
+            .iter()
+            .any(|x| matches!(x.goal, Goal::Larvae { .. }))
+        {
+            true => super::capture::larvae_by_hatchery(bw),
+            false => HashMap::new(),
+        };
+        hold_larva_timers(settle, &larvae);
+        hold_creep_spread(bw);
         let mut built_addons = Vec::new();
         for task in settle.tasks.iter_mut().filter(|x| x.outcome.is_none()) {
             let Some(unit) = resolve(task.unit, task.unit_type, task.player) else {
@@ -456,7 +480,7 @@ unsafe fn advance(bw: &BwScr, settle: &mut Settle) {
                 continue;
             };
             let before = task.phase;
-            let outcome = step_task(bw, task, unit, steps, &waits, &mut built_addons);
+            let outcome = step_task(bw, task, unit, steps, &waits, &larvae, &mut built_addons);
             if task.phase != before || waits.holds(task) {
                 task.progressed_at = steps;
             }
@@ -467,6 +491,44 @@ unsafe fn advance(bw: &BwScr, settle: &mut Settle) {
         }
         for (index, addon) in built_addons {
             settle.made.insert(index, addon);
+        }
+    }
+}
+
+/// The timer the game counts down to a Hatchery's next Larva, from where it starts once one spawns.
+const LARVA_TIMER_FULL: u8 = 37;
+
+/// Cuts short the timer to the next Larva of each Hatchery, Lair or Hive still short of the Larvae
+/// it was saved with, and holds it full for the others (see the module's docs).
+unsafe fn hold_larva_timers(settle: &Settle, larvae: &HashMap<usize, u8>) {
+    for task in &settle.tasks {
+        let Goal::Larvae { count } = task.goal else {
+            continue;
+        };
+        let Some(unit) = (unsafe { resolve(task.unit, task.unit_type, task.player) }) else {
+            continue;
+        };
+        let short = task.outcome.is_none() && larvae.get(&task.unit).copied().unwrap_or(0) < count;
+        unsafe {
+            (**unit).unit_specific.building.larva_timer = match short {
+                true => 0,
+                false => LARVA_TIMER_FULL,
+            };
+        }
+    }
+}
+
+/// Keeps every building that spreads creep from spreading it on the next step: the game counts its
+/// timer down and spreads the creep once it is 0. A building just made counts it down twice on its
+/// first step, as the order that starts its spreading runs the spreading in the same step.
+unsafe fn hold_creep_spread(bw: &BwScr) {
+    unsafe {
+        for unit in bw.active_units() {
+            if !super::super::CREEP_SPREADING.contains(&unit.id()) || !unit.is_completed() {
+                continue;
+            }
+            let building = &mut (**unit).unit_specific.building;
+            building.creep_spread_cooldown = building.creep_spread_cooldown.max(2);
         }
     }
 }
@@ -503,6 +565,7 @@ unsafe fn step_task(
     unit: Unit,
     steps: u32,
     waits: &Waits,
+    larvae: &HashMap<usize, u8>,
     built_addons: &mut Vec<(u32, usize)>,
 ) -> Option<Outcome> {
     if waits.holds(task) {
@@ -715,6 +778,12 @@ unsafe fn step_task(
                     }
                     _ => None,
                 }
+            }
+            Goal::Larvae { count } => {
+                // Each Larva spawned is progress; the timer is cut short in `hold_larva_timers`.
+                let has = larvae.get(&task.unit).copied().unwrap_or(0);
+                task.phase = has;
+                (has >= count).then_some(Outcome::Reached)
             }
         }
     }

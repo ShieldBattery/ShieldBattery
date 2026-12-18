@@ -22,10 +22,10 @@
 //! A worker inside a gas building is left out, uncounted, since the game keeps it off the map until
 //! it comes out.
 //!
-//! Creep isn't saved either. A Zerg building made again lays the creep a just-completed one lays,
-//! and a Hatchery, Lair, Hive or colony spreads it from there as the game runs, so a base made
-//! again starts with less creep than it was saved with and grows it back. Larvae are left out,
-//! uncounted: a Hatchery made again spawns its own, the first at its first step.
+//! The creep on the map is saved as the tiles it covers, and a Hatchery, Lair or Hive as the number
+//! of Larvae it has. The Larvae aren't saved as units: a Hatchery made again spawns that many of its
+//! own, where the game puts them, and then waits the full time to its next. How far each building's
+//! creep spread has got isn't kept, nor which creep was receding: creep saved while receding stays.
 
 use std::collections::HashMap;
 
@@ -39,8 +39,9 @@ use crate::bw::{self, Bw};
 use crate::bw_scr::BwScr;
 use crate::game_thread;
 use crate::sandbox_scenario::{
-    Carried, FORMAT_VERSION, PlayerKind, Point, Race, Scenario, ScenarioMap, ScenarioOrder,
-    ScenarioPlayer, ScenarioResource, ScenarioUnit, ScenarioUpgrade, UnitState, points,
+    Carried, CreepRun, FORMAT_VERSION, PlayerKind, Point, Race, Scenario, ScenarioMap,
+    ScenarioOrder, ScenarioPlayer, ScenarioResource, ScenarioUnit, ScenarioUpgrade, UnitState,
+    points,
 };
 
 /// A game captured as a scenario, its identity left blank for the caller, and how many units of
@@ -125,6 +126,7 @@ unsafe fn unit_state(
     unit: Unit,
     loaded_in: Option<Unit>,
     attached_to: Option<usize>,
+    larvae: &HashMap<usize, u8>,
     index_of_address: &impl Fn(usize) -> Option<u32>,
 ) -> UnitState {
     let id = unit.id();
@@ -147,6 +149,7 @@ unsafe fn unit_state(
             lifted: id.is_building()
                 && id.flags() & FLYING_BUILDING != 0
                 && !unit.is_landed_building(),
+            larvae: larvae.get(&(*unit as usize)).copied(),
         }
     }
 }
@@ -242,6 +245,7 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
             }
         }
 
+        let larvae = larvae_by_hatchery(bw);
         let indexes: HashMap<usize, u32> = entries
             .iter()
             .enumerate()
@@ -272,6 +276,7 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
                             entry.unit,
                             entry.loaded_in,
                             attached.get(&(*entry.unit as usize)).copied(),
+                            &larvae,
                             &index_of_address,
                         ),
                     ),
@@ -368,12 +373,62 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
                     x: bw.screen_x.resolve() as i32,
                     y: bw.screen_y.resolve() as i32,
                 },
+                creep: creep_runs(bw),
                 drill: None,
             },
             simplified,
             indexes,
             player_ids: players.iter().map(|x| x.id).collect(),
         })
+    }
+}
+
+/// How many Larvae each Hatchery, Lair and Hive has, by its address: the living Larvae whose
+/// related unit it is, which the game counts to know whether to spawn another.
+pub(super) unsafe fn larvae_by_hatchery(bw: &BwScr) -> HashMap<usize, u8> {
+    unsafe {
+        let mut counts: HashMap<usize, u8> = HashMap::new();
+        for larva in bw.active_units() {
+            if larva.id() != unit_id::LARVA || is_dying_or_erased(larva) {
+                continue;
+            }
+            let Some(hatchery) = Unit::from_ptr((**larva).related) else {
+                continue;
+            };
+            let count = counts.entry(*hatchery as usize).or_default();
+            *count = count.saturating_add(1);
+        }
+        counts
+    }
+}
+
+/// The tile flag of a tile creep covers.
+const CREEP_TILE: u32 = 0x0040_0000;
+
+/// The tiles creep covers, as runs along the map's rows.
+unsafe fn creep_runs(bw: &BwScr) -> Vec<CreepRun> {
+    unsafe {
+        let game = bw_dat::Game::from_ptr(bw.game());
+        let Some(flags) = bw.map_tile_flags_slice(game) else {
+            return Vec::new();
+        };
+        let width = usize::from(game.map_width_tiles());
+        let mut runs = Vec::new();
+        for (y, row) in flags.chunks_exact(width).enumerate() {
+            let mut x = 0;
+            while x < width {
+                if row[x] & CREEP_TILE == 0 {
+                    x += 1;
+                    continue;
+                }
+                let start = x;
+                while x < width && row[x] & CREEP_TILE != 0 {
+                    x += 1;
+                }
+                runs.push(CreepRun(y as u16, start as u16, (x - start) as u16));
+            }
+        }
+        runs
     }
 }
 

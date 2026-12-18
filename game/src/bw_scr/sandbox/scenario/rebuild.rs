@@ -1,21 +1,21 @@
 //! Rebuilding a scenario in a game started from it, at its first logic step: the players'
 //! resources, upgrades and tech first, so that the units made next have their upgrades from the
 //! start; the resources the map's mineral fields and geysers hold, taking off those mined out; the
-//! units, with their hit points, shields and energy; and once every unit exists, their orders,
-//! which can name each other. The view is moved where it was.
+//! creep; the units, with their hit points, shields and energy; and once every unit exists, their
+//! orders, which can name each other. The view is moved where it was.
 //!
 //! A unit saved in a state (see [`crate::sandbox_scenario::UnitState`]) is made plain, and brought
 //! to its state by the settle (see [`super::settle`]), which gives every unit its order once it is
 //! done. A lifted building is made landed where it flies, on the tile grid, and lifts off from
 //! there; an attached addon isn't made, its building builds it; a loaded unit is made beside its
-//! transport.
+//! transport. A Hatchery, Lair or Hive spawns its Larvae in the settle.
 //!
 //! The units are made and ordered with the synced RNG on, the way the sandbox's other powers make
 //! and order units between the logic steps.
 
 use std::collections::HashMap;
 
-use bw_dat::{Unit, UnitId};
+use bw_dat::{Unit, UnitId, unit as unit_id};
 
 use super::super::SyncedRngEnabled;
 use super::super::orders::{self, UnitOrder};
@@ -59,6 +59,10 @@ pub unsafe fn rebuild(
         };
         let rng = SyncedRngEnabled::new(&bw.enable_rng);
         let mined_out = remove_mined_out(bw, scenario);
+        let creep_laid = creation.place_creep(&scenario.creep);
+        if !creep_laid && !scenario.creep.is_empty() {
+            warn!("Sandbox scenario: the creep function is unavailable; no creep laid");
+        }
         let mut made: HashMap<u32, Unit> = HashMap::new();
         let mut not_made = Vec::new();
         // An addon attached to a building made is built by it, so the buildings are made first.
@@ -124,6 +128,11 @@ pub unsafe fn rebuild(
             {
                 want(WantedGoal::Carry { kind, x, y });
             }
+            if is_hatchery(created.id()) {
+                want(WantedGoal::Larvae {
+                    count: state.larvae.unwrap_or(0),
+                });
+            }
         }
         for (addon, building) in built_by_building {
             wanted.push(Wanted {
@@ -152,13 +161,14 @@ pub unsafe fn rebuild(
         info!(
             "Sandbox scenario: rebuilt {} \"{}\": players {slot_players:?}, {} of {} units made \
              (not made: {not_made:?}), {ordered} ordered (not ordered: {not_ordered:?}), {} \
-             resource amounts set, {mined_out} mined-out resources taken off, view at {:?}, \
-             settling {settling}",
+             resource amounts set, {mined_out} mined-out resources taken off, {} creep runs laid, \
+             view at {:?}, settling {settling}",
             scenario.id,
             scenario.name,
             made.len(),
             scenario.units.len(),
             amounts_set,
+            if creep_laid { scenario.creep.len() } else { 0 },
             (bw.screen_x.resolve(), bw.screen_y.resolve()),
         );
         (made, settling)
@@ -379,6 +389,11 @@ unsafe fn remove_mined_out(bw: &BwScr, scenario: &Scenario) -> u32 {
         }
         mined_out.len() as u32
     }
+}
+
+/// Whether a unit of `id` spawns Larvae: a Hatchery, Lair or Hive.
+pub(super) fn is_hatchery(id: UnitId) -> bool {
+    matches!(id, unit_id::HATCHERY | unit_id::LAIR | unit_id::HIVE)
 }
 
 pub(super) fn is_mineral_field(id: UnitId) -> bool {

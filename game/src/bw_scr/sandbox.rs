@@ -36,6 +36,7 @@ use super::{BwScr, Value};
 use crate::bw::unit::Unit;
 use crate::bw::{self, Bw};
 use crate::game_thread;
+use crate::sandbox_scenario::CreepRun;
 
 mod authoring;
 mod computer_ai;
@@ -1226,6 +1227,27 @@ impl UnitCreation {
             }
             Some(unit)
         }
+    }
+
+    /// Lays creep on the tiles of each run, with the game's own function for a rectangle of creep:
+    /// on each that can take creep and no building occupies. Returns `false`, laying none, when
+    /// that function wasn't found.
+    unsafe fn place_creep(&self, runs: &[CreepRun]) -> bool {
+        let Some(creep) = &self.creep else {
+            return false;
+        };
+        for run in runs {
+            unsafe {
+                (creep.place_creep_rect)(
+                    i32::from(run.x()),
+                    i32::from(run.y()),
+                    i32::from(run.length()),
+                    1,
+                    0,
+                );
+            }
+        }
+        true
     }
 }
 

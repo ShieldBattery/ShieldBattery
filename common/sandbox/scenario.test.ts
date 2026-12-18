@@ -199,6 +199,7 @@ describe('common/sandbox/scenario', () => {
       unit(file, { unitType: 7, carrying: 'gas' })
       unit(file, { unitType: 111, lifted: true })
       unit(file, { unitType: 103, owner: 0, burrowed: true })
+      unit(file, { unitType: 132, owner: 0, larvae: 3 })
       const result = readSandboxScenario(file)
       expect(result.ok ? undefined : result.reason).toBe(undefined)
       expect(result.ok && JSON.parse(JSON.stringify(result.scenario))).toEqual(file)
@@ -261,6 +262,31 @@ describe('common/sandbox/scenario', () => {
       expect(readSandboxScenario(withUnit({ unitType: 7, carrying: 'ore' })).ok).toBe(false)
       expect(readSandboxScenario(withUnit({ lifted: true })).ok).toBe(false)
       expect(readSandboxScenario(withUnit({ burrowed: 'yes' })).ok).toBe(false)
+      expect(readSandboxScenario(withUnit({ larvae: 1 })).ok).toBe(false)
+      expect(readSandboxScenario(withUnit({ unitType: 131, larvae: 4 })).ok).toBe(false)
+    })
+  })
+
+  describe('creep', () => {
+    test("a run must lie on one of the map's rows, within its columns", () => {
+      const file = copyOfSample()
+      file.creep = [[127, 120, 8]]
+      expect(readSandboxScenario(file).ok).toBe(true)
+      file.creep = [[128, 0, 1]]
+      expect(readSandboxScenario(file).ok).toBe(false)
+      file.creep = [[0, 120, 9]]
+      expect(readSandboxScenario(file).ok).toBe(false)
+      file.creep = [[0, 0, 0]]
+      expect(readSandboxScenario(file).ok).toBe(false)
+      file.creep = [[0, 0]]
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('no creep reads as none written', () => {
+      const file = copyOfSample()
+      file.creep = []
+      const result = readSandboxScenario(file)
+      expect(result.ok && 'creep' in result.scenario).toBe(false)
     })
   })
 })
