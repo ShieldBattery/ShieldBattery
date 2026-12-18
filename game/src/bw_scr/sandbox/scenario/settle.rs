@@ -12,10 +12,16 @@
 //! finished on its next step, by its construction timer being cut short, as is a unit being
 //! trained for a hangar or a silo.
 //!
+//! A unit whose state the settle gives up on is stopped and put back where it is saved standing, or
+//! for a passenger beside its transport where it was made, so that a worker that set out for far
+//! minerals or a transport on its way to its passengers doesn't stay where giving up found it. A
+//! building that didn't lift off stays landed where it was made.
+//!
 //! Once every state is reached, or the settle gives up on one, the alliances, the resources and
 //! the amounts the map's resources hold are put back as the scenario has them, every unit's hit
-//! points, shields and energy are set again, and the units are given their saved orders. A Vulture's
-//! Spider Mines are set as the unit is made: no command lays a mine without leaving it on the map.
+//! points, shields and energy are set again, and the units are given their saved orders. A
+//! Vulture's Spider Mines are set as the unit is made: no command lays a mine without leaving it on
+//! the map.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -47,6 +53,7 @@ mod command {
     pub const BURROW: u8 = 0x2c;
     pub const LIFT: u8 = 0x2f;
     pub const RIGHT_CLICK_EXTENDED: u8 = 0x60;
+    pub const STOP: u8 = 0x1a;
     /// The order a Build command builds an addon with.
     pub const PLACE_ADDON: u8 = 0x24;
     /// The fog unit id of a command that names no unit type to find under the fog.
@@ -112,6 +119,8 @@ struct Task {
     /// How many times the command for the goal was given, for goals that give it again.
     tries: u8,
     outcome: Option<Outcome>,
+    /// Where the unit is put back if its goal is given up, for a goal that moves it.
+    home: Option<(i16, i16)>,
 }
 
 struct Settle {
@@ -225,6 +234,17 @@ pub(super) unsafe fn begin(
                     .map_or(u32::MAX, |x| *x.0),
                 _ => wanted.index,
             };
+            let home = match goal {
+                // A passenger is saved standing where its transport is; it was made beside it.
+                Goal::Load { .. } => {
+                    let position = unit.position();
+                    Some((position.x, position.y))
+                }
+                Goal::Lift { x, y } | Goal::Carry { x, y, .. } => Some((x, y)),
+                Goal::Burrow | Goal::Addon { .. } | Goal::Hangar { .. } | Goal::Return { .. } => {
+                    None
+                }
+            };
             tasks.push(Task {
                 unit: *unit as usize,
                 unit_type: unit.id(),
@@ -235,6 +255,7 @@ pub(super) unsafe fn begin(
                 progressed_at: 0,
                 tries: 0,
                 outcome: None,
+                home,
             });
         }
         for (address, (transport, index)) in transports {
@@ -253,6 +274,7 @@ pub(super) unsafe fn begin(
                     progressed_at: 0,
                     tries: 0,
                     outcome: None,
+                    home: Some((position.x, position.y)),
                 });
             }
         }
@@ -322,9 +344,44 @@ pub(in crate::bw_scr::sandbox) unsafe fn run(
         if !given_up.is_empty() {
             warn!("Sandbox scenario: units not brought to their saved states: {given_up:?}");
         }
+        put_back_given_up(bw, &settle);
         finish(bw, settle);
         RUNNING.store(false, Ordering::Relaxed);
         Some(ret)
+    }
+}
+
+/// Stops each unit whose goal was given up and puts it back where it is saved standing (see the
+/// module's docs).
+unsafe fn put_back_given_up(bw: &BwScr, settle: &Settle) {
+    unsafe {
+        for task in &settle.tasks {
+            let (Some(Outcome::GivenUp(_)), Some((x, y))) = (task.outcome, task.home) else {
+                continue;
+            };
+            let Some(unit) = resolve(task.unit, task.unit_type, task.player) else {
+                continue;
+            };
+            // A building is moved only flying: a landed one stands where it was made.
+            if unit.is_landed_building() {
+                continue;
+            }
+            if let Err(e) = orders::command_unit(bw, unit, &[command::STOP, 0]) {
+                debug!("Sandbox scenario: unit {} not stopped: {e:?}", task.index);
+            }
+            let from = unit.position();
+            if (from.x, from.y) != (x, y) {
+                bw.move_unit(unit, &crate::bw::Point { x, y });
+            }
+            let to = unit.position();
+            info!(
+                "Sandbox scenario: unit {} given up as {:?}: put back from {:?} to {:?}",
+                task.index,
+                task.goal,
+                (from.x, from.y),
+                (to.x, to.y),
+            );
+        }
     }
 }
 
@@ -743,11 +800,13 @@ unsafe fn right_click(bw: &BwScr, unit: Unit, target: Unit) -> Result<(), orders
 }
 
 /// The nearest a worker can gather `kind` from: a mineral field, or a completed gas building of
-/// its owner's.
+/// its owner's. A mineral field the rebuild took off as mined out is on the map until the next
+/// step, dying, and isn't one.
 unsafe fn nearest_resource(bw: &BwScr, worker: Unit, kind: Carried) -> Option<Unit> {
     unsafe {
         let from = worker.position();
         bw.active_units()
+            .filter(|&x| !super::super::is_dying_or_erased(x))
             .filter(|x| match kind {
                 Carried::Minerals => super::rebuild::is_mineral_field(x.id()),
                 Carried::Gas => {
