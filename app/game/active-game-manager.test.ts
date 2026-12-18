@@ -7,6 +7,8 @@ import { GameStatus } from '../../common/games/game-status'
 import { NetcodeV2ServerSetup } from '../../common/games/netcode-v2'
 import { InGameReportRequest } from '../../common/ipc'
 import { MapDownloadOutcome } from '../../common/maps'
+import { SandboxScenario } from '../../common/sandbox/scenario'
+import scenarioSample from '../../common/sandbox/scenario-sample.json'
 import { makeSbUserId, SbUserId } from '../../common/users/sb-user-id'
 import { ActiveGameManager } from './active-game-manager'
 import { checkStarcraftPath } from './check-starcraft-path'
@@ -355,6 +357,40 @@ describe('ActiveGameManager game setup', () => {
     expect(commands).toContainEqual(['game-1', 'quit'])
     expect(statuses.at(-1)?.state).toBe('error')
     expect(setupsSent()).toEqual([])
+  })
+})
+
+describe('ActiveGameManager sandbox scenario launch', () => {
+  function sandboxConfigFor(gameId: string, scenario: unknown): GameLaunchConfig {
+    const config = configFor(gameId)
+    config.setup.isSandbox = true
+    config.setup.sandboxOptions = { scenario: scenario as SandboxScenario }
+    return config
+  }
+
+  it('launches with the scenario as the format checks it', () => {
+    const manager = makeManager()
+    const scenario = { ...structuredClone(scenarioSample), notInTheFormat: 1 }
+    const config = sandboxConfigFor('game-1', scenario)
+    expect(manager.setGameConfig(config)).toBe('game-1')
+    expect(manager.getStatus()?.state).toBe('launching')
+    expect(config.setup.sandboxOptions?.scenario).not.toHaveProperty('notInTheFormat')
+  })
+
+  it('fails the launch of an invalid scenario without touching the game running', () => {
+    const manager = makeManager()
+    const statuses: Array<{ id: string; state: string; extra?: unknown }> = []
+    manager.on('gameStatus', status => statuses.push(status))
+    manager.setGameConfig(configFor('game-1'))
+    const commands: string[] = []
+    manager.on('gameCommand', (gameId, command) => commands.push(`${gameId} ${command}`))
+
+    const scenario = { ...structuredClone(scenarioSample), units: [{ index: -1 }] }
+    expect(manager.setGameConfig(sandboxConfigFor('game-2', scenario))).toBeNull()
+    expect(statuses.at(-1)).toMatchObject({ id: 'game-2', state: 'error' })
+    expect(String(statuses.at(-1)?.extra)).toMatch(/units\[0\]/)
+    expect(commands).toEqual([])
+    expect(manager.getStatus()).toMatchObject({ id: 'game-1', state: 'launching' })
   })
 })
 

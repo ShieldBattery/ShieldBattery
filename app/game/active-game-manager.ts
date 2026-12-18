@@ -513,6 +513,10 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
       return this.launchWatchOnlyGame(config)
     }
 
+    if (isGameConfig(config) && !this.checkSandboxScenario(config)) {
+      return null
+    }
+
     const current = this.activeGame
     if (current && current.id !== config.setup?.gameId) {
       // A previous participating game was left hanging somehow; quit it. The server only lets a
@@ -559,6 +563,33 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     this.setStatus(this.activeGame, GameStatus.Launching)
     this.prepareMap(this.activeGame)
     return gameId
+  }
+
+  /**
+   * Checks the scenario a sandbox game is to be rebuilt from against the format, here in the main
+   * process: the renderer read it from its file earlier, and the game DLL trusts what it is given.
+   * A valid one is put back in `config` as checked, with only the fields the format has. An invalid
+   * one fails the launch before anything is started or quit: the game's status becomes an error
+   * saying why. Returns whether the launch can go on.
+   */
+  private checkSandboxScenario(config: GameLaunchConfig): boolean {
+    const options = isSandboxLaunchConfig(config) ? config.setup.sandboxOptions : undefined
+    if (options?.scenario === undefined) {
+      return true
+    }
+    const checked = readSandboxScenario(options.scenario)
+    if (checked.ok) {
+      options.scenario = checked.scenario
+      return true
+    }
+    const gameId = config.setup.gameId
+    log.error(`Not launching sandbox game ${gameId}: its scenario is invalid: ${checked.reason}`)
+    this.setStatus(
+      { id: gameId, config, launchAttempt: 1 },
+      GameStatus.Error,
+      new Error(`The scenario can't be played: ${checked.reason}`),
+    )
+    return false
   }
 
   /**
