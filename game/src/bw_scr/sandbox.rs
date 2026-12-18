@@ -539,6 +539,8 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 boxed,
             } => {
                 // Any of a unit's body in the area counts, so a click anywhere on a unit erases it.
+                // A turret (a Siege Tank's or a Goliath's) stands where its parent does and goes
+                // with it: erased on its own, it would be killed and taken off apart from it.
                 let area = MapArea {
                     left,
                     top,
@@ -547,7 +549,7 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 };
                 let (resources, inside): (Vec<Unit>, Vec<Unit>) = bw
                     .active_units()
-                    .filter(|&unit| area.touches(unit))
+                    .filter(|&unit| !unit.id().is_subunit() && area.touches(unit))
                     .partition(|&unit| boxed && is_map_resource(unit));
                 let erased = erase(bw, &inside, "erase in an area");
                 debug!(
