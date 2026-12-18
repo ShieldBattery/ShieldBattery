@@ -341,26 +341,27 @@ fn a_scenario_save_counts_what_it_simplified() {
             name: "Mutas".into(),
             simplified: vec![
                 (SimplifiedState::Constructing, 2),
-                (SimplifiedState::Morphing, 1),
+                (SimplifiedState::Hallucination, 1),
             ],
             drill_left_out: false,
         }),
     };
     assert_eq!(
         scenario_saved_text(&save),
-        "Saved “Mutas”\n3 units were saved without their state: 2 under construction, 1 morphing."
+        "Saved “Mutas”\n3 units were saved without their state: 2 under construction, 1 \
+         hallucination."
     );
     let one = ScenarioSaveView {
         seq: 3,
         result: Ok(ScenarioSaved {
             name: "Mutas".into(),
-            simplified: vec![(SimplifiedState::Egg, 1)],
+            simplified: vec![(SimplifiedState::Constructing, 1)],
             drill_left_out: false,
         }),
     };
     assert_eq!(
         scenario_saved_text(&one),
-        "Saved “Mutas”\n1 unit was saved without its state: 1 egg."
+        "Saved “Mutas”\n1 unit was saved without its state: 1 under construction."
     );
     let failed = ScenarioSaveView {
         seq: 4,

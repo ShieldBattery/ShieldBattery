@@ -9,16 +9,18 @@
 //! unit. A Carrier's Interceptors and a Reaver's Scarabs are saved as the count it holds, not as
 //! units.
 //!
-//! What a unit is in the middle of that no state names is saved the plainest way it can be, and
-//! counted, for the player to be told:
+//! What is unfinished is saved with the frames it has left, which is all the game keeps of how far
+//! along it is: an egg, a cocoon or a Lurker egg with what hatches from it, a Zerg building
+//! morphing to its next tier with that tier, a Zerg building under construction, a Terran one with
+//! the SCV building it, an addon being built, a building's training queue, and the tech or upgrade
+//! it researches. A Nuclear Missile being built is its silo's training. The Interceptors or Scarabs
+//! a Carrier or a Reaver is training are not kept, only those it holds.
 //!
-//! - An egg, a cocoon or a Lurker egg is the unit hatching from it.
-//! - A building under construction is left out; a Zerg one, which a Drone became, is that Drone.
-//! - A Zerg building morphing to its next tier is the building it morphs from.
-//! - A hallucination is left out.
+//! What is left out is counted, for the player to be told: a Protoss building warping in, a Terran
+//! building no SCV is building, and a hallucination.
 //!
 //! What no unit holds at all is lost without being counted: shots in flight, cooldowns, timers of
-//! spells, training and research queues, and orders queued beyond the one a unit is saved with.
+//! spells, and orders queued beyond the one a unit is saved with.
 //! A worker inside a gas building is left out, uncounted, since the game keeps it off the map until
 //! it comes out.
 //!
@@ -39,9 +41,9 @@ use crate::bw::{self, Bw};
 use crate::bw_scr::BwScr;
 use crate::game_thread;
 use crate::sandbox_scenario::{
-    Carried, CreepRun, FORMAT_VERSION, PlayerKind, Point, Race, Scenario, ScenarioMap,
-    ScenarioOrder, ScenarioPlayer, ScenarioResource, ScenarioUnit, ScenarioUpgrade, UnitState,
-    points,
+    Carried, CreepRun, FORMAT_VERSION, PlayerKind, Point, Race, Research, ResearchKind, Scenario,
+    ScenarioMap, ScenarioOrder, ScenarioPlayer, ScenarioResource, ScenarioUnit, ScenarioUpgrade,
+    Training, UnitState, points,
 };
 
 /// A game captured as a scenario, its identity left blank for the caller, and how many units of
@@ -72,8 +74,9 @@ enum Saved {
     Left(Option<SimplifiedState>),
 }
 
-/// How `unit`, standing on the map, is saved (see the module's docs).
-fn saved_as(unit: Unit) -> Saved {
+/// How `unit`, standing on the map, is saved (see the module's docs). `built` is whether it is a
+/// Terran building someone builds: an SCV constructing it, or the building whose addon it is.
+fn saved_as(unit: Unit, built: bool) -> Saved {
     let id = unit.id();
     if id.is_subunit() || is_dying_or_erased(unit) || id == unit_id::LARVA {
         return Saved::Left(None);
@@ -84,29 +87,22 @@ fn saved_as(unit: Unit) -> Saved {
     if unit.is_hallucination() {
         return Saved::Left(Some(SimplifiedState::Hallucination));
     }
-    if id == unit_id::EGG || id == unit_id::COCOON || id == unit_id::LURKER_EGG {
-        return match unit.first_queued_unit() {
-            Some(hatching) => Saved::As {
-                unit_type: hatching,
-                simplified: Some(SimplifiedState::Egg),
-            },
-            None => Saved::Left(Some(SimplifiedState::Egg)),
-        };
+    if is_egg(id) && unit.first_queued_unit().is_none() {
+        return Saved::Left(None);
     }
-    if !unit.is_completed() {
-        if unit.is_morphing_building() {
-            return Saved::As {
-                unit_type: id,
-                simplified: Some(SimplifiedState::Morphing),
-            };
-        }
+    if !unit.is_completed() && !is_egg(id) && !unit.is_morphing_building() {
         if id.is_building() {
-            return match id.primary_race() {
-                Some(bw_dat::Race::Zerg) => Saved::As {
-                    unit_type: unit_id::DRONE,
-                    simplified: Some(SimplifiedState::Constructing),
+            let kept = match id.primary_race() {
+                Some(bw_dat::Race::Zerg) => true,
+                Some(bw_dat::Race::Terran) => built,
+                _ => false,
+            };
+            return match kept {
+                true => Saved::As {
+                    unit_type: id,
+                    simplified: None,
                 },
-                _ => Saved::Left(Some(SimplifiedState::Constructing)),
+                false => Saved::Left(Some(SimplifiedState::Constructing)),
             };
         }
         return Saved::As {
@@ -120,6 +116,70 @@ fn saved_as(unit: Unit) -> Saved {
     }
 }
 
+fn is_egg(id: UnitId) -> bool {
+    id == unit_id::EGG || id == unit_id::COCOON || id == unit_id::LURKER_EGG
+}
+
+/// What `unit` is building, training or researching that isn't finished (see [`UnitState`]):
+/// `(frames_left, into, training, research)`.
+unsafe fn unfinished(unit: Unit) -> (Option<u16>, Option<u16>, Option<Training>, Option<Research>) {
+    unsafe {
+        let id = unit.id();
+        let raw = *unit;
+        if !unit.is_completed() {
+            let into = (is_egg(id) || unit.is_morphing_building())
+                .then(|| unit.first_queued_unit())
+                .flatten()
+                .map(|x| x.0);
+            return (Some((*raw).remaining_build_time.max(1)), into, None, None);
+        }
+        if !id.is_building() {
+            return (None, None, None, None);
+        }
+        let training = match id == unit_id::NUCLEAR_SILO {
+            true => Unit::from_ptr((*raw).unit_specific2.nuke_silo.nuke)
+                .filter(|_| !unit.has_nuke())
+                .map(|missile| Training {
+                    queue: vec![unit_id::NUCLEAR_MISSILE.0],
+                    frames_left: (**missile).remaining_build_time.max(1),
+                }),
+            false => {
+                let queue: Vec<u16> = (0..5)
+                    .map_while(|i| unit.nth_queued_unit(i))
+                    .map(|x| x.0)
+                    .collect();
+                queue.first().copied().map(|first| {
+                    let frames_left = match unit.currently_building() {
+                        Some(child) if child.id().0 == first && !child.is_completed() => {
+                            (**child).remaining_build_time
+                        }
+                        _ => UnitId(first).build_time().min(u32::from(u16::MAX)) as u16,
+                    };
+                    Training {
+                        queue,
+                        frames_left: frames_left.max(1),
+                    }
+                })
+            }
+        };
+        let frames_left = (*raw).unit_specific.building.research_time_remaining.max(1);
+        let research = match (unit.tech_in_progress(), unit.upgrade_in_progress()) {
+            (Some(tech), _) => Some(Research {
+                kind: ResearchKind::Tech,
+                id: tech.0 as u8,
+                frames_left,
+            }),
+            (None, Some(upgrade)) => Some(Research {
+                kind: ResearchKind::Upgrade,
+                id: upgrade.0 as u8,
+                frames_left,
+            }),
+            (None, None) => None,
+        };
+        (None, None, training, research)
+    }
+}
+
 /// The state `unit`, saved as itself, is in (see [`UnitState`]), the units it names given by
 /// `index_of_address`.
 unsafe fn unit_state(
@@ -127,10 +187,12 @@ unsafe fn unit_state(
     loaded_in: Option<Unit>,
     attached_to: Option<usize>,
     larvae: &HashMap<usize, u8>,
+    builder: Option<usize>,
     index_of_address: &impl Fn(usize) -> Option<u32>,
 ) -> UnitState {
     let id = unit.id();
     unsafe {
+        let (frames_left, into, training, research) = unfinished(unit);
         UnitState {
             burrowed: unit.is_burrowed() && id != unit_id::SPIDER_MINE,
             loaded_in: loaded_in.and_then(|x| index_of_address(*x as usize)),
@@ -150,6 +212,11 @@ unsafe fn unit_state(
                 && id.flags() & FLYING_BUILDING != 0
                 && !unit.is_landed_building(),
             larvae: larvae.get(&(*unit as usize)).copied(),
+            frames_left,
+            into,
+            builder: builder.and_then(index_of_address),
+            training,
+            research,
         }
     }
 }
@@ -193,6 +260,19 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
             }
         };
         let unit_array = bw.unit_array();
+        // Who builds each Terran building under construction, by the building's address: the SCV
+        // constructing it, or for an addon the building building it.
+        let mut builders: HashMap<usize, usize> = HashMap::new();
+        for unit in bw.active_units() {
+            let building = match () {
+                _ if unit.is_constructing_building() => unit.target(),
+                _ if unit.is_building_addon() => unit.currently_building(),
+                _ => None,
+            };
+            if let Some(building) = building.filter(|x| !x.is_completed()) {
+                builders.insert(*building as usize, *unit as usize);
+            }
+        }
         let mut entries: Vec<Entry> = Vec::new();
         let mut resources = Vec::new();
         for unit in bw.active_units() {
@@ -209,7 +289,7 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
                 continue;
             };
             let position = unit.position();
-            match saved_as(unit) {
+            match saved_as(unit, builders.contains_key(&(*unit as usize))) {
                 Saved::Left(state) => count(state),
                 Saved::As {
                     unit_type,
@@ -257,7 +337,12 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
         let attached: HashMap<usize, usize> = entries
             .iter()
             .filter_map(|entry| {
-                let addon = entry.unit.addon()?;
+                let addon = entry.unit.addon().or_else(|| {
+                    entry
+                        .unit
+                        .is_building_addon()
+                        .then(|| entry.unit.currently_building())?
+                })?;
                 Some((*addon as usize, *entry.unit as usize))
             })
             .collect();
@@ -277,6 +362,11 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
                             entry.loaded_in,
                             attached.get(&(*entry.unit as usize)).copied(),
                             &larvae,
+                            builders
+                                .get(&(*entry.unit as usize))
+                                .copied()
+                                .filter(|_| !attached.contains_key(&(*entry.unit as usize)))
+                                .filter(|_| entry.unit.id().is_building()),
                             &index_of_address,
                         ),
                     ),

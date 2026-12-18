@@ -242,12 +242,8 @@ pub enum ScenarioUnavailable {
 /// What a unit saved in a scenario had that the scenario couldn't keep (see the host's capture).
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum SimplifiedState {
-    /// An egg or a cocoon, saved as what hatches from it.
-    Egg,
-    /// A building under construction, left out or saved as the Drone it was.
+    /// A Protoss building warping in, or a Terran building no SCV is building, left out.
     Constructing,
-    /// A building morphing to its next tier, saved as it was before.
-    Morphing,
     /// A hallucination, left out.
     Hallucination,
 }
@@ -256,20 +252,9 @@ impl SimplifiedState {
     /// How `count` units of this kind are named in the notice of a save.
     fn count_text(self, count: u32) -> String {
         match self {
-            SimplifiedState::Egg => tr_plural!(
-                "sandbox.simplifiedEgg",
-                count,
-                one = "{{count}} egg",
-                other = "{{count}} eggs",
-            ),
             SimplifiedState::Constructing => tr!(
                 "sandbox.simplifiedConstructing",
                 "{{count}} under construction",
-                count = count
-            ),
-            SimplifiedState::Morphing => tr!(
-                "sandbox.simplifiedMorphing",
-                "{{count}} morphing",
                 count = count
             ),
             SimplifiedState::Hallucination => tr_plural!(

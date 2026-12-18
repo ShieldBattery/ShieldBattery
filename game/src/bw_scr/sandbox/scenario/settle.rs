@@ -5,12 +5,18 @@
 //! a unit burrows, a passenger is right-clicked onto its transport, a building lifts off and flies
 //! where it was, a building builds its addon, a Carrier or a Reaver trains what its hangar held, a
 //! Nuclear Silo trains its missile, a worker gathers until it carries what it carried and walks
-//! back, a Hatchery spawns its Larvae. That takes game time, so the game runs logic steps for it, all within the call of the game
+//! back, a Hatchery spawns its Larvae. What was unfinished is started the same way: a Larva, a
+//! Hydralisk or a Mutalisk morphs into its egg, a building morphs to its next tier, a Drone made
+//! where a Zerg building stands builds it, an SCV builds the building it was building, a building
+//! builds its addon, trains its queue or starts its research; then the game's own timer of each
+//! is set to the frames it had left, which is all the game keeps of how far along it is, and set
+//! again after each of the settle's later steps, so that none counts it down. That takes game
+//! time, so the game runs logic steps for it, all within the call of the game
 //! loop that ran the first one, before anything is drawn: the settle. While it runs every player is
 //! allied with every other, so no unit fights, every player has the resources the training costs,
-//! and no unit but the ones reaching a state has an order. A building under construction is
-//! finished on its next step, by its construction timer being cut short, as is a unit being
-//! trained for a hangar or a silo. A Hatchery, Lair or Hive with fewer Larvae than it was saved
+//! and no unit but the ones reaching a state has an order. An addon whose building builds it only
+//! to be attached is finished on its next step, by its construction timer being cut short, as is a
+//! unit being trained for a hangar or a silo. A Hatchery, Lair or Hive with fewer Larvae than it was saved
 //! with has the timer to its next one cut short, which the game counts down at each of its checks
 //! for a Larva, so that it spawns one at its next check; one with as many has the timer held full
 //! for the rest of the settle, and is left with it full, as if it had just spawned one. No
@@ -20,14 +26,16 @@
 //! A command is given only once the game is known to take it, so that no refusal of the game's
 //! reaches the player as its message and sound: an addon is built once its place passes the tests
 //! the game's placement makes of it (explored, buildable, free of creep and of other buildings and
-//! units), every player has supply to spare for a Nuclear Missile while settling, and the game's
-//! own cheat that lifts tech requirements (Modify the Phase Variance) is on for the settle, so that
-//! a Comsat Station or a Nuclear Silo whose Academy or Covert Ops is gone is still built.
+//! units), a building is built once its place is explored and free of units, every player has
+//! supply to spare for what is trained or morphed while settling, and the game's own cheat that
+//! lifts tech requirements (Modify the Phase Variance) is on for the settle, so that a Comsat
+//! Station or a Nuclear Silo whose Academy or Covert Ops is gone is still built.
 //!
 //! A unit whose state the settle gives up on is stopped and put back where it is saved standing, or
 //! for a passenger beside its transport where it was made, so that a worker that set out for far
 //! minerals or a transport on its way to its passengers doesn't stay where giving up found it. A
-//! building that didn't lift off stays landed where it was made.
+//! building that didn't lift off stays landed where it was made. An SCV that builds walks around
+//! its building as it does, and is put back where it was saved, building still.
 //!
 //! Once every state is reached, or the settle gives up on one, the alliances, the resources, the
 //! supply and the amounts the map's resources hold are put back as the scenario has them, every
@@ -66,6 +74,13 @@ mod command {
     pub const LIFT: u8 = 0x2f;
     pub const RIGHT_CLICK_EXTENDED: u8 = 0x60;
     pub const STOP: u8 = 0x1a;
+    pub const UNIT_MORPH: u8 = 0x23;
+    pub const RESEARCH: u8 = 0x30;
+    pub const UPGRADE: u8 = 0x32;
+    pub const BUILDING_MORPH: u8 = 0x35;
+    /// The orders a Build command builds a building with: a Drone's and an SCV's.
+    pub const DRONE_BUILD: u8 = 0x19;
+    pub const SCV_BUILD: u8 = 0x1e;
     /// The order a Build command builds an addon with.
     pub const PLACE_ADDON: u8 = 0x24;
     /// The fog unit id of a command that names no unit type to find under the fog.
@@ -90,12 +105,13 @@ enum Goal {
         x: i16,
         y: i16,
     },
-    /// A building with its addon of `addon` attached, for the scenario's unit `index`, holding a
-    /// Nuclear Missile if `nuke`.
+    /// A building with its addon of `addon` attached, for the scenario's unit `index`, the addon
+    /// built to the frames left `frames_left` has if any, else completed and with its `nuke`.
     Addon {
         addon: UnitId,
         index: u32,
-        nuke: bool,
+        frames_left: Option<u16>,
+        nuke: Nuke,
     },
     /// Holding `count` Interceptors or Scarabs.
     Hangar {
@@ -111,6 +127,42 @@ enum Goal {
     Larvae {
         count: u8,
     },
+    /// Morphing into `into`, `frames_left` frames from done: a Larva, Hydralisk or Mutalisk in its
+    /// egg, or a building to its next tier.
+    Morph {
+        into: UnitId,
+        frames_left: u16,
+    },
+    /// A Drone or an SCV building a building of `unit_type` standing at `(x, y)`, `frames_left`
+    /// frames from done, for the scenario's unit `index`.
+    Construct {
+        unit_type: UnitId,
+        x: i16,
+        y: i16,
+        frames_left: u16,
+        index: u32,
+    },
+    /// A building training `queue`, its first `frames_left` frames from done.
+    Train {
+        queue: [UnitId; 5],
+        count: u8,
+        frames_left: u16,
+    },
+    /// A building researching a tech or an upgrade, `frames_left` frames from done.
+    Research {
+        upgrade: bool,
+        id: u8,
+        frames_left: u16,
+    },
+}
+
+/// What a Nuclear Silo built in the settle holds.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub(super) enum Nuke {
+    None,
+    Ready,
+    /// A Nuclear Missile being built, this many frames from done.
+    Building(u16),
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -148,9 +200,11 @@ struct Settle {
     made: HashMap<u32, usize>,
     steps: u32,
     alliances: Vec<u8>,
-    /// Each player's Terran supply provided and most, by game player id, before the settle raised
-    /// them.
-    supply: Vec<(u8, u32, u32)>,
+    /// The timers tasks set, to be set again after each step.
+    timers: Vec<(usize, Timer)>,
+    /// Each player's supply provided and most of each race, by game player id, before the settle
+    /// raised them.
+    supply: Vec<(u8, bw_dat::Race, u32, u32)>,
     /// Whether the settle turned the cheat that lifts tech requirements on, to turn it off again.
     lifted_requirements: bool,
 }
@@ -186,12 +240,49 @@ pub(super) struct Wanted {
 #[derive(Copy, Clone, Debug)]
 pub(super) enum WantedGoal {
     Burrow,
-    Load { transport: Unit },
-    Lift { x: i16, y: i16 },
-    Addon { addon: UnitId, nuke: bool },
-    Hangar { count: u8 },
-    Carry { kind: Carried, x: i16, y: i16 },
-    Larvae { count: u8 },
+    Load {
+        transport: Unit,
+    },
+    Lift {
+        x: i16,
+        y: i16,
+    },
+    Addon {
+        addon: UnitId,
+        frames_left: Option<u16>,
+        nuke: Nuke,
+    },
+    Hangar {
+        count: u8,
+    },
+    Carry {
+        kind: Carried,
+        x: i16,
+        y: i16,
+    },
+    Larvae {
+        count: u8,
+    },
+    Morph {
+        into: UnitId,
+        frames_left: u16,
+    },
+    Construct {
+        unit_type: UnitId,
+        x: i16,
+        y: i16,
+        frames_left: u16,
+    },
+    Train {
+        queue: [UnitId; 5],
+        count: u8,
+        frames_left: u16,
+    },
+    Research {
+        upgrade: bool,
+        id: u8,
+        frames_left: u16,
+    },
 }
 
 /// Starts bringing the units `wanted` names to their states, issuing the first command of each.
@@ -223,15 +314,19 @@ pub(super) unsafe fn begin(
         for &player in players.iter().flatten() {
             game.set_minerals(player, game.minerals(player).max(RESOURCES_WHILE_SETTLING));
             game.set_gas(player, game.gas(player).max(RESOURCES_WHILE_SETTLING));
-            // A Nuclear Missile is the one thing the settle trains that takes supply.
-            let terran = bw_dat::Race::Terran;
-            let (provided, max) = (
-                game.supply_provided(player, terran),
-                game.supply_max(player, terran),
-            );
-            supply.push((player, provided, max));
-            game.set_supply_provided(player, terran, provided.max(SUPPLY_WHILE_SETTLING));
-            game.set_supply_max(player, terran, max.max(SUPPLY_WHILE_SETTLING));
+            for race in [
+                bw_dat::Race::Zerg,
+                bw_dat::Race::Terran,
+                bw_dat::Race::Protoss,
+            ] {
+                let (provided, max) = (
+                    game.supply_provided(player, race),
+                    game.supply_max(player, race),
+                );
+                supply.push((player, race, provided, max));
+                game.set_supply_provided(player, race, provided.max(SUPPLY_WHILE_SETTLING));
+                game.set_supply_max(player, race, max.max(SUPPLY_WHILE_SETTLING));
+            }
         }
         let lifted_requirements = match bw.sandbox.cheat_flags {
             Some(flags) if flags.resolve() & NO_TECH_REQUIREMENTS == 0 => {
@@ -257,18 +352,54 @@ pub(super) unsafe fn begin(
                     }
                 }
                 WantedGoal::Lift { x, y } => Goal::Lift { x, y },
-                WantedGoal::Addon { addon, nuke } => Goal::Addon {
+                WantedGoal::Addon {
+                    addon,
+                    frames_left,
+                    nuke,
+                } => Goal::Addon {
                     addon,
                     index: wanted.index,
+                    frames_left,
                     nuke,
                 },
                 WantedGoal::Hangar { count } => Goal::Hangar { count },
                 WantedGoal::Carry { kind, x, y } => Goal::Carry { kind, x, y },
                 WantedGoal::Larvae { count } => Goal::Larvae { count },
+                WantedGoal::Morph { into, frames_left } => Goal::Morph { into, frames_left },
+                WantedGoal::Construct {
+                    unit_type,
+                    x,
+                    y,
+                    frames_left,
+                } => Goal::Construct {
+                    unit_type,
+                    x,
+                    y,
+                    frames_left,
+                    index: wanted.index,
+                },
+                WantedGoal::Train {
+                    queue,
+                    count,
+                    frames_left,
+                } => Goal::Train {
+                    queue,
+                    count,
+                    frames_left,
+                },
+                WantedGoal::Research {
+                    upgrade,
+                    id,
+                    frames_left,
+                } => Goal::Research {
+                    upgrade,
+                    id,
+                    frames_left,
+                },
             };
             let index = match goal {
-                // The addon's index is in the goal; the unit acting is its building.
-                Goal::Addon { .. } => made
+                // The index of what is built is in the goal; the unit acting is its builder.
+                Goal::Addon { .. } | Goal::Construct { .. } => made
                     .iter()
                     .find(|x| *x.1 == unit)
                     .map_or(u32::MAX, |x| *x.0),
@@ -285,7 +416,15 @@ pub(super) unsafe fn begin(
                 | Goal::Addon { .. }
                 | Goal::Hangar { .. }
                 | Goal::Return { .. }
-                | Goal::Larvae { .. } => None,
+                | Goal::Larvae { .. }
+                | Goal::Morph { .. }
+                | Goal::Train { .. }
+                | Goal::Research { .. } => None,
+                // An SCV is saved standing where it was building; a Drone becomes the building.
+                Goal::Construct { .. } => {
+                    let position = unit.position();
+                    Some((position.x, position.y))
+                }
             };
             tasks.push(Task {
                 unit: *unit as usize,
@@ -327,6 +466,7 @@ pub(super) unsafe fn begin(
             made: made.iter().map(|(&i, &x)| (i, *x as usize)).collect(),
             steps: 0,
             alliances,
+            timers: Vec::new(),
             supply,
             lifted_requirements,
         };
@@ -347,8 +487,8 @@ pub(super) unsafe fn begin(
 
 /// What the players are given to train with while settling, unless they have more.
 const RESOURCES_WHILE_SETTLING: u32 = 100_000;
-/// The supply, in the game's halves, the players have provided and may have while settling,
-/// unless they have more: room for a Nuclear Missile on top of 200.
+/// The supply, in the game's halves, the players have provided and may have of each race while
+/// settling, unless they have more: room for what is trained, morphed or built on top of 200.
 const SUPPLY_WHILE_SETTLING: u32 = 2 * 216;
 
 /// Runs the settle's logic steps with `step`, which runs one, until every state is reached or
@@ -392,24 +532,36 @@ pub(in crate::bw_scr::sandbox) unsafe fn run(
         if !given_up.is_empty() {
             warn!("Sandbox scenario: units not brought to their saved states: {given_up:?}");
         }
-        put_back_given_up(bw, &settle);
+        put_back(bw, &settle);
         finish(bw, settle);
         RUNNING.store(false, Ordering::Relaxed);
         ret
     }
 }
 
-/// Stops each unit whose goal was given up and puts it back where it is saved standing (see the
-/// module's docs).
-unsafe fn put_back_given_up(bw: &BwScr, settle: &Settle) {
+/// Stops each unit whose goal was given up and puts it back where it is saved standing, and puts
+/// an SCV that builds back where it is saved building (see the module's docs).
+unsafe fn put_back(bw: &BwScr, settle: &Settle) {
     unsafe {
         for task in &settle.tasks {
-            let (Some(Outcome::GivenUp(_)), Some((x, y))) = (task.outcome, task.home) else {
+            let Some((x, y)) = task.home else {
                 continue;
             };
             let Some(unit) = resolve(task.unit, task.unit_type, task.player) else {
                 continue;
             };
+            // An SCV that went on building as it walked around the building is put back where it
+            // was, building still.
+            if task.outcome == Some(Outcome::Reached)
+                && matches!(task.goal, Goal::Construct { .. })
+                && unit.id().is_worker()
+            {
+                bw.move_unit(unit, &crate::bw::Point { x, y });
+                continue;
+            }
+            if !matches!(task.outcome, Some(Outcome::GivenUp(_))) {
+                continue;
+            }
             // A building is moved only flying: a landed one stands where it was made.
             if unit.is_landed_building() {
                 continue;
@@ -440,6 +592,30 @@ unsafe fn resolve(address: usize, unit_type: UnitId, player: u8) -> Option<Unit>
         .then_some(unit)
 }
 
+/// The unit of `task` if it is still the unit the task was made for, alive, taking the type it
+/// becomes as it morphs or a Drone becomes its building as the same unit.
+unsafe fn resolve_task(task: &mut Task) -> Option<Unit> {
+    unsafe {
+        if let Some(unit) = resolve(task.unit, task.unit_type, task.player) {
+            return Some(unit);
+        }
+        let becomes = match task.goal {
+            Goal::Morph { .. } => [unit_id::EGG, unit_id::COCOON, unit_id::LURKER_EGG]
+                .contains(&Unit::from_ptr(task.unit as *mut crate::bw::Unit)?.id()),
+            Goal::Construct { unit_type, .. } => {
+                Unit::from_ptr(task.unit as *mut crate::bw::Unit)?.id() == unit_type
+            }
+            _ => false,
+        };
+        let unit = Unit::from_ptr(task.unit as *mut crate::bw::Unit)?;
+        if !becomes || unit.player() != task.player || unit.order() == order::DIE {
+            return None;
+        }
+        task.unit_type = unit.id();
+        Some(unit)
+    }
+}
+
 /// Moves every task on by what the last step did, giving the next command where one is due.
 unsafe fn advance(bw: &BwScr, settle: &mut Settle) {
     unsafe {
@@ -457,6 +633,8 @@ unsafe fn advance(bw: &BwScr, settle: &mut Settle) {
                 _ => None,
             }),
             hangars: pending(|x| matches!(x.goal, Goal::Hangar { .. }).then_some(x.unit)),
+            larvae: pending(|x| matches!(x.goal, Goal::Larvae { .. }).then_some(x.unit)),
+            addons: pending(|x| matches!(x.goal, Goal::Addon { .. }).then_some(x.unit)),
             lifting: settle
                 .tasks
                 .iter()
@@ -472,15 +650,16 @@ unsafe fn advance(bw: &BwScr, settle: &mut Settle) {
             false => HashMap::new(),
         };
         hold_larva_timers(settle, &larvae);
+        set_timers_again(settle);
         hold_creep_spread(bw);
-        let mut built_addons = Vec::new();
+        let mut done = Done::default();
         for task in settle.tasks.iter_mut().filter(|x| x.outcome.is_none()) {
-            let Some(unit) = resolve(task.unit, task.unit_type, task.player) else {
+            let Some(unit) = resolve_task(task) else {
                 task.outcome = Some(Outcome::GivenUp("the unit is gone"));
                 continue;
             };
             let before = task.phase;
-            let outcome = step_task(bw, task, unit, steps, &waits, &larvae, &mut built_addons);
+            let outcome = step_task(bw, task, unit, steps, &waits, &larvae, &mut done);
             if task.phase != before || waits.holds(task) {
                 task.progressed_at = steps;
             }
@@ -489,7 +668,8 @@ unsafe fn advance(bw: &BwScr, settle: &mut Settle) {
                     .then_some(Outcome::GivenUp("it made no progress"))
             });
         }
-        for (index, addon) in built_addons {
+        settle.timers.extend(done.timers);
+        for (index, addon) in done.built {
             settle.made.insert(index, addon);
         }
     }
@@ -524,7 +704,10 @@ unsafe fn hold_larva_timers(settle: &Settle, larvae: &HashMap<usize, u8>) {
 unsafe fn hold_creep_spread(bw: &BwScr) {
     unsafe {
         for unit in bw.active_units() {
-            if !super::super::CREEP_SPREADING.contains(&unit.id()) || !unit.is_completed() {
+            // A Hatchery morphing to a Lair spreads creep as it morphs.
+            if !super::super::CREEP_SPREADING.contains(&unit.id())
+                || !unit.is_completed_or_morphing_to_higher_tier()
+            {
                 continue;
             }
             let building = &mut (**unit).unit_specific.building;
@@ -541,18 +724,26 @@ struct Waits {
     hangars: Vec<usize>,
     /// Whether a building that flies is still to lift off from where it was made.
     lifting: bool,
+    /// The Hatcheries, Lairs and Hives still short of their Larvae.
+    larvae: Vec<usize>,
+    /// The buildings whose addons aren't built yet.
+    addons: Vec<usize>,
 }
 
 impl Waits {
     /// Whether `task` waits on another before its next command: a transport goes back to where it
     /// was once every passenger is in, a Reaver fills its hangar before it loads, as it can't
-    /// train inside a Shuttle, and an addon is built once every building that flies has lifted
-    /// off, as each is made landed where it flies and may stand where the addon goes.
+    /// train inside a Shuttle, an addon is built once every building that flies has lifted off, as
+    /// each is made landed where it flies and may stand where the addon goes, a Hatchery morphs
+    /// once it has its Larvae, as it spawns none while morphing, and a building trains once its
+    /// addon is built, as it builds none while training.
     fn holds(&self, task: &Task) -> bool {
         match task.goal {
             Goal::Return { .. } => self.loads.contains(&task.unit),
             Goal::Load { .. } => task.phase == 0 && self.hangars.contains(&task.unit),
             Goal::Addon { .. } => task.phase == 0 && self.lifting,
+            Goal::Morph { .. } => task.phase == 0 && self.larvae.contains(&task.unit),
+            Goal::Train { .. } => task.phase == 0 && self.addons.contains(&task.unit),
             _ => false,
         }
     }
@@ -566,7 +757,7 @@ unsafe fn step_task(
     steps: u32,
     waits: &Waits,
     larvae: &HashMap<usize, u8>,
-    built_addons: &mut Vec<(u32, usize)>,
+    done: &mut Done,
 ) -> Option<Outcome> {
     if waits.holds(task) {
         return None;
@@ -644,7 +835,12 @@ unsafe fn step_task(
                 }
                 _ => None,
             },
-            Goal::Addon { addon, index, nuke } => match task.phase {
+            Goal::Addon {
+                addon,
+                index,
+                frames_left,
+                nuke,
+            } => match task.phase {
                 // A unit standing where the addon goes, or on the building, may yet move off; the
                 // command isn't given while one does, as the game would refuse it and tell the
                 // player so.
@@ -697,13 +893,18 @@ unsafe fn step_task(
                         }
                         return None;
                     };
+                    if let Some(frames_left) = frames_left {
+                        done.set_build_time(built, frames_left);
+                        done.built.push((index, *built as usize));
+                        return Some(Outcome::Reached);
+                    }
                     if built.is_completed() && unit.addon() == Some(built) {
                         debug!(
                             "Sandbox scenario: settling unit {}: addon built at step {steps} \
                              after {} tries",
                             task.index, task.tries,
                         );
-                        built_addons.push((index, *built as usize));
+                        done.built.push((index, *built as usize));
                         task.phase = 2;
                         return None;
                     }
@@ -713,7 +914,7 @@ unsafe fn step_task(
                     cut_short(built);
                     None
                 }
-                2 if !nuke => Some(Outcome::Reached),
+                2 if nuke == Nuke::None => Some(Outcome::Reached),
                 2 => {
                     let silo = unit.addon()?;
                     task.phase = 3;
@@ -727,7 +928,12 @@ unsafe fn step_task(
                         return Some(Outcome::Reached);
                     }
                     cut_short(silo);
-                    if let Some(missile) = Unit::from_ptr((**silo).unit_specific2.nuke_silo.nuke) {
+                    let missile = Unit::from_ptr((**silo).unit_specific2.nuke_silo.nuke);
+                    if let (Some(missile), Nuke::Building(frames_left)) = (missile, nuke) {
+                        done.set_build_time(missile, frames_left);
+                        return Some(Outcome::Reached);
+                    }
+                    if let Some(missile) = missile {
                         cut_short(missile);
                     }
                     None
@@ -785,7 +991,242 @@ unsafe fn step_task(
                 task.phase = has;
                 (has >= count).then_some(Outcome::Reached)
             }
+            Goal::Morph { into, frames_left } => match task.phase {
+                0 => {
+                    task.phase = 1;
+                    let building = unit.id().is_building();
+                    let mut morph = vec![match building {
+                        true => command::BUILDING_MORPH,
+                        false => command::UNIT_MORPH,
+                    }];
+                    morph.extend_from_slice(&into.0.to_le_bytes());
+                    refused(orders::command_unit(bw, unit, &morph))
+                }
+                // The game spends, and sets the time a morph takes, as the morph order first runs.
+                _ if !unit.is_completed() && unit.first_queued_unit() == Some(into) => {
+                    done.set_build_time(unit, frames_left);
+                    Some(Outcome::Reached)
+                }
+                _ => None,
+            },
+            Goal::Construct {
+                unit_type,
+                x,
+                y,
+                frames_left,
+                index,
+            } => match task.phase {
+                0 if !place_ready(bw, unit, unit_type, (x, y), steps) => None,
+                0 => {
+                    task.phase = 1;
+                    let place = building_place(unit_type, (x, y));
+                    let mut build = vec![
+                        command::BUILD,
+                        match unit.id() == unit_id::DRONE {
+                            true => command::DRONE_BUILD,
+                            false => command::SCV_BUILD,
+                        },
+                    ];
+                    build.extend_from_slice(&(place.left as u16).to_le_bytes());
+                    build.extend_from_slice(&(place.top as u16).to_le_bytes());
+                    build.extend_from_slice(&unit_type.0.to_le_bytes());
+                    refused(orders::command_unit(bw, unit, &build))
+                }
+                // A Drone becomes the building; an SCV builds it beside it.
+                _ if unit.id() == unit_type => {
+                    done.set_build_time(unit, frames_left);
+                    Some(Outcome::Reached)
+                }
+                _ => {
+                    let building = unit
+                        .target()
+                        .filter(|_| unit.is_constructing_building())
+                        .filter(|x| x.id() == unit_type && !x.is_completed())?;
+                    done.set_build_time(building, frames_left);
+                    done.built.push((index, *building as usize));
+                    Some(Outcome::Reached)
+                }
+            },
+            Goal::Train {
+                queue,
+                count,
+                frames_left,
+            } => match task.phase {
+                0 => {
+                    task.phase = 1;
+                    for &unit_type in &queue[..usize::from(count)] {
+                        let mut train = vec![command::TRAIN];
+                        train.extend_from_slice(&unit_type.0.to_le_bytes());
+                        if let Some(outcome) = refused(orders::command_unit(bw, unit, &train)) {
+                            return Some(outcome);
+                        }
+                    }
+                    None
+                }
+                // The first queued is made on the step after it is queued.
+                _ => {
+                    let child = unit
+                        .currently_building()
+                        .filter(|x| x.id() == queue[0] && !x.is_completed())?;
+                    done.set_build_time(child, frames_left);
+                    set_trained_hit_points(child, frames_left);
+                    done.timers
+                        .push((*child as usize, Timer::TrainedHitPoints(frames_left)));
+                    Some(Outcome::Reached)
+                }
+            },
+            Goal::Research {
+                upgrade,
+                id,
+                frames_left,
+            } => {
+                let command = match upgrade {
+                    true => command::UPGRADE,
+                    false => command::RESEARCH,
+                };
+                if let Some(outcome) = refused(orders::command_unit(bw, unit, &[command, id])) {
+                    return Some(outcome);
+                }
+                // Starting it sets its time at once.
+                let started = match upgrade {
+                    true => unit.upgrade_in_progress().map(|x| x.0),
+                    false => unit.tech_in_progress().map(|x| x.0),
+                };
+                if started != Some(u16::from(id)) {
+                    return Some(Outcome::GivenUp("the research didn't start"));
+                }
+                (**unit).unit_specific.building.research_time_remaining = frames_left;
+                done.timers
+                    .push((*unit as usize, Timer::Research(frames_left)));
+                Some(Outcome::Reached)
+            }
         }
+    }
+}
+
+/// What a step's tasks built that the settle keeps, and the timers they set.
+#[derive(Default)]
+struct Done {
+    /// The units built for the scenario's units, by their index.
+    built: Vec<(u32, usize)>,
+    timers: Vec<(usize, Timer)>,
+}
+
+impl Done {
+    /// Sets the frames left until `unit`, unfinished, is done, and keeps it to be set again after
+    /// each later step.
+    unsafe fn set_build_time(&mut self, unit: Unit, frames_left: u16) {
+        unsafe {
+            (**unit).remaining_build_time = frames_left;
+        }
+        self.timers
+            .push((*unit as usize, Timer::Build(frames_left)));
+    }
+}
+
+/// A timer of the game's a task set, which the settle's later steps count down, so it is set again
+/// after each.
+#[derive(Copy, Clone, Debug)]
+enum Timer {
+    /// The frames left until the unit is done.
+    Build(u16),
+    /// The hit points of a unit being trained with this many frames left, which grow with them.
+    TrainedHitPoints(u16),
+    /// The frames left until the building's research is done.
+    Research(u16),
+}
+
+/// Sets each timer the tasks set again, on the units still alive (see [`Timer`]).
+unsafe fn set_timers_again(settle: &Settle) {
+    for &(address, timer) in &settle.timers {
+        unsafe {
+            let Some(unit) = Unit::from_ptr(address as *mut crate::bw::Unit) else {
+                continue;
+            };
+            if unit.order() == order::DIE {
+                continue;
+            }
+            match timer {
+                Timer::Build(frames_left) => (**unit).remaining_build_time = frames_left,
+                Timer::TrainedHitPoints(frames_left) => set_trained_hit_points(unit, frames_left),
+                Timer::Research(frames_left) => {
+                    (**unit).unit_specific.building.research_time_remaining = frames_left
+                }
+            }
+        }
+    }
+}
+
+/// Sets the hit points of `unit`, being trained, to what the game has built up for it with
+/// `frames_left` frames to go: a tenth of its most at the start, and the gain the game gives it
+/// each frame since.
+unsafe fn set_trained_hit_points(unit: Unit, frames_left: u16) {
+    let unit_type = unit.id();
+    let max = unit_type.hitpoints().max(1);
+    let build_time = unit_type.build_time().max(1) as i32;
+    let start = max / 10;
+    let gain = ((build_time - 1 + max - start) / build_time).max(1);
+    let built = (build_time - i32::from(frames_left)).max(0);
+    unsafe {
+        (**unit).flingy.hitpoints = (start + gain * built).min(max);
+    }
+}
+
+/// The tiles a building of `unit_type` standing at `(x, y)` covers.
+fn building_place(unit_type: UnitId, (x, y): (i16, i16)) -> TileArea {
+    let placement = unit_type.placement();
+    TileArea {
+        left: (i32::from(x) - i32::from(placement.width) / 2) / 32,
+        top: (i32::from(y) - i32::from(placement.height) / 2) / 32,
+        width: (i32::from(placement.width) + 31) / 32,
+        height: (i32::from(placement.height) + 31) / 32,
+    }
+}
+
+/// Whether `builder` can be told to build a building of `unit_type` at `(x, y)` without the game
+/// refusing it: the owner has explored the place, and no unit but the builder is in the way.
+unsafe fn place_ready(
+    bw: &BwScr,
+    builder: Unit,
+    unit_type: UnitId,
+    position: (i16, i16),
+    steps: u32,
+) -> bool {
+    let place = building_place(unit_type, position);
+    unsafe {
+        let explored = bw.players_exploring_tiles(place) & (1 << builder.player()) != 0;
+        let blocker = units_on(bw, place, builder);
+        if let Some(blocker) = blocker
+            && steps.is_multiple_of(ADDON_RETRY_STEPS)
+        {
+            debug!(
+                "Sandbox scenario: the place of a {unit_type:?} at {position:?} is taken by a \
+                 {:?} at {:?}",
+                blocker.id(),
+                blocker.position(),
+            );
+        }
+        explored && blocker.is_none()
+    }
+}
+
+/// A unit on the ground other than `except` whose collision box reaches into `place`.
+unsafe fn units_on(bw: &BwScr, place: TileArea, except: Unit) -> Option<Unit> {
+    let (left, top) = (place.left * 32, place.top * 32);
+    let (right, bottom) = (left + place.width * 32, top + place.height * 32);
+    unsafe {
+        bw.active_units()
+            .filter(|&x| {
+                let flying_building = x.id().is_building() && !x.is_landed_building();
+                x != except && !x.is_air() && !flying_building
+            })
+            .find(|&x| {
+                let rect = x.collision_rect();
+                i32::from(rect.left) < right
+                    && i32::from(rect.right) > left
+                    && i32::from(rect.top) < bottom
+                    && i32::from(rect.bottom) > top
+            })
     }
 }
 
@@ -981,9 +1422,9 @@ unsafe fn finish(bw: &BwScr, settle: Settle) {
                 (**game).alliances[usize::from(a)][usize::from(b)] = allied;
             }
         }
-        for &(player, provided, max) in &settle.supply {
-            game.set_supply_provided(player, bw_dat::Race::Terran, provided);
-            game.set_supply_max(player, bw_dat::Race::Terran, max);
+        for &(player, race, provided, max) in &settle.supply {
+            game.set_supply_provided(player, race, provided);
+            game.set_supply_max(player, race, max);
         }
         // Left on if the sandbox's own No tech requirements wants it.
         if settle.lifted_requirements

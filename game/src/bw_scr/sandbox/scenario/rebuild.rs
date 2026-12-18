@@ -20,10 +20,10 @@ use bw_dat::{Unit, UnitId, unit as unit_id};
 use super::super::SyncedRngEnabled;
 use super::super::orders::{self, UnitOrder};
 use super::capture::FLYING_BUILDING;
-use super::settle::{self, Wanted, WantedGoal};
+use super::settle::{self, Nuke, Wanted, WantedGoal};
 use crate::bw::{self, Bw};
 use crate::bw_scr::BwScr;
-use crate::sandbox_scenario::{Scenario, ScenarioOrder, ScenarioUnit, raw_points};
+use crate::sandbox_scenario::{ResearchKind, Scenario, ScenarioOrder, ScenarioUnit, raw_points};
 
 const PATROL: u8 = 0x98;
 
@@ -65,12 +65,14 @@ pub unsafe fn rebuild(
         }
         let mut made: HashMap<u32, Unit> = HashMap::new();
         let mut not_made = Vec::new();
-        // An addon attached to a building made is built by it, so the buildings are made first.
+        // An addon attached to a building made is built by it, and a Terran building under
+        // construction by its SCV, so the units that build are made first.
         let (first, then): (Vec<&ScenarioUnit>, Vec<&ScenarioUnit>) = scenario
             .units
             .iter()
-            .partition(|x| x.state.attached_to.is_none());
+            .partition(|x| x.state.attached_to.is_none() && x.state.builder.is_none());
         let mut built_by_building = Vec::new();
+        let mut built_by_scv = Vec::new();
         for unit in first.into_iter().chain(then) {
             let Some(player) = player_of(unit.owner) else {
                 not_made.push(unit.index);
@@ -80,7 +82,13 @@ pub unsafe fn rebuild(
                 built_by_building.push((unit, *building));
                 continue;
             }
-            let unit_type = UnitId(unit.unit_type);
+            if let Some(scv) = unit.state.builder.and_then(|x| made.get(&x))
+                && unit.state.frames_left.is_some()
+            {
+                built_by_scv.push((unit, *scv));
+                continue;
+            }
+            let unit_type = made_as(unit);
             let (x, y) = match unit.state.lifted {
                 true => on_tile_grid(unit_type, (unit.x, unit.y)),
                 false => (unit.x, unit.y),
@@ -133,14 +141,73 @@ pub unsafe fn rebuild(
                     count: state.larvae.unwrap_or(0),
                 });
             }
+            let unit_type = UnitId(unit.unit_type);
+            match (state.frames_left, state.into) {
+                (Some(frames_left), Some(into)) => want(WantedGoal::Morph {
+                    into: UnitId(into),
+                    frames_left,
+                }),
+                (Some(frames_left), None)
+                    if created.id() == unit_id::DRONE && unit_type != unit_id::DRONE =>
+                {
+                    want(WantedGoal::Construct {
+                        unit_type,
+                        x,
+                        y,
+                        frames_left,
+                    })
+                }
+                _ => (),
+            }
+            if let Some(training) = &state.training
+                && created.id() != unit_id::NUCLEAR_SILO
+            {
+                let mut queue = [UnitId(0xe4); 5];
+                for (slot, &unit_type) in queue.iter_mut().zip(&training.queue) {
+                    *slot = UnitId(unit_type);
+                }
+                want(WantedGoal::Train {
+                    queue,
+                    count: training.queue.len().min(5) as u8,
+                    frames_left: training.frames_left,
+                });
+            }
+            if let Some(research) = state.research {
+                want(WantedGoal::Research {
+                    upgrade: research.kind == ResearchKind::Upgrade,
+                    id: research.id,
+                    frames_left: research.frames_left,
+                });
+            }
         }
         for (addon, building) in built_by_building {
+            let state = &addon.state;
+            let nuke = match &state.training {
+                Some(training) if training.queue.first() == Some(&unit_id::NUCLEAR_MISSILE.0) => {
+                    Nuke::Building(training.frames_left)
+                }
+                _ if state.has_nuke => Nuke::Ready,
+                _ => Nuke::None,
+            };
             wanted.push(Wanted {
                 index: addon.index,
                 unit: building,
                 goal: WantedGoal::Addon {
                     addon: UnitId(addon.unit_type),
-                    nuke: addon.state.has_nuke,
+                    frames_left: state.frames_left,
+                    nuke,
+                },
+            });
+        }
+        for (building, scv) in built_by_scv {
+            wanted.push(Wanted {
+                index: building.index,
+                unit: scv,
+                goal: WantedGoal::Construct {
+                    unit_type: UnitId(building.unit_type),
+                    x: clamp_i16(building.x),
+                    y: clamp_i16(building.y),
+                    frames_left: building.state.frames_left.unwrap_or(1),
                 },
             });
         }
@@ -388,6 +455,25 @@ unsafe fn remove_mined_out(bw: &BwScr, scenario: &Scenario) -> u32 {
             kill_unit.call1(*unit);
         }
         mined_out.len() as u32
+    }
+}
+
+/// The type of the unit made for `unit`: what an egg, a cocoon or a Lurker egg was before it, and a
+/// Drone for a Zerg building under construction, which the settle brings to what it is saved as.
+fn made_as(unit: &ScenarioUnit) -> UnitId {
+    let unit_type = UnitId(unit.unit_type);
+    match unit_type {
+        unit_id::EGG => unit_id::LARVA,
+        unit_id::COCOON => unit_id::MUTALISK,
+        unit_id::LURKER_EGG => unit_id::HYDRALISK,
+        _ if unit.state.frames_left.is_some()
+            && unit.state.into.is_none()
+            && unit_type.is_building()
+            && unit_type.primary_race() == Some(bw_dat::Race::Zerg) =>
+        {
+            unit_id::DRONE
+        }
+        _ => unit_type,
     }
 }
 

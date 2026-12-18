@@ -200,6 +200,12 @@ describe('common/sandbox/scenario', () => {
       unit(file, { unitType: 111, lifted: true })
       unit(file, { unitType: 103, owner: 0, burrowed: true })
       unit(file, { unitType: 132, owner: 0, larvae: 3 })
+      unit(file, { unitType: 36, owner: 0, into: 37, framesLeft: 200 })
+      unit(file, { unitType: 131, owner: 0, into: 132, framesLeft: 1000 })
+      const scv = unit(file, { unitType: 7 })
+      unit(file, { unitType: 109, framesLeft: 300, builder: scv.index })
+      unit(file, { unitType: 111, training: { queue: [0, 0, 32], framesLeft: 100 } })
+      unit(file, { unitType: 112, research: { kind: 'upgrade', id: 7, framesLeft: 2000 } })
       const result = readSandboxScenario(file)
       expect(result.ok ? undefined : result.reason).toBe(undefined)
       expect(result.ok && JSON.parse(JSON.stringify(result.scenario))).toEqual(file)
@@ -264,6 +270,17 @@ describe('common/sandbox/scenario', () => {
       expect(readSandboxScenario(withUnit({ burrowed: 'yes' })).ok).toBe(false)
       expect(readSandboxScenario(withUnit({ larvae: 1 })).ok).toBe(false)
       expect(readSandboxScenario(withUnit({ unitType: 131, larvae: 4 })).ok).toBe(false)
+      expect(readSandboxScenario(withUnit({ unitType: 36, framesLeft: 9 })).ok).toBe(false)
+      expect(readSandboxScenario(withUnit({ unitType: 36, into: 37 })).ok).toBe(false)
+      expect(readSandboxScenario(withUnit({ unitType: 36, into: 0, framesLeft: 9 })).ok).toBe(false)
+      expect(readSandboxScenario(withUnit({ framesLeft: 0 })).ok).toBe(false)
+      expect(readSandboxScenario(withUnit({ builder: 0, framesLeft: 9 })).ok).toBe(false)
+      expect(readSandboxScenario(withUnit({ training: { queue: [], framesLeft: 9 } })).ok).toBe(
+        false,
+      )
+      expect(
+        readSandboxScenario(withUnit({ research: { kind: 'tech', id: 44, framesLeft: 9 } })).ok,
+      ).toBe(false)
     })
   })
 

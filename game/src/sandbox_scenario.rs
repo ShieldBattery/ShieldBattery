@@ -275,6 +275,47 @@ pub struct UnitState {
     /// The Larvae a Hatchery, Lair or Hive has, from 1 to 3.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub larvae: Option<u8>,
+    /// Not finished yet: the game frames left until it is. A building under construction, an
+    /// addon being built, an egg, a cocoon or a Lurker egg, or a building morphing to `into`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frames_left: Option<u16>,
+    /// The unit type an egg, a cocoon or a Lurker egg hatches into, or a Zerg building morphs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub into: Option<u16>,
+    /// For a Terran building under construction, the scenario's index of the SCV building it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub builder: Option<u32>,
+    /// The units a building is training, the first being trained.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub training: Option<Training>,
+    /// The tech or upgrade a building is researching.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub research: Option<Research>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Training {
+    /// The unit types queued, from 1 to 5.
+    pub queue: Vec<u16>,
+    /// The frames left until the first is trained.
+    pub frames_left: u16,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Research {
+    pub kind: ResearchKind,
+    /// The tech's or upgrade's id.
+    pub id: u8,
+    pub frames_left: u16,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ResearchKind {
+    Tech,
+    Upgrade,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -439,6 +480,18 @@ mod test {
             carrying: Some(Carried::Gas),
             lifted: true,
             larvae: Some(2),
+            frames_left: Some(120),
+            into: Some(132),
+            builder: Some(5),
+            training: Some(Training {
+                queue: vec![0, 32],
+                frames_left: 300,
+            }),
+            research: Some(Research {
+                kind: ResearchKind::Upgrade,
+                id: 9,
+                frames_left: 4000,
+            }),
         };
         let written = serde_json::to_value(&unit).unwrap();
         assert_eq!(written["loadedIn"], 3);
@@ -446,6 +499,9 @@ mod test {
         assert_eq!(written["carrying"], "gas");
         assert_eq!(written["hasNuke"], true);
         assert_eq!(written["larvae"], 2);
+        assert_eq!(written["framesLeft"], 120);
+        assert_eq!(written["training"]["framesLeft"], 300);
+        assert_eq!(written["research"]["kind"], "upgrade");
         let read: ScenarioUnit = serde_json::from_value(written).unwrap();
         assert_eq!(read, unit);
     }

@@ -201,6 +201,33 @@ export interface ScenarioUnit {
   lifted?: true
   /** The Larvae a Hatchery, Lair or Hive has, from 1 to 3. */
   larvae?: number
+  /**
+   * Not finished yet: the game frames left until it is. A building under construction, an addon
+   * being built, an egg, a cocoon or a Lurker egg, or a building morphing to `into`.
+   */
+  framesLeft?: number
+  /** The unit type an egg, a cocoon or a Lurker egg hatches into, or a Zerg building morphs to. */
+  into?: number
+  /** For a Terran building under construction, the `index` of the SCV building it. */
+  builder?: number
+  /** The units a building is training, the first being trained. */
+  training?: ScenarioTraining
+  /** The tech or upgrade a building is researching. */
+  research?: ScenarioResearch
+}
+
+export interface ScenarioTraining {
+  /** The unit types queued, from 1 to 5. */
+  queue: number[]
+  /** The frames left until the first is trained. */
+  framesLeft: number
+}
+
+export interface ScenarioResearch {
+  kind: 'tech' | 'upgrade'
+  /** The tech's or upgrade's id. */
+  id: number
+  framesLeft: number
 }
 
 /** The units.dat ids of the units that carry others: Dropship, Overlord, Shuttle and Bunker. */
@@ -236,6 +263,27 @@ const LIFTING_BUILDINGS: ReadonlyArray<number> = [106, 111, 113, 114, 116, 122, 
 const WORKERS: ReadonlyArray<number> = [7, 41, 64]
 /** The units.dat ids of the Hatchery, Lair and Hive. */
 const HATCHERIES: ReadonlyArray<number> = [131, 132, 133]
+/**
+ * What each unit that morphs, or hatches, can become: the egg, cocoon and Lurker egg, and the Zerg
+ * buildings with a next tier.
+ */
+const MORPHS: ReadonlyMap<number, ReadonlyArray<number>> = new Map([
+  // Egg: Zergling, Hydralisk, Ultralisk, Drone, Overlord, Mutalisk, Queen, Defiler, Scourge.
+  [36, [37, 38, 39, 41, 42, 43, 45, 46, 47]],
+  // Cocoon: Guardian, Devourer.
+  [59, [44, 62]],
+  // Lurker egg: Lurker.
+  [97, [103]],
+  // Hatchery: Lair. Lair: Hive. Creep Colony: Sunken and Spore Colony. Spire: Greater Spire.
+  [131, [132]],
+  [132, [133]],
+  [143, [146, 144]],
+  [141, [137]],
+])
+/** The units.dat ids of the Egg, Cocoon and Lurker Egg. */
+const EGGS: ReadonlyArray<number> = [36, 59, 97]
+const SCV = 7
+const MAX_FRAMES = 0xffff
 
 /**
  * What a unit was doing, as the player would have ordered it, rather than the steps of the order
@@ -515,6 +563,30 @@ function readUnit(value: unknown, path: string, players: number): ScenarioUnit {
   if (larvae !== undefined && !HATCHERIES.includes(unitType)) {
     fail(`${path}.larvae`, 'is set on a unit that is no Hatchery, Lair or Hive')
   }
+  const framesLeft =
+    unit.framesLeft === undefined
+      ? undefined
+      : integer(unit.framesLeft, `${path}.framesLeft`, 1, MAX_FRAMES)
+  const into =
+    unit.into === undefined ? undefined : integer(unit.into, `${path}.into`, 0, UNIT_TYPE_COUNT - 1)
+  if (into !== undefined && !MORPHS.get(unitType)?.includes(into)) {
+    fail(`${path}.into`, 'is not a unit this unit becomes')
+  }
+  if (EGGS.includes(unitType) && into === undefined) {
+    fail(`${path}.into`, 'is not set on an egg')
+  }
+  if (into !== undefined && framesLeft === undefined) {
+    fail(`${path}.framesLeft`, 'is not set on a unit that is morphing')
+  }
+  const builder =
+    unit.builder === undefined
+      ? undefined
+      : integer(unit.builder, `${path}.builder`, 0, MAX_UNITS - 1)
+  if (builder !== undefined && (framesLeft === undefined || into !== undefined)) {
+    fail(`${path}.builder`, 'is set on a unit that is not under construction')
+  }
+  const training = unit.training === undefined ? undefined : readTraining(unit.training, path)
+  const research = unit.research === undefined ? undefined : readResearch(unit.research, path)
   return {
     index: integer(unit.index, `${path}.index`, 0, MAX_UNITS - 1),
     unitType,
@@ -534,6 +606,37 @@ function readUnit(value: unknown, path: string, players: number): ScenarioUnit {
     ...(carrying !== undefined ? { carrying } : {}),
     ...(lifted ? { lifted } : {}),
     ...(larvae !== undefined ? { larvae } : {}),
+    ...(framesLeft !== undefined ? { framesLeft } : {}),
+    ...(into !== undefined ? { into } : {}),
+    ...(builder !== undefined ? { builder } : {}),
+    ...(training !== undefined ? { training } : {}),
+    ...(research !== undefined ? { research } : {}),
+  }
+}
+
+function readTraining(value: unknown, unitPath: string): ScenarioTraining {
+  const path = `${unitPath}.training`
+  const training = record(value, path)
+  const queue = array(training.queue, `${path}.queue`, 5).map((type, i) =>
+    integer(type, `${path}.queue[${i}]`, 0, UNIT_TYPE_COUNT - 1),
+  )
+  if (!queue.length) {
+    fail(`${path}.queue`, 'is empty')
+  }
+  return {
+    queue,
+    framesLeft: integer(training.framesLeft, `${path}.framesLeft`, 1, MAX_FRAMES),
+  }
+}
+
+function readResearch(value: unknown, unitPath: string): ScenarioResearch {
+  const path = `${unitPath}.research`
+  const research = record(value, path)
+  const kind = oneOf(research.kind, `${path}.kind`, ['tech', 'upgrade'] as const)
+  return {
+    kind,
+    id: integer(research.id, `${path}.id`, 0, (kind === 'tech' ? TECH_COUNT : UPGRADE_COUNT) - 1),
+    framesLeft: integer(research.framesLeft, `${path}.framesLeft`, 1, MAX_FRAMES),
   }
 }
 
@@ -577,6 +680,12 @@ function checkUnitReferences(units: ReadonlyArray<ScenarioUnit>) {
       }
       if (TRANSPORT_TYPES.includes(unit.unitType) || ADDON_BUILDINGS.has(unit.unitType)) {
         fail(path, 'is set on a unit no transport carries')
+      }
+    }
+    if (unit.builder !== undefined) {
+      const builder = byIndex.get(unit.builder)
+      if (!builder || builder.unitType !== SCV || builder.owner !== unit.owner) {
+        fail(`units[${i}].builder`, "names no SCV of the unit's owner")
       }
     }
     if (unit.attachedTo !== undefined) {
