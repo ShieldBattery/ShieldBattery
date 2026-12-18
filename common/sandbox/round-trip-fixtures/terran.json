@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "id": "00000000-0000-4000-8000-000000000001",
   "name": "Round trip: terran",
-  "description": "Every Terran state: a Command Center training SCVs and rallying to a Marine, a Nuclear Silo holding a nuke, a Factory rallying to a point with its Machine Shop being built, a Supply Depot an SCV is building, SCVs carrying minerals and gas, Marines loaded in a Dropship and a Bunker, a sieged Siege Tank, a Vulture with two Spider Mines, a lifted Barracks, an Academy researching Restoration, an Engineering Bay upgrading infantry weapons, a stimmed Marine with three kills that the computer parasited and blinded, a cloaked Ghost and Wraith, and units holding, patrolling and moving.",
+  "description": "Every Terran state: a Command Center training SCVs and rallying to a Marine, a Nuclear Silo holding a nuke, a Factory rallying to a point with its Machine Shop being built, a Supply Depot an SCV is building, SCVs carrying minerals and gas, Marines loaded in a Dropship and a Bunker, a sieged Siege Tank, a Vulture with two Spider Mines, a lifted Barracks, an Academy researching Restoration, an Engineering Bay upgrading infantry weapons, a stimmed Marine with three kills that the computer parasited and blinded, a cloaked Ghost and Wraith, and units holding, patrolling and moving. An SCV carrying minerals builds a Missile Turret. A Science Facility with a Physics Lab researches EMP Shockwave.",
   "createdAt": "2026-12-18T00:00:00.000Z",
   "updatedAt": "2026-12-18T00:00:00.000Z",
   "map": {
@@ -431,6 +431,67 @@
       "order": {
         "kind": "none"
       }
+    },
+    {
+      "index": 26,
+      "unitType": 7,
+      "owner": 0,
+      "x": 3136,
+      "y": 3328,
+      "hitPoints": 60,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      },
+      "carrying": "minerals"
+    },
+    {
+      "index": 27,
+      "unitType": 124,
+      "owner": 0,
+      "x": 3136,
+      "y": 3328,
+      "hitPoints": 120,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      },
+      "framesLeft": 300,
+      "builder": 26
+    },
+    {
+      "index": 28,
+      "unitType": 116,
+      "owner": 0,
+      "x": 3456,
+      "y": 3344,
+      "hitPoints": 850,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      },
+      "research": {
+        "kind": "tech",
+        "id": 2,
+        "framesLeft": 800
+      }
+    },
+    {
+      "index": 29,
+      "unitType": 118,
+      "owner": 0,
+      "x": 3552,
+      "y": 3360,
+      "hitPoints": 600,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      },
+      "attachedTo": 28
     }
   ],
   "resources": [

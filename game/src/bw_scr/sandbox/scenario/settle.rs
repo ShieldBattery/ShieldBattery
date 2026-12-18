@@ -5,23 +5,25 @@
 //! a unit burrows, a passenger is right-clicked onto its transport, a building lifts off and flies
 //! where it was, a building builds its addon, a Carrier or a Reaver trains what its hangar held, a
 //! Nuclear Silo trains its missile, a worker gathers until it carries what it carried and walks
-//! back, a Hatchery spawns its Larvae, a Marine or Firebat stims and a Ghost or Wraith cloaks,
-//! their energy and hit points set enough for it and their saved ones set again once settled. What
-//! was unfinished is started the same way: a Larva, a
-//! Hydralisk or a Mutalisk morphs into its egg, a building morphs to its next tier, a Drone made
-//! where a Zerg building stands builds it, an SCV builds the building it was building, a building
-//! builds its addon, trains its queue or starts its research; then the game's own timer of each
-//! is set to the frames it had left, which is all the game keeps of how far along it is, and set
-//! again after each of the settle's later steps, so that none counts it down. That takes game
-//! time, so the game runs logic steps for it, all within the call of the game
-//! loop that ran the first one, before anything is drawn: the settle. While it runs every player is
-//! allied with every other, so no unit fights, every player has the resources the training costs,
-//! and no unit but the ones reaching a state has an order. An addon whose building builds it only
-//! to be attached is finished on its next step, by its construction timer being cut short, as is a
-//! unit being trained for a hangar or a silo. A Hatchery, Lair or Hive with fewer Larvae than it was saved
-//! with has the timer to its next one cut short, which the game counts down at each of its checks
-//! for a Larva, so that it spawns one at its next check; one with as many has the timer held full
-//! for the rest of the settle, and is left with it full, as if it had just spawned one. No
+//! back, unless it is to load or build next, a Hatchery spawns its Larvae, a Marine or Firebat
+//! stims and a Ghost or Wraith cloaks, their energy and hit points set enough for it and their saved
+//! ones set again once settled. What was unfinished is started the same way: a Larva, a Hydralisk
+//! or a Mutalisk morphs into its egg, a building morphs to its next tier, a Drone made where a Zerg
+//! building stands builds it, an SCV builds the building it was building, a building builds its
+//! addon, trains its queue or starts its research; then the game's own timer of each is set to the
+//! frames it had left, which is all the game keeps of how far along it is, and set again after each
+//! of the settle's later steps, so that none counts it down. That takes game time, so the game runs
+//! logic steps for it, all within the call of the game loop that ran the first one, before anything
+//! is drawn: the settle. While it runs every player is allied with every other, so no unit fights,
+//! every player has the resources the training costs, and no unit but the ones reaching a state has
+//! an order. A unit with more than one state reaches them one after another, as the command for
+//! each would replace the order given for the one before (see `Goal::rank`). An addon whose
+//! building builds it only to be attached is finished on its next step, by its construction timer
+//! being cut short, as is a unit being trained for a hangar or a silo. A Hatchery, Lair or Hive
+//! with fewer Larvae than it was saved with has the timer to its next one cut short, which the game
+//! counts down at each of its checks for a Larva, so that it spawns one at its next check; one with
+//! as many has the timer held full for the rest of the settle, and is left with it full, as if it
+//! had just spawned one. No
 //! building's creep spreads while settling: the timer to its next spread is kept from running out,
 //! so the creep is as the scenario has it.
 //!
@@ -122,11 +124,13 @@ enum Goal {
     Hangar {
         count: u8,
     },
-    /// A worker carrying `kind`, back at `(x, y)`.
+    /// A worker carrying `kind`, back at `(x, y)` if `walk_back`. A worker that goes on to load or
+    /// to build doesn't walk back first: its later goal takes it where it is saved.
     Carry {
         kind: Carried,
         x: i16,
         y: i16,
+        walk_back: bool,
     },
     /// A Hatchery, Lair or Hive with `count` Larvae.
     Larvae {
@@ -165,6 +169,35 @@ enum Goal {
     },
     /// Cloaked by its own energy.
     Cloak,
+}
+
+impl Goal {
+    /// Where the goal comes among those of one unit, each of which is reached before the next is
+    /// started: the command for a goal replaces the order the unit was given for the one before.
+    /// A worker gathers what it carries before anything else; a Reaver fills its hangar before it
+    /// loads, as it can't train inside a Shuttle; a Hatchery gets its Larvae before it morphs, as it
+    /// spawns none while morphing; a building builds its addon, then researches, then trains, as it
+    /// starts no research while it builds an addon or trains, and no addon while it trains or
+    /// researches; and a unit is loaded, burrowed, lifted off or set to build or morph last, as it
+    /// takes no other command after.
+    fn rank(&self) -> u8 {
+        match self {
+            Goal::Carry { .. } => 0,
+            Goal::Hangar { .. } => 1,
+            Goal::Larvae { .. } => 2,
+            Goal::Addon { .. } => 3,
+            Goal::Research { .. } => 4,
+            Goal::Train { .. } => 5,
+            Goal::Stim { .. } => 6,
+            Goal::Cloak => 7,
+            Goal::Load { .. }
+            | Goal::Burrow
+            | Goal::Lift { .. }
+            | Goal::Construct { .. }
+            | Goal::Morph { .. }
+            | Goal::Return { .. } => 8,
+        }
+    }
 }
 
 /// What a Nuclear Silo built in the settle holds.
@@ -391,7 +424,12 @@ pub(super) unsafe fn begin(
                     nuke,
                 },
                 WantedGoal::Hangar { count } => Goal::Hangar { count },
-                WantedGoal::Carry { kind, x, y } => Goal::Carry { kind, x, y },
+                WantedGoal::Carry { kind, x, y } => Goal::Carry {
+                    kind,
+                    x,
+                    y,
+                    walk_back: true,
+                },
                 WantedGoal::Larvae { count } => Goal::Larvae { count },
                 WantedGoal::Morph { into, frames_left } => Goal::Morph { into, frames_left },
                 WantedGoal::Construct {
@@ -486,6 +524,20 @@ pub(super) unsafe fn begin(
                     outcome: None,
                     home: Some((position.x, position.y)),
                 });
+            }
+        }
+        // Each unit's goals are reached one after another (see `Goal::rank`); the tasks run in
+        // the scenario's order, so their commands, which draw from the synced RNG, come in the same
+        // order in every game.
+        tasks.sort_by_key(|x| (x.index, x.goal.rank()));
+        let moving_on: Vec<UnitTag> = tasks
+            .iter()
+            .filter(|x| matches!(x.goal, Goal::Load { .. } | Goal::Construct { .. }))
+            .map(|x| x.unit)
+            .collect();
+        for task in &mut tasks {
+            if let Goal::Carry { walk_back, .. } = &mut task.goal {
+                *walk_back = !moving_on.contains(&task.unit);
             }
         }
         let mut settle = Settle {
@@ -601,6 +653,16 @@ unsafe fn put_back(bw: &BwScr, settle: &Settle) {
             if !matches!(task.outcome, Some(Outcome::GivenUp(_))) {
                 continue;
             }
+            // A later goal the unit reached, such as being loaded or burrowed, left it where it is
+            // to be.
+            let later_reached = settle.tasks.iter().any(|x| {
+                x.unit == task.unit
+                    && x.goal.rank() > task.goal.rank()
+                    && x.outcome == Some(Outcome::Reached)
+            });
+            if later_reached {
+                continue;
+            }
             // A building is moved only flying: a landed one stands where it was made.
             if unit.is_landed_building() {
                 continue;
@@ -648,9 +710,6 @@ unsafe fn advance(bw: &BwScr, settle: &mut Settle) {
                 Goal::Load { transport } => Some(transport),
                 _ => None,
             }),
-            hangars: pending(|x| matches!(x.goal, Goal::Hangar { .. }).then_some(x.unit)),
-            larvae: pending(|x| matches!(x.goal, Goal::Larvae { .. }).then_some(x.unit)),
-            addons: pending(|x| matches!(x.goal, Goal::Addon { .. }).then_some(x.unit)),
             lifting: settle
                 .tasks
                 .iter()
@@ -670,7 +729,13 @@ unsafe fn advance(bw: &BwScr, settle: &mut Settle) {
         set_timers_again(bw, settle);
         hold_creep_spread(bw);
         let mut done = Done::default();
+        // The units with a goal not done yet: their later goals wait on it (see `Goal::rank`).
+        let mut busy: Vec<UnitTag> = Vec::new();
         for task in settle.tasks.iter_mut().filter(|x| x.outcome.is_none()) {
+            if busy.contains(&task.unit) {
+                task.progressed_at = steps;
+                continue;
+            }
             let Some(unit) = resolve_task(bw, task) else {
                 task.outcome = Some(Outcome::GivenUp("the unit is gone"));
                 continue;
@@ -684,6 +749,9 @@ unsafe fn advance(bw: &BwScr, settle: &mut Settle) {
                 (steps.saturating_sub(task.progressed_at) > STALL_STEPS)
                     .then_some(Outcome::GivenUp("it made no progress"))
             });
+            if task.outcome.is_none() {
+                busy.push(task.unit);
+            }
         }
         // Kept by tag: a unit's address names whatever its slot holds after a step.
         for (unit, timer) in done.timers {
@@ -763,34 +831,24 @@ unsafe fn hold_creep_spread(bw: &BwScr) {
     }
 }
 
-/// The units whose tasks wait on others that aren't done yet.
+/// The goals of other units that tasks wait on. The goals of one unit wait on each other by their
+/// rank (see `Goal::rank`).
 struct Waits {
     /// The transports of the passengers not loaded yet.
     loads: Vec<UnitTag>,
-    /// The Carriers and Reavers whose hangars aren't filled yet.
-    hangars: Vec<UnitTag>,
     /// Whether a building that flies is still to lift off from where it was made.
     lifting: bool,
-    /// The Hatcheries, Lairs and Hives still short of their Larvae.
-    larvae: Vec<UnitTag>,
-    /// The buildings whose addons aren't built yet.
-    addons: Vec<UnitTag>,
 }
 
 impl Waits {
-    /// Whether `task` waits on another before its next command: a transport goes back to where it
-    /// was once every passenger is in, a Reaver fills its hangar before it loads, as it can't
-    /// train inside a Shuttle, an addon is built once every building that flies has lifted off, as
-    /// each is made landed where it flies and may stand where the addon goes, a Hatchery morphs
-    /// once it has its Larvae, as it spawns none while morphing, and a building trains once its
-    /// addon is built, as it builds none while training.
+    /// Whether `task` waits on another unit's before its next command: a transport goes back to
+    /// where it was once every passenger is in, and an addon is built once every building that
+    /// flies has lifted off, as each is made landed where it flies and may stand where the addon
+    /// goes.
     fn holds(&self, task: &Task) -> bool {
         match task.goal {
             Goal::Return { .. } => self.loads.contains(&task.unit),
-            Goal::Load { .. } => task.phase == 0 && self.hangars.contains(&task.unit),
             Goal::Addon { .. } => task.phase == 0 && self.lifting,
-            Goal::Morph { .. } => task.phase == 0 && self.larvae.contains(&task.unit),
-            Goal::Train { .. } => task.phase == 0 && self.addons.contains(&task.unit),
             _ => false,
         }
     }
@@ -1009,7 +1067,12 @@ unsafe fn step_task(
                 cut_short(unit);
                 None
             }
-            Goal::Carry { kind, x, y } => {
+            Goal::Carry {
+                kind,
+                x,
+                y,
+                walk_back,
+            } => {
                 let carrying = match kind {
                     Carried::Minerals => unit.is_carrying_minerals(),
                     Carried::Gas => unit.is_carrying_gas(),
@@ -1021,6 +1084,11 @@ unsafe fn step_task(
                             return Some(Outcome::GivenUp("there is nothing to gather from"));
                         };
                         refused(orders::order_unit(bw, unit, UnitOrder::Gather(resource)))
+                    }
+                    // Stopped, as it would take what it carries home before its next goal starts.
+                    1 if carrying && !walk_back => {
+                        refused(orders::command_unit(bw, unit, &[command::STOP, 0]))
+                            .or(Some(Outcome::Reached))
                     }
                     1 if carrying => {
                         task.phase = 2;
