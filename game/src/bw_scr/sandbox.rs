@@ -37,6 +37,7 @@ use crate::bw::unit::Unit;
 use crate::bw::{self, Bw};
 use crate::game_thread;
 
+mod authoring;
 mod computer_ai;
 pub(super) mod conditions;
 mod control;
@@ -58,6 +59,7 @@ pub(super) use orders::running_commands;
 pub(super) use start::create_starting_units;
 use start::log_starting_players;
 
+pub use authoring::{Change as DrillChange, DraftPanel, MarkDraft, Pick as TargetPick};
 pub use drill::{
     CoachMarkPanel, DrillPanel, GoalKind, GoalPanel, GoalState, Phase as DrillPhase, RepRecord,
 };
@@ -137,6 +139,10 @@ pub enum SandboxAction {
     StartDrill,
     /// Plays a new rep of the drill from its start.
     RetryDrill,
+    /// Plays the drill being made from the edited position (see [`mode`]).
+    EnterPlay,
+    /// Changes the drill being made (see [`authoring`]).
+    Drill(DrillChange),
 }
 
 static PENDING: Mutex<Vec<SandboxAction>> = Mutex::new(Vec::new());
@@ -188,12 +194,14 @@ pub(super) unsafe fn apply_pending(bw: &BwScr) {
         apply_starting_conditions(bw);
         disable_defeat_if_due(bw);
         scenario::rebuild_if_due(bw);
+        authoring::start_if_due(bw);
         log_starting_players(bw);
         mode::start_if_due(bw);
         let actions = mem::take(&mut *PENDING.lock());
         for action in actions {
             apply(bw, action);
         }
+        authoring::drop_gone_targets(bw);
         assert_cheat_flags(bw);
         reveal::keep(bw);
     }
@@ -251,6 +259,7 @@ pub(super) fn reset_for_game_init() {
     scenario::reset_for_game_init();
     mode::reset_for_game_init();
     drill::reset_for_game_init();
+    authoring::reset_for_game_init();
     control::reset_for_game_init();
     WANTED_CHEAT_FLAGS.store(0, Ordering::Relaxed);
     DEFEAT_DISABLED.store(false, Ordering::Relaxed);
@@ -543,7 +552,10 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 );
             }
             SandboxAction::EnterTest => mode::enter_test(bw),
-            SandboxAction::LeaveTest => mode::leave_test(bw),
+            SandboxAction::LeaveTest => match mode::mode() {
+                Mode::Play => mode::leave_play(bw),
+                Mode::Edit | Mode::Test => mode::leave_test(bw),
+            },
             SandboxAction::KeepPosition => mode::keep_position(bw),
             SandboxAction::ActAs(player) => {
                 if mode::mode() == Mode::Edit {
@@ -581,6 +593,8 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
             },
             SandboxAction::StartDrill => drill::start(bw),
             SandboxAction::RetryDrill => drill::retry(bw),
+            SandboxAction::EnterPlay => mode::enter_play(bw),
+            SandboxAction::Drill(change) => authoring::apply(bw, change),
         }
     }
 }
@@ -769,8 +783,12 @@ pub struct PanelState {
     pub selection_order: Option<OrderView>,
     /// The scenario controls.
     pub scenario: overlay_ui::sandbox::ScenarioView,
-    /// The drill being played, in a game started to play one.
+    /// The drill being played.
     pub drill: Option<DrillPanel>,
+    /// The drill being made, where the game can save one.
+    pub draft: Option<DraftPanel>,
+    /// How many units of each kind each player has: by player, kind and count.
+    pub roster: Vec<(u8, u16, u32)>,
 }
 
 /// One player of a sandbox game, as the controls show them.
@@ -798,6 +816,20 @@ pub(super) unsafe fn panel_state(bw: &BwScr) -> Option<PanelState> {
         false => conditions::cheats_pending(),
     };
     unsafe {
+        let players = players(bw);
+        let scenario = scenario::panel(bw);
+        let editing = mode::mode() == Mode::Edit;
+        let draft = match scenario.unavailable {
+            None => authoring::panel(bw),
+            Some(_) => None,
+        };
+        let roster = match editing && draft.is_some() {
+            true => {
+                let ids: Vec<u8> = players.iter().map(|x| x.id).collect();
+                authoring::roster(bw, &ids)
+            }
+            false => Vec::new(),
+        };
         Some(PanelState {
             map_revealed: reveal::is_revealed() || pending.reveal_map,
             speed,
@@ -809,7 +841,7 @@ pub(super) unsafe fn panel_state(bw: &BwScr) -> Option<PanelState> {
             can_kill: bw.sandbox.kill_unit.is_some(),
             state: state::panel(),
             mode: mode::mode(),
-            players: players(bw),
+            players,
             acting_as: control::acting_as(bw),
             selection_order: bw
                 .client_selection()
@@ -817,8 +849,10 @@ pub(super) unsafe fn panel_state(bw: &BwScr) -> Option<PanelState> {
                 .flatten()
                 .next()
                 .map(|unit| order_view(unit)),
-            scenario: scenario::panel(bw),
+            scenario,
             drill: drill::panel(bw),
+            draft,
+            roster,
         })
     }
 }

@@ -17,6 +17,7 @@
 //! controls' own: the tool, what the unit palette has picked, whether the save menu is open, the
 //! notice of the last save, and whether the whole thing is hidden.
 
+mod authoring;
 mod drill;
 mod icons;
 mod inspector;
@@ -37,6 +38,10 @@ use crate::kit::{motion, theme};
 use crate::observer::ProductionIcon;
 use crate::playback_controls::{ARROW_SIZE, SpeedArrow, paint_speed_arrow, play_pause_button};
 use crate::{tr, tr_plural};
+pub use authoring::{
+    DRILL_SPEEDS, DraftGoalView, DraftMark, DraftStepView, DrillDraftView, DrillEdit, NewGoal,
+    NewStep, RosterEntry, TargetPick,
+};
 pub use drill::{
     CoachMark, CoachView, DrillGoalView, DrillPhase, DrillView, GoalKind, GoalState, RESTART_KEY,
     RepView, speed_text,
@@ -204,7 +209,7 @@ fn shared_first_word<'a>(mut names: impl Iterator<Item = &'a str>) -> Option<usi
     (shares(first) && names.all(shares)).then_some(word.len())
 }
 
-/// Whether the game is being edited or tested.
+/// Whether the game is being edited, tested, or its drill played.
 #[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
 pub enum Mode {
     /// The world held still, for placing units, ordering them and setting the starting conditions.
@@ -212,6 +217,8 @@ pub enum Mode {
     Edit,
     /// The game running from the edited position.
     Test,
+    /// The drill being made played from the edited position, as a player plays it.
+    Play,
 }
 
 /// Why leaving Test can't put the edited position back.
@@ -328,6 +335,8 @@ pub struct ScenarioSaved {
     pub name: String,
     /// How many units of each kind were saved without their state, kinds left out having none.
     pub simplified: Vec<(SimplifiedState, u32)>,
+    /// Whether the drill being made was left out for having no goal.
+    pub drill_left_out: bool,
 }
 
 /// How the last save of the game as a scenario went.
@@ -361,6 +370,16 @@ fn scenario_saved_text(save: &ScenarioSaveView) -> String {
         "Saved “{{name}}”",
         name = saved.name
     );
+    let text = match saved.drill_left_out {
+        true => format!(
+            "{text}\n{}",
+            tr!(
+                "sandbox.scenarioDrillLeftOut",
+                "The drill wasn't saved: it needs a goal."
+            )
+        ),
+        false => text,
+    };
     let total: u32 = saved.simplified.iter().map(|x| x.1).sum();
     if total == 0 {
         return text;
@@ -382,7 +401,7 @@ fn scenario_saved_text(save: &ScenarioSaveView) -> String {
 }
 
 /// Something the player asked of the sandbox game.
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum SandboxCommand {
     /// Edit the game, back at the edited position, or test it from there.
     SetMode(Mode),
@@ -428,6 +447,8 @@ pub enum SandboxCommand {
     StartDrill,
     /// Play a new rep of the drill from its start.
     RetryDrill,
+    /// Change the drill being made.
+    Drill(DrillEdit),
     /// Close the game.
     Leave,
 }
@@ -519,6 +540,8 @@ pub struct SelectionView {
     pub name: Option<String>,
     pub icon: Option<ProductionIcon>,
     pub owner: u8,
+    /// Their kind, when they are all of one.
+    pub unit_type: Option<u16>,
     /// Their hit points together, and the most they can have together, in whole points.
     pub hit_points: u32,
     pub max_hit_points: u32,
@@ -554,9 +577,13 @@ pub struct SandboxView {
     /// erasing (see [`SandboxUi::removing`]), for the count over the box being drawn.
     pub unit_points: Vec<Pos2>,
     pub scenario: ScenarioView,
-    /// The drill being played, in a game started to play one: its controls stand in for the
-    /// builder's.
+    /// The drill being played: its controls stand in for the builder's.
     pub drill: Option<DrillView>,
+    /// The drill being made, where the game can save one.
+    pub drill_draft: Option<DrillDraftView>,
+    /// How many units of each kind each player has on the map, for a goal to count; told only
+    /// while the game is edited.
+    pub roster: Vec<RosterEntry>,
 }
 
 impl Default for SandboxView {
@@ -579,6 +606,8 @@ impl Default for SandboxView {
             unit_points: Vec::new(),
             scenario: ScenarioView::default(),
             drill: None,
+            drill_draft: None,
+            roster: Vec::new(),
         }
     }
 }
@@ -628,6 +657,10 @@ pub enum Tool {
     Units,
     /// Erases the units clicked or boxed.
     Erase,
+    /// Makes the drill's coaching: the steps shown to the player one at a time.
+    Coach,
+    /// Makes the drill's aim, its goals and the speeds it steps through.
+    Goals,
 }
 
 /// What the unit palette has picked.
@@ -717,6 +750,10 @@ pub struct SandboxUi {
     scenario_save_seen: Option<u32>,
     /// Where the drill being played was, as of the last frame.
     drill_phase: Option<DrillPhase>,
+    /// Whether the drill being played is played from the builder, which `Esc` goes back to.
+    drill_testing: bool,
+    /// What the drill tools keep of their own.
+    authoring: authoring::Authoring,
 }
 
 /// What a frame of the controls produced.
@@ -746,6 +783,7 @@ impl SandboxUi {
             self.save_menu_open = false;
             self.palette.unit = None;
             self.drag_origin = None;
+            self.authoring.reset();
         }
         if let SandboxCommand::KeepPosition = command {
             self.toast = Some(Toast {
@@ -776,7 +814,7 @@ impl SandboxUi {
     /// Pauses the game, or resumes it, as the Pause key does. An edited game is always held still,
     /// so the key does nothing there.
     pub fn toggle_paused(&mut self) {
-        if self.mode == Mode::Test {
+        if self.mode != Mode::Edit {
             self.issue(SandboxCommand::SetPaused(!self.paused));
         }
     }
@@ -803,10 +841,15 @@ impl SandboxUi {
         true
     }
 
-    /// Lets go of whatever `Esc` lets go of first: the save menu, then the unit being placed, then
-    /// a tool other than Select. Returns whether there was anything.
+    /// Lets go of whatever `Esc` lets go of first: the save menu, then a drill played from the
+    /// builder, back to Edit, then what a tool has armed, then a tool other than Select. Returns
+    /// whether there was anything.
     pub fn escape(&mut self) -> bool {
         if std::mem::take(&mut self.save_menu_open) {
+            return true;
+        }
+        if self.mode == Mode::Play && self.drill_testing {
+            self.issue(SandboxCommand::SetMode(Mode::Edit));
             return true;
         }
         if self.hidden || self.mode != Mode::Edit {
@@ -815,9 +858,11 @@ impl SandboxUi {
         if self.palette.unit.take().is_some() {
             return true;
         }
+        if matches!(self.tool, Tool::Coach | Tool::Goals) && self.authoring.escape() {
+            return true;
+        }
         if self.tool != Tool::Select {
-            self.tool = Tool::Select;
-            self.drag_origin = None;
+            self.set_tool(Tool::Select, None);
             return true;
         }
         false
@@ -830,6 +875,7 @@ impl SandboxUi {
 
     fn remember(&mut self, view: &SandboxView) {
         self.drill_phase = view.drill.as_ref().map(|x| x.phase);
+        self.drill_testing = view.drill.as_ref().is_some_and(|x| x.testing);
         self.mode = view.mode;
         self.paused = view.paused;
         self.can_remove = view.can_remove;
@@ -839,6 +885,10 @@ impl SandboxUi {
         }
         if !view.can_remove && self.tool == Tool::Erase {
             self.tool = Tool::Select;
+        }
+        let steps = view.drill_draft.as_ref().map_or(0, |x| x.steps.len());
+        if self.authoring.step.is_some_and(|x| x >= steps) {
+            self.authoring.step = steps.checked_sub(1);
         }
         if let Some(save) = &view.scenario.last_save
             && self.scenario_save_seen != Some(save.seq)
@@ -892,6 +942,11 @@ impl SandboxUi {
             out.hit_rects.push(rail);
             let inspector = inspector::draw(ctx, self, view, screen, &mut asked);
             out.hit_rects.push(inspector);
+            if self.tool == Tool::Coach {
+                let outcome = authoring::marks_layer(ctx, view, &mut self.authoring);
+                out.hit_rects.extend(outcome.hit_rects);
+                asked.extend(outcome.commands);
+            }
             let placing = self.tool == Tool::Units && self.palette.unit.is_some();
             if placing || self.tool == Tool::Erase {
                 let outcome =
@@ -907,7 +962,7 @@ impl SandboxUi {
                     self.palette.unit = None;
                 }
             }
-            map::tool_hint(ctx, self.tool, &self.palette, view);
+            map::tool_hint(ctx, self.tool, &self.palette, view, self.authoring.arm);
         }
         self.draw_toast(ctx, &bar);
         for command in asked {
@@ -1093,7 +1148,7 @@ impl SandboxUi {
                 (_, Some(ScenarioUnavailable::NotSupported)) => {
                     tr!("sandbox.stateUnavailable", "Not available in this game.")
                 }
-                (Mode::Test, None) => tr!(
+                (Mode::Test | Mode::Play, None) => tr!(
                     "sandbox.saveInEdit",
                     "Save writes the edited position. Go back to Edit to save it, or keep this \
                      position first."
@@ -1209,6 +1264,18 @@ impl SandboxUi {
                 tr!("sandbox.toolErase", "Erase"),
                 view.can_remove,
             ),
+            (
+                Tool::Coach,
+                Icon::Coach,
+                tr!("sandbox.toolCoach", "Coach"),
+                true,
+            ),
+            (
+                Tool::Goals,
+                Icon::Goals,
+                tr!("sandbox.toolGoals", "Goals"),
+                true,
+            ),
         ];
         let inner_height = size.y * tools.len() as f32 + RAIL_GAP * (tools.len() - 1) as f32;
         let height = inner_height + RAIL_PAD * 2.0;
@@ -1243,12 +1310,19 @@ impl SandboxUi {
                                         "Click or box units to erase them."
                                     )
                                 }
+                                Tool::Coach => tr!(
+                                    "sandbox.toolCoachNote",
+                                    "Mark what the player should do, one step at a time."
+                                ),
+                                Tool::Goals => tr!(
+                                    "sandbox.toolGoalsNote",
+                                    "Set what a rep has to do to pass, and the speeds it steps \
+                                     through."
+                                ),
                             };
                             hint(ui, &response, &label, Some(&note), &[]);
                             if response.clicked() {
-                                self.tool = tool;
-                                self.palette.unit = None;
-                                self.drag_origin = None;
+                                self.set_tool(tool, None);
                             }
                         }
                     });
@@ -1319,12 +1393,22 @@ impl SandboxUi {
         self.tool
     }
 
+    /// Picks the step of the drill being made that the Coach tool edits, as a click on it would.
+    pub fn set_drill_step(&mut self, step: Option<usize>) {
+        self.authoring.arm = None;
+        match step {
+            Some(step) => self.authoring.pick_step(step),
+            None => self.authoring.step = None,
+        }
+    }
+
     /// Picks `tool`, and the unit the Units tool places and how many, as the player's own clicks
     /// would: the palette lists the race of the unit picked.
     pub fn set_tool(&mut self, tool: Tool, unit: Option<(u16, u8)>) {
         self.tool = tool;
         self.drag_origin = None;
         self.palette.unit = None;
+        self.authoring.reset();
         if let Some((unit_id, count)) = unit.filter(|_| tool == Tool::Units) {
             self.palette.unit = Some(unit_id);
             self.palette.race = SpawnRace::ALL.into_iter().find(|&race| {
@@ -1341,10 +1425,11 @@ impl SandboxUi {
 /// Room between two controls on the bar.
 const ITEM_GAP: f32 = 8.0;
 
-/// The size of each half of the mode switch, which is as tall as the bar's controls; a compact bar
-/// draws it narrower.
+/// The size of each segment of the mode switch, which is as tall as the bar's controls. A compact
+/// bar names only the mode the game is in, the others a glyph each.
 const MODE_SIZE: Vec2 = vec2(88.0, 38.0);
 const MODE_WIDTH_COMPACT: f32 = 70.0;
+const MODE_GLYPH_WIDTH: f32 = 40.0;
 
 /// The size of the bar's play control: the replay plate's, as tall as the bar's other controls.
 const PLAY_SIZE: Vec2 = vec2(42.0, 34.0);
@@ -1439,14 +1524,44 @@ impl Default for BarPlaces {
     }
 }
 
-/// The switch between Edit and Test, the first thing on the bar and the boldest: two halves, the
-/// mode the game is in lit. Returns the mode the player switched to.
+/// Why the drill being made can't be played from the builder, or `None` where it can.
+fn play_unavailable(view: &SandboxView) -> Option<String> {
+    match &view.drill_draft {
+        None => Some(tr!(
+            "sandbox.modePlayUnavailable",
+            "This game can't be saved as a scenario, so it can't hold a drill."
+        )),
+        Some(_) if view.state_unavailable.is_some() => Some(tr!(
+            "sandbox.modePlayNoReturn",
+            "This map can't go back to the edited position, so its drill can't be played here."
+        )),
+        Some(draft) if !draft.playable() => Some(tr!(
+            "sandbox.modePlayNoGoal",
+            "Add a goal with the Goals tool first: a rep is judged against the goals."
+        )),
+        Some(_) => None,
+    }
+}
+
+/// The switch between Edit, Test and Play, the first thing on the bar and the boldest: a segment
+/// for each, the mode the game is in lit. Play is disabled, with the reason on its card, until
+/// the drill being made can be played. Returns the mode the player switched to.
 fn mode_switch(ui: &mut Ui, view: &SandboxView, compact: bool) -> Option<Mode> {
-    let width = match compact {
-        true => MODE_WIDTH_COMPACT,
-        false => MODE_SIZE.x,
+    let width = |mode: Mode| match (compact, view.mode == mode) {
+        (false, _) => MODE_SIZE.x,
+        (true, true) => MODE_WIDTH_COMPACT,
+        (true, false) => MODE_GLYPH_WIDTH,
     };
-    let (rect, _) = ui.allocate_exact_size(vec2(width * 2.0, MODE_SIZE.y), Sense::hover());
+    let modes = [
+        (Mode::Edit, Icon::Edit, tr!("sandbox.modeEdit", "Edit")),
+        (Mode::Test, Icon::Test, tr!("sandbox.modeTest", "Test")),
+        (Mode::Play, Icon::Play, tr!("sandbox.modePlay", "Play")),
+    ];
+    let play_unavailable = play_unavailable(view);
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(modes.iter().map(|x| width(x.0)).sum(), MODE_SIZE.y),
+        Sense::hover(),
+    );
     let corner_radius = theme::radius(theme::RADIUS_CHIP);
     ui.painter().add(Shape::rect_stroke(
         rect,
@@ -1455,19 +1570,28 @@ fn mode_switch(ui: &mut Ui, view: &SandboxView, compact: bool) -> Option<Mode> {
         StrokeKind::Inside,
     ));
     let mut switched = None;
-    for (index, (mode, icon, label)) in [
-        (Mode::Edit, Icon::Edit, tr!("sandbox.modeEdit", "Edit")),
-        (Mode::Test, Icon::Test, tr!("sandbox.modeTest", "Test")),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let half = Rect::from_min_size(
-            rect.min + vec2(width * index as f32, 0.0),
-            vec2(width, rect.height()),
-        );
-        let response = ui.interact(half, Id::new(("sb_sandbox_mode", index)), Sense::click());
+    let mode_at = modes.each_ref().map(|x| x.0);
+    let mut left = rect.left();
+    for (index, (mode, icon, label)) in modes.into_iter().enumerate() {
+        let half = Rect::from_min_size(pos2(left, rect.top()), vec2(width(mode), rect.height()));
+        left = half.right();
+        let enabled = mode != Mode::Play || play_unavailable.is_none();
+        let sense = match enabled {
+            true => Sense::click(),
+            false => Sense::hover(),
+        };
+        let response = ui.interact(half, Id::new(("sb_sandbox_mode", index)), sense);
         let active = view.mode == mode;
+        if index > 0 && !active && view.mode != mode_at[index - 1] {
+            // A hairline between two segments neither of which is lit.
+            ui.painter().add(Shape::line_segment(
+                [
+                    pos2(half.left(), half.top() + 9.0),
+                    pos2(half.left(), half.bottom() - 9.0),
+                ],
+                Stroke::new(theme::HAIRLINE, theme::alpha(BLUE70, 0.3)),
+            ));
+        }
         let painter = ui.painter();
         if active {
             let lit = half.shrink(2.0);
@@ -1478,20 +1602,27 @@ fn mode_switch(ui: &mut Ui, view: &SandboxView, compact: bool) -> Option<Mode> {
                 Stroke::new(theme::HAIRLINE, BLUE80),
                 StrokeKind::Inside,
             ));
-        } else {
+        } else if enabled {
             widgets::state_overlay(ui, &response, half, corner_radius);
         }
-        widgets::focus_ring(ui, &response, half, corner_radius);
-        let color = match (active, response.hovered()) {
+        if enabled {
+            widgets::focus_ring(ui, &response, half, corner_radius);
+        }
+        let color = match (active, enabled && response.hovered()) {
             (true, _) => BLUE99,
             (false, true) => theme::TEXT_PRIMARY,
             (false, false) => theme::TEXT_SECONDARY,
         };
+        let color = match enabled {
+            true => color,
+            false => theme::alpha(color, theme::DISABLED_OPACITY),
+        };
+        let named = !compact || active;
         let spec = text::button_label(15.0).with_letter_spacing(1.6);
-        let galley = spec.galley(ui, &label);
+        let galley = named.then(|| spec.galley(ui, &label));
         let icon_size = 16.0;
         let gap = 6.0;
-        let content = icon_size + gap + galley.size().x;
+        let content = icon_size + galley.as_ref().map_or(0.0, |x| gap + x.size().x);
         let x = half.center().x - content * 0.5;
         let painter = ui.painter();
         paint_icon(
@@ -1501,11 +1632,13 @@ fn mode_switch(ui: &mut Ui, view: &SandboxView, compact: bool) -> Option<Mode> {
             icon,
             color,
         );
-        painter.galley_with_override_text_color(
-            pos2(x + icon_size + gap, half.center().y - galley.size().y * 0.5),
-            galley,
-            color,
-        );
+        if let Some(galley) = galley {
+            painter.galley_with_override_text_color(
+                pos2(x + icon_size + gap, half.center().y - galley.size().y * 0.5),
+                galley,
+                color,
+            );
+        }
         let note = match mode {
             Mode::Edit => match view.state_unavailable {
                 None => tr!(
@@ -1523,11 +1656,18 @@ fn mode_switch(ui: &mut Ui, view: &SandboxView, compact: bool) -> Option<Mode> {
                 "sandbox.modeTestNote",
                 "Run the game from the edited position."
             ),
+            Mode::Play => play_unavailable.clone().unwrap_or_else(|| {
+                tr!(
+                    "sandbox.modePlayNote",
+                    "Play the drill from the edited position as a player would. Esc comes back to \
+                     Edit."
+                )
+            }),
         };
         if !active {
             hint(ui, &response, &label, Some(&note), &[]);
         }
-        if response.clicked() && !active {
+        if response.clicked() && !active && enabled {
             switched = Some(mode);
         }
     }
@@ -1538,7 +1678,7 @@ fn mode_switch(ui: &mut Ui, view: &SandboxView, compact: bool) -> Option<Mode> {
 fn scenario_title(ui: &mut Ui, view: &SandboxView, compact: bool) {
     let max = match (compact, view.mode) {
         (true, Mode::Test) => TITLE_WIDTH_COMPACT_TEST,
-        (true, Mode::Edit) => TITLE_WIDTH_COMPACT,
+        (true, Mode::Edit | Mode::Play) => TITLE_WIDTH_COMPACT,
         (false, _) => TITLE_WIDTH,
     };
     let name_spec = text::player_name(17.0);

@@ -3,9 +3,10 @@
 
 use egui::{Color32, Rect, pos2};
 use overlay_ui::sandbox::{
-    Cheat, CoachMark, CoachView, DrillGoalView, DrillPhase, DrillView, GoalKind, GoalState, Mode,
-    OrderView, PlayerView, RepView, SandboxView, ScenarioView, SelectionView, SpawnRace,
-    StateUnavailable, Tool, spawn_units,
+    Cheat, CoachMark, CoachView, DraftGoalView, DraftMark, DraftStepView, DrillDraftView,
+    DrillGoalView, DrillPhase, DrillView, GoalKind, GoalState, Mode, OrderView, PlayerView,
+    RepView, RosterEntry, SandboxView, ScenarioView, SelectionView, SpawnRace, StateUnavailable,
+    Tool, spawn_units,
 };
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +25,10 @@ pub struct Knobs {
     pub eud: bool,
     /// The drill being played, if one is.
     pub drill: DrillKnob,
+    /// Whether the drill being played is played from the builder.
+    pub drill_testing: bool,
+    /// The drill being made: none yet, or one with three goals and four steps.
+    pub draft: bool,
 }
 
 /// The state of a drill being played, as the preview persists it.
@@ -54,6 +59,8 @@ impl Default for Knobs {
             named: false,
             eud: false,
             drill: DrillKnob::None,
+            drill_testing: false,
+            draft: false,
         }
     }
 }
@@ -65,6 +72,9 @@ pub enum ToolKnob {
     /// The Units tool, with twelve Zerglings picked.
     Units,
     Erase,
+    /// The Coach tool, the drill's second step picked.
+    Coach,
+    Goals,
 }
 
 impl ToolKnob {
@@ -73,6 +83,16 @@ impl ToolKnob {
             ToolKnob::Select => (Tool::Select, None),
             ToolKnob::Units => (Tool::Units, Some((ZERGLING, 12))),
             ToolKnob::Erase => (Tool::Erase, None),
+            ToolKnob::Coach => (Tool::Coach, None),
+            ToolKnob::Goals => (Tool::Goals, None),
+        }
+    }
+
+    /// The step of the drill being made that the tool has picked.
+    pub fn step(self) -> Option<usize> {
+        match self {
+            ToolKnob::Coach => Some(1),
+            _ => None,
         }
     }
 }
@@ -98,10 +118,20 @@ pub enum Preset {
     DrillFull,
     DrillFailed,
     DrillPassed,
+    /// Edited, nothing selected, with a drill being made: the scenario's drill summary.
+    DrillSummary,
+    /// The Goals tool with three goals.
+    Goals,
+    /// The Goals tool with nothing made yet, a computer's Zerglings selected.
+    GoalsEmpty,
+    /// The Coach tool, its second step picked.
+    Coach,
+    /// The drill being made, played from the builder and waiting on its attack step.
+    DrillTesting,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 12] = [
+    pub const ALL: [Preset; 17] = [
         Preset::Edit,
         Preset::Units,
         Preset::Selection,
@@ -114,6 +144,11 @@ impl Preset {
         Preset::DrillFull,
         Preset::DrillFailed,
         Preset::DrillPassed,
+        Preset::DrillSummary,
+        Preset::Goals,
+        Preset::GoalsEmpty,
+        Preset::Coach,
+        Preset::DrillTesting,
     ];
 
     pub fn label(self) -> &'static str {
@@ -130,6 +165,11 @@ impl Preset {
             Preset::DrillFull => "drill-full-speed",
             Preset::DrillFailed => "drill-failed",
             Preset::DrillPassed => "drill-passed",
+            Preset::DrillSummary => "drill-summary",
+            Preset::Goals => "goals",
+            Preset::GoalsEmpty => "goals-empty",
+            Preset::Coach => "coach",
+            Preset::DrillTesting => "drill-testing",
         }
     }
 
@@ -161,6 +201,24 @@ impl Preset {
             Preset::DrillFull => sandbox.drill = DrillKnob::Full,
             Preset::DrillFailed => sandbox.drill = DrillKnob::Failed,
             Preset::DrillPassed => sandbox.drill = DrillKnob::Passed,
+            Preset::DrillSummary => sandbox.draft = true,
+            Preset::Goals => {
+                sandbox.draft = true;
+                sandbox.tool = ToolKnob::Goals;
+            }
+            Preset::GoalsEmpty => {
+                sandbox.tool = ToolKnob::Goals;
+                sandbox.selection = true;
+            }
+            Preset::Coach => {
+                sandbox.draft = true;
+                sandbox.tool = ToolKnob::Coach;
+            }
+            Preset::DrillTesting => {
+                sandbox.draft = true;
+                sandbox.drill = DrillKnob::Waiting;
+                sandbox.drill_testing = true;
+            }
         }
     }
 }
@@ -216,6 +274,7 @@ fn drill_view(knob: DrillKnob, screen: Rect) -> Option<DrillView> {
         passes_in_row: 0,
         stepped_up: None,
         unavailable: None,
+        testing: false,
     };
     match knob {
         DrillKnob::None => return None,
@@ -285,6 +344,77 @@ fn drill_view(knob: DrillKnob, screen: Rect) -> Option<DrillView> {
     Some(view)
 }
 
+/// The drill being made, its marks placed for `screen`: three goals, and four steps the last of
+/// which has lost the units it marked.
+fn draft_view(screen: Rect, points_per_pixel: f32) -> DrillDraftView {
+    let at = |x: f32, y: f32| {
+        pos2(
+            screen.left() + screen.width() * x / 1920.0,
+            screen.top() + screen.height() * y / 1080.0,
+        )
+    };
+    let body = 9.0 * points_per_pixel;
+    let goal = |kind, owner, label: Option<&str>, amount| DraftGoalView {
+        kind,
+        owner,
+        label: label.map(String::from),
+        amount,
+    };
+    let step = |caption: &str, wait, mark| DraftStepView {
+        caption: caption.into(),
+        wait,
+        mark,
+    };
+    DrillDraftView {
+        aim: "Hold the ramp with marines against a zergling run-by.".into(),
+        goals: vec![
+            goal(GoalKind::Kill, Some(1), Some("Zergling"), 12),
+            goal(GoalKind::Lost, None, Some("Marine"), 2),
+            goal(GoalKind::Time, None, None, 90),
+        ],
+        steps: vec![
+            step(
+                "Pull the marines back to the top of the ramp",
+                false,
+                DraftMark::Move {
+                    at: at(980.0, 300.0),
+                    radius: 64,
+                    radius_points: 64.0 * points_per_pixel,
+                },
+            ),
+            step(
+                "Focus the lings that reach the top first",
+                true,
+                DraftMark::Attack {
+                    targets: vec![
+                        (at(1185.0, 385.0), body),
+                        (at(1225.0, 405.0), body),
+                        (at(1160.0, 425.0), body),
+                    ],
+                },
+            ),
+            step(
+                "Step back so the next wave has to climb",
+                false,
+                DraftMark::Move {
+                    at: at(760.0, 250.0),
+                    radius: 48,
+                    radius_points: 48.0 * points_per_pixel,
+                },
+            ),
+            step(
+                "Snipe the hydralisk",
+                false,
+                DraftMark::Attack {
+                    targets: Vec::new(),
+                },
+            ),
+        ],
+        repeat_from: Some(0),
+        speeds: vec![0.5, 1.0],
+    }
+}
+
 /// The view the game would build for the knobs.
 pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
     let player = |id: u8, name: &str, color: Color32, race, you| PlayerView {
@@ -320,10 +450,23 @@ pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
         };
         (name.to_string(), None, footprint, unit_id >= 106)
     });
+    let points_per_pixel = screen.width() / 853.0;
+    let roster = |owner, unit_type, name: &str, count| RosterEntry {
+        owner,
+        unit_type,
+        name: name.into(),
+        count,
+    };
+    let mut drill = drill_view(knobs.drill, screen);
+    if let Some(drill) = drill.as_mut().filter(|_| knobs.drill_testing) {
+        drill.testing = true;
+        drill.name = "The Gardens ramp hold".into();
+    }
     SandboxView {
-        mode: match knobs.testing {
-            true => Mode::Test,
-            false => Mode::Edit,
+        mode: match (knobs.testing, &drill) {
+            (_, Some(drill)) if drill.testing => Mode::Play,
+            (true, _) | (_, Some(_)) => Mode::Test,
+            (false, None) => Mode::Edit,
         },
         paused: knobs.paused,
         speed: 2,
@@ -355,12 +498,13 @@ pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
             name: Some("Zergling".into()),
             icon: None,
             owner: 1,
+            unit_type: Some(ZERGLING),
             hit_points: 12 * 35 - 20,
             max_hit_points: 12 * 35,
             order: Some(OrderView::AttackMove { x: 3200, y: 3600 }),
         }),
         map_name: "The Gardens".into(),
-        points_per_pixel: screen.width() / 853.0,
+        points_per_pixel,
         scenario: ScenarioView {
             name: match knobs.drill {
                 DrillKnob::None => knobs.named.then(|| "The Gardens lings rush".into()),
@@ -368,7 +512,22 @@ pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
             },
             ..ScenarioView::default()
         },
-        drill: drill_view(knobs.drill, screen),
+        drill,
+        drill_draft: Some(match knobs.draft {
+            true => draft_view(screen, points_per_pixel),
+            false => DrillDraftView {
+                speeds: vec![0.5, 1.0],
+                ..DrillDraftView::default()
+            },
+        }),
+        roster: vec![
+            roster(0, 0, "Terran Marine", 8),
+            roster(0, 7, "Terran SCV", 4),
+            roster(0, 106, "Terran Command Center", 1),
+            roster(1, ZERGLING, "Zerg Zergling", 24),
+            roster(1, 38, "Zerg Hydralisk", 4),
+            roster(1, 41, "Zerg Drone", 9),
+        ],
         ..SandboxView::default()
     }
 }
@@ -391,6 +550,10 @@ pub fn knobs_ui(knobs: &mut crate::knobs::Knobs, ui: &mut egui::Ui) -> bool {
     changed |= ui.checkbox(&mut sandbox.selection, "selection").changed();
     changed |= ui.checkbox(&mut sandbox.named, "saved scenario").changed();
     changed |= ui.checkbox(&mut sandbox.eud, "EUD map").changed();
+    changed |= ui.checkbox(&mut sandbox.draft, "drill made").changed();
+    changed |= ui
+        .checkbox(&mut sandbox.drill_testing, "drill from the builder")
+        .changed();
     ui.horizontal_wrapped(|ui| {
         ui.label("Drill:");
         for (drill, label) in [
@@ -413,6 +576,8 @@ pub fn knobs_ui(knobs: &mut crate::knobs::Knobs, ui: &mut egui::Ui) -> bool {
             (ToolKnob::Select, "Select"),
             (ToolKnob::Units, "Units"),
             (ToolKnob::Erase, "Erase"),
+            (ToolKnob::Coach, "Coach"),
+            (ToolKnob::Goals, "Goals"),
         ] {
             changed |= ui
                 .selectable_value(&mut sandbox.tool, tool, label)

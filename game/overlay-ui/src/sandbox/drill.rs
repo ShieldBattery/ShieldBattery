@@ -14,7 +14,9 @@ use super::{
     BarLayout, CONSOLE_TOP, ChipSpec, EDGE_GAP, ITEM_GAP, PANEL_SHADOW, SandboxCommand, chip,
     divider, hint, inspector, row,
 };
-use crate::colors::{AMBER10, AMBER50, AMBER60, AMBER80, BLUE10, BLUE50, BLUE60, BLUE70, BLUE80};
+use crate::colors::{
+    AMBER10, AMBER50, AMBER60, AMBER80, BLUE10, BLUE50, BLUE60, BLUE70, BLUE80, BLUE99,
+};
 use crate::kit::text::{self, BodyWeight};
 use crate::kit::{motion, theme, widgets};
 use crate::{tr, tr_plural};
@@ -127,6 +129,8 @@ pub struct DrillView {
     pub stepped_up: Option<(u32, f32)>,
     /// Why the drill can't be played here, if it can't.
     pub unavailable: Option<String>,
+    /// Whether it is played from the builder, which `Esc` goes back to.
+    pub testing: bool,
 }
 
 /// How many reps the result's bars have room for.
@@ -182,7 +186,7 @@ fn goal_label(goal: &DrillGoalView) -> String {
 /// A goal as its rule, for the start card: what it counts, then what it asks of it. The count
 /// stands after the label rather than in front of it, since the label is the author's own text,
 /// in the one form whatever the count.
-fn goal_rule(goal: &DrillGoalView) -> String {
+pub(super) fn goal_rule(goal: &DrillGoalView) -> String {
     let units = || {
         goal.label
             .clone()
@@ -264,13 +268,22 @@ pub(super) fn frame(ctx: &Context, drill: &DrillView, layout: &BarLayout) -> Dri
     }
     let hud = hud(ctx, drill, layout, &mut out.commands);
     out.hit_rects.push(hud);
+    // The notices under the HUD stand under the tag of a drill played from the builder.
+    let above_notices = match drill.testing {
+        true => {
+            let tag = testing_tag(ctx, hud, &mut out.commands);
+            out.hit_rects.push(tag);
+            hud.union(tag)
+        }
+        false => hud,
+    };
     match drill.phase {
         DrillPhase::Card => {
             out.hit_rects
                 .push(start_card(ctx, drill, screen, &mut out.commands));
         }
-        DrillPhase::Waiting => waiting_tag(ctx, hud),
-        DrillPhase::Running => step_up_notice(ctx, drill, hud),
+        DrillPhase::Waiting => waiting_tag(ctx, above_notices),
+        DrillPhase::Running => step_up_notice(ctx, drill, above_notices),
         DrillPhase::Ended => {
             if let Some(result) = &drill.result {
                 out.hit_rects
@@ -386,6 +399,10 @@ fn hud_contents(ui: &mut Ui, drill: &DrillView, compact: bool, asked: &mut Vec<S
     );
     if restart.clicked() {
         asked.push(SandboxCommand::RetryDrill);
+    }
+    // A drill played from the builder goes back to it from its tag under the HUD instead.
+    if drill.testing {
+        return;
     }
     let leave = chip(
         ui,
@@ -638,6 +655,75 @@ fn speeds_line(ui: &mut Ui, drill: &DrillView, content: f32) {
             .with_color(theme::TEXT_SECONDARY)
             .job_wrapped(&line, content),
     );
+}
+
+/// The tag under the HUD of a drill played from the builder, saying so and how to go back to Edit,
+/// which a click on it does too. Returns where it is.
+fn testing_tag(ctx: &Context, hud: Rect, asked: &mut Vec<SandboxCommand>) -> Rect {
+    Area::new(Id::new("sb_drill_testing"))
+        .order(Order::Middle)
+        .constrain(false)
+        .fixed_pos(pos2(hud.left(), hud.bottom() + 8.0))
+        .show(ctx, |ui| {
+            let label = tr!("sandbox.drillTesting", "Testing");
+            let back = tr!("sandbox.drillBackToEdit", "back to Edit");
+            let label_spec = text::body(13.0, BodyWeight::Semibold).with_color(BLUE99);
+            let back_spec = text::body(13.0, BodyWeight::Medium).with_color(theme::TEXT_SECONDARY);
+            let label = label_spec.galley(ui, &label);
+            let dot = back_spec.galley(ui, "·");
+            let back = back_spec.galley(ui, &back);
+            let key = widgets::kbd_size(ui, "Esc");
+            let gap = 6.0;
+            let pad = vec2(12.0, 6.0);
+            let content = vec2(
+                label.size().x + gap + dot.size().x + gap + key.x + gap + back.size().x,
+                key.y.max(label.size().y),
+            );
+            let (rect, response) =
+                ui.allocate_exact_size(content + pad * 2.0, egui::Sense::click());
+            let corner_radius = theme::radius(theme::RADIUS_PANEL);
+            ui.painter()
+                .rect_filled(rect, corner_radius, theme::alpha(BLUE10, 0.9));
+            ui.painter().add(Shape::rect_stroke(
+                rect,
+                corner_radius,
+                Stroke::new(theme::HAIRLINE, theme::alpha(BLUE80, 0.6)),
+                StrokeKind::Inside,
+            ));
+            widgets::state_overlay(ui, &response, rect, corner_radius);
+            widgets::focus_ring(ui, &response, rect, corner_radius);
+            let y = rect.center().y;
+            let mut x = rect.left() + pad.x;
+            for (galley, color) in [(label, label_spec.color), (dot, back_spec.color)] {
+                let width = galley.size().x;
+                ui.painter()
+                    .galley(pos2(x, y - galley.size().y * 0.5), galley, color);
+                x += width + gap;
+            }
+            widgets::paint_kbd(
+                ui,
+                Rect::from_min_size(pos2(x, y - key.y * 0.5), key),
+                "Esc",
+            );
+            x += key.x + gap;
+            ui.painter()
+                .galley(pos2(x, y - back.size().y * 0.5), back, back_spec.color);
+            hint(
+                ui,
+                &response,
+                &tr!("sandbox.drillBackTitle", "Back to Edit"),
+                Some(&tr!(
+                    "sandbox.drillBackNote",
+                    "Stops the drill and puts the edited position back, the drill as you left it."
+                )),
+                &["Esc"],
+            );
+            if response.clicked() {
+                asked.push(SandboxCommand::SetMode(super::Mode::Edit));
+            }
+            rect
+        })
+        .inner
 }
 
 /// The quiet tag under the HUD while a step holds the world still.

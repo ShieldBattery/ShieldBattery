@@ -89,7 +89,7 @@ impl Mode {
 }
 
 /// What a frame wants the host to do to the game.
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Intent {
     /// Dismiss a replaced native dialog through its own return control
     /// ([`NativeDialog::return_control_id`]), because the surface standing in
@@ -488,6 +488,11 @@ impl Shell {
         self.sandbox.set_tool(tool, unit);
     }
 
+    /// Picks the step of the drill being made that the Coach tool edits, as a click on it would.
+    pub fn set_sandbox_drill_step(&mut self, step: Option<usize>) {
+        self.sandbox.set_drill_step(step);
+    }
+
     /// Opens or closes a menu on the alliances screen, for a host restoring what a player had open.
     pub fn set_alliances_menu(&mut self, menu: Option<AlliancesMenu>) {
         self.alliances_menu = menu;
@@ -881,6 +886,11 @@ impl Shell {
             .sandbox
             .filter(|_| self.host.sandbox && self.host.game_started)
         {
+            // A press the game takes is a press away from the sandbox's text fields, which would
+            // otherwise keep the keyboard from the game.
+            if game_primary_press.is_some() {
+                ctx.memory_mut(|memory| memory.stop_text_input());
+            }
             let out = self.sandbox.frame(ctx, view, self.host.minimap_rect);
             hit_rects.extend(out.hit_rects.into_iter().map(HitRect::new));
             self.intents

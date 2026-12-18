@@ -23,12 +23,12 @@
 use bw_dat::{Unit, UnitId, order};
 use parking_lot::Mutex;
 
+use super::authoring::{self, Goal, LiveDrill, Mark, Step, Target};
 use super::pace::{self, Speed};
 use super::{keep_wanted_cheat_flags, reveal, scenario, state};
 use crate::bw::Bw;
 use crate::bw_scr::BwScr;
 use crate::game_thread;
-use crate::sandbox_scenario::{DrillGoal, DrillMark, ScenarioDrill};
 
 /// How many reps passed in a row at one speed move the next rep to the next speed.
 const PASSES_TO_STEP_UP: u32 = 2;
@@ -149,6 +149,8 @@ pub struct DrillPanel {
     pub stepped_up: Option<(u32, f64)>,
     /// Why the drill can't be played in this game, if it can't.
     pub unavailable: Option<String>,
+    /// Whether it is played from the builder, to go back to editing it.
+    pub testing: bool,
 }
 
 /// The units a goal counts, by owner and type.
@@ -166,7 +168,10 @@ impl Counted {
 
 /// The live state of a drill being played.
 struct Play {
-    drill: &'static ScenarioDrill,
+    drill: LiveDrill,
+    /// The speed the builder ran at, to put back once a drill played from it ends; `None` for a
+    /// game started to play the drill.
+    builder_speed: Option<Speed>,
     /// The local player's id.
     person: u8,
     phase: Phase,
@@ -192,18 +197,10 @@ struct Play {
 
 static PLAY: Mutex<Option<Play>> = Mutex::new(None);
 
-/// The drill the game was started to play, if it was.
-fn played_drill() -> Option<&'static ScenarioDrill> {
-    let setup = game_thread::setup_info()?;
-    if !setup.sandbox_options.play_drill {
-        return None;
-    }
-    scenario::launched_scenario()?.drill.as_ref()
-}
-
 /// Whether the game was started to play its scenario's drill.
 pub(super) fn is_play() -> bool {
-    played_drill().is_some()
+    game_thread::setup_info().is_some_and(|x| x.sandbox_options.play_drill)
+        && scenario::launched_scenario().is_some_and(|x| x.drill.is_some())
 }
 
 /// Forgets the drill of the game before.
@@ -217,12 +214,42 @@ pub(super) fn holding() -> bool {
     PLAY.lock().as_ref().is_some_and(|x| x.phase == Phase::Held)
 }
 
-/// Opens the drill on its start card, the world held still. Runs once, at the game's first logic
-/// step, after the scenario is rebuilt.
+/// Opens the drill the game was started to play on its start card, the world held still. Runs
+/// once, at the game's first logic step, after the scenario is rebuilt.
 pub(super) unsafe fn open(bw: &BwScr) {
-    let Some(drill) = played_drill() else {
+    if !is_play() {
         return;
-    };
+    }
+    unsafe {
+        let Some(drill) = authoring::launched_drill(bw) else {
+            return;
+        };
+        open_drill(bw, drill, None);
+    }
+}
+
+/// Opens `drill`, made in the builder, on its start card, the world held still at the edited
+/// position. `speed` is the speed the builder ran at, put back by [`close`].
+pub(super) unsafe fn open_from_builder(bw: &BwScr, drill: LiveDrill, speed: Speed) {
+    unsafe { open_drill(bw, drill, Some(speed)) };
+}
+
+/// Stops playing a drill played from the builder, returning the speed the builder ran at.
+pub(super) fn close() -> Option<Speed> {
+    let mut play = PLAY.lock();
+    let speed = play.as_ref()?.builder_speed?;
+    *play = None;
+    Some(speed)
+}
+
+/// Whether a drill is played from the builder.
+pub(super) fn is_from_builder() -> bool {
+    PLAY.lock()
+        .as_ref()
+        .is_some_and(|x| x.builder_speed.is_some())
+}
+
+unsafe fn open_drill(bw: &BwScr, drill: LiveDrill, builder_speed: Option<Speed>) {
     unsafe {
         let Some(person) = super::control::person(bw) else {
             warn!("Sandbox drill: no local player; the drill can't be played");
@@ -232,8 +259,20 @@ pub(super) unsafe fn open(bw: &BwScr) {
             info!("Sandbox drill: can't be played, the start can't be kept: {reason}");
             reason
         });
+        info!(
+            "Sandbox drill: opened \"{}\"{}: {} goals, {} steps, speeds {:?}",
+            drill.aim,
+            match builder_speed {
+                Some(_) => " from the builder",
+                None => "",
+            },
+            drill.goals.len(),
+            drill.steps.len(),
+            drill.speeds
+        );
         let mut play = Play {
             drill,
+            builder_speed,
             person,
             phase: Phase::Card,
             rep: 0,
@@ -253,13 +292,6 @@ pub(super) unsafe fn open(bw: &BwScr) {
         };
         play.baseline = baseline(bw, &play);
         play.goals = evaluate_goals(bw, &play, 0);
-        info!(
-            "Sandbox drill: opened \"{}\": {} goals, {} steps, speeds {:?}",
-            drill.aim,
-            drill.goals.len(),
-            drill.steps.len(),
-            drill.speeds
-        );
         *PLAY.lock() = Some(play);
     }
 }
@@ -357,7 +389,7 @@ impl Play {
         Speed::of_multiple(self.speed()).is_some_and(Speed::is_slow)
     }
 
-    fn current_step(&self) -> Option<&'static crate::sandbox_scenario::DrillStep> {
+    fn current_step(&self) -> Option<&Step> {
         match self.coached() {
             true => self.drill.steps.get(self.step),
             false => None,
@@ -369,39 +401,34 @@ impl Play {
 /// the drill's repeat step, or ends.
 unsafe fn set_step(bw: &BwScr, play: &mut Play, mut index: usize, frame: u32) {
     unsafe {
-        let steps = &play.drill.steps;
-        if index >= steps.len() {
+        let count = play.drill.steps.len();
+        if index >= count {
             index = match play.drill.repeat_from {
-                Some(from) if (from as usize) < steps.len() => from as usize,
-                _ => steps.len(),
+                Some(from) if from < count => from,
+                _ => count,
             };
         }
         play.step = index;
         play.step_frame = frame;
-        play.step_target_hp = None;
-        if let Some(step) = play.current_step()
-            && let DrillMark::Attack { targets } = &step.mark
-            && let Some(target) = attack_target(bw, targets)
-        {
-            play.step_target_hp = Some((*target as usize, target.hitpoints()));
-        }
+        play.step_target_hp = match play.current_step().map(|x| &x.mark) {
+            Some(Mark::Attack { targets }) => {
+                attack_target(bw, targets).map(|target| (*target as usize, target.hitpoints()))
+            }
+            _ => None,
+        };
     }
 }
 
-/// The first of `targets` (scenario unit indexes) still alive on the map.
-unsafe fn attack_target(bw: &BwScr, targets: &[u32]) -> Option<Unit> {
+/// The first of `targets` still alive on the map.
+unsafe fn attack_target(bw: &BwScr, targets: &[Target]) -> Option<Unit> {
     unsafe {
-        let addresses: Vec<usize> = targets
-            .iter()
-            .filter_map(|&x| scenario::rebuilt_unit(x))
-            .collect();
         let alive: Vec<Unit> = bw
             .active_units()
-            .filter(|&unit| addresses.contains(&(*unit as usize)) && is_alive(unit))
+            .filter(|&unit| is_alive(unit) && targets.iter().any(|x| x.is(unit)))
             .collect();
-        addresses
+        targets
             .iter()
-            .find_map(|&address| alive.iter().copied().find(|x| **x as usize == address))
+            .find_map(|target| alive.iter().copied().find(|&x| target.is(x)))
     }
 }
 
@@ -435,25 +462,19 @@ unsafe fn alive_counts(bw: &BwScr, play: &Play) -> Vec<u32> {
 }
 
 /// The units `goal` counts.
-fn counted_by(goal: &DrillGoal, person: u8) -> Option<Counted> {
+fn counted_by(goal: &Goal, person: u8) -> Option<Counted> {
     match *goal {
-        DrillGoal::Kill {
-            owner, unit_type, ..
-        } => {
-            let player = scenario::slot_players()
-                .get(usize::from(owner))
-                .copied()
-                .flatten()?;
-            Some(Counted {
-                player,
-                unit_type: unit_type.map(UnitId),
-            })
-        }
-        DrillGoal::LoseAtMost { unit_type, .. } => Some(Counted {
+        Goal::Kill {
+            player, unit_type, ..
+        } => Some(Counted {
+            player: player?,
+            unit_type: unit_type.map(UnitId),
+        }),
+        Goal::LoseAtMost { unit_type, .. } => Some(Counted {
             player: person,
             unit_type: unit_type.map(UnitId),
         }),
-        DrillGoal::Within { .. } => None,
+        Goal::Within { .. } => None,
     }
 }
 
@@ -483,7 +504,7 @@ unsafe fn evaluate_goals(bw: &BwScr, play: &Play, frame: u32) -> Vec<GoalPanel> 
                     .unwrap_or(0)
                     .saturating_sub(alive.get(i).copied().unwrap_or(0));
                 match goal {
-                    DrillGoal::Kill { count, label, .. } => GoalPanel {
+                    Goal::Kill { count, label, .. } => GoalPanel {
                         kind: GoalKind::Kill,
                         label: label.clone(),
                         value: gone,
@@ -493,7 +514,7 @@ unsafe fn evaluate_goals(bw: &BwScr, play: &Play, frame: u32) -> Vec<GoalPanel> 
                             false => GoalState::Pending,
                         },
                     },
-                    DrillGoal::LoseAtMost { count, label, .. } => GoalPanel {
+                    Goal::LoseAtMost { count, label, .. } => GoalPanel {
                         kind: GoalKind::Lost,
                         label: label.clone(),
                         value: gone,
@@ -503,7 +524,7 @@ unsafe fn evaluate_goals(bw: &BwScr, play: &Play, frame: u32) -> Vec<GoalPanel> 
                             false => GoalState::Pending,
                         },
                     },
-                    DrillGoal::Within {
+                    Goal::Within {
                         seconds: limit,
                         label,
                     } => GoalPanel {
@@ -611,9 +632,9 @@ unsafe fn step_done(bw: &BwScr, play: &Play, frame: u32) -> bool {
         };
         let units = own_mobile_units(bw, play.person);
         match &step.mark {
-            DrillMark::None => frame.saturating_sub(play.step_frame) >= UNMARKED_STEP_FRAMES,
-            DrillMark::MoveTo { x, y, radius } => most_inside(&units, (*x, *y), *radius),
-            DrillMark::Attack { targets } => {
+            Mark::None => frame.saturating_sub(play.step_frame) >= UNMARKED_STEP_FRAMES,
+            Mark::MoveTo { x, y, radius } => most_inside(&units, (*x, *y), *radius),
+            Mark::Attack { targets } => {
                 let Some(target) = attack_target(bw, targets) else {
                     // Every unit it marks is gone: nothing is left to attack.
                     return true;
@@ -682,7 +703,7 @@ pub(super) unsafe fn after_commands(bw: &BwScr) {
         if play.phase != Phase::Held {
             return;
         }
-        let Some(step) = play.current_step() else {
+        let Some(step) = play.current_step().cloned() else {
             play.phase = Phase::Running;
             pace::set_paused(bw, false);
             return;
@@ -690,9 +711,9 @@ pub(super) unsafe fn after_commands(bw: &BwScr) {
         let frame = bw.rollback_frame_count().unwrap_or(0);
         let units = own_mobile_units(bw, play.person);
         let released = match &step.mark {
-            DrillMark::None => true,
-            DrillMark::MoveTo { x, y, radius } => headed_inside(&units, (*x, *y), *radius),
-            DrillMark::Attack { targets } => match attack_target(bw, targets) {
+            Mark::None => true,
+            Mark::MoveTo { x, y, radius } => headed_inside(&units, (*x, *y), *radius),
+            Mark::Attack { targets } => match attack_target(bw, targets) {
                 Some(target) => ordered_to_attack(&units, target),
                 None => true,
             },
@@ -706,7 +727,7 @@ pub(super) unsafe fn after_commands(bw: &BwScr) {
             return;
         }
         // A move asked for is done once the units arrive; the others are done by the order.
-        if !matches!(step.mark, DrillMark::MoveTo { .. }) {
+        if !matches!(step.mark, Mark::MoveTo { .. }) {
             let next = play.step + 1;
             set_step(bw, play, next, frame);
         }
@@ -809,6 +830,7 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<DrillPanel> {
             passes_in_row: play.passes_in_row,
             stepped_up: play.stepped_up,
             unavailable: play.unavailable.clone(),
+            testing: play.builder_speed.is_some(),
         })
     }
 }
@@ -818,8 +840,8 @@ unsafe fn coach_panel(bw: &BwScr, play: &Play) -> Option<CoachPanel> {
     unsafe {
         let step = play.current_step()?;
         let mark = match &step.mark {
-            DrillMark::None => CoachMarkPanel::None,
-            DrillMark::MoveTo { x, y, radius } => {
+            Mark::None => CoachMarkPanel::None,
+            Mark::MoveTo { x, y, radius } => {
                 let units = own_mobile_units(bw, play.person);
                 let from = (!units.is_empty()).then(|| {
                     let count = units.len() as i64;
@@ -835,11 +857,10 @@ unsafe fn coach_panel(bw: &BwScr, play: &Play) -> Option<CoachPanel> {
                     radius: *radius,
                 }
             }
-            DrillMark::Attack { targets } => {
+            Mark::Attack { targets } => {
                 let target = attack_target(bw, targets)?;
                 let position = target.position();
-                let body = target.id().dimensions();
-                let radius = i32::from(body.left.max(body.right).max(body.top).max(body.bottom));
+                let radius = authoring::body_reach(target.id());
                 CoachMarkPanel::Attack {
                     at: (i32::from(position.x), i32::from(position.y)),
                     radius: radius.max(8) + 6,

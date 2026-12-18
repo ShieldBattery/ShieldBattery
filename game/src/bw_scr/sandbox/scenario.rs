@@ -79,6 +79,8 @@ struct InFlight {
     request_id: u32,
     since: Instant,
     simplified: Vec<(SimplifiedState, u32)>,
+    /// Whether the drill being made was left out of the save for having no goal.
+    drill_left_out: bool,
     identity: Identity,
 }
 
@@ -145,33 +147,6 @@ pub(super) fn rebuilt_unit(index: u32) -> Option<usize> {
 /// The game player id each of the setup's slots plays as.
 pub(super) fn slot_players() -> Vec<Option<u8>> {
     SLOT_PLAYERS.lock().clone()
-}
-
-/// The drill of the scenario the game was started from, its attack marks naming the units by the
-/// indexes `indexes` gives their addresses now. A target no longer on the map is left out, and a
-/// mark left with no targets marks nothing.
-fn drill_for_save(
-    indexes: &std::collections::HashMap<usize, u32>,
-) -> Option<crate::sandbox_scenario::ScenarioDrill> {
-    use crate::sandbox_scenario::DrillMark;
-    let mut drill = launched_scenario()?.drill.clone()?;
-    for step in &mut drill.steps {
-        if let DrillMark::Attack { targets } = &mut step.mark {
-            targets.retain_mut(|target| {
-                match rebuilt_unit(*target).and_then(|unit| indexes.get(&unit)) {
-                    Some(&index) => {
-                        *target = index;
-                        true
-                    }
-                    None => false,
-                }
-            });
-            if targets.is_empty() {
-                step.mark = DrillMark::None;
-            }
-        }
-    }
-    Some(drill)
 }
 
 /// The orders of `unit`, as a scenario would read them: any unit an order targets counts as one
@@ -261,8 +236,18 @@ pub(super) unsafe fn save(bw: &BwScr, as_new: bool) {
         mut scenario,
         simplified,
         indexes,
+        player_ids,
     } = captured;
-    scenario.drill = drill_for_save(&indexes);
+    let (drill, drill_left_out) = super::authoring::for_save(
+        |player| {
+            player_ids
+                .iter()
+                .position(|&x| x == player)
+                .map(|x| x as u8)
+        },
+        |target| indexes.get(&target.address).copied(),
+    );
+    scenario.drill = drill;
     scenario.id = identity.id.clone();
     scenario.name = identity.name.clone();
     scenario.description = identity.description.clone();
@@ -270,7 +255,7 @@ pub(super) unsafe fn save(bw: &BwScr, as_new: bool) {
     scenario.updated_at = now;
     info!(
         "Sandbox scenario: saving {} \"{}\" (request {request_id}, {}): {} players, {} units, {} \
-         resources, simplified {simplified:?}",
+         resources, simplified {simplified:?}, drill {:?}",
         scenario.id,
         scenario.name,
         if overwrite.is_some() {
@@ -281,11 +266,16 @@ pub(super) unsafe fn save(bw: &BwScr, as_new: bool) {
         scenario.players.len(),
         scenario.units.len(),
         scenario.resources.len(),
+        scenario
+            .drill
+            .as_ref()
+            .map(|x| (x.goals.len(), x.steps.len())),
     );
     saves.in_flight = Some(InFlight {
         request_id,
         since: Instant::now(),
         simplified,
+        drill_left_out,
         identity,
     });
     game_thread::send_game_msg_to_async(GameThreadMessage::SandboxScenarioSave(Box::new(
@@ -324,6 +314,7 @@ pub fn saved(answer: &SandboxScenarioSaved) {
             Ok(ScenarioSaved {
                 name: answer.name.clone(),
                 simplified: in_flight.simplified,
+                drill_left_out: in_flight.drill_left_out,
             })
         }
         Some(error) => {

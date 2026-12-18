@@ -414,6 +414,7 @@ pub fn render(
         state.sandbox_tool_applied = Some(knobs.sandbox.tool);
         let (tool, unit) = knobs.sandbox.tool.tool();
         shell.set_sandbox_tool(tool, unit);
+        shell.set_sandbox_drill_step(knobs.sandbox.tool.step());
     }
     // The overlay's size is the emulated screen's knob in every scenario, so the controls offering
     // it light the size the screen is drawn at.

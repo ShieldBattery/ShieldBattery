@@ -5,14 +5,17 @@
 use bw_dat::UnitId;
 use egui::{Pos2, Rect, pos2};
 use overlay_ui::sandbox::{
-    Cheat, CoachMark, CoachView, DrillGoalView, DrillPhase, DrillView, GoalKind, GoalState, Mode,
-    PlayerView, RepView, SandboxCommand, SandboxView, SelectionView, StateUnavailable, spawn_units,
+    Cheat, CoachMark, CoachView, DraftGoalView, DraftMark, DraftStepView, DrillDraftView,
+    DrillEdit, DrillGoalView, DrillPhase, DrillView, GoalKind, GoalState, Mode, NewStep,
+    PlayerView, RepView, RosterEntry, SandboxCommand, SandboxView, SelectionView, StateUnavailable,
+    TargetPick, spawn_units,
 };
 
 use super::{BwVars, MapView, production, stats};
 use crate::app_messages::{GameSetupInfo, MapInfo};
 use crate::bw_scr::sandbox::{
-    self, MapArea, PanelState, SPEEDS, SandboxAction, SelectGesture, cheat_flag, note_gesture,
+    self, DrillChange, MapArea, PanelState, SPEEDS, SandboxAction, SelectGesture, cheat_flag,
+    note_gesture,
 };
 
 /// The view of a sandbox game the controls draw, `removing` saying whether they need to know where
@@ -63,9 +66,11 @@ pub(super) fn build_view(
         _ => String::new(),
     };
     SandboxView {
-        // A drill played draws its own controls; to the builder's keys it is a running game.
+        // A drill played draws its own controls; to the builder's keys one the game was started
+        // to play is a running game, and one played from the builder is played.
         mode: match state.mode {
             sandbox::Mode::Edit => Mode::Edit,
+            sandbox::Mode::Play if state.drill.as_ref().is_some_and(|x| x.testing) => Mode::Play,
             sandbox::Mode::Test | sandbox::Mode::Play => Mode::Test,
         },
         paused: state.paused,
@@ -103,6 +108,71 @@ pub(super) fn build_view(
             .drill
             .as_ref()
             .map(|drill| drill_view(bw, drill, &state.scenario, screen)),
+        drill_draft: state
+            .draft
+            .as_ref()
+            .map(|draft| draft_view(bw, draft, screen)),
+        roster: state
+            .roster
+            .iter()
+            .map(|&(owner, unit_type, count)| RosterEntry {
+                owner,
+                unit_type,
+                name: unit_name(bw, UnitId(unit_type)),
+                count,
+            })
+            .collect(),
+    }
+}
+
+/// The drill being made, its marks moved from map pixels to the overlay's points on `screen`.
+fn draft_view(bw: &BwVars, draft: &sandbox::DraftPanel, screen: Rect) -> DrillDraftView {
+    let point = |x: i32, y: i32| to_screen(bw.map_view, screen, x as f32, y as f32);
+    let scale = points_per_pixel(bw.map_view, screen);
+    DrillDraftView {
+        aim: draft.aim.clone(),
+        goals: draft
+            .goals
+            .iter()
+            .map(|goal| DraftGoalView {
+                kind: goal_kind(goal.kind),
+                owner: goal.owner,
+                label: goal.label.clone(),
+                amount: goal.amount,
+            })
+            .collect(),
+        steps: draft
+            .steps
+            .iter()
+            .map(|step| DraftStepView {
+                caption: step.caption.clone(),
+                wait: step.wait,
+                mark: match &step.mark {
+                    sandbox::MarkDraft::None => DraftMark::None,
+                    sandbox::MarkDraft::MoveTo { x, y, radius } => DraftMark::Move {
+                        at: point(*x, *y),
+                        radius: (*radius).max(0) as u32,
+                        radius_points: *radius as f32 * scale,
+                    },
+                    sandbox::MarkDraft::Attack { targets } => DraftMark::Attack {
+                        targets: targets
+                            .iter()
+                            .map(|&(x, y, reach)| (point(x, y), (reach.max(8) + 6) as f32 * scale))
+                            .collect(),
+                    },
+                },
+            })
+            .collect(),
+        repeat_from: draft.repeat_from,
+        speeds: draft.speeds.iter().map(|&x| x as f32).collect(),
+    }
+}
+
+fn goal_kind(kind: sandbox::GoalKind) -> GoalKind {
+    match kind {
+        sandbox::GoalKind::Kill => GoalKind::Kill,
+        sandbox::GoalKind::Lost => GoalKind::Lost,
+        sandbox::GoalKind::Time => GoalKind::Time,
     }
 }
 
@@ -116,11 +186,7 @@ fn drill_view(
     let point = |(x, y): (i32, i32)| to_screen(bw.map_view, screen, x as f32, y as f32);
     let scale = points_per_pixel(bw.map_view, screen);
     let goal = |goal: &sandbox::GoalPanel| DrillGoalView {
-        kind: match goal.kind {
-            sandbox::GoalKind::Kill => GoalKind::Kill,
-            sandbox::GoalKind::Lost => GoalKind::Lost,
-            sandbox::GoalKind::Time => GoalKind::Time,
-        },
+        kind: goal_kind(goal.kind),
         label: goal.label.clone(),
         value: goal.value,
         target: goal.target,
@@ -173,6 +239,7 @@ fn drill_view(
         passes_in_row: drill.passes_in_row,
         stepped_up: drill.stepped_up.map(|(count, speed)| (count, speed as f32)),
         unavailable: drill.unavailable.clone(),
+        testing: drill.testing,
     }
 }
 
@@ -204,6 +271,7 @@ fn selection(bw: &BwVars, state: &PanelState) -> Option<SelectionView> {
         name: one_kind.then(|| unit_name(bw, kind)),
         icon: one_kind.then(|| production::unit_icon(kind, bw)),
         owner: first.player(),
+        unit_type: one_kind.then_some(kind.0),
         hit_points,
         max_hit_points,
         order: state.selection_order,
@@ -289,6 +357,7 @@ pub(super) fn action_for(
     Some(match command {
         SandboxCommand::SetMode(Mode::Edit) => SandboxAction::LeaveTest,
         SandboxCommand::SetMode(Mode::Test) => SandboxAction::EnterTest,
+        SandboxCommand::SetMode(Mode::Play) => SandboxAction::EnterPlay,
         SandboxCommand::KeepPosition => SandboxAction::KeepPosition,
         SandboxCommand::SetPaused(paused) => SandboxAction::SetPaused(paused),
         SandboxCommand::StepFrame => SandboxAction::StepFrame,
@@ -339,8 +408,51 @@ pub(super) fn action_for(
         SandboxCommand::ActAs(player) => SandboxAction::ActAs(Some(player)),
         SandboxCommand::StartDrill => SandboxAction::StartDrill,
         SandboxCommand::RetryDrill => SandboxAction::RetryDrill,
+        SandboxCommand::Drill(edit) => SandboxAction::Drill(drill_change(edit, bw, screen)),
         SandboxCommand::Leave => return None,
     })
+}
+
+/// The change to the drill being made that `edit` asks for, its screen points made map pixels.
+fn drill_change(edit: DrillEdit, bw: &BwVars, screen: Rect) -> DrillChange {
+    let pick = |pick: TargetPick| match pick {
+        TargetPick::Selection => sandbox::TargetPick::Selection,
+        TargetPick::In(rect) => sandbox::TargetPick::In(map_area(bw.map_view, screen, rect)),
+    };
+    match edit {
+        DrillEdit::SetAim(aim) => DrillChange::SetAim(aim),
+        DrillEdit::AddGoal(goal) => DrillChange::AddGoal(goal),
+        DrillEdit::SetGoalAmount { goal, amount } => DrillChange::SetGoalAmount { goal, amount },
+        DrillEdit::RemoveGoal(goal) => DrillChange::RemoveGoal(goal),
+        DrillEdit::SetSpeed { speed, on } => DrillChange::SetSpeed { speed, on },
+        DrillEdit::AddStep(NewStep::MoveTo { at, radius }) => {
+            let (x, y) = to_map(bw.map_view, screen, at);
+            DrillChange::AddMove {
+                x,
+                y,
+                radius: radius as i32,
+            }
+        }
+        DrillEdit::AddStep(NewStep::Attack(target)) => DrillChange::AddAttack(pick(target)),
+        DrillEdit::AddStep(NewStep::Caption) => DrillChange::AddCaption,
+        DrillEdit::SetCaption { step, caption } => DrillChange::SetCaption { step, caption },
+        DrillEdit::SetWait { step, wait } => DrillChange::SetWait { step, wait },
+        DrillEdit::SetRadius { step, radius } => DrillChange::SetRadius {
+            step,
+            radius: radius as i32,
+        },
+        DrillEdit::MoveMark { step, to } => {
+            let (x, y) = to_map(bw.map_view, screen, to);
+            DrillChange::MoveMark { step, x, y }
+        }
+        DrillEdit::SetTargets { step, pick: target } => DrillChange::SetTargets {
+            step,
+            pick: pick(target),
+        },
+        DrillEdit::MoveStep { step, up } => DrillChange::MoveStep { step, up },
+        DrillEdit::RemoveStep(step) => DrillChange::RemoveStep(step),
+        DrillEdit::SetRepeatFrom(from) => DrillChange::SetRepeatFrom(from),
+    }
 }
 
 #[cfg(test)]
@@ -371,6 +483,8 @@ mod tests {
             selection_order: None,
             scenario: Default::default(),
             drill: None,
+            draft: None,
+            roster: Vec::new(),
         }
     }
 

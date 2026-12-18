@@ -1,8 +1,8 @@
 //! The inspector docked at the right edge of the screen while the game is edited, between the
 //! resource readout and the command card. Its header names what it shows: the scenario with nothing
 //! selected (its players, their starting resources and the cheats), the unit palette with the
-//! Units tool, what the Erase tool does, or the units selected (whose they are, their health and
-//! their order).
+//! Units tool, what the Erase tool does, the units selected (whose they are, their health and
+//! their order), or the drill being made with the Coach and Goals tools.
 
 use egui::{
     Align, Area, Context, Frame, Id, Layout, Margin, Order, Rect, ScrollArea, Sense, Shape, Stroke,
@@ -41,7 +41,7 @@ const TILE_ICON: Vec2 = vec2(32.0, 30.0);
 pub(super) const TILE_COLUMNS: usize = 6;
 
 /// The height of a row of chips.
-const CHIP_ROW: f32 = 30.0;
+pub(super) const CHIP_ROW: f32 = 30.0;
 
 /// Where the inspector stands on `screen`: its top left corner, and the most height it has.
 pub(super) fn place(screen: Rect) -> (egui::Pos2, f32) {
@@ -96,10 +96,30 @@ pub(super) fn draw(
                                 match (sandbox.tool(), &view.selection) {
                                     (Tool::Units, _) => units(ui, sandbox, view),
                                     (Tool::Erase, _) => erase(ui),
+                                    (Tool::Coach, _) => {
+                                        super::authoring::coach(
+                                            ui,
+                                            &mut sandbox.authoring,
+                                            view,
+                                            asked,
+                                        );
+                                    }
+                                    (Tool::Goals, _) => {
+                                        super::authoring::goals(
+                                            ui,
+                                            &mut sandbox.authoring,
+                                            view,
+                                            asked,
+                                        );
+                                    }
                                     (Tool::Select, Some(selection)) => {
                                         selected(ui, view, selection, asked)
                                     }
-                                    (Tool::Select, None) => scenario(ui, view, asked),
+                                    (Tool::Select, None) => {
+                                        if let Some(tool) = scenario(ui, view, asked) {
+                                            sandbox.set_tool(tool, None);
+                                        }
+                                    }
                                 }
                             });
                     });
@@ -153,6 +173,19 @@ fn header(ui: &mut Ui, sandbox: &SandboxUi, view: &SandboxView) -> f32 {
                 "sandbox.eraseSubtitle",
                 "Click a unit or drag a box to erase"
             ),
+        ),
+        (Tool::Coach, _) => (
+            Lead::Glyph(Icon::Coach),
+            tr!("sandbox.toolCoach", "Coach"),
+            tr!(
+                "sandbox.coachSubtitle",
+                "What the player is shown, one step at a time"
+            ),
+        ),
+        (Tool::Goals, _) => (
+            Lead::Glyph(Icon::Goals),
+            tr!("sandbox.toolGoals", "Goals"),
+            tr!("sandbox.goalsSubtitle", "What a rep has to do to pass"),
         ),
         (Tool::Select, Some(selection)) => {
             let owner = view.player_name(selection.owner);
@@ -240,13 +273,13 @@ fn selection_title(selection: &SelectionView) -> String {
 }
 
 /// The heading over one of the inspector's sections.
-fn section(ui: &mut Ui, label: &str) {
+pub(super) fn section(ui: &mut Ui, label: &str) {
     ui.add_space(2.0);
     ui.label(text::column_label().job(label));
 }
 
 /// A line of quiet text, wrapped to the inspector.
-fn note(ui: &mut Ui, note: &str) {
+pub(super) fn note(ui: &mut Ui, note: &str) {
     let width = ui.available_width();
     ui.label(
         text::body(12.5, BodyWeight::Regular)
@@ -257,7 +290,7 @@ fn note(ui: &mut Ui, note: &str) {
 
 /// A chip that is one of a set, lit in the kit's blue while it is the one taken, marked with a
 /// player's color where it stands for one. Returns its response.
-fn choice_chip(
+pub(super) fn choice_chip(
     ui: &mut Ui,
     id: Id,
     label: &str,
@@ -310,7 +343,12 @@ fn choice_chip(
 
 /// Lays out `count` chips of a set `per_row` to a row, each as wide as the row allows, `add`
 /// drawing the one at an index at the width given.
-fn chip_rows(ui: &mut Ui, count: usize, per_row: usize, mut add: impl FnMut(&mut Ui, usize, f32)) {
+pub(super) fn chip_rows(
+    ui: &mut Ui,
+    count: usize,
+    per_row: usize,
+    mut add: impl FnMut(&mut Ui, usize, f32),
+) {
     let gap = 6.0;
     let per_row = per_row.max(1);
     let width = (ui.available_width() - gap * (per_row - 1) as f32) / per_row as f32;
@@ -355,9 +393,11 @@ fn acting_as(ui: &mut Ui, view: &SandboxView, asked: &mut Vec<SandboxCommand>) {
     );
 }
 
-/// The scenario, with nothing selected: its players and their starting resources, and the cheats.
-fn scenario(ui: &mut Ui, view: &SandboxView, asked: &mut Vec<SandboxCommand>) {
+/// The scenario, with nothing selected: its drill, its players and their starting resources, and
+/// the cheats. Returns the tool a row of the drill asks for.
+fn scenario(ui: &mut Ui, view: &SandboxView, asked: &mut Vec<SandboxCommand>) -> Option<Tool> {
     acting_as(ui, view, asked);
+    let tool = super::authoring::summary(ui, view);
     // The players' heading names the two columns of steppers under each player as well.
     let half = (ui.available_width() - 6.0) / 2.0;
     row(ui, 18.0, |ui| {
@@ -460,6 +500,7 @@ fn scenario(ui: &mut Ui, view: &SandboxView, asked: &mut Vec<SandboxCommand>) {
              writes."
         ),
     );
+    tool
 }
 
 /// A stepper over a player's minerals or gas, `label` naming the amount. Returns the step taken.

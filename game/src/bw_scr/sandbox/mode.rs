@@ -9,10 +9,14 @@
 //! was when Test began ([`super::state`]), unless Keep this position made the position Test had
 //! reached the edited one. A game that can't keep its state (a map with EUD triggers) can't go
 //! back: leaving Test there holds the world still where it is.
+//!
+//! Play plays the drill being made (see [`super::authoring`]) from the edited position as a player
+//! would play it, and leaving it goes back to Edit at that position. A game started to play its
+//! scenario's drill is in Play from its first frame and never edits it.
 
 use parking_lot::Mutex;
 
-use super::{control, drill, keep_wanted_cheat_flags, pace, reveal, state};
+use super::{authoring, control, drill, keep_wanted_cheat_flags, pace, reveal, state};
 use crate::bw_scr::BwScr;
 
 /// Whether the game is being edited or tested.
@@ -87,6 +91,57 @@ pub(super) unsafe fn leave_test(bw: &BwScr) {
         MODE.lock().mode = Mode::Edit;
         pace::set_paused(bw, true);
         debug!("Sandbox: back to Edit; the edited position was put back: {restored}");
+    }
+}
+
+/// Plays the drill being made from the edited position, keeping that position to come back to.
+/// From Test, the edited position is put back first.
+pub(super) unsafe fn enter_play(bw: &BwScr) {
+    unsafe {
+        if mode() == Mode::Test {
+            leave_test(bw);
+        }
+        if mode() != Mode::Edit {
+            return;
+        }
+        let Some(drill) = authoring::playable() else {
+            debug!("Sandbox: play the drill: it has no goal");
+            return;
+        };
+        if let Some(reason) = state::panel().unavailable {
+            debug!("Sandbox: play the drill: the edited position can't be kept: {reason}");
+            return;
+        }
+        control::release(bw);
+        if !state::save(bw) {
+            warn!("Sandbox: play the drill: the edited position couldn't be kept");
+            return;
+        }
+        let (speed, _) = pace::panel();
+        MODE.lock().mode = Mode::Play;
+        drill::open_from_builder(bw, drill, speed);
+    }
+}
+
+/// Stops playing the drill being made, back in Edit at the edited position. Does nothing in a game
+/// started to play its scenario's drill.
+pub(super) unsafe fn leave_play(bw: &BwScr) {
+    if mode() != Mode::Play || !drill::is_from_builder() {
+        return;
+    }
+    unsafe {
+        let speed = drill::close();
+        let restored = state::restore(bw);
+        if restored {
+            keep_wanted_cheat_flags(bw);
+            reveal::after_restore(bw);
+        }
+        if let Some(speed) = speed {
+            pace::set_speed(bw, speed);
+        }
+        MODE.lock().mode = Mode::Edit;
+        pace::set_paused(bw, true);
+        info!("Sandbox: back to Edit from the drill; the edited position was put back: {restored}");
     }
 }
 

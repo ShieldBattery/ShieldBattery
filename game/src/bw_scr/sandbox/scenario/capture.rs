@@ -46,6 +46,8 @@ pub struct Captured {
     pub simplified: Vec<(SimplifiedState, u32)>,
     /// The index each unit saved was given, by its address.
     pub indexes: HashMap<usize, u32>,
+    /// The game player id of each of the scenario's players, in its order.
+    pub player_ids: Vec<u8>,
 }
 
 /// The units.dat flag of a building that can lift off.
@@ -327,6 +329,7 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
             },
             simplified,
             indexes,
+            player_ids: players.iter().map(|x| x.id).collect(),
         })
     }
 }

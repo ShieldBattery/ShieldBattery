@@ -320,6 +320,7 @@ fn a_scenario_save_puts_up_its_notice_once() {
         result: Ok(ScenarioSaved {
             name: "The Gardens 2026-12-18 14:03".into(),
             simplified: vec![],
+            drill_left_out: false,
         }),
     });
     frame(&ctx, &mut ui, &view, size);
@@ -339,6 +340,7 @@ fn a_scenario_save_counts_what_it_simplified() {
         result: Ok(ScenarioSaved {
             name: "Mutas".into(),
             simplified: vec![(SimplifiedState::Burrowed, 2), (SimplifiedState::Loaded, 1)],
+            drill_left_out: false,
         }),
     };
     assert_eq!(
@@ -350,6 +352,7 @@ fn a_scenario_save_counts_what_it_simplified() {
         result: Ok(ScenarioSaved {
             name: "Mutas".into(),
             simplified: vec![(SimplifiedState::Egg, 1)],
+            drill_left_out: false,
         }),
     };
     assert_eq!(
@@ -438,6 +441,7 @@ fn drill_view(phase: DrillPhase) -> SandboxView {
         passes_in_row: 1,
         stepped_up: None,
         unavailable: None,
+        testing: false,
     });
     view
 }
@@ -511,4 +515,223 @@ fn the_restart_key_plays_a_new_rep_only_once_the_drill_has_started() {
     assert!(ui.restart_drill());
     let out = frame(&ctx, &mut ui, &running, vec2(1920.0, 1080.0));
     assert_eq!(out.commands, vec![SandboxCommand::RetryDrill]);
+}
+
+/// A drill being made: a goal of each kind, and a step of each mark, the last attack's units gone.
+fn draft() -> DrillDraftView {
+    let goal = |kind, owner, label: Option<&str>, amount| DraftGoalView {
+        kind,
+        owner,
+        label: label.map(String::from),
+        amount,
+    };
+    let step = |caption: &str, wait, mark| DraftStepView {
+        caption: caption.into(),
+        wait,
+        mark,
+    };
+    DrillDraftView {
+        aim: "Hold the ramp".into(),
+        goals: vec![
+            goal(GoalKind::Kill, Some(1), Some("Zergling"), 12),
+            goal(GoalKind::Lost, None, None, 2),
+            goal(GoalKind::Time, None, None, 90),
+        ],
+        steps: vec![
+            step(
+                "Up the ramp",
+                false,
+                DraftMark::Move {
+                    at: pos2(900.0, 300.0),
+                    radius: 48,
+                    radius_points: 108.0,
+                },
+            ),
+            step(
+                "Focus the first ling",
+                true,
+                DraftMark::Attack {
+                    targets: vec![(pos2(1100.0, 400.0), 20.0)],
+                },
+            ),
+            step("", false, DraftMark::None),
+            step(
+                "Snipe the hydra",
+                false,
+                DraftMark::Attack {
+                    targets: Vec::new(),
+                },
+            ),
+        ],
+        repeat_from: Some(0),
+        speeds: vec![0.5, 1.0],
+    }
+}
+
+fn editing_with_draft(draft: Option<DrillDraftView>) -> (SandboxUi, SandboxView) {
+    let (ui, mut view) = busiest();
+    view.mode = Mode::Edit;
+    view.drill_draft = draft;
+    (ui, view)
+}
+
+#[test]
+fn the_edit_bar_with_its_three_modes_fits_its_band() {
+    for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
+        let ctx = context();
+        let (mut ui, view) = editing_with_draft(Some(draft()));
+        frame(&ctx, &mut ui, &view, size);
+        frame(&ctx, &mut ui, &view, size);
+        let bar = ctx
+            .memory(|memory| memory.area_rect(Id::new("sb_sandbox_bar")))
+            .unwrap();
+        let band_end = size.x - RESOURCES_WIDTH * size.y / 1080.0;
+        assert!(
+            bar.right() < band_end,
+            "{size:?}: {bar:?} runs past {band_end}"
+        );
+    }
+}
+
+#[test]
+fn play_waits_for_a_goal_and_a_position_to_come_back_to() {
+    let (_, mut view) = editing_with_draft(None);
+    assert!(play_unavailable(&view).is_some(), "no drill can be made");
+    view.drill_draft = Some(DrillDraftView::default());
+    assert!(play_unavailable(&view).is_some(), "no goal yet");
+    view.drill_draft = Some(draft());
+    assert_eq!(play_unavailable(&view), None);
+    view.state_unavailable = Some(StateUnavailable::EudTriggers);
+    assert!(play_unavailable(&view).is_some(), "no way back to Edit");
+}
+
+/// A drill being played, from the builder (`testing`) or in a game started to play it.
+fn playing(testing: bool) -> (SandboxUi, SandboxView) {
+    let (ui, mut view) = editing_with_draft(Some(draft()));
+    view.mode = match testing {
+        true => Mode::Play,
+        false => Mode::Test,
+    };
+    view.drill = Some(DrillView {
+        name: "Ramp".into(),
+        aim: String::new(),
+        phase: DrillPhase::Running,
+        rep: 1,
+        speed: 0.5,
+        speeds: vec![0.5, 1.0],
+        goals: Vec::new(),
+        coach: None,
+        result: None,
+        history: Vec::new(),
+        drill_passed: false,
+        passes_in_row: 0,
+        stepped_up: None,
+        unavailable: None,
+        testing,
+    });
+    (ui, view)
+}
+
+#[test]
+fn esc_goes_back_to_edit_only_from_a_drill_played_in_the_builder() {
+    let ctx = context();
+    let size = vec2(1920.0, 1080.0);
+    let (mut ui, view) = playing(true);
+    frame(&ctx, &mut ui, &view, size);
+    assert!(ui.escape());
+    let out = frame(&ctx, &mut ui, &view, size);
+    assert!(out.commands.contains(&SandboxCommand::SetMode(Mode::Edit)));
+
+    let (mut ui, view) = playing(false);
+    frame(&ctx, &mut ui, &view, size);
+    assert!(!ui.escape());
+    let out = frame(&ctx, &mut ui, &view, size);
+    assert!(out.commands.is_empty(), "{:?}", out.commands);
+}
+
+#[test]
+fn a_drill_played_in_the_builder_shows_its_way_back_under_the_hud() {
+    for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
+        let ctx = context();
+        let (mut ui, view) = playing(true);
+        frame(&ctx, &mut ui, &view, size);
+        frame(&ctx, &mut ui, &view, size);
+        let area = |id: &str| ctx.memory(|memory| memory.area_rect(Id::new(id)));
+        let hud = area("sb_drill_hud").unwrap();
+        let tag = area("sb_drill_testing").unwrap();
+        assert!(tag.top() > hud.bottom(), "{size:?}: {tag:?} under {hud:?}");
+        assert!(tag.right() < size.x * 0.75, "{size:?}: {tag:?}");
+        let band_end = size.x - RESOURCES_WIDTH * size.y / 1080.0;
+        assert!(hud.right() < band_end, "{size:?}: {hud:?}");
+    }
+}
+
+#[test]
+fn the_coach_tool_takes_presses_only_on_its_marks_until_it_is_armed() {
+    let ctx = context();
+    let size = vec2(1920.0, 1080.0);
+    let (mut ui, view) = editing_with_draft(Some(draft()));
+    ui.set_tool(Tool::Coach, None);
+    frame(&ctx, &mut ui, &view, size);
+    let out = frame(&ctx, &mut ui, &view, size);
+    // The bar, the rail and the inspector, then the first step's circle and number, and the
+    // second's number; the caption and the step with no units left have nothing on the map.
+    assert_eq!(out.hit_rects.len(), 3 + 3, "{:?}", out.hit_rects);
+    assert!(out.hit_rects[3..].iter().all(|x| x.area() < 300.0 * 300.0));
+
+    ui.authoring.arm = Some(authoring::Arm::PlaceMove);
+    let out = frame(&ctx, &mut ui, &view, size);
+    assert!(
+        out.hit_rects
+            .iter()
+            .any(|x| x.width() == size.x && x.top() == 0.0),
+        "an armed tool takes the map's presses"
+    );
+    assert!(ui.escape(), "Esc lets go of what is armed");
+    assert_eq!(ui.authoring.arm, None);
+    assert_eq!(ui.tool, Tool::Coach);
+    assert!(ui.escape());
+    assert_eq!(ui.tool, Tool::Select);
+}
+
+#[test]
+fn the_drill_tools_fit_their_inspector_at_both_sizes() {
+    for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
+        for tool in [Tool::Goals, Tool::Coach, Tool::Select] {
+            let ctx = context();
+            let (mut ui, view) = editing_with_draft(Some(draft()));
+            ui.set_tool(tool, None);
+            ui.set_drill_step(Some(1));
+            frame(&ctx, &mut ui, &view, size);
+            frame(&ctx, &mut ui, &view, size);
+            let inspector = ctx
+                .memory(|memory| memory.area_rect(Id::new("sb_sandbox_inspector")))
+                .unwrap();
+            let (origin, _) = inspector::place(Rect::from_min_size(pos2(0.0, 0.0), size));
+            assert_eq!(inspector.min, origin, "{size:?} {tool:?}");
+            assert!(
+                inspector.right() <= size.x,
+                "{size:?} {tool:?}: {inspector:?}"
+            );
+            let command_card_top = size.y * 733.0 / 1080.0;
+            assert!(
+                inspector.bottom() <= command_card_top,
+                "{size:?} {tool:?}: {inspector:?} runs onto the command card"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_step_picked_past_the_last_is_let_go_of() {
+    let ctx = context();
+    let size = vec2(1920.0, 1080.0);
+    let (mut ui, mut view) = editing_with_draft(Some(draft()));
+    ui.set_tool(Tool::Coach, None);
+    ui.set_drill_step(Some(3));
+    frame(&ctx, &mut ui, &view, size);
+    assert_eq!(ui.authoring.step, Some(3));
+    view.drill_draft.as_mut().unwrap().steps.truncate(2);
+    frame(&ctx, &mut ui, &view, size);
+    assert_eq!(ui.authoring.step, Some(1));
 }

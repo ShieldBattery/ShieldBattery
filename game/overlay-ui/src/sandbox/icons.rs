@@ -39,6 +39,18 @@ pub(crate) enum Icon {
     Scenario,
     /// `replay`.
     Restart,
+    /// `school`.
+    Coach,
+    /// `flag`.
+    Goals,
+    /// `sports_score`.
+    Play,
+    /// `arrow_upward`.
+    Up,
+    /// `arrow_downward`.
+    Down,
+    /// `delete`.
+    Delete,
 }
 
 impl Icon {
@@ -75,6 +87,20 @@ impl Icon {
             }
             Icon::Scenario => {
                 "M200 840V200Q200 167 223.5 143.5Q247 120 280 120H680Q713 120 736.5 143.5Q760 167 760 200V840L480 720ZM280 718 480 632 680 718V200H280Z"
+            }
+            Icon::Coach => {
+                "M480 840 200 688V448L40 360L480 120L920 360V680H840V404L760 448V688ZM480 508 754 360 480 212 206 360ZM480 749 680 641V490L480 600L280 490V641ZM480 508ZM480 598ZM480 598Z"
+            }
+            Icon::Goals => {
+                "M200 840V160H560L576 240H800V640H520L504 560H280V840ZM500 400ZM586 560H720V320H510L494 240H280V480H570Z"
+            }
+            Icon::Play => {
+                "M360 240H440V160H360ZM520 240V160H600V240ZM360 560V480H440V560ZM680 400V320H760V400ZM680 560V480H760V560ZM520 560V480H600V560ZM680 240V160H760V240ZM440 320V240H520V320ZM200 800V160H280V240H360V320H280V400H360V480H280V800ZM600 480V400H680V480ZM440 480V400H520V480ZM360 400V320H440V400ZM520 400V320H600V400ZM600 320V240H680V320Z"
+            }
+            Icon::Up => "M440 800V313L216 537L160 480L480 160L800 480L744 537L520 313V800Z",
+            Icon::Down => "M440 160V647L216 423L160 480L480 800L800 480L744 423L520 647V160Z",
+            Icon::Delete => {
+                "M280 840Q247 840 223.5 816.5Q200 793 200 760V240H160V160H360V120H600V160H800V240H760V760Q760 793 736.5 816.5Q713 840 680 840ZM680 240H280V760H680ZM360 680H440V320H360ZM520 680H600V320H520Z"
             }
         }
     }
@@ -161,7 +187,7 @@ pub(crate) fn paint_icon(painter: &Painter, center: Pos2, size: f32, icon: Icon,
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 10] = [
+    const ALL: [Icon; 17] = [
         Icon::Step,
         Icon::Units,
         Icon::Erase,
@@ -172,6 +198,13 @@ mod tests {
         Icon::Test,
         Icon::Keep,
         Icon::Scenario,
+        Icon::Restart,
+        Icon::Coach,
+        Icon::Goals,
+        Icon::Play,
+        Icon::Up,
+        Icon::Down,
+        Icon::Delete,
     ];
 
     #[test]
