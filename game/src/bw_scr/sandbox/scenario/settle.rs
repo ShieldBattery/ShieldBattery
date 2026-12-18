@@ -45,7 +45,7 @@
 //! A Vulture's Spider Mines are set as the unit is made: no command lays a mine without leaving it
 //! on the map.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use bw_dat::{Unit, UnitId, order, unit as unit_id};
@@ -350,7 +350,9 @@ pub(super) unsafe fn begin(
             _ => false,
         };
         let mut tasks = Vec::new();
-        let mut transports: HashMap<usize, (Unit, u32)> = HashMap::new();
+        // By the scenario index of each, so that their tasks, and the commands those give, which
+        // draw from the synced RNG, come in the same order in every game.
+        let mut transports: BTreeMap<u32, Unit> = BTreeMap::new();
         for wanted in wanted {
             let unit = wanted.unit;
             let goal = match wanted.goal {
@@ -360,7 +362,7 @@ pub(super) unsafe fn begin(
                         .iter()
                         .find(|x| *x.1 == transport)
                         .map_or(u32::MAX, |x| *x.0);
-                    transports.insert(*transport as usize, (transport, index));
+                    transports.insert(index, transport);
                     Goal::Load {
                         transport: *transport as usize,
                     }
@@ -457,11 +459,11 @@ pub(super) unsafe fn begin(
                 home,
             });
         }
-        for (address, (transport, index)) in transports {
+        for (index, transport) in transports {
             let position = transport.position();
             if !transport.id().is_building() {
                 tasks.push(Task {
-                    unit: address,
+                    unit: *transport as usize,
                     unit_type: transport.id(),
                     player: transport.player(),
                     index,
