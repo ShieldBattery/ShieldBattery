@@ -376,9 +376,9 @@ the background.
 - **Hovering works**: the game's cursor changes over units and tooltips show (the wireframe
   tooltip, for one).
 - **Keys work**: F10 opens the menu and its hotkeys follow; unit and building hotkeys issue commands
-  (a selected command center + `S` trains an SCV; a hatchery + `S` then `D` morphs a drone). Check
-  that a hotkey took: `B` opened a probe's build menu but `P` then did not start a pylon, where
-  clicking the pylon button did.
+  (a selected command center + `S` trains an SCV; a hatchery + `S` then `D` morphs a drone). The
+  game uses the hotkeys of whoever's StarCraft settings these are, which can differ from the
+  defaults (a remapped pylon key, say), so check that a hotkey took or click the button instead.
 - Posted modifiers don't change the game's key state, so shifted combos can't be driven.
 - **Leave through the menu when the replay is wanted.** `forceQuit` (and `sb-app end`) saves no
   replay. F10, `E`, `Q` (`pressKey` 121, 69, 81) leaves the way a player does, and the replay is
