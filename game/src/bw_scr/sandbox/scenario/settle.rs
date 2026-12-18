@@ -58,7 +58,7 @@ use super::UnitTag;
 use crate::bw::Bw;
 use crate::bw_scr::BwScr;
 use crate::remembered_buildings::TileArea;
-use crate::sandbox_scenario::{Carried, Scenario};
+use crate::sandbox_scenario::{Carried, ResearchKind, Scenario};
 
 /// The most logic steps a settle runs before it gives up on the states not reached by then.
 const MAX_STEPS: u32 = 1500;
@@ -760,8 +760,40 @@ unsafe fn advance(bw: &BwScr, settle: &mut Settle) {
             }
         }
         for (index, built) in done.built {
-            if let Some(tag) = UnitTag::of(bw, built) {
-                settle.made.insert(index, tag);
+            let Some(tag) = UnitTag::of(bw, built) else {
+                continue;
+            };
+            settle.made.insert(index, tag);
+            // A unit the settle builds, an addon, starts what it researches once it is complete.
+            let research = settle
+                .scenario
+                .units
+                .iter()
+                .find(|x| x.index == index)
+                .and_then(|x| x.state.research);
+            let started = settle
+                .tasks
+                .iter()
+                .any(|x| x.unit == tag && matches!(x.goal, Goal::Research { .. }));
+            if let Some(research) = research
+                && built.is_completed()
+                && !started
+            {
+                settle.tasks.push(Task {
+                    unit: tag,
+                    unit_type: built.id(),
+                    index,
+                    goal: Goal::Research {
+                        upgrade: research.kind == ResearchKind::Upgrade,
+                        id: research.id,
+                        frames_left: research.frames_left,
+                    },
+                    phase: 0,
+                    progressed_at: steps,
+                    tries: 0,
+                    outcome: None,
+                    home: None,
+                });
             }
         }
     }

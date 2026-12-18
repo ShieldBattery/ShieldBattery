@@ -78,7 +78,7 @@ covered (a new format field stops it compiling until a fixture holds it), and
 
 | Fixture | You / computer | Holds |
 | --- | --- | --- |
-| `terran.json` | Terran / Zerg | training queue, rally to a unit and to a point, Nuclear Silo with a nuke, an addon being built, a building an SCV builds (one carrying minerals), carrying minerals and gas, loaded in a Dropship and a Bunker, sieged, Spider Mines, lifted, research (tech) and upgrade, research in a building with an addon, stim, cloaked Ghost and Wraith, parasited, blinded, kills, hold, patrol and move orders |
+| `terran.json` | Terran / Zerg | training queue, rally to a unit and to a point, Nuclear Silo with a nuke, an addon being built, a building an SCV builds (one carrying minerals), carrying minerals and gas, loaded in a Dropship and a Bunker, sieged, Spider Mines, lifted, research (tech) and upgrade, research in a building with an addon and in an addon, stim, cloaked Ghost and Wraith, parasited, blinded, kills, hold, patrol and move orders |
 | `zerg.json` | Zerg / Terran | Larvae, a Hatchery morphing to a Lair, Egg, Cocoon and Lurker Egg, a building being made, upgrade and research, burrowed Zergling, Lurker and Drone carrying minerals, loaded in an Overlord, carrying gas, gather and attack-unit and attack-move orders, parasited, kills, rally to a point, creep |
 | `protoss.json` | Protoss / Terran | training queues, rally to a point and a unit, upgrade and research powered by a Pylon, loaded in a Shuttle (a Probe carrying minerals among them), a Reaver's hangar, carrying minerals and gas, parasited, blinded, kills, hold |
 

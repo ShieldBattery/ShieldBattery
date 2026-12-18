@@ -7,8 +7,8 @@
 //! A unit saved in a state (see [`crate::sandbox_scenario::UnitState`]) is made plain, and brought
 //! to its state by the settle (see [`super::settle`]), which gives every unit its order once it is
 //! done. A lifted building is made landed where it flies, on the tile grid, and lifts off from
-//! there; an attached addon isn't made, its building builds it; a loaded unit is made beside its
-//! transport. A Hatchery, Lair or Hive spawns its Larvae in the settle. A unit's kills, who
+//! there; an attached addon isn't made, its building builds it, and it starts its research once
+//! complete; a loaded unit is made beside its transport. A Hatchery, Lair or Hive spawns its Larvae in the settle. A unit's kills, who
 //! parasited or blinded it and a building's rally point are set as it is made, as fields of the
 //! unit's that the game reads as they are.
 //!
