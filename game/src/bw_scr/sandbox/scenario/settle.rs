@@ -1,44 +1,46 @@
 //! Bringing the units of a rebuilt scenario into the states they were saved in (see
 //! [`UnitState`]) before the position is first shown.
 //!
-//! Most states are reached the way a player reaches them, with the commands the owner would give:
-//! a unit burrows, a passenger is right-clicked onto its transport, a building lifts off and flies
+//! Most states are reached the way a player reaches them, with the commands the owner would give: a
+//! unit burrows, a passenger is right-clicked onto its transport, a building lifts off and flies
 //! where it was, a building builds its addon, a Carrier or a Reaver trains what its hangar held, a
 //! Nuclear Silo trains its missile, a worker gathers until it carries what it carried and walks
 //! back, unless it is to load or build next, a Hatchery spawns its Larvae, a Marine or Firebat
-//! stims and a Ghost or Wraith cloaks, their energy and hit points set enough for it and their saved
-//! ones set again once settled. What was unfinished is started the same way: a Larva, a Hydralisk
-//! or a Mutalisk morphs into its egg, a building morphs to its next tier, a Drone made where a Zerg
-//! building stands builds it, an SCV builds the building it was building, a building builds its
-//! addon, trains its queue or starts its research; then the game's own timer of each is set to the
-//! frames it had left, which is all the game keeps of how far along it is, and set again after each
-//! of the settle's later steps, so that none counts it down. That takes game time, so the game runs
-//! logic steps for it, all within the call of the game loop that ran the first one, before anything
-//! is drawn: the settle. While it runs every player is allied with every other, so no unit fights,
-//! every player has the resources the training costs, and no unit but the ones reaching a state has
-//! an order. A unit with more than one state reaches them one after another, as the command for
-//! each would replace the order given for the one before (see `Goal::rank`). An addon whose
-//! building builds it only to be attached is finished on its next step, by its construction timer
-//! being cut short, as is a unit being trained for a hangar or a silo. A Hatchery, Lair or Hive
-//! with fewer Larvae than it was saved with has the timer to its next one cut short, which the game
-//! counts down at each of its checks for a Larva, so that it spawns one at its next check; one with
-//! as many has the timer held full for the rest of the settle, and is left with it full, as if it
-//! had just spawned one. No
-//! building's creep spreads while settling: the timer to its next spread is kept from running out,
-//! so the creep is as the scenario has it.
+//! stims and a Ghost or Wraith cloaks, their energy and hit points set enough for it and their
+//! saved ones set again once settled. What was unfinished is started the same way: a Larva, a
+//! Hydralisk or a Mutalisk morphs into its egg, a building morphs to its next tier, a Drone made
+//! where a Zerg building stands builds it, an SCV builds the building it was building, a building
+//! builds its addon, trains its queue or starts its research; then the game's own timer of each is
+//! set to the frames it had left, which is all the game keeps of how far along it is, and set again
+//! after each of the settle's later steps, so that none counts it down. That takes game time, so
+//! the game runs logic steps for it, all within the call of the game loop that ran the first one,
+//! before anything is drawn: the settle. While it runs every player is allied with every other, so
+//! no unit fights, every player has the resources the training costs, and no unit but the ones
+//! reaching a state has an order. A unit with more than one state reaches them one after another,
+//! as the command for each would replace the order given for the one before (see `Goal::rank`). An
+//! addon whose building builds it only to be attached is finished on its next step, by its
+//! construction timer being cut short, as is a unit being trained for a hangar or a silo. A
+//! Hatchery, Lair or Hive with fewer Larvae than it was saved with has the timer to its next one
+//! cut short, which the game counts down at each of its checks for a Larva, so that it spawns one
+//! at its next check; one with as many has the timer held full for the rest of the settle, and is
+//! left with it full, as if it had just spawned one. No building's creep spreads while settling:
+//! the timer to its next spread is kept from running out, so the creep is as the scenario has it.
+//! Creep no building spreads stays too: the game starts creep receding only where a Zerg building
+//! dies, is canceled or lifts off.
 //!
 //! A command is given only once the game is known to take it, so that no refusal of the game's
 //! reaches the player as its message and sound: an addon is built once its place passes the tests
 //! the game's placement makes of it (explored, buildable, free of creep and of other buildings and
 //! units), a building is built once its place is explored and free of units, every player has
 //! supply to spare for what is trained or morphed while settling, and the game's own cheat that
-//! lifts tech requirements (Modify the Phase Variance) is on for the settle, so that a Comsat
+//! lifts tech requirements (Modify the Phase Variance) is held on for the settle, so that a Comsat
 //! Station or a Nuclear Silo whose Academy or Covert Ops is gone is still built.
 //!
 //! A unit whose state the settle gives up on is stopped and put back where it is saved standing, or
 //! for a passenger beside its transport where it was made, so that a worker that set out for far
-//! minerals or a transport on its way to its passengers doesn't stay where giving up found it. A
-//! building that didn't lift off stays landed where it was made. An SCV that builds walks around
+//! minerals or a transport on its way to its passengers doesn't stay where giving up found it,
+//! unless it reached a later state of its own, which left it where it is to be. A building that
+//! didn't lift off stays landed where it was made. An SCV that builds walks around
 //! its building as it does, and is put back where it was saved, building still.
 //!
 //! Once every state is reached, or the settle gives up on one, the alliances, the resources, the
@@ -173,11 +175,11 @@ enum Goal {
 
 impl Goal {
     /// Where the goal comes among those of one unit, each of which is reached before the next is
-    /// started: the command for a goal replaces the order the unit was given for the one before.
-    /// A worker gathers what it carries before anything else; a Reaver fills its hangar before it
-    /// loads, as it can't train inside a Shuttle; a Hatchery gets its Larvae before it morphs, as it
-    /// spawns none while morphing; a building builds its addon, then researches, then trains, as it
-    /// starts no research while it builds an addon or trains, and no addon while it trains or
+    /// started: the command for a goal replaces the order the unit was given for the one before. A
+    /// worker gathers what it carries before anything else; a Reaver fills its hangar before it
+    /// loads, as it can't train inside a Shuttle; a Hatchery gets its Larvae before it morphs, as
+    /// it spawns none while morphing; a building builds its addon, then researches, then trains, as
+    /// it starts no research while it builds an addon or trains, and no addon while it trains or
     /// researches; and a unit is loaded, burrowed, lifted off or set to build or morph last, as it
     /// takes no other command after.
     fn rank(&self) -> u8 {

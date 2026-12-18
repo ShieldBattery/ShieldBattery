@@ -35,7 +35,9 @@
 //! The creep on the map is saved as the tiles it covers, and a Hatchery, Lair or Hive as the number
 //! of Larvae it has. The Larvae aren't saved as units: a Hatchery made again spawns that many of its
 //! own, where the game puts them, and then waits the full time to its next. How far each building's
-//! creep spread has got isn't kept, nor which creep was receding: creep saved while receding stays.
+//! creep spread has got isn't kept, nor which creep was receding: creep saved while receding stays,
+//! as does creep no building spreads: the game starts creep receding only where a Zerg building
+//! dies, is canceled or lifts off.
 
 use std::collections::HashMap;
 
