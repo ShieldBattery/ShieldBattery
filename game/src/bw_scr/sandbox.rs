@@ -745,8 +745,16 @@ unsafe fn erase(bw: &BwScr, units: &[Unit], asked: &str) -> Option<usize> {
         let removed_at_once = match bw.sandbox.order_die {
             Some(order_die) => {
                 let mut pending = erased.clone();
+                // Each unit's Die order is run at most once: one the Die step leaves waiting to
+                // die is found again by the search for those dying with it, and would be taken up
+                // again for ever.
+                let mut taken: Vec<*mut bw::Unit> = Vec::new();
                 let mut removed = 0;
                 while let Some(unit) = pending.pop() {
+                    if taken.contains(&unit) {
+                        continue;
+                    }
+                    taken.push(unit);
                     // The game refuses Die to a unit when its order pool runs low; such a unit is
                     // left as it is.
                     let given_die = Unit::from_ptr(unit).is_some_and(|x| {
@@ -758,7 +766,10 @@ unsafe fn erase(bw: &BwScr, units: &[Unit], asked: &str) -> Option<usize> {
                     order_die.call1(unit);
                     removed += 1;
                     for killed in waiting_to_die(bw) {
-                        if !waiting.contains(&killed) && !pending.contains(&killed) {
+                        if !waiting.contains(&killed)
+                            && !pending.contains(&killed)
+                            && !taken.contains(&killed)
+                        {
                             (*killed).order_flags |= REMOVE_WITHOUT_DEATH;
                             pending.push(killed);
                         }
