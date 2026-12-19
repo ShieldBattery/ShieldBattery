@@ -37,15 +37,24 @@ pub enum Mode {
     Review,
 }
 
+/// How far a game has got to being held still for its first edit, or opened on its scenario.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+enum Started {
+    No,
+    /// Held still, while the logic step it was held in simulates its frame.
+    Held,
+    /// On the position the first edit, or the scenario played, starts from.
+    Yes,
+}
+
 struct ModeState {
     mode: Mode,
-    /// Whether the game has been held still for its first edit, or opened on its scenario.
-    started: bool,
+    started: Started,
 }
 
 static MODE: Mutex<ModeState> = Mutex::new(ModeState {
     mode: Mode::Edit,
-    started: false,
+    started: Started::No,
 });
 
 pub(super) fn mode() -> Mode {
@@ -61,19 +70,36 @@ pub(super) fn set(mode: Mode) {
 
 /// Holds the world still for the first edit, the first time it is called in a game, and prepares
 /// the snapshots Play is taken with, so that entering Play doesn't wait on them. A game started to
-/// play its scenario opens on it instead.
+/// play its scenario is held on its start instead.
+///
+/// The logic step the world is held in still simulates its frame, so the position edited, or the
+/// scenario played from, is the one the next call finds: that call notes it as the position the
+/// scenario opened on, and opens a game started to play on it.
 pub(super) unsafe fn start_if_due(bw: &BwScr) {
-    {
+    let started = {
         let mut mode = MODE.lock();
-        if mode.started {
-            return;
-        }
-        mode.started = true;
-    }
+        let started = mode.started;
+        mode.started = match started {
+            Started::No => Started::Held,
+            Started::Held | Started::Yes => Started::Yes,
+        };
+        started
+    };
     unsafe {
-        pace::set_paused(bw, true);
-        state::prepare(bw);
-        session::open_if_play(bw);
+        match started {
+            Started::No => {
+                pace::set_paused(bw, true);
+                state::prepare(bw);
+                if session::is_play() {
+                    set(Mode::Opening);
+                }
+            }
+            Started::Held => {
+                super::scenario::note_opened(bw);
+                session::open_if_play(bw);
+            }
+            Started::Yes => (),
+        }
     }
 }
 
@@ -133,6 +159,6 @@ pub(super) unsafe fn keep_position(bw: &BwScr) {
 pub(super) fn reset_for_game_init() {
     *MODE.lock() = ModeState {
         mode: Mode::Edit,
-        started: false,
+        started: Started::No,
     };
 }

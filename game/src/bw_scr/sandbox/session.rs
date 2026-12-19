@@ -254,7 +254,7 @@ pub(super) fn takes_commands() -> bool {
 }
 
 /// The state hash of the simulation, as 16 hex digits.
-unsafe fn hash(bw: &BwScr) -> String {
+pub(super) unsafe fn hash(bw: &BwScr) -> String {
     unsafe {
         bw.rollback_sync_probe(None).map_or_else(
             || "unknown".into(),
@@ -458,8 +458,7 @@ fn launched_attempts(content: &Content) -> Vec<AttemptSummary> {
         .collect()
 }
 
-/// Opens the session of a game started to play its scenario, the first time it is called once the
-/// scenario is rebuilt.
+/// Opens the session of a game started to play its scenario, on the position it opened on.
 pub(super) unsafe fn open_if_play(bw: &BwScr) {
     if !is_play() {
         return;
@@ -1123,7 +1122,7 @@ pub(super) unsafe fn note_command(bw: &BwScr, player: u8, command: &[u8]) {
 /// of an attempt, and where watching and reviewing stop.
 pub(super) unsafe fn after_step(bw: &BwScr) {
     unsafe {
-        let mut reference_end = None;
+        let mut run_end = None;
         let mut ended_attempt = None;
         {
             let mut guard = SESSION.lock();
@@ -1182,7 +1181,7 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
                          {current:?}: {:?}; state {state}",
                         run.ended.as_ref().map(|x| (x.outcome, &x.events)),
                     );
-                    reference_end = Some((frame, state));
+                    run_end = Some((kind, frame, state));
                 }
                 RunKind::Reference => (),
                 RunKind::Attempt => {
@@ -1191,6 +1190,18 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
                         && let Some((outcome, at)) = run.judge.outcome()
                     {
                         ended_attempt = Some((outcome, at));
+                    }
+                    // An attempt reviewed is played back to where it ended.
+                    if current == Mode::Review
+                        && run.frames == Some(frame)
+                        && !SEEKING.load(Ordering::Relaxed)
+                    {
+                        let state = hash(bw);
+                        info!(
+                            "Sandbox session: the attempt played back reached its end, frame \
+                             {frame}; state {state}"
+                        );
+                        run_end = Some((kind, frame, state));
                     }
                 }
             }
@@ -1210,11 +1221,11 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
             }
         }
         #[cfg(debug_assertions)]
-        if let Some((frame, state)) = &reference_end {
-            super::debug::note_run(RunKind::Reference, "end", *frame, state, None);
+        if let Some((kind, frame, state)) = &run_end {
+            super::debug::note_run(*kind, "end", *frame, state, None);
         }
         #[cfg(not(debug_assertions))]
-        let _ = reference_end;
+        let _ = run_end;
         if let Some((outcome, frame)) = ended_attempt {
             end_attempt(bw, outcome, frame);
         }

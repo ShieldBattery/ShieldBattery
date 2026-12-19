@@ -24,6 +24,7 @@ mod settle;
 
 pub(super) use intent::intent;
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -76,6 +77,9 @@ impl UnitTag {
     }
 }
 
+/// The frame and state hash of the position the game opened on, once it has.
+static OPENED: Mutex<Option<(u32, String)>> = Mutex::new(None);
+
 /// The scenario Save writes over, once the game has been saved as one.
 static SAVED_AS: Mutex<Option<Identity>> = Mutex::new(None);
 
@@ -117,6 +121,7 @@ pub(super) fn reset_for_game_init() {
     REBUILT.store(false, Ordering::Relaxed);
     settle::reset_for_game_init();
     REBUILT_UNITS.lock().clear();
+    *OPENED.lock() = None;
     *SAVED_AS.lock() = None;
     let mut saves = SAVES.lock();
     saves.in_flight = None;
@@ -158,7 +163,7 @@ pub(super) unsafe fn rebuild_if_due(bw: &BwScr) {
 }
 
 /// Keeps `made` as the unit made for each of the scenario's units, by its index.
-unsafe fn set_rebuilt_units(bw: &BwScr, made: &std::collections::HashMap<u32, Unit>) {
+unsafe fn set_rebuilt_units(bw: &BwScr, made: &HashMap<u32, Unit>) {
     let mut units: Vec<(u32, UnitTag)> = made
         .iter()
         .filter_map(|(&index, &unit)| Some((index, unsafe { UnitTag::of(bw, unit)? })))
@@ -198,6 +203,40 @@ pub(super) unsafe fn rebuilt_unit(bw: &BwScr, index: u32) -> Option<Unit> {
         units[i].1
     };
     unsafe { tag.unit(bw) }
+}
+
+/// Notes the position the game is on as the one it opened on: the one the first edit, or the
+/// scenario played, starts from.
+pub(super) unsafe fn note_opened(bw: &BwScr) {
+    unsafe {
+        let frame = bw.rollback_frame_count().unwrap_or(0);
+        *OPENED.lock() = Some((frame, super::session::hash(bw)));
+    }
+}
+
+/// The index in the launched scenario of each unit made for it, by the unit's address, if the
+/// position is still the one the game opened on and every unit in it was made for the scenario:
+/// such a position is the scenario's own, saved as it was read.
+unsafe fn units_as_opened(
+    bw: &BwScr,
+    launched: &Scenario,
+    captured: &HashMap<usize, u32>,
+) -> Option<HashMap<usize, u32>> {
+    unsafe {
+        let frame = bw.rollback_frame_count()?;
+        let opened = OPENED.lock().clone()?;
+        if opened != (frame, super::session::hash(bw)) {
+            return None;
+        }
+        let mut indexes = HashMap::new();
+        for &(index, tag) in REBUILT_UNITS.lock().iter() {
+            indexes.insert(*tag.unit(bw)? as usize, index);
+        }
+        let all = indexes.len() == launched.units.len()
+            && indexes.len() == captured.len()
+            && captured.keys().all(|x| indexes.contains_key(x));
+        all.then_some(indexes)
+    }
 }
 
 /// The game player id each of the setup's slots plays as.
@@ -299,9 +338,22 @@ pub(super) unsafe fn save(bw: &BwScr, as_new: bool) {
     let capture::Captured {
         mut scenario,
         simplified,
-        indexes,
+        mut indexes,
         player_ids,
     } = captured;
+    // A position never edited is saved as the scenario read, which the game rebuilds to the same
+    // state: what it captures of it may differ, in air units pushed apart a pixel by their first
+    // frame and in the order units are listed in, and would be another start.
+    if let Some(launched) = launched_scenario()
+        && let Some(as_opened) = unsafe { units_as_opened(bw, launched, &indexes) }
+    {
+        debug!("Sandbox scenario: the position is the one opened on, saved as it was read");
+        scenario.players = launched.players.clone();
+        scenario.resources = launched.resources.clone();
+        scenario.creep = launched.creep.clone();
+        scenario.units = launched.units.clone();
+        indexes = as_opened;
+    }
     let authored = super::authoring::for_save(
         unsafe { super::authoring::map_pixels(bw) },
         |player| {

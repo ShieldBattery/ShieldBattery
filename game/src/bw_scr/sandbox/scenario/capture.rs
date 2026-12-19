@@ -420,7 +420,11 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
         }
         let mut entries: Vec<Entry> = Vec::new();
         let mut resources = Vec::new();
-        for unit in bw.active_units() {
+        // The game lists its active units newest first. Saved oldest first, the units of a
+        // scenario rebuilt and saved again keep their order, and so the places the game gives
+        // them when the saved scenario is rebuilt: what a recorded run's commands name them by.
+        let active: Vec<Unit> = bw.active_units().collect();
+        for unit in active.into_iter().rev() {
             let id = unit.id();
             // A gas building under construction is its geyser, with what the geyser holds: the
             // geyser is saved even when the building isn't.
