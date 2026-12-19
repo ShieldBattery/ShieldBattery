@@ -6,7 +6,7 @@ description: Check that a saved sandbox position still comes back exactly and th
 # Sandbox round trip
 
 ```bash
-node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,play,record,editrecord,preview,finish,v1,zgoals,tgoals,nogoals]
+node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,play,record,editrecord,preview,finish,gas,v1,zgoals,tgoals,nogoals]
 ```
 
 Unattended, a few minutes. It needs the dev stack up (**dev-env** skill), a debug game DLL built
@@ -67,6 +67,7 @@ Each case prints one `PASS`/`FAIL` line per check, with a diff on failure.
 | `13b saves the moment` | The saved file holds the sample's moments and the new one, with its caption and path, and the reference run unchanged. |
 | `14a watched to its end` | `finish`: the Terran fixture, with a reference run of no commands lasting a second past the first of its research and upgrades finishing, opens to be played and is watched to its end. |
 | `14b tried past it` | An attempt then runs past that frame: the research finishes again in it, which the game's observer UI, whose records the sandbox doesn't put back, has seen finish before. |
+| `15 gas buildings take their geysers` | `gas`: the Terran fixture opened in Edit, a Refinery made on a free geyser and the position saved: the save lists the place of each completed gas building, the one the rebuild made and the new one, once, with no geyser left under it. |
 | `11 v1 converts and opens` | `v1`: `common/sandbox/scenario-v1-sample.json`, of format 1, opens to be played with its goals. |
 | `7a opens to play` | `zgoals`/`tgoals`: the Zerg or Terran fixture, with a pass goal to last 333 frames and fail goals to lose none (of any type, and of the types that change during the attempt), opens to be played. |
 | `7b passes once it lasted` | Attempt 1 passes at frame 333 with nothing lost, while a worker gathers gas, eggs, a Cocoon and a Lurker Egg hatch (`zgoals`) and a Siege Tank unsieges (`tgoals`). |

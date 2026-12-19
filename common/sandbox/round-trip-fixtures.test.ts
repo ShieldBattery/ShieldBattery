@@ -171,6 +171,8 @@ const OVERLORD = 42
 const SHUTTLE = 69
 const BUNKER = 125
 const REAVER = 83
+/** The Refinery, Extractor and Assimilator. */
+const GAS_BUILDINGS = [110, 149, 157]
 
 const allUnits = (): ScenarioUnit[] =>
   Object.values(FIXTURES).flatMap(f => f.units as unknown as ScenarioUnit[])
@@ -225,6 +227,24 @@ describe('common/sandbox/round-trip-fixtures', () => {
     expect(units.some(u => u.attachedTo !== undefined && u.framesLeft !== undefined)).toBe(true)
     expect(fixtures.some(f => 'creep' in f && f.creep.length > 0)).toBe(true)
   })
+
+  // A gas building is the geyser it was built on, so the geyser isn't on the map beside it. A
+  // fixture that listed what both hold at one place would have the round trip pass a rebuild that
+  // leaves the geyser under a gas building it makes.
+  test('each place holding resources is listed once, a completed gas building among them', () => {
+    for (const fixture of Object.values(FIXTURES)) {
+      const places = fixture.resources.map(r => `${r.x},${r.y}`)
+      expect(places.filter((place, i) => places.indexOf(place) !== i)).toEqual([])
+      const gasBuildings = (fixture.units as unknown as ScenarioUnit[]).filter(
+        u => GAS_BUILDINGS.includes(u.unitType) && u.framesLeft === undefined,
+      )
+      expect(gasBuildings.length).toBeGreaterThan(0)
+      for (const building of gasBuildings) {
+        expect(places).toContain(`${building.x},${building.y}`)
+      }
+    }
+  })
+
   test('the fixtures hold nothing that only a scenario taken from a replay has', () => {
     const scenarios = Object.values(FIXTURES) as unknown as SandboxScenario[]
     expect(scenarios.flatMap(s => REPLAY_ONLY.scenario.filter(field => field in s))).toEqual([])

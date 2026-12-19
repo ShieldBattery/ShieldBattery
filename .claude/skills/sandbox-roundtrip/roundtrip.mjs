@@ -21,7 +21,7 @@ const HELP = `usage: node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--inst
                 the instance if it runs with the other setting, and puts it back afterwards
   --keep        leave the scenario files, the last game and the instance running, for debugging
   --only        run only these cases: terran, zerg, protoss, play, record, editrecord, preview,
-                finish, v1, zgoals, tgoals, nogoals
+                finish, gas, v1, zgoals, tgoals, nogoals
 
 Needs the dev stack running and a debug game DLL. Exit code 0 only if every check passed.`
 
@@ -38,6 +38,7 @@ const CASES = [
   'editrecord',
   'preview',
   'finish',
+  'gas',
   'v1',
   'zgoals',
   'tgoals',
@@ -1151,6 +1152,59 @@ async function finishCase(game, runId) {
   game.end()
 }
 
+const REFINERY = 110
+/** The units.dat ids of the Refinery, the Extractor and the Assimilator. */
+const GAS_BUILDINGS = [REFINERY, 149, 157]
+/** A geyser of The Gardens no fixture has a gas building on, by the map pixel it is centred on. */
+const FREE_GEYSER = { x: 1120, y: 3680 }
+
+/**
+ * The Terran fixture opened in Edit, a Refinery made on a free geyser and the position saved: a
+ * gas building the game builds is the geyser it went on, so where the rebuild made the fixture's
+ * Refinery and where the new one was made, the save lists one place holding gas, not a geyser
+ * under each building as well.
+ */
+async function gasCase(game, runId) {
+  const fixture = readJsonFile(path.join(FIXTURE_DIR, 'terran.json'))
+  const id = randomUUID()
+  const file = writeScenario({ ...fixture, id, name: `zz round trip gas ${runId}` })
+  await check('gas', '15 gas buildings take their geysers', async () => {
+    game.end()
+    await game.start(id)
+    const state = await game.waitFor(
+      'the scenario to be rebuilt and settled in Edit',
+      s => s.settled && s.mode === 'edit' && s.frame !== null && s,
+      90000,
+    )
+    await game.act('spawn', { unitType: REFINERY, player: 0, count: 1, ...FREE_GEYSER })
+    await sleep(500)
+    const before = maxSeq(state)
+    await game.act('save')
+    const note = await game.waitFor('the save to be answered', s =>
+      s.saves.find(x => x.seq > before),
+    )
+    if (!note.id) throw fail(`the save failed: ${note.error}`)
+    const saved = readJsonFile(file)
+    const places = saved.resources.map(r => `${r.x},${r.y}`)
+    const buildings = saved.units.filter(
+      u => GAS_BUILDINGS.includes(u.unitType) && u.framesLeft === undefined,
+    )
+    const problems = []
+    if (!buildings.some(u => u.x === FREE_GEYSER.x && u.y === FREE_GEYSER.y)) {
+      problems.push(`no Refinery was made at ${FREE_GEYSER.x},${FREE_GEYSER.y}`)
+    }
+    for (const u of buildings) {
+      const listed = places.filter(p => p === `${u.x},${u.y}`).length
+      if (listed !== 1) {
+        problems.push(`${unitLabel(u)}: its place holds gas ${listed} times`)
+      }
+    }
+    if (problems.length) throw fail(`${problems.length} problems:`, problems.join('\n'))
+    return { detail: `${buildings.length} gas buildings, each on its own place` }
+  })
+  game.end()
+}
+
 async function v1Case(game, runId) {
   const sample = readJsonFile(V1_SAMPLE)
   const id = randomUUID()
@@ -1386,6 +1440,7 @@ async function main() {
         else if (name === 'editrecord') await editRecordCase(game, runId)
         else if (name === 'preview') await previewCase(game, runId)
         else if (name === 'finish') await finishCase(game, runId)
+        else if (name === 'gas') await gasCase(game, runId)
         else if (name === 'v1') await v1Case(game, runId)
         else if (name === 'nogoals') await noGoalsCase(game, runId)
         else if (name in GOAL_CASES) await goalCase(game, name, runId)

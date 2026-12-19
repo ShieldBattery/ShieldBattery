@@ -1338,6 +1338,9 @@ impl UnitCreation {
             if let Some((creep, _)) = creep {
                 (creep.stop_receding)(*unit);
             }
+            if unit_id.is_gas_building() {
+                take_geyser_under(bw, unit);
+            }
             Some(unit)
         }
     }
@@ -1369,6 +1372,33 @@ impl UnitCreation {
             warn!("Sandbox scenario: {cut} creep runs off the {width}x{height} map left out");
         }
         true
+    }
+}
+
+/// Takes the geyser `building`, a gas building just made, stands on off the map, the gas it held
+/// left in the building. A gas building the game builds is the geyser it went on, made its
+/// builder's, and leaves a geyser where it stood once destroyed; the one the game's Create Unit
+/// makes is a new unit, which would leave the geyser on the map under it.
+unsafe fn take_geyser_under(bw: &BwScr, building: Unit) {
+    unsafe {
+        let position = building.position();
+        let geysers: Vec<Unit> = bw
+            .active_units()
+            .filter(|x| {
+                x.id() == bw_dat::unit::VESPENE_GEYSER
+                    && (x.position().x, x.position().y) == (position.x, position.y)
+                    && !is_dying_or_erased(*x)
+            })
+            .collect();
+        let Some(geyser) = geysers.first() else {
+            return;
+        };
+        (**building).unit_specific2.resource.amount = geyser.resource_amount();
+        erase(
+            bw,
+            &geysers,
+            "take the geyser under a gas building off the map",
+        );
     }
 }
 
