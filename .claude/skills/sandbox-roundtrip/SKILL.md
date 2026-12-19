@@ -45,9 +45,11 @@ Each case prints one `PASS`/`FAIL` line per check, with a diff on failure.
 | `4 edit/play/edit hash` | Play runs 300 frames from the edited position; going back to Edit puts back the position kept at the same frame with the same state hash. |
 | `3b reopened settles` | The saved file opens and settles again. |
 | `3c re-saved = saved` | Saving the reopened game gives back the first save. |
-| `9a opens` | `play`: the muta sample (`common/sandbox/scenario-muta-sample.json`, a copy) opens to be played, its reference run followed to its end as it opens, from the start hash it was recorded from. |
+| `9a opens` | `play`: the muta sample (`common/sandbox/scenario-muta-sample.json`, a copy with a moment added on frame 0) opens to be played, its reference run followed to its end as it opens, from the start hash it was recorded from. |
 | `9b watch = followed` | Watching the reference run at 8x ends on the state hash it was followed to, and notes a state hash for each of its frames. |
 | `9c watch again` | Watching it again ends on the same hash. |
+| `9j watch holds on moments` | Watching holds on the frame-0 moment without running a frame, holds again when sought to a later moment's frame, and not when sought between moments. |
+| `9k hints change in the attempt` | In an attempt, hints turned off hide every moment's hint at once and turned back to fading show them again. |
 | `9d try and stop` | An attempt with four commands, stopped at frame 150 or so, is kept with its commands, its end frame and `stopped`. |
 | `9e review seeks to the end` | Reviewing it, a seek to frame 0 and then to its end frame lands on the hash it ended on. |
 | `9f review plays to the end` | Played back from frame 0 at 8x, the review reaches the hash it ended on. |

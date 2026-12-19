@@ -693,15 +693,18 @@ async function watchToEnd(game) {
 }
 
 /**
- * The muta sample played: its reference run followed as it opens, watched twice and in a second
- * launch to the same end; an attempt tried, its review sought to its end and played through to
- * it, turned to the reference run at a frame between keyframes and rewound; and the same start in
- * a second launch.
+ * The muta sample played, with a moment added on the reference run's first frame: its reference
+ * run followed as it opens, watched twice and in a second launch to the same end, held on the
+ * moments it starts on and is sought to; hints turned off and on in an attempt; an attempt tried,
+ * its review sought to its end and played through to it, turned to the reference run at a frame
+ * between keyframes and rewound; and the same start in a second launch.
  */
 async function playCase(game, runId) {
   const sample = readJsonFile(MUTA_SAMPLE)
   const id = randomUUID()
-  writeScenario({ ...sample, id, name: `zz round trip play ${runId}`, varyLuck: false })
+  const firstMoment = { frame: 0, window: 24, caption: 'Before anything moves', marks: [] }
+  const moments = [firstMoment, ...(sample.moments ?? [])]
+  writeScenario({ ...sample, id, name: `zz round trip play ${runId}`, varyLuck: false, moments })
   if (!sample.reference) throw fail('the muta sample has no reference run')
   const frames = sample.reference.frames
   let opened
@@ -730,6 +733,49 @@ async function playCase(game, runId) {
     const again = await watchToEnd(game)
     if (again.state !== watched.state) throw fail('watching again ended elsewhere', `${watched.state}\n${again.state}`)
     return { detail: `end ${again.state}` }
+  })
+  await check('play', '9j watch holds on moments', async () => {
+    let before = maxSeq(await game.sandbox())
+    await game.act('watch')
+    await game.waitFor('Watch to start', s => runNote(s, before, 'reference', 'start'))
+    const held = await game.waitFor(
+      'Watch to hold on its first frame',
+      s => s.mode === 'watch' && s.session?.heldAt === 0 && s,
+    )
+    await sleep(1000)
+    const still = await game.sandbox()
+    if (still.frame !== held.frame || still.session.heldAt !== 0 || still.session.runFrame !== 0) {
+      throw fail('watching went on past the moment on its first frame', summarize(still))
+    }
+    const sought = moments.findIndex(x => x.frame > 24)
+    before = maxSeq(still)
+    await game.act('seek', { frame: moments[sought].frame })
+    const atMoment = await game.waitFor(
+      'the seek to a moment',
+      s => runNote(s, before, 'reference', 'seek') && s,
+    )
+    if (atMoment.session.heldAt !== sought) {
+      throw fail(`sought to moment ${sought}, held at ${atMoment.session.heldAt}`, summarize(atMoment))
+    }
+    before = maxSeq(atMoment)
+    await game.act('seek', { frame: moments[sought].frame + 10 })
+    const past = await game.waitFor('the seek past it', s => runNote(s, before, 'reference', 'seek') && s)
+    if (past.session.heldAt != null) throw fail(`held at ${past.session.heldAt} between moments`)
+    return { detail: `held at frame 0 and at moment ${sought} (frame ${moments[sought].frame})` }
+  })
+  await check('play', '9k hints change in the attempt', async () => {
+    const before = maxSeq(await game.sandbox())
+    await game.act('try')
+    await game.waitFor('the attempt to start', s => s.mode === 'try' && runNote(s, before, 'attempt', 'start'))
+    const hinted = s => s.session?.moments.map(x => x.hinted)
+    const all = await game.waitFor('every hint to show', s => hinted(s)?.every(x => x) && s)
+    await game.act('setHints', { hints: 'off' })
+    await game.waitFor('the hints to go', s => hinted(s)?.every(x => !x))
+    await game.act('setHints', { hints: 'fading' })
+    await game.waitFor('the hints to come back', s => hinted(s)?.every(x => x))
+    await game.act('stop')
+    await game.waitFor('Review', s => s.mode === 'review')
+    return { detail: `${all.session.moments.length} hints off and on again` }
   })
   let attemptStart
   let attemptEnd
