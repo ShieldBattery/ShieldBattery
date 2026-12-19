@@ -644,8 +644,6 @@ export class ScrSettingsManager extends SettingsManager<ScrSettings> {
    * change made while a game ran is undone by that read.
    */
   private changedSinceGameFileWritten: Partial<ScrSettings> = {}
-  /** Whether the game settings file was last written with HD graphics forced off. */
-  private hdGraphicsForcedOff = false
 
   /**
    * Creates a new ScrSettings.
@@ -845,7 +843,6 @@ export class ScrSettingsManager extends SettingsManager<ScrSettings> {
   async writeGameSettingsFile(alwaysStartSd = false) {
     log.debug('Writing ScrSettings to game settings file')
     await this.initialized
-    this.hdGraphicsForcedOff = alwaysStartSd
     this.changedSinceGameFileWritten = {}
     const merged = applyLaunchOverrides(
       {
@@ -874,10 +871,16 @@ export class ScrSettingsManager extends SettingsManager<ScrSettings> {
     await this.initialized
     const contents = await fsPromises.readFile(this.gameFilepath, { encoding: 'utf8' })
     const newData = fromBlizzardToSb(JSON.parse(contents))
-    if (this.hdGraphicsForcedOff) {
-      // The file holds the forced value, not the player's preference. Their in-game changes arrive
-      // through `changedSinceGameFileWritten`.
-      dropLaunchOverriddenSettings(newData)
+    // A launch can force HD graphics off in the file, and games launched with and without that can
+    // run side by side and share it, so its value is never taken for the player's preference. Their
+    // in-game changes arrive through `changedSinceGameFileWritten`.
+    dropLaunchOverriddenSettings(newData)
+    if (this.settings.hdGraphicsOn === undefined) {
+      // With no preference saved, games launch with Battle.net's, as they do for any unset setting.
+      const { hdGraphicsOn } = fromBlizzardToSb(this.blizzardSettings)
+      if (hdGraphicsOn !== undefined) {
+        newData.hdGraphicsOn = hdGraphicsOn
+      }
     }
     if (newData.gamma !== undefined) {
       newData.gamma = normalizeGamma(newData.gamma)

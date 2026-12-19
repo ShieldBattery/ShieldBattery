@@ -1,3 +1,4 @@
+import { promises as fsPromises } from 'fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -24,6 +25,8 @@ vi.mock('fs', async importOriginal => {
 
 /** SC:R's name for the mouse scroll speed setting in its settings file. */
 const MOUSE_SCROLL_SPEED = 'm_mscroll'
+/** SC:R's name for the HD graphics setting in its settings file. */
+const HD_GRAPHICS = 'HDPreferences'
 
 let dir: string
 let sbPath: string
@@ -38,6 +41,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  vi.restoreAllMocks()
   await rm(dir, { recursive: true, force: true })
 })
 
@@ -174,4 +178,75 @@ describe('ScrSettingsManager', () => {
 
     expect((await manager.get()).mouseSensitivity).toBe(30)
   })
+
+  test('a game launched in SD next to one in HD leaves the saved HD graphics setting alone', async () => {
+    const manager = await createManager({ hdGraphicsOn: true, mouseSensitivity: 15 })
+    await manager.writeGameSettingsFile(true)
+    await manager.writeGameSettingsFile(false)
+
+    // The game in SD writing out all of its settings
+    await editGameFile({ [HD_GRAPHICS]: false, MouseSensitivity: 30 })
+    await manager.syncWithGameSettingsFile()
+
+    expect(await manager.get()).toMatchObject({ hdGraphicsOn: true, mouseSensitivity: 30 })
+  })
+
+  test('a launch that fails to write its settings file leaves the saved HD graphics setting alone', async () => {
+    const manager = await createManager({ hdGraphicsOn: true })
+    await manager.writeGameSettingsFile(true)
+    vi.spyOn(fsPromises, 'writeFile').mockRejectedValueOnce(new Error('EBUSY'))
+    await expect(manager.writeGameSettingsFile(false)).rejects.toThrow('EBUSY')
+
+    await manager.syncWithGameSettingsFile()
+
+    expect((await manager.get()).hdGraphicsOn).toBe(true)
+  })
+
+  test.each([
+    { ended: 'SD', launched: 'HD' },
+    { ended: 'HD', launched: 'SD' },
+  ])(
+    'launching in $launched while the settings of a game in $ended are read back leaves the saved HD graphics setting alone',
+    async ({ ended, launched }) => {
+      const manager = await createManager({ hdGraphicsOn: true })
+      await manager.writeGameSettingsFile(ended === 'SD')
+
+      const readFile = fsPromises.readFile
+      vi.spyOn(fsPromises, 'readFile').mockImplementationOnce(async (...args) => {
+        const contents = await readFile(...args)
+        await manager.writeGameSettingsFile(launched === 'SD')
+        return contents
+      })
+      await manager.syncWithGameSettingsFile()
+      expect((await manager.get()).hdGraphicsOn).toBe(true)
+
+      await manager.syncWithGameSettingsFile()
+      expect((await manager.get()).hdGraphicsOn).toBe(true)
+    },
+  )
+
+  test.each([true, false])(
+    'changing HD graphics in a game is saved (started in SD: %s)',
+    async alwaysStartSd => {
+      const manager = await createManager({ hdGraphicsOn: true })
+      await manager.writeGameSettingsFile(alwaysStartSd)
+
+      await manager.merge({ hdGraphicsOn: false })
+      await manager.syncWithGameSettingsFile()
+
+      expect((await manager.get()).hdGraphicsOn).toBe(false)
+    },
+  )
+
+  test.each([true, false])(
+    "an unset HD graphics setting takes Battle.net's value after a game (started in SD: %s)",
+    async alwaysStartSd => {
+      const manager = await createManager({ mouseSensitivity: 15 }, { [HD_GRAPHICS]: true })
+      await manager.writeGameSettingsFile(alwaysStartSd)
+
+      await manager.syncWithGameSettingsFile()
+
+      expect((await manager.get()).hdGraphicsOn).toBe(true)
+    },
+  )
 })
