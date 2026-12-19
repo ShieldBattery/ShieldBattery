@@ -1178,6 +1178,8 @@ function SandboxSetupPage({
   const scenario = savedScenarios?.find(s => s.id === pickedScenarioId)
 
   const mounted = useRef(false)
+  /** Whether the last start opened the scenario in the builder, which trying again repeats. */
+  const lastStartEdit = useRef(false)
   useEffect(() => {
     mounted.current = true
     return () => {
@@ -1316,6 +1318,7 @@ function SandboxSetupPage({
   // A scenario is played by default; Edit opens it in the builder instead.
   const onStart = ({ edit = false }: { edit?: boolean } = {}) =>
     healthChecked(() => {
+      lastStartEdit.current = edit
       if (scenario) {
         startScenario(scenario, !edit).catch(onStartError)
         return
@@ -1737,7 +1740,7 @@ function SandboxSetupPage({
       <StatusFilledButton
         label={t('sandbox.page.tryAgain', 'Try again')}
         testName='sandbox-start-button'
-        onClick={() => onStart()}
+        onClick={() => onStart({ edit: lastStartEdit.current })}
       />
     )
   } else {
