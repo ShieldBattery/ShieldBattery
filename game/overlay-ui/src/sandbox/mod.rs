@@ -49,8 +49,8 @@ pub use scenario_play::{
 };
 pub use session::{
     AreaView, AttemptOutcome, AttemptView, EndedView, EventView, GoalKind, GoalState, GoalView,
-    HintsSetting, MarkView, MomentOutcome, MomentView, RunShown, ScenarioMode, SessionView,
-    VisionSetting,
+    HintsSetting, MarkView, MomentOutcome, MomentView, RunShown, ScenarioMode, SessionCommand,
+    SessionView, VisionSetting,
 };
 
 /// The speeds the game can run at, slowest first, as the bar's stepper names them.
@@ -391,6 +391,11 @@ pub enum SandboxCommand {
     RetryAttempt,
     /// Change the scenario being made.
     EditScenario(ScenarioEdit),
+    /// Play from the edited position, keeping the person's commands as the scenario's reference
+    /// run until Edit.
+    Record,
+    /// Ask the scenario being played for something.
+    Session(SessionCommand),
     /// Close the game.
     Leave,
 }

@@ -9,7 +9,7 @@ use overlay_ui::sandbox::{
     DraftGoalView, EndedView, EventView, GoalKind, GoalState, GoalView, HintsSetting, MarkView,
     Mode, MomentOutcome, MomentView, PlayGoalView, PlayPhase, PlayerView, RosterEntry, RunShown,
     SandboxCommand, SandboxView, ScenarioDraftView, ScenarioEdit, ScenarioMode, ScenarioPlayView,
-    SelectionView, SessionView, StateUnavailable, VisionSetting, spawn_units,
+    SelectionView, SessionCommand, SessionView, StateUnavailable, VisionSetting, spawn_units,
 };
 
 use super::{BwVars, MapView, production, stats};
@@ -602,6 +602,8 @@ pub(super) fn action_for(
             SandboxAction::Session(SessionAsk::Try)
         }
         SandboxCommand::EditScenario(edit) => SandboxAction::Authoring(authoring_change(edit)),
+        SandboxCommand::Record => SandboxAction::Record,
+        SandboxCommand::Session(command) => SandboxAction::Session(session_ask(command)),
         SandboxCommand::Leave => return None,
     })
 }
@@ -614,6 +616,31 @@ fn authoring_change(edit: ScenarioEdit) -> AuthoringChange {
             AuthoringChange::SetGoalAmount { goal, amount }
         }
         ScenarioEdit::RemoveGoal(goal) => AuthoringChange::RemoveGoal(goal),
+        ScenarioEdit::RemoveMoment(moment) => AuthoringChange::RemoveMoment(moment),
+        ScenarioEdit::SetVision(vision) => AuthoringChange::SetVision(match vision {
+            VisionSetting::Fog => Vision::Fog,
+            VisionSetting::Revealed => Vision::Revealed,
+        }),
+        ScenarioEdit::SetVaryLuck(on) => AuthoringChange::SetVaryLuck(on),
+    }
+}
+
+fn session_ask(command: SessionCommand) -> SessionAsk {
+    match command {
+        SessionCommand::Watch => SessionAsk::Watch,
+        SessionCommand::Try => SessionAsk::Try,
+        SessionCommand::Continue => SessionAsk::Continue,
+        SessionCommand::Rewind => SessionAsk::Rewind,
+        SessionCommand::Stop => SessionAsk::Stop,
+        SessionCommand::Seek(frame) => SessionAsk::Seek(frame),
+        SessionCommand::Flip => SessionAsk::Flip,
+        SessionCommand::TryFromHere => SessionAsk::TryFromHere,
+        SessionCommand::SetHints(hints) => SessionAsk::SetHints(match hints {
+            HintsSetting::Always => sandbox::Hints::Always,
+            HintsSetting::Fading => sandbox::Hints::Fading,
+            HintsSetting::Off => sandbox::Hints::Off,
+        }),
+        SessionCommand::Leave => SessionAsk::Leave,
     }
 }
 

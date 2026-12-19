@@ -1146,7 +1146,7 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
             }
             run.coach.after_step(&moments, frame);
             let last_keyframe = run.keyframes.last().map_or(0, |x| x.frame);
-            if frame % run.interval == 0 && frame > last_keyframe {
+            if frame.is_multiple_of(run.interval) && frame > last_keyframe {
                 let hash = hash(bw);
                 if let Some(kept) = state::capture(bw) {
                     run.keyframes.push(Keyframe {

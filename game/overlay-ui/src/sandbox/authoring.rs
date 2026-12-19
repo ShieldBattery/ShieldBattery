@@ -101,6 +101,10 @@ pub enum ScenarioEdit {
         amount: u32,
     },
     RemoveGoal(usize),
+    RemoveMoment(usize),
+    SetVision(VisionSetting),
+    /// Whether each attempt gets other luck (the synced RNG seeded anew) or all the scenario's.
+    SetVaryLuck(bool),
 }
 
 /// A goal to add.

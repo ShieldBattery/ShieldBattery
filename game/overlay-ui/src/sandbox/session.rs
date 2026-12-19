@@ -84,6 +84,31 @@ pub enum RunShown {
     Attempt,
 }
 
+/// What the person asks of the scenario being played.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum SessionCommand {
+    /// Watch the reference run from the start.
+    Watch,
+    /// Try the scenario from the start, a new attempt.
+    Try,
+    /// Go on from the moment watching stopped at.
+    Continue,
+    /// Rewind the attempt being tried by five seconds at least.
+    Rewind,
+    /// End the attempt being tried and review it.
+    Stop,
+    /// Review the run shown from this frame of it.
+    Seek(u32),
+    /// Turn from the attempt reviewed to the reference run, or back, at the same frame.
+    Flip,
+    /// Try on from the frame of the run shown, as a new attempt.
+    TryFromHere,
+    /// Show the moments' hints this way from the next attempt on.
+    SetHints(HintsSetting),
+    /// Leave a scenario played from the builder, back to Edit.
+    Leave,
+}
+
 /// How hints are shown while trying.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum HintsSetting {

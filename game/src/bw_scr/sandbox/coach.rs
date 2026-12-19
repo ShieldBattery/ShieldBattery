@@ -310,7 +310,11 @@ mod test {
         );
         assert_eq!(hinted(&moments, Hints::Fading, &[]), [true, true, true]);
         assert_eq!(
-            hinted(&moments, Hints::Fading, &[missed_second.clone()]),
+            hinted(
+                &moments,
+                Hints::Fading,
+                std::slice::from_ref(&missed_second)
+            ),
             [true, true, true]
         );
         let two = [missed_second.clone(), missed_second.clone()];

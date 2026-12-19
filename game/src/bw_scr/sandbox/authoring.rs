@@ -233,6 +233,7 @@ impl Authored {
                     bottom: top.max(bottom),
                 }
             })
+            .take(MAX_AREAS)
             .collect();
         let area_ok = |area: u32| (area as usize) < areas.len();
         let pass = self
@@ -326,6 +327,7 @@ impl Authored {
                     .collect(),
                 ..moment.clone()
             })
+            .take(MAX_MOMENTS)
             .collect();
         let reference = self.reference.clone().map(|mut run| {
             run.commands
@@ -639,12 +641,17 @@ pub enum Change {
         amount: u32,
     },
     RemoveGoal(usize),
-    /// Adds a pass goal as it is given, in this game's terms (see the module's docs).
+    /// Adds a pass goal as it is given, in this game's terms (see the module's docs). Given by the
+    /// debug controls only, as are the other additions in this game's terms.
+    #[cfg(debug_assertions)]
     AddPassGoal(PassGoal),
     /// Adds a fail goal as it is given, in this game's terms.
+    #[cfg(debug_assertions)]
     AddFailGoal(FailGoal),
+    #[cfg(debug_assertions)]
     AddArea(ScenarioArea),
     /// Adds a moment as it is given, in this game's terms, in the order of the moments' frames.
+    #[cfg(debug_assertions)]
     AddMoment(ScenarioMoment),
     RemoveMoment(usize),
     SetVision(Vision),
@@ -849,21 +856,25 @@ fn edit(authored: &mut Authored, change: Change, person: Option<u8>) {
                 goals.fail.remove(goal - passes);
             }
         }
+        #[cfg(debug_assertions)]
         Change::AddPassGoal(goal) => {
             if goals.pass.len() < MAX_GOALS {
                 goals.pass.push(goal);
             }
         }
+        #[cfg(debug_assertions)]
         Change::AddFailGoal(goal) => {
             if goals.fail.len() < MAX_GOALS {
                 goals.fail.push(goal);
             }
         }
+        #[cfg(debug_assertions)]
         Change::AddArea(area) => {
             if authored.areas.len() < MAX_AREAS {
                 authored.areas.push(area);
             }
         }
+        #[cfg(debug_assertions)]
         Change::AddMoment(moment) => {
             if authored.moments.len() < MAX_MOMENTS {
                 let at = authored
