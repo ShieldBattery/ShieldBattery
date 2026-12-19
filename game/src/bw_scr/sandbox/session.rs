@@ -575,7 +575,7 @@ pub(super) unsafe fn ask(bw: &BwScr, asked: Ask) {
                     end_attempt(bw, AttemptOutcome::Stopped, frame);
                 }
             }
-            Ask::Seek(frame) if current == Mode::Review => {
+            Ask::Seek(frame) if matches!(current, Mode::Review | Mode::Watch) => {
                 let shown = SESSION.lock().as_ref().and_then(|x| x.shown);
                 if let Some(kind) = shown {
                     seek(bw, kind, frame);
@@ -586,6 +586,10 @@ pub(super) unsafe fn ask(bw: &BwScr, asked: Ask) {
             Ask::SetHints(hints) => {
                 if let Some(session) = SESSION.lock().as_mut() {
                     session.hints = hints;
+                    // The attempt being tried shows its hints the new way at once.
+                    if current == Mode::Try {
+                        session.hinted = hinted_now(session);
+                    }
                 }
             }
             Ask::Leave => {
@@ -686,15 +690,7 @@ unsafe fn begin_run(bw: &BwScr, kind: RunKind, seed: Option<u32>) -> bool {
                     ended: None,
                     start_hash: start_hash.clone(),
                 });
-                session.hinted = coach::hinted(
-                    &session.content.moments,
-                    session.hints,
-                    &session
-                        .history
-                        .iter()
-                        .map(|x| (x.outcome == AttemptOutcome::Passed, x.moments.clone()))
-                        .collect::<Vec<_>>(),
-                );
+                session.hinted = hinted_now(session);
             }
         }
         session.shown = Some(kind);
@@ -716,6 +712,28 @@ unsafe fn begin_run(bw: &BwScr, kind: RunKind, seed: Option<u32>) -> bool {
         super::debug::note_run(kind, "start", 0, &start_hash, None);
         true
     }
+}
+
+/// Which moments show their hint in an attempt tried now, given the attempts ended before it.
+fn hinted_now(session: &Session) -> Vec<bool> {
+    coach::hinted(
+        &session.content.moments,
+        session.hints,
+        &session
+            .history
+            .iter()
+            .map(|x| (x.outcome == AttemptOutcome::Passed, x.moments.clone()))
+            .collect::<Vec<_>>(),
+    )
+}
+
+/// The moment of the scenario that comes up on `frame` of a run, which watching stops at.
+fn moment_on(session: &Session, frame: u32) -> Option<usize> {
+    session
+        .content
+        .moments
+        .iter()
+        .position(|x| x.frame == frame)
 }
 
 /// Selects the units of `selected` the person has at the start of an attempt, as its first
@@ -758,7 +776,13 @@ unsafe fn watch(bw: &BwScr) {
             return;
         }
         mode::set(Mode::Watch);
-        pace::set_paused(bw, false);
+        // A moment on the run's first frame stops it before anything runs, as one later on stops
+        // it once its frame is reached.
+        let held = SESSION.lock().as_mut().and_then(|session| {
+            session.held_at = moment_on(session, 0);
+            session.held_at
+        });
+        pace::set_paused(bw, held.is_some());
     }
 }
 
@@ -878,9 +902,15 @@ unsafe fn seek(bw: &BwScr, kind: RunKind, to: u32) {
     }
 }
 
-/// Notes where a seek got to.
+/// Notes where a seek got to. Watching sought to a moment's frame stops at the moment, as
+/// reaching it does.
 unsafe fn note_sought(bw: &BwScr, kind: RunKind, frame: u32) {
     unsafe {
+        if mode::mode() == Mode::Watch
+            && let Some(session) = SESSION.lock().as_mut()
+        {
+            session.held_at = moment_on(session, frame);
+        }
         let state = hash(bw);
         info!("Sandbox session: sought the {kind:?} run to frame {frame}; state {state}");
         #[cfg(debug_assertions)]
@@ -1210,7 +1240,7 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
                     Mode::Watch => {
                         if at_end {
                             pace::set_paused(bw, true);
-                        } else if let Some(index) = moments.iter().position(|x| x.frame == frame) {
+                        } else if let Some(index) = moment_on(session, frame) {
                             session.held_at = Some(index);
                             pace::set_paused(bw, true);
                         }
@@ -1453,6 +1483,9 @@ pub struct SessionPanel {
     pub goals: Vec<GoalPanel>,
     /// The goals as they stood in the reference run at the same frame, while an attempt is shown.
     pub reference_goals: Option<Vec<GoalPanel>>,
+    /// The goals as they stood in the attempt reviewed at the same frame, while the reference run
+    /// is shown in its place.
+    pub attempt_goals: Option<Vec<GoalPanel>>,
     /// How many attempts have been made in this game.
     pub attempts: u32,
     /// The commands of the person's the attempt has kept so far.
@@ -1490,15 +1523,23 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<SessionPanel> {
             None => Judge::start(bw, &session.content.goals, session.person)
                 .panel(&session.content.goals),
         };
+        // How the goals stood in `run` at the frame the world is on.
+        let goals_at = |run: &Run| {
+            run.progress_at(run_frame).map(|progress| {
+                let mut panel = run.judge.panel(&session.content.goals);
+                for (goal, &p) in panel.iter_mut().zip(progress) {
+                    goal.progress = p;
+                }
+                panel
+            })
+        };
         let reference_goals = match (session.shown, &session.reference) {
-            (Some(RunKind::Attempt), Some(reference)) => {
-                reference.progress_at(run_frame).map(|progress| {
-                    let mut panel = reference.judge.panel(&session.content.goals);
-                    for (goal, &p) in panel.iter_mut().zip(progress) {
-                        goal.progress = p;
-                    }
-                    panel
-                })
+            (Some(RunKind::Attempt), Some(reference)) => goals_at(reference),
+            _ => None,
+        };
+        let attempt_goals = match (session.shown, &session.attempt) {
+            (Some(RunKind::Reference), Some(attempt)) if mode::mode() == Mode::Review => {
+                goals_at(attempt)
             }
             _ => None,
         };
@@ -1562,6 +1603,7 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<SessionPanel> {
             moments,
             goals,
             reference_goals,
+            attempt_goals,
             attempts: session.attempts,
             attempt_commands: attempt.map_or(0, |x| x.commands.len()),
             attempt_ended: attempt.and_then(|x| x.ended.as_ref()).map(ended_panel),
