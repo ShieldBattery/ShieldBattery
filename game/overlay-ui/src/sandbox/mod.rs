@@ -43,7 +43,7 @@ use crate::{tr, tr_plural};
 pub use authoring::{DraftGoalView, NewGoal, RosterEntry, ScenarioDraftView, ScenarioEdit};
 use icons::{Icon, paint_icon};
 pub use placement::spawn_positions;
-pub use scenario_play::{CONTINUE_KEY, FLIP_KEY, REWIND_KEY, TRY_KEY, WATCH_KEY};
+pub use scenario_play::{CONTINUE_KEY, FLIP_KEY, FOLLOW_KEY, REWIND_KEY, TRY_KEY, WATCH_KEY};
 pub use session::{
     AreaView, AttemptOutcome, AttemptView, EndedView, EventView, GoalKind, GoalState, GoalView,
     HintsSetting, MarkView, MomentOutcome, MomentView, RunShown, ScenarioMode, SessionCommand,

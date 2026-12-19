@@ -342,6 +342,7 @@ fn session_view(bw: &BwVars, session: &sandbox::SessionPanel, screen: Rect) -> S
             sandbox::Hints::Off => HintsSetting::Off,
         },
         history: session.history.iter().map(attempt_view).collect(),
+        follow: session.follow,
     }
 }
 
@@ -548,6 +549,7 @@ fn session_ask(command: SessionCommand) -> SessionAsk {
             HintsSetting::Fading => sandbox::Hints::Fading,
             HintsSetting::Off => sandbox::Hints::Off,
         }),
+        SessionCommand::Follow(on) => SessionAsk::Follow(on),
         SessionCommand::Leave => SessionAsk::Leave,
     }
 }

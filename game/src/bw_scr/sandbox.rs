@@ -40,6 +40,7 @@ use crate::game_thread;
 use crate::sandbox_scenario::CreepRun;
 
 mod authoring;
+mod camera;
 mod coach;
 mod computer_ai;
 pub(super) mod conditions;
@@ -218,6 +219,7 @@ pub(super) unsafe fn apply_pending(bw: &BwScr) {
             apply(bw, action);
         }
         session::before_step(bw);
+        session::follow_camera(bw);
         authoring::follow_targets(bw);
         #[cfg(debug_assertions)]
         debug::note_session(bw);
@@ -297,6 +299,7 @@ pub(super) fn reset_for_game_init() {
     scenario::reset_for_game_init();
     mode::reset_for_game_init();
     session::reset_for_game_init();
+    camera::reset_for_game_init();
     authoring::reset_for_game_init();
     control::reset_for_game_init();
     #[cfg(debug_assertions)]

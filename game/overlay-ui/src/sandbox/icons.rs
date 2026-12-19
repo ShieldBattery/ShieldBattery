@@ -63,6 +63,24 @@ pub(crate) enum Icon {
     Passed,
     /// `cancel`.
     Failed,
+    /// `center_focus_strong`.
+    Follow,
+    /// `movie`.
+    Reference,
+    /// `select`.
+    Areas,
+    /// `radio_button_checked`.
+    Record,
+    /// `add_comment`.
+    AddMoment,
+    /// `north_east`.
+    MarkMove,
+    /// `trip_origin`.
+    MarkRing,
+    /// `route`.
+    MarkPath,
+    /// `keyboard`.
+    MarkKey,
 }
 
 impl Icon {
@@ -134,6 +152,15 @@ impl Icon {
             Icon::Failed => {
                 "M336 680 480 536 624 680 680 624 536 480 680 336 624 280 480 424 336 280 280 336 424 480 280 624ZM480 880Q397 880 324 848.5Q251 817 197 763Q143 709 111.5 636Q80 563 80 480Q80 397 111.5 324Q143 251 197 197Q251 143 324 111.5Q397 80 480 80Q563 80 636 111.5Q709 143 763 197Q817 251 848.5 324Q880 397 880 480Q880 563 848.5 636Q817 709 763 763Q709 817 636 848.5Q563 880 480 880ZM480 800Q614 800 707 707Q800 614 800 480Q800 346 707 253Q614 160 480 160Q346 160 253 253Q160 346 160 480Q160 614 253 707Q346 800 480 800ZM480 480Q480 480 480 480Q480 480 480 480Q480 480 480 480Q480 480 480 480Q480 480 480 480Q480 480 480 480Q480 480 480 480Q480 480 480 480Z"
             }
+            Icon::Follow => "M200",
+            Icon::Reference => "M160",
+            Icon::Areas => "M200",
+            Icon::Record => "M480",
+            Icon::AddMoment => "M440",
+            Icon::MarkMove => "M216",
+            Icon::MarkRing => "M480",
+            Icon::MarkPath => "M360",
+            Icon::MarkKey => "M160",
         }
     }
 }

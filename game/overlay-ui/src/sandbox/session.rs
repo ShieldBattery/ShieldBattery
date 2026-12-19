@@ -106,6 +106,8 @@ pub enum SessionCommand {
     TryFromHere,
     /// Show the moments' hints this way, the attempt being made included.
     SetHints(HintsSetting),
+    /// Have the view follow the run watched or reviewed (`true`), or stay where the person puts it.
+    Follow(bool),
     /// Leave a scenario played from the builder, back to Edit.
     Leave,
 }
@@ -256,6 +258,9 @@ pub struct SessionView {
     pub hints: HintsSetting,
     /// The attempts made before, oldest first.
     pub history: Vec<AttemptView>,
+    /// Whether the view follows the run shown, where it can: while the run is watched or reviewed,
+    /// and has where its maker looked to follow.
+    pub follow: Option<bool>,
 }
 
 /// An area of the map a goal or the builder names, as a rect on screen in the overlay's points.

@@ -192,6 +192,21 @@ export interface ScenarioRun {
    * hashes otherwise isn't the position the run was recorded from, which it may not play back on.
    */
   startHash?: string
+  /**
+   * Where the person's view was over the run: a key at each frame it moved, by frame. Absent from
+   * files that don't keep one.
+   */
+  camera?: CameraKey[]
+}
+
+/**
+ * Where the person's view was centred from `frame` of a run on, counted from the run's start as
+ * commands' frames are. `x` and `y` are in map pixels, the centre of the view.
+ */
+export interface CameraKey {
+  frame: number
+  x: number
+  y: number
 }
 
 /** A game command as a turn carries it, run as a player at a frame of a run. */
@@ -251,6 +266,11 @@ export interface ScenarioAttempt {
   moments: MomentResult[]
   /** What happened to the goals, in the order it happened. */
   events: AttemptEvent[]
+  /**
+   * Where the person's view was over the attempt: a key at each frame it moved, by frame. Absent
+   * from files that don't keep one.
+   */
+  camera?: CameraKey[]
 }
 
 /**
@@ -990,6 +1010,8 @@ const MIN_PATH_POINTS = 2
 const MAX_PATH_POINTS = 32
 const MAX_KEY_TEXT = 24
 const MAX_ATTEMPT_EVENTS = 100_000
+/** The most keys a recorded camera track can hold. */
+export const MAX_CAMERA_KEYS = 4000
 const MAX_SEED = 0xffff_ffff
 const START_HASH_PATTERN = /^[0-9a-f]{16}$/
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/
@@ -1285,7 +1307,26 @@ function readCommands(
   })
 }
 
-function readRun(value: unknown, playerCount: number): ScenarioRun {
+function readCameraTrack(
+  value: unknown,
+  path: string,
+  frames: number,
+  map: ScenarioMap,
+): CameraKey[] {
+  let previous = -1
+  return array(value, path, MAX_CAMERA_KEYS).map((value, i) => {
+    const keyPath = `${path}[${i}]`
+    const key = record(value, keyPath)
+    const frame = integer(key.frame, `${keyPath}.frame`, 0, frames)
+    if (frame <= previous) {
+      fail(`${keyPath}.frame`, 'is not after the frame of the key before it')
+    }
+    previous = frame
+    return { frame, ...readPoint(key, keyPath, map) }
+  })
+}
+
+function readRun(value: unknown, playerCount: number, map: ScenarioMap): ScenarioRun {
   const run = record(value, 'reference')
   const frames = readFrame(run.frames, 'reference.frames')
   const startHash =
@@ -1298,6 +1339,9 @@ function readRun(value: unknown, playerCount: number): ScenarioRun {
     frames,
     commands: readCommands(run.commands, 'reference.commands', playerCount, frames),
     ...(startHash !== undefined ? { startHash } : {}),
+    ...(run.camera !== undefined
+      ? { camera: readCameraTrack(run.camera, 'reference.camera', frames, map) }
+      : {}),
   }
 }
 
@@ -1425,6 +1469,9 @@ export function readScenarioAttempt(
         events: array(attempt.events, 'events', MAX_ATTEMPT_EVENTS).map((event, i) =>
           readAttemptEvent(event, `events[${i}]`, frames, passGoals, failGoals),
         ),
+        ...(attempt.camera !== undefined
+          ? { camera: readCameraTrack(attempt.camera, 'camera', frames, scenario.map) }
+          : {}),
       },
     }
   } catch (err) {
@@ -1724,7 +1771,8 @@ export function readSandboxScenario(value: unknown): SandboxScenarioReadResult {
       if (goals && !goals.pass.length && !goals.fail.length) {
         goals = undefined
       }
-      reference = file.reference === undefined ? undefined : readRun(file.reference, players.length)
+      reference =
+        file.reference === undefined ? undefined : readRun(file.reference, players.length, map)
       moments = file.moments === undefined ? undefined : readMoments(file.moments, ctx)
     }
 

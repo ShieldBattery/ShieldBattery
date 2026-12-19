@@ -49,6 +49,8 @@ pub const CONTINUE_KEY: &str = "Space";
 pub const REWIND_KEY: &str = "F7";
 /// The key that turns from the attempt reviewed to the reference run, and back.
 pub const FLIP_KEY: &str = "Tab";
+/// The key that has the view follow the run watched or reviewed again, or stop following it.
+pub const FOLLOW_KEY: &str = "F8";
 /// The keys that slow down and speed up a run watched or reviewed.
 const SPEED_KEYS: &str = "−/+";
 
@@ -99,6 +101,7 @@ struct Memo {
     can_change_speed: bool,
     attempts: u32,
     undecided: bool,
+    follow: Option<bool>,
 }
 
 /// What the controls of a played scenario keep of their own across frames.
@@ -168,6 +171,7 @@ impl PlayUi {
             can_change_speed: view.can_change_speed,
             attempts: session.attempts,
             undecided: undecided_here(session),
+            follow: session.follow,
         });
         if view
             .session
@@ -237,6 +241,10 @@ impl PlayUi {
             {
                 session(SessionCommand::Flip)
             }
+            Key::F8 if plain && watching_or_reviewing => match memo.follow {
+                Some(on) => session(SessionCommand::Follow(!on)),
+                None => Vec::new(),
+            },
             Key::Minus if watching_or_reviewing && memo.can_change_speed => {
                 vec![SandboxCommand::SetSpeed(memo.speed.saturating_sub(1))]
             }
@@ -678,6 +686,28 @@ fn transport(
             cheat: Cheat::RevealMap,
             on: !revealed,
         });
+    }
+    if let Some(following) = session.follow {
+        let label = tr!("sandbox.follow", "Follow");
+        let follow = toggle_chip(ui, Icon::Follow, &label, following, compact);
+        let note = match (following, session.shown) {
+            (true, _) => tr!(
+                "sandbox.followOnNote",
+                "The view goes where the run's player looked. Move it yourself to look elsewhere."
+            ),
+            (false, Some(RunShown::Attempt)) => tr!(
+                "sandbox.followAttemptNote",
+                "Brings the view back to where you looked during the attempt."
+            ),
+            (false, _) => tr!(
+                "sandbox.followReferenceNote",
+                "Brings the view back to where the reference run's player looked."
+            ),
+        };
+        hint(ui, &follow, &label, Some(&note), &[FOLLOW_KEY]);
+        if follow.clicked() {
+            asked.push(SandboxCommand::Session(SessionCommand::Follow(!following)));
+        }
     }
 }
 
@@ -1140,6 +1170,9 @@ fn strip_keys(session: &SessionView, view: &SandboxView) -> Vec<KeyEntry> {
         ScenarioMode::Watch => {
             keys.push((vec![CONTINUE_KEY], play_label(view.paused)));
             keys.push((vec![SPEED_KEYS], tr!("sandbox.speedKeys", "Speed")));
+            if session.follow == Some(false) {
+                keys.push((vec![FOLLOW_KEY], tr!("sandbox.follow", "Follow")));
+            }
             keys.push((vec![TRY_KEY], tr!("sandbox.watchSkip", "Skip to Try")));
         }
         ScenarioMode::Try => {
@@ -1148,6 +1181,9 @@ fn strip_keys(session: &SessionView, view: &SandboxView) -> Vec<KeyEntry> {
         }
         ScenarioMode::Review => {
             keys.push((vec![CONTINUE_KEY], play_label(view.paused)));
+            if session.follow == Some(false) {
+                keys.push((vec![FOLLOW_KEY], tr!("sandbox.follow", "Follow")));
+            }
             if reference {
                 keys.push((vec![FLIP_KEY], tr!("sandbox.flipKey", "You / Reference")));
             }

@@ -113,6 +113,7 @@ const RUN_FIELDS: Fields<ScenarioRun> = {
   frames: true,
   commands: true,
   startHash: true,
+  camera: true,
 }
 
 const MOMENT_FIELDS: Fields<ScenarioMoment> = {

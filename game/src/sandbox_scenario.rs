@@ -232,6 +232,21 @@ pub struct ScenarioRun {
     /// otherwise isn't the position the run was recorded from, which it may not play back on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_hash: Option<String>,
+    /// Where the person's view was over the run (see [`CameraKey`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub camera: Vec<CameraKey>,
+}
+
+/// Where the person's view was centred from `frame` of a run on, until the next key: a key at each
+/// frame the view moved, by frame.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CameraKey {
+    /// Counted from the run's start, as its commands' frames are.
+    pub frame: u32,
+    /// The centre of the view, in map pixels.
+    pub x: i32,
+    pub y: i32,
 }
 
 /// A game command as a turn carries it, run as a player at a frame of a run.
@@ -298,6 +313,9 @@ pub struct ScenarioAttempt {
     pub moments: Vec<MomentResult>,
     /// What happened to the goals, in the order it happened.
     pub events: Vec<AttemptEvent>,
+    /// Where the person's view was over the attempt (see [`CameraKey`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub camera: Vec<CameraKey>,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -822,8 +840,24 @@ mod test {
                 },
                 AttemptEvent::Met { frame: 12, goal: 0 },
             ],
+            camera: vec![
+                CameraKey {
+                    frame: 0,
+                    x: 320,
+                    y: 240,
+                },
+                CameraKey {
+                    frame: 9,
+                    x: 352,
+                    y: 240,
+                },
+            ],
         };
         let written = serde_json::to_value(&attempt).unwrap();
+        assert_eq!(
+            written["camera"][1],
+            serde_json::json!({ "frame": 9, "x": 352, "y": 240 })
+        );
         assert_eq!(
             written["events"],
             serde_json::json!([

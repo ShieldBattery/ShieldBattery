@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
+  MAX_CAMERA_KEYS,
   readSandboxScenario,
   readScenarioAttempt,
   SANDBOX_SCENARIO_FORMAT_VERSION,
@@ -465,6 +466,67 @@ describe('common/sandbox/scenario', () => {
     })
   })
 
+  describe('the camera track', () => {
+    const track = () => [
+      { frame: 0, x: 100, y: 200 },
+      { frame: 10, x: 120, y: 200 },
+      { frame: 40, x: 300, y: 250 },
+    ]
+    const withTrack = (camera: any) => {
+      const file = copyOfSample()
+      file.reference.camera = camera
+      return file
+    }
+
+    test('a reference run with a track reads back as it is written', () => {
+      const result = readSandboxScenario(withTrack(track()))
+      expect(result.ok && result.scenario.reference!.camera).toEqual(track())
+    })
+
+    test('a run without one still reads, with none', () => {
+      const result = readSandboxScenario(copyOfSample())
+      expect(result.ok && 'camera' in result.scenario.reference!).toBe(false)
+    })
+
+    test('keys are by strictly increasing frame within the run', () => {
+      const frames = copyOfSample().reference.frames
+      const keys = track()
+      keys[1].frame = 0
+      expect(readSandboxScenario(withTrack(keys)).ok).toBe(false)
+      keys[1].frame = 10
+      keys[2].frame = 5
+      const result = readSandboxScenario(withTrack(keys))
+      expect(!result.ok && result.reason).toBe(
+        'reference.camera[2].frame is not after the frame of the key before it',
+      )
+      keys[2].frame = frames
+      expect(readSandboxScenario(withTrack(keys)).ok).toBe(true)
+      keys[2].frame = frames + 1
+      expect(readSandboxScenario(withTrack(keys)).ok).toBe(false)
+    })
+
+    test('keys are on the map', () => {
+      const map = copyOfSample().map
+      const keys = track()
+      keys[1].x = map.width * 32
+      expect(readSandboxScenario(withTrack(keys)).ok).toBe(false)
+      keys[1].x = map.width * 32 - 1
+      keys[1].y = -1
+      expect(readSandboxScenario(withTrack(keys)).ok).toBe(false)
+    })
+
+    test('a track holds at most MAX_CAMERA_KEYS keys', () => {
+      const file = copyOfSample()
+      file.reference.frames = MAX_CAMERA_KEYS + 10
+      const keys = (count: number) =>
+        Array.from({ length: count }, (_, frame) => ({ frame, x: 0, y: 0 }))
+      file.reference.camera = keys(MAX_CAMERA_KEYS)
+      expect(readSandboxScenario(file).ok).toBe(true)
+      file.reference.camera = keys(MAX_CAMERA_KEYS + 1)
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+  })
+
   describe('moments', () => {
     const withMoments = (...moments: any[]) => {
       const file = copyOfSample()
@@ -606,6 +668,34 @@ describe('common/sandbox/scenario', () => {
     test('an attempt reads back as it is written', () => {
       const result = readScenarioAttempt(attempt(), scenario())
       expect(result).toEqual({ ok: true, attempt: attempt() })
+    })
+
+    test('an attempt with a camera track reads back as it is written', () => {
+      const value = attempt()
+      value.camera = [
+        { frame: 0, x: 10, y: 20 },
+        { frame: 300, x: 40, y: 50 },
+      ]
+      expect(readScenarioAttempt(value, scenario())).toEqual({ ok: true, attempt: value })
+    })
+
+    test('an attempt camera track is by increasing frame, within the attempt, on the map', () => {
+      const value = attempt()
+      value.camera = [
+        { frame: 5, x: 10, y: 20 },
+        { frame: 5, x: 40, y: 50 },
+      ]
+      expect(reason(value)).toBe('camera[1].frame is not after the frame of the key before it')
+      value.camera = [{ frame: 501, x: 10, y: 20 }]
+      expect(reason(value)).not.toBe('ok')
+      value.camera = [{ frame: 1, x: 10, y: 99999 }]
+      expect(reason(value)).not.toBe('ok')
+      value.camera = Array.from({ length: MAX_CAMERA_KEYS + 1 }, (_, frame) => ({
+        frame,
+        x: 0,
+        y: 0,
+      }))
+      expect(reason(value)).not.toBe('ok')
     })
 
     test('fields an attempt lacks are left out', () => {

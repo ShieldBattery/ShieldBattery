@@ -29,6 +29,7 @@ use base64::prelude::{BASE64_STANDARD, Engine as _};
 use parking_lot::Mutex;
 
 use super::authoring::{self, Content};
+use super::camera::{self, Track};
 use super::coach::{self, Coach, Hints, Mark};
 use super::judge::{GoalPanel, Judge, Progress};
 use super::mode::{self, Mode};
@@ -108,6 +109,8 @@ struct Run {
     frames: Option<u32>,
     ended: Option<Ended>,
     start_hash: String,
+    /// Where the person looked over it.
+    camera: Track,
 }
 
 impl Run {
@@ -214,6 +217,7 @@ struct Recording {
     start_frame: u32,
     start_hash: String,
     commands: Vec<Command>,
+    camera: Track,
 }
 
 static RECORDING: Mutex<Option<Recording>> = Mutex::new(None);
@@ -377,6 +381,7 @@ unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) ->
             frames: Some(run.frames),
             ended: None,
             start_hash: String::new(),
+            camera: Track(run.camera.clone()),
         });
         let has_reference = reference.is_some();
         info!(
@@ -539,6 +544,8 @@ pub enum Ask {
     TryFromHere,
     /// Show the hints of the moments this way from the next attempt on.
     SetHints(Hints),
+    /// Have the view follow the run watched or reviewed (`true`), or stay where the person puts it.
+    Follow(bool),
     /// Leave a session opened from the builder.
     Leave,
 }
@@ -591,6 +598,9 @@ pub(super) unsafe fn ask(bw: &BwScr, asked: Ask) {
                         session.hinted = hinted_now(session);
                     }
                 }
+            }
+            Ask::Follow(on) if matches!(current, Mode::Watch | Mode::Review) => {
+                camera::set_following(on)
             }
             Ask::Leave => {
                 if is_from_builder() {
@@ -693,7 +703,11 @@ unsafe fn begin_run(bw: &BwScr, kind: RunKind, seed: Option<u32>) -> bool {
                     frames: None,
                     ended: None,
                     start_hash: start_hash.clone(),
+                    camera: Track::default(),
                 });
+                if let Some(run) = session.attempt.as_mut() {
+                    run.camera.note(0, camera::view_centre(bw));
+                }
                 session.hinted = hinted_now(session);
             }
         }
@@ -780,6 +794,7 @@ unsafe fn watch(bw: &BwScr) {
             return;
         }
         mode::set(Mode::Watch);
+        camera::set_following(true);
         // A moment on the run's first frame stops it before anything runs, as one later on stops
         // it once its frame is reached.
         let held = SESSION.lock().as_mut().and_then(|session| {
@@ -787,6 +802,9 @@ unsafe fn watch(bw: &BwScr) {
             session.held_at
         });
         pace::set_paused(bw, held.is_some());
+        if let Some(index) = held {
+            show_moment(bw, index);
+        }
     }
 }
 
@@ -845,6 +863,8 @@ unsafe fn rewind(bw: &BwScr) {
         run.commands.retain(|x| x.frame < frame);
         run.cursor = run.commands.len();
         run.progress.retain(|x| x.0 <= frame);
+        run.camera.cut_after(frame);
+        run.camera.note(frame, camera::view_centre(bw));
         drop(guard);
         keep_wanted_cheat_flags(bw);
         let state = hash(bw);
@@ -910,10 +930,15 @@ unsafe fn seek(bw: &BwScr, kind: RunKind, to: u32) {
 /// reaching it does.
 unsafe fn note_sought(bw: &BwScr, kind: RunKind, frame: u32) {
     unsafe {
-        if mode::mode() == Mode::Watch
-            && let Some(session) = SESSION.lock().as_mut()
-        {
-            session.held_at = moment_on(session, frame);
+        let held = match mode::mode() == Mode::Watch {
+            true => SESSION.lock().as_mut().and_then(|session| {
+                session.held_at = moment_on(session, frame);
+                session.held_at
+            }),
+            false => None,
+        };
+        if let Some(index) = held {
+            show_moment(bw, index);
         }
         let state = hash(bw);
         info!("Sandbox session: sought the {kind:?} run to frame {frame}; state {state}");
@@ -939,6 +964,8 @@ unsafe fn flip(bw: &BwScr) {
             };
             (other, run_frame(bw, session))
         };
+        // The person compares the two runs where they are looking.
+        camera::set_following(false);
         seek(bw, other, frame);
     }
 }
@@ -987,6 +1014,11 @@ unsafe fn try_from_here(bw: &BwScr) {
             frames: None,
             ended: None,
             start_hash: run.start_hash.clone(),
+            camera: {
+                let mut track = run.camera.clone();
+                track.cut_after(now);
+                track
+            },
         };
         let from = run.kind;
         session.attempt = Some(attempt);
@@ -1031,6 +1063,7 @@ unsafe fn end_attempt(bw: &BwScr, outcome: AttemptOutcome, frame: u32) {
             commands: scenario_commands(&run.commands, launched_player_index),
             moments: ended.moments.clone(),
             events: ended.events.clone(),
+            camera: run.camera.0.clone(),
         };
         run.ended = Some(ended);
         session.history.push(AttemptSummary {
@@ -1042,6 +1075,7 @@ unsafe fn end_attempt(bw: &BwScr, outcome: AttemptOutcome, frame: u32) {
         drop(guard);
         mode::set(Mode::Review);
         pace::set_paused(bw, true);
+        camera::set_following(true);
         info!(
             "Sandbox session: attempt {number} {outcome:?} at frame {frame}: {} commands, events \
              {:?}, moments {:?}; state {state}",
@@ -1156,8 +1190,16 @@ pub(super) unsafe fn note_command(bw: &BwScr, player: u8, command: &[u8]) {
 /// of an attempt, and where watching and reviewing stop.
 pub(super) unsafe fn after_step(bw: &BwScr) {
     unsafe {
+        if let Some(recording) = RECORDING.lock().as_mut() {
+            let frame = bw
+                .rollback_frame_count()
+                .unwrap_or(0)
+                .saturating_sub(recording.start_frame);
+            recording.camera.note(frame, camera::view_centre(bw));
+        }
         let mut run_end = None;
         let mut ended_attempt = None;
+        let mut held_now = None;
         {
             let mut guard = SESSION.lock();
             let Some(session) = guard.as_mut() else {
@@ -1190,6 +1232,9 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
                 }
             }
             run.coach.after_step(&moments, frame);
+            if !run.playback && run.ended.is_none() && current == Mode::Try {
+                run.camera.note(frame, camera::view_centre(bw));
+            }
             let last_keyframe = run.keyframes.last().map_or(0, |x| x.frame);
             if frame.is_multiple_of(run.interval) && frame > last_keyframe {
                 let hash = hash(bw);
@@ -1257,6 +1302,7 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
                             pace::set_paused(bw, true);
                         } else if let Some(index) = moment_on(session, frame) {
                             session.held_at = Some(index);
+                            held_now = Some(index);
                             pace::set_paused(bw, true);
                         }
                     }
@@ -1271,9 +1317,68 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
         }
         #[cfg(not(debug_assertions))]
         let _ = run_end;
+        if let Some(index) = held_now {
+            show_moment(bw, index);
+        }
         if let Some((outcome, frame)) = ended_attempt {
             end_attempt(bw, outcome, frame);
         }
+    }
+}
+
+/// Brings the marks of moment `index` into view, if they are off screen.
+unsafe fn show_moment(bw: &BwScr, index: usize) {
+    unsafe {
+        let points: Vec<(i32, i32)> = {
+            let guard = SESSION.lock();
+            let Some(moment) = guard.as_ref().and_then(|x| x.content.moments.get(index)) else {
+                return;
+            };
+            moment
+                .marks
+                .iter()
+                .flat_map(|mark| match mark {
+                    Mark::Move { from, to } => from.iter().copied().chain([*to]).collect(),
+                    Mark::Path { points } => points.clone(),
+                    Mark::Ring { units } => units
+                        .iter()
+                        .filter_map(|x| {
+                            let unit = x.unit(bw)?;
+                            let position = match unit.in_transport() {
+                                true => unit.related()?.position(),
+                                false => unit.position(),
+                            };
+                            Some((i32::from(position.x), i32::from(position.y)))
+                        })
+                        .collect(),
+                    Mark::Key { .. } => Vec::new(),
+                })
+                .collect()
+        };
+        camera::bring_into_view(bw, &points);
+    }
+}
+
+/// Moves the view after the run watched or reviewed, while the person has it follow the run.
+/// Runs between steps, paused or not.
+pub(super) unsafe fn follow_camera(bw: &BwScr) {
+    if SEEKING.load(Ordering::Relaxed) || !matches!(mode::mode(), Mode::Watch | Mode::Review) {
+        return;
+    }
+    unsafe {
+        let guard = SESSION.lock();
+        let Some(session) = guard.as_ref() else {
+            return;
+        };
+        let Some(run) = session.shown_run() else {
+            return;
+        };
+        camera::follow(
+            bw,
+            &run.camera,
+            run_frame(bw, session),
+            session.held_at.is_some(),
+        );
     }
 }
 
@@ -1389,6 +1494,11 @@ pub(super) unsafe fn record(bw: &BwScr) {
             start_frame,
             start_hash: start_hash.clone(),
             commands: Vec::new(),
+            camera: {
+                let mut track = Track::default();
+                track.note(0, camera::view_centre(bw));
+                track
+            },
         });
         info!(
             "Sandbox session: recording the reference run from frame {start_frame}, seed {:#010x}; \
@@ -1420,6 +1530,7 @@ pub(super) unsafe fn finish_recording(bw: &BwScr) {
             // Game player ids until the scenario is saved.
             commands: scenario_commands(&recording.commands, Some),
             start_hash: Some(recording.start_hash),
+            camera: recording.camera.0,
         };
         info!(
             "Sandbox session: recorded a reference run of {frames} frames and {} commands; state \
@@ -1514,6 +1625,9 @@ pub struct SessionPanel {
     pub hints: Hints,
     /// The attempts made before, oldest first, the app's kept ones included.
     pub history: Vec<AttemptSummary>,
+    /// Whether the view follows the run shown, while it is watched or reviewed and has a camera to
+    /// follow.
+    pub follow: Option<bool>,
 }
 
 fn ended_panel(ended: &Ended) -> EndedPanel {
@@ -1631,6 +1745,11 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<SessionPanel> {
                 && attempt.is_some_and(|x| x.ended.is_none() && run_frame > 0),
             hints: session.hints,
             history: session.history[history_from..].to_vec(),
+            follow: shown
+                .filter(|x| {
+                    !x.camera.0.is_empty() && matches!(mode::mode(), Mode::Watch | Mode::Review)
+                })
+                .map(|_| camera::is_following()),
         })
     }
 }
@@ -1660,6 +1779,7 @@ mod test {
             frames: 40,
             commands: saved,
             start_hash: None,
+            camera: Vec::new(),
         };
         let back: Vec<Command> = reference_commands(&run)
             .into_iter()
