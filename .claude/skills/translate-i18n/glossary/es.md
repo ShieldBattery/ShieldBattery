@@ -122,6 +122,10 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
   unclean netstat departure→Caído vs a deliberate one→Salió, relay→relay, buffer→buffer, a network
   turn→turno. Race chips: **T / Z / P / A** (Aleatoria). Dock preset names must differ in their
   *first* letter — the collapsed dock shows only that letter (Mínimo / Estándar / Analista).
+- **Player view row (observer minimap, `observer.perspective*`):** a recorded player's
+  first-person view→**perspectiva**. The dropdown's own label is just **Perspectiva** ("Vista de
+  jugador" elides at 1280x720); follow camera→Seguir cámara, clicks→clics. The "nobody" row is
+  two words (**Ningún jugador**) so it can't be mistaken for a player's name.
 - **Observer team cards / graphs:** minerals column→**Min.** (mirrors the in-file "Efic."
   abbreviation), gas→Gas, supply→**Suministros** (~82 px in the 96 px column), control
   groups→**Grupos de control**, the grouped graph titles are "{{series}} por equipo" /

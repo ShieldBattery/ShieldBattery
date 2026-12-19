@@ -115,6 +115,10 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
   one→나감, relay→릴레이, a network turn→턴. Race chips are single syllables from the SC:R export:
   **테 / 저 / 프 / 무**. Dock preset names must differ in their *first* syllable — the collapsed
   dock shows only that character (최소 / 표준 / 분석).
+- **Player view row (observer minimap, `observer.perspective*`):** a recorded player's
+  first-person view→**플레이어 시점** (시점 is the broadcast word for a player's POV; 시야 is
+  already vision). Follow camera→카메라 따라가기. The "nobody" row is two words (**플레이어 없음**)
+  so it can't be mistaken for a player's name.
 - **Observer team cards / graphs:** minerals→미네랄, gas→가스, supply→**보급품** (matches
   `seriesSupply`; the community's 인구 was passed over to keep the file consistent), control
   groups→**부대 지정** (Blizzard's Korean name for the feature). Grouped graph titles are

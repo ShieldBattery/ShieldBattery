@@ -97,6 +97,9 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
   one→已离开, relay→中继, a network turn→回合. Race chips are one character from the SC:R
   export: **人 / 虫 / 星 / 随**. Dock preset names must differ in their *first* character — the
   collapsed dock shows only that one (精简 / 标准 / 分析).
+- **Player view row (observer minimap, `observer.perspective*`):** a recorded player's
+  first-person view→**玩家视角** (视野 is already vision), camera→**镜头** (matches
+  `options.grabPanTooltip`), so follow camera→跟随镜头. The "nobody" row is 无玩家.
 - **Observer team cards / graphs:** the resource columns are a parallel two-character set
   **晶矿 / 瓦斯 / 补给** (补给 matches `seriesSupply`), control groups→**编队**, grouped graph
   titles→**各队{{series}} / 各玩家{{series}}**, team name→**{{number}}队** (matches

@@ -114,6 +114,10 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
   a network turn→**ход**, stall→Ст60 / Всего. The disconnect row's peer state is
   **Подключается** (the noun Переподключение is 25 % too wide for the column); our own status line
   keeps Переподключение. The chat-scope chip is **Своим** (72 px; Союзники elides).
+- **Player view row (observer minimap, `observer.perspective*`):** a recorded player's
+  first-person view→**Вид игрока** (Обзор is already vision), follow camera→Следовать за камерой,
+  selection→выделение (matches `observer.panelSelection`), clicks→клики. The "nobody" row is two
+  words (**Без игрока**) so it can't be mistaken for a player's name.
 - **Observer team cards / graphs:** minerals column→**Мин**, gas→**Газ** (what players say; the
   export's «веспен» is the flavour name and the column is the generic one), supply→Припасы
   (matches `seriesSupply`), control groups→**Группы юнитов** — «Контрольные группы» lays out at
