@@ -70,7 +70,9 @@ pub use coach::Hints;
 pub use judge::{GoalKind, GoalPanel, GoalState};
 pub use pace::{SPEEDS, Speed};
 pub use scenario::saved as scenario_saved;
-pub use session::{Ask as SessionAsk, AttemptSummary, MarkPanel, RunKind, SessionPanel};
+pub use session::{
+    Ask as SessionAsk, AttemptSummary, EndedPanel, MarkPanel, MomentPanel, RunKind, SessionPanel,
+};
 pub use state::StatePanel;
 
 /// The bit a cheat sets in the cheat flags global, or `None` for one the sandbox carries out

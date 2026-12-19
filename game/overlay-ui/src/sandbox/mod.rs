@@ -2,15 +2,16 @@
 //! builder with two modes.
 //!
 //! In Edit the world is held still. A bar along the top of the screen, between the network chip's
-//! corner and the resource readout, switches between Edit and Test, names the scenario and saves
-//! it. A rail of tools stands at the left edge above the minimap (select, place units, erase), and
+//! corner and the resource readout, switches between Edit, Play and Try, names the scenario and
+//! saves it. A rail of tools stands at the left edge above the minimap (select, place units, erase), and
 //! an inspector docked at the right edge says what the tool or the selection is and holds its
 //! controls: the scenario's players and starting conditions, the unit palette, or the selected
 //! units. A line above the console says what the tool does with the map.
 //!
-//! In Test the game runs from the edited position, and the bar adds what a running game needs: its
+//! In Play the game runs from the edited position, and the bar adds what a running game needs: its
 //! pause, speed and single step, and a way to keep the position it has reached as the edited one.
-//! Going back to Edit returns the game to the edited position.
+//! Going back to Edit returns the game to the edited position. Try plays the scenario being made as
+//! a player would, its goals judged, and has controls of its own.
 //!
 //! Everything the player asks for goes out as a [`SandboxCommand`]; what the game makes of it comes
 //! back on a later frame's [`SandboxView`]. The shell owns a [`SandboxUi`], which keeps what is the
@@ -18,12 +19,13 @@
 //! notice of the last save, and whether the whole thing is hidden.
 
 mod authoring;
-mod drill;
 mod icons;
 mod inspector;
 pub mod loading;
 mod map;
 mod placement;
+mod scenario_play;
+mod session;
 
 use egui::epaint::Shadow;
 use egui::{
@@ -38,16 +40,18 @@ use crate::kit::{motion, theme};
 use crate::observer::ProductionIcon;
 use crate::playback_controls::{ARROW_SIZE, SpeedArrow, paint_speed_arrow, play_pause_button};
 use crate::{tr, tr_plural};
-pub use authoring::{
-    DRILL_SPEEDS, DraftGoalView, DraftMark, DraftStepView, DrillDraftView, DrillEdit, NewGoal,
-    NewStep, RosterEntry, TargetPick,
-};
-pub use drill::{
-    CoachMark, CoachView, DrillGoalView, DrillPhase, DrillUnavailable, DrillView, GoalKind,
-    GoalState, RESTART_KEY, RepView, speed_text,
-};
+pub use authoring::{DraftGoalView, NewGoal, RosterEntry, ScenarioDraftView, ScenarioEdit};
 use icons::{Icon, paint_icon};
 pub use placement::spawn_positions;
+pub use scenario_play::{
+    AttemptResultView, CoachMark, CoachView, PlayGoalView, PlayPhase, PlayUnavailable, RESTART_KEY,
+    ScenarioPlayView,
+};
+pub use session::{
+    AreaView, AttemptOutcome, AttemptView, EndedView, EventView, GoalKind, GoalState, GoalView,
+    HintsSetting, MarkView, MomentOutcome, MomentView, RunShown, ScenarioMode, SessionView,
+    VisionSetting,
+};
 
 /// The speeds the game can run at, slowest first, as the bar's stepper names them.
 pub const SPEED_LABELS: [&str; 6] = ["×0.25", "×0.5", "×1", "×2", "×4", "×8"];
@@ -209,19 +213,19 @@ fn shared_first_word<'a>(mut names: impl Iterator<Item = &'a str>) -> Option<usi
     (shares(first) && names.all(shares)).then_some(word.len())
 }
 
-/// Whether the game is being edited, tested, or its drill played.
+/// Whether the game is being edited, played from the edited position, or its scenario tried.
 #[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
 pub enum Mode {
     /// The world held still, for placing units, ordering them and setting the starting conditions.
     #[default]
     Edit,
     /// The game running from the edited position.
-    Test,
-    /// The drill being made played from the edited position, as a player plays it.
     Play,
+    /// The scenario being made played from the edited position, as a player plays it.
+    Scenario,
 }
 
-/// Why leaving Test can't put the edited position back.
+/// Why leaving Play can't put the edited position back.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum StateUnavailable {
     /// The map runs EUD triggers, which change memory no kept state covers.
@@ -280,8 +284,6 @@ pub struct ScenarioSaved {
     pub name: String,
     /// How many units of each kind were saved without their state, kinds left out having none.
     pub simplified: Vec<(SimplifiedState, u32)>,
-    /// Whether the drill being made was left out for having no goal.
-    pub drill_left_out: bool,
 }
 
 /// How the last save of the game as a scenario went.
@@ -315,16 +317,6 @@ fn scenario_saved_text(save: &ScenarioSaveView) -> String {
         "Saved “{{name}}”",
         name = saved.name
     );
-    let text = match saved.drill_left_out {
-        true => format!(
-            "{text}\n{}",
-            tr!(
-                "sandbox.scenarioDrillNoEnd",
-                "The drill wasn't saved: it needs a Kill goal or a time limit."
-            )
-        ),
-        false => text,
-    };
     let total: u32 = saved.simplified.iter().map(|x| x.1).sum();
     if total == 0 {
         return text;
@@ -348,9 +340,9 @@ fn scenario_saved_text(save: &ScenarioSaveView) -> String {
 /// Something the player asked of the sandbox game.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum SandboxCommand {
-    /// Edit the game, back at the edited position, or test it from there.
+    /// Edit the game, back at the edited position, play it from there, or try its scenario.
     SetMode(Mode),
-    /// Make the position Test has reached the edited one.
+    /// Make the position Play has reached the edited one.
     KeepPosition,
     SetPaused(bool),
     /// Simulate one frame of a paused game.
@@ -393,12 +385,12 @@ pub enum SandboxCommand {
     SetSelectionHealth(u8),
     /// Act as this player: select and command their units.
     ActAs(u8),
-    /// Start the first rep of the drill being played.
-    StartDrill,
-    /// Play a new rep of the drill from its start.
-    RetryDrill,
-    /// Change the drill being made.
-    Drill(DrillEdit),
+    /// Start the first attempt at the scenario being played.
+    StartAttempt,
+    /// Make a new attempt at the scenario from its start.
+    RetryAttempt,
+    /// Change the scenario being made.
+    EditScenario(ScenarioEdit),
     /// Close the game.
     Leave,
 }
@@ -507,7 +499,7 @@ pub struct SandboxView {
     /// Where on [`SPEED_LABELS`] the game runs.
     pub speed: usize,
     pub can_change_speed: bool,
-    /// Why leaving Test can't go back to the edited position, or `None` where it can.
+    /// Why leaving Play can't go back to the edited position, or `None` where it can.
     pub state_unavailable: Option<StateUnavailable>,
     /// The cheats this game can turn on, and whether each is.
     pub cheats: Vec<(Cheat, bool)>,
@@ -527,10 +519,12 @@ pub struct SandboxView {
     /// erasing (see [`SandboxUi::removing`]), for the count over the box being drawn.
     pub unit_points: Vec<Pos2>,
     pub scenario: ScenarioView,
-    /// The drill being played: its controls stand in for the builder's.
-    pub drill: Option<DrillView>,
-    /// The drill being made, where the game can save one.
-    pub drill_draft: Option<DrillDraftView>,
+    /// The scenario being played, as its HUD draws it: its controls stand in for the builder's.
+    pub play: Option<ScenarioPlayView>,
+    /// All the host tells of the scenario being played, which `play` is condensed from.
+    pub session: Option<SessionView>,
+    /// The scenario being made, where the game can save one.
+    pub scenario_draft: Option<ScenarioDraftView>,
     /// How many units of each kind each player has on the map, for a goal to count; told only
     /// while the game is edited.
     pub roster: Vec<RosterEntry>,
@@ -555,8 +549,9 @@ impl Default for SandboxView {
             points_per_pixel: 2.25,
             unit_points: Vec::new(),
             scenario: ScenarioView::default(),
-            drill: None,
-            drill_draft: None,
+            play: None,
+            session: None,
+            scenario_draft: None,
             roster: Vec::new(),
         }
     }
@@ -607,9 +602,7 @@ pub enum Tool {
     Units,
     /// Erases the units clicked or boxed.
     Erase,
-    /// Makes the drill's coaching: the steps shown to the player one at a time.
-    Coach,
-    /// Makes the drill's aim, its goals and the speeds it steps through.
+    /// Makes the scenario's goals.
     Goals,
 }
 
@@ -664,7 +657,7 @@ impl Palette {
     }
 }
 
-/// A notice under the bar: of a scenario save, a kept position, or a Test that can't go back.
+/// A notice under the bar: of a scenario save, a kept position, or a Play that can't go back.
 #[derive(Clone, Debug)]
 struct Toast {
     text: String,
@@ -694,15 +687,15 @@ pub struct SandboxUi {
     mode: Mode,
     paused: bool,
     can_remove: bool,
-    /// Whether leaving Test can't go back to the edited position.
+    /// Whether leaving Play can't go back to the edited position.
     no_return: bool,
     /// The scenario save whose notice has been put up.
     scenario_save_seen: Option<u32>,
-    /// Where the drill being played was, as of the last frame.
-    drill_phase: Option<DrillPhase>,
-    /// Whether the drill being played is played from the builder, which `Esc` goes back to.
-    drill_testing: bool,
-    /// What the drill tools keep of their own.
+    /// Where the scenario being played was, as of the last frame.
+    play_phase: Option<PlayPhase>,
+    /// Whether the scenario being played is played from the builder, which `Esc` goes back to.
+    from_builder: bool,
+    /// What the goal tool keeps of its own.
     authoring: authoring::Authoring,
 }
 
@@ -718,12 +711,12 @@ impl SandboxUi {
     /// Asks for `command`, which goes out with the next frame.
     pub fn issue(&mut self, command: SandboxCommand) {
         if let SandboxCommand::SetMode(mode) = command {
-            if mode == Mode::Test && self.mode == Mode::Edit && self.no_return {
+            if mode == Mode::Play && self.mode == Mode::Edit && self.no_return {
                 self.toast = Some(Toast {
                     text: tr!(
-                        "sandbox.testNoReturn",
+                        "sandbox.playNoReturn",
                         "This map can't go back to the edited position: Edit will carry on from \
-                         where Test stops."
+                         where Play stops."
                     ),
                     long: true,
                     since: None,
@@ -769,13 +762,13 @@ impl SandboxUi {
         }
     }
 
-    /// Plays a new rep of the drill being played, as its restart key does, returning whether a
-    /// drill is played and past its start card.
-    pub fn restart_drill(&mut self) -> bool {
-        match self.drill_phase {
-            None | Some(DrillPhase::Card) => false,
+    /// Makes a new attempt at the scenario being played, as its restart key does, returning whether
+    /// a scenario is played and past its start card.
+    pub fn retry_attempt(&mut self) -> bool {
+        match self.play_phase {
+            None | Some(PlayPhase::Card) => false,
             Some(_) => {
-                self.issue(SandboxCommand::RetryDrill);
+                self.issue(SandboxCommand::RetryAttempt);
                 true
             }
         }
@@ -791,14 +784,14 @@ impl SandboxUi {
         true
     }
 
-    /// Lets go of whatever `Esc` lets go of first: the save menu, then a drill played from the
-    /// builder, back to Edit, then what a tool has armed, then a tool other than Select. Returns
+    /// Lets go of whatever `Esc` lets go of first: the save menu, then a scenario played from the
+    /// builder, back to Edit, then what a tool has set up, then a tool other than Select. Returns
     /// whether there was anything.
     pub fn escape(&mut self) -> bool {
         if std::mem::take(&mut self.save_menu_open) {
             return true;
         }
-        if self.mode == Mode::Play && self.drill_testing {
+        if self.mode == Mode::Scenario && self.from_builder {
             self.issue(SandboxCommand::SetMode(Mode::Edit));
             return true;
         }
@@ -808,7 +801,7 @@ impl SandboxUi {
         if self.palette.unit.take().is_some() {
             return true;
         }
-        if matches!(self.tool, Tool::Coach | Tool::Goals) && self.authoring.escape() {
+        if self.tool == Tool::Goals && self.authoring.escape() {
             return true;
         }
         if self.tool != Tool::Select {
@@ -824,8 +817,8 @@ impl SandboxUi {
     }
 
     fn remember(&mut self, view: &SandboxView) {
-        self.drill_phase = view.drill.as_ref().map(|x| x.phase);
-        self.drill_testing = view.drill.as_ref().is_some_and(|x| x.testing);
+        self.play_phase = view.play.as_ref().map(|x| x.phase);
+        self.from_builder = view.play.as_ref().is_some_and(|x| x.from_builder);
         self.mode = view.mode;
         self.paused = view.paused;
         self.can_remove = view.can_remove;
@@ -836,8 +829,6 @@ impl SandboxUi {
         if !view.can_remove && self.tool == Tool::Erase {
             self.tool = Tool::Select;
         }
-        let steps = view.drill_draft.as_ref().map_or(0, |x| x.steps.len());
-        self.authoring.steps_changed(steps);
         if let Some(save) = &view.scenario.last_save
             && self.scenario_save_seen != Some(save.seq)
         {
@@ -870,8 +861,8 @@ impl SandboxUi {
             out.commands = std::mem::take(&mut self.pending);
             return out;
         }
-        if let Some(drill) = &view.drill {
-            let outcome = drill::frame(ctx, drill, &layout);
+        if let Some(play) = &view.play {
+            let outcome = scenario_play::frame(ctx, play, &layout);
             out.hit_rects.extend(outcome.hit_rects);
             for command in outcome.commands {
                 self.issue(command);
@@ -890,11 +881,6 @@ impl SandboxUi {
             out.hit_rects.push(rail);
             let inspector = inspector::draw(ctx, self, view, screen, &mut asked);
             out.hit_rects.push(inspector);
-            if self.tool == Tool::Coach {
-                let outcome = authoring::marks_layer(ctx, view, &mut self.authoring);
-                out.hit_rects.extend(outcome.hit_rects);
-                asked.extend(outcome.commands);
-            }
             let placing = self.tool == Tool::Units && self.palette.unit.is_some();
             if placing || self.tool == Tool::Erase {
                 let outcome =
@@ -910,7 +896,7 @@ impl SandboxUi {
                     self.palette.unit = None;
                 }
             }
-            map::tool_hint(ctx, self.tool, &self.palette, view, self.authoring.arm);
+            map::tool_hint(ctx, self.tool, &self.palette, view);
         }
         self.draw_toast(ctx, &bar);
         for command in asked {
@@ -970,7 +956,7 @@ impl SandboxUi {
         }
         scenario_title(ui, view, compact);
 
-        if view.mode == Mode::Test {
+        if view.mode == Mode::Play {
             divider(ui);
             let play = play_pause_button(ui, view.paused, PLAY_SIZE);
             let play_title = match view.paused {
@@ -1016,7 +1002,7 @@ impl SandboxUi {
                 ),
                 Some(_) => tr!(
                     "sandbox.keepPositionUnavailable",
-                    "This game can't keep its position: Edit stays where Test stops."
+                    "This game can't keep its position: Edit stays where Play stops."
                 ),
             };
             hint(ui, &keep, &keep_label, Some(&keep_note), &[]);
@@ -1025,8 +1011,8 @@ impl SandboxUi {
             }
         }
 
-        // A narrow screen has no room for Save beside Test's named Keep, and Test can't save.
-        if !(compact && view.mode == Mode::Test) {
+        // A narrow screen has no room for Save beside Play's named Keep, and Play can't save.
+        if !(compact && view.mode == Mode::Play) {
             divider(ui);
             places.save = self.save_button(ui, view, compact);
         }
@@ -1096,7 +1082,7 @@ impl SandboxUi {
                 (_, Some(ScenarioUnavailable::NotSupported)) => {
                     tr!("sandbox.stateUnavailable", "Not available in this game.")
                 }
-                (Mode::Test | Mode::Play, None) => tr!(
+                (Mode::Play | Mode::Scenario, None) => tr!(
                     "sandbox.saveInEdit",
                     "Save writes the edited position. Go back to Edit to save it, or keep this \
                      position first."
@@ -1213,12 +1199,6 @@ impl SandboxUi {
                 view.can_remove,
             ),
             (
-                Tool::Coach,
-                Icon::Coach,
-                tr!("sandbox.toolCoach", "Coach"),
-                true,
-            ),
-            (
                 Tool::Goals,
                 Icon::Goals,
                 tr!("sandbox.toolGoals", "Goals"),
@@ -1258,14 +1238,9 @@ impl SandboxUi {
                                         "Click or box units to erase them."
                                     )
                                 }
-                                Tool::Coach => tr!(
-                                    "sandbox.toolCoachNote",
-                                    "Mark what the player should do, one step at a time."
-                                ),
                                 Tool::Goals => tr!(
                                     "sandbox.toolGoalsNote",
-                                    "Set what a rep has to do to pass, and the speeds it steps \
-                                     through."
+                                    "Set what an attempt has to do to pass, and what fails it."
                                 ),
                             };
                             hint(ui, &response, &label, Some(&note), &[]);
@@ -1341,15 +1316,6 @@ impl SandboxUi {
         self.tool
     }
 
-    /// Picks the step of the drill being made that the Coach tool edits, as a click on it would.
-    pub fn set_drill_step(&mut self, step: Option<usize>) {
-        self.authoring.arm = None;
-        match step {
-            Some(step) => self.authoring.pick_step(step),
-            None => self.authoring.step = None,
-        }
-    }
-
     /// Picks `tool`, and the unit the Units tool places and how many, as the player's own clicks
     /// would: the palette lists the race of the unit picked.
     pub fn set_tool(&mut self, tool: Tool, unit: Option<(u16, u8)>) {
@@ -1391,8 +1357,8 @@ const ICON_SIZE: f32 = 18.0;
 /// How wide the scenario's name may run on the bar.
 const TITLE_WIDTH: f32 = 260.0;
 const TITLE_WIDTH_COMPACT: f32 = 150.0;
-/// Test's controls leave a narrow screen's bar less room for the title.
-const TITLE_WIDTH_COMPACT_TEST: f32 = 110.0;
+/// Play's controls leave a narrow screen's bar less room for the title.
+const TITLE_WIDTH_COMPACT_PLAY: f32 = 110.0;
 
 /// How wide Save is, and the menu under its chevron.
 const SAVE_WIDTH: f32 = 96.0;
@@ -1472,28 +1438,29 @@ impl Default for BarPlaces {
     }
 }
 
-/// Why the drill being made can't be played from the builder, or `None` where it can.
-fn play_unavailable(view: &SandboxView) -> Option<String> {
-    match &view.drill_draft {
+/// Why the scenario being made can't be tried from the builder, or `None` where it can.
+fn try_unavailable(view: &SandboxView) -> Option<String> {
+    match &view.scenario_draft {
         None => Some(tr!(
-            "sandbox.modePlayUnavailable",
-            "This game can't be saved as a scenario, so it can't hold a drill."
+            "sandbox.modeTryUnavailable",
+            "This game can't be saved as a scenario, so it can't hold goals."
         )),
         Some(_) if view.state_unavailable.is_some() => Some(tr!(
-            "sandbox.modePlayNoReturn",
-            "This map can't go back to the edited position, so its drill can't be played here."
+            "sandbox.modeTryNoReturn",
+            "This map can't go back to the edited position, so its scenario can't be tried here."
         )),
         Some(draft) if !draft.playable() => Some(tr!(
-            "sandbox.modePlayNoEnd",
-            "Add a Kill goal or a time limit with the Goals tool first: a rep ends on one of them."
+            "sandbox.modeTryNoGoal",
+            "Add a Kill goal or a time limit with the Goals tool first: an attempt passes by \
+             meeting a goal."
         )),
         Some(_) => None,
     }
 }
 
-/// The switch between Edit, Test and Play, the first thing on the bar and the boldest: a segment
-/// for each, the mode the game is in lit. Play is disabled, with the reason on its card, until
-/// the drill being made can be played. Returns the mode the player switched to.
+/// The switch between Edit, Play and Try, the first thing on the bar and the boldest: a segment
+/// for each, the mode the game is in lit. Try is disabled, with the reason on its card, until the
+/// scenario being made can be tried. Returns the mode the player switched to.
 fn mode_switch(ui: &mut Ui, view: &SandboxView, compact: bool) -> Option<Mode> {
     let width = |mode: Mode| match (compact, view.mode == mode) {
         (false, _) => MODE_SIZE.x,
@@ -1502,10 +1469,10 @@ fn mode_switch(ui: &mut Ui, view: &SandboxView, compact: bool) -> Option<Mode> {
     };
     let modes = [
         (Mode::Edit, Icon::Edit, tr!("sandbox.modeEdit", "Edit")),
-        (Mode::Test, Icon::Test, tr!("sandbox.modeTest", "Test")),
         (Mode::Play, Icon::Play, tr!("sandbox.modePlay", "Play")),
+        (Mode::Scenario, Icon::Try, tr!("sandbox.modeTry", "Try")),
     ];
-    let play_unavailable = play_unavailable(view);
+    let try_unavailable = try_unavailable(view);
     let (rect, _) = ui.allocate_exact_size(
         vec2(modes.iter().map(|x| width(x.0)).sum(), MODE_SIZE.y),
         Sense::hover(),
@@ -1523,7 +1490,7 @@ fn mode_switch(ui: &mut Ui, view: &SandboxView, compact: bool) -> Option<Mode> {
     for (index, (mode, icon, label)) in modes.into_iter().enumerate() {
         let half = Rect::from_min_size(pos2(left, rect.top()), vec2(width(mode), rect.height()));
         left = half.right();
-        let enabled = mode != Mode::Play || play_unavailable.is_none();
+        let enabled = mode != Mode::Scenario || try_unavailable.is_none();
         let sense = match enabled {
             true => Sense::click(),
             false => Sense::hover(),
@@ -1591,24 +1558,24 @@ fn mode_switch(ui: &mut Ui, view: &SandboxView, compact: bool) -> Option<Mode> {
             Mode::Edit => match view.state_unavailable {
                 None => tr!(
                     "sandbox.modeEditNote",
-                    "Hold the world still to place, erase and order units. Leaving Test brings \
-                     back the position Test started from."
+                    "Hold the world still to place, erase and order units. Leaving Play brings \
+                     back the position Play started from."
                 ),
                 Some(_) => tr!(
                     "sandbox.modeEditNoReturn",
-                    "Hold the world still. This map can't go back to where Test started: Edit \
-                     carries on from where Test stops."
+                    "Hold the world still. This map can't go back to where Play started: Edit \
+                     carries on from where Play stops."
                 ),
             },
-            Mode::Test => tr!(
-                "sandbox.modeTestNote",
+            Mode::Play => tr!(
+                "sandbox.modePlayNote",
                 "Run the game from the edited position."
             ),
-            Mode::Play => play_unavailable.clone().unwrap_or_else(|| {
+            Mode::Scenario => try_unavailable.clone().unwrap_or_else(|| {
                 tr!(
-                    "sandbox.modePlayNote",
-                    "Play the drill from the edited position as a player would. Esc comes back to \
-                     Edit."
+                    "sandbox.modeTryNote",
+                    "Try the scenario from the edited position as a player would. Esc comes back \
+                     to Edit."
                 )
             }),
         };
@@ -1625,8 +1592,8 @@ fn mode_switch(ui: &mut Ui, view: &SandboxView, compact: bool) -> Option<Mode> {
 /// The scenario's name, which only the save names, and the map it is on under it.
 fn scenario_title(ui: &mut Ui, view: &SandboxView, compact: bool) {
     let max = match (compact, view.mode) {
-        (true, Mode::Test) => TITLE_WIDTH_COMPACT_TEST,
-        (true, Mode::Edit | Mode::Play) => TITLE_WIDTH_COMPACT,
+        (true, Mode::Play) => TITLE_WIDTH_COMPACT_PLAY,
+        (true, Mode::Edit | Mode::Scenario) => TITLE_WIDTH_COMPACT,
         (false, _) => TITLE_WIDTH,
     };
     let name_spec = text::player_name(17.0);

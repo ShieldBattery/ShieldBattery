@@ -33,10 +33,10 @@ fn player(id: u8, name: &str, you: bool) -> PlayerView {
     }
 }
 
-/// The busiest the bar gets: testing paused, a scenario with a long name.
+/// The busiest the bar gets: playing paused, a scenario with a long name.
 fn busiest() -> (SandboxUi, SandboxView) {
     let view = SandboxView {
-        mode: Mode::Test,
+        mode: Mode::Play,
         paused: true,
         speed: 0,
         cheats: Cheat::ALL.iter().map(|&cheat| (cheat, true)).collect(),
@@ -214,9 +214,9 @@ fn switching_mode_lets_go_of_the_unit_being_placed() {
     let (mut ui, _) = busiest();
     ui.tool = Tool::Units;
     ui.palette.unit = Some(37);
-    ui.issue(SandboxCommand::SetMode(Mode::Test));
+    ui.issue(SandboxCommand::SetMode(Mode::Play));
     assert_eq!(ui.palette.unit, None);
-    assert_eq!(ui.pending, [SandboxCommand::SetMode(Mode::Test)]);
+    assert_eq!(ui.pending, [SandboxCommand::SetMode(Mode::Play)]);
 }
 
 #[test]
@@ -320,7 +320,6 @@ fn a_scenario_save_puts_up_its_notice_once() {
         result: Ok(ScenarioSaved {
             name: "The Gardens 2026-12-18 14:03".into(),
             simplified: vec![],
-            drill_left_out: false,
         }),
     });
     frame(&ctx, &mut ui, &view, size);
@@ -343,7 +342,6 @@ fn a_scenario_save_counts_what_it_simplified() {
                 (SimplifiedState::Constructing, 2),
                 (SimplifiedState::Hallucination, 1),
             ],
-            drill_left_out: false,
         }),
     };
     assert_eq!(
@@ -356,7 +354,6 @@ fn a_scenario_save_counts_what_it_simplified() {
         result: Ok(ScenarioSaved {
             name: "Mutas".into(),
             simplified: vec![(SimplifiedState::Constructing, 1)],
-            drill_left_out: false,
         }),
     };
     assert_eq!(
@@ -371,17 +368,17 @@ fn a_scenario_save_counts_what_it_simplified() {
 }
 
 #[test]
-fn testing_a_map_that_cant_go_back_says_so() {
+fn playing_a_map_that_cant_go_back_says_so() {
     let (mut ui, mut view) = busiest();
     view.mode = Mode::Edit;
     view.state_unavailable = Some(StateUnavailable::EudTriggers);
     ui.remember(&view);
-    ui.issue(SandboxCommand::SetMode(Mode::Test));
+    ui.issue(SandboxCommand::SetMode(Mode::Play));
     assert!(ui.toast.is_some());
     let (mut ui, mut view) = busiest();
     view.mode = Mode::Edit;
     ui.remember(&view);
-    ui.issue(SandboxCommand::SetMode(Mode::Test));
+    ui.issue(SandboxCommand::SetMode(Mode::Play));
     assert!(ui.toast.is_none());
 }
 
@@ -396,8 +393,8 @@ fn keeping_the_position_says_edit_starts_from_it() {
     );
 }
 
-fn drill_goal(kind: GoalKind, label: &str, value: u32, target: u32) -> DrillGoalView {
-    DrillGoalView {
+fn play_goal(kind: GoalKind, label: &str, value: u32, target: u32) -> PlayGoalView {
+    PlayGoalView {
         kind,
         label: Some(label.into()),
         value,
@@ -406,30 +403,25 @@ fn drill_goal(kind: GoalKind, label: &str, value: u32, target: u32) -> DrillGoal
     }
 }
 
-/// A drill as played: a long name, a goal of each kind, and a result with a full history.
-fn drill_view(phase: DrillPhase) -> SandboxView {
+/// A scenario as played: a long name, three goals, and a result with a full history.
+fn play_view(phase: PlayPhase) -> SandboxView {
     let goals = vec![
-        drill_goal(GoalKind::Kill, "Marines", 3, 8),
-        drill_goal(GoalKind::Lost, "Mutalisks", 1, 2),
-        drill_goal(GoalKind::Time, "Time", 75, 120),
+        play_goal(GoalKind::Kill, "Marines", 3, 8),
+        play_goal(GoalKind::LoseMoreThan, "Mutalisks", 1, 2),
+        play_goal(GoalKind::Survive, "Time", 75, 120),
     ];
-    let rep = |rep| RepView {
-        rep,
-        passed: rep % 2 == 0,
+    let attempt = |attempt| AttemptResultView {
+        attempt,
+        passed: attempt % 2 == 0,
         seconds: 31.0,
-        speed: 0.5,
-        progress: 0.5,
         goals: goals.clone(),
     };
     let (mut view, _) = (busiest().1, ());
     view.scenario.name = Some("Muta micro vs marines at the natural".into());
-    view.drill = Some(DrillView {
+    view.play = Some(ScenarioPlayView {
         name: "Muta micro vs marines at the natural".into(),
-        aim: "Pick off marines at the edge of the group, then pull back before they fire.".into(),
         phase,
-        rep: 12,
-        speed: 0.25,
-        speeds: vec![0.25, 0.5, 1.0],
+        attempt: 12,
         goals: goals.clone(),
         coach: Some(CoachView {
             mark: CoachMark::Attack {
@@ -437,38 +429,35 @@ fn drill_view(phase: DrillPhase) -> SandboxView {
                 radius: 20.0,
             },
             caption: Some("Attack the marine at the edge".into()),
-            step: 1,
+            moment: 1,
         }),
-        result: (phase == DrillPhase::Ended).then(|| rep(12)),
-        history: (8..=12).map(rep).collect(),
-        drill_passed: false,
-        passes_in_row: 1,
-        stepped_up: None,
+        result: (phase == PlayPhase::Ended).then(|| attempt(12)),
+        history: (8..=12).map(attempt).collect(),
         unavailable: None,
-        testing: false,
+        from_builder: false,
     });
     view
 }
 
-fn drill_rects(phase: DrillPhase, size: Vec2) -> (SandboxFrame, Option<Rect>, Option<Rect>) {
+fn play_rects(phase: PlayPhase, size: Vec2) -> (SandboxFrame, Option<Rect>, Option<Rect>) {
     let ctx = context();
     let mut ui = SandboxUi::default();
-    let view = drill_view(phase);
+    let view = play_view(phase);
     frame(&ctx, &mut ui, &view, size);
     let out = frame(&ctx, &mut ui, &view, size);
-    let hud = ctx.memory(|memory| memory.area_rect(Id::new("sb_drill_hud")));
+    let hud = ctx.memory(|memory| memory.area_rect(Id::new("sb_scenario_hud")));
     let panel = ctx.memory(|memory| {
         memory
-            .area_rect(Id::new("sb_drill_card"))
-            .or_else(|| memory.area_rect(Id::new("sb_drill_result")))
+            .area_rect(Id::new("sb_scenario_card"))
+            .or_else(|| memory.area_rect(Id::new("sb_scenario_result")))
     });
     (out, hud, panel)
 }
 
 #[test]
-fn the_drill_hud_fits_the_bars_band_at_1080p_and_720p() {
+fn the_scenario_hud_fits_the_bars_band_at_1080p_and_720p() {
     for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
-        let (_, hud, _) = drill_rects(DrillPhase::Running, size);
+        let (_, hud, _) = play_rects(PlayPhase::Running, size);
         let hud = hud.unwrap();
         let band_end = size.x - RESOURCES_WIDTH * size.y / 1080.0;
         assert!(hud.right() <= band_end, "{size:?}: {hud:?} past {band_end}");
@@ -477,10 +466,41 @@ fn the_drill_hud_fits_the_bars_band_at_1080p_and_720p() {
 }
 
 #[test]
-fn a_played_drill_draws_none_of_the_builders_controls() {
+fn the_scenario_surfaces_draw_a_goal_of_every_kind() {
+    let kinds = [
+        GoalKind::Kill,
+        GoalKind::Have,
+        GoalKind::Reach,
+        GoalKind::Spot,
+        GoalKind::Gather,
+        GoalKind::Survive,
+        GoalKind::LoseMoreThan,
+        GoalKind::EnemyEnters,
+        GoalKind::TimeRunsOut,
+    ];
+    for phase in [PlayPhase::Card, PlayPhase::Running, PlayPhase::Ended] {
+        let ctx = context();
+        let mut ui = SandboxUi::default();
+        let mut view = play_view(phase);
+        let play = view.play.as_mut().unwrap();
+        play.goals = kinds
+            .iter()
+            .map(|&kind| play_goal(kind, "Marines", 1, 4))
+            .collect();
+        if let Some(result) = play.result.as_mut() {
+            result.goals = play.goals.clone();
+        }
+        let size = vec2(1920.0, 1080.0);
+        frame(&ctx, &mut ui, &view, size);
+        frame(&ctx, &mut ui, &view, size);
+    }
+}
+
+#[test]
+fn a_played_scenario_draws_none_of_the_builders_controls() {
     let ctx = context();
     let mut ui = SandboxUi::default();
-    let view = drill_view(DrillPhase::Running);
+    let view = play_view(PlayPhase::Running);
     frame(&ctx, &mut ui, &view, vec2(1920.0, 1080.0));
     frame(&ctx, &mut ui, &view, vec2(1920.0, 1080.0));
     assert!(
@@ -491,9 +511,9 @@ fn a_played_drill_draws_none_of_the_builders_controls() {
 
 #[test]
 fn the_start_card_and_the_result_stand_where_the_inspector_does_above_the_command_card() {
-    for phase in [DrillPhase::Card, DrillPhase::Ended] {
+    for phase in [PlayPhase::Card, PlayPhase::Ended] {
         for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
-            let (out, _, panel) = drill_rects(phase, size);
+            let (out, _, panel) = play_rects(phase, size);
             let panel = panel.unwrap();
             let screen = Rect::from_min_size(pos2(0.0, 0.0), size);
             let (origin, _) = inspector::place(screen);
@@ -508,75 +528,43 @@ fn the_start_card_and_the_result_stand_where_the_inspector_does_above_the_comman
 }
 
 #[test]
-fn the_restart_key_plays_a_new_rep_only_once_the_drill_has_started() {
+fn the_restart_key_makes_a_new_attempt_only_once_the_scenario_has_started() {
     let ctx = context();
     let mut ui = SandboxUi::default();
-    let card = drill_view(DrillPhase::Card);
+    let card = play_view(PlayPhase::Card);
     frame(&ctx, &mut ui, &card, vec2(1920.0, 1080.0));
-    assert!(!ui.restart_drill());
-    let running = drill_view(DrillPhase::Running);
+    assert!(!ui.retry_attempt());
+    let running = play_view(PlayPhase::Running);
     frame(&ctx, &mut ui, &running, vec2(1920.0, 1080.0));
-    assert!(ui.restart_drill());
+    assert!(ui.retry_attempt());
     let out = frame(&ctx, &mut ui, &running, vec2(1920.0, 1080.0));
-    assert_eq!(out.commands, vec![SandboxCommand::RetryDrill]);
+    assert_eq!(out.commands, vec![SandboxCommand::RetryAttempt]);
 }
 
-/// A drill being made: a goal of each kind, and a step of each mark, the last attack's units gone.
-fn draft() -> DrillDraftView {
-    let goal = |kind, owner, label: Option<&str>, amount| DraftGoalView {
+/// A scenario being made: a goal of each kind.
+fn draft() -> ScenarioDraftView {
+    let goal = |kind, pass, owner, label: Option<&str>, amount| DraftGoalView {
         kind,
+        pass,
         owner,
         label: label.map(String::from),
         amount,
         available: None,
     };
-    let step = |caption: &str, wait, mark| DraftStepView {
-        caption: caption.into(),
-        wait,
-        mark,
-    };
-    DrillDraftView {
-        aim: "Hold the ramp".into(),
+    ScenarioDraftView {
         goals: vec![
-            goal(GoalKind::Kill, Some(1), Some("Zergling"), 12),
-            goal(GoalKind::Lost, None, None, 2),
-            goal(GoalKind::Time, None, None, 90),
+            goal(GoalKind::Kill, true, Some(1), Some("Zergling"), 12),
+            goal(GoalKind::LoseMoreThan, false, None, None, 2),
+            goal(GoalKind::Survive, true, None, None, 90),
         ],
-        steps: vec![
-            step(
-                "Up the ramp",
-                false,
-                DraftMark::Move {
-                    at: pos2(900.0, 300.0),
-                    radius: 48,
-                    radius_points: 108.0,
-                },
-            ),
-            step(
-                "Focus the first ling",
-                true,
-                DraftMark::Attack {
-                    targets: vec![(pos2(1100.0, 400.0), 20.0)],
-                },
-            ),
-            step("", false, DraftMark::None),
-            step(
-                "Snipe the hydra",
-                false,
-                DraftMark::Attack {
-                    targets: Vec::new(),
-                },
-            ),
-        ],
-        repeat_from: Some(0),
-        speeds: vec![0.5, 1.0],
+        ..ScenarioDraftView::default()
     }
 }
 
-fn editing_with_draft(draft: Option<DrillDraftView>) -> (SandboxUi, SandboxView) {
+fn editing_with_draft(draft: Option<ScenarioDraftView>) -> (SandboxUi, SandboxView) {
     let (ui, mut view) = busiest();
     view.mode = Mode::Edit;
-    view.drill_draft = draft;
+    view.scenario_draft = draft;
     (ui, view)
 }
 
@@ -599,63 +587,44 @@ fn the_edit_bar_with_its_three_modes_fits_its_band() {
 }
 
 #[test]
-fn play_waits_for_a_goal_and_a_position_to_come_back_to() {
+fn try_waits_for_a_pass_goal_and_a_position_to_come_back_to() {
     let (_, mut view) = editing_with_draft(None);
-    assert!(play_unavailable(&view).is_some(), "no drill can be made");
-    view.drill_draft = Some(DrillDraftView::default());
-    assert!(play_unavailable(&view).is_some(), "no goal yet");
+    assert!(try_unavailable(&view).is_some(), "no scenario can be made");
+    view.scenario_draft = Some(ScenarioDraftView::default());
+    assert!(try_unavailable(&view).is_some(), "no goal yet");
     let mut losses_only = draft();
-    losses_only.goals.retain(|x| x.kind == GoalKind::Lost);
-    view.drill_draft = Some(losses_only.clone());
-    assert!(play_unavailable(&view).is_some(), "no rep can end");
-    let mut timed = losses_only;
-    timed.goals.extend(
-        draft()
-            .goals
-            .into_iter()
-            .filter(|x| x.kind == GoalKind::Time),
-    );
-    view.drill_draft = Some(timed);
-    assert_eq!(
-        play_unavailable(&view),
-        None,
-        "a rep ends at its time limit"
-    );
-    view.drill_draft = Some(draft());
-    assert_eq!(play_unavailable(&view), None);
+    losses_only.goals.retain(|x| !x.pass);
+    view.scenario_draft = Some(losses_only);
+    assert!(try_unavailable(&view).is_some(), "no attempt can pass");
+    view.scenario_draft = Some(draft());
+    assert_eq!(try_unavailable(&view), None);
     view.state_unavailable = Some(StateUnavailable::EudTriggers);
-    assert!(play_unavailable(&view).is_some(), "no way back to Edit");
+    assert!(try_unavailable(&view).is_some(), "no way back to Edit");
 }
 
-/// A drill being played, from the builder (`testing`) or in a game started to play it.
-fn playing(testing: bool) -> (SandboxUi, SandboxView) {
+/// A scenario being played, from the builder (`from_builder`) or in a game started to play it.
+fn playing(from_builder: bool) -> (SandboxUi, SandboxView) {
     let (ui, mut view) = editing_with_draft(Some(draft()));
-    view.mode = match testing {
-        true => Mode::Play,
-        false => Mode::Test,
+    view.mode = match from_builder {
+        true => Mode::Scenario,
+        false => Mode::Play,
     };
-    view.drill = Some(DrillView {
+    view.play = Some(ScenarioPlayView {
         name: "Ramp".into(),
-        aim: String::new(),
-        phase: DrillPhase::Running,
-        rep: 1,
-        speed: 0.5,
-        speeds: vec![0.5, 1.0],
+        phase: PlayPhase::Running,
+        attempt: 1,
         goals: Vec::new(),
         coach: None,
         result: None,
         history: Vec::new(),
-        drill_passed: false,
-        passes_in_row: 0,
-        stepped_up: None,
         unavailable: None,
-        testing,
+        from_builder,
     });
     (ui, view)
 }
 
 #[test]
-fn esc_goes_back_to_edit_only_from_a_drill_played_in_the_builder() {
+fn esc_goes_back_to_edit_only_from_a_scenario_played_in_the_builder() {
     let ctx = context();
     let size = vec2(1920.0, 1080.0);
     let (mut ui, view) = playing(true);
@@ -672,15 +641,15 @@ fn esc_goes_back_to_edit_only_from_a_drill_played_in_the_builder() {
 }
 
 #[test]
-fn a_drill_played_in_the_builder_shows_its_way_back_under_the_hud() {
+fn a_scenario_played_in_the_builder_shows_its_way_back_under_the_hud() {
     for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
         let ctx = context();
         let (mut ui, view) = playing(true);
         frame(&ctx, &mut ui, &view, size);
         frame(&ctx, &mut ui, &view, size);
         let area = |id: &str| ctx.memory(|memory| memory.area_rect(Id::new(id)));
-        let hud = area("sb_drill_hud").unwrap();
-        let tag = area("sb_drill_testing").unwrap();
+        let hud = area("sb_scenario_hud").unwrap();
+        let tag = area("sb_scenario_builder_tag").unwrap();
         assert!(tag.top() > hud.bottom(), "{size:?}: {tag:?} under {hud:?}");
         assert!(tag.right() < size.x * 0.75, "{size:?}: {tag:?}");
         let band_end = size.x - RESOURCES_WIDTH * size.y / 1080.0;
@@ -689,41 +658,29 @@ fn a_drill_played_in_the_builder_shows_its_way_back_under_the_hud() {
 }
 
 #[test]
-fn the_coach_tool_takes_presses_only_on_its_marks_until_it_is_armed() {
-    let ctx = context();
-    let size = vec2(1920.0, 1080.0);
-    let (mut ui, view) = editing_with_draft(Some(draft()));
-    ui.set_tool(Tool::Coach, None);
-    frame(&ctx, &mut ui, &view, size);
-    let out = frame(&ctx, &mut ui, &view, size);
-    // The bar, the rail and the inspector, then the first step's circle and number, and the
-    // second's number; the caption and the step with no units left have nothing on the map.
-    assert_eq!(out.hit_rects.len(), 3 + 3, "{:?}", out.hit_rects);
-    assert!(out.hit_rects[3..].iter().all(|x| x.area() < 300.0 * 300.0));
-
-    ui.authoring.arm = Some(authoring::Arm::PlaceMove);
-    let out = frame(&ctx, &mut ui, &view, size);
-    assert!(
-        out.hit_rects
-            .iter()
-            .any(|x| x.width() == size.x && x.top() == 0.0),
-        "an armed tool takes the map's presses"
-    );
-    assert!(ui.escape(), "Esc lets go of what is armed");
-    assert_eq!(ui.authoring.arm, None);
-    assert_eq!(ui.tool, Tool::Coach);
+fn the_goals_tool_lets_go_of_a_goal_being_set_up_before_it_lets_go_of_itself() {
+    let (mut ui, _) = editing_with_draft(Some(draft()));
+    ui.set_tool(Tool::Goals, None);
+    ui.authoring.goal_form = Some(authoring::GoalForm {
+        kind: authoring::NewKind::Within,
+        owner: None,
+        unit_type: None,
+        amount: 60,
+    });
+    assert!(ui.escape(), "Esc lets go of the goal being set up");
+    assert!(ui.authoring.goal_form.is_none());
+    assert_eq!(ui.tool, Tool::Goals);
     assert!(ui.escape());
     assert_eq!(ui.tool, Tool::Select);
 }
 
 #[test]
-fn the_drill_tools_fit_their_inspector_at_both_sizes() {
+fn the_goals_tool_fits_its_inspector_at_both_sizes() {
     for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
-        for tool in [Tool::Goals, Tool::Coach, Tool::Select] {
+        for tool in [Tool::Goals, Tool::Select] {
             let ctx = context();
             let (mut ui, view) = editing_with_draft(Some(draft()));
             ui.set_tool(tool, None);
-            ui.set_drill_step(Some(1));
             frame(&ctx, &mut ui, &view, size);
             frame(&ctx, &mut ui, &view, size);
             let inspector = ctx
@@ -745,31 +702,27 @@ fn the_drill_tools_fit_their_inspector_at_both_sizes() {
 }
 
 #[test]
-fn a_step_picked_past_the_last_is_let_go_of() {
-    let ctx = context();
-    let size = vec2(1920.0, 1080.0);
-    let (mut ui, mut view) = editing_with_draft(Some(draft()));
-    ui.set_tool(Tool::Coach, None);
-    ui.set_drill_step(Some(3));
-    frame(&ctx, &mut ui, &view, size);
-    assert_eq!(ui.authoring.step, Some(3));
-    view.drill_draft.as_mut().unwrap().steps.truncate(2);
-    frame(&ctx, &mut ui, &view, size);
-    assert_eq!(ui.authoring.step, Some(1));
-}
-
-#[test]
-fn a_step_being_added_stays_picked_until_the_view_has_it() {
-    let ctx = context();
-    let size = vec2(1920.0, 1080.0);
-    let (mut ui, mut view) = editing_with_draft(Some(draft()));
-    ui.set_tool(Tool::Coach, None);
-    frame(&ctx, &mut ui, &view, size);
-    ui.set_drill_step(Some(4));
-    frame(&ctx, &mut ui, &view, size);
-    assert_eq!(ui.authoring.step, Some(4), "the host hasn't added it yet");
-    let draft = view.drill_draft.as_mut().unwrap();
-    draft.steps.push(draft.steps[2].clone());
-    frame(&ctx, &mut ui, &view, size);
-    assert_eq!(ui.authoring.step, Some(4));
+fn every_kind_of_goal_is_worded() {
+    for kind in [
+        GoalKind::Kill,
+        GoalKind::Have,
+        GoalKind::Reach,
+        GoalKind::Spot,
+        GoalKind::Gather,
+        GoalKind::Survive,
+        GoalKind::LoseMoreThan,
+        GoalKind::EnemyEnters,
+        GoalKind::TimeRunsOut,
+    ] {
+        let rule = scenario_play::goal_rule(kind, None, 90);
+        assert!(!rule.is_empty() && !rule.contains("{{"), "{kind:?}: {rule}");
+    }
+    assert_eq!(
+        scenario_play::goal_rule(GoalKind::TimeRunsOut, None, 90),
+        "Time limit: 1:30"
+    );
+    assert_eq!(
+        scenario_play::goal_rule(GoalKind::LoseMoreThan, Some("Marines"), 0),
+        "Marines lost: none"
+    );
 }

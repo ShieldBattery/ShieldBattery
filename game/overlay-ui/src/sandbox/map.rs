@@ -7,7 +7,6 @@ use egui::{
     StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
-use super::authoring::Arm;
 use super::{Palette, SandboxCommand, SandboxView, Tool, spawn_positions};
 use crate::colors::BLUE80;
 use crate::kit::text::{self, BodyWeight};
@@ -119,7 +118,7 @@ pub(super) fn armed_layer(
                         });
                     }
                 }
-                Tool::Select | Tool::Coach | Tool::Goals => {}
+                Tool::Select | Tool::Goals => {}
             }
         });
     outcome
@@ -244,13 +243,8 @@ fn paint_erase_box(ui: &Ui, view: &SandboxView, rect: Rect) {
     );
 }
 
-/// The text of the line above the console for `tool`, `arm` being what the Coach tool waits for.
-pub(super) fn tool_hint_text(
-    tool: Tool,
-    palette: &Palette,
-    view: &SandboxView,
-    arm: Option<Arm>,
-) -> String {
+/// The text of the line above the console for `tool`.
+pub(super) fn tool_hint_text(tool: Tool, palette: &Palette, view: &SandboxView) -> String {
     match tool {
         Tool::Select => tr!(
             "sandbox.hintSelect",
@@ -271,20 +265,6 @@ pub(super) fn tool_hint_text(
             "sandbox.hintErase",
             "Click a unit or drag a box to erase · Esc for Select"
         ),
-        Tool::Coach => match arm {
-            Some(Arm::PlaceMove) => tr!(
-                "sandbox.hintPlaceMove",
-                "Click where the player's units should go · Esc to stop"
-            ),
-            Some(Arm::PickTargets { .. }) => tr!(
-                "sandbox.hintPickTargets",
-                "Click a unit or drag a box over the units to attack · Esc to stop"
-            ),
-            None => tr!(
-                "sandbox.hintCoach",
-                "Click a step's number to pick it · Drag a circle to move it · Esc for Select"
-            ),
-        },
         Tool::Goals => tr!(
             "sandbox.hintGoals",
             "Select another player's units to count them in a Kill goal · Esc for Select"
@@ -293,16 +273,10 @@ pub(super) fn tool_hint_text(
 }
 
 /// The quiet line above the console saying what the tool in use does with the map.
-pub(super) fn tool_hint(
-    ctx: &Context,
-    tool: Tool,
-    palette: &Palette,
-    view: &SandboxView,
-    arm: Option<Arm>,
-) {
+pub(super) fn tool_hint(ctx: &Context, tool: Tool, palette: &Palette, view: &SandboxView) {
     let screen = ctx.viewport_rect();
     let bottom = console_top(ctx, screen) - HINT_GAP;
-    let label = tool_hint_text(tool, palette, view, arm);
+    let label = tool_hint_text(tool, palette, view);
     Area::new(Id::new("sb_sandbox_tool_hint"))
         .order(Order::Middle)
         .interactable(false)

@@ -429,10 +429,10 @@ pub(super) fn draw_modal(
         }
         ModalId::GameMenu => {
             let sandbox = host.sandbox.then(|| SandboxMenu {
-                testing: views.sandbox.is_some_and(|view| {
+                playing: views.sandbox.is_some_and(|view| {
                     matches!(
                         view.mode,
-                        crate::sandbox::Mode::Test | crate::sandbox::Mode::Play
+                        crate::sandbox::Mode::Play | crate::sandbox::Mode::Scenario
                     )
                 }),
             });

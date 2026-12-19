@@ -231,7 +231,7 @@ pub const PSEUDOLOCALE_PRESETS: [Preset; 19] = [
     Preset::Shell(shell::Preset::SettingToast),
     Preset::SandboxLoading(sandbox_loading::Preset::LongName),
     Preset::Sandbox(sandbox::Preset::Edit),
-    Preset::Sandbox(sandbox::Preset::Test),
+    Preset::Sandbox(sandbox::Preset::Play),
 ];
 
 /// Every scenario preset, in selector order.
@@ -414,7 +414,6 @@ pub fn render(
         state.sandbox_tool_applied = Some(knobs.sandbox.tool);
         let (tool, unit) = knobs.sandbox.tool.tool();
         shell.set_sandbox_tool(tool, unit);
-        shell.set_sandbox_drill_step(knobs.sandbox.tool.step());
     }
     // The overlay's size is the emulated screen's knob in every scenario, so the controls offering
     // it light the size the screen is drawn at.

@@ -2,7 +2,7 @@
 //! resource readout and the command card. Its header names what it shows: the scenario with nothing
 //! selected (its players, their starting resources and the cheats), the unit palette with the
 //! Units tool, what the Erase tool does, the units selected (whose they are, their health and
-//! their order), or the drill being made with the Coach and Goals tools.
+//! their order), or the scenario's goals with the Goals tool.
 
 use egui::{
     Align, Area, Context, Frame, Id, Layout, Margin, Order, Rect, ScrollArea, Sense, Shape, Stroke,
@@ -96,14 +96,6 @@ pub(super) fn draw(
                                 match (sandbox.tool(), &view.selection) {
                                     (Tool::Units, _) => units(ui, sandbox, view),
                                     (Tool::Erase, _) => erase(ui),
-                                    (Tool::Coach, _) => {
-                                        super::authoring::coach(
-                                            ui,
-                                            &mut sandbox.authoring,
-                                            view,
-                                            asked,
-                                        );
-                                    }
                                     (Tool::Goals, _) => {
                                         super::authoring::goals(
                                             ui,
@@ -174,18 +166,13 @@ fn header(ui: &mut Ui, sandbox: &SandboxUi, view: &SandboxView) -> f32 {
                 "Click a unit or drag a box to erase"
             ),
         ),
-        (Tool::Coach, _) => (
-            Lead::Glyph(Icon::Coach),
-            tr!("sandbox.toolCoach", "Coach"),
-            tr!(
-                "sandbox.coachSubtitle",
-                "What the player is shown, one step at a time"
-            ),
-        ),
         (Tool::Goals, _) => (
             Lead::Glyph(Icon::Goals),
             tr!("sandbox.toolGoals", "Goals"),
-            tr!("sandbox.goalsSubtitle", "What a rep has to do to pass"),
+            tr!(
+                "sandbox.goalsSubtitle",
+                "What an attempt has to do to pass, and what fails it"
+            ),
         ),
         (Tool::Select, Some(selection)) => {
             let owner = view.player_name(selection.owner);
@@ -393,8 +380,8 @@ fn acting_as(ui: &mut Ui, view: &SandboxView, asked: &mut Vec<SandboxCommand>) {
     );
 }
 
-/// The scenario, with nothing selected: its drill, its players and their starting resources, and
-/// the cheats. Returns the tool a row of the drill asks for.
+/// The scenario, with nothing selected: its goals, its players and their starting resources, and
+/// the cheats. Returns the tool a row of the goals asks for.
 fn scenario(ui: &mut Ui, view: &SandboxView, asked: &mut Vec<SandboxCommand>) -> Option<Tool> {
     acting_as(ui, view, asked);
     let tool = super::authoring::summary(ui, view);
@@ -487,8 +474,8 @@ fn scenario(ui: &mut Ui, view: &SandboxView, asked: &mut Vec<SandboxCommand>) ->
             ui,
             &tr!(
                 "sandbox.scenarioNoReturn",
-                "This map can't go back to the edited position after Test: Edit carries on from \
-                 where Test stops."
+                "This map can't go back to the edited position after Play: Edit carries on from \
+                 where Play stops."
             ),
         );
     }
@@ -496,7 +483,7 @@ fn scenario(ui: &mut Ui, view: &SandboxView, asked: &mut Vec<SandboxCommand>) ->
         ui,
         &tr!(
             "sandbox.scenarioNote",
-            "Everything here is part of the edited position, which Test starts from and Save \
+            "Everything here is part of the edited position, which Play starts from and Save \
              writes."
         ),
     );

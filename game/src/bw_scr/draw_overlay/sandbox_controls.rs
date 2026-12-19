@@ -5,9 +5,11 @@
 use bw_dat::UnitId;
 use egui::{Pos2, Rect, pos2};
 use overlay_ui::sandbox::{
-    Cheat, CoachMark, CoachView, DraftGoalView, DrillDraftView, DrillEdit, DrillGoalView,
-    DrillPhase, DrillView, GoalKind, GoalState, Mode, PlayerView, RepView, RosterEntry,
-    SandboxCommand, SandboxView, SelectionView, StateUnavailable, spawn_units,
+    AreaView, AttemptOutcome, AttemptResultView, AttemptView, Cheat, CoachMark, CoachView,
+    DraftGoalView, EndedView, EventView, GoalKind, GoalState, GoalView, HintsSetting, MarkView,
+    Mode, MomentOutcome, MomentView, PlayGoalView, PlayPhase, PlayerView, RosterEntry, RunShown,
+    SandboxCommand, SandboxView, ScenarioDraftView, ScenarioEdit, ScenarioMode, ScenarioPlayView,
+    SelectionView, SessionView, StateUnavailable, VisionSetting, spawn_units,
 };
 
 use super::{BwVars, MapView, production, stats};
@@ -16,7 +18,7 @@ use crate::bw_scr::sandbox::{
     self, AuthoringChange, MapArea, PanelState, SPEEDS, SandboxAction, SelectGesture, SessionAsk,
     cheat_flag, note_gesture,
 };
-use crate::sandbox_scenario::AttemptOutcome;
+use crate::sandbox_scenario::{self, AttemptEvent, MomentResult, Vision};
 
 /// The view of a sandbox game the controls draw, `removing` saying whether they need to know where
 /// every unit stands on `screen`.
@@ -67,12 +69,12 @@ pub(super) fn build_view(
     };
     SandboxView {
         // A scenario played draws its own controls; to the builder's keys one the game was
-        // started to play is a running game, and one played from the builder is played.
+        // started to play is a running game, and one played from the builder is tried.
         mode: match state.mode {
             sandbox::Mode::Edit => Mode::Edit,
-            sandbox::Mode::Play => Mode::Test,
-            _ if state.session.as_ref().is_some_and(|x| x.from_builder) => Mode::Play,
-            _ => Mode::Test,
+            sandbox::Mode::Play => Mode::Play,
+            _ if state.session.as_ref().is_some_and(|x| x.from_builder) => Mode::Scenario,
+            _ => Mode::Play,
         },
         paused: state.paused,
         speed: SPEEDS
@@ -105,11 +107,18 @@ pub(super) fn build_view(
         points_per_pixel: points_per_pixel(bw.map_view, screen),
         unit_points,
         scenario: state.scenario.clone(),
-        drill: state
+        play: state
             .session
             .as_ref()
-            .map(|session| session_view(bw, session, &state.scenario, screen)),
-        drill_draft: state.draft.as_ref().map(draft_view),
+            .map(|session| play_view(bw, session, &state.scenario, screen)),
+        session: state
+            .session
+            .as_ref()
+            .map(|session| session_view(bw, session, screen)),
+        scenario_draft: state
+            .draft
+            .as_ref()
+            .map(|draft| draft_view(bw, draft, screen)),
         roster: state
             .roster
             .iter()
@@ -123,35 +132,57 @@ pub(super) fn build_view(
     }
 }
 
-/// What the builder makes of the scenario, as its inspectors show it.
-fn draft_view(draft: &sandbox::DraftPanel) -> DrillDraftView {
-    DrillDraftView {
-        aim: String::new(),
+/// What the builder makes of the scenario, as its inspectors show it, its areas moved from map
+/// pixels to the overlay's points on `screen`.
+fn draft_view(bw: &BwVars, draft: &sandbox::DraftPanel, screen: Rect) -> ScenarioDraftView {
+    ScenarioDraftView {
         goals: draft
             .goals
             .iter()
             .map(|goal| DraftGoalView {
                 kind: goal_kind(goal.kind),
+                pass: goal.pass,
                 owner: goal.owner,
                 label: goal.label.clone(),
                 amount: goal.amount,
                 available: goal.available,
             })
             .collect(),
-        steps: Vec::new(),
-        repeat_from: None,
-        speeds: vec![1.0],
+        vision: match draft.vision {
+            Vision::Fog => VisionSetting::Fog,
+            Vision::Revealed => VisionSetting::Revealed,
+        },
+        seed: draft.seed,
+        vary_luck: draft.vary_luck,
+        areas: draft
+            .areas
+            .iter()
+            .map(|area| AreaView {
+                name: area.name.clone(),
+                rect: Rect::from_two_pos(
+                    to_screen(bw.map_view, screen, area.left as f32, area.top as f32),
+                    to_screen(bw.map_view, screen, area.right as f32, area.bottom as f32),
+                ),
+            })
+            .collect(),
+        moments: draft.moments,
+        reference_frames: draft.reference_frames,
     }
 }
 
-/// The overlay's kind for a goal: the goals of units counted read as kills or losses, the goals of
-/// time as time.
+/// The overlay's kind for a goal.
 fn goal_kind(kind: sandbox::GoalKind) -> GoalKind {
     use sandbox::GoalKind as Kind;
     match kind {
-        Kind::Kill | Kind::Have | Kind::Reach | Kind::Spot | Kind::Gather => GoalKind::Kill,
-        Kind::LoseMoreThan | Kind::EnemyEnters => GoalKind::Lost,
-        Kind::Survive | Kind::TimeRunsOut => GoalKind::Time,
+        Kind::Kill => GoalKind::Kill,
+        Kind::Have => GoalKind::Have,
+        Kind::Reach => GoalKind::Reach,
+        Kind::Spot => GoalKind::Spot,
+        Kind::Gather => GoalKind::Gather,
+        Kind::Survive => GoalKind::Survive,
+        Kind::LoseMoreThan => GoalKind::LoseMoreThan,
+        Kind::EnemyEnters => GoalKind::EnemyEnters,
+        Kind::TimeRunsOut => GoalKind::TimeRunsOut,
     }
 }
 
@@ -160,54 +191,195 @@ fn seconds(frames: u32) -> f32 {
     frames as f32 * 0.042
 }
 
-/// The scenario played, as the overlay's view of it, its marks moved from map pixels to the
-/// overlay's points on `screen`.
-fn session_view(
-    bw: &BwVars,
-    session: &sandbox::SessionPanel,
-    scenario: &overlay_ui::sandbox::ScenarioView,
-    screen: Rect,
-) -> DrillView {
-    let point = |(x, y): (i32, i32)| to_screen(bw.map_view, screen, x as f32, y as f32);
-    let scale = points_per_pixel(bw.map_view, screen);
-    let goal = |goal: &sandbox::GoalPanel| DrillGoalView {
+/// A goal of the scenario played, the counts of the goals of time in whole seconds.
+fn goal_view(goal: &sandbox::GoalPanel) -> GoalView {
+    let count = |frames: u32| match goal.kind {
+        sandbox::GoalKind::Survive | sandbox::GoalKind::TimeRunsOut => seconds(frames) as u32,
+        _ => frames,
+    };
+    GoalView {
+        pass: goal.pass,
         kind: goal_kind(goal.kind),
         label: goal.label.clone(),
-        value: match goal.kind {
-            sandbox::GoalKind::Survive | sandbox::GoalKind::TimeRunsOut => {
-                seconds(goal.progress.value) as u32
-            }
-            _ => goal.progress.value,
-        },
-        target: match goal.kind {
-            sandbox::GoalKind::Survive | sandbox::GoalKind::TimeRunsOut => {
-                seconds(goal.progress.target) as u32
-            }
-            _ => goal.progress.target,
-        },
+        value: count(goal.progress.value),
+        target: count(goal.progress.target),
         state: match goal.progress.state {
             sandbox::GoalState::Pending => GoalState::Pending,
             sandbox::GoalState::Met => GoalState::Met,
             sandbox::GoalState::Failed => GoalState::Failed,
         },
+    }
+}
+
+fn moment_outcome(result: MomentResult) -> MomentOutcome {
+    match result {
+        MomentResult::Done => MomentOutcome::Done,
+        MomentResult::Missed => MomentOutcome::Missed,
+        MomentResult::Shown => MomentOutcome::Shown,
+    }
+}
+
+fn attempt_outcome(outcome: sandbox_scenario::AttemptOutcome) -> AttemptOutcome {
+    match outcome {
+        sandbox_scenario::AttemptOutcome::Passed => AttemptOutcome::Passed,
+        sandbox_scenario::AttemptOutcome::Failed => AttemptOutcome::Failed,
+        sandbox_scenario::AttemptOutcome::Stopped => AttemptOutcome::Stopped,
+    }
+}
+
+fn event_view(event: &AttemptEvent) -> EventView {
+    match *event {
+        AttemptEvent::Met { frame, goal } => EventView::Met { frame, goal },
+        AttemptEvent::Missed { frame, goal } => EventView::Missed { frame, goal },
+        AttemptEvent::Tripped { frame, goal } => EventView::Tripped { frame, goal },
+        AttemptEvent::Kill { frame, unit_type } => EventView::Kill { frame, unit_type },
+        AttemptEvent::Loss { frame, unit_type } => EventView::Loss { frame, unit_type },
+    }
+}
+
+fn ended_view(ended: &sandbox::EndedPanel) -> EndedView {
+    EndedView {
+        outcome: attempt_outcome(ended.outcome),
+        frame: ended.frame,
+        events: ended.events.iter().map(event_view).collect(),
+        moments: ended.moments.iter().copied().map(moment_outcome).collect(),
+    }
+}
+
+fn attempt_view(attempt: &sandbox::AttemptSummary) -> AttemptView {
+    AttemptView {
+        outcome: attempt_outcome(attempt.outcome),
+        frames: attempt.frames,
+        moments: attempt
+            .moments
+            .iter()
+            .copied()
+            .map(moment_outcome)
+            .collect(),
+    }
+}
+
+/// One moment of the coaching, its marks moved from map pixels to the overlay's points on
+/// `screen`.
+fn moment_view(bw: &BwVars, moment: &sandbox::MomentPanel, screen: Rect) -> MomentView {
+    let point = |(x, y): (i32, i32)| to_screen(bw.map_view, screen, x as f32, y as f32);
+    let scale = points_per_pixel(bw.map_view, screen);
+    MomentView {
+        frame: moment.frame,
+        window: moment.window,
+        caption: moment.caption.clone(),
+        marks: moment
+            .marks
+            .iter()
+            .map(|mark| match mark {
+                sandbox::MarkPanel::Move { from, to } => MarkView::Move {
+                    from: from.map(point),
+                    to: point(*to),
+                    radius: MOVE_MARK_RADIUS * scale,
+                },
+                sandbox::MarkPanel::Ring { units } => MarkView::Ring {
+                    units: units
+                        .iter()
+                        .map(|&(x, y, reach)| (point((x, y)), (reach.max(8) + 6) as f32 * scale))
+                        .collect(),
+                },
+                sandbox::MarkPanel::Path { points } => MarkView::Path {
+                    points: points.iter().copied().map(point).collect(),
+                },
+                sandbox::MarkPanel::Key { text } => MarkView::Key { text: text.clone() },
+            })
+            .collect(),
+        up: moment.up,
+        hinted: moment.hinted,
+        result: moment.result.map(moment_outcome),
+    }
+}
+
+/// The radius of the circle a move mark ends in, in map pixels.
+const MOVE_MARK_RADIUS: f32 = 96.0;
+
+/// Everything told of the scenario played, its marks moved from map pixels to the overlay's points
+/// on `screen`.
+fn session_view(bw: &BwVars, session: &sandbox::SessionPanel, screen: Rect) -> SessionView {
+    SessionView {
+        mode: match session.mode {
+            sandbox::Mode::Watch => ScenarioMode::Watch,
+            sandbox::Mode::Try => ScenarioMode::Try,
+            sandbox::Mode::Review => ScenarioMode::Review,
+            sandbox::Mode::Edit | sandbox::Mode::Play | sandbox::Mode::Opening => {
+                ScenarioMode::Opening
+            }
+        },
+        from_builder: session.from_builder,
+        has_reference: session.has_reference,
+        reference_matches: session.reference_matches,
+        shown: session.shown.map(|kind| match kind {
+            sandbox::RunKind::Reference => RunShown::Reference,
+            sandbox::RunKind::Attempt => RunShown::Attempt,
+        }),
+        frame: session.frame,
+        run_frame: session.run_frame,
+        run_frames: session.run_frames,
+        held_at: session.held_at,
+        moments: session
+            .moments
+            .iter()
+            .map(|moment| moment_view(bw, moment, screen))
+            .collect(),
+        goals: session.goals.iter().map(goal_view).collect(),
+        reference_goals: session
+            .reference_goals
+            .as_ref()
+            .map(|goals| goals.iter().map(goal_view).collect()),
+        attempts: session.attempts,
+        attempt_commands: session.attempt_commands,
+        attempt_ended: session.attempt_ended.as_ref().map(ended_view),
+        reference_ended: session.reference_ended.as_ref().map(ended_view),
+        can_rewind: session.can_rewind,
+        hints: match session.hints {
+            sandbox::Hints::Always => HintsSetting::Always,
+            sandbox::Hints::Fading => HintsSetting::Fading,
+            sandbox::Hints::Off => HintsSetting::Off,
+        },
+        history: session.history.iter().map(attempt_view).collect(),
+    }
+}
+
+/// The scenario played as its HUD draws it, its marks moved from map pixels to the overlay's
+/// points on `screen`.
+fn play_view(
+    bw: &BwVars,
+    session: &sandbox::SessionPanel,
+    scenario: &overlay_ui::sandbox::ScenarioView,
+    screen: Rect,
+) -> ScenarioPlayView {
+    let point = |(x, y): (i32, i32)| to_screen(bw.map_view, screen, x as f32, y as f32);
+    let scale = points_per_pixel(bw.map_view, screen);
+    let goal = |goal: &sandbox::GoalPanel| {
+        let goal = goal_view(goal);
+        PlayGoalView {
+            kind: goal.kind,
+            label: goal.label,
+            value: goal.value,
+            target: goal.target,
+            state: goal.state,
+        }
     };
-    let rep = |number: u32, attempt: &sandbox::AttemptSummary| RepView {
-        rep: number,
-        passed: attempt.outcome == AttemptOutcome::Passed,
+    let result = |number: u32, attempt: &sandbox::AttemptSummary| AttemptResultView {
+        attempt: number,
+        passed: attempt.outcome == sandbox_scenario::AttemptOutcome::Passed,
         seconds: seconds(attempt.frames),
-        speed: 1.0,
-        progress: f32::from(u8::from(attempt.outcome == AttemptOutcome::Passed)),
         goals: Vec::new(),
     };
     let first = session
         .attempts
         .saturating_sub(session.history.len() as u32)
         + 1;
-    let history: Vec<RepView> = session
+    let history: Vec<AttemptResultView> = session
         .history
         .iter()
         .enumerate()
-        .map(|(i, x)| rep(first + i as u32, x))
+        .map(|(i, x)| result(first + i as u32, x))
         .collect();
     let trying = session.mode == sandbox::Mode::Try;
     let watching = session.mode == sandbox::Mode::Watch;
@@ -225,7 +397,7 @@ fn session_view(
                     sandbox::MarkPanel::Move { from, to } => Some(CoachMark::Move {
                         from: from.map(point),
                         to: point(*to),
-                        radius: 96.0 * scale,
+                        radius: MOVE_MARK_RADIUS * scale,
                     }),
                     sandbox::MarkPanel::Ring { units } => {
                         units.first().map(|&(x, y, reach)| CoachMark::Attack {
@@ -237,19 +409,16 @@ fn session_view(
                 })
                 .unwrap_or(CoachMark::None),
             caption: moment.caption.clone(),
-            step: index,
+            moment: index,
         });
-    DrillView {
+    ScenarioPlayView {
         name: scenario.name.clone().unwrap_or_default(),
-        aim: String::new(),
         phase: match session.mode {
-            sandbox::Mode::Try | sandbox::Mode::Watch => DrillPhase::Running,
-            sandbox::Mode::Review => DrillPhase::Ended,
-            _ => DrillPhase::Card,
+            sandbox::Mode::Try | sandbox::Mode::Watch => PlayPhase::Running,
+            sandbox::Mode::Review => PlayPhase::Ended,
+            _ => PlayPhase::Card,
         },
-        rep: session.attempts,
-        speed: 1.0,
-        speeds: vec![1.0],
+        attempt: session.attempts,
         goals: session.goals.iter().map(goal).collect(),
         coach,
         result: match session.mode {
@@ -260,14 +429,8 @@ fn session_view(
             _ => None,
         },
         history,
-        drill_passed: session
-            .history
-            .iter()
-            .any(|x| x.outcome == AttemptOutcome::Passed),
-        passes_in_row: 0,
-        stepped_up: None,
         unavailable: None,
-        testing: session.from_builder,
+        from_builder: session.from_builder,
     }
 }
 
@@ -384,8 +547,8 @@ pub(super) fn action_for(
 ) -> Option<SandboxAction> {
     Some(match command {
         SandboxCommand::SetMode(Mode::Edit) => SandboxAction::BackToEdit,
-        SandboxCommand::SetMode(Mode::Test) => SandboxAction::EnterPlay,
-        SandboxCommand::SetMode(Mode::Play) => SandboxAction::Session(SessionAsk::Try),
+        SandboxCommand::SetMode(Mode::Play) => SandboxAction::EnterPlay,
+        SandboxCommand::SetMode(Mode::Scenario) => SandboxAction::Session(SessionAsk::Try),
         SandboxCommand::KeepPosition => SandboxAction::KeepPosition,
         SandboxCommand::SetPaused(paused) => SandboxAction::SetPaused(paused),
         SandboxCommand::StepFrame => SandboxAction::StepFrame,
@@ -435,25 +598,23 @@ pub(super) fn action_for(
             SandboxAction::SetSelectionHealth { percent }
         }
         SandboxCommand::ActAs(player) => SandboxAction::ActAs(Some(player)),
-        SandboxCommand::StartDrill | SandboxCommand::RetryDrill => {
+        SandboxCommand::StartAttempt | SandboxCommand::RetryAttempt => {
             SandboxAction::Session(SessionAsk::Try)
         }
-        SandboxCommand::Drill(edit) => SandboxAction::Authoring(authoring_change(edit)?),
+        SandboxCommand::EditScenario(edit) => SandboxAction::Authoring(authoring_change(edit)),
         SandboxCommand::Leave => return None,
     })
 }
 
-/// The change to what the builder makes that `edit` asks for, or `None` for one of what the
-/// scenario format no longer holds.
-fn authoring_change(edit: DrillEdit) -> Option<AuthoringChange> {
-    Some(match edit {
-        DrillEdit::AddGoal(goal) => AuthoringChange::AddGoal(goal),
-        DrillEdit::SetGoalAmount { goal, amount } => {
+/// The change to what the builder makes that `edit` asks for.
+fn authoring_change(edit: ScenarioEdit) -> AuthoringChange {
+    match edit {
+        ScenarioEdit::AddGoal(goal) => AuthoringChange::AddGoal(goal),
+        ScenarioEdit::SetGoalAmount { goal, amount } => {
             AuthoringChange::SetGoalAmount { goal, amount }
         }
-        DrillEdit::RemoveGoal(goal) => AuthoringChange::RemoveGoal(goal),
-        _ => return None,
-    })
+        ScenarioEdit::RemoveGoal(goal) => AuthoringChange::RemoveGoal(goal),
+    }
 }
 
 #[cfg(test)]

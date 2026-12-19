@@ -488,11 +488,6 @@ impl Shell {
         self.sandbox.set_tool(tool, unit);
     }
 
-    /// Picks the step of the drill being made that the Coach tool edits, as a click on it would.
-    pub fn set_sandbox_drill_step(&mut self, step: Option<usize>) {
-        self.sandbox.set_drill_step(step);
-    }
-
     /// Opens or closes a menu on the alliances screen, for a host restoring what a player had open.
     pub fn set_alliances_menu(&mut self, menu: Option<AlliancesMenu>) {
         self.alliances_menu = menu;
@@ -688,11 +683,11 @@ impl Shell {
         if key == Key::Delete && modifiers.is_none() && self.sandbox_keys_active() {
             return self.sandbox.remove_selection();
         }
-        // A drill restarts its rep on a key no race's command card or the game's own keys use.
+        // A scenario restarts its attempt on a key no race's command card or the game's own keys use.
         if key == Key::F5
             && modifiers.is_none()
             && self.sandbox_keys_active()
-            && self.sandbox.restart_drill()
+            && self.sandbox.retry_attempt()
         {
             return true;
         }

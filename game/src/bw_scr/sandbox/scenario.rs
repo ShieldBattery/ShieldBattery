@@ -447,7 +447,6 @@ pub fn saved(answer: &SandboxScenarioSaved) {
             Ok(ScenarioSaved {
                 name: answer.name.clone(),
                 simplified: in_flight.simplified,
-                drill_left_out: false,
             })
         }
         Some(error) => {

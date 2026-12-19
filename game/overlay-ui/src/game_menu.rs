@@ -85,11 +85,11 @@ pub struct GameMenuOutcome {
 }
 
 /// What the menu offers in a sandbox game, in place of what only a game with other players in it
-/// has: no alliances, no objectives, and, while the game is tested, the way back to Edit.
+/// has: no alliances, no objectives, and, while the game is played, the way back to Edit.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub struct SandboxMenu {
-    /// Whether the game is being tested rather than edited.
-    pub testing: bool,
+    /// Whether the game is being played rather than edited.
+    pub playing: bool,
 }
 
 /// Draws the in-game menu over the game.
@@ -249,7 +249,7 @@ fn draw_sandbox_actions(
             outcome.set_paused = Some(pausing);
         }
     }
-    if sandbox.testing {
+    if sandbox.playing {
         ui.add_space(BUTTON_GAP);
         outcome.back_to_edit = widgets::plate_button(
             ui,
