@@ -271,18 +271,18 @@ describe('common/sandbox/scenario', () => {
 
     test('frames run from 1 to two hours of game time', () => {
       const max = 24 * 60 * 60 * 2
-      for (const [make, field] of [
-        [(n: number) => withPass({ kind: 'survive', untilFrame: n }), 'untilFrame'],
-        [(n: number) => withFail({ kind: 'timeRunsOut', frame: n }), 'frame'],
-        [(n: number) => withPass({ ...passGoal('have'), byFrame: n }), 'byFrame'],
-        [(n: number) => withPass({ ...passGoal('gather'), byFrame: n }), 'byFrame'],
-        [(n: number) => withFail({ kind: 'enemyEnters', area: 0, byFrame: n }), 'byFrame'],
-      ] as const) {
-        expect(readSandboxScenario(make(1)).ok, field).toBe(true)
-        expect(readSandboxScenario(make(max)).ok, field).toBe(true)
-        expect(readSandboxScenario(make(0)).ok, field).toBe(false)
-        expect(readSandboxScenario(make(max + 1)).ok, field).toBe(false)
-        expect(readSandboxScenario(make(1.5)).ok, field).toBe(false)
+      for (const make of [
+        (n: number) => withPass({ kind: 'survive', untilFrame: n }),
+        (n: number) => withFail({ kind: 'timeRunsOut', frame: n }),
+        (n: number) => withPass({ ...passGoal('have'), byFrame: n }),
+        (n: number) => withPass({ ...passGoal('gather'), byFrame: n }),
+        (n: number) => withFail({ kind: 'enemyEnters', area: 0, byFrame: n }),
+      ]) {
+        expect(readSandboxScenario(make(1)).ok).toBe(true)
+        expect(readSandboxScenario(make(max)).ok).toBe(true)
+        expect(readSandboxScenario(make(0)).ok).toBe(false)
+        expect(readSandboxScenario(make(max + 1)).ok).toBe(false)
+        expect(readSandboxScenario(make(1.5)).ok).toBe(false)
       }
     })
 

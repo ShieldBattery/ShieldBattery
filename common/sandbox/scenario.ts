@@ -1140,12 +1140,14 @@ function readPassGoal(value: unknown, path: string, ctx: ScenarioContext): PassG
       if ([unitType, tech, upgrade].filter(v => v !== undefined).length !== 1) {
         fail(path, 'does not have exactly one of unitType, tech and upgrade')
       }
-      const count =
-        tech !== undefined
-          ? integer(goal.count, `${path}.count`, 1, 1)
-          : upgrade !== undefined
-            ? integer(goal.count, `${path}.count`, 1, 255)
-            : integer(goal.count, `${path}.count`, 1, MAX_UNITS)
+      // A tech is had or not; an upgrade has up to 255 levels; units are as many as a game holds.
+      let mostCount = MAX_UNITS
+      if (tech !== undefined) {
+        mostCount = 1
+      } else if (upgrade !== undefined) {
+        mostCount = 255
+      }
+      const count = integer(goal.count, `${path}.count`, 1, mostCount)
       const byFrame = optionalFrame(goal.byFrame, `${path}.byFrame`)
       return {
         kind,
@@ -1243,7 +1245,7 @@ function base64ByteLength(text: string): number | undefined {
   if (text.length % 4 !== 0 || !BASE64_PATTERN.test(text)) {
     return undefined
   }
-  const padding = text.endsWith('==') ? 2 : text.endsWith('=') ? 1 : 0
+  const padding = text.length - text.replace(/=+$/, '').length
   return (text.length / 4) * 3 - padding
 }
 
@@ -1514,7 +1516,7 @@ function checkV1Mark(value: unknown, path: string, unitIndexes: ReadonlySet<numb
       return
     }
     default:
-      return kind satisfies never
+      kind satisfies never
   }
 }
 
