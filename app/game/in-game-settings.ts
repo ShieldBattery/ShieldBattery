@@ -7,6 +7,7 @@ import {
 } from '../../common/settings/blizz-settings'
 import {
   ALL_MINIMAP_COLOR_MODES,
+  ALL_SANDBOX_SCENARIO_HINTS,
   ALL_STARTING_FOG,
   FramePacing,
   LocalSettings,
@@ -82,6 +83,7 @@ const LOCAL_SETTING_VALIDATORS: Partial<Record<keyof LocalSettings, Validator>> 
   framePacing: isOneOf(ALL_FRAME_PACINGS),
   rollbackTarget: isIntegerIn(0, MAX_ROLLBACK_TARGET),
   emulateTurnRate24Delay: isBoolean,
+  sandboxScenarioHints: isOneOf(ALL_SANDBOX_SCENARIO_HINTS),
   observerPanels: value =>
     typeof value === 'object' &&
     value !== null &&

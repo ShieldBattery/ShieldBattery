@@ -68,6 +68,7 @@ use start::log_starting_players;
 
 pub use authoring::{Change as AuthoringChange, DraftPanel};
 pub use coach::Hints;
+pub use session::set_saved_hints;
 pub use judge::{GoalKind, GoalPanel, GoalState};
 pub use pace::{SPEEDS, Speed};
 pub use scenario::saved as scenario_saved;

@@ -165,6 +165,24 @@ pub enum Hints {
     Off,
 }
 
+impl Hints {
+    /// The name the app's settings keep it by.
+    pub fn setting(self) -> &'static str {
+        match self {
+            Hints::Always => "always",
+            Hints::Fading => "fading",
+            Hints::Off => "off",
+        }
+    }
+
+    /// The setting named `name`, if it is one.
+    pub fn from_setting(name: &str) -> Option<Hints> {
+        [Hints::Always, Hints::Fading, Hints::Off]
+            .into_iter()
+            .find(|x| x.setting() == name)
+    }
+}
+
 /// How many attempts show every hint before hints start to fade.
 const ATTEMPTS_WITH_EVERY_HINT: usize = 2;
 
@@ -201,6 +219,14 @@ pub fn hinted(
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn the_hints_setting_reads_back_as_the_app_keeps_it() {
+        for hints in [Hints::Always, Hints::Fading, Hints::Off] {
+            assert_eq!(Hints::from_setting(hints.setting()), Some(hints));
+        }
+        assert_eq!(Hints::from_setting("sometimes"), None);
+    }
 
     fn moment(frame: u32, marks: Vec<Mark>) -> Moment {
         Moment {

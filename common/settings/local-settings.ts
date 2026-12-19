@@ -65,6 +65,15 @@ export function getGameWindowPlacementLabel(placement: GameWindowPlacement, t: T
 }
 
 /** How the game paces the frames it draws while in a game. */
+/** How a sandbox scenario's hints show: always up, fading out as attempts go on, or not at all. */
+export type SandboxScenarioHints = 'always' | 'fading' | 'off'
+
+export const ALL_SANDBOX_SCENARIO_HINTS: ReadonlyArray<SandboxScenarioHints> = [
+  'always',
+  'fading',
+  'off',
+]
+
 export enum FramePacing {
   /** As many frames as SC:R's own frame limit allows. */
   Off = 'off',
@@ -399,6 +408,11 @@ export interface LocalSettings extends ShieldBatteryAppSettings {
    * fills in anything missing. Undefined until the user first changes one.
    */
   observerPanels?: Record<string, boolean | string>
+  /**
+   * How a sandbox scenario's hints show, saved by the game when the player changes it and handed
+   * back at the next launch. Undefined until the player first changes it.
+   */
+  sandboxScenarioHints?: SandboxScenarioHints
 
   /**
    * Whether to launch the 32-bit game client instead of the (default) 64-bit one. Discouraged;

@@ -87,6 +87,15 @@ describe('app/game/in-game-settings', () => {
     ).toEqual(['observerPanels'])
   })
 
+  test('keeps a sandbox scenario hints choice the game saves, and nothing else', () => {
+    expect(
+      readInGameSettingsChange({ local: { sandboxScenarioHints: 'fading' } }).change.local,
+    ).toEqual({ sandboxScenarioHints: 'fading' })
+    expect(
+      readInGameSettingsChange({ local: { sandboxScenarioHints: 'sometimes' } }).rejected,
+    ).toEqual(['sandboxScenarioHints'])
+  })
+
   test('tolerates a payload missing either half', () => {
     expect(readInGameSettingsChange(undefined).change).toEqual({ local: {}, scr: {} })
     expect(readInGameSettingsChange({ scr: 'nope' }).change).toEqual({ local: {}, scr: {} })

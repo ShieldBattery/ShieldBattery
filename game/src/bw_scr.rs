@@ -5157,6 +5157,16 @@ impl bw::Bw for BwScr {
             ..overlay_ui::options::OptionsLists::default()
         });
 
+        // A scenario's hints show as the person last chose.
+        if let Some(hints) = settings
+            .local
+            .get("sandboxScenarioHints")
+            .and_then(|x| x.as_str())
+            .and_then(sandbox::Hints::from_setting)
+        {
+            sandbox::set_saved_hints(hints);
+        }
+
         // A watcher's panels are as they left them in the last game they watched. Saved by an older
         // or newer client, unknown fields are ignored and missing ones take their defaults.
         *self.observer_panels.lock() = settings

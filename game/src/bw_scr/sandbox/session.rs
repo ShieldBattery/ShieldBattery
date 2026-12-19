@@ -225,6 +225,15 @@ static RECORDING: Mutex<Option<Recording>> = Mutex::new(None);
 /// Whether a seek's steps are running, which nothing else of the session acts on.
 static SEEKING: AtomicBool = AtomicBool::new(false);
 
+/// How the person last chose to see hints, which every scenario they play opens with: kept by the
+/// app across launches.
+static SAVED_HINTS: Mutex<Hints> = Mutex::new(Hints::Fading);
+
+/// Takes how hints are shown as the app's settings keep it, as the settings arrive.
+pub fn set_saved_hints(hints: Hints) {
+    *SAVED_HINTS.lock() = hints;
+}
+
 /// Forgets the session of the game before.
 pub(super) fn reset_for_game_init() {
     *SESSION.lock() = None;
@@ -412,7 +421,7 @@ unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) ->
             shown: None,
             attempts: 0,
             history,
-            hints: Hints::Fading,
+            hints: *SAVED_HINTS.lock(),
             hinted: Vec::new(),
             held_at: None,
             seek: None,
@@ -591,6 +600,15 @@ pub(super) unsafe fn ask(bw: &BwScr, asked: Ask) {
             Ask::Flip if current == Mode::Review => flip(bw),
             Ask::TryFromHere if matches!(current, Mode::Review | Mode::Watch) => try_from_here(bw),
             Ask::SetHints(hints) => {
+                if std::mem::replace(&mut *SAVED_HINTS.lock(), hints) != hints {
+                    let mut saved = crate::app_messages::SettingsChanged::default();
+                    saved
+                        .local
+                        .insert("sandboxScenarioHints".into(), hints.setting().into());
+                    game_thread::send_game_msg_to_async(
+                        game_thread::GameThreadMessage::SettingsChanged(saved),
+                    );
+                }
                 if let Some(session) = SESSION.lock().as_mut() {
                     session.hints = hints;
                     // The attempt being tried shows its hints the new way at once.
