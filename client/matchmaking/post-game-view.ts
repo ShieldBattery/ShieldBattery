@@ -1,6 +1,6 @@
 import { ReadonlyDeep } from 'type-fest'
 import { isTeamType } from '../../common/games/game-type'
-import { GameRecordJson } from '../../common/games/games'
+import { GameRecordJson, LadderRankChange } from '../../common/games/games'
 import { GameClientResult } from '../../common/games/results'
 import { LeagueJson } from '../../common/leagues/leagues'
 import {
@@ -11,7 +11,6 @@ import {
   MatchmakingDivisionWithBounds,
   MatchmakingSeasonJson,
   NUM_PLACEMENT_MATCHES,
-  POINTS_FOR_RATING_TARGET_FACTOR,
   pointsToMatchmakingDivisionAndBounds,
   PublicMatchmakingRatingChangeJson,
 } from '../../common/matchmaking'
@@ -89,16 +88,35 @@ export function getPostGameOutcome(
 
 /** A division's span of points, as one stretch of the standing's division bar. */
 export interface DivisionBarStep {
+  kind: 'bar'
   division: MatchmakingDivision
   /** The division's lowest points value. */
   low: number
-  /** The points value the bar ends at (the next division's lowest, or a target for Champion). */
+  /** The points value the bar ends at (the next division's lowest). */
   high: number
   /** The points this step of the reveal starts at. */
   from: number
   /** The points this step of the reveal ends at. */
   to: number
 }
+
+/**
+ * The Champion division, which has no next division for a bar to fill toward, so it shows the
+ * user's ladder rank and points total instead.
+ */
+export interface ChampionStep {
+  kind: 'champion'
+  division: MatchmakingDivision.Champion
+  /** The points total this step of the reveal starts at. */
+  from: number
+  /** The points total this step of the reveal ends at. */
+  to: number
+  /** The user's ladder rank at the start and end of this step, when it's known. */
+  rank?: { from: number; to: number }
+}
+
+/** One division the standing's reveal moves through. */
+export type StandingStep = DivisionBarStep | ChampionStep
 
 /** How the user's standing changed with the game, in the steps its reveal goes through. */
 export interface StandingChange {
@@ -107,7 +125,7 @@ export interface StandingChange {
    * The divisions the reveal moves through, in order, starting with the one the user was in. Empty
    * while the user is still in placement matches.
    */
-  steps: ReadonlyArray<DivisionBarStep>
+  steps: ReadonlyArray<StandingStep>
   /** What the change did to the user's division. */
   label: 'division' | 'promoted' | 'demoted' | 'placed'
   /** Set while the user is in placement matches: which placement match this game was. */
@@ -120,8 +138,8 @@ export interface StandingChange {
 /** The user's standing in the game's mode before the server's result lands. */
 export interface StandingBeforeResult {
   division: MatchmakingDivision
-  /** The division bar at the pre-game points, when the pre-game standing is known. */
-  bar?: DivisionBarStep
+  /** The division at the pre-game points, when the pre-game standing is known. */
+  step?: StandingStep
   /** Set while the user is in placement matches: how many of them they had played. */
   placementsPlayed?: number
 }
@@ -143,22 +161,121 @@ export type PostGameStanding =
   | { kind: 'disputed' }
   | { kind: 'none' }
 
-/**
- * The points the bar for `division` ends at. Champion has no upper bound, so its bar ends at the
- * points a top rating would target, which grows with the season's bonus pool like the division's
- * lower bound does.
- */
-function getBarHigh(
-  [division, , high]: Readonly<MatchmakingDivisionWithBounds>,
-  bonusPool: number,
-) {
-  return division === MatchmakingDivision.Champion
-    ? 3000 * POINTS_FOR_RATING_TARGET_FACTOR + bonusPool
-    : high
-}
-
 function clamp(value: number, low: number, high: number) {
   return Math.min(Math.max(value, low), high)
+}
+
+/**
+ * Builds the step for a division moving from `from` points to `to` points (both clamped to the
+ * division). `rank` is the user's ladder rank over the step, which only Champion shows.
+ */
+function makeStep(
+  [division, lowBound, high]: Readonly<MatchmakingDivisionWithBounds>,
+  from: number,
+  to: number,
+  rank: ChampionStep['rank'],
+): StandingStep {
+  const low = Math.max(0, lowBound)
+  if (division === MatchmakingDivision.Champion) {
+    return {
+      kind: 'champion',
+      division,
+      from: Math.max(from, low),
+      to: Math.max(to, low),
+      ...(rank ? { rank } : {}),
+    }
+  }
+  return {
+    kind: 'bar',
+    division,
+    low,
+    high,
+    from: clamp(from, low, high),
+    to: clamp(to, low, high),
+  }
+}
+
+/** How one digit place of a rank turns while the rank's change is revealed. */
+export interface RankDigitSpin {
+  /** The place's position at the start: the digit it shows, from 0 to 9. */
+  from: number
+  /**
+   * The place's position at the end. Positions past 9 or below 0 wrap around (so the place turns
+   * through every digit on the way), and the digit shown is the position modulo 10.
+   */
+  to: number
+  /** When the place lands, in seconds from the start of the spin. 0 for a place that stays. */
+  end: number
+}
+
+/** When the first place of a rank that changes lands, in seconds from the start of its spin. */
+const RANK_SPIN_FIRST_LANDING = 0.9
+/** How much later each lower place that changes lands than the one above it, in seconds. */
+const RANK_SPIN_STAGGER = 0.25
+
+/**
+ * Plans the spin of a rank changing from `from` to `to`, with one entry per digit place of the
+ * longer of the two (the highest place first; a place the shorter one lacks starts or ends at 0).
+ * Each place that changes turns a full revolution plus the difference, in the direction the rank
+ * moved, so even a move of one place reads as motion. The highest changed place lands first and
+ * each lower one a little after it. `duration` is when the last place lands, in seconds.
+ */
+export function getRankSpin(
+  from: number,
+  to: number,
+): { places: RankDigitSpin[]; duration: number } {
+  const numPlaces = String(Math.max(from, to)).length
+  const direction = to < from ? -1 : 1
+  const places: RankDigitSpin[] = []
+  let changed = 0
+  for (let i = numPlaces - 1; i >= 0; i--) {
+    const place = 10 ** i
+    const fromDigit = Math.floor(from / place) % 10
+    const toDigit = Math.floor(to / place) % 10
+    if (fromDigit === toDigit) {
+      places.push({ from: fromDigit, to: fromDigit, end: 0 })
+    } else {
+      const turns = ((((direction * (toDigit - fromDigit)) % 10) + 10) % 10) + 10
+      places.push({
+        from: fromDigit,
+        to: fromDigit + direction * turns,
+        end: RANK_SPIN_FIRST_LANDING + RANK_SPIN_STAGGER * changed,
+      })
+      changed += 1
+    }
+  }
+  return { places, duration: Math.max(0, ...places.map(p => p.end)) }
+}
+
+/** Returns where a place spinning as `spin` is, `seconds` into the spin. */
+export function getRankDigitPosition(spin: RankDigitSpin, seconds: number): number {
+  if (spin.end <= 0) {
+    return spin.to
+  }
+  const t = clamp(seconds / spin.end, 0, 1)
+  // Eases out (cubic), so each place slows into its landing
+  return spin.from + (spin.to - spin.from) * (1 - (1 - t) ** 3)
+}
+
+/** Returns the digit a rank place shows at `position` (see `RankDigitSpin`). */
+export function getRankDigit(position: number): number {
+  return ((Math.round(position) % 10) + 10) % 10
+}
+
+/**
+ * Returns how many of a spinning rank's places lead with a 0, `seconds` into the spin. These are
+ * places only the longer of the two ranks needs, so they show dimmed while the rank spins and close
+ * once it lands. The last place is never one of them.
+ */
+export function getRankLeadingZeros(places: ReadonlyArray<RankDigitSpin>, seconds: number): number {
+  let count = 0
+  while (
+    count < places.length - 1 &&
+    getRankDigit(getRankDigitPosition(places[count], seconds)) === 0
+  ) {
+    count += 1
+  }
+  return count
 }
 
 /** Returns how far along its bar `points` is, from 0 to 1. */
@@ -166,11 +283,15 @@ export function getBarFraction(step: Pick<DivisionBarStep, 'low' | 'high'>, poin
   return step.high > step.low ? clamp((points - step.low) / (step.high - step.low), 0, 1) : 0
 }
 
-/** Works out the divisions a rating change moved the user through, and what it did to them. */
+/**
+ * Works out the divisions a rating change moved the user through, and what it did to them.
+ * `ladderRank` is the user's ladder rank before and after the game, if known.
+ */
 export function getStandingChange(
   change: ReadonlyDeep<PublicMatchmakingRatingChangeJson>,
   season: ReadonlyDeep<MatchmakingSeasonJson>,
   leagues: ReadonlyArray<{ league: ReadonlyDeep<LeagueJson>; pointsChange: number }>,
+  ladderRank?: Readonly<LadderRankChange>,
 ): StandingChange {
   const bonusSplit =
     change.bonusUsedChange !== 0
@@ -194,21 +315,19 @@ export function getStandingChange(
   const start = change.points - change.pointsChange
   const end = change.points
 
+  // A step the user arrives in partway through the reveal shows the rank they ended with, and one
+  // they leave partway through shows the rank they started with, so only a reveal that stays in
+  // one division moves the rank
+  const arrivedRank = ladderRank && { from: ladderRank.after, to: ladderRank.after }
+  const leftRank = ladderRank && { from: ladderRank.before, to: ladderRank.before }
+
   if (change.lifetimeGames === NUM_PLACEMENT_MATCHES) {
     const placed = pointsToMatchmakingDivisionAndBounds(solo, end, context)
-    const low = Math.max(0, placed[1])
-    const high = getBarHigh(placed, context.bonusPool)
     return {
       change,
       steps: [
-        { division: MatchmakingDivision.Unrated, low: 0, high: 0, from: 0, to: 0 },
-        {
-          division: placed[0],
-          low,
-          high,
-          from: clamp(start, low, high),
-          to: clamp(end, low, high),
-        },
+        { kind: 'bar', division: MatchmakingDivision.Unrated, low: 0, high: 0, from: 0, to: 0 },
+        makeStep(placed, start, end, arrivedRank),
       ],
       label: 'placed',
       bonusSplit,
@@ -218,21 +337,20 @@ export function getStandingChange(
 
   const divisions = getDivisionsForPointsChange(solo, start, end, context)
   const isLoss = change.pointsChange < 0
-  const steps = divisions.map((bounds, i): DivisionBarStep => {
-    const low = Math.max(0, bounds[1])
-    const high = getBarHigh(bounds, context.bonusPool)
+  const last = divisions.length - 1
+  const steps = divisions.map((bounds, i) => {
     // A step that isn't the first or last crosses its whole division
-    const entry = isLoss ? high : low
-    const exit = isLoss ? low : high
+    const entry = isLoss ? bounds[2] : bounds[1]
+    const exit = isLoss ? bounds[1] : bounds[2]
     const from = i === 0 ? start : entry
-    const to = i === divisions.length - 1 ? end : exit
-    return {
-      division: bounds[0],
-      low,
-      high,
-      from: clamp(from, low, high),
-      to: clamp(to, low, high),
+    const to = i === last ? end : exit
+    let rank: ChampionStep['rank']
+    if (last === 0) {
+      rank = ladderRank && { from: ladderRank.before, to: ladderRank.after }
+    } else {
+      rank = i === 0 ? leftRank : arrivedRank
     }
+    return makeStep(bounds, from, to, rank)
   })
 
   let label: StandingChange['label'] = 'division'
@@ -259,16 +377,13 @@ export function getStandingBeforeResult(
     return { division: MatchmakingDivision.Unrated, placementsPlayed: before.lifetimeGames }
   }
 
-  const context = getDivisionContext(at, before.season)
   const bounds = pointsToMatchmakingDivisionAndBounds(
     isSoloType(matchmakingType),
     before.points,
-    context,
+    getDivisionContext(at, before.season),
   )
-  const low = Math.max(0, bounds[1])
-  const high = getBarHigh(bounds, context.bonusPool)
-  const points = clamp(before.points, low, high)
-  return { division: bounds[0], bar: { division: bounds[0], low, high, from: points, to: points } }
+  const rank = before.rank !== undefined ? { from: before.rank, to: before.rank } : undefined
+  return { division: bounds[0], step: makeStep(bounds, before.points, before.points, rank) }
 }
 
 /**
@@ -311,7 +426,12 @@ export function getPostGameStanding({
   if (mmrChange && season) {
     return {
       kind: 'changed',
-      standing: getStandingChange(mmrChange, season, getLeagueChanges(postGame)),
+      standing: getStandingChange(
+        mmrChange,
+        season,
+        getLeagueChanges(postGame),
+        postGame.viewerStanding?.ladderRank,
+      ),
     }
   }
   return hasServerResult ? { kind: 'unchanged', before } : { kind: 'confirming', before }

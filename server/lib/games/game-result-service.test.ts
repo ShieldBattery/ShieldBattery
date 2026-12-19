@@ -24,7 +24,7 @@ import { makeSeasonId, MatchmakingSeason, MatchmakingType } from '../../../commo
 import { AssignedRaceChar } from '../../../common/races'
 import { asMockedFunction } from '../../../common/testing/mocks'
 import { makeSbUserId, SbUserId } from '../../../common/users/sb-user-id'
-import { updateRankings } from '../ladder/rankings'
+import { getRankChangesForGame, updateRankings } from '../ladder/rankings'
 import { updateLeaderboards } from '../leagues/leaderboard'
 import {
   ActiveLeagueUser,
@@ -35,10 +35,12 @@ import {
 } from '../leagues/league-models'
 import {
   DEFAULT_MATCHMAKING_RATING,
+  getManyMatchmakingRatings,
   getMatchmakingRatingChangesForGame,
   getMatchmakingRatingsWithLock,
   insertMatchmakingRatingChange,
   MatchmakingRating,
+  MatchmakingRatingChange,
   updateMatchmakingRating,
 } from '../matchmaking/models'
 import { getDesyncEventsForGame } from '../models/game-desync-events'
@@ -106,6 +108,7 @@ vi.mock('../matchmaking/models', async () => {
     await vi.importActual<typeof import('../matchmaking/models')>('../matchmaking/models')
   return {
     ...actual,
+    getManyMatchmakingRatings: vi.fn(),
     getMatchmakingRatingsWithLock: vi.fn(),
     getMatchmakingRatingChangesForGame: vi.fn(),
     insertMatchmakingRatingChange: vi.fn(),
@@ -132,6 +135,7 @@ vi.mock('../ladder/rankings', async () => {
   return {
     ...actual,
     doFullRankingsUpdate: vi.fn(),
+    getRankChangesForGame: vi.fn(),
     updateRankings: vi.fn(),
   }
 })
@@ -2818,7 +2822,58 @@ describe('games/game-result-service/GameResultService#retrieveViewerStanding', (
     divisionTableVersion: 2,
   }
   const LEAGUE_ID = makeLeagueId('league-1')
+  const REDIS = { client: {} }
   let service: GameResultService
+  let getCurrentSeason: ReturnType<typeof vi.fn>
+  let publishMatchmakingResults: ReturnType<typeof vi.fn>
+
+  function makeRatingChange(
+    userId: SbUserId,
+    overrides: Partial<MatchmakingRatingChange> = {},
+  ): MatchmakingRatingChange {
+    return {
+      userId,
+      matchmakingType: MatchmakingType.Match1v1,
+      gameId: 'viewer-standing-game',
+      changeDate: new Date(70_000),
+      outcome: 'win',
+      rating: 2400,
+      ratingChange: 20,
+      uncertainty: 80,
+      uncertaintyChange: -1,
+      volatility: 0.06,
+      volatilityChange: 0,
+      points: 9262,
+      pointsChange: 48,
+      pointsConverged: true,
+      bonusUsed: 0,
+      bonusUsedChange: 0,
+      probability: 0.5,
+      lifetimeGames: 30,
+      ...overrides,
+    }
+  }
+
+  const VIEWER_CHANGE = makeRatingChange(p1)
+  const OPPONENT_CHANGE = makeRatingChange(p2, {
+    outcome: 'loss',
+    points: 9100,
+    pointsChange: -44,
+    lifetimeGames: 50,
+  })
+
+  function useRanks() {
+    asMockedFunction(getMatchmakingRatingChangesForGame).mockResolvedValue([
+      VIEWER_CHANGE,
+      OPPONENT_CHANGE,
+    ])
+    asMockedFunction(getManyMatchmakingRatings).mockResolvedValue([
+      { userId: p1, lifetimeGames: 30 } as MatchmakingRating,
+    ])
+    asMockedFunction(getRankChangesForGame).mockResolvedValue(
+      new Map([[p1, { before: 14, after: 12 }]]),
+    )
+  }
 
   function makeGame(overrides: Partial<GameRecord> = {}): GameRecord {
     return {
@@ -2843,16 +2898,22 @@ describe('games/game-result-service/GameResultService#retrieveViewerStanding', (
 
   beforeEach(() => {
     vi.clearAllMocks()
+    getCurrentSeason = vi.fn().mockResolvedValue(SEASON)
+    publishMatchmakingResults = vi.fn()
     service = new GameResultService(
       { on: vi.fn() } as any,
       { publish: vi.fn() } as any,
-      { publish: vi.fn() } as any,
+      { publish: publishMatchmakingResults } as any,
       { scheduleJob: vi.fn(), scheduleImmediateJob: vi.fn(), unscheduleJob: vi.fn() } as any,
-      { getSeasonForDate: vi.fn().mockResolvedValue([SEASON, undefined]) } as any,
+      {
+        getSeasonForDate: vi.fn().mockResolvedValue([SEASON, undefined]),
+        getCurrentSeason,
+      } as any,
       new FakeClock(),
-      {} as any,
+      REDIS as any,
       new GameLifecycleEvents(new FakeClock()),
     )
+    asMockedFunction(getMatchmakingRatingChangesForGame).mockResolvedValue([])
     asMockedFunction(getLeagueUserChangesForGame).mockResolvedValue([
       {
         userId: p1,
@@ -2916,5 +2977,110 @@ describe('games/game-result-service/GameResultService#retrieveViewerStanding', (
       season: expect.objectContaining({ id: SEASON.id }),
     })
     expect(getLeaguesById).not.toHaveBeenCalled()
+  })
+
+  test("includes the viewer's ladder rank when the game is their latest in the current season", async () => {
+    useRanks()
+
+    const standing = await service.retrieveViewerStanding(makeGame(), p1)
+
+    expect(standing?.ladderRank).toEqual({ before: 14, after: 12 })
+    expect(getManyMatchmakingRatings).toHaveBeenCalledWith(
+      [p1],
+      MatchmakingType.Match1v1,
+      SEASON.id,
+    )
+    // Every player's change goes in, so each can be counted at their points before the game
+    expect(getRankChangesForGame).toHaveBeenCalledWith(
+      REDIS,
+      MatchmakingType.Match1v1,
+      SEASON.id,
+      [VIEWER_CHANGE, OPPONENT_CHANGE],
+      [p1],
+    )
+  })
+
+  test('leaves the rank out when the viewer has played another game since', async () => {
+    useRanks()
+    asMockedFunction(getManyMatchmakingRatings).mockResolvedValue([
+      { userId: p1, lifetimeGames: 31 } as MatchmakingRating,
+    ])
+
+    const standing = await service.retrieveViewerStanding(makeGame(), p1)
+
+    expect(standing).toBeDefined()
+    expect(standing?.ladderRank).toBeUndefined()
+    expect(getRankChangesForGame).not.toHaveBeenCalled()
+  })
+
+  test("leaves the rank out for a game from a season that isn't the current one", async () => {
+    useRanks()
+    getCurrentSeason.mockResolvedValue({ ...SEASON, id: makeSeasonId(4) })
+
+    const standing = await service.retrieveViewerStanding(makeGame(), p1)
+
+    expect(standing?.ladderRank).toBeUndefined()
+    expect(getRankChangesForGame).not.toHaveBeenCalled()
+  })
+
+  test('leaves the rank out when the viewer has no rating change from the game', async () => {
+    useRanks()
+    asMockedFunction(getMatchmakingRatingChangesForGame).mockResolvedValue([OPPONENT_CHANGE])
+
+    const standing = await service.retrieveViewerStanding(makeGame(), p1)
+
+    expect(standing?.ladderRank).toBeUndefined()
+    expect(getRankChangesForGame).not.toHaveBeenCalled()
+  })
+
+  test('leaves the rank out when the rankings have no rank for the viewer', async () => {
+    useRanks()
+    asMockedFunction(getRankChangesForGame).mockResolvedValue(new Map())
+
+    const standing = await service.retrieveViewerStanding(makeGame(), p1)
+
+    expect(standing).toBeDefined()
+    expect(standing).not.toHaveProperty('ladderRank')
+  })
+
+  test('still returns the standing when the rankings fail to load', async () => {
+    useRanks()
+    asMockedFunction(getRankChangesForGame).mockRejectedValue(new Error('redis is down'))
+
+    const standing = await service.retrieveViewerStanding(makeGame(), p1)
+
+    expect(standing?.leagueChanges.map(c => c.userId)).toEqual([p1])
+    expect(standing?.ladderRank).toBeUndefined()
+  })
+
+  test('sends each player their ladder rank with their matchmaking results', async () => {
+    useRanks()
+    asMockedFunction(getManyMatchmakingRatings).mockResolvedValue([
+      { userId: p1, lifetimeGames: 30 } as MatchmakingRating,
+      { userId: p2, lifetimeGames: 50 } as MatchmakingRating,
+    ])
+    asMockedFunction(getRankChangesForGame).mockResolvedValue(
+      new Map([[p1, { before: 14, after: 12 }]]),
+    )
+    asMockedFunction(getGameRecord).mockResolvedValue(makeGame())
+    asMockedFunction(getGamePlayerStats).mockResolvedValue([])
+
+    await (service as any).publishReconciledGame('viewer-standing-game')
+
+    expect(getRankChangesForGame).toHaveBeenCalledWith(
+      REDIS,
+      MatchmakingType.Match1v1,
+      SEASON.id,
+      [VIEWER_CHANGE, OPPONENT_CHANGE],
+      [p1, p2],
+    )
+    expect(publishMatchmakingResults).toHaveBeenCalledWith(
+      GameResultService.getMatchmakingResultsPath(p1),
+      expect.objectContaining({ userId: p1, ladderRank: { before: 14, after: 12 } }),
+    )
+    expect(publishMatchmakingResults).toHaveBeenCalledWith(
+      GameResultService.getMatchmakingResultsPath(p2),
+      expect.not.objectContaining({ ladderRank: expect.anything() }),
+    )
   })
 })
