@@ -2,8 +2,7 @@ import { promises as fsPromises } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { SandboxScenario } from '../common/sandbox/scenario'
-import drillSample from '../common/sandbox/scenario-drill-sample.json'
+import { SandboxScenario, ScenarioAttempt } from '../common/sandbox/scenario'
 import sample from '../common/sandbox/scenario-sample.json'
 import { SandboxScenarioStore } from './sandbox-scenarios'
 
@@ -14,9 +13,21 @@ vi.mock('./logger', () => ({
 
 const OTHER_ID = '1f8e2c71-5d3a-4b9e-8c1f-2a6b7d9e4f11'
 
-/** Saved as a new scenario, or over the one saved before, by a game that says what drill it has. */
-const AS_NEW = { overwrite: false, drillKnown: true }
-const OVER = { overwrite: true, drillKnown: true }
+/** Saved as a new scenario, or over the one saved before. */
+const AS_NEW = { overwrite: false }
+const OVER = { overwrite: true }
+
+function attempt(overrides: Partial<ScenarioAttempt> = {}): ScenarioAttempt {
+  return {
+    seed: 7,
+    frames: 300,
+    outcome: 'passed',
+    commands: [{ frame: 0, player: 0, bytes: 'AA==' }],
+    moments: ['done', 'shown'],
+    events: [{ kind: 'met', frame: 20, goal: 0 }],
+    ...overrides,
+  }
+}
 
 function scenario(overrides: Partial<SandboxScenario> = {}): SandboxScenario {
   return { ...(JSON.parse(JSON.stringify(sample)) as SandboxScenario), ...overrides }
@@ -62,29 +73,19 @@ describe('app/sandbox-scenarios', () => {
     expect(saved.updatedAt).not.toBe(sample.updatedAt)
   })
 
-  test('saving over a drill writes the drill the game has, or none if it removed it', async () => {
-    const { drill, units } = JSON.parse(JSON.stringify(drillSample)) as SandboxScenario
-    await store.save(scenario({ drill, units }), AS_NEW)
-    // A game started from the scenario passes its drill on.
-    const passedOn = await store.save(scenario({ drill, units }), OVER)
-    expect(passedOn.drill).toEqual(drill)
-    // One whose drill was removed sends none, and the file's goes too.
-    const removed = await store.save(scenario({ units }), OVER)
-    expect(removed.drill).toBeUndefined()
+  test('saving over a scenario takes the goals, areas, reference and moments of the game', async () => {
+    await store.save(scenario(), AS_NEW)
+    const bare: Partial<SandboxScenario> = scenario()
+    for (const field of ['goals', 'areas', 'reference', 'moments'] as const) {
+      delete bare[field]
+    }
+    const saved = await store.save(bare as SandboxScenario, OVER)
+    expect(saved).not.toHaveProperty('goals')
+    expect(saved).not.toHaveProperty('areas')
+    expect(saved).not.toHaveProperty('reference')
+    expect(saved).not.toHaveProperty('moments')
     const read = await store.read(sample.id)
-    expect(read.ok && read.scenario.drill).toBeUndefined()
-  })
-
-  test('a game that says nothing of a drill keeps the one the file has, if it still fits', async () => {
-    const { drill, units } = JSON.parse(JSON.stringify(drillSample)) as SandboxScenario
-    await store.save(scenario({ drill, units }), AS_NEW)
-    const unknown = { overwrite: true, drillKnown: false }
-    const kept = await store.save(scenario({ units }), unknown)
-    expect(kept.drill).toEqual(drill)
-    // The units it names are no longer there: the scenario is saved without it.
-    const dropped = await store.save(scenario({ units: units.slice(0, 1) }), unknown)
-    expect(dropped.drill).toBeUndefined()
-    expect(dropped.units).toHaveLength(1)
+    expect(read.ok && read.scenario).toEqual(saved)
   })
 
   test('saving over a scenario whose file was deleted meanwhile saves it anew', async () => {
@@ -103,11 +104,11 @@ describe('app/sandbox-scenarios', () => {
     expect(await store.read(OTHER_ID)).toMatchObject({ ok: false, reason: /larger than/ })
   })
 
-  test('a scenario saved as new from a drill keeps the drill the game passed on', async () => {
-    const { drill, units } = JSON.parse(JSON.stringify(drillSample)) as SandboxScenario
-    const saved = await store.save(scenario({ id: OTHER_ID, drill, units }), AS_NEW)
-    expect(saved.drill).toEqual(drill)
-    expect(await store.list(sample.map.hash)).toMatchObject([{ id: OTHER_ID, hasDrill: true }])
+  test('a scenario is listed as having goals and a reference', async () => {
+    await store.save(scenario({ id: OTHER_ID }), AS_NEW)
+    expect(await store.list(sample.map.hash)).toMatchObject([
+      { id: OTHER_ID, hasGoals: true, hasReference: true },
+    ])
   })
 
   test('a corrupt, foreign or newer file is left out of the list and refused when read', async () => {
@@ -159,5 +160,108 @@ describe('app/sandbox-scenarios', () => {
   test('a missing folder lists no scenarios', async () => {
     const missing = new SandboxScenarioStore(path.join(directory, 'missing'))
     expect(await missing.list(sample.map.hash)).toEqual([])
+  })
+
+  describe('attempts', () => {
+    const attemptsFile = () => path.join(directory, 'attempts', `${sample.id}.json`)
+
+    test('an attempt is kept for the version of the scenario it was made at', async () => {
+      const saved = await store.save(scenario(), AS_NEW)
+      await store.addAttempt(sample.id, saved.updatedAt, attempt())
+      const found = await store.attempts(sample.id, saved.updatedAt)
+      expect(found).toEqual([
+        { ...attempt(), at: expect.any(String), scenarioUpdatedAt: saved.updatedAt },
+      ])
+      expect(Number.isNaN(Date.parse(found[0].at))).toBe(false)
+      expect(JSON.parse(await fsPromises.readFile(attemptsFile(), 'utf8'))).toMatchObject({
+        formatVersion: 1,
+        scenarioId: sample.id,
+        attempts: [{ seed: 7, scenarioUpdatedAt: saved.updatedAt }],
+      })
+    })
+
+    test('attempts made at another version of the scenario are not returned', async () => {
+      const first = await store.save(scenario(), AS_NEW)
+      await store.addAttempt(sample.id, first.updatedAt, attempt({ seed: 1 }))
+      await new Promise(resolve => setTimeout(resolve, 5))
+      const second = await store.save(scenario(), OVER)
+      expect(second.updatedAt).not.toBe(first.updatedAt)
+      expect(await store.attempts(sample.id, second.updatedAt)).toEqual([])
+      await store.addAttempt(sample.id, second.updatedAt, attempt({ seed: 2 }))
+      expect((await store.attempts(sample.id, second.updatedAt)).map(a => a.seed)).toEqual([2])
+      expect((await store.attempts(sample.id, first.updatedAt)).map(a => a.seed)).toEqual([1])
+    })
+
+    test('the latest 10 attempts are kept, oldest first', async () => {
+      const saved = await store.save(scenario(), AS_NEW)
+      for (let seed = 0; seed < 13; seed++) {
+        await store.addAttempt(sample.id, saved.updatedAt, attempt({ seed }))
+      }
+      const seeds = (await store.attempts(sample.id, saved.updatedAt)).map(a => a.seed)
+      expect(seeds).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+    })
+
+    test('attempts added together are all kept', async () => {
+      const saved = await store.save(scenario(), AS_NEW)
+      await Promise.all(
+        [1, 2, 3].map(seed => store.addAttempt(sample.id, saved.updatedAt, attempt({ seed }))),
+      )
+      expect((await store.attempts(sample.id, saved.updatedAt)).map(a => a.seed)).toEqual([1, 2, 3])
+    })
+
+    test('an attempt that does not fit the scenario is refused', async () => {
+      const saved = await store.save(scenario(), AS_NEW)
+      await expect(
+        store.addAttempt(
+          sample.id,
+          saved.updatedAt,
+          attempt({ moments: ['done', 'done', 'done', 'done'] }),
+        ),
+      ).rejects.toThrow(/isn't valid/)
+      await expect(
+        store.addAttempt(sample.id, saved.updatedAt, { frames: 'many' }),
+      ).rejects.toThrow(/isn't valid/)
+      await expect(store.addAttempt(sample.id, 'yesterday', attempt())).rejects.toThrow()
+      expect(await store.attempts(sample.id, saved.updatedAt)).toEqual([])
+    })
+
+    test('an attempt at a scenario that is not there is refused', async () => {
+      await expect(store.addAttempt(OTHER_ID, sample.updatedAt, attempt())).rejects.toThrow()
+      await expect(store.addAttempt('../x', sample.updatedAt, attempt())).rejects.toThrow()
+      expect(await store.attempts('../x', sample.updatedAt)).toEqual([])
+      expect(await store.attempts(OTHER_ID, sample.updatedAt)).toEqual([])
+    })
+
+    test('a corrupt attempts file reads as no attempts, and is written over by the next', async () => {
+      const saved = await store.save(scenario(), AS_NEW)
+      await fsPromises.mkdir(path.dirname(attemptsFile()), { recursive: true })
+      await fsPromises.writeFile(attemptsFile(), '{ not json')
+      expect(await store.attempts(sample.id, saved.updatedAt)).toEqual([])
+      await store.addAttempt(sample.id, saved.updatedAt, attempt({ seed: 5 }))
+      expect((await store.attempts(sample.id, saved.updatedAt)).map(a => a.seed)).toEqual([5])
+    })
+
+    test('a stored attempt that is not valid is left out', async () => {
+      const saved = await store.save(scenario(), AS_NEW)
+      await store.addAttempt(sample.id, saved.updatedAt, attempt({ seed: 5 }))
+      const file = JSON.parse(await fsPromises.readFile(attemptsFile(), 'utf8'))
+      file.attempts.unshift({ ...file.attempts[0], outcome: 'won' })
+      await fsPromises.writeFile(attemptsFile(), JSON.stringify(file))
+      expect((await store.attempts(sample.id, saved.updatedAt)).map(a => a.seed)).toEqual([5])
+    })
+
+    test('deleting a scenario deletes its attempts', async () => {
+      const saved = await store.save(scenario(), AS_NEW)
+      await store.addAttempt(sample.id, saved.updatedAt, attempt())
+      await store.delete(sample.id)
+      await expect(fsPromises.stat(attemptsFile())).rejects.toThrow()
+      expect(await store.attempts(sample.id, saved.updatedAt)).toEqual([])
+    })
+
+    test('the attempts folder is left out of the list', async () => {
+      const saved = await store.save(scenario(), AS_NEW)
+      await store.addAttempt(sample.id, saved.updatedAt, attempt())
+      expect((await store.list(sample.map.hash)).map(x => x.id)).toEqual([sample.id])
+    })
   })
 })
