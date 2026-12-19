@@ -9,6 +9,7 @@ import {
   GameRecord,
   GameRecordUpdate,
   GameSubscriptionEvent,
+  LadderRankChange,
   MatchmakingResultsEvent,
   toGameRecordJson,
   ViewerGameStanding,
@@ -33,6 +34,7 @@ import {
 import { League, toClientLeagueUserChangeJson, toLeagueJson } from '../../../common/leagues/leagues'
 import {
   MATCHMAKING_SEASON_FINALIZED_TIME_MS,
+  MatchmakingSeason,
   MatchmakingType,
   toMatchmakingSeasonJson,
   toPublicMatchmakingRatingChangeJson,
@@ -63,7 +65,7 @@ import {
   ResultSubmission,
 } from '../games/results'
 import { JobScheduler } from '../jobs/job-scheduler'
-import { doFullRankingsUpdate, updateRankings } from '../ladder/rankings'
+import { doFullRankingsUpdate, getRankChangesForGame, updateRankings } from '../ladder/rankings'
 import { updateLeaderboards } from '../leagues/leaderboard'
 import {
   getActiveLeaguesForUsersWithLock,
@@ -77,6 +79,7 @@ import {
 import logger from '../logging/logger'
 import { MatchmakingSeasonsService } from '../matchmaking/matchmaking-seasons'
 import {
+  getManyMatchmakingRatings,
   getMatchmakingRatingChangesForGame,
   getMatchmakingRatingsWithLock,
   insertMatchmakingRatingChange,
@@ -814,8 +817,58 @@ export default class GameResultService {
   }
 
   /**
-   * Retrieves what a matchmaking game's results changed about `userId`'s leagues, along with the
-   * game's season. Returns `undefined` unless `userId` played in the game and it has results.
+   * Retrieves the ladder ranks before and after a game of each of `userIds` with a rating change in
+   * `mmrChanges` (all of the game's rating changes), for those the game was the latest of in its
+   * matchmaking type. Users the game isn't the latest for (or whose rank can't be read) are left
+   * out, as are all users when `season` (the game's season) isn't the current one, since the ladder
+   * only holds the current points.
+   */
+  private async retrieveLadderRanks(
+    gameId: string,
+    season: MatchmakingSeason,
+    mmrChanges: ReadonlyArray<MatchmakingRatingChange>,
+    userIds: ReadonlyArray<SbUserId>,
+  ): Promise<Map<SbUserId, LadderRankChange>> {
+    const ranked = mmrChanges.filter(c => userIds.includes(c.userId))
+    if (!ranked.length) {
+      return new Map()
+    }
+
+    try {
+      const currentSeason = await this.matchmakingSeasonsService.getCurrentSeason()
+      if (currentSeason.id !== season.id) {
+        return new Map()
+      }
+
+      const matchmakingType = ranked[0].matchmakingType
+      const ratings = await getManyMatchmakingRatings(
+        ranked.map(c => c.userId),
+        matchmakingType,
+        season.id,
+      )
+      // `lifetimeGames` counts every game, so a rating that has moved past the change has had a
+      // later game applied to it
+      const latest = ranked
+        .filter(c =>
+          ratings.some(r => r.userId === c.userId && r.lifetimeGames === c.lifetimeGames),
+        )
+        .map(c => c.userId)
+      if (!latest.length) {
+        return new Map()
+      }
+
+      return await getRankChangesForGame(this.redis, matchmakingType, season.id, mmrChanges, latest)
+    } catch (err) {
+      // The ranks are only extra detail for the results, so they're left out rather than failing
+      logger.error({ err, gameId }, 'error retrieving ladder ranks for game')
+      return new Map()
+    }
+  }
+
+  /**
+   * Retrieves what a matchmaking game's results changed about `userId`'s leagues and ladder rank,
+   * along with the game's season. Returns `undefined` unless `userId` played in the game and it
+   * has results.
    */
   async retrieveViewerStanding(
     gameRecord: Readonly<GameRecord>,
@@ -830,21 +883,26 @@ export default class GameResultService {
       return undefined
     }
 
-    const [leagueChanges, [season]] = await Promise.all([
+    const [leagueChanges, [season], mmrChanges] = await Promise.all([
       this.retrieveLeagueUserChanges(gameRecord).then(changes =>
         changes.filter(c => c.userId === userId),
       ),
       this.matchmakingSeasonsService.getSeasonForDate(gameRecord.startTime),
+      this.retrieveMatchmakingRatingChanges(gameRecord),
     ])
-    const leagues =
+    const [leagues, ladderRanks] = await Promise.all([
       leagueChanges.length > 0
-        ? await getLeaguesById(Array.from(new Set(leagueChanges.map(c => c.leagueId))))
-        : []
+        ? getLeaguesById(Array.from(new Set(leagueChanges.map(c => c.leagueId))))
+        : [],
+      this.retrieveLadderRanks(gameRecord.id, season, mmrChanges, [userId]),
+    ])
 
+    const ladderRank = ladderRanks.get(userId)
     return {
       leagueChanges: leagueChanges.map(c => toClientLeagueUserChangeJson(c)),
       leagues: leagues.map(l => toLeagueJson(l)),
       season: toMatchmakingSeasonJson(season),
+      ...(ladderRank ? { ladderRank } : {}),
     }
   }
 
@@ -1827,11 +1885,17 @@ export default class GameResultService {
       this.retrievePlayerStats(game),
     ])
 
-    let leagues: League[] = []
-    if (leagueUserChanges.length > 0) {
-      const uniqueLeagues = Array.from(new Set(leagueUserChanges.map(lu => lu.leagueId)))
-      leagues = await getLeaguesById(uniqueLeagues)
-    }
+    const [leagues, ladderRanks] = await Promise.all([
+      leagueUserChanges.length > 0
+        ? getLeaguesById(Array.from(new Set(leagueUserChanges.map(lu => lu.leagueId))))
+        : ([] as League[]),
+      this.retrieveLadderRanks(
+        gameId,
+        season,
+        mmrChanges,
+        mmrChanges.map(c => c.userId),
+      ),
+    ])
 
     const gameJson = toGameRecordJson(game)
     this.typedPublisher.publish(GameResultService.getGameSubPath(gameId), {
@@ -1846,6 +1910,7 @@ export default class GameResultService {
         const leagueChanges = leagueUserChanges.filter(lu => lu.userId === change.userId)
         const leagueIds = leagueChanges.map(lu => lu.leagueId)
         const applicableLeagues = leagues.filter(l => leagueIds.includes(l.id))
+        const ladderRank = ladderRanks.get(change.userId)
 
         this.matchmakingPublisher.publish(
           GameResultService.getMatchmakingResultsPath(change.userId),
@@ -1856,6 +1921,7 @@ export default class GameResultService {
             leagues: applicableLeagues.map(l => toLeagueJson(l)),
             leagueChanges: leagueChanges.map(lu => toClientLeagueUserChangeJson(lu)),
             season: toMatchmakingSeasonJson(season),
+            ...(ladderRank ? { ladderRank } : {}),
           },
         )
       }

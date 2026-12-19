@@ -13,7 +13,13 @@ import { immerKeyedReducer } from '../reducers/keyed-reducer'
 export type SelfRank = Pick<
   LadderPlayer,
   'matchmakingType' | 'rating' | 'points' | 'bonusUsed' | 'lifetimeGames' | 'wins' | 'losses'
->
+> & {
+  /**
+   * The user's ladder rank. Only present for standings loaded from the server: a game's results
+   * don't carry one, and a rank kept across them would be stale.
+   */
+  rank?: number
+}
 
 export interface SelfRankState {
   /** A map of matchmaking type -> rank information. */
@@ -47,6 +53,8 @@ export default immerKeyedReducer(DEFAULT_STATE, {
       return
     }
 
+    // The rank is deliberately omitted: this game moved the user's points, so any earlier rank no
+    // longer describes them.
     state.byType.set(mmrChange.matchmakingType, {
       matchmakingType: mmrChange.matchmakingType,
       rating: mmrChange.rating,

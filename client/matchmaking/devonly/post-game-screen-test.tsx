@@ -124,6 +124,11 @@ interface Scenario {
   serverOutcome?: 'win' | 'loss'
   /** The user's points and lifetime games going into the game. */
   before?: { points: number; lifetimeGames: number }
+  /**
+   * The user's ladder rank before and after the game. The rank before goes into their pre-game
+   * standing, and both come with their standing once the server has a result.
+   */
+  rank?: { before: number; after: number }
   /** The user's points change from the game, when the server has a result. */
   change?: { pointsChange: number; ratingChange: number; bonusUsedChange?: number }
   leagueCount?: number
@@ -153,6 +158,14 @@ function toStats([
     workerLosses: Math.round(unitsLost / 4),
     apm,
   }
+}
+
+/** The index of `division` among the divisions of `type`. */
+function divisionIndex(type: MatchmakingType, division: MatchmakingDivision) {
+  return getAllDivisionsWithBounds(
+    isSoloType(type),
+    getDivisionContext(new Date(), SEASON),
+  ).findIndex(d => d[0] === division)
 }
 
 /** Points that sit `offset` past the lowest points of the `index`th division. */
@@ -297,6 +310,23 @@ const EXTREMES: DevPlayer[] = [
 
 const T1 = MatchmakingType.Match1v1
 const T2 = MatchmakingType.Match2v2
+
+/** Points that sit `offset` past the lowest points of Champion in `type`. */
+function championPoints(type: MatchmakingType, offset: number) {
+  return divisionPoints(type, divisionIndex(type, MatchmakingDivision.Champion), offset)
+}
+
+/** A 1v1 between two Champions. */
+const CHAMPION_1V1: DevPlayer[] = [
+  { ...ONE_VS_ONE[0], division: MatchmakingDivision.Champion, rating: 2410 },
+  { ...ONE_VS_ONE[1], division: MatchmakingDivision.Champion, rating: 2395 },
+]
+
+/** A 1v1 between a Diamond 3 player about to reach Champion and a Champion. */
+const DIAMOND_1V1: DevPlayer[] = [
+  { ...CHAMPION_1V1[0], division: MatchmakingDivision.Diamond3, rating: 2340 },
+  CHAMPION_1V1[1],
+]
 
 const SCENARIOS: Scenario[] = [
   {
@@ -514,6 +544,107 @@ const SCENARIOS: Scenario[] = [
     highlight: 1,
   },
   {
+    key: 'champion-climb',
+    label: 'Champion climbs two places (#14 to #12)',
+    type: T1,
+    players: CHAMPION_1V1,
+    localOutcome: 'win',
+    server: 'results',
+    before: { points: championPoints(T1, 734), lifetimeGames: 60 },
+    change: { pointsChange: 48, ratingChange: 21 },
+    rank: { before: 14, after: 12 },
+  },
+  {
+    key: 'champion-holds',
+    label: 'Champion rank holds (#57)',
+    type: T1,
+    players: CHAMPION_1V1,
+    localOutcome: 'win',
+    server: 'results',
+    before: { points: championPoints(T1, 432), lifetimeGames: 60 },
+    change: { pointsChange: 31, ratingChange: 14 },
+    rank: { before: 57, after: 57 },
+  },
+  {
+    key: 'champion-falls',
+    label: 'Champion falls three places (#12 to #15)',
+    type: T1,
+    players: CHAMPION_1V1,
+    localOutcome: 'loss',
+    server: 'results',
+    before: { points: championPoints(T1, 782), lifetimeGames: 60 },
+    change: { pointsChange: -44, ratingChange: -19 },
+    rank: { before: 12, after: 15 },
+  },
+  {
+    key: 'champion-top-100',
+    label: 'Champion enters the top 100 (#103 to #98)',
+    type: T1,
+    players: CHAMPION_1V1,
+    localOutcome: 'win',
+    server: 'results',
+    before: { points: championPoints(T1, 310), lifetimeGames: 60 },
+    change: { pointsChange: 46, ratingChange: 20 },
+    rank: { before: 103, after: 98 },
+  },
+  {
+    key: 'champion-first',
+    label: 'Champion stays #1',
+    type: T1,
+    players: CHAMPION_1V1,
+    localOutcome: 'win',
+    server: 'results',
+    before: { points: championPoints(T1, 2173), lifetimeGames: 60 },
+    change: { pointsChange: 18, ratingChange: 8 },
+    rank: { before: 1, after: 1 },
+  },
+  {
+    key: 'champion-promotion',
+    label: 'Promotion from Diamond 3 to Champion (arrives at #158)',
+    type: T1,
+    players: DIAMOND_1V1,
+    localOutcome: 'win',
+    server: 'results',
+    before: { points: championPoints(T1, -28), lifetimeGames: 60 },
+    change: { pointsChange: 48, ratingChange: 21 },
+    rank: { before: 170, after: 158 },
+  },
+  {
+    key: 'champion-demotion',
+    label: 'Demotion from Champion (#161) to Diamond 3',
+    type: T1,
+    players: CHAMPION_1V1,
+    localOutcome: 'loss',
+    server: 'results',
+    before: { points: championPoints(T1, 20), lifetimeGames: 60 },
+    change: { pointsChange: -44, ratingChange: -19 },
+    rank: { before: 161, after: 175 },
+  },
+  {
+    key: 'champion-no-rank',
+    label: 'Champion with no known rank',
+    type: T1,
+    players: CHAMPION_1V1,
+    localOutcome: 'win',
+    server: 'results',
+    before: { points: championPoints(T1, 734), lifetimeGames: 60 },
+    change: { pointsChange: 48, ratingChange: 21 },
+  },
+  {
+    key: 'champion-pending',
+    label: 'Champion 2v2 left early, result pending (#14)',
+    type: T2,
+    players: TWO_VS_TWO.map((p, i) =>
+      i === 0
+        ? { ...p, division: MatchmakingDivision.Champion, local: GameClientResult.Defeat }
+        : { ...p, local: GameClientResult.Playing },
+    ),
+    localStats: TWO_VS_TWO_AT_LEAVING,
+    localOutcome: 'loss',
+    before: { points: championPoints(T2, 734), lifetimeGames: 60 },
+    rank: { before: 14, after: 14 },
+  },
+  {
     key: 'search-refused',
     label: 'Search refused',
     type: T1,
@@ -673,7 +804,13 @@ function buildScenario(scenario: Scenario, showColors: boolean) {
     mapImageUrl: FightingSpirit.image1024Url,
     selfId: SELF,
     players,
-    preGameStanding: before ? { ...before, season: SEASON } : undefined,
+    preGameStanding: before
+      ? {
+          ...before,
+          season: SEASON,
+          ...(scenario.rank ? { rank: scenario.rank.before } : {}),
+        }
+      : undefined,
     localResult: scenario.localOutcome
       ? {
           gameId: GAME_ID,
@@ -695,6 +832,7 @@ function buildScenario(scenario: Scenario, showColors: boolean) {
           })),
           leagues,
           season: SEASON,
+          ...(scenario.rank ? { ladderRank: scenario.rank } : {}),
         }
       : undefined,
     exitedNormally: true,

@@ -20,6 +20,10 @@ import {
   getPostGameOutcome,
   getPostGameSides,
   getPostGameStanding,
+  getRankDigit,
+  getRankDigitPosition,
+  getRankLeadingZeros,
+  getRankSpin,
   getStandingChange,
   isPostGameRecordDisputed,
   splitLeagueCells,
@@ -39,6 +43,8 @@ const SEASON: MatchmakingSeasonJson = {
 }
 const AT = new Date(Date.UTC(2026, 0, 1))
 const DIVISIONS = getAllDivisionsWithBounds(true, getDivisionContext(AT, SEASON))
+const CHAMPION = DIVISIONS.findIndex(d => d[0] === MatchmakingDivision.Champion)
+const CHAMPION_LOW = DIVISIONS[CHAMPION][1]
 
 function local(result: GameClientResult): LocalGamePlayerResult {
   return {
@@ -258,7 +264,10 @@ describe('client/matchmaking/post-game-view/getPostGameStanding', () => {
     })
     expect(confirming).toMatchObject({
       kind: 'confirming',
-      before: { division: DIVISIONS[7][0], bar: { from: before.points, to: before.points } },
+      before: {
+        division: DIVISIONS[7][0],
+        step: { kind: 'bar', from: before.points, to: before.points },
+      },
     })
 
     const changed = getPostGameStanding({
@@ -307,6 +316,69 @@ describe('client/matchmaking/post-game-view/getPostGameStanding', () => {
     expect(standingFor('disputed')).toBe('disputed')
     expect(standingFor('noResult')).toBe('none')
     expect(standingFor('draw')).toBe('unchanged')
+  })
+
+  test("a Champion's standing before the result shows their rank and points, never a bar", () => {
+    const points = CHAMPION_LOW + 734
+    const standingFor = (rank?: number) =>
+      getPostGameStanding({
+        postGame: makePostGame({
+          preGameStanding: { points, lifetimeGames: 40, season: SEASON, rank },
+        }),
+        outcome: 'inProgress',
+        hasServerResult: false,
+        mmrChange: undefined,
+        season: SEASON,
+        at: AT,
+      })
+
+    expect(standingFor(14)).toEqual({
+      kind: 'pending',
+      before: {
+        division: MatchmakingDivision.Champion,
+        step: {
+          kind: 'champion',
+          division: MatchmakingDivision.Champion,
+          from: points,
+          to: points,
+          rank: { from: 14, to: 14 },
+        },
+      },
+    })
+    expect(standingFor(undefined)).toEqual({
+      kind: 'pending',
+      before: {
+        division: MatchmakingDivision.Champion,
+        step: {
+          kind: 'champion',
+          division: MatchmakingDivision.Champion,
+          from: points,
+          to: points,
+        },
+      },
+    })
+  })
+
+  test("passes the viewer's ladder rank into the change", () => {
+    const start = CHAMPION_LOW + 734
+    const standing = getPostGameStanding({
+      postGame: makePostGame({
+        viewerStanding: {
+          season: SEASON,
+          leagues: [],
+          leagueChanges: [],
+          ladderRank: { before: 14, after: 12 },
+        },
+      }),
+      outcome: 'victory',
+      hasServerResult: true,
+      mmrChange: makeChange({ points: start + 48, pointsChange: 48 }),
+      season: SEASON,
+      at: AT,
+    })
+    expect(standing.kind === 'changed' && standing.standing.steps).toEqual([
+      expect.objectContaining({ kind: 'champion', rank: { from: 14, to: 12 } }),
+    ])
   })
 
   test('shows placement progress while confirming a placement match', () => {
@@ -398,6 +470,88 @@ describe('client/matchmaking/post-game-view/getStandingChange', () => {
     expect(standing.steps[1]).toMatchObject({ from: points - 96, to: points })
   })
 
+  test('a Champion moves their rank and points total instead of filling a bar', () => {
+    const start = CHAMPION_LOW + 734
+    const standing = getStandingChange(
+      makeChange({ points: start + 48, pointsChange: 48 }),
+      SEASON,
+      [],
+      { before: 14, after: 12 },
+    )
+    expect(standing.label).toBe('division')
+    expect(standing.steps).toEqual([
+      {
+        kind: 'champion',
+        division: MatchmakingDivision.Champion,
+        from: start,
+        to: start + 48,
+        rank: { from: 14, to: 12 },
+      },
+    ])
+  })
+
+  test("a Champion without a known rank shows only the points total's change", () => {
+    const start = CHAMPION_LOW + 734
+    const standing = getStandingChange(
+      makeChange({ points: start - 44, pointsChange: -44, ratingChange: -19 }),
+      SEASON,
+      [],
+    )
+    expect(standing.steps).toEqual([
+      { kind: 'champion', division: MatchmakingDivision.Champion, from: start, to: start - 44 },
+    ])
+  })
+
+  test('a promotion to Champion arrives at the rank the user ended with', () => {
+    const standing = getStandingChange(
+      makeChange({ points: CHAMPION_LOW + 20, pointsChange: 48 }),
+      SEASON,
+      [],
+      { before: 170, after: 158 },
+    )
+    expect(standing.label).toBe('promoted')
+    expect(standing.steps).toEqual([
+      expect.objectContaining({
+        kind: 'bar',
+        division: DIVISIONS[CHAMPION - 1][0],
+        from: CHAMPION_LOW - 28,
+        to: CHAMPION_LOW,
+      }),
+      {
+        kind: 'champion',
+        division: MatchmakingDivision.Champion,
+        from: CHAMPION_LOW,
+        to: CHAMPION_LOW + 20,
+        rank: { from: 158, to: 158 },
+      },
+    ])
+  })
+
+  test('a demotion from Champion leaves from the rank the user started with', () => {
+    const standing = getStandingChange(
+      makeChange({ points: CHAMPION_LOW - 24, pointsChange: -44, ratingChange: -19 }),
+      SEASON,
+      [],
+      { before: 161, after: 175 },
+    )
+    expect(standing.label).toBe('demoted')
+    expect(standing.steps).toEqual([
+      {
+        kind: 'champion',
+        division: MatchmakingDivision.Champion,
+        from: CHAMPION_LOW + 20,
+        to: CHAMPION_LOW,
+        rank: { from: 161, to: 161 },
+      },
+      expect.objectContaining({
+        kind: 'bar',
+        division: DIVISIONS[CHAMPION - 1][0],
+        from: CHAMPION_LOW,
+        to: CHAMPION_LOW - 24,
+      }),
+    ])
+  })
+
   test('splits the points into base and bonus when bonus points were used', () => {
     const standing = getStandingChange(
       makeChange({ pointsChange: 0, bonusUsedChange: 14, ratingChange: -15 }),
@@ -405,6 +559,65 @@ describe('client/matchmaking/post-game-view/getStandingChange', () => {
       [],
     )
     expect(standing.bonusSplit).toEqual({ base: -14, bonus: 14 })
+  })
+})
+
+describe('client/matchmaking/post-game-view/getRankSpin', () => {
+  function landedDigits(from: number, to: number) {
+    const { places, duration } = getRankSpin(from, to)
+    return places.map(p => getRankDigit(getRankDigitPosition(p, duration))).join('')
+  }
+
+  test('turns each changed place a full revolution plus the difference, toward the move', () => {
+    expect(getRankSpin(14, 12)).toEqual({
+      places: [
+        { from: 1, to: 1, end: 0 },
+        { from: 4, to: -8, end: 0.9 },
+      ],
+      duration: 0.9,
+    })
+    expect(getRankSpin(12, 15)).toEqual({
+      places: [
+        { from: 1, to: 1, end: 0 },
+        { from: 2, to: 15, end: 0.9 },
+      ],
+      duration: 0.9,
+    })
+  })
+
+  test('lands the highest changed place first and each lower one after it', () => {
+    const { places, duration } = getRankSpin(103, 98)
+    expect(places.map(p => p.end)).toEqual([0.9, 1.15, 1.4])
+    expect(duration).toBe(1.4)
+  })
+
+  test('keeps the longer number of places, with a leading 0 for the shorter rank', () => {
+    expect(getRankSpin(103, 98).places.map(p => getRankDigit(p.from))).toEqual([1, 0, 3])
+    expect(landedDigits(103, 98)).toBe('098')
+    expect(landedDigits(98, 103)).toBe('103')
+    expect(landedDigits(14, 12)).toBe('12')
+    expect(landedDigits(9, 10)).toBe('10')
+  })
+
+  test('starts at the old rank and eases into each landing', () => {
+    const [, ones] = getRankSpin(14, 12).places
+    expect(getRankDigitPosition(ones, 0)).toBe(4)
+    expect(getRankDigitPosition(ones, 0.45)).toBeLessThan(4 + (-8 - 4) / 2)
+    expect(getRankDigitPosition(ones, 2)).toBe(-8)
+  })
+
+  test('counts the leading places that show 0, never the last one', () => {
+    const climb = getRankSpin(103, 98)
+    expect(getRankLeadingZeros(climb.places, 0)).toBe(0)
+    expect(getRankLeadingZeros(climb.places, climb.duration)).toBe(1)
+    const fall = getRankSpin(98, 103)
+    expect(getRankLeadingZeros(fall.places, 0)).toBe(1)
+    expect(getRankLeadingZeros(fall.places, fall.duration)).toBe(0)
+    expect(getRankLeadingZeros(getRankSpin(0, 0).places, 0)).toBe(0)
+  })
+
+  test('a rank that holds has nothing to spin', () => {
+    expect(getRankSpin(57, 57).duration).toBe(0)
   })
 })
 

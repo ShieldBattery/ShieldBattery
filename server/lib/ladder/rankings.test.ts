@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest'
 import { MatchmakingType, SeasonId } from '../../../common/matchmaking'
 import { makeSbUserId } from '../../../common/users/sb-user-id'
 import { Redis } from '../redis/redis'
-import { getRankings, getRankingsForUser, rankByPoints } from './rankings'
+import { getRankChangesForGame, getRankings, getRankingsForUser, rankByPoints } from './rankings'
 
 const SEASON = 1 as SeasonId
 
@@ -30,6 +30,10 @@ class FakeRedisClient {
 
   async zScore(key: string, member: string) {
     return this.sets.get(key)?.get(member) ?? null
+  }
+
+  async zmScore(key: string, members: string[]) {
+    return members.map(m => this.sets.get(key)?.get(m) ?? null)
   }
 
   async zCount(key: string, min: string, max: string) {
@@ -121,5 +125,85 @@ describe('server/lib/ladder/rankings/getRankingsForUser', () => {
     client.set(MatchmakingType.Match1v1, { 1: 50 })
 
     expect(await getRankingsForUser(redis, makeSbUserId(7), SEASON)).toEqual(new Map())
+  })
+})
+
+describe('server/lib/ladder/rankings/getRankChangesForGame', () => {
+  const VIEWER = makeSbUserId(1)
+  const OPPONENT = makeSbUserId(4)
+  const CHANGES = [
+    { userId: VIEWER, points: 1100, pointsChange: 50 },
+    { userId: OPPONENT, points: 990, pointsChange: -10 },
+  ]
+
+  test("ranks the game's players at their points before it, and everyone at their points now", async () => {
+    const { client, redis } = makeRedis()
+    client.set(MatchmakingType.Match1v1, { 1: 1100, 2: 1200, 3: 1050, 4: 990, 5: 1080 })
+
+    const ranks = await getRankChangesForGame(redis, MatchmakingType.Match1v1, SEASON, CHANGES, [
+      VIEWER,
+      OPPONENT,
+    ])
+
+    // Before: 2 (1200) and 5 (1080) were ahead of the viewer's 1050, while 3 tied with it
+    expect(ranks.get(VIEWER)).toEqual({ before: 3, after: 2 })
+    // Before: the viewer (1050), 2, 3 and 5 were all ahead of the opponent's 1000
+    expect(ranks.get(OPPONENT)).toEqual({ before: 5, after: 5 })
+
+    const full = await getRankings(redis, MatchmakingType.Match1v1, SEASON)
+    expect(full.find(r => r.userId === VIEWER)?.rank).toBe(2)
+    expect(full.find(r => r.userId === OPPONENT)?.rank).toBe(5)
+  })
+
+  test("gives the same ranks while the rankings still hold the players' old points", async () => {
+    const { client, redis } = makeRedis()
+    client.set(MatchmakingType.Match1v1, { 1: 1050, 2: 1200, 3: 1050, 4: 1000, 5: 1080 })
+
+    const ranks = await getRankChangesForGame(redis, MatchmakingType.Match1v1, SEASON, CHANGES, [
+      VIEWER,
+    ])
+
+    expect(ranks).toEqual(new Map([[VIEWER, { before: 3, after: 2 }]]))
+  })
+
+  test("ranks the game's players at their points after it while the rankings lag behind", async () => {
+    const { client, redis } = makeRedis()
+    const changes = [
+      { userId: VIEWER, points: 1100, pointsChange: 50 },
+      { userId: OPPONENT, points: 1070, pointsChange: -50 },
+    ]
+    // The opponent passed the viewer in the rankings only through points this game took away
+    client.set(MatchmakingType.Match1v1, { 1: 1050, 2: 1200, 4: 1120, 5: 1080 })
+
+    const ranks = await getRankChangesForGame(redis, MatchmakingType.Match1v1, SEASON, changes, [
+      VIEWER,
+      OPPONENT,
+    ])
+
+    expect(ranks.get(VIEWER)).toEqual({ before: 4, after: 2 })
+    expect(ranks.get(OPPONENT)).toEqual({ before: 2, after: 4 })
+  })
+
+  test('shares a rank between users with equal points', async () => {
+    const { client, redis } = makeRedis()
+    client.set(MatchmakingType.Match1v1, { 1: 1100, 2: 1100, 3: 1200, 4: 990 })
+
+    const ranks = await getRankChangesForGame(redis, MatchmakingType.Match1v1, SEASON, CHANGES, [
+      VIEWER,
+    ])
+
+    expect(ranks.get(VIEWER)).toEqual({ before: 3, after: 2 })
+  })
+
+  test('leaves out users who have no points in the rankings', async () => {
+    const { client, redis } = makeRedis()
+    client.set(MatchmakingType.Match1v1, { 2: 1200, 4: 990 })
+
+    expect(
+      await getRankChangesForGame(redis, MatchmakingType.Match1v1, SEASON, CHANGES, [VIEWER]),
+    ).toEqual(new Map())
+    expect(
+      await getRankChangesForGame(redis, MatchmakingType.Match2v2, SEASON, CHANGES, [OPPONENT]),
+    ).toEqual(new Map())
   })
 })

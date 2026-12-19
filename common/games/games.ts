@@ -226,6 +226,19 @@ export interface ViewerGameStanding {
   leagueChanges: ClientLeagueUserChangeJson[]
   leagues: LeagueJson[]
   season: MatchmakingSeasonJson
+  /** See `LadderRankChange`. */
+  ladderRank?: LadderRankChange
+}
+
+/**
+ * A player's rank on the ladder of a game's matchmaking type, just before and just after the game.
+ * Users with equal points share a rank. Only known for the player's latest game in the current
+ * season (a rank for an older game would have to be rebuilt from history), and only while the
+ * ladder's rankings can be read.
+ */
+export interface LadderRankChange {
+  before: number
+  after: number
 }
 
 export interface GetGamesQueryParams {
@@ -272,6 +285,8 @@ export interface MatchmakingResultsEvent {
   leagueChanges: ClientLeagueUserChangeJson[]
   leagues: LeagueJson[]
   season: MatchmakingSeasonJson
+  /** See `LadderRankChange`. */
+  ladderRank?: LadderRankChange
 }
 
 export enum GamePointsRefundErrorCode {
