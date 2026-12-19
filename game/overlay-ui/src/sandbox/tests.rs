@@ -820,6 +820,7 @@ fn draft() -> ScenarioDraftView {
         label: label.map(String::from),
         amount,
         available: None,
+        area: None,
     };
     ScenarioDraftView {
         goals: vec![
@@ -928,10 +929,12 @@ fn the_goals_tool_lets_go_of_a_goal_being_set_up_before_it_lets_go_of_itself() {
     let (mut ui, _) = editing_with_draft(Some(draft()));
     ui.set_tool(Tool::Goals, None);
     ui.authoring.goal_form = Some(authoring::GoalForm {
-        kind: authoring::NewKind::Within,
+        kind: authoring::NewKind::TimeRunsOut,
         owner: None,
         unit_type: None,
         amount: 60,
+        area: None,
+        gas: false,
     });
     assert!(ui.escape(), "Esc lets go of the goal being set up");
     assert!(ui.authoring.goal_form.is_none());
@@ -943,9 +946,9 @@ fn the_goals_tool_lets_go_of_a_goal_being_set_up_before_it_lets_go_of_itself() {
 #[test]
 fn the_goals_tool_fits_its_inspector_at_both_sizes() {
     for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
-        for tool in [Tool::Goals, Tool::Select] {
+        for tool in [Tool::Goals, Tool::Select, Tool::Areas, Tool::Reference] {
             let ctx = context();
-            let (mut ui, view) = editing_with_draft(Some(draft()));
+            let (mut ui, view) = editing_with_draft(Some(made()));
             ui.set_tool(tool, None);
             frame(&ctx, &mut ui, &view, size);
             frame(&ctx, &mut ui, &view, size);
@@ -991,4 +994,197 @@ fn every_kind_of_goal_is_worded() {
         scenario_play::goal_rule(GoalKind::LoseMoreThan, Some("Marines"), 0),
         "Marines lost: none"
     );
+}
+
+/// A scenario being made, with its areas, a reference run and moments along it.
+fn made() -> ScenarioDraftView {
+    let mut draft = draft();
+    draft.areas = vec![AreaView {
+        name: "Natural ramp".into(),
+        rect: Rect::from_min_size(pos2(600.0, 300.0), vec2(160.0, 120.0)),
+    }];
+    draft.goals.push(DraftGoalView {
+        kind: GoalKind::EnemyEnters,
+        pass: false,
+        owner: None,
+        label: Some("Natural ramp".into()),
+        amount: 1,
+        available: None,
+        area: Some(0),
+    });
+    draft.reference_frames = Some(1200);
+    draft.can_record = true;
+    draft.moments = vec![
+        DraftMomentView {
+            frame: 240,
+            window: 48,
+            caption: Some("Pull the Mutalisks back over the cliff".into()),
+            marks: vec![
+                MarkView::Move {
+                    from: Some(pos2(500.0, 500.0)),
+                    to: pos2(800.0, 420.0),
+                    radius: 20.0,
+                },
+                MarkView::Key { text: "H".into() },
+            ],
+        },
+        DraftMomentView {
+            frame: 720,
+            window: 48,
+            caption: None,
+            marks: Vec::new(),
+        },
+    ];
+    draft
+}
+
+/// The builder looking over the reference run of [`made`], at `run_frame`.
+fn previewing(run_frame: u32) -> (SandboxUi, SandboxView) {
+    let (mut ui, mut view) = editing_with_draft(Some(made()));
+    ui.set_tool(Tool::Reference, None);
+    view.mode = Mode::Scenario;
+    view.paused = true;
+    view.session = Some(SessionView {
+        mode: ScenarioMode::Watch,
+        from_builder: true,
+        preview: true,
+        has_reference: true,
+        shown: Some(RunShown::Reference),
+        run_frame,
+        run_frames: Some(1200),
+        ..SessionView::default()
+    });
+    (ui, view)
+}
+
+fn area(ctx: &Context, id: &str) -> Option<Rect> {
+    ctx.memory(|memory| memory.area_rect(Id::new(id)))
+}
+
+#[test]
+fn a_tool_is_picked_with_alt_and_its_digit() {
+    let ctx = context();
+    let size = vec2(1920.0, 1080.0);
+    let (mut ui, view) = editing_with_draft(Some(made()));
+    frame(&ctx, &mut ui, &view, size);
+    let alt = egui::Modifiers::ALT;
+    for (key, tool) in [
+        (egui::Key::Num4, Tool::Areas),
+        (egui::Key::Num6, Tool::Reference),
+        (egui::Key::Num5, Tool::Goals),
+        (egui::Key::Num1, Tool::Select),
+    ] {
+        assert!(ui.scenario_key(key, alt), "{key:?}");
+        assert_eq!(ui.tool, tool);
+    }
+    assert!(
+        !ui.scenario_key(egui::Key::Num4, egui::Modifiers::NONE),
+        "a digit alone is the game's"
+    );
+}
+
+#[test]
+fn the_reference_tool_opens_the_run_to_look_over_once() {
+    let ctx = context();
+    let size = vec2(1920.0, 1080.0);
+    let (mut ui, view) = editing_with_draft(Some(made()));
+    ui.set_tool(Tool::Reference, None);
+    let preview = SandboxCommand::Session(SessionCommand::Preview);
+    let out = frame(&ctx, &mut ui, &view, size);
+    assert!(out.commands.contains(&preview), "{:?}", out.commands);
+    let out = frame(&ctx, &mut ui, &view, size);
+    assert!(!out.commands.contains(&preview), "{:?}", out.commands);
+}
+
+#[test]
+fn the_run_looked_over_keeps_the_builder_up_until_the_tool_is_put_away() {
+    let ctx = context();
+    for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
+        let (mut ui, view) = previewing(300);
+        frame(&ctx, &mut ui, &view, size);
+        let out = frame(&ctx, &mut ui, &view, size);
+        assert!(out.commands.is_empty(), "{:?}", out.commands);
+        let bar = area(&ctx, "sb_sandbox_bar").expect("the builder's bar");
+        let strip = area(&ctx, "sb_sandbox_reference_strip").expect("the strip");
+        let inspector = area(&ctx, "sb_sandbox_inspector").expect("the inspector");
+        assert!(
+            strip.top() >= bar.bottom(),
+            "{size:?}: {strip:?} under {bar:?}"
+        );
+        assert!(
+            strip.right() <= inspector.left(),
+            "{size:?}: {strip:?} beside {inspector:?}"
+        );
+        ui.set_tool(Tool::Select, None);
+        let out = frame(&ctx, &mut ui, &view, size);
+        assert!(
+            out.commands
+                .contains(&SandboxCommand::Session(SessionCommand::Leave)),
+            "{:?}",
+            out.commands
+        );
+    }
+}
+
+#[test]
+fn a_moment_is_added_where_the_run_is() {
+    let ctx = context();
+    let size = vec2(1920.0, 1080.0);
+    let (mut ui, view) = previewing(300);
+    frame(&ctx, &mut ui, &view, size);
+    assert!(ui.scenario_key(egui::Key::M, egui::Modifiers::NONE));
+    let out = frame(&ctx, &mut ui, &view, size);
+    assert!(
+        out.commands
+            .contains(&SandboxCommand::EditScenario(ScenarioEdit::AddMoment {
+                frame: 300
+            })),
+        "{:?}",
+        out.commands
+    );
+}
+
+#[test]
+fn recording_again_asks_first_and_esc_keeps_the_run() {
+    let ctx = context();
+    let size = vec2(1920.0, 1080.0);
+    let (mut ui, view) = previewing(300);
+    frame(&ctx, &mut ui, &view, size);
+    assert!(ui.scenario_key(egui::Key::R, egui::Modifiers::ALT));
+    let out = frame(&ctx, &mut ui, &view, size);
+    assert!(
+        !out.commands.contains(&SandboxCommand::Record),
+        "{:?}",
+        out.commands
+    );
+    assert!(ui.escape(), "Esc keeps the run");
+    assert_eq!(ui.tool, Tool::Reference);
+
+    let (mut ui, mut view) = editing_with_draft(Some(ScenarioDraftView {
+        can_record: true,
+        ..made()
+    }));
+    view.scenario_draft.as_mut().unwrap().reference_frames = None;
+    ui.set_tool(Tool::Reference, None);
+    frame(&ctx, &mut ui, &view, size);
+    assert!(ui.scenario_key(egui::Key::R, egui::Modifiers::ALT));
+    let out = frame(&ctx, &mut ui, &view, size);
+    assert!(
+        out.commands.contains(&SandboxCommand::Record),
+        "{:?}",
+        out.commands
+    );
+}
+
+#[test]
+fn esc_lets_go_of_the_moment_picked_before_the_tool() {
+    let ctx = context();
+    let size = vec2(1920.0, 1080.0);
+    let (mut ui, view) = previewing(240);
+    ui.reference.pick_for_test(0);
+    frame(&ctx, &mut ui, &view, size);
+    assert!(ui.escape());
+    assert_eq!(ui.tool, Tool::Reference);
+    assert!(ui.escape(), "Esc puts the tool away");
+    assert_eq!(ui.tool, Tool::Select);
 }

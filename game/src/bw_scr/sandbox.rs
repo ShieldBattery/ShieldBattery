@@ -463,6 +463,20 @@ unsafe fn assert_cheat_flags(bw: &BwScr) {
 
 unsafe fn apply(bw: &BwScr, action: SandboxAction) {
     unsafe {
+        let changes_position = match &action {
+            SandboxAction::SpawnUnits { .. }
+            | SandboxAction::KillSelection
+            | SandboxAction::KillInArea { .. }
+            | SandboxAction::SetSelectionHealth { .. }
+            | SandboxAction::SetResources { .. }
+            | SandboxAction::SetCheatFlag { .. }
+            | SandboxAction::RunCommands { .. } => mode::mode() == Mode::Edit,
+            SandboxAction::KeepPosition => true,
+            _ => false,
+        };
+        if changes_position {
+            authoring::note_position_changed();
+        }
         match action {
             SandboxAction::SetCheatFlag { bit, on } => {
                 let Some(flags) = bw.sandbox.cheat_flags else {
@@ -660,9 +674,8 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 _ => debug!("Sandbox: save the scenario: only the edited position saves"),
             },
             SandboxAction::Session(asked) => match (mode::mode(), asked) {
-                (Mode::Edit | Mode::Play, SessionAsk::Watch | SessionAsk::Try) => {
-                    session::open_from_builder(bw, asked)
-                }
+                (Mode::Edit | Mode::Play, SessionAsk::Watch | SessionAsk::Try)
+                | (Mode::Edit, SessionAsk::Preview) => session::open_from_builder(bw, asked),
                 (Mode::Edit | Mode::Play, _) => {
                     debug!("Sandbox: {asked:?}: no scenario is played")
                 }

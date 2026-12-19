@@ -30,7 +30,7 @@ use parking_lot::Mutex;
 
 use super::authoring::{self, Content};
 use super::camera::{self, Track};
-use super::coach::{self, Coach, Hints, Mark};
+use super::coach::{self, Coach, Hints, Mark, Moment};
 use super::judge::{GoalPanel, Judge, Progress};
 use super::mode::{self, Mode};
 use super::pace::{self, Speed};
@@ -183,6 +183,9 @@ struct Session {
     /// The moment watching stopped at, until the person goes on.
     held_at: Option<usize>,
     seek: Option<Seek>,
+    /// Whether it is the builder looking over the reference run: watched without stopping at its
+    /// moments, which the builder changes meanwhile.
+    preview: bool,
 }
 
 impl Session {
@@ -426,6 +429,7 @@ unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) ->
             hinted: Vec::new(),
             held_at: None,
             seek: None,
+            preview: then == Some(Ask::Preview),
         });
         mode::set(Mode::Opening);
         pace::set_paused(bw, true);
@@ -558,6 +562,10 @@ pub enum Ask {
     Follow(bool),
     /// Leave a session opened from the builder.
     Leave,
+    /// Look over the reference run from the builder: opens a session on the edited position and
+    /// holds it at the run's start, to be played, paused and sought without stopping at its
+    /// moments.
+    Preview,
 }
 
 /// Carries out `asked`, if it can be in the mode the game is in.
@@ -621,6 +629,7 @@ pub(super) unsafe fn ask(bw: &BwScr, asked: Ask) {
             Ask::Follow(on) if matches!(current, Mode::Watch | Mode::Review) => {
                 camera::set_following(on)
             }
+            Ask::Preview if is_from_builder() => preview(bw),
             Ask::Leave => {
                 if is_from_builder() {
                     leave_to_builder(bw);
@@ -823,6 +832,55 @@ unsafe fn watch(bw: &BwScr) {
         pace::set_paused(bw, held.is_some());
         if let Some(index) = held {
             show_moment(bw, index);
+        }
+    }
+}
+
+/// Starts looking over the reference run from the builder, held at its start.
+unsafe fn preview(bw: &BwScr) {
+    unsafe {
+        if SESSION
+            .lock()
+            .as_ref()
+            .is_none_or(|x| x.reference.is_none())
+        {
+            debug!("Sandbox session: preview: there is no reference run");
+            return;
+        }
+        if !begin_run(bw, RunKind::Reference, None) {
+            return;
+        }
+        if let Some(session) = SESSION.lock().as_mut() {
+            session.preview = true;
+            session.held_at = None;
+        }
+        mode::set(Mode::Watch);
+        camera::set_following(true);
+        pace::set_paused(bw, true);
+    }
+}
+
+/// Whether the builder is looking over the reference run.
+pub(super) fn is_preview() -> bool {
+    SESSION.lock().as_ref().is_some_and(|x| x.preview)
+}
+
+/// Takes `moments` as the moments of the run looked over in the builder, changed there.
+pub(super) fn set_moments(moments: Vec<Moment>) {
+    let mut guard = SESSION.lock();
+    let Some(session) = guard.as_mut().filter(|x| x.preview) else {
+        return;
+    };
+    session.content.moments = moments;
+    // What the coaching noted of the moments before no longer lines up with them.
+    let coach = Coach::new(&session.content.moments);
+    for run in [session.reference.as_mut(), session.attempt.as_mut()]
+        .into_iter()
+        .flatten()
+    {
+        run.coach = coach.clone();
+        for keyframe in &mut run.keyframes {
+            keyframe.coach = coach.clone();
         }
     }
 }
@@ -1319,7 +1377,9 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
                     Mode::Watch => {
                         if at_end {
                             pace::set_paused(bw, true);
-                        } else if let Some(index) = moment_on(session, frame) {
+                        } else if !session.preview
+                            && let Some(index) = moment_on(session, frame)
+                        {
                             session.held_at = Some(index);
                             held_now = Some(index);
                             pace::set_paused(bw, true);
@@ -1653,6 +1713,8 @@ pub struct EndedPanel {
 pub struct SessionPanel {
     pub mode: Mode,
     pub from_builder: bool,
+    /// Whether it is the builder looking over the reference run.
+    pub preview: bool,
     pub has_reference: bool,
     /// Whether the reference run starts from the position it was recorded from.
     pub reference_matches: bool,
@@ -1690,6 +1752,47 @@ pub struct SessionPanel {
     /// Whether the view follows the run shown, while it is watched or reviewed and has a camera to
     /// follow.
     pub follow: Option<bool>,
+}
+
+/// What the controls show of `mark`, its ringed units where they stand now.
+pub(super) unsafe fn mark_panel(bw: &BwScr, mark: &Mark) -> MarkPanel {
+    match mark {
+        Mark::Move { from, to } => MarkPanel::Move {
+            from: *from,
+            to: *to,
+        },
+        Mark::Ring { units } => MarkPanel::Ring {
+            units: units
+                .iter()
+                .filter_map(|x| unsafe {
+                    let unit = x.unit(bw)?;
+                    let position = match unit.in_transport() {
+                        true => unit.related()?.position(),
+                        false => unit.position(),
+                    };
+                    Some((
+                        i32::from(position.x),
+                        i32::from(position.y),
+                        authoring::body_reach(unit.id()),
+                    ))
+                })
+                .collect(),
+        },
+        Mark::Path { points } => MarkPanel::Path {
+            points: points.clone(),
+        },
+        Mark::Key { text } => MarkPanel::Key { text: text.clone() },
+    }
+}
+
+/// How many frames of the reference run have been recorded so far, while one is.
+pub(super) unsafe fn recording_frames(bw: &BwScr) -> Option<u32> {
+    let start = RECORDING.lock().as_ref()?.start_frame;
+    Some(
+        unsafe { bw.rollback_frame_count() }
+            .unwrap_or(start)
+            .saturating_sub(start),
+    )
 }
 
 fn ended_panel(ended: &Ended) -> EndedPanel {
@@ -1743,37 +1846,7 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<SessionPanel> {
                 frame: moment.frame,
                 window: moment.window,
                 caption: moment.caption.clone(),
-                marks: moment
-                    .marks
-                    .iter()
-                    .map(|mark| match mark {
-                        Mark::Move { from, to } => MarkPanel::Move {
-                            from: *from,
-                            to: *to,
-                        },
-                        Mark::Ring { units } => MarkPanel::Ring {
-                            units: units
-                                .iter()
-                                .filter_map(|x| {
-                                    let unit = x.unit(bw)?;
-                                    let position = match unit.in_transport() {
-                                        true => unit.related()?.position(),
-                                        false => unit.position(),
-                                    };
-                                    Some((
-                                        i32::from(position.x),
-                                        i32::from(position.y),
-                                        authoring::body_reach(unit.id()),
-                                    ))
-                                })
-                                .collect(),
-                        },
-                        Mark::Path { points } => MarkPanel::Path {
-                            points: points.clone(),
-                        },
-                        Mark::Key { text } => MarkPanel::Key { text: text.clone() },
-                    })
-                    .collect(),
+                marks: moment.marks.iter().map(|x| mark_panel(bw, x)).collect(),
                 up: shown.is_some() && moment.is_up(run_frame),
                 hinted: session.hinted.get(index).copied().unwrap_or(false),
                 result: shown.and_then(|x| x.coach.result(index)),
@@ -1784,6 +1857,7 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<SessionPanel> {
         Some(SessionPanel {
             mode: mode::mode(),
             from_builder: session.builder.is_some(),
+            preview: session.preview,
             has_reference: session.reference.is_some(),
             reference_matches: session.reference_matches,
             shown: session.shown,

@@ -110,6 +110,9 @@ pub enum SessionCommand {
     Follow(bool),
     /// Leave a scenario played from the builder, back to Edit.
     Leave,
+    /// Look over the reference run in the builder, from the edited position: watched without
+    /// stopping at its moments, which the builder edits meanwhile.
+    Preview,
 }
 
 /// How hints are shown while trying.
@@ -223,6 +226,9 @@ pub struct SessionView {
     pub mode: ScenarioMode,
     /// Whether it is played from the builder, which `Esc` goes back to.
     pub from_builder: bool,
+    /// Whether it is the builder looking over the reference run, which the builder's own controls
+    /// stay up for (see [`SessionCommand::Preview`]).
+    pub preview: bool,
     /// Whether the scenario has a reference run to watch.
     pub has_reference: bool,
     /// Whether the reference run starts from the position it was recorded from.

@@ -15,6 +15,8 @@
 //! names: one kept while the position changes is not dropped, but no longer matches it (see
 //! [`super::session`]).
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use bw_dat::{Unit, UnitId};
 use overlay_ui::sandbox::NewGoal;
 use parking_lot::Mutex;
@@ -26,8 +28,8 @@ use super::{MapArea, control, is_dying_or_erased, mode, scenario};
 use crate::bw::Bw;
 use crate::bw_scr::BwScr;
 use crate::sandbox_scenario::{
-    FailGoal, MomentMark, PassGoal, Point, Scenario, ScenarioArea, ScenarioGoals, ScenarioMoment,
-    ScenarioRun, Vision,
+    FailGoal, GatheredResource, MomentMark, PassGoal, Point, Scenario, ScenarioArea, ScenarioGoals,
+    ScenarioMoment, ScenarioRun, Vision,
 };
 
 /// The most pass goals, and the most fail goals, a scenario can have.
@@ -41,6 +43,20 @@ const MAX_LABEL: usize = 24;
 const MAX_COUNT: u32 = 3400;
 /// The longest a time goal set in seconds can be: an hour.
 const MAX_SECONDS: u32 = 3600;
+/// The longest an area's name can be, in UTF-16 code units.
+const MAX_AREA_NAME: usize = 32;
+/// The longest a moment's caption can be, in UTF-16 code units, and its hint's longest window, in
+/// frames.
+const MAX_CAPTION: usize = 120;
+const MAX_WINDOW: u32 = 24 * 60;
+/// The most marks a moment can have, units a ring can name, points a path can go through and
+/// UTF-16 code units a key prompt can hold.
+const MAX_MARKS: usize = 8;
+const MAX_RING_UNITS: usize = 64;
+const MAX_PATH_POINTS: usize = 32;
+const MAX_KEY_TEXT: usize = 24;
+/// The most gathered a goal can ask for.
+const MAX_GATHER: u32 = 1_000_000;
 
 /// How many frames of game time `seconds` are, at the Fastest speed every sandbox game plays at:
 /// 42 ms a frame.
@@ -642,17 +658,53 @@ pub enum Change {
     },
     RemoveGoal(usize),
     /// Adds a pass goal as it is given, in this game's terms (see the module's docs). Given by the
-    /// debug controls only, as are the other additions in this game's terms.
+    /// debug controls only.
     #[cfg(debug_assertions)]
     AddPassGoal(PassGoal),
     /// Adds a fail goal as it is given, in this game's terms.
     #[cfg(debug_assertions)]
     AddFailGoal(FailGoal),
-    #[cfg(debug_assertions)]
+    /// Adds an area, its corners in either order, its name cut to the longest one a scenario holds.
     AddArea(ScenarioArea),
+    RenameArea {
+        area: usize,
+        name: String,
+    },
+    /// Removes the area at this index, and every goal that refers to it.
+    RemoveArea(usize),
     /// Adds a moment as it is given, in this game's terms, in the order of the moments' frames.
-    #[cfg(debug_assertions)]
     AddMoment(ScenarioMoment),
+    /// Sets a moment's caption: none for empty text.
+    SetMomentCaption {
+        moment: usize,
+        caption: String,
+    },
+    /// Sets how many frames a moment's hint stays up.
+    SetMomentWindow {
+        moment: usize,
+        frames: u32,
+    },
+    /// Adds a mark to a moment, in this game's terms.
+    AddMark {
+        moment: usize,
+        mark: MomentMark,
+    },
+    RemoveMark {
+        moment: usize,
+        mark: usize,
+    },
+    /// Rings the unit standing at this map pixel in a moment, or takes its ring off if it has one:
+    /// the moment's ring mark is added for the first and dropped with the last.
+    ToggleRingAt {
+        moment: usize,
+        at: (i32, i32),
+    },
+    /// Rings the unit with this unique id in a moment, or takes its ring off, as
+    /// [`Change::ToggleRingAt`] does for the unit it finds.
+    ToggleRing {
+        moment: usize,
+        unit: u32,
+    },
     RemoveMoment(usize),
     SetVision(Vision),
     SetVaryLuck(bool),
@@ -660,10 +712,29 @@ pub enum Change {
 
 static AUTHORED: Mutex<Option<Authored>> = Mutex::new(None);
 
+/// Whether the edited position, or the goals, changed since the reference run was recorded or read:
+/// the run may then no longer play back, or no longer meet the goals.
+static POSITION_CHANGED: AtomicBool = AtomicBool::new(false);
+static GOALS_CHANGED: AtomicBool = AtomicBool::new(false);
+
 /// Forgets what the builder made in the game before.
 pub(super) fn reset_for_game_init() {
     *AUTHORED.lock() = None;
     LOST_WHILE_RUNNING.lock().clear();
+    POSITION_CHANGED.store(false, Ordering::Relaxed);
+    GOALS_CHANGED.store(false, Ordering::Relaxed);
+}
+
+/// Notes that the edited position changed, which a reference run recorded before may no longer play
+/// back on.
+pub(super) fn note_position_changed() {
+    if AUTHORED
+        .lock()
+        .as_ref()
+        .is_some_and(|x| x.reference.is_some())
+    {
+        POSITION_CHANGED.store(true, Ordering::Relaxed);
+    }
 }
 
 /// Starts what the builder makes from the scenario the game was started from, or with nothing and
@@ -715,6 +786,8 @@ pub(super) unsafe fn read_again(bw: &BwScr) {
     };
     *AUTHORED.lock() = Some(authored);
     LOST_WHILE_RUNNING.lock().clear();
+    POSITION_CHANGED.store(false, Ordering::Relaxed);
+    GOALS_CHANGED.store(false, Ordering::Relaxed);
 }
 
 /// What the builder has made, `None` before it has started.
@@ -727,6 +800,18 @@ pub(super) fn set_reference(run: ScenarioRun) {
     if let Some(authored) = AUTHORED.lock().as_mut() {
         authored.reference = Some(run);
     }
+    POSITION_CHANGED.store(false, Ordering::Relaxed);
+    GOALS_CHANGED.store(false, Ordering::Relaxed);
+}
+
+/// The moments as they are played, for a session open on what is being made to follow changes to
+/// them.
+pub(super) fn moments() -> Vec<Moment> {
+    AUTHORED
+        .lock()
+        .as_ref()
+        .map(|x| x.content().moments)
+        .unwrap_or_default()
 }
 
 /// What the builder has made as Save writes it, on a map `map` pixels wide and high, or `None`
@@ -744,19 +829,71 @@ pub(super) fn for_save(
     )
 }
 
-/// Carries out `change`. Only an edited game changes what is made.
+/// Carries out `change`. Only an edited game changes what is made, and the reference run being
+/// looked over in the builder its moments.
 pub(super) unsafe fn apply(bw: &BwScr, change: Change) {
-    if mode::mode() != mode::Mode::Edit {
+    let moment_change = matches!(
+        change,
+        Change::AddMoment(_)
+            | Change::SetMomentCaption { .. }
+            | Change::SetMomentWindow { .. }
+            | Change::AddMark { .. }
+            | Change::RemoveMark { .. }
+            | Change::ToggleRingAt { .. }
+            | Change::ToggleRing { .. }
+            | Change::RemoveMoment(_)
+    );
+    let previewing = super::session::is_preview();
+    if mode::mode() != mode::Mode::Edit && !(moment_change && previewing) {
         debug!("Sandbox authoring: {change:?}: the game isn't edited");
         return;
     }
-    let mut authored = AUTHORED.lock();
-    let Some(authored) = authored.as_mut() else {
-        return;
+    let change = match change {
+        Change::ToggleRingAt { moment, at } => match unsafe { unit_at(bw, at) } {
+            Some(unit) => Change::ToggleRing { moment, unit },
+            None => {
+                debug!("Sandbox authoring: no unit to ring at {at:?}");
+                return;
+            }
+        },
+        change => change,
     };
-    let person = unsafe { control::person(bw) };
-    debug!("Sandbox authoring: {change:?}");
-    edit(authored, change, person);
+    {
+        let mut authored = AUTHORED.lock();
+        let Some(authored) = authored.as_mut() else {
+            return;
+        };
+        let person = unsafe { control::person(bw) };
+        debug!("Sandbox authoring: {change:?}");
+        let goals = authored.goals.clone();
+        edit(authored, change, person);
+        if authored.reference.is_some() && authored.goals != goals {
+            GOALS_CHANGED.store(true, Ordering::Relaxed);
+        }
+    }
+    if moment_change && previewing {
+        super::session::set_moments(moments());
+    }
+}
+
+/// The unique id of the unit standing at map pixel `at` that is nearest it, its body reaching it,
+/// or of none.
+unsafe fn unit_at(bw: &BwScr, (x, y): (i32, i32)) -> Option<u32> {
+    unsafe {
+        super::units_with_loaded(bw)
+            .into_iter()
+            .filter(|&unit| !is_dying_or_erased(unit) && !unit.in_transport())
+            .filter_map(|unit| {
+                let position = unit.position();
+                let dx = i32::from(position.x) - x;
+                let dy = i32::from(position.y) - y;
+                let distance = dx * dx + dy * dy;
+                let reach = body_reach(unit.id()) + 8;
+                (distance <= reach * reach).then_some((distance, unit))
+            })
+            .min_by_key(|x| x.0)
+            .and_then(|(_, unit)| Some(UnitTag::of(bw, unit)?.0))
+    }
 }
 
 /// Carries out `change` on `authored`, `person` being the local player.
@@ -798,33 +935,98 @@ fn edit(authored: &mut Authored, change: Change, person: Option<u8>) {
                     });
                 }
             }
-            NewGoal::Within { seconds } => {
-                // A time limit fails an attempt that has something left to do when it runs out,
-                // and passes one that has only to last until it.
-                let frames = frames_of_seconds(seconds.clamp(1, MAX_SECONDS));
-                let has_time = goals
+            NewGoal::Have {
+                unit_type,
+                count,
+                label: name,
+            } => {
+                if goals.pass.len() < MAX_GOALS {
+                    goals.pass.push(PassGoal::Have {
+                        unit_type: Some(unit_type),
+                        tech: None,
+                        upgrade: None,
+                        count: count.clamp(1, MAX_COUNT),
+                        by_frame: None,
+                        label: label(name),
+                    });
+                }
+            }
+            NewGoal::Reach {
+                area,
+                unit_type,
+                count,
+                label: name,
+            } => {
+                if goals.pass.len() < MAX_GOALS && area < authored.areas.len() {
+                    goals.pass.push(PassGoal::Reach {
+                        area: area as u32,
+                        unit_type,
+                        count: count.clamp(1, MAX_COUNT),
+                        label: label(name),
+                    });
+                }
+            }
+            NewGoal::Spot {
+                owner,
+                unit_type,
+                label: name,
+            } => {
+                if goals.pass.len() < MAX_GOALS && Some(owner) != person {
+                    goals.pass.push(PassGoal::Spot {
+                        unit_type,
+                        owner,
+                        label: label(name),
+                    });
+                }
+            }
+            NewGoal::Gather {
+                gas,
+                amount,
+                label: name,
+            } => {
+                if goals.pass.len() < MAX_GOALS {
+                    goals.pass.push(PassGoal::Gather {
+                        resource: match gas {
+                            true => GatheredResource::Gas,
+                            false => GatheredResource::Minerals,
+                        },
+                        amount: amount.clamp(1, MAX_GATHER),
+                        by_frame: None,
+                        label: label(name),
+                    });
+                }
+            }
+            NewGoal::Survive { seconds } => {
+                let has = goals
                     .pass
                     .iter()
-                    .any(|x| matches!(x, PassGoal::Survive { .. }))
-                    || goals
-                        .fail
-                        .iter()
-                        .any(|x| matches!(x, FailGoal::TimeRunsOut { .. }));
-                if has_time {
-                    return;
-                }
-                match goals.pass.is_empty() {
-                    true if goals.pass.len() < MAX_GOALS => goals.pass.push(PassGoal::Survive {
-                        until_frame: frames,
+                    .any(|x| matches!(x, PassGoal::Survive { .. }));
+                if goals.pass.len() < MAX_GOALS && !has {
+                    goals.pass.push(PassGoal::Survive {
+                        until_frame: frames_of_seconds(seconds.clamp(1, MAX_SECONDS)),
                         label: None,
-                    }),
-                    false if goals.fail.len() < MAX_GOALS => {
-                        goals.fail.push(FailGoal::TimeRunsOut {
-                            frame: frames,
-                            label: None,
-                        })
-                    }
-                    _ => (),
+                    });
+                }
+            }
+            NewGoal::EnemyEnters { area, label: name } => {
+                if goals.fail.len() < MAX_GOALS && area < authored.areas.len() {
+                    goals.fail.push(FailGoal::EnemyEnters {
+                        area: area as u32,
+                        by_frame: None,
+                        label: label(name),
+                    });
+                }
+            }
+            NewGoal::TimeRunsOut { seconds } => {
+                let has = goals
+                    .fail
+                    .iter()
+                    .any(|x| matches!(x, FailGoal::TimeRunsOut { .. }));
+                if goals.fail.len() < MAX_GOALS && !has {
+                    goals.fail.push(FailGoal::TimeRunsOut {
+                        frame: frames_of_seconds(seconds.clamp(1, MAX_SECONDS)),
+                        label: None,
+                    });
                 }
             }
         },
@@ -878,19 +1080,117 @@ fn edit(authored: &mut Authored, change: Change, person: Option<u8>) {
                 goals.fail.push(goal);
             }
         }
-        #[cfg(debug_assertions)]
         Change::AddArea(area) => {
             if authored.areas.len() < MAX_AREAS {
-                authored.areas.push(area);
+                let name =
+                    area_name(&area.name).unwrap_or_else(|| default_area_name(&authored.areas));
+                authored.areas.push(ScenarioArea {
+                    name,
+                    left: area.left.min(area.right),
+                    top: area.top.min(area.bottom),
+                    right: area.left.max(area.right),
+                    bottom: area.top.max(area.bottom),
+                });
             }
         }
-        #[cfg(debug_assertions)]
+        Change::RenameArea { area, name } => {
+            if let Some(name) = area_name(&name)
+                && let Some(area) = authored.areas.get_mut(area)
+            {
+                area.name = name;
+            }
+        }
+        Change::RemoveArea(index) => {
+            if index < authored.areas.len() {
+                authored.areas.remove(index);
+                let index = index as u32;
+                // The goals that refer to it go with it; those that refer to the areas after it
+                // follow them down the list.
+                let refers = |area: &u32| *area == index;
+                goals
+                    .pass
+                    .retain(|x| !matches!(x, PassGoal::Reach { area, .. } if refers(area)));
+                goals
+                    .fail
+                    .retain(|x| !matches!(x, FailGoal::EnemyEnters { area, .. } if refers(area)));
+                for goal in &mut goals.pass {
+                    if let PassGoal::Reach { area, .. } = goal
+                        && *area > index
+                    {
+                        *area -= 1;
+                    }
+                }
+                for goal in &mut goals.fail {
+                    if let FailGoal::EnemyEnters { area, .. } = goal
+                        && *area > index
+                    {
+                        *area -= 1;
+                    }
+                }
+            }
+        }
         Change::AddMoment(moment) => {
             if authored.moments.len() < MAX_MOMENTS {
                 let at = authored
                     .moments
                     .partition_point(|x| x.frame <= moment.frame);
                 authored.moments.insert(at, moment);
+            }
+        }
+        Change::SetMomentCaption { moment, caption } => {
+            if let Some(moment) = authored.moments.get_mut(moment) {
+                let caption = truncate_utf16(one_line(&caption).trim(), MAX_CAPTION);
+                moment.caption = (!caption.is_empty()).then_some(caption);
+            }
+        }
+        Change::SetMomentWindow { moment, frames } => {
+            if let Some(moment) = authored.moments.get_mut(moment) {
+                moment.window = frames.clamp(1, MAX_WINDOW);
+            }
+        }
+        Change::AddMark { moment, mark } => {
+            if let Some(moment) = authored.moments.get_mut(moment)
+                && moment.marks.len() < MAX_MARKS
+                && let Some(mark) = mark_as_held(mark)
+            {
+                moment.marks.push(mark);
+            }
+        }
+        Change::RemoveMark { moment, mark } => {
+            if let Some(moment) = authored.moments.get_mut(moment)
+                && mark < moment.marks.len()
+            {
+                moment.marks.remove(mark);
+            }
+        }
+        // Found the unit of in `apply`, which needs the game.
+        Change::ToggleRingAt { .. } => (),
+        Change::ToggleRing { moment, unit: tag } => {
+            if let Some(moment) = authored.moments.get_mut(moment) {
+                let ring = moment
+                    .marks
+                    .iter()
+                    .position(|x| matches!(x, MomentMark::Ring { .. }));
+                match ring {
+                    Some(index) => {
+                        if let MomentMark::Ring { units } = &mut moment.marks[index] {
+                            match units.iter().position(|&x| x == tag) {
+                                Some(at) => {
+                                    units.remove(at);
+                                }
+                                None if units.len() < MAX_RING_UNITS => units.push(tag),
+                                None => (),
+                            }
+                            if units.is_empty() {
+                                moment.marks.remove(index);
+                            }
+                        }
+                    }
+                    None if moment.marks.len() < MAX_MARKS => {
+                        moment.marks.push(MomentMark::Ring { units: vec![tag] })
+                    }
+                    None => (),
+                }
             }
         }
         Change::RemoveMoment(index) => {
@@ -900,6 +1200,40 @@ fn edit(authored: &mut Authored, change: Change, person: Option<u8>) {
         }
         Change::SetVision(vision) => authored.vision = vision,
         Change::SetVaryLuck(on) => authored.vary_luck = on,
+    }
+}
+
+/// An area's name as a scenario holds it, or `None` for one left empty.
+fn area_name(name: &str) -> Option<String> {
+    let name = truncate_utf16(one_line(name).trim(), MAX_AREA_NAME);
+    (!name.is_empty()).then_some(name)
+}
+
+/// The name a new area is given: the first of "Area 1", "Area 2"... no area has.
+fn default_area_name(areas: &[ScenarioArea]) -> String {
+    (1..)
+        .map(|n| format!("Area {n}"))
+        .find(|name| areas.iter().all(|x| &x.name != name))
+        .unwrap_or_default()
+}
+
+/// `mark` kept to what a scenario holds, or `None` if nothing of it would be left: a path of
+/// fewer than two points, a key prompt with no text.
+fn mark_as_held(mark: MomentMark) -> Option<MomentMark> {
+    match mark {
+        MomentMark::Path { mut points } => {
+            points.truncate(MAX_PATH_POINTS);
+            (points.len() >= 2).then_some(MomentMark::Path { points })
+        }
+        MomentMark::Key { text } => {
+            let text = truncate_utf16(one_line(&text).trim(), MAX_KEY_TEXT);
+            (!text.is_empty()).then_some(MomentMark::Key { text })
+        }
+        MomentMark::Ring { mut units } => {
+            units.truncate(MAX_RING_UNITS);
+            (!units.is_empty()).then_some(MomentMark::Ring { units })
+        }
+        mark => Some(mark),
     }
 }
 
@@ -971,6 +1305,8 @@ pub struct GoalDraft {
     pub amount: u32,
     /// For a Kill goal, how many units it counts are on the map now.
     pub available: Option<u32>,
+    /// The area it refers to, by index.
+    pub area: Option<usize>,
 }
 
 /// What the builder's inspectors show of what is being made.
@@ -982,9 +1318,25 @@ pub struct DraftPanel {
     pub seed: u32,
     pub vary_luck: bool,
     pub areas: Vec<ScenarioArea>,
-    pub moments: usize,
+    pub moments: Vec<MomentDraft>,
     /// How many frames the reference run lasts, if there is one.
     pub reference_frames: Option<u32>,
+    /// Whether the edited position, and the goals, changed since the reference run was recorded.
+    pub position_changed: bool,
+    pub goals_changed: bool,
+    /// Whether a reference run can be recorded in this game (see [`scenario::can_rebuild`]).
+    pub can_record: bool,
+    /// How many frames have been recorded so far, while a reference run is.
+    pub recording: Option<u32>,
+}
+
+/// One moment being made, as the Reference tool shows it.
+#[derive(Clone, Debug)]
+pub struct MomentDraft {
+    pub frame: u32,
+    pub window: u32,
+    pub caption: Option<String>,
+    pub marks: Vec<super::session::MarkPanel>,
 }
 
 /// How far the body of a unit of `id` reaches from where it stands, in map pixels.
@@ -1052,6 +1404,10 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<DraftPanel> {
                 label: pass_label(goal).clone(),
                 amount,
                 available,
+                area: match goal {
+                    PassGoal::Reach { area, .. } => Some(*area as usize),
+                    _ => None,
+                },
             }
         });
         let fail = authored.goals.fail.iter().map(|goal| {
@@ -1071,18 +1427,41 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<DraftPanel> {
                 label: label.clone(),
                 amount,
                 available: None,
+                area: match goal {
+                    FailGoal::EnemyEnters { area, .. } => Some(*area as usize),
+                    _ => None,
+                },
             }
         });
         let goals: Vec<GoalDraft> = pass.chain(fail).collect();
         debug_assert_eq!(goals.len(), authored.goal_count());
+        let moments = authored
+            .content()
+            .moments
+            .iter()
+            .map(|moment| MomentDraft {
+                frame: moment.frame,
+                window: moment.window,
+                caption: moment.caption.clone(),
+                marks: moment
+                    .marks
+                    .iter()
+                    .map(|x| super::session::mark_panel(bw, x))
+                    .collect(),
+            })
+            .collect();
         Some(DraftPanel {
             goals,
             vision: authored.vision,
             seed: authored.seed,
             vary_luck: authored.vary_luck,
             areas: authored.areas.clone(),
-            moments: authored.moments.len(),
+            moments,
             reference_frames: authored.reference.as_ref().map(|x| x.frames),
+            position_changed: POSITION_CHANGED.load(Ordering::Relaxed),
+            goals_changed: GOALS_CHANGED.load(Ordering::Relaxed),
+            can_record: scenario::can_rebuild(),
+            recording: super::session::recording_frames(bw),
         })
     }
 }
@@ -1218,42 +1597,33 @@ mod test {
     }
 
     #[test]
-    fn a_time_limit_passes_alone_and_fails_beside_a_goal_to_meet() {
-        let mut alone = Authored::new(1);
-        edit(
-            &mut alone,
-            Change::AddGoal(NewGoal::Within { seconds: 14 }),
-            Some(0),
-        );
+    fn time_goals_are_added_to_their_own_list_once() {
+        let mut authored = Authored::new(1);
+        for _ in 0..2 {
+            edit(
+                &mut authored,
+                Change::AddGoal(NewGoal::Survive { seconds: 14 }),
+                Some(0),
+            );
+            edit(
+                &mut authored,
+                Change::AddGoal(NewGoal::TimeRunsOut { seconds: 60 }),
+                Some(0),
+            );
+        }
         assert_eq!(
-            alone.goals.pass,
+            authored.goals.pass,
             [PassGoal::Survive {
                 until_frame: 333,
                 label: None
             }]
         );
-        let mut beside = Authored::new(1);
-        edit(
-            &mut beside,
-            Change::AddGoal(NewGoal::Kill {
-                owner: 1,
-                unit_type: Some(0),
-                count: 2,
-                label: Some(" Marines\n".into()),
-            }),
-            Some(0),
-        );
-        edit(
-            &mut beside,
-            Change::AddGoal(NewGoal::Within { seconds: 60 }),
-            Some(0),
-        );
         assert!(matches!(
-            beside.goals.fail[..],
+            authored.goals.fail[..],
             [FailGoal::TimeRunsOut { frame: 1429, .. }]
         ));
         edit(
-            &mut beside,
+            &mut authored,
             Change::SetGoalAmount {
                 goal: 1,
                 amount: 30,
@@ -1261,12 +1631,180 @@ mod test {
             Some(0),
         );
         assert!(matches!(
-            beside.goals.fail[..],
+            authored.goals.fail[..],
             [FailGoal::TimeRunsOut { frame: 714, .. }]
         ));
-        edit(&mut beside, Change::RemoveGoal(0), Some(0));
-        assert!(beside.goals.pass.is_empty());
-        assert_eq!(beside.goals.fail.len(), 1);
+        edit(&mut authored, Change::RemoveGoal(0), Some(0));
+        assert!(authored.goals.pass.is_empty());
+        assert_eq!(authored.goals.fail.len(), 1);
+    }
+
+    #[test]
+    fn every_kind_of_goal_can_be_added() {
+        let mut authored = Authored::new(1);
+        let area = ScenarioArea {
+            name: "Ramp".into(),
+            left: 0,
+            top: 0,
+            right: 64,
+            bottom: 64,
+        };
+        edit(&mut authored, Change::AddArea(area), Some(0));
+        for goal in [
+            NewGoal::Have {
+                unit_type: 7,
+                count: 4,
+                label: Some("SCV".into()),
+            },
+            NewGoal::Reach {
+                area: 0,
+                unit_type: None,
+                count: 2,
+                label: None,
+            },
+            NewGoal::Spot {
+                owner: 1,
+                unit_type: 0,
+                label: None,
+            },
+            NewGoal::Gather {
+                gas: true,
+                amount: 200,
+                label: Some("Gas".into()),
+            },
+            NewGoal::EnemyEnters {
+                area: 0,
+                label: Some("Ramp".into()),
+            },
+            // An area there is none of is no goal.
+            NewGoal::Reach {
+                area: 3,
+                unit_type: None,
+                count: 1,
+                label: None,
+            },
+        ] {
+            edit(&mut authored, Change::AddGoal(goal), Some(0));
+        }
+        assert!(matches!(
+            authored.goals.pass[..],
+            [
+                PassGoal::Have {
+                    unit_type: Some(7),
+                    count: 4,
+                    ..
+                },
+                PassGoal::Reach { area: 0, .. },
+                PassGoal::Spot { owner: 1, .. },
+                PassGoal::Gather {
+                    resource: GatheredResource::Gas,
+                    amount: 200,
+                    ..
+                },
+            ]
+        ));
+        assert!(matches!(
+            authored.goals.fail[..],
+            [FailGoal::EnemyEnters { area: 0, .. }]
+        ));
+    }
+
+    #[test]
+    fn removing_an_area_takes_the_goals_that_use_it_and_renumbers_the_rest() {
+        let mut authored = Authored::new(1);
+        for name in ["", "Ramp", ""] {
+            let area = ScenarioArea {
+                name: name.into(),
+                left: 100,
+                top: 100,
+                right: 0,
+                bottom: 0,
+            };
+            edit(&mut authored, Change::AddArea(area), Some(0));
+        }
+        let names: Vec<_> = authored.areas.iter().map(|x| x.name.as_str()).collect();
+        assert_eq!(names, ["Area 1", "Ramp", "Area 2"]);
+        assert_eq!((authored.areas[0].left, authored.areas[0].right), (0, 100));
+        for area in [0, 2] {
+            edit(
+                &mut authored,
+                Change::AddGoal(NewGoal::EnemyEnters { area, label: None }),
+                Some(0),
+            );
+        }
+        edit(&mut authored, Change::RemoveArea(0), Some(0));
+        assert_eq!(authored.areas.len(), 2);
+        assert!(matches!(
+            authored.goals.fail[..],
+            [FailGoal::EnemyEnters { area: 1, .. }]
+        ));
+    }
+
+    #[test]
+    fn a_moment_keeps_to_what_a_scenario_holds() {
+        let mut authored = Authored::new(1);
+        for frame in [90, 30] {
+            let moment = ScenarioMoment {
+                frame,
+                window: 48,
+                caption: None,
+                marks: Vec::new(),
+            };
+            edit(&mut authored, Change::AddMoment(moment), Some(0));
+        }
+        assert_eq!(authored.moments[0].frame, 30);
+        let caption = format!("{}\n", "x".repeat(200));
+        edit(
+            &mut authored,
+            Change::SetMomentCaption { moment: 0, caption },
+            Some(0),
+        );
+        assert_eq!(authored.moments[0].caption.as_ref().unwrap().len(), 120);
+        edit(
+            &mut authored,
+            Change::SetMomentWindow {
+                moment: 0,
+                frames: 0,
+            },
+            Some(0),
+        );
+        assert_eq!(authored.moments[0].window, 1);
+        for mark in [
+            MomentMark::Path {
+                points: vec![Point { x: 1, y: 1 }],
+            },
+            MomentMark::Key { text: "  ".into() },
+            MomentMark::Key { text: "A".into() },
+        ] {
+            edit(&mut authored, Change::AddMark { moment: 0, mark }, Some(0));
+        }
+        assert_eq!(
+            authored.moments[0].marks,
+            [MomentMark::Key { text: "A".into() }]
+        );
+        for _ in 0..2 {
+            edit(
+                &mut authored,
+                Change::ToggleRing {
+                    moment: 0,
+                    unit: 1001,
+                },
+                Some(0),
+            );
+        }
+        assert_eq!(authored.moments[0].marks.len(), 1);
+        edit(
+            &mut authored,
+            Change::ToggleRing {
+                moment: 0,
+                unit: 1001,
+            },
+            Some(0),
+        );
+        assert_eq!(
+            authored.moments[0].marks[1],
+            MomentMark::Ring { units: vec![1001] }
+        );
     }
 
     #[test]

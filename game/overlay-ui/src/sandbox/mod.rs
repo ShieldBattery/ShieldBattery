@@ -18,12 +18,14 @@
 //! controls' own: the tool, what the unit palette has picked, whether the save menu is open, the
 //! notice of the last save, and whether the whole thing is hidden.
 
+mod areas;
 mod authoring;
 mod icons;
 mod inspector;
 pub mod loading;
 mod map;
 mod placement;
+mod reference;
 mod scenario_play;
 mod session;
 
@@ -40,7 +42,10 @@ use crate::kit::{motion, theme};
 use crate::observer::ProductionIcon;
 use crate::playback_controls::{ARROW_SIZE, SpeedArrow, paint_speed_arrow, play_pause_button};
 use crate::{tr, tr_plural};
-pub use authoring::{DraftGoalView, NewGoal, RosterEntry, ScenarioDraftView, ScenarioEdit};
+pub use authoring::{
+    DraftGoalView, DraftMomentView, NewGoal, NewMark, ReferenceStale, RosterEntry,
+    ScenarioDraftView, ScenarioEdit,
+};
 use icons::{Icon, paint_icon};
 pub use placement::spawn_positions;
 pub use scenario_play::{CONTINUE_KEY, FLIP_KEY, FOLLOW_KEY, REWIND_KEY, TRY_KEY, WATCH_KEY};
@@ -599,6 +604,10 @@ pub enum Tool {
     Erase,
     /// Makes the scenario's goals.
     Goals,
+    /// Draws and names the areas of the map the goals refer to.
+    Areas,
+    /// Records the reference run and makes its moments of coaching.
+    Reference,
 }
 
 /// What the unit palette has picked.
@@ -690,6 +699,40 @@ pub struct SandboxUi {
     play: scenario_play::PlayUi,
     /// What the goal tool keeps of its own.
     authoring: authoring::Authoring,
+    /// What the Areas tool keeps of its own.
+    areas: areas::AreasUi,
+    /// What the Reference tool keeps of its own.
+    reference: reference::ReferenceUi,
+    /// Whether the last frame was the builder looking over the reference run, a session open on
+    /// the edited position that the builder's controls stay up for.
+    previewing: bool,
+    /// Whether the last frame's scenario was being recorded.
+    recording: bool,
+    /// What the last frame was told, which keys pressed between frames act on.
+    last_view: Option<SandboxView>,
+}
+
+/// The tools of the rail, each with the key that picks it with Alt held: the digits, in the rail's
+/// order. The game takes the letters, which order units in Edit.
+const TOOL_KEYS: [(Tool, egui::Key); 6] = [
+    (Tool::Select, egui::Key::Num1),
+    (Tool::Units, egui::Key::Num2),
+    (Tool::Erase, egui::Key::Num3),
+    (Tool::Areas, egui::Key::Num4),
+    (Tool::Goals, egui::Key::Num5),
+    (Tool::Reference, egui::Key::Num6),
+];
+
+/// The keycap of the digit that picks `tool` with Alt held.
+fn tool_keycap(tool: Tool) -> &'static str {
+    match tool {
+        Tool::Select => "1",
+        Tool::Units => "2",
+        Tool::Erase => "3",
+        Tool::Areas => "4",
+        Tool::Goals => "5",
+        Tool::Reference => "6",
+    }
 }
 
 /// What a frame of the controls produced.
@@ -703,6 +746,20 @@ pub struct SandboxFrame {
 impl SandboxUi {
     /// Asks for `command`, which goes out with the next frame.
     pub fn issue(&mut self, command: SandboxCommand) {
+        // The run looked over is left first for anything that needs the edited position back.
+        if self.previewing
+            && matches!(
+                command,
+                SandboxCommand::SetMode(_) | SandboxCommand::SaveScenario { .. }
+            )
+        {
+            self.previewing = false;
+            self.pending
+                .push(SandboxCommand::Session(SessionCommand::Leave));
+            if command == SandboxCommand::SetMode(Mode::Edit) {
+                return;
+            }
+        }
         if let SandboxCommand::SetMode(mode) = command {
             if mode == Mode::Play && self.mode == Mode::Edit && self.no_return {
                 self.toast = Some(Toast {
@@ -720,6 +777,8 @@ impl SandboxUi {
             self.palette.unit = None;
             self.drag_origin = None;
             self.authoring.reset();
+            self.areas.reset();
+            self.reference.reset();
         }
         self.play.note_asked();
         if let SandboxCommand::KeepPosition = command {
@@ -755,6 +814,7 @@ impl SandboxUi {
             true => self.play.can_pause(),
             false => self.mode != Mode::Edit,
         };
+        let can_pause = can_pause || self.previewing;
         if can_pause {
             self.issue(SandboxCommand::SetPaused(!self.paused));
         }
@@ -766,13 +826,49 @@ impl SandboxUi {
         if self.hidden {
             return false;
         }
-        let Some(commands) = self.play.key(key, modifiers) else {
+        let commands = match self.play.is_on() && !self.previewing {
+            true => self.play.key(key, modifiers),
+            false => self.builder_key(key, modifiers),
+        };
+        let Some(commands) = commands else {
             return false;
         };
         for command in commands {
             self.issue(command);
         }
         true
+    }
+
+    /// What `key` asks of the builder: a tool picked by its key, and what the tool in use takes.
+    fn builder_key(
+        &mut self,
+        key: egui::Key,
+        modifiers: egui::Modifiers,
+    ) -> Option<Vec<SandboxCommand>> {
+        let view = self.last_view.as_ref()?;
+        let in_builder = self.mode == Mode::Edit || self.previewing;
+        if in_builder
+            && modifiers.alt
+            && !modifiers.ctrl
+            && !modifiers.shift
+            && let Some(&(tool, _)) = TOOL_KEYS.iter().find(|x| x.1 == key)
+        {
+            let enabled = match tool {
+                Tool::Units => view.can_spawn,
+                Tool::Erase => view.can_remove,
+                _ => true,
+            };
+            if enabled {
+                self.set_tool(tool, None);
+            }
+            return Some(Vec::new());
+        }
+        if self.tool == Tool::Reference && (in_builder || self.recording) {
+            let view = view.clone();
+            let preview = view.session.as_ref().filter(|x| x.preview).cloned();
+            return self.reference.key(key, modifiers, &view, preview.as_ref());
+        }
+        None
     }
 
     /// Carries out what a repeat of `key`, held after a press [`Self::scenario_key`] took, asks
@@ -798,6 +894,13 @@ impl SandboxUi {
     /// whether there was anything.
     pub fn escape(&mut self) -> bool {
         if std::mem::take(&mut self.save_menu_open) {
+            return true;
+        }
+        if self.tool == Tool::Reference && self.reference.escape() {
+            return true;
+        }
+        if self.previewing {
+            self.set_tool(Tool::Select, None);
             return true;
         }
         if let Some(commands) = self.play.escape() {
@@ -829,6 +932,10 @@ impl SandboxUi {
 
     fn remember(&mut self, view: &SandboxView) {
         self.play.remember(view);
+        self.reference.remember(view);
+        self.previewing = view.session.as_ref().is_some_and(|x| x.preview);
+        self.recording = view.scenario_draft.as_ref().is_some_and(|x| x.recording);
+        self.last_view = Some(view.clone());
         self.mode = view.mode;
         self.paused = view.paused;
         self.can_remove = view.can_remove;
@@ -871,7 +978,10 @@ impl SandboxUi {
             out.commands = std::mem::take(&mut self.pending);
             return out;
         }
-        if let Some(session) = &view.session {
+        let preview = view.session.as_ref().filter(|x| x.preview);
+        if let Some(session) = &view.session
+            && !session.preview
+        {
             let outcome = scenario_play::frame(ctx, &mut self.play, view, session, &layout);
             out.hit_rects.extend(outcome.hit_rects);
             for command in outcome.commands {
@@ -881,32 +991,96 @@ impl SandboxUi {
             return out;
         }
         let mut asked = Vec::new();
+        // The run looked over in the builder is the Reference tool's, which keeps the builder as
+        // it is in Edit; putting the tool away leaves it.
+        if preview.is_some() && self.tool != Tool::Reference {
+            asked.push(SandboxCommand::Session(SessionCommand::Leave));
+        }
+        let builder_view;
+        let view = match preview {
+            Some(_) => {
+                builder_view = SandboxView {
+                    mode: Mode::Edit,
+                    ..view.clone()
+                };
+                &builder_view
+            }
+            None => view,
+        };
         let bar = self.draw_bar(ctx, view, &layout, &mut asked);
         out.hit_rects.push(bar.bar);
         if let Some(rect) = self.save_menu(ctx, &bar, &mut asked) {
             out.hit_rects.push(rect);
         }
+        let recording = view.scenario_draft.as_ref().is_some_and(|x| x.recording);
+        if (view.mode == Mode::Edit && self.tool == Tool::Reference) || recording {
+            out.hit_rects.extend(reference::strip(
+                ctx,
+                &mut self.reference,
+                view,
+                preview,
+                &bar,
+                &mut asked,
+            ));
+        }
         if view.mode == Mode::Edit {
             let rail = self.draw_rail(ctx, view, screen, minimap, layout.compact);
             out.hit_rects.push(rail);
-            let inspector = inspector::draw(ctx, self, view, screen, &mut asked);
+            let inspector = inspector::draw(ctx, self, view, preview, screen, &mut asked);
             out.hit_rects.push(inspector);
-            let placing = self.tool == Tool::Units && self.palette.unit.is_some();
-            if placing || self.tool == Tool::Erase {
-                let outcome =
-                    map::armed_layer(ctx, self.tool, view, &self.palette, &mut self.drag_origin);
-                out.hit_rects.extend(outcome.hit_rect);
-                for command in &outcome.commands {
-                    if let SandboxCommand::Spawn { unit_id, .. } = command {
-                        self.palette.note_placed(*unit_id);
+            match self.tool {
+                Tool::Units | Tool::Erase => {
+                    let placing = self.tool == Tool::Units && self.palette.unit.is_some();
+                    if placing || self.tool == Tool::Erase {
+                        let outcome = map::armed_layer(
+                            ctx,
+                            self.tool,
+                            view,
+                            &self.palette,
+                            &mut self.drag_origin,
+                        );
+                        out.hit_rects.extend(outcome.hit_rect);
+                        for command in &outcome.commands {
+                            if let SandboxCommand::Spawn { unit_id, .. } = command {
+                                self.palette.note_placed(*unit_id);
+                            }
+                        }
+                        asked.extend(outcome.commands);
+                        if outcome.disarm {
+                            self.palette.unit = None;
+                        }
                     }
                 }
-                asked.extend(outcome.commands);
-                if outcome.disarm {
-                    self.palette.unit = None;
+                Tool::Areas => {
+                    areas::paint(ctx, view, None);
+                    out.hit_rects
+                        .extend(areas::map_layer(ctx, &mut self.areas, view, &mut asked));
                 }
+                Tool::Goals => {
+                    let lit = self.authoring.goal_form.as_ref().and_then(|x| x.area);
+                    areas::paint(ctx, view, lit);
+                }
+                Tool::Reference => {
+                    asked.extend(self.reference.wanted(view));
+                    if preview.is_some() {
+                        out.hit_rects.extend(reference::map_layer(
+                            ctx,
+                            &mut self.reference,
+                            view,
+                            &mut asked,
+                        ));
+                    }
+                }
+                Tool::Select => (),
             }
-            map::tool_hint(ctx, self.tool, &self.palette, view);
+            let keys = match self.tool {
+                Tool::Reference => reference::keys(&self.reference, view, preview),
+                _ => Vec::new(),
+            };
+            map::tool_hint(ctx, self.tool, &self.palette, view, &keys);
+        } else if recording {
+            let keys = reference::keys(&self.reference, view, None);
+            map::tool_hint(ctx, Tool::Reference, &self.palette, view, &keys);
         }
         self.draw_toast(ctx, &bar);
         for command in asked {
@@ -1209,9 +1383,21 @@ impl SandboxUi {
                 view.can_remove,
             ),
             (
+                Tool::Areas,
+                Icon::Areas,
+                tr!("sandbox.toolAreas", "Areas"),
+                true,
+            ),
+            (
                 Tool::Goals,
                 Icon::Goals,
                 tr!("sandbox.toolGoals", "Goals"),
+                true,
+            ),
+            (
+                Tool::Reference,
+                Icon::Reference,
+                tr!("sandbox.toolReference", "Reference"),
                 true,
             ),
         ];
@@ -1252,8 +1438,23 @@ impl SandboxUi {
                                     "sandbox.toolGoalsNote",
                                     "Set what an attempt has to do to pass, and what fails it."
                                 ),
+                                Tool::Areas => tr!(
+                                    "sandbox.toolAreasNote",
+                                    "Draw and name the areas of the map that goals refer to."
+                                ),
+                                Tool::Reference => tr!(
+                                    "sandbox.toolReferenceNote",
+                                    "Record how the scenario is played, and add moments of \
+                                     coaching along it."
+                                ),
                             };
-                            hint(ui, &response, &label, Some(&note), &[]);
+                            hint(
+                                ui,
+                                &response,
+                                &label,
+                                Some(&note),
+                                &["Alt", tool_keycap(tool)],
+                            );
                             if response.clicked() {
                                 self.set_tool(tool, None);
                             }
@@ -1333,6 +1534,8 @@ impl SandboxUi {
         self.drag_origin = None;
         self.palette.unit = None;
         self.authoring.reset();
+        self.areas.reset();
+        self.reference.reset();
         if let Some((unit_id, count)) = unit.filter(|_| tool == Tool::Units) {
             self.palette.unit = Some(unit_id);
             self.palette.race = SpawnRace::ALL.into_iter().find(|&race| {
@@ -1438,7 +1641,7 @@ impl BarLayout {
 }
 
 /// Where the bar and the controls that things hang from are, this frame.
-struct BarPlaces {
+pub(super) struct BarPlaces {
     bar: Rect,
     save: Rect,
 }

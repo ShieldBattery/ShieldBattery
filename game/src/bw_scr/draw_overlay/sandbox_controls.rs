@@ -5,11 +5,11 @@
 use bw_dat::UnitId;
 use egui::{Pos2, Rect, pos2};
 use overlay_ui::sandbox::{
-    AreaView, AttemptOutcome, AttemptView, Cheat, DraftGoalView, EndedView, EventView, GoalKind,
-    GoalState, GoalView, HintsSetting, MarkView, Mode, MomentOutcome, MomentView, PlayerView,
-    RosterEntry, RunShown, SandboxCommand, SandboxView, ScenarioDraftView, ScenarioEdit,
-    ScenarioMode, SelectionView, SessionCommand, SessionView, StateUnavailable, VisionSetting,
-    spawn_units,
+    AreaView, AttemptOutcome, AttemptView, Cheat, DraftGoalView, DraftMomentView, EndedView,
+    EventView, GoalKind, GoalState, GoalView, HintsSetting, MarkView, Mode, MomentOutcome,
+    MomentView, NewMark, PlayerView, ReferenceStale, RosterEntry, RunShown, SandboxCommand,
+    SandboxView, ScenarioDraftView, ScenarioEdit, ScenarioMode, SelectionView, SessionCommand,
+    SessionView, StateUnavailable, VisionSetting, spawn_units,
 };
 
 use super::{BwVars, MapView, production, stats};
@@ -142,6 +142,7 @@ fn draft_view(bw: &BwVars, draft: &sandbox::DraftPanel, screen: Rect) -> Scenari
                 label: goal.label.clone(),
                 amount: goal.amount,
                 available: goal.available,
+                area: goal.area,
             })
             .collect(),
         vision: match draft.vision {
@@ -161,8 +162,28 @@ fn draft_view(bw: &BwVars, draft: &sandbox::DraftPanel, screen: Rect) -> Scenari
                 ),
             })
             .collect(),
-        moments: draft.moments,
+        moments: draft
+            .moments
+            .iter()
+            .map(|moment| DraftMomentView {
+                frame: moment.frame,
+                window: moment.window,
+                caption: moment.caption.clone(),
+                marks: moment
+                    .marks
+                    .iter()
+                    .map(|mark| mark_view(bw, mark, screen))
+                    .collect(),
+            })
+            .collect(),
         reference_frames: draft.reference_frames,
+        reference_stale: ReferenceStale {
+            position: draft.position_changed,
+            goals: draft.goals_changed,
+        },
+        can_record: draft.can_record,
+        recording: draft.recording.is_some(),
+        recording_frames: draft.recording,
     }
 }
 
@@ -255,11 +276,32 @@ fn attempt_view(attempt: &sandbox::AttemptSummary) -> AttemptView {
     }
 }
 
+/// A mark of the coaching, moved from map pixels to the overlay's points on `screen`.
+fn mark_view(bw: &BwVars, mark: &sandbox::MarkPanel, screen: Rect) -> MarkView {
+    let point = |(x, y): (i32, i32)| to_screen(bw.map_view, screen, x as f32, y as f32);
+    let scale = points_per_pixel(bw.map_view, screen);
+    match mark {
+        sandbox::MarkPanel::Move { from, to } => MarkView::Move {
+            from: from.map(point),
+            to: point(*to),
+            radius: MOVE_MARK_RADIUS * scale,
+        },
+        sandbox::MarkPanel::Ring { units } => MarkView::Ring {
+            units: units
+                .iter()
+                .map(|&(x, y, reach)| (point((x, y)), (reach.max(8) + 6) as f32 * scale))
+                .collect(),
+        },
+        sandbox::MarkPanel::Path { points } => MarkView::Path {
+            points: points.iter().copied().map(point).collect(),
+        },
+        sandbox::MarkPanel::Key { text } => MarkView::Key { text: text.clone() },
+    }
+}
+
 /// One moment of the coaching, its marks moved from map pixels to the overlay's points on
 /// `screen`.
 fn moment_view(bw: &BwVars, moment: &sandbox::MomentPanel, screen: Rect) -> MomentView {
-    let point = |(x, y): (i32, i32)| to_screen(bw.map_view, screen, x as f32, y as f32);
-    let scale = points_per_pixel(bw.map_view, screen);
     MomentView {
         frame: moment.frame,
         window: moment.window,
@@ -267,29 +309,16 @@ fn moment_view(bw: &BwVars, moment: &sandbox::MomentPanel, screen: Rect) -> Mome
         marks: moment
             .marks
             .iter()
-            .map(|mark| match mark {
-                sandbox::MarkPanel::Move { from, to } => MarkView::Move {
-                    from: from.map(point),
-                    to: point(*to),
-                    radius: MOVE_MARK_RADIUS * scale,
-                },
-                sandbox::MarkPanel::Ring { units } => MarkView::Ring {
-                    units: units
-                        .iter()
-                        .map(|&(x, y, reach)| (point((x, y)), (reach.max(8) + 6) as f32 * scale))
-                        .collect(),
-                },
-                sandbox::MarkPanel::Path { points } => MarkView::Path {
-                    points: points.iter().copied().map(point).collect(),
-                },
-                sandbox::MarkPanel::Key { text } => MarkView::Key { text: text.clone() },
-            })
+            .map(|mark| mark_view(bw, mark, screen))
             .collect(),
         up: moment.up,
         hinted: moment.hinted,
         result: moment.result.map(moment_outcome),
     }
 }
+
+/// How many frames a new moment's hint stays up: two seconds.
+const NEW_MOMENT_WINDOW: u32 = 48;
 
 /// The radius of the circle a move mark ends in, in map pixels.
 const MOVE_MARK_RADIUS: f32 = 96.0;
@@ -307,6 +336,7 @@ fn session_view(bw: &BwVars, session: &sandbox::SessionPanel, screen: Rect) -> S
             }
         },
         from_builder: session.from_builder,
+        preview: session.preview,
         has_reference: session.has_reference,
         reference_matches: session.reference_matches,
         shown: session.shown.map(|kind| match kind {
@@ -510,16 +540,68 @@ pub(super) fn action_for(
             SandboxAction::SetSelectionHealth { percent }
         }
         SandboxCommand::ActAs(player) => SandboxAction::ActAs(Some(player)),
-        SandboxCommand::EditScenario(edit) => SandboxAction::Authoring(authoring_change(edit)),
+        SandboxCommand::EditScenario(edit) => {
+            SandboxAction::Authoring(authoring_change(edit, bw, screen))
+        }
         SandboxCommand::Record => SandboxAction::Record,
         SandboxCommand::Session(command) => SandboxAction::Session(session_ask(command)),
         SandboxCommand::Leave => return None,
     })
 }
 
-/// The change to what the builder makes that `edit` asks for.
-fn authoring_change(edit: ScenarioEdit) -> AuthoringChange {
+/// The change to what the builder makes that `edit` asks for, its screen points on `screen`
+/// moved to map pixels.
+fn authoring_change(edit: ScenarioEdit, bw: &BwVars, screen: Rect) -> AuthoringChange {
+    let map = |at: Pos2| {
+        let (x, y) = to_map(bw.map_view, screen, at);
+        sandbox_scenario::Point { x, y }
+    };
     match edit {
+        ScenarioEdit::AddArea { rect, name } => {
+            let (left, top) = to_map(bw.map_view, screen, rect.min);
+            let (right, bottom) = to_map(bw.map_view, screen, rect.max);
+            AuthoringChange::AddArea(sandbox_scenario::ScenarioArea {
+                name,
+                left,
+                top,
+                right,
+                bottom,
+            })
+        }
+        ScenarioEdit::RenameArea { area, name } => AuthoringChange::RenameArea { area, name },
+        ScenarioEdit::RemoveArea(area) => AuthoringChange::RemoveArea(area),
+        ScenarioEdit::AddMoment { frame } => {
+            AuthoringChange::AddMoment(sandbox_scenario::ScenarioMoment {
+                frame,
+                window: NEW_MOMENT_WINDOW,
+                caption: None,
+                marks: Vec::new(),
+            })
+        }
+        ScenarioEdit::SetMomentCaption { moment, caption } => {
+            AuthoringChange::SetMomentCaption { moment, caption }
+        }
+        ScenarioEdit::SetMomentWindow { moment, frames } => {
+            AuthoringChange::SetMomentWindow { moment, frames }
+        }
+        ScenarioEdit::AddMark { moment, mark } => AuthoringChange::AddMark {
+            moment,
+            mark: match mark {
+                NewMark::Move { from, to } => sandbox_scenario::MomentMark::Move {
+                    from: Some(map(from)),
+                    to: map(to),
+                },
+                NewMark::Path { points } => sandbox_scenario::MomentMark::Path {
+                    points: points.into_iter().map(map).collect(),
+                },
+                NewMark::Key { text } => sandbox_scenario::MomentMark::Key { text },
+            },
+        },
+        ScenarioEdit::RemoveMark { moment, mark } => AuthoringChange::RemoveMark { moment, mark },
+        ScenarioEdit::ToggleRingAt { moment, at } => AuthoringChange::ToggleRingAt {
+            moment,
+            at: to_map(bw.map_view, screen, at),
+        },
         ScenarioEdit::AddGoal(goal) => AuthoringChange::AddGoal(goal),
         ScenarioEdit::SetGoalAmount { goal, amount } => {
             AuthoringChange::SetGoalAmount { goal, amount }
@@ -551,6 +633,7 @@ fn session_ask(command: SessionCommand) -> SessionAsk {
         }),
         SessionCommand::Follow(on) => SessionAsk::Follow(on),
         SessionCommand::Leave => SessionAsk::Leave,
+        SessionCommand::Preview => SessionAsk::Preview,
     }
 }
 

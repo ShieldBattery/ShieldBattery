@@ -1,4 +1,5 @@
-//! Making the scenario's goals in the builder, under the Goals tool.
+//! Making the scenario in the builder: its goals under the Goals tool, and the scenario's own
+//! settings in the inspector shown with nothing selected.
 //!
 //! The host keeps the scenario being made (see [`ScenarioDraftView`]); every change asked for here
 //! goes out as a [`ScenarioEdit`] and comes back on a later frame's view. What is the controls' own
@@ -7,12 +8,17 @@
 //! Everything here keeps to what a scenario file can hold (`common/sandbox/scenario.ts`): how many
 //! goals a scenario has and how long a label is.
 
-use egui::{Id, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use egui::{
+    Align, Id, Layout, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+};
 
 use super::icons::{Icon, paint_icon};
-use super::inspector::{CHIP_ROW, chip_rows, choice_chip, note, section};
+use super::inspector::{CHIP_ROW, chip_rows, choice_chip, note, section, step_resource, unit_grid};
 use super::scenario_play::goal_rule;
-use super::{AreaView, GoalKind, SandboxCommand, SandboxView, Tool, VisionSetting, hint, row};
+use super::{
+    AreaView, GoalKind, MarkView, SandboxCommand, SandboxView, SpawnRace, Tool, VisionSetting,
+    hint, roster, row,
+};
 use crate::kit::text::{self, BodyWeight};
 use crate::kit::{theme, widgets};
 use crate::{tr, tr_plural};
@@ -27,6 +33,10 @@ pub const MAX_COUNT: u32 = 3400;
 pub const MAX_SECONDS: u32 = 3600;
 /// The time limit a new one starts at, in seconds.
 const DEFAULT_SECONDS: u32 = 60;
+/// What a new goal to gather starts asking for.
+const DEFAULT_GATHER: u32 = 500;
+/// The most a goal can ask to be gathered.
+const MAX_GATHER: u32 = 1_000_000;
 
 /// The scenario being made, as the host keeps it.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -41,10 +51,25 @@ pub struct ScenarioDraftView {
     pub vary_luck: bool,
     /// The named areas of the map the goals refer to.
     pub areas: Vec<AreaView>,
-    /// How many moments of coaching it has.
-    pub moments: usize,
+    /// The moments of coaching, by frame.
+    pub moments: Vec<DraftMomentView>,
     /// How many frames the reference run lasts, if there is one.
     pub reference_frames: Option<u32>,
+    /// What changed since the reference run was recorded.
+    pub reference_stale: ReferenceStale,
+    /// Whether a reference run can be recorded in this game: it was started from a saved scenario.
+    pub can_record: bool,
+    /// Whether one is being recorded.
+    pub recording: bool,
+    /// How many frames have been recorded so far, while one is.
+    pub recording_frames: Option<u32>,
+}
+
+/// What changed since the reference run was recorded, which it may no longer play back on, or meet.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+pub struct ReferenceStale {
+    pub position: bool,
+    pub goals: bool,
 }
 
 impl ScenarioDraftView {
@@ -53,9 +78,33 @@ impl ScenarioDraftView {
         self.goals.iter().any(|x| x.pass)
     }
 
-    fn has_time_limit(&self) -> bool {
-        self.goals.iter().any(|x| x.kind.is_time())
+    /// What to warn of a reference run kept while what it was recorded on changed, if anything.
+    pub(super) fn stale_reference(&self) -> Option<String> {
+        self.reference_frames?;
+        match (self.reference_stale.position, self.reference_stale.goals) {
+            (false, false) => None,
+            (true, _) => Some(tr!(
+                "sandbox.referenceStalePosition",
+                "The position changed since the reference run was recorded. Record it again so \
+                 it plays back."
+            )),
+            (false, true) => Some(tr!(
+                "sandbox.referenceStaleGoals",
+                "The goals changed since the reference run was recorded. Watch it to check it \
+                 still passes."
+            )),
+        }
     }
+}
+
+/// One moment of coaching being made, its marks in screen points as the map is on screen now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DraftMomentView {
+    pub frame: u32,
+    /// How many frames its hint stays up.
+    pub window: u32,
+    pub caption: Option<String>,
+    pub marks: Vec<MarkView>,
 }
 
 /// One goal of the scenario being made.
@@ -72,6 +121,8 @@ pub struct DraftGoalView {
     /// For a Kill goal, how many units it counts are on the map now, those loaded in a transport
     /// included.
     pub available: Option<u32>,
+    /// The area it refers to, by index.
+    pub area: Option<usize>,
 }
 
 impl DraftGoalView {
@@ -101,56 +152,189 @@ pub enum ScenarioEdit {
         amount: u32,
     },
     RemoveGoal(usize),
+    /// Adds an area over this rect of the screen, named `name` (a name of its own if empty).
+    AddArea {
+        rect: Rect,
+        name: String,
+    },
+    RenameArea {
+        area: usize,
+        name: String,
+    },
+    /// Removes an area, and every goal that refers to it.
+    RemoveArea(usize),
+    /// Adds a moment on this frame of the reference run.
+    AddMoment {
+        frame: u32,
+    },
+    /// Sets a moment's caption, none if empty.
+    SetMomentCaption {
+        moment: usize,
+        caption: String,
+    },
+    /// Sets how many frames a moment's hint stays up.
+    SetMomentWindow {
+        moment: usize,
+        frames: u32,
+    },
+    AddMark {
+        moment: usize,
+        mark: NewMark,
+    },
+    RemoveMark {
+        moment: usize,
+        mark: usize,
+    },
+    /// Rings the unit at this screen point in a moment, or takes its ring off.
+    ToggleRingAt {
+        moment: usize,
+        at: Pos2,
+    },
     RemoveMoment(usize),
     SetVision(VisionSetting),
     /// Whether each attempt gets other luck (the synced RNG seeded anew) or all the scenario's.
     SetVaryLuck(bool),
 }
 
-/// A goal to add.
+/// A mark to add to a moment, its points on the screen.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum NewMark {
+    Move { from: Pos2, to: Pos2 },
+    Path { points: Vec<Pos2> },
+    Key { text: String },
+}
+
+/// A goal to add. Areas are indexes into the scenario's areas.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum NewGoal {
+    /// Pass: kill `count` of `owner`'s units, of `unit_type` if given.
     Kill {
         owner: u8,
         unit_type: Option<u16>,
         count: u32,
         label: Option<String>,
     },
+    /// Pass: have `count` finished units of `unit_type`.
+    Have {
+        unit_type: u16,
+        count: u32,
+        label: Option<String>,
+    },
+    /// Pass: have `count` units, of `unit_type` if given, inside an area at once.
+    Reach {
+        area: usize,
+        unit_type: Option<u16>,
+        count: u32,
+        label: Option<String>,
+    },
+    /// Pass: see a unit of `unit_type` of `owner`'s.
+    Spot {
+        owner: u8,
+        unit_type: u16,
+        label: Option<String>,
+    },
+    /// Pass: gather `amount` gas, or minerals.
+    Gather {
+        gas: bool,
+        amount: u32,
+        label: Option<String>,
+    },
+    /// Pass: last until `seconds` of game time.
+    Survive { seconds: u32 },
+    /// Fail: lose more than `count` units, of `unit_type` if given.
     LoseAtMost {
         unit_type: Option<u16>,
         count: u32,
         label: Option<String>,
     },
-    Within {
-        seconds: u32,
-    },
+    /// Fail: a unit of another player enters an area.
+    EnemyEnters { area: usize, label: Option<String> },
+    /// Fail: `seconds` of game time pass before the attempt has passed.
+    TimeRunsOut { seconds: u32 },
 }
 
 /// A goal being set up before it is added.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct GoalForm {
     pub(super) kind: NewKind,
+    /// The player whose units it counts.
     pub(super) owner: Option<u8>,
     pub(super) unit_type: Option<u16>,
+    /// Its count, amount gathered, or seconds.
     pub(super) amount: u32,
+    pub(super) area: Option<usize>,
+    /// For a goal to gather, gas rather than minerals.
+    pub(super) gas: bool,
 }
 
-/// What the goal being set up counts.
+/// What the goal being set up asks.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(super) enum NewKind {
     Kill,
+    Have,
+    Reach,
+    Spot,
+    Gather,
+    Survive,
     LoseAtMost,
-    Within,
+    EnemyEnters,
+    TimeRunsOut,
 }
 
 impl NewKind {
-    /// The kind of goal the controls word it as: a time limit passes or fails depending on the
-    /// goals it joins, which the host decides, so it is worded as the limit it is.
-    fn goal_kind(self) -> GoalKind {
+    pub(super) fn goal_kind(self) -> GoalKind {
         match self {
             NewKind::Kill => GoalKind::Kill,
+            NewKind::Have => GoalKind::Have,
+            NewKind::Reach => GoalKind::Reach,
+            NewKind::Spot => GoalKind::Spot,
+            NewKind::Gather => GoalKind::Gather,
+            NewKind::Survive => GoalKind::Survive,
             NewKind::LoseAtMost => GoalKind::LoseMoreThan,
-            NewKind::Within => GoalKind::TimeRunsOut,
+            NewKind::EnemyEnters => GoalKind::EnemyEnters,
+            NewKind::TimeRunsOut => GoalKind::TimeRunsOut,
+        }
+    }
+
+    fn is_pass(self) -> bool {
+        !matches!(
+            self,
+            NewKind::LoseAtMost | NewKind::EnemyEnters | NewKind::TimeRunsOut
+        )
+    }
+
+    /// The chip that sets one up.
+    fn add_label(self) -> String {
+        match self {
+            NewKind::Kill => tr!("sandbox.goalAddKill", "Kill"),
+            NewKind::Have => tr!("sandbox.goalAddHave", "Have"),
+            NewKind::Reach => tr!("sandbox.goalAddReach", "Reach"),
+            NewKind::Spot => tr!("sandbox.goalAddSpot", "Spot"),
+            NewKind::Gather => tr!("sandbox.goalAddGather", "Gather"),
+            NewKind::Survive => tr!("sandbox.goalAddSurvive", "Survive"),
+            NewKind::LoseAtMost => tr!("sandbox.goalAddLose", "Losses"),
+            NewKind::EnemyEnters => tr!("sandbox.goalAddEnemyEnters", "Enemy enters"),
+            NewKind::TimeRunsOut => tr!("sandbox.goalAddTime", "Time limit"),
+        }
+    }
+
+    /// The heading of the form setting one up.
+    fn form_title(self) -> String {
+        match self {
+            NewKind::Kill => tr!("sandbox.goalNewKill", "Pass when: kill units"),
+            NewKind::Have => tr!("sandbox.goalNewHave", "Pass when: have units"),
+            NewKind::Reach => tr!("sandbox.goalNewReach", "Pass when: units reach an area"),
+            NewKind::Spot => tr!("sandbox.goalNewSpot", "Pass when: spot a unit"),
+            NewKind::Gather => tr!("sandbox.goalNewGather", "Pass when: gather resources"),
+            NewKind::Survive => tr!("sandbox.goalNewSurvive", "Pass when: survive until"),
+            NewKind::LoseAtMost => tr!("sandbox.goalNewLose", "Fail if: lose more than"),
+            NewKind::EnemyEnters => {
+                tr!(
+                    "sandbox.goalNewEnemyEnters",
+                    "Fail if: an enemy enters an area"
+                )
+            }
+            NewKind::TimeRunsOut => tr!("sandbox.goalNewTime", "Fail if: time runs out"),
         }
     }
 }
@@ -251,10 +435,7 @@ fn clock(seconds: u32) -> String {
 
 /// Whether the amount of a goal of `kind` is one the controls set.
 fn steps_amount(kind: GoalKind) -> bool {
-    !matches!(
-        kind,
-        GoalKind::Spot | GoalKind::Gather | GoalKind::EnemyEnters
-    )
+    !matches!(kind, GoalKind::Spot | GoalKind::EnemyEnters)
 }
 
 /// An amount of a goal of `kind` as its stepper words it.
@@ -269,6 +450,7 @@ fn amount_label(kind: GoalKind, amount: u32) -> String {
 fn step_amount(kind: GoalKind, amount: u32, delta: i32) -> u32 {
     match kind {
         _ if kind.is_time() => step_seconds(amount, delta),
+        GoalKind::Gather => step_resource(amount, delta).clamp(1, MAX_GATHER),
         GoalKind::LoseMoreThan => step_count(amount, delta, 0),
         _ => step_count(amount, delta, 1),
     }
@@ -336,13 +518,19 @@ fn summary_row(ui: &mut Ui, id: Id, icon: Icon, label: &str, value: &str) -> Res
     response
 }
 
-/// The scenario's part of the inspector: how many goals it has, the row opening the tool that makes
-/// them. Returns the tool asked for.
-pub(super) fn summary(ui: &mut Ui, view: &SandboxView) -> Option<Tool> {
+/// The scenario's part of the inspector: the rows opening the tools that make its goals, areas and
+/// reference run, what the person sees of the map, its luck, and who controls the other players.
+/// Returns the tool asked for.
+pub(super) fn summary(
+    ui: &mut Ui,
+    view: &SandboxView,
+    asked: &mut Vec<SandboxCommand>,
+) -> Option<Tool> {
     let draft = view.scenario_draft.as_ref()?;
     section(ui, &tr!("sandbox.scenarioSection", "Scenario"));
+    let none_yet = || tr!("sandbox.scenarioNoneYet", "None yet");
     let goals = match draft.goals.len() {
-        0 => tr!("sandbox.scenarioNoneYet", "None yet"),
+        0 => none_yet(),
         count => tr_plural!(
             "sandbox.scenarioGoalCount",
             count as u64,
@@ -350,18 +538,159 @@ pub(super) fn summary(ui: &mut Ui, view: &SandboxView) -> Option<Tool> {
             other = "{{count}} goals"
         ),
     };
-    let goals_row = summary_row(
+    let areas = match draft.areas.len() {
+        0 => none_yet(),
+        count => tr_plural!(
+            "sandbox.scenarioAreaCount",
+            count as u64,
+            one = "{{count}} area",
+            other = "{{count}} areas"
+        ),
+    };
+    let reference = match draft.reference_frames {
+        None => none_yet(),
+        Some(frames) => clock(frames_to_seconds(frames)),
+    };
+    let mut tool = None;
+    for (id, icon, label, value, opens) in [
+        (
+            "goals",
+            Icon::Goals,
+            tr!("sandbox.scenarioGoals", "Goals"),
+            goals,
+            Tool::Goals,
+        ),
+        (
+            "areas",
+            Icon::Areas,
+            tr!("sandbox.toolAreas", "Areas"),
+            areas,
+            Tool::Areas,
+        ),
+        (
+            "reference",
+            Icon::Reference,
+            tr!("sandbox.toolReference", "Reference"),
+            reference,
+            Tool::Reference,
+        ),
+    ] {
+        let row = summary_row(
+            ui,
+            Id::new(("sb_scenario_summary", id)),
+            icon,
+            &label,
+            &value,
+        );
+        if row.clicked() {
+            tool = Some(opens);
+        }
+    }
+    if let Some(stale) = draft.stale_reference() {
+        warning(ui, &stale);
+    }
+
+    section(ui, &tr!("sandbox.scenarioVision", "Vision"));
+    let visions = [
+        (
+            VisionSetting::Fog,
+            tr!("sandbox.scenarioVisionFog", "Normal fog"),
+        ),
+        (
+            VisionSetting::Revealed,
+            tr!("sandbox.scenarioVisionRevealed", "Map revealed"),
+        ),
+    ];
+    chip_rows(ui, visions.len(), 2, |ui, index, width| {
+        let (vision, label) = &visions[index];
+        let response = choice_chip(
+            ui,
+            Id::new(("sb_scenario_vision", index)),
+            label,
+            None,
+            draft.vision == *vision,
+            width,
+        );
+        if response.clicked() && draft.vision != *vision {
+            asked.push(SandboxCommand::EditScenario(ScenarioEdit::SetVision(
+                *vision,
+            )));
+        }
+    });
+
+    section(ui, &tr!("sandbox.scenarioLuck", "Luck"));
+    row(ui, CHIP_ROW, |ui| {
+        let spec = text::body(13.0, BodyWeight::Regular).with_color(theme::TEXT_SECONDARY);
+        ui.label(spec.job(&tr!(
+            "sandbox.scenarioSeed",
+            "Seed {{seed}}",
+            seed = draft.seed
+        )));
+    });
+    let vary = choice_chip(
         ui,
-        Id::new("sb_scenario_summary_goals"),
-        Icon::Goals,
-        &tr!("sandbox.scenarioGoals", "Goals"),
-        &goals,
+        Id::new("sb_scenario_vary_luck"),
+        &tr!("sandbox.scenarioVaryLuck", "Vary the luck each attempt"),
+        None,
+        draft.vary_luck,
+        ui.available_width(),
     );
-    goals_row.clicked().then_some(Tool::Goals)
+    hint(
+        ui,
+        &vary,
+        &tr!("sandbox.scenarioVaryLuck", "Vary the luck each attempt"),
+        Some(&tr!(
+            "sandbox.scenarioVaryLuckNote",
+            "Off: every attempt has the seed's luck, as the reference run had. On: each attempt \
+             rolls its own."
+        )),
+        &[],
+    );
+    if vary.clicked() {
+        asked.push(SandboxCommand::EditScenario(ScenarioEdit::SetVaryLuck(
+            !draft.vary_luck,
+        )));
+    }
+
+    let others: Vec<_> = view.players.iter().filter(|x| !x.you).collect();
+    if !others.is_empty() {
+        section(ui, &tr!("sandbox.scenarioControlledBy", "Controlled by"));
+        for player in others {
+            row(ui, 22.0, |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let (bar, _) = ui.allocate_exact_size(vec2(3.0, 14.0), Sense::hover());
+                ui.painter().rect_filled(bar, 0.0, player.color);
+                ui.label(text::body(13.0, BodyWeight::Medium).job(&player.name));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(
+                        text::body(13.0, BodyWeight::Regular)
+                            .with_color(theme::TEXT_DIM)
+                            .job(&tr!("sandbox.scenarioHoldsStill", "Holds still")),
+                    );
+                });
+            });
+        }
+    }
+    tool
+}
+
+/// How many whole seconds of game time `frames` are, at 42 ms a frame.
+pub(super) fn frames_to_seconds(frames: u32) -> u32 {
+    (u64::from(frames) * 42 / 1000) as u32
+}
+
+/// A line of warning text, wrapped to the inspector.
+pub(super) fn warning(ui: &mut Ui, text: &str) {
+    let width = ui.available_width();
+    ui.label(
+        text::body(12.5, BodyWeight::Regular)
+            .with_color(theme::TEXT_WARNING)
+            .job_wrapped(text, width),
+    );
 }
 
 /// Why the scenario can't be made in this game.
-fn unavailable(ui: &mut Ui) {
+pub(super) fn unavailable(ui: &mut Ui) {
     note(
         ui,
         &tr!(
@@ -371,7 +700,7 @@ fn unavailable(ui: &mut Ui) {
     );
 }
 
-/// The Goals tool's inspector: the scenario's goals.
+/// The Goals tool's inspector: what an attempt has to do to pass, and what fails it.
 pub(super) fn goals(
     ui: &mut Ui,
     authoring: &mut Authoring,
@@ -384,42 +713,44 @@ pub(super) fn goals(
     };
     let mut edit = |edit: ScenarioEdit| asked.push(SandboxCommand::EditScenario(edit));
 
-    section(ui, &tr!("sandbox.scenarioGoals", "Goals"));
-    if draft.goals.is_empty() {
-        note(
-            ui,
-            &tr!(
-                "sandbox.scenarioNoGoals",
-                "No goals yet. A scenario needs a goal to pass to be played."
-            ),
-        );
+    if let Some(form) = authoring.goal_form.clone() {
+        goal_form(ui, authoring, view, draft, form, &mut edit);
+        return;
     }
-    for (index, goal) in draft.goals.iter().enumerate() {
-        goal_row(ui, view, index, goal, &mut edit);
-    }
-    if !draft.goals.is_empty() && !draft.playable() {
-        let width = ui.available_width();
-        ui.label(
-            text::body(12.5, BodyWeight::Regular)
-                .with_color(theme::TEXT_WARNING)
-                .job_wrapped(
-                    &tr!(
-                        "sandbox.scenarioNoPassGoalHere",
-                        "Nothing to pass yet. Add a Kill goal or a time limit to play the \
-                         scenario."
+    for pass in [true, false] {
+        let title = match pass {
+            true => tr!("sandbox.scenarioPassWhen", "Pass when (all)"),
+            false => tr!("sandbox.scenarioFailIf", "Fail if (any)"),
+        };
+        section(ui, &title);
+        let mut any = false;
+        for (index, goal) in draft.goals.iter().enumerate() {
+            if goal.pass == pass {
+                any = true;
+                goal_row(ui, view, index, goal, &mut edit);
+            }
+        }
+        if !any {
+            note(
+                ui,
+                &match pass {
+                    true => tr!(
+                        "sandbox.scenarioNoPassGoals",
+                        "Nothing to pass yet. A scenario needs one of these to be played."
                     ),
-                    width,
-                ),
-        );
+                    false => tr!("sandbox.scenarioNoFailGoals", "Nothing fails an attempt."),
+                },
+            );
+        }
+        add_goal_chips(ui, authoring, view, draft, pass);
+        ui.add_space(4.0);
     }
-
-    match authoring.goal_form.clone() {
-        Some(form) => goal_form(ui, authoring, view, form, &mut edit),
-        None => add_goal_chips(ui, authoring, view, draft),
+    if let Some(stale) = draft.stale_reference() {
+        warning(ui, &stale);
     }
 }
 
-/// One goal of the scenario: worded as the start card words it, with its count and a way to take it
+/// One goal of the scenario: worded as the start card words it, with its amount and a way to take it
 /// out.
 fn goal_row(
     ui: &mut Ui,
@@ -430,21 +761,29 @@ fn goal_row(
 ) {
     let stepper_width = 118.0;
     let remove_width = CHIP_ROW;
-    row(ui, CHIP_ROW, |ui| {
+    let text_width = ui.available_width() - stepper_width - remove_width - 12.0;
+    let swatch_width = match goal.owner {
+        Some(_) => 16.0,
+        None => 0.0,
+    };
+    // A rule too long for one line goes on to a second, and only past that is it cut.
+    let rule = goal.rule();
+    let spec = text::body(14.0, BodyWeight::Medium);
+    let mut job = spec.job_wrapped(&rule, text_width - swatch_width);
+    job.wrap.max_rows = 2;
+    let galley = spec.layout(ui.ctx(), job);
+    let cut = galley.elided;
+    let height = CHIP_ROW.max(galley.size().y + 6.0);
+    row(ui, height, |ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        let text_width = ui.available_width() - stepper_width - remove_width - 12.0;
-        let (rect, response) = ui.allocate_exact_size(vec2(text_width, CHIP_ROW), Sense::hover());
-        let mut x = rect.left();
+        let (rect, response) = ui.allocate_exact_size(vec2(text_width, height), Sense::hover());
+        let x = rect.left() + swatch_width;
         if let Some(owner) = goal.owner {
-            let swatch = Rect::from_min_size(pos2(x, rect.center().y - 5.0), Vec2::splat(10.0));
+            let swatch =
+                Rect::from_min_size(pos2(rect.left(), rect.center().y - 5.0), Vec2::splat(10.0));
             ui.painter()
                 .rect_filled(swatch, theme::radius(2), view.player_color(owner));
-            x += 16.0;
         }
-        let rule = goal.rule();
-        let spec = text::body(14.0, BodyWeight::Medium);
-        let galley = spec.layout(ui.ctx(), spec.job_truncated(&rule, rect.right() - x));
-        let cut = galley.size().x >= rect.right() - x - 1.0;
         ui.painter().galley(
             pos2(x, rect.center().y - galley.size().y * 0.5),
             galley,
@@ -498,25 +837,20 @@ fn goal_row(
         }
     });
     if let Some(available) = goal.available.filter(|&x| x < goal.amount) {
-        let width = ui.available_width();
-        ui.label(
-            text::body(12.5, BodyWeight::Regular)
-                .with_color(theme::TEXT_WARNING)
-                .job_wrapped(
-                    &tr_plural!(
-                        "sandbox.scenarioGoalShort",
-                        u64::from(available),
-                        one = "Only {{count}} on the map now: no attempt can pass",
-                        other = "Only {{count}} on the map now: no attempt can pass"
-                    ),
-                    width,
-                ),
+        warning(
+            ui,
+            &tr_plural!(
+                "sandbox.scenarioGoalShort",
+                u64::from(available),
+                one = "Only {{count}} on the map now: no attempt can pass",
+                other = "Only {{count}} on the map now: no attempt can pass"
+            ),
         );
     }
 }
 
 /// A square chip holding a glyph, `size` across.
-fn icon_button(ui: &mut Ui, icon: Icon, size: f32, enabled: bool) -> Response {
+pub(super) fn icon_button(ui: &mut Ui, icon: Icon, size: f32, enabled: bool) -> Response {
     let sense = match enabled {
         true => Sense::click(),
         false => Sense::hover(),
@@ -547,41 +881,36 @@ fn icon_button(ui: &mut Ui, icon: Icon, size: f32, enabled: bool) -> Response {
     .inner
 }
 
-/// The three ways to add a goal, each disabled with the reason where it can't be.
+/// The goals that can be added to one list, `pass` or fail, each disabled with the reason where it
+/// can't be.
 fn add_goal_chips(
     ui: &mut Ui,
     authoring: &mut Authoring,
     view: &SandboxView,
     draft: &ScenarioDraftView,
+    pass: bool,
 ) {
-    section(ui, &tr!("sandbox.scenarioAddGoal", "Add goal"));
     let full = draft.goals.len() >= MAX_GOALS;
-    let others = view.players.iter().filter(|x| !x.you).count();
-    let kinds = [
-        (
+    let others = view.players.iter().any(|x| !x.you);
+    let has_areas = !draft.areas.is_empty();
+    let has = |kind: GoalKind| draft.goals.iter().any(|x| x.kind == kind);
+    let kinds: &[NewKind] = match pass {
+        true => &[
             NewKind::Kill,
-            tr!("sandbox.scenarioAddKill", "Kill units"),
-            !full && others > 0,
-        ),
-        (
+            NewKind::Have,
+            NewKind::Reach,
+            NewKind::Spot,
+            NewKind::Gather,
+            NewKind::Survive,
+        ],
+        false => &[
             NewKind::LoseAtMost,
-            tr!("sandbox.scenarioAddLose", "Lose at most"),
-            !full,
-        ),
-        (
-            NewKind::Within,
-            tr!("sandbox.scenarioAddTime", "Time limit"),
-            !full && !draft.has_time_limit(),
-        ),
-    ];
-    chip_rows(ui, kinds.len(), kinds.len(), |ui, index, width| {
-        let (kind, label, enabled) = &kinds[index];
-        let response = ui
-            .add_enabled_ui(*enabled, |ui| {
-                let spec = text::body(13.0, BodyWeight::Medium).with_color(theme::TEXT_SECONDARY);
-                widgets::chip_button(ui, &spec, label, vec2(width, CHIP_ROW))
-            })
-            .inner;
+            NewKind::EnemyEnters,
+            NewKind::TimeRunsOut,
+        ],
+    };
+    chip_rows(ui, kinds.len(), 3, |ui, index, width| {
+        let kind = kinds[index];
         let why = if full {
             Some(tr!(
                 "sandbox.scenarioGoalsFull",
@@ -589,87 +918,163 @@ fn add_goal_chips(
             ))
         } else {
             match kind {
-                NewKind::Kill if !enabled => Some(tr!(
+                NewKind::Kill | NewKind::Spot if !others => Some(tr!(
                     "sandbox.scenarioNoOtherPlayer",
-                    "There's no other player whose units could be killed."
+                    "There's no other player whose units could count."
                 )),
-                NewKind::Within if !enabled => Some(tr!(
-                    "sandbox.scenarioOneTimeLimit",
-                    "A scenario has one time limit."
+                NewKind::Reach | NewKind::EnemyEnters if !has_areas => Some(tr!(
+                    "sandbox.scenarioNoAreas",
+                    "Draw an area with the Areas tool first."
                 )),
-                NewKind::Kill => Some(tr!(
-                    "sandbox.scenarioAddKillNote",
-                    "Select another player's units first to count those."
+                NewKind::Survive | NewKind::TimeRunsOut if has(kind.goal_kind()) => Some(tr!(
+                    "sandbox.scenarioOneTime",
+                    "A scenario has one of these."
                 )),
                 _ => None,
             }
         };
-        hint(ui, &response, label, why.as_deref(), &[]);
+        let label = kind.add_label();
+        let response = ui
+            .add_enabled_ui(why.is_none(), |ui| {
+                let spec = text::body(13.0, BodyWeight::Medium).with_color(theme::TEXT_SECONDARY);
+                widgets::chip_button(ui, &spec, &label, vec2(width, CHIP_ROW))
+            })
+            .inner;
+        hint(ui, &response, &label, why.as_deref(), &[]);
         if response.clicked() {
-            authoring.goal_form = Some(new_form(*kind, view));
+            authoring.goal_form = Some(new_form(kind, view, draft));
         }
     });
 }
 
-/// A goal of `kind` as it is first set up: a Kill goal counts the units of another player that are
-/// selected, if any are, and otherwise every unit of the first other player.
-fn new_form(kind: NewKind, view: &SandboxView) -> GoalForm {
+/// A goal of `kind` as it is first set up: one that counts another player's units counts those of
+/// the units selected, if another player's are, and otherwise of the first other player.
+fn new_form(kind: NewKind, view: &SandboxView, draft: &ScenarioDraftView) -> GoalForm {
+    let other_selected = view
+        .selection
+        .as_ref()
+        .filter(|x| view.player(x.owner).is_some_and(|player| !player.you));
+    let first_other = view.players.iter().find(|x| !x.you).map(|x| x.id);
+    let you = view.you().map(|x| x.id);
+    let area = (!draft.areas.is_empty()).then_some(0);
+    let mut form = GoalForm {
+        kind,
+        owner: None,
+        unit_type: None,
+        amount: 1,
+        area: None,
+        gas: false,
+    };
     match kind {
-        NewKind::Kill => {
-            let selected = view
-                .selection
-                .as_ref()
-                .filter(|x| view.player(x.owner).is_some_and(|player| !player.you));
-            match selected {
-                Some(selection) => GoalForm {
-                    kind,
-                    owner: Some(selection.owner),
-                    unit_type: selection.unit_type,
-                    amount: (selection.count as u32).clamp(1, MAX_COUNT),
-                },
-                None => {
-                    let owner = view.players.iter().find(|x| !x.you).map(|x| x.id);
-                    let amount = owner.map_or(1, |owner| roster_count(view, owner, None));
-                    GoalForm {
-                        kind,
-                        owner,
-                        unit_type: None,
-                        amount: amount.clamp(1, MAX_COUNT),
-                    }
-                }
+        NewKind::Kill => match other_selected {
+            Some(selection) => {
+                form.owner = Some(selection.owner);
+                form.unit_type = selection.unit_type;
+                form.amount = (selection.count as u32).clamp(1, MAX_COUNT);
             }
+            None => {
+                form.owner = first_other;
+                form.amount = first_other
+                    .map_or(1, |owner| roster_count(view, owner, None))
+                    .clamp(1, MAX_COUNT);
+            }
+        },
+        NewKind::Spot => {
+            form.owner = other_selected.map(|x| x.owner).or(first_other);
+            form.unit_type = other_selected.and_then(|x| x.unit_type);
         }
-        NewKind::LoseAtMost => GoalForm {
-            kind,
-            owner: view.you().map(|x| x.id),
-            unit_type: None,
-            amount: 0,
+        NewKind::Have => form.owner = you,
+        NewKind::Reach => {
+            form.owner = you;
+            form.area = area;
+        }
+        NewKind::LoseAtMost => {
+            form.owner = you;
+            form.amount = 0;
+        }
+        NewKind::EnemyEnters => form.area = area,
+        NewKind::Gather => form.amount = DEFAULT_GATHER,
+        NewKind::Survive | NewKind::TimeRunsOut => form.amount = DEFAULT_SECONDS,
+    }
+    form
+}
+
+/// The goal the form sets up, once it has all it needs.
+fn form_goal(form: &GoalForm, view: &SandboxView, draft: &ScenarioDraftView) -> Option<NewGoal> {
+    let unit_label = |unit_type: Option<u16>| unit_type.and_then(|x| unit_label(view, x));
+    let area_label = |area: usize| {
+        draft
+            .areas
+            .get(area)
+            .map(|x| truncate_utf16(&x.name, MAX_LABEL))
+    };
+    Some(match form.kind {
+        NewKind::Kill => NewGoal::Kill {
+            owner: form.owner?,
+            unit_type: form.unit_type,
+            count: form.amount.max(1),
+            label: unit_label(form.unit_type),
         },
-        NewKind::Within => GoalForm {
-            kind,
-            owner: None,
-            unit_type: None,
-            amount: DEFAULT_SECONDS,
+        NewKind::Have => NewGoal::Have {
+            unit_type: form.unit_type?,
+            count: form.amount.max(1),
+            label: unit_label(form.unit_type),
         },
+        NewKind::Reach => NewGoal::Reach {
+            area: form.area?,
+            unit_type: form.unit_type,
+            count: form.amount.max(1),
+            label: unit_label(form.unit_type),
+        },
+        NewKind::Spot => NewGoal::Spot {
+            owner: form.owner?,
+            unit_type: form.unit_type?,
+            label: unit_label(form.unit_type),
+        },
+        NewKind::Gather => NewGoal::Gather {
+            gas: form.gas,
+            amount: form.amount.max(1),
+            label: Some(resource_label(form.gas)),
+        },
+        NewKind::Survive => NewGoal::Survive {
+            seconds: form.amount.clamp(1, MAX_SECONDS),
+        },
+        NewKind::LoseAtMost => NewGoal::LoseAtMost {
+            unit_type: form.unit_type,
+            count: form.amount,
+            label: unit_label(form.unit_type),
+        },
+        NewKind::EnemyEnters => NewGoal::EnemyEnters {
+            area: form.area?,
+            label: area_label(form.area?),
+        },
+        NewKind::TimeRunsOut => NewGoal::TimeRunsOut {
+            seconds: form.amount.clamp(1, MAX_SECONDS),
+        },
+    })
+}
+
+/// What a goal gathering gas, or minerals, labels what it gathers.
+fn resource_label(gas: bool) -> String {
+    match gas {
+        true => tr!("sandbox.goalGas", "Gas"),
+        false => tr!("sandbox.goalMinerals", "Minerals"),
     }
 }
 
-/// The goal being set up: whose units it counts and of what kind, how many, and the buttons that
-/// add it or put it away.
+/// The goal being set up: whose units it counts and of what kind, where, how many, and the buttons
+/// that add it or put it away.
 fn goal_form(
     ui: &mut Ui,
     authoring: &mut Authoring,
     view: &SandboxView,
+    draft: &ScenarioDraftView,
     mut form: GoalForm,
     edit: &mut impl FnMut(ScenarioEdit),
 ) {
-    let title = match form.kind {
-        NewKind::Kill => tr!("sandbox.scenarioNewKill", "New goal: kill units"),
-        NewKind::LoseAtMost => tr!("sandbox.scenarioNewLose", "New goal: lose at most"),
-        NewKind::Within => tr!("sandbox.scenarioNewTime", "New goal: time limit"),
-    };
-    section(ui, &title);
-    if form.kind == NewKind::Kill {
+    section(ui, &form.kind.form_title());
+    let counts_others = matches!(form.kind, NewKind::Kill | NewKind::Spot);
+    if counts_others {
         let others: Vec<_> = view.players.iter().filter(|x| !x.you).collect();
         chip_rows(
             ui,
@@ -688,65 +1093,137 @@ fn goal_form(
                 if response.clicked() && form.owner != Some(player.id) {
                     form.owner = Some(player.id);
                     form.unit_type = None;
-                    form.amount = roster_count(view, player.id, None).clamp(1, MAX_COUNT);
+                    if form.kind == NewKind::Kill {
+                        form.amount = roster_count(view, player.id, None).clamp(1, MAX_COUNT);
+                    }
                 }
             },
         );
     }
-    if form.kind != NewKind::Within
-        && let Some(owner) = form.owner
-    {
-        let kinds: Vec<&RosterEntry> = view.roster.iter().filter(|x| x.owner == owner).collect();
-        let any = tr!("sandbox.scenarioAnyUnit", "Any unit");
-        chip_rows(ui, kinds.len() + 1, 2, |ui, index, width| {
-            let (unit_type, label, count) = match index {
-                0 => (None, any.clone(), roster_count(view, owner, None)),
-                _ => {
-                    let entry = kinds[index - 1];
-                    (Some(entry.unit_type), roster_name(view, entry), entry.count)
-                }
-            };
-            let text = format!("{label} ×{count}");
+    if matches!(form.kind, NewKind::Reach | NewKind::EnemyEnters) {
+        section(ui, &tr!("sandbox.scenarioFormArea", "Area"));
+        chip_rows(ui, draft.areas.len(), 2, |ui, index, width| {
             let response = choice_chip(
                 ui,
-                Id::new(("sb_scenario_form_kind", index)),
-                &text,
+                Id::new(("sb_scenario_form_area", index)),
+                &draft.areas[index].name,
                 None,
-                form.unit_type == unit_type,
+                form.area == Some(index),
                 width,
             );
-            hint(ui, &response, &label, None, &[]);
-            if response.clicked() && form.unit_type != unit_type {
-                form.unit_type = unit_type;
-                if form.kind == NewKind::Kill {
-                    form.amount = count.clamp(1, MAX_COUNT);
-                }
+            if response.clicked() {
+                form.area = Some(index);
             }
         });
     }
+    match form.kind {
+        // A goal that has to name a kind picks it from every kind the player's race has.
+        NewKind::Have | NewKind::Spot => {
+            section(ui, &tr!("sandbox.scenarioFormUnit", "Unit"));
+            let race = form
+                .owner
+                .and_then(|x| view.player(x))
+                .and_then(|x| x.race)
+                .unwrap_or(SpawnRace::Terran);
+            for buildings in [false, true] {
+                if let Some(unit) = unit_grid(
+                    ui,
+                    view,
+                    roster(race, buildings),
+                    form.unit_type,
+                    match buildings {
+                        true => "goal_buildings",
+                        false => "goal_units",
+                    },
+                ) {
+                    form.unit_type = Some(unit);
+                }
+            }
+        }
+        NewKind::Kill | NewKind::Reach | NewKind::LoseAtMost => {
+            if let Some(owner) = form.owner {
+                let kinds: Vec<&RosterEntry> =
+                    view.roster.iter().filter(|x| x.owner == owner).collect();
+                let any = tr!("sandbox.scenarioAnyUnit", "Any unit");
+                chip_rows(ui, kinds.len() + 1, 2, |ui, index, width| {
+                    let (unit_type, label, count) = match index {
+                        0 => (None, any.clone(), roster_count(view, owner, None)),
+                        _ => {
+                            let entry = kinds[index - 1];
+                            (Some(entry.unit_type), roster_name(view, entry), entry.count)
+                        }
+                    };
+                    let text = format!("{label} ×{count}");
+                    let response = choice_chip(
+                        ui,
+                        Id::new(("sb_scenario_form_kind", index)),
+                        &text,
+                        None,
+                        form.unit_type == unit_type,
+                        width,
+                    );
+                    hint(ui, &response, &label, None, &[]);
+                    if response.clicked() && form.unit_type != unit_type {
+                        form.unit_type = unit_type;
+                        if form.kind == NewKind::Kill {
+                            form.amount = count.clamp(1, MAX_COUNT);
+                        }
+                    }
+                });
+            }
+        }
+        NewKind::Gather => {
+            chip_rows(ui, 2, 2, |ui, index, width| {
+                let gas = index == 1;
+                let response = choice_chip(
+                    ui,
+                    Id::new(("sb_scenario_form_resource", index)),
+                    &resource_label(gas),
+                    None,
+                    form.gas == gas,
+                    width,
+                );
+                if response.clicked() {
+                    form.gas = gas;
+                }
+            });
+        }
+        NewKind::Survive | NewKind::EnemyEnters | NewKind::TimeRunsOut => (),
+    }
+    let kind = form.kind.goal_kind();
+    if steps_amount(kind) {
+        let delta = widgets::stepper(
+            ui,
+            &amount_label(kind, form.amount),
+            vec2(ui.available_width(), CHIP_ROW),
+        );
+        form.amount = step_amount(kind, form.amount, delta);
+    }
+    let goal = form_goal(&form, view, draft);
     let preview = DraftGoalView {
-        kind: form.kind.goal_kind(),
-        pass: form.kind != NewKind::LoseAtMost,
+        kind,
+        pass: form.kind.is_pass(),
         owner: None,
-        label: form.unit_type.and_then(|x| unit_label(view, x)),
+        label: match &goal {
+            Some(
+                NewGoal::Kill { label, .. }
+                | NewGoal::Have { label, .. }
+                | NewGoal::Reach { label, .. }
+                | NewGoal::Spot { label, .. }
+                | NewGoal::Gather { label, .. }
+                | NewGoal::LoseAtMost { label, .. }
+                | NewGoal::EnemyEnters { label, .. },
+            ) => label.clone(),
+            _ => None,
+        },
         amount: form.amount,
         available: None,
-    };
-    let rule = preview.rule();
-    let label = match form.kind {
-        NewKind::Within => clock(form.amount),
-        _ => form.amount.to_string(),
-    };
-    let delta = widgets::stepper(ui, &label, vec2(ui.available_width(), CHIP_ROW));
-    form.amount = match form.kind {
-        NewKind::Within => step_seconds(form.amount, delta),
-        NewKind::Kill => step_count(form.amount, delta, 1),
-        NewKind::LoseAtMost => step_count(form.amount, delta, 0),
+        area: form.area,
     };
     ui.label(
         text::body(14.0, BodyWeight::Medium)
             .with_color(theme::TEXT_SECONDARY)
-            .job_wrapped(&rule, ui.available_width()),
+            .job_wrapped(&preview.rule(), ui.available_width()),
     );
     let mut close = false;
     row(ui, 34.0, |ui| {
@@ -760,36 +1237,24 @@ fn goal_form(
             vec2(half, 34.0),
             widgets::ButtonPlate::standard(),
         );
-        let add = widgets::plate_button(
-            ui,
-            &spec,
-            &tr!("sandbox.scenarioAddGoalButton", "Add goal"),
-            vec2(half, 34.0),
-            widgets::ButtonPlate::primary(),
-        );
+        let add = ui
+            .add_enabled_ui(goal.is_some(), |ui| {
+                widgets::plate_button(
+                    ui,
+                    &spec,
+                    &tr!("sandbox.scenarioAddGoalButton", "Add goal"),
+                    vec2(half, 34.0),
+                    widgets::ButtonPlate::primary(),
+                )
+            })
+            .inner;
         if cancel.clicked() {
             close = true;
         }
-        if add.clicked() {
-            let goal = match form.kind {
-                NewKind::Kill => form.owner.map(|owner| NewGoal::Kill {
-                    owner,
-                    unit_type: form.unit_type,
-                    count: form.amount.max(1),
-                    label: preview.label.clone(),
-                }),
-                NewKind::LoseAtMost => Some(NewGoal::LoseAtMost {
-                    unit_type: form.unit_type,
-                    count: form.amount,
-                    label: preview.label.clone(),
-                }),
-                NewKind::Within => Some(NewGoal::Within {
-                    seconds: form.amount.clamp(1, MAX_SECONDS),
-                }),
-            };
-            if let Some(goal) = goal {
-                edit(ScenarioEdit::AddGoal(goal));
-            }
+        if add.clicked()
+            && let Some(goal) = goal.clone()
+        {
+            edit(ScenarioEdit::AddGoal(goal));
             close = true;
         }
     });

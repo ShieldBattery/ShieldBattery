@@ -58,6 +58,7 @@ pub(super) fn draw(
     ctx: &Context,
     sandbox: &mut SandboxUi,
     view: &SandboxView,
+    preview: Option<&super::SessionView>,
     screen: Rect,
     asked: &mut Vec<SandboxCommand>,
 ) -> Rect {
@@ -101,6 +102,23 @@ pub(super) fn draw(
                                             ui,
                                             &mut sandbox.authoring,
                                             view,
+                                            asked,
+                                        );
+                                    }
+                                    (Tool::Areas, _) => {
+                                        super::areas::inspector(
+                                            ui,
+                                            &mut sandbox.areas,
+                                            view,
+                                            asked,
+                                        );
+                                    }
+                                    (Tool::Reference, _) => {
+                                        super::reference::inspector(
+                                            ui,
+                                            &mut sandbox.reference,
+                                            view,
+                                            preview,
                                             asked,
                                         );
                                     }
@@ -172,6 +190,22 @@ fn header(ui: &mut Ui, sandbox: &SandboxUi, view: &SandboxView) -> f32 {
             tr!(
                 "sandbox.goalsSubtitle",
                 "What an attempt has to do to pass, and what fails it"
+            ),
+        ),
+        (Tool::Areas, _) => (
+            Lead::Glyph(Icon::Areas),
+            tr!("sandbox.toolAreas", "Areas"),
+            tr!(
+                "sandbox.areasSubtitle",
+                "Parts of the map the goals refer to"
+            ),
+        ),
+        (Tool::Reference, _) => (
+            Lead::Glyph(Icon::Reference),
+            tr!("sandbox.toolReference", "Reference"),
+            tr!(
+                "sandbox.referenceSubtitle",
+                "The run players watch, and its coaching"
             ),
         ),
         (Tool::Select, Some(selection)) => {
@@ -263,6 +297,32 @@ fn selection_title(selection: &SelectionView) -> String {
 pub(super) fn section(ui: &mut Ui, label: &str) {
     ui.add_space(2.0);
     ui.label(text::column_label().job(label));
+}
+
+/// A one-line field to type into, as wide as the room it stands in, `placeholder` shown while it
+/// is empty. Takes at most `max` characters.
+pub(super) fn text_field(
+    ui: &mut Ui,
+    id: Id,
+    typed: &mut String,
+    placeholder: &str,
+    max: usize,
+) -> egui::Response {
+    let spec = text::body(13.5, BodyWeight::Regular);
+    let field = egui::TextEdit::singleline(typed)
+        .id(id)
+        .font(spec.font.clone())
+        .text_color(theme::TEXT_PRIMARY)
+        .background_color(egui::Color32::from_rgba_unmultiplied(24, 32, 49, 200))
+        .hint_text(
+            text::body(13.5, BodyWeight::Regular)
+                .with_color(theme::TEXT_DIM)
+                .job(placeholder),
+        )
+        .char_limit(max)
+        .margin(Margin::symmetric(8, 6))
+        .desired_width(ui.available_width());
+    ui.add(field)
 }
 
 /// A line of quiet text, wrapped to the inspector.
@@ -384,7 +444,7 @@ fn acting_as(ui: &mut Ui, view: &SandboxView, asked: &mut Vec<SandboxCommand>) {
 /// the cheats. Returns the tool a row of the goals asks for.
 fn scenario(ui: &mut Ui, view: &SandboxView, asked: &mut Vec<SandboxCommand>) -> Option<Tool> {
     acting_as(ui, view, asked);
-    let tool = super::authoring::summary(ui, view);
+    let tool = super::authoring::summary(ui, view, asked);
     // The players' heading names the two columns of steppers under each player as well.
     let half = (ui.available_width() - 6.0) / 2.0;
     row(ui, 18.0, |ui| {
@@ -685,7 +745,7 @@ fn units(ui: &mut Ui, sandbox: &mut SandboxUi, view: &SandboxView) {
 }
 
 /// A grid of command icons, returning the unit picked from it this frame.
-fn unit_grid(
+pub(super) fn unit_grid(
     ui: &mut Ui,
     view: &SandboxView,
     units: &[u16],

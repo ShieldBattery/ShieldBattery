@@ -21,6 +21,7 @@ use egui::{
     Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2,
 };
 
+pub(in crate::sandbox) use coaching::paint_marks;
 pub(in crate::sandbox) use goals::goal_rule;
 
 use super::icons::{Icon, paint_icon};
@@ -59,7 +60,7 @@ const SPEED_KEYS: &str = "−/+";
 const REWIND_REPEATS: u32 = 6;
 
 /// The coach's ink.
-const INK: Color32 = AMBER60;
+pub(in crate::sandbox) const INK: Color32 = AMBER60;
 
 /// The color of the modes the person watches in, their commands going nowhere.
 const PASSIVE: Color32 = PURPLE70;
@@ -84,6 +85,11 @@ pub(super) fn clock(seconds: f32) -> String {
 /// How many seconds of game time `frames` are, at 42 ms a frame.
 fn seconds(frames: u32) -> f32 {
     frames as f32 * 0.042
+}
+
+/// `frames` of game time as minutes and seconds.
+pub(in crate::sandbox) fn clock_of_frames(frames: u32) -> String {
+    clock(seconds(frames))
 }
 
 /// What the keys act on, as the last frame left the scenario.

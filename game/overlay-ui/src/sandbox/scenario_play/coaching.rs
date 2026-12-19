@@ -100,7 +100,7 @@ pub(super) fn draw(
 }
 
 /// Paints `moment`'s marks in `ink`, the key it asks for by the pointer.
-fn paint_marks(
+pub(in crate::sandbox) fn paint_marks(
     ctx: &Context,
     painter: &Painter,
     moment: &MomentView,

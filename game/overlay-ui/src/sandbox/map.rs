@@ -118,7 +118,7 @@ pub(super) fn armed_layer(
                         });
                     }
                 }
-                Tool::Select | Tool::Goals => {}
+                Tool::Select | Tool::Goals | Tool::Areas | Tool::Reference => {}
             }
         });
     outcome
@@ -269,11 +269,33 @@ pub(super) fn tool_hint_text(tool: Tool, palette: &Palette, view: &SandboxView) 
             "sandbox.hintGoals",
             "Select another player's units to count them in a Kill goal · Esc for Select"
         ),
+        Tool::Areas => tr!("sandbox.hintAreas", "Drag to draw an area · Esc for Select"),
+        Tool::Reference => match view.scenario_draft.as_ref() {
+            Some(draft) if draft.recording => tr!(
+                "sandbox.hintRecording",
+                "Play your side as the scenario should be played"
+            ),
+            Some(draft) if draft.reference_frames.is_some() => tr!(
+                "sandbox.hintReference",
+                "Scrub the run, then add moments where coaching helps"
+            ),
+            _ => tr!(
+                "sandbox.hintReferenceEmpty",
+                "Record a reference run to add moments"
+            ),
+        },
     }
 }
 
-/// The quiet line above the console saying what the tool in use does with the map.
-pub(super) fn tool_hint(ctx: &Context, tool: Tool, palette: &Palette, view: &SandboxView) {
+/// The quiet line above the console saying what the tool in use does with the map, and the keys
+/// that act in it.
+pub(super) fn tool_hint(
+    ctx: &Context,
+    tool: Tool,
+    palette: &Palette,
+    view: &SandboxView,
+    keys: &[(Vec<&'static str>, String)],
+) {
     let screen = ctx.viewport_rect();
     let bottom = console_top(ctx, screen) - HINT_GAP;
     let label = tool_hint_text(tool, palette, view);
@@ -290,11 +312,19 @@ pub(super) fn tool_hint(ctx: &Context, tool: Tool, palette: &Palette, view: &San
                 .corner_radius(theme::radius(theme::RADIUS_CHIP))
                 .inner_margin(Margin::symmetric(10, 4))
                 .show(ui, |ui| {
-                    ui.label(
-                        text::body(12.5, BodyWeight::Regular)
-                            .with_color(theme::TEXT_SECONDARY)
-                            .job(&label),
-                    );
+                    super::row(ui, 20.0, |ui| {
+                        ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
+                        let spec =
+                            text::body(12.5, BodyWeight::Regular).with_color(theme::TEXT_SECONDARY);
+                        ui.label(spec.job(&label));
+                        for (caps, name) in keys {
+                            ui.add_space(8.0);
+                            for cap in caps {
+                                crate::kit::widgets::kbd(ui, cap);
+                            }
+                            ui.label(spec.job(name));
+                        }
+                    });
                 });
         });
 }

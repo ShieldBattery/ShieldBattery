@@ -4,10 +4,11 @@
 
 use egui::{Color32, Rect, pos2};
 use overlay_ui::sandbox::{
-    AttemptOutcome, AttemptView, Cheat, DraftGoalView, EndedView, EventView, GoalKind, GoalState,
-    GoalView, HintsSetting, MarkView, Mode, MomentOutcome, MomentView, OrderView, PlayerView,
-    RosterEntry, RunShown, SandboxView, ScenarioDraftView, ScenarioMode, ScenarioView,
-    SelectionView, SessionView, SpawnRace, StateUnavailable, Tool, spawn_units,
+    AreaView, AttemptOutcome, AttemptView, Cheat, DraftGoalView, DraftMomentView, EndedView,
+    EventView, GoalKind, GoalState, GoalView, HintsSetting, MarkView, Mode, MomentOutcome,
+    MomentView, OrderView, PlayerView, RosterEntry, RunShown, SandboxView, ScenarioDraftView,
+    ScenarioMode, ScenarioView, SelectionView, SessionView, SpawnRace, StateUnavailable, Tool,
+    spawn_units,
 };
 use serde::{Deserialize, Serialize};
 
@@ -29,8 +30,13 @@ pub struct Knobs {
     pub scenario: PlayKnob,
     /// Whether the scenario being played is played from the builder.
     pub from_builder: bool,
-    /// The scenario being made: none yet, or one with three goals.
+    /// The scenario being made: none yet, or one with a goal of every kind, an area, and a
+    /// reference run with moments along it.
     pub draft: bool,
+    /// The reference run being looked over in the builder, by the Reference tool.
+    pub reference_preview: bool,
+    /// The reference run being recorded.
+    pub recording: bool,
 }
 
 /// The state of a scenario being played, as the preview persists it.
@@ -75,6 +81,8 @@ impl Default for Knobs {
             scenario: PlayKnob::None,
             from_builder: false,
             draft: false,
+            reference_preview: false,
+            recording: false,
         }
     }
 }
@@ -86,7 +94,9 @@ pub enum ToolKnob {
     /// The Units tool, with twelve Zerglings picked.
     Units,
     Erase,
+    Areas,
     Goals,
+    Reference,
 }
 
 impl ToolKnob {
@@ -95,7 +105,9 @@ impl ToolKnob {
             ToolKnob::Select => (Tool::Select, None),
             ToolKnob::Units => (Tool::Units, Some((ZERGLING, 12))),
             ToolKnob::Erase => (Tool::Erase, None),
+            ToolKnob::Areas => (Tool::Areas, None),
             ToolKnob::Goals => (Tool::Goals, None),
+            ToolKnob::Reference => (Tool::Reference, None),
         }
     }
 }
@@ -135,10 +147,18 @@ pub enum Preset {
     GoalsEmpty,
     /// The scenario being made, tried from the builder with a hint marking a move.
     ScenarioFromBuilder,
+    /// The Areas tool with an area drawn.
+    Areas,
+    /// The Reference tool before a reference run is recorded.
+    ReferenceEmpty,
+    /// The Reference tool looking over the run, its moments along the strip.
+    Reference,
+    /// The reference run being recorded.
+    Recording,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 22] = [
+    pub const ALL: [Preset; 26] = [
         Preset::Edit,
         Preset::Units,
         Preset::Selection,
@@ -161,6 +181,10 @@ impl Preset {
         Preset::Goals,
         Preset::GoalsEmpty,
         Preset::ScenarioFromBuilder,
+        Preset::Areas,
+        Preset::ReferenceEmpty,
+        Preset::Reference,
+        Preset::Recording,
     ];
 
     pub fn label(self) -> &'static str {
@@ -187,6 +211,10 @@ impl Preset {
             Preset::Goals => "goals",
             Preset::GoalsEmpty => "goals-empty",
             Preset::ScenarioFromBuilder => "scenario-from-builder",
+            Preset::Areas => "areas",
+            Preset::ReferenceEmpty => "reference-empty",
+            Preset::Reference => "reference",
+            Preset::Recording => "recording",
         }
     }
 
@@ -237,6 +265,22 @@ impl Preset {
                 sandbox.draft = true;
                 sandbox.scenario = PlayKnob::Try;
                 sandbox.from_builder = true;
+            }
+            Preset::Areas => {
+                sandbox.draft = true;
+                sandbox.tool = ToolKnob::Areas;
+            }
+            Preset::ReferenceEmpty => sandbox.tool = ToolKnob::Reference,
+            Preset::Reference => {
+                sandbox.draft = true;
+                sandbox.tool = ToolKnob::Reference;
+                sandbox.reference_preview = true;
+                sandbox.paused = true;
+            }
+            Preset::Recording => {
+                sandbox.tool = ToolKnob::Reference;
+                sandbox.playing = true;
+                sandbox.recording = true;
             }
         }
     }
@@ -556,8 +600,9 @@ fn session_view(knob: PlayKnob, screen: Rect) -> Option<(SessionView, bool)> {
     Some((view, paused))
 }
 
-/// The scenario being made: three goals, the first of which has lost some of the units it counts.
-fn draft_view() -> ScenarioDraftView {
+/// The scenario being made: a goal of every kind, the first of which has lost some of the units it
+/// counts, an area, and a reference run with moments along it, marked for `screen`.
+fn draft_view(screen: Rect) -> ScenarioDraftView {
     let goal = |kind, pass, owner, label: Option<&str>, amount| DraftGoalView {
         kind,
         pass,
@@ -566,12 +611,53 @@ fn draft_view() -> ScenarioDraftView {
         amount,
         // Three of the zerglings to kill were erased since the goal was set.
         available: (kind == GoalKind::Kill).then(|| amount.saturating_sub(3)),
+        area: matches!(kind, GoalKind::Reach | GoalKind::EnemyEnters).then_some(0),
     };
+    let at = |x: f32, y: f32| pos2(screen.width() * x, screen.height() * y);
     ScenarioDraftView {
         goals: vec![
             goal(GoalKind::Kill, true, Some(1), Some("Zergling"), 12),
+            goal(GoalKind::Have, true, None, Some("Terran SCV"), 8),
+            goal(GoalKind::Reach, true, None, Some("Terran Marine"), 4),
+            goal(GoalKind::Gather, true, None, Some("Minerals"), 500),
             goal(GoalKind::LoseMoreThan, false, None, Some("Marine"), 2),
+            goal(GoalKind::EnemyEnters, false, None, Some("Natural ramp"), 1),
             goal(GoalKind::TimeRunsOut, false, None, None, 90),
+        ],
+        areas: vec![AreaView {
+            name: "Natural ramp".into(),
+            rect: Rect::from_min_max(at(0.36, 0.30), at(0.52, 0.50)),
+        }],
+        reference_frames: Some(2140),
+        can_record: true,
+        moments: vec![
+            DraftMomentView {
+                frame: 380,
+                window: 48,
+                caption: Some("Wall the ramp before the lings arrive".into()),
+                marks: vec![
+                    MarkView::Move {
+                        from: Some(at(0.30, 0.56)),
+                        to: at(0.44, 0.40),
+                        radius: 14.0 * screen.width() / 853.0,
+                    },
+                    MarkView::Key { text: "B".into() },
+                ],
+            },
+            DraftMomentView {
+                frame: 1020,
+                window: 72,
+                caption: Some("Pull the SCVs to repair".into()),
+                marks: vec![MarkView::Path {
+                    points: vec![at(0.24, 0.62), at(0.33, 0.50), at(0.42, 0.44)],
+                }],
+            },
+            DraftMomentView {
+                frame: 1700,
+                window: 48,
+                caption: None,
+                marks: Vec::new(),
+            },
         ],
         ..ScenarioDraftView::default()
     }
@@ -622,6 +708,18 @@ pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
     let session = session_view(knobs.scenario, screen);
     let paused = session.as_ref().map_or(knobs.paused, |x| x.1);
     let mut session = session.map(|x| x.0);
+    if knobs.reference_preview && session.is_none() {
+        session = Some(SessionView {
+            mode: ScenarioMode::Watch,
+            from_builder: true,
+            preview: true,
+            has_reference: true,
+            shown: Some(RunShown::Reference),
+            run_frame: 380,
+            run_frames: Some(2140),
+            ..SessionView::default()
+        });
+    }
     if let Some(session) = session.as_mut().filter(|_| knobs.from_builder) {
         session.from_builder = true;
     }
@@ -677,9 +775,18 @@ pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
             ..ScenarioView::default()
         },
         session,
-        scenario_draft: Some(match knobs.draft {
-            true => draft_view(),
-            false => ScenarioDraftView::default(),
+        scenario_draft: Some(match (knobs.draft, knobs.recording) {
+            (true, _) => draft_view(screen),
+            (false, true) => ScenarioDraftView {
+                can_record: true,
+                recording: true,
+                recording_frames: Some(310),
+                ..ScenarioDraftView::default()
+            },
+            (false, false) => ScenarioDraftView {
+                can_record: true,
+                ..ScenarioDraftView::default()
+            },
         }),
         roster: vec![
             roster(0, 0, "Terran Marine", 8),
@@ -713,6 +820,12 @@ pub fn knobs_ui(knobs: &mut crate::knobs::Knobs, ui: &mut egui::Ui) -> bool {
     changed |= ui.checkbox(&mut sandbox.eud, "EUD map").changed();
     changed |= ui.checkbox(&mut sandbox.draft, "scenario made").changed();
     changed |= ui
+        .checkbox(&mut sandbox.reference_preview, "reference run looked over")
+        .changed();
+    changed |= ui
+        .checkbox(&mut sandbox.recording, "reference run recorded")
+        .changed();
+    changed |= ui
         .checkbox(&mut sandbox.from_builder, "scenario from the builder")
         .changed();
     ui.horizontal_wrapped(|ui| {
@@ -743,7 +856,9 @@ pub fn knobs_ui(knobs: &mut crate::knobs::Knobs, ui: &mut egui::Ui) -> bool {
             (ToolKnob::Select, "Select"),
             (ToolKnob::Units, "Units"),
             (ToolKnob::Erase, "Erase"),
+            (ToolKnob::Areas, "Areas"),
             (ToolKnob::Goals, "Goals"),
+            (ToolKnob::Reference, "Reference"),
         ] {
             changed |= ui
                 .selectable_value(&mut sandbox.tool, tool, label)
