@@ -878,14 +878,19 @@ impl OverlayState {
                     .map_or(FASTEST_GAME_SPEED, |replay| replay.game_speed),
             ),
             // A sandbox game pauses with its own controls, which keep the game's pauses unspent,
-            // and only while it is tested: an edited game is always held still.
+            // and only while it runs from the edited position or a run is played back: an edited
+            // game is always held still, and an attempt never stops.
             pause_control: match &bw.sandbox {
-                Some(sandbox) => (sandbox.mode == crate::bw_scr::sandbox::Mode::Test).then_some(
-                    match sandbox.paused {
-                        true => PauseControl::Resume,
-                        false => PauseControl::Pause { left: None },
-                    },
-                ),
+                Some(sandbox) => matches!(
+                    sandbox.mode,
+                    crate::bw_scr::sandbox::Mode::Play
+                        | crate::bw_scr::sandbox::Mode::Watch
+                        | crate::bw_scr::sandbox::Mode::Review
+                )
+                .then_some(match sandbox.paused {
+                    true => PauseControl::Resume,
+                    false => PauseControl::Pause { left: None },
+                }),
                 None => bw.pause_control,
             },
             minimap_rect: self.minimap_place(bw).map(|place| place.rect),

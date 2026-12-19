@@ -63,7 +63,7 @@ pub const SPEEDS: [Speed; 6] = [
 
 impl Speed {
     /// The speed in quarters of 1x.
-    fn quarters(self) -> u32 {
+    pub fn quarters(self) -> u32 {
         match self {
             Speed::Quarter => 1,
             Speed::Half => 2,
@@ -72,18 +72,6 @@ impl Speed {
             Speed::Quadruple => 16,
             Speed::Octuple => 32,
         }
-    }
-
-    /// The speed that runs `multiple` times as fast as 1x, if there is one.
-    pub fn of_multiple(multiple: f64) -> Option<Speed> {
-        SPEEDS
-            .into_iter()
-            .find(|speed| (f64::from(speed.quarters()) / 4.0 - multiple).abs() < 1e-6)
-    }
-
-    /// Whether this speed is slower than 1x.
-    pub fn is_slow(self) -> bool {
-        self.quarters() < Speed::Normal.quarters()
     }
 
     /// The speed as the log shows it.
@@ -520,14 +508,5 @@ mod test {
     fn speeds_are_labelled_by_their_multiple() {
         let labels: Vec<&str> = SPEEDS.iter().map(|x| x.label()).collect();
         assert_eq!(labels, ["0.25x", "0.5x", "1x", "2x", "4x", "8x"]);
-    }
-
-    #[test]
-    fn a_drill_speed_is_found_by_its_multiple() {
-        assert_eq!(Speed::of_multiple(0.25), Some(Speed::Quarter));
-        assert_eq!(Speed::of_multiple(0.5), Some(Speed::Half));
-        assert_eq!(Speed::of_multiple(1.0), Some(Speed::Normal));
-        assert_eq!(Speed::of_multiple(0.3), None);
-        assert!(Speed::Quarter.is_slow() && !Speed::Normal.is_slow());
     }
 }

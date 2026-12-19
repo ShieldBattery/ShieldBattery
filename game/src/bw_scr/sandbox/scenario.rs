@@ -108,8 +108,6 @@ struct InFlight {
     request_id: u32,
     since: Instant,
     simplified: Vec<(SimplifiedState, u32)>,
-    /// Whether the drill being made was left out of the save for having no goal.
-    drill_left_out: bool,
     identity: Identity,
 }
 
@@ -171,7 +169,7 @@ unsafe fn set_rebuilt_units(bw: &BwScr, made: &std::collections::HashMap<u32, Un
 
 /// Whether the scenario's units are all in the states they were saved in, or as near as they
 /// could be brought: no settle is due or running. What starts from the rebuilt position (the
-/// drill, the first edit) waits for this.
+/// scenario played, the first edit) waits for this.
 pub(super) fn is_settled() -> bool {
     !settle::is_settling()
 }
@@ -304,7 +302,7 @@ pub(super) unsafe fn save(bw: &BwScr, as_new: bool) {
         indexes,
         player_ids,
     } = captured;
-    let drill = super::authoring::for_save(
+    let authored = super::authoring::for_save(
         unsafe { super::authoring::map_pixels(bw) },
         |player| {
             player_ids
@@ -312,14 +310,20 @@ pub(super) unsafe fn save(bw: &BwScr, as_new: bool) {
                 .position(|&x| x == player)
                 .map(|x| x as u8)
         },
-        |target| {
-            let unit = unsafe { target.unit(bw)? };
+        |tag| {
+            let unit = unsafe { UnitTag(tag).unit(bw)? };
             indexes.get(&(*unit as usize)).copied()
         },
     );
-    let drill_known = drill.is_some();
-    let (drill, drill_left_out) = drill.unwrap_or((None, false));
-    scenario.drill = drill;
+    if let Some(authored) = authored {
+        scenario.seed = authored.seed;
+        scenario.vary_luck = authored.vary_luck;
+        scenario.vision = authored.vision;
+        scenario.areas = authored.areas;
+        scenario.goals = authored.goals;
+        scenario.moments = authored.moments;
+        scenario.reference = authored.reference;
+    }
     scenario.id = identity.id.clone();
     scenario.name = identity.name.clone();
     scenario.description = identity.description.clone();
@@ -327,7 +331,8 @@ pub(super) unsafe fn save(bw: &BwScr, as_new: bool) {
     scenario.updated_at = now;
     info!(
         "Sandbox scenario: saving {} \"{}\" (request {request_id}, {}): {} players, {} units, {} \
-         resources, simplified {simplified:?}, drill {:?}",
+         resources, simplified {simplified:?}, {} pass and {} fail goals, {} moments, reference \
+         run {:?}",
         scenario.id,
         scenario.name,
         if overwrite.is_some() {
@@ -338,23 +343,24 @@ pub(super) unsafe fn save(bw: &BwScr, as_new: bool) {
         scenario.players.len(),
         scenario.units.len(),
         scenario.resources.len(),
+        scenario.goals.pass.len(),
+        scenario.goals.fail.len(),
+        scenario.moments.len(),
         scenario
-            .drill
+            .reference
             .as_ref()
-            .map(|x| (x.goals.len(), x.steps.len())),
+            .map(|x| (x.frames, x.commands.len())),
     );
     saves.in_flight = Some(InFlight {
         request_id,
         since: Instant::now(),
         simplified,
-        drill_left_out,
         identity,
     });
     game_thread::send_game_msg_to_async(GameThreadMessage::SandboxScenarioSave(Box::new(
         SandboxScenarioSave {
             request_id,
             overwrite: overwrite.is_some(),
-            drill_known,
             scenario: Box::new(scenario),
         },
     )));
@@ -389,7 +395,7 @@ pub fn saved(answer: &SandboxScenarioSaved) {
             Ok(ScenarioSaved {
                 name: answer.name.clone(),
                 simplified: in_flight.simplified,
-                drill_left_out: in_flight.drill_left_out,
+                drill_left_out: false,
             })
         }
         Some(error) => {

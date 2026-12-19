@@ -1,0 +1,1602 @@
+//! Playing a scenario: watching its reference run, trying it, and reviewing an attempt.
+//!
+//! A session opens on the scenario's start, the position every run of it starts from: the game's
+//! position as the session opens (a scenario's rebuilt units brought to their saved states, or the
+//! position edited in the builder). It opens paused there (Opening), and from there the person
+//! watches the reference run (Watch), tries the scenario (Try), and once an attempt has ended
+//! reviews it (Review). Each run starts from the start put back (see [`super::state`]), with the
+//! synced RNG seeded from the run's seed and its frame counted from the start's: the same start,
+//! seed and commands give the same state at the same frame of a run, every time and in every game.
+//! The game's own frame count is never written.
+//!
+//! A run is its seed and the commands given in it, each at the frame of the run it ran before that
+//! frame was simulated. While trying, every command of the person's that acts on units is taken
+//! out of the game's turn and run between steps (see [`super::control`]) and kept with the frame
+//! it ran at; watching the reference and reviewing an attempt run the run's own commands at their
+//! frames instead, and the person's input gives none. A run keeps a keyframe of its state every
+//! [`KEYFRAME_INTERVAL`] frames, with how its goals and moments stood there, so that it can be
+//! sought to any frame: the keyframe at or before it put back, then the frames after simulated in
+//! one call of the game loop. Trying rewinds a keyframe at a time; reviewing seeks anywhere in the
+//! attempt or the reference run, and turns from one to the other at the same frame.
+//!
+//! Trying is at full speed and the world never stops; the coaching's moments come up as hints
+//! while it runs (see [`super::coach`]). Watching and reviewing go at any speed and pause, and
+//! watching stops at each moment until the person goes on.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use base64::prelude::{BASE64_STANDARD, Engine as _};
+use parking_lot::Mutex;
+
+use super::authoring::{self, Content};
+use super::coach::{self, Coach, Hints, Mark};
+use super::judge::{GoalPanel, Judge, Progress};
+use super::mode::{self, Mode};
+use super::pace::{self, Speed};
+use super::scenario::{self, UnitTag};
+use super::state::{self, Kept};
+use super::{control, keep_wanted_cheat_flags, orders, reveal};
+use crate::bw::Bw;
+use crate::bw::unit::Unit;
+use crate::bw_scr::BwScr;
+use crate::game_thread;
+use crate::sandbox_scenario::{
+    AttemptEvent, AttemptOutcome, MomentResult, ScenarioAttempt, ScenarioCommand, ScenarioRun,
+    Vision,
+};
+
+/// How many frames apart a run's keyframes are, at first: a second of game time.
+const KEYFRAME_INTERVAL: u32 = 24;
+/// The most keyframes a run keeps: past it, every other one is dropped and the interval doubled.
+const MAX_KEYFRAMES: usize = 300;
+/// How far back one rewind of an attempt goes at least, in frames: five seconds of game time.
+pub const REWIND_FRAMES: u32 = 120;
+/// The most logic steps one seek runs in a call of the game loop.
+const MAX_SEEK_STEPS: u32 = 100_000;
+/// How many attempts the overlay's history shows.
+const HISTORY_SHOWN: usize = 10;
+
+/// Which of a session's runs.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum RunKind {
+    Reference,
+    Attempt,
+}
+
+/// A command of a run: given at `frame` of the run, as game player `player`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Command {
+    pub frame: u32,
+    pub player: u8,
+    pub bytes: Vec<u8>,
+}
+
+struct Keyframe {
+    frame: u32,
+    kept: Kept,
+    judge: Judge,
+    coach: Coach,
+    hash: String,
+}
+
+/// How a run ended.
+#[derive(Clone, Debug)]
+struct Ended {
+    outcome: AttemptOutcome,
+    frame: u32,
+    events: Vec<AttemptEvent>,
+    moments: Vec<MomentResult>,
+}
+
+struct Run {
+    kind: RunKind,
+    seed: u32,
+    /// By frame.
+    commands: Vec<Command>,
+    /// How many of `commands` the world has run on its way through the run.
+    cursor: usize,
+    /// Whether the run's commands are played back, rather than given by the person.
+    playback: bool,
+    /// By frame, the first the run's start.
+    keyframes: Vec<Keyframe>,
+    interval: u32,
+    judge: Judge,
+    coach: Coach,
+    /// How the goals stood over the run: each time they changed, from the frame they changed on.
+    progress: Vec<(u32, Vec<Progress>)>,
+    /// The frames it lasts, once that is known.
+    frames: Option<u32>,
+    ended: Option<Ended>,
+    start_hash: String,
+}
+
+impl Run {
+    /// How the goals stood at `frame`, as far as the run has been followed.
+    fn progress_at(&self, frame: u32) -> Option<&[Progress]> {
+        let at = self.progress.partition_point(|x| x.0 <= frame);
+        self.progress
+            .get(at.checked_sub(1)?)
+            .map(|x| x.1.as_slice())
+    }
+
+    /// The last keyframe at or before `frame`.
+    fn keyframe_at_or_before(&self, frame: u32) -> Option<usize> {
+        self.keyframes
+            .partition_point(|x| x.frame <= frame)
+            .checked_sub(1)
+    }
+
+    /// Drops every other keyframe after the first and doubles the interval, once there are too
+    /// many.
+    fn thin_keyframes(&mut self) {
+        if self.keyframes.len() <= MAX_KEYFRAMES {
+            return;
+        }
+        let interval = self.interval * 2;
+        self.keyframes.retain(|x| x.frame % interval == 0);
+        self.interval = interval;
+    }
+}
+
+/// What a seek is to do once the world is at the keyframe it starts from.
+#[derive(Copy, Clone, Debug)]
+struct Seek {
+    kind: RunKind,
+    to: u32,
+    /// Whether the world goes back to the start once it got there, as when the reference run is
+    /// followed through as the session opens.
+    back_to_start: bool,
+    /// What the person asked for while the session opened, carried out once the world is back.
+    then: Option<Ask>,
+}
+
+/// How one attempt of the session went, for the history.
+#[derive(Clone, Debug)]
+pub struct AttemptSummary {
+    pub outcome: AttemptOutcome,
+    pub frames: u32,
+    pub moments: Vec<MomentResult>,
+}
+
+struct Session {
+    content: Content,
+    person: u8,
+    /// Whether it was opened from the builder, to go back to editing as it ends; `None` for a
+    /// game started to play its scenario. Holds the speed and reveal the builder had.
+    builder: Option<(Speed, bool)>,
+    start: Kept,
+    start_frame: u32,
+    reference: Option<Run>,
+    /// Whether the reference run starts from a position hashing as the one it was recorded from.
+    reference_matches: bool,
+    attempt: Option<Run>,
+    /// The run the world is in, `None` at the start.
+    shown: Option<RunKind>,
+    attempts: u32,
+    history: Vec<AttemptSummary>,
+    hints: Hints,
+    /// Which moments show their hint in the attempt being tried.
+    hinted: Vec<bool>,
+    /// The moment watching stopped at, until the person goes on.
+    held_at: Option<usize>,
+    seek: Option<Seek>,
+}
+
+impl Session {
+    fn run(&self, kind: RunKind) -> Option<&Run> {
+        match kind {
+            RunKind::Reference => self.reference.as_ref(),
+            RunKind::Attempt => self.attempt.as_ref(),
+        }
+    }
+
+    fn run_mut(&mut self, kind: RunKind) -> Option<&mut Run> {
+        match kind {
+            RunKind::Reference => self.reference.as_mut(),
+            RunKind::Attempt => self.attempt.as_mut(),
+        }
+    }
+
+    fn shown_run(&self) -> Option<&Run> {
+        self.run(self.shown?)
+    }
+
+    fn shown_run_mut(&mut self) -> Option<&mut Run> {
+        self.run_mut(self.shown?)
+    }
+}
+
+static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+
+/// A reference run being recorded in the builder: its start and the commands given so far.
+struct Recording {
+    seed: u32,
+    start_frame: u32,
+    start_hash: String,
+    commands: Vec<Command>,
+}
+
+static RECORDING: Mutex<Option<Recording>> = Mutex::new(None);
+
+/// Whether a seek's steps are running, which nothing else of the session acts on.
+static SEEKING: AtomicBool = AtomicBool::new(false);
+
+/// Forgets the session of the game before.
+pub(super) fn reset_for_game_init() {
+    *SESSION.lock() = None;
+    *RECORDING.lock() = None;
+    SEEKING.store(false, Ordering::Relaxed);
+}
+
+/// Whether the game was started to play its scenario, rather than to edit it.
+pub(super) fn is_play() -> bool {
+    game_thread::setup_info().is_some_and(|x| x.sandbox_options.play)
+        && scenario::launched_scenario().is_some()
+}
+
+/// Whether a session opened from the builder is on.
+pub(super) fn is_from_builder() -> bool {
+    SESSION.lock().as_ref().is_some_and(|x| x.builder.is_some())
+}
+
+/// Whether the commands of the person's that act on units are taken out of the game's turn to be
+/// run between steps and kept with the run: while trying, and while recording the reference run.
+pub(super) fn takes_commands() -> bool {
+    if RECORDING.lock().is_some() {
+        return true;
+    }
+    mode::mode() == Mode::Try
+        && SESSION
+            .lock()
+            .as_ref()
+            .and_then(|x| x.attempt.as_ref())
+            .is_some_and(|x| x.ended.is_none() && !x.playback)
+}
+
+/// The state hash of the simulation, as 16 hex digits.
+unsafe fn hash(bw: &BwScr) -> String {
+    unsafe {
+        bw.rollback_sync_probe(None).map_or_else(
+            || "unknown".into(),
+            |x| format!("{:016x}", x.hash.combined()),
+        )
+    }
+}
+
+/// Seeds the synced RNG: its advancing state is set to `seed` and its draw count to 0. The game's
+/// own seed, which never changes, is left as it is.
+unsafe fn seed_rng(bw: &BwScr, seed: u32) {
+    unsafe {
+        let words = bw.rng_seed.resolve_as_ptr();
+        words.write_unaligned(seed);
+        words.add(2).write_unaligned(0);
+    }
+}
+
+/// A new seed for an attempt that varies its luck.
+fn new_seed() -> u32 {
+    let mut bytes = [0u8; 4];
+    if getrandom::fill(&mut bytes).is_err() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |x| x.subsec_nanos());
+        bytes = nanos.to_le_bytes();
+    }
+    u32::from_le_bytes(bytes)
+}
+
+/// The frame the world is on, counted from the start.
+unsafe fn run_frame(bw: &BwScr, session: &Session) -> u32 {
+    unsafe {
+        bw.rollback_frame_count()
+            .unwrap_or(0)
+            .saturating_sub(session.start_frame)
+    }
+}
+
+/// The reference run's commands, decoded: a command whose bytes aren't base64 is left out.
+fn reference_commands(run: &ScenarioRun) -> Vec<Command> {
+    let mut commands: Vec<Command> = run
+        .commands
+        .iter()
+        .filter_map(|x| {
+            Some(Command {
+                frame: x.frame,
+                player: x.player,
+                bytes: BASE64_STANDARD.decode(&x.bytes).ok()?,
+            })
+        })
+        .collect();
+    commands.sort_by_key(|x| x.frame);
+    commands
+}
+
+/// The commands of a run as the scenario format keeps them: `player_index` gives a game player's
+/// scenario index.
+fn scenario_commands(
+    commands: &[Command],
+    player_index: impl Fn(u8) -> Option<u8>,
+) -> Vec<ScenarioCommand> {
+    commands
+        .iter()
+        .filter_map(|x| {
+            Some(ScenarioCommand {
+                frame: x.frame,
+                player: player_index(x.player)?,
+                bytes: BASE64_STANDARD.encode(&x.bytes),
+            })
+        })
+        .collect()
+}
+
+/// The scenario index of each game player, as the setup's slots play.
+fn launched_player_index(player: u8) -> Option<u8> {
+    scenario::slot_players()
+        .iter()
+        .position(|&x| x == Some(player))
+        .and_then(|x| u8::try_from(x).ok())
+}
+
+/// Opens a session on the position the game is at, the scenario's or the builder's, paused on it.
+/// `builder` is the speed and reveal of the builder to go back to, or `None` for a game started to
+/// play its scenario, and `then` what to carry out once it has opened. Returns whether it opened.
+unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) -> bool {
+    unsafe {
+        let Some(person) = control::person(bw) else {
+            warn!("Sandbox session: no local player; the scenario can't be played");
+            return false;
+        };
+        let Some(authored) = authoring::current() else {
+            warn!("Sandbox session: nothing to play");
+            return false;
+        };
+        let content = authored.content();
+        let Some(start) = state::capture(bw) else {
+            warn!(
+                "Sandbox session: the start can't be kept: {:?}",
+                state::panel().unavailable
+            );
+            return false;
+        };
+        let start_frame = start.frame();
+        let history = match builder {
+            Some(_) => Vec::new(),
+            None => launched_attempts(&content),
+        };
+        let reference = content.reference.as_ref().map(|run| Run {
+            kind: RunKind::Reference,
+            seed: run.seed,
+            commands: reference_commands(run),
+            cursor: 0,
+            playback: true,
+            keyframes: Vec::new(),
+            interval: KEYFRAME_INTERVAL,
+            judge: Judge::start(bw, &content.goals, person),
+            coach: Coach::new(&content.moments),
+            progress: Vec::new(),
+            frames: Some(run.frames),
+            ended: None,
+            start_hash: String::new(),
+        });
+        let has_reference = reference.is_some();
+        info!(
+            "Sandbox session: opened at frame {start_frame}{}: {} pass and {} fail goals, {} \
+             moments, reference run {:?}, {} attempts before",
+            match builder {
+                Some(_) => " from the builder",
+                None => "",
+            },
+            content.goals.pass.len(),
+            content.goals.fail.len(),
+            content.moments.len(),
+            content
+                .reference
+                .as_ref()
+                .map(|x| (x.frames, x.commands.len())),
+            history.len(),
+        );
+        *SESSION.lock() = Some(Session {
+            content,
+            person,
+            builder,
+            start,
+            start_frame,
+            reference,
+            reference_matches: true,
+            attempt: None,
+            shown: None,
+            attempts: 0,
+            history,
+            hints: Hints::Fading,
+            hinted: Vec::new(),
+            held_at: None,
+            seek: None,
+        });
+        mode::set(Mode::Opening);
+        pace::set_paused(bw, true);
+        if has_reference {
+            // Followed through once now, for its goals and moments to be known at every frame
+            // while an attempt is reviewed, and its keyframes for turning to it.
+            begin_run(bw, RunKind::Reference, None);
+            if let Some(session) = SESSION.lock().as_mut() {
+                let to = session
+                    .reference
+                    .as_ref()
+                    .and_then(|x| x.frames)
+                    .unwrap_or(0);
+                session.seek = Some(Seek {
+                    kind: RunKind::Reference,
+                    to,
+                    back_to_start: true,
+                    then,
+                });
+            }
+        } else if let Some(then) = then {
+            ask(bw, then);
+        }
+        true
+    }
+}
+
+/// The attempts the app keeps of the scenario the game was started from, as far as they can be of
+/// its moments.
+fn launched_attempts(content: &Content) -> Vec<AttemptSummary> {
+    let Some(options) = game_thread::setup_info().map(|x| &x.sandbox_options) else {
+        return Vec::new();
+    };
+    options
+        .attempts
+        .iter()
+        .map(|x| AttemptSummary {
+            outcome: x.outcome,
+            frames: x.frames,
+            moments: match x.moments.len() == content.moments.len() {
+                true => x.moments.clone(),
+                false => vec![MomentResult::Shown; content.moments.len()],
+            },
+        })
+        .collect()
+}
+
+/// Opens the session of a game started to play its scenario, the first time it is called once the
+/// scenario is rebuilt.
+pub(super) unsafe fn open_if_play(bw: &BwScr) {
+    if !is_play() {
+        return;
+    }
+    unsafe {
+        if !open(bw, None, None) {
+            mode::set(Mode::Opening);
+            return;
+        }
+        let vision = SESSION.lock().as_ref().map(|x| x.content.vision);
+        if let Some(vision) = vision {
+            reveal::set(bw, vision == Vision::Revealed);
+        }
+    }
+}
+
+/// Opens a session on the edited position from the builder, keeping that position to come back to,
+/// and asks for `then` in it.
+pub(super) unsafe fn open_from_builder(bw: &BwScr, then: Ask) {
+    unsafe {
+        if mode::mode() == Mode::Play {
+            mode::leave_play(bw);
+        }
+        if mode::mode() != Mode::Edit {
+            return;
+        }
+        control::release(bw);
+        if !state::save(bw) {
+            warn!("Sandbox session: the edited position couldn't be kept");
+            return;
+        }
+        let (speed, _) = pace::panel();
+        if !open(bw, Some((speed, reveal::is_revealed())), Some(then)) {
+            leave_to_builder(bw);
+        }
+    }
+}
+
+/// Ends a session opened from the builder, back in Edit at the edited position.
+unsafe fn leave_to_builder(bw: &BwScr) {
+    unsafe {
+        let builder = SESSION.lock().take().and_then(|x| x.builder);
+        let restored = state::restore(bw);
+        if restored {
+            keep_wanted_cheat_flags(bw);
+            reveal::after_restore(bw);
+        }
+        if let Some((speed, revealed)) = builder {
+            pace::set_speed(bw, speed);
+            if reveal::is_revealed() != revealed {
+                reveal::set(bw, revealed);
+            }
+        }
+        mode::set(Mode::Edit);
+        pace::set_paused(bw, true);
+        info!("Sandbox session: back to Edit; the edited position was put back: {restored}");
+    }
+}
+
+/// What the person asks of a session.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum Ask {
+    /// Watch the reference run from the start.
+    Watch,
+    /// Try the scenario from the start, a new attempt.
+    Try,
+    /// Go on from the moment watching stopped at.
+    Continue,
+    /// Rewind the attempt being tried by [`REWIND_FRAMES`] at least.
+    Rewind,
+    /// End the attempt being tried and review it.
+    Stop,
+    /// Review the run shown from this frame of it.
+    Seek(u32),
+    /// Turn from the attempt reviewed to the reference run, or back, at the same frame.
+    Flip,
+    /// Try on from the frame of the run shown, as a new attempt.
+    TryFromHere,
+    /// Show the hints of the moments this way from the next attempt on.
+    SetHints(Hints),
+    /// Leave a session opened from the builder.
+    Leave,
+}
+
+/// Carries out `asked`, if it can be in the mode the game is in.
+pub(super) unsafe fn ask(bw: &BwScr, asked: Ask) {
+    let current = mode::mode();
+    {
+        let mut guard = SESSION.lock();
+        let Some(session) = guard.as_mut() else {
+            debug!("Sandbox session: {asked:?}: no session is open");
+            return;
+        };
+        // The reference run is still to be followed through as the session opens.
+        if let Some(seek) = session.seek.as_mut().filter(|x| x.back_to_start) {
+            seek.then = Some(asked);
+            return;
+        }
+    }
+    unsafe {
+        match asked {
+            Ask::Watch => watch(bw),
+            Ask::Try => try_now(bw),
+            Ask::Continue => {
+                let held = SESSION.lock().as_mut().and_then(|x| x.held_at.take());
+                if current == Mode::Watch && held.is_some() {
+                    pace::set_paused(bw, false);
+                }
+            }
+            Ask::Rewind if current == Mode::Try => rewind(bw),
+            Ask::Stop if current == Mode::Try => {
+                let frame = SESSION.lock().as_ref().map(|x| run_frame(bw, x));
+                if let Some(frame) = frame {
+                    end_attempt(bw, AttemptOutcome::Stopped, frame);
+                }
+            }
+            Ask::Seek(frame) if current == Mode::Review => {
+                let shown = SESSION.lock().as_ref().and_then(|x| x.shown);
+                if let Some(kind) = shown {
+                    seek(bw, kind, frame);
+                }
+            }
+            Ask::Flip if current == Mode::Review => flip(bw),
+            Ask::TryFromHere if matches!(current, Mode::Review | Mode::Watch) => try_from_here(bw),
+            Ask::SetHints(hints) => {
+                if let Some(session) = SESSION.lock().as_mut() {
+                    session.hints = hints;
+                }
+            }
+            Ask::Leave => {
+                if is_from_builder() {
+                    leave_to_builder(bw);
+                }
+            }
+            _ => debug!("Sandbox session: {asked:?}: not in {current:?}"),
+        }
+    }
+}
+
+/// Puts the start back and starts `kind`'s run from it, its frame 0. An attempt is a new one,
+/// with `seed`; the reference run keeps its seed, commands and keyframes.
+unsafe fn begin_run(bw: &BwScr, kind: RunKind, seed: Option<u32>) -> bool {
+    unsafe {
+        // Who the person's selection is kept for, by unit, to select again over the start.
+        let selected: Vec<UnitTag> = bw
+            .client_selection()
+            .into_iter()
+            .flatten()
+            .filter_map(|x| UnitTag::of(bw, x))
+            .collect();
+        let mut guard = SESSION.lock();
+        let Some(session) = guard.as_mut() else {
+            return false;
+        };
+        if !state::put_back(bw, &mut session.start) {
+            warn!("Sandbox session: the start couldn't be put back");
+            return false;
+        }
+        keep_wanted_cheat_flags(bw);
+        reveal::after_restore(bw);
+        let seed = match (kind, seed) {
+            (RunKind::Attempt, Some(seed)) => seed,
+            (RunKind::Attempt, None) => match session.content.vary_luck {
+                true => new_seed(),
+                false => session.content.seed,
+            },
+            (RunKind::Reference, _) => match &session.reference {
+                Some(run) => run.seed,
+                None => return false,
+            },
+        };
+        seed_rng(bw, seed);
+        let start_hash = hash(bw);
+        let judge = Judge::start(bw, &session.content.goals, session.person);
+        let coach = Coach::new(&session.content.moments);
+        let keyframe = state::capture(bw).map(|kept| Keyframe {
+            frame: 0,
+            kept,
+            judge: judge.clone(),
+            coach: coach.clone(),
+            hash: start_hash.clone(),
+        });
+        let progress = vec![(0, judge.progress())];
+        match kind {
+            RunKind::Reference => {
+                let expected = session
+                    .content
+                    .reference
+                    .as_ref()
+                    .and_then(|x| x.start_hash.clone());
+                session.reference_matches = expected.as_ref().is_none_or(|x| *x == start_hash);
+                if !session.reference_matches {
+                    warn!(
+                        "Sandbox session: the reference run was recorded from a start hashing \
+                         {expected:?}, this one hashes {start_hash}; it may not play back as \
+                         recorded"
+                    );
+                }
+                let Some(run) = session.reference.as_mut() else {
+                    return false;
+                };
+                run.cursor = 0;
+                run.judge = judge;
+                run.coach = coach;
+                run.progress = progress;
+                run.start_hash = start_hash.clone();
+                if run.keyframes.is_empty() {
+                    run.keyframes.extend(keyframe);
+                }
+            }
+            RunKind::Attempt => {
+                session.attempts += 1;
+                session.attempt = Some(Run {
+                    kind,
+                    seed,
+                    commands: Vec::new(),
+                    cursor: 0,
+                    playback: false,
+                    keyframes: keyframe.into_iter().collect(),
+                    interval: KEYFRAME_INTERVAL,
+                    judge,
+                    coach,
+                    progress,
+                    frames: None,
+                    ended: None,
+                    start_hash: start_hash.clone(),
+                });
+                session.hinted = coach::hinted(
+                    &session.content.moments,
+                    session.hints,
+                    &session
+                        .history
+                        .iter()
+                        .map(|x| (x.outcome == AttemptOutcome::Passed, x.moments.clone()))
+                        .collect::<Vec<_>>(),
+                );
+            }
+        }
+        session.shown = Some(kind);
+        session.held_at = None;
+        let person = session.person;
+        let attempt = session.attempts;
+        drop(guard);
+        if kind == RunKind::Attempt {
+            reselect(bw, person, &selected);
+        }
+        info!(
+            "Sandbox session: {kind:?} run started{} with seed {seed:#010x}; state {start_hash}",
+            match kind {
+                RunKind::Attempt => format!(" (attempt {attempt})"),
+                RunKind::Reference => String::new(),
+            },
+        );
+        #[cfg(debug_assertions)]
+        super::debug::note_run(kind, "start", 0, &start_hash, None);
+        true
+    }
+}
+
+/// Selects the units of `selected` the person has at the start of an attempt, as its first
+/// command: the game sends a selection command only for a selection that differs from the last it
+/// sent, which was made over the position before the start was put back.
+unsafe fn reselect(bw: &BwScr, person: u8, selected: &[UnitTag]) {
+    unsafe {
+        let units: Vec<Unit> = selected
+            .iter()
+            .filter_map(|x| x.unit(bw))
+            .filter(|x| x.player() == person && !super::is_dying_or_erased(*x))
+            .collect();
+        if units.is_empty() {
+            return;
+        }
+        let Some(command) = orders::select_command(bw, &units) else {
+            return;
+        };
+        if orders::run_commands(bw, person, &command).is_err() {
+            return;
+        }
+        let selection = bw.rollback_simulated_selection();
+        bw.rollback_select_local(&selection);
+        note_command(bw, person, &command);
+    }
+}
+
+/// Watches the reference run from the start.
+unsafe fn watch(bw: &BwScr) {
+    unsafe {
+        if SESSION
+            .lock()
+            .as_ref()
+            .is_none_or(|x| x.reference.is_none())
+        {
+            debug!("Sandbox session: watch: there is no reference run");
+            return;
+        }
+        if !begin_run(bw, RunKind::Reference, None) {
+            return;
+        }
+        mode::set(Mode::Watch);
+        pace::set_paused(bw, false);
+    }
+}
+
+/// Tries the scenario from the start, a new attempt, at full speed.
+unsafe fn try_now(bw: &BwScr) {
+    unsafe {
+        if !begin_run(bw, RunKind::Attempt, None) {
+            return;
+        }
+        start_trying(bw);
+    }
+}
+
+/// Runs the attempt begun at full speed, the world shown as the scenario has it.
+unsafe fn start_trying(bw: &BwScr) {
+    unsafe {
+        mode::set(Mode::Try);
+        pace::set_speed(bw, Speed::Normal);
+        pace::set_paused(bw, false);
+        let vision = SESSION.lock().as_ref().map(|x| x.content.vision);
+        if let Some(vision) = vision {
+            let revealed = vision == Vision::Revealed;
+            if reveal::is_revealed() != revealed {
+                reveal::set(bw, revealed);
+            }
+        }
+    }
+}
+
+/// Puts the attempt being tried back to its last keyframe at least [`REWIND_FRAMES`] before the
+/// frame it is on, dropping the commands given since, and tries on from there.
+unsafe fn rewind(bw: &BwScr) {
+    unsafe {
+        let mut guard = SESSION.lock();
+        let Some(session) = guard.as_mut() else {
+            return;
+        };
+        let now = run_frame(bw, session);
+        let Some(run) = session.attempt.as_mut().filter(|x| x.ended.is_none()) else {
+            return;
+        };
+        let target = now.saturating_sub(REWIND_FRAMES);
+        let Some(index) = run.keyframe_at_or_before(target) else {
+            return;
+        };
+        let keyframe = &mut run.keyframes[index];
+        if !state::put_back(bw, &mut keyframe.kept) {
+            warn!("Sandbox session: rewind: the keyframe couldn't be put back");
+            return;
+        }
+        let frame = keyframe.frame;
+        let keyframe_hash = keyframe.hash.clone();
+        run.judge = keyframe.judge.clone();
+        run.coach = keyframe.coach.clone();
+        run.keyframes.truncate(index + 1);
+        run.commands.retain(|x| x.frame < frame);
+        run.cursor = run.commands.len();
+        run.progress.retain(|x| x.0 <= frame);
+        drop(guard);
+        keep_wanted_cheat_flags(bw);
+        let state = hash(bw);
+        info!(
+            "Sandbox session: rewound the attempt from frame {now} to {frame}; state {state}, \
+             the keyframe's {keyframe_hash}"
+        );
+        #[cfg(debug_assertions)]
+        super::debug::note_run(
+            RunKind::Attempt,
+            "rewind",
+            frame,
+            &state,
+            Some(keyframe_hash.as_str()),
+        );
+    }
+}
+
+/// Seeks the run of `kind` to its frame `to`, paused there: the keyframe at or before it put
+/// back, and the frames after it simulated by [`run_seek`].
+unsafe fn seek(bw: &BwScr, kind: RunKind, to: u32) {
+    unsafe {
+        let mut guard = SESSION.lock();
+        let Some(session) = guard.as_mut() else {
+            return;
+        };
+        let Some(run) = session.run_mut(kind) else {
+            return;
+        };
+        let to = run.frames.map_or(to, |frames| to.min(frames));
+        let Some(index) = run.keyframe_at_or_before(to) else {
+            return;
+        };
+        let keyframe = &mut run.keyframes[index];
+        if !state::put_back(bw, &mut keyframe.kept) {
+            warn!("Sandbox session: seek: the keyframe couldn't be put back");
+            return;
+        }
+        let from = keyframe.frame;
+        run.judge = keyframe.judge.clone();
+        run.coach = keyframe.coach.clone();
+        run.cursor = run.commands.partition_point(|x| x.frame < from);
+        session.shown = Some(kind);
+        session.held_at = None;
+        session.seek = (to > from).then_some(Seek {
+            kind,
+            to,
+            back_to_start: false,
+            then: None,
+        });
+        drop(guard);
+        keep_wanted_cheat_flags(bw);
+        reveal::after_restore(bw);
+        pace::set_paused(bw, true);
+        debug!("Sandbox session: seeking the {kind:?} run to frame {to} from keyframe {from}");
+        if to == from {
+            note_sought(bw, kind, to);
+        }
+    }
+}
+
+/// Notes where a seek got to.
+unsafe fn note_sought(bw: &BwScr, kind: RunKind, frame: u32) {
+    unsafe {
+        let state = hash(bw);
+        info!("Sandbox session: sought the {kind:?} run to frame {frame}; state {state}");
+        #[cfg(debug_assertions)]
+        super::debug::note_run(kind, "seek", frame, &state, None);
+        #[cfg(not(debug_assertions))]
+        let _ = (kind, frame, state);
+    }
+}
+
+/// Turns from the run reviewed to the other at the same frame, the camera kept where it is.
+unsafe fn flip(bw: &BwScr) {
+    unsafe {
+        let (other, frame) = {
+            let guard = SESSION.lock();
+            let Some(session) = guard.as_ref() else {
+                return;
+            };
+            let other = match session.shown {
+                Some(RunKind::Attempt) if session.reference.is_some() => RunKind::Reference,
+                Some(RunKind::Reference) if session.attempt.is_some() => RunKind::Attempt,
+                _ => return,
+            };
+            (other, run_frame(bw, session))
+        };
+        seek(bw, other, frame);
+    }
+}
+
+/// Tries on from the frame of the run shown: a new attempt holding the run's commands up to here,
+/// its keyframes, and how its goals and moments stand.
+unsafe fn try_from_here(bw: &BwScr) {
+    unsafe {
+        let mut guard = SESSION.lock();
+        let Some(session) = guard.as_mut() else {
+            return;
+        };
+        let now = run_frame(bw, session);
+        let Some(run) = session.shown_run() else {
+            return;
+        };
+        // Keyframes are kept states, cloned as they are.
+        let keyframes: Vec<Keyframe> = run
+            .keyframes
+            .iter()
+            .filter(|x| x.frame <= now)
+            .map(|x| Keyframe {
+                frame: x.frame,
+                kept: x.kept.clone(),
+                judge: x.judge.clone(),
+                coach: x.coach.clone(),
+                hash: x.hash.clone(),
+            })
+            .collect();
+        let attempt = Run {
+            kind: RunKind::Attempt,
+            seed: run.seed,
+            commands: run.commands[..run.cursor].to_vec(),
+            cursor: run.cursor,
+            playback: false,
+            keyframes,
+            interval: run.interval,
+            judge: run.judge.clone(),
+            coach: run.coach.clone(),
+            progress: run
+                .progress
+                .iter()
+                .filter(|x| x.0 <= now)
+                .cloned()
+                .collect(),
+            frames: None,
+            ended: None,
+            start_hash: run.start_hash.clone(),
+        };
+        let from = run.kind;
+        session.attempt = Some(attempt);
+        session.attempts += 1;
+        session.shown = Some(RunKind::Attempt);
+        session.held_at = None;
+        session.hinted = vec![false; session.content.moments.len()];
+        drop(guard);
+        info!("Sandbox session: trying on from frame {now} of the {from:?} run");
+        #[cfg(debug_assertions)]
+        super::debug::note_run(RunKind::Attempt, "tryFromHere", now, &hash(bw), None);
+        start_trying(bw);
+    }
+}
+
+/// Ends the attempt being tried on `frame` of it, and reviews it from where it ended.
+unsafe fn end_attempt(bw: &BwScr, outcome: AttemptOutcome, frame: u32) {
+    unsafe {
+        let state = hash(bw);
+        let mut guard = SESSION.lock();
+        let Some(session) = guard.as_mut() else {
+            return;
+        };
+        let builder = session.builder.is_some();
+        let Some(run) = session.attempt.as_mut().filter(|x| x.ended.is_none()) else {
+            return;
+        };
+        run.judge.stop(frame);
+        let ended = Ended {
+            outcome,
+            frame,
+            events: run.judge.events().to_vec(),
+            moments: run.coach.results(),
+        };
+        run.frames = Some(frame);
+        run.playback = true;
+        run.cursor = run.commands.len();
+        let attempt = ScenarioAttempt {
+            seed: run.seed,
+            frames: frame,
+            outcome,
+            commands: scenario_commands(&run.commands, launched_player_index),
+            moments: ended.moments.clone(),
+            events: ended.events.clone(),
+        };
+        run.ended = Some(ended);
+        session.history.push(AttemptSummary {
+            outcome,
+            frames: frame,
+            moments: attempt.moments.clone(),
+        });
+        let number = session.attempts;
+        drop(guard);
+        mode::set(Mode::Review);
+        pace::set_paused(bw, true);
+        info!(
+            "Sandbox session: attempt {number} {outcome:?} at frame {frame}: {} commands, events \
+             {:?}, moments {:?}; state {state}",
+            attempt.commands.len(),
+            attempt.events,
+            attempt.moments,
+        );
+        #[cfg(debug_assertions)]
+        super::debug::note_run(RunKind::Attempt, "end", frame, &state, None);
+        #[cfg(debug_assertions)]
+        super::debug::note_attempt(&attempt);
+        // An attempt at a position edited in the builder isn't one of the saved scenario's.
+        if !builder && let Some(scenario) = scenario::launched_scenario() {
+            game_thread::send_game_msg_to_async(game_thread::GameThreadMessage::SandboxAttempt(
+                Box::new(crate::app_messages::SandboxAttemptRecord {
+                    scenario_id: scenario.id.clone(),
+                    scenario_updated_at: scenario.updated_at.clone(),
+                    attempt,
+                }),
+            ));
+        }
+    }
+}
+
+/// Runs the commands of the run shown that are due at the frame the world is on, when they are
+/// played back. Runs between steps, once the person's own actions are carried out.
+pub(super) unsafe fn before_step(bw: &BwScr) {
+    unsafe {
+        let due: Vec<Command> = {
+            let mut guard = SESSION.lock();
+            let Some(session) = guard.as_mut() else {
+                return;
+            };
+            let frame = run_frame(bw, session);
+            let Some(run) = session.shown_run_mut().filter(|x| x.playback) else {
+                return;
+            };
+            let first = run.cursor;
+            while run
+                .commands
+                .get(run.cursor)
+                .is_some_and(|x| x.frame <= frame)
+            {
+                run.cursor += 1;
+            }
+            run.commands[first..run.cursor].to_vec()
+        };
+        for command in due {
+            if let Err(e) = orders::run_commands(bw, command.player, &command.bytes) {
+                warn!(
+                    "Sandbox session: couldn't play back command {:x?} as player {}: {e:?}",
+                    command.bytes, command.player
+                );
+            }
+            let mut guard = SESSION.lock();
+            if let Some(session) = guard.as_mut()
+                && command.player == session.person
+            {
+                let moments = session.content.moments.clone();
+                if let Some(run) = session.shown_run_mut() {
+                    run.coach
+                        .note_command(&moments, command.frame, &command.bytes);
+                }
+            }
+        }
+    }
+}
+
+/// Keeps `command`, just run as `player`, with the attempt being tried or the reference run being
+/// recorded, at the frame of the run it ran at.
+pub(super) unsafe fn note_command(bw: &BwScr, player: u8, command: &[u8]) {
+    unsafe {
+        let frame = bw.rollback_frame_count().unwrap_or(0);
+        if let Some(recording) = RECORDING.lock().as_mut() {
+            recording.commands.push(Command {
+                frame: frame.saturating_sub(recording.start_frame),
+                player,
+                bytes: command.to_vec(),
+            });
+            return;
+        }
+        let mut guard = SESSION.lock();
+        let Some(session) = guard.as_mut() else {
+            return;
+        };
+        if session.shown != Some(RunKind::Attempt) {
+            return;
+        }
+        let frame = frame.saturating_sub(session.start_frame);
+        let person = session.person;
+        let moments = session.content.moments.clone();
+        let Some(run) = session
+            .attempt
+            .as_mut()
+            .filter(|x| x.ended.is_none() && !x.playback)
+        else {
+            return;
+        };
+        run.commands.push(Command {
+            frame,
+            player,
+            bytes: command.to_vec(),
+        });
+        run.cursor = run.commands.len();
+        if player == person {
+            run.coach.note_command(&moments, frame, command);
+        }
+    }
+}
+
+/// Follows the run shown once a logic step has run: its goals and moments, its keyframes, the end
+/// of an attempt, and where watching and reviewing stop.
+pub(super) unsafe fn after_step(bw: &BwScr) {
+    unsafe {
+        let mut reference_end = None;
+        let mut ended_attempt = None;
+        {
+            let mut guard = SESSION.lock();
+            let Some(session) = guard.as_mut() else {
+                return;
+            };
+            let Some(kind) = session.shown else {
+                return;
+            };
+            let frame = run_frame(bw, session);
+            let goals = session.content.goals.clone();
+            let moments = session.content.moments.clone();
+            let current = mode::mode();
+            let Some(run) = session.run_mut(kind) else {
+                return;
+            };
+            if run.judge.follow(bw, &goals, frame) {
+                let progress = run.judge.progress();
+                run.progress.retain(|x| x.0 < frame);
+                run.progress.push((frame, progress));
+            }
+            run.coach.after_step(&moments, frame);
+            let last_keyframe = run.keyframes.last().map_or(0, |x| x.frame);
+            if frame % run.interval == 0 && frame > last_keyframe {
+                let hash = hash(bw);
+                if let Some(kept) = state::capture(bw) {
+                    run.keyframes.push(Keyframe {
+                        frame,
+                        kept,
+                        judge: run.judge.clone(),
+                        coach: run.coach.clone(),
+                        hash,
+                    });
+                    run.thin_keyframes();
+                }
+            }
+            #[cfg(debug_assertions)]
+            if kind == RunKind::Reference {
+                super::debug::note_reference_frame(frame, &hash(bw));
+            }
+            let at_end = run.frames.is_some_and(|x| frame >= x);
+            match kind {
+                RunKind::Reference if run.frames == Some(frame) => {
+                    let state = hash(bw);
+                    if run.ended.is_none() {
+                        run.judge.stop(frame);
+                        run.ended = Some(Ended {
+                            outcome: run.judge.outcome().map_or(AttemptOutcome::Stopped, |x| x.0),
+                            frame,
+                            events: run.judge.events().to_vec(),
+                            moments: run.coach.results(),
+                        });
+                    }
+                    info!(
+                        "Sandbox session: the reference run reached its end, frame {frame}, in \
+                         {current:?}: {:?}; state {state}",
+                        run.ended.as_ref().map(|x| (x.outcome, &x.events)),
+                    );
+                    reference_end = Some((frame, state));
+                }
+                RunKind::Reference => (),
+                RunKind::Attempt => {
+                    if current == Mode::Try
+                        && run.ended.is_none()
+                        && let Some((outcome, at)) = run.judge.outcome()
+                    {
+                        ended_attempt = Some((outcome, at));
+                    }
+                }
+            }
+            if !SEEKING.load(Ordering::Relaxed) {
+                match current {
+                    Mode::Watch => {
+                        if at_end {
+                            pace::set_paused(bw, true);
+                        } else if let Some(index) = moments.iter().position(|x| x.frame == frame) {
+                            session.held_at = Some(index);
+                            pace::set_paused(bw, true);
+                        }
+                    }
+                    Mode::Review if at_end => pace::set_paused(bw, true),
+                    _ => (),
+                }
+            }
+        }
+        #[cfg(debug_assertions)]
+        if let Some((frame, state)) = &reference_end {
+            super::debug::note_run(RunKind::Reference, "end", *frame, state, None);
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = reference_end;
+        if let Some((outcome, frame)) = ended_attempt {
+            end_attempt(bw, outcome, frame);
+        }
+    }
+}
+
+/// Runs a seek's logic steps with `step`, which runs one, until the run is at the frame sought.
+/// Returns the last step's return value, or `None` with no seek due.
+///
+/// Must run between logic steps, from the game loop's call for one.
+pub(super) unsafe fn run_seek(bw: &BwScr, step: &mut impl FnMut() -> usize) -> Option<usize> {
+    unsafe {
+        let seek = SESSION.lock().as_mut()?.seek.take()?;
+        let kind = seek.kind;
+        let started = std::time::Instant::now();
+        SEEKING.store(true, Ordering::Relaxed);
+        let mut ret = 0;
+        let mut steps = 0;
+        loop {
+            let frame = SESSION
+                .lock()
+                .as_ref()
+                .map_or(seek.to, |x| run_frame(bw, x));
+            if frame >= seek.to || steps >= MAX_SEEK_STEPS {
+                break;
+            }
+            ret = step();
+            steps += 1;
+            let after = SESSION
+                .lock()
+                .as_ref()
+                .map_or(seek.to, |x| run_frame(bw, x));
+            if after == frame {
+                // Nothing simulated, as when the game is paused by its own pause command.
+                break;
+            }
+        }
+        SEEKING.store(false, Ordering::Relaxed);
+        let frame = SESSION.lock().as_ref().map_or(0, |x| run_frame(bw, x));
+        debug!(
+            "Sandbox session: ran {steps} steps of the {kind:?} run to frame {frame} in {:.1} ms",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+        note_sought(bw, kind, frame);
+        if seek.back_to_start {
+            back_to_start(bw);
+        }
+        if let Some(then) = seek.then {
+            ask(bw, then);
+        }
+        Some(ret)
+    }
+}
+
+/// Puts the start back, no run shown, as the session opened.
+unsafe fn back_to_start(bw: &BwScr) {
+    unsafe {
+        let mut guard = SESSION.lock();
+        let Some(session) = guard.as_mut() else {
+            return;
+        };
+        if !state::put_back(bw, &mut session.start) {
+            warn!("Sandbox session: the start couldn't be put back");
+            return;
+        }
+        session.shown = None;
+        let reference = session
+            .reference
+            .as_ref()
+            .map(|x| (x.seed, x.start_hash.clone()));
+        drop(guard);
+        keep_wanted_cheat_flags(bw);
+        reveal::after_restore(bw);
+        // The start as every run of the reference starts from it.
+        if let Some((seed, _)) = reference {
+            seed_rng(bw, seed);
+        }
+    }
+}
+
+/// Whether the person may set the speed: not while trying.
+pub(super) fn can_set_speed() -> bool {
+    mode::mode() != Mode::Try
+}
+
+/// Whether the person may pause: in the builder's Play, and while watching or reviewing.
+pub(super) fn can_pause() -> bool {
+    matches!(mode::mode(), Mode::Play | Mode::Watch | Mode::Review)
+}
+
+/// Whether the person may reveal the map or hide it again: not while trying.
+pub(super) fn can_reveal() -> bool {
+    !matches!(mode::mode(), Mode::Try | Mode::Opening)
+}
+
+/// Starts recording the reference run from the edited position in the builder: Play, with the
+/// synced RNG seeded from the scenario's seed and the person's commands kept.
+pub(super) unsafe fn record(bw: &BwScr) {
+    unsafe {
+        if mode::mode() != Mode::Edit {
+            debug!("Sandbox session: record: the game isn't edited");
+            return;
+        }
+        let Some(authored) = authoring::current() else {
+            return;
+        };
+        if !mode::enter_play(bw) {
+            return;
+        }
+        pace::set_speed(bw, Speed::Normal);
+        seed_rng(bw, authored.seed);
+        let start_hash = hash(bw);
+        let start_frame = bw.rollback_frame_count().unwrap_or(0);
+        *RECORDING.lock() = Some(Recording {
+            seed: authored.seed,
+            start_frame,
+            start_hash: start_hash.clone(),
+            commands: Vec::new(),
+        });
+        info!(
+            "Sandbox session: recording the reference run from frame {start_frame}, seed {:#010x}; \
+             state {start_hash}",
+            authored.seed
+        );
+        #[cfg(debug_assertions)]
+        super::debug::note_run(RunKind::Reference, "record", 0, &start_hash, None);
+    }
+}
+
+/// Whether a reference run is being recorded.
+pub(super) fn is_recording() -> bool {
+    RECORDING.lock().is_some()
+}
+
+/// Ends the recording, making what was recorded the reference run, as the builder's Play is left.
+pub(super) unsafe fn finish_recording(bw: &BwScr) {
+    unsafe {
+        let Some(recording) = RECORDING.lock().take() else {
+            return;
+        };
+        let frame = bw.rollback_frame_count().unwrap_or(0);
+        let frames = frame.saturating_sub(recording.start_frame);
+        let state = hash(bw);
+        let run = ScenarioRun {
+            seed: recording.seed,
+            frames,
+            // Game player ids until the scenario is saved.
+            commands: scenario_commands(&recording.commands, Some),
+            start_hash: Some(recording.start_hash),
+        };
+        info!(
+            "Sandbox session: recorded a reference run of {frames} frames and {} commands; state \
+             {state}",
+            run.commands.len()
+        );
+        #[cfg(debug_assertions)]
+        super::debug::note_run(RunKind::Reference, "recorded", frames, &state, None);
+        authoring::set_reference(run);
+    }
+}
+
+/// One moment as the overlay shows it.
+#[derive(Clone, Debug)]
+pub struct MomentPanel {
+    pub frame: u32,
+    pub window: u32,
+    pub caption: Option<String>,
+    pub marks: Vec<MarkPanel>,
+    /// Whether it is up at the frame the world is on.
+    pub up: bool,
+    /// Whether its hint shows in the attempt being tried.
+    pub hinted: bool,
+    /// How the run shown did at it, once its window has closed.
+    pub result: Option<MomentResult>,
+}
+
+/// What a moment marks, in map pixels, the units it rings where they stand now with how far their
+/// bodies reach.
+#[derive(Clone, Debug)]
+pub enum MarkPanel {
+    Move {
+        from: Option<(i32, i32)>,
+        to: (i32, i32),
+    },
+    Ring {
+        units: Vec<(i32, i32, i32)>,
+    },
+    Path {
+        points: Vec<(i32, i32)>,
+    },
+    Key {
+        text: String,
+    },
+}
+
+/// How a run ended, as the overlay shows it.
+#[derive(Clone, Debug)]
+pub struct EndedPanel {
+    pub outcome: AttemptOutcome,
+    pub frame: u32,
+    pub events: Vec<AttemptEvent>,
+    pub moments: Vec<MomentResult>,
+}
+
+/// What the overlay shows of the session this frame.
+#[derive(Clone, Debug)]
+pub struct SessionPanel {
+    pub mode: Mode,
+    pub from_builder: bool,
+    pub has_reference: bool,
+    /// Whether the reference run starts from the position it was recorded from.
+    pub reference_matches: bool,
+    /// The run the world is in, `None` at the start.
+    pub shown: Option<RunKind>,
+    /// The game's frame.
+    pub frame: u32,
+    /// The frame of the run shown, counted from the start.
+    pub run_frame: u32,
+    /// How many frames the run shown lasts, once known.
+    pub run_frames: Option<u32>,
+    /// The moment watching stopped at, until the person goes on.
+    pub held_at: Option<usize>,
+    pub moments: Vec<MomentPanel>,
+    /// The goals as they stand in the run shown.
+    pub goals: Vec<GoalPanel>,
+    /// The goals as they stood in the reference run at the same frame, while an attempt is shown.
+    pub reference_goals: Option<Vec<GoalPanel>>,
+    /// How many attempts have been made in this game.
+    pub attempts: u32,
+    /// The commands of the person's the attempt has kept so far.
+    pub attempt_commands: usize,
+    /// How the last attempt ended, once it has.
+    pub attempt_ended: Option<EndedPanel>,
+    /// How the reference run ended, once it was followed to its end.
+    pub reference_ended: Option<EndedPanel>,
+    /// Whether the attempt being tried can be rewound.
+    pub can_rewind: bool,
+    pub hints: Hints,
+    /// The attempts made before, oldest first, the app's kept ones included.
+    pub history: Vec<AttemptSummary>,
+}
+
+fn ended_panel(ended: &Ended) -> EndedPanel {
+    EndedPanel {
+        outcome: ended.outcome,
+        frame: ended.frame,
+        events: ended.events.clone(),
+        moments: ended.moments.clone(),
+    }
+}
+
+/// What the overlay shows of the session, or `None` when none is open.
+pub(super) unsafe fn panel(bw: &BwScr) -> Option<SessionPanel> {
+    unsafe {
+        let guard = SESSION.lock();
+        let session = guard.as_ref()?;
+        let frame = bw.rollback_frame_count().unwrap_or(0);
+        let run_frame = run_frame(bw, session);
+        let shown = session.shown_run();
+        let goals = match shown {
+            Some(run) => run.judge.panel(&session.content.goals),
+            None => Judge::start(bw, &session.content.goals, session.person)
+                .panel(&session.content.goals),
+        };
+        let reference_goals = match (session.shown, &session.reference) {
+            (Some(RunKind::Attempt), Some(reference)) => {
+                reference.progress_at(run_frame).map(|progress| {
+                    let mut panel = reference.judge.panel(&session.content.goals);
+                    for (goal, &p) in panel.iter_mut().zip(progress) {
+                        goal.progress = p;
+                    }
+                    panel
+                })
+            }
+            _ => None,
+        };
+        let moments = session
+            .content
+            .moments
+            .iter()
+            .enumerate()
+            .map(|(index, moment)| MomentPanel {
+                frame: moment.frame,
+                window: moment.window,
+                caption: moment.caption.clone(),
+                marks: moment
+                    .marks
+                    .iter()
+                    .map(|mark| match mark {
+                        Mark::Move { from, to } => MarkPanel::Move {
+                            from: *from,
+                            to: *to,
+                        },
+                        Mark::Ring { units } => MarkPanel::Ring {
+                            units: units
+                                .iter()
+                                .filter_map(|x| {
+                                    let unit = x.unit(bw)?;
+                                    let position = match unit.in_transport() {
+                                        true => unit.related()?.position(),
+                                        false => unit.position(),
+                                    };
+                                    Some((
+                                        i32::from(position.x),
+                                        i32::from(position.y),
+                                        authoring::body_reach(unit.id()),
+                                    ))
+                                })
+                                .collect(),
+                        },
+                        Mark::Path { points } => MarkPanel::Path {
+                            points: points.clone(),
+                        },
+                        Mark::Key { text } => MarkPanel::Key { text: text.clone() },
+                    })
+                    .collect(),
+                up: shown.is_some() && moment.is_up(run_frame),
+                hinted: session.hinted.get(index).copied().unwrap_or(false),
+                result: shown.and_then(|x| x.coach.result(index)),
+            })
+            .collect();
+        let attempt = session.attempt.as_ref();
+        let history_from = session.history.len().saturating_sub(HISTORY_SHOWN);
+        Some(SessionPanel {
+            mode: mode::mode(),
+            from_builder: session.builder.is_some(),
+            has_reference: session.reference.is_some(),
+            reference_matches: session.reference_matches,
+            shown: session.shown,
+            frame,
+            run_frame,
+            run_frames: shown.and_then(|x| x.frames),
+            held_at: session.held_at,
+            moments,
+            goals,
+            reference_goals,
+            attempts: session.attempts,
+            attempt_commands: attempt.map_or(0, |x| x.commands.len()),
+            attempt_ended: attempt.and_then(|x| x.ended.as_ref()).map(ended_panel),
+            reference_ended: session
+                .reference
+                .as_ref()
+                .and_then(|x| x.ended.as_ref())
+                .map(ended_panel),
+            can_rewind: mode::mode() == Mode::Try
+                && attempt.is_some_and(|x| x.ended.is_none() && run_frame > 0),
+            hints: session.hints,
+            history: session.history[history_from..].to_vec(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn commands_keep_their_bytes_through_the_scenario_format() {
+        let commands = vec![
+            Command {
+                frame: 0,
+                player: 4,
+                bytes: vec![0x63, 1, 2, 0, 0, 0],
+            },
+            Command {
+                frame: 30,
+                player: 4,
+                bytes: vec![0x60, 1, 2, 3, 4, 0, 0, 0, 0, 0xe4, 0, 0],
+            },
+        ];
+        let saved = scenario_commands(&commands, |x| (x == 4).then_some(1));
+        assert_eq!(saved[1].player, 1);
+        let run = ScenarioRun {
+            seed: 1,
+            frames: 40,
+            commands: saved,
+            start_hash: None,
+        };
+        let back: Vec<Command> = reference_commands(&run)
+            .into_iter()
+            .map(|x| Command { player: 4, ..x })
+            .collect();
+        assert_eq!(back, commands);
+    }
+}

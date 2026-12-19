@@ -1,12 +1,13 @@
 //! Powers over a sandbox game, which the local player plays alone: editing it with the world held
-//! still and testing it from the edited position ([`mode`], [`state`]), setting the cheat flags and
+//! still and playing it from the edited position ([`mode`], [`state`]), setting the cheat flags and
 //! each player's resources, creating units for any player, killing the selected ones or those in an
 //! area, setting their health, acting as another player to command their units ([`control`]),
 //! showing the whole map ([`reveal`]), and pausing the simulation or changing its speed while it is
-//! tested ([`pace`]). The game can start with some of the cheats on and with other resources than
+//! played ([`pace`]). The game can start with some of the cheats on and with other resources than
 //! usual ([`conditions`]), and its players at start locations its setup picked ([`start`]). It can
-//! be saved as a scenario, and started from one ([`scenario`]). Nobody in it is ever defeated
-//! ([`defeat`]).
+//! be saved as a scenario with goals, coaching and a reference run ([`authoring`]), started from
+//! one, and the scenario played: watched, tried and reviewed ([`session`]). Nobody in it is ever
+//! defeated ([`defeat`]).
 //!
 //! The overlay's sandbox controls only queue what the player asks for. Everything queued is carried
 //! out at one fixed point, the start of a logic step before it simulates its frame, so every power
@@ -39,18 +40,20 @@ use crate::game_thread;
 use crate::sandbox_scenario::CreepRun;
 
 mod authoring;
+mod coach;
 mod computer_ai;
 pub(super) mod conditions;
 mod control;
 #[cfg(debug_assertions)]
 pub(crate) mod debug;
 mod defeat;
-mod drill;
+mod judge;
 mod mode;
 mod orders;
 mod pace;
 mod reveal;
 mod scenario;
+mod session;
 mod start;
 mod state;
 
@@ -62,12 +65,12 @@ pub(super) use orders::running_commands;
 pub(super) use start::create_starting_units;
 use start::log_starting_players;
 
-pub use authoring::{Change as DrillChange, DraftPanel, MarkDraft, Pick as TargetPick};
-pub use drill::{
-    CoachMarkPanel, DrillPanel, GoalKind, GoalPanel, GoalState, Phase as DrillPhase, RepRecord,
-};
+pub use authoring::{Change as AuthoringChange, DraftPanel};
+pub use coach::Hints;
+pub use judge::{GoalKind, GoalPanel, GoalState};
 pub use pace::{SPEEDS, Speed};
 pub use scenario::saved as scenario_saved;
+pub use session::{Ask as SessionAsk, AttemptSummary, MarkPanel, RunKind, SessionPanel};
 pub use state::StatePanel;
 
 /// The bit a cheat sets in the cheat flags global, or `None` for one the sandbox carries out
@@ -120,11 +123,14 @@ pub enum SandboxAction {
     /// Sets the hit points of every unit the local player has selected to `percent` of their most.
     SetSelectionHealth { percent: u8 },
     /// Runs the game from the edited position (see [`mode`]).
-    EnterTest,
-    /// Holds the world still again, back at the edited position.
-    LeaveTest,
-    /// Makes the position Test has reached the edited one.
+    EnterPlay,
+    /// Holds the world still again, back at the edited position, from Play or a scenario played
+    /// from the builder.
+    BackToEdit,
+    /// Makes the position Play has reached the edited one.
     KeepPosition,
+    /// Records the scenario's reference run from the edited position (see [`session`]).
+    Record,
     /// Acts as `player` while editing, or as the person themselves for `None` (see [`control`]).
     ActAs(Option<u8>),
     /// Runs a command the local player's input sent as `player`'s (see [`control`]).
@@ -140,14 +146,11 @@ pub enum SandboxAction {
     /// Saves the edited position as a scenario, over the one it was started from or last saved as
     /// unless `as_new` is set (see [`scenario`]).
     SaveScenario { as_new: bool },
-    /// Starts the first rep of the drill being played, from its start card (see [`drill`]).
-    StartDrill,
-    /// Plays a new rep of the drill from its start.
-    RetryDrill,
-    /// Plays the drill being made from the edited position (see [`mode`]).
-    EnterPlay,
-    /// Changes the drill being made (see [`authoring`]).
-    Drill(DrillChange),
+    /// Asks something of the scenario played (see [`session`]); from the builder, watching or
+    /// trying opens it on the edited position.
+    Session(SessionAsk),
+    /// Changes what the builder makes of the scenario (see [`authoring`]).
+    Authoring(AuthoringChange),
     /// Sends a selection of the person's units of `unit_type` and then `command` through the
     /// game's command sender, as their input would (see [`debug`]).
     #[cfg(debug_assertions)]
@@ -212,7 +215,10 @@ pub(super) unsafe fn apply_pending(bw: &BwScr) {
         for action in actions {
             apply(bw, action);
         }
+        session::before_step(bw);
         authoring::follow_targets(bw);
+        #[cfg(debug_assertions)]
+        debug::note_session(bw);
         assert_cheat_flags(bw);
         reveal::keep(bw);
     }
@@ -231,7 +237,7 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
         reveal::keep(bw);
         state::after_step(bw);
         authoring::follow_targets(bw);
-        drill::after_step(bw);
+        session::after_step(bw);
         #[cfg(debug_assertions)]
         debug::note_frame(bw);
     }
@@ -240,8 +246,9 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
 /// Runs what a call of the game loop for a logic step comes to, `step` running one logic step
 /// followed by [`after_step`]: just that one outside a sandbox game and for its first step, then
 /// in a game rebuilt from a scenario the steps that bring its units to their saved states (see
-/// [`scenario`]), and otherwise as many as the sandbox's pause and speed call for (see [`pace`]),
-/// as the person themselves even while they act as another player (see [`control`]).
+/// [`scenario`]), then those a seek of the scenario played calls for (see [`session`]), and
+/// otherwise as many as the sandbox's pause and speed call for (see [`pace`]), as the person
+/// themselves even while they act as another player (see [`control`]).
 pub(super) unsafe fn run_logic_steps(bw: &BwScr, mut step: impl FnMut() -> usize) -> usize {
     if !game_thread::is_sandbox() {
         return step();
@@ -254,7 +261,12 @@ pub(super) unsafe fn run_logic_steps(bw: &BwScr, mut step: impl FnMut() -> usize
         if let Some(ret) = scenario::settle(bw, &mut step) {
             return ret;
         }
-        control::as_person(bw, || pace::run(bw, step))
+        control::as_person(bw, || {
+            if let Some(ret) = session::run_seek(bw, &mut step) {
+                return ret;
+            }
+            pace::run(bw, step)
+        })
     }
 }
 
@@ -282,7 +294,7 @@ pub(super) fn reset_for_game_init() {
     computer_ai::reset_for_game_init();
     scenario::reset_for_game_init();
     mode::reset_for_game_init();
-    drill::reset_for_game_init();
+    session::reset_for_game_init();
     authoring::reset_for_game_init();
     control::reset_for_game_init();
     #[cfg(debug_assertions)]
@@ -581,50 +593,66 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                     selected.len()
                 );
             }
-            SandboxAction::EnterTest => mode::enter_test(bw),
-            SandboxAction::LeaveTest => match mode::mode() {
+            SandboxAction::EnterPlay => {
+                mode::enter_play(bw);
+            }
+            SandboxAction::BackToEdit => match mode::mode() {
                 Mode::Play => mode::leave_play(bw),
-                Mode::Edit | Mode::Test => mode::leave_test(bw),
+                Mode::Edit => (),
+                _ => session::ask(bw, SessionAsk::Leave),
             },
             SandboxAction::KeepPosition => mode::keep_position(bw),
+            SandboxAction::Record => session::record(bw),
             SandboxAction::ActAs(player) => {
                 if mode::mode() == Mode::Edit {
                     control::act_as(bw, player);
                 }
             }
             SandboxAction::RunCommands { player, commands } => {
-                if let Err(e) = orders::run_commands(bw, player, &commands) {
-                    warn!(
+                match orders::run_commands(bw, player, &commands) {
+                    Ok(()) => session::note_command(bw, player, &commands),
+                    Err(e) => warn!(
                         "Sandbox: couldn't run command {:#04x} as player {player}: {e:?}",
                         commands.first().copied().unwrap_or(0)
-                    );
+                    ),
                 }
-                drill::after_commands(bw);
             }
-            SandboxAction::SetRevealMap(on) => reveal::set(bw, on),
-            SandboxAction::SetSpeed(speed) => pace::set_speed(bw, speed),
-            // An edited game is held still, and a drill's pace is the drill's; only Test runs and
-            // pauses.
-            SandboxAction::SetPaused(paused) => match mode::mode() {
-                Mode::Test => pace::set_paused(bw, paused),
-                Mode::Edit | Mode::Play => {
-                    debug!("Sandbox: set paused to {paused}: the game isn't tested")
-                }
+            SandboxAction::SetRevealMap(on) => match session::can_reveal() {
+                true => reveal::set(bw, on),
+                false => debug!("Sandbox: reveal the map: not while trying"),
             },
-            SandboxAction::StepFrame => match mode::mode() {
-                Mode::Test => pace::ask_for_step(bw),
-                Mode::Edit | Mode::Play => debug!("Sandbox: step a frame: the game isn't tested"),
+            SandboxAction::SetSpeed(speed) => match session::can_set_speed() {
+                true => pace::set_speed(bw, speed),
+                false => debug!("Sandbox: set the speed: an attempt runs at full speed"),
+            },
+            // An edited game is held still, and an attempt never stops.
+            SandboxAction::SetPaused(paused) => match session::can_pause() {
+                true => {
+                    if !paused && mode::mode() == Mode::Watch {
+                        session::ask(bw, SessionAsk::Continue);
+                    }
+                    pace::set_paused(bw, paused)
+                }
+                false => debug!("Sandbox: set paused to {paused}: not in {:?}", mode::mode()),
+            },
+            SandboxAction::StepFrame => match session::can_pause() {
+                true => pace::ask_for_step(bw),
+                false => debug!("Sandbox: step a frame: not in {:?}", mode::mode()),
             },
             SandboxAction::SaveScenario { as_new } => match mode::mode() {
                 Mode::Edit => scenario::save(bw, as_new),
-                Mode::Test | Mode::Play => {
-                    debug!("Sandbox: save the scenario: only the edited position saves")
-                }
+                _ => debug!("Sandbox: save the scenario: only the edited position saves"),
             },
-            SandboxAction::StartDrill => drill::start(bw),
-            SandboxAction::RetryDrill => drill::retry(bw),
-            SandboxAction::EnterPlay => mode::enter_play(bw),
-            SandboxAction::Drill(change) => authoring::apply(bw, change),
+            SandboxAction::Session(asked) => match (mode::mode(), asked) {
+                (Mode::Edit | Mode::Play, SessionAsk::Watch | SessionAsk::Try) => {
+                    session::open_from_builder(bw, asked)
+                }
+                (Mode::Edit | Mode::Play, _) => {
+                    debug!("Sandbox: {asked:?}: no scenario is played")
+                }
+                _ => session::ask(bw, asked),
+            },
+            SandboxAction::Authoring(change) => authoring::apply(bw, change),
             #[cfg(debug_assertions)]
             SandboxAction::DebugCommand { unit_type, command } => {
                 debug::send_command(bw, unit_type, &command)
@@ -652,6 +680,11 @@ impl MapArea {
             && x + i32::from(body.right) >= self.left
             && y - i32::from(body.top) <= self.bottom
             && y + i32::from(body.bottom) >= self.top
+    }
+
+    /// Whether the map pixel `(x, y)` is in the area.
+    pub(in crate::bw_scr) fn contains(&self, (x, y): (i32, i32)) -> bool {
+        (self.left..=self.right).contains(&x) && (self.top..=self.bottom).contains(&y)
     }
 }
 
@@ -928,9 +961,9 @@ pub struct PanelState {
     pub selection_order: Option<OrderView>,
     /// The scenario controls.
     pub scenario: overlay_ui::sandbox::ScenarioView,
-    /// The drill being played.
-    pub drill: Option<DrillPanel>,
-    /// The drill being made, where the game can save one.
+    /// The scenario played, while one is.
+    pub session: Option<SessionPanel>,
+    /// What the builder makes of the scenario, where the game can save one.
     pub draft: Option<DraftPanel>,
     /// How many units of each kind each player has: by player, kind and count.
     pub roster: Vec<(u8, u16, u32)>,
@@ -995,7 +1028,7 @@ pub(super) unsafe fn panel_state(bw: &BwScr) -> Option<PanelState> {
                 .next()
                 .map(|unit| order_view(unit)),
             scenario,
-            drill: drill::panel(bw),
+            session: session::panel(bw),
             draft,
             roster,
         })

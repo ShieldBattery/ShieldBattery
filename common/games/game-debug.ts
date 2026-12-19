@@ -1,4 +1,12 @@
 import { SbUserId } from '../users/sb-user-id'
+import {
+  FailGoal,
+  PassGoal,
+  ScenarioArea,
+  ScenarioAttempt,
+  ScenarioMoment,
+  ScenarioVision,
+} from '../sandbox/scenario'
 
 /**
  * Debug-only introspection into the state of a running game process. This surface only exists in
@@ -154,14 +162,24 @@ export interface GameDebugState {
   sandbox?: GameSandboxDebugState | null
 }
 
+/** A goal of the scenario played as it stands, its kind as the scenario format names it. */
+export interface GameSandboxDebugGoal {
+  pass: boolean
+  kind: PassGoal['kind'] | FailGoal['kind']
+  /** Units, levels or resources counted, or frames for the goals of time. */
+  value: number
+  target: number
+  state: 'pending' | 'met' | 'failed'
+}
+
 /**
  * What a sandbox game has done that a check compares. The simulation's state is given as the sync
- * probe reads it, the same text the game log shows: equal states read the same. The lists keep only
- * the most recent entries, numbered by `seq` across all of them, so a check can wait for an entry
- * newer than the last it saw.
+ * probe reads it, the same text the game log shows, or as the state hash alone: equal states read
+ * the same. The lists keep only the most recent entries, numbered by `seq` across all of them, so a
+ * check can wait for an entry newer than the last it saw.
  */
 export interface GameSandboxDebugState {
-  mode: 'edit' | 'test' | 'play'
+  mode: 'edit' | 'play' | 'opening' | 'watch' | 'try' | 'review'
   /** The frame the last logic step left the simulation at, or `null` before the first. */
   frame: number | null
   /**
@@ -180,43 +198,80 @@ export interface GameSandboxDebugState {
     /** Each state given up on: the scenario unit's index, the state and why. */
     givenUp: string[]
   } | null
-  /** Each time a position was kept to come back to (entering Test, starting a drill) or put back. */
+  /** Each time a position was kept to come back to (entering Play) or put back. */
   positions: Array<{ seq: number; kind: 'kept' | 'putBack'; frame: number; state: string }>
-  /** Each drill rep started, with the state it started from. */
-  reps: Array<{ seq: number; rep: number; frame: number; state: string }>
   /**
-   * Each drill rep ended, with how its goals stood (what was counted: units killed or lost, or
-   * whole seconds) and the state it ended in. Optional so a still-running older DLL that predates
-   * this field doesn't fail to deserialize.
+   * What happened to the runs of the scenario played, with the state hash (16 hex digits) it left
+   * the world in and the frame of the run. A rewind also gives the hash its keyframe was taken with.
    */
-  repEnds?: Array<{
+  runs: Array<{
     seq: number
-    rep: number
+    run: 'reference' | 'attempt'
+    event: 'start' | 'end' | 'seek' | 'rewind' | 'tryFromHere' | 'record' | 'recorded'
     frame: number
-    passed: boolean
-    goals: Array<{
-      kind: 'kill' | 'lost' | 'time'
-      value: number
-      target: number
-      state: 'pending' | 'met' | 'failed'
-    }>
     state: string
+    keyframe: string | null
   }>
+  /** Each attempt ended, as the app keeps it. */
+  attempts: Array<{ seq: number; attempt: ScenarioAttempt }>
+  /** The scenario played as it stands, or `null` while none is. */
+  session: {
+    shown: 'reference' | 'attempt' | null
+    runFrame: number
+    runFrames: number | null
+    /** The moment watching stopped at. */
+    heldAt: number | null
+    referenceMatches: boolean
+    attempts: number
+    canRewind: boolean
+    goals: GameSandboxDebugGoal[]
+    /** The goals in the reference run at the same frame, while an attempt is shown. */
+    referenceGoals: GameSandboxDebugGoal[] | null
+    moments: Array<{ state: 'upcoming' | 'up' | 'done' | 'missed' | 'shown'; hinted: boolean }>
+  } | null
+  /** The state hash at each frame of the reference run as it was last played: frame 1 first. */
+  referenceHashes: string[]
   /** Each save the app answered, or that failed before it could be sent. */
   saves: Array<{ seq: number; id: string | null; error: string | null }>
 }
 
 /**
  * What a `debugControl`/`sandbox` request asks of a sandbox game, queued the way the overlay control
- * that asks the same queues it: save over the scenario it was started from, test from or go back to
- * the edited position, start or retry a drill rep, remove a goal of the drill being made. `command`
- * sends what the local player's input sends to give the person's units of `unitType` the game
- * command `command` (its bytes): a selection of them, then the command.
+ * that asks the same queues it. `command` sends what the local player's input sends to give the
+ * person's units of `unitType` the game command `command` (its bytes): a selection of them, then
+ * the command. Goals, areas and moments added are in the game's own terms: players by game player
+ * id, units by the game's unique ids.
  */
 export type GameDebugSandboxAction =
-  | { kind: 'save' | 'test' | 'edit' | 'startDrill' | 'retryDrill' }
+  | {
+      kind:
+        | 'save'
+        | 'play'
+        | 'edit'
+        | 'record'
+        | 'watch'
+        | 'try'
+        | 'continue'
+        | 'rewind'
+        | 'stop'
+        | 'flip'
+        | 'tryFromHere'
+        | 'stepFrame'
+    }
+  | { kind: 'seek'; frame: number }
+  | { kind: 'setPaused'; paused: boolean }
+  | { kind: 'setSpeed'; quarters: 1 | 2 | 4 | 8 | 16 | 32 }
+  | { kind: 'setReveal'; on: boolean }
+  | { kind: 'setHints'; hints: 'always' | 'fading' | 'off' }
   | { kind: 'command'; unitType: number; command: number[] }
-  | { kind: 'removeDrillGoal'; goal: number }
+  | { kind: 'removeGoal'; goal: number }
+  | { kind: 'addPassGoal'; goal: PassGoal }
+  | { kind: 'addFailGoal'; goal: FailGoal }
+  | { kind: 'addArea'; area: ScenarioArea }
+  | { kind: 'addMoment'; moment: ScenarioMoment }
+  | { kind: 'removeMoment'; moment: number }
+  | { kind: 'setVaryLuck'; on: boolean }
+  | { kind: 'setVision'; vision: ScenarioVision }
 
 /** The reply payload for a `debugControl`/`screenshot` request, sent as `/game/debug/screenshot`. */
 export interface GameDebugScreenshotReply {

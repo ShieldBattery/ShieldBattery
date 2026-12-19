@@ -122,21 +122,89 @@ pub enum DebugSandboxAction {
     /// game started without one saves a new one).
     Save,
     /// Run the game from the edited position.
-    Test,
-    /// Hold the world still again, back at the edited position.
+    Play,
+    /// Hold the world still again, back at the edited position: from Play, or from a scenario
+    /// played from the builder.
     Edit,
-    /// Start the first rep of the drill being played.
-    StartDrill,
-    /// Play a new rep of the drill from its start.
-    RetryDrill,
+    /// Record the scenario's reference run from the edited position: Play, the person's commands
+    /// kept. Edit ends the recording and makes it the reference run.
+    Record,
+    /// Watch the reference run from the start, opening the scenario on the edited position when
+    /// asked from the builder.
+    Watch,
+    /// Try the scenario from the start, a new attempt, opening it on the edited position when
+    /// asked from the builder.
+    Try,
+    /// Go on from the moment watching stopped at.
+    Continue,
+    /// Rewind the attempt being tried by at least five seconds of game time.
+    Rewind,
+    /// End the attempt being tried and review it.
+    Stop,
+    /// Review the run shown from frame `frame` of it.
+    Seek {
+        frame: u32,
+    },
+    /// Turn from the attempt reviewed to the reference run, or back, at the same frame.
+    Flip,
+    /// Try on from the frame of the run shown, as a new attempt.
+    TryFromHere,
+    /// Pause the world or resume it, where the person can.
+    SetPaused {
+        paused: bool,
+    },
+    /// Simulate one frame while paused.
+    StepFrame,
+    /// Run at `quarters` quarters of full speed (1 to 32), where the person can set the speed.
+    SetSpeed {
+        quarters: u32,
+    },
+    /// Reveal the map, or hide it again.
+    SetReveal {
+        on: bool,
+    },
+    /// Show the moments' hints this way from the next attempt on: `always`, `fading` or `off`.
+    SetHints {
+        hints: String,
+    },
     /// Send what the local player's input sends to give the game command `command` to the
     /// person's units of `unit_type`: a selection of them (as many as a selection holds, first in
     /// the unit array first), then the command. Both go through the game's command sender, as a
     /// click on the command card's do. A command of another length than the game reads is dropped.
-    Command { unit_type: u16, command: Vec<u8> },
-    /// Removes the goal at index `goal` of the drill being made, as its inspector's remove button
-    /// does. Only an edited game changes its drill.
-    RemoveDrillGoal { goal: usize },
+    Command {
+        unit_type: u16,
+        command: Vec<u8>,
+    },
+    /// Removes the goal at index `goal` of the scenario's goals, pass goals first, as its
+    /// inspector's remove button does. Only an edited game changes its goals.
+    RemoveGoal {
+        goal: usize,
+    },
+    /// Adds a pass goal, its players game player ids and its units the game's unique ids.
+    AddPassGoal {
+        goal: crate::sandbox_scenario::PassGoal,
+    },
+    /// Adds a fail goal, in the same terms.
+    AddFailGoal {
+        goal: crate::sandbox_scenario::FailGoal,
+    },
+    AddArea {
+        area: crate::sandbox_scenario::ScenarioArea,
+    },
+    /// Adds a moment, the units it rings the game's unique ids.
+    AddMoment {
+        moment: crate::sandbox_scenario::ScenarioMoment,
+    },
+    /// Removes the moment at index `moment`.
+    RemoveMoment {
+        moment: usize,
+    },
+    SetVaryLuck {
+        on: bool,
+    },
+    SetVision {
+        vision: crate::sandbox_scenario::Vision,
+    },
 }
 
 /// One step of a [`DebugControlCommand::Input`] sequence.
@@ -392,9 +460,10 @@ pub struct DebugStateResponse {
 }
 
 /// What a sandbox game has done that a check compares, for `queryState` verification. The
-/// simulation's state is given as the sync probe reads it, the same text the game log shows: equal
-/// states read the same. The lists keep only the most recent entries, numbered by `seq` across all
-/// of them, so a check can wait for an entry newer than the last it saw.
+/// simulation's state is given as the sync probe reads it, the same text the game log shows, or as
+/// the state hash alone: equal states read the same. The lists keep only the most recent entries,
+/// numbered by `seq` across all of them, so a check can wait for an entry newer than the last it
+/// saw.
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SandboxSnapshot {
@@ -407,12 +476,18 @@ pub struct SandboxSnapshot {
     /// How bringing the scenario's units to their saved states went, or `None` where none had a
     /// state to be brought to.
     pub settle: Option<SandboxSettleReport>,
-    /// Each time a position was kept to come back to (entering Test, starting a drill) or put back.
+    /// Each time a position was kept to come back to (entering Play) or put back.
     pub positions: Vec<SandboxPositionNote>,
-    /// Each drill rep started, with the state it started from.
-    pub reps: Vec<SandboxRepNote>,
-    /// Each drill rep ended, with how its goals stood and the state it ended in.
-    pub rep_ends: Vec<SandboxRepEndNote>,
+    /// What happened to the runs of the scenario played: each started, ended, sought, rewound or
+    /// recorded, with the state hash it left the world in.
+    pub runs: Vec<SandboxRunNote>,
+    /// Each attempt ended, as it is kept.
+    pub attempts: Vec<SandboxAttemptNote>,
+    /// The scenario played as it stands, while one is.
+    pub session: Option<SandboxSessionNote>,
+    /// The state hash at each frame of the reference run as it was last played, by its frame: the
+    /// first entry is frame 1.
+    pub reference_hashes: Vec<String>,
     /// Each save the app answered, or that failed before it could be sent.
     pub saves: Vec<SandboxSaveNote>,
 }
@@ -421,8 +496,11 @@ pub struct SandboxSnapshot {
 #[serde(rename_all = "camelCase")]
 pub enum SandboxSnapshotMode {
     Edit,
-    Test,
     Play,
+    Opening,
+    Watch,
+    Try,
+    Review,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]
@@ -456,34 +534,64 @@ pub struct SandboxPositionNote {
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SandboxRepNote {
+pub struct SandboxRunNote {
     pub seq: u32,
-    pub rep: u32,
+    /// `reference` or `attempt`.
+    pub run: String,
+    /// `start`, `end`, `seek`, `rewind`, `tryFromHere`, `record` or `recorded`.
+    pub event: String,
+    /// The frame of the run, counted from its start.
     pub frame: u32,
+    /// The state hash, 16 hex digits.
     pub state: String,
+    /// For a rewind, the hash of the keyframe it went back to as the keyframe was taken.
+    pub keyframe: Option<String>,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SandboxRepEndNote {
+pub struct SandboxAttemptNote {
     pub seq: u32,
-    pub rep: u32,
-    /// The frame it ended on.
-    pub frame: u32,
-    pub passed: bool,
-    /// Each goal as it stood at the end: `kind` is `kill`, `lost` or `time`, `value` what was
-    /// counted (units, or whole seconds) and `state` `pending`, `met` or `failed`.
+    pub attempt: crate::sandbox_scenario::ScenarioAttempt,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxSessionNote {
+    /// The run the world is in: `reference`, `attempt`, or `None` at the start.
+    pub shown: Option<String>,
+    pub run_frame: u32,
+    pub run_frames: Option<u32>,
+    /// The moment watching stopped at.
+    pub held_at: Option<usize>,
+    pub reference_matches: bool,
+    pub attempts: u32,
+    pub can_rewind: bool,
+    /// The goals in the run shown, pass goals first.
     pub goals: Vec<SandboxGoalNote>,
-    pub state: String,
+    /// The goals in the reference run at the same frame, while an attempt is shown.
+    pub reference_goals: Option<Vec<SandboxGoalNote>>,
+    /// Each moment: `upcoming`, `up`, `done`, `missed` or `shown`, and whether its hint shows.
+    pub moments: Vec<SandboxMomentNote>,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SandboxGoalNote {
+    pub pass: bool,
+    /// The goal's kind as the scenario format names it.
     pub kind: String,
     pub value: u32,
     pub target: u32,
+    /// `pending`, `met` or `failed`.
     pub state: String,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxMomentNote {
+    pub state: String,
+    pub hinted: bool,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]
@@ -863,11 +971,20 @@ mod tests {
     #[test]
     fn sandbox_command_parses_camel_case_actions() {
         let cmd: DebugControlCommand =
-            serde_json::from_str(r#"{"type":"sandbox","action":{"kind":"retryDrill"}}"#).unwrap();
+            serde_json::from_str(r#"{"type":"sandbox","action":{"kind":"tryFromHere"}}"#).unwrap();
         assert_eq!(
             cmd,
             DebugControlCommand::Sandbox {
-                action: DebugSandboxAction::RetryDrill
+                action: DebugSandboxAction::TryFromHere
+            }
+        );
+        let cmd: DebugControlCommand =
+            serde_json::from_str(r#"{"type":"sandbox","action":{"kind":"seek","frame":100}}"#)
+                .unwrap();
+        assert_eq!(
+            cmd,
+            DebugControlCommand::Sandbox {
+                action: DebugSandboxAction::Seek { frame: 100 }
             }
         );
         let cmd: DebugControlCommand =
@@ -1029,8 +1146,17 @@ mod tests {
                     frame: 1,
                     state: "hash 0123456789abcdef".to_string(),
                 }],
-                reps: vec![],
-                rep_ends: vec![],
+                runs: vec![SandboxRunNote {
+                    seq: 3,
+                    run: "attempt".into(),
+                    event: "rewind".into(),
+                    frame: 48,
+                    state: "0123456789abcdef".into(),
+                    keyframe: Some("0123456789abcdef".into()),
+                }],
+                attempts: vec![],
+                session: None,
+                reference_hashes: vec!["0123456789abcdef".into()],
                 saves: vec![SandboxSaveNote {
                     seq: 2,
                     id: None,
@@ -1101,8 +1227,17 @@ mod tests {
                         "frame": 1,
                         "state": "hash 0123456789abcdef",
                     }],
-                    "reps": [],
-                    "repEnds": [],
+                    "runs": [{
+                        "seq": 3,
+                        "run": "attempt",
+                        "event": "rewind",
+                        "frame": 48,
+                        "state": "0123456789abcdef",
+                        "keyframe": "0123456789abcdef",
+                    }],
+                    "attempts": [],
+                    "session": null,
+                    "referenceHashes": ["0123456789abcdef"],
                     "saves": [{ "seq": 2, "id": null, "error": "no" }],
                 },
             })

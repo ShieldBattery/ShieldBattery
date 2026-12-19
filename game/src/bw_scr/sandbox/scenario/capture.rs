@@ -51,9 +51,9 @@ use crate::bw::{self, Bw};
 use crate::bw_scr::BwScr;
 use crate::game_thread;
 use crate::sandbox_scenario::{
-    Carried, CreepRun, FORMAT_VERSION, PlayerKind, Point, Race, Rally, Research, ResearchKind,
-    Scenario, ScenarioMap, ScenarioOrder, ScenarioPlayer, ScenarioResource, ScenarioUnit,
-    ScenarioUpgrade, Training, UnitState, points,
+    Carried, ControlledBy, CreepRun, FORMAT_VERSION, PlayerKind, Point, Race, Rally, Research,
+    ResearchKind, Scenario, ScenarioMap, ScenarioOrder, ScenarioPlayer, ScenarioResource,
+    ScenarioUnit, ScenarioUpgrade, Training, UnitState, points,
 };
 
 /// A game captured as a scenario, its identity left blank for the caller, and how many units of
@@ -571,6 +571,7 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
                 },
                 race: player.race,
                 ai_off: super::super::computer_ai::is_ai_off(player.id),
+                controlled_by: (!player.local).then_some(ControlledBy::HoldStill),
                 team: player.team,
                 minerals: game.minerals(player.id),
                 gas: game.gas(player.id),
@@ -631,7 +632,13 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
                     .collect(),
                 camera: camera(bw),
                 creep: creep_runs(bw),
-                drill: None,
+                seed: bw.rng_seed(),
+                vary_luck: false,
+                vision: Default::default(),
+                areas: Vec::new(),
+                goals: Default::default(),
+                reference: None,
+                moments: Vec::new(),
             },
             simplified,
             indexes,

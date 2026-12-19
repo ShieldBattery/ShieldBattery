@@ -5,18 +5,18 @@
 use bw_dat::UnitId;
 use egui::{Pos2, Rect, pos2};
 use overlay_ui::sandbox::{
-    Cheat, CoachMark, CoachView, DraftGoalView, DraftMark, DraftStepView, DrillDraftView,
-    DrillEdit, DrillGoalView, DrillPhase, DrillUnavailable, DrillView, GoalKind, GoalState, Mode,
-    NewStep, PlayerView, RepView, RosterEntry, SandboxCommand, SandboxView, SelectionView,
-    StateUnavailable, TargetPick, spawn_units,
+    Cheat, CoachMark, CoachView, DraftGoalView, DrillDraftView, DrillEdit, DrillGoalView,
+    DrillPhase, DrillView, GoalKind, GoalState, Mode, PlayerView, RepView, RosterEntry,
+    SandboxCommand, SandboxView, SelectionView, StateUnavailable, spawn_units,
 };
 
 use super::{BwVars, MapView, production, stats};
 use crate::app_messages::{GameSetupInfo, MapInfo};
 use crate::bw_scr::sandbox::{
-    self, DrillChange, MapArea, PanelState, SPEEDS, SandboxAction, SelectGesture, cheat_flag,
-    note_gesture,
+    self, AuthoringChange, MapArea, PanelState, SPEEDS, SandboxAction, SelectGesture, SessionAsk,
+    cheat_flag, note_gesture,
 };
+use crate::sandbox_scenario::AttemptOutcome;
 
 /// The view of a sandbox game the controls draw, `removing` saying whether they need to know where
 /// every unit stands on `screen`.
@@ -66,12 +66,13 @@ pub(super) fn build_view(
         _ => String::new(),
     };
     SandboxView {
-        // A drill played draws its own controls; to the builder's keys one the game was started
-        // to play is a running game, and one played from the builder is played.
+        // A scenario played draws its own controls; to the builder's keys one the game was
+        // started to play is a running game, and one played from the builder is played.
         mode: match state.mode {
             sandbox::Mode::Edit => Mode::Edit,
-            sandbox::Mode::Play if state.drill.as_ref().is_some_and(|x| x.testing) => Mode::Play,
-            sandbox::Mode::Test | sandbox::Mode::Play => Mode::Test,
+            sandbox::Mode::Play => Mode::Test,
+            _ if state.session.as_ref().is_some_and(|x| x.from_builder) => Mode::Play,
+            _ => Mode::Test,
         },
         paused: state.paused,
         speed: SPEEDS
@@ -105,13 +106,10 @@ pub(super) fn build_view(
         unit_points,
         scenario: state.scenario.clone(),
         drill: state
-            .drill
+            .session
             .as_ref()
-            .map(|drill| drill_view(bw, drill, &state.scenario, screen)),
-        drill_draft: state
-            .draft
-            .as_ref()
-            .map(|draft| draft_view(bw, draft, screen)),
+            .map(|session| session_view(bw, session, &state.scenario, screen)),
+        drill_draft: state.draft.as_ref().map(draft_view),
         roster: state
             .roster
             .iter()
@@ -125,12 +123,10 @@ pub(super) fn build_view(
     }
 }
 
-/// The drill being made, its marks moved from map pixels to the overlay's points on `screen`.
-fn draft_view(bw: &BwVars, draft: &sandbox::DraftPanel, screen: Rect) -> DrillDraftView {
-    let point = |x: i32, y: i32| to_screen(bw.map_view, screen, x as f32, y as f32);
-    let scale = points_per_pixel(bw.map_view, screen);
+/// What the builder makes of the scenario, as its inspectors show it.
+fn draft_view(draft: &sandbox::DraftPanel) -> DrillDraftView {
     DrillDraftView {
-        aim: draft.aim.clone(),
+        aim: String::new(),
         goals: draft
             .goals
             .iter()
@@ -142,45 +138,33 @@ fn draft_view(bw: &BwVars, draft: &sandbox::DraftPanel, screen: Rect) -> DrillDr
                 available: goal.available,
             })
             .collect(),
-        steps: draft
-            .steps
-            .iter()
-            .map(|step| DraftStepView {
-                caption: step.caption.clone(),
-                wait: step.wait,
-                mark: match &step.mark {
-                    sandbox::MarkDraft::None => DraftMark::None,
-                    sandbox::MarkDraft::MoveTo { x, y, radius } => DraftMark::Move {
-                        at: point(*x, *y),
-                        radius: (*radius).max(0) as u32,
-                        radius_points: *radius as f32 * scale,
-                    },
-                    sandbox::MarkDraft::Attack { targets } => DraftMark::Attack {
-                        targets: targets
-                            .iter()
-                            .map(|&(x, y, reach)| (point(x, y), (reach.max(8) + 6) as f32 * scale))
-                            .collect(),
-                    },
-                },
-            })
-            .collect(),
-        repeat_from: draft.repeat_from,
-        speeds: draft.speeds.iter().map(|&x| x as f32).collect(),
+        steps: Vec::new(),
+        repeat_from: None,
+        speeds: vec![1.0],
     }
 }
 
+/// The overlay's kind for a goal: the goals of units counted read as kills or losses, the goals of
+/// time as time.
 fn goal_kind(kind: sandbox::GoalKind) -> GoalKind {
+    use sandbox::GoalKind as Kind;
     match kind {
-        sandbox::GoalKind::Kill => GoalKind::Kill,
-        sandbox::GoalKind::Lost => GoalKind::Lost,
-        sandbox::GoalKind::Time => GoalKind::Time,
+        Kind::Kill | Kind::Have | Kind::Reach | Kind::Spot | Kind::Gather => GoalKind::Kill,
+        Kind::LoseMoreThan | Kind::EnemyEnters => GoalKind::Lost,
+        Kind::Survive | Kind::TimeRunsOut => GoalKind::Time,
     }
 }
 
-/// The drill's view, its marks moved from map pixels to the overlay's points on `screen`.
-fn drill_view(
+/// How many seconds of game time `frames` are, at 42 ms a frame.
+fn seconds(frames: u32) -> f32 {
+    frames as f32 * 0.042
+}
+
+/// The scenario played, as the overlay's view of it, its marks moved from map pixels to the
+/// overlay's points on `screen`.
+fn session_view(
     bw: &BwVars,
-    drill: &sandbox::DrillPanel,
+    session: &sandbox::SessionPanel,
     scenario: &overlay_ui::sandbox::ScenarioView,
     screen: Rect,
 ) -> DrillView {
@@ -189,62 +173,101 @@ fn drill_view(
     let goal = |goal: &sandbox::GoalPanel| DrillGoalView {
         kind: goal_kind(goal.kind),
         label: goal.label.clone(),
-        value: goal.value,
-        target: goal.target,
-        state: match goal.state {
+        value: match goal.kind {
+            sandbox::GoalKind::Survive | sandbox::GoalKind::TimeRunsOut => {
+                seconds(goal.progress.value) as u32
+            }
+            _ => goal.progress.value,
+        },
+        target: match goal.kind {
+            sandbox::GoalKind::Survive | sandbox::GoalKind::TimeRunsOut => {
+                seconds(goal.progress.target) as u32
+            }
+            _ => goal.progress.target,
+        },
+        state: match goal.progress.state {
             sandbox::GoalState::Pending => GoalState::Pending,
             sandbox::GoalState::Met => GoalState::Met,
             sandbox::GoalState::Failed => GoalState::Failed,
         },
     };
-    let rep = |rep: &sandbox::RepRecord| RepView {
-        rep: rep.rep,
-        passed: rep.passed,
-        seconds: rep.seconds,
-        speed: rep.speed as f32,
-        progress: rep.progress,
-        goals: rep.goals.iter().map(goal).collect(),
+    let rep = |number: u32, attempt: &sandbox::AttemptSummary| RepView {
+        rep: number,
+        passed: attempt.outcome == AttemptOutcome::Passed,
+        seconds: seconds(attempt.frames),
+        speed: 1.0,
+        progress: f32::from(u8::from(attempt.outcome == AttemptOutcome::Passed)),
+        goals: Vec::new(),
     };
+    let first = session
+        .attempts
+        .saturating_sub(session.history.len() as u32)
+        + 1;
+    let history: Vec<RepView> = session
+        .history
+        .iter()
+        .enumerate()
+        .map(|(i, x)| rep(first + i as u32, x))
+        .collect();
+    let trying = session.mode == sandbox::Mode::Try;
+    let watching = session.mode == sandbox::Mode::Watch;
+    // The hint drawn: the first moment up whose hint shows, or while watching any moment up.
+    let coach = session
+        .moments
+        .iter()
+        .enumerate()
+        .find(|(_, x)| x.up && ((trying && x.hinted) || watching))
+        .map(|(index, moment)| CoachView {
+            mark: moment
+                .marks
+                .iter()
+                .find_map(|mark| match mark {
+                    sandbox::MarkPanel::Move { from, to } => Some(CoachMark::Move {
+                        from: from.map(point),
+                        to: point(*to),
+                        radius: 96.0 * scale,
+                    }),
+                    sandbox::MarkPanel::Ring { units } => {
+                        units.first().map(|&(x, y, reach)| CoachMark::Attack {
+                            at: point((x, y)),
+                            radius: (reach.max(8) + 6) as f32 * scale,
+                        })
+                    }
+                    _ => None,
+                })
+                .unwrap_or(CoachMark::None),
+            caption: moment.caption.clone(),
+            step: index,
+        });
     DrillView {
         name: scenario.name.clone().unwrap_or_default(),
-        aim: drill.aim.clone(),
-        phase: match drill.phase {
-            sandbox::DrillPhase::Card => DrillPhase::Card,
-            sandbox::DrillPhase::Running => DrillPhase::Running,
-            sandbox::DrillPhase::Held => DrillPhase::Waiting,
-            sandbox::DrillPhase::Ended => DrillPhase::Ended,
+        aim: String::new(),
+        phase: match session.mode {
+            sandbox::Mode::Try | sandbox::Mode::Watch => DrillPhase::Running,
+            sandbox::Mode::Review => DrillPhase::Ended,
+            _ => DrillPhase::Card,
         },
-        rep: drill.rep,
-        speed: drill.speed as f32,
-        speeds: drill.speeds.iter().map(|&x| x as f32).collect(),
-        goals: drill.goals.iter().map(goal).collect(),
-        coach: drill.coach.as_ref().map(|coach| CoachView {
-            mark: match &coach.mark {
-                sandbox::CoachMarkPanel::None => CoachMark::None,
-                sandbox::CoachMarkPanel::Move { from, to, radius } => CoachMark::Move {
-                    from: from.map(point),
-                    to: point(*to),
-                    radius: *radius as f32 * scale,
-                },
-                sandbox::CoachMarkPanel::Attack { at, radius } => CoachMark::Attack {
-                    at: point(*at),
-                    radius: *radius as f32 * scale,
-                },
-            },
-            caption: coach.caption.clone(),
-            step: coach.step,
-        }),
-        result: drill.result.as_ref().map(rep),
-        history: drill.history.iter().map(rep).collect(),
-        drill_passed: drill.drill_passed,
-        passes_in_row: drill.passes_in_row,
-        stepped_up: drill.stepped_up.map(|(count, speed)| (count, speed as f32)),
-        unavailable: match (drill.no_end, &drill.unavailable) {
-            (true, _) => Some(DrillUnavailable::NoEnd),
-            (false, Some(_)) => Some(DrillUnavailable::NoReturn),
-            (false, None) => None,
+        rep: session.attempts,
+        speed: 1.0,
+        speeds: vec![1.0],
+        goals: session.goals.iter().map(goal).collect(),
+        coach,
+        result: match session.mode {
+            sandbox::Mode::Review => history.last().cloned().map(|mut x| {
+                x.goals = session.goals.iter().map(goal).collect();
+                x
+            }),
+            _ => None,
         },
-        testing: drill.testing,
+        history,
+        drill_passed: session
+            .history
+            .iter()
+            .any(|x| x.outcome == AttemptOutcome::Passed),
+        passes_in_row: 0,
+        stepped_up: None,
+        unavailable: None,
+        testing: session.from_builder,
     }
 }
 
@@ -360,9 +383,9 @@ pub(super) fn action_for(
     screen: Rect,
 ) -> Option<SandboxAction> {
     Some(match command {
-        SandboxCommand::SetMode(Mode::Edit) => SandboxAction::LeaveTest,
-        SandboxCommand::SetMode(Mode::Test) => SandboxAction::EnterTest,
-        SandboxCommand::SetMode(Mode::Play) => SandboxAction::EnterPlay,
+        SandboxCommand::SetMode(Mode::Edit) => SandboxAction::BackToEdit,
+        SandboxCommand::SetMode(Mode::Test) => SandboxAction::EnterPlay,
+        SandboxCommand::SetMode(Mode::Play) => SandboxAction::Session(SessionAsk::Try),
         SandboxCommand::KeepPosition => SandboxAction::KeepPosition,
         SandboxCommand::SetPaused(paused) => SandboxAction::SetPaused(paused),
         SandboxCommand::StepFrame => SandboxAction::StepFrame,
@@ -412,53 +435,25 @@ pub(super) fn action_for(
             SandboxAction::SetSelectionHealth { percent }
         }
         SandboxCommand::ActAs(player) => SandboxAction::ActAs(Some(player)),
-        SandboxCommand::StartDrill => SandboxAction::StartDrill,
-        SandboxCommand::RetryDrill => SandboxAction::RetryDrill,
-        SandboxCommand::Drill(edit) => SandboxAction::Drill(drill_change(edit, bw, screen)),
+        SandboxCommand::StartDrill | SandboxCommand::RetryDrill => {
+            SandboxAction::Session(SessionAsk::Try)
+        }
+        SandboxCommand::Drill(edit) => SandboxAction::Authoring(authoring_change(edit)?),
         SandboxCommand::Leave => return None,
     })
 }
 
-/// The change to the drill being made that `edit` asks for, its screen points made map pixels.
-fn drill_change(edit: DrillEdit, bw: &BwVars, screen: Rect) -> DrillChange {
-    let pick = |pick: TargetPick| match pick {
-        TargetPick::Selection => sandbox::TargetPick::Selection,
-        TargetPick::In(rect) => sandbox::TargetPick::In(map_area(bw.map_view, screen, rect)),
-    };
-    match edit {
-        DrillEdit::SetAim(aim) => DrillChange::SetAim(aim),
-        DrillEdit::AddGoal(goal) => DrillChange::AddGoal(goal),
-        DrillEdit::SetGoalAmount { goal, amount } => DrillChange::SetGoalAmount { goal, amount },
-        DrillEdit::RemoveGoal(goal) => DrillChange::RemoveGoal(goal),
-        DrillEdit::SetSpeed { speed, on } => DrillChange::SetSpeed { speed, on },
-        DrillEdit::AddStep(NewStep::MoveTo { at, radius }) => {
-            let (x, y) = to_map(bw.map_view, screen, at);
-            DrillChange::AddMove {
-                x,
-                y,
-                radius: radius as i32,
-            }
+/// The change to what the builder makes that `edit` asks for, or `None` for one of what the
+/// scenario format no longer holds.
+fn authoring_change(edit: DrillEdit) -> Option<AuthoringChange> {
+    Some(match edit {
+        DrillEdit::AddGoal(goal) => AuthoringChange::AddGoal(goal),
+        DrillEdit::SetGoalAmount { goal, amount } => {
+            AuthoringChange::SetGoalAmount { goal, amount }
         }
-        DrillEdit::AddStep(NewStep::Attack(target)) => DrillChange::AddAttack(pick(target)),
-        DrillEdit::AddStep(NewStep::Caption) => DrillChange::AddCaption,
-        DrillEdit::SetCaption { step, caption } => DrillChange::SetCaption { step, caption },
-        DrillEdit::SetWait { step, wait } => DrillChange::SetWait { step, wait },
-        DrillEdit::SetRadius { step, radius } => DrillChange::SetRadius {
-            step,
-            radius: radius as i32,
-        },
-        DrillEdit::MoveMark { step, to } => {
-            let (x, y) = to_map(bw.map_view, screen, to);
-            DrillChange::MoveMark { step, x, y }
-        }
-        DrillEdit::SetTargets { step, pick: target } => DrillChange::SetTargets {
-            step,
-            pick: pick(target),
-        },
-        DrillEdit::MoveStep { step, up } => DrillChange::MoveStep { step, up },
-        DrillEdit::RemoveStep(step) => DrillChange::RemoveStep(step),
-        DrillEdit::SetRepeatFrom(from) => DrillChange::SetRepeatFrom(from),
-    }
+        DrillEdit::RemoveGoal(goal) => AuthoringChange::RemoveGoal(goal),
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -488,7 +483,7 @@ mod tests {
             acting_as: None,
             selection_order: None,
             scenario: Default::default(),
-            drill: None,
+            session: None,
             draft: None,
             roster: Vec::new(),
         }

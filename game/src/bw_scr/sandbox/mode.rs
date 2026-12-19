@@ -1,36 +1,45 @@
-//! A sandbox game is either being edited or tested.
+//! What a sandbox game is doing: being edited, run from the edited position, or a scenario played.
 //!
 //! Edit is the world held still: the simulation is paused, and everything the person does to it
 //! (placing and erasing units, setting each player's resources and the cheats, ordering units of
-//! any player, see [`super::control`]) changes the position Test starts from. Every game starts in
-//! Edit, from its first frame.
+//! any player, see [`super::control`]) changes the position Play starts from. Every game started to
+//! edit starts in Edit, from its first frame.
 //!
-//! Test runs the game from the edited position. Leaving Test puts the edited position back as it
-//! was when Test began ([`super::state`]), unless Keep this position made the position Test had
+//! Play runs the game from the edited position. Leaving Play puts the edited position back as it
+//! was when Play began ([`super::state`]), unless Keep this position made the position Play had
 //! reached the edited one. A game that can't keep its state (a map with EUD triggers) can't go
-//! back: leaving Test there holds the world still where it is.
+//! back: leaving Play there holds the world still where it is. Recording the scenario's reference
+//! run is Play with the person's commands kept (see [`super::session`]).
 //!
-//! Play plays the drill being made (see [`super::authoring`]) from the edited position as a player
-//! would play it, and leaving it goes back to Edit at that position. A game started to play its
-//! scenario's drill is in Play from its first frame and never edits it.
+//! The other modes play the scenario (see [`super::session`]): Opening holds the world still on its
+//! start, Watch plays the reference run back, Try runs an attempt, and Review plays an attempt or
+//! the reference run back again. A game started to play its scenario opens on it from its first
+//! frame and never edits it; the builder opens one on the edited position and goes back to Edit
+//! after.
 
 use parking_lot::Mutex;
 
-use super::{authoring, control, drill, keep_wanted_cheat_flags, pace, reveal, state};
+use super::{authoring, control, keep_wanted_cheat_flags, pace, reveal, session, state};
 use crate::bw_scr::BwScr;
 
-/// Whether the game is being edited or tested.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum Mode {
     Edit,
-    Test,
-    /// The scenario's drill is played (see [`super::drill`]): nothing of it is edited.
+    /// The game runs from the edited position.
     Play,
+    /// The world is held still on the scenario's start.
+    Opening,
+    /// The reference run is played back.
+    Watch,
+    /// An attempt is tried.
+    Try,
+    /// An attempt or the reference run is played back after an attempt.
+    Review,
 }
 
 struct ModeState {
     mode: Mode,
-    /// Whether the game has been held still for its first edit.
+    /// Whether the game has been held still for its first edit, or opened on its scenario.
     started: bool,
 }
 
@@ -43,8 +52,16 @@ pub(super) fn mode() -> Mode {
     MODE.lock().mode
 }
 
+pub(super) fn set(mode: Mode) {
+    let old = std::mem::replace(&mut MODE.lock().mode, mode);
+    if old != mode {
+        debug!("Sandbox: mode {old:?} -> {mode:?}");
+    }
+}
+
 /// Holds the world still for the first edit, the first time it is called in a game, and prepares
-/// the snapshots Test is taken with, so that entering Test doesn't wait on them.
+/// the snapshots Play is taken with, so that entering Play doesn't wait on them. A game started to
+/// play its scenario opens on it instead.
 pub(super) unsafe fn start_if_due(bw: &BwScr) {
     {
         let mut mode = MODE.lock();
@@ -56,111 +73,60 @@ pub(super) unsafe fn start_if_due(bw: &BwScr) {
     unsafe {
         pace::set_paused(bw, true);
         state::prepare(bw);
-        if drill::is_play() {
-            MODE.lock().mode = Mode::Play;
-            drill::open(bw);
-        }
+        session::open_if_play(bw);
     }
 }
 
-/// Runs the game from the edited position, keeping that position to come back to.
-pub(super) unsafe fn enter_test(bw: &BwScr) {
+/// Runs the game from the edited position, keeping that position to come back to. Returns whether
+/// it does.
+pub(super) unsafe fn enter_play(bw: &BwScr) -> bool {
     if mode() != Mode::Edit {
-        return;
+        return false;
     }
     unsafe {
         control::release(bw);
         let kept = state::save(bw);
-        MODE.lock().mode = Mode::Test;
+        set(Mode::Play);
         pace::set_paused(bw, false);
-        debug!("Sandbox: Test started; the edited position was kept: {kept}");
+        debug!("Sandbox: Play started; the edited position was kept: {kept}");
+        true
     }
 }
 
-/// Holds the world still again, back at the edited position where it was kept.
-pub(super) unsafe fn leave_test(bw: &BwScr) {
-    if mode() != Mode::Test {
+/// Holds the world still again, back at the edited position where it was kept. A reference run
+/// being recorded becomes the scenario's.
+pub(super) unsafe fn leave_play(bw: &BwScr) {
+    if mode() != Mode::Play {
         return;
     }
     unsafe {
+        session::finish_recording(bw);
         let restored = state::restore(bw);
         if restored {
             keep_wanted_cheat_flags(bw);
             reveal::after_restore(bw);
         } else {
-            // The position Test reached stays the edited one.
+            // The position Play reached stays the edited one.
             authoring::drop_lost_while_running();
         }
-        MODE.lock().mode = Mode::Edit;
+        set(Mode::Edit);
         pace::set_paused(bw, true);
         debug!("Sandbox: back to Edit; the edited position was put back: {restored}");
     }
 }
 
-/// Plays the drill being made from the edited position, keeping that position to come back to.
-/// From Test, the edited position is put back first.
-pub(super) unsafe fn enter_play(bw: &BwScr) {
-    unsafe {
-        if mode() == Mode::Test {
-            leave_test(bw);
-        }
-        if mode() != Mode::Edit {
-            return;
-        }
-        let Some(drill) = authoring::playable() else {
-            debug!("Sandbox: play the drill: it has no goal");
-            return;
-        };
-        if let Some(reason) = state::panel().unavailable {
-            debug!("Sandbox: play the drill: the edited position can't be kept: {reason}");
-            return;
-        }
-        control::release(bw);
-        if !state::save(bw) {
-            warn!("Sandbox: play the drill: the edited position couldn't be kept");
-            return;
-        }
-        let (speed, _) = pace::panel();
-        MODE.lock().mode = Mode::Play;
-        drill::open_from_builder(bw, drill, speed);
-    }
-}
-
-/// Stops playing the drill being made, back in Edit at the edited position. Does nothing in a game
-/// started to play its scenario's drill.
-pub(super) unsafe fn leave_play(bw: &BwScr) {
-    if mode() != Mode::Play || !drill::is_from_builder() {
-        return;
-    }
-    unsafe {
-        let speed = drill::close();
-        let restored = state::restore(bw);
-        if restored {
-            keep_wanted_cheat_flags(bw);
-            reveal::after_restore(bw);
-        } else {
-            authoring::drop_lost_while_running();
-        }
-        if let Some(speed) = speed {
-            pace::set_speed(bw, speed);
-        }
-        MODE.lock().mode = Mode::Edit;
-        pace::set_paused(bw, true);
-        info!("Sandbox: back to Edit from the drill; the edited position was put back: {restored}");
-    }
-}
-
-/// Makes the position Test has reached the edited one.
+/// Makes the position Play has reached the edited one. Not while recording the reference run,
+/// which starts from the position it was recorded from.
 pub(super) unsafe fn keep_position(bw: &BwScr) {
-    if mode() != Mode::Test {
-        debug!("Sandbox: keep this position: not testing");
+    if mode() != Mode::Play || session::is_recording() {
+        debug!("Sandbox: keep this position: not playing, or recording");
         return;
     }
     let kept = unsafe { state::save(bw) };
     if kept {
         authoring::drop_lost_while_running();
     }
-    debug!("Sandbox: kept the position Test reached as the edited one: {kept}");
+    debug!("Sandbox: kept the position Play reached as the edited one: {kept}");
 }
 
 /// Puts a new game in Edit.

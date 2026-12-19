@@ -278,28 +278,16 @@ fn acts_on_units(id: u8) -> bool {
     matches!(id, 0x09..=0x0c | 0x13..=0x15 | 0x18..=0x36 | 0x5a | 0x60..=0x65)
 }
 
-/// Whether the command with id `id` only changes what the player has selected.
-fn selects(id: u8) -> bool {
-    use crate::bw::commands::id;
-    matches!(
-        id,
-        id::SELECT
-            | id::SELECT_ADD
-            | id::SELECT_REMOVE
-            | id::HOTKEY
-            | id::SELECT_EXTENDED
-            | id::SELECT_ADD_EXTENDED
-            | id::SELECT_REMOVE_EXTENDED
-    )
-}
-
 /// Takes `command`, which the local player's input is about to send, out of the game's turn when
-/// the game is being edited or a drill holds the world still for the player, and it acts on units,
-/// queueing it to run as the player the person acts as. Returns whether it took it.
+/// it acts on units and the sandbox runs such commands itself, queueing it to run between steps as
+/// the player the person acts as. Returns whether it took it.
 ///
-/// Between a drill's reps, its start card or a rep's result up, only a selection is run: any other
-/// command acting on units is dropped. Left in the turn it would run as the next rep starts, and a
-/// rep is to start from the very position every other rep starts from.
+/// An edited game runs them at once, though no step runs, as the player acted as. An attempt at a
+/// scenario, and the reference run being recorded, keep each one with the frame it ran at (see
+/// [`super::session`]), so that playing the run back gives the same game. While the world is held
+/// on a scenario's start, and while a run is played back, the person's input gives no command
+/// that acts on units, a selection included: one would change the run played back, and left in
+/// the turn it would run in the next.
 pub(in crate::bw_scr) unsafe fn intercept(bw: &BwScr, command: &[u8]) -> bool {
     if !game_thread::is_sandbox() {
         return false;
@@ -310,12 +298,13 @@ pub(in crate::bw_scr) unsafe fn intercept(bw: &BwScr, command: &[u8]) -> bool {
     if !acts_on_units(id) {
         return false;
     }
-    if mode::mode() != Mode::Edit && !super::drill::holding() {
-        if !super::drill::between_reps() {
-            return false;
-        }
-        if !selects(id) {
-            debug!("Sandbox drill: command {command:x?} given between reps; dropped");
+    match mode::mode() {
+        Mode::Edit => (),
+        Mode::Play if super::session::is_recording() => (),
+        Mode::Play => return false,
+        Mode::Try if super::session::takes_commands() => (),
+        Mode::Opening | Mode::Watch | Mode::Try | Mode::Review => {
+            debug!("Sandbox: command {command:x?} given while a run is played back; dropped");
             return true;
         }
     }
@@ -333,26 +322,6 @@ pub(in crate::bw_scr) unsafe fn intercept(bw: &BwScr, command: &[u8]) -> bool {
 mod test {
     use super::acts_on_units;
     use crate::bw::commands::id;
-
-    #[test]
-    fn only_selections_count_as_selecting() {
-        for selection in [
-            id::SELECT,
-            id::HOTKEY,
-            id::SELECT_EXTENDED,
-            id::SELECT_REMOVE_EXTENDED,
-        ] {
-            assert!(super::selects(selection), "{selection:#x}");
-        }
-        for order in [
-            id::RIGHT_CLICK,
-            id::TARGETED_ORDER,
-            id::UNLOAD,
-            id::RIGHT_CLICK_EXTENDED,
-        ] {
-            assert!(!super::selects(order), "{order:#x}");
-        }
-    }
 
     #[test]
     fn unit_commands_are_taken_and_the_rest_left_to_the_game() {

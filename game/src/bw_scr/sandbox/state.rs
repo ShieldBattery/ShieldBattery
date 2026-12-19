@@ -42,6 +42,7 @@ use crate::rollback::snapshot::{SnapshotExtras, Snapshots};
 use crate::rollback::tick::with_ui_images_off;
 
 /// One state of the simulation, kept outside the snapshot layout's slots.
+#[derive(Clone)]
 struct SavedState {
     /// The frame count the simulation was on.
     frame: u32,
@@ -205,68 +206,7 @@ impl States {
             let (Some(layout), Some(codec)) = (layout, codec) else {
                 return Err("there is no snapshot layout".into());
             };
-            let frame = state.frame;
-            layout
-                .load(frame, state.extras.clone(), |bytes| {
-                    codec.decompress_exact(&state.data, bytes)
-                })
-                .map_err(|e| format!("couldn't decompress the snapshot: {e}"))?;
-            // Reserve the skin maps' storage before the restored pools replace the current state.
-            let Some(skins) = bw.prepare_replay_skin_restore(&state.skins) else {
-                layout.forget_all();
-                return Err("couldn't allocate the skin maps".into());
-            };
-            let selection = bw.rollback_local_selection();
-            let pylon_auras_shown = bw.rollback_pylon_auras_shown();
-            let paused = bw.is_paused.as_ref().map(|x| x.resolve());
-            let restored = with_ui_images_off(bw, || {
-                let restored = layout.restore_at_or_before(frame, bw);
-                if restored.is_some() {
-                    skins.commit();
-                    // Rebuilding the selection visuals reads the units the selection holds.
-                    bw.rollback_drop_stale_local_selection(&selection);
-                }
-                restored
-            });
-            if restored != Some(frame) {
-                layout.forget_all();
-                return Err(format!("the layout restored frame {restored:?}"));
-            }
-            bw.rollback_set_pylon_auras_shown(pylon_auras_shown);
-            // A trigger list freed since the state was taken has been made again from new nodes,
-            // which the state has to name for the next time it is put back.
-            if let Some(extras) = layout.extras_of(frame) {
-                state.extras = extras;
-            }
-            layout.forget_all();
-            let recorded_commands_kept = state
-                .recorded_commands
-                .as_deref()
-                .is_none_or(|bytes| put_back_recorded_commands(bw, bytes));
-            if let Some(apm) = &state.apm {
-                bw.set_apm_stats(apm.clone());
-            }
-            if let (Some(is_paused), Some(paused)) = (&bw.is_paused, paused) {
-                is_paused.write(paused);
-            }
-            // A unit erased while the game was edited is still dying in the state, until its
-            // next step takes it off the map; the simulation's selection can still hold it.
-            let mut selection = bw.rollback_simulated_selection();
-            selection.retain(|x| (*x.unit()).order != bw_dat::order::DIE.0);
-            bw.rollback_select_local(&selection);
-            let neutralized_turns =
-                netcode_v2::with_turn_state(|s| s.neutralize_queued_local_turns()).unwrap_or(0);
-            sent_group_changes::reset();
-            if let Some(mut stats) = bw.game_stats.lock() {
-                stats.rewind_to(frame);
-            }
-            Ok(Restored {
-                frame,
-                raw_bytes: state.raw_bytes,
-                compressed_bytes: state.data.len(),
-                neutralized_turns,
-                recorded_commands_kept,
-            })
+            restore_saved(bw, layout, codec, state)
         }
     }
 
@@ -274,6 +214,80 @@ impl States {
         StatePanel {
             unavailable: self.unavailable.clone(),
         }
+    }
+}
+
+/// Puts `state` back with `layout`, the snapshot layout it was taken with. Returns what it did, for
+/// the log.
+unsafe fn restore_saved(
+    bw: &BwScr,
+    layout: &mut Snapshots,
+    codec: &mut Codec,
+    state: &mut SavedState,
+) -> Result<Restored, String> {
+    unsafe {
+        let frame = state.frame;
+        layout
+            .load(frame, state.extras.clone(), |bytes| {
+                codec.decompress_exact(&state.data, bytes)
+            })
+            .map_err(|e| format!("couldn't decompress the snapshot: {e}"))?;
+        // Reserve the skin maps' storage before the restored pools replace the current state.
+        let Some(skins) = bw.prepare_replay_skin_restore(&state.skins) else {
+            layout.forget_all();
+            return Err("couldn't allocate the skin maps".into());
+        };
+        let selection = bw.rollback_local_selection();
+        let pylon_auras_shown = bw.rollback_pylon_auras_shown();
+        let paused = bw.is_paused.as_ref().map(|x| x.resolve());
+        let restored = with_ui_images_off(bw, || {
+            let restored = layout.restore_at_or_before(frame, bw);
+            if restored.is_some() {
+                skins.commit();
+                // Rebuilding the selection visuals reads the units the selection holds.
+                bw.rollback_drop_stale_local_selection(&selection);
+            }
+            restored
+        });
+        if restored != Some(frame) {
+            layout.forget_all();
+            return Err(format!("the layout restored frame {restored:?}"));
+        }
+        bw.rollback_set_pylon_auras_shown(pylon_auras_shown);
+        // A trigger list freed since the state was taken has been made again from new nodes,
+        // which the state has to name for the next time it is put back.
+        if let Some(extras) = layout.extras_of(frame) {
+            state.extras = extras;
+        }
+        layout.forget_all();
+        let recorded_commands_kept = state
+            .recorded_commands
+            .as_deref()
+            .is_none_or(|bytes| put_back_recorded_commands(bw, bytes));
+        if let Some(apm) = &state.apm {
+            bw.set_apm_stats(apm.clone());
+        }
+        if let (Some(is_paused), Some(paused)) = (&bw.is_paused, paused) {
+            is_paused.write(paused);
+        }
+        // A unit erased while the game was edited is still dying in the state, until its
+        // next step takes it off the map; the simulation's selection can still hold it.
+        let mut selection = bw.rollback_simulated_selection();
+        selection.retain(|x| (*x.unit()).order != bw_dat::order::DIE.0);
+        bw.rollback_select_local(&selection);
+        let neutralized_turns =
+            netcode_v2::with_turn_state(|s| s.neutralize_queued_local_turns()).unwrap_or(0);
+        sent_group_changes::reset();
+        if let Some(mut stats) = bw.game_stats.lock() {
+            stats.rewind_to(frame);
+        }
+        Ok(Restored {
+            frame,
+            raw_bytes: state.raw_bytes,
+            compressed_bytes: state.data.len(),
+            neutralized_turns,
+            recorded_commands_kept,
+        })
     }
 }
 
@@ -507,6 +521,68 @@ unsafe fn restore_position(bw: &BwScr) -> bool {
             }
             Err(reason) => {
                 debug!("Sandbox: couldn't put the edited position back at frame {from}: {reason}");
+                false
+            }
+        }
+    }
+}
+
+/// A state of the simulation kept apart from the edited position, to be put back as often as asked:
+/// the start of a run of a scenario, or one of the keyframes a run is sought through.
+#[derive(Clone)]
+pub(super) struct Kept(SavedState);
+
+impl Kept {
+    /// The frame count the simulation was on.
+    pub fn frame(&self) -> u32 {
+        self.0.frame
+    }
+}
+
+/// Takes the simulation's state as it is now, apart from the edited position, or `None` when the
+/// game can't keep its state.
+pub(super) unsafe fn capture(bw: &BwScr) -> Option<Kept> {
+    unsafe {
+        let frame = bw.rollback_frame_count()?;
+        match STATES.lock().capture(bw, frame) {
+            Ok(state) => Some(Kept(state)),
+            Err(refused) => {
+                debug!(
+                    "Sandbox: couldn't keep the state at frame {frame}: {}",
+                    refused.describe()
+                );
+                None
+            }
+        }
+    }
+}
+
+/// Puts `kept` back as it was, the local selection made the one the state holds for the person,
+/// returning whether it could.
+pub(super) unsafe fn put_back(bw: &BwScr, kept: &mut Kept) -> bool {
+    unsafe {
+        let mut states = STATES.lock();
+        let from = bw.rollback_frame_count().unwrap_or(0);
+        let States { layout, codec, .. } = &mut *states;
+        let (Some(layout), Some(codec)) = (layout, codec) else {
+            debug!("Sandbox: put a kept state back: there is no snapshot layout");
+            return false;
+        };
+        match restore_saved(bw, layout, codec, &mut kept.0) {
+            Ok(restored) => {
+                states.awaiting_first_step = Some(restored.frame);
+                debug!(
+                    "Sandbox: put the state of frame {} back from frame {from}; {} queued turns of \
+                     the player's own made keep-alives",
+                    restored.frame, restored.neutralized_turns,
+                );
+                true
+            }
+            Err(reason) => {
+                warn!(
+                    "Sandbox: couldn't put the state of frame {} back: {reason}",
+                    kept.frame()
+                );
                 false
             }
         }

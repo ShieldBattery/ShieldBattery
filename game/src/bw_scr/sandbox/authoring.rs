@@ -1,323 +1,585 @@
-//! The drill being made in the builder: the scenario's drill as the person edits it, kept for the
-//! whole game and written into the scenario by Save (see [`super::scenario`]).
+//! What the builder makes of a scenario beyond its position: its goals, the areas they refer to,
+//! its coaching moments, its reference run, its seed and what the person sees of the map, kept for
+//! the whole game and written into the scenario by Save (see [`super::scenario`]).
 //!
-//! It starts as the drill of the scenario the game was started from, or with none. While it is
-//! edited it names live things: a kill goal names the game player whose units it counts, and an
-//! attack step the units it marks by the game's unique id for each ([`UnitTag`]). Save turns those
-//! into a scenario player's index and the indexes the units are saved at. A unit keeps its id
-//! through every position put back (see [`super::state`]), so an attack step names the same units
-//! in Edit, in Test and in every rep of a drill played. A unit erased or lost while the game is
-//! edited is dropped from every step marking it, the step's other units left as they are; one lost
-//! while it runs is dropped once the position it was lost in is kept, or left as the edited one.
+//! It starts as the scenario's the game was started from, or with none and a new seed. While the
+//! game runs it names live things: a goal's owner is a game player id, and a unit a goal or a ring
+//! names is the game's unique id for it ([`UnitTag`]), and a command of the reference run is the
+//! game player id it runs as. Save turns those into a scenario player's index and the indexes the
+//! units are saved at. A unit keeps its id through every position put back (see [`super::state`]),
+//! so a goal names the same units in Edit, in Play and in every attempt. A unit erased while the
+//! game is edited is dropped from every goal and ring naming it; one lost while the world runs is
+//! dropped once the position it was lost in is kept, or left as the edited one.
+//!
+//! A reference run plays back only on the position it was recorded from, which its start hash
+//! names: one kept while the position changes is not dropped, but no longer matches it (see
+//! [`super::session`]).
 
 use bw_dat::{Unit, UnitId};
 use overlay_ui::sandbox::NewGoal;
 use parking_lot::Mutex;
 
+use super::coach::{self, Moment};
+use super::judge::{self, GoalKind, Goals};
 use super::scenario::UnitTag;
 use super::{MapArea, control, is_dying_or_erased, mode, scenario};
 use crate::bw::Bw;
 use crate::bw_scr::BwScr;
-use crate::sandbox_scenario::{DrillGoal, DrillMark, DrillStep, ScenarioDrill};
+use crate::sandbox_scenario::{
+    FailGoal, MomentMark, PassGoal, Point, Scenario, ScenarioArea, ScenarioGoals, ScenarioMoment,
+    ScenarioRun, Vision,
+};
 
-/// The most goals a drill can have.
-const MAX_GOALS: usize = 8;
-/// The most steps a drill's coaching can have.
-const MAX_STEPS: usize = 32;
-/// The longest a drill's aim or a step's caption can be, in UTF-16 code units.
-const MAX_LINE: usize = 120;
-/// The longest a goal's label can be.
+/// The most pass goals, and the most fail goals, a scenario can have.
+const MAX_GOALS: usize = 16;
+/// The most areas, and the most moments, a scenario can have.
+const MAX_AREAS: usize = 16;
+const MAX_MOMENTS: usize = 64;
+/// The longest a goal's label can be, in UTF-16 code units.
 const MAX_LABEL: usize = 24;
-/// The most units an attack step can mark.
-const MAX_TARGETS: usize = 64;
 /// The most units a goal can count.
 const MAX_COUNT: u32 = 3400;
-/// The longest a time limit can be, in seconds.
+/// The longest a time goal set in seconds can be: an hour.
 const MAX_SECONDS: u32 = 3600;
-/// The smallest and largest radius a step's circle can have, in map pixels.
-const RADIUS_RANGE: (i32, i32) = (16, 1024);
-/// The speeds a drill can step through, slowest first.
-const ALL_SPEEDS: [f64; 3] = [0.25, 0.5, 1.0];
-/// The speeds a drill made in the builder starts with.
-const DEFAULT_SPEEDS: [f64; 2] = [0.5, 1.0];
 
-/// A unit an attack step marks, by the game's unique id for it: another unit made in its place has
-/// another id, and so does one made in its place 32 units later, unless the tag is followed every
-/// logic step (see [`UnitTag`]).
-pub type Target = UnitTag;
-
-/// A goal of the drill being made.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Goal {
-    /// Kill `count` units of the game player `player`, of type `unit_type` if given. `None` for a
-    /// scenario's goal whose player isn't in this game, which counts no units.
-    Kill {
-        count: u32,
-        player: Option<u8>,
-        unit_type: Option<u16>,
-        label: Option<String>,
-    },
-    LoseAtMost {
-        count: u32,
-        unit_type: Option<u16>,
-        label: Option<String>,
-    },
-    Within {
-        seconds: u32,
-        label: Option<String>,
-    },
+/// How many frames of game time `seconds` are, at the Fastest speed every sandbox game plays at:
+/// 42 ms a frame.
+pub fn frames_of_seconds(seconds: u32) -> u32 {
+    ((u64::from(seconds) * 1000 + 21) / 42) as u32
 }
 
-/// What a step marks.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Mark {
-    None,
-    MoveTo {
-        x: i32,
-        y: i32,
-        radius: i32,
-    },
-    /// The units to attack, the first of them still alive the one marked. Empty once every one has
-    /// been erased, which plays as a step already done and saves as a caption.
-    Attack {
-        targets: Vec<Target>,
-    },
+/// How many whole seconds of game time `frames` are.
+pub fn seconds_of_frames(frames: u32) -> u32 {
+    (u64::from(frames) * 42 / 1000) as u32
 }
 
+/// What the builder makes of a scenario, in this game's terms (see the module's docs).
 #[derive(Clone, Debug, PartialEq)]
-pub struct Step {
-    pub caption: Option<String>,
-    pub mark: Mark,
-    pub wait: bool,
+pub struct Authored {
+    pub seed: u32,
+    pub vary_luck: bool,
+    pub vision: Vision,
+    pub areas: Vec<ScenarioArea>,
+    pub goals: ScenarioGoals,
+    pub moments: Vec<ScenarioMoment>,
+    pub reference: Option<ScenarioRun>,
 }
 
-/// A drill as it is made and played in this game.
-#[derive(Clone, Debug, PartialEq)]
-pub struct LiveDrill {
-    pub aim: String,
-    pub goals: Vec<Goal>,
-    pub steps: Vec<Step>,
-    pub repeat_from: Option<usize>,
-    pub speeds: Vec<f64>,
+/// What a scenario played in this game holds beyond its position, ready to be played.
+#[derive(Clone, Debug)]
+pub struct Content {
+    pub seed: u32,
+    pub vary_luck: bool,
+    pub vision: Vision,
+    pub goals: Goals,
+    pub moments: Vec<Moment>,
+    /// The reference run, its commands' players game player ids.
+    pub reference: Option<ScenarioRun>,
 }
 
-impl LiveDrill {
-    fn empty() -> LiveDrill {
-        LiveDrill {
-            aim: String::new(),
-            goals: Vec::new(),
-            steps: Vec::new(),
-            repeat_from: None,
-            speeds: DEFAULT_SPEEDS.to_vec(),
+impl Authored {
+    /// Nothing made yet, with `seed`.
+    fn new(seed: u32) -> Authored {
+        Authored {
+            seed,
+            vary_luck: false,
+            vision: Vision::Fog,
+            areas: Vec::new(),
+            goals: ScenarioGoals::default(),
+            moments: Vec::new(),
+            reference: None,
         }
     }
 
-    /// `drill` as this game plays it: each kill goal's player found among `slot_players` (the game
-    /// player each scenario player is), and each attack step's units by `unit`, which finds the
-    /// unit made for a scenario unit's index. A unit that wasn't made is left out.
+    /// What `scenario` holds as this game plays it: each scenario player found among
+    /// `slot_players` (the game player each one is), and each unit by `unit`, which finds the tag
+    /// of the unit made for a scenario unit's index. What names a player or a unit this game
+    /// doesn't have is left out.
     pub fn from_scenario(
-        drill: &ScenarioDrill,
+        scenario: &Scenario,
         slot_players: &[Option<u8>],
-        mut unit: impl FnMut(u32) -> Option<Target>,
-    ) -> LiveDrill {
-        LiveDrill {
-            aim: drill.aim.clone(),
-            goals: drill
-                .goals
-                .iter()
-                .map(|goal| match goal {
-                    DrillGoal::Kill {
-                        count,
+        unit: impl Fn(u32) -> Option<u32>,
+    ) -> Authored {
+        let player = |index: u8| slot_players.get(usize::from(index)).copied().flatten();
+        let units = |indexes: &[u32]| indexes.iter().filter_map(|&x| unit(x)).collect::<Vec<_>>();
+        let pass = scenario
+            .goals
+            .pass
+            .iter()
+            .filter_map(|goal| {
+                Some(match goal.clone() {
+                    PassGoal::Kill {
                         owner,
                         unit_type,
-                        label,
-                    } => Goal::Kill {
-                        count: *count,
-                        player: slot_players.get(usize::from(*owner)).copied().flatten(),
-                        unit_type: *unit_type,
-                        label: label.clone(),
-                    },
-                    DrillGoal::LoseAtMost {
+                        units: named,
                         count,
-                        unit_type,
                         label,
-                    } => Goal::LoseAtMost {
-                        count: *count,
-                        unit_type: *unit_type,
-                        label: label.clone(),
+                    } => PassGoal::Kill {
+                        owner: player(owner)?,
+                        unit_type,
+                        units: units(&named),
+                        count,
+                        label,
                     },
-                    DrillGoal::Within { seconds, label } => Goal::Within {
-                        seconds: *seconds,
-                        label: label.clone(),
+                    PassGoal::Spot {
+                        unit_type,
+                        owner,
+                        label,
+                    } => PassGoal::Spot {
+                        unit_type,
+                        owner: player(owner)?,
+                        label,
                     },
+                    other => other,
                 })
-                .collect(),
-            steps: drill
-                .steps
-                .iter()
-                .map(|step| Step {
-                    caption: step.caption.clone(),
-                    wait: step.wait,
-                    mark: match &step.mark {
-                        DrillMark::None => Mark::None,
-                        DrillMark::MoveTo { x, y, radius } => Mark::MoveTo {
-                            x: *x,
-                            y: *y,
-                            radius: *radius,
-                        },
-                        DrillMark::Attack { targets } => Mark::Attack {
-                            targets: targets.iter().filter_map(|&x| unit(x)).collect(),
-                        },
-                    },
-                })
-                .collect(),
-            repeat_from: drill.repeat_from.map(|x| x as usize),
-            speeds: drill.speeds.clone(),
-        }
-        .with_saved_speeds()
-    }
-
-    /// The drill with only the speeds a scenario can keep, full speed among them.
-    fn with_saved_speeds(self) -> LiveDrill {
-        LiveDrill {
-            speeds: self.saved_speeds(),
-            ..self
-        }
-    }
-
-    /// Whether there is anything to it: a drill with no goals, steps or aim is no drill.
-    fn is_blank(&self) -> bool {
-        self.goals.is_empty() && self.steps.is_empty() && self.aim.trim().is_empty()
-    }
-
-    /// Whether a rep of it can end: it has a Kill goal, which passes it once met, or a time limit,
-    /// which ends it once reached. Without either, a rep goes on until it fails, or for ever.
-    pub fn can_end(&self) -> bool {
-        self.goals
+            })
+            .collect();
+        let fail = scenario
+            .goals
+            .fail
             .iter()
-            .any(|x| matches!(x, Goal::Kill { .. } | Goal::Within { .. }))
+            .map(|goal| match goal.clone() {
+                FailGoal::LoseMoreThan {
+                    unit_type,
+                    units: named,
+                    count,
+                    label,
+                } => FailGoal::LoseMoreThan {
+                    unit_type,
+                    units: units(&named),
+                    count,
+                    label,
+                },
+                other => other,
+            })
+            .collect();
+        let moments = scenario
+            .moments
+            .iter()
+            .map(|moment| ScenarioMoment {
+                marks: moment
+                    .marks
+                    .iter()
+                    .map(|mark| match mark {
+                        MomentMark::Ring { units: named } => MomentMark::Ring {
+                            units: units(named),
+                        },
+                        other => other.clone(),
+                    })
+                    .collect(),
+                ..moment.clone()
+            })
+            .collect();
+        let reference = scenario.reference.clone().map(|mut run| {
+            run.commands
+                .retain_mut(|command| match player(command.player) {
+                    Some(id) => {
+                        command.player = id;
+                        true
+                    }
+                    None => false,
+                });
+            run
+        });
+        Authored {
+            seed: scenario.seed,
+            vary_luck: scenario.vary_luck,
+            vision: scenario.vision,
+            areas: scenario.areas.clone(),
+            goals: ScenarioGoals { pass, fail },
+            moments,
+            reference,
+        }
     }
 
-    /// The speeds the drill steps through, as a scenario keeps them: each one it can be played at
-    /// once, slowest first, full speed always among them.
-    pub fn saved_speeds(&self) -> Vec<f64> {
-        ALL_SPEEDS
-            .into_iter()
-            .filter(|&speed| speed == 1.0 || self.speeds.iter().any(|&x| (x - speed).abs() < 1e-6))
-            .collect()
-    }
-
-    /// The drill as a scenario saves it, or `None` for one a rep of can't end (see
-    /// [`Self::can_end`]), which a scenario isn't to hold. `player_index` gives the scenario index
-    /// of a game player and `unit_index` the index a unit is saved at; a kill goal whose player
-    /// isn't saved is left out, and so is a unit that isn't. A step left with no units to attack
-    /// saves as its caption alone. A circle's middle is kept on the map, `map` pixels wide and
-    /// high.
+    /// What a scenario saves of it: `player_index` gives the scenario index of a game player and
+    /// `unit_index` the index a unit (by its tag) is saved at. A goal whose player isn't saved, or
+    /// whose units all aren't, is left out, as is a ring with no unit saved; a goal naming units
+    /// counts no more of them than it names. Areas are kept on the map, `map` pixels wide and high,
+    /// and a goal naming an area that isn't there is left out.
     pub fn to_scenario(
         &self,
         map: (i32, i32),
         player_index: impl Fn(u8) -> Option<u8>,
-        unit_index: impl Fn(&Target) -> Option<u32>,
-    ) -> Option<ScenarioDrill> {
+        unit_index: impl Fn(u32) -> Option<u32>,
+    ) -> Authored {
         let label = |label: &Option<String>| {
             label
                 .as_deref()
-                .map(|x| truncate_utf16(x.trim(), MAX_LABEL))
+                .map(|x| truncate_utf16(&one_line(x), MAX_LABEL))
+                .map(|x| x.trim().to_string())
                 .filter(|x| !x.is_empty())
         };
-        let goals: Vec<DrillGoal> = self
-            .goals
-            .iter()
-            .filter_map(|goal| match goal {
-                Goal::Kill {
-                    count,
-                    player,
-                    unit_type,
-                    label: name,
-                } => {
-                    let owner = player.and_then(&player_index).filter(|&x| x != 0)?;
-                    Some(DrillGoal::Kill {
-                        count: (*count).clamp(1, MAX_COUNT),
-                        owner,
-                        unit_type: *unit_type,
-                        label: label(name),
-                    })
+        let units = |tags: &[u32]| {
+            let mut indexes: Vec<u32> = Vec::new();
+            for index in tags.iter().filter_map(|&x| unit_index(x)) {
+                if !indexes.contains(&index) {
+                    indexes.push(index);
                 }
-                Goal::LoseAtMost {
-                    count,
-                    unit_type,
-                    label: name,
-                } => Some(DrillGoal::LoseAtMost {
-                    count: (*count).min(MAX_COUNT),
-                    unit_type: *unit_type,
-                    label: label(name),
-                }),
-                Goal::Within {
-                    seconds,
-                    label: name,
-                } => Some(DrillGoal::Within {
-                    seconds: (*seconds).clamp(1, MAX_SECONDS),
-                    label: label(name),
-                }),
+            }
+            indexes
+        };
+        let areas: Vec<ScenarioArea> = self
+            .areas
+            .iter()
+            .map(|area| {
+                let (left, top) = on_map((area.left, area.top), map);
+                let (right, bottom) = on_map((area.right, area.bottom), map);
+                ScenarioArea {
+                    name: area.name.clone(),
+                    left: left.min(right),
+                    top: top.min(bottom),
+                    right: left.max(right),
+                    bottom: top.max(bottom),
+                }
+            })
+            .collect();
+        let area_ok = |area: u32| (area as usize) < areas.len();
+        let pass = self
+            .goals
+            .pass
+            .iter()
+            .filter_map(|goal| {
+                Some(match goal {
+                    PassGoal::Kill {
+                        owner,
+                        unit_type,
+                        units: tags,
+                        count,
+                        label: name,
+                    } => {
+                        let owner = player_index(*owner).filter(|&x| x != 0)?;
+                        let named = units(tags);
+                        if !tags.is_empty() && named.is_empty() {
+                            return None;
+                        }
+                        let most = match named.is_empty() {
+                            true => MAX_COUNT,
+                            false => named.len() as u32,
+                        };
+                        PassGoal::Kill {
+                            owner,
+                            unit_type: *unit_type,
+                            units: named,
+                            count: (*count).clamp(1, most),
+                            label: label(name),
+                        }
+                    }
+                    PassGoal::Spot {
+                        unit_type,
+                        owner,
+                        label: name,
+                    } => PassGoal::Spot {
+                        unit_type: *unit_type,
+                        owner: player_index(*owner).filter(|&x| x != 0)?,
+                        label: label(name),
+                    },
+                    PassGoal::Reach { area, .. } if !area_ok(*area) => return None,
+                    other => other.clone(),
+                })
             })
             .take(MAX_GOALS)
             .collect();
-        let can_end = goals
+        let fail = self
+            .goals
+            .fail
             .iter()
-            .any(|x| matches!(x, DrillGoal::Kill { .. } | DrillGoal::Within { .. }));
-        if !can_end {
-            return None;
-        }
-        let steps: Vec<DrillStep> = self
-            .steps
-            .iter()
-            .take(MAX_STEPS)
-            .map(|step| {
-                let mark = match &step.mark {
-                    Mark::None => DrillMark::None,
-                    Mark::MoveTo { x, y, radius } => {
-                        let (x, y) = on_map((*x, *y), map);
-                        DrillMark::MoveTo {
-                            x,
-                            y,
-                            radius: (*radius).clamp(RADIUS_RANGE.0, RADIUS_RANGE.1),
+            .filter_map(|goal| {
+                Some(match goal {
+                    FailGoal::LoseMoreThan {
+                        unit_type,
+                        units: tags,
+                        count,
+                        label: name,
+                    } => {
+                        let named = units(tags);
+                        if !tags.is_empty() && named.is_empty() {
+                            return None;
+                        }
+                        FailGoal::LoseMoreThan {
+                            unit_type: *unit_type,
+                            units: named,
+                            count: (*count).min(MAX_COUNT),
+                            label: label(name),
                         }
                     }
-                    Mark::Attack { targets } => {
-                        let mut indexes: Vec<u32> = Vec::new();
-                        for index in targets.iter().filter_map(&unit_index) {
-                            if !indexes.contains(&index) && indexes.len() < MAX_TARGETS {
-                                indexes.push(index);
-                            }
+                    FailGoal::EnemyEnters { area, .. } if !area_ok(*area) => return None,
+                    other => other.clone(),
+                })
+            })
+            .take(MAX_GOALS)
+            .collect();
+        let moments = self
+            .moments
+            .iter()
+            .map(|moment| ScenarioMoment {
+                marks: moment
+                    .marks
+                    .iter()
+                    .filter_map(|mark| match mark {
+                        MomentMark::Ring { units: tags } => {
+                            let named = units(tags);
+                            (!named.is_empty()).then_some(MomentMark::Ring { units: named })
                         }
-                        match indexes.is_empty() {
-                            true => DrillMark::None,
-                            false => DrillMark::Attack { targets: indexes },
-                        }
-                    }
-                };
-                DrillStep {
-                    caption: step
-                        .caption
-                        .as_deref()
-                        .map(|x| truncate_utf16(x.trim(), MAX_LINE))
-                        .filter(|x| !x.is_empty()),
-                    mark,
-                    wait: step.wait,
-                }
+                        other => Some(other.clone()),
+                    })
+                    .collect(),
+                ..moment.clone()
             })
             .collect();
-        let repeat_from = self
-            .repeat_from
-            .filter(|&x| x < steps.len())
-            .map(|x| x as u32);
-        Some(ScenarioDrill {
-            aim: truncate_utf16(self.aim.trim(), MAX_LINE),
-            goals,
-            steps,
-            repeat_from,
-            speeds: self.saved_speeds(),
-        })
+        let reference = self.reference.clone().map(|mut run| {
+            run.commands
+                .retain_mut(|command| match player_index(command.player) {
+                    Some(index) => {
+                        command.player = index;
+                        true
+                    }
+                    None => false,
+                });
+            run
+        });
+        Authored {
+            seed: self.seed,
+            vary_luck: self.vary_luck,
+            vision: self.vision,
+            areas,
+            goals: ScenarioGoals { pass, fail },
+            moments,
+            reference,
+        }
+    }
+
+    /// What it holds, ready to be played on the map as it is now: areas made rectangles of the
+    /// map, units tags.
+    pub fn content(&self) -> Content {
+        let area = |index: u32| {
+            self.areas.get(index as usize).map(|x| MapArea {
+                left: x.left,
+                top: x.top,
+                right: x.right,
+                bottom: x.bottom,
+            })
+        };
+        let tags = |units: &[u32]| {
+            (!units.is_empty()).then(|| units.iter().map(|&x| UnitTag(x)).collect::<Vec<_>>())
+        };
+        let pass = self
+            .goals
+            .pass
+            .iter()
+            .filter_map(|goal| {
+                let (resolved, label) = match goal {
+                    PassGoal::Kill {
+                        owner,
+                        unit_type,
+                        units,
+                        count,
+                        label,
+                    } => (
+                        judge::PassGoal::Kill {
+                            player: *owner,
+                            unit_type: unit_type.map(UnitId),
+                            units: tags(units),
+                            count: *count,
+                        },
+                        label,
+                    ),
+                    PassGoal::Have {
+                        unit_type,
+                        tech,
+                        upgrade,
+                        count,
+                        by_frame,
+                        label,
+                    } => {
+                        let what = match (unit_type, tech, upgrade) {
+                            (Some(x), _, _) => judge::Have::Units(UnitId(*x)),
+                            (None, Some(x), _) => judge::Have::Tech(bw_dat::TechId(u16::from(*x))),
+                            (None, None, Some(x)) => {
+                                judge::Have::Upgrade(bw_dat::UpgradeId(u16::from(*x)))
+                            }
+                            (None, None, None) => return None,
+                        };
+                        (
+                            judge::PassGoal::Have {
+                                what,
+                                count: *count,
+                                by_frame: *by_frame,
+                            },
+                            label,
+                        )
+                    }
+                    PassGoal::Reach {
+                        area: index,
+                        unit_type,
+                        count,
+                        label,
+                    } => (
+                        judge::PassGoal::Reach {
+                            area: area(*index)?,
+                            unit_type: unit_type.map(UnitId),
+                            count: *count,
+                        },
+                        label,
+                    ),
+                    PassGoal::Spot {
+                        unit_type,
+                        owner,
+                        label,
+                    } => (
+                        judge::PassGoal::Spot {
+                            unit_type: UnitId(*unit_type),
+                            player: *owner,
+                        },
+                        label,
+                    ),
+                    PassGoal::Gather {
+                        resource,
+                        amount,
+                        by_frame,
+                        label,
+                    } => (
+                        judge::PassGoal::Gather {
+                            resource: *resource,
+                            amount: *amount,
+                            by_frame: *by_frame,
+                        },
+                        label,
+                    ),
+                    PassGoal::Survive { until_frame, label } => (
+                        judge::PassGoal::Survive {
+                            until_frame: *until_frame,
+                        },
+                        label,
+                    ),
+                };
+                Some((resolved, label.clone()))
+            })
+            .collect();
+        let fail = self
+            .goals
+            .fail
+            .iter()
+            .filter_map(|goal| {
+                let (resolved, label) = match goal {
+                    FailGoal::LoseMoreThan {
+                        unit_type,
+                        units,
+                        count,
+                        label,
+                    } => (
+                        judge::FailGoal::LoseMoreThan {
+                            unit_type: unit_type.map(UnitId),
+                            units: tags(units),
+                            count: *count,
+                        },
+                        label,
+                    ),
+                    FailGoal::EnemyEnters {
+                        area: index,
+                        by_frame,
+                        label,
+                    } => (
+                        judge::FailGoal::EnemyEnters {
+                            area: area(*index)?,
+                            by_frame: *by_frame,
+                        },
+                        label,
+                    ),
+                    FailGoal::TimeRunsOut { frame, label } => {
+                        (judge::FailGoal::TimeRunsOut { frame: *frame }, label)
+                    }
+                };
+                Some((resolved, label.clone()))
+            })
+            .collect();
+        let point = |p: &Point| (p.x, p.y);
+        let moments = self
+            .moments
+            .iter()
+            .map(|moment| Moment {
+                frame: moment.frame,
+                window: moment.window.max(1),
+                caption: moment.caption.clone(),
+                marks: moment
+                    .marks
+                    .iter()
+                    .map(|mark| match mark {
+                        MomentMark::Move { from, to } => coach::Mark::Move {
+                            from: from.as_ref().map(point),
+                            to: point(to),
+                        },
+                        MomentMark::Ring { units } => coach::Mark::Ring {
+                            units: units.iter().map(|&x| UnitTag(x)).collect(),
+                        },
+                        MomentMark::Path { points } => coach::Mark::Path {
+                            points: points.iter().map(point).collect(),
+                        },
+                        MomentMark::Key { text } => coach::Mark::Key { text: text.clone() },
+                    })
+                    .collect(),
+            })
+            .collect();
+        Content {
+            seed: self.seed,
+            vary_luck: self.vary_luck,
+            vision: self.vision,
+            goals: Goals { pass, fail },
+            moments,
+            reference: self.reference.clone(),
+        }
+    }
+
+    /// The goals one after another, pass goals first.
+    fn goal_count(&self) -> usize {
+        self.goals.pass.len() + self.goals.fail.len()
+    }
+
+    /// Drops every unit `gone` says is gone from the goals and rings naming it, and a goal or a
+    /// ring left naming none: a goal naming units counts only those, never any of their kind.
+    fn drop_units(&mut self, gone: impl Fn(u32) -> bool) {
+        let keep = |units: &mut Vec<u32>| {
+            let named = !units.is_empty();
+            units.retain(|&x| !gone(x));
+            !named || !units.is_empty()
+        };
+        self.goals.pass.retain_mut(|goal| match goal {
+            PassGoal::Kill { units, .. } => keep(units),
+            _ => true,
+        });
+        self.goals.fail.retain_mut(|goal| match goal {
+            FailGoal::LoseMoreThan { units, .. } => keep(units),
+            _ => true,
+        });
+        for moment in &mut self.moments {
+            moment.marks.retain_mut(|mark| match mark {
+                MomentMark::Ring { units } => keep(units),
+                _ => true,
+            });
+        }
+    }
+
+    /// Every unit a goal or a ring names.
+    fn named_units(&self) -> Vec<u32> {
+        let mut units = Vec::new();
+        for goal in &self.goals.pass {
+            if let PassGoal::Kill { units: named, .. } = goal {
+                units.extend_from_slice(named);
+            }
+        }
+        for goal in &self.goals.fail {
+            if let FailGoal::LoseMoreThan { units: named, .. } = goal {
+                units.extend_from_slice(named);
+            }
+        }
+        for moment in &self.moments {
+            for mark in &moment.marks {
+                if let MomentMark::Ring { units: named } = mark {
+                    units.extend_from_slice(named);
+                }
+            }
+        }
+        units
     }
 }
 
@@ -354,357 +616,8 @@ pub fn truncate_utf16(text: &str, max: usize) -> String {
     out
 }
 
-/// The units an attack step is made to mark.
-#[derive(Copy, Clone, Debug)]
-pub enum Pick {
-    /// Those the local player has selected.
-    Selection,
-    /// Those standing in this part of the map.
-    In(MapArea),
-}
-
-/// A change to the drill being made, in map pixels.
-#[derive(Clone, Debug)]
-pub enum Change {
-    SetAim(String),
-    AddGoal(NewGoal),
-    SetGoalAmount {
-        goal: usize,
-        amount: u32,
-    },
-    RemoveGoal(usize),
-    /// Takes the speed at this index of the speeds a drill can have in or out.
-    SetSpeed {
-        speed: usize,
-        on: bool,
-    },
-    AddMove {
-        x: i32,
-        y: i32,
-        radius: i32,
-    },
-    AddAttack(Pick),
-    AddCaption,
-    SetCaption {
-        step: usize,
-        caption: String,
-    },
-    SetWait {
-        step: usize,
-        wait: bool,
-    },
-    SetRadius {
-        step: usize,
-        radius: i32,
-    },
-    MoveMark {
-        step: usize,
-        x: i32,
-        y: i32,
-    },
-    SetTargets {
-        step: usize,
-        pick: Pick,
-    },
-    MoveStep {
-        step: usize,
-        up: bool,
-    },
-    RemoveStep(usize),
-    SetRepeatFrom(Option<usize>),
-}
-
-static DRAFT: Mutex<Option<LiveDrill>> = Mutex::new(None);
-
-/// Forgets the drill of the game before.
-pub(super) fn reset_for_game_init() {
-    *DRAFT.lock() = None;
-    LOST_WHILE_RUNNING.lock().clear();
-}
-
-/// Starts the drill being made from the scenario the game was started from, or with none, the
-/// first time it is called once the scenario is rebuilt.
-pub(super) unsafe fn start_if_due(bw: &BwScr) {
-    if DRAFT.lock().is_some() || bw.game().is_null() {
-        return;
-    }
-    let drill = unsafe { launched_drill(bw) };
-    if let Some(drill) = &drill {
-        info!(
-            "Sandbox drill: editing \"{}\": {} goals, {} steps",
-            drill.aim,
-            drill.goals.len(),
-            drill.steps.len()
-        );
-    }
-    *DRAFT.lock() = Some(drill.unwrap_or_else(LiveDrill::empty));
-}
-
-/// The drill of the scenario the game was started from, as this game plays it. A unit to attack
-/// loaded in a transport or a Bunker is kept with the rest.
-pub(super) unsafe fn launched_drill(bw: &BwScr) -> Option<LiveDrill> {
-    let drill = scenario::launched_scenario()?.drill.as_ref()?;
-    let slot_players = scenario::slot_players();
-    unsafe {
-        Some(LiveDrill::from_scenario(drill, &slot_players, |index| {
-            let unit = scenario::rebuilt_unit(bw, index)?;
-            UnitTag::of(bw, unit)
-        }))
-    }
-}
-
-/// The drill being made, to be played: `None` until a rep of it can end (see
-/// [`LiveDrill::can_end`]).
-pub(super) fn playable() -> Option<LiveDrill> {
-    let draft = DRAFT.lock();
-    let drill = draft.as_ref().filter(|x| x.can_end())?;
-    Some(drill.clone().with_saved_speeds())
-}
-
-/// The drill being made as Save writes it, on a map `map` pixels wide and high: `None` for no
-/// drill, and with it whether something written was left out for having no goal a rep can end on.
-/// `None` in place of both when the game has no drill being made, the builder not yet started.
-pub(super) fn for_save(
-    map: (i32, i32),
-    player_index: impl Fn(u8) -> Option<u8>,
-    unit_index: impl Fn(&Target) -> Option<u32>,
-) -> Option<(Option<ScenarioDrill>, bool)> {
-    let draft = DRAFT.lock();
-    let drill = draft.as_ref()?;
-    Some(match drill.to_scenario(map, player_index, unit_index) {
-        Some(saved) => (Some(saved), false),
-        None => (None, !drill.is_blank()),
-    })
-}
-
-/// Whether `unit` can be marked as one to attack by a person playing as `person`: it is another
-/// player's, and still on the map.
-unsafe fn can_target(unit: Unit, person: u8) -> bool {
-    unit.player() != person
-        && unit.player() < 8
-        && !is_dying_or_erased(unit)
-        && !unit.id().is_subunit()
-        && unit.hitpoints() > 0
-}
-
-/// The units `pick` names that an attack step can mark.
-unsafe fn picked(bw: &BwScr, pick: Pick) -> Vec<Target> {
-    unsafe {
-        let Some(person) = control::person(bw) else {
-            return Vec::new();
-        };
-        let units: Vec<Unit> = match pick {
-            Pick::Selection => bw.client_selection().into_iter().flatten().collect(),
-            Pick::In(area) => bw.active_units().filter(|&x| area.touches(x)).collect(),
-        };
-        units
-            .into_iter()
-            .filter(|&unit| can_target(unit, person))
-            .filter_map(|unit| UnitTag::of(bw, unit))
-            .take(MAX_TARGETS)
-            .collect()
-    }
-}
-
-/// Carries out `change` on the drill being made. Only an edited game changes it.
-pub(super) unsafe fn apply(bw: &BwScr, change: Change) {
-    if mode::mode() != mode::Mode::Edit {
-        debug!("Sandbox drill: {change:?}: the game isn't edited");
-        return;
-    }
-    let targets = unsafe {
-        match change {
-            Change::AddAttack(pick) | Change::SetTargets { pick, .. } => picked(bw, pick),
-            _ => Vec::new(),
-        }
-    };
-    // A circle's middle is kept on the map.
-    let map = unsafe { map_pixels(bw) };
-    let change = match change {
-        Change::AddMove { x, y, radius } => {
-            let (x, y) = on_map((x, y), map);
-            Change::AddMove { x, y, radius }
-        }
-        Change::MoveMark { step, x, y } => {
-            let (x, y) = on_map((x, y), map);
-            Change::MoveMark { step, x, y }
-        }
-        change => change,
-    };
-    let mut draft = DRAFT.lock();
-    let Some(drill) = draft.as_mut() else {
-        return;
-    };
-    debug!("Sandbox drill: {change:?} ({} units picked)", targets.len());
-    edit(drill, change, targets);
-}
-
-/// Carries out `change` on `drill`, `targets` being the units it picked to attack, if it picks any.
-fn edit(drill: &mut LiveDrill, change: Change, targets: Vec<Target>) {
-    let steps = drill.steps.len();
-    match change {
-        Change::SetAim(aim) => drill.aim = truncate_utf16(&one_line(&aim), MAX_LINE),
-        Change::AddGoal(goal) => {
-            if drill.goals.len() >= MAX_GOALS {
-                return;
-            }
-            let label = |x: Option<String>| {
-                x.map(|x| truncate_utf16(x.trim(), MAX_LABEL))
-                    .filter(|x| !x.is_empty())
-            };
-            let goal = match goal {
-                NewGoal::Kill {
-                    owner,
-                    unit_type,
-                    count,
-                    label: name,
-                } => Goal::Kill {
-                    count: count.clamp(1, MAX_COUNT),
-                    player: Some(owner),
-                    unit_type,
-                    label: label(name),
-                },
-                NewGoal::LoseAtMost {
-                    unit_type,
-                    count,
-                    label: name,
-                } => Goal::LoseAtMost {
-                    count: count.min(MAX_COUNT),
-                    unit_type,
-                    label: label(name),
-                },
-                NewGoal::Within { seconds } => {
-                    if drill.goals.iter().any(|x| matches!(x, Goal::Within { .. })) {
-                        return;
-                    }
-                    Goal::Within {
-                        seconds: seconds.clamp(1, MAX_SECONDS),
-                        label: None,
-                    }
-                }
-            };
-            drill.goals.push(goal);
-        }
-        Change::SetGoalAmount { goal, amount } => match drill.goals.get_mut(goal) {
-            Some(Goal::Kill { count, .. }) => *count = amount.clamp(1, MAX_COUNT),
-            Some(Goal::LoseAtMost { count, .. }) => *count = amount.min(MAX_COUNT),
-            Some(Goal::Within { seconds, .. }) => *seconds = amount.clamp(1, MAX_SECONDS),
-            None => {}
-        },
-        Change::RemoveGoal(goal) => {
-            if goal < drill.goals.len() {
-                drill.goals.remove(goal);
-            }
-        }
-        Change::SetSpeed { speed, on } => {
-            let Some(&speed) = ALL_SPEEDS.get(speed) else {
-                return;
-            };
-            let mut speeds = drill.saved_speeds();
-            speeds.retain(|&x| x != speed);
-            if on || speed == 1.0 {
-                speeds.push(speed);
-            }
-            speeds.sort_by(f64::total_cmp);
-            drill.speeds = speeds;
-        }
-        Change::AddMove { x, y, radius } => add_step(
-            drill,
-            Mark::MoveTo {
-                x,
-                y,
-                radius: radius.clamp(RADIUS_RANGE.0, RADIUS_RANGE.1),
-            },
-        ),
-        Change::AddAttack(_) => {
-            if !targets.is_empty() {
-                add_step(drill, Mark::Attack { targets });
-            }
-        }
-        Change::AddCaption => add_step(drill, Mark::None),
-        Change::SetCaption { step, caption } => {
-            if let Some(step) = drill.steps.get_mut(step) {
-                let caption = truncate_utf16(&one_line(&caption), MAX_LINE);
-                step.caption = (!caption.is_empty()).then_some(caption);
-            }
-        }
-        Change::SetWait { step, wait } => {
-            if let Some(step) = drill.steps.get_mut(step) {
-                step.wait = wait;
-            }
-        }
-        Change::SetRadius { step, radius } => {
-            if let Some(Step {
-                mark: Mark::MoveTo { radius: r, .. },
-                ..
-            }) = drill.steps.get_mut(step)
-            {
-                *r = radius.clamp(RADIUS_RANGE.0, RADIUS_RANGE.1);
-            }
-        }
-        Change::MoveMark { step, x, y } => {
-            if let Some(Step {
-                mark: Mark::MoveTo { x: mx, y: my, .. },
-                ..
-            }) = drill.steps.get_mut(step)
-            {
-                *mx = x;
-                *my = y;
-            }
-        }
-        Change::SetTargets { step, .. } => {
-            // A caption-only step given targets becomes an attack step; a move step keeps its
-            // circle.
-            if let Some(step) = drill.steps.get_mut(step)
-                && !targets.is_empty()
-                && !matches!(step.mark, Mark::MoveTo { .. })
-            {
-                step.mark = Mark::Attack { targets };
-            }
-        }
-        Change::MoveStep { step, up } => {
-            let other = match up {
-                true => step.checked_sub(1),
-                false => Some(step + 1).filter(|&x| x < steps),
-            };
-            if let Some(other) = other
-                && step < steps
-            {
-                drill.steps.swap(step, other);
-                // What comes after the last step stays with the step it named.
-                drill.repeat_from = drill.repeat_from.map(|x| match x {
-                    x if x == step => other,
-                    x if x == other => step,
-                    x => x,
-                });
-            }
-        }
-        Change::RemoveStep(step) => {
-            if step < steps {
-                drill.steps.remove(step);
-                drill.repeat_from = match drill.repeat_from {
-                    Some(x) if x == step => None,
-                    Some(x) if x > step => Some(x - 1),
-                    other => other,
-                };
-            }
-        }
-        Change::SetRepeatFrom(from) => drill.repeat_from = from.filter(|&x| x < steps),
-    }
-}
-
-fn add_step(drill: &mut LiveDrill, mark: Mark) {
-    if drill.steps.len() < MAX_STEPS {
-        drill.steps.push(Step {
-            caption: None,
-            mark,
-            wait: false,
-        });
-    }
-}
-
-/// `text` on one line: a line break or a tab, which a line of a drill can't hold, read as a space,
-/// and any other control character left out.
+/// `text` on one line: a line break or a tab, which a label can't hold, read as a space, and any
+/// other control character left out.
 fn one_line(text: &str) -> String {
     text.chars()
         .filter_map(|c| match c {
@@ -715,56 +628,305 @@ fn one_line(text: &str) -> String {
         .collect()
 }
 
-/// The units an attack step marks that were lost while the world ran, since the position it was
-/// last put back to or kept: dropped from the drill if the position they were lost in becomes the
-/// edited one, forgotten if the edited position is put back.
-static LOST_WHILE_RUNNING: Mutex<Vec<Target>> = Mutex::new(Vec::new());
+/// A change to what the builder makes, as its inspectors ask for it.
+#[derive(Clone, Debug)]
+pub enum Change {
+    AddGoal(NewGoal),
+    /// Sets the count of the goal at this index of the goals one after another (pass goals first),
+    /// or a goal of time's seconds.
+    SetGoalAmount {
+        goal: usize,
+        amount: u32,
+    },
+    RemoveGoal(usize),
+    /// Adds a pass goal as it is given, in this game's terms (see the module's docs).
+    AddPassGoal(PassGoal),
+    /// Adds a fail goal as it is given, in this game's terms.
+    AddFailGoal(FailGoal),
+    AddArea(ScenarioArea),
+    /// Adds a moment as it is given, in this game's terms, in the order of the moments' frames.
+    AddMoment(ScenarioMoment),
+    RemoveMoment(usize),
+    SetVision(Vision),
+    SetVaryLuck(bool),
+}
 
-/// Follows the units the drill's attack steps mark: in Edit, drops every one that isn't on the map
-/// any more; while the world runs, notes every one lost, to drop if the position it was lost in is
-/// kept (see [`drop_lost_while_running`]). Runs after every logic step, and after the edits made
-/// between them, so that a slot taken again by later units never passes one of them off as a
-/// marked one (see [`UnitTag`]).
-pub(super) unsafe fn follow_targets(bw: &BwScr) {
-    let mut draft = DRAFT.lock();
-    let Some(drill) = draft.as_mut() else {
-        return;
-    };
-    let marks_any = drill
-        .steps
-        .iter()
-        .any(|x| matches!(&x.mark, Mark::Attack { targets } if !targets.is_empty()));
-    if !marks_any {
+static AUTHORED: Mutex<Option<Authored>> = Mutex::new(None);
+
+/// Forgets what the builder made in the game before.
+pub(super) fn reset_for_game_init() {
+    *AUTHORED.lock() = None;
+    LOST_WHILE_RUNNING.lock().clear();
+}
+
+/// Starts what the builder makes from the scenario the game was started from, or with nothing and
+/// a new seed, the first time it is called once the scenario is rebuilt.
+pub(super) unsafe fn start_if_due(bw: &BwScr) {
+    if AUTHORED.lock().is_some() || bw.game().is_null() {
         return;
     }
-    // A unit loaded in a transport or a Bunker still has its id: it is marked again once it is
-    // unloaded.
-    let gone = |target: &Target| unsafe { target.unit(bw).is_none() };
-    if mode::mode() == mode::Mode::Edit {
-        drop_targets(drill, gone);
-        return;
+    let authored = unsafe { launched(bw) }.unwrap_or_else(|| Authored::new(new_seed()));
+    info!(
+        "Sandbox scenario: authoring {} pass and {} fail goals, {} areas, {} moments, a reference \
+         run of {:?} frames; seed {}",
+        authored.goals.pass.len(),
+        authored.goals.fail.len(),
+        authored.areas.len(),
+        authored.moments.len(),
+        authored.reference.as_ref().map(|x| x.frames),
+        authored.seed,
+    );
+    *AUTHORED.lock() = Some(authored);
+}
+
+/// A seed for a scenario that has none yet.
+fn new_seed() -> u32 {
+    let mut bytes = [0u8; 4];
+    if getrandom::fill(&mut bytes).is_err() {
+        bytes = (crate::windows::precise_system_time() as u32).to_le_bytes();
     }
-    let mut lost = LOST_WHILE_RUNNING.lock();
-    for step in &drill.steps {
-        if let Mark::Attack { targets } = &step.mark {
-            for target in targets {
-                if !lost.contains(target) && gone(target) {
-                    lost.push(*target);
-                }
-            }
-        }
+    u32::from_le_bytes(bytes)
+}
+
+/// What the scenario the game was started from holds beyond its position, as this game plays it.
+pub(super) unsafe fn launched(bw: &BwScr) -> Option<Authored> {
+    let scenario = scenario::launched_scenario()?;
+    let slot_players = scenario::slot_players();
+    unsafe {
+        Some(Authored::from_scenario(scenario, &slot_players, |index| {
+            let unit = scenario::rebuilt_unit(bw, index)?;
+            Some(UnitTag::of(bw, unit)?.0)
+        }))
     }
 }
 
-/// Drops from the drill the units its attack steps mark that were lost while the world ran, now
-/// that the position they were lost in is kept as the edited one.
+/// What the builder has made, `None` before it has started.
+pub(super) fn current() -> Option<Authored> {
+    AUTHORED.lock().clone()
+}
+
+/// Makes `run` the reference run.
+pub(super) fn set_reference(run: ScenarioRun) {
+    if let Some(authored) = AUTHORED.lock().as_mut() {
+        authored.reference = Some(run);
+    }
+}
+
+/// What the builder has made as Save writes it, on a map `map` pixels wide and high, or `None`
+/// when the builder hasn't started.
+pub(super) fn for_save(
+    map: (i32, i32),
+    player_index: impl Fn(u8) -> Option<u8>,
+    unit_index: impl Fn(u32) -> Option<u32>,
+) -> Option<Authored> {
+    let authored = AUTHORED.lock();
+    Some(
+        authored
+            .as_ref()?
+            .to_scenario(map, player_index, unit_index),
+    )
+}
+
+/// Carries out `change`. Only an edited game changes what is made.
+pub(super) unsafe fn apply(bw: &BwScr, change: Change) {
+    if mode::mode() != mode::Mode::Edit {
+        debug!("Sandbox authoring: {change:?}: the game isn't edited");
+        return;
+    }
+    let mut authored = AUTHORED.lock();
+    let Some(authored) = authored.as_mut() else {
+        return;
+    };
+    let person = unsafe { control::person(bw) };
+    debug!("Sandbox authoring: {change:?}");
+    edit(authored, change, person);
+}
+
+/// Carries out `change` on `authored`, `person` being the local player.
+fn edit(authored: &mut Authored, change: Change, person: Option<u8>) {
+    let label = |x: Option<String>| {
+        x.map(|x| truncate_utf16(x.trim(), MAX_LABEL))
+            .filter(|x| !x.is_empty())
+    };
+    let goals = &mut authored.goals;
+    match change {
+        Change::AddGoal(goal) => match goal {
+            NewGoal::Kill {
+                owner,
+                unit_type,
+                count,
+                label: name,
+            } => {
+                if goals.pass.len() < MAX_GOALS && Some(owner) != person {
+                    goals.pass.push(PassGoal::Kill {
+                        owner,
+                        unit_type,
+                        units: Vec::new(),
+                        count: count.clamp(1, MAX_COUNT),
+                        label: label(name),
+                    });
+                }
+            }
+            NewGoal::LoseAtMost {
+                unit_type,
+                count,
+                label: name,
+            } => {
+                if goals.fail.len() < MAX_GOALS {
+                    goals.fail.push(FailGoal::LoseMoreThan {
+                        unit_type,
+                        units: Vec::new(),
+                        count: count.min(MAX_COUNT),
+                        label: label(name),
+                    });
+                }
+            }
+            NewGoal::Within { seconds } => {
+                // A time limit fails an attempt that has something left to do when it runs out,
+                // and passes one that has only to last until it.
+                let frames = frames_of_seconds(seconds.clamp(1, MAX_SECONDS));
+                let has_time = goals
+                    .pass
+                    .iter()
+                    .any(|x| matches!(x, PassGoal::Survive { .. }))
+                    || goals
+                        .fail
+                        .iter()
+                        .any(|x| matches!(x, FailGoal::TimeRunsOut { .. }));
+                if has_time {
+                    return;
+                }
+                match goals.pass.is_empty() {
+                    true if goals.pass.len() < MAX_GOALS => goals.pass.push(PassGoal::Survive {
+                        until_frame: frames,
+                        label: None,
+                    }),
+                    false if goals.fail.len() < MAX_GOALS => {
+                        goals.fail.push(FailGoal::TimeRunsOut {
+                            frame: frames,
+                            label: None,
+                        })
+                    }
+                    _ => (),
+                }
+            }
+        },
+        Change::SetGoalAmount { goal, amount } => {
+            let passes = goals.pass.len();
+            if let Some(goal) = goals.pass.get_mut(goal) {
+                match goal {
+                    PassGoal::Kill { count, units, .. } => {
+                        let most = match units.is_empty() {
+                            true => MAX_COUNT,
+                            false => units.len() as u32,
+                        };
+                        *count = amount.clamp(1, most);
+                    }
+                    PassGoal::Have { count, .. } | PassGoal::Reach { count, .. } => {
+                        *count = amount.clamp(1, MAX_COUNT)
+                    }
+                    PassGoal::Gather { amount: x, .. } => *x = amount.clamp(1, 1_000_000),
+                    PassGoal::Survive { until_frame, .. } => {
+                        *until_frame = frames_of_seconds(amount.clamp(1, MAX_SECONDS))
+                    }
+                    PassGoal::Spot { .. } => (),
+                }
+            } else if let Some(goal) = goals.fail.get_mut(goal.wrapping_sub(passes)) {
+                match goal {
+                    FailGoal::LoseMoreThan { count, .. } => *count = amount.min(MAX_COUNT),
+                    FailGoal::TimeRunsOut { frame, .. } => {
+                        *frame = frames_of_seconds(amount.clamp(1, MAX_SECONDS))
+                    }
+                    FailGoal::EnemyEnters { .. } => (),
+                }
+            }
+        }
+        Change::RemoveGoal(goal) => {
+            let passes = goals.pass.len();
+            if goal < passes {
+                goals.pass.remove(goal);
+            } else if goal - passes < goals.fail.len() {
+                goals.fail.remove(goal - passes);
+            }
+        }
+        Change::AddPassGoal(goal) => {
+            if goals.pass.len() < MAX_GOALS {
+                goals.pass.push(goal);
+            }
+        }
+        Change::AddFailGoal(goal) => {
+            if goals.fail.len() < MAX_GOALS {
+                goals.fail.push(goal);
+            }
+        }
+        Change::AddArea(area) => {
+            if authored.areas.len() < MAX_AREAS {
+                authored.areas.push(area);
+            }
+        }
+        Change::AddMoment(moment) => {
+            if authored.moments.len() < MAX_MOMENTS {
+                let at = authored
+                    .moments
+                    .partition_point(|x| x.frame <= moment.frame);
+                authored.moments.insert(at, moment);
+            }
+        }
+        Change::RemoveMoment(index) => {
+            if index < authored.moments.len() {
+                authored.moments.remove(index);
+            }
+        }
+        Change::SetVision(vision) => authored.vision = vision,
+        Change::SetVaryLuck(on) => authored.vary_luck = on,
+    }
+}
+
+/// The units named by a goal or a ring that were lost while the world ran, since the position it
+/// was last put back to or kept: dropped if the position they were lost in becomes the edited one,
+/// forgotten if the edited position is put back.
+static LOST_WHILE_RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// Follows the units goals and rings name: in Edit, drops every one that isn't on the map any
+/// more; while the world runs, notes every one lost, to drop if the position it was lost in is
+/// kept (see [`drop_lost_while_running`]). Runs after every logic step, and after the edits made
+/// between them, so that a slot taken again by later units never passes one of them off as a
+/// named one (see [`UnitTag`]).
+pub(super) unsafe fn follow_targets(bw: &BwScr) {
+    let mut authored = AUTHORED.lock();
+    let Some(authored) = authored.as_mut() else {
+        return;
+    };
+    let named = authored.named_units();
+    if named.is_empty() {
+        return;
+    }
+    // A unit loaded in a transport or a Bunker still has its id.
+    let gone = |tag: u32| unsafe { UnitTag(tag).unit(bw).is_none() };
+    match mode::mode() {
+        mode::Mode::Edit => authored.drop_units(gone),
+        mode::Mode::Play => {
+            let mut lost = LOST_WHILE_RUNNING.lock();
+            for tag in named {
+                if !lost.contains(&tag) && gone(tag) {
+                    lost.push(tag);
+                }
+            }
+        }
+        // A scenario played runs from a start every attempt goes back to.
+        _ => (),
+    }
+}
+
+/// Drops the units lost while the world ran from what names them, now that the position they were
+/// lost in is kept as the edited one.
 pub(super) fn drop_lost_while_running() {
     let lost = std::mem::take(&mut *LOST_WHILE_RUNNING.lock());
     if lost.is_empty() {
         return;
     }
-    if let Some(drill) = DRAFT.lock().as_mut() {
-        drop_targets(drill, |target| lost.contains(target));
+    if let Some(authored) = AUTHORED.lock().as_mut() {
+        authored.drop_units(|tag| lost.contains(&tag));
     }
 }
 
@@ -773,57 +935,31 @@ pub(super) fn forget_lost_while_running() {
     LOST_WHILE_RUNNING.lock().clear();
 }
 
-/// Drops from every attack step of `drill` the units `gone` says are gone.
-fn drop_targets(drill: &mut LiveDrill, gone: impl Fn(&Target) -> bool) {
-    for (index, step) in drill.steps.iter_mut().enumerate() {
-        if let Mark::Attack { targets } = &mut step.mark {
-            let before = targets.len();
-            targets.retain(|target| !gone(target));
-            if targets.len() != before {
-                info!(
-                    "Sandbox drill: step {index} lost {} of its {before} units to attack",
-                    before - targets.len()
-                );
-            }
-        }
-    }
-}
-
-/// One goal of the drill being made, as its inspector shows it.
+/// One goal being made, as the builder's inspector shows it.
 #[derive(Clone, Debug)]
 pub struct GoalDraft {
-    pub kind: super::GoalKind,
+    pub kind: GoalKind,
+    pub pass: bool,
     pub owner: Option<u8>,
     pub label: Option<String>,
+    /// Its count, or the seconds of a goal of time.
     pub amount: u32,
     /// For a Kill goal, how many units it counts are on the map now.
     pub available: Option<u32>,
 }
 
-/// What a step marks, in map pixels: the units to attack where they stand now, each with how far
-/// its body reaches.
-#[derive(Clone, Debug)]
-pub enum MarkDraft {
-    None,
-    MoveTo { x: i32, y: i32, radius: i32 },
-    Attack { targets: Vec<(i32, i32, i32)> },
-}
-
-#[derive(Clone, Debug)]
-pub struct StepDraft {
-    pub caption: String,
-    pub wait: bool,
-    pub mark: MarkDraft,
-}
-
-/// The drill being made, as the builder's inspectors show it.
+/// What the builder's inspectors show of what is being made.
 #[derive(Clone, Debug)]
 pub struct DraftPanel {
-    pub aim: String,
+    /// The goals one after another, pass goals first.
     pub goals: Vec<GoalDraft>,
-    pub steps: Vec<StepDraft>,
-    pub repeat_from: Option<usize>,
-    pub speeds: Vec<f64>,
+    pub vision: Vision,
+    pub seed: u32,
+    pub vary_luck: bool,
+    pub areas: Vec<ScenarioArea>,
+    pub moments: usize,
+    /// How many frames the reference run lasts, if there is one.
+    pub reference_frames: Option<u32>,
 }
 
 /// How far the body of a unit of `id` reaches from where it stands, in map pixels.
@@ -832,99 +968,119 @@ pub(super) fn body_reach(id: UnitId) -> i32 {
     i32::from(body.left.max(body.right).max(body.top).max(body.bottom))
 }
 
-/// What the builder shows of the drill being made.
+/// What the builder shows of what is being made.
 pub(super) unsafe fn panel(bw: &BwScr) -> Option<DraftPanel> {
-    let draft = DRAFT.lock();
-    let drill = draft.as_ref()?;
+    let authored = AUTHORED.lock();
+    let authored = authored.as_ref()?;
     unsafe {
-        let on_map: Vec<Unit> = match drill.goals.iter().any(|x| matches!(x, Goal::Kill { .. })) {
+        let kills = authored
+            .goals
+            .pass
+            .iter()
+            .any(|x| matches!(x, PassGoal::Kill { .. }));
+        let on_map: Vec<Unit> = match kills {
             true => super::units_with_loaded(bw)
                 .into_iter()
                 .filter(|&x| !is_dying_or_erased(x))
                 .collect(),
             false => Vec::new(),
         };
+        let pass = authored.goals.pass.iter().map(|goal| {
+            let (amount, owner, available) = match goal {
+                PassGoal::Kill {
+                    owner,
+                    unit_type,
+                    units,
+                    count,
+                    ..
+                } => {
+                    let available = match units.is_empty() {
+                        false => units
+                            .iter()
+                            .filter(|&&x| UnitTag(x).unit(bw).is_some())
+                            .count() as u32,
+                        true => on_map
+                            .iter()
+                            .filter(|unit| {
+                                unit.player() == *owner
+                                    && unit_type.is_none_or(|x| unit.id().0 == x)
+                                    && !unit.id().is_subunit()
+                                    && !unit.is_hallucination()
+                            })
+                            .count() as u32,
+                    };
+                    (*count, Some(*owner), Some(available))
+                }
+                PassGoal::Have { count, .. } | PassGoal::Reach { count, .. } => {
+                    (*count, None, None)
+                }
+                PassGoal::Spot { owner, .. } => (1, Some(*owner), None),
+                PassGoal::Gather { amount, .. } => (*amount, None, None),
+                PassGoal::Survive { until_frame, .. } => {
+                    (seconds_of_frames(*until_frame), None, None)
+                }
+            };
+            GoalDraft {
+                kind: kind_of_pass(goal),
+                pass: true,
+                owner,
+                label: pass_label(goal).clone(),
+                amount,
+                available,
+            }
+        });
+        let fail = authored.goals.fail.iter().map(|goal| {
+            let (kind, amount, label) = match goal {
+                FailGoal::LoseMoreThan { count, label, .. } => {
+                    (GoalKind::LoseMoreThan, *count, label)
+                }
+                FailGoal::EnemyEnters { label, .. } => (GoalKind::EnemyEnters, 0, label),
+                FailGoal::TimeRunsOut { frame, label } => {
+                    (GoalKind::TimeRunsOut, seconds_of_frames(*frame), label)
+                }
+            };
+            GoalDraft {
+                kind,
+                pass: false,
+                owner: None,
+                label: label.clone(),
+                amount,
+                available: None,
+            }
+        });
+        let goals: Vec<GoalDraft> = pass.chain(fail).collect();
+        debug_assert_eq!(goals.len(), authored.goal_count());
         Some(DraftPanel {
-            aim: drill.aim.clone(),
-            goals: drill
-                .goals
-                .iter()
-                .map(|goal| match goal {
-                    Goal::Kill {
-                        count,
-                        player,
-                        unit_type,
-                        label,
-                    } => GoalDraft {
-                        kind: super::GoalKind::Kill,
-                        owner: *player,
-                        label: label.clone(),
-                        amount: *count,
-                        available: player.map(|player| {
-                            on_map
-                                .iter()
-                                .filter(|unit| {
-                                    unit.player() == player
-                                        && unit_type.is_none_or(|x| unit.id().0 == x)
-                                        && !unit.id().is_subunit()
-                                        && !unit.is_hallucination()
-                                })
-                                .count() as u32
-                        }),
-                    },
-                    Goal::LoseAtMost { count, label, .. } => GoalDraft {
-                        kind: super::GoalKind::Lost,
-                        owner: None,
-                        label: label.clone(),
-                        amount: *count,
-                        available: None,
-                    },
-                    Goal::Within { seconds, label } => GoalDraft {
-                        kind: super::GoalKind::Time,
-                        owner: None,
-                        label: label.clone(),
-                        amount: *seconds,
-                        available: None,
-                    },
-                })
-                .collect(),
-            steps: drill
-                .steps
-                .iter()
-                .map(|step| StepDraft {
-                    caption: step.caption.clone().unwrap_or_default(),
-                    wait: step.wait,
-                    mark: match &step.mark {
-                        Mark::None => MarkDraft::None,
-                        Mark::MoveTo { x, y, radius } => MarkDraft::MoveTo {
-                            x: *x,
-                            y: *y,
-                            radius: *radius,
-                        },
-                        Mark::Attack { targets } => MarkDraft::Attack {
-                            targets: targets
-                                .iter()
-                                .filter_map(|target| {
-                                    let unit = target.unit(bw)?;
-                                    // Where a loaded unit is to be found: its transport.
-                                    let position = match unit.in_transport() {
-                                        true => unit.related()?.position(),
-                                        false => unit.position(),
-                                    };
-                                    Some((
-                                        i32::from(position.x),
-                                        i32::from(position.y),
-                                        body_reach(unit.id()),
-                                    ))
-                                })
-                                .collect(),
-                        },
-                    },
-                })
-                .collect(),
-            repeat_from: drill.repeat_from,
-            speeds: drill.saved_speeds(),
+            goals,
+            vision: authored.vision,
+            seed: authored.seed,
+            vary_luck: authored.vary_luck,
+            areas: authored.areas.clone(),
+            moments: authored.moments.len(),
+            reference_frames: authored.reference.as_ref().map(|x| x.frames),
         })
+    }
+}
+
+fn kind_of_pass(goal: &PassGoal) -> GoalKind {
+    match goal {
+        PassGoal::Kill { .. } => GoalKind::Kill,
+        PassGoal::Have { .. } => GoalKind::Have,
+        PassGoal::Reach { .. } => GoalKind::Reach,
+        PassGoal::Spot { .. } => GoalKind::Spot,
+        PassGoal::Gather { .. } => GoalKind::Gather,
+        PassGoal::Survive { .. } => GoalKind::Survive,
+    }
+}
+
+fn pass_label(goal: &PassGoal) -> &Option<String> {
+    match goal {
+        PassGoal::Kill { label, .. }
+        | PassGoal::Have { label, .. }
+        | PassGoal::Reach { label, .. }
+        | PassGoal::Spot { label, .. }
+        | PassGoal::Gather { label, .. }
+        | PassGoal::Survive { label, .. } => label,
     }
 }
 
@@ -966,314 +1122,149 @@ mod test {
     /// A map 128 tiles on a side.
     const MAP: (i32, i32) = (4096, 4096);
 
-    fn target(id: u32) -> Target {
-        UnitTag(id)
+    fn sample() -> Scenario {
+        let file = include_str!("../../../../common/sandbox/scenario-sample.json");
+        serde_json::from_str(file).unwrap()
     }
 
-    fn sample() -> ScenarioDrill {
-        let file = include_str!("../../../../common/sandbox/scenario-drill-sample.json");
-        let scenario: crate::sandbox_scenario::Scenario = serde_json::from_str(file).unwrap();
-        scenario.drill.unwrap()
+    /// Slot 1 plays as game player 4, and the unit of index `i` has the tag 1000 + i.
+    fn live(scenario: &Scenario) -> Authored {
+        Authored::from_scenario(scenario, &[Some(0), Some(4)], |i| Some(1000 + i))
+    }
+
+    fn saved(authored: &Authored) -> Authored {
+        authored.to_scenario(
+            MAP,
+            |player| [0, 4].iter().position(|&x| x == player).map(|x| x as u8),
+            |tag| tag.checked_sub(1000),
+        )
     }
 
     #[test]
-    fn a_drill_comes_back_as_it_was_saved() {
-        let drill = sample();
-        // Slot 1 plays as game player 4, and unit `i` is at address 1000 + i.
-        let slots = [Some(0), Some(4)];
-        let live = LiveDrill::from_scenario(&drill, &slots, |i| Some(target(1000 + i)));
+    fn what_is_made_comes_back_as_it_was_saved() {
+        let scenario = sample();
+        let authored = live(&scenario);
         assert!(matches!(
-            live.goals[0],
-            Goal::Kill {
-                player: Some(4),
-                ..
-            }
+            authored.goals.pass[0],
+            PassGoal::Kill { owner: 4, .. }
         ));
-        let saved = live
-            .to_scenario(
-                MAP,
-                |player| [0, 4].iter().position(|&x| x == player).map(|x| x as u8),
-                |target| Some(target.0 - 1000),
-            )
-            .unwrap();
-        assert_eq!(saved, drill);
+        assert!(matches!(
+            &authored.goals.pass[1],
+            PassGoal::Kill { units, .. } if units == &[1003, 1004, 1005]
+        ));
+        let back = saved(&authored);
+        assert_eq!(back.goals, scenario.goals);
+        assert_eq!(back.moments, scenario.moments);
+        assert_eq!(back.areas, scenario.areas);
+        assert_eq!(back.reference, scenario.reference);
+        assert_eq!(back.seed, scenario.seed);
     }
 
     #[test]
-    fn a_drill_saves_its_units_by_their_new_indexes() {
-        let drill = sample();
-        let live =
-            LiveDrill::from_scenario(&drill, &[Some(0), Some(1)], |i| Some(target(1000 + i)));
-        // Every other unit is saved, at twice its old index plus one.
-        let saved = live
-            .to_scenario(MAP, Some, |target| {
-                let old = target.0 - 1000;
-                old.is_multiple_of(2).then_some(old * 2 + 1)
-            })
-            .unwrap();
-        let DrillMark::Attack { targets } = &saved.steps[1].mark else {
-            panic!("{:?}", saved.steps[1].mark);
-        };
-        assert_eq!(targets, &[1, 5, 9, 13]);
-    }
-
-    #[test]
-    fn a_drill_without_goals_saves_as_none() {
-        let mut live = LiveDrill::empty();
-        live.aim = "Split".into();
-        live.steps.push(Step {
-            caption: Some("Go".into()),
-            mark: Mark::None,
-            wait: false,
-        });
-        assert_eq!(live.to_scenario(MAP, Some, |_| Some(0)), None);
-        assert!(!live.is_blank());
-        assert!(LiveDrill::empty().is_blank());
-    }
-
-    #[test]
-    fn a_caption_step_given_targets_becomes_an_attack_and_a_move_keeps_its_circle() {
-        let mut live = LiveDrill::empty();
-        live.steps.push(Step {
-            caption: Some("Focus".into()),
-            mark: Mark::None,
-            wait: true,
-        });
-        let circle = Mark::MoveTo {
-            x: 10,
-            y: 20,
-            radius: 48,
-        };
-        live.steps.push(Step {
-            caption: None,
-            mark: circle.clone(),
-            wait: false,
-        });
-        for step in 0..2 {
-            edit(
-                &mut live,
-                Change::SetTargets {
-                    step,
-                    pick: Pick::Selection,
-                },
-                vec![target(7)],
-            );
-        }
-        assert_eq!(
-            live.steps[0].mark,
-            Mark::Attack {
-                targets: vec![target(7)]
-            }
-        );
-        assert_eq!(live.steps[0].caption.as_deref(), Some("Focus"));
-        assert!(live.steps[0].wait);
-        assert_eq!(live.steps[1].mark, circle);
-    }
-
-    #[test]
-    fn a_drill_a_rep_of_cant_end_saves_as_none() {
-        let mut live = LiveDrill::empty();
-        live.goals.push(Goal::LoseAtMost {
-            count: 0,
-            unit_type: None,
-            label: None,
-        });
-        assert!(!live.can_end());
-        assert_eq!(live.to_scenario(MAP, Some, |_| Some(0)), None);
-        live.goals.push(Goal::Within {
-            seconds: 30,
-            label: None,
-        });
-        assert!(live.can_end());
-        let saved = live.to_scenario(MAP, Some, |_| Some(0)).unwrap();
-        assert_eq!(saved.goals.len(), 2);
-    }
-
-    #[test]
-    fn a_circle_saves_on_the_map() {
-        let mut live = LiveDrill::empty();
-        live.goals.push(Goal::Within {
-            seconds: 30,
-            label: None,
-        });
-        live.steps.push(Step {
-            caption: None,
-            mark: Mark::MoveTo {
-                x: -40,
-                y: 9000,
-                radius: 64,
-            },
-            wait: false,
-        });
-        let saved = live.to_scenario((2048, 1024), Some, |_| None).unwrap();
-        assert_eq!(
-            saved.steps[0].mark,
-            DrillMark::MoveTo {
-                x: 0,
-                y: 1023,
-                radius: 64
-            }
-        );
-        assert_eq!(on_map((5000, -3), (2048, 1024)), (2047, 0));
-    }
-
-    #[test]
-    fn a_drill_without_full_speed_plays_at_it_too() {
-        let mut drill = sample();
-        drill.speeds = vec![0.5];
-        let live = LiveDrill::from_scenario(&drill, &[Some(0), Some(1)], |i| Some(target(i)));
-        assert_eq!(live.speeds, [0.5, 1.0]);
+    fn a_goal_whose_units_are_all_gone_saves_as_none_and_a_ring_too() {
+        let scenario = sample();
+        let mut authored = live(&scenario);
+        authored.drop_units(|tag| (1003..=1005).contains(&tag));
+        let back = saved(&authored);
+        assert_eq!(back.goals.pass.len(), scenario.goals.pass.len() - 1);
+        let rings = back
+            .moments
+            .iter()
+            .flat_map(|x| &x.marks)
+            .filter(|x| matches!(x, MomentMark::Ring { .. }))
+            .count();
+        assert_eq!(rings, 0);
     }
 
     #[test]
     fn a_kill_goal_never_counts_the_local_player() {
-        let mut live = LiveDrill::empty();
-        live.goals.push(Goal::Kill {
-            count: 3,
-            player: Some(0),
-            unit_type: None,
-            label: None,
-        });
-        assert_eq!(live.to_scenario(MAP, Some, |_| Some(0)), None);
+        let mut authored = Authored::new(1);
+        edit(
+            &mut authored,
+            Change::AddGoal(NewGoal::Kill {
+                owner: 0,
+                unit_type: None,
+                count: 3,
+                label: None,
+            }),
+            Some(0),
+        );
+        assert!(authored.goals.pass.is_empty());
     }
 
     #[test]
-    fn a_step_with_no_units_left_saves_as_its_caption() {
-        let mut live = LiveDrill::empty();
-        live.goals.push(Goal::Within {
-            seconds: 0,
-            label: None,
-        });
-        live.steps.push(Step {
-            caption: Some("  Focus the tank  ".into()),
-            mark: Mark::Attack {
-                targets: vec![target(1)],
-            },
-            wait: true,
-        });
-        live.repeat_from = Some(3);
-        let saved = live.to_scenario(MAP, Some, |_| None).unwrap();
-        assert_eq!(saved.steps[0].mark, DrillMark::None);
-        assert_eq!(saved.steps[0].caption.as_deref(), Some("Focus the tank"));
-        assert_eq!(saved.repeat_from, None);
+    fn a_time_limit_passes_alone_and_fails_beside_a_goal_to_meet() {
+        let mut alone = Authored::new(1);
+        edit(
+            &mut alone,
+            Change::AddGoal(NewGoal::Within { seconds: 14 }),
+            Some(0),
+        );
         assert_eq!(
-            saved.goals[0],
-            DrillGoal::Within {
-                seconds: 1,
+            alone.goals.pass,
+            [PassGoal::Survive {
+                until_frame: 333,
                 label: None
-            }
+            }]
         );
-        assert_eq!(saved.speeds, [0.5, 1.0]);
-    }
-
-    #[test]
-    fn full_speed_is_always_one_of_a_drills_speeds() {
-        let mut live = LiveDrill::empty();
+        let mut beside = Authored::new(1);
         edit(
-            &mut live,
-            Change::SetSpeed {
-                speed: 2,
-                on: false,
-            },
-            Vec::new(),
-        );
-        assert_eq!(live.saved_speeds(), [0.5, 1.0]);
-        edit(
-            &mut live,
-            Change::SetSpeed { speed: 0, on: true },
-            Vec::new(),
+            &mut beside,
+            Change::AddGoal(NewGoal::Kill {
+                owner: 1,
+                unit_type: Some(0),
+                count: 2,
+                label: Some(" Marines\n".into()),
+            }),
+            Some(0),
         );
         edit(
-            &mut live,
-            Change::SetSpeed {
-                speed: 1,
-                on: false,
-            },
-            Vec::new(),
-        );
-        assert_eq!(live.saved_speeds(), [0.25, 1.0]);
-        live.speeds = vec![0.5];
-        assert_eq!(live.saved_speeds(), [0.5, 1.0]);
-    }
-
-    #[test]
-    fn moving_and_removing_steps_keeps_the_repeat_on_its_step() {
-        let mut live = LiveDrill::empty();
-        for _ in 0..3 {
-            edit(&mut live, Change::AddCaption, Vec::new());
-        }
-        edit(&mut live, Change::SetRepeatFrom(Some(1)), Vec::new());
-        edit(
-            &mut live,
-            Change::MoveStep { step: 1, up: true },
-            Vec::new(),
-        );
-        assert_eq!(live.repeat_from, Some(0));
-        edit(
-            &mut live,
-            Change::MoveStep { step: 0, up: true },
-            Vec::new(),
-        );
-        assert_eq!(live.repeat_from, Some(0));
-        edit(&mut live, Change::RemoveStep(2), Vec::new());
-        assert_eq!(live.repeat_from, Some(0));
-        edit(&mut live, Change::RemoveStep(0), Vec::new());
-        assert_eq!(live.repeat_from, None);
-        edit(&mut live, Change::SetRepeatFrom(Some(5)), Vec::new());
-        assert_eq!(live.repeat_from, None);
-    }
-
-    #[test]
-    fn a_line_keeps_no_control_characters() {
-        assert_eq!(one_line("a\tb\r\nc\u{8}d"), "a b  cd");
-    }
-
-    #[test]
-    fn edits_keep_to_what_a_scenario_holds() {
-        let mut live = LiveDrill::empty();
-        edit(
-            &mut live,
-            Change::SetAim(format!("{}\nmore", "a".repeat(200))),
-            Vec::new(),
-        );
-        assert_eq!(live.aim.len(), MAX_LINE);
-        for _ in 0..10 {
-            edit(
-                &mut live,
-                Change::AddGoal(NewGoal::LoseAtMost {
-                    unit_type: None,
-                    count: 99_999,
-                    label: Some("x".repeat(40)),
-                }),
-                Vec::new(),
-            );
-        }
-        assert_eq!(live.goals.len(), MAX_GOALS);
-        assert!(matches!(
-            &live.goals[0],
-            Goal::LoseAtMost { count: MAX_COUNT, label: Some(label), .. } if label.len() == MAX_LABEL
-        ));
-        edit(&mut live, Change::RemoveGoal(0), Vec::new());
-        edit(
-            &mut live,
+            &mut beside,
             Change::AddGoal(NewGoal::Within { seconds: 60 }),
-            Vec::new(),
+            Some(0),
         );
-        assert_eq!(live.goals.len(), MAX_GOALS);
-        for _ in 0..40 {
-            edit(&mut live, Change::AddCaption, Vec::new());
-        }
-        assert_eq!(live.steps.len(), MAX_STEPS);
-        edit(&mut live, Change::AddAttack(Pick::Selection), Vec::new());
-        assert_eq!(live.steps.len(), MAX_STEPS);
+        assert!(matches!(
+            beside.goals.fail[..],
+            [FailGoal::TimeRunsOut { frame: 1429, .. }]
+        ));
         edit(
-            &mut live,
-            Change::SetRadius {
-                step: 0,
-                radius: 9000,
+            &mut beside,
+            Change::SetGoalAmount {
+                goal: 1,
+                amount: 30,
             },
-            Vec::new(),
+            Some(0),
         );
-        assert_eq!(live.steps[0].mark, Mark::None);
+        assert!(matches!(
+            beside.goals.fail[..],
+            [FailGoal::TimeRunsOut { frame: 714, .. }]
+        ));
+        edit(&mut beside, Change::RemoveGoal(0), Some(0));
+        assert!(beside.goals.pass.is_empty());
+        assert_eq!(beside.goals.fail.len(), 1);
+    }
+
+    #[test]
+    fn seconds_are_counted_at_the_fastest_speed() {
+        assert_eq!(frames_of_seconds(1), 24);
+        assert_eq!(frames_of_seconds(60), 1429);
+        assert_eq!(seconds_of_frames(1429), 60);
+    }
+
+    #[test]
+    fn content_finds_areas_and_leaves_out_what_names_none() {
+        let mut authored = live(&sample());
+        let content = authored.content();
+        assert_eq!(content.goals.pass.len(), authored.goals.pass.len());
+        authored.areas.clear();
+        let content = authored.content();
+        assert_eq!(content.goals.pass.len(), authored.goals.pass.len() - 1);
+        assert_eq!(content.goals.fail.len(), authored.goals.fail.len() - 2);
+    }
+
+    #[test]
+    fn a_label_keeps_to_one_short_line() {
+        assert_eq!(one_line("a\tb\nc\u{7}"), "a b c");
+        assert_eq!(truncate_utf16(&"x".repeat(40), MAX_LABEL).len(), MAX_LABEL);
     }
 }

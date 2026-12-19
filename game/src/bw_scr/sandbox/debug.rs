@@ -4,25 +4,27 @@
 //! The simulation's state can only be read on the game thread, and the tooling asks from another,
 //! so the sandbox notes here, as they happen, what a check compares: how the scenario's units were
 //! brought to their saved states, the state each position was kept and put back with, the state
-//! each drill rep started from, and how each save went. What the tooling asks for is queued the
-//! way the overlay's controls queue it.
+//! each run of the scenario played started, ended and was sought or rewound to, the state at each
+//! frame of the reference run, how the scenario played stands, and how each save went. What the
+//! tooling asks for is queued the way the overlay's controls queue it.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use parking_lot::Mutex;
 
-use super::{Mode, SandboxAction};
+use super::{AuthoringChange, Mode, RunKind, SandboxAction, SessionAsk};
 use crate::bw::Bw;
 use crate::bw_scr::BwScr;
 use crate::debug_control::{
-    DebugSandboxAction, SandboxGoalNote, SandboxPositionKind, SandboxPositionNote,
-    SandboxRepEndNote, SandboxRepNote, SandboxSaveNote, SandboxSettleReport, SandboxSnapshot,
-    SandboxSnapshotMode,
+    DebugSandboxAction, SandboxAttemptNote, SandboxGoalNote, SandboxMomentNote,
+    SandboxPositionKind, SandboxPositionNote, SandboxRunNote, SandboxSaveNote, SandboxSessionNote,
+    SandboxSettleReport, SandboxSnapshot, SandboxSnapshotMode,
 };
 use crate::game_thread;
+use crate::sandbox_scenario::{MomentResult, ScenarioAttempt};
 
 /// How many entries each list keeps.
-const KEPT_NOTES: usize = 16;
+const KEPT_NOTES: usize = 32;
 
 /// [`FRAME`]'s value before the first logic step.
 const NO_FRAME: u32 = u32::MAX;
@@ -33,8 +35,10 @@ static NOTES: Mutex<Notes> = Mutex::new(Notes {
     next_seq: 1,
     settle: None,
     positions: Vec::new(),
-    reps: Vec::new(),
-    rep_ends: Vec::new(),
+    runs: Vec::new(),
+    attempts: Vec::new(),
+    session: None,
+    reference_hashes: Vec::new(),
     saves: Vec::new(),
 });
 
@@ -42,8 +46,10 @@ struct Notes {
     next_seq: u32,
     settle: Option<SandboxSettleReport>,
     positions: Vec<SandboxPositionNote>,
-    reps: Vec<SandboxRepNote>,
-    rep_ends: Vec<SandboxRepEndNote>,
+    runs: Vec<SandboxRunNote>,
+    attempts: Vec<SandboxAttemptNote>,
+    session: Option<SandboxSessionNote>,
+    reference_hashes: Vec<String>,
     saves: Vec<SandboxSaveNote>,
 }
 
@@ -68,15 +74,89 @@ pub(super) fn reset_for_game_init() {
     let mut notes = NOTES.lock();
     notes.settle = None;
     notes.positions.clear();
-    notes.reps.clear();
-    notes.rep_ends.clear();
+    notes.runs.clear();
+    notes.attempts.clear();
+    notes.session = None;
+    notes.reference_hashes.clear();
     notes.saves.clear();
 }
 
-/// Notes the frame a logic step has left the simulation at.
+/// Notes the frame a logic step has left the simulation at, and how the scenario played stands.
 pub(super) unsafe fn note_frame(bw: &BwScr) {
-    if let Some(frame) = unsafe { bw.rollback_frame_count() } {
-        FRAME.store(frame, Ordering::Relaxed);
+    unsafe {
+        if let Some(frame) = bw.rollback_frame_count() {
+            FRAME.store(frame, Ordering::Relaxed);
+        }
+        note_session(bw);
+    }
+}
+
+/// Notes how the scenario played stands, as the overlay would show it.
+pub(super) unsafe fn note_session(bw: &BwScr) {
+    let panel = unsafe { super::session::panel(bw) };
+    let goal = |goal: &super::GoalPanel| SandboxGoalNote {
+        pass: goal.pass,
+        kind: goal_kind_name(goal.kind).into(),
+        value: goal.progress.value,
+        target: goal.progress.target,
+        state: match goal.progress.state {
+            super::GoalState::Pending => "pending",
+            super::GoalState::Met => "met",
+            super::GoalState::Failed => "failed",
+        }
+        .into(),
+    };
+    let note = panel.map(|panel| SandboxSessionNote {
+        shown: panel.shown.map(|x| run_name(x).into()),
+        run_frame: panel.run_frame,
+        run_frames: panel.run_frames,
+        held_at: panel.held_at,
+        reference_matches: panel.reference_matches,
+        attempts: panel.attempts,
+        can_rewind: panel.can_rewind,
+        goals: panel.goals.iter().map(goal).collect(),
+        reference_goals: panel
+            .reference_goals
+            .as_ref()
+            .map(|x| x.iter().map(goal).collect()),
+        moments: panel
+            .moments
+            .iter()
+            .map(|x| SandboxMomentNote {
+                state: match (x.result, x.up) {
+                    (Some(MomentResult::Done), _) => "done",
+                    (Some(MomentResult::Missed), _) => "missed",
+                    (Some(MomentResult::Shown), _) => "shown",
+                    (None, true) => "up",
+                    (None, false) => "upcoming",
+                }
+                .into(),
+                hinted: x.hinted,
+            })
+            .collect(),
+    });
+    NOTES.lock().session = note;
+}
+
+fn goal_kind_name(kind: super::GoalKind) -> &'static str {
+    use super::GoalKind;
+    match kind {
+        GoalKind::Kill => "kill",
+        GoalKind::Have => "have",
+        GoalKind::Reach => "reach",
+        GoalKind::Spot => "spot",
+        GoalKind::Gather => "gather",
+        GoalKind::Survive => "survive",
+        GoalKind::LoseMoreThan => "loseMoreThan",
+        GoalKind::EnemyEnters => "enemyEnters",
+        GoalKind::TimeRunsOut => "timeRunsOut",
+    }
+}
+
+fn run_name(kind: RunKind) -> &'static str {
+    match kind {
+        RunKind::Reference => "reference",
+        RunKind::Attempt => "attempt",
     }
 }
 
@@ -103,59 +183,56 @@ pub(super) fn note_position(kind: SandboxPositionKind, frame: u32, state: &str) 
     );
 }
 
-pub(super) fn note_rep(rep: u32, frame: u32, state: &str) {
+/// Notes `event` of a run at its frame `frame`, the world's state hash `state` after it.
+pub(super) fn note_run(
+    kind: RunKind,
+    event: &str,
+    frame: u32,
+    state: &str,
+    keyframe: Option<&str>,
+) {
     let mut notes = NOTES.lock();
     let seq = notes.seq();
+    if kind == RunKind::Reference && event == "start" {
+        notes.reference_hashes.clear();
+    }
     push(
-        &mut notes.reps,
-        SandboxRepNote {
+        &mut notes.runs,
+        SandboxRunNote {
             seq,
-            rep,
+            run: run_name(kind).into(),
+            event: event.into(),
             frame,
             state: state.into(),
+            keyframe: keyframe.map(Into::into),
         },
     );
 }
 
-/// Notes a drill rep that ended on `frame`, with its goals as they stood and the state it ended in.
-pub(super) fn note_rep_end(
-    rep: u32,
-    frame: u32,
-    passed: bool,
-    goals: &[super::GoalPanel],
-    state: &str,
-) {
-    use super::{GoalKind, GoalState};
+/// Notes the state hash at frame `frame` of the reference run.
+pub(super) fn note_reference_frame(frame: u32, state: &str) {
+    let mut notes = NOTES.lock();
+    let Some(index) = (frame as usize).checked_sub(1) else {
+        return;
+    };
+    let hashes = &mut notes.reference_hashes;
+    if index < hashes.len() {
+        hashes.truncate(index);
+    }
+    if index == hashes.len() {
+        hashes.push(state.into());
+    }
+}
+
+/// Notes an attempt that ended, as it is kept.
+pub(super) fn note_attempt(attempt: &ScenarioAttempt) {
     let mut notes = NOTES.lock();
     let seq = notes.seq();
-    let goals = goals
-        .iter()
-        .map(|goal| SandboxGoalNote {
-            kind: match goal.kind {
-                GoalKind::Kill => "kill",
-                GoalKind::Lost => "lost",
-                GoalKind::Time => "time",
-            }
-            .into(),
-            value: goal.value,
-            target: goal.target,
-            state: match goal.state {
-                GoalState::Pending => "pending",
-                GoalState::Met => "met",
-                GoalState::Failed => "failed",
-            }
-            .into(),
-        })
-        .collect();
     push(
-        &mut notes.rep_ends,
-        SandboxRepEndNote {
+        &mut notes.attempts,
+        SandboxAttemptNote {
             seq,
-            rep,
-            frame,
-            passed,
-            goals,
-            state: state.into(),
+            attempt: attempt.clone(),
         },
     );
 }
@@ -177,19 +254,54 @@ pub fn act(action: DebugSandboxAction) {
         warn!("debugControl: sandbox {action:?} dropped, this is no sandbox game");
         return;
     }
+    let session = SandboxAction::Session;
+    let authoring = SandboxAction::Authoring;
     super::queue(match action {
         DebugSandboxAction::Save => SandboxAction::SaveScenario { as_new: false },
-        DebugSandboxAction::Test => SandboxAction::EnterTest,
-        DebugSandboxAction::Edit => SandboxAction::LeaveTest,
-        DebugSandboxAction::StartDrill => SandboxAction::StartDrill,
-        DebugSandboxAction::RetryDrill => SandboxAction::RetryDrill,
-        DebugSandboxAction::RemoveDrillGoal { goal } => {
-            SandboxAction::Drill(super::DrillChange::RemoveGoal(goal))
+        DebugSandboxAction::Play => SandboxAction::EnterPlay,
+        DebugSandboxAction::Edit => SandboxAction::BackToEdit,
+        DebugSandboxAction::Record => SandboxAction::Record,
+        DebugSandboxAction::Watch => session(SessionAsk::Watch),
+        DebugSandboxAction::Try => session(SessionAsk::Try),
+        DebugSandboxAction::Continue => session(SessionAsk::Continue),
+        DebugSandboxAction::Rewind => session(SessionAsk::Rewind),
+        DebugSandboxAction::Stop => session(SessionAsk::Stop),
+        DebugSandboxAction::Seek { frame } => session(SessionAsk::Seek(frame)),
+        DebugSandboxAction::Flip => session(SessionAsk::Flip),
+        DebugSandboxAction::TryFromHere => session(SessionAsk::TryFromHere),
+        DebugSandboxAction::SetPaused { paused } => SandboxAction::SetPaused(paused),
+        DebugSandboxAction::StepFrame => SandboxAction::StepFrame,
+        DebugSandboxAction::SetSpeed { quarters } => {
+            match super::SPEEDS.into_iter().find(|x| x.quarters() == quarters) {
+                Some(speed) => SandboxAction::SetSpeed(speed),
+                None => {
+                    warn!("debugControl: no speed is {quarters} quarters of full speed");
+                    return;
+                }
+            }
+        }
+        DebugSandboxAction::SetReveal { on } => SandboxAction::SetRevealMap(on),
+        DebugSandboxAction::SetHints { hints } => {
+            session(SessionAsk::SetHints(match hints.as_str() {
+                "always" => super::Hints::Always,
+                "off" => super::Hints::Off,
+                _ => super::Hints::Fading,
+            }))
         }
         DebugSandboxAction::Command { unit_type, command } => SandboxAction::DebugCommand {
             unit_type: bw_dat::UnitId(unit_type),
             command,
         },
+        DebugSandboxAction::RemoveGoal { goal } => authoring(AuthoringChange::RemoveGoal(goal)),
+        DebugSandboxAction::AddPassGoal { goal } => authoring(AuthoringChange::AddPassGoal(goal)),
+        DebugSandboxAction::AddFailGoal { goal } => authoring(AuthoringChange::AddFailGoal(goal)),
+        DebugSandboxAction::AddArea { area } => authoring(AuthoringChange::AddArea(area)),
+        DebugSandboxAction::AddMoment { moment } => authoring(AuthoringChange::AddMoment(moment)),
+        DebugSandboxAction::RemoveMoment { moment } => {
+            authoring(AuthoringChange::RemoveMoment(moment))
+        }
+        DebugSandboxAction::SetVaryLuck { on } => authoring(AuthoringChange::SetVaryLuck(on)),
+        DebugSandboxAction::SetVision { vision } => authoring(AuthoringChange::SetVision(vision)),
     });
 }
 
@@ -202,15 +314,20 @@ pub fn snapshot() -> Option<SandboxSnapshot> {
     Some(SandboxSnapshot {
         mode: match super::mode::mode() {
             Mode::Edit => SandboxSnapshotMode::Edit,
-            Mode::Test => SandboxSnapshotMode::Test,
             Mode::Play => SandboxSnapshotMode::Play,
+            Mode::Opening => SandboxSnapshotMode::Opening,
+            Mode::Watch => SandboxSnapshotMode::Watch,
+            Mode::Try => SandboxSnapshotMode::Try,
+            Mode::Review => SandboxSnapshotMode::Review,
         },
         frame: Some(FRAME.load(Ordering::Relaxed)).filter(|&x| x != NO_FRAME),
         settled: super::scenario::is_rebuilt_and_settled(),
         settle: notes.settle.clone(),
         positions: notes.positions.clone(),
-        reps: notes.reps.clone(),
-        rep_ends: notes.rep_ends.clone(),
+        runs: notes.runs.clone(),
+        attempts: notes.attempts.clone(),
+        session: notes.session.clone(),
+        reference_hashes: notes.reference_hashes.clone(),
         saves: notes.saves.clone(),
     })
 }
