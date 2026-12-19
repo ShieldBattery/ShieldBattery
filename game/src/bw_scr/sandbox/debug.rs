@@ -16,9 +16,9 @@ use super::{AuthoringChange, Mode, RunKind, SandboxAction, SessionAsk};
 use crate::bw::Bw;
 use crate::bw_scr::BwScr;
 use crate::debug_control::{
-    DebugSandboxAction, SandboxAttemptNote, SandboxGoalNote, SandboxMomentNote,
-    SandboxPositionKind, SandboxPositionNote, SandboxRunNote, SandboxSaveNote, SandboxSessionNote,
-    SandboxSettleReport, SandboxSnapshot, SandboxSnapshotMode,
+    DebugSandboxAction, SandboxAttemptNote, SandboxFollowingNote, SandboxGoalNote,
+    SandboxMomentNote, SandboxPositionKind, SandboxPositionNote, SandboxRunNote, SandboxSaveNote,
+    SandboxSessionNote, SandboxSettleReport, SandboxSnapshot, SandboxSnapshotMode,
 };
 use crate::game_thread;
 use crate::sandbox_scenario::{MomentResult, ScenarioAttempt};
@@ -135,6 +135,11 @@ pub(super) unsafe fn note_session(bw: &BwScr) {
                 hinted: x.hinted,
             })
             .collect(),
+        following: panel.following.as_ref().map(|x| SandboxFollowingNote {
+            frame: x.frame,
+            frames: x.frames,
+            waiting: x.waiting,
+        }),
     });
     NOTES.lock().session = note;
 }

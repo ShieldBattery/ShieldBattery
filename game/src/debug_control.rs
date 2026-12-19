@@ -615,6 +615,19 @@ pub struct SandboxSessionNote {
     pub reference_goals: Option<Vec<SandboxGoalNote>>,
     /// Each moment: `upcoming`, `up`, `done`, `missed` or `shown`, and whether its hint shows.
     pub moments: Vec<SandboxMomentNote>,
+    /// How far the reference run has been followed through as the session opened, until it has.
+    pub following: Option<SandboxFollowingNote>,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxFollowingNote {
+    /// The frame of the run it has got to.
+    pub frame: u32,
+    /// The frames the run lasts.
+    pub frames: u32,
+    /// Whether something asked for waits for it.
+    pub waiting: bool,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]

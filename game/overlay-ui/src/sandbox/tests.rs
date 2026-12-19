@@ -598,13 +598,29 @@ fn a_played_scenario_draws_none_of_the_builders_controls() {
 
 #[test]
 fn the_opening_and_the_result_stand_in_the_world_clear_of_the_console_and_the_goals() {
+    // Also while the reference run is got ready, with watching asked for and waiting on it.
+    let preparing = [
+        None,
+        Some(PreparingView {
+            frame: 1200,
+            frames: 2880,
+            waiting: true,
+        }),
+    ];
     for (mode, id) in [
         (ScenarioMode::Opening, "sb_scenario_opening"),
         (ScenarioMode::Review, "sb_scenario_result"),
     ] {
-        for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
+        for (size, preparing) in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)]
+            .into_iter()
+            .flat_map(|size| preparing.map(|x| (size, x)))
+        {
+            let mut view = session_view(mode);
+            if let Some(session) = view.session.as_mut() {
+                session.preparing = preparing;
+            }
             let (out, rects) = drawn(
-                &session_view(mode),
+                &view,
                 size,
                 &[
                     id,
@@ -634,6 +650,23 @@ fn the_opening_and_the_result_stand_in_the_world_clear_of_the_console_and_the_go
             assert!(out.hit_rects.contains(&card));
         }
     }
+}
+
+#[test]
+fn how_much_of_the_run_is_ready_counts_in_whole_percent() {
+    let at = |frame, frames| {
+        PreparingView {
+            frame,
+            frames,
+            waiting: false,
+        }
+        .percent()
+    };
+    assert_eq!(at(0, 2880), 0);
+    assert_eq!(at(1439, 2880), 49);
+    assert_eq!(at(2880, 2880), 100);
+    assert_eq!(at(3000, 2880), 100);
+    assert_eq!(at(0, 0), 100);
 }
 
 #[test]

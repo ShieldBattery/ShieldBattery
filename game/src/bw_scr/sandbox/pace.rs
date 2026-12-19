@@ -393,6 +393,12 @@ unsafe fn run_at(bw: &BwScr, speed: Speed, mut step: impl FnMut() -> usize) -> u
     }
 }
 
+/// Has the game loop call for its next logic step as soon as it has drawn, for work spread over its
+/// calls.
+pub(super) unsafe fn call_again_soon(bw: &BwScr) {
+    unsafe { schedule_call_in(bw, Duration::ZERO) }
+}
+
 /// Has the game loop call for its next logic step `delay` from now.
 unsafe fn schedule_call_in(bw: &BwScr, delay: Duration) {
     unsafe {

@@ -6,9 +6,9 @@ use egui::{Color32, Rect, pos2};
 use overlay_ui::sandbox::{
     AreaView, AttemptOutcome, AttemptView, Cheat, DraftGoalView, DraftMomentView, EndedView,
     EventView, GoalKind, GoalState, GoalView, HintsSetting, MarkView, Mode, MomentOutcome,
-    MomentView, OrderView, PlayerView, RosterEntry, RunShown, SandboxView, ScenarioDraftView,
-    ScenarioMode, ScenarioView, SelectionView, SessionView, SpawnRace, StateUnavailable, Tool,
-    spawn_units,
+    MomentView, OrderView, PlayerView, PreparingView, RosterEntry, RunShown, SandboxView,
+    ScenarioDraftView, ScenarioMode, ScenarioView, SelectionView, SessionView, SpawnRace,
+    StateUnavailable, Tool, spawn_units,
 };
 use serde::{Deserialize, Serialize};
 
@@ -47,6 +47,8 @@ pub enum PlayKnob {
     Opening,
     /// The opening card of a scenario without one, or goals.
     OpeningBare,
+    /// The opening card while the reference run is got ready, watching asked for and waiting.
+    OpeningPreparing,
     /// The reference run playing.
     Watch,
     /// Watching held on a moment.
@@ -129,6 +131,7 @@ pub enum Preset {
     PlayNoReturn,
     ScenarioOpening,
     ScenarioOpeningBare,
+    ScenarioOpeningPreparing,
     ScenarioWatch,
     ScenarioWatchHeld,
     ScenarioWatchEnd,
@@ -158,7 +161,7 @@ pub enum Preset {
 }
 
 impl Preset {
-    pub const ALL: [Preset; 26] = [
+    pub const ALL: [Preset; 27] = [
         Preset::Edit,
         Preset::Units,
         Preset::Selection,
@@ -167,6 +170,7 @@ impl Preset {
         Preset::PlayNoReturn,
         Preset::ScenarioOpening,
         Preset::ScenarioOpeningBare,
+        Preset::ScenarioOpeningPreparing,
         Preset::ScenarioWatch,
         Preset::ScenarioWatchHeld,
         Preset::ScenarioWatchEnd,
@@ -197,6 +201,7 @@ impl Preset {
             Preset::PlayNoReturn => "play-no-return",
             Preset::ScenarioOpening => "scenario-opening",
             Preset::ScenarioOpeningBare => "scenario-opening-bare",
+            Preset::ScenarioOpeningPreparing => "scenario-opening-preparing",
             Preset::ScenarioWatch => "scenario-watch",
             Preset::ScenarioWatchHeld => "scenario-watch-held",
             Preset::ScenarioWatchEnd => "scenario-watch-end",
@@ -242,6 +247,7 @@ impl Preset {
             }
             Preset::ScenarioOpening => sandbox.scenario = PlayKnob::Opening,
             Preset::ScenarioOpeningBare => sandbox.scenario = PlayKnob::OpeningBare,
+            Preset::ScenarioOpeningPreparing => sandbox.scenario = PlayKnob::OpeningPreparing,
             Preset::ScenarioWatch => sandbox.scenario = PlayKnob::Watch,
             Preset::ScenarioWatchHeld => sandbox.scenario = PlayKnob::WatchHeld,
             Preset::ScenarioWatchEnd => sandbox.scenario = PlayKnob::WatchEnd,
@@ -480,6 +486,14 @@ fn session_view(knob: PlayKnob, screen: Rect) -> Option<(SessionView, bool)> {
             view.reference_ended = None;
             view.goals = Vec::new();
             moments.clear();
+        }
+        PlayKnob::OpeningPreparing => {
+            view.reference_ended = None;
+            view.preparing = Some(PreparingView {
+                frame: 1200,
+                frames: 2880,
+                waiting: true,
+            });
         }
         PlayKnob::Watch => {
             view.mode = ScenarioMode::Watch;
@@ -834,6 +848,7 @@ pub fn knobs_ui(knobs: &mut crate::knobs::Knobs, ui: &mut egui::Ui) -> bool {
             (PlayKnob::None, "none"),
             (PlayKnob::Opening, "opening"),
             (PlayKnob::OpeningBare, "opening bare"),
+            (PlayKnob::OpeningPreparing, "opening preparing"),
             (PlayKnob::Watch, "watch"),
             (PlayKnob::WatchHeld, "watch held"),
             (PlayKnob::WatchEnd, "watch end"),

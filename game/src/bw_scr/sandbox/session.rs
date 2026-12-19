@@ -19,11 +19,20 @@
 //! one call of the game loop. Trying rewinds a keyframe at a time; reviewing seeks anywhere in the
 //! attempt or the reference run, and turns from one to the other at the same frame.
 //!
+//! The reference run is followed through once as the session opens, for its goals and moments to be
+//! known at every frame while an attempt is reviewed, and its keyframes for turning to it. That is
+//! as long as the run itself to simulate, so it is done in the background (see [`follow_on`]): a
+//! stretch of it in each call of the game loop while the world is held still, the position shown
+//! put back in between, so the game keeps drawing and taking the person's input. An attempt can be
+//! tried meanwhile, which needs none of it; the follow-through waits for the attempt to end and
+//! goes on while it is reviewed. Watching the reference run, and turning to it, wait for it.
+//!
 //! Trying is at full speed and the world never stops; the coaching's moments come up as hints
 //! while it runs (see [`super::coach`]). Watching and reviewing go at any speed and pause, and
 //! watching stops at each moment until the person goes on.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 use parking_lot::Mutex;
@@ -55,6 +64,9 @@ const MAX_KEYFRAMES: usize = 300;
 pub const REWIND_FRAMES: u32 = 120;
 /// The most logic steps one seek runs in a call of the game loop.
 const MAX_SEEK_STEPS: u32 = 100_000;
+/// How long the steps following the reference run through may take in one call of the game loop,
+/// so that the game draws at a steady rate meanwhile: a few dozen frames of a busy run.
+const FOLLOW_BUDGET: Duration = Duration::from_millis(8);
 /// How many attempts the overlay's history shows.
 const HISTORY_SHOWN: usize = 10;
 
@@ -153,11 +165,23 @@ impl Run {
 struct Seek {
     kind: RunKind,
     to: u32,
-    /// Whether the world goes back to the start once it got there, as when the reference run is
-    /// followed through as the session opens.
-    back_to_start: bool,
-    /// What the person asked for while the session opened, carried out once the world is back.
+}
+
+/// The reference run being followed through once, a stretch at a time (see [`follow_on`]). Until
+/// it is done, the reference run's judge, coaching, commands run and playback of a replay are where
+/// the follow-through has got to, and nothing else runs the reference run.
+struct Follow {
+    /// The state at the frame it last stopped on, with its hash; `None` before it started.
+    at: Option<(Kept, String)>,
+    /// The frame of the run it has got to.
+    frame: u32,
+    /// What the person asked for that waits on it, carried out once it is done.
     then: Option<Ask>,
+    calls: u32,
+    steps: u32,
+    /// The time its calls took.
+    busy: Duration,
+    began: Instant,
 }
 
 /// How one attempt of the session went, for the history.
@@ -190,6 +214,8 @@ struct Session {
     /// The moment watching stopped at, until the person goes on.
     held_at: Option<usize>,
     seek: Option<Seek>,
+    /// The reference run's follow-through, until it is done.
+    follow: Option<Follow>,
     /// Whether it is the builder looking over the reference run: watched without stopping at its
     /// moments, which the builder changes meanwhile.
     preview: bool,
@@ -427,6 +453,9 @@ unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) ->
             })
         });
         let has_reference = reference.is_some();
+        // What runs the reference run waits for it to be followed through; the rest is carried
+        // out at once.
+        let waits = then.filter(|x| has_reference && x.runs_reference());
         info!(
             "Sandbox session: opened at frame {start_frame}{}: {} pass and {} fail goals, {} \
              moments, reference run {:?}, {} attempts before",
@@ -459,28 +488,22 @@ unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) ->
             hinted: Vec::new(),
             held_at: None,
             seek: None,
+            follow: has_reference.then(|| Follow {
+                at: None,
+                frame: 0,
+                then: waits,
+                calls: 0,
+                steps: 0,
+                busy: Duration::ZERO,
+                began: Instant::now(),
+            }),
             preview: then == Some(Ask::Preview),
         });
         mode::set(Mode::Opening);
         pace::set_paused(bw, true);
-        if has_reference {
-            // Followed through once now, for its goals and moments to be known at every frame
-            // while an attempt is reviewed, and its keyframes for turning to it.
-            begin_run(bw, RunKind::Reference, None);
-            if let Some(session) = SESSION.lock().as_mut() {
-                let to = session
-                    .reference
-                    .as_ref()
-                    .and_then(|x| x.frames)
-                    .unwrap_or(0);
-                session.seek = Some(Seek {
-                    kind: RunKind::Reference,
-                    to,
-                    back_to_start: true,
-                    then,
-                });
-            }
-        } else if let Some(then) = then {
+        if waits.is_none()
+            && let Some(then) = then
+        {
             ask(bw, then);
         }
         true
@@ -598,6 +621,22 @@ pub enum Ask {
     Preview,
 }
 
+impl Ask {
+    /// Whether it runs the reference run, which waits for the reference run to be followed through.
+    fn runs_reference(self) -> bool {
+        matches!(self, Ask::Watch | Ask::Flip | Ask::Preview)
+    }
+
+    /// Whether it changes the run shown, or where in it the world is, which the person then sees in
+    /// place of what they asked for before that still waits.
+    fn moves_the_world(self) -> bool {
+        matches!(
+            self,
+            Ask::Try | Ask::TryFromHere | Ask::Seek(_) | Ask::Stop | Ask::Rewind
+        )
+    }
+}
+
 /// Carries out `asked`, if it can be in the mode the game is in.
 pub(super) unsafe fn ask(bw: &BwScr, asked: Ask) {
     let current = mode::mode();
@@ -607,10 +646,24 @@ pub(super) unsafe fn ask(bw: &BwScr, asked: Ask) {
             debug!("Sandbox session: {asked:?}: no session is open");
             return;
         };
-        // The reference run is still to be followed through as the session opens.
-        if let Some(seek) = session.seek.as_mut().filter(|x| x.back_to_start) {
-            seek.then = Some(asked);
-            return;
+        if let Some(follow) = session.follow.as_mut() {
+            if asked.runs_reference() {
+                debug!(
+                    "Sandbox session: {asked:?} waits for the reference run to be followed \
+                     through, at frame {}",
+                    follow.frame
+                );
+                follow.then = Some(asked);
+                drop(guard);
+                // The follow-through goes on only while the world is held still.
+                if current == Mode::Try {
+                    unsafe { hold_at_start(bw) };
+                }
+                return;
+            }
+            if asked.moves_the_world() {
+                follow.then = None;
+            }
         }
     }
     unsafe {
@@ -900,6 +953,12 @@ unsafe fn preview(bw: &BwScr) {
     }
 }
 
+/// Whether the logic steps running are a seek's or the reference run's follow-through, whose frames
+/// aren't shown.
+pub(super) fn is_seeking() -> bool {
+    SEEKING.load(Ordering::Relaxed)
+}
+
 /// Whether the builder is looking over the reference run.
 pub(super) fn is_preview() -> bool {
     SESSION.lock().as_ref().is_some_and(|x| x.preview)
@@ -1027,12 +1086,7 @@ unsafe fn seek(bw: &BwScr, kind: RunKind, to: u32) {
         run.cursor = run.commands.partition_point(|x| x.frame < from);
         session.shown = Some(kind);
         session.held_at = None;
-        session.seek = (to > from).then_some(Seek {
-            kind,
-            to,
-            back_to_start: false,
-            then: None,
-        });
+        session.seek = (to > from).then_some(Seek { kind, to });
         drop(guard);
         keep_wanted_cheat_flags(bw);
         reveal::after_restore(bw);
@@ -1608,13 +1662,167 @@ pub(super) unsafe fn run_seek(bw: &BwScr, step: &mut impl FnMut() -> usize) -> O
             started.elapsed().as_secs_f64() * 1000.0
         );
         note_sought(bw, kind, frame);
-        if seek.back_to_start {
-            back_to_start(bw);
+        Some(ret)
+    }
+}
+
+/// Follows the reference run on through a stretch of it, as long as [`FOLLOW_BUDGET`] allows, while
+/// the world is held still: on the scenario's start, or on an attempt reviewed. The world is taken
+/// to where the follow-through had got to, the steps run with `step`, the state they reach kept,
+/// and the position shown put back. Returns the last step's return value, or `None` when nothing
+/// was due.
+///
+/// Must run between logic steps, from the game loop's call for one, once the person's requests
+/// have been carried out; requests made meanwhile wait for the next call.
+pub(super) unsafe fn follow_on(bw: &BwScr, step: &mut impl FnMut() -> usize) -> Option<usize> {
+    unsafe {
+        let mode = mode::mode();
+        if !matches!(mode, Mode::Opening | Mode::Review) || !pace::panel().1 {
+            return None;
         }
-        if let Some(then) = seek.then {
+        let began = Instant::now();
+        let (at, to, shown, held_at) = {
+            let mut guard = SESSION.lock();
+            let session = guard.as_mut()?;
+            let follow = session.follow.as_mut()?;
+            let to = session
+                .reference
+                .as_ref()
+                .and_then(|x| x.frames)
+                .unwrap_or(0);
+            (follow.at.take(), to, session.shown, session.held_at)
+        };
+        // What the world shows, put back once the stretch has run: the start while it is held on
+        // it, the attempt reviewed as it stands otherwise.
+        let showing = match mode {
+            Mode::Opening => None,
+            _ => {
+                let Some(kept) = state::capture(bw) else {
+                    warn!("Sandbox session: the position reviewed can't be kept to follow on");
+                    if let Some(follow) = SESSION.lock().as_mut().and_then(|x| x.follow.as_mut()) {
+                        follow.at = at;
+                    }
+                    return None;
+                };
+                Some(kept)
+            }
+        };
+        let resumed = match at {
+            None => begin_run(bw, RunKind::Reference, None),
+            Some((mut kept, kept_hash)) => {
+                let put_back = state::put_back(bw, &mut kept);
+                if put_back {
+                    keep_wanted_cheat_flags(bw);
+                    reveal::after_restore(bw);
+                    if let Some(session) = SESSION.lock().as_mut() {
+                        session.shown = Some(RunKind::Reference);
+                        session.held_at = None;
+                    }
+                    let now = hash(bw);
+                    if now != kept_hash {
+                        warn!(
+                            "Sandbox session: the reference run's follow-through came back at \
+                             frame {} hashing {now}, not {kept_hash}",
+                            kept.frame()
+                        );
+                    }
+                }
+                put_back
+            }
+        };
+        let mut ret = None;
+        let mut steps = 0;
+        let mut done = !resumed;
+        if resumed {
+            SEEKING.store(true, Ordering::Relaxed);
+            loop {
+                let frame = SESSION.lock().as_ref().map_or(to, |x| run_frame(bw, x));
+                if frame >= to {
+                    done = true;
+                    break;
+                }
+                if steps > 0 && began.elapsed() >= FOLLOW_BUDGET {
+                    break;
+                }
+                ret = Some(step());
+                steps += 1;
+                let after = SESSION.lock().as_ref().map_or(to, |x| run_frame(bw, x));
+                if after == frame {
+                    // Nothing simulated, as when the game is paused by its own pause command: the
+                    // next call tries again.
+                    break;
+                }
+            }
+            SEEKING.store(false, Ordering::Relaxed);
+        }
+        let frame = SESSION.lock().as_ref().map_or(0, |x| run_frame(bw, x));
+        let reached = hash(bw);
+        let at = match done {
+            true => None,
+            false => state::capture(bw).map(|kept| (kept, reached.clone())),
+        };
+        if !done && at.is_none() {
+            warn!(
+                "Sandbox session: the reference run's follow-through can't be kept at frame \
+                 {frame}; it ends there"
+            );
+            done = true;
+        }
+        match showing {
+            None => back_to_start(bw),
+            Some(mut kept) => {
+                if state::put_back(bw, &mut kept) {
+                    keep_wanted_cheat_flags(bw);
+                    reveal::after_restore(bw);
+                }
+                if let Some(session) = SESSION.lock().as_mut() {
+                    session.shown = shown;
+                    session.held_at = held_at;
+                }
+            }
+        }
+        let then = {
+            let mut guard = SESSION.lock();
+            let session = guard.as_mut()?;
+            let follow = session.follow.as_mut()?;
+            follow.calls += 1;
+            follow.steps += steps;
+            follow.busy += began.elapsed();
+            follow.frame = frame;
+            follow.at = at;
+            match done {
+                true => session.follow.take().map(|follow| {
+                    info!(
+                        "Sandbox session: followed the reference run through to frame {frame} in \
+                         {} calls of the game loop, {} steps in {:.1} ms over {:.1} ms; state \
+                         {reached}",
+                        follow.calls,
+                        follow.steps,
+                        follow.busy.as_secs_f64() * 1000.0,
+                        follow.began.elapsed().as_secs_f64() * 1000.0,
+                    );
+                    follow.then
+                }),
+                false => None,
+            }
+        };
+        #[cfg(debug_assertions)]
+        super::debug::note_frame(bw);
+        // The loop calls again as soon as it has drawn, for the next stretch.
+        pace::call_again_soon(bw);
+        if let Some(then) = then.flatten() {
             ask(bw, then);
         }
-        Some(ret)
+        ret
+    }
+}
+
+/// Holds the world still on the start, no run shown, until the person asks for something.
+unsafe fn hold_at_start(bw: &BwScr) {
+    unsafe {
+        back_to_start(bw);
+        mode::set(Mode::Opening);
+        pace::set_paused(bw, true);
     }
 }
 
@@ -1861,6 +2069,19 @@ pub struct SessionPanel {
     /// Whether the view follows the run shown, while it is watched or reviewed and has a camera to
     /// follow.
     pub follow: Option<bool>,
+    /// How far the reference run has been followed through, until it is.
+    pub following: Option<FollowingPanel>,
+}
+
+/// How far the reference run has been followed through.
+#[derive(Clone, Debug)]
+pub struct FollowingPanel {
+    /// The frame of the run it has got to.
+    pub frame: u32,
+    /// The frames the run lasts.
+    pub frames: u32,
+    /// Whether watching or turning to the run waits for it.
+    pub waiting: bool,
 }
 
 /// What the controls show of `mark`, its ringed units where they stand now.
@@ -1936,8 +2157,13 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<SessionPanel> {
                 panel
             })
         };
+        // Known as far as the reference run has been followed through.
         let reference_goals = match (session.shown, &session.reference) {
-            (Some(RunKind::Attempt), Some(reference)) => goals_at(reference),
+            (Some(RunKind::Attempt), Some(reference))
+                if session.follow.as_ref().is_none_or(|x| run_frame <= x.frame) =>
+            {
+                goals_at(reference)
+            }
             _ => None,
         };
         let attempt_goals = match (session.shown, &session.attempt) {
@@ -1995,6 +2221,15 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<SessionPanel> {
                     !x.camera.0.is_empty() && matches!(mode::mode(), Mode::Watch | Mode::Review)
                 })
                 .map(|_| camera::is_following()),
+            following: session.follow.as_ref().map(|x| FollowingPanel {
+                frame: x.frame,
+                frames: session
+                    .reference
+                    .as_ref()
+                    .and_then(|x| x.frames)
+                    .unwrap_or(0),
+                waiting: x.then.is_some(),
+            }),
         })
     }
 }

@@ -21,7 +21,7 @@ const HELP = `usage: node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--inst
                 the instance if it runs with the other setting, and puts it back afterwards
   --keep        leave the scenario files, the last game and the instance running, for debugging
   --only        run only these cases: terran, zerg, protoss, play, record, editrecord, preview,
-                finish, gas, v1, zgoals, tgoals, nogoals
+                finish, long, gas, v1, zgoals, tgoals, nogoals
 
 Needs the dev stack running and a debug game DLL. Exit code 0 only if every check passed.`
 
@@ -38,6 +38,7 @@ const CASES = [
   'editrecord',
   'preview',
   'finish',
+  'long',
   'gas',
   'v1',
   'zgoals',
@@ -355,13 +356,17 @@ class Game {
     throw fail(`timed out after ${timeoutMs / 1000}s waiting for ${what}`, summarize(last))
   }
 
-  /** Ends the running game, if any, and checks the game log it wrote. */
+  /**
+   * Ends the running game, if any, and checks the game log it wrote, returning the lines of it
+   * that fail the log check.
+   */
   end() {
     sbApp(['end', String(this.n)], { quiet: true })
-    if (this.gameId) {
-      checkGameLog(this.n, this.gameId)
-      this.gameId = undefined
-    }
+    if (!this.gameId) return []
+    const { bad, section } = checkGameLog(this.n, this.gameId)
+    this.lastLog = section
+    this.gameId = undefined
+    return bad
   }
 }
 
@@ -524,9 +529,11 @@ function readJsonFile(file) {
 const logScan = { games: 0, bytes: 0, problems: [] }
 
 /**
- * Checks the game log section of game `gameId`. Each launch trims the log file to its newest lines
- * and starts its section with a `[SESSION_START] ... game_id=` line, so the section is read as soon
- * as its game ends, before the next launch can trim it.
+ * Checks the game log section of game `gameId`, returning its lines that fail the log check and the
+ * section itself. Each
+ * launch trims the log file to its newest lines and starts its section with a
+ * `[SESSION_START] ... game_id=` line, so the section is read as soon as its game ends, before the
+ * next launch can trim it.
  */
 function checkGameLog(n, gameId) {
   const file = path.join(LOGS_DIR, `game-session${n}.0.log`)
@@ -535,7 +542,7 @@ function checkGameLog(n, gameId) {
   logScan.games++
   if (marker < 0) {
     logScan.problems.push(`game ${gameId}: no log section found in ${file}`)
-    return
+    return { bad: [`no log section found in ${file}`], section: '' }
   }
   const start = text.lastIndexOf('\n', marker) + 1
   const next = text.indexOf('[SESSION_START]', marker)
@@ -544,6 +551,7 @@ function checkGameLog(n, gameId) {
   const bad = section.split(/\r?\n/).filter(line => BAD_LOG_LINES.test(line))
   for (const line of bad.slice(0, 10)) logScan.problems.push(`log: ${line.slice(0, 240)}`)
   if (bad.length > 10) logScan.problems.push(`log: ... ${bad.length - 10} more in game ${gameId}`)
+  return { bad, section }
 }
 
 function crashState() {
@@ -1152,6 +1160,148 @@ async function finishCase(game, runId) {
   game.end()
 }
 
+/** How many frames the long reference run lasts: two minutes of game time. */
+const LONG_FRAMES = 2880
+/**
+ * The state hash the long reference run ends on, the 64-bit and the 32-bit game alike. The run
+ * plays the Terran fixture on with no commands, so this changes only when the fixture, or what the
+ * game simulates from it, does.
+ */
+const LONG_END_HASH = 'f3a3e0674c28cc9f'
+
+/**
+ * The Terran fixture with a reference run of no commands lasting two minutes, followed through as
+ * it opens over many calls of the game loop: it ends on the hash it always has, an attempt tried
+ * while it is still being followed starts at once from the start, the follow-through finishes once
+ * the attempt is reviewed, Watch asked meanwhile starts after it and ends on the same hash, and the
+ * game logs no long frame.
+ */
+async function longCase(game, runId) {
+  const fixture = readJsonFile(path.join(FIXTURE_DIR, 'terran.json'))
+  const id = randomUUID()
+  writeScenario({
+    ...fixture,
+    id,
+    name: `zz round trip long ${runId}`,
+    varyLuck: false,
+    reference: { seed: fixture.seed, frames: LONG_FRAMES, commands: [] },
+  })
+  const longFrames = bad => bad.filter(line => /Long frame/.test(line))
+  let start
+  let end
+  let progressSeen = 0
+  await check('long', '16a followed as it opens', async () => {
+    game.end()
+    await game.start(id, true)
+    const opened = await game.waitFor(
+      'the scenario to open on its start with its reference run followed',
+      s => {
+        if (s.session?.following) progressSeen++
+        return (
+          s.settled &&
+          s.mode === 'opening' &&
+          s.session?.shown === null &&
+          runNote(s, 0, 'reference', 'end') &&
+          s
+        )
+      },
+      120000,
+    )
+    start = runNote(opened, 0, 'reference', 'start')
+    end = runNote(opened, 0, 'reference', 'end')
+    const bad = longFrames(game.end())
+    const problems = []
+    if (end.frame !== LONG_FRAMES) problems.push(`the run ended at ${end.frame}, not ${LONG_FRAMES}`)
+    if (hashOf(end.state) !== LONG_END_HASH) {
+      problems.push(`the run ended on ${hashOf(end.state)}, not ${LONG_END_HASH}`)
+    }
+    problems.push(...bad.map(line => `log: ${line.slice(0, 240)}`))
+    if (problems.length) {
+      throw fail(`${problems.length} problems, end ${hashOf(end.state)}:`, problems.join('\n'))
+    }
+    return {
+      detail: `end ${hashOf(end.state)} at ${end.frame}, progress seen ${progressSeen} times`,
+    }
+  })
+  await check('long', '16b tried and watched meanwhile', async () => {
+    await game.start(id, true)
+    await game.waitFor(
+      'the scenario to open',
+      s => s.settled && s.mode === 'opening' && s.session && s,
+      120000,
+    )
+    await game.act('try')
+    const tried = await game.waitFor('the attempt to start', s =>
+      s.mode === 'try' && runNote(s, 0, 'attempt', 'start') && s,
+    )
+    const problems = []
+    const attemptStart = runNote(tried, 0, 'attempt', 'start')
+    if (runNote(tried, 0, 'reference', 'end')) {
+      problems.push('the reference run was followed to its end before the attempt started')
+    }
+    if (attemptStart.state !== start.state) {
+      problems.push(`the attempt started on ${hashOf(attemptStart.state)}, not ${hashOf(start.state)}`)
+    }
+    await game.waitFor('the attempt to run 150 frames', s => s.session?.runFrame >= 150)
+    await game.act('stop')
+    const reviewed = await game.waitFor(
+      'Review',
+      s => s.mode === 'review' && runNote(s, 0, 'attempt', 'end') && s,
+    )
+    // The attempt reviewed while the follow-through goes on between its seeks.
+    const attemptEnd = runNote(reviewed, 0, 'attempt', 'end')
+    let before = maxSeq(reviewed)
+    await game.act('seek', { frame: 0 })
+    await game.waitFor('the seek to frame 0', s => runNote(s, before, 'attempt', 'seek'))
+    before = maxSeq(await game.sandbox())
+    await game.act('seek', { frame: attemptEnd.frame })
+    const sought = await game.waitFor('the seek to the end', s =>
+      runNote(s, before, 'attempt', 'seek'),
+    )
+    if (sought.frame !== attemptEnd.frame || sought.state !== attemptEnd.state) {
+      problems.push(
+        `the attempt sought to its end is at ${sought.frame} ${hashOf(sought.state)}, not ` +
+          `${attemptEnd.frame} ${hashOf(attemptEnd.state)}`,
+      )
+    }
+    // Asked before the reference run is followed through, Watch waits for it.
+    await game.act('watch')
+    const watching = await game.waitFor('Watch to start', s => {
+      const followed = runNote(s, 0, 'reference', 'end')
+      return followed && runNote(s, followed.seq, 'reference', 'start') && s
+    }, 120000)
+    const followed = runNote(watching, 0, 'reference', 'end')
+    if (runNote(reviewed, 0, 'reference', 'end')) {
+      problems.push('the reference run was followed to its end before the attempt was reviewed')
+    }
+    if (followed.state !== end.state) {
+      problems.push(
+        `followed in Review, the run ended on ${hashOf(followed.state)}, not ${hashOf(end.state)}`,
+      )
+    }
+    await game.act('setSpeed', { quarters: 32 })
+    const watchedEnd = await game.waitFor(
+      'the reference run to reach its end',
+      s => runNote(s, followed.seq, 'reference', 'end'),
+      120000,
+      { goOn: true },
+    )
+    if (watchedEnd.state !== end.state) {
+      problems.push(`watched, the run ended on ${hashOf(watchedEnd.state)}, not ${hashOf(end.state)}`)
+    }
+    problems.push(...longFrames(game.end()).map(line => `log: ${line.slice(0, 240)}`))
+    // Each stretch goes on from where the one before stopped, so the follow-through runs each frame
+    // of the run once.
+    const through = game.lastLog.match(/followed the reference run through to frame (\d+) in (\d+) calls of the game loop, (\d+) steps/)
+    if (!through) problems.push('the game log has no line for the follow-through')
+    else if (Number(through[3]) !== LONG_FRAMES) {
+      problems.push(`the follow-through ran ${through[3]} steps for ${LONG_FRAMES} frames`)
+    }
+    if (problems.length) throw fail(`${problems.length} problems:`, problems.join('\n'))
+    return { detail: `attempt start ${hashOf(attemptStart.state)}, end ${hashOf(watchedEnd.state)}` }
+  })
+}
+
 const REFINERY = 110
 /** The units.dat ids of the Refinery, the Extractor and the Assimilator. */
 const GAS_BUILDINGS = [REFINERY, 149, 157]
@@ -1440,6 +1590,7 @@ async function main() {
         else if (name === 'editrecord') await editRecordCase(game, runId)
         else if (name === 'preview') await previewCase(game, runId)
         else if (name === 'finish') await finishCase(game, runId)
+        else if (name === 'long') await longCase(game, runId)
         else if (name === 'gas') await gasCase(game, runId)
         else if (name === 'v1') await v1Case(game, runId)
         else if (name === 'nogoals') await noGoalsCase(game, runId)

@@ -6,7 +6,7 @@ description: Check that a saved sandbox position still comes back exactly and th
 # Sandbox round trip
 
 ```bash
-node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,play,record,editrecord,preview,finish,gas,v1,zgoals,tgoals,nogoals]
+node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,play,record,editrecord,preview,finish,long,gas,v1,zgoals,tgoals,nogoals]
 ```
 
 Unattended, a few minutes. It needs the dev stack up (**dev-env** skill), a debug game DLL built
@@ -67,6 +67,8 @@ Each case prints one `PASS`/`FAIL` line per check, with a diff on failure.
 | `13b saves the moment` | The saved file holds the sample's moments and the new one, with its caption and path, and the reference run unchanged. |
 | `14a watched to its end` | `finish`: the Terran fixture, with a reference run of no commands lasting a second past the first of its research and upgrades finishing, opens to be played and is watched to its end. |
 | `14b tried past it` | An attempt then runs past that frame: the research finishes again in it, which the game's observer UI, whose records the sandbox doesn't put back, has seen finish before. |
+| `16a followed as it opens` | `long`: the Terran fixture, with a reference run of no commands lasting 2880 frames, opens to be played: its reference run is followed to its end over many calls of the game loop, ending on the state hash the harness has for it (`LONG_END_HASH`, the same on both games), and the game logs no `Long frame`. |
+| `16b tried and watched meanwhile` | Opened again, an attempt asked for at once starts before the reference run is followed through, from the same start hash; stopped and reviewed, the follow-through finishes in Review on the same hash, Watch asked meanwhile starts after it, and watching ends on that hash too, with no `Long frame` logged. |
 | `15 gas buildings take their geysers` | `gas`: the Terran fixture opened in Edit, a Refinery made on a free geyser and the position saved: the save lists the place of each completed gas building, the one the rebuild made and the new one, once, with no geyser left under it. |
 | `11 v1 converts and opens` | `v1`: `common/sandbox/scenario-v1-sample.json`, of format 1, opens to be played with its goals. |
 | `7a opens to play` | `zgoals`/`tgoals`: the Zerg or Terran fixture, with a pass goal to last 333 frames and fail goals to lose none (of any type, and of the types that change during the attempt), opens to be played. |
@@ -99,6 +101,12 @@ reference run and moments must be equal, and the creep equal tile for tile.
   The game log's `Sandbox session:` lines give each run's start, end, seek and rewind with their
   hashes. `9a`/`10d` failing on the start hash means the start differs between launches, or between
   the builder and a launch to play.
+- `16a` failing on the hash alone, with `9*` passing, means the simulation of the Terran fixture
+  changed (the fixture, or what the game makes of it): check that the change meant it, then take
+  the new hash. `16a`/`16b` failing on a `Long frame` means a call of the game loop ran too much of
+  the follow-through, or something else at open did. `16b` ending elsewhere than `16a` means a
+  stretch of the follow-through doesn't come back as it was kept (the game log warns `came back at
+  frame N hashing ...`), or the position reviewed put back between stretches leaks into the run.
 - `14*` timing out on `no sandbox game` means the game is gone, most likely crashed: `6` then lists
   the crash dump, and the game log's `[CRASH]` lines give the address. State the game keeps outside
   what the sandbox puts back (the observer UI's research records, say) reaches a later step of the

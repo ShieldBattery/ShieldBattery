@@ -267,6 +267,30 @@ pub struct SessionView {
     /// Whether the view follows the run shown, where it can: while the run is watched or reviewed,
     /// and has where its maker looked to follow.
     pub follow: Option<bool>,
+    /// How far the reference run has been played through as the scenario opened, until it has.
+    pub preparing: Option<PreparingView>,
+}
+
+/// How far the reference run has been played through as the scenario opened, which watching it
+/// waits for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct PreparingView {
+    /// The frame of the run it has got to.
+    pub frame: u32,
+    /// The frames the run lasts.
+    pub frames: u32,
+    /// Whether watching the run was asked for, and waits for it.
+    pub waiting: bool,
+}
+
+impl PreparingView {
+    /// How much of the run has been played through, in whole percent.
+    pub fn percent(&self) -> u32 {
+        match self.frames {
+            0 => 100,
+            frames => (u64::from(self.frame.min(frames)) * 100 / u64::from(frames)) as u32,
+        }
+    }
 }
 
 /// An area of the map a goal or the builder names, as a rect on screen in the overlay's points.

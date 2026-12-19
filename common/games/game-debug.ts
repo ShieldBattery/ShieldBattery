@@ -231,6 +231,11 @@ export interface GameSandboxDebugState {
     /** The goals in the reference run at the same frame, while an attempt is shown. */
     referenceGoals: GameSandboxDebugGoal[] | null
     moments: Array<{ state: 'upcoming' | 'up' | 'done' | 'missed' | 'shown'; hinted: boolean }>
+    /**
+     * How far the reference run has been followed through as the session opened, and whether
+     * something asked for waits for it, until it has.
+     */
+    following: { frame: number; frames: number; waiting: boolean } | null
   } | null
   /** The state hash at each frame of the reference run as it was last played: frame 1 first. */
   referenceHashes: string[]

@@ -157,14 +157,23 @@ pub(super) fn opening(
             }
             ui.add_space(12.0);
             if session.has_reference {
+                let label = match session.preparing.filter(|x| x.waiting) {
+                    Some(preparing) => tr!(
+                        "sandbox.openingWatchWaits",
+                        "Watch once it's ready: {{percent}}%",
+                        percent = preparing.percent()
+                    ),
+                    None => tr!("sandbox.openingWatch", "Watch the reference run"),
+                };
                 let watch = action_button(
                     ui,
                     Icon::Watch,
-                    &tr!("sandbox.openingWatch", "Watch the reference run"),
+                    &label,
                     Some(WATCH_KEY),
                     content,
                     Weight::Primary,
                 );
+                preparing_bar(ui, &watch, session);
                 if watch.clicked() {
                     asked.push(SandboxCommand::Session(SessionCommand::Watch));
                 }
@@ -186,6 +195,26 @@ pub(super) fn opening(
             }
         },
     )
+}
+
+/// How much of the reference run is ready to watch, along the bottom of `watch`, the button that
+/// watches it, while the scenario plays it through once as it opens. Trying needs none of it.
+fn preparing_bar(ui: &Ui, watch: &Response, session: &SessionView) {
+    let Some(preparing) = session.preparing else {
+        return;
+    };
+    let inner = watch.rect.shrink2(vec2(8.0, 0.0));
+    let track = Rect::from_min_max(
+        pos2(inner.left(), inner.bottom() - 6.0),
+        pos2(inner.right(), inner.bottom() - 4.0),
+    );
+    let painter = ui.painter();
+    painter.rect_filled(track, 1.0, theme::alpha(BLUE80, 0.2));
+    let mut done = track;
+    done.set_right(track.left() + track.width() * preparing.percent() as f32 / 100.0);
+    if done.width() > 0.0 {
+        painter.rect_filled(done, 1.0, BLUE80);
+    }
 }
 
 /// Why an attempt failed: the goal that tripped or can't be met any more, or no units left.
@@ -316,14 +345,23 @@ pub(super) fn result(
                 asked.extend(super::review_from_start());
             }
             if session.has_reference {
+                let label = match session.preparing.filter(|x| x.waiting) {
+                    Some(preparing) => tr!(
+                        "sandbox.resultWatchWaits",
+                        "Watch: {{percent}}%",
+                        percent = preparing.percent()
+                    ),
+                    None => tr!("sandbox.resultWatch", "Watch"),
+                };
                 let watch = action_button(
                     ui,
                     Icon::Watch,
-                    &tr!("sandbox.resultWatch", "Watch"),
+                    &label,
                     Some(WATCH_KEY),
                     half,
                     Weight::Secondary,
                 );
+                preparing_bar(ui, &watch, session);
                 if watch.clicked() {
                     asked.push(SandboxCommand::Session(SessionCommand::Watch));
                 }

@@ -216,9 +216,14 @@ pub(super) unsafe fn apply_pending(bw: &BwScr) {
             log_starting_players(bw);
             mode::start_if_due(bw);
         }
-        let actions = mem::take(&mut *PENDING.lock());
-        for action in actions {
-            apply(bw, action);
+        // The steps of a seek or of the reference run's follow-through are in a run the person
+        // doesn't see, the position shown put back after them: what they ask for meanwhile,
+        // which may come in from another thread while the steps run, waits for it.
+        if !session::is_seeking() {
+            let actions = mem::take(&mut *PENDING.lock());
+            for action in actions {
+                apply(bw, action);
+            }
         }
         session::before_step(bw);
         session::follow_camera(bw);
@@ -253,7 +258,8 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
 /// followed by [`after_step`]: just that one outside a sandbox game and for its first step, then
 /// in a game rebuilt from a scenario the steps that bring its units to their saved states (see
 /// [`scenario`]), then those a seek of the scenario played calls for (see [`session`]), and
-/// otherwise as many as the sandbox's pause and speed call for (see [`pace`]), as the person
+/// otherwise as many as the sandbox's pause and speed call for (see [`pace`]) followed, while the
+/// world is held still, by a stretch of the reference run's follow-through, as the person
 /// themselves even while they act as another player (see [`control`]).
 pub(super) unsafe fn run_logic_steps(bw: &BwScr, mut step: impl FnMut() -> usize) -> usize {
     if !game_thread::is_sandbox() {
@@ -281,7 +287,8 @@ pub(super) unsafe fn run_logic_steps(bw: &BwScr, mut step: impl FnMut() -> usize
             if let Some(ret) = session::run_seek(bw, &mut step) {
                 return ret;
             }
-            pace::run(bw, step)
+            let ret = pace::run(bw, &mut step);
+            session::follow_on(bw, &mut step).unwrap_or(ret)
         })
     }
 }
@@ -292,6 +299,12 @@ pub(super) unsafe fn before_leaving(bw: &BwScr) {
     if game_thread::is_sandbox() {
         unsafe { control::as_person(bw, || control::release(bw)) };
     }
+}
+
+/// Whether the sounds the game plays go unheard: those of the logic steps a sandbox game runs
+/// without showing their frames, to seek a run or follow it through.
+pub(super) fn mutes_sounds() -> bool {
+    game_thread::is_sandbox() && session::is_seeking()
 }
 
 /// Whether the fog mask is to draw no fog: the map of a sandbox game is revealed.

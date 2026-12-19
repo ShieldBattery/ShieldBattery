@@ -7,9 +7,9 @@ use egui::{Pos2, Rect, pos2};
 use overlay_ui::sandbox::{
     AreaView, AttemptOutcome, AttemptView, Cheat, DraftGoalView, DraftMomentView, EndedView,
     EventView, GoalKind, GoalState, GoalView, HintsSetting, MarkView, Mode, MomentOutcome,
-    MomentView, NewMark, PlayerView, ReferenceStale, RosterEntry, RunShown, SandboxCommand,
-    SandboxView, ScenarioDraftView, ScenarioEdit, ScenarioMode, SelectionView, SessionCommand,
-    SessionView, StateUnavailable, VisionSetting, spawn_units,
+    MomentView, NewMark, PlayerView, PreparingView, ReferenceStale, RosterEntry, RunShown,
+    SandboxCommand, SandboxView, ScenarioDraftView, ScenarioEdit, ScenarioMode, SelectionView,
+    SessionCommand, SessionView, StateUnavailable, VisionSetting, spawn_units,
 };
 
 use super::{BwVars, MapView, production, stats};
@@ -373,6 +373,11 @@ fn session_view(bw: &BwVars, session: &sandbox::SessionPanel, screen: Rect) -> S
         },
         history: session.history.iter().map(attempt_view).collect(),
         follow: session.follow,
+        preparing: session.following.as_ref().map(|x| PreparingView {
+            frame: x.frame,
+            frames: x.frames,
+            waiting: x.waiting,
+        }),
     }
 }
 

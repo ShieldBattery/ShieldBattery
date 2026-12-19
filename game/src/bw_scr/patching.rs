@@ -1108,6 +1108,11 @@ impl BwScr {
                         {
                             return ret;
                         }
+                        // Unheard, reported as a channel having taken it, as a rollback tick
+                        // reports the sounds it defers; nothing in the simulation reads it.
+                        if super::sandbox::mutes_sounds() {
+                            return 1;
+                        }
                         orig(id, volume, unk, x, y)
                     },
                     address,
