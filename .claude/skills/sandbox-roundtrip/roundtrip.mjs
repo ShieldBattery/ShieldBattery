@@ -20,7 +20,7 @@ const HELP = `usage: node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--inst
   --x86         run against the 32-bit game: sets launch32Bit for the instance's session, restarting
                 the instance if it runs with the other setting, and puts it back afterwards
   --keep        leave the scenario files, the last game and the instance running, for debugging
-  --only        run only these cases: ${'terran, zerg, protoss, play, record, editrecord, v1, zgoals, tgoals, nogoals'}
+  --only        run only these cases: ${'terran, zerg, protoss, play, record, editrecord, preview, v1, zgoals, tgoals, nogoals'}
 
 Needs the dev stack running and a debug game DLL. Exit code 0 only if every check passed.`
 
@@ -31,7 +31,7 @@ const MUTA_SAMPLE = path.join(ROOT, 'common', 'sandbox', 'scenario-muta-sample.j
 const V1_SAMPLE = path.join(ROOT, 'common', 'sandbox', 'scenario-v1-sample.json')
 const FIXTURES = ['terran', 'zerg', 'protoss']
 /** The cases beyond the fixtures' own round trips. */
-const CASES = ['play', 'record', 'editrecord', 'v1', 'zgoals', 'tgoals', 'nogoals']
+const CASES = ['play', 'record', 'editrecord', 'preview', 'v1', 'zgoals', 'tgoals', 'nogoals']
 const APPDATA_DIR = path.join(process.env.APPDATA ?? '', 'ShieldBattery-Local')
 const SCENARIO_DIR = path.join(APPDATA_DIR, 'scenarios')
 const LOGS_DIR = path.join(APPDATA_DIR, 'logs')
@@ -1013,6 +1013,85 @@ async function editRecordCase(game, runId) {
   game.end()
 }
 
+/**
+ * The muta sample opened in Edit and its reference run looked over from the builder, as the
+ * Reference tool does: a moment added at a frame sought to, captioned and marked there, and the
+ * edited position put back as it was on the way back to Edit. The save holds the moment.
+ */
+async function previewCase(game, runId) {
+  const sample = readJsonFile(MUTA_SAMPLE)
+  const id = randomUUID()
+  const file = writeScenario({ ...sample, id, name: `zz round trip preview ${runId}` })
+  const caption = 'zz looked over'
+  const path = [
+    { x: 3790, y: 3680 },
+    { x: 3600, y: 3640 },
+    { x: 3470, y: 3724 },
+  ]
+  await check('preview', '13a moments edited over the run', async () => {
+    game.end()
+    await game.start(id)
+    await game.waitFor('Edit', s => s.settled && s.mode === 'edit' && s.frame !== null, 90000)
+    const before = maxSeq(await game.sandbox())
+    await game.act('preview')
+    const kept = await game.waitFor(
+      'the edited position to be kept',
+      s => s.positions.find(x => x.seq > before && x.kind === 'kept'),
+    )
+    const opened = await game.waitFor(
+      'the run to be looked over',
+      s => s.mode === 'watch' && s.session?.preview && s.session.runFrame === 0 && s,
+      120000,
+    )
+    const moments = opened.session.moments.length
+    await game.act('seek', { frame: 150 })
+    await game.waitFor('the run at frame 150', s => s.session?.runFrame === 150)
+    await game.act('addMoment', { moment: { frame: 150, window: 48, marks: [] } })
+    const added = await game.waitFor(
+      'the moment to come into the run',
+      s => s.session?.moments.length === moments + 1 && s,
+    )
+    // Moments come in frame order: the sample's at 96 and 207 stand either side of it.
+    const index = sample.moments.filter(x => x.frame <= 150).length
+    await game.act('setMomentCaption', { moment: index, caption })
+    await game.act('addMark', { moment: index, mark: { kind: 'path', points: path } })
+    await sleep(300)
+    if (added.mode !== 'watch' || !added.session.preview) {
+      throw fail('adding a moment left the run', JSON.stringify(added.session))
+    }
+    await game.act('edit')
+    const back = await game.waitFor(
+      'Edit to put the edited position back',
+      s => s.mode === 'edit' && s.positions.find(x => x.seq > kept.seq && x.kind === 'putBack'),
+    )
+    if (back.state !== kept.state || back.frame !== kept.frame) {
+      throw fail(
+        'the position put back differs from the one kept',
+        `kept     frame ${kept.frame}: ${kept.state}\nput back frame ${back.frame}: ${back.state}`,
+      )
+    }
+    return { detail: `${moments} -> ${moments + 1} moments, back at ${hashOf(back.state)}` }
+  })
+  await check('preview', '13b saves the moment', async () => {
+    const before = maxSeq(await game.sandbox())
+    await game.act('save')
+    const note = await game.waitFor('the save', s => s.saves.find(x => x.seq > before))
+    if (!note.id) throw fail(`the save failed: ${note.error}`)
+    const saved = readJsonFile(file)
+    const moment = saved.moments.find(x => x.frame === 150)
+    const want = { frame: 150, window: 48, caption, marks: [{ kind: 'path', points: path }] }
+    if (
+      saved.moments.length !== sample.moments.length + 1 ||
+      JSON.stringify(moment) !== JSON.stringify(want) ||
+      saved.reference?.commands.length !== sample.reference.commands.length
+    ) {
+      throw fail('the save differs', JSON.stringify({ moments: saved.moments.length, moment }))
+    }
+    return { detail: `${saved.moments.length} moments` }
+  })
+  game.end()
+}
+
 /** A scenario of format 1 opens to be played, converted. */
 async function v1Case(game, runId) {
   const sample = readJsonFile(V1_SAMPLE)
@@ -1247,6 +1326,7 @@ async function main() {
         if (name === 'play') await playCase(game, runId)
         else if (name === 'record') await recordCase(game, runId)
         else if (name === 'editrecord') await editRecordCase(game, runId)
+        else if (name === 'preview') await previewCase(game, runId)
         else if (name === 'v1') await v1Case(game, runId)
         else if (name === 'nogoals') await noGoalsCase(game, runId)
         else if (name in GOAL_CASES) await goalCase(game, name, runId)

@@ -17,6 +17,13 @@ pub(super) fn goal_label(goal: &GoalView) -> String {
     if let Some(label) = &goal.label {
         return match goal.kind {
             GoalKind::LoseMoreThan => tr!("sandbox.goalLostLabel", "{{units}} lost", units = label),
+            GoalKind::EnemyEnters => {
+                tr!(
+                    "sandbox.goalIntrudersIn",
+                    "Enemies in {{area}}",
+                    area = label
+                )
+            }
             _ => label.clone(),
         };
     }

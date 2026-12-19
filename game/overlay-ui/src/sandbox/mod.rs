@@ -992,10 +992,7 @@ impl SandboxUi {
         }
         let mut asked = Vec::new();
         // The run looked over in the builder is the Reference tool's, which keeps the builder as
-        // it is in Edit; putting the tool away leaves it.
-        if preview.is_some() && self.tool != Tool::Reference {
-            asked.push(SandboxCommand::Session(SessionCommand::Leave));
-        }
+        // it is in Edit (see `set_tool` for its end).
         let builder_view;
         let view = match preview {
             Some(_) => {
@@ -1292,8 +1289,7 @@ impl SandboxUi {
             );
             if main.clicked() {
                 self.save_menu_open = false;
-                self.pending
-                    .push(SandboxCommand::SaveScenario { as_new: false });
+                self.issue(SandboxCommand::SaveScenario { as_new: false });
             }
             if more.clicked() {
                 self.save_menu_open = !self.save_menu_open;
@@ -1530,6 +1526,12 @@ impl SandboxUi {
     /// Picks `tool`, and the unit the Units tool places and how many, as the player's own clicks
     /// would: the palette lists the race of the unit picked.
     pub fn set_tool(&mut self, tool: Tool, unit: Option<(u16, u8)>) {
+        // Putting the Reference tool away leaves the run it was looking over.
+        if self.previewing && tool != Tool::Reference {
+            self.previewing = false;
+            self.pending
+                .push(SandboxCommand::Session(SessionCommand::Leave));
+        }
         self.tool = tool;
         self.drag_origin = None;
         self.palette.unit = None;

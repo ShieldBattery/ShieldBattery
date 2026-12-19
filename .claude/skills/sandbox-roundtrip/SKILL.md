@@ -1,12 +1,12 @@
 ---
 name: sandbox-roundtrip
-description: Check that a saved sandbox position still comes back exactly and that a scenario plays back the same every time - open committed fixture scenarios (every unit state, all three races) in a dev app instance's game, check every state settles, save, reopen and re-save and compare the scenarios, play from the edited position and back with equal state hashes, watch a scenario's reference run to the same state hash twice and in another launch, try, rewind, seek and review attempts to the hashes they had, record a reference run in the builder and play it back from the saved file, and open a format 1 scenario, on the 64-bit or 32-bit game. Run it before and after changing the sandbox (game/src/bw_scr/sandbox), the scenario format (common/sandbox/scenario.ts, game/src/sandbox_scenario.rs) or the app's scenario handling.
+description: Check that a saved sandbox position still comes back exactly and that a scenario plays back the same every time - open committed fixture scenarios (every unit state, all three races) in a dev app instance's game, check every state settles, save, reopen and re-save and compare the scenarios, play from the edited position and back with equal state hashes, watch a scenario's reference run to the same state hash twice and in another launch, try, rewind, seek and review attempts to the hashes they had, record a reference run in the builder and play it back from the saved file, add a moment while looking over the run in the builder, and open a format 1 scenario, on the 64-bit or 32-bit game. Run it before and after changing the sandbox (game/src/bw_scr/sandbox), the scenario format (common/sandbox/scenario.ts, game/src/sandbox_scenario.rs) or the app's scenario handling.
 ---
 
 # Sandbox round trip
 
 ```bash
-node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,play,record,editrecord,v1,zgoals,tgoals,nogoals]
+node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,play,record,editrecord,preview,v1,zgoals,tgoals,nogoals]
 ```
 
 Unattended, a few minutes. It needs the dev stack up (**dev-env** skill), a debug game DLL built
@@ -63,6 +63,8 @@ Each case prints one `PASS`/`FAIL` line per check, with a diff on failure.
 | `12a records from an edited position` | `editrecord`: the muta sample with no reference run opens in Edit, three Mutalisks are added, and Record rebuilds the edited position in the game before recording from it. |
 | `12b saves it` | The saved file holds the added Mutalisks and the run, with its start hash and where the view was. |
 | `12c played back in another launch` | The saved file opened to be played starts on the rebuilt position's hash and follows the run to the recording's end hash. |
+| `13a moments edited over the run` | `preview`: the muta sample opened in Edit has its reference run looked over from the builder (the Reference tool's session, paused at the run's start); a moment added at frame 150 after a seek there comes into the run, gets a caption and a path, and Edit puts back the edited position kept at the same frame with the same state hash. |
+| `13b saves the moment` | The saved file holds the sample's moments and the new one, with its caption and path, and the reference run unchanged. |
 | `11 v1 converts and opens` | `v1`: `common/sandbox/scenario-v1-sample.json`, of format 1, opens to be played with its goals. |
 | `7a opens to play` | `zgoals`/`tgoals`: the Zerg or Terran fixture, with a pass goal to last 333 frames and fail goals to lose none (of any type, and of the types that change during the attempt), opens to be played. |
 | `7b passes once it lasted` | Attempt 1 passes at frame 333 with nothing lost, while a worker gathers gas, eggs, a Cocoon and a Lurker Egg hatch (`zgoals`) and a Siege Tank unsieges (`tgoals`). |

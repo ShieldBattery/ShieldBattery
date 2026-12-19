@@ -784,14 +784,17 @@ fn moment_editor(
     if field.changed() || field.has_focus() {
         state.caption = Some((index, typed.clone()));
     }
-    if field.lost_focus() {
-        state.caption = None;
-        if Some(typed.trim()) != moment.caption.as_deref() {
-            edit(ScenarioEdit::SetMomentCaption {
-                moment: index,
-                caption: typed,
-            });
-        }
+    // What was typed is committed from the buffer, once: a pass run again in the same frame
+    // sees the focus lost too, with the buffer already taken.
+    if field.lost_focus()
+        && let Some((at, typed)) = state.caption.take()
+        && at == index
+        && Some(typed.trim()) != moment.caption.as_deref()
+    {
+        edit(ScenarioEdit::SetMomentCaption {
+            moment: index,
+            caption: typed,
+        });
     }
 
     section(ui, &tr!("sandbox.momentWindow", "Hint shows for"));

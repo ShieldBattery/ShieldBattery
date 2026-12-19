@@ -1,5 +1,6 @@
 import {
   FailGoal,
+  MomentMark,
   PassGoal,
   ScenarioArea,
   ScenarioAttempt,
@@ -224,6 +225,8 @@ export interface GameSandboxDebugState {
     referenceMatches: boolean
     attempts: number
     canRewind: boolean
+    /** Whether it is the builder looking over the reference run. */
+    preview: boolean
     goals: GameSandboxDebugGoal[]
     /** The goals in the reference run at the same frame, while an attempt is shown. */
     referenceGoals: GameSandboxDebugGoal[] | null
@@ -257,6 +260,7 @@ export type GameDebugSandboxAction =
         | 'flip'
         | 'tryFromHere'
         | 'stepFrame'
+        | 'preview'
     }
   | { kind: 'seek'; frame: number }
   | { kind: 'setPaused'; paused: boolean }
@@ -270,6 +274,9 @@ export type GameDebugSandboxAction =
   | { kind: 'addArea'; area: ScenarioArea }
   | { kind: 'addMoment'; moment: ScenarioMoment }
   | { kind: 'removeMoment'; moment: number }
+  | { kind: 'setMomentCaption'; moment: number; caption: string }
+  | { kind: 'addMark'; moment: number; mark: MomentMark }
+  | { kind: 'spawn'; unitType: number; player: number; count: number; x: number; y: number }
   | { kind: 'setVaryLuck'; on: boolean }
   | { kind: 'setVision'; vision: ScenarioVision }
 

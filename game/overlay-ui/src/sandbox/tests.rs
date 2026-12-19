@@ -1188,3 +1188,20 @@ fn esc_lets_go_of_the_moment_picked_before_the_tool() {
     assert!(ui.escape(), "Esc puts the tool away");
     assert_eq!(ui.tool, Tool::Select);
 }
+
+#[test]
+fn saving_while_the_run_is_looked_over_leaves_it_first() {
+    let ctx = context();
+    let size = vec2(1920.0, 1080.0);
+    let (mut ui, view) = previewing(300);
+    frame(&ctx, &mut ui, &view, size);
+    ui.issue(SandboxCommand::SaveScenario { as_new: false });
+    let out = frame(&ctx, &mut ui, &view, size);
+    assert_eq!(
+        out.commands,
+        [
+            SandboxCommand::Session(SessionCommand::Leave),
+            SandboxCommand::SaveScenario { as_new: false },
+        ]
+    );
+}

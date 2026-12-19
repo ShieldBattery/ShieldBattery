@@ -761,7 +761,12 @@ fn goal_row(
 ) {
     let stepper_width = 118.0;
     let remove_width = CHIP_ROW;
-    let text_width = ui.available_width() - stepper_width - remove_width - 12.0;
+    // A goal with no amount to set has its rule take the stepper's room as well.
+    let stepped = steps_amount(goal.kind);
+    let text_width = match stepped {
+        true => ui.available_width() - stepper_width - remove_width - 12.0,
+        false => ui.available_width() - remove_width - 6.0,
+    };
     let swatch_width = match goal.owner {
         Some(_) => 16.0,
         None => 0.0,
@@ -800,8 +805,7 @@ fn goal_row(
             });
             hint(ui, &response, &rule, note.as_deref(), &[]);
         }
-        // Some goals have no amount to set: a stepper's room is left empty for them.
-        if steps_amount(goal.kind) {
+        if stepped {
             let label = amount_label(goal.kind, goal.amount);
             let delta = ui
                 .push_id(("sb_scenario_goal_amount", index), |ui| {
@@ -817,8 +821,6 @@ fn goal_row(
                     });
                 }
             }
-        } else {
-            ui.allocate_space(vec2(stepper_width, CHIP_ROW));
         }
         let remove = ui
             .push_id(("sb_scenario_goal_remove", index), |ui| {

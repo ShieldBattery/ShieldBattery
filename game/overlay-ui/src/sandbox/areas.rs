@@ -180,14 +180,18 @@ pub(super) fn inspector(
             if field.changed() || field.has_focus() {
                 state.renaming = Some((index, typed.clone()));
             }
-            if field.lost_focus() {
-                state.renaming = None;
-                if typed.trim() != area.name && !typed.trim().is_empty() {
-                    edit(ScenarioEdit::RenameArea {
-                        area: index,
-                        name: typed,
-                    });
-                }
+            // Committed from the buffer, once: a pass run again in the same frame sees the focus
+            // lost too, with the buffer already taken.
+            if field.lost_focus()
+                && let Some((at, typed)) = state.renaming.take()
+                && at == index
+                && typed.trim() != area.name
+                && !typed.trim().is_empty()
+            {
+                edit(ScenarioEdit::RenameArea {
+                    area: index,
+                    name: typed,
+                });
             }
             let remove = ui
                 .push_id(("sb_sandbox_area_remove", index), |ui| {

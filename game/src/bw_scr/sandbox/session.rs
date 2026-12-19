@@ -1004,10 +1004,10 @@ unsafe fn seek(bw: &BwScr, kind: RunKind, to: u32) {
 }
 
 /// Notes where a seek got to. Watching sought to a moment's frame stops at the moment, as
-/// reaching it does.
+/// reaching it does, except in the builder looking over the run, which never stops at one.
 unsafe fn note_sought(bw: &BwScr, kind: RunKind, frame: u32) {
     unsafe {
-        let held = match mode::mode() == Mode::Watch {
+        let held = match mode::mode() == Mode::Watch && !is_preview() {
             true => SESSION.lock().as_mut().and_then(|session| {
                 session.held_at = moment_on(session, frame);
                 session.held_at

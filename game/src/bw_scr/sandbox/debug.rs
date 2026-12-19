@@ -114,6 +114,7 @@ pub(super) unsafe fn note_session(bw: &BwScr) {
         reference_matches: panel.reference_matches,
         attempts: panel.attempts,
         can_rewind: panel.can_rewind,
+        preview: panel.preview,
         goals: panel.goals.iter().map(goal).collect(),
         reference_goals: panel
             .reference_goals
@@ -313,6 +314,13 @@ pub fn act(action: DebugSandboxAction) {
         DebugSandboxAction::RemoveMoment { moment } => {
             authoring(AuthoringChange::RemoveMoment(moment))
         }
+        DebugSandboxAction::SetMomentCaption { moment, caption } => {
+            authoring(AuthoringChange::SetMomentCaption { moment, caption })
+        }
+        DebugSandboxAction::AddMark { moment, mark } => {
+            authoring(AuthoringChange::AddMark { moment, mark })
+        }
+        DebugSandboxAction::Preview => session(SessionAsk::Preview),
         DebugSandboxAction::SetVaryLuck { on } => authoring(AuthoringChange::SetVaryLuck(on)),
         DebugSandboxAction::SetVision { vision } => authoring(AuthoringChange::SetVision(vision)),
     });

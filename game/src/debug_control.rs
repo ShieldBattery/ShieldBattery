@@ -208,6 +208,19 @@ pub enum DebugSandboxAction {
     RemoveMoment {
         moment: usize,
     },
+    /// Sets the caption of the moment at index `moment`, as its caption field does.
+    SetMomentCaption {
+        moment: usize,
+        caption: String,
+    },
+    /// Adds a mark to the moment at index `moment`, in map pixels.
+    AddMark {
+        moment: usize,
+        mark: crate::sandbox_scenario::MomentMark,
+    },
+    /// Looks over the reference run from the builder, as the Reference tool does: a session
+    /// opened on the edited position, held paused at the run's start, its moments editable.
+    Preview,
     SetVaryLuck {
         on: bool,
     },
@@ -576,6 +589,8 @@ pub struct SandboxSessionNote {
     pub reference_matches: bool,
     pub attempts: u32,
     pub can_rewind: bool,
+    /// Whether it is the builder looking over the reference run.
+    pub preview: bool,
     /// The goals in the run shown, pass goals first.
     pub goals: Vec<SandboxGoalNote>,
     /// The goals in the reference run at the same frame, while an attempt is shown.
