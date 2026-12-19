@@ -98,6 +98,7 @@ struct Memo {
     speed: usize,
     can_change_speed: bool,
     attempts: u32,
+    undecided: bool,
 }
 
 /// What the controls of a played scenario keep of their own across frames.
@@ -123,6 +124,17 @@ fn result_up(session: &SessionView, seen: Option<u32>) -> bool {
             .attempt_ended
             .as_ref()
             .is_some_and(|x| x.outcome != AttemptOutcome::Stopped && session.run_frame >= x.frame)
+}
+
+/// Whether the run shown is still undecided at the frame shown, so an attempt can be tried on from
+/// it: one taken on past where the run passed or failed would end as it starts.
+fn undecided_here(session: &SessionView) -> bool {
+    let ended = match session.shown {
+        Some(RunShown::Attempt) => session.attempt_ended.as_ref(),
+        Some(RunShown::Reference) => session.reference_ended.as_ref(),
+        None => None,
+    };
+    ended.is_none_or(|x| x.outcome == AttemptOutcome::Stopped || session.run_frame < x.frame)
 }
 
 /// What reviewing the attempt from its result asks for: its run played from the start.
@@ -155,6 +167,7 @@ impl PlayUi {
             speed: view.speed,
             can_change_speed: view.can_change_speed,
             attempts: session.attempts,
+            undecided: undecided_here(session),
         });
         if view
             .session
@@ -190,7 +203,10 @@ impl PlayUi {
                     && memo.mode == ScenarioMode::Review
                     && !memo.result_up =>
             {
-                session(SessionCommand::TryFromHere)
+                match memo.undecided {
+                    true => session(SessionCommand::TryFromHere),
+                    false => Vec::new(),
+                }
             }
             Key::F5 if plain => session(SessionCommand::Try),
             Key::F6 if plain && memo.has_reference && memo.mode != ScenarioMode::Try => {
@@ -833,17 +849,24 @@ fn review_controls(
     }
     transport(ui, view, session, compact, asked);
     divider(ui);
-    if bar_chip(
+    let label = tr!("sandbox.tryFromHere", "Try from here");
+    let open = undecided_here(session);
+    let response = chip(
         ui,
-        Icon::TryFromHere,
-        &tr!("sandbox.tryFromHere", "Try from here"),
-        &tr!(
+        ChipSpec::new(Icon::TryFromHere, &label, compact).enabled(open),
+    );
+    let note = match open {
+        true => tr!(
             "sandbox.tryFromHereNote",
             "Starts a new attempt from the moment shown, the run up to here kept."
         ),
-        &["Shift", TRY_KEY],
-        compact,
-    ) {
+        false => tr!(
+            "sandbox.tryFromHereDecided",
+            "The run had already passed or failed here. Go back to before it did."
+        ),
+    };
+    hint(ui, &response, &label, Some(&note), &["Shift", TRY_KEY]);
+    if open && response.clicked() {
         asked.push(SandboxCommand::Session(SessionCommand::TryFromHere));
     }
     if bar_chip(
@@ -1128,10 +1151,12 @@ fn strip_keys(session: &SessionView, view: &SandboxView) -> Vec<KeyEntry> {
             if reference {
                 keys.push((vec![FLIP_KEY], tr!("sandbox.flipKey", "You / Reference")));
             }
-            keys.push((
-                vec!["Shift", TRY_KEY],
-                tr!("sandbox.tryFromHere", "Try from here"),
-            ));
+            if undecided_here(session) {
+                keys.push((
+                    vec!["Shift", TRY_KEY],
+                    tr!("sandbox.tryFromHere", "Try from here"),
+                ));
+            }
             keys.push((vec![TRY_KEY], tr!("sandbox.attemptRetry", "Try again")));
             if reference {
                 keys.push((vec![WATCH_KEY], tr!("sandbox.resultWatch", "Watch")));

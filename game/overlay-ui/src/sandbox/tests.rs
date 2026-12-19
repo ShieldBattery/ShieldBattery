@@ -766,16 +766,18 @@ fn space_puts_the_result_away_to_review_the_attempt_from_its_start() {
         "drawn on the frame before"
     );
     frame(&ctx, &mut ui, &view, size);
+    // On the frame the attempt failed, it can't be tried on from.
     assert!(ui.scenario_key(Key::Tab, none));
     assert!(ui.scenario_key(Key::F5, Modifiers::SHIFT));
     let out = frame(&ctx, &mut ui, &view, size);
-    assert_eq!(
-        out.commands,
-        [
-            session(SessionCommand::Flip),
-            session(SessionCommand::TryFromHere)
-        ]
-    );
+    assert_eq!(out.commands, [session(SessionCommand::Flip)]);
+    // Played back to before it failed, it can.
+    let mut earlier = view.clone();
+    earlier.session.as_mut().unwrap().run_frame = 200;
+    frame(&ctx, &mut ui, &earlier, size);
+    assert!(ui.scenario_key(Key::F5, Modifiers::SHIFT));
+    let out = frame(&ctx, &mut ui, &earlier, size);
+    assert_eq!(out.commands, [session(SessionCommand::TryFromHere)]);
 }
 
 #[test]

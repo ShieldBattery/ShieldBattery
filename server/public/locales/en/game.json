@@ -638,6 +638,7 @@
     "toolUnits": "Units",
     "toolUnitsNote": "Place units for any player.",
     "tryFromHere": "Try from here",
+    "tryFromHereDecided": "The run had already passed or failed here. Go back to before it did.",
     "tryFromHereNote": "Starts a new attempt from the moment shown, the run up to here kept.",
     "unitsPickedSubtitle": "×{{count}} for {{owner}}",
     "unitsSubtitle": "Pick a unit, then click the map to place it",
