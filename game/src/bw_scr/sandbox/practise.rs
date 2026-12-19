@@ -207,6 +207,12 @@ pub(super) struct Driver {
     primed: bool,
     /// The tag of the unit standing in for each of the replay's, by the replay's tag.
     stand_ins: HashMap<u32, u32>,
+    /// How many commands were played back, and how many dropped for naming no unit that stands
+    /// in for one of the replay's.
+    played: u32,
+    dropped: u32,
+    /// How many units of the replay were given a stand-in by where they stood.
+    found_by_place: u32,
 }
 
 impl Driver {
@@ -217,6 +223,9 @@ impl Driver {
             cursor: 0,
             primed: false,
             stand_ins: HashMap::new(),
+            played: 0,
+            dropped: 0,
+            found_by_place: 0,
         }
     }
 
@@ -229,6 +238,9 @@ impl Driver {
             cursor,
             primed: true,
             stand_ins: HashMap::new(),
+            played: 0,
+            dropped: 0,
+            found_by_place: 0,
         }
     }
 
@@ -289,12 +301,24 @@ impl Driver {
                 let Ok(bytes) = BASE64_STANDARD.decode(&command.bytes) else {
                     continue;
                 };
-                if let Some(bytes) = self.swap(bw, &bytes, &command.units, &player_id) {
-                    due.push((player, bytes));
+                match self.swap(bw, &bytes, &command.units, &player_id) {
+                    Some(bytes) => {
+                        self.played += 1;
+                        due.push((player, bytes));
+                    }
+                    None => self.dropped += 1,
                 }
             }
             due
         }
+    }
+
+    /// What the playback did, for the log.
+    pub(super) fn summary(&self) -> String {
+        format!(
+            "{} commands played back, {} dropped, {} units found by place",
+            self.played, self.dropped, self.found_by_place,
+        )
     }
 
     /// `command` with the tags it names swapped for those of the units standing in for them, `units`
@@ -347,6 +371,7 @@ impl Driver {
                     .min_by_key(|x| x.0)?
                     .1;
                 self.stand_ins.insert(tag, found);
+                self.found_by_place += 1;
                 Some(found)
             })
         }

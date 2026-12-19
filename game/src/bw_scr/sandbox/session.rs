@@ -1177,7 +1177,9 @@ unsafe fn end_attempt(bw: &BwScr, outcome: AttemptOutcome, frame: u32) {
         };
         run.frames = Some(frame);
         run.playback = true;
-        run.driver = None;
+        if let Some(driver) = run.driver.take() {
+            info!("Sandbox session: attempt ended: {}", driver.summary());
+        }
         run.cursor = run.commands.len();
         let attempt = ScenarioAttempt {
             seed: run.seed,
@@ -1447,7 +1449,9 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
                         });
                     }
                     // Followed through, it keeps the commands of the replay it was made from.
-                    run.driver = None;
+                    if let Some(driver) = run.driver.take() {
+                        info!("Sandbox session: reference run ended: {}", driver.summary());
+                    }
                     info!(
                         "Sandbox session: the reference run reached its end, frame {frame}, in \
                          {current:?}: {:?}; state {state}",
