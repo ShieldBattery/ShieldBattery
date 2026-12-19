@@ -3,7 +3,7 @@
   "id": "6d1c0a52-8e4b-4c1e-9d3f-7a2b5e9c4f10",
   "name": "Muta micro vs marines",
   "createdAt": "2026-12-18T04:15:00.000Z",
-  "updatedAt": "2026-12-18T05:30:00.000Z",
+  "updatedAt": "2026-12-19T14:10:00.000Z",
   "map": {
     "hash": "5f014979bdf09883768ac7c6b8bbea6e393fbf500b712eabc66b2f8889fb77d2",
     "name": "The Gardens",
@@ -935,5 +935,91 @@
         "label": "Mutalisks"
       }
     ]
-  }
+  },
+  "reference": {
+    "seed": 1691538551,
+    "frames": 571,
+    "commands": [
+      {
+        "frame": 18,
+        "player": 0,
+        "bytes": "YwnQLAAA0SwAANIsAADTLAAA1CwAANUsAADWLAAA1ywAANgsAAA="
+      },
+      {
+        "frame": 18,
+        "player": 0,
+        "bytes": "YXANEA4AAAAA5AAOAA=="
+      },
+      {
+        "frame": 207,
+        "player": 0,
+        "bytes": "YwfQLAAA0SwAANMsAADULAAA1SwAANYsAADXLAAA"
+      },
+      {
+        "frame": 207,
+        "player": 0,
+        "bytes": "YY4NjA4AAAAA5AAOAA=="
+      }
+    ],
+    "startHash": "964bf0d7e9a63323"
+  },
+  "moments": [
+    {
+      "frame": 18,
+      "window": 36,
+      "caption": "Attack-move past the north edge of the Marines",
+      "marks": [
+        {
+          "kind": "move",
+          "from": {
+            "x": 3790,
+            "y": 3680
+          },
+          "to": {
+            "x": 3440,
+            "y": 3600
+          }
+        },
+        {
+          "kind": "key",
+          "text": "A"
+        }
+      ]
+    },
+    {
+      "frame": 96,
+      "window": 48,
+      "caption": "Only the top row of Marines can reach you here",
+      "marks": [
+        {
+          "kind": "ring",
+          "units": [0, 2, 4, 6]
+        }
+      ]
+    },
+    {
+      "frame": 207,
+      "window": 36,
+      "caption": "Now attack into what is left of the clump",
+      "marks": [
+        {
+          "kind": "move",
+          "from": {
+            "x": 3440,
+            "y": 3600
+          },
+          "to": {
+            "x": 3470,
+            "y": 3724
+          }
+        }
+      ]
+    },
+    {
+      "frame": 420,
+      "window": 72,
+      "caption": "Every Marine down, with two Mutalisks lost at most",
+      "marks": []
+    }
+  ]
 }

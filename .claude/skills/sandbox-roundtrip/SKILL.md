@@ -1,12 +1,12 @@
 ---
 name: sandbox-roundtrip
-description: Check that a saved sandbox position still comes back exactly - open committed fixture scenarios (every unit state, all three races) in a dev app instance's game, check every state settles, save, reopen and re-save and compare the scenarios, test from the edited position and back with equal state hashes, and play and retry a drill rep from the same hash, on the 64-bit or 32-bit game. Run it before and after changing the sandbox (game/src/bw_scr/sandbox), the scenario format (common/sandbox/scenario.ts, game/src/sandbox_scenario.rs) or the app's scenario handling.
+description: Check that a saved sandbox position still comes back exactly and that a scenario plays back the same every time - open committed fixture scenarios (every unit state, all three races) in a dev app instance's game, check every state settles, save, reopen and re-save and compare the scenarios, play from the edited position and back with equal state hashes, watch a scenario's reference run to the same state hash twice and in another launch, try, rewind, seek and review attempts to the hashes they had, record a reference run in the builder and play it back from the saved file, and open a format 1 scenario, on the 64-bit or 32-bit game. Run it before and after changing the sandbox (game/src/bw_scr/sandbox), the scenario format (common/sandbox/scenario.ts, game/src/sandbox_scenario.rs) or the app's scenario handling.
 ---
 
 # Sandbox round trip
 
 ```bash
-node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,drill,zgoals,tgoals,nodrill]
+node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,play,record,v1,zgoals,tgoals,nogoals]
 ```
 
 Unattended, a few minutes. It needs the dev stack up (**dev-env** skill), a debug game DLL built
@@ -21,13 +21,17 @@ the end, like its games; `--keep` leaves the files, the last game and the instan
 Exit code 0 only if every check passed.
 
 The game is driven only through debug-build controls: `window.__sbDebugGame.queryGameState` (whose
-`sandbox` field reports the mode, the frame, the settle's report and the state each position was
-kept and put back with, each drill rep's start and end state with its goals, and each save's
-outcome) and the `activeGameDebugSandbox` IPC (save, Test, Edit, start and retry a drill rep, remove
-a goal of the drill being made, queued exactly as the overlay's controls queue them; and `command`,
-which sends a selection of the person's units of a type and a game command through the game's
-command sender, as their input does). Scenarios are started with the client's own `startSandboxGame`
-action. No clicks on the overlay, so redesigning it doesn't break this.
+`sandbox` field reports the mode, the frame, the settle's report, the state each position was kept
+and put back with, each run's notes (`runs`: a reference run's or attempt's start, end, seek,
+rewind, try-from-here, and a recording's start and end, each with the frame of the run and its
+state hash), every attempt kept with its outcome, events and commands, the session's goals,
+moments and frame, the reference run's state hash at each of its frames, and each save's outcome)
+and the `activeGameDebugSandbox` IPC (save, play, edit, record, watch, try, continue, rewind, stop,
+seek, flip, try from here, pause, speed and the scenario changes, queued exactly as the overlay's
+controls queue them; and `command`, which sends a selection of the person's units of a type and a
+game command through the game's command sender, as their input does). Scenarios are started with
+the client's own `startSandboxGame` action, to edit or to play. No clicks on the overlay, so
+redesigning it doesn't break this.
 
 ## The checks
 
@@ -38,16 +42,27 @@ Each case prints one `PASS`/`FAIL` line per check, with a diff on failure.
 | `1 opens` | The fixture's game starts, its units are rebuilt and settled, and it is in Edit. |
 | `2 settle` | The DLL's settle report has every state reached and none given up. |
 | `3a saved = fixture` | Saving straight away gives back the fixture (see comparing, below). |
-| `4 edit/test/edit hash` | Test runs 300 frames from the edited position; going back to Edit puts back the position kept at the same frame with the same state hash. |
+| `4 edit/play/edit hash` | Play runs 300 frames from the edited position; going back to Edit puts back the position kept at the same frame with the same state hash. |
 | `3b reopened settles` | The saved file opens and settles again. |
 | `3c re-saved = saved` | Saving the reopened game gives back the first save. |
-| `5a opens in Play` | The drill sample (`common/sandbox/scenario-drill-sample.json`, a copy) opens in Play. |
-| `5b rep starts` | Starting the drill starts rep 1. |
-| `5c retry hash` | Retrying starts rep 2 at the frame and state hash rep 1 started from. |
-| `7a opens in Play` | `zgoals`/`tgoals`: the Zerg or Terran fixture, with a drill of no Kill goal (lose none, of any type and of the types that change during the rep) and a 14 second time limit, opens in Play. |
-| `7b passes at time limit` | Rep 1 passes at its time limit with nothing lost, while a worker gathers gas, eggs, a Cocoon and a Lurker Egg hatch (`zgoals`) and a Siege Tank unsieges (`tgoals`). |
-| `7c card order left out` | `zgoals`: a Stop given on the start card doesn't reach rep 1, which ends after as many frames and with the same state hash as its retry. |
-| `8a saved without drill` | `nodrill`: the drill sample opened in Edit with every goal removed saves over its file with no drill. |
+| `9a opens` | `play`: the muta sample (`common/sandbox/scenario-muta-sample.json`, a copy) opens to be played, its reference run followed to its end as it opens, from the start hash it was recorded from. |
+| `9b watch = followed` | Watching the reference run at 8x ends on the state hash it was followed to, and notes a state hash for each of its frames. |
+| `9c watch again` | Watching it again ends on the same hash. |
+| `9d try and stop` | An attempt with four commands, stopped at frame 150 or so, is kept with its commands, its end frame and `stopped`. |
+| `9e review seeks to the end` | Reviewing it, a seek to frame 0 and then to its end frame lands on the hash it ended on. |
+| `9f review plays to the end` | Played back from frame 0 at 8x, the review reaches the hash it ended on. |
+| `9g flip = reference at N` | Turned to the reference run at a frame between keyframes (101), the reference run's hash is the one watching it had at that frame. |
+| `9h rewind = keyframe` | A rewind of an attempt run 200 frames lands on a keyframe at least 120 frames back, with the keyframe's hash. |
+| `9i second launch` | Opened again, the reference run starts and ends on the same hashes, and an attempt starts on the same hash. |
+| `10a records` | `record`: the muta sample with no reference run opens in Edit, and Record keeps three commands over about 220 frames. |
+| `10b saves it` | The saved file holds the run: its frames, its commands and the start hash. |
+| `10c watched from the builder` | Watching it from the builder ends on the hash the recording ended on. |
+| `10d played back in another launch` | The saved file opened to be played starts on the recording's start hash and follows the run to its end hash. |
+| `11 v1 converts and opens` | `v1`: `common/sandbox/scenario-v1-sample.json`, of format 1, opens to be played with its goals. |
+| `7a opens to play` | `zgoals`/`tgoals`: the Zerg or Terran fixture, with a pass goal to last 333 frames and fail goals to lose none (of any type, and of the types that change during the attempt), opens to be played. |
+| `7b passes once it lasted` | Attempt 1 passes at frame 333 with nothing lost, while a worker gathers gas, eggs, a Cocoon and a Lurker Egg hatch (`zgoals`) and a Siege Tank unsieges (`tgoals`). |
+| `7c start order left out` | `zgoals`: a Stop given on the start doesn't reach attempt 1, which ends on the same frame and hash as the next. |
+| `8a saved without goals` | `nogoals`: the muta sample opened in Edit with every goal removed saves over its file with no goals. |
 | `8b reopens` | That file opens again. |
 | `6 log hygiene` | The game log written during the run has no `Long frame`, `OnIllegalNetRandCall`, `panicked` or `Could not find` line, and there is no new BlizzardError dump or `latest_crash.dmp`. |
 
@@ -55,8 +70,8 @@ Comparing two scenarios: units are matched by owner and type, nearest first, so 
 a unit may stand up to 4 map pixels (x and y distances summed) from where it was; every other field
 (hit points, shields, energy, the order, every state) must be equal, the indexes a unit names others
 by (`loadedIn`, `attachedTo`, `builder`, `rally.unit`, an attack order's target) compared through
-the matching. Players, resources, cheats, camera, map, game type and drill must be equal, and the
-creep equal tile for tile.
+the matching. Players, resources, cheats, camera, map, game type, seed, luck, vision, areas, goals,
+reference run and moments must be equal, and the creep equal tile for tile.
 
 ## Reading a failure
 
@@ -67,11 +82,16 @@ creep equal tile for tile.
   (or the capture reads them back differently); `3c` failing too means it isn't even stable from
   the game's own save. Look at the game log's `Sandbox scenario:` lines for the rebuild and settle.
 - `2 settle` lists each state given up on as the scenario unit's index, the goal and why.
-- `4` failing means the edited position kept on entering Test is not what comes back on leaving it:
+- `4` failing means the edited position kept on entering Play is not what comes back on leaving it:
   some state the snapshot misses. The rollback skill's snapshot-range notes apply.
-- `5c` failing means a retry doesn't start where rep 1 did.
-- `7b` lists each goal's value, target and state at the rep's end; the game log's `Sandbox drill:`
-  lines say which tracked unit changed type or went, and why it counted as lost or not.
+- `9*`/`10*` failing with different hashes means a run doesn't play back as it was run: a command
+  kept on another frame than it ran, the synced RNG seeded elsewhere, or state the snapshots miss.
+  The game log's `Sandbox session:` lines give each run's start, end, seek and rewind with their
+  hashes. `9a`/`10d` failing on the start hash means the start differs between launches, or between
+  the builder and a launch to play.
+- `7b` lists the attempt's outcome and events (each kill and loss the goals counted, with its
+  frame); the judge doesn't log, so a loss counted wrongly is found from the events and the unit
+  that changed type or went at that frame.
 - A `run`/`setup` failure is the harness itself (no instance, no debug DLL, no map): the message
   says which. The map is found by the scenario's hash among the listed maps; upload The Gardens if
   the dev database lacks it.

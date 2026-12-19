@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Checks that a saved sandbox position comes back exactly: opens the committed fixture scenarios
-// in a dev app instance's game, saves them, reopens what was saved and saves it again, tests each
-// from its edited position and goes back, and plays and retries a drill rep, comparing scenarios
-// and the simulation's state hashes. See SKILL.md beside this file for what each check means and
+// in a dev app instance's game, saves them, reopens what was saved and saves it again, plays each
+// from its edited position and goes back, and plays scenarios: watches the reference run, tries,
+// rewinds and reviews attempts, records a reference run and plays it back in another launch,
+// comparing scenarios and the simulation's state hashes. See SKILL.md beside this file for what each check means and
 // how to read a failure.
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -19,17 +20,18 @@ const HELP = `usage: node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--inst
   --x86         run against the 32-bit game: sets launch32Bit for the instance's session, restarting
                 the instance if it runs with the other setting, and puts it back afterwards
   --keep        leave the scenario files, the last game and the instance running, for debugging
-  --only        run only these cases: ${'terran, zerg, protoss, drill, zgoals, tgoals, nodrill'}
+  --only        run only these cases: ${'terran, zerg, protoss, play, record, v1, zgoals, tgoals, nogoals'}
 
 Needs the dev stack running and a debug game DLL. Exit code 0 only if every check passed.`
 
 const RENDERER = 'http://localhost:5566'
 const SB_APP = path.join(ROOT, '.claude', 'skills', 'verify-app', 'sb-app.mjs')
 const FIXTURE_DIR = path.join(ROOT, 'common', 'sandbox', 'round-trip-fixtures')
-const DRILL_SAMPLE = path.join(ROOT, 'common', 'sandbox', 'scenario-drill-sample.json')
+const MUTA_SAMPLE = path.join(ROOT, 'common', 'sandbox', 'scenario-muta-sample.json')
+const V1_SAMPLE = path.join(ROOT, 'common', 'sandbox', 'scenario-v1-sample.json')
 const FIXTURES = ['terran', 'zerg', 'protoss']
 /** The cases beyond the fixtures' own round trips. */
-const CASES = ['drill', 'zgoals', 'tgoals', 'nodrill']
+const CASES = ['play', 'record', 'v1', 'zgoals', 'tgoals', 'nogoals']
 const APPDATA_DIR = path.join(process.env.APPDATA ?? '', 'ShieldBattery-Local')
 const SCENARIO_DIR = path.join(APPDATA_DIR, 'scenarios')
 const LOGS_DIR = path.join(APPDATA_DIR, 'logs')
@@ -246,12 +248,12 @@ class Game {
   }
 
   /** Starts a sandbox game from the saved scenario `id`, resolving once it is playing. */
-  async start(id, playDrill = false) {
+  async start(id, play = false) {
     // Starting through the client's own action is what the sandbox page's buttons do, without
     // clicking them; the map is found among the listed maps by the scenario's hash. The page is
     // served by the dev stack's renderer, whose modules are imported from it.
     await this.page.evaluate(
-      async ({ id, playDrill, renderer }) => {
+      async ({ id, play, renderer }) => {
         const [{ startSandboxGame }, { fetchJson }, { apiUrl }] = await Promise.all([
           import(`${renderer}/client/sandbox/action-creators.ts`),
           import(`${renderer}/client/network/fetch.ts`),
@@ -276,13 +278,13 @@ class Game {
           window.__sbReduxStore.dispatch(
             startSandboxGame(
               map,
-              { rules: 'scenario', scenario, cheats: scenario.cheats, playDrill },
+              { rules: 'scenario', scenario, cheats: scenario.cheats, play },
               { onSuccess: resolve, onError: reject },
             ),
           ),
         )
       },
-      { id, playDrill, renderer: RENDERER },
+      { id, play, renderer: RENDERER },
     )
     this.gameId = await this.page.evaluate(() => window.__sbReduxStore.getState().gameClient.gameId)
   }
@@ -318,8 +320,11 @@ class Game {
     await this.act('command', { unitType, command })
   }
 
-  /** Polls the sandbox state until `test` returns something truthy, which is returned. */
-  async waitFor(what, test, timeoutMs = 60000) {
+  /**
+   * Polls the sandbox state until `test` returns something truthy, which is returned. With
+   * `goOn`, watching that stops at a moment of the coaching is told to go on.
+   */
+  async waitFor(what, test, timeoutMs = 60000, { goOn = false } = {}) {
     const deadline = Date.now() + timeoutMs
     let last = null
     while (Date.now() < deadline) {
@@ -327,6 +332,9 @@ class Game {
         last = await this.sandbox()
         const value = last && test(last)
         if (value) return value
+        if (goOn && last?.mode === 'watch' && last.session?.heldAt != null) {
+          await this.act('continue')
+        }
       } catch (err) {
         last = { error: err.message }
       }
@@ -348,10 +356,12 @@ class Game {
 function summarize(state) {
   if (!state) return 'last state: no sandbox game'
   if (state.error) return `last query failed: ${state.error}`
-  const { mode, frame, settled, settle, saves } = state
+  const { mode, frame, settled, settle, saves, runs, session } = state
   return `last state: mode ${mode}, frame ${frame}, settled ${settled}, settle ${JSON.stringify(
     settle,
-  )}, last save ${JSON.stringify(saves.at(-1) ?? null)}`
+  )}, last save ${JSON.stringify(saves.at(-1) ?? null)}, last runs ${JSON.stringify(
+    runs?.slice(-3) ?? null,
+  )}, session ${JSON.stringify(session ? { ...session, moments: undefined } : null)}`
 }
 
 /** The state hash out of the sync probe's text, for a passing line. */
@@ -360,8 +370,12 @@ const hashOf = state => state.match(/ hash ([0-9a-f]{16})/)?.[1] ?? state
 const maxSeq = state =>
   Math.max(
     0,
-    ...[...state.positions, ...state.reps, ...(state.repEnds ?? []), ...state.saves].map(x => x.seq),
+    ...[...state.positions, ...state.runs, ...state.attempts, ...state.saves].map(x => x.seq),
   )
+
+/** The first note of `run`'s `event` newer than `after`, in `state`. */
+const runNote = (state, after, run, event) =>
+  state.runs.find(x => x.seq > after && x.run === run && x.event === event)
 
 // ---- Scenario comparison ----
 
@@ -407,8 +421,10 @@ function compareScenarios(a, b) {
       diffs.push(`${key}: lost ${lost.join(' ') || 'none'}; gained ${rest.join(' ') || 'none'}`)
     }
   }
-  if (stable(a.drill) !== stable(b.drill)) {
-    diffs.push(`drill: ${stable(a.drill)} -> ${stable(b.drill)}`)
+  for (const key of ['seed', 'varyLuck', 'vision', 'areas', 'goals', 'reference', 'moments']) {
+    if (stable(a[key]) !== stable(b[key])) {
+      diffs.push(`${key}: ${stable(a[key])} -> ${stable(b[key])}`)
+    }
   }
   const creepA = creepTiles(a)
   const creepB = creepTiles(b)
@@ -581,15 +597,15 @@ async function scenarioCase(game, name, runId) {
     if (diffs.length) throw fail(`${diffs.length} differences (fixture -> saved):`, diffs.join('\n'))
     return { detail: `${first.units.length} units` }
   })
-  await check(name, '4 edit/test/edit hash', async () => {
+  await check(name, '4 edit/play/edit hash', async () => {
     const before = maxSeq(await game.sandbox())
-    await game.act('test')
+    await game.act('play')
     const kept = await game.waitFor(
-      'Test to keep the edited position',
-      s => s.mode === 'test' && s.positions.find(x => x.seq > before && x.kind === 'kept'),
+      'Play to keep the edited position',
+      s => s.mode === 'play' && s.positions.find(x => x.seq > before && x.kind === 'kept'),
     )
     await game.waitFor(
-      `Test to run ${TEST_FRAMES} frames`,
+      `Play to run ${TEST_FRAMES} frames`,
       s => s.frame >= kept.frame + TEST_FRAMES,
       120000,
     )
@@ -640,57 +656,265 @@ const SETTLED_FIELDS = new Set([
   'cloaked',
 ])
 
-async function drillCase(game, runId) {
-  const sample = readJsonFile(DRILL_SAMPLE)
+/** A right click on the ground at map pixel (`x`, `y`): a move, not queued. */
+const moveTo = (x, y) => [0x60, x & 0xff, x >> 8, y & 0xff, y >> 8, 0, 0, 0, 0, 0xe4, 0, 0]
+/** An attack-move order to map pixel (`x`, `y`), not queued. */
+const attackMoveTo = (x, y) => [0x61, x & 0xff, x >> 8, y & 0xff, y >> 8, 0, 0, 0, 0, 0xe4, 0, 14, 0]
+const MUTALISK = 43
+
+/** Opens scenario `id` to play it, resolving with the state once its reference run is followed. */
+async function openToPlay(game, id, { reference = true } = {}) {
+  game.end()
+  await game.start(id, true)
+  return game.waitFor(
+    'the scenario to open on its start',
+    s =>
+      s.settled &&
+      s.mode === 'opening' &&
+      s.session?.shown === null &&
+      (!reference || runNote(s, 0, 'reference', 'end')) &&
+      s,
+    120000,
+  )
+}
+
+/** Watches the reference run to its end at 8x, resolving with the note of its end. */
+async function watchToEnd(game) {
+  const before = maxSeq(await game.sandbox())
+  await game.act('watch')
+  await game.waitFor('Watch to start', s => runNote(s, before, 'reference', 'start'))
+  await game.act('setSpeed', { quarters: 32 })
+  return game.waitFor(
+    'the reference run to reach its end',
+    s => runNote(s, before, 'reference', 'end'),
+    120000,
+    { goOn: true },
+  )
+}
+
+/**
+ * The muta sample played: its reference run followed as it opens, watched twice and in a second
+ * launch to the same end; an attempt tried, its review sought to its end and played through to
+ * it, turned to the reference run at a frame between keyframes and rewound; and the same start in
+ * a second launch.
+ */
+async function playCase(game, runId) {
+  const sample = readJsonFile(MUTA_SAMPLE)
   const id = randomUUID()
-  writeScenario({ ...sample, id, name: `zz round trip drill ${runId}` })
-  let state
-  await check('drill', '5a opens in Play', async () => {
-    game.end()
-    await game.start(id, true)
-    state = await game.waitFor(
-      'the drill to open',
-      s => s.settled && s.mode === 'play' && s.frame !== null && s,
-      90000,
-    )
-    const settle = state.settle
-    if (settle && (settle.givenUp.length || settle.reached !== settle.total)) {
-      throw fail('the drill scenario did not settle', settle.givenUp.join('\n'))
-    }
-    return { detail: `play at frame ${state.frame}` }
+  writeScenario({ ...sample, id, name: `zz round trip play ${runId}`, varyLuck: false })
+  if (!sample.reference) throw fail('the muta sample has no reference run')
+  const frames = sample.reference.frames
+  let opened
+  let presimEnd
+  let referenceStart
+  await check('play', '9a opens', async () => {
+    opened = await openToPlay(game, id)
+    presimEnd = runNote(opened, 0, 'reference', 'end')
+    referenceStart = runNote(opened, 0, 'reference', 'start')
+    if (presimEnd.frame !== frames) throw fail(`the reference run ended at ${presimEnd.frame}, not ${frames}`)
+    if (!opened.session.referenceMatches) throw fail('the start differs from the reference run\'s')
+    return { detail: `start ${referenceStart.state}, reference end ${presimEnd.state} at ${frames}` }
   })
-  let first
-  await check('drill', '5b rep starts', async () => {
-    const before = maxSeq(state)
-    await game.act('startDrill')
-    first = await game.waitFor('rep 1 to start', s => s.reps.find(x => x.seq > before))
-    if (first.rep !== 1) throw fail(`the first rep started is rep ${first.rep}`)
-    return { detail: `rep 1 at frame ${first.frame}, hash ${hashOf(first.state)}` }
-  })
-  await check('drill', '5c retry hash', async () => {
-    // Let the rep run a little (or sit held on a coaching step) before retrying it.
-    await sleep(2000)
-    await game.act('retryDrill')
-    const second = await game.waitFor('rep 2 to start', s => s.reps.find(x => x.seq > first.seq))
-    if (second.rep !== 2 || second.state !== first.state || second.frame !== first.frame) {
-      throw fail(
-        'the retry did not start from the state rep 1 started from',
-        `rep ${first.rep} frame ${first.frame}: ${first.state}\nrep ${second.rep} frame ${second.frame}: ${second.state}`,
-      )
+  let watched
+  let referenceHashes
+  await check('play', '9b watch = followed', async () => {
+    watched = await watchToEnd(game)
+    referenceHashes = (await game.sandbox()).referenceHashes
+    if (watched.state !== presimEnd.state) {
+      throw fail('watching ended elsewhere', `followed ${presimEnd.state}\nwatched  ${watched.state}`)
     }
-    return { detail: `rep 2 at frame ${second.frame}, hash ${hashOf(second.state)}` }
+    if (referenceHashes.length !== frames) throw fail(`${referenceHashes.length} frame hashes, not ${frames}`)
+    return { detail: `end ${watched.state}` }
+  })
+  await check('play', '9c watch again', async () => {
+    const again = await watchToEnd(game)
+    if (again.state !== watched.state) throw fail('watching again ended elsewhere', `${watched.state}\n${again.state}`)
+    return { detail: `end ${again.state}` }
+  })
+  let attemptStart
+  let attemptEnd
+  await check('play', '9d try and stop', async () => {
+    const before = maxSeq(await game.sandbox())
+    await game.act('try')
+    attemptStart = await game.waitFor('the attempt to start', s => s.mode === 'try' && runNote(s, before, 'attempt', 'start'))
+    await game.command(MUTALISK, attackMoveTo(3480, 3720))
+    await game.waitFor('the attempt to run 90 frames', s => s.session?.runFrame >= 90)
+    await game.command(MUTALISK, moveTo(3790, 3500))
+    await game.waitFor('the attempt to run 150 frames', s => s.session?.runFrame >= 150)
+    await game.act('stop')
+    const state = await game.waitFor('Review', s => s.mode === 'review' && runNote(s, before, 'attempt', 'end') && s)
+    attemptEnd = runNote(state, before, 'attempt', 'end')
+    const kept = state.attempts.at(-1).attempt
+    if (kept.frames !== attemptEnd.frame || kept.commands.length < 4 || kept.outcome !== 'stopped') {
+      throw fail('the attempt kept differs', JSON.stringify({ ...kept, commands: kept.commands.length }))
+    }
+    return { detail: `${kept.commands.length} commands, ended at ${attemptEnd.frame}: ${attemptEnd.state}` }
+  })
+  await check('play', '9e review seeks to the end', async () => {
+    let before = maxSeq(await game.sandbox())
+    await game.act('seek', { frame: 0 })
+    await game.waitFor('the seek to frame 0', s => runNote(s, before, 'attempt', 'seek'))
+    before = maxSeq(await game.sandbox())
+    await game.act('seek', { frame: attemptEnd.frame })
+    const sought = await game.waitFor('the seek to the end', s => runNote(s, before, 'attempt', 'seek'))
+    if (sought.frame !== attemptEnd.frame || sought.state !== attemptEnd.state) {
+      throw fail('the seek ended elsewhere', `attempt ${attemptEnd.frame} ${attemptEnd.state}\nsought  ${sought.frame} ${sought.state}`)
+    }
+    return { detail: `frame ${sought.frame}: ${sought.state}` }
+  })
+  await check('play', '9f review plays to the end', async () => {
+    let before = maxSeq(await game.sandbox())
+    await game.act('seek', { frame: 0 })
+    await game.waitFor('the seek to frame 0', s => runNote(s, before, 'attempt', 'seek'))
+    before = maxSeq(await game.sandbox())
+    await game.act('setSpeed', { quarters: 32 })
+    await game.act('setPaused', { paused: false })
+    const end = await game.waitFor('the review to reach the end', s => runNote(s, before, 'attempt', 'end'), 60000)
+    if (end.state !== attemptEnd.state) throw fail('the review ended elsewhere', `${attemptEnd.state}\n${end.state}`)
+    return { detail: `frame ${end.frame}: ${end.state}` }
+  })
+  await check('play', '9g flip = reference at N', async () => {
+    const n = Math.min(101, attemptEnd.frame - 1, frames - 1)
+    let before = maxSeq(await game.sandbox())
+    await game.act('seek', { frame: n })
+    await game.waitFor(`the seek to frame ${n}`, s => runNote(s, before, 'attempt', 'seek'))
+    before = maxSeq(await game.sandbox())
+    await game.act('flip')
+    const flipped = await game.waitFor('the flip', s => runNote(s, before, 'reference', 'seek'))
+    const expected = referenceHashes[n - 1]
+    if (flipped.frame !== n || flipped.state !== expected) {
+      throw fail('the reference at the flip differs from watching it', `watched frame ${n}: ${expected}\nflipped frame ${flipped.frame}: ${flipped.state}`)
+    }
+    const state = await game.sandbox()
+    if (!state.session.goals.length) throw fail('no goals shown after the flip')
+    return { detail: `frame ${n}: ${flipped.state}` }
+  })
+  await check('play', '9h rewind = keyframe', async () => {
+    const before = maxSeq(await game.sandbox())
+    await game.act('try')
+    await game.waitFor('the attempt to start', s => s.mode === 'try' && runNote(s, before, 'attempt', 'start'))
+    await game.command(MUTALISK, moveTo(3600, 3600))
+    await game.waitFor('the attempt to run 200 frames', s => s.session?.runFrame >= 200)
+    await game.act('rewind')
+    const rewound = await game.waitFor('the rewind', s => runNote(s, before, 'attempt', 'rewind'))
+    if (rewound.state !== rewound.keyframe) {
+      throw fail('the rewind left another state than the keyframe', `keyframe ${rewound.keyframe}\nrewound  ${rewound.state}`)
+    }
+    if (rewound.frame > 200 - 120 + 24) throw fail(`rewound only to frame ${rewound.frame}`)
+    return { detail: `to frame ${rewound.frame}: ${rewound.state}` }
+  })
+  await check('play', '9i second launch', async () => {
+    const again = await openToPlay(game, id)
+    const end = runNote(again, 0, 'reference', 'end')
+    const start = runNote(again, 0, 'reference', 'start')
+    if (start.state !== referenceStart.state || end.state !== presimEnd.state) {
+      throw fail('the second launch plays the reference run otherwise', `first  start ${referenceStart.state} end ${presimEnd.state}\nsecond start ${start.state} end ${end.state}`)
+    }
+    const before = maxSeq(again)
+    await game.act('try')
+    const tried = await game.waitFor('the attempt to start', s => runNote(s, before, 'attempt', 'start'))
+    if (tried.state !== attemptStart.state) {
+      throw fail('the attempt starts otherwise in the second launch', `first  ${attemptStart.state}\nsecond ${tried.state}`)
+    }
+    return { detail: `reference ${start.state} -> ${end.state}, attempt start ${tried.state}` }
   })
   game.end()
 }
 
 /**
- * The drill sample opened in Edit, every goal of its drill removed and the scenario saved over its
- * file: the file is written without a drill, and opens again.
+ * A reference run recorded in the builder from the muta sample's position: saved with the
+ * scenario, watched from the builder to the end it was recorded to, and played back to it again
+ * from the saved file in another launch.
  */
-async function noDrillCase(game, runId) {
-  const sample = readJsonFile(DRILL_SAMPLE)
+async function recordCase(game, runId) {
+  const sample = readJsonFile(MUTA_SAMPLE)
   const id = randomUUID()
-  const file = writeScenario({ ...sample, id, name: `zz round trip no drill ${runId}` })
+  const file = writeScenario({
+    ...sample,
+    id,
+    name: `zz round trip record ${runId}`,
+    reference: undefined,
+    moments: undefined,
+  })
+  let recorded
+  let recordStart
+  await check('record', '10a records', async () => {
+    game.end()
+    await game.start(id)
+    const state = await game.waitFor('Edit', s => s.settled && s.mode === 'edit' && s.frame !== null && s, 90000)
+    const before = maxSeq(state)
+    await game.act('record')
+    recordStart = await game.waitFor('the recording to start', s => s.mode === 'play' && runNote(s, before, 'reference', 'record'))
+    const from = (await game.sandbox()).frame
+    await game.command(MUTALISK, attackMoveTo(3480, 3720))
+    await game.waitFor('80 frames', s => s.frame >= from + 80)
+    await game.command(MUTALISK, moveTo(3790, 3500))
+    await game.waitFor('140 frames', s => s.frame >= from + 140)
+    await game.command(MUTALISK, attackMoveTo(3480, 3720))
+    await game.waitFor('220 frames', s => s.frame >= from + 220)
+    await game.act('edit')
+    recorded = await game.waitFor('the recording to end', s => s.mode === 'edit' && runNote(s, before, 'reference', 'recorded'))
+    return { detail: `${recorded.frame} frames, start ${recordStart.state}, end ${recorded.state}` }
+  })
+  await check('record', '10b saves it', async () => {
+    const before = maxSeq(await game.sandbox())
+    await game.act('save')
+    const note = await game.waitFor('the save', s => s.saves.find(x => x.seq > before))
+    if (!note.id) throw fail(`the save failed: ${note.error}`)
+    const saved = readJsonFile(file)
+    const run = saved.reference
+    if (!run || run.frames !== recorded.frame || run.commands.length < 6 || run.startHash !== recordStart.state) {
+      throw fail('the reference run saved differs', JSON.stringify(run && { ...run, commands: run.commands.length }))
+    }
+    return { detail: `${run.commands.length} commands over ${run.frames} frames` }
+  })
+  await check('record', '10c watched from the builder', async () => {
+    const before = maxSeq(await game.sandbox())
+    await game.act('watch')
+    const end = await game.waitFor(
+      'the reference run watched to its end',
+      s => s.mode === 'watch' && s.runs.filter(x => x.seq > before && x.run === 'reference' && x.event === 'end').length >= 2 && s.runs.filter(x => x.seq > before && x.event === 'end').at(-1),
+      120000,
+      { goOn: true },
+    )
+    if (end.state !== recorded.state) throw fail('watching ended elsewhere than the recording', `recorded ${recorded.state}\nwatched  ${end.state}`)
+    await game.act('edit')
+    await game.waitFor('Edit', s => s.mode === 'edit')
+    return { detail: `end ${end.state}` }
+  })
+  await check('record', '10d played back in another launch', async () => {
+    const opened = await openToPlay(game, id)
+    const end = runNote(opened, 0, 'reference', 'end')
+    if (!opened.session.referenceMatches || end.state !== recorded.state) {
+      throw fail('the saved reference run plays back otherwise', `matches ${opened.session.referenceMatches}\nrecorded ${recorded.state}\nplayed   ${end.state}`)
+    }
+    return { detail: `end ${end.state}` }
+  })
+  game.end()
+}
+
+/** A scenario of format 1 opens to be played, converted. */
+async function v1Case(game, runId) {
+  const sample = readJsonFile(V1_SAMPLE)
+  const id = randomUUID()
+  writeScenario({ ...sample, id, name: `zz round trip v1 ${runId}` })
+  await check('v1', '11 v1 converts and opens', async () => {
+    const opened = await openToPlay(game, id, { reference: false })
+    const goals = opened.session.goals
+    if (!goals.length) throw fail('the converted scenario has no goals')
+    return { detail: `${goals.length} goals: ${goals.map(g => g.kind).join(', ')}` }
+  })
+  game.end()
+}
+
+/**
+ * The muta sample opened in Edit, every goal removed and the scenario saved over its file: the
+ * file is written without goals, and opens again.
+ */
+async function noGoalsCase(game, runId) {
+  const sample = readJsonFile(MUTA_SAMPLE)
+  const id = randomUUID()
+  const file = writeScenario({ ...sample, id, name: `zz round trip no goals ${runId}` })
   const openInEdit = async () => {
     game.end()
     await game.start(id)
@@ -700,10 +924,11 @@ async function noDrillCase(game, runId) {
       90000,
     )
   }
-  await check('nodrill', '8a saved without drill', async () => {
+  await check('nogoals', '8a saved without goals', async () => {
     const state = await openInEdit()
-    for (let i = 0; i < sample.drill.goals.length; i++) {
-      await game.act('removeDrillGoal', { goal: 0 })
+    const count = (sample.goals?.pass.length ?? 0) + (sample.goals?.fail.length ?? 0)
+    for (let i = 0; i < count; i++) {
+      await game.act('removeGoal', { goal: 0 })
     }
     const before = maxSeq(state)
     await game.act('save')
@@ -712,12 +937,12 @@ async function noDrillCase(game, runId) {
     )
     if (!note.id) throw fail(`the save failed: ${note.error}`)
     const saved = readJsonFile(file)
-    if (saved.drill !== undefined) {
-      throw fail('the file still has a drill', JSON.stringify(saved.drill).slice(0, 300))
+    if (saved.goals !== undefined) {
+      throw fail('the file still has goals', JSON.stringify(saved.goals).slice(0, 300))
     }
-    return { detail: `${saved.units.length} units, no drill` }
+    return { detail: `${saved.units.length} units, no goals` }
   })
-  await check('nodrill', '8b reopens', async () => {
+  await check('nogoals', '8b reopens', async () => {
     const state = await openInEdit()
     return { detail: `edit at frame ${state.frame}` }
   })
@@ -727,16 +952,16 @@ async function noDrillCase(game, runId) {
 /** Game commands the goal cases give: Stop, and a Siege Tank's Unsiege, each not queued. */
 const STOP = [0x1a, 0]
 const UNSIEGE = [0x25, 0]
-/** A drill's time limit in the goal cases, in seconds, and the frames a rep takes to reach it. */
-const GOAL_SECONDS = 14
-const GOAL_FRAMES = Math.ceil((GOAL_SECONDS * 1000) / 42)
+/** How long an attempt in the goal cases is to last, in frames: 14 seconds of game time. */
+const GOAL_FRAMES = 333
 
 /**
- * The goal cases: a fixture played as a drill with no Kill goal, whose reps pass once its time
- * limit is reached with none of the person's units lost, of any type or of the types a goal names.
- * While a rep runs, units of those types change type, hatch or morph, and a worker goes into a gas
- * building: none of that is a unit lost. `zgoals` also gives an order on the start card, which no
- * rep is to start with: rep 1 and its retry end on the same frame of the rep with equal hashes.
+ * The goal cases: a fixture played with one pass goal, to last, whose attempts pass once it is
+ * reached with none of the person's units lost, of any type or of the types a fail goal names.
+ * While an attempt runs, units of those types change type, hatch or morph, and a worker goes into
+ * a gas building: none of that is a unit lost. `zgoals` also gives an order on the scenario's
+ * start, which no attempt is to start with: attempt 1 and the next end on the same frame with
+ * equal hashes.
  */
 const GOAL_CASES = {
   zgoals: {
@@ -770,81 +995,68 @@ async function goalCase(game, name, runId) {
       ? { ...u, order: { kind: 'gather', x: spec.gather.x, y: spec.gather.y } }
       : u,
   )
-  const drill = {
-    aim: 'zz round trip goals',
-    goals: [
-      ...spec.lost.map(unitType => ({
-        kind: 'loseAtMost',
-        count: 0,
-        ...(unitType !== undefined ? { unitType } : {}),
-      })),
-      { kind: 'within', seconds: GOAL_SECONDS },
-    ],
-    steps: [],
-    speeds: [1],
+  const goals = {
+    pass: [{ kind: 'survive', untilFrame: GOAL_FRAMES }],
+    fail: spec.lost.map(unitType => ({
+      kind: 'loseMoreThan',
+      count: 0,
+      ...(unitType !== undefined ? { unitType } : {}),
+    })),
   }
   const players = fixture.players.map(p =>
     p.kind === 'you' && spec.tech ? { ...p, tech: [...new Set([...p.tech, ...spec.tech])] } : p,
   )
-  writeScenario({ ...fixture, id, name: `zz round trip ${name} ${runId}`, players, units, drill })
+  writeScenario({ ...fixture, id, name: `zz round trip ${name} ${runId}`, players, units, goals })
 
   let state
-  await check(name, '7a opens in Play', async () => {
-    game.end()
-    await game.start(id, true)
-    state = await game.waitFor(
-      'the drill to open',
-      s => s.settled && s.mode === 'play' && s.frame !== null && s,
-      90000,
-    )
-    return { detail: `play at frame ${state.frame}` }
+  await check(name, '7a opens to play', async () => {
+    state = await openToPlay(game, id, { reference: false })
+    return { detail: `opening at frame ${state.frame}` }
   })
-  const playRep = async (start, label) => {
+  const tryOnce = async (label, first) => {
     const before = maxSeq(await game.sandbox())
-    if (spec.onCard && start === 'startDrill') {
-      // Given while the start card is up, before the first rep.
+    if (spec.onCard && first) {
+      // Given on the start, before the first attempt.
       await game.command(spec.onCard.unitType, spec.onCard.command)
       await sleep(500)
     }
-    await game.act(start)
-    const began = await game.waitFor(`${label} to start`, s => s.reps.find(x => x.seq > before))
+    await game.act('try')
+    const began = await game.waitFor(`${label} to start`, s => runNote(s, before, 'attempt', 'start'))
     if (spec.inRep) await game.command(spec.inRep.unitType, spec.inRep.command)
     const ended = await game.waitFor(
       `${label} to end`,
-      s => (s.repEnds ?? []).find(x => x.seq > began.seq),
+      s => runNote(s, began.seq, 'attempt', 'end'),
       60000,
     )
-    return { began, ended }
+    const kept = (await game.sandbox()).attempts.find(x => x.seq > began.seq).attempt
+    return { began, ended, kept }
   }
-  const describeEnd = ({ began, ended }) =>
-    `rep ${ended.rep} ${ended.passed ? 'passed' : 'failed'} after ${ended.frame - began.frame} ` +
-    `frames: ${ended.goals.map(g => `${g.kind} ${g.value}/${g.target} ${g.state}`).join(', ')}`
+  const describeEnd = ({ ended, kept }) =>
+    `${kept.outcome} at frame ${ended.frame}: ${kept.events.map(e => `${e.kind}@${e.frame}`).join(', ') || 'no events'}`
   let first
-  await check(name, '7b passes at time limit', async () => {
-    first = await playRep('startDrill', 'rep 1')
-    const lost = first.ended.goals.filter(g => g.kind === 'lost' && g.value !== 0)
-    if (!first.ended.passed || lost.length || first.ended.frame - first.began.frame < GOAL_FRAMES) {
-      throw fail('the rep did not pass at its time limit with nothing lost', describeEnd(first))
+  await check(name, '7b passes once it lasted', async () => {
+    first = await tryOnce('attempt 1', true)
+    const lost = first.kept.events.filter(e => e.kind === 'loss' || e.kind === 'tripped')
+    if (first.kept.outcome !== 'passed' || lost.length || first.ended.frame < GOAL_FRAMES) {
+      throw fail('the attempt did not pass once it lasted with nothing lost', describeEnd(first))
     }
     return { detail: describeEnd(first) }
   })
   if (spec.onCard) {
-    await check(name, '7c card order left out', async () => {
-      const second = await playRep('retryDrill', 'rep 2')
-      const length = r => r.ended.frame - r.began.frame
+    await check(name, '7c start order left out', async () => {
+      const second = await tryOnce('attempt 2', false)
       if (
         second.began.state !== first.began.state ||
-        length(second) !== length(first) ||
-        hashOf(second.ended.state) !== hashOf(first.ended.state)
+        second.ended.frame !== first.ended.frame ||
+        second.ended.state !== first.ended.state
       ) {
         throw fail(
-          'the retry did not play out as rep 1 did',
-          `rep 1: start ${hashOf(first.began.state)}, end after ${length(first)} frames ` +
-            `${hashOf(first.ended.state)}\nrep 2: start ${hashOf(second.began.state)}, end ` +
-            `after ${length(second)} frames ${hashOf(second.ended.state)}`,
+          'the next attempt did not play out as attempt 1 did',
+          `attempt 1: start ${first.began.state}, end at ${first.ended.frame} ${first.ended.state}\n` +
+            `attempt 2: start ${second.began.state}, end at ${second.ended.frame} ${second.ended.state}`,
         )
       }
-      return { detail: `both end after ${length(second)} frames, hash ${hashOf(second.ended.state)}` }
+      return { detail: `both end at frame ${second.ended.frame}, hash ${second.ended.state}` }
     })
   }
   game.end()
@@ -912,8 +1124,10 @@ async function main() {
     const cases = o.only ?? [...FIXTURES, ...CASES]
     for (const name of cases) {
       try {
-        if (name === 'drill') await drillCase(game, runId)
-        else if (name === 'nodrill') await noDrillCase(game, runId)
+        if (name === 'play') await playCase(game, runId)
+        else if (name === 'record') await recordCase(game, runId)
+        else if (name === 'v1') await v1Case(game, runId)
+        else if (name === 'nogoals') await noGoalsCase(game, runId)
         else if (name in GOAL_CASES) await goalCase(game, name, runId)
         else await scenarioCase(game, name, runId)
       } catch (err) {

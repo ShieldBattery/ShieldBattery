@@ -1,4 +1,3 @@
-import { SbUserId } from '../users/sb-user-id'
 import {
   FailGoal,
   PassGoal,
@@ -7,6 +6,7 @@ import {
   ScenarioMoment,
   ScenarioVision,
 } from '../sandbox/scenario'
+import { SbUserId } from '../users/sb-user-id'
 
 /**
  * Debug-only introspection into the state of a running game process. This surface only exists in
