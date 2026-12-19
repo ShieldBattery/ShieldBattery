@@ -31,7 +31,7 @@ use crate::rollback::selection::fit_for_status_panel;
 
 use super::console::{MINIMAP_DIALOG, MINIMAP_MAP_CONTROL, SELECTION_SLOT_CONTROLS, STATUS_DIALOG};
 use super::draw_overlay::{FirstPersonView, PerspectiveFrame, RecordedPerspective};
-use super::placement_preview::FollowedPlacement;
+use super::placement_preview::{FollowedPlacement, geyser_overlay};
 use super::thiscall::Thiscall;
 use super::{BwCursorType, BwScr, Value, can_stay_in_group};
 
@@ -323,7 +323,8 @@ impl BwScr {
     ///
     /// The game shows a player their pylons' power fields while they place a Protoss building
     /// (also while the preview itself is hidden, their cursor being over the console), and while
-    /// they have one of their finished pylons selected.
+    /// they have one of their finished pylons selected. A gas building's overlays on the map's
+    /// geysers stay up for as long as it is being placed as well.
     pub(super) unsafe fn first_person_placement(
         &self,
         followed: Option<&FollowedFrame>,
@@ -348,6 +349,7 @@ impl BwScr {
                 player,
                 preview: shown_placement(&view),
                 power_fields: placing_protoss || pylon_selected,
+                geyser_overlay: view.placement.as_ref().and_then(geyser_overlay),
             })
         }
     }

@@ -185,11 +185,13 @@ impl BwScr {
                     let callbacks = with_tooltip_layer_hider(extra_funcs, extra_func_len);
                     self.unit_health_bars.set_drawing(second_draw == 0);
                     self.unit_highlights.set_drawing(second_draw == 0);
+                    self.show_followed_unit_overlays();
                     orig(
                         callbacks.as_ptr() as *mut c_void,
                         callbacks.len(),
                         second_draw,
                     );
+                    self.hide_followed_unit_overlays();
                     self.unit_health_bars.set_drawing(false);
                     self.unit_highlights.set_drawing(false);
                     let renderer = self.renderer.resolve();

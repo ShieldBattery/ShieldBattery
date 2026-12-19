@@ -198,6 +198,18 @@ impl<'e> Analysis<'e> {
         self.0.clear_building_placement_preview_layer()
     }
 
+    /// `(this = unit, unit id)`, thiscall on 32-bit: adds the placement overlay of building
+    /// `unit id` to the unit's sprite: a half-transparent image of the building and the outline
+    /// of its footprint, taken from the placement overlay pools.
+    pub fn create_unit_placement_overlay(&mut self) -> Option<VirtualAddress> {
+        self.0.create_unit_placement_overlay()
+    }
+
+    /// `()`: takes every placement overlay off the sprite it was added to.
+    pub fn clear_building_placement_overlays(&mut self) -> Option<VirtualAddress> {
+        self.0.clear_building_placement_overlays()
+    }
+
     /// u32 that is nonzero while the local player is choosing where a building goes.
     pub fn is_placing_building(&mut self) -> Option<Operand<'e>> {
         self.0.is_placing_building()

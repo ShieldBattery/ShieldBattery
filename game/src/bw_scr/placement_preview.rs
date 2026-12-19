@@ -6,17 +6,18 @@
 //! building, tile and tile states in place of the ones it works out from the mouse, which gives
 //! the same ghost and footprint the player saw. The power fields the game shows a player for their
 //! own pylons are shown for the followed player's pylons the same way: by marking the fields'
-//! sprites as shown, which the game leaves hidden in a replay.
+//! sprites as shown, which the game leaves hidden in a replay. And the overlays the game puts on
+//! every vespene geyser for a player placing a gas building are put on them for each drawn frame.
 
 use std::ptr::null;
 use std::slice;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
-use bw_dat::UnitId;
+use bw_dat::{UnitId, unit};
 use parking_lot::Mutex;
 use scr_analysis::{VirtualAddress, scarf};
 
-use super::{BwScr, Value, hooks, scr};
+use super::{BwScr, Thiscall, Value, hooks, scr};
 use crate::bw;
 use crate::first_person::track::{Footprint, MAX_FOOTPRINT_WIDTH, Placement};
 
@@ -47,6 +48,8 @@ const IMAGE_REDRAW: u16 = 0x1;
 const VISIBLE_TO_ALL: u8 = 0xff;
 /// Stands for no player in [`PlacementPreview::power_fields_of`].
 const NO_PLAYER: u8 = 0xff;
+/// The player that owns a map's resources.
+const NEUTRAL_PLAYER: usize = 11;
 
 /// What the game's preview keeps of the building being placed.
 struct PreviewState {
@@ -78,6 +81,16 @@ struct PreviewFunctions {
     clear: unsafe extern "C" fn(u32),
 }
 
+/// The game's functions for the overlays it puts on the units a building being placed goes on:
+/// a half-transparent image of the building and the outline of its footprint, as images of the
+/// unit's sprite.
+struct UnitOverlayFunctions {
+    /// `(unit, unit id)`: puts the overlay of building `unit id` on the unit.
+    create: Thiscall<unsafe extern "C" fn(*mut bw::Unit, u32) -> u8>,
+    /// Takes every overlay off the unit it was put on.
+    clear: unsafe extern "C" fn(),
+}
+
 /// What is shown of the followed replay player's building placement on a drawn frame.
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub struct FollowedPlacement {
@@ -86,11 +99,17 @@ pub struct FollowedPlacement {
     pub preview: Option<Placement>,
     /// Whether the game showed the player their pylons' power fields.
     pub power_fields: bool,
+    /// The gas building the game showed the player over every vespene geyser, if they were
+    /// placing one.
+    pub geyser_overlay: Option<UnitId>,
 }
 
 pub(super) struct PlacementPreview {
     state: Option<PreviewState>,
     functions: Option<PreviewFunctions>,
+    unit_overlays: Option<UnitOverlayFunctions>,
+    /// Whether the followed player's overlays are on the map's geysers.
+    unit_overlays_shown: AtomicBool,
     /// The game's per-frame update of its own preview, which draws it.
     update_preview: Option<VirtualAddress>,
     first_pylon: Option<Value<*mut bw::Unit>>,
@@ -139,9 +158,22 @@ impl PlacementPreview {
         if functions.is_none() || update_preview.is_none() {
             warn!("Could not find building placement drawing, replays won't show placement");
         }
+        let unit_overlays = (|| unsafe {
+            Some(UnitOverlayFunctions {
+                create: Thiscall::foreign(analysis.create_unit_placement_overlay()?.0 as usize),
+                clear: std::mem::transmute::<usize, unsafe extern "C" fn()>(
+                    analysis.clear_building_placement_overlays()?.0 as usize,
+                ),
+            })
+        })();
+        if unit_overlays.is_none() {
+            warn!("Could not find placement overlays, replays won't show them on geysers");
+        }
         PlacementPreview {
             state,
             functions,
+            unit_overlays,
+            unit_overlays_shown: AtomicBool::new(false),
             update_preview,
             first_pylon: analysis.first_pylon().map(|op| Value::new(ctx, op)),
             followed: Mutex::new(None),
@@ -220,6 +252,14 @@ fn tile_states(footprint: &Footprint) -> [u8; LAYER_TILES] {
         }
     }
     states
+}
+
+/// The gas building of `placement`, if that is what is being placed: the game shows a player
+/// placing one where it can go by putting its overlay on every vespene geyser.
+pub(super) fn geyser_overlay(placement: &Placement) -> Option<UnitId> {
+    [unit::REFINERY, unit::EXTRACTOR, unit::ASSIMILATOR]
+        .into_iter()
+        .find(|id| id.0 == placement.building.unit_id)
 }
 
 /// Whether a footprint read from a replay names a building the game can draw a preview of.
@@ -358,6 +398,50 @@ impl BwScr {
         }
     }
 
+    /// Puts the followed replay player's placement overlays on the map's vespene geysers for the
+    /// frame about to be drawn. [`Self::hide_followed_unit_overlays`] has to follow the drawing.
+    ///
+    /// The overlays are images in the geysers' sprites, which belong to the simulation, so they
+    /// are only there for the length of a draw: no simulation step, state snapshot or restore sees
+    /// them, and they are made anew from the units as they are on each frame.
+    pub(super) unsafe fn show_followed_unit_overlays(&self) {
+        unsafe {
+            let preview = &self.placement_preview;
+            let Some(functions) = &preview.unit_overlays else {
+                return;
+            };
+            if self.is_replay.resolve() == 0 {
+                return;
+            }
+            self.hide_followed_unit_overlays();
+            let building = (*preview.followed.lock()).and_then(|followed| followed.geyser_overlay);
+            let Some(building) = building else {
+                return;
+            };
+            let mut unit = *self.first_player_unit.resolve().add(NEUTRAL_PLAYER);
+            while !unit.is_null() {
+                let next = (*unit).next_player_unit;
+                if (*unit).unit_id == unit::VESPENE_GEYSER.0 && !(*unit).flingy.sprite.is_null() {
+                    functions.create.call2(unit, building.0 as u32);
+                    preview.unit_overlays_shown.store(true, Ordering::Relaxed);
+                }
+                unit = next;
+            }
+        }
+    }
+
+    /// Takes the overlays [`Self::show_followed_unit_overlays`] put on the map's geysers off them.
+    pub(super) unsafe fn hide_followed_unit_overlays(&self) {
+        unsafe {
+            let preview = &self.placement_preview;
+            if let Some(functions) = &preview.unit_overlays
+                && preview.unit_overlays_shown.swap(false, Ordering::Relaxed)
+            {
+                (functions.clear)();
+            }
+        }
+    }
+
     /// Shows the power fields of `player`'s pylons, and hides the ones last shown for another
     /// player.
     ///
@@ -438,6 +522,22 @@ mod test {
         let blocked: Vec<usize> = (0..LAYER_TILES).filter(|&i| states[i] != 0).collect();
         assert_eq!(blocked, [0, 2, 2 * 6 + 3]);
         assert!(blocked.iter().all(|&i| states[i] == TILE_BLOCKED));
+    }
+
+    #[test]
+    fn only_gas_buildings_have_overlays_on_geysers() {
+        let placing = |unit_id| Placement {
+            building: Footprint {
+                unit_id,
+                ..gateway((10, 10))
+            },
+            addon_parent: None,
+        };
+        for gas_building in [unit::REFINERY, unit::EXTRACTOR, unit::ASSIMILATOR] {
+            assert_eq!(geyser_overlay(&placing(gas_building.0)), Some(gas_building));
+        }
+        assert_eq!(geyser_overlay(&placing(unit::GATEWAY.0)), None);
+        assert_eq!(geyser_overlay(&placing(unit::VESPENE_GEYSER.0)), None);
     }
 
     #[test]
