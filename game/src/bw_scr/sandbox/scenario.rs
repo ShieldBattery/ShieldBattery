@@ -315,6 +315,19 @@ pub(super) unsafe fn settle(bw: &BwScr, step: &mut impl FnMut() -> usize) -> Opt
     unsafe { settle::run(bw, step) }
 }
 
+/// Captures a replay at the frame it is on as a scenario played as its game player `side` (see
+/// [`capture::capture_replay`]).
+#[cfg(debug_assertions)]
+pub(super) unsafe fn capture_replay(bw: &BwScr, side: u8) -> Option<capture::Captured> {
+    unsafe { capture::capture_replay(bw, side) }
+}
+
+/// The tag of the unit made for each of the scenario's units, by its index.
+#[cfg(debug_assertions)]
+pub(super) fn rebuilt_tags() -> Vec<(u32, UnitTag)> {
+    REBUILT_UNITS.lock().clone()
+}
+
 /// The unit made for the scenario's unit `index`, if one was made and it still lives.
 pub(super) unsafe fn rebuilt_unit(bw: &BwScr, index: u32) -> Option<Unit> {
     let tag = {
@@ -517,6 +530,7 @@ unsafe fn capture_scenario(bw: &BwScr) -> Option<(Scenario, Vec<(SimplifiedState
         scenario.resources = read.resources.clone();
         scenario.creep = read.creep.clone();
         scenario.units = read.units.clone();
+        scenario.from_replay = read.from_replay.clone();
         indexes = as_opened;
     }
     let authored = super::authoring::for_save(

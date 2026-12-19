@@ -381,13 +381,100 @@ struct Entry {
 /// Captures the game as a scenario. `None` without a game to capture.
 pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
     unsafe {
+        let setup = game_thread::setup_info()?;
+        let map = match &setup.map {
+            MapInfo::Game(info) => ScenarioMap {
+                hash: info.hash.clone(),
+                name: info.name.clone(),
+                width: info.map_data.width,
+                height: info.map_data.height,
+            },
+            MapInfo::Replay(_) => return None,
+        };
+        capture_as(bw, scenario_players(bw), map)
+    }
+}
+
+/// Captures a replay at the frame it is on as a scenario played as `side`, a game player id of
+/// the replay's: every player of the replay who played, `side` first, as computers controlled by
+/// the replay but for `side`, and what each of them has explored. The map is named as the replay
+/// has it, its hash left empty for whoever knows which map file the replay was played on.
+#[cfg(debug_assertions)]
+pub unsafe fn capture_replay(bw: &BwScr, side: u8) -> Option<Captured> {
+    unsafe {
+        let game = bw.game();
+        if game.is_null() || !game_thread::is_replay() {
+            return None;
+        }
+        let game = bw_dat::Game::from_ptr(game);
+        let header = bw.replay_header();
+        let name = match header.is_null() {
+            true => String::new(),
+            false => {
+                let raw = (*header).game_info.map_name;
+                let end = raw.iter().position(|&x| x == 0).unwrap_or(raw.len());
+                // Map names can start with a color code, which isn't part of the name.
+                String::from_utf8_lossy(&raw[..end])
+                    .chars()
+                    .filter(|x| !x.is_control())
+                    .collect()
+            }
+        };
+        let map = ScenarioMap {
+            hash: String::new(),
+            name,
+            width: game.map_width_tiles(),
+            height: game.map_height_tiles(),
+        };
+        let mut players: Vec<GamePlayer> = (0..8u8)
+            .filter(|&id| {
+                matches!(
+                    (*bw.players().add(usize::from(id))).player_type,
+                    bw::PLAYER_TYPE_HUMAN | bw::PLAYER_TYPE_COMPUTER
+                )
+            })
+            .filter_map(|id| {
+                let player = &*bw.players().add(usize::from(id));
+                Some(GamePlayer {
+                    id,
+                    local: id == side,
+                    race: Race::from_bw(player.race)?,
+                    team: player.team,
+                })
+            })
+            .collect();
+        players.sort_by_key(|x| !x.local);
+        if !players.first().is_some_and(|x| x.local) {
+            warn!("Sandbox scenario: player {side} didn't play in the replay");
+            return None;
+        }
+        let mut captured = capture_as(bw, players, map)?;
+        for (player, &id) in captured
+            .scenario
+            .players
+            .iter_mut()
+            .zip(&captured.player_ids)
+        {
+            player.ai_off = player.kind == PlayerKind::Computer;
+            if player.kind == PlayerKind::Computer {
+                player.controlled_by = Some(ControlledBy::Replay);
+            }
+            player.explored = explored_runs(bw, id);
+        }
+        captured.scenario.cheats.clear();
+        Some(captured)
+    }
+}
+
+/// Captures the game as a scenario of `players`, on `map`.
+unsafe fn capture_as(bw: &BwScr, players: Vec<GamePlayer>, map: ScenarioMap) -> Option<Captured> {
+    unsafe {
         let game = bw.game();
         let setup = game_thread::setup_info()?;
         if game.is_null() {
             return None;
         }
         let game = bw_dat::Game::from_ptr(game);
-        let players = scenario_players(bw);
         if players.is_empty() {
             warn!("Sandbox scenario: no players to capture");
             return None;
@@ -576,6 +663,7 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
                 race: player.race,
                 ai_off: super::super::computer_ai::is_ai_off(player.id),
                 controlled_by: (!player.local).then_some(ControlledBy::HoldStill),
+                explored: Vec::new(),
                 team: player.team,
                 minerals: game.minerals(player.id),
                 gas: game.gas(player.id),
@@ -595,15 +683,6 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
             })
             .collect();
 
-        let (map_hash, map_name, width, height) = match &setup.map {
-            MapInfo::Game(info) => (
-                info.hash.clone(),
-                info.name.clone(),
-                info.map_data.width,
-                info.map_data.height,
-            ),
-            MapInfo::Replay(_) => return None,
-        };
         let cheats = super::super::cheat_setting();
         Some(Captured {
             scenario: Scenario {
@@ -613,12 +692,7 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
                 description: None,
                 created_at: String::new(),
                 updated_at: String::new(),
-                map: ScenarioMap {
-                    hash: map_hash,
-                    name: map_name,
-                    width,
-                    height,
-                },
+                map,
                 game_type: setup.game_type,
                 game_sub_type: setup
                     .game_sub_type
@@ -643,6 +717,7 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
                 goals: Default::default(),
                 reference: None,
                 moments: Vec::new(),
+                from_replay: None,
             },
             simplified,
             indexes,
@@ -675,6 +750,11 @@ const CREEP_TILE: u32 = 0x0040_0000;
 
 /// The tiles creep covers, as runs along the map's rows.
 unsafe fn creep_runs(bw: &BwScr) -> Vec<CreepRun> {
+    unsafe { tile_runs(bw, |flags| flags & CREEP_TILE != 0) }
+}
+
+/// The tiles whose flags `is_in` takes, as runs along the map's rows.
+unsafe fn tile_runs(bw: &BwScr, is_in: impl Fn(u32) -> bool) -> Vec<CreepRun> {
     unsafe {
         let game = bw_dat::Game::from_ptr(bw.game());
         let Some(flags) = bw.map_tile_flags_slice(game) else {
@@ -685,12 +765,12 @@ unsafe fn creep_runs(bw: &BwScr) -> Vec<CreepRun> {
         for (y, row) in flags.chunks_exact(width).enumerate() {
             let mut x = 0;
             while x < width {
-                if row[x] & CREEP_TILE == 0 {
+                if !is_in(row[x]) {
                     x += 1;
                     continue;
                 }
                 let start = x;
-                while x < width && row[x] & CREEP_TILE != 0 {
+                while x < width && is_in(row[x]) {
                     x += 1;
                 }
                 runs.push(CreepRun(y as u16, start as u16, (x - start) as u16));
@@ -698,6 +778,17 @@ unsafe fn creep_runs(bw: &BwScr) -> Vec<CreepRun> {
         }
         runs
     }
+}
+
+/// The tile flag bit of a tile the player of id 0 hasn't explored; the bit of player `n` is this
+/// one shifted left by `n`.
+#[cfg(debug_assertions)]
+const UNEXPLORED_TILE: u32 = 0x100;
+
+/// The tiles player `player` has explored, as runs along the map's rows.
+#[cfg(debug_assertions)]
+unsafe fn explored_runs(bw: &BwScr, player: u8) -> Vec<CreepRun> {
+    unsafe { tile_runs(bw, |flags| flags & (UNEXPLORED_TILE << player) == 0) }
 }
 
 /// Whether a game type takes a sub type: the number of teams, or of players a team has.

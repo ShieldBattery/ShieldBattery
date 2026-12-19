@@ -251,7 +251,9 @@ pub(super) fn note_saved(result: Result<&str, &str>) {
 
 /// Queues `action` the way the overlay control that asks the same queues it.
 pub fn act(action: DebugSandboxAction) {
-    if !game_thread::is_sandbox() {
+    // A replay is captured from outside any sandbox game.
+    let in_any_game = matches!(action, DebugSandboxAction::PractiseCapture { .. });
+    if !in_any_game && !game_thread::is_sandbox() {
         warn!("debugControl: sandbox {action:?} dropped, this is no sandbox game");
         return;
     }
@@ -321,6 +323,20 @@ pub fn act(action: DebugSandboxAction) {
             authoring(AuthoringChange::AddMark { moment, mark })
         }
         DebugSandboxAction::Preview => session(SessionAsk::Preview),
+        DebugSandboxAction::PractiseCapture {
+            side,
+            at_frame,
+            frames,
+            path,
+            drop_side,
+        } => {
+            super::practise::ask_replay_capture(side, at_frame, frames, path, drop_side);
+            return;
+        }
+        DebugSandboxAction::PractiseNoteRuns { path } => {
+            super::practise::note_runs_to(path);
+            return;
+        }
         DebugSandboxAction::SetVaryLuck { on } => authoring(AuthoringChange::SetVaryLuck(on)),
         DebugSandboxAction::SetVision { vision } => authoring(AuthoringChange::SetVision(vision)),
     });

@@ -66,6 +66,7 @@ pub unsafe fn rebuild(
         let rng = SyncedRngEnabled::new(&bw.enable_rng);
         let mined_out = remove_mined_out(bw, scenario);
         let creep_laid = creation.place_creep(bw, &scenario.creep);
+        mark_explored(bw, scenario, &player_of);
         if !creep_laid && !scenario.creep.is_empty() {
             warn!("Sandbox scenario: the creep function is unavailable; no creep laid");
         }
@@ -555,6 +556,36 @@ pub(super) fn is_hatchery(id: UnitId) -> bool {
 pub(super) fn is_mineral_field(id: UnitId) -> bool {
     use bw_dat::unit::{MINERAL_FIELD_1, MINERAL_FIELD_2, MINERAL_FIELD_3};
     id == MINERAL_FIELD_1 || id == MINERAL_FIELD_2 || id == MINERAL_FIELD_3
+}
+
+/// The tile flag bit of a tile the player of id 0 hasn't explored; the bit of player `n` is this
+/// one shifted left by `n`.
+const UNEXPLORED_TILE: u32 = 0x100;
+
+/// Marks the tiles each of the scenario's players had explored as explored by them.
+unsafe fn mark_explored(bw: &BwScr, scenario: &Scenario, player_of: &impl Fn(u8) -> Option<u8>) {
+    unsafe {
+        let game = bw_dat::Game::from_ptr(bw.game());
+        let (width, height) = (game.map_width_tiles(), game.map_height_tiles());
+        let Some(flags) = bw.map_tile_flags_mut(game) else {
+            return;
+        };
+        for (i, player) in scenario.players.iter().enumerate() {
+            let Some(id) = player_of(i as u8).filter(|_| !player.explored.is_empty()) else {
+                continue;
+            };
+            for run in &player.explored {
+                let Some((x, y, length)) = super::super::creep_run_on_map(run, (width, height))
+                else {
+                    continue;
+                };
+                let start = usize::from(y) * usize::from(width) + usize::from(x);
+                for tile in flags.iter_mut().skip(start).take(usize::from(length)) {
+                    *tile &= !(UNEXPLORED_TILE << id);
+                }
+            }
+        }
+    }
 }
 
 /// The tile flags of ground a building can't land on: another building's, unbuildable, and creep.

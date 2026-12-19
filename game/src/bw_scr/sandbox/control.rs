@@ -274,7 +274,7 @@ pub(super) fn reset_for_game_init() {
 /// Whether the game's command `id` acts on units: selections, orders, training, building,
 /// research and control groups. Pausing, chat, alliances, vision, leaving and the network's own
 /// commands are left to the game.
-fn acts_on_units(id: u8) -> bool {
+pub(super) fn acts_on_units(id: u8) -> bool {
     matches!(id, 0x09..=0x0c | 0x13..=0x15 | 0x18..=0x36 | 0x5a | 0x60..=0x65)
 }
 

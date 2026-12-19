@@ -118,6 +118,24 @@ pub enum DebugControlCommand {
     rename_all_fields = "camelCase"
 )]
 pub enum DebugSandboxAction {
+    /// In a replay: take its position at frame `at_frame` as a scenario played as the game player
+    /// `side`, follow the replay `frames` frames on, and write the scenario, with the commands its
+    /// players gave over those frames, and the units every second to `path` (see
+    /// `bw_scr::sandbox::practise`). With `drop_side`, `side`'s commands from that frame on are left
+    /// out of the replay. Asked before the replay reaches the frame.
+    PractiseCapture {
+        side: u8,
+        at_frame: u32,
+        frames: u32,
+        path: String,
+        #[serde(default)]
+        drop_side: bool,
+    },
+    /// In a game of a scenario taken from a replay: note the units of every run every second, as
+    /// lines of JSON appended to `path`.
+    PractiseNoteRuns {
+        path: String,
+    },
     /// Save the edited position over the scenario the game was started from or last saved as (a
     /// game started without one saves a new one).
     Save,

@@ -52,6 +52,7 @@ mod judge;
 mod mode;
 mod orders;
 mod pace;
+pub(crate) mod practise;
 mod reveal;
 mod scenario;
 mod session;

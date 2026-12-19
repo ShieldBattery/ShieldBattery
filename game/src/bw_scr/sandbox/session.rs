@@ -34,6 +34,7 @@ use super::coach::{self, Coach, Hints, Mark, Moment};
 use super::judge::{GoalPanel, Judge, Progress};
 use super::mode::{self, Mode};
 use super::pace::{self, Speed};
+use super::practise::{self, Driver};
 use super::scenario::{self, UnitTag};
 use super::state::{self, Kept};
 use super::{control, keep_wanted_cheat_flags, orders, reveal};
@@ -78,6 +79,8 @@ struct Keyframe {
     judge: Judge,
     coach: Coach,
     hash: String,
+    /// Where an attempt's playback of the replay its scenario was taken from had got.
+    driver: Option<Driver>,
 }
 
 /// How a run ended.
@@ -111,6 +114,10 @@ struct Run {
     start_hash: String,
     /// Where the person looked over it.
     camera: Track,
+    /// The playback of the replay the scenario was taken from: of its opponents in an attempt
+    /// being tried, and of every player in the reference run made from it, until the reference
+    /// run has been followed through once and keeps the commands it gave.
+    driver: Option<Driver>,
 }
 
 impl Run {
@@ -395,6 +402,29 @@ unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) ->
             ended: None,
             start_hash: String::new(),
             camera: Track(run.camera.clone()),
+            driver: None,
+        });
+        // A scenario taken from a replay with no reference run of its own has the replay's own
+        // run from the moment as one.
+        let reference = reference.or_else(|| {
+            let players = practise::all_players()?;
+            Some(Run {
+                kind: RunKind::Reference,
+                seed: content.seed,
+                commands: Vec::new(),
+                cursor: 0,
+                playback: true,
+                keyframes: Vec::new(),
+                interval: KEYFRAME_INTERVAL,
+                judge: Judge::start(bw, &content.goals, person),
+                coach: Coach::new(&content.moments),
+                progress: Vec::new(),
+                frames: practise::replay_frames(),
+                ended: None,
+                start_hash: String::new(),
+                camera: Track::default(),
+                driver: Some(Driver::new(players)),
+            })
         });
         let has_reference = reference.is_some();
         info!(
@@ -676,12 +706,19 @@ unsafe fn begin_run(bw: &BwScr, kind: RunKind, seed: Option<u32>) -> bool {
         let start_hash = hash(bw);
         let judge = Judge::start(bw, &session.content.goals, session.person);
         let coach = Coach::new(&session.content.moments);
+        let driver = match kind {
+            RunKind::Attempt => practise::replay_controlled()
+                .filter(|x| !x.is_empty())
+                .map(Driver::new),
+            RunKind::Reference => None,
+        };
         let keyframe = state::capture(bw).map(|kept| Keyframe {
             frame: 0,
             kept,
             judge: judge.clone(),
             coach: coach.clone(),
             hash: start_hash.clone(),
+            driver: driver.clone(),
         });
         let progress = vec![(0, judge.progress())];
         match kind {
@@ -732,6 +769,7 @@ unsafe fn begin_run(bw: &BwScr, kind: RunKind, seed: Option<u32>) -> bool {
                     ended: None,
                     start_hash: start_hash.clone(),
                     camera: Track::default(),
+                    driver,
                 });
                 if let Some(run) = session.attempt.as_mut() {
                     run.camera.note(0, camera::view_centre(bw));
@@ -756,6 +794,8 @@ unsafe fn begin_run(bw: &BwScr, kind: RunKind, seed: Option<u32>) -> bool {
         );
         #[cfg(debug_assertions)]
         super::debug::note_run(kind, "start", 0, &start_hash, None);
+        #[cfg(debug_assertions)]
+        practise::note_run_frame(bw, run_kind_name(kind), 0);
         true
     }
 }
@@ -936,6 +976,7 @@ unsafe fn rewind(bw: &BwScr) {
         let keyframe_hash = keyframe.hash.clone();
         run.judge = keyframe.judge.clone();
         run.coach = keyframe.coach.clone();
+        run.driver = keyframe.driver.clone();
         run.keyframes.truncate(index + 1);
         run.commands.retain(|x| x.frame < frame);
         run.cursor = run.commands.len();
@@ -1070,6 +1111,7 @@ unsafe fn try_from_here(bw: &BwScr) {
                 judge: x.judge.clone(),
                 coach: x.coach.clone(),
                 hash: x.hash.clone(),
+                driver: x.driver.clone(),
             })
             .collect();
         let attempt = Run {
@@ -1096,6 +1138,9 @@ unsafe fn try_from_here(bw: &BwScr) {
                 track.cut_after(now);
                 track
             },
+            driver: practise::replay_controlled()
+                .filter(|x| !x.is_empty())
+                .map(|players| Driver::resumed_after(players, now)),
         };
         let from = run.kind;
         session.attempt = Some(attempt);
@@ -1132,6 +1177,7 @@ unsafe fn end_attempt(bw: &BwScr, outcome: AttemptOutcome, frame: u32) {
         };
         run.frames = Some(frame);
         run.playback = true;
+        run.driver = None;
         run.cursor = run.commands.len();
         let attempt = ScenarioAttempt {
             seed: run.seed,
@@ -1181,6 +1227,57 @@ unsafe fn end_attempt(bw: &BwScr, outcome: AttemptOutcome, frame: u32) {
 /// played back. Runs between steps, once the person's own actions are carried out.
 pub(super) unsafe fn before_step(bw: &BwScr) {
     unsafe {
+        // The replay's commands due in a run of a scenario taken from it: kept by the reference
+        // run, to be played back below as its own, and run now in an attempt, kept with it.
+        let driven: Vec<Command> = {
+            let mut guard = SESSION.lock();
+            let Some(session) = guard.as_mut() else {
+                return;
+            };
+            let frame = run_frame(bw, session);
+            match session.shown_run_mut() {
+                Some(run) if run.driver.is_some() => {
+                    let due: Vec<Command> = run
+                        .driver
+                        .as_mut()
+                        .map(|x| x.due(bw, frame))
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|(player, bytes)| Command {
+                            frame,
+                            player,
+                            bytes,
+                        })
+                        .collect();
+                    match run.playback {
+                        true => {
+                            run.commands.extend(due);
+                            Vec::new()
+                        }
+                        false => due,
+                    }
+                }
+                _ => Vec::new(),
+            }
+        };
+        for command in driven {
+            if let Err(e) = orders::run_commands(bw, command.player, &command.bytes) {
+                debug!(
+                    "Sandbox session: couldn't play back the replay's command {:x?} as player {}: \
+                     {e:?}",
+                    command.bytes, command.player
+                );
+            }
+            let mut guard = SESSION.lock();
+            if let Some(run) = guard
+                .as_mut()
+                .and_then(|x| x.attempt.as_mut())
+                .filter(|x| !x.playback)
+            {
+                run.commands.push(command);
+                run.cursor = run.commands.len();
+            }
+        }
         let due: Vec<Command> = {
             let mut guard = SESSION.lock();
             let Some(session) = guard.as_mut() else {
@@ -1322,6 +1419,10 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
                         judge: run.judge.clone(),
                         coach: run.coach.clone(),
                         hash,
+                        driver: match kind {
+                            RunKind::Attempt => run.driver.clone(),
+                            RunKind::Reference => None,
+                        },
                     });
                     run.thin_keyframes();
                 }
@@ -1330,6 +1431,8 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
             if kind == RunKind::Reference {
                 super::debug::note_reference_frame(frame, &hash(bw));
             }
+            #[cfg(debug_assertions)]
+            practise::note_run_frame(bw, run_kind_name(kind), frame);
             let at_end = run.frames.is_some_and(|x| frame >= x);
             match kind {
                 RunKind::Reference if run.frames == Some(frame) => {
@@ -1343,6 +1446,8 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
                             moments: run.coach.results(),
                         });
                     }
+                    // Followed through, it keeps the commands of the replay it was made from.
+                    run.driver = None;
                     info!(
                         "Sandbox session: the reference run reached its end, frame {frame}, in \
                          {current:?}: {:?}; state {state}",
@@ -1887,6 +1992,15 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<SessionPanel> {
                 })
                 .map(|_| camera::is_following()),
         })
+    }
+}
+
+/// How the units noted for comparing a run with the replay it was taken from name the run.
+#[cfg(debug_assertions)]
+fn run_kind_name(kind: RunKind) -> &'static str {
+    match kind {
+        RunKind::Reference => "reference",
+        RunKind::Attempt => "attempt",
     }
 }
 

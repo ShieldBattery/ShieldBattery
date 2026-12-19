@@ -934,6 +934,8 @@ pub unsafe fn step_replay_commands(orig: unsafe extern "C" fn()) {
         let replay = bw.replay_data();
         let command_lengths = bw.game_command_lengths();
         let frame = (*game).frame_count;
+        #[cfg(debug_assertions)]
+        crate::bw_scr::sandbox_practise::replay_frame(bw, frame);
         let data_end = (*replay).data_start.add((*replay).data_length as usize);
         let remaining_length = (data_end as usize).saturating_sub((*replay).data_pos as usize);
         // Data is in format
@@ -961,7 +963,18 @@ pub unsafe fn step_replay_commands(orig: unsafe extern "C" fn()) {
             }
             data = rest;
             while let Some((storm_player, command)) = frame_data.next_command(command_lengths) {
-                if replay_command_is_known(storm_player, command, frame_data.frame, frame) {
+                #[cfg(debug_assertions)]
+                let followed = crate::bw_scr::sandbox_practise::replay_command(
+                    bw,
+                    storm_player.0,
+                    frame_data.frame,
+                    command,
+                );
+                #[cfg(not(debug_assertions))]
+                let followed = true;
+                if followed
+                    && replay_command_is_known(storm_player, command, frame_data.frame, frame)
+                {
                     bw.process_replay_commands(command, storm_player);
                     // A player's departure changes game state the rollback snapshot does not
                     // hold, and applying it a second time corrupts it.
