@@ -702,7 +702,7 @@ fn each_mode_answers_to_its_own_keys() {
     let none = Modifiers::NONE;
     let (taken, out) = keyed(
         &session_view(ScenarioMode::Opening),
-        &[(Key::F6, none), (Key::Space, none), (Key::Backspace, none)],
+        &[(Key::F6, none), (Key::Space, none), (Key::F7, none)],
     );
     assert_eq!(taken, [true, false, false]);
     assert_eq!(out.commands, [session(SessionCommand::Watch)]);
@@ -726,7 +726,7 @@ fn each_mode_answers_to_its_own_keys() {
             (Key::Space, none),
             (Key::F6, none),
             (Key::Minus, none),
-            (Key::Backspace, none),
+            (Key::F7, none),
             (Key::F5, none),
         ],
     );
@@ -786,9 +786,9 @@ fn holding_the_rewind_key_rewinds_again_every_few_repeats() {
     let mut ui = SandboxUi::default();
     let size = vec2(1920.0, 1080.0);
     frame(&ctx, &mut ui, &view, size);
-    assert!(ui.scenario_key(Key::Backspace, Modifiers::NONE));
+    assert!(ui.scenario_key(Key::F7, Modifiers::NONE));
     for _ in 0..12 {
-        ui.scenario_key_repeated(Key::Backspace);
+        ui.scenario_key_repeated(Key::F7);
     }
     let out = frame(&ctx, &mut ui, &view, size);
     assert_eq!(out.commands, vec![session(SessionCommand::Rewind); 3]);

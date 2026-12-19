@@ -44,8 +44,9 @@ pub const WATCH_KEY: &str = "F6";
 /// The key that goes on: from a moment watching holds on, or from a result to reviewing it; and
 /// while watching or reviewing, play and pause.
 pub const CONTINUE_KEY: &str = "Space";
-/// The key that rewinds the attempt being tried, again and again while it is held.
-pub const REWIND_KEY: &str = "Backspace";
+/// The key that rewinds the attempt being tried, again and again while it is held. A function key
+/// the game leaves free, since every other key may be one the person plays with.
+pub const REWIND_KEY: &str = "F7";
 /// The key that turns from the attempt reviewed to the reference run, and back.
 pub const FLIP_KEY: &str = "Tab";
 /// The keys that slow down and speed up a run watched or reviewed.
@@ -205,7 +206,7 @@ impl PlayUi {
             Key::Space if plain && watching_or_reviewing => {
                 play_or_pause(memo.mode, memo.paused, memo.at_end)
             }
-            Key::Backspace if plain && memo.mode == ScenarioMode::Try => {
+            Key::F7 if plain && memo.mode == ScenarioMode::Try => {
                 self.rewind_repeats = 0;
                 match memo.can_rewind {
                     true => session(SessionCommand::Rewind),
@@ -237,7 +238,7 @@ impl PlayUi {
         let Some(memo) = self.memo else {
             return Vec::new();
         };
-        if key != Key::Backspace || memo.mode != ScenarioMode::Try || !memo.can_rewind {
+        if key != Key::F7 || memo.mode != ScenarioMode::Try || !memo.can_rewind {
             return Vec::new();
         }
         self.rewind_repeats += 1;
