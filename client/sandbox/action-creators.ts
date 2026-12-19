@@ -96,8 +96,8 @@ export type SandboxSetup = SandboxConditions &
          * starts from the starting units the game makes it, and a scenario's game makes none.
          */
         scenario: SandboxScenario
-        /** Whether the scenario's drill is played rather than the scenario edited. */
-        playDrill?: boolean
+        /** Whether the scenario is played rather than edited. */
+        play?: boolean
       }
   )
 
@@ -272,8 +272,8 @@ function sandboxOptionsFor(sandbox: SandboxSetup): SandboxOptions {
   }
   if (sandbox.rules === 'scenario') {
     options.scenario = sandbox.scenario
-    if (sandbox.playDrill && sandbox.scenario.drill) {
-      options.playDrill = true
+    if (sandbox.play) {
+      options.play = true
     }
     const computersWithoutAi = sandbox.scenario.players.flatMap((player, i) =>
       player.kind === 'computer' ? [i] : [],
@@ -349,7 +349,11 @@ export function startSandboxGame(
       slots,
       host: human,
       users: [localUser],
-      seed: Math.floor(Math.random() * 0x7fffffff),
+      // A scenario starts the game's random numbers from its own seed.
+      seed:
+        sandbox.rules === 'scenario'
+          ? sandbox.scenario.seed
+          : Math.floor(Math.random() * 0x7fffffff),
       isSandbox: true,
       sandboxOptions: sandboxOptionsFor(sandbox),
     }

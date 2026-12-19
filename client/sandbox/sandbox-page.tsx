@@ -946,21 +946,12 @@ function SavedScenarioItem({
     <ScenarioListItem
       icon='bookmark'
       name={scenario.name}
-      detail={
-        scenario.hasDrill
-          ? t('sandbox.page.drillDetail', {
-              defaultValue: 'Drill · Saved {{saved}} · {{count}} units',
-              defaultValue_one: 'Drill · Saved {{saved}} · {{count}} unit',
-              saved,
-              count: scenario.unitCount,
-            })
-          : t('sandbox.page.scenarioDetail', {
-              defaultValue: 'Saved {{saved}} · {{count}} units',
-              defaultValue_one: 'Saved {{saved}} · {{count}} unit',
-              saved,
-              count: scenario.unitCount,
-            })
-      }
+      detail={t('sandbox.page.scenarioDetail', {
+        defaultValue: 'Saved {{saved}} · {{count}} units',
+        defaultValue_one: 'Saved {{saved}} · {{count}} unit',
+        saved,
+        count: scenario.unitCount,
+      })}
       active={active}
       disabled={disabled}
       onPick={onPick}
@@ -1301,7 +1292,7 @@ function SandboxSetupPage({
     )
   }
 
-  const startScenario = async (picked: SandboxScenarioSummary, playDrill: boolean) => {
+  const startScenario = async (picked: SandboxScenarioSummary, play: boolean) => {
     const controller = new AbortController()
     setPhase({ kind: 'starting', controller })
     let result
@@ -1319,14 +1310,14 @@ function SandboxSetupPage({
       setPhase({ kind: 'failed', failure: { kind: 'scenario', reason } })
       return
     }
-    launch({ rules: 'scenario', scenario: result.scenario, cheats, playDrill })
+    launch({ rules: 'scenario', scenario: result.scenario, cheats, play })
   }
 
-  // A scenario that is a drill is played by default; Edit opens it in the builder instead.
+  // A scenario is played by default; Edit opens it in the builder instead.
   const onStart = ({ edit = false }: { edit?: boolean } = {}) =>
     healthChecked(() => {
       if (scenario) {
-        startScenario(scenario, scenario.hasDrill && !edit).catch(onStartError)
+        startScenario(scenario, !edit).catch(onStartError)
         return
       }
       storeRemembered({
@@ -1755,9 +1746,7 @@ function SandboxSetupPage({
     if (scenario) {
       const scenarioComputers = scenario.players.length - 1
       parts.push(
-        scenario.hasDrill
-          ? t('sandbox.page.summaryDrill', 'Drill “{{name}}”', { name: scenario.name })
-          : t('sandbox.page.summaryScenario', 'Scenario “{{name}}”', { name: scenario.name }),
+        t('sandbox.page.summaryScenario', 'Scenario “{{name}}”', { name: scenario.name }),
         scenarioComputers
           ? t('sandbox.page.summaryComputers', {
               defaultValue: '{{count}} computers',
@@ -1807,16 +1796,16 @@ function SandboxSetupPage({
       parts.push(t('sandbox.page.closesForMatch', 'Closes by itself when your match starts.'))
     }
     detail = parts.join(' · ')
-    button = scenario?.hasDrill ? (
+    button = scenario ? (
       <StatusButtons>
         <StatusEditButton
-          label={t('sandbox.page.editDrill', 'Edit')}
+          label={t('sandbox.page.editScenario', 'Edit')}
           iconStart='edit'
           testName='sandbox-edit-button'
           onClick={() => onStart({ edit: true })}
         />
         <StatusFilledButton
-          label={t('sandbox.page.playDrill', 'Play')}
+          label={t('sandbox.page.playScenario', 'Play')}
           iconStart='play_arrow'
           testName='sandbox-start-button'
           onClick={() => onStart()}
