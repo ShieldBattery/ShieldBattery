@@ -1,0 +1,506 @@
+{
+  "formatVersion": 2,
+  "id": "5c1d9a3e-7b42-4f08-a6d1-3e9b2c8f7a15",
+  "name": "The Gardens from a replay",
+  "description": "Mutas against a marine ball.",
+  "createdAt": "2026-12-18T13:03:12.250Z",
+  "updatedAt": "2026-12-18T13:20:45.000Z",
+  "map": {
+    "hash": "6a2f4e1c9b8d7a6f5e4d3c2b1a0f9e8d7c6b5a49382716051a2b3c4d5e6f7081",
+    "name": "The Gardens",
+    "width": 128,
+    "height": 128
+  },
+  "gameType": "topVBottom",
+  "gameSubType": 1,
+  "players": [
+    {
+      "kind": "you",
+      "race": "z",
+      "aiOff": false,
+      "team": 1,
+      "minerals": 10000,
+      "gas": 9875,
+      "upgrades": [
+        {
+          "id": 11,
+          "level": 1
+        }
+      ],
+      "tech": [
+        11,
+        12
+      ],
+      "explored": [
+        [
+          10,
+          20,
+          30
+        ],
+        [
+          11,
+          18,
+          36
+        ]
+      ]
+    },
+    {
+      "kind": "computer",
+      "race": "t",
+      "aiOff": true,
+      "team": 2,
+      "minerals": 50,
+      "gas": 0,
+      "upgrades": [],
+      "tech": [
+        0,
+        5
+      ],
+      "controlledBy": "replay",
+      "explored": [
+        [
+          100,
+          90,
+          12
+        ]
+      ]
+    }
+  ],
+  "units": [
+    {
+      "index": 0,
+      "unitType": 43,
+      "owner": 0,
+      "x": 1200,
+      "y": 840,
+      "hitPoints": 120,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "attackMove",
+        "x": 3000,
+        "y": 3100
+      }
+    },
+    {
+      "index": 1,
+      "unitType": 43,
+      "owner": 0,
+      "x": 1216,
+      "y": 852,
+      "hitPoints": 87.5,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "attackUnit",
+        "target": 3
+      }
+    },
+    {
+      "index": 2,
+      "unitType": 41,
+      "owner": 0,
+      "x": 1050,
+      "y": 600,
+      "hitPoints": 40,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "gather",
+        "x": 1008,
+        "y": 528
+      }
+    },
+    {
+      "index": 3,
+      "unitType": 0,
+      "owner": 1,
+      "x": 3010,
+      "y": 3090,
+      "hitPoints": 40,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "hold"
+      }
+    },
+    {
+      "index": 4,
+      "unitType": 0,
+      "owner": 1,
+      "x": 2900,
+      "y": 3000,
+      "hitPoints": 33,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "patrol",
+        "x": 2700,
+        "y": 2900,
+        "returnX": 3100,
+        "returnY": 3150
+      }
+    },
+    {
+      "index": 5,
+      "unitType": 0,
+      "owner": 1,
+      "x": 2950,
+      "y": 3050,
+      "hitPoints": 40,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "move",
+        "x": 3200,
+        "y": 3300
+      }
+    },
+    {
+      "index": 6,
+      "unitType": 124,
+      "owner": 1,
+      "x": 3056,
+      "y": 3136,
+      "hitPoints": 200,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    },
+    {
+      "index": 7,
+      "unitType": 131,
+      "owner": 0,
+      "x": 1088,
+      "y": 720,
+      "hitPoints": 1250,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      },
+      "larvae": 2
+    }
+  ],
+  "resources": [
+    {
+      "x": 1008,
+      "y": 528,
+      "amount": 1460
+    },
+    {
+      "x": 1040,
+      "y": 520,
+      "amount": 1500
+    }
+  ],
+  "cheats": [
+    "revealMap",
+    "noSupplyLimit"
+  ],
+  "camera": {
+    "x": 800,
+    "y": 480
+  },
+  "creep": [
+    [
+      21,
+      31,
+      6
+    ],
+    [
+      22,
+      30,
+      8
+    ],
+    [
+      23,
+      30,
+      8
+    ]
+  ],
+  "seed": 305419896,
+  "varyLuck": true,
+  "vision": "fog",
+  "areas": [
+    {
+      "name": "Marine ball",
+      "left": 2800,
+      "top": 2900,
+      "right": 3200,
+      "bottom": 3300
+    },
+    {
+      "name": "Your base",
+      "left": 900,
+      "top": 500,
+      "right": 1400,
+      "bottom": 1000
+    }
+  ],
+  "goals": {
+    "pass": [
+      {
+        "kind": "kill",
+        "owner": 1,
+        "unitType": 0,
+        "count": 2,
+        "label": "Marines"
+      },
+      {
+        "kind": "kill",
+        "owner": 1,
+        "units": [
+          3,
+          4,
+          5
+        ],
+        "count": 3
+      },
+      {
+        "kind": "have",
+        "unitType": 43,
+        "count": 4,
+        "byFrame": 2400,
+        "label": "Mutalisks"
+      },
+      {
+        "kind": "have",
+        "tech": 11,
+        "count": 1
+      },
+      {
+        "kind": "have",
+        "upgrade": 11,
+        "count": 2
+      },
+      {
+        "kind": "reach",
+        "area": 0,
+        "unitType": 43,
+        "count": 2
+      },
+      {
+        "kind": "spot",
+        "unitType": 124,
+        "owner": 1
+      },
+      {
+        "kind": "gather",
+        "resource": "minerals",
+        "amount": 200,
+        "byFrame": 3000
+      },
+      {
+        "kind": "gather",
+        "resource": "gas",
+        "amount": 100
+      },
+      {
+        "kind": "survive",
+        "untilFrame": 1440
+      }
+    ],
+    "fail": [
+      {
+        "kind": "loseMoreThan",
+        "unitType": 43,
+        "count": 1,
+        "label": "Mutalisks"
+      },
+      {
+        "kind": "loseMoreThan",
+        "units": [
+          7
+        ],
+        "count": 0
+      },
+      {
+        "kind": "enemyEnters",
+        "area": 1,
+        "byFrame": 1200
+      },
+      {
+        "kind": "enemyEnters",
+        "area": 1
+      },
+      {
+        "kind": "timeRunsOut",
+        "frame": 4320
+      }
+    ]
+  },
+  "reference": {
+    "seed": 2271560481,
+    "frames": 480,
+    "commands": [
+      {
+        "frame": 0,
+        "player": 0,
+        "bytes": "YwIAAAAAAQAAAA=="
+      },
+      {
+        "frame": 0,
+        "player": 0,
+        "bytes": "YWAL5AsAAAAA5AAGAA=="
+      },
+      {
+        "frame": 96,
+        "player": 0,
+        "bytes": "GgA="
+      }
+    ],
+    "startHash": "0123456789abcdef"
+  },
+  "moments": [
+    {
+      "frame": 0,
+      "window": 72,
+      "caption": "Move the Mutalisks around the ball",
+      "marks": [
+        {
+          "kind": "move",
+          "from": {
+            "x": 1200,
+            "y": 840
+          },
+          "to": {
+            "x": 2912,
+            "y": 3044
+          }
+        },
+        {
+          "kind": "path",
+          "points": [
+            {
+              "x": 1200,
+              "y": 840
+            },
+            {
+              "x": 2500,
+              "y": 2000
+            },
+            {
+              "x": 2912,
+              "y": 3044
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "frame": 96,
+      "window": 48,
+      "caption": "Stop them right away",
+      "marks": [
+        {
+          "kind": "key",
+          "text": "S"
+        }
+      ]
+    },
+    {
+      "frame": 240,
+      "window": 96,
+      "marks": [
+        {
+          "kind": "ring",
+          "units": [
+            3,
+            4
+          ]
+        }
+      ]
+    }
+  ],
+  "fromReplay": {
+    "frame": 4800,
+    "frames": 240,
+    "unitTags": [
+      1000,
+      1001,
+      1002,
+      1003,
+      1004,
+      1005,
+      1006,
+      1007
+    ],
+    "players": [
+      {
+        "selection": [
+          1000,
+          1001
+        ],
+        "groups": [
+          [
+            1,
+            [
+              1000,
+              1001,
+              1002
+            ]
+          ],
+          [
+            3,
+            [
+              1002
+            ]
+          ]
+        ]
+      },
+      {}
+    ],
+    "commands": [
+      {
+        "frame": 0,
+        "player": 1,
+        "bytes": "FAMAAAAA"
+      },
+      {
+        "frame": 12,
+        "player": 1,
+        "bytes": "FQIAAwAEAA==",
+        "units": [
+          [
+            1003,
+            1,
+            0,
+            3010,
+            3090
+          ],
+          [
+            1004,
+            1,
+            0,
+            2900,
+            3000
+          ]
+        ]
+      },
+      {
+        "frame": 240,
+        "player": 0,
+        "bytes": "EQ==",
+        "units": [
+          [
+            1000,
+            0,
+            43,
+            1200,
+            840
+          ],
+          [
+            2777,
+            255,
+            41,
+            1050,
+            600
+          ]
+        ]
+      }
+    ]
+  }
+}

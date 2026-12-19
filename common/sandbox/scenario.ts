@@ -71,7 +71,66 @@ export interface SandboxScenario {
    * frame. Left out where there is none.
    */
   moments?: ScenarioMoment[]
+  /**
+   * The replay the position was taken from, and what its players did there next. Left out for a
+   * scenario made in the sandbox.
+   */
+  fromReplay?: ScenarioReplaySource
 }
+
+/**
+ * A replay a scenario's position was taken from: the frame it was taken at and the replay's
+ * commands from there on, which a player controlled by `replay` plays back. A command names units
+ * by the tags they had in the replay, so each tag it names comes with what the unit was in the
+ * replay as the command ran, for the unit standing in for it to be found.
+ */
+export interface ScenarioReplaySource {
+  /** The replay frame the position was taken at. */
+  frame: number
+  /** How many frames of the replay after it the commands cover. */
+  frames: number
+  /** The tag each of the scenario's units had in the replay, by its index. */
+  unitTags: number[]
+  /** What each of the scenario's players had selected and in their control groups then. */
+  players: ScenarioReplayPlayerState[]
+  /** The replay's commands from the frame it was taken at, by frame. */
+  commands: ScenarioReplayCommand[]
+}
+
+/** A player's selection and control groups, as the tags of the units in them. */
+export interface ScenarioReplayPlayerState {
+  /** Left out when nothing was selected. */
+  selection?: number[]
+  /** The groups that hold units, `[group, tags]`. Left out when none do. */
+  groups?: Array<[group: number, tags: number[]]>
+}
+
+/** A command a player gave in the replay. */
+export interface ScenarioReplayCommand {
+  /** The frame it ran on, counted from the frame the position was taken at. */
+  frame: number
+  /** The player it ran as, as an index into the scenario's players. */
+  player: number
+  /** The command's bytes, in base64. */
+  bytes: string
+  /** Each unit the command names that lived as it ran. Left out when it names none. */
+  units?: ScenarioReplayUnit[]
+}
+
+/**
+ * A unit of the replay as a command named it: its tag, the scenario's index of the player who had
+ * it (`NO_REPLAY_OWNER` for none of them), its unit type and its position.
+ */
+export type ScenarioReplayUnit = [
+  tag: number,
+  owner: number,
+  unitType: number,
+  x: number,
+  y: number,
+]
+
+/** The owner of a replay unit that none of the scenario's players had. */
+export const NO_REPLAY_OWNER = 255
 
 /** What the person sees of the map while playing a scenario. */
 export type ScenarioVision = 'fog' | 'revealed'
@@ -340,12 +399,20 @@ export interface ScenarioPlayer {
   tech: number[]
   /** For a computer: who gives its units their orders. */
   controlledBy?: ScenarioControlledBy
+  /**
+   * The tiles the player has explored, as runs like the scenario's `creep`, for a scenario taken
+   * from a replay. Left out, the player starts with the map unexplored, as every game does.
+   */
+  explored?: ScenarioCreepRun[]
 }
 
-/** Who gives the orders of a computer player: `holdStill`, nobody. */
-export type ScenarioControlledBy = 'holdStill'
+/**
+ * Who gives the orders of a computer player: `holdStill`, nobody; or `replay`, the replay the
+ * scenario was taken from, whose next commands its units are given.
+ */
+export type ScenarioControlledBy = 'holdStill' | 'replay'
 
-export const ALL_SCENARIO_CONTROLLERS: ReadonlyArray<ScenarioControlledBy> = ['holdStill']
+export const ALL_SCENARIO_CONTROLLERS: ReadonlyArray<ScenarioControlledBy> = ['holdStill', 'replay']
 
 export interface ScenarioUpgrade {
   id: number
@@ -686,7 +753,7 @@ function readMap(value: unknown): ScenarioMap {
   }
 }
 
-function readPlayer(value: unknown, path: string): ScenarioPlayer {
+function readPlayer(value: unknown, path: string, map: ScenarioMap): ScenarioPlayer {
   const player = record(value, path)
   if (typeof player.aiOff !== 'boolean') {
     fail(`${path}.aiOff`, 'is not true or false')
@@ -699,6 +766,10 @@ function readPlayer(value: unknown, path: string): ScenarioPlayer {
   if (controlledBy !== undefined && kind !== 'computer') {
     fail(`${path}.controlledBy`, 'is set on a player that is no computer')
   }
+  const explored =
+    player.explored === undefined
+      ? undefined
+      : readCreepRuns(player.explored, `${path}.explored`, map)
   return {
     kind,
     race: oneOf(player.race, `${path}.race`, ALL_ASSIGNED_RACE_CHARS),
@@ -717,6 +788,7 @@ function readPlayer(value: unknown, path: string): ScenarioPlayer {
       integer(value, `${path}.tech[${i}]`, 0, TECH_COUNT - 1),
     ),
     ...(controlledBy !== undefined ? { controlledBy } : {}),
+    ...(explored?.length ? { explored } : {}),
   }
 }
 
@@ -919,10 +991,10 @@ function readResearch(value: unknown, unitPath: string): ScenarioResearch {
   }
 }
 
-/** The creep runs of a scenario on `map`: each on one of its rows, within its columns. */
-function readCreep(value: unknown, map: ScenarioMap): ScenarioCreepRun[] {
-  return array(value, 'creep', 256 * 256).map((value, i) => {
-    const path = `creep[${i}]`
+/** Runs of tiles on `map` at `listPath`: each on one of its rows, within its columns. */
+function readCreepRuns(value: unknown, listPath: string, map: ScenarioMap): ScenarioCreepRun[] {
+  return array(value, listPath, 256 * 256).map((value, i) => {
+    const path = `${listPath}[${i}]`
     const run = array(value, path, 3)
     if (run.length !== 3) {
       fail(path, 'is not a row, a column and a length')
@@ -932,6 +1004,11 @@ function readCreep(value: unknown, map: ScenarioMap): ScenarioCreepRun[] {
     const length = integer(run[2], `${path}[2]`, 1, map.width - x)
     return [y, x, length]
   })
+}
+
+/** The creep runs of a scenario on `map`. */
+function readCreep(value: unknown, map: ScenarioMap): ScenarioCreepRun[] {
+  return readCreepRuns(value, 'creep', map)
 }
 
 /**
@@ -1305,6 +1382,121 @@ function readCommands(
       bytes,
     }
   })
+}
+
+const MAX_REPLAY_COMMAND_UNITS = 13
+const MAX_REPLAY_GROUPS = 10
+const MAX_REPLAY_TAGS = 12
+const MAX_REPLAY_GROUP_TAGS = 12
+const MAX_REPLAY_FRAMES = 0xffff_ffff
+
+function readTags(value: unknown, path: string, max: number): number[] {
+  return array(value, path, max).map((tag, i) => integer(tag, `${path}[${i}]`, 0, 0xffff_ffff))
+}
+
+function readReplayPlayerState(value: unknown, path: string): ScenarioReplayPlayerState {
+  const state = record(value, path)
+  const selection =
+    state.selection === undefined
+      ? undefined
+      : readTags(state.selection, `${path}.selection`, MAX_REPLAY_TAGS)
+  const seen = new Set<number>()
+  const groups =
+    state.groups === undefined
+      ? undefined
+      : array(state.groups, `${path}.groups`, MAX_REPLAY_GROUPS).map((value, i) => {
+          const groupPath = `${path}.groups[${i}]`
+          const entry = array(value, groupPath, 2)
+          if (entry.length !== 2) {
+            fail(groupPath, 'is not a group and its units')
+          }
+          const group = integer(entry[0], `${groupPath}[0]`, 0, 9)
+          if (seen.has(group)) {
+            fail(`${groupPath}[0]`, `is group ${group} again`)
+          }
+          seen.add(group)
+          const tags = readTags(entry[1], `${groupPath}[1]`, MAX_REPLAY_GROUP_TAGS)
+          return [group, tags] as [number, number[]]
+        })
+  return {
+    ...(selection?.length ? { selection } : {}),
+    ...(groups?.length ? { groups } : {}),
+  }
+}
+
+function readReplayUnit(value: unknown, path: string, playerCount: number): ScenarioReplayUnit {
+  const unit = array(value, path, 5)
+  if (unit.length !== 5) {
+    fail(path, 'is not a tag, an owner, a unit type and a position')
+  }
+  const owner = integer(unit[1], `${path}[1]`, 0, NO_REPLAY_OWNER)
+  if (owner >= playerCount && owner !== NO_REPLAY_OWNER) {
+    fail(`${path}[1]`, 'is no player of the scenario')
+  }
+  return [
+    integer(unit[0], `${path}[0]`, 0, 0xffff_ffff),
+    owner,
+    integer(unit[2], `${path}[2]`, 0, 0xffff),
+    integer(unit[3], `${path}[3]`, -0x8000, 0x7fff),
+    integer(unit[4], `${path}[4]`, -0x8000, 0x7fff),
+  ]
+}
+
+/** The replay a scenario with `unitCount` units and `playerCount` players was taken from. */
+function readReplaySource(
+  value: unknown,
+  unitCount: number,
+  playerCount: number,
+): ScenarioReplaySource {
+  const path = 'fromReplay'
+  const source = record(value, path)
+  const frame = integer(source.frame, `${path}.frame`, 0, MAX_REPLAY_FRAMES)
+  const frames = integer(source.frames, `${path}.frames`, 0, MAX_REPLAY_FRAMES)
+  const unitTags = readTags(source.unitTags, `${path}.unitTags`, MAX_UNITS)
+  if (unitTags.length !== unitCount) {
+    fail(`${path}.unitTags`, 'does not have a tag for each unit of the scenario')
+  }
+  const players = array(source.players, `${path}.players`, MAX_PLAYERS).map((value, i) =>
+    readReplayPlayerState(value, `${path}.players[${i}]`),
+  )
+  if (players.length !== playerCount) {
+    fail(`${path}.players`, 'does not have a state for each player of the scenario')
+  }
+  let previousFrame = 0
+  const commands = array(source.commands, `${path}.commands`, MAX_RUN_COMMANDS).map((value, i) => {
+    const commandPath = `${path}.commands[${i}]`
+    const command = record(value, commandPath)
+    const commandFrame = integer(command.frame, `${commandPath}.frame`, 0, frames)
+    if (commandFrame < previousFrame) {
+      fail(`${commandPath}.frame`, 'is before the frame of the command before it')
+    }
+    previousFrame = commandFrame
+    const bytes = string(
+      command.bytes,
+      `${commandPath}.bytes`,
+      Math.ceil(MAX_COMMAND_BYTES / 3) * 4,
+    )
+    const byteLength = base64ByteLength(bytes)
+    if (byteLength === undefined) {
+      fail(`${commandPath}.bytes`, 'is not base64')
+    }
+    if (byteLength < 1 || byteLength > MAX_COMMAND_BYTES) {
+      fail(`${commandPath}.bytes`, `is not from 1 to ${MAX_COMMAND_BYTES} bytes`)
+    }
+    const units =
+      command.units === undefined
+        ? undefined
+        : array(command.units, `${commandPath}.units`, MAX_REPLAY_COMMAND_UNITS).map((unit, j) =>
+            readReplayUnit(unit, `${commandPath}.units[${j}]`, playerCount),
+          )
+    return {
+      frame: commandFrame,
+      player: integer(command.player, `${commandPath}.player`, 0, playerCount - 1),
+      bytes,
+      ...(units?.length ? { units } : {}),
+    }
+  })
+  return { frame, frames, unitTags, players, commands }
 }
 
 function readCameraTrack(
@@ -1698,7 +1890,8 @@ export function readSandboxScenario(value: unknown): SandboxScenarioReadResult {
     if (!rawPlayers.length) {
       fail('players', 'is empty')
     }
-    const readPlayers = rawPlayers.map((value, i) => readPlayer(value, `players[${i}]`))
+    const map = readMap(file.map)
+    const readPlayers = rawPlayers.map((value, i) => readPlayer(value, `players[${i}]`, map))
     if (readPlayers[0].kind !== 'you' || readPlayers.slice(1).some(p => p.kind === 'you')) {
       fail('players', 'does not have the local player first and only once')
     }
@@ -1729,7 +1922,6 @@ export function readSandboxScenario(value: unknown): SandboxScenarioReadResult {
       file.description === undefined ? undefined : string(file.description, 'description', 4096)
     const gameSubType =
       file.gameSubType === undefined ? undefined : integer(file.gameSubType, 'gameSubType', 1, 7)
-    const map = readMap(file.map)
     const creep = file.creep === undefined ? undefined : readCreep(file.creep, map)
 
     let converted: { fromVersion: 1; droppedSteps: number } | undefined
@@ -1740,6 +1932,7 @@ export function readSandboxScenario(value: unknown): SandboxScenarioReadResult {
     let goals: ScenarioGoals | undefined
     let reference: ScenarioRun | undefined
     let moments: ScenarioMoment[] | undefined
+    let fromReplay: ScenarioReplaySource | undefined
     if (version === 1) {
       const drill =
         file.drill === undefined
@@ -1774,6 +1967,10 @@ export function readSandboxScenario(value: unknown): SandboxScenarioReadResult {
       reference =
         file.reference === undefined ? undefined : readRun(file.reference, players.length, map)
       moments = file.moments === undefined ? undefined : readMoments(file.moments, ctx)
+      fromReplay =
+        file.fromReplay === undefined
+          ? undefined
+          : readReplaySource(file.fromReplay, units.length, players.length)
     }
 
     const scenario: SandboxScenario = {
@@ -1812,6 +2009,7 @@ export function readSandboxScenario(value: unknown): SandboxScenarioReadResult {
       ...(goals !== undefined ? { goals } : {}),
       ...(reference !== undefined ? { reference } : {}),
       ...(moments?.length ? { moments } : {}),
+      ...(fromReplay !== undefined ? { fromReplay } : {}),
     }
     if (scenario.gameType === GameType.UseMapSettings) {
       fail('gameType', 'is Use map settings, which scenarios are not saved for')

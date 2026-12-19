@@ -63,7 +63,62 @@ pub struct Scenario {
     /// The coaching: what to do at points of the reference run, shown as hints while trying.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub moments: Vec<ScenarioMoment>,
+    /// The replay the position was taken from, and what its players did there next. Left out for
+    /// a scenario made in the sandbox.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_replay: Option<ReplaySource>,
 }
+
+/// A replay a scenario's position was taken from: the frame it was taken at and the replay's
+/// commands from there on, which a player [`ControlledBy::Replay`] plays back. A command names
+/// units by the tags they had in the replay, so each tag it names comes with what the unit was in
+/// the replay as the command ran, for the unit standing in for it to be found.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaySource {
+    /// The replay frame the position was taken at.
+    pub frame: u32,
+    /// How many frames of the replay after it the commands cover.
+    pub frames: u32,
+    /// The tag each of the scenario's units had in the replay, by its index.
+    pub unit_tags: Vec<u32>,
+    /// What each of the scenario's players had selected and in their control groups then, by
+    /// their index.
+    pub players: Vec<ReplayPlayerState>,
+    /// The replay's commands from the frame it was taken at, by frame.
+    pub commands: Vec<ReplayCommand>,
+}
+
+/// A player's selection and control groups, as the tags of the units in them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplayPlayerState {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub selection: Vec<u32>,
+    /// The groups that hold units, `[group, tags]`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<(u8, Vec<u32>)>,
+}
+
+/// A command a player gave in the replay.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplayCommand {
+    /// The frame it ran on, counted from the frame the position was taken at.
+    pub frame: u32,
+    /// The player it ran as, as an index into [`Scenario::players`].
+    pub player: u8,
+    /// The command's bytes, in base64.
+    pub bytes: String,
+    /// Each unit the command names that lived as it ran.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub units: Vec<ReplayUnit>,
+}
+
+/// A unit of the replay as a command named it: `[tag, owner, unit type, x, y]`, `owner` the
+/// scenario's index of the player who had it, or 255 for none of them.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplayUnit(pub u32, pub u8, pub u16, pub i16, pub i16);
 
 /// What the person sees of the map while playing a scenario.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -369,6 +424,9 @@ pub enum ControlledBy {
     /// Nobody: its units keep the orders they were saved with and react as the game has them.
     #[default]
     HoldStill,
+    /// The replay the scenario was taken from: its units are given the commands the player gave
+    /// there next (see [`ReplaySource`]).
+    Replay,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -431,6 +489,10 @@ pub struct ScenarioPlayer {
     /// For a computer: who gives its units their orders.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub controlled_by: Option<ControlledBy>,
+    /// The tiles the player has explored, as runs along the map's rows, for a scenario taken from
+    /// a replay. Left out, the player starts with the map unexplored, as every game does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub explored: Vec<CreepRun>,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -695,6 +757,22 @@ mod test {
         let sample: serde_json::Value = serde_json::from_str(SAMPLE).unwrap();
         assert_eq!(numbers_as_floats(written), numbers_as_floats(sample));
         assert_eq!(scenario.format_version, FORMAT_VERSION);
+    }
+
+    const REPLAY_SAMPLE: &str = include_str!("../../common/sandbox/scenario-replay-sample.json");
+
+    #[test]
+    fn the_replay_sample_reads_back_exactly_as_it_is_written() {
+        let scenario: Scenario = serde_json::from_str(REPLAY_SAMPLE).expect("The sample reads");
+        let written = serde_json::to_value(&scenario).expect("The sample writes");
+        let sample: serde_json::Value = serde_json::from_str(REPLAY_SAMPLE).unwrap();
+        assert_eq!(numbers_as_floats(written), numbers_as_floats(sample));
+        assert!(scenario.from_replay.is_some());
+        assert_eq!(
+            scenario.players[1].controlled_by,
+            Some(ControlledBy::Replay)
+        );
+        assert!(!scenario.players[0].explored.is_empty());
     }
 
     const MUTA_SAMPLE: &str = include_str!("../../common/sandbox/scenario-muta-sample.json");

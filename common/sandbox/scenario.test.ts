@@ -7,6 +7,7 @@ import {
   SandboxScenario,
   summarizeSandboxScenario,
 } from './scenario'
+import replaySample from './scenario-replay-sample.json'
 import sample from './scenario-sample.json'
 import v1Sample from './scenario-v1-sample.json'
 
@@ -1361,6 +1362,89 @@ describe('common/sandbox/scenario', () => {
       file.creep = []
       const result = readSandboxScenario(file)
       expect(result.ok && 'creep' in result.scenario).toBe(false)
+    })
+  })
+
+  describe('a scenario taken from a replay', () => {
+    const copyOfReplaySample = (): any => JSON.parse(JSON.stringify(replaySample))
+
+    test('the replay sample reads back exactly as it is written', () => {
+      const result = readSandboxScenario(copyOfReplaySample())
+      expect(result.ok).toBe(true)
+      if (!result.ok) {
+        return
+      }
+      expect(JSON.parse(JSON.stringify(result.scenario))).toEqual(replaySample)
+      expect(result.scenario.fromReplay?.commands).toHaveLength(3)
+      expect(result.scenario.players[1].controlledBy).toBe('replay')
+      expect(result.scenario.players[0].explored).toEqual([
+        [10, 20, 30],
+        [11, 18, 36],
+      ])
+    })
+
+    test('empty selections, groups, units and explored runs are left out', () => {
+      const file = copyOfReplaySample()
+      file.fromReplay.players[0] = { selection: [], groups: [] }
+      file.fromReplay.commands[1].units = []
+      file.players[0].explored = []
+      const result = readSandboxScenario(file)
+      expect(result.ok).toBe(true)
+      if (!result.ok) {
+        return
+      }
+      expect(result.scenario.fromReplay?.players[0]).toEqual({})
+      expect(result.scenario.fromReplay?.commands[1]).not.toHaveProperty('units')
+      expect(result.scenario.players[0]).not.toHaveProperty('explored')
+    })
+
+    test('a scenario made in the sandbox has no replay', () => {
+      const result = readSandboxScenario(copyOfSample())
+      expect(result.ok && 'fromReplay' in result.scenario).toBe(false)
+    })
+
+    const refused: Array<[string, (file: any) => void, string]> = [
+      ['a tag short of a unit', f => f.fromReplay.unitTags.pop(), 'fromReplay.unitTags'],
+      ['a state short of a player', f => f.fromReplay.players.pop(), 'fromReplay.players'],
+      [
+        'a command of a player no scenario has',
+        f => (f.fromReplay.commands[0].player = 2),
+        'player',
+      ],
+      [
+        'a command after the frames it covers',
+        f => (f.fromReplay.commands[2].frame = 241),
+        'frame',
+      ],
+      [
+        'commands out of order',
+        f => (f.fromReplay.commands[0].frame = 13),
+        'is before the frame of the command before it',
+      ],
+      ['bytes that are no base64', f => (f.fromReplay.commands[0].bytes = '!!!!'), 'is not base64'],
+      ['an owner no player has', f => (f.fromReplay.commands[1].units[0][1] = 2), 'units[0][1]'],
+      ['a unit of the wrong shape', f => f.fromReplay.commands[1].units[0].pop(), 'units[0]'],
+      ['a negative frame', f => (f.fromReplay.frame = -1), 'fromReplay.frame'],
+      ['a group twice', f => (f.fromReplay.players[0].groups[1][0] = 1), 'is group 1 again'],
+      ['a group past 9', f => (f.fromReplay.players[0].groups[1][0] = 10), 'groups[1][0]'],
+      [
+        'a tag that is no whole number',
+        f => (f.fromReplay.players[0].selection[0] = 1.5),
+        'selection[0]',
+      ],
+      [
+        'explored tiles past the map',
+        f => (f.players[0].explored[0] = [10, 120, 30]),
+        'explored[0][2]',
+      ],
+      ['an unknown controller', f => (f.players[1].controlledBy = 'bot'), 'controlledBy'],
+    ]
+    test.each(refused)('%s is refused', (_name, change, problem) => {
+      const file = copyOfReplaySample()
+      change(file)
+      const result = readSandboxScenario(file)
+      expect(result.ok).toBe(false)
+      expect(!result.ok && result.reason).toContain(problem)
     })
   })
 })

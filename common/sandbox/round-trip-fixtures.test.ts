@@ -15,6 +15,7 @@ import {
   ScenarioUnit,
 } from './scenario'
 import muta from './scenario-muta-sample.json'
+import replaySample from './scenario-replay-sample.json'
 import sample from './scenario-sample.json'
 
 // The scenarios the sandbox round-trip check (`.claude/skills/sandbox-roundtrip`) opens, saves and
@@ -23,8 +24,16 @@ import sample from './scenario-sample.json'
 const FIXTURES = { terran, zerg, protoss }
 
 // The samples the game's tests read as well: one that holds every field and kind of the format,
-// and one of a position as it is played.
-const SAMPLES = { sample, muta }
+// one of a position as it is played, and one of a position taken from a replay.
+const SAMPLES = { sample, muta, replaySample }
+
+// What only a scenario taken from a replay holds. The fixtures are made in the sandbox, so they
+// hold none of it, and the replay sample holds it for the checks below.
+const REPLAY_ONLY = {
+  scenario: ['fromReplay'],
+  player: ['explored'],
+  controllers: ['replay'],
+}
 
 const allScenarios = (): SandboxScenario[] =>
   [...Object.values(SAMPLES), ...Object.values(FIXTURES)] as unknown as SandboxScenario[]
@@ -94,6 +103,7 @@ const SCENARIO_FIELDS: Fields<SandboxScenario> = {
   goals: true,
   reference: true,
   moments: true,
+  fromReplay: true,
 }
 
 const PLAYER_FIELDS: Fields<ScenarioPlayer> = {
@@ -106,6 +116,7 @@ const PLAYER_FIELDS: Fields<ScenarioPlayer> = {
   upgrades: true,
   tech: true,
   controlledBy: true,
+  explored: true,
 }
 
 const RUN_FIELDS: Fields<ScenarioRun> = {
@@ -214,6 +225,19 @@ describe('common/sandbox/round-trip-fixtures', () => {
     expect(units.some(u => u.attachedTo !== undefined && u.framesLeft !== undefined)).toBe(true)
     expect(fixtures.some(f => 'creep' in f && f.creep.length > 0)).toBe(true)
   })
+  test('the fixtures hold nothing that only a scenario taken from a replay has', () => {
+    const scenarios = Object.values(FIXTURES) as unknown as SandboxScenario[]
+    expect(scenarios.flatMap(s => REPLAY_ONLY.scenario.filter(field => field in s))).toEqual([])
+    const players = scenarios.flatMap(s => s.players)
+    expect(players.flatMap(p => REPLAY_ONLY.player.filter(field => field in p))).toEqual([])
+    expect(players.flatMap(p => (p.controlledBy ? [p.controlledBy] : []))).not.toContain(
+      REPLAY_ONLY.controllers[0],
+    )
+    const sampleScenario = replaySample as unknown as SandboxScenario
+    expect(REPLAY_ONLY.scenario.every(field => field in sampleScenario)).toBe(true)
+    expect(sampleScenario.players.some(p => p.controlledBy === 'replay')).toBe(true)
+  })
+
   test('every field of a scenario is held by some file', () => {
     const scenarios = allScenarios()
     const missing = Object.keys(SCENARIO_FIELDS).filter(
