@@ -53,7 +53,7 @@ Each case prints one `PASS`/`FAIL` line per check, with a diff on failure.
 | `9d try and stop` | An attempt with four commands, stopped at frame 150 or so, is kept with its commands, its end frame and `stopped`. |
 | `9e review seeks to the end` | Reviewing it, a seek to frame 0 and then to its end frame lands on the hash it ended on. |
 | `9f review plays to the end` | Played back from frame 0 at 8x, the review reaches the hash it ended on. |
-| `9g flip = reference at N` | Turned to the reference run at a frame between keyframes (101), the reference run's hash is the one watching it had at that frame. |
+| `9g flip = reference at N` | Turned to the reference run at a frame between keyframes (141, past where `9j` left watching), the reference run's hash is the one watching it had at that frame, and its goals are the ones the attempt was compared with there. |
 | `9h rewind = keyframe` | A rewind of an attempt run 200 frames lands on a keyframe at least 120 frames back, with the keyframe's hash. |
 | `9i second launch` | Opened again, the reference run starts and ends on the same hashes, and an attempt starts on the same hash. |
 | `10a records` | `record`: the muta sample with no reference run opens in Edit, and Record keeps three commands over about 220 frames. |

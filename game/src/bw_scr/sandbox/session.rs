@@ -667,7 +667,11 @@ unsafe fn begin_run(bw: &BwScr, kind: RunKind, seed: Option<u32>) -> bool {
                 run.cursor = 0;
                 run.judge = judge;
                 run.coach = coach;
-                run.progress = progress;
+                // The reference run plays its kept commands the same way each time, so the goals'
+                // progress noted on an earlier pass through it holds for this one too.
+                if run.progress.is_empty() {
+                    run.progress = progress;
+                }
                 run.start_hash = start_hash.clone();
                 if run.keyframes.is_empty() {
                     run.keyframes.extend(keyframe);
@@ -1171,8 +1175,19 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
             };
             if run.judge.follow(bw, &goals, frame) {
                 let progress = run.judge.progress();
-                run.progress.retain(|x| x.0 < frame);
-                run.progress.push((frame, progress));
+                if run.playback {
+                    // A run played back from kept commands goes the same way every time: what was
+                    // noted past this frame stays true, so the other run can be compared with it
+                    // at any frame.
+                    let at = run.progress.partition_point(|x| x.0 < frame);
+                    match run.progress.get_mut(at) {
+                        Some(noted) if noted.0 == frame => noted.1 = progress,
+                        _ => run.progress.insert(at, (frame, progress)),
+                    }
+                } else {
+                    run.progress.retain(|x| x.0 < frame);
+                    run.progress.push((frame, progress));
+                }
             }
             run.coach.after_step(&moments, frame);
             let last_keyframe = run.keyframes.last().map_or(0, |x| x.frame);

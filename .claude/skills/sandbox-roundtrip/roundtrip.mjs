@@ -820,11 +820,17 @@ async function playCase(game, runId) {
     return { detail: `frame ${end.frame}: ${end.state}` }
   })
   await check('play', '9g flip = reference at N', async () => {
-    const n = Math.min(101, attemptEnd.frame - 1, frames - 1)
+    // Past where watching was left in 9j, so the reference run's goals there come from its
+    // earlier passes.
+    const n = Math.min(141, attemptEnd.frame - 1, frames - 1)
     let before = maxSeq(await game.sandbox())
     await game.act('seek', { frame: n })
-    await game.waitFor(`the seek to frame ${n}`, s => runNote(s, before, 'attempt', 'seek'))
-    before = maxSeq(await game.sandbox())
+    const sought = await game.waitFor(
+      `the seek to frame ${n}`,
+      s => runNote(s, before, 'attempt', 'seek') && s.session.referenceGoals && s,
+    )
+    const compared = sought.session.referenceGoals.map(x => x.value)
+    before = maxSeq(sought)
     await game.act('flip')
     const flipped = await game.waitFor('the flip', s => runNote(s, before, 'reference', 'seek'))
     const expected = referenceHashes[n - 1]
@@ -833,7 +839,14 @@ async function playCase(game, runId) {
     }
     const state = await game.sandbox()
     if (!state.session.goals.length) throw fail('no goals shown after the flip')
-    return { detail: `frame ${n}: ${flipped.state}` }
+    const shown = state.session.goals.map(x => x.value)
+    if (stable(shown) !== stable(compared)) {
+      throw fail(
+        'the reference run\'s goals compared with the attempt differ from its own',
+        `compared ${stable(compared)}\nshown    ${stable(shown)}`,
+      )
+    }
+    return { detail: `frame ${n}: ${flipped.state}, goals ${stable(shown)}` }
   })
   await check('play', '9h rewind = keyframe', async () => {
     const before = maxSeq(await game.sandbox())
