@@ -683,12 +683,10 @@ impl Shell {
         if key == Key::Delete && modifiers.is_none() && self.sandbox_keys_active() {
             return self.sandbox.remove_selection();
         }
-        // A scenario restarts its attempt on a key no race's command card or the game's own keys use.
-        if key == Key::F5
-            && modifiers.is_none()
-            && self.sandbox_keys_active()
-            && self.sandbox.retry_attempt()
-        {
+        // A scenario being played takes the keys of what its mode can do: the function keys that
+        // watch and try it, which no race's command card or the game's own keys use, and while it
+        // is watched or reviewed, when the person's commands go nowhere, the keys of a player.
+        if self.sandbox_keys_active() && self.sandbox.scenario_key(key, modifiers) {
             return true;
         }
         if !self.hotkeys_active() {
@@ -752,6 +750,9 @@ impl Shell {
     /// action that steps (see [`Action::repeats`]): it opens, closes and answers nothing, so a key
     /// held a moment past the dialog it opened cannot go on to answer that dialog as well.
     pub fn key_repeated(&mut self, key: Key, modifiers: Modifiers) {
+        if self.sandbox_keys_active() {
+            self.sandbox.scenario_key_repeated(key);
+        }
         if self.hotkeys_active()
             && let Some(action) = self.hotkeys.action_for(key, modifiers)
             && action.repeats()

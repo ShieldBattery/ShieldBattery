@@ -5,11 +5,11 @@
 use bw_dat::UnitId;
 use egui::{Pos2, Rect, pos2};
 use overlay_ui::sandbox::{
-    AreaView, AttemptOutcome, AttemptResultView, AttemptView, Cheat, CoachMark, CoachView,
-    DraftGoalView, EndedView, EventView, GoalKind, GoalState, GoalView, HintsSetting, MarkView,
-    Mode, MomentOutcome, MomentView, PlayGoalView, PlayPhase, PlayerView, RosterEntry, RunShown,
-    SandboxCommand, SandboxView, ScenarioDraftView, ScenarioEdit, ScenarioMode, ScenarioPlayView,
-    SelectionView, SessionCommand, SessionView, StateUnavailable, VisionSetting, spawn_units,
+    AreaView, AttemptOutcome, AttemptView, Cheat, DraftGoalView, EndedView, EventView, GoalKind,
+    GoalState, GoalView, HintsSetting, MarkView, Mode, MomentOutcome, MomentView, PlayerView,
+    RosterEntry, RunShown, SandboxCommand, SandboxView, ScenarioDraftView, ScenarioEdit,
+    ScenarioMode, SelectionView, SessionCommand, SessionView, StateUnavailable, VisionSetting,
+    spawn_units,
 };
 
 use super::{BwVars, MapView, production, stats};
@@ -107,10 +107,6 @@ pub(super) fn build_view(
         points_per_pixel: points_per_pixel(bw.map_view, screen),
         unit_points,
         scenario: state.scenario.clone(),
-        play: state
-            .session
-            .as_ref()
-            .map(|session| play_view(bw, session, &state.scenario, screen)),
         session: state
             .session
             .as_ref()
@@ -331,6 +327,10 @@ fn session_view(bw: &BwVars, session: &sandbox::SessionPanel, screen: Rect) -> S
             .reference_goals
             .as_ref()
             .map(|goals| goals.iter().map(goal_view).collect()),
+        attempt_goals: session
+            .attempt_goals
+            .as_ref()
+            .map(|goals| goals.iter().map(goal_view).collect()),
         attempts: session.attempts,
         attempt_commands: session.attempt_commands,
         attempt_ended: session.attempt_ended.as_ref().map(ended_view),
@@ -342,95 +342,6 @@ fn session_view(bw: &BwVars, session: &sandbox::SessionPanel, screen: Rect) -> S
             sandbox::Hints::Off => HintsSetting::Off,
         },
         history: session.history.iter().map(attempt_view).collect(),
-    }
-}
-
-/// The scenario played as its HUD draws it, its marks moved from map pixels to the overlay's
-/// points on `screen`.
-fn play_view(
-    bw: &BwVars,
-    session: &sandbox::SessionPanel,
-    scenario: &overlay_ui::sandbox::ScenarioView,
-    screen: Rect,
-) -> ScenarioPlayView {
-    let point = |(x, y): (i32, i32)| to_screen(bw.map_view, screen, x as f32, y as f32);
-    let scale = points_per_pixel(bw.map_view, screen);
-    let goal = |goal: &sandbox::GoalPanel| {
-        let goal = goal_view(goal);
-        PlayGoalView {
-            kind: goal.kind,
-            label: goal.label,
-            value: goal.value,
-            target: goal.target,
-            state: goal.state,
-        }
-    };
-    let result = |number: u32, attempt: &sandbox::AttemptSummary| AttemptResultView {
-        attempt: number,
-        passed: attempt.outcome == sandbox_scenario::AttemptOutcome::Passed,
-        seconds: seconds(attempt.frames),
-        goals: Vec::new(),
-    };
-    let first = session
-        .attempts
-        .saturating_sub(session.history.len() as u32)
-        + 1;
-    let history: Vec<AttemptResultView> = session
-        .history
-        .iter()
-        .enumerate()
-        .map(|(i, x)| result(first + i as u32, x))
-        .collect();
-    let trying = session.mode == sandbox::Mode::Try;
-    let watching = session.mode == sandbox::Mode::Watch;
-    // The hint drawn: the first moment up whose hint shows, or while watching any moment up.
-    let coach = session
-        .moments
-        .iter()
-        .enumerate()
-        .find(|(_, x)| x.up && ((trying && x.hinted) || watching))
-        .map(|(index, moment)| CoachView {
-            mark: moment
-                .marks
-                .iter()
-                .find_map(|mark| match mark {
-                    sandbox::MarkPanel::Move { from, to } => Some(CoachMark::Move {
-                        from: from.map(point),
-                        to: point(*to),
-                        radius: MOVE_MARK_RADIUS * scale,
-                    }),
-                    sandbox::MarkPanel::Ring { units } => {
-                        units.first().map(|&(x, y, reach)| CoachMark::Attack {
-                            at: point((x, y)),
-                            radius: (reach.max(8) + 6) as f32 * scale,
-                        })
-                    }
-                    _ => None,
-                })
-                .unwrap_or(CoachMark::None),
-            caption: moment.caption.clone(),
-            moment: index,
-        });
-    ScenarioPlayView {
-        name: scenario.name.clone().unwrap_or_default(),
-        phase: match session.mode {
-            sandbox::Mode::Try | sandbox::Mode::Watch => PlayPhase::Running,
-            sandbox::Mode::Review => PlayPhase::Ended,
-            _ => PlayPhase::Card,
-        },
-        attempt: session.attempts,
-        goals: session.goals.iter().map(goal).collect(),
-        coach,
-        result: match session.mode {
-            sandbox::Mode::Review => history.last().cloned().map(|mut x| {
-                x.goals = session.goals.iter().map(goal).collect();
-                x
-            }),
-            _ => None,
-        },
-        history,
-        unavailable: None,
-        from_builder: session.from_builder,
     }
 }
 
@@ -598,9 +509,6 @@ pub(super) fn action_for(
             SandboxAction::SetSelectionHealth { percent }
         }
         SandboxCommand::ActAs(player) => SandboxAction::ActAs(Some(player)),
-        SandboxCommand::StartAttempt | SandboxCommand::RetryAttempt => {
-            SandboxAction::Session(SessionAsk::Try)
-        }
         SandboxCommand::EditScenario(edit) => SandboxAction::Authoring(authoring_change(edit)),
         SandboxCommand::Record => SandboxAction::Record,
         SandboxCommand::Session(command) => SandboxAction::Session(session_ask(command)),

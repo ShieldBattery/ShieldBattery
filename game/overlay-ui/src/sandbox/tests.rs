@@ -393,8 +393,9 @@ fn keeping_the_position_says_edit_starts_from_it() {
     );
 }
 
-fn play_goal(kind: GoalKind, label: &str, value: u32, target: u32) -> PlayGoalView {
-    PlayGoalView {
+fn session_goal(pass: bool, kind: GoalKind, label: &str, value: u32, target: u32) -> GoalView {
+    GoalView {
+        pass,
         kind,
         label: Some(label.into()),
         value,
@@ -403,65 +404,158 @@ fn play_goal(kind: GoalKind, label: &str, value: u32, target: u32) -> PlayGoalVi
     }
 }
 
-/// A scenario as played: a long name, three goals, and a result with a full history.
-fn play_view(phase: PlayPhase) -> SandboxView {
+/// A scenario as played in `mode`: a long name, three goals, two moments, and in Review the
+/// result of a failed twelfth attempt.
+fn session_view(mode: ScenarioMode) -> SandboxView {
     let goals = vec![
-        play_goal(GoalKind::Kill, "Marines", 3, 8),
-        play_goal(GoalKind::LoseMoreThan, "Mutalisks", 1, 2),
-        play_goal(GoalKind::Survive, "Time", 75, 120),
+        session_goal(true, GoalKind::Kill, "Marines", 3, 8),
+        session_goal(false, GoalKind::LoseMoreThan, "Mutalisks", 1, 2),
+        session_goal(true, GoalKind::Survive, "Time", 75, 120),
     ];
-    let attempt = |attempt| AttemptResultView {
-        attempt,
-        passed: attempt % 2 == 0,
-        seconds: 31.0,
-        goals: goals.clone(),
+    let moment = |frame, caption: &str, marks| MomentView {
+        frame,
+        window: 48,
+        caption: Some(caption.into()),
+        marks,
+        up: true,
+        hinted: true,
+        result: None,
     };
-    let (mut view, _) = (busiest().1, ());
-    view.scenario.name = Some("Muta micro vs marines at the natural".into());
-    view.play = Some(ScenarioPlayView {
-        name: "Muta micro vs marines at the natural".into(),
-        phase,
-        attempt: 12,
-        goals: goals.clone(),
-        coach: Some(CoachView {
-            mark: CoachMark::Attack {
-                at: pos2(900.0, 400.0),
-                radius: 20.0,
+    let ended = EndedView {
+        outcome: AttemptOutcome::Failed,
+        frame: 400,
+        events: vec![
+            EventView::Kill {
+                frame: 120,
+                unit_type: 0,
             },
-            caption: Some("Attack the marine at the edge".into()),
-            moment: 1,
-        }),
-        result: (phase == PlayPhase::Ended).then(|| attempt(12)),
-        history: (8..=12).map(attempt).collect(),
-        unavailable: None,
-        from_builder: false,
+            EventView::Tripped {
+                frame: 400,
+                goal: 0,
+            },
+        ],
+        moments: vec![MomentOutcome::Done, MomentOutcome::Missed],
+    };
+    let mut view = busiest().1;
+    view.paused = mode != ScenarioMode::Try;
+    view.scenario.name = Some("Muta micro vs marines at the natural".into());
+    view.session = Some(SessionView {
+        mode,
+        has_reference: true,
+        reference_matches: true,
+        shown: match mode {
+            ScenarioMode::Opening => None,
+            ScenarioMode::Watch => Some(RunShown::Reference),
+            ScenarioMode::Try | ScenarioMode::Review => Some(RunShown::Attempt),
+        },
+        run_frame: match mode {
+            ScenarioMode::Review => 400,
+            _ => 0,
+        },
+        run_frames: match mode {
+            ScenarioMode::Watch => Some(571),
+            ScenarioMode::Review => Some(400),
+            _ => None,
+        },
+        held_at: (mode == ScenarioMode::Watch).then_some(0),
+        moments: vec![
+            moment(
+                0,
+                "Attack-move past the north edge of the Marines",
+                vec![
+                    MarkView::Move {
+                        from: Some(pos2(1400.0, 500.0)),
+                        to: pos2(1200.0, 380.0),
+                        radius: 60.0,
+                    },
+                    MarkView::Key { text: "A".into() },
+                ],
+            ),
+            moment(
+                96,
+                "Only the top row of Marines can reach you here",
+                vec![MarkView::Ring {
+                    units: vec![(pos2(1150.0, 395.0), 14.0), (pos2(1190.0, 392.0), 14.0)],
+                }],
+            ),
+        ],
+        goals,
+        reference_goals: (mode == ScenarioMode::Review).then(Vec::new),
+        attempts: 12,
+        attempt_ended: (mode == ScenarioMode::Review).then_some(ended),
+        can_rewind: mode == ScenarioMode::Try,
+        history: (1..=12)
+            .map(|attempt| AttemptView {
+                outcome: match attempt % 3 {
+                    0 => AttemptOutcome::Passed,
+                    1 => AttemptOutcome::Failed,
+                    _ => AttemptOutcome::Stopped,
+                },
+                frames: 300 + attempt * 10,
+                moments: Vec::new(),
+            })
+            .collect(),
+        ..SessionView::default()
     });
     view
 }
 
-fn play_rects(phase: PlayPhase, size: Vec2) -> (SandboxFrame, Option<Rect>, Option<Rect>) {
+const MODES: [ScenarioMode; 4] = [
+    ScenarioMode::Opening,
+    ScenarioMode::Watch,
+    ScenarioMode::Try,
+    ScenarioMode::Review,
+];
+
+/// Draws `view` twice on a screen of `size`, and returns the second frame and where `id`'s area
+/// is.
+fn drawn(view: &SandboxView, size: Vec2, ids: &[&str]) -> (SandboxFrame, Vec<Option<Rect>>) {
     let ctx = context();
     let mut ui = SandboxUi::default();
-    let view = play_view(phase);
-    frame(&ctx, &mut ui, &view, size);
-    let out = frame(&ctx, &mut ui, &view, size);
-    let hud = ctx.memory(|memory| memory.area_rect(Id::new("sb_scenario_hud")));
-    let panel = ctx.memory(|memory| {
-        memory
-            .area_rect(Id::new("sb_scenario_card"))
-            .or_else(|| memory.area_rect(Id::new("sb_scenario_result")))
-    });
-    (out, hud, panel)
+    frame(&ctx, &mut ui, view, size);
+    let out = frame(&ctx, &mut ui, view, size);
+    let rects = ids
+        .iter()
+        .map(|id| ctx.memory(|memory| memory.area_rect(Id::new(*id))))
+        .collect();
+    (out, rects)
 }
 
 #[test]
-fn the_scenario_hud_fits_the_bars_band_at_1080p_and_720p() {
-    for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
-        let (_, hud, _) = play_rects(PlayPhase::Running, size);
-        let hud = hud.unwrap();
-        let band_end = size.x - RESOURCES_WIDTH * size.y / 1080.0;
-        assert!(hud.right() <= band_end, "{size:?}: {hud:?} past {band_end}");
-        assert!(hud.left() >= BAND_START * size.y / 1080.0);
+fn the_scenario_bar_fits_the_band_in_every_mode_at_1080p_and_720p() {
+    for mode in MODES {
+        for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
+            let mut view = session_view(mode);
+            view.session.as_mut().unwrap().from_builder = true;
+            let (_, rects) = drawn(&view, size, &["sb_scenario_bar", "sb_scenario_timeline"]);
+            let bar = rects[0].unwrap();
+            let band_end = size.x - RESOURCES_WIDTH * size.y / 1080.0;
+            assert!(
+                bar.right() <= band_end,
+                "{mode:?} {size:?}: {bar:?} past {band_end}"
+            );
+            assert!(bar.left() >= BAND_START * size.y / 1080.0);
+            if let Some(timeline) = rects[1] {
+                assert!(
+                    timeline.right() <= band_end,
+                    "{mode:?} {size:?}: {timeline:?}"
+                );
+                assert!(timeline.top() >= bar.bottom(), "{mode:?} {size:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn watching_and_reviewing_hang_a_timeline_under_the_bar_and_trying_does_not() {
+    for mode in MODES {
+        let (_, rects) = drawn(
+            &session_view(mode),
+            vec2(1920.0, 1080.0),
+            &["sb_scenario_timeline"],
+        );
+        let expected = matches!(mode, ScenarioMode::Watch | ScenarioMode::Review);
+        assert_eq!(rects[0].is_some(), expected, "{mode:?}");
     }
 }
 
@@ -478,67 +572,241 @@ fn the_scenario_surfaces_draw_a_goal_of_every_kind() {
         GoalKind::EnemyEnters,
         GoalKind::TimeRunsOut,
     ];
-    for phase in [PlayPhase::Card, PlayPhase::Running, PlayPhase::Ended] {
-        let ctx = context();
-        let mut ui = SandboxUi::default();
-        let mut view = play_view(phase);
-        let play = view.play.as_mut().unwrap();
-        play.goals = kinds
+    for mode in MODES {
+        let mut view = session_view(mode);
+        let session = view.session.as_mut().unwrap();
+        session.goals = kinds
             .iter()
-            .map(|&kind| play_goal(kind, "Marines", 1, 4))
+            .map(|&kind| session_goal(!kind.is_time(), kind, "Marines", 1, 4))
             .collect();
-        if let Some(result) = play.result.as_mut() {
-            result.goals = play.goals.clone();
-        }
-        let size = vec2(1920.0, 1080.0);
-        frame(&ctx, &mut ui, &view, size);
-        frame(&ctx, &mut ui, &view, size);
+        session.reference_goals = (mode == ScenarioMode::Review).then(|| session.goals.clone());
+        drawn(&view, vec2(1920.0, 1080.0), &[]);
     }
 }
 
 #[test]
 fn a_played_scenario_draws_none_of_the_builders_controls() {
-    let ctx = context();
-    let mut ui = SandboxUi::default();
-    let view = play_view(PlayPhase::Running);
-    frame(&ctx, &mut ui, &view, vec2(1920.0, 1080.0));
-    frame(&ctx, &mut ui, &view, vec2(1920.0, 1080.0));
-    assert!(
-        ctx.memory(|memory| memory.area_rect(Id::new("sb_sandbox_bar")))
-            .is_none()
-    );
+    for mode in MODES {
+        let (_, rects) = drawn(
+            &session_view(mode),
+            vec2(1920.0, 1080.0),
+            &["sb_sandbox_bar"],
+        );
+        assert!(rects[0].is_none(), "{mode:?}");
+    }
 }
 
 #[test]
-fn the_start_card_and_the_result_stand_where_the_inspector_does_above_the_command_card() {
-    for phase in [PlayPhase::Card, PlayPhase::Ended] {
+fn the_opening_and_the_result_stand_in_the_world_clear_of_the_console_and_the_goals() {
+    for (mode, id) in [
+        (ScenarioMode::Opening, "sb_scenario_opening"),
+        (ScenarioMode::Review, "sb_scenario_result"),
+    ] {
         for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
-            let (out, _, panel) = play_rects(phase, size);
-            let panel = panel.unwrap();
-            let screen = Rect::from_min_size(pos2(0.0, 0.0), size);
-            let (origin, _) = inspector::place(screen);
-            assert_eq!(panel.min, origin, "{phase:?}");
-            assert_eq!(panel.width(), inspector::WIDTH, "{phase:?}");
-            // The command card's top on both screens.
-            let card_top = size.y * 733.0 / 1080.0;
-            assert!(panel.bottom() < card_top, "{phase:?} {size:?}: {panel:?}");
-            assert!(out.hit_rects.contains(&panel));
+            let (out, rects) = drawn(
+                &session_view(mode),
+                size,
+                &[
+                    id,
+                    "sb_scenario_bar",
+                    "sb_scenario_goals",
+                    "sb_scenario_keys",
+                ],
+            );
+            let card = rects[0].unwrap();
+            let console_top = size.y * CONSOLE_TOP;
+            assert!(card.bottom() < console_top, "{mode:?} {size:?}: {card:?}");
+            assert!(card.top() > rects[1].unwrap().bottom(), "{mode:?} {size:?}");
+            if let Some(goals) = rects[2] {
+                assert!(
+                    !card.intersects(goals),
+                    "{mode:?} {size:?}: {card:?} on {goals:?}"
+                );
+            }
+            assert!(
+                (card.center().x - size.x * 0.5).abs() < 1.0,
+                "{mode:?} {size:?}"
+            );
+            assert!(
+                rects[3].is_none(),
+                "the strip of keys stays away from {mode:?}"
+            );
+            assert!(out.hit_rects.contains(&card));
         }
     }
 }
 
 #[test]
-fn the_restart_key_makes_a_new_attempt_only_once_the_scenario_has_started() {
+fn the_moment_watching_holds_on_stays_clear_of_the_bar_and_the_goals() {
+    for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
+        let (out, rects) = drawn(
+            &session_view(ScenarioMode::Watch),
+            size,
+            &[
+                "sb_scenario_moment_card",
+                "sb_scenario_timeline",
+                "sb_scenario_goals",
+            ],
+        );
+        let card = rects[0].unwrap();
+        assert!(
+            card.top() >= rects[1].unwrap().bottom(),
+            "{size:?}: {card:?}"
+        );
+        assert!(!card.intersects(rects[2].unwrap()), "{size:?}: {card:?}");
+        assert!(card.bottom() < size.y * CONSOLE_TOP, "{size:?}: {card:?}");
+        assert!(out.hit_rects.contains(&card));
+    }
+}
+
+#[test]
+fn the_strip_of_keys_stands_above_the_console() {
+    for mode in [ScenarioMode::Watch, ScenarioMode::Try] {
+        for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
+            let (out, rects) = drawn(&session_view(mode), size, &["sb_scenario_keys"]);
+            let strip = rects[0].unwrap();
+            assert!(
+                strip.bottom() < size.y * CONSOLE_TOP,
+                "{mode:?} {size:?}: {strip:?}"
+            );
+            assert!(
+                strip.left() > 0.0 && strip.right() < size.x,
+                "{mode:?} {size:?}"
+            );
+            // It takes no clicks: the world under it is the game's.
+            assert!(!out.hit_rects.contains(&strip), "{mode:?}");
+        }
+    }
+}
+
+/// The commands the keys `keys` ask for, pressed one after another in `mode`.
+fn keyed(view: &SandboxView, keys: &[(egui::Key, egui::Modifiers)]) -> (Vec<bool>, SandboxFrame) {
     let ctx = context();
     let mut ui = SandboxUi::default();
-    let card = play_view(PlayPhase::Card);
-    frame(&ctx, &mut ui, &card, vec2(1920.0, 1080.0));
-    assert!(!ui.retry_attempt());
-    let running = play_view(PlayPhase::Running);
-    frame(&ctx, &mut ui, &running, vec2(1920.0, 1080.0));
-    assert!(ui.retry_attempt());
-    let out = frame(&ctx, &mut ui, &running, vec2(1920.0, 1080.0));
-    assert_eq!(out.commands, vec![SandboxCommand::RetryAttempt]);
+    let size = vec2(1920.0, 1080.0);
+    frame(&ctx, &mut ui, view, size);
+    let taken = keys
+        .iter()
+        .map(|&(key, modifiers)| ui.scenario_key(key, modifiers))
+        .collect();
+    (taken, frame(&ctx, &mut ui, view, size))
+}
+
+fn session(command: SessionCommand) -> SandboxCommand {
+    SandboxCommand::Session(command)
+}
+
+#[test]
+fn each_mode_answers_to_its_own_keys() {
+    use egui::{Key, Modifiers};
+    let none = Modifiers::NONE;
+    let (taken, out) = keyed(
+        &session_view(ScenarioMode::Opening),
+        &[(Key::F6, none), (Key::Space, none), (Key::Backspace, none)],
+    );
+    assert_eq!(taken, [true, false, false]);
+    assert_eq!(out.commands, [session(SessionCommand::Watch)]);
+
+    let (taken, out) = keyed(
+        &session_view(ScenarioMode::Watch),
+        &[(Key::Space, none), (Key::Tab, none), (Key::F5, none)],
+    );
+    assert_eq!(taken, [true, false, true]);
+    assert_eq!(
+        out.commands,
+        [
+            session(SessionCommand::Continue),
+            session(SessionCommand::Try)
+        ]
+    );
+
+    let (taken, out) = keyed(
+        &session_view(ScenarioMode::Try),
+        &[
+            (Key::Space, none),
+            (Key::F6, none),
+            (Key::Minus, none),
+            (Key::Backspace, none),
+            (Key::F5, none),
+        ],
+    );
+    assert_eq!(taken, [false, false, false, true, true]);
+    assert_eq!(
+        out.commands,
+        [
+            session(SessionCommand::Rewind),
+            session(SessionCommand::Try)
+        ]
+    );
+}
+
+#[test]
+fn space_puts_the_result_away_to_review_the_attempt_from_its_start() {
+    use egui::{Key, Modifiers};
+    let none = Modifiers::NONE;
+    let view = session_view(ScenarioMode::Review);
+    let ctx = context();
+    let mut ui = SandboxUi::default();
+    let size = vec2(1920.0, 1080.0);
+    frame(&ctx, &mut ui, &view, size);
+    // The result is up: Tab and Shift+F5 wait until it is put away.
+    assert!(!ui.scenario_key(Key::Tab, none));
+    assert!(ui.scenario_key(Key::Space, none));
+    let out = frame(&ctx, &mut ui, &view, size);
+    assert_eq!(
+        out.commands,
+        [
+            session(SessionCommand::Seek(0)),
+            SandboxCommand::SetPaused(false)
+        ]
+    );
+    assert!(
+        ctx.memory(|memory| memory.area_rect(Id::new("sb_scenario_result")))
+            .is_some(),
+        "drawn on the frame before"
+    );
+    frame(&ctx, &mut ui, &view, size);
+    assert!(ui.scenario_key(Key::Tab, none));
+    assert!(ui.scenario_key(Key::F5, Modifiers::SHIFT));
+    let out = frame(&ctx, &mut ui, &view, size);
+    assert_eq!(
+        out.commands,
+        [
+            session(SessionCommand::Flip),
+            session(SessionCommand::TryFromHere)
+        ]
+    );
+}
+
+#[test]
+fn holding_the_rewind_key_rewinds_again_every_few_repeats() {
+    use egui::{Key, Modifiers};
+    let view = session_view(ScenarioMode::Try);
+    let ctx = context();
+    let mut ui = SandboxUi::default();
+    let size = vec2(1920.0, 1080.0);
+    frame(&ctx, &mut ui, &view, size);
+    assert!(ui.scenario_key(Key::Backspace, Modifiers::NONE));
+    for _ in 0..12 {
+        ui.scenario_key_repeated(Key::Backspace);
+    }
+    let out = frame(&ctx, &mut ui, &view, size);
+    assert_eq!(out.commands, vec![session(SessionCommand::Rewind); 3]);
+}
+
+#[test]
+fn only_watching_and_reviewing_pause() {
+    for mode in MODES {
+        let view = session_view(mode);
+        let ctx = context();
+        let mut ui = SandboxUi::default();
+        let size = vec2(1920.0, 1080.0);
+        frame(&ctx, &mut ui, &view, size);
+        ui.toggle_paused();
+        let out = frame(&ctx, &mut ui, &view, size);
+        let pauses = matches!(mode, ScenarioMode::Watch | ScenarioMode::Review);
+        assert_eq!(!out.commands.is_empty(), pauses, "{mode:?}");
+    }
 }
 
 /// A scenario being made: a goal of each kind.
@@ -602,23 +870,19 @@ fn try_waits_for_a_pass_goal_and_a_position_to_come_back_to() {
     assert!(try_unavailable(&view).is_some(), "no way back to Edit");
 }
 
-/// A scenario being played, from the builder (`from_builder`) or in a game started to play it.
+/// A scenario being tried, from the builder (`from_builder`) or in a game started to play it.
 fn playing(from_builder: bool) -> (SandboxUi, SandboxView) {
     let (ui, mut view) = editing_with_draft(Some(draft()));
     view.mode = match from_builder {
         true => Mode::Scenario,
         false => Mode::Play,
     };
-    view.play = Some(ScenarioPlayView {
-        name: "Ramp".into(),
-        phase: PlayPhase::Running,
-        attempt: 1,
-        goals: Vec::new(),
-        coach: None,
-        result: None,
-        history: Vec::new(),
-        unavailable: None,
+    view.session = Some(SessionView {
+        mode: ScenarioMode::Try,
         from_builder,
+        shown: Some(RunShown::Attempt),
+        attempts: 1,
+        ..SessionView::default()
     });
     (ui, view)
 }
@@ -641,20 +905,20 @@ fn esc_goes_back_to_edit_only_from_a_scenario_played_in_the_builder() {
 }
 
 #[test]
-fn a_scenario_played_in_the_builder_shows_its_way_back_under_the_hud() {
-    for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
-        let ctx = context();
-        let (mut ui, view) = playing(true);
-        frame(&ctx, &mut ui, &view, size);
-        frame(&ctx, &mut ui, &view, size);
-        let area = |id: &str| ctx.memory(|memory| memory.area_rect(Id::new(id)));
-        let hud = area("sb_scenario_hud").unwrap();
-        let tag = area("sb_scenario_builder_tag").unwrap();
-        assert!(tag.top() > hud.bottom(), "{size:?}: {tag:?} under {hud:?}");
-        assert!(tag.right() < size.x * 0.75, "{size:?}: {tag:?}");
-        let band_end = size.x - RESOURCES_WIDTH * size.y / 1080.0;
-        assert!(hud.right() < band_end, "{size:?}: {hud:?}");
-    }
+fn esc_puts_the_result_away_before_it_goes_back_to_edit() {
+    let ctx = context();
+    let size = vec2(1920.0, 1080.0);
+    let mut view = session_view(ScenarioMode::Review);
+    view.mode = Mode::Scenario;
+    view.session.as_mut().unwrap().from_builder = true;
+    let mut ui = SandboxUi::default();
+    frame(&ctx, &mut ui, &view, size);
+    assert!(ui.escape());
+    let out = frame(&ctx, &mut ui, &view, size);
+    assert!(out.commands.is_empty(), "{:?}", out.commands);
+    assert!(ui.escape());
+    let out = frame(&ctx, &mut ui, &view, size);
+    assert_eq!(out.commands, [SandboxCommand::SetMode(Mode::Edit)]);
 }
 
 #[test]

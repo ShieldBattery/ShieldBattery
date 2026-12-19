@@ -43,10 +43,7 @@ use crate::{tr, tr_plural};
 pub use authoring::{DraftGoalView, NewGoal, RosterEntry, ScenarioDraftView, ScenarioEdit};
 use icons::{Icon, paint_icon};
 pub use placement::spawn_positions;
-pub use scenario_play::{
-    AttemptResultView, CoachMark, CoachView, PlayGoalView, PlayPhase, PlayUnavailable, RESTART_KEY,
-    ScenarioPlayView,
-};
+pub use scenario_play::{CONTINUE_KEY, FLIP_KEY, REWIND_KEY, TRY_KEY, WATCH_KEY};
 pub use session::{
     AreaView, AttemptOutcome, AttemptView, EndedView, EventView, GoalKind, GoalState, GoalView,
     HintsSetting, MarkView, MomentOutcome, MomentView, RunShown, ScenarioMode, SessionCommand,
@@ -385,10 +382,6 @@ pub enum SandboxCommand {
     SetSelectionHealth(u8),
     /// Act as this player: select and command their units.
     ActAs(u8),
-    /// Start the first attempt at the scenario being played.
-    StartAttempt,
-    /// Make a new attempt at the scenario from its start.
-    RetryAttempt,
     /// Change the scenario being made.
     EditScenario(ScenarioEdit),
     /// Play from the edited position, keeping the person's commands as the scenario's reference
@@ -524,9 +517,7 @@ pub struct SandboxView {
     /// erasing (see [`SandboxUi::removing`]), for the count over the box being drawn.
     pub unit_points: Vec<Pos2>,
     pub scenario: ScenarioView,
-    /// The scenario being played, as its HUD draws it: its controls stand in for the builder's.
-    pub play: Option<ScenarioPlayView>,
-    /// All the host tells of the scenario being played, which `play` is condensed from.
+    /// The scenario being played, while one is: its controls stand in for the builder's.
     pub session: Option<SessionView>,
     /// The scenario being made, where the game can save one.
     pub scenario_draft: Option<ScenarioDraftView>,
@@ -554,7 +545,6 @@ impl Default for SandboxView {
             points_per_pixel: 2.25,
             unit_points: Vec::new(),
             scenario: ScenarioView::default(),
-            play: None,
             session: None,
             scenario_draft: None,
             roster: Vec::new(),
@@ -696,10 +686,8 @@ pub struct SandboxUi {
     no_return: bool,
     /// The scenario save whose notice has been put up.
     scenario_save_seen: Option<u32>,
-    /// Where the scenario being played was, as of the last frame.
-    play_phase: Option<PlayPhase>,
-    /// Whether the scenario being played is played from the builder, which `Esc` goes back to.
-    from_builder: bool,
+    /// What the controls of a scenario being played keep of their own.
+    play: scenario_play::PlayUi,
     /// What the goal tool keeps of its own.
     authoring: authoring::Authoring,
 }
@@ -733,6 +721,7 @@ impl SandboxUi {
             self.drag_origin = None;
             self.authoring.reset();
         }
+        self.play.note_asked();
         if let SandboxCommand::KeepPosition = command {
             self.toast = Some(Toast {
                 text: tr!(
@@ -760,22 +749,37 @@ impl SandboxUi {
     }
 
     /// Pauses the game, or resumes it, as the Pause key does. An edited game is always held still,
-    /// so the key does nothing there.
+    /// and a scenario only pauses while it is watched or reviewed, so the key does nothing there.
     pub fn toggle_paused(&mut self) {
-        if self.mode != Mode::Edit {
+        let can_pause = match self.play.is_on() {
+            true => self.play.can_pause(),
+            false => self.mode != Mode::Edit,
+        };
+        if can_pause {
             self.issue(SandboxCommand::SetPaused(!self.paused));
         }
     }
 
-    /// Makes a new attempt at the scenario being played, as its restart key does, returning whether
-    /// a scenario is played and past its start card.
-    pub fn retry_attempt(&mut self) -> bool {
-        match self.play_phase {
-            None | Some(PlayPhase::Card) => false,
-            Some(_) => {
-                self.issue(SandboxCommand::RetryAttempt);
-                true
-            }
+    /// Carries out what `key` asks of the scenario being played, returning whether it asked for
+    /// anything: a key the mode it is in doesn't answer to is the game's.
+    pub fn scenario_key(&mut self, key: egui::Key, modifiers: egui::Modifiers) -> bool {
+        if self.hidden {
+            return false;
+        }
+        let Some(commands) = self.play.key(key, modifiers) else {
+            return false;
+        };
+        for command in commands {
+            self.issue(command);
+        }
+        true
+    }
+
+    /// Carries out what a repeat of `key`, held after a press [`Self::scenario_key`] took, asks
+    /// of the scenario being played.
+    pub fn scenario_key_repeated(&mut self, key: egui::Key) {
+        for command in self.play.key_repeated(key) {
+            self.issue(command);
         }
     }
 
@@ -796,8 +800,10 @@ impl SandboxUi {
         if std::mem::take(&mut self.save_menu_open) {
             return true;
         }
-        if self.mode == Mode::Scenario && self.from_builder {
-            self.issue(SandboxCommand::SetMode(Mode::Edit));
+        if let Some(commands) = self.play.escape() {
+            for command in commands {
+                self.issue(command);
+            }
             return true;
         }
         if self.hidden || self.mode != Mode::Edit {
@@ -822,8 +828,7 @@ impl SandboxUi {
     }
 
     fn remember(&mut self, view: &SandboxView) {
-        self.play_phase = view.play.as_ref().map(|x| x.phase);
-        self.from_builder = view.play.as_ref().is_some_and(|x| x.from_builder);
+        self.play.remember(view);
         self.mode = view.mode;
         self.paused = view.paused;
         self.can_remove = view.can_remove;
@@ -866,8 +871,8 @@ impl SandboxUi {
             out.commands = std::mem::take(&mut self.pending);
             return out;
         }
-        if let Some(play) = &view.play {
-            let outcome = scenario_play::frame(ctx, play, &layout);
+        if let Some(session) = &view.session {
+            let outcome = scenario_play::frame(ctx, &mut self.play, view, session, &layout);
             out.hit_rects.extend(outcome.hit_rects);
             for command in outcome.commands {
                 self.issue(command);
@@ -1402,9 +1407,12 @@ const PANEL_SHADOW: Shadow = Shadow {
 };
 
 /// Where the bar stands on a screen, and whether its controls have room for their names.
+#[derive(Copy, Clone)]
 struct BarLayout {
     origin: Pos2,
     compact: bool,
+    /// Where the band the bar stands in ends, at the resource readout.
+    band_end: f32,
 }
 
 /// Where the band the bar stands in starts: past the network chip in the screen's top left corner.
@@ -1424,6 +1432,7 @@ impl BarLayout {
         BarLayout {
             origin: pos2(screen.left() + BAND_START + 8.0, screen.top() + 8.0),
             compact: band_end - (screen.left() + BAND_START) < NAMED_BAND,
+            band_end,
         }
     }
 }

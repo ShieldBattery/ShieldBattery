@@ -4,9 +4,10 @@
 
 use egui::{Color32, Rect, pos2};
 use overlay_ui::sandbox::{
-    AttemptResultView, Cheat, CoachMark, CoachView, DraftGoalView, GoalKind, GoalState, Mode,
-    OrderView, PlayGoalView, PlayPhase, PlayerView, RosterEntry, SandboxView, ScenarioDraftView,
-    ScenarioPlayView, ScenarioView, SelectionView, SpawnRace, StateUnavailable, Tool, spawn_units,
+    AttemptOutcome, AttemptView, Cheat, DraftGoalView, EndedView, EventView, GoalKind, GoalState,
+    GoalView, HintsSetting, MarkView, Mode, MomentOutcome, MomentView, OrderView, PlayerView,
+    RosterEntry, RunShown, SandboxView, ScenarioDraftView, ScenarioMode, ScenarioView,
+    SelectionView, SessionView, SpawnRace, StateUnavailable, Tool, spawn_units,
 };
 use serde::{Deserialize, Serialize};
 
@@ -36,18 +37,30 @@ pub struct Knobs {
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlayKnob {
     None,
-    /// The start card.
-    Card,
-    /// An attempt with the coaching marking where to move.
-    Move,
-    /// An attempt with the coaching marking a unit to attack.
-    Attack,
-    /// An attempt with nothing drawn.
-    Plain,
+    /// The opening card of a scenario with a reference run.
+    Opening,
+    /// The opening card of a scenario without one, or goals.
+    OpeningBare,
+    /// The reference run playing.
+    Watch,
+    /// Watching held on a moment.
+    WatchHeld,
+    /// The reference run played to its end.
+    WatchEnd,
+    /// An attempt with a hint marking where to move and the key to press.
+    Try,
+    /// An attempt later on, a hint ringing the units within reach.
+    TryRing,
+    /// An attempt at a scenario without goals.
+    TryNoGoals,
     /// The result of an attempt that failed.
     Failed,
     /// The result of an attempt that passed.
     Passed,
+    /// The attempt reviewed, against the reference run.
+    Review,
+    /// The reference run shown in the attempt's place while reviewing.
+    ReviewReference,
 }
 
 impl Default for Knobs {
@@ -102,36 +115,48 @@ pub enum Preset {
     Play,
     /// Played on a map whose position Play can't return from.
     PlayNoReturn,
-    ScenarioCard,
-    ScenarioMove,
-    ScenarioAttack,
-    ScenarioPlain,
+    ScenarioOpening,
+    ScenarioOpeningBare,
+    ScenarioWatch,
+    ScenarioWatchHeld,
+    ScenarioWatchEnd,
+    ScenarioTry,
+    ScenarioTryRing,
+    ScenarioTryNoGoals,
     ScenarioFailed,
     ScenarioPassed,
+    ScenarioReview,
+    ScenarioReviewReference,
     /// Edited, nothing selected, with a scenario being made: its goal summary.
     ScenarioSummary,
     /// The Goals tool with three goals.
     Goals,
     /// The Goals tool with nothing made yet, a computer's Zerglings selected.
     GoalsEmpty,
-    /// The scenario being made, tried from the builder with the coaching marking a move.
+    /// The scenario being made, tried from the builder with a hint marking a move.
     ScenarioFromBuilder,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 16] = [
+    pub const ALL: [Preset; 22] = [
         Preset::Edit,
         Preset::Units,
         Preset::Selection,
         Preset::Erase,
         Preset::Play,
         Preset::PlayNoReturn,
-        Preset::ScenarioCard,
-        Preset::ScenarioMove,
-        Preset::ScenarioAttack,
-        Preset::ScenarioPlain,
+        Preset::ScenarioOpening,
+        Preset::ScenarioOpeningBare,
+        Preset::ScenarioWatch,
+        Preset::ScenarioWatchHeld,
+        Preset::ScenarioWatchEnd,
+        Preset::ScenarioTry,
+        Preset::ScenarioTryRing,
+        Preset::ScenarioTryNoGoals,
         Preset::ScenarioFailed,
         Preset::ScenarioPassed,
+        Preset::ScenarioReview,
+        Preset::ScenarioReviewReference,
         Preset::ScenarioSummary,
         Preset::Goals,
         Preset::GoalsEmpty,
@@ -146,12 +171,18 @@ impl Preset {
             Preset::Erase => "erase",
             Preset::Play => "play",
             Preset::PlayNoReturn => "play-no-return",
-            Preset::ScenarioCard => "scenario-card",
-            Preset::ScenarioMove => "scenario-move",
-            Preset::ScenarioAttack => "scenario-attack",
-            Preset::ScenarioPlain => "scenario-plain",
+            Preset::ScenarioOpening => "scenario-opening",
+            Preset::ScenarioOpeningBare => "scenario-opening-bare",
+            Preset::ScenarioWatch => "scenario-watch",
+            Preset::ScenarioWatchHeld => "scenario-watch-held",
+            Preset::ScenarioWatchEnd => "scenario-watch-end",
+            Preset::ScenarioTry => "scenario-try",
+            Preset::ScenarioTryRing => "scenario-try-ring",
+            Preset::ScenarioTryNoGoals => "scenario-try-no-goals",
             Preset::ScenarioFailed => "scenario-failed",
             Preset::ScenarioPassed => "scenario-passed",
+            Preset::ScenarioReview => "scenario-review",
+            Preset::ScenarioReviewReference => "scenario-review-reference",
             Preset::ScenarioSummary => "scenario-summary",
             Preset::Goals => "goals",
             Preset::GoalsEmpty => "goals-empty",
@@ -181,12 +212,18 @@ impl Preset {
                 sandbox.paused = true;
                 sandbox.eud = true;
             }
-            Preset::ScenarioCard => sandbox.scenario = PlayKnob::Card,
-            Preset::ScenarioMove => sandbox.scenario = PlayKnob::Move,
-            Preset::ScenarioAttack => sandbox.scenario = PlayKnob::Attack,
-            Preset::ScenarioPlain => sandbox.scenario = PlayKnob::Plain,
+            Preset::ScenarioOpening => sandbox.scenario = PlayKnob::Opening,
+            Preset::ScenarioOpeningBare => sandbox.scenario = PlayKnob::OpeningBare,
+            Preset::ScenarioWatch => sandbox.scenario = PlayKnob::Watch,
+            Preset::ScenarioWatchHeld => sandbox.scenario = PlayKnob::WatchHeld,
+            Preset::ScenarioWatchEnd => sandbox.scenario = PlayKnob::WatchEnd,
+            Preset::ScenarioTry => sandbox.scenario = PlayKnob::Try,
+            Preset::ScenarioTryRing => sandbox.scenario = PlayKnob::TryRing,
+            Preset::ScenarioTryNoGoals => sandbox.scenario = PlayKnob::TryNoGoals,
             Preset::ScenarioFailed => sandbox.scenario = PlayKnob::Failed,
             Preset::ScenarioPassed => sandbox.scenario = PlayKnob::Passed,
+            Preset::ScenarioReview => sandbox.scenario = PlayKnob::Review,
+            Preset::ScenarioReviewReference => sandbox.scenario = PlayKnob::ReviewReference,
             Preset::ScenarioSummary => sandbox.draft = true,
             Preset::Goals => {
                 sandbox.draft = true;
@@ -198,7 +235,7 @@ impl Preset {
             }
             Preset::ScenarioFromBuilder => {
                 sandbox.draft = true;
-                sandbox.scenario = PlayKnob::Move;
+                sandbox.scenario = PlayKnob::Try;
                 sandbox.from_builder = true;
             }
         }
@@ -206,8 +243,8 @@ impl Preset {
 }
 
 /// The scenario the knob describes, its marks placed for `screen`, as the game would build it for
-/// the muta scenario on The Gardens.
-fn play_view(knob: PlayKnob, screen: Rect) -> Option<ScenarioPlayView> {
+/// the muta scenario on The Gardens. Returns it with whether the game is paused.
+fn session_view(knob: PlayKnob, screen: Rect) -> Option<(SessionView, bool)> {
     // Marks are placed in shares of a 1080p screen, so they land on the same part of the backdrop
     // at any size.
     let at = |x: f32, y: f32| {
@@ -217,7 +254,8 @@ fn play_view(knob: PlayKnob, screen: Rect) -> Option<ScenarioPlayView> {
         )
     };
     let scale = screen.width() / 1920.0;
-    let goal = |kind, label: &str, value, target, state| PlayGoalView {
+    let goal = |pass, kind, label: &str, value, target, state| GoalView {
+        pass,
         kind,
         label: Some(label.into()),
         value,
@@ -226,91 +264,296 @@ fn play_view(knob: PlayKnob, screen: Rect) -> Option<ScenarioPlayView> {
     };
     let goals = |killed, lost, killed_state, lost_state| {
         vec![
-            goal(GoalKind::Kill, "Marines", killed, 8, killed_state),
-            goal(GoalKind::LoseMoreThan, "Mutalisks", lost, 2, lost_state),
+            goal(true, GoalKind::Kill, "Marines", killed, 8, killed_state),
+            goal(
+                false,
+                GoalKind::LoseMoreThan,
+                "Mutalisks",
+                lost,
+                2,
+                lost_state,
+            ),
         ]
     };
-    let attempt = |attempt, passed, seconds, killed, lost| AttemptResultView {
-        attempt,
-        passed,
-        seconds,
-        goals: match passed {
-            true => goals(killed, lost, GoalState::Met, GoalState::Met),
-            false => goals(killed, lost, GoalState::Failed, GoalState::Failed),
-        },
-    };
-    let mut view = ScenarioPlayView {
-        name: "Muta micro vs marines".into(),
-        phase: PlayPhase::Card,
-        attempt: 0,
-        goals: goals(0, 0, GoalState::Pending, GoalState::Pending),
-        coach: None,
+    let pending = |killed, lost| goals(killed, lost, GoalState::Pending, GoalState::Pending);
+    let moment = |frame, window, caption: &str, marks| MomentView {
+        frame,
+        window,
+        caption: Some(caption.into()),
+        marks,
+        up: false,
+        hinted: true,
         result: None,
-        history: Vec::new(),
-        unavailable: None,
-        from_builder: false,
+    };
+    let mut moments = vec![
+        moment(
+            18,
+            36,
+            "Attack-move past the north edge of the Marines",
+            vec![
+                MarkView::Move {
+                    from: Some(at(1480.0, 470.0)),
+                    to: at(1230.0, 360.0),
+                    radius: 64.0 * scale,
+                },
+                MarkView::Key { text: "A".into() },
+            ],
+        ),
+        moment(
+            96,
+            48,
+            "Only the top row of Marines can reach you here",
+            vec![MarkView::Ring {
+                units: [
+                    (1150.0, 395.0),
+                    (1190.0, 392.0),
+                    (1230.0, 398.0),
+                    (1270.0, 394.0),
+                ]
+                .into_iter()
+                .map(|(x, y)| (at(x, y), 14.0 * scale))
+                .collect(),
+            }],
+        ),
+        moment(
+            207,
+            36,
+            "Now attack into what is left of the clump",
+            vec![MarkView::Move {
+                from: Some(at(1230.0, 360.0)),
+                to: at(1250.0, 470.0),
+                radius: 48.0 * scale,
+            }],
+        ),
+        moment(
+            420,
+            72,
+            "Every Marine down, with two Mutalisks lost at most",
+            Vec::new(),
+        ),
+    ];
+    let events = |killed: &[u32], lost: &[u32], end: Option<EventView>| {
+        let mut events: Vec<EventView> = killed
+            .iter()
+            .map(|&frame| EventView::Kill {
+                frame,
+                unit_type: 0,
+            })
+            .chain(lost.iter().map(|&frame| EventView::Loss {
+                frame,
+                unit_type: 43,
+            }))
+            .chain(end)
+            .collect();
+        events.sort_by_key(|event| match *event {
+            EventView::Met { frame, .. }
+            | EventView::Missed { frame, .. }
+            | EventView::Tripped { frame, .. }
+            | EventView::Kill { frame, .. }
+            | EventView::Loss { frame, .. } => frame,
+        });
+        events
+    };
+    let reference_ended = EndedView {
+        outcome: AttemptOutcome::Passed,
+        frame: 571,
+        events: events(
+            &[150, 188, 240, 262, 301, 355, 410, 471],
+            &[330],
+            Some(EventView::Met {
+                frame: 471,
+                goal: 0,
+            }),
+        ),
+        moments: vec![MomentOutcome::Done; 4],
+    };
+    let failed = EndedView {
+        outcome: AttemptOutcome::Failed,
+        frame: 372,
+        events: events(
+            &[170, 230, 290, 350],
+            &[200, 260, 372],
+            Some(EventView::Tripped {
+                frame: 372,
+                goal: 0,
+            }),
+        ),
+        moments: vec![
+            MomentOutcome::Done,
+            MomentOutcome::Missed,
+            MomentOutcome::Missed,
+            MomentOutcome::Shown,
+        ],
+    };
+    let passed = EndedView {
+        outcome: AttemptOutcome::Passed,
+        frame: 452,
+        events: events(
+            &[140, 180, 236, 270, 310, 352, 400, 452],
+            &[318],
+            Some(EventView::Met {
+                frame: 452,
+                goal: 0,
+            }),
+        ),
+        moments: vec![
+            MomentOutcome::Done,
+            MomentOutcome::Done,
+            MomentOutcome::Missed,
+            MomentOutcome::Done,
+        ],
+    };
+    let history = |ended: &[(AttemptOutcome, u32)]| {
+        ended
+            .iter()
+            .map(|&(outcome, frames)| AttemptView {
+                outcome,
+                frames,
+                moments: Vec::new(),
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut view = SessionView {
+        mode: ScenarioMode::Opening,
+        has_reference: true,
+        reference_matches: true,
+        goals: pending(0, 0),
+        hints: HintsSetting::Fading,
+        reference_ended: Some(reference_ended.clone()),
+        ..SessionView::default()
+    };
+    let mut paused = true;
+    let up = |moments: &mut Vec<MomentView>, frame: u32| {
+        for moment in moments.iter_mut() {
+            moment.up = frame >= moment.frame && frame < moment.frame + moment.window;
+        }
     };
     match knob {
         PlayKnob::None => return None,
-        PlayKnob::Card => {}
-        PlayKnob::Move => {
-            view.phase = PlayPhase::Running;
-            view.attempt = 2;
-            view.goals = goals(2, 0, GoalState::Pending, GoalState::Pending);
-            view.coach = Some(CoachView {
-                mark: CoachMark::Move {
-                    from: Some(at(1480.0, 420.0)),
-                    to: at(1260.0, 330.0),
-                    radius: 64.0 * scale,
-                },
-                caption: Some("Move just outside the marines' range".into()),
-                moment: 0,
-            });
+        PlayKnob::Opening => {}
+        PlayKnob::OpeningBare => {
+            view.has_reference = false;
+            view.reference_ended = None;
+            view.goals = Vec::new();
+            moments.clear();
         }
-        PlayKnob::Attack => {
-            view.phase = PlayPhase::Running;
-            view.attempt = 2;
-            view.goals = goals(2, 0, GoalState::Pending, GoalState::Pending);
-            view.coach = Some(CoachView {
-                mark: CoachMark::Attack {
-                    at: at(1185.0, 385.0),
-                    radius: 30.0 * scale,
-                },
-                caption: Some("Attack the marine at the edge".into()),
-                moment: 1,
-            });
+        PlayKnob::Watch => {
+            view.mode = ScenarioMode::Watch;
+            view.shown = Some(RunShown::Reference);
+            view.run_frame = 250;
+            view.run_frames = Some(571);
+            view.goals = pending(4, 0);
+            paused = false;
         }
-        PlayKnob::Plain => {
-            view.phase = PlayPhase::Running;
-            view.attempt = 5;
-            view.goals = goals(4, 1, GoalState::Pending, GoalState::Pending);
+        PlayKnob::WatchHeld => {
+            view.mode = ScenarioMode::Watch;
+            view.shown = Some(RunShown::Reference);
+            view.run_frame = 96;
+            view.run_frames = Some(571);
+            view.held_at = Some(1);
+            view.goals = pending(0, 0);
         }
-        PlayKnob::Failed => {
-            view.phase = PlayPhase::Ended;
-            view.attempt = 3;
-            view.history = vec![
-                attempt(1, false, 21.4, 3, 3),
-                attempt(2, true, 34.0, 8, 1),
-                attempt(3, false, 26.8, 5, 3),
-            ];
-            view.result = view.history.last().cloned();
-            view.goals = view.result.as_ref().unwrap().goals.clone();
+        PlayKnob::WatchEnd => {
+            view.mode = ScenarioMode::Watch;
+            view.shown = Some(RunShown::Reference);
+            view.run_frame = 571;
+            view.run_frames = Some(571);
+            view.goals = goals(8, 1, GoalState::Met, GoalState::Pending);
+        }
+        PlayKnob::Try | PlayKnob::TryRing => {
+            view.mode = ScenarioMode::Try;
+            view.shown = Some(RunShown::Attempt);
+            view.attempts = 2;
+            view.run_frame = match knob {
+                PlayKnob::Try => 30,
+                _ => 110,
+            };
+            view.goals = match knob {
+                PlayKnob::Try => pending(0, 0),
+                _ => pending(1, 0),
+            };
+            view.can_rewind = knob == PlayKnob::TryRing;
+            view.history = history(&[(AttemptOutcome::Failed, 372)]);
+            paused = false;
+        }
+        PlayKnob::TryNoGoals => {
+            view.mode = ScenarioMode::Try;
+            view.shown = Some(RunShown::Attempt);
+            view.attempts = 1;
+            view.run_frame = 820;
+            view.goals = Vec::new();
+            view.can_rewind = true;
+            view.has_reference = false;
+            view.reference_ended = None;
+            moments.clear();
+            paused = false;
+        }
+        PlayKnob::Failed | PlayKnob::Review | PlayKnob::ReviewReference => {
+            view.mode = ScenarioMode::Review;
+            view.attempts = 3;
+            view.attempt_ended = Some(failed.clone());
+            view.history = history(&[
+                (AttemptOutcome::Failed, 290),
+                (AttemptOutcome::Passed, 470),
+                (AttemptOutcome::Failed, 372),
+            ]);
+            view.run_frames = Some(failed.frame);
+            match knob {
+                PlayKnob::Failed => {
+                    view.shown = Some(RunShown::Attempt);
+                    view.run_frame = failed.frame;
+                    view.goals = goals(4, 3, GoalState::Failed, GoalState::Failed);
+                }
+                PlayKnob::Review => {
+                    view.shown = Some(RunShown::Attempt);
+                    view.run_frame = 240;
+                    view.goals = pending(2, 2);
+                    view.reference_goals = Some(pending(3, 0));
+                    paused = false;
+                }
+                _ => {
+                    view.shown = Some(RunShown::Reference);
+                    view.run_frame = 240;
+                    view.run_frames = Some(571);
+                    view.goals = pending(3, 0);
+                    view.attempt_goals = Some(pending(2, 2));
+                }
+            }
+            for (moment, result) in moments.iter_mut().zip(&failed.moments) {
+                if moment.frame + moment.window <= view.run_frame
+                    && view.shown == Some(RunShown::Attempt)
+                {
+                    moment.result = Some(*result);
+                }
+            }
         }
         PlayKnob::Passed => {
-            view.phase = PlayPhase::Ended;
-            view.attempt = 6;
-            view.history = vec![
-                attempt(2, true, 34.0, 8, 1),
-                attempt(3, false, 26.8, 5, 3),
-                attempt(4, true, 31.2, 8, 0),
-                attempt(5, true, 29.5, 8, 2),
-                attempt(6, true, 17.9, 8, 1),
-            ];
-            view.result = view.history.last().cloned();
-            view.goals = view.result.as_ref().unwrap().goals.clone();
+            view.mode = ScenarioMode::Review;
+            view.attempts = 6;
+            view.shown = Some(RunShown::Attempt);
+            view.attempt_ended = Some(passed.clone());
+            view.run_frame = passed.frame;
+            view.run_frames = Some(passed.frame);
+            view.goals = goals(8, 1, GoalState::Met, GoalState::Met);
+            view.history = history(&[
+                (AttemptOutcome::Passed, 470),
+                (AttemptOutcome::Failed, 372),
+                (AttemptOutcome::Passed, 501),
+                (AttemptOutcome::Stopped, 210),
+                (AttemptOutcome::Passed, 452),
+            ]);
         }
     }
-    Some(view)
+    up(&mut moments, view.run_frame);
+    if view.mode == ScenarioMode::Try {
+        // Fading hints after a failed attempt: those it missed.
+        for (moment, missed) in moments.iter_mut().zip([false, true, true, false]) {
+            moment.hinted = missed || knob == PlayKnob::Try;
+        }
+    }
+    view.frame = view.run_frame;
+    view.moments = moments;
+    Some((view, paused))
 }
 
 /// The scenario being made: three goals, the first of which has lost some of the units it counts.
@@ -376,18 +619,19 @@ pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
         name: name.into(),
         count,
     };
-    let mut play = play_view(knobs.scenario, screen);
-    if let Some(play) = play.as_mut().filter(|_| knobs.from_builder) {
-        play.from_builder = true;
-        play.name = "The Gardens ramp hold".into();
+    let session = session_view(knobs.scenario, screen);
+    let paused = session.as_ref().map_or(knobs.paused, |x| x.1);
+    let mut session = session.map(|x| x.0);
+    if let Some(session) = session.as_mut().filter(|_| knobs.from_builder) {
+        session.from_builder = true;
     }
     SandboxView {
-        mode: match (knobs.playing, &play) {
-            (_, Some(play)) if play.from_builder => Mode::Scenario,
+        mode: match (knobs.playing, &session) {
+            (_, Some(session)) if session.from_builder => Mode::Scenario,
             (true, _) | (_, Some(_)) => Mode::Play,
             (false, None) => Mode::Edit,
         },
-        paused: knobs.paused,
+        paused,
         speed: 2,
         state_unavailable: knobs.eud.then_some(StateUnavailable::EudTriggers),
         cheats: Cheat::ALL
@@ -425,13 +669,14 @@ pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
         map_name: "The Gardens".into(),
         points_per_pixel,
         scenario: ScenarioView {
-            name: match knobs.scenario {
-                PlayKnob::None => knobs.named.then(|| "The Gardens lings rush".into()),
-                _ => Some("Muta micro vs marines".into()),
+            name: match (knobs.scenario, knobs.from_builder) {
+                (PlayKnob::None, _) => knobs.named.then(|| "The Gardens lings rush".into()),
+                (_, true) => Some("The Gardens ramp hold".into()),
+                (_, false) => Some("Muta micro vs marines".into()),
             },
             ..ScenarioView::default()
         },
-        play,
+        session,
         scenario_draft: Some(match knobs.draft {
             true => draft_view(),
             false => ScenarioDraftView::default(),
@@ -474,12 +719,18 @@ pub fn knobs_ui(knobs: &mut crate::knobs::Knobs, ui: &mut egui::Ui) -> bool {
         ui.label("Scenario:");
         for (scenario, label) in [
             (PlayKnob::None, "none"),
-            (PlayKnob::Card, "card"),
-            (PlayKnob::Move, "move"),
-            (PlayKnob::Attack, "attack"),
-            (PlayKnob::Plain, "plain"),
+            (PlayKnob::Opening, "opening"),
+            (PlayKnob::OpeningBare, "opening bare"),
+            (PlayKnob::Watch, "watch"),
+            (PlayKnob::WatchHeld, "watch held"),
+            (PlayKnob::WatchEnd, "watch end"),
+            (PlayKnob::Try, "try"),
+            (PlayKnob::TryRing, "try ring"),
+            (PlayKnob::TryNoGoals, "try no goals"),
             (PlayKnob::Failed, "failed"),
             (PlayKnob::Passed, "passed"),
+            (PlayKnob::Review, "review"),
+            (PlayKnob::ReviewReference, "review reference"),
         ] {
             changed |= ui
                 .selectable_value(&mut sandbox.scenario, scenario, label)

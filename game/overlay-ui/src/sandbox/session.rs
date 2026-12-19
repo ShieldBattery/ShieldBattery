@@ -63,9 +63,10 @@ pub struct GoalView {
 }
 
 /// What the person is doing with the scenario.
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
 pub enum ScenarioMode {
     /// At the start of the scenario, the world held still before anything is played.
+    #[default]
     Opening,
     /// The reference run is played back.
     Watch,
@@ -103,19 +104,20 @@ pub enum SessionCommand {
     Flip,
     /// Try on from the frame of the run shown, as a new attempt.
     TryFromHere,
-    /// Show the moments' hints this way from the next attempt on.
+    /// Show the moments' hints this way, the attempt being made included.
     SetHints(HintsSetting),
     /// Leave a scenario played from the builder, back to Edit.
     Leave,
 }
 
 /// How hints are shown while trying.
-#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Default)]
 pub enum HintsSetting {
     /// Every moment's.
     Always,
     /// Every moment's on the first attempts, then fewer as the attempts go well, none once one has
     /// passed.
+    #[default]
     Fading,
     Off,
 }
@@ -214,7 +216,7 @@ pub struct AttemptView {
 }
 
 /// Everything the host tells of the scenario being played.
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Default)]
 pub struct SessionView {
     pub mode: ScenarioMode,
     /// Whether it is played from the builder, which `Esc` goes back to.
@@ -238,6 +240,9 @@ pub struct SessionView {
     pub goals: Vec<GoalView>,
     /// The goals as they stood in the reference run at the same frame, while an attempt is shown.
     pub reference_goals: Option<Vec<GoalView>>,
+    /// The goals as they stood in the attempt reviewed at the same frame, while the reference run
+    /// is shown in its place.
+    pub attempt_goals: Option<Vec<GoalView>>,
     /// How many attempts have been made.
     pub attempts: u32,
     /// How many commands of the person's the attempt has kept so far.
