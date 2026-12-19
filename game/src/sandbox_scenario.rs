@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::app_messages::GameType;
 
 /// The version of the format this build reads and writes.
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,90 +43,321 @@ pub struct Scenario {
     /// The tiles creep covers, as runs along the map's rows. Left out where there is none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub creep: Vec<CreepRun>,
-    /// What makes the scenario a drill to be played, if it is one.
+    /// The seed the synced RNG starts every run of the scenario from: each attempt, the reference
+    /// run and each attempt played back. With [`Scenario::vary_luck`] an attempt draws its own.
+    pub seed: u32,
+    /// Whether each attempt starts the synced RNG from a seed of its own rather than
+    /// [`Scenario::seed`], so that its luck varies. Every attempt records the seed it had.
+    pub vary_luck: bool,
+    /// What the person sees of the map while playing the scenario.
+    pub vision: Vision,
+    /// Named parts of the map that goals refer to by their index.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub areas: Vec<ScenarioArea>,
+    /// What an attempt has to do to pass, and what fails it. Left out when there is neither.
+    #[serde(default, skip_serializing_if = "ScenarioGoals::is_empty")]
+    pub goals: ScenarioGoals,
+    /// A recorded run of the scenario that shows how it is played.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub drill: Option<ScenarioDrill>,
+    pub reference: Option<ScenarioRun>,
+    /// The coaching: what to do at points of the reference run, shown as hints while trying.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moments: Vec<ScenarioMoment>,
 }
 
-/// A drill: the scenario played again and again, each try (a rep) from its position, until its
-/// goals are met at full speed (see `bw_scr::sandbox::drill`).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// What the person sees of the map while playing a scenario.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ScenarioDrill {
-    /// One line saying what the drill practises.
-    pub aim: String,
-    /// What a rep has to do to pass: every one of them.
-    pub goals: Vec<DrillGoal>,
-    /// The coaching, shown one step at a time, in order.
-    pub steps: Vec<DrillStep>,
-    /// The step the coaching goes back to once the last is done.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repeat_from: Option<u32>,
-    /// The speeds the reps step up through, slowest first, as multiples of the Fastest speed.
-    pub speeds: Vec<f64>,
+pub enum Vision {
+    /// Only what their units see, under the fog of war.
+    #[default]
+    Fog,
+    /// The whole map.
+    Revealed,
 }
 
-/// A goal of a drill. `label` names what is counted for the player, in the drill's language.
+/// A named rectangle of the map, in map pixels, its edges included.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScenarioArea {
+    pub name: String,
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+impl ScenarioArea {
+    /// Whether the map pixel `(x, y)` is inside the area.
+    pub fn contains(&self, (x, y): (i32, i32)) -> bool {
+        (self.left..=self.right).contains(&x) && (self.top..=self.bottom).contains(&y)
+    }
+}
+
+/// The goals of a scenario: an attempt passes once every pass goal is met, and fails as soon as one
+/// fail goal trips.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScenarioGoals {
+    pub pass: Vec<PassGoal>,
+    pub fail: Vec<FailGoal>,
+}
+
+impl ScenarioGoals {
+    pub fn is_empty(&self) -> bool {
+        self.pass.is_empty() && self.fail.is_empty()
+    }
+}
+
+/// A goal an attempt has to meet to pass. `label` names what is counted for the player, in the
+/// scenario's language. Units named by `units` are [`ScenarioUnit::index`]es; the units a goal
+/// counts are those there are as an attempt starts.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-pub enum DrillGoal {
-    /// Kill `count` units of the scenario's player `owner` (an index into [`Scenario::players`]),
-    /// of type `unit_type` if given.
+pub enum PassGoal {
+    /// Kill `count` units of the scenario's player `owner`: of type `unit_type` if given, of the
+    /// units `units` names if any.
     Kill {
-        count: u32,
         owner: u8,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         unit_type: Option<u16>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        units: Vec<u32>,
+        count: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
     },
-    /// Lose at most `count` of the local player's own units, of type `unit_type` if given.
-    LoseAtMost {
-        count: u32,
+    /// Have `count` finished units of type `unit_type`, the tech `tech` (`count` 1), or `count`
+    /// levels of the upgrade `upgrade`: exactly one of the three. By attempt frame `by_frame`, if
+    /// given.
+    Have {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         unit_type: Option<u16>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        tech: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        upgrade: Option<u8>,
+        count: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by_frame: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
     },
-    /// Meet the other goals within `seconds` of game time.
-    Within {
-        seconds: u32,
+    /// Have `count` of the local player's units (of type `unit_type` if given) inside the area at
+    /// index `area` at once.
+    Reach {
+        area: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unit_type: Option<u16>,
+        count: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
+    /// See a unit of type `unit_type` of the scenario's player `owner`.
+    Spot {
+        unit_type: u16,
+        owner: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
+    /// Gather `amount` minerals or gas during the attempt, by attempt frame `by_frame` if given.
+    Gather {
+        resource: GatheredResource,
+        amount: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by_frame: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
+    /// Reach attempt frame `until_frame` without failing.
+    Survive {
+        until_frame: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,
     },
 }
 
-/// One step of a drill's coaching.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DrillStep {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub caption: Option<String>,
-    pub mark: DrillMark,
-    /// Whether the game holds still once this step comes up, until the player does it.
-    pub wait: bool,
+pub enum GatheredResource {
+    Minerals,
+    Gas,
 }
 
-/// What a step of the coaching marks in the world, and so what doing it means.
+/// A goal that fails an attempt as soon as it trips.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-pub enum DrillMark {
-    /// No mark: done with the player's next order.
-    None,
-    /// Move into the circle of `radius` map pixels around `(x, y)`: done when most of the player's
-    /// units are inside it.
-    MoveTo { x: i32, y: i32, radius: i32 },
-    /// Attack the first of the units `targets` names (by [`ScenarioUnit::index`]) still alive: done
-    /// when the player orders an attack on it or it takes damage.
-    Attack { targets: Vec<u32> },
+pub enum FailGoal {
+    /// Lose more than `count` of the local player's units (0: lose none): of type `unit_type` if
+    /// given, of the units `units` names if any.
+    LoseMoreThan {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unit_type: Option<u16>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        units: Vec<u32>,
+        count: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
+    /// A unit of another player enters the area at index `area`, before attempt frame `by_frame`
+    /// if given.
+    EnemyEnters {
+        area: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by_frame: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
+    /// The attempt reaches attempt frame `frame` before it has passed.
+    TimeRunsOut {
+        frame: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+    },
+}
+
+/// A recorded run of a scenario: the commands of the local player's side, each at the frame it ran
+/// on, counted from the run's start.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScenarioRun {
+    /// The seed the synced RNG started the run from.
+    pub seed: u32,
+    /// How many frames the run lasted.
+    pub frames: u32,
+    /// In the order they ran, so by frame.
+    pub commands: Vec<ScenarioCommand>,
+    /// The state hash of the position the run started from, as 16 hex digits: a start that hashes
+    /// otherwise isn't the position the run was recorded from, which it may not play back on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_hash: Option<String>,
+}
+
+/// A game command as a turn carries it, run as a player at a frame of a run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScenarioCommand {
+    /// The frame it ran on, counted from the run's start; it ran before that frame was simulated.
+    pub frame: u32,
+    /// The player it ran as, as an index into [`Scenario::players`].
+    pub player: u8,
+    /// The command's bytes, in base64.
+    pub bytes: String,
+}
+
+/// A point of the reference run the coaching marks: shown as a hint from `frame` for `window`
+/// frames while trying, and stopping the reference run while it is watched.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScenarioMoment {
+    /// The frame of the run it comes up on.
+    pub frame: u32,
+    /// How many frames its hint stays up.
+    pub window: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    pub marks: Vec<MomentMark>,
+}
+
+/// What a moment draws on the map.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum MomentMark {
+    /// An arrow to `to`, from `from` or else from the local player's units.
+    Move {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<Point>,
+        to: Point,
+    },
+    /// Rings around the units `units` names.
+    Ring { units: Vec<u32> },
+    /// A path through `points`.
+    Path { points: Vec<Point> },
+    /// A key to press, shown by the cursor.
+    Key { text: String },
+}
+
+/// One attempt at a scenario as the app keeps it, the last few of each, to play the last back and
+/// to fade the coaching over attempts.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScenarioAttempt {
+    /// The seed the synced RNG started the attempt from.
+    pub seed: u32,
+    /// How many frames the attempt lasted.
+    pub frames: u32,
+    pub outcome: AttemptOutcome,
+    /// The commands of the local player's side, as in [`ScenarioRun::commands`].
+    pub commands: Vec<ScenarioCommand>,
+    /// How each of the scenario's moments went, by its index.
+    pub moments: Vec<MomentResult>,
+    /// What happened to the goals, in the order it happened.
+    pub events: Vec<AttemptEvent>,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AttemptOutcome {
+    /// Every pass goal was met.
+    Passed,
+    /// A fail goal tripped, a pass goal couldn't be met any more, or no unit was left.
+    Failed,
+    /// Left before either.
+    Stopped,
+}
+
+/// How an attempt did at a moment of the coaching.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MomentResult {
+    /// The player did what its marks ask within its window.
+    Done,
+    /// Its window closed without the player doing what its marks ask.
+    Missed,
+    /// It asks nothing that can be told done (a caption, a path or a key), or the attempt ended
+    /// before its window closed.
+    Shown,
+}
+
+/// Something that happened to an attempt's goals, at a frame of the attempt.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum AttemptEvent {
+    /// The pass goal at index `goal` was met.
+    Met { frame: u32, goal: u32 },
+    /// The pass goal at index `goal` can't be met any more.
+    Missed { frame: u32, goal: u32 },
+    /// The fail goal at index `goal` tripped.
+    Tripped { frame: u32, goal: u32 },
+    /// A unit of another player that a goal counts was killed: its type as the attempt started.
+    Kill { frame: u32, unit_type: u16 },
+    /// A unit of the local player's that a goal counts was lost.
+    Loss { frame: u32, unit_type: u16 },
+}
+
+/// Who gives the orders of a computer player.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ControlledBy {
+    /// Nobody: its units keep the orders they were saved with and react as the game has them.
+    #[default]
+    HoldStill,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -186,6 +417,9 @@ pub struct ScenarioPlayer {
     pub upgrades: Vec<ScenarioUpgrade>,
     /// The ids of every tech they have.
     pub tech: Vec<u8>,
+    /// For a computer: who gives its units their orders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub controlled_by: Option<ControlledBy>,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

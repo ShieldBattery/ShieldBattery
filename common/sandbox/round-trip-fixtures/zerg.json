@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "00000000-0000-4000-8000-000000000002",
   "name": "Round trip: zerg",
   "description": "Every Zerg state: a Hatchery with two Larvae rallying to a point, a Hatchery with a Larva morphing to a Lair, an Egg, a Cocoon and a Lurker Egg, a Spawning Pool being built, an Evolution Chamber upgrading carapace, a Queen's Nest researching Ensnare, a burrowed Zergling and Lurker, Zerglings loaded in an Overlord, a Drone carrying gas and one gathering minerals, a Mutalisk with two kills that the computer parasited attacking its Marine, a Hydralisk attack-moving, and the creep they stand on. A burrowed Drone carries minerals. Creep no building spreads lies by the Marine.",
@@ -26,10 +26,7 @@
           "level": 1
         }
       ],
-      "tech": [
-        11,
-        32
-      ]
+      "tech": [11, 32]
     },
     {
       "kind": "computer",
@@ -39,7 +36,8 @@
       "minerals": 500,
       "gas": 0,
       "upgrades": [],
-      "tech": []
+      "tech": [],
+      "controlledBy": "holdStill"
     }
   ],
   "units": [
@@ -310,9 +308,7 @@
         "target": 16
       },
       "kills": 2,
-      "parasitedBy": [
-        1
-      ]
+      "parasitedBy": [1]
     },
     {
       "index": 18,
@@ -832,65 +828,20 @@
     "y": 300
   },
   "creep": [
-    [
-      11,
-      16,
-      3
-    ],
-    [
-      11,
-      20,
-      8
-    ],
-    [
-      12,
-      16,
-      12
-    ],
-    [
-      13,
-      16,
-      12
-    ],
-    [
-      14,
-      11,
-      18
-    ],
-    [
-      15,
-      12,
-      18
-    ],
-    [
-      16,
-      14,
-      16
-    ],
-    [
-      17,
-      14,
-      16
-    ],
-    [
-      18,
-      14,
-      16
-    ],
-    [
-      19,
-      14,
-      16
-    ],
-    [
-      20,
-      14,
-      16
-    ],
-    [
-      23,
-      30,
-      3
-    ]
-  ]
+    [11, 16, 3],
+    [11, 20, 8],
+    [12, 16, 12],
+    [13, 16, 12],
+    [14, 11, 18],
+    [15, 12, 18],
+    [16, 14, 16],
+    [17, 14, 16],
+    [18, 14, 16],
+    [19, 14, 16],
+    [20, 14, 16],
+    [23, 30, 3]
+  ],
+  "seed": 828401123,
+  "varyLuck": false,
+  "vision": "fog"
 }

@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "00000000-0000-4000-8000-000000000003",
   "name": "Round trip: protoss",
   "description": "Every Protoss state: a Nexus training Probes and rallying to a point, a Gateway training a Zealot and a Dragoon and rallying to a Zealot with four kills that the computer parasited and blinded, a Forge upgrading ground weapons and Templar Archives researching Psionic Storm, both powered by a Pylon, a Zealot and a Dragoon loaded in a Shuttle, a Reaver with three Scarabs, Probes carrying minerals and gas, and a Dragoon holding. A Probe carrying minerals is loaded in the Shuttle. A Carrier holds four Interceptors. A Reaver stands on a spot whose ground its box does not fit.",
@@ -31,7 +31,8 @@
       "minerals": 500,
       "gas": 0,
       "upgrades": [],
-      "tech": []
+      "tech": [],
+      "controlledBy": "holdStill"
     }
   ],
   "units": [
@@ -48,10 +49,7 @@
         "kind": "none"
       },
       "training": {
-        "queue": [
-          64,
-          64
-        ],
+        "queue": [64, 64],
         "framesLeft": 150
       },
       "rally": {
@@ -85,10 +83,7 @@
         "kind": "none"
       },
       "training": {
-        "queue": [
-          65,
-          66
-        ],
+        "queue": [65, 66],
         "framesLeft": 300
       },
       "rally": {
@@ -242,12 +237,8 @@
         "kind": "none"
       },
       "kills": 4,
-      "parasitedBy": [
-        1
-      ],
-      "blindedBy": [
-        1
-      ]
+      "parasitedBy": [1],
+      "blindedBy": [1]
     },
     {
       "index": 13,
@@ -789,5 +780,8 @@
   "camera": {
     "x": 2900,
     "y": 3300
-  }
+  },
+  "seed": 1426094561,
+  "varyLuck": false,
+  "vision": "fog"
 }

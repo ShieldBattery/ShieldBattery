@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "6d1c0a52-8e4b-4c1e-9d3f-7a2b5e9c4f10",
   "name": "Muta micro vs marines",
   "createdAt": "2026-12-18T04:15:00.000Z",
@@ -35,7 +35,8 @@
           "level": 1
         }
       ],
-      "tech": []
+      "tech": [],
+      "controlledBy": "holdStill"
     }
   ],
   "units": [
@@ -908,73 +909,31 @@
       "amount": 1500
     }
   ],
-  "cheats": [
-    "revealMap"
-  ],
+  "cheats": ["revealMap"],
   "camera": {
     "x": 3243,
     "y": 3560
   },
-  "drill": {
-    "aim": "Pick off the marine at the edge of the group, then pull back before the rest can fire.",
-    "goals": [
+  "seed": 1691538551,
+  "varyLuck": false,
+  "vision": "fog",
+  "goals": {
+    "pass": [
       {
         "kind": "kill",
-        "count": 8,
         "owner": 1,
         "unitType": 0,
+        "count": 8,
         "label": "Marines"
-      },
+      }
+    ],
+    "fail": [
       {
-        "kind": "loseAtMost",
-        "count": 2,
+        "kind": "loseMoreThan",
         "unitType": 43,
+        "count": 2,
         "label": "Mutalisks"
       }
-    ],
-    "steps": [
-      {
-        "caption": "Select your mutalisks and move here, just outside marine range",
-        "mark": {
-          "kind": "moveTo",
-          "x": 3680,
-          "y": 3680,
-          "radius": 48
-        },
-        "wait": false
-      },
-      {
-        "caption": "Attack the marine at the edge",
-        "mark": {
-          "kind": "attack",
-          "targets": [
-            0,
-            1,
-            2,
-            3,
-            4,
-            5,
-            6,
-            7
-          ]
-        },
-        "wait": true
-      },
-      {
-        "caption": "Pull back here before the marines shoot",
-        "mark": {
-          "kind": "moveTo",
-          "x": 3790,
-          "y": 3660,
-          "radius": 64
-        },
-        "wait": false
-      }
-    ],
-    "repeatFrom": 0,
-    "speeds": [
-      0.5,
-      1
     ]
   }
 }

@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "0f8e2c71-5d3a-4b9e-8c1f-2a6b7d9e4f10",
   "name": "The Gardens 2026-12-18 14:03",
   "description": "Mutas against a marine ball.",
@@ -21,7 +21,12 @@
       "team": 1,
       "minerals": 10000,
       "gas": 9875,
-      "upgrades": [{ "id": 11, "level": 1 }],
+      "upgrades": [
+        {
+          "id": 11,
+          "level": 1
+        }
+      ],
       "tech": [11, 12]
     },
     {
@@ -32,7 +37,8 @@
       "minerals": 50,
       "gas": 0,
       "upgrades": [],
-      "tech": [0, 5]
+      "tech": [0, 5],
+      "controlledBy": "holdStill"
     }
   ],
   "units": [
@@ -45,7 +51,11 @@
       "hitPoints": 120,
       "shields": 0,
       "energy": 0,
-      "order": { "kind": "attackMove", "x": 3000, "y": 3100 }
+      "order": {
+        "kind": "attackMove",
+        "x": 3000,
+        "y": 3100
+      }
     },
     {
       "index": 1,
@@ -56,7 +66,10 @@
       "hitPoints": 87.5,
       "shields": 0,
       "energy": 0,
-      "order": { "kind": "attackUnit", "target": 3 }
+      "order": {
+        "kind": "attackUnit",
+        "target": 3
+      }
     },
     {
       "index": 2,
@@ -67,7 +80,11 @@
       "hitPoints": 40,
       "shields": 0,
       "energy": 0,
-      "order": { "kind": "gather", "x": 1008, "y": 528 }
+      "order": {
+        "kind": "gather",
+        "x": 1008,
+        "y": 528
+      }
     },
     {
       "index": 3,
@@ -78,7 +95,9 @@
       "hitPoints": 40,
       "shields": 0,
       "energy": 0,
-      "order": { "kind": "hold" }
+      "order": {
+        "kind": "hold"
+      }
     },
     {
       "index": 4,
@@ -89,7 +108,13 @@
       "hitPoints": 33,
       "shields": 0,
       "energy": 0,
-      "order": { "kind": "patrol", "x": 2700, "y": 2900, "returnX": 3100, "returnY": 3150 }
+      "order": {
+        "kind": "patrol",
+        "x": 2700,
+        "y": 2900,
+        "returnX": 3100,
+        "returnY": 3150
+      }
     },
     {
       "index": 5,
@@ -100,7 +125,11 @@
       "hitPoints": 40,
       "shields": 0,
       "energy": 0,
-      "order": { "kind": "move", "x": 3200, "y": 3300 }
+      "order": {
+        "kind": "move",
+        "x": 3200,
+        "y": 3300
+      }
     },
     {
       "index": 6,
@@ -111,7 +140,9 @@
       "hitPoints": 200,
       "shields": 0,
       "energy": 0,
-      "order": { "kind": "none" }
+      "order": {
+        "kind": "none"
+      }
     },
     {
       "index": 7,
@@ -122,19 +153,217 @@
       "hitPoints": 1250,
       "shields": 0,
       "energy": 0,
-      "order": { "kind": "none" },
+      "order": {
+        "kind": "none"
+      },
       "larvae": 2
     }
   ],
   "resources": [
-    { "x": 1008, "y": 528, "amount": 1460 },
-    { "x": 1040, "y": 520, "amount": 1500 }
+    {
+      "x": 1008,
+      "y": 528,
+      "amount": 1460
+    },
+    {
+      "x": 1040,
+      "y": 520,
+      "amount": 1500
+    }
   ],
   "cheats": ["revealMap", "noSupplyLimit"],
-  "camera": { "x": 800, "y": 480 },
+  "camera": {
+    "x": 800,
+    "y": 480
+  },
   "creep": [
     [21, 31, 6],
     [22, 30, 8],
     [23, 30, 8]
+  ],
+  "seed": 305419896,
+  "varyLuck": true,
+  "vision": "fog",
+  "areas": [
+    {
+      "name": "Marine ball",
+      "left": 2800,
+      "top": 2900,
+      "right": 3200,
+      "bottom": 3300
+    },
+    {
+      "name": "Your base",
+      "left": 900,
+      "top": 500,
+      "right": 1400,
+      "bottom": 1000
+    }
+  ],
+  "goals": {
+    "pass": [
+      {
+        "kind": "kill",
+        "owner": 1,
+        "unitType": 0,
+        "count": 2,
+        "label": "Marines"
+      },
+      {
+        "kind": "kill",
+        "owner": 1,
+        "units": [3, 4, 5],
+        "count": 3
+      },
+      {
+        "kind": "have",
+        "unitType": 43,
+        "count": 4,
+        "byFrame": 2400,
+        "label": "Mutalisks"
+      },
+      {
+        "kind": "have",
+        "tech": 11,
+        "count": 1
+      },
+      {
+        "kind": "have",
+        "upgrade": 11,
+        "count": 2
+      },
+      {
+        "kind": "reach",
+        "area": 0,
+        "unitType": 43,
+        "count": 2
+      },
+      {
+        "kind": "spot",
+        "unitType": 124,
+        "owner": 1
+      },
+      {
+        "kind": "gather",
+        "resource": "minerals",
+        "amount": 200,
+        "byFrame": 3000
+      },
+      {
+        "kind": "gather",
+        "resource": "gas",
+        "amount": 100
+      },
+      {
+        "kind": "survive",
+        "untilFrame": 1440
+      }
+    ],
+    "fail": [
+      {
+        "kind": "loseMoreThan",
+        "unitType": 43,
+        "count": 1,
+        "label": "Mutalisks"
+      },
+      {
+        "kind": "loseMoreThan",
+        "units": [7],
+        "count": 0
+      },
+      {
+        "kind": "enemyEnters",
+        "area": 1,
+        "byFrame": 1200
+      },
+      {
+        "kind": "enemyEnters",
+        "area": 1
+      },
+      {
+        "kind": "timeRunsOut",
+        "frame": 4320
+      }
+    ]
+  },
+  "reference": {
+    "seed": 2271560481,
+    "frames": 480,
+    "commands": [
+      {
+        "frame": 0,
+        "player": 0,
+        "bytes": "YwIAAAAAAQAAAA=="
+      },
+      {
+        "frame": 0,
+        "player": 0,
+        "bytes": "YWAL5AsAAAAA5AAGAA=="
+      },
+      {
+        "frame": 96,
+        "player": 0,
+        "bytes": "GgA="
+      }
+    ],
+    "startHash": "0123456789abcdef"
+  },
+  "moments": [
+    {
+      "frame": 0,
+      "window": 72,
+      "caption": "Move the Mutalisks around the ball",
+      "marks": [
+        {
+          "kind": "move",
+          "from": {
+            "x": 1200,
+            "y": 840
+          },
+          "to": {
+            "x": 2912,
+            "y": 3044
+          }
+        },
+        {
+          "kind": "path",
+          "points": [
+            {
+              "x": 1200,
+              "y": 840
+            },
+            {
+              "x": 2500,
+              "y": 2000
+            },
+            {
+              "x": 2912,
+              "y": 3044
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "frame": 96,
+      "window": 48,
+      "caption": "Stop them right away",
+      "marks": [
+        {
+          "kind": "key",
+          "text": "S"
+        }
+      ]
+    },
+    {
+      "frame": 240,
+      "window": 96,
+      "marks": [
+        {
+          "kind": "ring",
+          "units": [3, 4]
+        }
+      ]
+    }
   ]
 }

@@ -1,5 +1,5 @@
 {
-  "formatVersion": 1,
+  "formatVersion": 2,
   "id": "00000000-0000-4000-8000-000000000001",
   "name": "Round trip: terran",
   "description": "Every Terran state: a Command Center training SCVs and rallying to a Marine, a Nuclear Silo holding a nuke, a Factory rallying to a point with its Machine Shop being built, a Supply Depot an SCV is building, SCVs carrying minerals and gas, Marines loaded in a Dropship and a Bunker, a sieged Siege Tank, a Vulture with two Spider Mines, a lifted Barracks, an Academy researching Restoration, an Engineering Bay upgrading infantry weapons, a stimmed Marine with three kills that the computer parasited and blinded, a cloaked Ghost and Wraith, and units holding, patrolling and moving. An SCV carrying minerals builds a Missile Turret. A second Factory has a Machine Shop researching Siege Mode. A Science Facility with a Physics Lab researches EMP Shockwave. A Supply Depot and a Marine stand under the lifted Barracks. A Marine patrols from a spot whose ground its box does not fit.",
@@ -21,11 +21,7 @@
       "minerals": 500,
       "gas": 500,
       "upgrades": [],
-      "tech": [
-        0,
-        9,
-        10
-      ]
+      "tech": [0, 9, 10]
     },
     {
       "kind": "computer",
@@ -35,7 +31,8 @@
       "minerals": 500,
       "gas": 0,
       "upgrades": [],
-      "tech": []
+      "tech": [],
+      "controlledBy": "holdStill"
     }
   ],
   "units": [
@@ -52,10 +49,7 @@
         "kind": "none"
       },
       "training": {
-        "queue": [
-          7,
-          7
-        ],
+        "queue": [7, 7],
         "framesLeft": 100
       },
       "rally": {
@@ -338,12 +332,8 @@
         "kind": "none"
       },
       "stim": 30,
-      "parasitedBy": [
-        1
-      ],
-      "blindedBy": [
-        1
-      ],
+      "parasitedBy": [1],
+      "blindedBy": [1],
       "kills": 3
     },
     {
@@ -1040,5 +1030,8 @@
   "camera": {
     "x": 2900,
     "y": 3300
-  }
+  },
+  "seed": 1957301246,
+  "varyLuck": false,
+  "vision": "fog"
 }

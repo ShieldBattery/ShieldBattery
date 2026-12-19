@@ -1,0 +1,966 @@
+{
+  "formatVersion": 1,
+  "id": "6d1c0a52-8e4b-4c1e-9d3f-7a2b5e9c4f10",
+  "name": "Muta micro vs marines",
+  "createdAt": "2026-12-18T04:15:00.000Z",
+  "updatedAt": "2026-12-18T05:30:00.000Z",
+  "map": {
+    "hash": "5f014979bdf09883768ac7c6b8bbea6e393fbf500b712eabc66b2f8889fb77d2",
+    "name": "The Gardens",
+    "width": 128,
+    "height": 128
+  },
+  "gameType": "ffa",
+  "players": [
+    {
+      "kind": "you",
+      "race": "z",
+      "aiOff": false,
+      "team": 0,
+      "minerals": 0,
+      "gas": 0,
+      "upgrades": [],
+      "tech": []
+    },
+    {
+      "kind": "computer",
+      "race": "t",
+      "aiOff": true,
+      "team": 0,
+      "minerals": 0,
+      "gas": 0,
+      "upgrades": [
+        {
+          "id": 7,
+          "level": 1
+        }
+      ],
+      "tech": []
+    }
+  ],
+  "units": [
+    {
+      "index": 0,
+      "unitType": 0,
+      "owner": 1,
+      "x": 3512,
+      "y": 3712,
+      "hitPoints": 40,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    },
+    {
+      "index": 1,
+      "unitType": 0,
+      "owner": 1,
+      "x": 3512,
+      "y": 3736,
+      "hitPoints": 40,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    },
+    {
+      "index": 2,
+      "unitType": 0,
+      "owner": 1,
+      "x": 3488,
+      "y": 3712,
+      "hitPoints": 40,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    },
+    {
+      "index": 3,
+      "unitType": 0,
+      "owner": 1,
+      "x": 3488,
+      "y": 3736,
+      "hitPoints": 40,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    },
+    {
+      "index": 4,
+      "unitType": 0,
+      "owner": 1,
+      "x": 3464,
+      "y": 3712,
+      "hitPoints": 40,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    },
+    {
+      "index": 5,
+      "unitType": 0,
+      "owner": 1,
+      "x": 3464,
+      "y": 3736,
+      "hitPoints": 40,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    },
+    {
+      "index": 6,
+      "unitType": 0,
+      "owner": 1,
+      "x": 3440,
+      "y": 3712,
+      "hitPoints": 40,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    },
+    {
+      "index": 7,
+      "unitType": 0,
+      "owner": 1,
+      "x": 3440,
+      "y": 3736,
+      "hitPoints": 40,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    },
+    {
+      "index": 8,
+      "unitType": 106,
+      "owner": 1,
+      "x": 3296,
+      "y": 3664,
+      "hitPoints": 1500,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    },
+    {
+      "index": 9,
+      "unitType": 7,
+      "owner": 1,
+      "x": 3128,
+      "y": 3772,
+      "hitPoints": 60,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "gather",
+        "x": 3136,
+        "y": 3824
+      }
+    },
+    {
+      "index": 10,
+      "unitType": 7,
+      "owner": 1,
+      "x": 3208,
+      "y": 3772,
+      "hitPoints": 60,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "gather",
+        "x": 3200,
+        "y": 3824
+      }
+    },
+    {
+      "index": 11,
+      "unitType": 7,
+      "owner": 1,
+      "x": 3256,
+      "y": 3804,
+      "hitPoints": 60,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "gather",
+        "x": 3264,
+        "y": 3856
+      }
+    },
+    {
+      "index": 12,
+      "unitType": 7,
+      "owner": 1,
+      "x": 3336,
+      "y": 3804,
+      "hitPoints": 60,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "gather",
+        "x": 3328,
+        "y": 3856
+      }
+    },
+    {
+      "index": 13,
+      "unitType": 7,
+      "owner": 1,
+      "x": 3352,
+      "y": 3772,
+      "hitPoints": 60,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "gather",
+        "x": 3360,
+        "y": 3824
+      }
+    },
+    {
+      "index": 14,
+      "unitType": 7,
+      "owner": 1,
+      "x": 3432,
+      "y": 3772,
+      "hitPoints": 60,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "gather",
+        "x": 3424,
+        "y": 3824
+      }
+    },
+    {
+      "index": 15,
+      "unitType": 7,
+      "owner": 1,
+      "x": 3064,
+      "y": 3772,
+      "hitPoints": 60,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "gather",
+        "x": 3072,
+        "y": 3824
+      }
+    },
+    {
+      "index": 16,
+      "unitType": 7,
+      "owner": 1,
+      "x": 3112,
+      "y": 3740,
+      "hitPoints": 60,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "gather",
+        "x": 3104,
+        "y": 3792
+      }
+    },
+    {
+      "index": 17,
+      "unitType": 124,
+      "owner": 1,
+      "x": 3344,
+      "y": 3760,
+      "hitPoints": 200,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    },
+    {
+      "index": 18,
+      "unitType": 109,
+      "owner": 1,
+      "x": 3152,
+      "y": 3552,
+      "hitPoints": 500,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    },
+    {
+      "index": 19,
+      "unitType": 109,
+      "owner": 1,
+      "x": 3152,
+      "y": 3488,
+      "hitPoints": 500,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    },
+    {
+      "index": 20,
+      "unitType": 111,
+      "owner": 1,
+      "x": 3456,
+      "y": 3536,
+      "hitPoints": 1000,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    },
+    {
+      "index": 21,
+      "unitType": 43,
+      "owner": 0,
+      "x": 3768,
+      "y": 3658,
+      "hitPoints": 120,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    },
+    {
+      "index": 22,
+      "unitType": 43,
+      "owner": 0,
+      "x": 3790,
+      "y": 3658,
+      "hitPoints": 120,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    },
+    {
+      "index": 23,
+      "unitType": 43,
+      "owner": 0,
+      "x": 3812,
+      "y": 3658,
+      "hitPoints": 120,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    },
+    {
+      "index": 24,
+      "unitType": 43,
+      "owner": 0,
+      "x": 3768,
+      "y": 3680,
+      "hitPoints": 120,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    },
+    {
+      "index": 25,
+      "unitType": 43,
+      "owner": 0,
+      "x": 3790,
+      "y": 3680,
+      "hitPoints": 120,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    },
+    {
+      "index": 26,
+      "unitType": 43,
+      "owner": 0,
+      "x": 3812,
+      "y": 3680,
+      "hitPoints": 120,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    },
+    {
+      "index": 27,
+      "unitType": 43,
+      "owner": 0,
+      "x": 3768,
+      "y": 3702,
+      "hitPoints": 120,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    },
+    {
+      "index": 28,
+      "unitType": 43,
+      "owner": 0,
+      "x": 3790,
+      "y": 3702,
+      "hitPoints": 120,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    },
+    {
+      "index": 29,
+      "unitType": 43,
+      "owner": 0,
+      "x": 3812,
+      "y": 3702,
+      "hitPoints": 120,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    }
+  ],
+  "resources": [
+    {
+      "x": 4032,
+      "y": 48,
+      "amount": 1500
+    },
+    {
+      "x": 288,
+      "y": 4000,
+      "amount": 5000
+    },
+    {
+      "x": 3840,
+      "y": 4016,
+      "amount": 1500
+    },
+    {
+      "x": 3776,
+      "y": 4016,
+      "amount": 1500
+    },
+    {
+      "x": 3968,
+      "y": 4000,
+      "amount": 5000
+    },
+    {
+      "x": 160,
+      "y": 4016,
+      "amount": 1500
+    },
+    {
+      "x": 96,
+      "y": 4016,
+      "amount": 1500
+    },
+    {
+      "x": 128,
+      "y": 3984,
+      "amount": 1500
+    },
+    {
+      "x": 3808,
+      "y": 3984,
+      "amount": 1500
+    },
+    {
+      "x": 736,
+      "y": 3856,
+      "amount": 1500
+    },
+    {
+      "x": 864,
+      "y": 3856,
+      "amount": 1500
+    },
+    {
+      "x": 3264,
+      "y": 3856,
+      "amount": 1500
+    },
+    {
+      "x": 3328,
+      "y": 3856,
+      "amount": 1500
+    },
+    {
+      "x": 3424,
+      "y": 3824,
+      "amount": 1500
+    },
+    {
+      "x": 3200,
+      "y": 3824,
+      "amount": 1500
+    },
+    {
+      "x": 768,
+      "y": 3824,
+      "amount": 1500
+    },
+    {
+      "x": 832,
+      "y": 3824,
+      "amount": 1500
+    },
+    {
+      "x": 1056,
+      "y": 3824,
+      "amount": 1500
+    },
+    {
+      "x": 992,
+      "y": 3824,
+      "amount": 1500
+    },
+    {
+      "x": 928,
+      "y": 3824,
+      "amount": 1500
+    },
+    {
+      "x": 3360,
+      "y": 3824,
+      "amount": 1500
+    },
+    {
+      "x": 3136,
+      "y": 3824,
+      "amount": 1500
+    },
+    {
+      "x": 3072,
+      "y": 3824,
+      "amount": 1500
+    },
+    {
+      "x": 1024,
+      "y": 3792,
+      "amount": 1500
+    },
+    {
+      "x": 3104,
+      "y": 3792,
+      "amount": 1500
+    },
+    {
+      "x": 3008,
+      "y": 3712,
+      "amount": 5000
+    },
+    {
+      "x": 1120,
+      "y": 3680,
+      "amount": 5000
+    },
+    {
+      "x": 2112,
+      "y": 2912,
+      "amount": 5000
+    },
+    {
+      "x": 2080,
+      "y": 2832,
+      "amount": 1500
+    },
+    {
+      "x": 2080,
+      "y": 2800,
+      "amount": 1500
+    },
+    {
+      "x": 2048,
+      "y": 2768,
+      "amount": 1500
+    },
+    {
+      "x": 2080,
+      "y": 2736,
+      "amount": 1500
+    },
+    {
+      "x": 2048,
+      "y": 2704,
+      "amount": 800
+    },
+    {
+      "x": 2080,
+      "y": 2672,
+      "amount": 800
+    },
+    {
+      "x": 2048,
+      "y": 2640,
+      "amount": 800
+    },
+    {
+      "x": 2080,
+      "y": 2608,
+      "amount": 1500
+    },
+    {
+      "x": 2080,
+      "y": 2576,
+      "amount": 1500
+    },
+    {
+      "x": 512,
+      "y": 2272,
+      "amount": 5000
+    },
+    {
+      "x": 320,
+      "y": 2192,
+      "amount": 1500
+    },
+    {
+      "x": 3776,
+      "y": 2192,
+      "amount": 1500
+    },
+    {
+      "x": 288,
+      "y": 2160,
+      "amount": 1500
+    },
+    {
+      "x": 3808,
+      "y": 2160,
+      "amount": 1500
+    },
+    {
+      "x": 3840,
+      "y": 2128,
+      "amount": 1500
+    },
+    {
+      "x": 256,
+      "y": 2128,
+      "amount": 1500
+    },
+    {
+      "x": 3808,
+      "y": 2096,
+      "amount": 1500
+    },
+    {
+      "x": 288,
+      "y": 2096,
+      "amount": 1500
+    },
+    {
+      "x": 3776,
+      "y": 2064,
+      "amount": 1500
+    },
+    {
+      "x": 320,
+      "y": 2064,
+      "amount": 1500
+    },
+    {
+      "x": 3808,
+      "y": 2032,
+      "amount": 1500
+    },
+    {
+      "x": 288,
+      "y": 2032,
+      "amount": 1500
+    },
+    {
+      "x": 3840,
+      "y": 2000,
+      "amount": 1500
+    },
+    {
+      "x": 256,
+      "y": 2000,
+      "amount": 1500
+    },
+    {
+      "x": 288,
+      "y": 1968,
+      "amount": 1500
+    },
+    {
+      "x": 3808,
+      "y": 1968,
+      "amount": 1500
+    },
+    {
+      "x": 320,
+      "y": 1936,
+      "amount": 1500
+    },
+    {
+      "x": 3776,
+      "y": 1936,
+      "amount": 1500
+    },
+    {
+      "x": 3584,
+      "y": 1856,
+      "amount": 5000
+    },
+    {
+      "x": 2048,
+      "y": 1520,
+      "amount": 1500
+    },
+    {
+      "x": 2048,
+      "y": 1488,
+      "amount": 1500
+    },
+    {
+      "x": 2016,
+      "y": 1456,
+      "amount": 1500
+    },
+    {
+      "x": 2048,
+      "y": 1424,
+      "amount": 1500
+    },
+    {
+      "x": 2016,
+      "y": 1392,
+      "amount": 1500
+    },
+    {
+      "x": 2048,
+      "y": 1360,
+      "amount": 800
+    },
+    {
+      "x": 2016,
+      "y": 1328,
+      "amount": 800
+    },
+    {
+      "x": 2048,
+      "y": 1296,
+      "amount": 800
+    },
+    {
+      "x": 2048,
+      "y": 1264,
+      "amount": 1500
+    },
+    {
+      "x": 2048,
+      "y": 1152,
+      "amount": 5000
+    },
+    {
+      "x": 3072,
+      "y": 384,
+      "amount": 5000
+    },
+    {
+      "x": 1024,
+      "y": 384,
+      "amount": 5000
+    },
+    {
+      "x": 3168,
+      "y": 304,
+      "amount": 1500
+    },
+    {
+      "x": 928,
+      "y": 304,
+      "amount": 1500
+    },
+    {
+      "x": 3488,
+      "y": 272,
+      "amount": 1500
+    },
+    {
+      "x": 3424,
+      "y": 272,
+      "amount": 1500
+    },
+    {
+      "x": 736,
+      "y": 272,
+      "amount": 1500
+    },
+    {
+      "x": 672,
+      "y": 272,
+      "amount": 1500
+    },
+    {
+      "x": 3264,
+      "y": 272,
+      "amount": 1500
+    },
+    {
+      "x": 832,
+      "y": 272,
+      "amount": 1500
+    },
+    {
+      "x": 3136,
+      "y": 272,
+      "amount": 1500
+    },
+    {
+      "x": 3200,
+      "y": 272,
+      "amount": 1500
+    },
+    {
+      "x": 960,
+      "y": 272,
+      "amount": 1500
+    },
+    {
+      "x": 896,
+      "y": 272,
+      "amount": 1500
+    },
+    {
+      "x": 3392,
+      "y": 240,
+      "amount": 1500
+    },
+    {
+      "x": 640,
+      "y": 240,
+      "amount": 1500
+    },
+    {
+      "x": 3296,
+      "y": 240,
+      "amount": 1500
+    },
+    {
+      "x": 800,
+      "y": 240,
+      "amount": 1500
+    },
+    {
+      "x": 256,
+      "y": 80,
+      "amount": 1500
+    },
+    {
+      "x": 96,
+      "y": 64,
+      "amount": 5000
+    },
+    {
+      "x": 3840,
+      "y": 64,
+      "amount": 5000
+    },
+    {
+      "x": 4000,
+      "y": 80,
+      "amount": 1500
+    },
+    {
+      "x": 224,
+      "y": 48,
+      "amount": 1500
+    },
+    {
+      "x": 288,
+      "y": 48,
+      "amount": 1500
+    },
+    {
+      "x": 3968,
+      "y": 48,
+      "amount": 1500
+    }
+  ],
+  "cheats": ["revealMap"],
+  "camera": {
+    "x": 3243,
+    "y": 3560
+  },
+  "drill": {
+    "aim": "Pick off the marine at the edge of the group, then pull back before the rest can fire.",
+    "goals": [
+      {
+        "kind": "kill",
+        "count": 8,
+        "owner": 1,
+        "unitType": 0,
+        "label": "Marines"
+      },
+      {
+        "kind": "loseAtMost",
+        "count": 2,
+        "unitType": 43,
+        "label": "Mutalisks"
+      }
+    ],
+    "steps": [
+      {
+        "caption": "Select your mutalisks and move here, just outside marine range",
+        "mark": {
+          "kind": "moveTo",
+          "x": 3680,
+          "y": 3680,
+          "radius": 48
+        },
+        "wait": false
+      },
+      {
+        "caption": "Attack the marine at the edge",
+        "mark": {
+          "kind": "attack",
+          "targets": [0, 1, 2, 3, 4, 5, 6, 7]
+        },
+        "wait": true
+      },
+      {
+        "caption": "Pull back here before the marines shoot",
+        "mark": {
+          "kind": "moveTo",
+          "x": 3790,
+          "y": 3660,
+          "radius": 64
+        },
+        "wait": false
+      }
+    ],
+    "repeatFrom": 0,
+    "speeds": [0.5, 1]
+  }
+}
