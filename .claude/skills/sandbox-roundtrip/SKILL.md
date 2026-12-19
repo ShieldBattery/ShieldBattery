@@ -6,7 +6,7 @@ description: Check that a saved sandbox position still comes back exactly and th
 # Sandbox round trip
 
 ```bash
-node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,play,record,v1,zgoals,tgoals,nogoals]
+node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,play,record,editrecord,v1,zgoals,tgoals,nogoals]
 ```
 
 Unattended, a few minutes. It needs the dev stack up (**dev-env** skill), a debug game DLL built
@@ -60,6 +60,9 @@ Each case prints one `PASS`/`FAIL` line per check, with a diff on failure.
 | `10b saves it` | The saved file holds the run: its frames, its commands and the start hash. |
 | `10c watched from the builder` | Watching it from the builder ends on the hash the recording ended on. |
 | `10d played back in another launch` | The saved file opened to be played starts on the recording's start hash and follows the run to its end hash. |
+| `12a records from an edited position` | `editrecord`: the muta sample with no reference run opens in Edit, three Mutalisks are added, and Record rebuilds the edited position in the game before recording from it. |
+| `12b saves it` | The saved file holds the added Mutalisks and the run, with its start hash and where the view was. |
+| `12c played back in another launch` | The saved file opened to be played starts on the rebuilt position's hash and follows the run to the recording's end hash. |
 | `11 v1 converts and opens` | `v1`: `common/sandbox/scenario-v1-sample.json`, of format 1, opens to be played with its goals. |
 | `7a opens to play` | `zgoals`/`tgoals`: the Zerg or Terran fixture, with a pass goal to last 333 frames and fail goals to lose none (of any type, and of the types that change during the attempt), opens to be played. |
 | `7b passes once it lasted` | Attempt 1 passes at frame 333 with nothing lost, while a worker gathers gas, eggs, a Cocoon and a Lurker Egg hatch (`zgoals`) and a Siege Tank unsieges (`tgoals`). |

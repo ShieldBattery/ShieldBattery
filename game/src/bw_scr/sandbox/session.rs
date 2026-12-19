@@ -239,6 +239,7 @@ pub(super) fn reset_for_game_init() {
     *SESSION.lock() = None;
     *RECORDING.lock() = None;
     SEEKING.store(false, Ordering::Relaxed);
+    RECORD_AFTER_REBUILD.store(false, Ordering::Relaxed);
 }
 
 /// Whether the game was started to play its scenario, rather than to edit it.
@@ -1489,14 +1490,57 @@ pub(super) fn can_reveal() -> bool {
     !matches!(mode::mode(), Mode::Try | Mode::Opening)
 }
 
+/// Whether a recording waits on the edited position being rebuilt.
+static RECORD_AFTER_REBUILD: AtomicBool = AtomicBool::new(false);
+
 /// Starts recording the reference run from the edited position in the builder: Play, with the
 /// synced RNG seeded from the scenario's seed and the person's commands kept.
+///
+/// A run plays back the same only from the position it was recorded from, and a game started from
+/// the saved scenario opens on the position its rebuild and settle make of it, which an edited one
+/// isn't. So an edited position is first rebuilt in the game the way such a game rebuilds it (see
+/// [`scenario::ask_rebuild`]), and the run recorded from there. A game not started from a scenario
+/// has no state to rebuild one from, and records nothing.
 pub(super) unsafe fn record(bw: &BwScr) {
     unsafe {
         if mode::mode() != Mode::Edit {
             debug!("Sandbox session: record: the game isn't edited");
             return;
         }
+        if !scenario::can_rebuild() {
+            debug!("Sandbox session: record: the game wasn't started from a scenario");
+            return;
+        }
+        if !scenario::is_as_opened(bw) {
+            control::release(bw);
+            if scenario::ask_rebuild(bw) {
+                RECORD_AFTER_REBUILD.store(true, Ordering::Relaxed);
+            } else {
+                warn!("Sandbox session: record: the edited position couldn't be rebuilt");
+            }
+            return;
+        }
+        start_recording(bw);
+    }
+}
+
+/// Takes the position the edited one was rebuilt to as the edited one, with what the builder made
+/// of it read again the way a game opened on it reads it, and starts the recording that waited on
+/// it.
+pub(super) unsafe fn after_rebuild(bw: &BwScr) {
+    unsafe {
+        authoring::read_again(bw);
+        #[cfg(debug_assertions)]
+        super::debug::note_run(RunKind::Reference, "rebuilt", 0, &hash(bw), None);
+        if RECORD_AFTER_REBUILD.swap(false, Ordering::Relaxed) {
+            start_recording(bw);
+        }
+    }
+}
+
+/// Starts recording on the position the game is on.
+unsafe fn start_recording(bw: &BwScr) {
+    unsafe {
         let Some(authored) = authoring::current() else {
             return;
         };

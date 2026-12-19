@@ -20,7 +20,7 @@ const HELP = `usage: node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--inst
   --x86         run against the 32-bit game: sets launch32Bit for the instance's session, restarting
                 the instance if it runs with the other setting, and puts it back afterwards
   --keep        leave the scenario files, the last game and the instance running, for debugging
-  --only        run only these cases: ${'terran, zerg, protoss, play, record, v1, zgoals, tgoals, nogoals'}
+  --only        run only these cases: ${'terran, zerg, protoss, play, record, editrecord, v1, zgoals, tgoals, nogoals'}
 
 Needs the dev stack running and a debug game DLL. Exit code 0 only if every check passed.`
 
@@ -31,7 +31,7 @@ const MUTA_SAMPLE = path.join(ROOT, 'common', 'sandbox', 'scenario-muta-sample.j
 const V1_SAMPLE = path.join(ROOT, 'common', 'sandbox', 'scenario-v1-sample.json')
 const FIXTURES = ['terran', 'zerg', 'protoss']
 /** The cases beyond the fixtures' own round trips. */
-const CASES = ['play', 'record', 'v1', 'zgoals', 'tgoals', 'nogoals']
+const CASES = ['play', 'record', 'editrecord', 'v1', 'zgoals', 'tgoals', 'nogoals']
 const APPDATA_DIR = path.join(process.env.APPDATA ?? '', 'ShieldBattery-Local')
 const SCENARIO_DIR = path.join(APPDATA_DIR, 'scenarios')
 const LOGS_DIR = path.join(APPDATA_DIR, 'logs')
@@ -952,6 +952,67 @@ async function recordCase(game, runId) {
   game.end()
 }
 
+/**
+ * The muta sample with no reference run opened in Edit, Mutalisks added beside the others (air
+ * units the game pushes apart on their first frames, which a rebuild makes otherwise), and a run
+ * recorded from there: Record rebuilds the edited position as a new launch of its save does, so the
+ * saved run plays back there.
+ */
+async function editRecordCase(game, runId) {
+  const sample = readJsonFile(MUTA_SAMPLE)
+  const id = randomUUID()
+  const file = writeScenario({
+    ...sample,
+    id,
+    name: `zz round trip edit record ${runId}`,
+    reference: undefined,
+    moments: undefined,
+  })
+  let recorded
+  let recordStart
+  await check('editrecord', '12a records from an edited position', async () => {
+    game.end()
+    await game.start(id)
+    const state = await game.waitFor('Edit', s => s.settled && s.mode === 'edit' && s.frame !== null && s, 90000)
+    await game.act('spawn', { unitType: MUTALISK, player: 0, count: 3, x: 3800, y: 3640 })
+    await sleep(500)
+    const before = maxSeq(await game.sandbox())
+    await game.act('record')
+    const rebuilt = await game.waitFor('the edited position to be rebuilt', s => runNote(s, before, 'reference', 'rebuilt'))
+    recordStart = await game.waitFor('the recording to start', s => s.mode === 'play' && runNote(s, before, 'reference', 'record'))
+    const from = (await game.sandbox()).frame
+    await game.command(MUTALISK, attackMoveTo(3480, 3720))
+    await game.waitFor('80 frames', s => s.frame >= from + 80)
+    await game.command(MUTALISK, moveTo(3790, 3500))
+    await game.waitFor('160 frames', s => s.frame >= from + 160)
+    await game.act('edit')
+    recorded = await game.waitFor('the recording to end', s => s.mode === 'edit' && runNote(s, before, 'reference', 'recorded'))
+    return { detail: `opened ${state.frame}, rebuilt ${hashOf(rebuilt.state)}, ${recorded.frame} frames` }
+  })
+  await check('editrecord', '12b saves it', async () => {
+    const before = maxSeq(await game.sandbox())
+    await game.act('save')
+    const note = await game.waitFor('the save', s => s.saves.find(x => x.seq > before))
+    if (!note.id) throw fail(`the save failed: ${note.error}`)
+    const saved = readJsonFile(file)
+    const mutas = saved.units.filter(x => x.unitType === MUTALISK).length
+    const run = saved.reference
+    if (!run || run.startHash !== recordStart.state || mutas !== 12 || !run.camera?.length) {
+      throw fail('the save differs', JSON.stringify({ mutas, run: run && { ...run, commands: run.commands.length, camera: run.camera?.length } }))
+    }
+    return { detail: `${mutas} Mutalisks, ${run.commands.length} commands, ${run.camera.length} camera keys` }
+  })
+  await check('editrecord', '12c played back in another launch', async () => {
+    const opened = await openToPlay(game, id)
+    const end = runNote(opened, 0, 'reference', 'end')
+    if (!opened.session.referenceMatches || end.state !== recorded.state) {
+      throw fail('the saved reference run plays back otherwise', `matches ${opened.session.referenceMatches}\nrecorded ${recorded.state}\nplayed   ${end.state}`)
+    }
+    return { detail: `end ${end.state}` }
+  })
+  game.end()
+}
+
 /** A scenario of format 1 opens to be played, converted. */
 async function v1Case(game, runId) {
   const sample = readJsonFile(V1_SAMPLE)
@@ -1185,6 +1246,7 @@ async function main() {
       try {
         if (name === 'play') await playCase(game, runId)
         else if (name === 'record') await recordCase(game, runId)
+        else if (name === 'editrecord') await editRecordCase(game, runId)
         else if (name === 'v1') await v1Case(game, runId)
         else if (name === 'nogoals') await noGoalsCase(game, runId)
         else if (name in GOAL_CASES) await goalCase(game, name, runId)

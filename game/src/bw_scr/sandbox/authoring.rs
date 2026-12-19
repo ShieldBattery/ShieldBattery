@@ -697,7 +697,7 @@ fn new_seed() -> u32 {
 
 /// What the scenario the game was started from holds beyond its position, as this game plays it.
 pub(super) unsafe fn launched(bw: &BwScr) -> Option<Authored> {
-    let scenario = scenario::launched_scenario()?;
+    let scenario = scenario::as_read()?;
     let slot_players = scenario::slot_players();
     unsafe {
         Some(Authored::from_scenario(scenario, &slot_players, |index| {
@@ -705,6 +705,16 @@ pub(super) unsafe fn launched(bw: &BwScr) -> Option<Authored> {
             Some(UnitTag::of(bw, unit)?.0)
         }))
     }
+}
+
+/// Reads what the builder made again from the scenario the position was last rebuilt from, as a
+/// game opened on it would, its units named by what the rebuild made for them.
+pub(super) unsafe fn read_again(bw: &BwScr) {
+    let Some(authored) = (unsafe { launched(bw) }) else {
+        return;
+    };
+    *AUTHORED.lock() = Some(authored);
+    LOST_WHILE_RUNNING.lock().clear();
 }
 
 /// What the builder has made, `None` before it has started.
@@ -904,6 +914,10 @@ static LOST_WHILE_RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 /// between them, so that a slot taken again by later units never passes one of them off as a
 /// named one (see [`UnitTag`]).
 pub(super) unsafe fn follow_targets(bw: &BwScr) {
+    // A rebuild of the position names its units anew once it is done.
+    if scenario::is_rebuild_due() {
+        return;
+    }
     let mut authored = AUTHORED.lock();
     let Some(authored) = authored.as_mut() else {
         return;

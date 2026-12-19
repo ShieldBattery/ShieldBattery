@@ -12,6 +12,12 @@
 //! state are brought to it before the position is first shown ([`settle`]). So a reset to the
 //! start goes back to the scenario as it was rebuilt.
 //!
+//! A position edited in the game can be rebuilt in it the same way, as the reference run is
+//! recorded from it ([`ask_rebuild`]): the state the game was in at its first logic step, before
+//! its scenario was rebuilt, is kept, and put back for the edited position, saved as a scenario,
+//! to be rebuilt and settled from it. The game is then on the position a new game started from that
+//! scenario opens on, frame for frame, which is what makes a run recorded from it play back there.
+//!
 //! A scenario's players are the setup's slots, in order: the app sets a scenario's game up with
 //! one slot per player of the scenario, and a game's players are saved in the order of its setup's
 //! slots. The game player id each slot plays as is only known once the game has shuffled them,
@@ -33,6 +39,7 @@ use overlay_ui::sandbox::{
 };
 use parking_lot::Mutex;
 
+use super::state::{self, Kept};
 use crate::app_messages::{SandboxScenarioSave, SandboxScenarioSaved};
 use crate::bw::Bw;
 use crate::bw::unit::Unit;
@@ -48,6 +55,16 @@ static REBUILT: AtomicBool = AtomicBool::new(false);
 
 /// The unit made for each of the scenario's units, by its index in the scenario.
 static REBUILT_UNITS: Mutex<Vec<(u32, UnitTag)>> = Mutex::new(Vec::new());
+
+/// The state the game was in at its first logic step, just before the scenario it was started from
+/// was rebuilt, which a position edited in the game is rebuilt from (see [`ask_rebuild`]).
+static BEFORE_REBUILD: Mutex<Option<Kept>> = Mutex::new(None);
+
+/// The scenario last rebuilt in the game after it started, which the position is read as since.
+static REREAD: Mutex<Option<&'static Scenario>> = Mutex::new(None);
+
+/// The scenario to rebuild at the next call of the game loop for a logic step.
+static REBUILD_DUE: Mutex<Option<&'static Scenario>> = Mutex::new(None);
 
 /// A unit as the game's unique id names it: its slot in the unit array and how many units the
 /// slot has held. A slot freed by a unit's death and taken by another gives the new one another
@@ -121,6 +138,9 @@ pub(super) fn reset_for_game_init() {
     REBUILT.store(false, Ordering::Relaxed);
     settle::reset_for_game_init();
     REBUILT_UNITS.lock().clear();
+    *BEFORE_REBUILD.lock() = None;
+    *REREAD.lock() = None;
+    *REBUILD_DUE.lock() = None;
     *OPENED.lock() = None;
     *SAVED_AS.lock() = None;
     let mut saves = SAVES.lock();
@@ -156,9 +176,109 @@ pub(super) unsafe fn rebuild_if_due(bw: &BwScr) {
         if game.is_null() || REBUILT.swap(true, Ordering::Relaxed) {
             return;
         }
+        state::prepare(bw);
+        let kept = state::capture(bw);
+        if kept.is_none() {
+            warn!(
+                "Sandbox scenario: the state before the rebuild couldn't be kept; an edited \
+                 position can't be rebuilt"
+            );
+        }
+        *BEFORE_REBUILD.lock() = kept;
         let slot_players = SLOT_PLAYERS.lock().clone();
         let (made, _) = rebuild::rebuild(bw, scenario, &slot_players);
         set_rebuilt_units(bw, &made);
+    }
+}
+
+/// The scenario the position is read as: the one last rebuilt in the game, or the one it was
+/// started from.
+pub(super) fn as_read() -> Option<&'static Scenario> {
+    REREAD.lock().or_else(launched_scenario)
+}
+
+/// Whether an edited position can be rebuilt in this game: it was started from a scenario, whose
+/// state before its rebuild was kept.
+pub(super) fn can_rebuild() -> bool {
+    BEFORE_REBUILD.lock().is_some()
+}
+
+/// Whether the game is on the position it opened on, or was last rebuilt to.
+pub(super) unsafe fn is_as_opened(bw: &BwScr) -> bool {
+    unsafe {
+        let Some(frame) = bw.rollback_frame_count() else {
+            return false;
+        };
+        OPENED
+            .lock()
+            .as_ref()
+            .is_some_and(|x| *x == (frame, super::session::hash(bw)))
+    }
+}
+
+/// Saves the edited position as a scenario, kept in the game, to be rebuilt from the state the
+/// game was in before its own scenario was (see [`run_rebuild`]). Returns whether it will be.
+pub(super) unsafe fn ask_rebuild(bw: &BwScr) -> bool {
+    if !can_rebuild() {
+        return false;
+    }
+    let Some((mut scenario, _)) = (unsafe { capture_scenario(bw) }) else {
+        return false;
+    };
+    if let Some(identity) = current_identity() {
+        scenario.id = identity.id;
+        scenario.name = identity.name;
+    }
+    info!(
+        "Sandbox scenario: rebuilding the edited position: {} units, {} resources",
+        scenario.units.len(),
+        scenario.resources.len()
+    );
+    // Kept for the rest of the game: the settle and what the position is read as hold it.
+    *REBUILD_DUE.lock() = Some(Box::leak(Box::new(scenario)));
+    true
+}
+
+/// Whether a rebuild of the edited position is due or running.
+pub(super) fn is_rebuild_due() -> bool {
+    REBUILD_DUE.lock().is_some()
+}
+
+/// Rebuilds the scenario [`ask_rebuild`] asked for, if one is due, with `step`, which runs one
+/// logic step: puts back the state the game was in before its own scenario was rebuilt, rebuilds
+/// the new one there, and runs the logic steps a game started from it runs before opening on it,
+/// the settle's among them. Returns the last step's return value, or `None` with no rebuild due.
+///
+/// Must run between logic steps, from the game loop's call for one.
+pub(super) unsafe fn run_rebuild(bw: &BwScr, step: &mut impl FnMut() -> usize) -> Option<usize> {
+    let scenario = (*REBUILD_DUE.lock())?;
+    unsafe {
+        let started = std::time::Instant::now();
+        let put_back = {
+            let mut kept = BEFORE_REBUILD.lock();
+            kept.as_mut().is_some_and(|x| state::put_back(bw, x))
+        };
+        if !put_back {
+            warn!("Sandbox scenario: the state before the rebuild couldn't be put back");
+            *REBUILD_DUE.lock() = None;
+            return None;
+        }
+        let slot_players = SLOT_PLAYERS.lock().clone();
+        let (made, _) = rebuild::rebuild(bw, scenario, &slot_players);
+        set_rebuilt_units(bw, &made);
+        // The logic step a new game rebuilds its scenario in, then the settle's: the game is held
+        // still from there, and opens on the frame they end on.
+        let ret = step();
+        let ret = settle::run(bw, step).unwrap_or(ret);
+        *REREAD.lock() = Some(scenario);
+        *REBUILD_DUE.lock() = None;
+        note_opened(bw);
+        info!(
+            "Sandbox scenario: rebuilt the edited position in {:.1} ms; opened at {:?}",
+            started.elapsed().as_secs_f64() * 1000.0,
+            OPENED.lock().as_ref(),
+        );
+        Some(ret)
     }
 }
 
@@ -325,7 +445,7 @@ pub(super) unsafe fn save(bw: &BwScr, as_new: bool) {
     });
     let request_id = saves.next_request;
     saves.next_request += 1;
-    let Some(captured) = (unsafe { capture::capture(bw) }) else {
+    let Some((mut scenario, simplified)) = (unsafe { capture_scenario(bw) }) else {
         warn!("Sandbox scenario: nothing could be captured");
         #[cfg(debug_assertions)]
         super::debug::note_saved(Err("nothing could be captured"));
@@ -335,47 +455,6 @@ pub(super) unsafe fn save(bw: &BwScr, as_new: bool) {
         });
         return;
     };
-    let capture::Captured {
-        mut scenario,
-        simplified,
-        mut indexes,
-        player_ids,
-    } = captured;
-    // A position never edited is saved as the scenario read, which the game rebuilds to the same
-    // state: what it captures of it may differ, in air units pushed apart a pixel by their first
-    // frame and in the order units are listed in, and would be another start.
-    if let Some(launched) = launched_scenario()
-        && let Some(as_opened) = unsafe { units_as_opened(bw, launched, &indexes) }
-    {
-        debug!("Sandbox scenario: the position is the one opened on, saved as it was read");
-        scenario.players = launched.players.clone();
-        scenario.resources = launched.resources.clone();
-        scenario.creep = launched.creep.clone();
-        scenario.units = launched.units.clone();
-        indexes = as_opened;
-    }
-    let authored = super::authoring::for_save(
-        unsafe { super::authoring::map_pixels(bw) },
-        |player| {
-            player_ids
-                .iter()
-                .position(|&x| x == player)
-                .map(|x| x as u8)
-        },
-        |tag| {
-            let unit = unsafe { UnitTag(tag).unit(bw)? };
-            indexes.get(&(*unit as usize)).copied()
-        },
-    );
-    if let Some(authored) = authored {
-        scenario.seed = authored.seed;
-        scenario.vary_luck = authored.vary_luck;
-        scenario.vision = authored.vision;
-        scenario.areas = authored.areas;
-        scenario.goals = authored.goals;
-        scenario.moments = authored.moments;
-        scenario.reference = authored.reference;
-    }
     scenario.id = identity.id.clone();
     scenario.name = identity.name.clone();
     scenario.description = identity.description.clone();
@@ -416,6 +495,53 @@ pub(super) unsafe fn save(bw: &BwScr, as_new: bool) {
             scenario: Box::new(scenario),
         },
     )));
+}
+
+/// Captures the game as a scenario with what the builder made of it, and the states of units it
+/// saved simplified. Must run between logic steps.
+unsafe fn capture_scenario(bw: &BwScr) -> Option<(Scenario, Vec<(SimplifiedState, u32)>)> {
+    let capture::Captured {
+        mut scenario,
+        simplified,
+        mut indexes,
+        player_ids,
+    } = unsafe { capture::capture(bw)? };
+    // A position never edited is saved as the scenario read, which the game rebuilds to the same
+    // state: what it captures of it may differ, in air units pushed apart a pixel by their first
+    // frame and in the order units are listed in, and would be another start.
+    if let Some(read) = as_read()
+        && let Some(as_opened) = unsafe { units_as_opened(bw, read, &indexes) }
+    {
+        debug!("Sandbox scenario: the position is the one opened on, saved as it was read");
+        scenario.players = read.players.clone();
+        scenario.resources = read.resources.clone();
+        scenario.creep = read.creep.clone();
+        scenario.units = read.units.clone();
+        indexes = as_opened;
+    }
+    let authored = super::authoring::for_save(
+        unsafe { super::authoring::map_pixels(bw) },
+        |player| {
+            player_ids
+                .iter()
+                .position(|&x| x == player)
+                .map(|x| x as u8)
+        },
+        |tag| {
+            let unit = unsafe { UnitTag(tag).unit(bw)? };
+            indexes.get(&(*unit as usize)).copied()
+        },
+    );
+    if let Some(authored) = authored {
+        scenario.seed = authored.seed;
+        scenario.vary_luck = authored.vary_luck;
+        scenario.vision = authored.vision;
+        scenario.areas = authored.areas;
+        scenario.goals = authored.goals;
+        scenario.moments = authored.moments;
+        scenario.reference = authored.reference;
+    }
+    Some((scenario, simplified))
 }
 
 /// Takes in the app's answer to a save.

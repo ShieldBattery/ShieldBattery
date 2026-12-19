@@ -68,10 +68,10 @@ use start::log_starting_players;
 
 pub use authoring::{Change as AuthoringChange, DraftPanel};
 pub use coach::Hints;
-pub use session::set_saved_hints;
 pub use judge::{GoalKind, GoalPanel, GoalState};
 pub use pace::{SPEEDS, Speed};
 pub use scenario::saved as scenario_saved;
+pub use session::set_saved_hints;
 pub use session::{
     Ask as SessionAsk, AttemptSummary, EndedPanel, MarkPanel, MomentPanel, RunKind, SessionPanel,
 };
@@ -265,6 +265,16 @@ pub(super) unsafe fn run_logic_steps(bw: &BwScr, mut step: impl FnMut() -> usize
     unsafe {
         if let Some(ret) = scenario::settle(bw, &mut step) {
             return ret;
+        }
+        if scenario::is_rebuild_due() {
+            // Everything asked for meanwhile waits for the rebuilt position.
+            let asked = mem::take(&mut *PENDING.lock());
+            let ret = scenario::run_rebuild(bw, &mut step);
+            PENDING.lock().splice(0..0, asked);
+            if let Some(ret) = ret {
+                session::after_rebuild(bw);
+                return ret;
+            }
         }
         control::as_person(bw, || {
             if let Some(ret) = session::run_seek(bw, &mut step) {

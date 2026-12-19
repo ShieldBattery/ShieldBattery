@@ -175,6 +175,15 @@ pub enum DebugSandboxAction {
         unit_type: u16,
         command: Vec<u8>,
     },
+    /// Makes `count` units of `unit_type` for game player `player` around map pixel (`x`, `y`), as
+    /// a click of the Units tool does.
+    Spawn {
+        unit_type: u16,
+        player: u8,
+        count: u32,
+        x: i32,
+        y: i32,
+    },
     /// Removes the goal at index `goal` of the scenario's goals, pass goals first, as its
     /// inspector's remove button does. Only an edited game changes its goals.
     RemoveGoal {
