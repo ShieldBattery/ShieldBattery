@@ -174,21 +174,40 @@ export class GameServer {
         break
       case '/game/sandboxScenarioSave':
         {
-          const { requestId, overwrite, drillKnown, scenario } = payload ?? {}
+          const { requestId, overwrite, scenario } = payload ?? {}
           // The scenario itself is checked against the format where it is saved.
           if (
             Number.isSafeInteger(requestId) &&
             typeof overwrite === 'boolean' &&
-            (drillKnown === undefined || typeof drillKnown === 'boolean') &&
             typeof scenario === 'object' &&
             scenario !== null
           ) {
             this.activeGameManager.handleSandboxScenarioSave(gameId, requestId, scenario, {
               overwrite,
-              drillKnown: drillKnown ?? false,
             })
           } else {
             log.error(`Invalid sandboxScenarioSave payload from game ${gameId}`)
+          }
+        }
+        break
+      case '/game/sandboxAttempt':
+        {
+          const { scenarioId, scenarioUpdatedAt, attempt } = payload ?? {}
+          // The attempt itself is checked against its scenario where it is stored.
+          if (
+            typeof scenarioId === 'string' &&
+            typeof scenarioUpdatedAt === 'string' &&
+            typeof attempt === 'object' &&
+            attempt !== null
+          ) {
+            this.activeGameManager.handleSandboxAttempt(
+              gameId,
+              scenarioId,
+              scenarioUpdatedAt,
+              attempt,
+            )
+          } else {
+            log.error(`Invalid sandboxAttempt payload from game ${gameId}`)
           }
         }
         break

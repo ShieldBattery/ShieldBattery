@@ -10,6 +10,7 @@ import { MapDownloadOutcome } from '../../common/maps'
 import { SandboxScenario } from '../../common/sandbox/scenario'
 import scenarioSample from '../../common/sandbox/scenario-sample.json'
 import { makeSbUserId, SbUserId } from '../../common/users/sb-user-id'
+import { sandboxScenarioStore } from '../sandbox-scenarios'
 import { ActiveGameManager } from './active-game-manager'
 import { checkStarcraftPath } from './check-starcraft-path'
 import { UNFINISHED_IMPORT_TABLE_EXIT_CODE } from './crash-exit-code'
@@ -391,6 +392,91 @@ describe('ActiveGameManager sandbox scenario launch', () => {
     expect(String(statuses.at(-1)?.extra)).toMatch(/units\[0\]/)
     expect(commands).toEqual([])
     expect(manager.getStatus()).toMatchObject({ id: 'game-1', state: 'launching' })
+  })
+})
+
+describe('ActiveGameManager sandbox attempts', () => {
+  const attempt = {
+    seed: 7,
+    frames: 300,
+    outcome: 'passed',
+    commands: [],
+    moments: [],
+    events: [],
+  }
+
+  function launchAndConnect(options: { play?: boolean }) {
+    const manager = makeConnectableManager()
+    const commands: Array<[string, string, ...any[]]> = []
+    manager.on('gameCommand', (gameId, command, ...args) => {
+      commands.push([gameId, command, ...args])
+    })
+    const config = configFor('game-1')
+    config.setup.isSandbox = true
+    config.setup.useNetcodeV2 = false
+    config.setup.sandboxOptions = {
+      scenario: structuredClone(scenarioSample) as unknown as SandboxScenario,
+      ...options,
+    }
+    manager.setGameConfig(config)
+    return { manager, commands }
+  }
+
+  const setupSent = (commands: Array<[string, string, ...any[]]>) =>
+    commands.find(([, command]) => command === 'setupGame')?.[2]
+
+  it('gives a played scenario the attempts at its version, without how they were kept', async () => {
+    const attempts = vi.fn(async () => [
+      { ...attempt, at: '2030-01-01T00:00:00.000Z', scenarioUpdatedAt: scenarioSample.updatedAt },
+    ])
+    vi.mocked(sandboxScenarioStore).mockReturnValue({ attempts } as any)
+    const { manager, commands } = launchAndConnect({ play: true })
+    await manager.handleGameConnected('game-1')
+    await vi.waitFor(() => expect(setupSent(commands)).toBeDefined())
+    expect(attempts).toHaveBeenCalledWith(scenarioSample.id, scenarioSample.updatedAt)
+    expect(setupSent(commands).sandboxOptions.attempts).toEqual([attempt])
+  })
+
+  it('gives an edited scenario no attempts', async () => {
+    const attempts = vi.fn(async () => [])
+    vi.mocked(sandboxScenarioStore).mockReturnValue({ attempts } as any)
+    const { manager, commands } = launchAndConnect({})
+    await manager.handleGameConnected('game-1')
+    await vi.waitFor(() => expect(setupSent(commands)).toBeDefined())
+    expect(attempts).not.toHaveBeenCalled()
+    expect(setupSent(commands).sandboxOptions).not.toHaveProperty('attempts')
+  })
+
+  it('launches a played scenario with none when its attempts cannot be read', async () => {
+    const attempts = vi.fn(async () => {
+      throw new Error('disk on fire')
+    })
+    vi.mocked(sandboxScenarioStore).mockReturnValue({ attempts } as any)
+    const { manager, commands } = launchAndConnect({ play: true })
+    await manager.handleGameConnected('game-1')
+    await vi.waitFor(() => expect(setupSent(commands)).toBeDefined())
+    expect(setupSent(commands).sandboxOptions).not.toHaveProperty('attempts')
+  })
+
+  it('keeps an attempt a game reports, only for a game it has', () => {
+    const addAttempt = vi.fn(async () => {})
+    vi.mocked(sandboxScenarioStore).mockReturnValue({ addAttempt } as any)
+    const { manager } = launchAndConnect({ play: true })
+    manager.handleSandboxAttempt('game-1', scenarioSample.id, scenarioSample.updatedAt, attempt)
+    expect(addAttempt).toHaveBeenCalledWith(scenarioSample.id, scenarioSample.updatedAt, attempt)
+    manager.handleSandboxAttempt('game-2', scenarioSample.id, scenarioSample.updatedAt, attempt)
+    expect(addAttempt).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not fail when keeping an attempt does', async () => {
+    const addAttempt = vi.fn(async () => {
+      throw new Error('nope')
+    })
+    vi.mocked(sandboxScenarioStore).mockReturnValue({ addAttempt } as any)
+    const { manager } = launchAndConnect({ play: true })
+    manager.handleSandboxAttempt('game-1', scenarioSample.id, scenarioSample.updatedAt, attempt)
+    await Promise.resolve()
+    expect(addAttempt).toHaveBeenCalledTimes(1)
   })
 })
 

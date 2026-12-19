@@ -4,7 +4,7 @@ import { MatchmakingDivision, MatchmakingType } from '../matchmaking'
 import { BwTurnRate, BwUserLatency } from '../network'
 import { RaceChar } from '../races'
 import { SandboxCheat } from '../sandbox/sandbox-cheats'
-import { SandboxScenario } from '../sandbox/scenario'
+import { SandboxScenario, ScenarioAttempt } from '../sandbox/scenario'
 import { SbUser } from '../users/sb-user'
 import { SbUserId } from '../users/sb-user-id'
 import { GameType } from './game-type'
@@ -105,11 +105,15 @@ export interface SandboxOptions {
    */
   scenario?: SandboxScenario
   /**
-   * Whether the scenario's drill is played rather than the scenario edited: the game opens on the
-   * drill's start card, with none of the builder's tools. Only read with a `scenario` that has a
-   * `drill`.
+   * Whether the scenario is played rather than edited: the game opens paused with Watch and Try,
+   * with none of the builder's tools. Only read with a `scenario`.
    */
-  playDrill?: boolean
+  play?: boolean
+  /**
+   * The last attempts made at this version of the scenario, oldest first. Only read with a
+   * `scenario` that is played.
+   */
+  attempts?: ScenarioAttempt[]
 }
 
 export interface GameSetup {

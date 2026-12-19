@@ -815,8 +815,34 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
       },
     })
 
+    await this.attachSandboxAttempts(config)
     game.processConfigured = true
     this.maybeSendGameSetup(game)
+  }
+
+  /**
+   * Gives a sandbox game that plays its scenario the attempts made at this version of it, which
+   * the game keeps for the person to watch and for the coaching to fade over. A game that can't be
+   * given them still launches, with none.
+   */
+  private async attachSandboxAttempts(config: GameLaunchConfig) {
+    const options = isSandboxLaunchConfig(config) ? config.setup.sandboxOptions : undefined
+    if (!options?.scenario || !options.play) {
+      return
+    }
+    delete options.attempts
+    try {
+      const stored = await sandboxScenarioStore().attempts(
+        options.scenario.id,
+        options.scenario.updatedAt,
+      )
+      options.attempts = stored.map(({ at, scenarioUpdatedAt, ...attempt }) => attempt)
+    } catch (err) {
+      log.error(
+        `Couldn't read the attempts at sandbox scenario ${options.scenario.id}: ` +
+          `${getErrorStack(err)}`,
+      )
+    }
   }
 
   handleGameLaunchError(id: string, err: Error) {
@@ -1289,6 +1315,29 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
       .catch(err => {
         log.error(`Error saving sandbox scenario from game ${gameId}: ${getErrorStack(err)}`)
         reply({ id: checked.scenario.id, name: checked.scenario.name, error: String(err) })
+      })
+  }
+
+  /**
+   * Keeps an attempt a sandbox game reports at its scenario. `attempt` comes straight from the
+   * game and is checked against the scenario before it is written.
+   */
+  handleSandboxAttempt(
+    gameId: string,
+    scenarioId: string,
+    scenarioUpdatedAt: string,
+    attempt: unknown,
+  ) {
+    if (!this.gameFor(gameId)) {
+      return
+    }
+    sandboxScenarioStore()
+      .addAttempt(scenarioId, scenarioUpdatedAt, attempt)
+      .catch(err => {
+        log.error(
+          `Error keeping sandbox attempt from game ${gameId} at scenario ${scenarioId}: ` +
+            `${getErrorStack(err)}`,
+        )
       })
   }
 
