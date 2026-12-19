@@ -1218,7 +1218,10 @@ impl GameState {
         match message {
             WindowMove(..) | WindowShown => (),
             ReplaySaved(..) => (),
-            SetUserBlocked { .. } | ReportPlayer(..) | SandboxScenarioSave(..) => (),
+            SetUserBlocked { .. }
+            | ReportPlayer(..)
+            | SandboxScenarioSave(..)
+            | SandboxAttempt(..) => (),
             MinimapSettings {
                 color_mode,
                 terrain_hidden,

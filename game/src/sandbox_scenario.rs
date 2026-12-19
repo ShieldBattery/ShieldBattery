@@ -87,16 +87,9 @@ pub struct ScenarioArea {
     pub bottom: i32,
 }
 
-impl ScenarioArea {
-    /// Whether the map pixel `(x, y)` is inside the area.
-    pub fn contains(&self, (x, y): (i32, i32)) -> bool {
-        (self.left..=self.right).contains(&x) && (self.top..=self.bottom).contains(&y)
-    }
-}
-
 /// The goals of a scenario: an attempt passes once every pass goal is met, and fails as soon as one
 /// fail goal trips.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScenarioGoals {
     pub pass: Vec<PassGoal>,
@@ -112,7 +105,7 @@ impl ScenarioGoals {
 /// A goal an attempt has to meet to pass. `label` names what is counted for the player, in the
 /// scenario's language. Units named by `units` are [`ScenarioUnit::index`]es; the units a goal
 /// counts are those there are as an attempt starts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -189,7 +182,7 @@ pub enum GatheredResource {
 }
 
 /// A goal that fails an attempt as soon as it trips.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -226,7 +219,7 @@ pub enum FailGoal {
 
 /// A recorded run of a scenario: the commands of the local player's side, each at the frame it ran
 /// on, counted from the run's start.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScenarioRun {
     /// The seed the synced RNG started the run from.
@@ -255,7 +248,7 @@ pub struct ScenarioCommand {
 
 /// A point of the reference run the coaching marks: shown as a hint from `frame` for `window`
 /// frames while trying, and stopping the reference run while it is watched.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScenarioMoment {
     /// The frame of the run it comes up on.
@@ -268,7 +261,7 @@ pub struct ScenarioMoment {
 }
 
 /// What a moment draws on the map.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -291,7 +284,7 @@ pub enum MomentMark {
 
 /// One attempt at a scenario as the app keeps it, the last few of each, to play the last back and
 /// to fade the coaching over attempts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScenarioAttempt {
     /// The seed the synced RNG started the attempt from.
@@ -686,7 +679,7 @@ mod test {
         assert_eq!(scenario.format_version, FORMAT_VERSION);
     }
 
-    const DRILL_SAMPLE: &str = include_str!("../../common/sandbox/scenario-drill-sample.json");
+    const MUTA_SAMPLE: &str = include_str!("../../common/sandbox/scenario-muta-sample.json");
 
     /// The scenarios the sandbox round-trip check opens in the game, which between them hold every
     /// state a unit can be saved in.
@@ -721,28 +714,126 @@ mod test {
     }
 
     #[test]
-    fn the_shared_drill_sample_reads_back_exactly_as_it_is_written() {
-        let scenario: Scenario = serde_json::from_str(DRILL_SAMPLE).expect("The sample reads");
+    fn the_muta_sample_reads_back_exactly_as_it_is_written() {
+        let scenario: Scenario = serde_json::from_str(MUTA_SAMPLE).expect("The sample reads");
         let written = serde_json::to_value(&scenario).expect("The sample writes");
-        let sample: serde_json::Value = serde_json::from_str(DRILL_SAMPLE).unwrap();
+        let sample: serde_json::Value = serde_json::from_str(MUTA_SAMPLE).unwrap();
         assert_eq!(numbers_as_floats(written), numbers_as_floats(sample));
-        let drill = scenario.drill.expect("The drill sample has a drill");
-        assert!(
-            drill
-                .goals
+        assert!(!scenario.goals.is_empty());
+    }
+
+    #[test]
+    fn the_shared_sample_holds_every_kind_of_goal_and_mark() {
+        let scenario: Scenario = serde_json::from_str(SAMPLE).unwrap();
+        let pass = |f: fn(&PassGoal) -> bool| scenario.goals.pass.iter().any(f);
+        assert!(pass(
+            |x| matches!(x, PassGoal::Kill { units, .. } if units.is_empty())
+        ));
+        assert!(pass(
+            |x| matches!(x, PassGoal::Kill { units, .. } if !units.is_empty())
+        ));
+        assert!(pass(|x| matches!(
+            x,
+            PassGoal::Have {
+                unit_type: Some(_),
+                ..
+            }
+        )));
+        assert!(pass(|x| matches!(x, PassGoal::Have { tech: Some(_), .. })));
+        assert!(pass(|x| matches!(
+            x,
+            PassGoal::Have {
+                upgrade: Some(_),
+                ..
+            }
+        )));
+        assert!(pass(|x| matches!(x, PassGoal::Reach { .. })));
+        assert!(pass(|x| matches!(x, PassGoal::Spot { .. })));
+        assert!(pass(|x| matches!(x, PassGoal::Gather { .. })));
+        assert!(pass(|x| matches!(x, PassGoal::Survive { .. })));
+        let fail = |f: fn(&FailGoal) -> bool| scenario.goals.fail.iter().any(f);
+        assert!(fail(|x| matches!(x, FailGoal::LoseMoreThan { .. })));
+        assert!(fail(|x| matches!(x, FailGoal::EnemyEnters { .. })));
+        assert!(fail(|x| matches!(x, FailGoal::TimeRunsOut { .. })));
+        let mark = |f: fn(&MomentMark) -> bool| {
+            scenario
+                .moments
                 .iter()
-                .any(|x| matches!(x, DrillGoal::Kill { .. }))
-        );
+                .any(|moment| moment.marks.iter().any(f))
+        };
+        assert!(mark(|x| matches!(
+            x,
+            MomentMark::Move { from: Some(_), .. }
+        )));
+        assert!(mark(|x| matches!(x, MomentMark::Ring { .. })));
+        assert!(mark(|x| matches!(x, MomentMark::Path { .. })));
+        assert!(mark(|x| matches!(x, MomentMark::Key { .. })));
+        let reference = scenario.reference.expect("The sample has a reference run");
+        assert!(!reference.commands.is_empty());
         assert!(
-            drill
-                .goals
+            scenario
+                .areas
                 .iter()
-                .any(|x| matches!(x, DrillGoal::LoseAtMost { .. }))
+                .all(|x| x.left <= x.right && x.top <= x.bottom)
         );
-        let has = |f: fn(&DrillMark) -> bool| drill.steps.iter().any(|x| f(&x.mark));
-        assert!(has(|x| matches!(x, DrillMark::MoveTo { .. })));
-        assert!(has(|x| matches!(x, DrillMark::Attack { .. })));
-        assert!(drill.steps.iter().any(|x| x.wait));
+        assert_eq!(
+            scenario.players[1].controlled_by,
+            Some(ControlledBy::HoldStill)
+        );
+        assert_eq!(scenario.players[0].controlled_by, None);
+    }
+
+    #[test]
+    fn a_scenario_without_goals_writes_none() {
+        let scenario: Scenario = serde_json::from_str(SAMPLE).unwrap();
+        let mut without = scenario.clone();
+        without.goals = ScenarioGoals::default();
+        without.areas.clear();
+        without.moments.clear();
+        without.reference = None;
+        let written = serde_json::to_value(&without).unwrap();
+        for key in ["goals", "areas", "moments", "reference"] {
+            assert!(written.get(key).is_none(), "{key}");
+        }
+        assert_eq!(written["vision"], "fog");
+        assert_eq!(written["varyLuck"], true);
+        let mut one_side = scenario;
+        one_side.goals.fail.clear();
+        let written = serde_json::to_value(&one_side).unwrap();
+        assert_eq!(written["goals"]["fail"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn an_attempt_is_written_with_its_events_tagged() {
+        let attempt = ScenarioAttempt {
+            seed: 7,
+            frames: 300,
+            outcome: AttemptOutcome::Passed,
+            commands: vec![ScenarioCommand {
+                frame: 0,
+                player: 0,
+                bytes: "GgA=".into(),
+            }],
+            moments: vec![MomentResult::Done, MomentResult::Shown],
+            events: vec![
+                AttemptEvent::Kill {
+                    frame: 10,
+                    unit_type: 0,
+                },
+                AttemptEvent::Met { frame: 12, goal: 0 },
+            ],
+        };
+        let written = serde_json::to_value(&attempt).unwrap();
+        assert_eq!(
+            written["events"],
+            serde_json::json!([
+                { "kind": "kill", "frame": 10, "unitType": 0 },
+                { "kind": "met", "frame": 12, "goal": 0 },
+            ])
+        );
+        assert_eq!(written["outcome"], "passed");
+        let read: ScenarioAttempt = serde_json::from_value(written).unwrap();
+        assert_eq!(read, attempt);
     }
 
     #[test]
@@ -829,39 +920,6 @@ mod test {
                 .unwrap()
                 .get("creep")
                 .is_none()
-        );
-    }
-
-    #[test]
-    fn a_scenario_without_a_drill_writes_none() {
-        let scenario: Scenario = serde_json::from_str(SAMPLE).unwrap();
-        assert_eq!(scenario.drill, None);
-        let written = serde_json::to_value(&scenario).unwrap();
-        assert!(written.get("drill").is_none());
-    }
-
-    #[test]
-    fn a_goal_and_a_mark_are_written_with_their_kind_beside_their_fields() {
-        let goal = DrillGoal::Kill {
-            count: 8,
-            owner: 1,
-            unit_type: Some(0),
-            label: Some("Marines".into()),
-        };
-        assert_eq!(
-            serde_json::to_value(goal).unwrap(),
-            serde_json::json!({
-                "kind": "kill", "count": 8, "owner": 1, "unitType": 0, "label": "Marines"
-            }),
-        );
-        let mark = DrillMark::MoveTo {
-            x: 1,
-            y: 2,
-            radius: 64,
-        };
-        assert_eq!(
-            serde_json::to_value(mark).unwrap(),
-            serde_json::json!({ "kind": "moveTo", "x": 1, "y": 2, "radius": 64 }),
         );
     }
 

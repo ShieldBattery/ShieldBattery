@@ -475,11 +475,19 @@ pub struct SandboxScenarioSave {
     pub request_id: u32,
     /// Whether the scenario is one saved before, whose file it replaces, rather than a new one.
     pub overwrite: bool,
-    /// Whether the scenario's drill, or its having none, is the game's: a drill removed in the game
-    /// is to be removed from the file it replaces too. When not, the game has no drill of its own
-    /// to save, and the file's drill is kept.
-    pub drill_known: bool,
     pub scenario: Box<crate::sandbox_scenario::Scenario>,
+}
+
+/// Asks the app to keep an attempt at the scenario the game was started from with the last few
+/// attempts at it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxAttemptRecord {
+    pub scenario_id: String,
+    /// The `updatedAt` of the scenario attempted: an attempt plays back only on the position it was
+    /// made on.
+    pub scenario_updated_at: String,
+    pub attempt: crate::sandbox_scenario::ScenarioAttempt,
 }
 
 /// Sent by the app once it has saved (or failed to save) a [`SandboxScenarioSave`].
@@ -612,10 +620,13 @@ pub struct SandboxOptions {
     /// the same order.
     #[serde(default)]
     pub scenario: Option<Box<crate::sandbox_scenario::Scenario>>,
-    /// Whether the scenario's drill is played rather than the scenario edited. Only read with a
-    /// `scenario` that has a drill.
+    /// Whether the scenario is played rather than edited: it opens held still at its start, with
+    /// its reference run to watch and attempts to try. Only read with a `scenario`.
     #[serde(default)]
-    pub play_drill: bool,
+    pub play: bool,
+    /// The last attempts at this version of the scenario, oldest first.
+    #[serde(default)]
+    pub attempts: Vec<crate::sandbox_scenario::ScenarioAttempt>,
 }
 
 /// The start location picked for one player of a sandbox game.
@@ -1133,20 +1144,32 @@ mod tests {
         let scenario = options.scenario.expect("a scenario");
         assert_eq!(scenario.players.len(), 2);
         assert_eq!(scenario.game_type, GameType::TopVBottom);
-        assert!(!options.play_drill);
+        assert!(!options.play);
+        assert!(options.attempts.is_empty());
     }
 
     #[test]
-    fn sandbox_options_read_a_drill_to_play() {
+    fn sandbox_options_read_a_scenario_to_play_with_its_attempts() {
         let scenario: serde_json::Value = serde_json::from_str(include_str!(
-            "../../common/sandbox/scenario-drill-sample.json"
+            "../../common/sandbox/scenario-muta-sample.json"
         ))
         .unwrap();
-        let options: SandboxOptions =
-            serde_json::from_value(serde_json::json!({ "scenario": scenario, "playDrill": true }))
-                .expect("valid sandbox options");
-        assert!(options.play_drill);
-        assert!(options.scenario.expect("a scenario").drill.is_some());
+        let options: SandboxOptions = serde_json::from_value(serde_json::json!({
+            "scenario": scenario,
+            "play": true,
+            "attempts": [{
+                "seed": 3,
+                "frames": 200,
+                "outcome": "failed",
+                "commands": [{ "frame": 4, "player": 0, "bytes": "GgA=" }],
+                "moments": ["missed"],
+                "events": [{ "kind": "loss", "frame": 150, "unitType": 43 }],
+            }],
+        }))
+        .expect("valid sandbox options");
+        assert!(options.play);
+        assert_eq!(options.attempts.len(), 1);
+        assert!(!options.scenario.expect("a scenario").goals.is_empty());
     }
 
     #[test]

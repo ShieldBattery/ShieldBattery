@@ -170,6 +170,8 @@ pub enum GameThreadMessage {
     ReportPlayer(crate::app_messages::ReportPlayer),
     /// The local user saved a sandbox game as a scenario; the app writes its file.
     SandboxScenarioSave(Box<crate::app_messages::SandboxScenarioSave>),
+    /// The local user ended an attempt at the scenario they play; the app keeps it.
+    SandboxAttempt(Box<crate::app_messages::SandboxAttemptRecord>),
     /// Current minimap color/terrain toggle values, read once when the game loop ends so they can
     /// be persisted to settings. Either field is `None` if its game global wasn't located.
     MinimapSettings {
