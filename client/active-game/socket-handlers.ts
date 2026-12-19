@@ -45,9 +45,16 @@ function getPreGameStanding(
 ): PreGameStanding | undefined {
   const rank = matchmakingType ? selfRank.byType.get(matchmakingType) : undefined
   const season = selfRank.currentSeason
-  return rank && season
-    ? { points: rank.points, lifetimeGames: rank.lifetimeGames, season }
-    : undefined
+  if (!rank || !season) {
+    return undefined
+  }
+  // The server sends a rank below 1 for a user it has no rank for
+  return {
+    points: rank.points,
+    lifetimeGames: rank.lifetimeGames,
+    season,
+    ...(rank.rank !== undefined && rank.rank >= 1 ? { rank: rank.rank } : {}),
+  }
 }
 
 type EventToActionMap = {

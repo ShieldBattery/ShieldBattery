@@ -408,6 +408,7 @@ export default function registerModule({ siteSocket }: { siteSocket: NydusClient
         leagueChanges: event.leagueChanges,
         leagues: event.leagues,
         season: event.season,
+        ladderRank: event.ladderRank,
       })
     },
   )
