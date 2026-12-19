@@ -1,8 +1,12 @@
-//! Keeps the SC:R observer UI's in-progress research and upgrade records in step with rollback.
+//! Keeps the SC:R observer UI's in-progress research and upgrade records in step with a simulation
+//! that rolls back or is put back to another state.
 //!
 //! The UI dereferences the record it looks up for a finish notification without checking it was
 //! found, so a notification a predicted step produced must not be let through once a later step
-//! has retired the record it names; [`observer_research_finishing`] is what checks that.
+//! has retired the record it names, nor one for research the UI never heard start because a state
+//! was restored from elsewhere; [`observer_research_finishing`] is what checks that.
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::Mutex;
 
@@ -63,6 +67,11 @@ unsafe fn observer_upgrade_records(ui: usize, unit: *mut bw::Unit) -> Vec<(u32, 
 /// upgrade, as the UI stored it.
 static OBSERVER_RESEARCH_KEYS: Mutex<Vec<ResearchKey>> = Mutex::new(Vec::new());
 
+/// Whether the simulation has been put back to a state it was in before, since game init: a
+/// replay's keyframe, or a state a sandbox game kept. The UI's records aren't part of the state,
+/// so from then on they can describe another point of the game than the simulation.
+static RESTORED: AtomicBool = AtomicBool::new(false);
+
 struct ResearchKey {
     unit: usize,
     generation: u8,
@@ -71,10 +80,10 @@ struct ResearchKey {
 
 /// Notes the key the observer UI has just stored for `unit`'s research or upgrade, the newest of
 /// its owner's records. Called from the observer UI hook after a start notification has gone
-/// through. Only steps a rollback tick runs, and the steps of a replay that seeks by keyframe, are
+/// through. Only steps a rollback tick runs, and steps after the simulation was restored, are
 /// tracked; see [`observer_research_finishing`].
 pub(crate) unsafe fn observer_research_started(ui: usize, unit: *mut bw::Unit) {
-    if !super::tick_running() && !crate::replay_seek::active() {
+    if !super::tick_running() && !RESTORED.load(Ordering::Relaxed) {
         return;
     }
     unsafe {
@@ -97,14 +106,14 @@ pub(crate) unsafe fn observer_research_started(ui: usize, unit: *mut bw::Unit) {
 /// gone, and those frames run ahead of the confirmed ones the notifications come from. Called from
 /// the observer UI hook for a finish notification it lets through.
 ///
-/// A replay that has restored a keyframe has the same problem: the UI's records come from
-/// wherever the replay was before the seek, and may hold nothing for research the restored
-/// simulation is finishing.
+/// A simulation put back to an earlier state (see [`simulation_restored`]) has the same problem:
+/// the UI's records come from wherever the game was before, and may hold nothing for research the
+/// restored simulation is finishing, the UI having seen it finish there and retired its record.
 ///
 /// Any other step outside a rollback tick is let through: every step of a game that rolls back
-/// runs in a tick, and a game that doesn't shows the frames its notifications come from.
+/// runs in a tick, and a game that is never put back shows the frames its notifications come from.
 pub(crate) unsafe fn observer_research_finishing(ui: usize, unit: *mut bw::Unit) -> bool {
-    if !super::tick_running() && !crate::replay_seek::has_restored() {
+    if !super::tick_running() && !RESTORED.load(Ordering::Relaxed) {
         return true;
     }
     unsafe {
@@ -141,14 +150,20 @@ unsafe fn take_open_research_key(
     }
 }
 
-/// Drops keys from the simulation a replay seek replaces. Unit generations can wrap over a long
-/// replay, so even a matching generation cannot identify a record across an arbitrary seek.
-pub(crate) fn reset_for_replay_seek() {
+/// Called as the simulation is put back to a state it was in before, outside a rollback tick: a
+/// replay seeking to a keyframe, or a sandbox game going back to a position or a run's start or
+/// keyframe. From then on a finish notification only reaches the UI for research it was told
+/// started after the last such restore. The keys noted before it are dropped: they name records of
+/// the state replaced, and unit generations can wrap over a long game, so even a matching
+/// generation cannot identify a record across an arbitrary restore.
+pub(crate) fn simulation_restored() {
+    RESTORED.store(true, Ordering::Relaxed);
     OBSERVER_RESEARCH_KEYS.lock().clear();
 }
 
 /// Clears the in-progress research keys for a new game.
 pub(super) fn reset() {
+    RESTORED.store(false, Ordering::Relaxed);
     OBSERVER_RESEARCH_KEYS.lock().clear();
 }
 

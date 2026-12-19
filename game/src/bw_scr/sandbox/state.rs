@@ -38,6 +38,7 @@ use crate::bw_scr::{BwScr, ReplaySkinSnapshot, sent_group_changes};
 use crate::game_thread;
 use crate::netcode_v2;
 use crate::replay_seek::Codec;
+use crate::rollback::observer_ui;
 use crate::rollback::snapshot::{SnapshotExtras, Snapshots};
 use crate::rollback::tick::with_ui_images_off;
 
@@ -240,6 +241,9 @@ unsafe fn restore_saved(
         let selection = bw.rollback_local_selection();
         let pylon_auras_shown = bw.rollback_pylon_auras_shown();
         let paused = bw.is_paused.as_ref().map(|x| x.resolve());
+        // The observer UI's research records stay as the game left them, which can be past the
+        // end of research the state has yet to finish.
+        observer_ui::simulation_restored();
         let restored = with_ui_images_off(bw, || {
             let restored = layout.restore_at_or_before(frame, bw);
             if restored.is_some() {

@@ -20,7 +20,8 @@ const HELP = `usage: node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--inst
   --x86         run against the 32-bit game: sets launch32Bit for the instance's session, restarting
                 the instance if it runs with the other setting, and puts it back afterwards
   --keep        leave the scenario files, the last game and the instance running, for debugging
-  --only        run only these cases: ${'terran, zerg, protoss, play, record, editrecord, preview, v1, zgoals, tgoals, nogoals'}
+  --only        run only these cases: terran, zerg, protoss, play, record, editrecord, preview,
+                finish, v1, zgoals, tgoals, nogoals
 
 Needs the dev stack running and a debug game DLL. Exit code 0 only if every check passed.`
 
@@ -31,7 +32,17 @@ const MUTA_SAMPLE = path.join(ROOT, 'common', 'sandbox', 'scenario-muta-sample.j
 const V1_SAMPLE = path.join(ROOT, 'common', 'sandbox', 'scenario-v1-sample.json')
 const FIXTURES = ['terran', 'zerg', 'protoss']
 /** The cases beyond the fixtures' own round trips. */
-const CASES = ['play', 'record', 'editrecord', 'preview', 'v1', 'zgoals', 'tgoals', 'nogoals']
+const CASES = [
+  'play',
+  'record',
+  'editrecord',
+  'preview',
+  'finish',
+  'v1',
+  'zgoals',
+  'tgoals',
+  'nogoals',
+]
 const APPDATA_DIR = path.join(process.env.APPDATA ?? '', 'ShieldBattery-Local')
 const SCENARIO_DIR = path.join(APPDATA_DIR, 'scenarios')
 const LOGS_DIR = path.join(APPDATA_DIR, 'logs')
@@ -1093,6 +1104,53 @@ async function previewCase(game, runId) {
 }
 
 /** A scenario of format 1 opens to be played, converted. */
+/**
+ * How many frames past the first research or upgrade to finish the `finish` case runs on. The
+ * game follows the whole reference run in one frame as it opens, so a longer run would be logged
+ * as a long frame on the 32-bit game.
+ */
+const PAST_FINISH_FRAMES = 24
+
+/**
+ * The Terran fixture played, with a reference run of no commands lasting until past the end of
+ * the first research or upgrade it has under way: watched to its end, then tried past the frame
+ * that finishes on. The game's observer UI keeps records of research outside the state the
+ * sandbox puts back, and is told again of research finishing that it has seen finish before.
+ */
+async function finishCase(game, runId) {
+  const fixture = readJsonFile(path.join(FIXTURE_DIR, 'terran.json'))
+  const firstFinish = Math.min(
+    ...fixture.units.flatMap(u => (u.research ? [u.research.framesLeft] : [])),
+  )
+  const frames = firstFinish + PAST_FINISH_FRAMES
+  const id = randomUUID()
+  writeScenario({
+    ...fixture,
+    id,
+    name: `zz round trip finish ${runId}`,
+    reference: { seed: fixture.seed, frames, commands: [] },
+  })
+  await check('finish', '14a watched to its end', async () => {
+    await openToPlay(game, id)
+    const end = await watchToEnd(game)
+    if (end.frame !== frames) throw fail(`the run ended at frame ${end.frame}, not ${frames}`)
+    return { detail: `frame ${end.frame}, past research finishing on frame ${firstFinish}` }
+  })
+  await check('finish', '14b tried past it', async () => {
+    const before = maxSeq(await game.sandbox())
+    await game.act('try')
+    await game.waitFor('the attempt to start', s => runNote(s, before, 'attempt', 'start'))
+    // An attempt runs at normal speed.
+    const reached = await game.waitFor(
+      `the attempt to reach frame ${frames}`,
+      s => s.mode === 'try' && s.session?.runFrame >= frames && s,
+      (frames / 24) * 1000 + 30000,
+    )
+    return { detail: `frame ${reached.session.runFrame}` }
+  })
+  game.end()
+}
+
 async function v1Case(game, runId) {
   const sample = readJsonFile(V1_SAMPLE)
   const id = randomUUID()
@@ -1327,6 +1385,7 @@ async function main() {
         else if (name === 'record') await recordCase(game, runId)
         else if (name === 'editrecord') await editRecordCase(game, runId)
         else if (name === 'preview') await previewCase(game, runId)
+        else if (name === 'finish') await finishCase(game, runId)
         else if (name === 'v1') await v1Case(game, runId)
         else if (name === 'nogoals') await noGoalsCase(game, runId)
         else if (name in GOAL_CASES) await goalCase(game, name, runId)
