@@ -1,18 +1,16 @@
 import { describe, expect, test } from 'vitest'
 import {
   readSandboxScenario,
+  readScenarioAttempt,
   SANDBOX_SCENARIO_FORMAT_VERSION,
+  SandboxScenario,
   summarizeSandboxScenario,
 } from './scenario'
-import drillSample from './scenario-drill-sample.json'
 import sample from './scenario-sample.json'
+import v1Sample from './scenario-v1-sample.json'
 
 function copyOfSample(): any {
   return JSON.parse(JSON.stringify(sample))
-}
-
-function copyOfDrillSample(): any {
-  return JSON.parse(JSON.stringify(drillSample))
 }
 
 describe('common/sandbox/scenario', () => {
@@ -97,174 +95,739 @@ describe('common/sandbox/scenario', () => {
     expect(readSandboxScenario('scenario').ok).toBe(false)
   })
 
-  describe('drills', () => {
-    test('the shared drill sample reads back exactly as it is written', () => {
-      const result = readSandboxScenario(copyOfDrillSample())
+  describe('seed, vision and who controls computers', () => {
+    test('the sample has them all', () => {
+      expect(sample).toMatchObject({ seed: 305419896, varyLuck: true, vision: 'fog' })
+      expect(sample.players.map(p => 'controlledBy' in p && p.controlledBy)).toEqual([
+        false,
+        'holdStill',
+      ])
+    })
+
+    test('a missing or out of range seed is refused', () => {
+      const missing = copyOfSample()
+      delete missing.seed
+      expect(readSandboxScenario(missing).ok).toBe(false)
+      for (const seed of [-1, 0x1_0000_0000, 1.5, '1']) {
+        const file = copyOfSample()
+        file.seed = seed
+        expect(readSandboxScenario(file).ok).toBe(false)
+      }
+      for (const seed of [0, 0xffff_ffff]) {
+        const file = copyOfSample()
+        file.seed = seed
+        expect(readSandboxScenario(file).ok).toBe(true)
+      }
+    })
+
+    test('varyLuck must be true or false', () => {
+      const file = copyOfSample()
+      file.varyLuck = 1
+      expect(readSandboxScenario(file)).toMatchObject({ reason: 'varyLuck is not true or false' })
+    })
+
+    test('vision is fog or revealed', () => {
+      const file = copyOfSample()
+      file.vision = 'revealed'
+      expect(readSandboxScenario(file).ok).toBe(true)
+      file.vision = 'dark'
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('only a computer is controlled by something', () => {
+      const file = copyOfSample()
+      file.players[0].controlledBy = 'holdStill'
+      expect(readSandboxScenario(file)).toMatchObject({ ok: false })
+      const unknown = copyOfSample()
+      unknown.players[1].controlledBy = 'script'
+      expect(readSandboxScenario(unknown).ok).toBe(false)
+      const unset = copyOfSample()
+      delete unset.players[1].controlledBy
+      const result = readSandboxScenario(unset)
+      expect(result.ok && 'controlledBy' in result.scenario.players[1]).toBe(false)
+    })
+  })
+
+  describe('areas', () => {
+    test('an area has a name of 1 to 32 characters, each once', () => {
+      const file = copyOfSample()
+      file.areas[0].name = ''
+      expect(readSandboxScenario(file).ok).toBe(false)
+      file.areas[0].name = 'x'.repeat(32)
+      expect(readSandboxScenario(file).ok).toBe(true)
+      file.areas[0].name = 'x'.repeat(33)
+      expect(readSandboxScenario(file).ok).toBe(false)
+      file.areas[0].name = file.areas[1].name
+      expect(readSandboxScenario(file)).toMatchObject({
+        reason: 'areas[1].name is the name of another area',
+      })
+    })
+
+    test('an area has its left edge not past its right, and its top not below its bottom', () => {
+      const file = copyOfSample()
+      file.areas[0].left = file.areas[0].right
+      file.areas[0].top = file.areas[0].bottom
+      expect(readSandboxScenario(file).ok).toBe(true)
+      file.areas[0].left = file.areas[0].right + 1
+      expect(readSandboxScenario(file).ok).toBe(false)
+      file.areas[0].left = 0
+      file.areas[0].top = file.areas[0].bottom + 1
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('an area is inside the map', () => {
+      const file = copyOfSample()
+      const edge = file.map.width * 32 - 1
+      file.areas[0].right = edge
+      expect(readSandboxScenario(file).ok).toBe(true)
+      file.areas[0].right = edge + 1
+      expect(readSandboxScenario(file).ok).toBe(false)
+      file.areas[0].right = 100
+      file.areas[0].bottom = file.map.height * 32
+      expect(readSandboxScenario(file).ok).toBe(false)
+      file.areas[0].bottom = 100
+      file.areas[0].left = -1
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('a scenario has at most 16 areas', () => {
+      const file = copyOfSample()
+      file.areas = Array.from({ length: 16 }, (_, i) => ({ ...file.areas[0], name: `Area ${i}` }))
+      expect(readSandboxScenario(file).ok).toBe(true)
+      file.areas.push({ ...file.areas[0], name: 'One more' })
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('an empty list of areas is left out', () => {
+      const file = copyOfSample()
+      file.areas = []
+      file.goals.pass = file.goals.pass.filter((g: any) => g.kind !== 'reach')
+      file.goals.fail = file.goals.fail.filter((g: any) => g.kind !== 'enemyEnters')
+      const result = readSandboxScenario(file)
+      expect(result.ok && 'areas' in result.scenario).toBe(false)
+    })
+  })
+
+  describe('goals', () => {
+    const passGoal = (kind: string) => copyOfSample().goals.pass.find((g: any) => g.kind === kind)
+    const withPass = (...goals: any[]) => {
+      const file = copyOfSample()
+      file.goals = { pass: goals, fail: [] }
+      return file
+    }
+    const withFail = (...goals: any[]) => {
+      const file = copyOfSample()
+      file.goals = { pass: [], fail: goals }
+      return file
+    }
+    const reason = (file: any) => {
+      const result = readSandboxScenario(file)
+      return result.ok ? 'ok' : result.reason
+    }
+
+    test('a scenario with neither kind of goal has none', () => {
+      const file = copyOfSample()
+      file.goals = { pass: [], fail: [] }
+      const result = readSandboxScenario(file)
+      expect(result.ok && 'goals' in result.scenario).toBe(false)
+      expect(result.ok && summarizeSandboxScenario(result.scenario).hasGoals).toBe(false)
+    })
+
+    test('a scenario with goals is summarized as having them, and a reference', () => {
+      const result = readSandboxScenario(copyOfSample())
+      expect(result.ok && summarizeSandboxScenario(result.scenario)).toMatchObject({
+        hasGoals: true,
+        hasReference: true,
+      })
+      const plain = copyOfSample()
+      delete plain.reference
+      const read = readSandboxScenario(plain)
+      expect(read.ok && summarizeSandboxScenario(read.scenario).hasReference).toBe(false)
+    })
+
+    test('both lists of goals are required, and each holds at most 16', () => {
+      const file = copyOfSample()
+      delete file.goals.fail
+      expect(readSandboxScenario(file).ok).toBe(false)
+      const goal = { kind: 'survive', untilFrame: 100 }
+      expect(readSandboxScenario(withPass(...Array(16).fill(goal))).ok).toBe(true)
+      expect(readSandboxScenario(withPass(...Array(17).fill(goal))).ok).toBe(false)
+      const fail = { kind: 'timeRunsOut', frame: 100 }
+      expect(readSandboxScenario(withFail(...Array(16).fill(fail))).ok).toBe(true)
+      expect(readSandboxScenario(withFail(...Array(17).fill(fail))).ok).toBe(false)
+    })
+
+    test('an unknown kind of goal is refused', () => {
+      expect(readSandboxScenario(withPass({ kind: 'dance' })).ok).toBe(false)
+      expect(readSandboxScenario(withFail({ kind: 'dance' })).ok).toBe(false)
+    })
+
+    test('a label is at most 24 characters', () => {
+      const goal = { ...passGoal('survive'), label: 'x'.repeat(24) }
+      expect(readSandboxScenario(withPass(goal)).ok).toBe(true)
+      goal.label = 'x'.repeat(25)
+      expect(readSandboxScenario(withPass(goal)).ok).toBe(false)
+    })
+
+    test('frames run from 1 to two hours of game time', () => {
+      const max = 24 * 60 * 60 * 2
+      for (const [make, field] of [
+        [(n: number) => withPass({ kind: 'survive', untilFrame: n }), 'untilFrame'],
+        [(n: number) => withFail({ kind: 'timeRunsOut', frame: n }), 'frame'],
+        [(n: number) => withPass({ ...passGoal('have'), byFrame: n }), 'byFrame'],
+        [(n: number) => withPass({ ...passGoal('gather'), byFrame: n }), 'byFrame'],
+        [(n: number) => withFail({ kind: 'enemyEnters', area: 0, byFrame: n }), 'byFrame'],
+      ] as const) {
+        expect(readSandboxScenario(make(1)).ok, field).toBe(true)
+        expect(readSandboxScenario(make(max)).ok, field).toBe(true)
+        expect(readSandboxScenario(make(0)).ok, field).toBe(false)
+        expect(readSandboxScenario(make(max + 1)).ok, field).toBe(false)
+        expect(readSandboxScenario(make(1.5)).ok, field).toBe(false)
+      }
+    })
+
+    test('a goal names an area the scenario has', () => {
+      const reach = passGoal('reach')
+      expect(readSandboxScenario(withPass({ ...reach, area: 1 })).ok).toBe(true)
+      expect(reason(withPass({ ...reach, area: 2 }))).toBe(
+        'goals.pass[0].area names no area of the scenario',
+      )
+      expect(readSandboxScenario(withFail({ kind: 'enemyEnters', area: 2 })).ok).toBe(false)
+      const none = withPass(reach)
+      delete none.areas
+      expect(readSandboxScenario(none).ok).toBe(false)
+    })
+
+    test('kill and spot name another player, never the local one', () => {
+      const kill = passGoal('kill')
+      expect(readSandboxScenario(withPass({ ...kill, owner: 0, units: undefined })).ok).toBe(false)
+      expect(readSandboxScenario(withPass({ ...kill, owner: 2, units: undefined })).ok).toBe(false)
+      const spot = passGoal('spot')
+      expect(readSandboxScenario(withPass({ ...spot, owner: 0 })).ok).toBe(false)
+      expect(readSandboxScenario(withPass({ ...spot, owner: 2 })).ok).toBe(false)
+      expect(readSandboxScenario(withPass(spot)).ok).toBe(true)
+    })
+
+    test('a goal that names units names ones the scenario has, of the right player', () => {
+      const kill = { kind: 'kill', owner: 1, units: [3, 4], count: 2 }
+      expect(readSandboxScenario(withPass(kill)).ok).toBe(true)
+      expect(readSandboxScenario(withPass({ ...kill, units: [] })).ok).toBe(false)
+      expect(readSandboxScenario(withPass({ ...kill, units: [3, 99] })).ok).toBe(false)
+      // Unit 0 is the local player's.
+      expect(reason(withPass({ ...kill, units: [3, 0] }))).toBe(
+        'goals.pass[0].units[1] names a unit that player 1 does not own',
+      )
+      expect(readSandboxScenario(withPass({ ...kill, units: [3, 3] })).ok).toBe(false)
+      const lose = { kind: 'loseMoreThan', units: [0, 1], count: 0 }
+      expect(readSandboxScenario(withFail(lose)).ok).toBe(true)
+      expect(readSandboxScenario(withFail({ ...lose, units: [3] })).ok).toBe(false)
+      expect(readSandboxScenario(withFail({ ...lose, units: [] })).ok).toBe(false)
+    })
+
+    test('a kill count is from 1 to 3400 and at most the units the goal names', () => {
+      const kill = { kind: 'kill', owner: 1, count: 3400 }
+      expect(readSandboxScenario(withPass(kill)).ok).toBe(true)
+      expect(readSandboxScenario(withPass({ ...kill, count: 3401 })).ok).toBe(false)
+      expect(readSandboxScenario(withPass({ ...kill, count: 0 })).ok).toBe(false)
+      expect(readSandboxScenario(withPass({ ...kill, units: [3, 4], count: 2 })).ok).toBe(true)
+      expect(readSandboxScenario(withPass({ ...kill, units: [3, 4], count: 3 })).ok).toBe(false)
+    })
+
+    test('a loss count is from 0 to 3400', () => {
+      const lose = { kind: 'loseMoreThan', count: 0 }
+      expect(readSandboxScenario(withFail(lose)).ok).toBe(true)
+      expect(readSandboxScenario(withFail({ ...lose, count: 3400 })).ok).toBe(true)
+      expect(readSandboxScenario(withFail({ ...lose, count: 3401 })).ok).toBe(false)
+      expect(readSandboxScenario(withFail({ ...lose, count: -1 })).ok).toBe(false)
+    })
+
+    test('have names exactly one of a unit type, a tech and an upgrade', () => {
+      expect(readSandboxScenario(withPass({ kind: 'have', count: 1 })).ok).toBe(false)
+      expect(
+        readSandboxScenario(withPass({ kind: 'have', unitType: 0, tech: 1, count: 1 })).ok,
+      ).toBe(false)
+      expect(
+        readSandboxScenario(withPass({ kind: 'have', tech: 1, upgrade: 1, count: 1 })).ok,
+      ).toBe(false)
+    })
+
+    test('have counts a tech once, an upgrade 1 to 255 times and units 1 to 3400', () => {
+      expect(readSandboxScenario(withPass({ kind: 'have', tech: 43, count: 1 })).ok).toBe(true)
+      expect(readSandboxScenario(withPass({ kind: 'have', tech: 44, count: 1 })).ok).toBe(false)
+      expect(readSandboxScenario(withPass({ kind: 'have', tech: 1, count: 2 })).ok).toBe(false)
+      expect(readSandboxScenario(withPass({ kind: 'have', upgrade: 60, count: 255 })).ok).toBe(true)
+      expect(readSandboxScenario(withPass({ kind: 'have', upgrade: 61, count: 1 })).ok).toBe(false)
+      expect(readSandboxScenario(withPass({ kind: 'have', upgrade: 1, count: 256 })).ok).toBe(false)
+      expect(readSandboxScenario(withPass({ kind: 'have', upgrade: 1, count: 0 })).ok).toBe(false)
+      expect(readSandboxScenario(withPass({ kind: 'have', unitType: 227, count: 3400 })).ok).toBe(
+        true,
+      )
+      expect(readSandboxScenario(withPass({ kind: 'have', unitType: 228, count: 1 })).ok).toBe(
+        false,
+      )
+      expect(readSandboxScenario(withPass({ kind: 'have', unitType: 1, count: 3401 })).ok).toBe(
+        false,
+      )
+      expect(readSandboxScenario(withPass({ kind: 'have', unitType: 1, count: 0 })).ok).toBe(false)
+    })
+
+    test('reach needs at least one unit', () => {
+      const reach = passGoal('reach')
+      expect(readSandboxScenario(withPass({ ...reach, count: 1 })).ok).toBe(true)
+      expect(readSandboxScenario(withPass({ ...reach, count: 0 })).ok).toBe(false)
+    })
+
+    test('gather is for 1 to a million', () => {
+      const gather = passGoal('gather')
+      expect(readSandboxScenario(withPass({ ...gather, amount: 1_000_000 })).ok).toBe(true)
+      expect(readSandboxScenario(withPass({ ...gather, amount: 1_000_001 })).ok).toBe(false)
+      expect(readSandboxScenario(withPass({ ...gather, amount: 0 })).ok).toBe(false)
+      expect(readSandboxScenario(withPass({ ...gather, resource: 'larvae' })).ok).toBe(false)
+    })
+  })
+
+  describe('the reference run', () => {
+    const reason = (file: any) => {
+      const result = readSandboxScenario(file)
+      return result.ok ? 'ok' : result.reason
+    }
+
+    test('a run lasts 1 frame to two hours', () => {
+      const file = copyOfSample()
+      file.reference.commands = []
+      file.reference.frames = 0
+      expect(readSandboxScenario(file).ok).toBe(false)
+      file.reference.frames = 24 * 60 * 60 * 2
+      expect(readSandboxScenario(file).ok).toBe(true)
+      file.reference.frames += 1
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('a command is within the run and after the one before it', () => {
+      const file = copyOfSample()
+      file.reference.commands = file.reference.commands.slice(0, 2)
+      file.reference.commands[0].frame = 0
+      file.reference.commands[1].frame = file.reference.frames
+      expect(readSandboxScenario(file).ok).toBe(true)
+      file.reference.commands[1].frame = file.reference.frames + 1
+      expect(readSandboxScenario(file).ok).toBe(false)
+      file.reference.commands[0].frame = 5
+      file.reference.commands[1].frame = 4
+      expect(reason(file)).toBe(
+        'reference.commands[1].frame is before the frame of the command before it',
+      )
+    })
+
+    test('a command is run by a player of the scenario', () => {
+      const file = copyOfSample()
+      file.reference.commands[0].player = 1
+      expect(readSandboxScenario(file).ok).toBe(true)
+      file.reference.commands[0].player = 2
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('a command is 1 to 128 bytes of base64', () => {
+      const file = copyOfSample()
+      const set = (bytes: string) => {
+        file.reference.commands[0].bytes = bytes
+        return readSandboxScenario(file).ok
+      }
+      expect(set('AA==')).toBe(true)
+      // 128 bytes: 42 groups of three, and two more.
+      expect(set('A'.repeat(168) + 'AAA=')).toBe(true)
+      expect(set('A'.repeat(168) + 'AA==')).toBe(true)
+      expect(set('A'.repeat(172))).toBe(false)
+      expect(set('')).toBe(false)
+      expect(set('AA=')).toBe(false)
+      expect(set('A===')).toBe(false)
+      expect(set('AA!A')).toBe(false)
+      expect(set('=AAA')).toBe(false)
+    })
+
+    test('a run holds at most 100000 commands', () => {
+      const file = copyOfSample()
+      const command = file.reference.commands[0]
+      file.reference.commands = Array.from({ length: 100_000 }, () => command)
+      expect(readSandboxScenario(file).ok).toBe(true)
+      file.reference.commands.push(command)
+      expect(readSandboxScenario(file).ok).toBe(false)
+    })
+
+    test('the start hash is 16 lowercase hex digits, and may be left out', () => {
+      const file = copyOfSample()
+      for (const hash of ['0123456789ABCDEF', '0123456789abcde', '0123456789abcdeg']) {
+        file.reference.startHash = hash
+        expect(readSandboxScenario(file).ok).toBe(false)
+      }
+      delete file.reference.startHash
+      const result = readSandboxScenario(file)
+      expect(result.ok && 'startHash' in result.scenario.reference!).toBe(false)
+    })
+  })
+
+  describe('moments', () => {
+    const withMoments = (...moments: any[]) => {
+      const file = copyOfSample()
+      file.moments = moments
+      return file
+    }
+    const moment = (marks: any[] = [], extra: any = {}) => ({
+      frame: 10,
+      window: 20,
+      marks,
+      ...extra,
+    })
+    const markOf = (kind: string) =>
+      copyOfSample()
+        .moments.flatMap((m: any) => m.marks)
+        .find((m: any) => m.kind === kind)
+
+    test('moments are sorted by frame, and at most 64', () => {
+      expect(readSandboxScenario(withMoments(moment([], { frame: 0 }), moment([]))).ok).toBe(true)
+      expect(
+        readSandboxScenario(withMoments(moment([], { frame: 5 }), moment([], { frame: 5 }))).ok,
+      ).toBe(true)
+      expect(
+        readSandboxScenario(withMoments(moment([], { frame: 6 }), moment([], { frame: 5 }))).ok,
+      ).toBe(false)
+      expect(
+        readSandboxScenario(withMoments(...Array.from({ length: 64 }, () => moment()))).ok,
+      ).toBe(true)
+      expect(
+        readSandboxScenario(withMoments(...Array.from({ length: 65 }, () => moment()))).ok,
+      ).toBe(false)
+    })
+
+    test('a moment is at frame 0 to two hours, with a window of 1 frame to a minute', () => {
+      const max = 24 * 60 * 60 * 2
+      expect(readSandboxScenario(withMoments(moment([], { frame: 0 }))).ok).toBe(true)
+      expect(readSandboxScenario(withMoments(moment([], { frame: max }))).ok).toBe(true)
+      expect(readSandboxScenario(withMoments(moment([], { frame: max + 1 }))).ok).toBe(false)
+      expect(readSandboxScenario(withMoments(moment([], { frame: -1 }))).ok).toBe(false)
+      expect(readSandboxScenario(withMoments(moment([], { window: 1 }))).ok).toBe(true)
+      expect(readSandboxScenario(withMoments(moment([], { window: 1440 }))).ok).toBe(true)
+      expect(readSandboxScenario(withMoments(moment([], { window: 0 }))).ok).toBe(false)
+      expect(readSandboxScenario(withMoments(moment([], { window: 1441 }))).ok).toBe(false)
+    })
+
+    test('a caption is at most 120 characters', () => {
+      expect(readSandboxScenario(withMoments(moment([], { caption: 'x'.repeat(120) }))).ok).toBe(
+        true,
+      )
+      expect(readSandboxScenario(withMoments(moment([], { caption: 'x'.repeat(121) }))).ok).toBe(
+        false,
+      )
+    })
+
+    test('a moment has at most 8 marks, each of a known kind', () => {
+      const key = { kind: 'key', text: 'S' }
+      expect(readSandboxScenario(withMoments(moment(Array(8).fill(key)))).ok).toBe(true)
+      expect(readSandboxScenario(withMoments(moment(Array(9).fill(key)))).ok).toBe(false)
+      expect(readSandboxScenario(withMoments(moment([{ kind: 'circle' }]))).ok).toBe(false)
+    })
+
+    test('a move is between points of the map', () => {
+      const move = markOf('move')
+      expect(readSandboxScenario(withMoments(moment([move]))).ok).toBe(true)
+      const edge = 128 * 32 - 1
+      expect(
+        readSandboxScenario(withMoments(moment([{ to: { x: edge, y: edge }, kind: 'move' }]))).ok,
+      ).toBe(true)
+      expect(
+        readSandboxScenario(withMoments(moment([{ ...move, to: { x: edge + 1, y: 0 } }]))).ok,
+      ).toBe(false)
+      expect(
+        readSandboxScenario(withMoments(moment([{ ...move, from: { x: 0, y: -1 } }]))).ok,
+      ).toBe(false)
+      expect(readSandboxScenario(withMoments(moment([{ kind: 'move' }]))).ok).toBe(false)
+    })
+
+    test('a ring holds 1 to 64 units of the scenario', () => {
+      const ring = (units: number[]) => withMoments(moment([{ kind: 'ring', units }]))
+      expect(readSandboxScenario(ring([0, 3])).ok).toBe(true)
+      expect(readSandboxScenario(ring([])).ok).toBe(false)
+      expect(readSandboxScenario(ring([0, 99])).ok).toBe(false)
+      expect(readSandboxScenario(ring(Array(65).fill(0))).ok).toBe(false)
+    })
+
+    test('a path has 2 to 32 points', () => {
+      const path = (count: number) =>
+        withMoments(moment([{ kind: 'path', points: Array(count).fill({ x: 1, y: 2 }) }]))
+      expect(readSandboxScenario(path(2)).ok).toBe(true)
+      expect(readSandboxScenario(path(32)).ok).toBe(true)
+      expect(readSandboxScenario(path(1)).ok).toBe(false)
+      expect(readSandboxScenario(path(33)).ok).toBe(false)
+    })
+
+    test('a key has 1 to 24 characters of text', () => {
+      const key = (text: string) => withMoments(moment([{ kind: 'key', text }]))
+      expect(readSandboxScenario(key('S')).ok).toBe(true)
+      expect(readSandboxScenario(key('x'.repeat(24))).ok).toBe(true)
+      expect(readSandboxScenario(key('')).ok).toBe(false)
+      expect(readSandboxScenario(key('x'.repeat(25))).ok).toBe(false)
+    })
+
+    test('no moments are left out', () => {
+      const result = readSandboxScenario(withMoments())
+      expect(result.ok && 'moments' in result.scenario).toBe(false)
+    })
+  })
+
+  describe('attempts', () => {
+    const scenario = (): SandboxScenario => {
+      const result = readSandboxScenario(copyOfSample())
+      if (!result.ok) {
+        throw new Error(result.reason)
+      }
+      return result.scenario
+    }
+    const attempt = (): any => ({
+      seed: 7,
+      frames: 500,
+      outcome: 'passed',
+      commands: [
+        { frame: 0, player: 0, bytes: 'AA==' },
+        { frame: 500, player: 0, bytes: 'AQI=' },
+      ],
+      moments: ['done', 'missed', 'shown'],
+      events: [
+        { kind: 'met', frame: 10, goal: 0 },
+        { kind: 'missed', frame: 11, goal: 9 },
+        { kind: 'tripped', frame: 12, goal: 4 },
+        { kind: 'kill', frame: 13, unitType: 0 },
+        { kind: 'loss', frame: 500, unitType: 43 },
+      ],
+    })
+    const reason = (value: any) => {
+      const result = readScenarioAttempt(value, scenario())
+      return result.ok ? 'ok' : result.reason
+    }
+
+    test('an attempt reads back as it is written', () => {
+      const result = readScenarioAttempt(attempt(), scenario())
+      expect(result).toEqual({ ok: true, attempt: attempt() })
+    })
+
+    test('fields an attempt lacks are left out', () => {
+      const value = attempt()
+      value.extra = 1
+      value.events[0].extra = 2
+      const result = readScenarioAttempt(value, scenario())
+      expect(result).toEqual({ ok: true, attempt: attempt() })
+    })
+
+    test('something that is no attempt is refused', () => {
+      expect(reason(null)).toBe('The attempt is not an object')
+      expect(reason([])).toBe('The attempt is not an object')
+      const value = attempt()
+      value.outcome = 'won'
+      expect(reason(value).startsWith('outcome')).toBe(true)
+    })
+
+    test('an attempt has at most as many moments as the scenario', () => {
+      const value = attempt()
+      value.moments.push('shown')
+      expect(reason(value)).toBe('moments has more than 3 entries')
+      value.moments = ['done']
+      expect(reason(value)).toBe('ok')
+      value.moments = ['nope']
+      expect(reason(value).startsWith('moments[0]')).toBe(true)
+    })
+
+    test('events name goals the scenario has', () => {
+      const value = attempt()
+      value.events = [{ kind: 'met', frame: 1, goal: 10 }]
+      expect(reason(value)).toBe('events[0].goal is not a whole number from 0 to 9')
+      value.events = [{ kind: 'tripped', frame: 1, goal: 5 }]
+      expect(reason(value).startsWith('events[0].goal')).toBe(true)
+      value.events = [{ kind: 'met', frame: 1, goal: -1 }]
+      expect(reason(value).startsWith('events[0].goal')).toBe(true)
+    })
+
+    test('an attempt at a scenario without goals has no goal events', () => {
+      const plain = copyOfSample()
+      delete plain.goals
+      const result = readSandboxScenario(plain)
+      if (!result.ok) {
+        throw new Error(result.reason)
+      }
+      const value = attempt()
+      expect(readScenarioAttempt(value, result.scenario).ok).toBe(false)
+      value.events = [{ kind: 'kill', frame: 1, unitType: 3 }]
+      value.moments = []
+      expect(readScenarioAttempt(value, result.scenario).ok).toBe(true)
+    })
+
+    test('frames of commands and events are within the attempt', () => {
+      const value = attempt()
+      value.commands[1].frame = 501
+      expect(reason(value).startsWith('commands[1].frame')).toBe(true)
+      const late = attempt()
+      late.events[0].frame = 501
+      expect(reason(late).startsWith('events[0].frame')).toBe(true)
+    })
+
+    test('commands are in order, by players of the scenario, of 1 to 128 bytes of base64', () => {
+      const unordered = attempt()
+      unordered.commands = [
+        { frame: 5, player: 0, bytes: 'AA==' },
+        { frame: 4, player: 0, bytes: 'AA==' },
+      ]
+      expect(reason(unordered)).toBe(
+        'commands[1].frame is before the frame of the command before it',
+      )
+      const stranger = attempt()
+      stranger.commands[0].player = 2
+      expect(reason(stranger).startsWith('commands[0].player')).toBe(true)
+      const bytes = attempt()
+      bytes.commands[0].bytes = 'not base64!'
+      expect(reason(bytes).startsWith('commands[0].bytes')).toBe(true)
+    })
+
+    test('the seed and frames are whole numbers in range', () => {
+      for (const [field, bad] of [
+        ['seed', -1],
+        ['seed', 0x1_0000_0000],
+        ['frames', -1],
+        ['frames', 24 * 60 * 60 * 2 + 1],
+        ['frames', 0.5],
+      ] as const) {
+        const value = attempt()
+        value[field] = bad
+        value.commands = []
+        value.events = []
+        expect(reason(value).startsWith(field)).toBe(true)
+      }
+    })
+  })
+
+  describe('a version 1 file', () => {
+    const v1 = (): any => JSON.parse(JSON.stringify(v1Sample))
+
+    test('is converted to the current version', () => {
+      const result = readSandboxScenario(v1())
       expect(result.ok).toBe(true)
       if (!result.ok) {
         return
       }
-      expect(result.scenario.drill).toBeDefined()
-      expect(JSON.parse(JSON.stringify(result.scenario))).toEqual(drillSample)
+      expect(result.scenario.formatVersion).toBe(SANDBOX_SCENARIO_FORMAT_VERSION)
+      expect('drill' in result.scenario).toBe(false)
+      expect(result.converted).toEqual({
+        fromVersion: 1,
+        droppedSteps: v1Sample.drill.steps.length,
+      })
     })
 
-    test('a scenario without a drill has none', () => {
-      const result = readSandboxScenario(copyOfSample())
-      expect(result.ok && 'drill' in result.scenario).toBe(false)
+    test('has its drill goals as goals, and the aim as the description', () => {
+      const result = readSandboxScenario(v1())
+      expect(result.ok && result.scenario.goals).toEqual({
+        pass: [{ kind: 'kill', owner: 1, unitType: 0, count: 8, label: 'Marines' }],
+        fail: [{ kind: 'loseMoreThan', unitType: 43, count: 2, label: 'Mutalisks' }],
+      })
+      expect(result.ok && result.scenario.description).toBe(v1Sample.drill.aim)
     })
 
-    test('a drill attacking a unit the scenario lacks is refused', () => {
-      const file = copyOfDrillSample()
-      const step = file.drill.steps.find((s: any) => s.mark.kind === 'attack')
-      step.mark.targets = [9999]
-      expect(readSandboxScenario(file).ok).toBe(false)
+    test('keeps a description it has', () => {
+      const file = v1()
+      file.description = 'Mine'
+      const result = readSandboxScenario(file)
+      expect(result.ok && result.scenario.description).toBe('Mine')
     })
 
-    test('a kill goal of the local player is refused', () => {
-      const file = copyOfDrillSample()
+    test('gets a seed that is the same each time, no luck varying and fog', () => {
+      const first = readSandboxScenario(v1())
+      const second = readSandboxScenario(v1())
+      expect(first.ok && first.scenario.seed).toBe(second.ok && second.scenario.seed)
+      expect(first.ok && Number.isInteger(first.scenario.seed)).toBe(true)
+      expect(first.ok && first.scenario).toMatchObject({ varyLuck: false, vision: 'fog' })
+      const other = v1()
+      other.id = '11111111-2222-4333-8444-555555555555'
+      const different = readSandboxScenario(other)
+      expect(different.ok && different.scenario.seed).not.toBe(first.ok && first.scenario.seed)
+    })
+
+    test('has a seed of the lowercased id by 32-bit FNV-1a', () => {
+      const file = v1()
+      file.id = 'ABCDEF00-0000-4000-8000-000000000000'
+      const upper = readSandboxScenario(file)
+      file.id = file.id.toLowerCase()
+      const lower = readSandboxScenario(file)
+      expect(upper.ok && upper.scenario.seed).toBe(lower.ok && lower.scenario.seed)
+      let hash = 0x811c9dc5
+      for (const char of file.id) {
+        hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193) >>> 0
+      }
+      expect(lower.ok && lower.scenario.seed).toBe(hash)
+    })
+
+    test('has its computers hold still, and not the local player', () => {
+      const result = readSandboxScenario(v1())
+      expect(result.ok && result.scenario.players.map(p => p.controlledBy)).toEqual(
+        v1Sample.players.map(p => (p.kind === 'computer' ? 'holdStill' : undefined)),
+      )
+    })
+
+    test('turns a time limit into a failure where there are kills to make, else a span to survive', () => {
+      const withKill = v1()
+      withKill.drill.goals.push({ kind: 'within', seconds: 90, label: 'Time' })
+      const killing = readSandboxScenario(withKill)
+      expect(killing.ok && killing.scenario.goals?.fail).toContainEqual({
+        kind: 'timeRunsOut',
+        frame: Math.round((90 * 1000) / 42),
+        label: 'Time',
+      })
+      const noKill = v1()
+      noKill.drill.goals = [
+        { kind: 'loseAtMost', count: 0 },
+        { kind: 'within', seconds: 60 },
+      ]
+      const surviving = readSandboxScenario(noKill)
+      expect(surviving.ok && surviving.scenario.goals).toEqual({
+        pass: [{ kind: 'survive', untilFrame: 1429 }],
+        fail: [{ kind: 'loseMoreThan', count: 0 }],
+      })
+    })
+
+    test('without a drill has no goals and no dropped steps', () => {
+      const file = v1()
+      delete file.drill
+      const result = readSandboxScenario(file)
+      expect(result.ok && 'goals' in result.scenario).toBe(false)
+      expect(result.ok && result.converted).toEqual({ fromVersion: 1, droppedSteps: 0 })
+    })
+
+    test('is checked by the rules of version 1', () => {
+      const file = v1()
       file.drill.goals[0].owner = 0
       expect(readSandboxScenario(file).ok).toBe(false)
+      const speeds = v1()
+      speeds.drill.speeds = [0.5]
+      expect(readSandboxScenario(speeds).ok).toBe(false)
+      const target = v1()
+      target.drill.steps.find((s: any) => s.mark.kind === 'attack').mark.targets = [99]
+      expect(readSandboxScenario(target).ok).toBe(false)
     })
 
-    test('speeds must be known and slowest first', () => {
-      const unknown = copyOfDrillSample()
-      unknown.drill.speeds = [0.3, 1]
-      expect(readSandboxScenario(unknown).ok).toBe(false)
-      const backwards = copyOfDrillSample()
-      backwards.drill.speeds = [1, 0.5]
-      expect(readSandboxScenario(backwards).ok).toBe(false)
-    })
-
-    test('a drill without goals or with a step past its steps to repeat from is refused', () => {
-      const noGoals = copyOfDrillSample()
-      noGoals.drill.goals = []
-      expect(readSandboxScenario(noGoals).ok).toBe(false)
-      const repeat = copyOfDrillSample()
-      repeat.drill.repeatFrom = repeat.drill.steps.length
-      expect(readSandboxScenario(repeat).ok).toBe(false)
-    })
-
-    test('a drill without full speed is refused', () => {
-      const file = copyOfDrillSample()
-      for (const speeds of [[0.5], [0.25], [0.25, 0.5]]) {
-        file.drill.speeds = speeds
-        expect(readSandboxScenario(file).ok).toBe(false)
+    test('read back as a version 2 file, comes out the same', () => {
+      const first = readSandboxScenario(v1())
+      expect(first.ok).toBe(true)
+      if (!first.ok) {
+        return
       }
-      for (const speeds of [[1], [0.5, 1], [0.25, 0.5, 1]]) {
-        file.drill.speeds = speeds
-        expect(readSandboxScenario(file).ok).toBe(true)
-      }
-      file.drill.speeds = []
-      expect(readSandboxScenario(file).ok).toBe(false)
+      const again = readSandboxScenario(JSON.parse(JSON.stringify(first.scenario)))
+      expect(again.ok && again.scenario).toEqual(first.scenario)
+      expect(again.ok && again.converted).toBeUndefined()
     })
 
-    test('a goal count and time must be within range', () => {
-      const file = copyOfDrillSample()
-      const kill = file.drill.goals[0]
-      kill.count = 0
-      expect(readSandboxScenario(file).ok).toBe(false)
-      kill.count = 1
-      expect(readSandboxScenario(file).ok).toBe(true)
-      file.drill.goals = [{ kind: 'within', seconds: 3600 }]
-      expect(readSandboxScenario(file).ok).toBe(true)
-      file.drill.goals = [{ kind: 'within', seconds: 3601 }]
-      expect(readSandboxScenario(file).ok).toBe(false)
-      file.drill.goals = [{ kind: 'within', seconds: 0 }]
-      expect(readSandboxScenario(file).ok).toBe(false)
-      file.drill.goals = [{ kind: 'loseAtMost', count: 0 }]
-      expect(readSandboxScenario(file).ok).toBe(true)
-      file.drill.goals = [{ kind: 'loseAtMost', count: -1 }]
-      expect(readSandboxScenario(file).ok).toBe(false)
+    test('a version 2 file has no conversion', () => {
+      const result = readSandboxScenario(copyOfSample())
+      expect(result.ok && result.converted).toBeUndefined()
     })
 
-    test('a kill goal must name a player of the scenario', () => {
-      const file = copyOfDrillSample()
-      file.drill.goals[0].owner = 2
-      expect(readSandboxScenario(file).ok).toBe(false)
-    })
-
-    test('a goal label is at most 24 characters', () => {
-      const file = copyOfDrillSample()
-      file.drill.goals[0].label = 'x'.repeat(24)
-      expect(readSandboxScenario(file).ok).toBe(true)
-      file.drill.goals[0].label = 'x'.repeat(25)
-      expect(readSandboxScenario(file).ok).toBe(false)
-    })
-
-    test('the aim and each step caption are at most 120 characters', () => {
-      const file = copyOfDrillSample()
-      file.drill.aim = 'x'.repeat(120)
-      file.drill.steps[0].caption = 'x'.repeat(120)
-      expect(readSandboxScenario(file).ok).toBe(true)
-      file.drill.aim = 'x'.repeat(121)
-      expect(readSandboxScenario(file).ok).toBe(false)
-      file.drill.aim = 'x'
-      file.drill.steps[0].caption = 'x'.repeat(121)
-      expect(readSandboxScenario(file).ok).toBe(false)
-    })
-
-    test('a drill has at most 8 goals and 32 steps', () => {
-      const goal = { kind: 'within', seconds: 60 }
-      const step = { mark: { kind: 'none' }, wait: false }
-      const file = copyOfDrillSample()
-      file.drill.goals = Array.from({ length: 8 }, () => goal)
-      file.drill.steps = Array.from({ length: 32 }, () => step)
-      expect(readSandboxScenario(file).ok).toBe(true)
-      file.drill.goals.push(goal)
-      expect(readSandboxScenario(file).ok).toBe(false)
-      file.drill.goals.pop()
-      file.drill.steps.push(step)
-      expect(readSandboxScenario(file).ok).toBe(false)
-    })
-
-    test('a step needs a true or false wait', () => {
-      for (const wait of ['yes', 1, null, undefined]) {
-        const file = copyOfDrillSample()
-        file.drill.steps[0].wait = wait
-        expect(readSandboxScenario(file).ok).toBe(false)
-      }
-    })
-
-    test('an attack mark names at least one target', () => {
-      const file = copyOfDrillSample()
-      const step = file.drill.steps.find((s: any) => s.mark.kind === 'attack')
-      step.mark.targets = []
-      expect(readSandboxScenario(file).ok).toBe(false)
-      step.mark.targets = [0]
-      expect(readSandboxScenario(file).ok).toBe(true)
-      delete step.mark.targets
-      expect(readSandboxScenario(file).ok).toBe(false)
-    })
-
-    test('a moveTo radius is from 16 to 1024 pixels', () => {
-      const file = copyOfDrillSample()
-      const mark = file.drill.steps[0].mark
-      for (const [radius, ok] of [
-        [15, false],
-        [16, true],
-        [1024, true],
-        [1025, false],
-        [48.5, false],
-      ] as const) {
-        mark.radius = radius
-        expect(readSandboxScenario(file).ok).toBe(ok)
-      }
-      mark.radius = 48
-      mark.x = 8193
-      expect(readSandboxScenario(file).ok).toBe(false)
-    })
-
-    test('a mark of an unknown kind is refused', () => {
-      const file = copyOfDrillSample()
-      file.drill.steps[0].mark = { kind: 'follow' }
-      expect(readSandboxScenario(file).ok).toBe(false)
-    })
-
-    test('a drill is summarized as one', () => {
-      const result = readSandboxScenario(copyOfDrillSample())
-      expect(result.ok && summarizeSandboxScenario(result.scenario).hasDrill).toBe(true)
-      const plain = readSandboxScenario(copyOfSample())
-      expect(plain.ok && summarizeSandboxScenario(plain.scenario).hasDrill).toBe(false)
+    test('a version before 1 is refused', () => {
+      const file = copyOfSample()
+      file.formatVersion = 0
+      expect(readSandboxScenario(file)).toMatchObject({ ok: false })
     })
   })
 

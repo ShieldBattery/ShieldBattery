@@ -3,10 +3,13 @@ import { ALL_ASSIGNED_RACE_CHARS, AssignedRaceChar } from '../races'
 import { ALL_SANDBOX_CHEATS, SandboxCheat } from './sandbox-cheats'
 
 /**
- * The version of the scenario file format this build reads and writes. A file of any other version
- * is refused rather than guessed at.
+ * The version of the scenario file format this build writes. Files of older versions are converted
+ * as they are read; a file of a newer version is refused rather than guessed at.
  */
-export const SANDBOX_SCENARIO_FORMAT_VERSION = 1
+export const SANDBOX_SCENARIO_FORMAT_VERSION = 2
+
+/** The oldest version of the scenario file format that can still be read. */
+const OLDEST_READABLE_FORMAT_VERSION = 1
 
 /** The longest name a scenario can be given in the app. */
 export const MAX_SANDBOX_SCENARIO_NAME_LENGTH = 100
@@ -49,81 +52,244 @@ export interface SandboxScenario {
    */
   creep?: ScenarioCreepRun[]
   /**
-   * What makes the scenario a drill to be played: its aim, the goals a try has to meet and the
-   * coaching shown while trying. A scenario without one is only opened to be edited.
+   * The seed the synced RNG starts every run of the scenario from: each attempt, the reference run
+   * and each attempt played back. With `varyLuck` an attempt draws its own.
    */
-  drill?: ScenarioDrill
+  seed: number
+  /** Whether each attempt starts from a seed of its own rather than `seed`, so its luck varies. */
+  varyLuck: boolean
+  /** What the person sees of the map while playing the scenario. */
+  vision: ScenarioVision
+  /** Named parts of the map that goals refer to by their index. Left out where there are none. */
+  areas?: ScenarioArea[]
+  /** What an attempt has to do to pass and what fails it. Left out where there is neither. */
+  goals?: ScenarioGoals
+  /** A recorded run of the scenario that shows how it is played. */
+  reference?: ScenarioRun
+  /**
+   * The coaching: what to do at points of the reference run, shown as hints while trying. Sorted by
+   * frame. Left out where there is none.
+   */
+  moments?: ScenarioMoment[]
 }
 
-/** The speeds a drill can be played at, as multiples of the game's Fastest speed. */
-export const ALL_DRILL_SPEEDS: ReadonlyArray<number> = [0.25, 0.5, 1]
+/** What the person sees of the map while playing a scenario. */
+export type ScenarioVision = 'fog' | 'revealed'
 
-/**
- * A drill: a scenario played again and again, each try (a rep) starting from the scenario's
- * position, until its goals are met at full speed.
- */
-export interface ScenarioDrill {
-  /** One line saying what the drill practises. */
-  aim: string
-  /** What a rep has to do to pass: every one of them. */
-  goals: DrillGoal[]
-  /**
-   * The coaching, shown one step at a time, in order. Once the last is done the coaching goes on
-   * from `repeatFrom`, if given.
-   */
-  steps: DrillStep[]
-  /** The step the coaching goes back to once the last is done, as an index into `steps`. */
-  repeatFrom?: number
-  /**
-   * The speeds the reps step up through, slowest first, each one of `ALL_DRILL_SPEEDS`. Two reps
-   * passed in a row at one speed move the next rep to the next. A rep at full speed (1) shows no
-   * coaching.
-   */
-  speeds: number[]
+export const ALL_SCENARIO_VISIONS: ReadonlyArray<ScenarioVision> = ['fog', 'revealed']
+
+/** A named rectangle of the map, in map pixels, its edges included. */
+export interface ScenarioArea {
+  name: string
+  left: number
+  top: number
+  right: number
+  bottom: number
 }
 
 /**
- * A goal of a drill. `label` names what is counted for the player ("Marines"), in the language
- * the drill is written in; without one, the goal is named generically.
+ * The goals of a scenario: an attempt passes once every pass goal is met, and fails as soon as one
+ * fail goal trips. Both lists are always written, either of them possibly empty.
  */
-export type DrillGoal =
-  /** Kill `count` units of the scenario's player `owner`, of type `unitType` if given. */
-  | { kind: 'kill'; count: number; owner: number; unitType?: number; label?: string }
-  /** Lose at most `count` of your own units, of type `unitType` if given. */
-  | { kind: 'loseAtMost'; count: number; unitType?: number; label?: string }
-  /** Meet the other goals within `seconds` of game time. */
-  | { kind: 'within'; seconds: number; label?: string }
+export interface ScenarioGoals {
+  pass: PassGoal[]
+  fail: FailGoal[]
+}
 
-export const ALL_DRILL_GOAL_KINDS: ReadonlyArray<DrillGoal['kind']> = [
+/**
+ * A goal an attempt has to meet to pass. `label` names what is counted for the player ("Marines"),
+ * in the language the scenario is written in; without one the goal is named generically. `units`
+ * are `ScenarioUnit.index`es, and the units a goal counts are those there are as an attempt starts.
+ */
+export type PassGoal =
+  /**
+   * Kill `count` units of the scenario's player `owner` (never the local player): of type
+   * `unitType` if given, of the units `units` names if any.
+   */
+  | {
+      kind: 'kill'
+      owner: number
+      unitType?: number
+      units?: number[]
+      count: number
+      label?: string
+    }
+  /**
+   * Have `count` finished units of type `unitType`, the tech `tech` (`count` 1), or `count` levels
+   * of the upgrade `upgrade`: exactly one of the three. By attempt frame `byFrame`, if given.
+   */
+  | {
+      kind: 'have'
+      unitType?: number
+      tech?: number
+      upgrade?: number
+      count: number
+      byFrame?: number
+      label?: string
+    }
+  /**
+   * Have `count` of the local player's units (of type `unitType` if given) inside the area at index
+   * `area` at once.
+   */
+  | { kind: 'reach'; area: number; unitType?: number; count: number; label?: string }
+  /** See a unit of type `unitType` of the scenario's player `owner`. */
+  | { kind: 'spot'; unitType: number; owner: number; label?: string }
+  /** Gather `amount` minerals or gas during the attempt, by attempt frame `byFrame` if given. */
+  | {
+      kind: 'gather'
+      resource: GatheredResource
+      amount: number
+      byFrame?: number
+      label?: string
+    }
+  /** Reach attempt frame `untilFrame` without failing. */
+  | { kind: 'survive'; untilFrame: number; label?: string }
+
+export const ALL_PASS_GOAL_KINDS: ReadonlyArray<PassGoal['kind']> = [
   'kill',
-  'loseAtMost',
-  'within',
+  'have',
+  'reach',
+  'spot',
+  'gather',
+  'survive',
 ]
 
-/** One step of a drill's coaching. */
-export interface DrillStep {
-  /** One short line saying what to do. */
-  caption?: string
-  mark: DrillMark
-  /** Whether the game holds still once this step comes up, until the player does it. */
-  wait: boolean
+export type GatheredResource = 'minerals' | 'gas'
+
+export const ALL_GATHERED_RESOURCES: ReadonlyArray<GatheredResource> = ['minerals', 'gas']
+
+/** A goal that fails an attempt as soon as it trips. `label` and `units` are as for `PassGoal`. */
+export type FailGoal =
+  /**
+   * Lose more than `count` of the local player's units (0: lose none): of type `unitType` if
+   * given, of the units `units` names if any.
+   */
+  | { kind: 'loseMoreThan'; unitType?: number; units?: number[]; count: number; label?: string }
+  /** A unit of another player enters the area at index `area`, before attempt frame `byFrame`. */
+  | { kind: 'enemyEnters'; area: number; byFrame?: number; label?: string }
+  /** The attempt reaches attempt frame `frame` before it has passed. */
+  | { kind: 'timeRunsOut'; frame: number; label?: string }
+
+export const ALL_FAIL_GOAL_KINDS: ReadonlyArray<FailGoal['kind']> = [
+  'loseMoreThan',
+  'enemyEnters',
+  'timeRunsOut',
+]
+
+/**
+ * A recorded run of a scenario: the commands of the local player's side, each at the frame it ran
+ * on, counted from the run's start.
+ */
+export interface ScenarioRun {
+  /** The seed the synced RNG started the run from. */
+  seed: number
+  /** How many frames the run lasted. */
+  frames: number
+  /** In the order they ran, so by frame. */
+  commands: ScenarioCommand[]
+  /**
+   * The state hash of the position the run started from, as 16 lowercase hex digits: a start that
+   * hashes otherwise isn't the position the run was recorded from, which it may not play back on.
+   */
+  startHash?: string
+}
+
+/** A game command as a turn carries it, run as a player at a frame of a run. */
+export interface ScenarioCommand {
+  /** The frame it ran on, counted from the run's start; it ran before that frame was simulated. */
+  frame: number
+  /** The player it ran as, as an index into `SandboxScenario.players`. */
+  player: number
+  /** The command's bytes, in base64. */
+  bytes: string
 }
 
 /**
- * What a step of the coaching marks in the world, and so what doing it means.
- * - `moveTo`: move your units into the circle of `radius` map pixels around `(x, y)`; done when
- *   most of them are inside it.
- * - `attack`: attack the first of the units `targets` names (by `ScenarioUnit.index`) still alive;
- *   done when you order an attack on it or it takes damage.
- * - `none`: no mark, only the caption; done after about three seconds, or by any order while the
- *   game waits on it.
+ * A point of the reference run the coaching marks: shown as a hint from `frame` for `window`
+ * frames while trying, and stopping the reference run while it is watched.
  */
-export type DrillMark =
-  | { kind: 'none' }
-  | { kind: 'moveTo'; x: number; y: number; radius: number }
-  | { kind: 'attack'; targets: number[] }
+export interface ScenarioMoment {
+  /** The frame of the run it comes up on. */
+  frame: number
+  /** How many frames its hint stays up. */
+  window: number
+  caption?: string
+  marks: MomentMark[]
+}
 
-export const ALL_DRILL_MARK_KINDS: ReadonlyArray<DrillMark['kind']> = ['none', 'moveTo', 'attack']
+/** What a moment draws on the map. */
+export type MomentMark =
+  /** An arrow to `to`, from `from` or else from the local player's units. */
+  | { kind: 'move'; from?: ScenarioPoint; to: ScenarioPoint }
+  /** Rings around the units `units` names, as `ScenarioUnit.index`es. */
+  | { kind: 'ring'; units: number[] }
+  /** A path through `points`. */
+  | { kind: 'path'; points: ScenarioPoint[] }
+  /** A key to press, shown by the cursor. */
+  | { kind: 'key'; text: string }
+
+export const ALL_MOMENT_MARK_KINDS: ReadonlyArray<MomentMark['kind']> = [
+  'move',
+  'ring',
+  'path',
+  'key',
+]
+
+/**
+ * One attempt at a scenario as the app keeps it, the last few of each, to play the last back and
+ * to fade the coaching over attempts.
+ */
+export interface ScenarioAttempt {
+  /** The seed the synced RNG started the attempt from. */
+  seed: number
+  /** How many frames the attempt lasted. */
+  frames: number
+  outcome: AttemptOutcome
+  /** The commands of the local player's side, as in `ScenarioRun.commands`. */
+  commands: ScenarioCommand[]
+  /** How each of the scenario's moments went, by its index. */
+  moments: MomentResult[]
+  /** What happened to the goals, in the order it happened. */
+  events: AttemptEvent[]
+}
+
+/**
+ * How an attempt ended: `passed` with every pass goal met, `failed` by a fail goal, a pass goal
+ * that can't be met any more or having no unit left, `stopped` by leaving before either.
+ */
+export type AttemptOutcome = 'passed' | 'failed' | 'stopped'
+
+export const ALL_ATTEMPT_OUTCOMES: ReadonlyArray<AttemptOutcome> = ['passed', 'failed', 'stopped']
+
+/**
+ * How an attempt did at a moment: `done` if the player did what its marks ask within its window,
+ * `missed` if the window closed without that, `shown` if it asks nothing that can be told done or
+ * the attempt ended before its window closed.
+ */
+export type MomentResult = 'done' | 'missed' | 'shown'
+
+export const ALL_MOMENT_RESULTS: ReadonlyArray<MomentResult> = ['done', 'missed', 'shown']
+
+/** Something that happened to an attempt's goals, at a frame of the attempt. */
+export type AttemptEvent =
+  /** The pass goal at index `goal` was met. */
+  | { kind: 'met'; frame: number; goal: number }
+  /** The pass goal at index `goal` can't be met any more. */
+  | { kind: 'missed'; frame: number; goal: number }
+  /** The fail goal at index `goal` tripped. */
+  | { kind: 'tripped'; frame: number; goal: number }
+  /** A unit of another player that a goal counts was killed: its type as the attempt started. */
+  | { kind: 'kill'; frame: number; unitType: number }
+  /** A unit of the local player's that a goal counts was lost. */
+  | { kind: 'loss'; frame: number; unitType: number }
+
+export const ALL_ATTEMPT_EVENT_KINDS: ReadonlyArray<AttemptEvent['kind']> = [
+  'met',
+  'missed',
+  'tripped',
+  'kill',
+  'loss',
+]
 
 export interface ScenarioMap {
   /** The map file's hash, as the app knows it. */
@@ -152,7 +318,14 @@ export interface ScenarioPlayer {
   upgrades: ScenarioUpgrade[]
   /** The ids of every tech they have. */
   tech: number[]
+  /** For a computer: who gives its units their orders. */
+  controlledBy?: ScenarioControlledBy
 }
+
+/** Who gives the orders of a computer player: `holdStill`, nobody. */
+export type ScenarioControlledBy = 'holdStill'
+
+export const ALL_SCENARIO_CONTROLLERS: ReadonlyArray<ScenarioControlledBy> = ['holdStill']
 
 export interface ScenarioUpgrade {
   id: number
@@ -355,8 +528,10 @@ export interface SandboxScenarioSummary {
   players: Array<Pick<ScenarioPlayer, 'kind' | 'race' | 'aiOff' | 'team' | 'minerals' | 'gas'>>
   unitCount: number
   cheats: SandboxCheat[]
-  /** Whether the scenario is a drill, which can be played as well as edited. */
-  hasDrill: boolean
+  /** Whether the scenario has goals to meet. */
+  hasGoals: boolean
+  /** Whether the scenario has a recorded reference run to watch. */
+  hasReference: boolean
 }
 
 export function summarizeSandboxScenario(scenario: SandboxScenario): SandboxScenarioSummary {
@@ -377,14 +552,28 @@ export function summarizeSandboxScenario(scenario: SandboxScenario): SandboxScen
     })),
     unitCount: scenario.units.length,
     cheats: scenario.cheats,
-    hasDrill: scenario.drill !== undefined,
+    hasGoals: scenario.goals !== undefined,
+    hasReference: scenario.reference !== undefined,
   }
 }
 
-/** How reading a scenario went. `newerVersion` is set for a file of a format this build predates. */
+/**
+ * How reading a scenario went. `newerVersion` is set for a file of a format this build predates.
+ * `converted` is set for a file of an older format, which was read as the current one: what the
+ * conversion could not carry over is counted in it.
+ */
 export type SandboxScenarioReadResult =
-  | { ok: true; scenario: SandboxScenario }
+  | {
+      ok: true
+      scenario: SandboxScenario
+      converted?: { fromVersion: 1; droppedSteps: number }
+    }
   | { ok: false; reason: string; newerVersion?: boolean }
+
+/** How reading an attempt went. */
+export type ScenarioAttemptReadResult =
+  | { ok: true; attempt: ScenarioAttempt }
+  | { ok: false; reason: string }
 
 /** The most units a scenario can hold: more than any game can have at once. */
 const MAX_UNITS = 3400
@@ -482,8 +671,16 @@ function readPlayer(value: unknown, path: string): ScenarioPlayer {
   if (typeof player.aiOff !== 'boolean') {
     fail(`${path}.aiOff`, 'is not true or false')
   }
+  const kind = oneOf(player.kind, `${path}.kind`, ['you', 'computer'] as const)
+  const controlledBy =
+    player.controlledBy === undefined
+      ? undefined
+      : oneOf(player.controlledBy, `${path}.controlledBy`, ALL_SCENARIO_CONTROLLERS)
+  if (controlledBy !== undefined && kind !== 'computer') {
+    fail(`${path}.controlledBy`, 'is set on a player that is no computer')
+  }
   return {
-    kind: oneOf(player.kind, `${path}.kind`, ['you', 'computer'] as const),
+    kind,
     race: oneOf(player.race, `${path}.race`, ALL_ASSIGNED_RACE_CHARS),
     aiOff: player.aiOff,
     team: integer(player.team, `${path}.team`, 0, 255),
@@ -499,6 +696,7 @@ function readPlayer(value: unknown, path: string): ScenarioPlayer {
     tech: array(player.tech, `${path}.tech`, TECH_COUNT).map((value, i) =>
       integer(value, `${path}.tech[${i}]`, 0, TECH_COUNT - 1),
     ),
+    ...(controlledBy !== undefined ? { controlledBy } : {}),
   }
 }
 
@@ -772,27 +970,499 @@ function checkUnitReferences(units: ReadonlyArray<ScenarioUnit>) {
   }
 }
 
-const MAX_DRILL_GOALS = 8
-const MAX_DRILL_STEPS = 32
-/** The longest a drill's aim or a step's caption can be. */
-const MAX_DRILL_LINE = 120
+/** The most frames a goal, a run or a moment can reach: two hours of game time at 24 a second. */
+const MAX_FRAME = 24 * 60 * 60 * 2
+const MAX_AREAS = 16
+const MAX_AREA_NAME = 32
+const MAX_GOALS = 16
 /** The longest a goal's label can be. */
 const MAX_GOAL_LABEL = 24
-/** The longest a drill's time goal can be, in seconds: an hour. */
-const MAX_DRILL_SECONDS = 3600
+const MAX_GATHER_AMOUNT = 1_000_000
+const MAX_RUN_COMMANDS = 100_000
+const MAX_COMMAND_BYTES = 128
+const MAX_MOMENTS = 64
+/** The longest a moment's hint can stay up, in frames: a minute. */
+const MAX_MOMENT_WINDOW = 24 * 60
+const MAX_MOMENT_CAPTION = 120
+const MAX_MOMENT_MARKS = 8
+const MAX_RING_UNITS = 64
+const MIN_PATH_POINTS = 2
+const MAX_PATH_POINTS = 32
+const MAX_KEY_TEXT = 24
+const MAX_ATTEMPT_EVENTS = 100_000
+const MAX_SEED = 0xffff_ffff
+const START_HASH_PATTERN = /^[0-9a-f]{16}$/
+const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/
 
 function optionalLine(value: unknown, path: string, maxLength: number): string | undefined {
   return value === undefined ? undefined : string(value, path, maxLength)
 }
 
-function readGoal(value: unknown, path: string, players: number): DrillGoal {
+/** What the parts of a scenario that refer to its other parts are checked against. */
+interface ScenarioContext {
+  map: ScenarioMap
+  playerCount: number
+  /** The scenario's units by their `index`. */
+  units: ReadonlyMap<number, ScenarioUnit>
+  areaCount: number
+}
+
+function mapX(value: unknown, path: string, map: ScenarioMap): number {
+  return integer(value, path, 0, map.width * 32 - 1)
+}
+
+function mapY(value: unknown, path: string, map: ScenarioMap): number {
+  return integer(value, path, 0, map.height * 32 - 1)
+}
+
+function readPoint(value: unknown, path: string, map: ScenarioMap): ScenarioPoint {
+  const point = record(value, path)
+  return { x: mapX(point.x, `${path}.x`, map), y: mapY(point.y, `${path}.y`, map) }
+}
+
+function readAreas(value: unknown, map: ScenarioMap): ScenarioArea[] {
+  const names = new Set<string>()
+  return array(value, 'areas', MAX_AREAS).map((value, i) => {
+    const path = `areas[${i}]`
+    const area = record(value, path)
+    const name = string(area.name, `${path}.name`, MAX_AREA_NAME)
+    if (!name.length) {
+      fail(`${path}.name`, 'is empty')
+    }
+    if (names.has(name)) {
+      fail(`${path}.name`, 'is the name of another area')
+    }
+    names.add(name)
+    const left = mapX(area.left, `${path}.left`, map)
+    const right = mapX(area.right, `${path}.right`, map)
+    const top = mapY(area.top, `${path}.top`, map)
+    const bottom = mapY(area.bottom, `${path}.bottom`, map)
+    if (left > right) {
+      fail(`${path}.left`, "is right of the area's right edge")
+    }
+    if (top > bottom) {
+      fail(`${path}.top`, "is below the area's bottom edge")
+    }
+    return { name, left, top, right, bottom }
+  })
+}
+
+function readFrame(value: unknown, path: string, min = 1): number {
+  return integer(value, path, min, MAX_FRAME)
+}
+
+function optionalFrame(value: unknown, path: string): number | undefined {
+  return value === undefined ? undefined : readFrame(value, path)
+}
+
+function optionalUnitType(value: unknown, path: string): number | undefined {
+  return value === undefined ? undefined : integer(value, path, 0, UNIT_TYPE_COUNT - 1)
+}
+
+function readArea(value: unknown, path: string, ctx: ScenarioContext): number {
+  const area = integer(value, path, 0, MAX_AREAS - 1)
+  if (area >= ctx.areaCount) {
+    fail(path, 'names no area of the scenario')
+  }
+  return area
+}
+
+/** The `ScenarioUnit.index`es of a goal's `units`, each a unit of `owner` the scenario has. */
+function readGoalUnits(
+  value: unknown,
+  path: string,
+  ctx: ScenarioContext,
+  owner: number,
+): number[] {
+  const units = array(value, path, MAX_UNITS).map((value, i) => {
+    const index = integer(value, `${path}[${i}]`, 0, MAX_UNITS - 1)
+    const unit = ctx.units.get(index)
+    if (!unit) {
+      fail(`${path}[${i}]`, 'names no unit of the scenario')
+    }
+    if (unit.owner !== owner) {
+      fail(`${path}[${i}]`, `names a unit that player ${owner} does not own`)
+    }
+    return index
+  })
+  if (!units.length) {
+    fail(path, 'is empty')
+  }
+  if (new Set(units).size !== units.length) {
+    fail(path, 'names a unit more than once')
+  }
+  return units
+}
+
+/** A player of the scenario other than the local one. */
+function readOpponent(value: unknown, path: string, ctx: ScenarioContext): number {
+  const owner = integer(value, path, 0, ctx.playerCount - 1)
+  if (owner === 0) {
+    fail(path, 'is the local player, whose units are not there to be killed or seen')
+  }
+  return owner
+}
+
+function readPassGoal(value: unknown, path: string, ctx: ScenarioContext): PassGoal {
   const goal = record(value, path)
-  const kind = oneOf(goal.kind, `${path}.kind`, ALL_DRILL_GOAL_KINDS)
+  const kind = oneOf(goal.kind, `${path}.kind`, ALL_PASS_GOAL_KINDS)
   const label = optionalLine(goal.label, `${path}.label`, MAX_GOAL_LABEL)
-  const unitType =
-    goal.unitType === undefined
-      ? undefined
-      : integer(goal.unitType, `${path}.unitType`, 0, UNIT_TYPE_COUNT - 1)
+  const extras = label !== undefined ? { label } : {}
+  switch (kind) {
+    case 'kill': {
+      const owner = readOpponent(goal.owner, `${path}.owner`, ctx)
+      const unitType = optionalUnitType(goal.unitType, `${path}.unitType`)
+      const units =
+        goal.units === undefined
+          ? undefined
+          : readGoalUnits(goal.units, `${path}.units`, ctx, owner)
+      const count = integer(goal.count, `${path}.count`, 1, MAX_UNITS)
+      if (units !== undefined && count > units.length) {
+        fail(`${path}.count`, 'is more than the units the goal names')
+      }
+      return {
+        kind,
+        owner,
+        ...(unitType !== undefined ? { unitType } : {}),
+        ...(units !== undefined ? { units } : {}),
+        count,
+        ...extras,
+      }
+    }
+    case 'have': {
+      const unitType = optionalUnitType(goal.unitType, `${path}.unitType`)
+      const tech =
+        goal.tech === undefined ? undefined : integer(goal.tech, `${path}.tech`, 0, TECH_COUNT - 1)
+      const upgrade =
+        goal.upgrade === undefined
+          ? undefined
+          : integer(goal.upgrade, `${path}.upgrade`, 0, UPGRADE_COUNT - 1)
+      if ([unitType, tech, upgrade].filter(v => v !== undefined).length !== 1) {
+        fail(path, 'does not have exactly one of unitType, tech and upgrade')
+      }
+      const count =
+        tech !== undefined
+          ? integer(goal.count, `${path}.count`, 1, 1)
+          : upgrade !== undefined
+            ? integer(goal.count, `${path}.count`, 1, 255)
+            : integer(goal.count, `${path}.count`, 1, MAX_UNITS)
+      const byFrame = optionalFrame(goal.byFrame, `${path}.byFrame`)
+      return {
+        kind,
+        ...(unitType !== undefined ? { unitType } : {}),
+        ...(tech !== undefined ? { tech } : {}),
+        ...(upgrade !== undefined ? { upgrade } : {}),
+        count,
+        ...(byFrame !== undefined ? { byFrame } : {}),
+        ...extras,
+      }
+    }
+    case 'reach': {
+      const unitType = optionalUnitType(goal.unitType, `${path}.unitType`)
+      return {
+        kind,
+        area: readArea(goal.area, `${path}.area`, ctx),
+        ...(unitType !== undefined ? { unitType } : {}),
+        count: integer(goal.count, `${path}.count`, 1, MAX_UNITS),
+        ...extras,
+      }
+    }
+    case 'spot':
+      return {
+        kind,
+        unitType: integer(goal.unitType, `${path}.unitType`, 0, UNIT_TYPE_COUNT - 1),
+        owner: readOpponent(goal.owner, `${path}.owner`, ctx),
+        ...extras,
+      }
+    case 'gather': {
+      const byFrame = optionalFrame(goal.byFrame, `${path}.byFrame`)
+      return {
+        kind,
+        resource: oneOf(goal.resource, `${path}.resource`, ALL_GATHERED_RESOURCES),
+        amount: integer(goal.amount, `${path}.amount`, 1, MAX_GATHER_AMOUNT),
+        ...(byFrame !== undefined ? { byFrame } : {}),
+        ...extras,
+      }
+    }
+    case 'survive':
+      return { kind, untilFrame: readFrame(goal.untilFrame, `${path}.untilFrame`), ...extras }
+    default:
+      return kind satisfies never
+  }
+}
+
+function readFailGoal(value: unknown, path: string, ctx: ScenarioContext): FailGoal {
+  const goal = record(value, path)
+  const kind = oneOf(goal.kind, `${path}.kind`, ALL_FAIL_GOAL_KINDS)
+  const label = optionalLine(goal.label, `${path}.label`, MAX_GOAL_LABEL)
+  const extras = label !== undefined ? { label } : {}
+  switch (kind) {
+    case 'loseMoreThan': {
+      const unitType = optionalUnitType(goal.unitType, `${path}.unitType`)
+      const units =
+        goal.units === undefined ? undefined : readGoalUnits(goal.units, `${path}.units`, ctx, 0)
+      return {
+        kind,
+        ...(unitType !== undefined ? { unitType } : {}),
+        ...(units !== undefined ? { units } : {}),
+        count: integer(goal.count, `${path}.count`, 0, MAX_UNITS),
+        ...extras,
+      }
+    }
+    case 'enemyEnters': {
+      const byFrame = optionalFrame(goal.byFrame, `${path}.byFrame`)
+      return {
+        kind,
+        area: readArea(goal.area, `${path}.area`, ctx),
+        ...(byFrame !== undefined ? { byFrame } : {}),
+        ...extras,
+      }
+    }
+    case 'timeRunsOut':
+      return { kind, frame: readFrame(goal.frame, `${path}.frame`), ...extras }
+    default:
+      return kind satisfies never
+  }
+}
+
+/** The goals of a scenario, both lists written. */
+function readGoals(value: unknown, ctx: ScenarioContext): ScenarioGoals {
+  const goals = record(value, 'goals')
+  return {
+    pass: array(goals.pass, 'goals.pass', MAX_GOALS).map((goal, i) =>
+      readPassGoal(goal, `goals.pass[${i}]`, ctx),
+    ),
+    fail: array(goals.fail, 'goals.fail', MAX_GOALS).map((goal, i) =>
+      readFailGoal(goal, `goals.fail[${i}]`, ctx),
+    ),
+  }
+}
+
+/** The length in bytes of what the base64 `text` decodes to, or `undefined` if it is no base64. */
+function base64ByteLength(text: string): number | undefined {
+  if (text.length % 4 !== 0 || !BASE64_PATTERN.test(text)) {
+    return undefined
+  }
+  const padding = text.endsWith('==') ? 2 : text.endsWith('=') ? 1 : 0
+  return (text.length / 4) * 3 - padding
+}
+
+/** The commands of a run or an attempt of `frames` frames, in the order they ran. */
+function readCommands(
+  value: unknown,
+  path: string,
+  playerCount: number,
+  frames: number,
+): ScenarioCommand[] {
+  let previousFrame = 0
+  return array(value, path, MAX_RUN_COMMANDS).map((value, i) => {
+    const commandPath = `${path}[${i}]`
+    const command = record(value, commandPath)
+    const frame = integer(command.frame, `${commandPath}.frame`, 0, frames)
+    if (frame < previousFrame) {
+      fail(`${commandPath}.frame`, 'is before the frame of the command before it')
+    }
+    previousFrame = frame
+    const bytes = string(
+      command.bytes,
+      `${commandPath}.bytes`,
+      Math.ceil(MAX_COMMAND_BYTES / 3) * 4,
+    )
+    const byteLength = base64ByteLength(bytes)
+    if (byteLength === undefined) {
+      fail(`${commandPath}.bytes`, 'is not base64')
+    }
+    if (byteLength < 1 || byteLength > MAX_COMMAND_BYTES) {
+      fail(`${commandPath}.bytes`, `is not from 1 to ${MAX_COMMAND_BYTES} bytes`)
+    }
+    return {
+      frame,
+      player: integer(command.player, `${commandPath}.player`, 0, playerCount - 1),
+      bytes,
+    }
+  })
+}
+
+function readRun(value: unknown, playerCount: number): ScenarioRun {
+  const run = record(value, 'reference')
+  const frames = readFrame(run.frames, 'reference.frames')
+  const startHash =
+    run.startHash === undefined ? undefined : string(run.startHash, 'reference.startHash', 16)
+  if (startHash !== undefined && !START_HASH_PATTERN.test(startHash)) {
+    fail('reference.startHash', 'is not 16 lowercase hex digits')
+  }
+  return {
+    seed: integer(run.seed, 'reference.seed', 0, MAX_SEED),
+    frames,
+    commands: readCommands(run.commands, 'reference.commands', playerCount, frames),
+    ...(startHash !== undefined ? { startHash } : {}),
+  }
+}
+
+function readMark(value: unknown, path: string, ctx: ScenarioContext): MomentMark {
+  const mark = record(value, path)
+  const kind = oneOf(mark.kind, `${path}.kind`, ALL_MOMENT_MARK_KINDS)
+  switch (kind) {
+    case 'move': {
+      const from =
+        mark.from === undefined ? undefined : readPoint(mark.from, `${path}.from`, ctx.map)
+      return {
+        kind,
+        ...(from !== undefined ? { from } : {}),
+        to: readPoint(mark.to, `${path}.to`, ctx.map),
+      }
+    }
+    case 'ring': {
+      const units = array(mark.units, `${path}.units`, MAX_RING_UNITS).map((unit, i) => {
+        const index = integer(unit, `${path}.units[${i}]`, 0, MAX_UNITS - 1)
+        if (!ctx.units.has(index)) {
+          fail(`${path}.units[${i}]`, 'names no unit of the scenario')
+        }
+        return index
+      })
+      if (!units.length) {
+        fail(`${path}.units`, 'is empty')
+      }
+      return { kind, units }
+    }
+    case 'path': {
+      const points = array(mark.points, `${path}.points`, MAX_PATH_POINTS).map((point, i) =>
+        readPoint(point, `${path}.points[${i}]`, ctx.map),
+      )
+      if (points.length < MIN_PATH_POINTS) {
+        fail(`${path}.points`, `has fewer than ${MIN_PATH_POINTS} points`)
+      }
+      return { kind, points }
+    }
+    case 'key': {
+      const text = string(mark.text, `${path}.text`, MAX_KEY_TEXT)
+      if (!text.length) {
+        fail(`${path}.text`, 'is empty')
+      }
+      return { kind, text }
+    }
+    default:
+      return kind satisfies never
+  }
+}
+
+function readMoments(value: unknown, ctx: ScenarioContext): ScenarioMoment[] {
+  let previousFrame = 0
+  return array(value, 'moments', MAX_MOMENTS).map((value, i) => {
+    const path = `moments[${i}]`
+    const moment = record(value, path)
+    const frame = readFrame(moment.frame, `${path}.frame`, 0)
+    if (frame < previousFrame) {
+      fail(`${path}.frame`, 'is before the frame of the moment before it')
+    }
+    previousFrame = frame
+    const caption = optionalLine(moment.caption, `${path}.caption`, MAX_MOMENT_CAPTION)
+    return {
+      frame,
+      window: integer(moment.window, `${path}.window`, 1, MAX_MOMENT_WINDOW),
+      ...(caption !== undefined ? { caption } : {}),
+      marks: array(moment.marks, `${path}.marks`, MAX_MOMENT_MARKS).map((mark, j) =>
+        readMark(mark, `${path}.marks[${j}]`, ctx),
+      ),
+    }
+  })
+}
+
+function readAttemptEvent(
+  value: unknown,
+  path: string,
+  frames: number,
+  passGoals: number,
+  failGoals: number,
+): AttemptEvent {
+  const event = record(value, path)
+  const kind = oneOf(event.kind, `${path}.kind`, ALL_ATTEMPT_EVENT_KINDS)
+  const frame = integer(event.frame, `${path}.frame`, 0, frames)
+  switch (kind) {
+    case 'met':
+    case 'missed':
+      return { kind, frame, goal: integer(event.goal, `${path}.goal`, 0, passGoals - 1) }
+    case 'tripped':
+      return { kind, frame, goal: integer(event.goal, `${path}.goal`, 0, failGoals - 1) }
+    case 'kill':
+    case 'loss':
+      return {
+        kind,
+        frame,
+        unitType: integer(event.unitType, `${path}.unitType`, 0, UNIT_TYPE_COUNT - 1),
+      }
+    default:
+      return kind satisfies never
+  }
+}
+
+/**
+ * Checks that `value` (a parsed attempt) is an attempt at `scenario`, returning it with only the
+ * fields the format has: its moments are among the scenario's, and its events name goals the
+ * scenario has.
+ */
+export function readScenarioAttempt(
+  value: unknown,
+  scenario: SandboxScenario,
+): ScenarioAttemptReadResult {
+  try {
+    const attempt = record(value, 'The attempt')
+    const frames = integer(attempt.frames, 'frames', 0, MAX_FRAME)
+    const passGoals = scenario.goals?.pass.length ?? 0
+    const failGoals = scenario.goals?.fail.length ?? 0
+    return {
+      ok: true,
+      attempt: {
+        seed: integer(attempt.seed, 'seed', 0, MAX_SEED),
+        frames,
+        outcome: oneOf(attempt.outcome, 'outcome', ALL_ATTEMPT_OUTCOMES),
+        commands: readCommands(attempt.commands, 'commands', scenario.players.length, frames),
+        moments: array(attempt.moments, 'moments', scenario.moments?.length ?? 0).map((result, i) =>
+          oneOf(result, `moments[${i}]`, ALL_MOMENT_RESULTS),
+        ),
+        events: array(attempt.events, 'events', MAX_ATTEMPT_EVENTS).map((event, i) =>
+          readAttemptEvent(event, `events[${i}]`, frames, passGoals, failGoals),
+        ),
+      },
+    }
+  } catch (err) {
+    if (err instanceof ScenarioError) {
+      return { ok: false, reason: err.message }
+    }
+    throw err
+  }
+}
+
+// The version 1 format held what is now the goals as a drill, with coaching steps and speeds that
+// have no place in version 2. A version 1 file is checked by the rules it was written under, then
+// converted.
+
+const MAX_V1_DRILL_GOALS = 8
+const MAX_V1_DRILL_STEPS = 32
+/** The longest a version 1 drill's aim or a step's caption can be. */
+const MAX_V1_DRILL_LINE = 120
+/** The longest a version 1 drill's time goal can be, in seconds: an hour. */
+const MAX_V1_DRILL_SECONDS = 3600
+const V1_DRILL_SPEEDS: ReadonlyArray<number> = [0.25, 0.5, 1]
+/** The time a game frame takes at the Fastest speed, in milliseconds. */
+const FRAME_MILLISECONDS = 42
+
+type V1DrillGoal =
+  | { kind: 'kill'; count: number; owner: number; unitType?: number; label?: string }
+  | { kind: 'loseAtMost'; count: number; unitType?: number; label?: string }
+  | { kind: 'within'; seconds: number; label?: string }
+
+interface V1Drill {
+  aim: string
+  goals: V1DrillGoal[]
+  stepCount: number
+}
+
+function readV1Goal(value: unknown, path: string, players: number): V1DrillGoal {
+  const goal = record(value, path)
+  const kind = oneOf(goal.kind, `${path}.kind`, ['kill', 'loseAtMost', 'within'] as const)
+  const label = optionalLine(goal.label, `${path}.label`, MAX_GOAL_LABEL)
+  const unitType = optionalUnitType(goal.unitType, `${path}.unitType`)
   const extras = {
     ...(unitType !== undefined ? { unitType } : {}),
     ...(label !== undefined ? { label } : {}),
@@ -803,21 +1473,14 @@ function readGoal(value: unknown, path: string, players: number): DrillGoal {
       if (owner === 0) {
         fail(`${path}.owner`, 'is the local player, whose units are not there to be killed')
       }
-      // Not bounded by the units the scenario has: a position edited down to fewer still saves,
-      // with a drill that can't be passed until the units are put back.
-      return {
-        kind,
-        count: integer(goal.count, `${path}.count`, 1, MAX_UNITS),
-        owner,
-        ...extras,
-      }
+      return { kind, count: integer(goal.count, `${path}.count`, 1, MAX_UNITS), owner, ...extras }
     }
     case 'loseAtMost':
       return { kind, count: integer(goal.count, `${path}.count`, 0, MAX_UNITS), ...extras }
     case 'within':
       return {
         kind,
-        seconds: integer(goal.seconds, `${path}.seconds`, 1, MAX_DRILL_SECONDS),
+        seconds: integer(goal.seconds, `${path}.seconds`, 1, MAX_V1_DRILL_SECONDS),
         ...(label !== undefined ? { label } : {}),
       }
     default:
@@ -825,71 +1488,62 @@ function readGoal(value: unknown, path: string, players: number): DrillGoal {
   }
 }
 
-function readMark(value: unknown, path: string, unitIndexes: ReadonlySet<number>): DrillMark {
+/** Checks the mark of a version 1 coaching step, which is not kept. */
+function checkV1Mark(value: unknown, path: string, unitIndexes: ReadonlySet<number>) {
   const mark = record(value, path)
-  const kind = oneOf(mark.kind, `${path}.kind`, ALL_DRILL_MARK_KINDS)
+  const kind = oneOf(mark.kind, `${path}.kind`, ['none', 'moveTo', 'attack'] as const)
   switch (kind) {
     case 'none':
-      return { kind }
+      return
     case 'moveTo':
-      return {
-        kind,
-        x: pixel(mark.x, `${path}.x`),
-        y: pixel(mark.y, `${path}.y`),
-        radius: integer(mark.radius, `${path}.radius`, 16, 1024),
-      }
+      pixel(mark.x, `${path}.x`)
+      pixel(mark.y, `${path}.y`)
+      integer(mark.radius, `${path}.radius`, 16, 1024)
+      return
     case 'attack': {
-      const targets = array(mark.targets, `${path}.targets`, 64).map((target, i) => {
+      const targets = array(mark.targets, `${path}.targets`, 64)
+      for (const [i, target] of targets.entries()) {
         const index = integer(target, `${path}.targets[${i}]`, 0, MAX_UNITS - 1)
         if (!unitIndexes.has(index)) {
           fail(`${path}.targets[${i}]`, 'names no unit of the scenario')
         }
-        return index
-      })
+      }
       if (!targets.length) {
         fail(`${path}.targets`, 'is empty')
       }
-      return { kind, targets }
+      return
     }
     default:
       return kind satisfies never
   }
 }
 
-function readDrill(
-  value: unknown,
-  players: number,
-  unitIndexes: ReadonlySet<number>,
-): ScenarioDrill {
+function readV1Drill(value: unknown, players: number, unitIndexes: ReadonlySet<number>): V1Drill {
   const drill = record(value, 'drill')
-  const goals = array(drill.goals, 'drill.goals', MAX_DRILL_GOALS).map((goal, i) =>
-    readGoal(goal, `drill.goals[${i}]`, players),
+  const goals = array(drill.goals, 'drill.goals', MAX_V1_DRILL_GOALS).map((goal, i) =>
+    readV1Goal(goal, `drill.goals[${i}]`, players),
   )
   if (!goals.length) {
     fail('drill.goals', 'is empty')
   }
-  const steps = array(drill.steps, 'drill.steps', MAX_DRILL_STEPS).map((value, i) => {
+  const steps = array(drill.steps, 'drill.steps', MAX_V1_DRILL_STEPS)
+  for (const [i, value] of steps.entries()) {
     const step = record(value, `drill.steps[${i}]`)
     if (typeof step.wait !== 'boolean') {
       fail(`drill.steps[${i}].wait`, 'is not true or false')
     }
-    const caption = optionalLine(step.caption, `drill.steps[${i}].caption`, MAX_DRILL_LINE)
-    return {
-      ...(caption !== undefined ? { caption } : {}),
-      mark: readMark(step.mark, `drill.steps[${i}].mark`, unitIndexes),
-      wait: step.wait,
-    }
-  })
-  const repeatFrom =
-    drill.repeatFrom === undefined
-      ? undefined
-      : integer(drill.repeatFrom, 'drill.repeatFrom', 0, Math.max(steps.length - 1, 0))
-  if (repeatFrom !== undefined && !steps.length) {
-    fail('drill.repeatFrom', 'names a step of a drill that has none')
+    optionalLine(step.caption, `drill.steps[${i}].caption`, MAX_V1_DRILL_LINE)
+    checkV1Mark(step.mark, `drill.steps[${i}].mark`, unitIndexes)
   }
-  const speeds = array(drill.speeds, 'drill.speeds', ALL_DRILL_SPEEDS.length).map((speed, i) => {
-    if (typeof speed !== 'number' || !ALL_DRILL_SPEEDS.includes(speed)) {
-      fail(`drill.speeds[${i}]`, `is not one of ${ALL_DRILL_SPEEDS.join(', ')}`)
+  if (drill.repeatFrom !== undefined) {
+    integer(drill.repeatFrom, 'drill.repeatFrom', 0, Math.max(steps.length - 1, 0))
+    if (!steps.length) {
+      fail('drill.repeatFrom', 'names a step of a drill that has none')
+    }
+  }
+  const speeds = array(drill.speeds, 'drill.speeds', V1_DRILL_SPEEDS.length).map((speed, i) => {
+    if (typeof speed !== 'number' || !V1_DRILL_SPEEDS.includes(speed)) {
+      fail(`drill.speeds[${i}]`, `is not one of ${V1_DRILL_SPEEDS.join(', ')}`)
     }
     return speed
   })
@@ -903,33 +1557,87 @@ function readDrill(
     fail('drill.speeds', 'does not hold full speed, 1, which a drill is passed at')
   }
   return {
-    aim: string(drill.aim, 'drill.aim', MAX_DRILL_LINE),
+    aim: string(drill.aim, 'drill.aim', MAX_V1_DRILL_LINE),
     goals,
-    steps,
-    ...(repeatFrom !== undefined ? { repeatFrom } : {}),
-    speeds,
+    stepCount: steps.length,
   }
 }
 
 /**
+ * The goals a version 1 drill's goals come to: kills pass, losses fail, and a time limit either
+ * fails the attempt (where there are kills to make in it) or is a span to survive.
+ */
+function convertV1Goals(drill: V1Drill): ScenarioGoals {
+  const hasKill = drill.goals.some(goal => goal.kind === 'kill')
+  const pass: PassGoal[] = []
+  const failing: FailGoal[] = []
+  for (const goal of drill.goals) {
+    const labelled = goal.label !== undefined ? { label: goal.label } : {}
+    switch (goal.kind) {
+      case 'kill':
+        pass.push({
+          kind: 'kill',
+          owner: goal.owner,
+          ...(goal.unitType !== undefined ? { unitType: goal.unitType } : {}),
+          count: goal.count,
+          ...labelled,
+        })
+        break
+      case 'loseAtMost':
+        failing.push({
+          kind: 'loseMoreThan',
+          ...(goal.unitType !== undefined ? { unitType: goal.unitType } : {}),
+          count: goal.count,
+          ...labelled,
+        })
+        break
+      case 'within': {
+        const frame = Math.round((goal.seconds * 1000) / FRAME_MILLISECONDS)
+        if (hasKill) {
+          failing.push({ kind: 'timeRunsOut', frame, ...labelled })
+        } else {
+          pass.push({ kind: 'survive', untilFrame: frame, ...labelled })
+        }
+        break
+      }
+      default:
+        goal satisfies never
+    }
+  }
+  return { pass, fail: failing }
+}
+
+/** A seed for a converted scenario, the same each time the scenario is read: 32-bit FNV-1a. */
+function seedFromId(id: string): number {
+  let hash = 0x811c9dc5
+  for (const char of id.toLowerCase()) {
+    hash ^= char.charCodeAt(0)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return hash
+}
+
+/**
  * Checks that `value` (a parsed scenario file) is a scenario this build can rebuild, returning it
- * with only the fields the format has. Refuses a file of another format version.
+ * with only the fields the format has. A file of an older format is checked by the rules it was
+ * written under and converted to the current one; a file of a newer format is refused.
  */
 export function readSandboxScenario(value: unknown): SandboxScenarioReadResult {
   try {
     const file = record(value, 'The file')
     const version = file.formatVersion
-    if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
+    if (
+      typeof version !== 'number' ||
+      !Number.isInteger(version) ||
+      version < OLDEST_READABLE_FORMAT_VERSION
+    ) {
       fail('formatVersion', 'is missing')
     }
-    if (version !== SANDBOX_SCENARIO_FORMAT_VERSION) {
+    if (version > SANDBOX_SCENARIO_FORMAT_VERSION) {
       return {
         ok: false,
-        reason:
-          version > SANDBOX_SCENARIO_FORMAT_VERSION
-            ? `It was saved by a newer version of ShieldBattery (format ${version}).`
-            : `Its format (${version}) is no longer supported.`,
-        newerVersion: version > SANDBOX_SCENARIO_FORMAT_VERSION,
+        reason: `It was saved by a newer version of ShieldBattery (format ${version}).`,
+        newerVersion: true,
       }
     }
 
@@ -941,38 +1649,85 @@ export function readSandboxScenario(value: unknown): SandboxScenarioReadResult {
     if (!rawPlayers.length) {
       fail('players', 'is empty')
     }
-    const players = rawPlayers.map((value, i) => readPlayer(value, `players[${i}]`))
-    if (players[0].kind !== 'you' || players.slice(1).some(p => p.kind === 'you')) {
+    const readPlayers = rawPlayers.map((value, i) => readPlayer(value, `players[${i}]`))
+    if (readPlayers[0].kind !== 'you' || readPlayers.slice(1).some(p => p.kind === 'you')) {
       fail('players', 'does not have the local player first and only once')
     }
+    const players: ScenarioPlayer[] =
+      version === 1
+        ? readPlayers.map(p =>
+            p.kind === 'computer' ? { ...p, controlledBy: 'holdStill' as const } : p,
+          )
+        : readPlayers
     const units = array(file.units, 'units', MAX_UNITS).map((value, i) =>
       readUnit(value, `units[${i}]`, players.length),
     )
-    const indexes = new Set<number>()
+    const byIndex = new Map<number, ScenarioUnit>()
     for (const unit of units) {
-      if (indexes.has(unit.index)) {
+      if (byIndex.has(unit.index)) {
         fail('units', `has index ${unit.index} more than once`)
       }
-      indexes.add(unit.index)
+      byIndex.set(unit.index, unit)
     }
     for (const [i, unit] of units.entries()) {
-      if (unit.order.kind === 'attackUnit' && !indexes.has(unit.order.target)) {
+      if (unit.order.kind === 'attackUnit' && !byIndex.has(unit.order.target)) {
         fail(`units[${i}].order.target`, 'names no unit of the scenario')
       }
     }
     checkUnitReferences(units)
     const camera = record(file.camera, 'camera')
-    const description =
+    let description =
       file.description === undefined ? undefined : string(file.description, 'description', 4096)
     const gameSubType =
       file.gameSubType === undefined ? undefined : integer(file.gameSubType, 'gameSubType', 1, 7)
-    const drill =
-      file.drill === undefined ? undefined : readDrill(file.drill, players.length, indexes)
     const map = readMap(file.map)
     const creep = file.creep === undefined ? undefined : readCreep(file.creep, map)
 
+    let converted: { fromVersion: 1; droppedSteps: number } | undefined
+    let seed: number
+    let varyLuck: boolean
+    let vision: ScenarioVision
+    let areas: ScenarioArea[] | undefined
+    let goals: ScenarioGoals | undefined
+    let reference: ScenarioRun | undefined
+    let moments: ScenarioMoment[] | undefined
+    if (version === 1) {
+      const drill =
+        file.drill === undefined
+          ? undefined
+          : readV1Drill(file.drill, players.length, new Set(byIndex.keys()))
+      converted = { fromVersion: 1, droppedSteps: drill?.stepCount ?? 0 }
+      seed = seedFromId(id)
+      varyLuck = false
+      vision = 'fog'
+      if (drill) {
+        goals = convertV1Goals(drill)
+        description ??= drill.aim
+      }
+    } else {
+      seed = integer(file.seed, 'seed', 0, MAX_SEED)
+      if (typeof file.varyLuck !== 'boolean') {
+        fail('varyLuck', 'is not true or false')
+      }
+      varyLuck = file.varyLuck
+      vision = oneOf(file.vision, 'vision', ALL_SCENARIO_VISIONS)
+      areas = file.areas === undefined ? undefined : readAreas(file.areas, map)
+      const ctx: ScenarioContext = {
+        map,
+        playerCount: players.length,
+        units: byIndex,
+        areaCount: areas?.length ?? 0,
+      }
+      goals = file.goals === undefined ? undefined : readGoals(file.goals, ctx)
+      if (goals && !goals.pass.length && !goals.fail.length) {
+        goals = undefined
+      }
+      reference = file.reference === undefined ? undefined : readRun(file.reference, players.length)
+      moments = file.moments === undefined ? undefined : readMoments(file.moments, ctx)
+    }
+
     const scenario: SandboxScenario = {
-      formatVersion: version,
+      formatVersion: SANDBOX_SCENARIO_FORMAT_VERSION,
       id,
       name: string(file.name, 'name', 256),
       ...(description !== undefined ? { description } : {}),
@@ -1000,12 +1755,18 @@ export function readSandboxScenario(value: unknown): SandboxScenarioReadResult {
       }),
       camera: { x: pixel(camera.x, 'camera.x'), y: pixel(camera.y, 'camera.y') },
       ...(creep?.length ? { creep } : {}),
-      ...(drill !== undefined ? { drill } : {}),
+      seed,
+      varyLuck,
+      vision,
+      ...(areas?.length ? { areas } : {}),
+      ...(goals !== undefined ? { goals } : {}),
+      ...(reference !== undefined ? { reference } : {}),
+      ...(moments?.length ? { moments } : {}),
     }
     if (scenario.gameType === GameType.UseMapSettings) {
       fail('gameType', 'is Use map settings, which scenarios are not saved for')
     }
-    return { ok: true, scenario }
+    return { ok: true, scenario, ...(converted ? { converted } : {}) }
   } catch (err) {
     if (err instanceof ScenarioError) {
       return { ok: false, reason: err.message }

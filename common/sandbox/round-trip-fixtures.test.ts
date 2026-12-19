@@ -2,12 +2,32 @@ import { describe, expect, test } from 'vitest'
 import protoss from './round-trip-fixtures/protoss.json'
 import terran from './round-trip-fixtures/terran.json'
 import zerg from './round-trip-fixtures/zerg.json'
-import { readSandboxScenario, ScenarioOrder, ScenarioUnit } from './scenario'
+import {
+  FailGoal,
+  MomentMark,
+  PassGoal,
+  readSandboxScenario,
+  SandboxScenario,
+  ScenarioMoment,
+  ScenarioOrder,
+  ScenarioPlayer,
+  ScenarioRun,
+  ScenarioUnit,
+} from './scenario'
+import muta from './scenario-muta-sample.json'
+import sample from './scenario-sample.json'
 
 // The scenarios the sandbox round-trip check (`.claude/skills/sandbox-roundtrip`) opens, saves and
 // reopens in the game. Between them they hold every state a scenario's unit can be saved in, so a
 // format change that leaves one out, or that no longer reads one of them, fails here first.
 const FIXTURES = { terran, zerg, protoss }
+
+// The samples the game's tests read as well: one that holds every field and kind of the format,
+// and one of a position as it is played.
+const SAMPLES = { sample, muta }
+
+const allScenarios = (): SandboxScenario[] =>
+  [...Object.values(SAMPLES), ...Object.values(FIXTURES)] as unknown as SandboxScenario[]
 
 type StateField = Exclude<
   keyof ScenarioUnit,
@@ -39,6 +59,91 @@ const STATE_FIELDS: Record<StateField, true> = {
   rally: true,
 }
 
+type Fields<T> = Record<keyof T, true>
+
+/**
+ * The fields of each kind of a union of kinds, as a record of them for each kind. Every goal can
+ * have a `label`, which is checked for all of them together.
+ */
+type FieldsByKind<T extends { kind: string }> = {
+  [K in T['kind']]: Record<Exclude<keyof Extract<T, { kind: K }>, 'kind' | 'label'>, true>
+}
+
+// Like `STATE_FIELDS`, each of these records stops compiling when the format gains a field or a
+// kind, until it is added here and to a file the tests below look through.
+const SCENARIO_FIELDS: Fields<SandboxScenario> = {
+  formatVersion: true,
+  id: true,
+  name: true,
+  description: true,
+  createdAt: true,
+  updatedAt: true,
+  map: true,
+  gameType: true,
+  gameSubType: true,
+  players: true,
+  units: true,
+  resources: true,
+  cheats: true,
+  camera: true,
+  creep: true,
+  seed: true,
+  varyLuck: true,
+  vision: true,
+  areas: true,
+  goals: true,
+  reference: true,
+  moments: true,
+}
+
+const PLAYER_FIELDS: Fields<ScenarioPlayer> = {
+  kind: true,
+  race: true,
+  aiOff: true,
+  team: true,
+  minerals: true,
+  gas: true,
+  upgrades: true,
+  tech: true,
+  controlledBy: true,
+}
+
+const RUN_FIELDS: Fields<ScenarioRun> = {
+  seed: true,
+  frames: true,
+  commands: true,
+  startHash: true,
+}
+
+const MOMENT_FIELDS: Fields<ScenarioMoment> = {
+  frame: true,
+  window: true,
+  caption: true,
+  marks: true,
+}
+
+const PASS_GOAL_FIELDS: FieldsByKind<PassGoal> = {
+  kill: { owner: true, unitType: true, units: true, count: true },
+  have: { unitType: true, tech: true, upgrade: true, count: true, byFrame: true },
+  reach: { area: true, unitType: true, count: true },
+  spot: { unitType: true, owner: true },
+  gather: { resource: true, amount: true, byFrame: true },
+  survive: { untilFrame: true },
+}
+
+const FAIL_GOAL_FIELDS: FieldsByKind<FailGoal> = {
+  loseMoreThan: { unitType: true, units: true, count: true },
+  enemyEnters: { area: true, byFrame: true },
+  timeRunsOut: { frame: true },
+}
+
+const MARK_FIELDS: FieldsByKind<MomentMark> = {
+  move: { from: true, to: true },
+  ring: { units: true },
+  path: { points: true },
+  key: { text: true },
+}
+
 const ORDER_KINDS: Record<ScenarioOrder['kind'], true> = {
   none: true,
   move: true,
@@ -59,7 +164,7 @@ const allUnits = (): ScenarioUnit[] =>
   Object.values(FIXTURES).flatMap(f => f.units as unknown as ScenarioUnit[])
 
 describe('common/sandbox/round-trip-fixtures', () => {
-  for (const [name, fixture] of Object.entries(FIXTURES)) {
+  for (const [name, fixture] of Object.entries({ ...FIXTURES, ...SAMPLES })) {
     test(`${name} reads back exactly as it is written`, () => {
       const result = readSandboxScenario(JSON.parse(JSON.stringify(fixture)))
       const read = result.ok ? JSON.parse(JSON.stringify(result.scenario)) : result.reason
@@ -107,5 +212,45 @@ describe('common/sandbox/round-trip-fixtures', () => {
     expect(units.some(u => u.unitType === REAVER && u.hangar)).toBe(true)
     expect(units.some(u => u.attachedTo !== undefined && u.framesLeft !== undefined)).toBe(true)
     expect(fixtures.some(f => 'creep' in f && f.creep.length > 0)).toBe(true)
+  })
+  test('every field of a scenario is held by some file', () => {
+    const scenarios = allScenarios()
+    const missing = Object.keys(SCENARIO_FIELDS).filter(
+      field => !scenarios.some(scenario => field in scenario),
+    )
+    expect(missing).toEqual([])
+  })
+
+  test('every field of a player, a run and a moment is held by some file', () => {
+    const scenarios = allScenarios()
+    const players = scenarios.flatMap(s => s.players)
+    const runs = scenarios.flatMap(s => (s.reference ? [s.reference] : []))
+    const moments = scenarios.flatMap(s => s.moments ?? [])
+    const missing = (fields: object, objects: object[]) =>
+      Object.keys(fields).filter(field => !objects.some(o => field in o))
+    expect(missing(PLAYER_FIELDS, players)).toEqual([])
+    expect(missing(RUN_FIELDS, runs)).toEqual([])
+    expect(missing(MOMENT_FIELDS, moments)).toEqual([])
+  })
+
+  test('every kind of goal and mark is held by some file, with each of its fields', () => {
+    const scenarios = allScenarios()
+    const pass = scenarios.flatMap(s => s.goals?.pass ?? [])
+    const fail = scenarios.flatMap(s => s.goals?.fail ?? [])
+    const marks = scenarios.flatMap(s => (s.moments ?? []).flatMap(m => m.marks))
+    const uncovered = (fieldsByKind: Record<string, object>, goals: Array<{ kind: string }>) =>
+      Object.entries(fieldsByKind).flatMap(([kind, fields]) => {
+        const ofKind = goals.filter(g => g.kind === kind)
+        if (!ofKind.length) {
+          return [`${kind} (the kind)`]
+        }
+        return Object.keys(fields)
+          .filter(field => !ofKind.some(g => field in g))
+          .map(field => `${kind}.${field}`)
+      })
+    expect(uncovered(PASS_GOAL_FIELDS, pass)).toEqual([])
+    expect(uncovered(FAIL_GOAL_FIELDS, fail)).toEqual([])
+    expect(uncovered(MARK_FIELDS, marks)).toEqual([])
+    expect([...pass, ...fail].some(goal => 'label' in goal)).toBe(true)
   })
 })
