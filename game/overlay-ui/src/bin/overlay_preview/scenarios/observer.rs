@@ -17,6 +17,7 @@
 //! cards.
 
 use egui::{Color32, Rect, vec2};
+use overlay_ui::kit::widgets::ResourceRace;
 use overlay_ui::observer::{
     CarriedUnitView, ControlGroupView, ControlGroupsPlayerView, ControlGroupsView,
     EconomyPlayerView, EconomyView, FightDegree, GraphGrouping, GraphLineView, GraphSeries,
@@ -123,6 +124,11 @@ const ZERG_EGG: u16 = 0x24;
 /// A mineral field, for the selection that is a resource.
 const MINERAL_FIELD: u16 = 0xb0;
 
+/// Each race's building on a geyser, for the selection that is a geyser mined out.
+const TERRAN_GAS: u16 = 0x6e;
+const ZERG_GAS: u16 = 0x95;
+const PROTOSS_GAS: u16 = 0x9d;
+
 /// A carrier and the interceptors it builds in its hangar, for the selection that is a unit making
 /// something inside itself.
 const PROTOSS_CARRIER: u16 = 0x48;
@@ -165,6 +171,9 @@ fn unit_name(id: u16) -> Option<String> {
         TERRAN_DEFENSE => "Terran Missile Turret",
         PROTOSS_DEFENSE => "Protoss Photon Cannon",
         MINERAL_FIELD => "Mineral Field (Type 1)",
+        TERRAN_GAS => "Terran Refinery",
+        ZERG_GAS => "Zerg Extractor",
+        PROTOSS_GAS => "Protoss Assimilator",
         _ => return None,
     };
     Some(name.to_string())
@@ -293,6 +302,10 @@ pub struct Knobs {
     /// of what is left to mine in something with no hit points. Takes the selection over from the
     /// count.
     pub selection_resource: bool,
+    /// Whether what is selected is the first player's building on a geyser with no gas left, which
+    /// is the reading of a resource that writes the game's word for it in place of its amount.
+    /// Takes the selection over from the count.
+    pub selection_depleted: bool,
     /// Whether a lone selected unit or the transport has a status line, which is the reading that
     /// shares the owner's line with it.
     pub selection_status: bool,
@@ -342,6 +355,7 @@ impl Default for Knobs {
             selection_fighters: false,
             selection_defense: false,
             selection_resource: false,
+            selection_depleted: false,
             selection_status: false,
             selection_spells: false,
             map_control: true,
@@ -1079,6 +1093,11 @@ fn selection(knobs: &Knobs, t: f64) -> SelectionView {
             units: vec![stacked_minerals(t)],
         };
     }
+    if knobs.selection_depleted {
+        return SelectionView {
+            units: vec![depleted_gas(knobs, owner)],
+        };
+    }
     let units = race_units(knobs.race(owner));
     let buildings = race_buildings(knobs.race(owner));
     let count = knobs.selection.min(SelectionView::MAX_UNITS);
@@ -1593,8 +1612,46 @@ fn stacked_minerals(t: f64) -> SelectedUnitView {
             glyph: overlay_ui::kit::widgets::ResourceGlyph::Minerals,
             race: None,
             amount: 1500 - wave(0.0, t, 0.05, 1500.0).min(1500),
+            depleted: None,
         }),
         stacked: Some(3),
+        production: None,
+        cargo: Vec::new(),
+        research: Vec::new(),
+        upgrades: Vec::new(),
+    }
+}
+
+/// The first player's building on a geyser that has been mined out.
+fn depleted_gas(knobs: &Knobs, owner: usize) -> SelectedUnitView {
+    let race = knobs.race(owner);
+    let (id, resource_race, full_health) = match race {
+        RaceView::Zerg => (ZERG_GAS, ResourceRace::Zerg, 750),
+        RaceView::Terran => (TERRAN_GAS, ResourceRace::Terran, 750),
+        RaceView::Protoss | RaceView::Random => (PROTOSS_GAS, ResourceRace::Protoss, 450),
+    };
+    SelectedUnitView {
+        icon: unit_icon(id),
+        name: unit_name(id),
+        owner_color: overlay_ui::kit::theme::player_color(owner),
+        owner_name: player_name(knobs, owner),
+        owner: Some(owner as u8),
+        hit_points: Some((full_health, full_health)),
+        shields: has_shields(race).then_some((450, 450)),
+        energy: None,
+        kills: None,
+        status: None,
+        hallucination: false,
+        parasited: false,
+        blind: false,
+        building: true,
+        resources: Some(ResourcesLeftView {
+            glyph: overlay_ui::kit::widgets::ResourceGlyph::Gas,
+            race: Some(resource_race),
+            amount: 0,
+            depleted: Some("Depleted".to_string()),
+        }),
+        stacked: None,
         production: None,
         cargo: Vec::new(),
         research: Vec::new(),
@@ -1862,6 +1919,8 @@ pub enum Showcase {
     Defense,
     /// A mineral field with others stacked on it.
     Resource,
+    /// A building on a geyser with no gas left.
+    Depleted,
     /// The single unit the knobs default to with a status line, owned by a player with the longest
     /// name the game allows, which is what proves the name gives way to the status.
     Status,
@@ -2027,7 +2086,7 @@ impl Preset {
         }
     }
 
-    pub const ALL: [Preset; 40] = [
+    pub const ALL: [Preset; 41] = [
         Preset::game(2, 1, Screen::Minimal),
         Preset::game(2, 1, Screen::Standard),
         Preset::game(2, 1, Screen::Analyst),
@@ -2068,6 +2127,7 @@ impl Preset {
         Preset::selection_showcase(Showcase::Fighters),
         Preset::selection_showcase(Showcase::Defense),
         Preset::selection_showcase(Showcase::Resource),
+        Preset::selection_showcase(Showcase::Depleted),
         Preset::selection_showcase(Showcase::Status),
         Preset::selection_showcase(Showcase::Spells),
         // The vision list is shown over a team game, which is the one with a list worth reading.
@@ -2092,6 +2152,7 @@ impl Preset {
             Showcase::Fighters => return "1v1-selection-fighters".to_string(),
             Showcase::Defense => return "1v1-selection-defense".to_string(),
             Showcase::Resource => return "1v1-selection-resource".to_string(),
+            Showcase::Depleted => return "1v1-selection-depleted".to_string(),
             Showcase::Status => return "1v1-selection-status".to_string(),
             Showcase::Spells => return "1v1-selection-spells".to_string(),
             Showcase::VisionPicker => return format!("{}-vision-picker", self.shape()),
@@ -2150,6 +2211,7 @@ impl Preset {
             selection_fighters: self.showcase == Showcase::Fighters,
             selection_defense: self.showcase == Showcase::Defense,
             selection_resource: self.showcase == Showcase::Resource,
+            selection_depleted: self.showcase == Showcase::Depleted,
             selection_status: self.showcase == Showcase::Status,
             long_names: self.showcase == Showcase::Status,
             selection_spells: self.showcase == Showcase::Spells,
@@ -2299,6 +2361,13 @@ pub fn knobs_ui(k: &mut Knobs, state: &State, ui: &mut egui::Ui) -> bool {
         .on_hover_text(
             "Selects a mineral field with two more stacked on it, which reads out what is left \
              to mine in it and how many are stacked, and has no hit points.",
+        )
+        .changed();
+    changed |= ui
+        .checkbox(&mut k.selection_depleted, "selection is a mined-out geyser")
+        .on_hover_text(
+            "Selects the first player's building on a geyser with no gas left, which writes the \
+             game's word for that in place of the amount.",
         )
         .changed();
     changed |= ui

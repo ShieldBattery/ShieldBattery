@@ -139,6 +139,18 @@ impl StatTxt {
         unsafe { self.string(label) }
     }
 
+    /// The console's word for a geyser, or the building on one, with no gas left, which it writes
+    /// in place of the amount. `None` before stat_txt is loaded.
+    ///
+    /// # Safety
+    ///
+    /// Must be called on the game's main thread.
+    pub unsafe fn gas_depleted(&self) -> Option<String> {
+        // Just after the console's "Minerals:" and "Vespene Gas:" labels.
+        const DEPLETED: u32 = 0x31e;
+        unsafe { self.string(DEPLETED) }
+    }
+
     /// The console's line for `status`, or `None` before stat_txt is loaded.
     ///
     /// # Safety

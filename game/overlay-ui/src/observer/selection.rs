@@ -148,6 +148,9 @@ pub struct ResourcesLeftView {
     /// bare resource.
     pub race: Option<ResourceRace>,
     pub amount: u32,
+    /// The game's word for a geyser with no gas left, written in place of the amount as its console
+    /// writes it; `None` while there is any left, for minerals, and where the host cannot say.
+    pub depleted: Option<String>,
 }
 
 /// One icon in the console's stat row: an upgrade or weapon level, or an inventory count.
@@ -885,8 +888,8 @@ fn draw_subject(
     clicked
 }
 
-/// Draws what is left to mine in a resource along the top of `rect`: its glyph, then the amount in
-/// the resource's own color.
+/// Draws what is left to mine in a resource along the top of `rect`: its glyph, then the amount, or
+/// the word for none being left, in the resource's own color.
 fn draw_resources_left(ui: &Ui, rect: Rect, resources: &ResourcesLeftView) {
     let line = Rect::from_min_size(rect.left_top(), vec2(rect.width(), RESOURCES_ROW));
     let glyph = Rect::from_center_size(
@@ -898,7 +901,10 @@ fn draw_resources_left(ui: &Ui, rect: Rect, resources: &ResourcesLeftView) {
         ui,
         Rect::from_min_max(pos2(glyph.right() + RESOURCES_GAP, line.top()), line.max),
         &pool_number_spec().with_color(resources.glyph.color()),
-        &resources.amount.to_string(),
+        &resources
+            .depleted
+            .clone()
+            .unwrap_or_else(|| resources.amount.to_string()),
         Align::LEFT,
     );
 }
@@ -2494,6 +2500,7 @@ mod tests {
             glyph: ResourceGlyph::Minerals,
             race: None,
             amount: 1500,
+            depleted: None,
         });
         assert!(pools(&minerals).is_empty());
         assert_eq!(minerals.health_edge(), None);

@@ -1275,7 +1275,7 @@ fn carried_unit_view(bw: &BwVars, players: &[StatsPlayer], unit: Unit) -> Select
         parasited: unit.is_completed() && unit.is_parasited(),
         blind: unit.is_completed() && unit.is_blind(),
         building: unit_id.is_building(),
-        resources: resources_left(unit),
+        resources: resources_left(bw, unit),
         stacked: None,
         production: None,
         cargo: Vec::new(),
@@ -1285,7 +1285,7 @@ fn carried_unit_view(bw: &BwVars, players: &[StatsPlayer], unit: Unit) -> Select
 }
 
 /// What is left to mine in this unit, for a mineral field, a geyser, or the building on a geyser.
-fn resources_left(unit: Unit) -> Option<ResourcesLeftView> {
+fn resources_left(bw: &BwVars, unit: Unit) -> Option<ResourcesLeftView> {
     use bw_dat::unit;
 
     let unit_id = unit.id();
@@ -1301,10 +1301,20 @@ fn resources_left(unit: Unit) -> Option<ResourcesLeftView> {
         unit::ASSIMILATOR => (ResourceGlyph::Gas, Some(ResourceRace::Protoss)),
         _ => (ResourceGlyph::Gas, None),
     };
+    let amount = u32::from(unit.resource_amount());
+    // The console writes its word for it in place of the amount once a geyser's gas is gone.
+    let depleted = if glyph == ResourceGlyph::Gas && amount == 0 {
+        // The overlay is built in the game's draw, on its main thread.
+        bw.stat_txt
+            .and_then(|stat_txt| unsafe { stat_txt.gas_depleted() })
+    } else {
+        None
+    };
     Some(ResourcesLeftView {
         glyph,
         race,
-        amount: u32::from(unit.resource_amount()),
+        amount,
+        depleted,
     })
 }
 
