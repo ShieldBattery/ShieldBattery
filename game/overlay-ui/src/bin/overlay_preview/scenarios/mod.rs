@@ -182,7 +182,7 @@ impl Preset {
 /// translated strings, picked as the busiest state each one has, since that is where long text runs
 /// out of room first. The kitchen sink is left out — it is a specimen sheet of the kit, not a screen
 /// whose copy is translated.
-pub const PSEUDOLOCALE_PRESETS: [Preset; 15] = [
+pub const PSEUDOLOCALE_PRESETS: [Preset; 16] = [
     Preset::Disconnect(disconnect::Preset::Droppable),
     Preset::NetStat(netstat::Preset::Degraded),
     Preset::ChatHistory(chat_history::Preset::Busy),
@@ -199,6 +199,12 @@ pub const PSEUDOLOCALE_PRESETS: [Preset; 15] = [
     Preset::Observer(observer::Preset::perspective(
         observer::PerspectiveKnob::Recorded,
         observer::OpenList::Perspectives,
+        false,
+    )),
+    // The Vision list of a game with perspectives, which has the switch for the players' cameras.
+    Preset::Observer(observer::Preset::perspective(
+        observer::PerspectiveKnob::Shown,
+        observer::OpenList::Vision,
         false,
     )),
     Preset::Shell(shell::Preset::PlayerGameMenu),
