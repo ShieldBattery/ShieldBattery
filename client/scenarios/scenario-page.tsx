@@ -58,6 +58,7 @@ import { isFetchError } from '../network/fetch-errors'
 import { makeServerUrl } from '../network/server-url'
 import { LoadingDotsArea } from '../progress/dots'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
+import { onScenarioSyncChanged } from '../sandbox/scenario-sync-handler'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import { CenteredContentContainer } from '../styles/centered-container'
 import {
@@ -229,6 +230,11 @@ function ScenarioPage({ id }: { id: SbScenarioId }) {
     load(controller.signal)
     return () => controller.abort()
   }, [request])
+
+  // The app's sync changes the viewer's progress, the versions and the goals on the server as it
+  // sends their attempts and saves, while this page stays open through the game: load the page
+  // again each time.
+  useEffect(() => onScenarioSyncChanged(() => setRequest(r => r + 1)), [])
 
   const reload = () => setRequest(r => r + 1)
   const onChanged = (scenario: ScenarioInfoJson) =>

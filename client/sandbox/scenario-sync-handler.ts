@@ -63,9 +63,9 @@ let runner: ScenarioSyncRunner | undefined
 const syncedListeners = new Set<() => void>()
 
 /**
- * Calls `listener` each time a sync changes the account's scenarios on the server or in the
- * scenarios folder (an upload, a removal or a replacement), so lists of them can be loaded again.
- * Returns a function that stops calling it.
+ * Calls `listener` each time a sync changes the account's scenarios or its progress at them on the
+ * server or in the scenarios folder (an upload, a removal, a replacement or attempts sent), so
+ * lists and pages showing them can be loaded again. Returns a function that stops calling it.
  */
 export function onScenarioSyncChanged(listener: () => void): () => void {
   syncedListeners.add(listener)
@@ -104,7 +104,7 @@ export default function scenarioSyncHandler({ siteSocket, ipcRenderer }: SocketH
         ) {
           logger.verbose(`Scenario sync: ${JSON.stringify(report)}`)
         }
-        if (uploaded.length || removed.length || replaced.length) {
+        if (uploaded.length || removed.length || replaced.length || attemptsSent) {
           for (const listener of syncedListeners) {
             listener()
           }
