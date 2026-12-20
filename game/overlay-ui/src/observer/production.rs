@@ -41,22 +41,33 @@ const COLOR_BAR: f32 = super::PLAYER_SWATCH;
 const BAR_GAP: f32 = super::COLUMN_SWATCH_GAP;
 
 /// Size of one tile, which is wider than it is tall: what it carries is an icon with a count in the
-/// corner, not a square of art.
+/// corner, not a square of art. Its height is what the icon is fitted to, so it takes all the room the
+/// rows can spare it.
 const TILE_WIDTH: f32 = super::COLUMN_TILE_WIDTH;
-const TILE_HEIGHT: f32 = 40.0;
+const TILE_HEIGHT: f32 = 44.0;
 
 /// Gap between two tiles.
 const TILE_GAP: f32 = super::COLUMN_TILE_GAP;
 
 /// Gap between two players' rows.
-const ROW_GAP: f32 = 8.0;
+const ROW_GAP: f32 = 4.0;
 
 /// The bar under a tile saying how far along the thing on it is, and how far it sits below it.
 const PROGRESS_HEIGHT: f32 = 4.0;
-const PROGRESS_GAP: f32 = 3.0;
+const PROGRESS_GAP: f32 = 2.0;
 
 /// How tall one row is: a tile and the progress bar under it.
 const ROW_HEIGHT: f32 = TILE_HEIGHT + PROGRESS_GAP + PROGRESS_HEIGHT;
+
+/// Four rows, the most a column stacks, may come to no more than this. In a four-versus-four replay
+/// on a 900-line screen production stands between the minimap and the economy, with half a point to
+/// spare: any taller and one of the two has no room.
+const TALLEST_COLUMN: f32 = 212.0;
+
+const _: () = assert!(
+    ROW_HEIGHT * ONE_COLUMN_PLAYERS as f32 + ROW_GAP * (ONE_COLUMN_PLAYERS - 1) as f32
+        <= TALLEST_COLUMN
+);
 
 /// Text size of the unit's code, which a host with no atlas writes in place of the icon, and of the
 /// count in the tile's corner.
