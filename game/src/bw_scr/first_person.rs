@@ -649,26 +649,38 @@ impl BwScr {
         }
     }
 
-    /// Shows the feedback the player saw for a right click or targeted order of theirs: the clicked
-    /// unit's selection circle blinks, or the order marker shows on the ground. Commands carry the
-    /// click's position and target, so this comes from the command as it executes.
+    /// Gives the feedback the player got for the input `command` came from, once the command has
+    /// run: what they heard (see [`first_person_reaction_sound`]) and what a click of theirs
+    /// showed them.
     ///
     /// Must be called with the synced random number generator off, as the game has it when it
-    /// shows a player their own feedback: the marker's and the blink's animations are the
-    /// viewer's alone, and mustn't draw numbers the simulation would otherwise get. Nothing is
-    /// shown for commands run on the way to a frame the viewer sought to, which are never drawn.
+    /// gives a player their own feedback: none of it is part of the simulation, and it mustn't
+    /// draw numbers the simulation would otherwise get. Nothing is given for commands run on the
+    /// way to a frame the viewer sought to, which are never drawn.
+    ///
+    /// [`first_person_reaction_sound`]: Self::first_person_reaction_sound
     pub(super) unsafe fn first_person_command_feedback(
         &self,
         command: &[u8],
         storm_player: StormPlayerId,
     ) {
         unsafe {
-            let Some(feedback) = &self.click_feedback else {
-                return;
-            };
             if !first_person::shows_actions_of(storm_player.0) || self.first_person_seeking() {
                 return;
             }
+            self.first_person_reaction_sound(command, storm_player);
+            self.first_person_click_feedback(command);
+        }
+    }
+
+    /// Shows what the player saw for a right click or targeted order of theirs: the clicked
+    /// unit's selection circle blinks, or the order marker shows on the ground. Commands carry the
+    /// click's position and target, so this comes from the command as it executes.
+    unsafe fn first_person_click_feedback(&self, command: &[u8]) {
+        unsafe {
+            let Some(feedback) = &self.click_feedback else {
+                return;
+            };
             let read_u16 = |pos: usize| {
                 command
                     .get(pos..pos + 2)
@@ -728,18 +740,14 @@ impl BwScr {
                 *self.first_person_mirrored_selection.lock() = None;
                 return;
             };
-            let Some(selections) = &self.selection.simulated_selections else {
+            if self.selection.simulated_selections.is_none() {
                 return;
-            };
+            }
             let owner = &followed.frame.track.owner;
             let Some(unique) = self.first_person_owner_slot(owner).filter(|&x| x < 8) else {
                 return;
             };
-            let row = selections.resolve().add(unique as usize * 12);
-            let units: Vec<*mut bw::Unit> = (0..12)
-                .map(|i| *row.add(i))
-                .take_while(|unit| !unit.is_null())
-                .collect();
+            let units = self.simulated_selection(unique);
             let with_sprite: Vec<*mut bw::Unit> = units
                 .iter()
                 .copied()

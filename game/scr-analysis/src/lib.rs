@@ -1334,6 +1334,13 @@ impl<'e> Analysis<'e> {
         self.0.play_sound()
     }
 
+    /// Plays a sound as a unit's, `(sound_id: u32, unit: *mut Unit, enabled: bool, min_volume:
+    /// u32) -> bool`. The unit may be null for a sound heard everywhere, and the least the volume
+    /// is brought down to with distance is in percent.
+    pub fn play_sound_at_unit(&mut self) -> Option<VirtualAddress> {
+        self.0.play_sound_at_unit()
+    }
+
     /// Pointer to the array of loaded `rez/sfx.json` entries, indexed by sound id.
     pub fn sfx_data(&mut self) -> Option<Operand<'e>> {
         self.0.sfx_data()

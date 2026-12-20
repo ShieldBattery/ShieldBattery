@@ -642,6 +642,10 @@ impl BwScr {
         }
         let lookup_sound_id = analysis.lookup_sound_id().ok_or("lookup_sound")?;
         let play_sound = analysis.play_sound().ok_or("play_sound")?;
+        let play_sound_at_unit = analysis.play_sound_at_unit();
+        if play_sound_at_unit.is_none() {
+            warn!("Could not find play_sound_at_unit, a watched replay player's units won't speak");
+        }
         let print_text_addr = analysis.print_text().ok_or("print_text")?;
         let net_player_count_addr = analysis.net_player_count().ok_or("net_player_count")?;
         #[cfg(debug_assertions)]
@@ -760,7 +764,9 @@ impl BwScr {
                 sfx_data.map(|x| Value::new(ctx, x)),
                 unsafe { mem::transmute(lookup_sound_id.0) },
                 unsafe { mem::transmute(play_sound.0) },
+                play_sound_at_unit.map(|x| unsafe { mem::transmute(x.0) }),
             ),
+            reaction_sounds: super::reaction_sounds::ReactionSounds::new(),
             first_player_unit: Value::new(ctx, first_player_unit),
             selection: SelectionState::new(
                 Value::new(ctx, client_selection),

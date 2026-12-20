@@ -13,6 +13,8 @@ pub(super) struct Sound {
     sfx_data: Option<Value<*mut scr::SfxDataEntry>>,
     lookup_sound_id: unsafe extern "C" fn(*const scr::BwString) -> u32,
     play_sound: unsafe extern "C" fn(u32, f32, *mut c_void, *mut i32, *mut i32) -> u32,
+    /// `None` if unlocated.
+    play_sound_at_unit: Option<unsafe extern "C" fn(u32, *mut c_void, u32, u32) -> u8>,
     sound_id_cache: Mutex<HashMap<String, u32>>,
 }
 
@@ -21,11 +23,13 @@ impl Sound {
         sfx_data: Option<Value<*mut scr::SfxDataEntry>>,
         lookup_sound_id: unsafe extern "C" fn(*const scr::BwString) -> u32,
         play_sound: unsafe extern "C" fn(u32, f32, *mut c_void, *mut i32, *mut i32) -> u32,
+        play_sound_at_unit: Option<unsafe extern "C" fn(u32, *mut c_void, u32, u32) -> u8>,
     ) -> Self {
         Self {
             sfx_data,
             lookup_sound_id,
             play_sound,
+            play_sound_at_unit,
             sound_id_cache: Mutex::new(HashMap::new()),
         }
     }
@@ -35,7 +39,7 @@ impl Sound {
     }
 
     /// Look up the ID for a given sound. Note that unknown IDs will cause a crash.
-    fn lookup_sound(&self, id: impl Into<String>) -> u32 {
+    pub(super) fn lookup_sound(&self, id: impl Into<String>) -> u32 {
         let id = id.into();
         let mut cache = self.sound_id_cache.lock();
         if let Some(sound_id) = cache.get(&id).copied() {
@@ -110,6 +114,29 @@ impl Sound {
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
             );
+        }
+    }
+
+    /// Plays a sound the way the game plays the ones a player's own input is answered with: as
+    /// `unit`'s, which makes it one of the lines the game lets a unit speak one at a time and
+    /// brings it down with the unit's distance from the view to no less than `min_volume` percent,
+    /// or heard everywhere without a unit. Nothing plays unless `enabled`, the viewer's setting
+    /// for that kind of sound. Returns whether it played.
+    ///
+    /// Only call this on the main thread, as with [`play_sound`](Self::play_sound).
+    pub(super) unsafe fn play_at_unit(
+        &self,
+        sound_id: u32,
+        unit: Option<*mut bw::Unit>,
+        enabled: bool,
+        min_volume: u32,
+    ) -> bool {
+        unsafe {
+            let Some(play) = self.play_sound_at_unit else {
+                return false;
+            };
+            let unit = unit.map_or(std::ptr::null_mut(), |x| x as *mut c_void);
+            play(sound_id, unit, enabled as u32, min_volume) != 0
         }
     }
 

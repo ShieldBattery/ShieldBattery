@@ -93,6 +93,7 @@ mod network;
 mod patching;
 mod pe_image;
 mod placement_preview;
+mod reaction_sounds;
 mod rendering;
 mod replay_playback;
 mod replay_save;
@@ -461,6 +462,7 @@ pub struct BwScr {
     /// target's selection circle blink, which write into the simulation's memory between logic
     /// steps, or `None` if analysis could not find both.
     click_feedback: Option<ClickFeedback>,
+    reaction_sounds: reaction_sounds::ReactionSounds,
     placement_overlays: Option<PlacementOverlayPools>,
     /// The pylon power fields, or `None` if analysis could not find them.
     pylon_auras: Option<PylonAuras>,

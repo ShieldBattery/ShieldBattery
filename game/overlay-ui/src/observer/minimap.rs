@@ -348,7 +348,10 @@ fn camera_title() -> String {
 
 /// What the selection and clicks toggle's card calls it.
 fn actions_title() -> String {
-    tr!("observer.perspectiveActions", "Selection and clicks")
+    tr!(
+        "observer.perspectiveActions",
+        "Selection, clicks and sounds"
+    )
 }
 
 /// Paints the frame's chrome: the band around the square, the strips above it (the perspective
