@@ -436,8 +436,9 @@ impl Track {
     /// keeps them, onto `ticks_per_frame` ticks a frame (clamped to 1..=8).
     ///
     /// The ticks run from the first sample's time to the last sample's, each rounded up to a
-    /// tick so the last sample's state is reached. Each tick holds what [`raw_view`] shows at its
-    /// time, rounded to whole pixels. Each event goes on the tick at or before its time, keeping
+    /// tick so the last sample's state is reached, or on to `recorded_until` where the recording
+    /// ran past its last sample with nothing changing, which the last sample holds through. Each
+    /// tick holds what [`raw_view`] shows at its time, rounded to whole pixels. Each event goes on the tick at or before its time, keeping
     /// their order. Ticks and events past what a reader accepts (ticks beyond the u32 range or
     /// [`MAX_TRACK_TICKS`], events beyond [`MAX_TRACK_EVENTS`]) are dropped, flagging the track
     /// truncated.
@@ -447,6 +448,7 @@ impl Track {
         ticks_per_frame: u8,
         samples: &[Sample],
         events: &[Event],
+        recorded_until: Option<(u32, u8)>,
     ) -> Track {
         let ticks_per_frame = ticks_per_frame.clamp(1, MAX_TICKS_PER_FRAME);
         let eighth_ticks = |key: (u32, u8)| eighth_ticks(key, ticks_per_frame);
@@ -456,7 +458,8 @@ impl Track {
 
         if let (Some(first), Some(last)) = (samples.first(), samples.last()) {
             let start = eighth_ticks(first.key()).div_ceil(SUBFRAMES as u64);
-            let end = eighth_ticks(last.key()).div_ceil(SUBFRAMES as u64);
+            let last = recorded_until.map_or(last.key(), |until| until.max(last.key()));
+            let end = eighth_ticks(last).div_ceil(SUBFRAMES as u64);
             let limit = (start + MAX_TRACK_TICKS as u64 - 1).min(u32::MAX as u64);
             truncated |= end > limit;
             if let Ok(first_tick) = u32::try_from(start) {
@@ -824,6 +827,10 @@ pub struct TrackRecorder {
     ticks_per_frame: u8,
     samples: Vec<Sample>,
     events: Vec<Event>,
+    /// The stamp of the latest sample pushed, kept or not. A sample that changes nothing isn't
+    /// kept, and the recording still ran up to it: a player who leaves their mouse and camera
+    /// alone to the end of the game was recorded to the end of the game.
+    recorded_until: Option<(u32, u8)>,
     /// Whether the recording ended at a sample or event that was more than a track holds.
     truncated: bool,
 }
@@ -836,6 +843,7 @@ impl TrackRecorder {
             ticks_per_frame: ticks_per_frame.clamp(1, MAX_TICKS_PER_FRAME),
             samples: Vec::new(),
             events: Vec::new(),
+            recorded_until: None,
             truncated: false,
         }
     }
@@ -850,22 +858,26 @@ impl TrackRecorder {
         tick(key) > tick(first.key()) + MAX_TRACK_TICKS as u64 - 1
     }
 
-    /// Records `sample` unless its cursor, screen, region and cursor type all equal the previous
-    /// sample's. A stamp earlier than the previous sample's is raised to it, keeping the samples
-    /// ordered, and `sub` is clamped to 7.
+    /// Records `sample`. One whose cursor, screen, region and cursor type all equal the previous
+    /// sample's isn't kept, and only moves the end of the recording to its stamp. A stamp earlier
+    /// than the previous sample's is raised to it, keeping the samples ordered, and `sub` is
+    /// clamped to 7.
     pub fn push_sample(&mut self, mut sample: Sample) {
         if self.truncated {
             return;
         }
-        let mut key = sample.key();
-        if let Some(last) = self.samples.last() {
-            if last.fields() == sample.fields() {
-                return;
-            }
-            key = key.max(last.key());
-        }
+        let last = self.samples.last();
+        let unchanged = last.is_some_and(|last| last.fields() == sample.fields());
+        let key = sample
+            .key()
+            .max(last.map(|last| last.key()).unwrap_or_default())
+            .max(self.recorded_until.unwrap_or_default());
         if self.past_last_tick(key) {
             self.truncated = true;
+            return;
+        }
+        self.recorded_until = Some(key);
+        if unchanged {
             return;
         }
         (sample.frame, sample.sub) = key;
@@ -899,6 +911,7 @@ impl TrackRecorder {
             self.ticks_per_frame,
             &self.samples,
             &self.events,
+            self.recorded_until,
         )
     }
 }
@@ -2036,7 +2049,7 @@ mod test {
     }
 
     fn resample(ticks_per_frame: u8, samples: &[Sample], events: &[Event]) -> Track {
-        Track::resample(owner(1), 0, ticks_per_frame, samples, events)
+        Track::resample(owner(1), 0, ticks_per_frame, samples, events, None)
     }
 
     fn synthetic_track(seconds: u32, seed: u64) -> Track {
@@ -3818,14 +3831,15 @@ mod test {
         assert_eq!(resample(9, &samples, &[]).ticks_per_frame, 8);
 
         // Every tick holds the raw view at its time, from at or after the first sample to at or
-        // after the last.
+        // after the last one pushed.
         for ticks_per_frame in [1, 2, 3] {
             let recorder = synthetic_recorder(20, 14, 1200, ticks_per_frame);
             let samples = &recorder.samples;
             let track = recorder.snapshot(false);
             let tick_time = |tick: u32| tick as f64 / ticks_per_frame as f64;
             let first = samples[0].time();
-            let last = samples.last().unwrap().time();
+            let last = stamp_time(recorder.recorded_until.unwrap());
+            assert!(last >= samples.last().unwrap().time());
             assert!(tick_time(track.first_tick) >= first);
             assert!(track.first_tick == 0 || tick_time(track.first_tick - 1) < first);
             let last_tick = track.last_tick().unwrap();
@@ -3943,7 +3957,7 @@ mod test {
         recorder.push_sample(Sample {
             cursor_type: 3,
             region: CursorRegion::Ui,
-            ..sample(10, 1, (5, 6), (0, 0))
+            ..sample(10, 0, (5, 6), (0, 0))
         });
         // An earlier stamp is raised to keep the samples ordered.
         recorder.push_sample(sample(8, 0, (5, 6), (16, 0)));
@@ -4025,6 +4039,36 @@ mod test {
         assert!(!within_section_budget([(0, events), (0, events), (0, 1)]));
         assert!(!within_section_budget([(ticks + 1, 0)]));
         assert!(!within_section_budget([(0, events + 1)]));
+    }
+
+    #[test]
+    fn a_recording_runs_to_its_last_sample_even_one_that_changed_nothing() {
+        let mut recorder = TrackRecorder::new(owner(1), 2);
+        recorder.push_sample(sample(10, 0, (1, 1), (0, 0)));
+        recorder.push_sample(sample(12, 0, (5, 1), (32, 0)));
+        // The player leaves their mouse and camera alone for the rest of the game.
+        for frame in 13..=40 {
+            recorder.push_sample(sample(frame, 3, (5, 1), (32, 0)));
+        }
+        assert_eq!(recorder.samples.len(), 2);
+        let track = recorder.snapshot(false);
+        assert_eq!(
+            (track.first_frame(), track.last_frame()),
+            (Some(10), Some(40))
+        );
+        // Ticks from frame 10 to 40 3/8, the last ones holding what the last change left.
+        assert_eq!((track.first_tick, track.ticks.len()), (20, 62));
+        assert!(
+            track.ticks[4..]
+                .iter()
+                .all(|&tick| tick == fields((5, 1), (32, 0)))
+        );
+
+        // A sample that changes nothing ends the recording like any other once it is further
+        // along than a track's ticks reach.
+        recorder.push_sample(sample(10 + MAX_TRACK_TICKS, 0, (5, 1), (32, 0)));
+        assert_ne!(recorder.snapshot(false).flags & TRACK_FLAG_TRUNCATED, 0);
+        assert_eq!(recorder.snapshot(false).last_frame(), Some(40));
     }
 
     #[test]
