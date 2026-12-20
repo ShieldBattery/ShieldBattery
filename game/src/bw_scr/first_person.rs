@@ -497,10 +497,11 @@ impl BwScr {
     /// order.
     ///
     /// Every player the viewer may know the view of (see [`may_outline_view`]) is outlined on the
-    /// minimap. Over the game, where an outline of someone else's view is in the way of what is
-    /// being watched, only the view of the player whose perspective is shown is outlined, and only
-    /// while the viewer's camera isn't following theirs: the viewer has moved or zoomed it away,
-    /// or has it not follow at all. Nobody is outlined on the way to a frame the viewer sought to.
+    /// minimap, and the player whose perspective is shown is outlined over the game as well, where
+    /// an outline of anyone else's view is in the way of what is being watched. Nobody is outlined
+    /// while the viewer's camera is following a player's: theirs is the only view the viewer may
+    /// know then, and it is the viewer's own, which the game outlines on the minimap already.
+    /// Nobody is on the way to a frame the viewer sought to either.
     unsafe fn first_person_outlines(
         &self,
         followed: Option<&FollowedFrame>,
@@ -509,7 +510,8 @@ impl BwScr {
     ) -> Vec<PlayerViewOutline> {
         unsafe {
             let game = self.game();
-            if game.is_null() || self.first_person_seeking() {
+            let following = followed.is_some_and(|x| x.frame.follow_camera);
+            if game.is_null() || self.first_person_seeking() || following {
                 return Vec::new();
             }
             let time = match followed {
@@ -521,8 +523,6 @@ impl BwScr {
             };
             let visions = self.replay_visions();
             let followed_index = followed.map(|x| x.track_index());
-            // Whether the shown perspective's camera is one the viewer's isn't on.
-            let camera_elsewhere = followed.is_some_and(|x| !x.frame.follow_camera);
             let left_by_viewer = followed.is_some_and(|x| x.frame.camera_overridden);
             first_person::recorded_cameras(time)
                 .into_iter()
@@ -536,7 +536,7 @@ impl BwScr {
                     let (width, height) = player_view_size(&camera.viewport);
                     let end = (camera.screen.0 + width, camera.screen.1 + height);
                     let shown = followed_index == Some(index);
-                    let over_game = (shown && camera_elsewhere)
+                    let over_game = shown
                         .then(|| {
                             let on_screen =
                                 (projection.world(camera.screen), projection.world(end));

@@ -45,7 +45,7 @@ pub struct PlayerViewOutline {
     /// Its corners on the map, in map pixels.
     pub on_map: ((f32, f32), (f32, f32)),
     /// Where it is outlined over the game as well. Only the view of the player whose perspective
-    /// is shown ever is, and only while the viewer's camera is somewhere other than on it.
+    /// is shown ever is.
     pub over_game: Option<ViewOverGame>,
     /// Whether the viewer has moved their camera off this player's, which it otherwise follows.
     /// The outline shows the way back then, and is drawn whether or not the viewer has the
