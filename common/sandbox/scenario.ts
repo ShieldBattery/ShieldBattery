@@ -506,6 +506,12 @@ export interface ScenarioPlayer {
    */
   rules?: ScenarioRules
   /**
+   * For a computer controlled by `replay`: what its idle units do once the replay's commands have
+   * run out, or once the game has drifted too far from the replay's for them to make sense. Left
+   * out, they hunt.
+   */
+  replayEnd?: ScenarioRecordingEnd
+  /**
    * The tiles the player has explored, as runs like the scenario's `creep`, for a scenario taken
    * from a replay. Left out, the player starts with the map unexplored, as every game does.
    */
@@ -2436,8 +2442,17 @@ export function readSandboxScenario(value: unknown): SandboxScenarioReadResult {
         } else if (player.controlledBy !== 'recorded') {
           fail(`${path}.recording`, 'is set on a player not controlled by it')
         }
+        const replayEnd = rawPlayer.replayEnd
+        if (replayEnd !== undefined && player.controlledBy !== 'replay') {
+          fail(`${path}.replayEnd`, 'is set on a player not controlled by the replay')
+        }
         return {
           ...player,
+          ...(replayEnd !== undefined
+            ? {
+                replayEnd: readRecordingEnd(replayEnd, `${path}.replayEnd`, areas?.length ?? 0),
+              }
+            : {}),
           ...(recording !== undefined
             ? {
                 recording: readRecording(

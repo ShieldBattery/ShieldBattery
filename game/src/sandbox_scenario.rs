@@ -757,6 +757,11 @@ pub struct ScenarioPlayer {
     /// For a computer [`ControlledBy::Rules`]: the rules its units follow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<Rules>,
+    /// For a computer [`ControlledBy::Replay`]: what its idle units do once the replay's commands
+    /// have run out, or once the game has drifted too far from the replay's for them to make
+    /// sense. `None` has them hunt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay_end: Option<RecordingEnd>,
     /// The tiles the player has explored, as runs along the map's rows, for a scenario taken from
     /// a replay. Left out, the player starts with the map unexplored, as every game does.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

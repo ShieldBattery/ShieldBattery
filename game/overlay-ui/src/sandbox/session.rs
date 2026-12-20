@@ -8,6 +8,7 @@
 use egui::{Pos2, Rect};
 
 use super::levels::{LevelsView, ReachedView};
+use crate::observer::RaceView;
 
 /// What a goal counts.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -115,6 +116,13 @@ pub enum SessionCommand {
     /// Look over the reference run in the builder, from the edited position: watched without
     /// stopping at its moments, which the builder edits meanwhile.
     Preview,
+    /// In a scenario taken from a replay: have its other sides play what their players did in the
+    /// game (`true`), or hold still, from the next attempt on.
+    SetOpponent(bool),
+    /// In a scenario taken from a replay: play it as the next of its players instead.
+    SwapSides,
+    /// Save a scenario never saved, as it was opened.
+    Save,
 }
 
 /// How hints are shown while trying.
@@ -277,6 +285,28 @@ pub struct SessionView {
     pub preparing: Option<PreparingView>,
     /// The scenario's levels, if it has them.
     pub levels: Option<LevelsView>,
+    /// For a scenario taken from a replay: what it can be switched between.
+    pub cut: Option<CutView>,
+}
+
+/// What a scenario taken from a moment of a replay can be switched between as it is played: which
+/// side the person plays, and whether the other sides do what their players did in the game.
+#[derive(Clone, PartialEq, Debug)]
+pub struct CutView {
+    /// The race the person plays.
+    pub you: RaceView,
+    /// The race of the side swapping sides plays, where there is one to swap to.
+    pub next: Option<RaceView>,
+    /// Whether the other sides play what their players did in the game, rather than hold still.
+    pub from_replay: bool,
+    /// Whether playing as another side was asked for, and its game is opening.
+    pub swapping: bool,
+    /// Whether it was never saved, and can be.
+    pub unsaved: bool,
+    /// Whether a save is waiting on the app.
+    pub saving: bool,
+    /// The name it was saved under in this game, once it has been.
+    pub saved_as: Option<String>,
 }
 
 /// How far the reference run has been played through as the scenario opened, which watching it

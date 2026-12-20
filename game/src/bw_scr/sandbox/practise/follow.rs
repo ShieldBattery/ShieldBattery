@@ -446,7 +446,6 @@ unsafe fn finish(bw: &BwScr, follow: Follow, followed: u32) {
         game_thread::send_game_msg_to_async(GameThreadMessage::SandboxPractise(Box::new(
             SandboxPractise {
                 scenario: Box::new(taken.scenario),
-                unsaved: true,
             },
         )));
     }

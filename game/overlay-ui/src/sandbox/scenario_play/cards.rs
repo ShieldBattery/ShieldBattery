@@ -146,6 +146,10 @@ pub(super) fn opening(
         if let Some(levels) = &session.levels {
             levels::standing(ui, levels, content, tight);
         }
+        if let Some(cut) = &session.cut {
+            ui.add_space(4.0);
+            super::cut::rows(ui, cut, content, asked);
+        }
         if session.has_reference && !session.reference_matches {
             ui.add_space(2.0);
             ui.label(
@@ -345,6 +349,11 @@ pub(super) fn result(
             ui.add_space(4.0);
             ui.label(text::column_label().job(&tr!("sandbox.attemptsLast", "Last attempts")));
             history_bars(ui, &session.history, session.attempts, content);
+        }
+        if let Some(cut) = &session.cut {
+            ui.add_space(4.0);
+            widgets::divider(ui);
+            super::cut::rows(ui, cut, content, asked);
         }
         ui.add_space(10.0);
         let try_again = |ui: &mut Ui, width: f32, asked: &mut Vec<SandboxCommand>| {

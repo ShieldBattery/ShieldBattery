@@ -1,0 +1,104 @@
+import { ReadonlyDeep } from 'type-fest'
+import swallowNonBuiltins from '../../common/async/swallow-non-builtins'
+import { getErrorStack } from '../../common/errors'
+import { GetGameResponse } from '../../common/games/games'
+import { SandboxPractiseRequest, TypedIpcRenderer } from '../../common/ipc'
+import { MapInfoJson } from '../../common/maps'
+import { SandboxScenario } from '../../common/sandbox/scenario'
+import { apiUrl } from '../../common/urls'
+import { dispatch } from '../dispatch-registry'
+import i18n from '../i18n/i18next'
+import logger from '../logging/logger'
+import { fetchJson } from '../network/fetch'
+import { externalShowSnackbar } from '../snackbars/snackbar-controller-registry'
+import { startSandboxGame } from './action-creators'
+import { practiseName } from './practise-name'
+
+const ipcRenderer = new TypedIpcRenderer()
+
+// Registered once for the life of the page rather than per mount: listeners cross the preload's
+// context bridge as fresh proxies, so `removeListener` can never find one to remove.
+ipcRenderer.on('activeGameSandboxPractise', (_event, request) => {
+  launchPractise(request).catch(swallowNonBuiltins)
+})
+
+/**
+ * Launches the sandbox game a game asked to practise in: the scenario it took from the replay it
+ * plays, on the map the replay's game was played on, or the scenario of the sandbox game it is with
+ * its sides swapped. The game asking is told if the map can't be found; once the sandbox game is
+ * launching, it replaces the game that asked.
+ */
+async function launchPractise(request: SandboxPractiseRequest) {
+  let map: ReadonlyDeep<MapInfoJson> | undefined = request.map
+  if (!map && request.replayPath) {
+    try {
+      map = await replayMap(request.replayPath)
+    } catch (err) {
+      logger.error(`Couldn't find the map of ${request.replayPath}: ${getErrorStack(err)}`)
+    }
+  }
+  if (!map) {
+    await ipcRenderer.invoke('activeGameSandboxPractiseFailed', request.gameId, 'mapNotFound')
+    return
+  }
+
+  const scenario = completeScenario(request, map)
+  if (request.replayPath) {
+    // A launch replaces a replay by itself only where replays aren't kept alongside other games.
+    await ipcRenderer.invoke('activeGameClearConfig', request.gameId)
+  }
+  dispatch(
+    startSandboxGame(
+      map,
+      {
+        rules: 'scenario',
+        scenario,
+        play: true,
+        tryAtOnce: true,
+        unsaved: true,
+        cheats: [],
+      },
+      {
+        onSuccess: () => {},
+        onError: err => {
+          logger.error(`Couldn't open the sandbox game to practise in: ${getErrorStack(err)}`)
+          externalShowSnackbar(
+            i18n.t('sandbox.practise.notOpened', "The sandbox game couldn't be opened."),
+          )
+        },
+      },
+    ),
+  )
+}
+
+/** The map of the ShieldBattery game a replay was saved from, as the server has it. */
+async function replayMap(replayPath: string): Promise<ReadonlyDeep<MapInfoJson> | undefined> {
+  const metadata = await ipcRenderer.invoke('replayParseMetadata', replayPath)
+  const gameId = metadata?.shieldBatteryData?.gameId
+  if (!gameId) {
+    return undefined
+  }
+  const response = await fetchJson<GetGameResponse>(apiUrl`games/${gameId}`)
+  return response.map
+}
+
+/**
+ * The scenario of `request` with what the game that took it couldn't know filled in: an id and a
+ * name for one taken from a replay, its map's hash, and when it was made.
+ */
+function completeScenario(
+  request: SandboxPractiseRequest,
+  map: ReadonlyDeep<MapInfoJson>,
+): SandboxScenario {
+  // Checked against the format as the game launches.
+  const scenario = { ...(request.scenario as SandboxScenario) }
+  const now = new Date().toISOString()
+  scenario.id ||= crypto.randomUUID()
+  scenario.createdAt ||= now
+  scenario.updatedAt ||= now
+  scenario.map = { ...scenario.map, hash: scenario.map?.hash || map.hash }
+  if (!scenario.name) {
+    scenario.name = practiseName(map.name, scenario.fromReplay?.frame ?? 0, request.replayPath)
+  }
+  return scenario
+}

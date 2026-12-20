@@ -18,10 +18,10 @@ use super::{
 use crate::bw::Bw;
 use crate::bw_scr::BwScr;
 use crate::debug_control::{
-    DebugSandboxAction, SandboxAttemptNote, SandboxDraftLevelsNote, SandboxFollowingNote,
-    SandboxGoalNote, SandboxMomentNote, SandboxPlaybackNote, SandboxPositionKind,
-    SandboxPositionNote, SandboxRulesNote, SandboxRunNote, SandboxSaveNote, SandboxSessionNote,
-    SandboxSettleReport, SandboxSnapshot, SandboxSnapshotMode,
+    DebugSandboxAction, SandboxAttemptNote, SandboxCutNote, SandboxDraftLevelsNote,
+    SandboxFollowingNote, SandboxGoalNote, SandboxMomentNote, SandboxPlaybackNote,
+    SandboxPositionKind, SandboxPositionNote, SandboxRulesNote, SandboxRunNote, SandboxSaveNote,
+    SandboxSessionNote, SandboxSettleReport, SandboxSnapshot, SandboxSnapshotMode,
 };
 use crate::game_thread;
 use crate::sandbox_scenario::{MomentResult, ScenarioAttempt};
@@ -150,6 +150,13 @@ pub(super) unsafe fn note_session(bw: &BwScr) {
         attempt_level: panel.attempt_ended.as_ref().and_then(|x| x.level),
         new_best: panel.attempt_ended.as_ref().is_some_and(|x| x.new_best),
         reference_level: panel.reference_ended.as_ref().and_then(|x| x.level),
+        cut: panel.cut.as_ref().map(|x| SandboxCutNote {
+            you: x.you,
+            from_replay: x.from_replay,
+            swapping: x.swapping,
+            unsaved: x.unsaved,
+            saved_as: x.saved_as.clone(),
+        }),
     });
     NOTES.lock().session = note;
 }
@@ -398,6 +405,11 @@ pub fn act(action: DebugSandboxAction) {
             authoring(AuthoringChange::AddMark { moment, mark })
         }
         DebugSandboxAction::Preview => session(SessionAsk::Preview),
+        DebugSandboxAction::SetOpponent { from_replay } => {
+            session(SessionAsk::SetOpponent(from_replay))
+        }
+        DebugSandboxAction::SwapSides => session(SessionAsk::SwapSides),
+        DebugSandboxAction::SaveLaunched => session(SessionAsk::SaveLaunched),
         DebugSandboxAction::PractiseCapture {
             side,
             at_frame,

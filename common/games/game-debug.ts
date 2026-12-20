@@ -298,7 +298,13 @@ export type GameDebugSandboxAction =
         | 'tryFromHere'
         | 'stepFrame'
         | 'preview'
+        /** In a scenario taken from a replay: opens it as played by its next player. */
+        | 'swapSides'
+        /** In a scenario taken from a replay and never saved: saves it as launched. */
+        | 'saveLaunched'
     }
+  /** In a scenario taken from a replay: the other sides play the replay, or hold still. */
+  | { kind: 'setOpponent'; fromReplay: boolean }
   | { kind: 'seek'; frame: number }
   | { kind: 'setPaused'; paused: boolean }
   | { kind: 'setSpeed'; quarters: 1 | 2 | 4 | 8 | 16 | 32 }

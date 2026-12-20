@@ -148,6 +148,8 @@ pub struct SavedSide {
     pub controlled_by: ControlledBy,
     pub recording: Option<SideRecording>,
     pub rules: Option<Rules>,
+    /// For a side controlled by the replay: what its units do once the replay's commands run out.
+    pub replay_end: Option<RecordingEnd>,
 }
 
 /// A side's recorded orders, as this game plays them (see the module's docs).
@@ -195,8 +197,9 @@ pub struct Content {
     pub reference: Option<ScenarioRun>,
     /// The recorded orders of the sides controlled by them, as they are played back.
     pub recorded: Vec<Arc<Script>>,
-    /// The game player ids of the sides controlled by the replay the scenario was taken from.
-    pub replayed: Vec<u8>,
+    /// The game player ids of the sides controlled by the replay the scenario was taken from, with
+    /// what each one's idle units do once the replay's commands run out.
+    pub replayed: Vec<(u8, Then)>,
     /// What the recorded sides are recorded doing (see [`Authored::opponents_hash`]).
     pub opponents_hash: Option<String>,
 }
@@ -348,10 +351,17 @@ impl Authored {
                         .collect(),
                 });
                 let rules = saved.rules.as_ref().map(|rules| rules_named(rules, &unit));
+                let controlled_by = saved.controlled_by.unwrap_or_default();
+                let then = match controlled_by {
+                    // A replay side that runs out of the replay's commands fights on, as the
+                    // player would have.
+                    ControlledBy::Replay => saved.replay_end.unwrap_or(RecordingEnd::Hunt),
+                    _ => saved.recording.as_ref().map(|x| x.then).unwrap_or_default(),
+                };
                 Some(Side {
                     player: id,
-                    controlled_by: saved.controlled_by.unwrap_or_default(),
-                    then: saved.recording.as_ref().map(|x| x.then).unwrap_or_default(),
+                    controlled_by,
+                    then,
                     recording,
                     rules,
                 })
@@ -406,6 +416,13 @@ impl Authored {
                     _ if keep_held => side.recording.as_ref(),
                     _ => None,
                 };
+                let then = match side.then {
+                    RecordingEnd::AttackMoveTo { area } if area as usize >= area_count => {
+                        RecordingEnd::Stay
+                    }
+                    then => then,
+                };
+                let replay_end = (side.controlled_by == ControlledBy::Replay).then_some(then);
                 let Some(recording) = recording else {
                     let controlled_by = match side.controlled_by {
                         ControlledBy::Recorded => ControlledBy::HoldStill,
@@ -416,6 +433,7 @@ impl Authored {
                         controlled_by,
                         recording: None,
                         rules,
+                        replay_end,
                     });
                 };
                 let mut unit_tags = vec![0; unit_count];
@@ -426,12 +444,6 @@ impl Authored {
                         *slot = tag;
                     }
                 }
-                let then = match side.then {
-                    RecordingEnd::AttackMoveTo { area } if area as usize >= area_count => {
-                        RecordingEnd::Stay
-                    }
-                    then => then,
-                };
                 let saved = SideRecording {
                     frames: recording.frames.max(1),
                     unit_tags,
@@ -463,6 +475,7 @@ impl Authored {
                     controlled_by: side.controlled_by,
                     recording: Some(saved),
                     rules,
+                    replay_end,
                 })
             })
             .collect()
@@ -544,16 +557,7 @@ impl Authored {
             .filter(|x| x.controlled_by == ControlledBy::Recorded)
             .filter_map(|side| {
                 let recording = side.recording.as_ref()?;
-                let then = match side.then {
-                    RecordingEnd::Stay => Then::Stay,
-                    RecordingEnd::Hunt => Then::Hunt,
-                    RecordingEnd::AttackMoveTo { area } => match self.areas.get(area as usize) {
-                        Some(area) => {
-                            Then::AttackMoveTo(area.left, area.top, area.right, area.bottom)
-                        }
-                        None => Then::Stay,
-                    },
-                };
+                let then = self.then_of(side.then);
                 Some(Arc::new(Script {
                     start: recording.start.clone(),
                     states: vec![(side.player, recording.state.clone())],
@@ -562,10 +566,23 @@ impl Authored {
                         player: side.player,
                         frames: recording.frames,
                         then,
+                        hands_over: false,
                     }),
                 }))
             })
             .collect()
+    }
+
+    /// What `end` has a side's idle units do, on the map of this game.
+    fn then_of(&self, end: RecordingEnd) -> Then {
+        match end {
+            RecordingEnd::Stay => Then::Stay,
+            RecordingEnd::Hunt => Then::Hunt,
+            RecordingEnd::AttackMoveTo { area } => match self.areas.get(area as usize) {
+                Some(area) => Then::AttackMoveTo(area.left, area.top, area.right, area.bottom),
+                None => Then::Stay,
+            },
+        }
     }
 
     /// The rules of the sides following them, ready to be played on the map as it is now: an order
@@ -928,7 +945,7 @@ impl Authored {
                 .sides
                 .iter()
                 .filter(|x| x.controlled_by == ControlledBy::Replay)
-                .map(|x| x.player)
+                .map(|x| (x.player, self.then_of(x.then)))
                 .collect(),
             opponents_hash: self.opponents_hash(),
         }

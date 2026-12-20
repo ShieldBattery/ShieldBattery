@@ -57,6 +57,9 @@
         5
       ],
       "controlledBy": "replay",
+      "replayEnd": {
+        "kind": "hunt"
+      },
       "explored": [
         [
           100,

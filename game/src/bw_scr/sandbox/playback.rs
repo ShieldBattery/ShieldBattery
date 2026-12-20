@@ -20,11 +20,12 @@
 //! enemy unit nothing stands in for any more goes to where that unit was as it was recorded, and a
 //! unit an order sent somewhere that sits idle for [`STUCK_FRAMES`] more than [`ARRIVED`] from it is
 //! sent there once more. Once the recording has played to its end, the side's idle units do what
-//! its [`Then`] says, checked every [`THEN_INTERVAL`] frames, units made since included. Every
-//! command that sends them is given as the side, and kept with the run like the rest, so the run
-//! plays back the same.
+//! its [`Then`] says, checked every [`THEN_INTERVAL`] frames, units made since included. A side
+//! played from a replay hands over to its `Then` sooner, once the run has drifted too far from the
+//! replay's for its commands to make sense (see [`Drift`]). Every command that sends them is given
+//! as the side, and kept with the run like the rest, so the run plays back the same.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use bw_dat::order;
@@ -52,6 +53,10 @@ const ARRIVED: i32 = 32 * 3;
 /// How many frames apart idle units are looked for.
 const STUCK_INTERVAL: u32 = 8;
 const THEN_INTERVAL: u32 = 24;
+/// How far back the commands a side's drift is judged by go: 10 seconds of game time.
+const DRIFT_WINDOW: u32 = 238;
+/// The fewest commands naming units in [`DRIFT_WINDOW`] a side's drift is judged by.
+const DRIFT_MIN_COMMANDS: usize = 4;
 /// The fog-of-war unit type of a command that names no unit.
 const NO_FOG_UNIT: u16 = 0xe4;
 
@@ -281,6 +286,9 @@ pub(super) struct SideRules {
     /// How many frames its recording lasts.
     pub frames: u32,
     pub then: Then,
+    /// Whether the side hands over to `then` before its recording ends, once the run has drifted
+    /// too far from the one recorded for its commands to make sense (see [`Drift`]).
+    pub hands_over: bool,
 }
 
 /// Commands some of a scenario's players gave elsewhere, naming units by tags of their own.
@@ -363,6 +371,39 @@ fn at_gone_enemy(command: &ScriptCommand, gone: Option<(u8, i16, i16)>) -> Optio
     }
 }
 
+/// How far a run has drifted from the one a side's commands were given in, by how many of the
+/// commands naming units it played back lately named only units nothing stands in for: once more
+/// than half of those of the last [`DRIFT_WINDOW`] frames did, at least [`DRIFT_MIN_COMMANDS`] of
+/// them, the side's commands no longer make sense and it hands over to its [`Then`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Drift {
+    /// The frame of each command lately played back, and whether it was dropped.
+    recent: VecDeque<(u32, bool)>,
+}
+
+impl Drift {
+    /// Notes a command played back at `frame`, `dropped` or not. Returns whether the side has
+    /// drifted.
+    fn note(&mut self, frame: u32, dropped: bool) -> bool {
+        self.recent.push_back((frame, dropped));
+        while self
+            .recent
+            .front()
+            .is_some_and(|&(at, _)| at + DRIFT_WINDOW <= frame)
+        {
+            self.recent.pop_front();
+        }
+        let dropped = self.recent.iter().filter(|x| x.1).count();
+        self.recent.len() >= DRIFT_MIN_COMMANDS && dropped * 2 > self.recent.len()
+    }
+
+    /// How many of the commands lately played back were dropped, of how many.
+    fn tally(&self) -> (usize, usize) {
+        let dropped = self.recent.iter().filter(|x| x.1).count();
+        (dropped, self.recent.len())
+    }
+}
+
 /// Plays back one [`Script`] in a run.
 #[derive(Clone, Debug)]
 struct Track {
@@ -379,6 +420,10 @@ struct Track {
     released: Vec<u8>,
     /// For a recorded side: where its orders sent its units, by the units' tags.
     headings: BTreeMap<u32, Heading>,
+    /// For a side that hands over once the run drifts: how far it has.
+    drift: Drift,
+    /// The frame the side handed over to its `Then` at, before its recording ended.
+    handed_over: Option<u32>,
     counts: Counts,
 }
 
@@ -490,6 +535,8 @@ impl Track {
             stand_ins: HashMap::new(),
             released: Vec::new(),
             headings: BTreeMap::new(),
+            drift: Drift::default(),
+            handed_over: None,
             counts: Counts::default(),
         }
     }
@@ -502,29 +549,43 @@ impl Track {
                 self.prime(bw, run);
             }
             while let Some(command) = script.commands.get(self.cursor) {
-                if command.frame > frame {
+                if command.frame > frame || self.handed_over.is_some() {
                     break;
                 }
                 self.cursor += 1;
                 if self.released.contains(&command.player) {
                     continue;
                 }
-                match self.swap(bw, command) {
+                let swapped = self.swap(bw, command);
+                match &swapped {
                     Some(bytes) => {
                         self.counts.played += 1;
-                        run(command.player, &bytes);
-                        if script.side.is_some() && is_order(&bytes) {
-                            self.note_heading(bw, command.player, &bytes);
+                        run(command.player, bytes);
+                        if script.side.is_some() && is_order(bytes) {
+                            self.note_heading(bw, command.player, bytes);
                         }
                     }
                     None => self.counts.dropped += 1,
+                }
+                if let Some(rules) = script.side.filter(|x| x.hands_over)
+                    && !tag_places(&command.bytes).is_empty()
+                    && self.drift.note(frame, swapped.is_none())
+                {
+                    let (dropped, of) = self.drift.tally();
+                    info!(
+                        "Sandbox playback: player {} hands over to {:?} at frame {frame}, \
+                         {dropped} of its last {of} commands naming units dropped",
+                        rules.player, rules.then,
+                    );
+                    self.handed_over = Some(frame);
                 }
             }
             if let Some(rules) = script.side {
                 if frame.is_multiple_of(STUCK_INTERVAL) {
                     self.send_on_stuck(bw, rules.player, frame, run);
                 }
-                if frame >= rules.frames && frame.is_multiple_of(THEN_INTERVAL) {
+                let ended = frame >= rules.frames || self.handed_over.is_some();
+                if ended && frame.is_multiple_of(THEN_INTERVAL) {
                     self.follow_then(bw, rules, run);
                 }
             }
@@ -920,6 +981,42 @@ fn is_fighter(unit: Unit) -> bool {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn a_side_drifts_once_more_than_half_its_last_ten_seconds_of_commands_were_dropped() {
+        let mut drift = Drift::default();
+        // Too few commands to judge by, however many were dropped.
+        assert!(!drift.note(0, true));
+        assert!(!drift.note(10, true));
+        assert!(!drift.note(20, true));
+        // Half dropped is not more than half.
+        let mut half = Drift::default();
+        for (frame, dropped) in [(0, true), (1, false), (2, true), (3, false)] {
+            assert!(!half.note(frame, dropped));
+        }
+        assert!(drift.note(30, false), "3 of 4 dropped");
+        assert_eq!(drift.tally(), (3, 4));
+    }
+
+    #[test]
+    fn a_sides_drift_forgets_commands_older_than_ten_seconds() {
+        let mut drift = Drift::default();
+        for frame in 0..3 {
+            assert!(!drift.note(frame, true));
+        }
+        // Those three are out of the window by now: four played, one dropped.
+        for frame in [300, 301, 302] {
+            assert!(!drift.note(frame, false));
+        }
+        assert!(!drift.note(303, true));
+        assert_eq!(drift.tally(), (1, 4));
+        // The window is DRIFT_WINDOW frames: a command that old is gone.
+        let mut edge = Drift::default();
+        edge.note(0, true);
+        edge.note(DRIFT_WINDOW - 1, true);
+        edge.note(DRIFT_WINDOW, false);
+        assert_eq!(edge.tally(), (1, 2));
+    }
 
     #[test]
     fn a_selection_keeps_the_units_swapped() {

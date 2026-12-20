@@ -1404,6 +1404,24 @@ describe('common/sandbox/scenario', () => {
       expect(result.scenario.players[0]).not.toHaveProperty('explored')
     })
 
+    test("a replay side's end reads back, and is refused on a side the replay doesn't play", () => {
+      const file = copyOfReplaySample()
+      file.players[1].replayEnd = { kind: 'stay' }
+      const result = readSandboxScenario(file)
+      expect(result.ok && result.scenario.players[1].replayEnd).toEqual({ kind: 'stay' })
+
+      const held = copyOfReplaySample()
+      held.players[1].controlledBy = 'holdStill'
+      held.players[1].replayEnd = { kind: 'hunt' }
+      const refused = readSandboxScenario(held)
+      expect(refused.ok).toBe(false)
+      expect(!refused.ok && refused.reason).toContain('players[1].replayEnd')
+
+      const nowhere = copyOfReplaySample()
+      nowhere.players[1].replayEnd = { kind: 'attackMoveTo', area: 40 }
+      expect(readSandboxScenario(nowhere).ok).toBe(false)
+    })
+
     test('a scenario made in the sandbox has no replay', () => {
       const result = readSandboxScenario(copyOfSample())
       expect(result.ok && 'fromReplay' in result.scenario).toBe(false)

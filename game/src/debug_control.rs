@@ -245,6 +245,17 @@ pub enum DebugSandboxAction {
     /// Looks over the reference run from the builder, as the Reference tool does: a session
     /// opened on the edited position, held paused at the run's start, its moments editable.
     Preview,
+    /// In a scenario taken from a replay: has the other sides play the replay from the next
+    /// attempt on (`from_replay`) or hold still, as the Opponent control does.
+    SetOpponent {
+        from_replay: bool,
+    },
+    /// In a scenario taken from a replay: opens it as played by its next player, as the Play as
+    /// control does.
+    SwapSides,
+    /// In a scenario taken from a replay and never saved: saves it as launched, as a scenario of
+    /// its own, as the Save as a scenario control does.
+    SaveLaunched,
     SetVaryLuck {
         on: bool,
     },
@@ -756,6 +767,23 @@ pub struct SandboxSessionNote {
     pub new_best: bool,
     /// The level the reference run reached, once followed to its end.
     pub reference_level: Option<crate::sandbox_scenario::AttemptLevel>,
+    /// What a scenario taken from a replay is switched to, while one is played.
+    pub cut: Option<SandboxCutNote>,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxCutNote {
+    /// The race the person plays.
+    pub you: crate::sandbox_scenario::Race,
+    /// Whether the other sides play the replay's commands, rather than hold still.
+    pub from_replay: bool,
+    /// Whether playing as another side was asked for.
+    pub swapping: bool,
+    /// Whether it was never saved.
+    pub unsaved: bool,
+    /// The name it was saved under in this game, once it has been.
+    pub saved_as: Option<String>,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]

@@ -67,7 +67,7 @@ use crate::bw_scr::BwScr;
 use crate::game_thread;
 use crate::sandbox_levels;
 use crate::sandbox_scenario::{
-    AttemptEvent, AttemptLevel, AttemptOutcome, ControlledBy, LevelTier, MomentResult,
+    AttemptEvent, AttemptLevel, AttemptOutcome, ControlledBy, LevelTier, MomentResult, Race,
     ReplayPlayerState, ReplayUnit, ScenarioAttempt, ScenarioBest, ScenarioCommand, ScenarioLevels,
     ScenarioRun, Vision,
 };
@@ -259,6 +259,24 @@ struct Session {
     /// Whether it is the builder looking over the reference run: watched without stopping at its
     /// moments, which the builder changes meanwhile.
     preview: bool,
+    /// For a scenario taken from a replay and played as it was launched: what it can be switched
+    /// between.
+    cut: Option<Cut>,
+}
+
+/// What a scenario taken from a moment of a replay can be switched between as it is played: who
+/// gives its other sides' units their orders, and which side the person plays.
+#[derive(Clone, Debug)]
+struct Cut {
+    /// The scripts that play the replay's commands for each of the other sides, made as the
+    /// session opened, while every unit of the start stood.
+    replay_scripts: Vec<Arc<Script>>,
+    /// The game player ids and races of the scenario's players, the person's first.
+    players: Vec<(u8, Race)>,
+    /// Whether the other sides play the replay's commands, rather than hold still.
+    from_replay: bool,
+    /// Whether playing as another side was asked for, which the app opens as a game of its own.
+    swapping: bool,
 }
 
 impl Session {
@@ -466,9 +484,7 @@ unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) ->
         };
         let content = authored.content();
         let mut scripts = Vec::new();
-        if !content.replayed.is_empty() {
-            scripts.extend(practise::replay_script(bw, &content.replayed));
-        }
+        scripts.extend(practise::side_scripts(bw, &content.replayed));
         scripts.extend(content.recorded.iter().cloned());
         let rule_sides = authored.rule_sides(bw);
         let Some(start) = state::capture(bw) else {
@@ -530,6 +546,36 @@ unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) ->
             })
         });
         let has_reference = reference.is_some();
+        let cut = match builder {
+            Some(_) => None,
+            None => practise::source().map(|_| {
+                let others: Vec<(u8, playback::Then)> = scenario::slot_players()
+                    .into_iter()
+                    .flatten()
+                    .filter(|&x| x != person)
+                    .map(|player| {
+                        let then = content.replayed.iter().find(|x| x.0 == player);
+                        (player, then.map_or(playback::Then::Hunt, |x| x.1))
+                    })
+                    .collect();
+                Cut {
+                    replay_scripts: practise::side_scripts(bw, &others),
+                    players: scenario::launched_scenario()
+                        .map(|launched| {
+                            let ids = scenario::slot_players();
+                            launched
+                                .players
+                                .iter()
+                                .zip(ids)
+                                .filter_map(|(player, id)| Some((id?, player.race)))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    from_replay: !content.replayed.is_empty(),
+                    swapping: false,
+                }
+            }),
+        };
         // What runs the reference run waits for it to be followed through; the rest is carried
         // out at once.
         let waits = then.filter(|x| has_reference && x.runs_reference());
@@ -578,6 +624,7 @@ unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) ->
                 began: Instant::now(),
             }),
             preview: then == Some(Ask::Preview),
+            cut,
         });
         mode::set(Mode::Opening);
         pace::set_paused(bw, true);
@@ -620,8 +667,12 @@ pub(super) unsafe fn open_if_play(bw: &BwScr) {
     if !is_play() {
         return;
     }
+    // A scenario practised from a moment of a game opens straight in an attempt.
+    let then = game_thread::setup_info()
+        .is_some_and(|x| x.sandbox_options.try_at_once)
+        .then_some(Ask::Try);
     unsafe {
-        if !open(bw, None, None) {
+        if !open(bw, None, then) {
             mode::set(Mode::Opening);
             return;
         }
@@ -704,6 +755,14 @@ pub enum Ask {
     /// holds it at the run's start, to be played, paused and sought without stopping at its
     /// moments.
     Preview,
+    /// In a scenario taken from a replay: have its other sides play the replay's commands
+    /// (`true`), or hold still, from the next attempt on.
+    SetOpponent(bool),
+    /// In a scenario taken from a replay: play it as its next player instead, in a game the app
+    /// opens of it.
+    SwapSides,
+    /// Save a scenario never saved as it was launched, its other sides as they are set to play.
+    SaveLaunched,
 }
 
 impl Ask {
@@ -798,6 +857,22 @@ pub(super) unsafe fn ask(bw: &BwScr, asked: Ask) {
                 camera::set_following(on)
             }
             Ask::Preview if is_from_builder() => preview(bw),
+            Ask::SetOpponent(from_replay) if matches!(current, Mode::Opening | Mode::Review) => {
+                set_opponent(from_replay)
+            }
+            Ask::SwapSides if matches!(current, Mode::Opening | Mode::Review) => swap_sides(),
+            Ask::SaveLaunched => {
+                let from_replay = SESSION
+                    .lock()
+                    .as_ref()
+                    .and_then(|x| x.cut.as_ref())
+                    .map(|x| x.from_replay);
+                if let Some(from_replay) = from_replay
+                    && scenario::is_unsaved()
+                {
+                    scenario::save_launched(from_replay);
+                }
+            }
             Ask::Leave => {
                 if is_from_builder() {
                     leave_to_builder(bw);
@@ -1156,6 +1231,77 @@ unsafe fn start_trying(bw: &BwScr) {
     }
 }
 
+/// Has the other sides of a scenario taken from a replay play the replay's commands from the next
+/// attempt on (`from_replay`), or hold still.
+fn set_opponent(from_replay: bool) {
+    let mut guard = SESSION.lock();
+    let Some(session) = guard.as_mut() else {
+        return;
+    };
+    let Some(cut) = session.cut.as_mut() else {
+        return;
+    };
+    if cut.from_replay == from_replay {
+        return;
+    }
+    cut.from_replay = from_replay;
+    let mut scripts = match from_replay {
+        true => cut.replay_scripts.clone(),
+        false => Vec::new(),
+    };
+    scripts.extend(session.content.recorded.iter().cloned());
+    session.content.replayed = match from_replay {
+        true => cut
+            .replay_scripts
+            .iter()
+            .filter_map(|x| x.side.map(|side| (side.player, side.then)))
+            .collect(),
+        false => Vec::new(),
+    };
+    session.scripts = scripts;
+    info!(
+        "Sandbox session: the other sides {} from the next attempt on",
+        match from_replay {
+            true => "play the replay",
+            false => "hold still",
+        }
+    );
+}
+
+/// Asks the app to open the scenario taken from a replay as played by its next player, the
+/// person's side played by the replay as the other sides are now. It opens as a scenario of its
+/// own, never saved, even where this one was: the attempts kept of a saved scenario are all
+/// played as its own player.
+fn swap_sides() {
+    let Some(launched) = scenario::launched_scenario() else {
+        return;
+    };
+    let mut guard = SESSION.lock();
+    let Some(cut) = guard.as_mut().and_then(|x| x.cut.as_mut()) else {
+        return;
+    };
+    if cut.swapping {
+        return;
+    }
+    let opponent = match cut.from_replay {
+        true => ControlledBy::Replay,
+        false => ControlledBy::HoldStill,
+    };
+    let Some(mut swapped) = practise::swapped(launched, 1, opponent) else {
+        warn!("Sandbox session: the scenario can't be played as another side");
+        return;
+    };
+    // The app gives it an id of its own as it opens it.
+    swapped.id = String::new();
+    cut.swapping = true;
+    info!("Sandbox session: playing the scenario as its next player asked for");
+    game_thread::send_game_msg_to_async(game_thread::GameThreadMessage::SandboxPractise(Box::new(
+        crate::app_messages::SandboxPractise {
+            scenario: Box::new(swapped),
+        },
+    )));
+}
+
 /// Puts the attempt being tried back to its last keyframe at least [`REWIND_FRAMES`] before the
 /// frame it is on, dropping the commands given since, and tries on from there.
 unsafe fn rewind(bw: &BwScr) {
@@ -1467,8 +1613,12 @@ unsafe fn end_attempt(bw: &BwScr, outcome: AttemptOutcome, frame: u32) {
         super::debug::note_run(RunKind::Attempt, "end", frame, &state, None);
         #[cfg(debug_assertions)]
         super::debug::note_attempt(&attempt);
-        // An attempt at a position edited in the builder isn't one of the saved scenario's.
-        if !builder && let Some(scenario) = scenario::launched_scenario() {
+        // An attempt at a position edited in the builder isn't one of the saved scenario's, and one
+        // never saved keeps none.
+        if !builder
+            && !scenario::launched_unsaved()
+            && let Some(scenario) = scenario::launched_scenario()
+        {
             game_thread::send_game_msg_to_async(game_thread::GameThreadMessage::SandboxAttempt(
                 Box::new(crate::app_messages::SandboxAttemptRecord {
                     scenario_id: scenario.id.clone(),
@@ -2606,6 +2756,27 @@ pub struct SessionPanel {
     pub following: Option<FollowingPanel>,
     /// The scenario's levels, if it has them.
     pub levels: Option<LevelsPanel>,
+    /// For a scenario taken from a replay: what it can be switched between.
+    pub cut: Option<CutPanel>,
+}
+
+/// What a scenario taken from a replay can be switched between as it is played.
+#[derive(Clone, Debug)]
+pub struct CutPanel {
+    /// The race the person plays.
+    pub you: Race,
+    /// The race of the side swapping sides plays, where there is one to swap to.
+    pub next: Option<Race>,
+    /// Whether the other sides play the replay's commands, rather than hold still.
+    pub from_replay: bool,
+    /// Whether playing as another side was asked for.
+    pub swapping: bool,
+    /// Whether it was never saved, and can be.
+    pub unsaved: bool,
+    /// Whether a save is waiting on the app.
+    pub saving: bool,
+    /// The name it was saved under in this game, once it has been.
+    pub saved_as: Option<String>,
 }
 
 /// How far the reference run has been followed through.
@@ -2790,6 +2961,15 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<SessionPanel> {
                 waiting: x.then.is_some(),
             }),
             levels,
+            cut: session.cut.as_ref().map(|cut| CutPanel {
+                you: cut.players.first().map_or(Race::Zerg, |x| x.1),
+                next: cut.players.get(1).map(|x| x.1),
+                from_replay: cut.from_replay,
+                swapping: cut.swapping,
+                unsaved: scenario::is_unsaved(),
+                saving: scenario::is_saving(),
+                saved_as: scenario::saved_name(),
+            }),
         })
     }
 }

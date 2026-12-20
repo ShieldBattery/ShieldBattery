@@ -98,6 +98,10 @@ export type SandboxSetup = SandboxConditions &
         scenario: SandboxScenario
         /** Whether the scenario is played rather than edited. */
         play?: boolean
+        /** Whether a played scenario opens straight in an attempt, paused at its start. */
+        tryAtOnce?: boolean
+        /** Whether the scenario was never saved, so attempts at it aren't kept. */
+        unsaved?: boolean
       }
   )
 
@@ -274,6 +278,12 @@ function sandboxOptionsFor(sandbox: SandboxSetup): SandboxOptions {
     options.scenario = sandbox.scenario
     if (sandbox.play) {
       options.play = true
+    }
+    if (sandbox.play && sandbox.tryAtOnce) {
+      options.tryAtOnce = true
+    }
+    if (sandbox.unsaved) {
+      options.unsaved = true
     }
     const computersWithoutAi = sandbox.scenario.players.flatMap((player, i) =>
       player.kind === 'computer' ? [i] : [],

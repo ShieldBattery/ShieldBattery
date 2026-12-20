@@ -2229,6 +2229,21 @@ mod tests {
         );
         assert_eq!(options.resources, None);
         assert_eq!(options.cheats, ["invincible"]);
+        assert!(!options.try_at_once && !options.unsaved);
+    }
+
+    #[test]
+    fn a_practise_launch_opens_in_try_unsaved() {
+        let mut json = v2_setup_info_json();
+        json["isSandbox"] = serde_json::json!(true);
+        json["sandboxOptions"] = serde_json::json!({
+            "play": true,
+            "tryAtOnce": true,
+            "unsaved": true,
+        });
+        let info: GameSetupInfo = serde_json::from_value(json).expect("valid GameSetupInfo");
+        let options = &info.sandbox_options;
+        assert!(options.play && options.try_at_once && options.unsaved);
     }
 
     #[test]

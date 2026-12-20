@@ -664,6 +664,7 @@ unsafe fn capture_as(bw: &BwScr, players: Vec<GamePlayer>, map: ScenarioMap) -> 
                 controlled_by: (!player.local).then_some(ControlledBy::HoldStill),
                 recording: None,
                 rules: None,
+                replay_end: None,
                 explored: Vec::new(),
                 team: player.team,
                 minerals: game.minerals(player.id),

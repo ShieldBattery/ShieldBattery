@@ -34,7 +34,13 @@ import {
 } from '../../common/games/game-status'
 import { NetcodeV2ServerSetup, NetcodeV2Setup } from '../../common/games/netcode-v2'
 import { GameClientPlayerResult } from '../../common/games/results'
-import { GameBlockRequestFailure, InGameReportRequest, InGameReportResult } from '../../common/ipc'
+import {
+  GameBlockRequestFailure,
+  InGameReportRequest,
+  InGameReportResult,
+  SandboxPractiseFailure,
+  SandboxPractiseRequest,
+} from '../../common/ipc'
 import { readSandboxScenario } from '../../common/sandbox/scenario'
 import { DEFAULT_LOCAL_SETTINGS } from '../../common/settings/default-settings'
 import { keepsReplaysAlongsideGames, LocalSettings } from '../../common/settings/local-settings'
@@ -256,6 +262,7 @@ export type ActiveGameManagerEvents = {
   replayDiagnosticsRequested: [request: ReplayDiagnosticsRequest]
   setUserBlocked: [gameId: string, userId: SbUserId, blocked: boolean]
   reportPlayer: [gameId: string, request: InGameReportRequest]
+  sandboxPractise: [request: SandboxPractiseRequest]
 }
 
 @singleton()
@@ -1360,6 +1367,33 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     }
 
     this.emit('gameCommand', gameId, 'reportResult', result)
+  }
+
+  /**
+   * Passes on a game's ask to practise from a moment: a scenario taken from the replay it plays, or
+   * the scenario of the sandbox game it is with its sides swapped. The renderer launches the sandbox
+   * game, which is where the scenario is checked.
+   */
+  handleSandboxPractise(gameId: string, scenario: object) {
+    const game = this.gameFor(gameId)
+    const map = game?.config?.setup.map
+    if (!map) {
+      return
+    }
+    log.info(`Game ${gameId} asked to practise from a moment`)
+    this.emit(
+      'sandboxPractise',
+      isReplayMapInfo(map) ? { gameId, scenario, replayPath: map.path } : { gameId, scenario, map },
+    )
+  }
+
+  /** Tells the game `gameId` that the sandbox game it asked to practise in couldn't be launched. */
+  sandboxPractiseFailed(gameId: string, reason: SandboxPractiseFailure) {
+    if (!this.gameFor(gameId)) {
+      return
+    }
+
+    this.emit('gameCommand', gameId, 'sandboxPractiseFailed', { reason })
   }
 
   blockRequestFailed(gameId: string, failure: GameBlockRequestFailure) {

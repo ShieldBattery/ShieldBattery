@@ -115,6 +115,16 @@ export interface SandboxOptions {
    */
   attempts?: ScenarioAttempt[]
   /**
+   * Whether a played scenario opens straight in an attempt, paused at its start, rather than on
+   * its opening card. Only read with a `scenario` that is played.
+   */
+  tryAtOnce?: boolean
+  /**
+   * Whether the scenario was never saved: attempts at it aren't kept, and saving it saves it as
+   * launched under its own id. Only read with a `scenario`.
+   */
+  unsaved?: boolean
+  /**
    * The best level reached at the scenario, for a scenario played with levels. Only read with a
    * `scenario` that is played.
    */

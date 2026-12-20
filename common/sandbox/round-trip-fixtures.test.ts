@@ -39,7 +39,7 @@ const SAMPLES = { sample, muta, replaySample, recorded, rules }
 // hold none of it, and the replay sample holds it for the checks below.
 const REPLAY_ONLY = {
   scenario: ['fromReplay'],
-  player: ['explored'],
+  player: ['explored', 'replayEnd'],
   controllers: ['replay'],
 }
 
@@ -143,6 +143,7 @@ const PLAYER_FIELDS: Fields<ScenarioPlayer> = {
   explored: true,
   recording: true,
   rules: true,
+  replayEnd: true,
 }
 
 const RECORDING_FIELDS: Fields<ScenarioRecording> = {

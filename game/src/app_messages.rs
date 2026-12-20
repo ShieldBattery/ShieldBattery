@@ -490,15 +490,14 @@ pub struct SandboxAttemptRecord {
     pub attempt: crate::sandbox_scenario::ScenarioAttempt,
 }
 
-/// Asks the app to open a sandbox game of `scenario`, played straight in Try: a scenario cut from
-/// the replay being watched, or the scenario being played with its sides swapped.
+/// Asks the app to open a sandbox game of `scenario`, played straight in Try and never saved
+/// unless the person saves it: a scenario cut from the replay being watched, or the scenario
+/// being played with its sides swapped. Its id and name are left for the app to give it when they
+/// are empty.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SandboxPractise {
     pub scenario: Box<crate::sandbox_scenario::Scenario>,
-    /// Whether the scenario has no file of its own yet: one cut from a replay and not saved since.
-    /// Its id and name are left for the app to give it when they are empty.
-    pub unsaved: bool,
 }
 
 /// Sent by the app when it couldn't open the sandbox game a [`SandboxPractise`] asked for.
@@ -658,6 +657,14 @@ pub struct SandboxOptions {
     /// The best level reached at the scenario, for one played with levels.
     #[serde(default)]
     pub best: Option<crate::sandbox_scenario::ScenarioBest>,
+    /// Whether a played scenario opens straight in an attempt, paused at its start, rather than on
+    /// its opening card.
+    #[serde(default)]
+    pub try_at_once: bool,
+    /// Whether the scenario was never saved: attempts at it aren't kept, and saving it saves it as
+    /// launched under its own id.
+    #[serde(default)]
+    pub unsaved: bool,
 }
 
 /// The start location picked for one player of a sandbox game.

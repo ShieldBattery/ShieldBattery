@@ -8,19 +8,28 @@
 //! the command ran: its owner, type and place. All of it is the scenario's [`ReplaySource`], which
 //! goes to the app to open a sandbox game of, straight in Try.
 //!
-//! In the game rebuilt from the position, the replay's commands are played back as a script of
-//! their own (see [`super::playback`]), each tag a command names swapped for the unit standing in
-//! for it there: the unit rebuilt from the one there was at the moment, or the nearest one of the
-//! same owner and type to where the replay's was.
+//! In the game rebuilt from the position, each side the replay plays has the replay's commands
+//! played back as a script of its own (see [`super::playback`]), each tag a command names swapped
+//! for the unit standing in for it there: the unit rebuilt from the one there was at the moment,
+//! or the nearest one of the same owner and type to where the replay's was. Its units are sent on
+//! where an order no longer makes sense, as a recorded side's are, and once the replay's commands
+//! run out, or the game has drifted from the replay's, the side does what its end says: hunt,
+//! unless the scenario says otherwise. Watching the scenario shows the replay's own run, every
+//! player's commands played back as they are.
+//!
+//! The person can play the moment as another of its players instead (see [`swapped`]), which
+//! the app opens as a game of its own.
 
 use std::sync::Arc;
 
 use base64::prelude::{BASE64_STANDARD, Engine as _};
 
-use super::playback::{Script, ScriptCommand};
+use super::playback::{Script, ScriptCommand, SideRules, Then};
 use super::scenario::{self, UnitTag};
 use crate::bw_scr::BwScr;
-use crate::sandbox_scenario::{ReplaySource, ReplayUnit};
+use crate::sandbox_scenario::{
+    ControlledBy, PlayerKind, Point, ReplaySource, ReplayUnit, Scenario,
+};
 
 pub(super) use super::playback::NO_OWNER;
 
@@ -57,10 +66,32 @@ pub(super) fn replay_frames() -> Option<u32> {
     source().map(|x| x.frames)
 }
 
+/// The replay's commands of each of the sides `sides` from the moment the launched scenario was
+/// taken at, to be played back in a run from its start, if it was taken from a replay: a script
+/// for each side, with the side's units sent on as a recorded side's are, and handed over to what
+/// its `Then` says once the replay's commands run out or the run drifts from the replay's.
+pub(super) unsafe fn side_scripts(bw: &BwScr, sides: &[(u8, Then)]) -> Vec<Arc<Script>> {
+    let frames = replay_frames().unwrap_or(0);
+    sides
+        .iter()
+        .filter_map(|&(player, then)| {
+            let script = unsafe { replay_script(bw, &[player])? };
+            Some(Arc::new(Script {
+                side: Some(SideRules {
+                    player,
+                    frames,
+                    then,
+                    hands_over: true,
+                }),
+                ..Arc::unwrap_or_clone(script)
+            }))
+        })
+        .collect()
+}
+
 /// The replay's commands of the game players `players` from the moment the launched scenario was
-/// taken at, to be played back in a run from its start, if it was taken from a replay.
-// TODO(practise-from-here): a replay's commands are played back as they are, with no handover
-// once the game has drifted from the replay's.
+/// taken at, played back as they are, to be played back in a run from its start, if it was taken
+/// from a replay.
 pub(super) unsafe fn replay_script(bw: &BwScr, players: &[u8]) -> Option<Arc<Script>> {
     let source = source()?;
     let slot_players = scenario::slot_players();
@@ -113,4 +144,187 @@ pub(super) unsafe fn replay_script(bw: &BwScr, players: &[u8]) -> Option<Arc<Scr
         commands,
         side: None,
     }))
+}
+
+/// `scenario` played as its player `other` rather than as its local player, for a scenario taken
+/// from a replay: the two change places in its players, and everything naming either by its index
+/// names the other. The local player's side is the one the replay plays then, controlled as
+/// `opponent` says, and the view starts on the new local player's units. `None` for a scenario
+/// with goals, coaching or a reference run of its own, which are all of the local player's, or one
+/// with no player `other`.
+pub(super) fn swapped(
+    scenario: &Scenario,
+    other: usize,
+    opponent: ControlledBy,
+) -> Option<Scenario> {
+    if other == 0
+        || other >= scenario.players.len()
+        || !scenario.goals.is_empty()
+        || scenario.levels.is_some()
+        || scenario.reference.is_some()
+        || !scenario.moments.is_empty()
+    {
+        return None;
+    }
+    let swap = |index: u8| match usize::from(index) {
+        0 => other as u8,
+        x if x == other => 0,
+        _ => index,
+    };
+    let mut scenario = scenario.clone();
+    scenario.players.swap(0, other);
+    let you = &mut scenario.players[0];
+    you.kind = PlayerKind::You;
+    you.ai_off = false;
+    you.controlled_by = None;
+    you.recording = None;
+    you.rules = None;
+    you.replay_end = None;
+    let them = &mut scenario.players[other];
+    them.kind = PlayerKind::Computer;
+    them.ai_off = true;
+    them.controlled_by = Some(match scenario.from_replay.is_some() {
+        true => opponent,
+        false => ControlledBy::HoldStill,
+    });
+    them.recording = None;
+    them.rules = None;
+    them.replay_end = None;
+    for unit in &mut scenario.units {
+        unit.owner = swap(unit.owner);
+        for player in unit
+            .state
+            .parasited_by
+            .iter_mut()
+            .chain(unit.state.blinded_by.iter_mut())
+        {
+            *player = swap(*player);
+        }
+    }
+    if let Some(source) = scenario.from_replay.as_mut() {
+        if other < source.players.len() {
+            source.players.swap(0, other);
+        }
+        for command in &mut source.commands {
+            command.player = swap(command.player);
+            for unit in &mut command.units {
+                if unit.1 != NO_OWNER {
+                    unit.1 = swap(unit.1);
+                }
+            }
+        }
+    }
+    if let Some(camera) = view_over(&scenario, 0) {
+        scenario.camera = camera;
+    }
+    Some(scenario)
+}
+
+/// The size of the view a scenario's camera is placed for, in map pixels: the game's at 640x480.
+const VIEW: (i32, i32) = (640, 400);
+
+/// Where the view starts over the units of the scenario's player `player`: centred on the middle of
+/// them, kept on the map. `None` where they have none.
+fn view_over(scenario: &Scenario, player: u8) -> Option<Point> {
+    let units: Vec<_> = scenario
+        .units
+        .iter()
+        .filter(|x| x.owner == player)
+        .collect();
+    if units.is_empty() {
+        return None;
+    }
+    let count = units.len() as i64;
+    let x = units.iter().map(|x| i64::from(x.x)).sum::<i64>() / count;
+    let y = units.iter().map(|x| i64::from(x.y)).sum::<i64>() / count;
+    let width = i32::from(scenario.map.width) * 32;
+    let height = i32::from(scenario.map.height) * 32;
+    Some(Point {
+        x: (x as i32 - VIEW.0 / 2).clamp(0, (width - VIEW.0).max(0)),
+        y: (y as i32 - VIEW.1 / 2).clamp(0, (height - VIEW.1).max(0)),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sandbox_scenario::ScenarioGoals;
+
+    const REPLAY_SAMPLE: &str =
+        include_str!("../../../../common/sandbox/scenario-replay-sample.json");
+
+    /// The replay sample as a scenario practised from the moment: no goals, coaching or run of
+    /// its own.
+    fn cut() -> Scenario {
+        let mut scenario: Scenario = serde_json::from_str(REPLAY_SAMPLE).expect("The sample reads");
+        scenario.goals = ScenarioGoals::default();
+        scenario.levels = None;
+        scenario.reference = None;
+        scenario.moments.clear();
+        scenario
+    }
+
+    #[test]
+    fn swapping_sides_plays_the_other_player_and_the_replay_plays_the_local_one() {
+        let scenario = cut();
+        let swapped = swapped(&scenario, 1, ControlledBy::Replay).expect("swapped");
+        assert_eq!(swapped.players[0].race, scenario.players[1].race);
+        assert_eq!(swapped.players[0].kind, PlayerKind::You);
+        assert_eq!(swapped.players[0].controlled_by, None);
+        assert_eq!(swapped.players[1].race, scenario.players[0].race);
+        assert_eq!(swapped.players[1].kind, PlayerKind::Computer);
+        assert_eq!(swapped.players[1].controlled_by, Some(ControlledBy::Replay));
+        assert_eq!(swapped.players[0].team, scenario.players[1].team);
+        for (before, after) in scenario.units.iter().zip(&swapped.units) {
+            let owner = match before.owner {
+                0 => 1,
+                1 => 0,
+                other => other,
+            };
+            assert_eq!(after.owner, owner);
+            assert_eq!(
+                (after.x, after.y, after.unit_type),
+                (before.x, before.y, before.unit_type)
+            );
+        }
+        let source = scenario.from_replay.as_ref().unwrap();
+        let after = swapped.from_replay.as_ref().unwrap();
+        assert_eq!(after.players[0], source.players[1]);
+        for (before, after) in source.commands.iter().zip(&after.commands) {
+            assert_eq!(after.player, 1 - before.player);
+            assert_eq!(after.bytes, before.bytes);
+        }
+        // Swapped back, it is the scenario it was, but for where the view starts and what the
+        // replay's side was set to do once its commands run out.
+        let mut back = super::swapped(&swapped, 1, ControlledBy::Replay).expect("swapped back");
+        back.camera = scenario.camera;
+        back.players[1].replay_end = scenario.players[1].replay_end;
+        back.players[1].ai_off = scenario.players[1].ai_off;
+        assert_eq!(back, scenario);
+    }
+
+    #[test]
+    fn swapping_sides_can_have_the_other_side_hold_still_and_puts_the_view_on_your_units() {
+        let swapped = swapped(&cut(), 1, ControlledBy::HoldStill).expect("swapped");
+        assert_eq!(
+            swapped.players[1].controlled_by,
+            Some(ControlledBy::HoldStill)
+        );
+        let camera = view_over(&swapped, 0).expect("units");
+        assert_eq!((swapped.camera.x, swapped.camera.y), (camera.x, camera.y));
+        let units: Vec<_> = swapped.units.iter().filter(|x| x.owner == 0).collect();
+        let x = units.iter().map(|x| x.x).sum::<i32>() / units.len() as i32;
+        assert!(camera.x <= x && x <= camera.x + VIEW.0);
+    }
+
+    #[test]
+    fn a_scenario_with_goals_or_no_other_player_isnt_swapped() {
+        let mut with_goals = cut();
+        with_goals.goals = serde_json::from_str::<Scenario>(REPLAY_SAMPLE)
+            .unwrap()
+            .goals;
+        assert!(swapped(&with_goals, 1, ControlledBy::Replay).is_none());
+        assert!(swapped(&cut(), 0, ControlledBy::Replay).is_none());
+        assert!(swapped(&cut(), 5, ControlledBy::Replay).is_none());
+    }
 }

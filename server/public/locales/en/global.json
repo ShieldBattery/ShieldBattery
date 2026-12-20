@@ -3473,6 +3473,11 @@
       "title": "Sandbox",
       "tryAgain": "Try again"
     },
+    "practise": {
+      "name": "{{map}} · {{time}} from {{replay}}",
+      "nameNoReplay": "{{map}} · {{time}}",
+      "notOpened": "The sandbox game couldn't be opened."
+    },
     "scenario": {
       "deleteBody": "Delete \"{{name}}\"? This can't be undone.",
       "deleteError": "Couldn't delete the scenario: {{errorMessage}}",

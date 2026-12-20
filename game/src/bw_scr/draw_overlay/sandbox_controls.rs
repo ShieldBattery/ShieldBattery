@@ -553,6 +553,29 @@ fn session_view(bw: &BwVars, session: &sandbox::SessionPanel, screen: Rect) -> S
             waiting: x.waiting,
         }),
         levels: session.levels.as_ref().map(levels_view),
+        cut: session
+            .cut
+            .as_ref()
+            .map(|cut| overlay_ui::sandbox::CutView {
+                you: race_view(cut.you),
+                next: cut.next.map(race_view),
+                from_replay: cut.from_replay,
+                swapping: cut.swapping,
+                unsaved: cut.unsaved,
+                saving: cut.saving,
+                saved_as: cut.saved_as.clone(),
+            }),
+    }
+}
+
+/// How the overlay shows a scenario player's race.
+fn race_view(race: crate::sandbox_scenario::Race) -> overlay_ui::observer::RaceView {
+    use crate::sandbox_scenario::Race;
+    use overlay_ui::observer::RaceView;
+    match race {
+        Race::Zerg => RaceView::Zerg,
+        Race::Terran => RaceView::Terran,
+        Race::Protoss => RaceView::Protoss,
     }
 }
 
@@ -881,6 +904,9 @@ fn session_ask(command: SessionCommand) -> SessionAsk {
         SessionCommand::Follow(on) => SessionAsk::Follow(on),
         SessionCommand::Leave => SessionAsk::Leave,
         SessionCommand::Preview => SessionAsk::Preview,
+        SessionCommand::SetOpponent(from_replay) => SessionAsk::SetOpponent(from_replay),
+        SessionCommand::SwapSides => SessionAsk::SwapSides,
+        SessionCommand::Save => SessionAsk::SaveLaunched,
     }
 }
 

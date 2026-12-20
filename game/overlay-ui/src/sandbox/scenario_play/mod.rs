@@ -13,6 +13,7 @@
 
 mod cards;
 mod coaching;
+mod cut;
 mod goals;
 mod timeline;
 

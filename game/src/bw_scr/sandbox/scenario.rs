@@ -431,6 +431,84 @@ fn current_identity() -> Option<Identity> {
     })
 }
 
+/// Whether the game is of a scenario the person never saved, and hasn't saved since it started:
+/// one practised from a moment of a game, which only Save keeps.
+pub(super) fn is_unsaved() -> bool {
+    launched_unsaved() && SAVED_AS.lock().is_none()
+}
+
+/// Whether the game was launched from a scenario the person never saved. Its attempts are kept
+/// by none, even once it is saved in the game: they were made at a version of it never written.
+pub(super) fn launched_unsaved() -> bool {
+    game_thread::setup_info().is_some_and(|x| x.sandbox_options.unsaved)
+        && launched_scenario().is_some()
+}
+
+/// Whether a save the person asked for is waiting on the app.
+pub(super) fn is_saving() -> bool {
+    SAVES.lock().in_flight.is_some()
+}
+
+/// The name the scenario was saved under in this game, once it has been.
+pub(super) fn saved_name() -> Option<String> {
+    SAVED_AS.lock().as_ref().map(|x| x.name.clone())
+}
+
+/// Sends the scenario the game was launched from to the app to save as it was launched, under its
+/// own id and name, its computer players' units given their orders by the replay it was taken
+/// from where `from_replay`, holding still otherwise: for a scenario never saved, which the
+/// position played changes nothing of.
+pub(super) fn save_launched(from_replay: bool) {
+    let Some(launched) = launched_scenario() else {
+        return;
+    };
+    let mut saves = SAVES.lock();
+    if saves.in_flight.is_some() {
+        debug!("Sandbox scenario: not saved: a save is already in flight");
+        return;
+    }
+    let mut scenario = launched.clone();
+    scenario.updated_at = now_iso();
+    let controlled_by = match from_replay && scenario.from_replay.is_some() {
+        true => ControlledBy::Replay,
+        false => ControlledBy::HoldStill,
+    };
+    for player in &mut scenario.players {
+        if player.kind == PlayerKind::Computer {
+            player.controlled_by = Some(controlled_by);
+            if controlled_by != ControlledBy::Replay {
+                player.replay_end = None;
+            }
+        }
+    }
+    let identity = Identity {
+        id: scenario.id.clone(),
+        name: scenario.name.clone(),
+        description: scenario.description.clone(),
+        created_at: scenario.created_at.clone(),
+    };
+    let request_id = saves.next_request;
+    saves.next_request += 1;
+    info!(
+        "Sandbox scenario: saving {} \"{}\" as launched (request {request_id}), its opponents \
+         {controlled_by:?}",
+        scenario.id, scenario.name,
+    );
+    saves.in_flight = Some(InFlight {
+        request_id,
+        since: Instant::now(),
+        simplified: Vec::new(),
+        identity,
+    });
+    game_thread::send_game_msg_to_async(GameThreadMessage::SandboxScenarioSave(Box::new(
+        SandboxScenarioSave {
+            request_id,
+            overwrite: false,
+            scenario: Box::new(scenario),
+        },
+    )));
+}
+
 /// Captures the game as a scenario and sends it to the app to save, writing over the current one
 /// unless `as_new` is set or there is none. Must run between logic steps.
 pub(super) unsafe fn save(bw: &BwScr, as_new: bool) {
@@ -559,6 +637,7 @@ unsafe fn capture_scenario(
             controlled_by,
             recording,
             mut rules,
+            replay_end,
         } in super::authoring::sides_for_save(player_index, unit_index, counts, rebuilt)
         {
             // A unit given to another player since it was grouped is no longer the side's.
@@ -584,6 +663,7 @@ unsafe fn capture_scenario(
                 });
                 player.recording = recording;
                 player.rules = rules;
+                player.replay_end = replay_end.filter(|_| scenario.from_replay.is_some());
             }
         }
     }
