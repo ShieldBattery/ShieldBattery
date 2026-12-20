@@ -968,6 +968,33 @@ mod test {
         assert_eq!(zerg_commands, recorded);
     }
 
+    const RULES_SAMPLE: &str = include_str!("../../common/sandbox/scenario-rules-sample.json");
+
+    #[test]
+    fn the_rules_sample_reads_back_exactly_as_it_is_written() {
+        let scenario: Scenario = serde_json::from_str(RULES_SAMPLE).expect("The sample reads");
+        let written = serde_json::to_value(&scenario).expect("The sample writes");
+        let sample: serde_json::Value = serde_json::from_str(RULES_SAMPLE).unwrap();
+        assert_eq!(numbers_as_floats(written), numbers_as_floats(sample));
+        let zerg = &scenario.players[1];
+        assert_eq!(zerg.controlled_by, Some(ControlledBy::Rules));
+        assert!(zerg.recording.is_none());
+        let rules = zerg.rules.as_ref().expect("The Zerg side's rules");
+        let raiders = &rules.groups[0];
+        assert_eq!(raiders.retreat.as_ref().map(|x| x.below), Some(40));
+        assert!(raiders.repeat_every.is_some());
+        let hydras = &rules.groups[1];
+        assert_eq!(hydras.chase.as_ref().map(|x| x.range), Some(6));
+        for group in &rules.groups {
+            for &unit in &group.units {
+                assert_eq!(scenario.units[unit as usize].owner, 1);
+            }
+        }
+        let reference = scenario.reference.as_ref().expect("The reference run");
+        assert!(reference.opponents_hash.is_some());
+        assert!(reference.commands.iter().any(|x| x.player == 1));
+    }
+
     #[test]
     fn the_shared_sample_holds_every_kind_of_goal_and_mark() {
         let scenario: Scenario = serde_json::from_str(SAMPLE).unwrap();

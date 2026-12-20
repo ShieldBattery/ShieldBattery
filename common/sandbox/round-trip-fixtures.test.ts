@@ -20,6 +20,7 @@ import {
 import muta from './scenario-muta-sample.json'
 import recorded from './scenario-recorded-sample.json'
 import replaySample from './scenario-replay-sample.json'
+import rules from './scenario-rules-sample.json'
 import sample from './scenario-sample.json'
 
 // The scenarios the sandbox round-trip check (`.claude/skills/sandbox-roundtrip`) opens, saves and
@@ -28,8 +29,9 @@ import sample from './scenario-sample.json'
 const FIXTURES = { terran, zerg, protoss }
 
 // The samples the game's tests read as well: one that holds every field and kind of the format,
-// one of a position as it is played, and one of a position taken from a replay.
-const SAMPLES = { sample, muta, replaySample, recorded }
+// one of a position as it is played, one of a position taken from a replay, one with a side the
+// author recorded and one with a side played by simple rules.
+const SAMPLES = { sample, muta, replaySample, recorded, rules }
 
 // What only a scenario taken from a replay holds. The fixtures are made in the sandbox, so they
 // hold none of it, and the replay sample holds it for the checks below.
