@@ -17,7 +17,9 @@
 //!
 //! - Nothing selected is nothing drawn. A box that only says it is empty is a box in the way.
 //! - Several units are the console's grid: two rows of six, in the game's order, with a bar under
-//!   each for every pool it has.
+//!   each for every pool it has. A unit that is morphing is drawn as what it is turning into, with
+//!   the egg or cocoon it is for now in its tile's corner: a group of eggs is selected to see what
+//!   they will hatch into, which the eggs themselves do not say.
 //! - One unit is drawn large beside its name and kills, owner, a bar per pool, the upgrades it
 //!   fights with, and what its owner has researched for it.
 //! - One building is drawn smaller with its readouts under it, and its upgrades where it has any.
@@ -364,6 +366,23 @@ const SPELL_MARK_GAP: f32 = 2.0;
 const SPELL_GLYPH_SHARE: f32 = 0.68;
 /// The color a spell's mark is drawn in: the green the console names a parasite or blindness in.
 const SPELL_MARK_COLOR: Color32 = theme::TEXT_POSITIVE;
+
+/// The badge a morphing unit's small tile carries in its bottom right corner, showing the egg or
+/// cocoon it is for now: a square under half the tile across, kept between a size the icon can
+/// still be made out at and one that would hide what the tile shows the unit turning into, set in
+/// from the corner far enough to keep clear of the tile's edge, with the icon fitted into it with a
+/// little padding all round.
+const MORPH_BADGE_SHARE: f32 = 0.42;
+const MORPH_BADGE_MIN: f32 = 16.0;
+const MORPH_BADGE_MAX: f32 = 28.0;
+const MORPH_BADGE_INSET: f32 = 2.0;
+const MORPH_BADGE_PADDING: f32 = 2.0;
+/// How opaque the badge's dark ground is, and how strongly its edge is drawn: enough to part the
+/// badge from the icon under it.
+const MORPH_BADGE_GROUND_ALPHA: f32 = 0.94;
+const MORPH_BADGE_EDGE_ALPHA: f32 = 0.55;
+/// Text size of the code written in the badge where the host has no icon to draw.
+const MORPH_BADGE_CODE_SIZE: f32 = 9.0;
 
 /// The most of the owner's line the subject's status may take. The game's own lines fit in it, so a
 /// long owner's name gives way to one of those, and a longer status is cut short here instead.
@@ -1627,9 +1646,16 @@ fn tile_bars(unit: &SelectedUnitView, bars: TileBars) -> Vec<(f32, Color32)> {
 }
 
 /// Paints one unit as a small tile with bars of what it has left under it, which is how the console
-/// draws every unit that is one of several.
+/// draws every unit that is one of several. A unit that is morphing is drawn as what it is turning
+/// into, with a badge of what it is for now (see [`paint_morph_badge`]).
 fn paint_small_tile(ui: &Ui, tile: Rect, unit: &SelectedUnitView, code_size: f32, bars: TileBars) {
-    paint_unit_tile(ui, tile, unit, None, code_size);
+    match morph_target(unit) {
+        Some(target) => {
+            paint_unit_tile_as(ui, tile, unit, target, None, code_size);
+            paint_morph_badge(ui, tile, unit.icon);
+        }
+        None => paint_unit_tile(ui, tile, unit, None, code_size),
+    }
     let mut top = tile.bottom();
     for (fill, color) in tile_bars(unit, bars) {
         let bar = Rect::from_min_size(
@@ -1674,14 +1700,26 @@ fn paint_unit_tile(
     edge: Option<Color32>,
     code_size: f32,
 ) {
+    paint_unit_tile_as(ui, tile, unit, unit.icon, edge, code_size);
+}
+
+/// Paints a unit's tile as [`paint_unit_tile`] does, with `icon` in place of the unit's own.
+fn paint_unit_tile_as(
+    ui: &Ui,
+    tile: Rect,
+    unit: &SelectedUnitView,
+    icon: ProductionIcon,
+    edge: Option<Color32>,
+    code_size: f32,
+) {
     if unit.hallucination {
         // The dashes stand in for the edge, which would otherwise join them up.
         paint_tile(ui, tile, Some(Color32::TRANSPARENT), 1.0);
         paint_dashed_edge(ui, tile);
-        paint_icon(ui, tile, unit.icon, code_size, HALLUCINATION_ALPHA);
+        paint_icon(ui, tile, icon, code_size, HALLUCINATION_ALPHA);
     } else {
         paint_tile(ui, tile, edge, 1.0);
-        paint_icon(ui, tile, unit.icon, code_size, 1.0);
+        paint_icon(ui, tile, icon, code_size, 1.0);
     }
     paint_spell_marks(ui, tile, unit);
 }
@@ -1752,6 +1790,57 @@ fn paint_spell_marks(ui: &Ui, tile: Rect, unit: &SelectedUnitView) {
             true,
         );
     }
+}
+
+/// What `unit` is turning into, as the icon of it, or `None` for a unit that is not morphing.
+///
+/// A morph is the one kind of production with no queue and a subject of its own to turn into: a
+/// carrier or a reaver building fighters has a queue, and a building going up or an archon forming
+/// is making itself rather than something else.
+fn morph_target(unit: &SelectedUnitView) -> Option<ProductionIcon> {
+    unit.production
+        .as_ref()
+        .filter(|production| production.queue.is_none() && production.subject.is_none())
+        .map(|production| production.icon)
+}
+
+/// Paints `icon`, the egg or cocoon a morphing unit is for now, as a badge in the bottom right
+/// corner of its `tile`: on a dark ground with a hairline edge, which parts it from the icon of
+/// what the unit is turning into under it. The badge is what tells such a tile from one of a unit
+/// that has already hatched.
+fn paint_morph_badge(ui: &Ui, tile: Rect, icon: ProductionIcon) {
+    let size = (tile.width() * MORPH_BADGE_SHARE).clamp(MORPH_BADGE_MIN, MORPH_BADGE_MAX);
+    let badge = Rect::from_min_size(
+        pos2(
+            tile.right() - MORPH_BADGE_INSET - size,
+            tile.bottom() - MORPH_BADGE_INSET - size,
+        ),
+        vec2(size, size),
+    );
+    let corner_radius = theme::radius(theme::RADIUS_TIGHT);
+    ui.painter().rect_filled(
+        badge,
+        corner_radius,
+        theme::alpha(GREY_BLUE10, MORPH_BADGE_GROUND_ALPHA),
+    );
+    ui.painter().add(Shape::rect_stroke(
+        badge,
+        corner_radius,
+        Stroke::new(
+            theme::HAIRLINE,
+            theme::alpha(BLUE80, MORPH_BADGE_EDGE_ALPHA),
+        ),
+        StrokeKind::Inside,
+    ));
+    // paint_icon sets its art in from the rect it is given by a tile's padding, which is more than
+    // a badge has room for, so the rect is grown by the difference.
+    paint_icon(
+        ui,
+        badge.expand(theme::SPACE_XS - MORPH_BADGE_PADDING),
+        icon,
+        MORPH_BADGE_CODE_SIZE,
+        1.0,
+    );
 }
 
 /// Paints an eye `width` across centered on `center` in `color`, struck through where `struck`, the
@@ -2041,6 +2130,39 @@ mod tests {
         // What is being made is read before what is being carried, for the thing doing both.
         factory.cargo = vec![carried((40, 40), None, 0x00, 1)];
         assert_eq!(selection(vec![factory]).case(), SelectionCase::Producing);
+    }
+
+    #[test]
+    fn only_a_unit_turning_into_another_has_a_morph_target() {
+        let making = |queue, subject| {
+            let mut unit = unit((200, 200), None, 0x24);
+            unit.production = Some(ProductionProgressView {
+                icon: ProductionIcon {
+                    index: 0x25,
+                    ..unit.icon
+                },
+                name: None,
+                progress: 0.5,
+                queue,
+                subject,
+            });
+            unit
+        };
+
+        let egg = making(None, None);
+        assert_eq!(morph_target(&egg).map(|icon| icon.index), Some(0x25));
+
+        let carrier = making(Some(Vec::new()), None);
+        assert_eq!(morph_target(&carrier), None, "fighters are not a morph");
+        let reaver = making(Some(vec![egg.icon]), None);
+        assert_eq!(morph_target(&reaver), None, "a queued build is not a morph");
+
+        for subject in [SubjectProgress::Construction, SubjectProgress::Summoning] {
+            let forming = making(None, Some(subject));
+            assert_eq!(morph_target(&forming), None, "{subject:?} makes itself");
+        }
+
+        assert_eq!(morph_target(&unit((40, 40), None, 0x25)), None);
     }
 
     #[test]

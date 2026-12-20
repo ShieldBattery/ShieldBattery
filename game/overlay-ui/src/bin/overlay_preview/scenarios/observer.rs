@@ -121,6 +121,10 @@ const PROTOSS_DEFENSE: u16 = 0xa2;
 /// being another.
 const ZERG_EGG: u16 = 0x24;
 
+/// A lurker egg, and the lurker it hatches into.
+const ZERG_LURKER_EGG: u16 = 0x61;
+const ZERG_LURKER: u16 = 0x67;
+
 /// A mineral field, for the selection that is a resource.
 const MINERAL_FIELD: u16 = 0xb0;
 
@@ -278,6 +282,10 @@ pub struct Knobs {
     /// has one slot of what it is turning into and its carapace under that. Takes the selection
     /// over from the count.
     pub selection_morphing: bool,
+    /// Whether what is selected is a group of eggs hatching into different units among units that
+    /// are not morphing, which is the grid whose tiles say what each egg is turning into. Takes the
+    /// selection over from the count.
+    pub selection_eggs: bool,
     /// Whether what is selected is an archon its templar are still merging into, which is the
     /// reading that has the unit's progress as its own under a label saying it is being summoned.
     /// Takes the selection over from the count.
@@ -426,6 +434,7 @@ impl Default for Knobs {
             selection_cargo: false,
             selection_constructing: false,
             selection_morphing: false,
+            selection_eggs: false,
             selection_summoning: false,
             selection_fighters: false,
             selection_defense: false,
@@ -1229,6 +1238,11 @@ fn selection(knobs: &Knobs, t: f64) -> SelectionView {
             units: vec![morphing_egg(knobs, owner, t)],
         };
     }
+    if knobs.selection_eggs {
+        return SelectionView {
+            units: hatching_group(knobs, owner, t),
+        };
+    }
     if knobs.selection_summoning {
         return SelectionView {
             units: vec![summoning_archon(knobs, owner, t)],
@@ -1702,6 +1716,62 @@ fn morphing_egg(knobs: &Knobs, owner: usize, t: f64) -> SelectedUnitView {
     }
 }
 
+/// What each unit of the group of eggs is, and what it is turning into where it is morphing.
+const HATCHING_GROUP: [(u16, Option<u16>); 10] = [
+    (ZERG_EGG, Some(37)),
+    (ZERG_EGG, Some(37)),
+    (ZERG_EGG, Some(37)),
+    (ZERG_EGG, Some(38)),
+    (ZERG_LURKER_EGG, Some(ZERG_LURKER)),
+    (37, None),
+    (37, None),
+    (38, None),
+    // A carrier building an interceptor has something on the way but is not morphing, so it
+    // carries no badge.
+    (PROTOSS_CARRIER, Some(PROTOSS_INTERCEPTOR)),
+    (ZERG_EGG, Some(43)),
+];
+
+/// A selection of eggs of the first player's turning into different units, among units of theirs
+/// that are not morphing and a carrier that is building something else.
+fn hatching_group(knobs: &Knobs, owner: usize, t: f64) -> Vec<SelectedUnitView> {
+    HATCHING_GROUP
+        .iter()
+        .enumerate()
+        .map(|(index, &(id, target))| {
+            let carrier = id == PROTOSS_CARRIER;
+            SelectedUnitView {
+                icon: unit_icon(id),
+                name: unit_name(id),
+                owner_color: overlay_ui::kit::theme::player_color(owner),
+                owner_name: player_name(knobs, owner),
+                owner: Some(owner as u8),
+                hit_points: Some((wave(index as f64 * 1.3, t, 0.05, 200.0).max(1), 200)),
+                shields: carrier.then_some((150, 150)),
+                energy: None,
+                kills: (target.is_none() || carrier).then_some(index as u32),
+                status: None,
+                hallucination: false,
+                parasited: false,
+                blind: false,
+                building: false,
+                resources: None,
+                stacked: None,
+                production: target.map(|target| ProductionProgressView {
+                    icon: unit_icon(target),
+                    name: unit_name(target),
+                    progress: fraction(t * 0.07 + index as f64 * 0.13),
+                    queue: carrier.then(Vec::new),
+                    subject: None,
+                }),
+                cargo: Vec::new(),
+                research: Vec::new(),
+                upgrades: Vec::new(),
+            }
+        })
+        .collect()
+}
+
 /// A building of the first player's that defends with guns of its own, idle: for a race with
 /// shields, the reading with every chip a building can have.
 fn defense_building(knobs: &Knobs, owner: usize, t: f64) -> SelectedUnitView {
@@ -2024,6 +2094,8 @@ pub enum Showcase {
     Constructing,
     /// An egg part way through its morph.
     Morphing,
+    /// A group of eggs hatching into different units, among units that are not morphing.
+    Hatching,
     /// An archon its templar are still merging into.
     Summoning,
     /// A carrier building interceptors in its hangar.
@@ -2278,7 +2350,7 @@ impl Preset {
         }
     }
 
-    pub const ALL: [Preset; 51] = [
+    pub const ALL: [Preset; 52] = [
         Preset::game(2, 1, Screen::Minimal),
         Preset::game(2, 1, Screen::Standard),
         Preset::game(2, 1, Screen::Analyst),
@@ -2315,6 +2387,7 @@ impl Preset {
         Preset::selection_showcase(Showcase::Loaded),
         Preset::selection_showcase(Showcase::Constructing),
         Preset::selection_showcase(Showcase::Morphing),
+        Preset::selection_showcase(Showcase::Hatching),
         Preset::selection_showcase(Showcase::Summoning),
         Preset::selection_showcase(Showcase::Fighters),
         Preset::selection_showcase(Showcase::Defense),
@@ -2354,6 +2427,7 @@ impl Preset {
             Showcase::Loaded => return "1v1-selection-cargo".to_string(),
             Showcase::Constructing => return "1v1-selection-constructing".to_string(),
             Showcase::Morphing => return "1v1-selection-morphing".to_string(),
+            Showcase::Hatching => return "1v1-selection-hatching".to_string(),
             Showcase::Summoning => return "1v1-selection-summoning".to_string(),
             Showcase::Fighters => return "1v1-selection-fighters".to_string(),
             Showcase::Defense => return "1v1-selection-defense".to_string(),
@@ -2430,6 +2504,7 @@ impl Preset {
             selection_cargo: self.showcase == Showcase::Loaded,
             selection_constructing: self.showcase == Showcase::Constructing,
             selection_morphing: self.showcase == Showcase::Morphing,
+            selection_eggs: self.showcase == Showcase::Hatching,
             selection_summoning: self.showcase == Showcase::Summoning,
             selection_fighters: self.showcase == Showcase::Fighters,
             selection_defense: self.showcase == Showcase::Defense,
@@ -2579,6 +2654,13 @@ pub fn knobs_ui(k: &mut Knobs, state: &State, ui: &mut egui::Ui) -> bool {
         .on_hover_text(
             "Selects an egg part way through its morph, which has one slot of what it is turning \
              into and its carapace under that.",
+        )
+        .changed();
+    changed |= ui
+        .checkbox(&mut k.selection_eggs, "selection is hatching")
+        .on_hover_text(
+            "Selects eggs turning into different units among units that are not morphing, which \
+             puts the unit each egg is becoming on its tile.",
         )
         .changed();
     changed |= ui
