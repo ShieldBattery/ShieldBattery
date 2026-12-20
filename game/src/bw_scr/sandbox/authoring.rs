@@ -148,7 +148,9 @@ pub struct SavedSide {
     pub controlled_by: ControlledBy,
     pub recording: Option<SideRecording>,
     pub rules: Option<Rules>,
-    /// For a side controlled by the replay: what its units do once the replay's commands run out.
+    /// For a side controlled by the replay: what its units do once the replay's commands run out,
+    /// `None` when they hunt, which a scenario leaves out (so that saving a scenario taken from a
+    /// replay without changing it writes what it was taken as, and its challenge stays the same).
     pub replay_end: Option<RecordingEnd>,
 }
 
@@ -422,7 +424,9 @@ impl Authored {
                     }
                     then => then,
                 };
-                let replay_end = (side.controlled_by == ControlledBy::Replay).then_some(then);
+                let replay_end = (side.controlled_by == ControlledBy::Replay
+                    && then != RecordingEnd::Hunt)
+                    .then_some(then);
                 let Some(recording) = recording else {
                     let controlled_by = match side.controlled_by {
                         ControlledBy::Recorded => ControlledBy::HoldStill,
@@ -3708,6 +3712,33 @@ mod test {
         };
         edit(&mut authored, back, Some(0));
         assert_eq!(rules_saved(&authored, false)[0].1, ruled().players[1].rules);
+    }
+
+    #[test]
+    fn a_replay_side_saves_its_end_only_when_it_doesnt_hunt() {
+        let mut scenario = ruled();
+        scenario.players[1].controlled_by = Some(ControlledBy::Replay);
+        scenario.players[1].rules = None;
+        let replay_ends = |scenario: &Scenario| {
+            live(scenario)
+                .sides_for_save(
+                    |player| [0, 4].iter().position(|&x| x == player).map(|x| x as u8),
+                    |tag| tag.checked_sub(1000),
+                    (20, 0),
+                    false,
+                )
+                .into_iter()
+                .map(|x| (x.controlled_by, x.replay_end))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(replay_ends(&scenario), vec![(ControlledBy::Replay, None)]);
+        scenario.players[1].replay_end = Some(RecordingEnd::Hunt);
+        assert_eq!(replay_ends(&scenario), vec![(ControlledBy::Replay, None)]);
+        scenario.players[1].replay_end = Some(RecordingEnd::Stay);
+        assert_eq!(
+            replay_ends(&scenario),
+            vec![(ControlledBy::Replay, Some(RecordingEnd::Stay))]
+        );
     }
 
     #[test]
