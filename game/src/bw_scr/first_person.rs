@@ -31,7 +31,7 @@ use crate::rollback::selection::fit_for_status_panel;
 
 use super::console::{MINIMAP_DIALOG, MINIMAP_MAP_CONTROL, SELECTION_SLOT_CONTROLS, STATUS_DIALOG};
 use super::draw_overlay::{
-    FirstPersonView, PerspectiveFrame, PlayerViewOutline, RecordedPerspective,
+    FirstPersonView, PerspectiveFrame, PlayerViewOutline, RecordedPerspective, ViewEdges,
 };
 use super::placement_preview::{FollowedPlacement, geyser_overlay};
 use super::thiscall::Thiscall;
@@ -84,8 +84,9 @@ const SELECTION_FLASH_TIMER: u32 = 0x1f;
 /// Height of BW's UI coordinate space.
 const UI_HEIGHT: f32 = 480.0;
 
-/// The view of the player whose camera the viewer is shown through is outlined when its edges are
-/// this many render pixels or more away from the viewer's own.
+/// An edge of a player's view is outlined over the game when it is this many render pixels or
+/// more inside the viewer's own view. Two views that are meant to line up come out a few pixels
+/// apart, and an edge that close to the viewer's own frames nothing.
 const VIEW_OUTLINE_MIN_DIFFERENCE: f32 = 8.0;
 
 /// The selection of a replay player that was last copied to the viewer's.
@@ -493,9 +494,9 @@ impl BwScr {
     /// The outlines to draw of the recorded players' views, `recorded` being the players in track
     /// order.
     ///
-    /// A player whose camera the viewer is shown through is outlined only while their view
-    /// covers a different part of the map than the viewer's (a different aspect ratio or zoom, a
-    /// camera clamped at the map edge, or the viewer having moved away). Any other player is
+    /// A player whose camera the viewer is shown through is outlined only while an edge of their
+    /// view is inside the viewer's (a narrower aspect ratio or a closer zoom, a camera clamped at
+    /// the map edge, or the viewer having moved away). Any other player is
     /// outlined wherever they look, as long as the viewer may know where that is (see
     /// [`may_outline_view`]). Nobody is on the way to a frame the viewer sought to.
     unsafe fn first_person_outlines(
@@ -522,9 +523,11 @@ impl BwScr {
             let outline = |index: usize, screen: (f32, f32), viewport: &Viewport| {
                 let (width, height) = player_view_size(viewport);
                 let end = (screen.0 + width, screen.1 + height);
+                let on_screen = (projection.world(screen), projection.world(end));
                 PlayerViewOutline {
                     color: recorded.get(index).map_or(Color32::WHITE, |x| x.color),
-                    on_screen: (projection.world(screen), projection.world(end)),
+                    on_screen,
+                    edges: projection.edges_in_view(on_screen),
                     on_map: (screen, end),
                     seen_through: seen_through.is_some_and(|(_, own)| own == index),
                 }
@@ -539,9 +542,7 @@ impl BwScr {
                 let view = followed.frame.track.view_at(followed.frame.time)?;
                 let viewport = view.viewport.filter(|v| v.zoom > 0.0)?;
                 let outline = outline(index, view.screen, &viewport);
-                projection
-                    .differs_from_view(outline.on_screen)
-                    .then_some(outline)
+                outline.edges.any().then_some(outline)
             });
             first_person::recorded_cameras(time)
                 .into_iter()
@@ -838,12 +839,18 @@ impl Projection {
         }
     }
 
-    /// Whether a view with the corners `start` and `end` on the viewer's render target differs
-    /// enough from the viewer's own, which is all of the render target, to be worth outlining.
-    fn differs_from_view(&self, (start, end): ((f32, f32), (f32, f32))) -> bool {
-        start.0.abs().max(start.1.abs()) >= VIEW_OUTLINE_MIN_DIFFERENCE
-            || (end.0 - self.render_size.0).abs() >= VIEW_OUTLINE_MIN_DIFFERENCE
-            || (end.1 - self.render_size.1).abs() >= VIEW_OUTLINE_MIN_DIFFERENCE
+    /// Which edges of a view with the corners `start` and `end` on the viewer's render target
+    /// are far enough inside the viewer's own view, which is all of the render target, to be
+    /// worth outlining. An edge along the viewer's own or beyond it is none of them, so a view
+    /// covering all of the viewer's has none. A view off to one side has the edges facing away
+    /// from the viewer's, which are never on screen.
+    fn edges_in_view(&self, (start, end): ((f32, f32), (f32, f32))) -> ViewEdges {
+        ViewEdges {
+            left: start.0 >= VIEW_OUTLINE_MIN_DIFFERENCE,
+            top: start.1 >= VIEW_OUTLINE_MIN_DIFFERENCE,
+            right: end.0 <= self.render_size.0 - VIEW_OUTLINE_MIN_DIFFERENCE,
+            bottom: end.1 <= self.render_size.1 - VIEW_OUTLINE_MIN_DIFFERENCE,
+        }
     }
 }
 
@@ -984,24 +991,47 @@ mod test {
     }
 
     #[test]
-    fn a_view_differs_from_the_viewers_by_any_edge_being_off_theirs() {
+    fn a_views_edges_are_outlined_where_they_are_inside_the_viewers() {
         let projection = Projection {
             camera: (0.0, 0.0),
             zoom: 2.0,
             render_size: (1280.0, 960.0),
         };
+        let edges = |left, top, right, bottom| ViewEdges {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let none = edges(false, false, false, false);
+        // The viewer's own view, one a few pixels off it, and a wider one around it.
         let full = ((0.0, 0.0), (1280.0, 960.0));
-        assert!(!projection.differs_from_view(full));
-        assert!(!projection.differs_from_view(((-7.0, 7.0), (1273.0, 967.0))));
-        for differing in [
-            ((8.0, 0.0), (1288.0, 960.0)),
-            ((0.0, -8.0), (1280.0, 952.0)),
-            // A wider view around the viewer's, and a shorter one inside it.
-            ((0.0, 0.0), (1707.0, 960.0)),
-            ((0.0, 0.0), (1280.0, 720.0)),
-        ] {
-            assert!(projection.differs_from_view(differing), "{differing:?}");
-        }
+        assert_eq!(projection.edges_in_view(full), none);
+        assert!(!none.any());
+        let nudged = ((-7.0, 7.0), (1273.0, 967.0));
+        assert_eq!(projection.edges_in_view(nudged), none);
+        let wider = ((-213.0, 0.0), (1493.0, 960.0));
+        assert_eq!(projection.edges_in_view(wider), none);
+        // A narrower one has its sides inside, a shorter one its top and bottom.
+        let narrower = ((160.0, 0.0), (1120.0, 960.0));
+        assert_eq!(
+            projection.edges_in_view(narrower),
+            edges(true, false, true, false)
+        );
+        let shorter = ((0.0, 120.0), (1280.0, 840.0));
+        assert_eq!(
+            projection.edges_in_view(shorter),
+            edges(false, true, false, true)
+        );
+        // One the viewer has moved down and right of.
+        let moved = ((-300.0, -200.0), (980.0, 760.0));
+        assert_eq!(
+            projection.edges_in_view(moved),
+            edges(false, false, true, true)
+        );
+        // One wholly off the viewer's is still a view to show on the minimap.
+        let away = ((2000.0, 0.0), (3280.0, 960.0));
+        assert!(projection.edges_in_view(away).any());
     }
 
     #[test]

@@ -43,6 +43,7 @@ use self::stats::ObserverViewCache;
 
 pub use self::first_person::{
     FirstPersonView, PerspectiveFrame, PerspectiveVision, PlayerViewOutline, RecordedPerspective,
+    ViewEdges,
 };
 
 // The overlay's fonts, colours, and disconnect presentation live in the host-compilable `overlay-ui`

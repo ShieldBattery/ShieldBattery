@@ -43,11 +43,28 @@ pub struct PlayerViewOutline {
     pub color: Color32,
     /// Its corners on the viewer's screen, in render target pixels.
     pub on_screen: ((f32, f32), (f32, f32)),
+    /// Which of its edges are drawn over the game.
+    pub edges: ViewEdges,
     /// Its corners on the map, in map pixels.
     pub on_map: ((f32, f32), (f32, f32)),
     /// Whether the viewer is shown the game through this player's camera. Their outline is part
     /// of that, and drawn whether or not the viewer has the players' cameras outlined.
     pub seen_through: bool,
+}
+
+/// Edges of a player's view outlined over the game.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct ViewEdges {
+    pub left: bool,
+    pub top: bool,
+    pub right: bool,
+    pub bottom: bool,
+}
+
+impl ViewEdges {
+    pub fn any(self) -> bool {
+        self.left || self.top || self.right || self.bottom
+    }
 }
 
 /// One perspective the replay recorded.
@@ -120,12 +137,11 @@ impl OverlayState {
         let all = self.shell.panel_prefs().player_cameras;
         for outline in outlines.iter().filter(|x| all || x.seen_through) {
             let (start, end) = outline.on_screen;
-            painter.rect_stroke(
-                Rect::from_two_pos(to_egui(start), to_egui(end)),
-                0.0,
-                Stroke::new(1.0, outline.color.gamma_multiply(VIEW_OUTLINE_ALPHA)),
-                egui::StrokeKind::Inside,
-            );
+            let rect = Rect::from_two_pos(to_egui(start), to_egui(end));
+            let color = outline.color.gamma_multiply(VIEW_OUTLINE_ALPHA);
+            for edge in view_edge_rects(rect, outline.edges) {
+                painter.rect_filled(edge, 0.0, color);
+            }
             if let Some(minimap) = &minimap {
                 let (start, end) = outline.on_map;
                 painter.with_clip_rect(minimap.area).rect_stroke(
@@ -273,6 +289,35 @@ impl OverlayState {
             sharing: unsafe { super::team_vision_mask(bw, player_id) },
         }
     }
+}
+
+/// The edges `edges` of an outline just inside `rect`, each as a rectangle one point thick. The
+/// vertical ones stop short of a corner that a horizontal one covers, so that an outline that
+/// isn't opaque is as strong at its corners as along its edges.
+fn view_edge_rects(rect: Rect, edges: ViewEdges) -> impl Iterator<Item = Rect> {
+    let Rect { min, max } = rect;
+    let thickness = |drawn: bool| if drawn { 1.0 } else { 0.0 };
+    let sides = Rect::from_min_max(
+        pos2(min.x, min.y + thickness(edges.top)),
+        pos2(max.x, max.y - thickness(edges.bottom)),
+    );
+    [
+        (edges.top, Rect::from_min_max(min, pos2(max.x, min.y + 1.0))),
+        (
+            edges.bottom,
+            Rect::from_min_max(pos2(min.x, max.y - 1.0), max),
+        ),
+        (
+            edges.left,
+            Rect::from_min_max(sides.min, pos2(min.x + 1.0, sides.max.y)),
+        ),
+        (
+            edges.right,
+            Rect::from_min_max(pos2(max.x - 1.0, sides.min.y), sides.max),
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(drawn, rect)| drawn.then_some(rect))
 }
 
 /// How strongly a player's view is outlined over the game, where it frames what the viewer is
