@@ -324,7 +324,8 @@ pub fn viewer_middle_down() -> bool {
     VIEWER_MIDDLE_DOWN.load(Ordering::Relaxed)
 }
 
-/// Notes that the viewer moved their mouse or pressed a button, showing their cursor again.
+/// Notes that the viewer moved their mouse, pressed a button or turned the wheel, showing their
+/// cursor again.
 pub fn viewer_used_mouse() {
     *VIEWER_INPUT_AT.lock() = Some(Instant::now());
 }
@@ -339,8 +340,8 @@ pub fn set_perspective_drawn(drawn: bool) {
 }
 
 /// Whether the viewer's own cursor should be hidden: a player's cursor is shown, the camera is set
-/// to follow theirs and the viewer hasn't used their mouse for a while. A viewer who moves the
-/// camera themselves keeps their cursor.
+/// to follow theirs and the viewer hasn't used their mouse for a while. With following turned
+/// off, the viewer is the one moving the camera and keeps their cursor.
 pub fn hide_viewer_cursor() -> bool {
     if !PERSPECTIVE_DRAWN.load(Ordering::Relaxed) {
         return false;

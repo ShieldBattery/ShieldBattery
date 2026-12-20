@@ -1887,6 +1887,7 @@ impl OverlayState {
                     Some(0)
                 }
                 WM_MOUSEWHEEL => {
+                    crate::first_person::viewer_used_mouse();
                     let x = lparam as i16;
                     let y = (lparam >> 16) as i16;
                     let mut point = POINT {
