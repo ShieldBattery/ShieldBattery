@@ -1,12 +1,12 @@
 ---
 name: sandbox-roundtrip
-description: Check that a saved sandbox position still comes back exactly and that a scenario plays back the same every time - open committed fixture scenarios (every unit state, all three races) in a dev app instance's game, check every state settles, save, reopen and re-save and compare the scenarios, play from the edited position and back with equal state hashes, watch a scenario's reference run to the same state hash twice and in another launch, try, rewind, seek and review attempts to the hashes they had, record a reference run in the builder and play it back from the saved file, add a moment while looking over the run in the builder, try past research finishing again after watching it finish, record a computer side's orders and play them back the same in the builder and in another launch, with their fallbacks, play a computer side by simple rules the same every time with each reaction happening, and open a format 1 scenario, on the 64-bit or 32-bit game. Run it before and after changing the sandbox (game/src/bw_scr/sandbox), the scenario format (common/sandbox/scenario.ts, game/src/sandbox_scenario.rs) or the app's scenario handling.
+description: Check that a saved sandbox position still comes back exactly and that a scenario plays back the same every time - open committed fixture scenarios (every unit state, all three races) in a dev app instance's game, check every state settles, save, reopen and re-save and compare the scenarios, play from the edited position and back with equal state hashes, watch a scenario's reference run to the same state hash twice and in another launch, try, rewind, seek and review attempts to the hashes they had, record a reference run in the builder and play it back from the saved file, add a moment while looking over the run in the builder, try past research finishing again after watching it finish, record a computer side's orders and play them back the same in the builder and in another launch, with their fallbacks, play a computer side by simple rules the same every time with each reaction happening, place a passing attempt on the same level every time and keep its best, and open a format 1 scenario, on the 64-bit or 32-bit game. Run it before and after changing the sandbox (game/src/bw_scr/sandbox), the scenario format (common/sandbox/scenario.ts, game/src/sandbox_scenario.rs) or the app's scenario handling.
 ---
 
 # Sandbox round trip
 
 ```bash
-node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,play,record,editrecord,preview,finish,long,gas,v1,zgoals,tgoals,nogoals,layered,fallback,rules]
+node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,play,record,editrecord,preview,finish,long,gas,v1,zgoals,tgoals,nogoals,layered,fallback,rules,levels]
 ```
 
 Unattended, a few minutes. It needs the dev stack up (**dev-env** skill), a debug game DLL built
@@ -93,6 +93,10 @@ Each case prints one `PASS`/`FAIL` line per check, with a diff on failure.
 | `19f a reference run recorded against the rules` | A take of the person's Marines ends as `recorded`, and the save holds a reference run with the person's and the rules' commands and an opponents hash, the Zerg side still following its rules. |
 | `19g watched twice the same` | Watched twice from the builder, the reference run ends on the take's hash. |
 | `19h the same in another launch` | The saved file opened to be played follows its reference run to the take's end hash with `referenceMatches`, and an attempt has the builder's hash at frame 360. |
+| `20a the author's Try spaces the bars` | `levels`: two of the rush's Zerglings by the person's Marines (`lingsByMarines`), a pass goal to kill both. A Try in the builder passes, and with the headline number set to time taken the author's run is the Try's (`draftLevels`), on the Diamond bar; the Silver bar steps by a second, the run named Champion is on the Champion bar, and the save holds the levels with the run. |
+| `20b a pass reaches the same level twice` | Opened to be played, no best is shown; an attempt passes on the Diamond bar at MMR 1880 and is a new best, and a second reaches the same level and isn't. |
+| `20c the best is kept and shown on reopening` | The attempts file keeps one best, and in another launch the session shows it (`earlier` false) and an attempt reaches the same level. |
+| `20d a changed challenge makes the best earlier` | With a fail goal's count changed in the file, the best is shown as of an earlier version, a pass is a new best and the attempts file keeps two. |
 | `8a saved without goals` | `nogoals`: the muta sample opened in Edit with every goal removed saves over its file with no goals. |
 | `8b reopens` | That file opens again. |
 | `6 log hygiene` | The game log written during the run has no `Long frame`, `OnIllegalNetRandCall`, `panicked` or `Could not find` line, and there is no new BlizzardError dump or `latest_crash.dmp`. |
@@ -146,6 +150,8 @@ reference run and moments must be equal, and the creep equal tile for tile.
   that the run's keyframes don't keep (see the module docs of `game/src/bw_scr/sandbox/rules.rs`).
   A reaction counted 0 in `19c` means the units never met: check where the Marines and the Wraith
   went with `--only rules --keep`.
+- `20*` failing on the level with the Try passing means the attempt's tally differs from the
+  builder's: compare the `level` of the attempts and the `headline` the session notes.
 - Re-run one case with `--only <name> --keep` and look at the game it leaves.
 
 ## The fixtures

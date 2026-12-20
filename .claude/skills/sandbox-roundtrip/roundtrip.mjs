@@ -21,7 +21,8 @@ const HELP = `usage: node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--inst
                 the instance if it runs with the other setting, and puts it back afterwards
   --keep        leave the scenario files, the last game and the instance running, for debugging
   --only        run only these cases: terran, zerg, protoss, play, record, editrecord, preview,
-                finish, long, gas, v1, zgoals, tgoals, nogoals, layered, fallback, rules
+                finish, long, gas, v1, zgoals, tgoals, nogoals, layered, fallback, rules,
+                levels
 
 Needs the dev stack running and a debug game DLL. Exit code 0 only if every check passed.`
 
@@ -47,6 +48,7 @@ const CASES = [
   'layered',
   'fallback',
   'rules',
+  'levels',
 ]
 const APPDATA_DIR = path.join(process.env.APPDATA ?? '', 'ShieldBattery-Local')
 const SCENARIO_DIR = path.join(APPDATA_DIR, 'scenarios')
@@ -580,7 +582,13 @@ function writeScenario(scenario) {
   const file = path.join(SCENARIO_DIR, `${scenario.id}.json`)
   fs.writeFileSync(file, JSON.stringify(scenario, null, 2))
   ownFiles.add(file)
+  // The attempts the app keeps of it, once one is made.
+  ownFiles.add(attemptsFileOf(scenario.id))
   return file
+}
+
+function attemptsFileOf(id) {
+  return path.join(SCENARIO_DIR, 'attempts', `${id}.json`)
 }
 
 function readJsonFile(file) {
@@ -1662,6 +1670,8 @@ function lingDefence(id, name) {
   const units = [...terranUnits, ...lings].map((u, index) => ({ ...u, index }))
   return {
     ...muta,
+    // The sample's levels measure its own goals, not these.
+    levels: undefined,
     id,
     name,
     description: 'Six Zerglings rush a Terran mineral line.',
@@ -2182,6 +2192,179 @@ async function rulesCase(game, runId) {
   game.end()
 }
 
+// ---- Levels ----
+
+/**
+ * Two of the rush's Zerglings beside the person's Marines, which kill them as they stand: a
+ * scenario whose attempts pass on their own, its pass goal to kill both.
+ */
+function lingsByMarines(id, name) {
+  const base = lingDefence(id, name)
+  const marine = base.units.find(u => u.unitType === MARINE)
+  let lings = 0
+  const units = base.units
+    .filter(u => u.unitType !== ZERGLING || lings++ < 2)
+    .map((u, index) => ({ ...u, index }))
+  let placed = 0
+  for (const u of units) {
+    if (u.unitType === ZERGLING) {
+      u.x = marine.x + 72
+      u.y = marine.y + 24 * placed++
+    }
+  }
+  return {
+    ...base,
+    units,
+    goals: {
+      pass: [{ kind: 'kill', owner: ZERG, unitType: ZERGLING, count: 2, label: 'Zerglings' }],
+      fail: base.goals.fail,
+    },
+  }
+}
+
+/**
+ * Tries the scenario until the attempt ends, resolving with its end, what was kept of it and the
+ * session as the attempt left it.
+ */
+async function tryToEnd(game) {
+  const before = maxSeq(await game.sandbox())
+  await game.act('try')
+  const began = await game.waitFor('the attempt to start', s => runNote(s, before, 'attempt', 'start'))
+  await game.act('setSpeed', { quarters: 32 })
+  const ended = await game.waitFor(
+    'the attempt to end',
+    s => runNote(s, began.seq, 'attempt', 'end') && s.mode === 'review' && s,
+    120000,
+  )
+  const end = runNote(ended, began.seq, 'attempt', 'end')
+  const kept = ended.attempts.find(x => x.seq > began.seq)?.attempt
+  return { end, kept, session: ended.session }
+}
+
+const levelText = l => (l ? `${l.tier} ${l.mmr} at ${l.value}` : 'no level')
+
+/**
+ * Levels: a passing Try in the builder is the author's run, the bars are spaced from it at the
+ * level named and saved with the scenario; played, a passing attempt reaches the same headline
+ * value and level twice and in another launch, its best is kept in the attempts file and shown as
+ * the scenario reopens, and once what the scenario asks changes the best is of an earlier version.
+ */
+async function levelsCase(game, runId) {
+  const id = randomUUID()
+  const file = writeScenario(lingsByMarines(id, `zz round trip levels ${runId}`))
+  let run
+  let saved
+  await check('levels', '20a the author\'s Try spaces the bars', async () => {
+    await openToEdit(game, id)
+    const tried = await tryToEnd(game)
+    if (tried.kept?.outcome !== 'passed') {
+      throw fail('the Try did not pass', stable(tried.kept?.events))
+    }
+    if (tried.kept.level) throw fail('a Try at a scenario without levels reached a level', levelText(tried.kept.level))
+    await backToEdit(game)
+    await game.act('setHeadline', { headline: 'timeTaken' })
+    const draft = await game.waitFor(
+      'the levels',
+      s => s.draftLevels?.levels?.headline === 'timeTaken' && s.draftLevels,
+    )
+    run = draft.run
+    if (draft.runSource !== 'try' || run !== tried.end.frame) {
+      throw fail(`the run is ${run} (${draft.runSource}), not the Try's ${tried.end.frame} frames`)
+    }
+    if (draft.levels.bars.diamond !== run || draft.runTier !== 'diamond') {
+      throw fail('the run is not on the Diamond bar', stable(draft))
+    }
+    await game.act('stepBar', { index: 0, delta: 1 })
+    const stepped = await game.waitFor(
+      'the Silver bar to step',
+      s => s.draftLevels?.levels?.bars.silver !== draft.levels.bars.silver && s.draftLevels,
+    )
+    if (stepped.levels.bars.silver !== draft.levels.bars.silver + 24) {
+      throw fail('the Silver bar stepped by other than a second', stable(stepped.levels.bars))
+    }
+    // At Champion, as the bars above a run lower than one bar apart go no lower than nothing.
+    await game.act('setRunTier', { tier: 'champion' })
+    const top = await game.waitFor(
+      'the run at Champion',
+      s => s.draftLevels?.runTier === 'champion' && s.draftLevels,
+    )
+    if (top.levels.bars.champion !== run) {
+      throw fail('the run is not on the Champion bar', stable(top.levels.bars))
+    }
+    await game.act('setRunTier', { tier: 'diamond' })
+    await game.waitFor('the run at Diamond', s => s.draftLevels?.levels?.bars.diamond === run)
+    saved = await saveTo(game, file)
+    const { levels } = saved
+    if (levels?.headline !== 'timeTaken' || levels.run !== run || levels.setBy !== 'author') {
+      throw fail('the levels were not saved as made', stable(levels))
+    }
+    return { detail: `run ${run} frames; bars ${stable(levels.bars)}` }
+  })
+  if (!saved) return
+  let first
+  await check('levels', '20b a pass reaches the same level twice', async () => {
+    await openToPlay(game, id, { reference: false })
+    const opened = await game.sandbox()
+    if (opened.session?.best) throw fail('a best is shown before any attempt', stable(opened.session.best))
+    if (opened.session?.levels?.headline !== 'timeTaken') throw fail('the session has no levels')
+    first = await tryToEnd(game)
+    const level = first.kept?.level
+    if (first.kept?.outcome !== 'passed' || !level) throw fail('the attempt did not pass with a level', stable(first.kept))
+    if (level.value !== run || level.tier !== 'diamond' || level.mmr !== 1880) {
+      throw fail(`the attempt reached ${levelText(level)}, not Diamond 1880 at ${run}`)
+    }
+    if (!first.session.newBest || first.session.attemptLevel?.tier !== 'diamond') {
+      throw fail('the first pass is not marked a new best', stable(first.session))
+    }
+    const second = await tryToEnd(game)
+    if (stable(second.kept?.level) !== stable(level)) {
+      throw fail(`attempt 2 reached ${levelText(second.kept?.level)}, attempt 1 ${levelText(level)}`)
+    }
+    if (second.session.newBest) throw fail('an equal pass is marked a new best')
+    return { detail: levelText(level) }
+  })
+  await check('levels', '20c the best is kept and shown on reopening', async () => {
+    const stored = readJsonFile(attemptsFileOf(id))
+    const best = stored.bests?.at(-1)
+    if (stored.bests?.length !== 1 || best.value !== run || best.tier !== 'diamond') {
+      throw fail('the attempts file keeps no best of the pass', stable(stored.bests))
+    }
+    await openToPlay(game, id, { reference: false })
+    const reopened = await game.sandbox()
+    const shown = reopened.session?.best
+    if (!shown || shown.value !== run || shown.tier !== 'diamond' || shown.earlier) {
+      throw fail('the best is not shown as reached at this version', stable(shown))
+    }
+    const again = await tryToEnd(game)
+    if (stable(again.kept?.level) !== stable(first.kept.level)) {
+      throw fail(`in another launch the attempt reached ${levelText(again.kept?.level)}`)
+    }
+    return { detail: `best ${shown.tier} ${shown.mmr}; launch 2 ${levelText(again.kept.level)}` }
+  })
+  await check('levels', '20d a changed challenge makes the best earlier', async () => {
+    game.end()
+    const changed = {
+      ...saved,
+      goals: {
+        ...saved.goals,
+        fail: saved.goals.fail.map(g => ({ ...g, count: g.count - 1 })),
+      },
+      updatedAt: new Date().toISOString(),
+    }
+    fs.writeFileSync(file, JSON.stringify(changed, null, 2))
+    await openToPlay(game, id, { reference: false })
+    const reopened = await game.sandbox()
+    const shown = reopened.session?.best
+    if (!shown?.earlier) throw fail('the best is not shown as of an earlier version', stable(shown))
+    const tried = await tryToEnd(game)
+    if (!tried.session.newBest) throw fail('a pass over a best of an earlier version is not a new best')
+    const stored = readJsonFile(attemptsFileOf(id))
+    if (stored.bests?.length !== 2) throw fail('the new version\'s best is not kept beside the earlier one', stable(stored.bests))
+    return { detail: `earlier best shown; new best ${levelText(tried.kept.level)}` }
+  })
+  game.end()
+}
+
 async function main() {
   const o = parseArgs(process.argv.slice(2))
   const n = o.instance
@@ -2254,6 +2437,7 @@ async function main() {
         else if (name === 'layered') await layeredCase(game, runId)
         else if (name === 'fallback') await fallbackCase(game, runId)
         else if (name === 'rules') await rulesCase(game, runId)
+        else if (name === 'levels') await levelsCase(game, runId)
         else if (name in GOAL_CASES) await goalCase(game, name, runId)
         else await scenarioCase(game, name, runId)
       } catch (err) {
