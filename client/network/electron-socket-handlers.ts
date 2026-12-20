@@ -12,6 +12,7 @@ import lobbiesIpc from '../lobbies/ipc-handlers'
 import logger from '../logging/logger'
 import matchmaking from '../matchmaking/socket-handlers'
 import replays from '../replays/ipc-handlers'
+import scenarioSync from '../sandbox/scenario-sync-handler'
 import settings from '../settings/ipc-handlers'
 import systemBar from '../system-bar/ipc-handlers'
 import idleReporting from '../users/idle-reporting'
@@ -54,6 +55,7 @@ const electronHandlers: SocketHandler[] = [
   lobbiesIpc,
   matchmaking,
   replays,
+  scenarioSync,
   settings,
   systemBar,
 ]
