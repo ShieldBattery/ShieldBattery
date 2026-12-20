@@ -30,7 +30,9 @@ use crate::game_thread;
 use crate::rollback::selection::fit_for_status_panel;
 
 use super::console::{MINIMAP_DIALOG, MINIMAP_MAP_CONTROL, SELECTION_SLOT_CONTROLS, STATUS_DIALOG};
-use super::draw_overlay::{FirstPersonView, PerspectiveFrame, RecordedPerspective};
+use super::draw_overlay::{
+    FirstPersonView, PerspectiveFrame, PlayerViewOutline, RecordedPerspective,
+};
 use super::placement_preview::{FollowedPlacement, geyser_overlay};
 use super::thiscall::Thiscall;
 use super::{BwCursorType, BwScr, Value, can_stay_in_group};
@@ -65,8 +67,8 @@ const SELECTION_FLASH_TIMER: u32 = 0x1f;
 /// Height of BW's UI coordinate space.
 const UI_HEIGHT: f32 = 480.0;
 
-/// The player's view is outlined for the viewer when its edges are this many render pixels or
-/// more away from the viewer's own.
+/// The view of the player whose camera the viewer is shown through is outlined when its edges are
+/// this many render pixels or more away from the viewer's own.
 const VIEW_OUTLINE_MIN_DIFFERENCE: f32 = 8.0;
 
 /// The selection of a replay player that was last copied to the viewer's.
@@ -355,8 +357,8 @@ impl BwScr {
     }
 
     /// The recorded perspectives of the replay being watched as of the frame just drawn, with
-    /// `followed` as it should be drawn over it, in render target pixels of `render_size`. `None`
-    /// for a replay that recorded none.
+    /// `followed` and the outlines of the players' views as they should be drawn over it, in
+    /// render target pixels of `render_size`. `None` for a replay that recorded none.
     pub(super) unsafe fn first_person_frame(
         &self,
         followed: Option<FollowedFrame>,
@@ -367,13 +369,102 @@ impl BwScr {
             if recorded.is_empty() {
                 return None;
             }
-            let view = followed.and_then(|followed| {
-                let color = recorded.get(followed.track_index())?.color;
-                let view = self.first_person_view(&followed, color, render_size)?;
-                Some((view, render_size))
-            });
+            let projection = self.first_person_projection(render_size);
+            let view =
+                followed
+                    .as_ref()
+                    .zip(projection.as_ref())
+                    .and_then(|(followed, projection)| {
+                        let color = recorded.get(followed.track_index())?.color;
+                        self.first_person_view(followed, color, projection)
+                    });
+            let outlines = match &projection {
+                Some(projection) => {
+                    self.first_person_outlines(followed.as_ref(), &recorded, projection)
+                }
+                None => Vec::new(),
+            };
             first_person::set_perspective_drawn(view.is_some());
-            Some(PerspectiveFrame { recorded, view })
+            Some(PerspectiveFrame {
+                recorded,
+                render_size,
+                view,
+                outlines,
+            })
+        }
+    }
+
+    /// How map positions land on the viewer's render target of `render_size` on the frame just
+    /// drawn.
+    unsafe fn first_person_projection(&self, render_size: (u32, u32)) -> Option<Projection> {
+        unsafe {
+            Some(Projection {
+                camera: (
+                    self.screen_x.resolve() as f32,
+                    self.screen_y.resolve() as f32,
+                ),
+                zoom: self.first_person_zoom(render_size.0)?,
+                render_size: (render_size.0 as f32, render_size.1.max(1) as f32),
+            })
+        }
+    }
+
+    /// The outlines to draw of the recorded players' views, `recorded` being the players in track
+    /// order.
+    ///
+    /// A player whose camera the viewer is shown through is outlined only while their view
+    /// covers a different part of the map than the viewer's (a different aspect ratio or zoom, a
+    /// camera clamped at the map edge, or the viewer having moved away). Every other player is
+    /// outlined wherever they look. Nobody is on the way to a frame the viewer sought to.
+    unsafe fn first_person_outlines(
+        &self,
+        followed: Option<&FollowedFrame>,
+        recorded: &[RecordedPerspective],
+        projection: &Projection,
+    ) -> Vec<PlayerViewOutline> {
+        unsafe {
+            let game = self.game();
+            if game.is_null() || self.first_person_seeking() {
+                return Vec::new();
+            }
+            let time = match followed {
+                Some(followed) => followed.frame.time,
+                None => first_person::replay_time(
+                    (*game).frame_count,
+                    first_person::frame_ms(self.game_speed()),
+                ),
+            };
+            let seen_through = followed
+                .filter(|followed| followed.frame.show_cursor)
+                .map(|followed| (followed, followed.track_index()));
+            let outline = |index: usize, screen: (f32, f32), viewport: &Viewport| {
+                let (width, height) = player_view_size(viewport);
+                let end = (screen.0 + width, screen.1 + height);
+                PlayerViewOutline {
+                    color: recorded.get(index).map_or(Color32::WHITE, |x| x.color),
+                    on_screen: (projection.world(screen), projection.world(end)),
+                    on_map: (screen, end),
+                    seen_through: seen_through.is_some_and(|(_, own)| own == index),
+                }
+            };
+            let own = seen_through.and_then(|(followed, index)| {
+                let view = followed.frame.track.view_at(followed.frame.time)?;
+                let viewport = view.viewport.filter(|v| v.zoom > 0.0)?;
+                let outline = outline(index, view.screen, &viewport);
+                projection
+                    .differs_from_view(outline.on_screen)
+                    .then_some(outline)
+            });
+            first_person::recorded_cameras(time)
+                .into_iter()
+                .enumerate()
+                .filter(|&(index, _)| seen_through.is_none_or(|(_, own)| own != index))
+                .filter_map(|(index, camera)| {
+                    let camera = camera?;
+                    Some(outline(index, camera.screen, &camera.viewport))
+                })
+                .chain(own)
+                .collect()
         }
     }
 
@@ -418,31 +509,22 @@ impl BwScr {
     }
 
     /// The shown player's perspective as it should be drawn over the frame just drawn, with
-    /// coordinates in render target pixels of `render_size`.
+    /// coordinates in the render target pixels `projection` maps to.
     unsafe fn first_person_view(
         &self,
         followed: &FollowedFrame,
         color: Color32,
-        render_size: (u32, u32),
+        projection: &Projection,
     ) -> Option<FirstPersonView> {
         unsafe {
             let frame = &followed.frame;
             let track = frame.track;
             let view = track.view_at(frame.time)?;
             let viewport = view.viewport.filter(|v| v.zoom > 0.0)?;
-            let projection = Projection {
-                camera: (
-                    self.screen_x.resolve() as f32,
-                    self.screen_y.resolve() as f32,
-                ),
-                zoom: self.first_person_zoom(render_size.0)?,
-                render_size: (render_size.0 as f32, render_size.1.max(1) as f32),
-            };
 
             let mut cursor = None;
             let mut hover = None;
             let mut drag_rect = None;
-            let mut player_view = None;
             if frame.show_cursor {
                 let visible = view.focused && !view.grab_panning;
                 cursor = visible.then(|| projection.cursor(&view, &viewport));
@@ -467,7 +549,6 @@ impl BwScr {
                         projection.world(ui_to_world(&view, &viewport, view.cursor)),
                     )
                 });
-                player_view = projection.player_view(&view, &viewport);
             }
 
             Some(FirstPersonView {
@@ -478,7 +559,6 @@ impl BwScr {
                 hover,
                 cursor_type: view.cursor_type,
                 drag_rect,
-                player_view,
             })
         }
     }
@@ -660,16 +740,12 @@ impl Projection {
         }
     }
 
-    /// The corners of the player's view, when it differs enough from the viewer's to be worth
-    /// outlining (a different aspect ratio or zoom, or a camera clamped at the map edge).
-    fn player_view(&self, view: &View, viewport: &Viewport) -> Option<((f32, f32), (f32, f32))> {
-        let (width, height) = player_view_size(viewport);
-        let start = self.world(view.screen);
-        let end = self.world((view.screen.0 + width, view.screen.1 + height));
-        let differs = start.0.abs().max(start.1.abs()) >= VIEW_OUTLINE_MIN_DIFFERENCE
+    /// Whether a view with the corners `start` and `end` on the viewer's render target differs
+    /// enough from the viewer's own, which is all of the render target, to be worth outlining.
+    fn differs_from_view(&self, (start, end): ((f32, f32), (f32, f32))) -> bool {
+        start.0.abs().max(start.1.abs()) >= VIEW_OUTLINE_MIN_DIFFERENCE
             || (end.0 - self.render_size.0).abs() >= VIEW_OUTLINE_MIN_DIFFERENCE
-            || (end.1 - self.render_size.1).abs() >= VIEW_OUTLINE_MIN_DIFFERENCE;
-        differs.then_some((start, end))
+            || (end.1 - self.render_size.1).abs() >= VIEW_OUTLINE_MIN_DIFFERENCE
     }
 }
 
@@ -784,6 +860,27 @@ mod test {
         // Same width leaves every point where it was.
         for x in [0.0, 200.0, 400.0, 639.0] {
             assert_eq!(anchor_ui_x(x, 640.0, 640.0), x);
+        }
+    }
+
+    #[test]
+    fn a_view_differs_from_the_viewers_by_any_edge_being_off_theirs() {
+        let projection = Projection {
+            camera: (0.0, 0.0),
+            zoom: 2.0,
+            render_size: (1280.0, 960.0),
+        };
+        let full = ((0.0, 0.0), (1280.0, 960.0));
+        assert!(!projection.differs_from_view(full));
+        assert!(!projection.differs_from_view(((-7.0, 7.0), (1273.0, 967.0))));
+        for differing in [
+            ((8.0, 0.0), (1288.0, 960.0)),
+            ((0.0, -8.0), (1280.0, 952.0)),
+            // A wider view around the viewer's, and a shorter one inside it.
+            ((0.0, 0.0), (1707.0, 960.0)),
+            ((0.0, 0.0), (1280.0, 720.0)),
+        ] {
+            assert!(projection.differs_from_view(differing), "{differing:?}");
         }
     }
 

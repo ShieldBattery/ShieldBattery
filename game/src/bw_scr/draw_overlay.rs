@@ -42,7 +42,7 @@ use self::production::ProductionState;
 use self::stats::ObserverViewCache;
 
 pub use self::first_person::{
-    FirstPersonView, PerspectiveFrame, PerspectiveVision, RecordedPerspective,
+    FirstPersonView, PerspectiveFrame, PerspectiveVision, PlayerViewOutline, RecordedPerspective,
 };
 
 // The overlay's fonts, colours, and disconnect presentation live in the host-compilable `overlay-ui`
@@ -482,6 +482,15 @@ impl MinimapMap {
             map_width,
             map_height,
         })
+    }
+
+    /// Where on the screen the minimap shows the place `map` of the map, in map pixels. A place
+    /// off the map is as far off the minimap.
+    fn screen_point(&self, map: (f32, f32)) -> Pos2 {
+        egui::pos2(
+            self.area.left() + map.0 / self.map_width as f32 * self.area.width(),
+            self.area.top() + map.1 / self.map_height as f32 * self.area.height(),
+        )
     }
 
     /// The place on the map the minimap shows at `point` of the screen, kept to the map.
@@ -1020,14 +1029,22 @@ impl OverlayState {
                         capture_mouse_scroll: hit.captures_scroll,
                     });
                 }
-                if let Some((view, render_size)) = perspectives.and_then(|x| x.view.as_ref()) {
-                    self.add_first_person_view(
-                        view,
-                        *render_size,
+                if let Some(perspectives) = perspectives {
+                    self.add_player_view_outlines(
+                        &perspectives.outlines,
+                        perspectives.render_size,
                         bw.map_size,
-                        &frame_output.selection_tiles,
                         &ctx,
                     );
+                    if let Some(view) = &perspectives.view {
+                        self.add_first_person_view(
+                            view,
+                            perspectives.render_size,
+                            bw.map_size,
+                            &frame_output.selection_tiles,
+                            &ctx,
+                        );
+                    }
                 }
                 if self.show_debug_ui {
                     self.add_debug_ui(bw, &ctx);
@@ -2620,6 +2637,11 @@ mod tests {
         // A quarter of the way down the control is a quarter of the way down the map.
         let point = minimap.map_point(pos2(138.0, 532.0));
         assert_eq!((point.x, point.y), (2048, 512));
+        // And back: a place on the map is where the control shows it, off the control for a
+        // place off the map.
+        assert_eq!(minimap.screen_point((2048.0, 512.0)), pos2(138.0, 532.0));
+        assert_eq!(minimap.screen_point((4096.0, 2048.0)), pos2(266.0, 628.0));
+        assert_eq!(minimap.screen_point((-64.0, 2112.0)), pos2(6.0, 632.0));
         // The square a dialog without that control leaves has the map fitted into it.
         let square = MinimapPlace {
             rect: egui::Rect::from_min_size(pos2(10.0, 500.0), egui::vec2(200.0, 200.0)),

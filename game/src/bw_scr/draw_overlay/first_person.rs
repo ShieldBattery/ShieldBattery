@@ -31,8 +31,19 @@ pub struct FirstPersonView {
     pub cursor_type: u8,
     /// Corners of the selection box the player is dragging.
     pub drag_rect: Option<((f32, f32), (f32, f32))>,
-    /// Corners of the player's own view, when it covers a different area than the viewer's.
-    pub player_view: Option<((f32, f32), (f32, f32))>,
+}
+
+/// The part of the map a recorded player has on screen, to be outlined in their color.
+#[derive(Clone)]
+pub struct PlayerViewOutline {
+    pub color: Color32,
+    /// Its corners on the viewer's screen, in render target pixels.
+    pub on_screen: ((f32, f32), (f32, f32)),
+    /// Its corners on the map, in map pixels.
+    pub on_map: ((f32, f32), (f32, f32)),
+    /// Whether the viewer is shown the game through this player's camera. Their outline is part
+    /// of that, and drawn whether or not the viewer has the players' cameras outlined.
+    pub seen_through: bool,
 }
 
 /// One perspective the replay recorded.
@@ -48,9 +59,12 @@ pub struct RecordedPerspective {
 pub struct PerspectiveFrame {
     /// Every perspective the replay recorded, in track order. Never empty.
     pub recorded: Vec<RecordedPerspective>,
-    /// The followed perspective as it is drawn this frame, with the render target size its
-    /// coordinates are in.
-    pub view: Option<(FirstPersonView, (u32, u32))>,
+    /// The render target size the coordinates of `view` and `outlines` are in.
+    pub render_size: (u32, u32),
+    /// The followed perspective as it is drawn this frame.
+    pub view: Option<FirstPersonView>,
+    /// The players' views to outline this frame.
+    pub outlines: Vec<PlayerViewOutline>,
 }
 
 impl PerspectiveFrame {
@@ -75,6 +89,51 @@ impl PerspectiveFrame {
 }
 
 impl OverlayState {
+    /// Outlines the recorded players' views over the game and on the minimap, for a map
+    /// `map_size` map pixels across, `render_size` being the render target size the outlines'
+    /// screen coordinates are in. Only the view the viewer is seeing the game through is outlined
+    /// while they have the players' cameras turned off.
+    pub(super) fn add_player_view_outlines(
+        &self,
+        outlines: &[PlayerViewOutline],
+        render_size: (u32, u32),
+        map_size: (u32, u32),
+        ctx: &egui::Context,
+    ) {
+        if render_size.0 == 0 || outlines.is_empty() {
+            return;
+        }
+        let scale = self.screen_size.0 as f32 / render_size.0 as f32;
+        let to_egui = |(x, y): (f32, f32)| pos2(x * scale, y * scale);
+        // Under every panel, as the game's own outline of the viewer's view on the minimap is.
+        let painter = ctx.layer_painter(LayerId::new(
+            Order::Background,
+            Id::new("player_view_outlines"),
+        ));
+        let minimap = self
+            .minimap_place
+            .and_then(|place| MinimapMap::shown_at(place, map_size.0, map_size.1));
+        let all = self.shell.panel_prefs().player_cameras;
+        for outline in outlines.iter().filter(|x| all || x.seen_through) {
+            let (start, end) = outline.on_screen;
+            painter.rect_stroke(
+                Rect::from_two_pos(to_egui(start), to_egui(end)),
+                0.0,
+                Stroke::new(1.0, outline.color.gamma_multiply(VIEW_OUTLINE_ALPHA)),
+                egui::StrokeKind::Inside,
+            );
+            if let Some(minimap) = &minimap {
+                let (start, end) = outline.on_map;
+                painter.with_clip_rect(minimap.area).rect_stroke(
+                    Rect::from_two_pos(minimap.screen_point(start), minimap.screen_point(end)),
+                    0.0,
+                    Stroke::new(1.0, outline.color),
+                    egui::StrokeKind::Inside,
+                );
+            }
+        }
+    }
+
     /// Draws the followed player's perspective, `render_size` being the render target size the
     /// view's coordinates are in.
     ///
@@ -101,16 +160,6 @@ impl OverlayState {
             Order::Background,
             Id::new("first_person_view"),
         ));
-        if let Some((start, end)) = view.player_view {
-            let rect = egui::Rect::from_two_pos(to_egui(start), to_egui(end));
-            painter.rect_stroke(
-                rect,
-                0.0,
-                Stroke::new(1.0, view.color.gamma_multiply(0.6)),
-                egui::StrokeKind::Inside,
-            );
-        }
-
         if let Some((start, end)) = view.drag_rect {
             let rect = egui::Rect::from_two_pos(to_egui(start), to_egui(end));
             painter.rect_stroke(
@@ -216,6 +265,10 @@ impl OverlayState {
         }
     }
 }
+
+/// How strongly a player's view is outlined over the game, where it frames what the viewer is
+/// watching. On the minimap, where it is a few pixels across, it is outlined at full strength.
+const VIEW_OUTLINE_ALPHA: f32 = 0.6;
 
 /// How long a cursor stays on a selection tile once the player's button under it is gone.
 const SLOT_HOLD_SECONDS: f64 = 0.3;

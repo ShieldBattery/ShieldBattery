@@ -11,7 +11,10 @@
 //! through and one for its menu. The host hides those for a watcher, and the header carries the
 //! same two in the overlay's own controls: a vision button opening an entire-map switch and a list
 //! of players with a switch each, which asks exactly what a click on a half of the matchup bar asks,
-//! and a menu button, which asks the host to open the game's menu the way its own key does.
+//! and a menu button, which asks the host to open the game's menu the way its own key does. In a
+//! game the host has recorded its players' perspectives for, the vision button's list has one more
+//! switch under the entire-map one, for outlining what each of those players has on screen: the
+//! other half of what a player can see, and drawn on the map this frame is around.
 //!
 //! The game clock stands between the two buttons. The minimap stays where it is whichever form the
 //! matchup takes, and with the matchup put away, so the clock is found in the same place in all of
@@ -171,6 +174,9 @@ pub struct MinimapFrameOutcome {
     /// Whether the shown player's selection and clicks are asked to be shown, if their toggle was
     /// pressed.
     pub perspective_actions: Option<bool>,
+    /// Whether what every recorded player has on screen is asked to be outlined, if its switch
+    /// changed.
+    pub player_cameras: Option<bool>,
     /// Whether the menu button was pressed.
     pub open_menu: bool,
     /// Which list is to be open next frame.
@@ -185,6 +191,7 @@ pub fn render_minimap_frame(
     square: Rect,
     shown: bool,
     view: &ObserverView,
+    player_cameras: bool,
     open: Option<MinimapPopover>,
     keys: MinimapKeys,
 ) -> Option<MinimapFrameOutcome> {
@@ -273,6 +280,7 @@ pub fn render_minimap_frame(
         show_perspective: None,
         perspective_camera: None,
         perspective_actions: None,
+        player_cameras: None,
         open_menu: menu.clicked(),
         popover,
     };
@@ -293,7 +301,8 @@ pub fn render_minimap_frame(
     let anchor = pos2(outer.left() + FRAME_PAD, outer.top() - PICKER_GAP);
     let drawn = match (open, perspectives, &perspective) {
         (Some(MinimapPopover::Vision), _, _) => {
-            Some((draw_picker(ctx, anchor, view, &mut outcome), vision.rect))
+            let list = draw_picker(ctx, anchor, view, player_cameras, &mut outcome);
+            Some((list, vision.rect))
         }
         (Some(MinimapPopover::Perspective), Some(perspectives), Some(row)) => {
             let (menu, picked) = draw_perspective_menu(ctx, anchor, perspectives);
@@ -793,11 +802,14 @@ fn draw_popover(
 }
 
 /// Draws the list of players hanging at `anchor`, each with a switch for their vision, and returns
-/// where it is. A switch thrown is recorded in `outcome`.
+/// where it is. Over the players are the switches that are about all of them: the entire map's,
+/// and in a game with recorded perspectives the one holding `player_cameras`. A switch thrown is
+/// recorded in `outcome`.
 fn draw_picker(
     ctx: &Context,
     anchor: Pos2,
     view: &ObserverView,
+    player_cameras: bool,
     outcome: &mut MinimapFrameOutcome,
 ) -> Rect {
     let id = Id::new("sb_minimap_vision_picker");
@@ -814,6 +826,20 @@ fn draw_picker(
             &mut show,
         ) {
             outcome.show_entire_map = Some(show);
+        }
+        if view.perspectives().is_some() {
+            let mut cameras = player_cameras;
+            if draw_switch_row(
+                ui,
+                width,
+                Id::new("sb_player_cameras_switch"),
+                None,
+                &text::player_name(PICKER_NAME_SIZE),
+                &tr!("observer.playerCameras", "Player Cameras"),
+                &mut cameras,
+            ) {
+                outcome.player_cameras = Some(cameras);
+            }
         }
         ui.add_space(theme::SPACE_SM);
         widgets::divider(ui);

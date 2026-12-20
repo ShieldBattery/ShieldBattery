@@ -546,30 +546,13 @@ impl Track {
     /// grab panning for the rest of the track.
     pub fn view_at(&self, time: f64) -> Option<View> {
         let at = time * self.ticks_per_frame as f64;
-        let offset = at - self.first_tick as f64;
-        if offset.is_nan() || offset < 0.0 {
-            return None;
-        }
-        let last = self.ticks.len().checked_sub(1)?;
-        let (index, fraction) = if offset >= last as f64 {
-            (last, 0.0)
-        } else {
-            (offset as usize, offset.fract())
-        };
+        let (index, fraction) = self.tick_at(time)?;
         let current = &self.ticks[index];
         let mut cursor = (current.cursor.0 as f64, current.cursor.1 as f64);
-        let mut screen = (current.screen.0 as f64, current.screen.1 as f64);
-        if let Some(next) = self.ticks.get(index + 1)
-            && fraction > 0.0
-        {
+        if self.ticks.get(index + 1).is_some() && fraction > 0.0 {
             cursor = self.cursor_between(index, fraction);
-            let dx = next.screen.0 as i32 - current.screen.0 as i32;
-            let dy = next.screen.1 as i32 - current.screen.1 as i32;
-            if dx.abs() <= MAX_SCROLL_STEP && dy.abs() <= MAX_SCROLL_STEP {
-                screen.0 += dx as f64 * fraction;
-                screen.1 += dy as f64 * fraction;
-            }
         }
+        let screen = self.screen_between(index, fraction);
 
         let end = self.events.partition_point(|e| e.tick as f64 <= at);
         let mut viewport = None;
@@ -619,6 +602,62 @@ impl Track {
             hover: hover.flatten(),
             placement: placement.flatten(),
         })
+    }
+
+    /// The top-left of the camera at `time`, in map pixels, moving between ticks as
+    /// [`Self::view_at`] has it. `None` before the first tick; the last tick holds after the
+    /// track ends.
+    pub fn camera_at(&self, time: f64) -> Option<(f32, f32)> {
+        let (index, fraction) = self.tick_at(time)?;
+        let screen = self.screen_between(index, fraction);
+        Some((screen.0 as f32, screen.1 as f32))
+    }
+
+    /// Every viewport the track's player saw the game through, in order, each with the time it
+    /// holds from, in frames.
+    pub fn viewports(&self) -> impl Iterator<Item = (f64, Viewport)> + '_ {
+        let ticks_per_frame = self.ticks_per_frame as f64;
+        self.events
+            .iter()
+            .filter_map(move |event| match event.kind {
+                EventKind::Viewport(viewport) => {
+                    Some((event.tick as f64 / ticks_per_frame, viewport))
+                }
+                _ => None,
+            })
+    }
+
+    /// The tick of `ticks` that `time` (in frames) is at or after, by its index, and how far
+    /// `time` is from it towards the next one (0..1). `None` before the first tick; past the
+    /// last one, the last.
+    fn tick_at(&self, time: f64) -> Option<(usize, f64)> {
+        let offset = time * self.ticks_per_frame as f64 - self.first_tick as f64;
+        if offset.is_nan() || offset < 0.0 {
+            return None;
+        }
+        let last = self.ticks.len().checked_sub(1)?;
+        Some(if offset >= last as f64 {
+            (last, 0.0)
+        } else {
+            (offset as usize, offset.fract())
+        })
+    }
+
+    /// The camera `fraction` (0..1) of the way from tick `index` to the tick after it: on a
+    /// line between the two, unless the camera cut from one to the other, or there is no tick
+    /// after it, which both leave it at tick `index`.
+    fn screen_between(&self, index: usize, fraction: f64) -> (f64, f64) {
+        let current = self.ticks[index].screen;
+        let mut screen = (current.0 as f64, current.1 as f64);
+        if let Some(next) = self.ticks.get(index + 1) {
+            let dx = next.screen.0 as i32 - current.0 as i32;
+            let dy = next.screen.1 as i32 - current.1 as i32;
+            if dx.abs() <= MAX_SCROLL_STEP && dy.abs() <= MAX_SCROLL_STEP {
+                screen.0 += dx as f64 * fraction;
+                screen.1 += dy as f64 * fraction;
+            }
+        }
+        screen
     }
 
     /// The cursor `fraction` (0..1) of the way from tick `index` to the tick after it, which must
@@ -3566,6 +3605,30 @@ mod test {
                 track_event(40, EventKind::Focus(true)),
             ],
         )
+    }
+
+    #[test]
+    fn the_camera_alone_moves_as_the_views_does() {
+        let track = view_track();
+        assert_eq!(track.camera_at(9.999), None);
+        for time in [10.0, 10.25, 10.5, 11.25, 11.75, 12.0, 1000.0] {
+            let view = track.view_at(time).unwrap();
+            assert_eq!(track.camera_at(time), Some(view.screen), "{time}");
+        }
+        // Half way along a scroll, and held through a cut until the tick it lands on.
+        assert_eq!(track.camera_at(10.25), Some((8.0, 0.0)));
+        assert_eq!(track.camera_at(11.25), Some((32.0, 0.0)));
+        assert_eq!(track.camera_at(11.5), Some((1000.0, 0.0)));
+    }
+
+    #[test]
+    fn viewports_come_with_the_time_they_hold_from() {
+        let viewports: Vec<(f64, f32)> = view_track()
+            .viewports()
+            .map(|(from, viewport)| (from, viewport.zoom))
+            .collect();
+        // Ticks 15 and 24, at 2 ticks a frame.
+        assert_eq!(viewports, [(7.5, 1.0), (12.0, 2.0)]);
     }
 
     #[test]

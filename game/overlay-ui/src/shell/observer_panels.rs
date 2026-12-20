@@ -426,14 +426,8 @@ impl ObserverPanels {
                 intents.push(Intent::ToggleVision { player_id });
             }
         }
-        let minimap_rects = self.frame_minimap(
-            ctx,
-            view,
-            host.minimap_rect,
-            prefs.minimap,
-            hotkeys,
-            intents,
-        );
+        let minimap_rects =
+            self.frame_minimap(ctx, view, host.minimap_rect, prefs, hotkeys, intents);
         hit_rects.extend(minimap_rects.into_iter().map(HitRect::new));
 
         let mut playback_placement = PlaybackControlsPlacement::default();
@@ -824,18 +818,19 @@ impl ObserverPanels {
     /// turns what the watcher did with its header into intents. Returns the rects the frame takes the
     /// pointer in.
     ///
-    /// `square` is where the host says the minimap is, `wanted` whether the watcher has the
-    /// minimap's panel on, and `hotkeys` what the header's cards name.
+    /// `square` is where the host says the minimap is, `prefs` whether the watcher has the
+    /// minimap's panel on and what of theirs the frame's own switches hold, and `hotkeys` what the
+    /// header's cards name.
     fn frame_minimap(
         &mut self,
         ctx: &Context,
         view: &ObserverView,
         square: Option<Rect>,
-        wanted: bool,
+        prefs: &mut PanelPrefs,
         hotkeys: &Hotkeys,
         intents: &mut Vec<Intent>,
     ) -> Vec<Rect> {
-        let shown = wanted && square.is_some();
+        let shown = prefs.minimap && square.is_some();
         if !shown {
             self.minimap_popover = None;
         }
@@ -856,6 +851,7 @@ impl ObserverPanels {
             square,
             shown,
             view,
+            prefs.player_cameras,
             self.minimap_popover,
             observer::MinimapKeys {
                 vision: &vision_keys,
@@ -880,6 +876,9 @@ impl ObserverPanels {
         }
         if let Some(show) = outcome.perspective_actions {
             intents.push(Intent::SetPerspectiveActions(show));
+        }
+        if let Some(show) = outcome.player_cameras {
+            prefs.player_cameras = show;
         }
         if outcome.open_menu {
             self.minimap_popover = None;
@@ -979,7 +978,15 @@ mod tests {
                     ..Default::default()
                 });
                 let mut intents = Vec::new();
-                panels.frame_minimap(&ctx, &game, Some(square), true, &hotkeys, &mut intents);
+                let mut prefs = PanelPrefs::default();
+                panels.frame_minimap(
+                    &ctx,
+                    &game,
+                    Some(square),
+                    &mut prefs,
+                    &hotkeys,
+                    &mut intents,
+                );
                 ctx.end_pass().textures_delta.clear();
                 intents
             };
@@ -1008,6 +1015,83 @@ mod tests {
             let intents = frame(&mut panels, vec![button(false)]);
             assert_eq!(intents.len(), 1, "{intents:?}");
             assert!(matches!(intents[0], Intent::SetShowEntireMap(value) if value != initial));
+            assert_eq!(panels.minimap_popover, Some(MinimapPopover::Vision));
+        }
+    }
+
+    #[test]
+    fn the_player_cameras_switch_is_the_watchers_own_and_only_in_a_game_with_perspectives() {
+        use super::{ObserverPanels, hotkeys::Hotkeys};
+        use crate::kit::{theme, tiers, widgets};
+        use crate::observer::MinimapPopover;
+
+        for (recorded, initial) in [(true, false), (true, true), (false, true)] {
+            let ctx = fresh_ctx();
+            let mut panels = ObserverPanels {
+                minimap_popover: Some(MinimapPopover::Vision),
+                ..Default::default()
+            };
+            let game = if recorded {
+                with_perspectives(empty_game())
+            } else {
+                empty_game()
+            };
+            let mut prefs = PanelPrefs {
+                player_cameras: initial,
+                ..Default::default()
+            };
+            let hotkeys = Hotkeys::default();
+            let mut time = 0.0;
+            let mut frame = |panels: &mut ObserverPanels, prefs: &mut PanelPrefs, events| {
+                time += 0.1;
+                ctx.begin_pass(egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, SMALL_SCREEN)),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                });
+                let mut intents = Vec::new();
+                let square = Some(MINIMAP_SQUARE);
+                panels.frame_minimap(&ctx, &game, square, prefs, &hotkeys, &mut intents);
+                ctx.end_pass().textures_delta.clear();
+                intents
+            };
+            for _ in 0..3 {
+                assert!(frame(&mut panels, &mut prefs, Vec::new()).is_empty());
+            }
+            let picker = ctx
+                .memory(|memory| memory.area_rect(egui::Id::new("sb_minimap_vision_picker")))
+                .expect("the vision picker is drawn");
+            // The row under the entire map's.
+            let switch = egui::pos2(
+                picker.right() - tiers::PANEL_MARGIN_WIDTH * 0.5 - widgets::SWITCH_SIZE.x * 0.5,
+                picker.top()
+                    + tiers::PANEL_MARGIN_HEIGHT * 0.5
+                    + 20.0
+                    + theme::SPACE_XS
+                    + theme::HIT_PANEL * 1.5,
+            );
+            let button = |pressed| egui::Event::PointerButton {
+                pos: switch,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            for event in [
+                egui::Event::PointerMoved(switch),
+                button(true),
+                button(false),
+            ] {
+                // Nothing is asked of the host: what the watcher is shown of the players' cameras
+                // is theirs to keep from game to game.
+                let intents = frame(&mut panels, &mut prefs, vec![event]);
+                assert!(intents.is_empty(), "{recorded} {initial} {intents:?}");
+            }
+            assert_eq!(
+                prefs.player_cameras,
+                initial != recorded,
+                "{recorded} {initial}"
+            );
             assert_eq!(panels.minimap_popover, Some(MinimapPopover::Vision));
         }
     }
@@ -1807,7 +1891,7 @@ mod tests {
             ctx,
             game,
             Some(MINIMAP_SQUARE),
-            true,
+            &mut PanelPrefs::default(),
             &super::Hotkeys::default(),
             &mut intents,
         );

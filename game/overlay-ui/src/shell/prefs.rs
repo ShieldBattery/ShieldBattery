@@ -140,6 +140,11 @@ pub struct PanelPrefs {
     /// through it playback is. Not a panel, so hiding every panel does not quietly switch it off:
     /// a viewer who asked not to be told how long a game runs has not asked for a tidier screen.
     pub spoiler_free: bool,
+    /// Whether what each player has on screen is outlined, over the game and on the minimap, in a
+    /// game their perspectives were recorded for. Not a panel: the outlines are drawn on the game
+    /// itself, and a watcher who put every panel away to see more of the game has not asked for
+    /// less to be shown of it.
+    pub player_cameras: bool,
     /// Which measurement the graphs panel is plotting. Not a panel either: it is what the one
     /// panel is currently about, and a watcher who left it on income expects income back.
     pub graph_series: GraphSeries,
@@ -220,6 +225,7 @@ impl Default for PanelPrefs {
             dock: true,
             dock_expanded: false,
             spoiler_free: false,
+            player_cameras: true,
             graph_series: GraphSeries::ArmyValue,
             graph_per_player: false,
             hidden_by_all: None,

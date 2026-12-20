@@ -231,7 +231,16 @@ pub fn recorded_track() -> Option<Track> {
     if track.is_empty() { None } else { Some(track) }
 }
 
-static REPLAY_TRACKS: OnceLock<Vec<Track>> = OnceLock::new();
+static REPLAY_TRACKS: OnceLock<ReplayTracks> = OnceLock::new();
+
+/// The perspectives the replay being watched recorded.
+struct ReplayTracks {
+    tracks: Vec<Track>,
+    /// Each track's viewports in order, with the time each holds from, in frames. A track has a
+    /// handful of them among its thousands of events, and every drawn frame asks for the one in
+    /// effect.
+    viewports: Vec<Vec<(f64, Viewport)>>,
+}
 
 /// Sets the perspectives the replay being watched recorded. Only the first call has an effect.
 /// Tracks that can't show a camera or a cursor aren't kept, as they would be offered as
@@ -239,14 +248,61 @@ static REPLAY_TRACKS: OnceLock<Vec<Track>> = OnceLock::new();
 /// its start reads as one), and ones that never say what their player's view was.
 pub fn set_replay_tracks(mut tracks: Vec<Track>) {
     tracks.retain(|track| !track.is_empty() && track.has_viewport());
-    if REPLAY_TRACKS.set(tracks).is_err() {
+    let viewports = tracks
+        .iter()
+        .map(|track| track.viewports().collect())
+        .collect();
+    if REPLAY_TRACKS
+        .set(ReplayTracks { tracks, viewports })
+        .is_err()
+    {
         warn!("Tried to set first-person replay tracks twice");
     }
 }
 
 /// The perspectives the replay being watched recorded.
 pub fn replay_tracks() -> &'static [Track] {
-    REPLAY_TRACKS.get().map(|x| &x[..]).unwrap_or(&[])
+    REPLAY_TRACKS.get().map(|x| &x.tracks[..]).unwrap_or(&[])
+}
+
+/// What a recorded player has of the map on screen: the top-left of their camera, in map pixels,
+/// and the viewport they see the game through.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct RecordedCamera {
+    pub screen: (f32, f32),
+    pub viewport: Viewport,
+}
+
+/// The camera of each of [`replay_tracks`] at `time`, in frames. `None` for a track that has none
+/// then: its recording has yet to start or is over, or it has yet to say what its player's
+/// viewport is.
+pub fn recorded_cameras(time: f64) -> Vec<Option<RecordedCamera>> {
+    let Some(replay) = REPLAY_TRACKS.get() else {
+        return Vec::new();
+    };
+    replay
+        .tracks
+        .iter()
+        .zip(&replay.viewports)
+        .map(|(track, viewports)| camera_at(track, viewports, time))
+        .collect()
+}
+
+/// The camera `track` shows at `time`, `viewports` being the track's own (see
+/// [`ReplayTracks::viewports`]).
+fn camera_at(track: &Track, viewports: &[(f64, Viewport)], time: f64) -> Option<RecordedCamera> {
+    // A track's last tick holds for any time after it, which for a camera would leave the view
+    // of a player who has left the game standing where they left it.
+    let over = track
+        .last_frame()
+        .is_none_or(|last| time >= last as f64 + 1.0);
+    if over {
+        return None;
+    }
+    let screen = track.camera_at(time)?;
+    let held = viewports.partition_point(|&(from, _)| from <= time);
+    let (_, viewport) = *viewports[..held].last()?;
+    (viewport.zoom > 0.0).then_some(RecordedCamera { screen, viewport })
 }
 
 /// How long the viewer's mouse has to stay still before their own cursor hides while a player's
@@ -488,6 +544,12 @@ pub fn playback_frame(frame: u32, frame_ms: f64, camera: (u32, u32)) -> Option<P
     })
 }
 
+/// The replay time a frame drawn at `frame` shows, in frames, whether or not a perspective is
+/// shown on it.
+pub fn replay_time(frame: u32, frame_ms: f64) -> f64 {
+    advance_clock(&mut PLAYBACK.lock().clock, frame, frame_ms, Instant::now())
+}
+
 /// Remembers where a follow move left the camera (as read back after the move, since moves are
 /// clamped to the map).
 pub fn camera_moved_to(camera: (u32, u32)) {
@@ -535,6 +597,65 @@ mod test {
             .collect();
         assert_eq!(ticks, [8, 5, 4, 3, 3, 2, 2]);
         assert_eq!(ticks_per_frame(f64::NAN), 0);
+    }
+
+    /// A track whose camera scrolls right by 32 map pixels a frame from frame 10 to frame 20,
+    /// through a viewport that zooms in at frame 15.
+    fn scrolling_track() -> Track {
+        let owner = TrackOwner {
+            sb_user_id: 1,
+            storm_id: 0,
+            bw_player_id: 0,
+        };
+        let mut recorder = TrackRecorder::new(owner, 2);
+        let viewport = |zoom| {
+            EventKind::Viewport(Viewport {
+                render_width: 1280,
+                render_height: 960,
+                zoom,
+            })
+        };
+        for (frame, zoom) in [(10, 2.0), (15, 4.0)] {
+            recorder.push_event(Event {
+                frame,
+                sub: 0,
+                kind: viewport(zoom),
+            });
+        }
+        for frame in 10..=20u32 {
+            recorder.push_sample(Sample {
+                frame,
+                sub: 0,
+                cursor: (0, 0),
+                screen: ((frame as u16 - 10) * 32, 64),
+                region: CursorRegion::Game,
+                cursor_type: 0,
+            });
+        }
+        recorder.snapshot(false)
+    }
+
+    #[test]
+    fn a_recorded_camera_is_there_from_its_tracks_start_to_its_end() {
+        let track = scrolling_track();
+        let viewports: Vec<(f64, Viewport)> = track.viewports().collect();
+        let camera = |time| camera_at(&track, &viewports, time);
+        assert_eq!(camera(9.5), None);
+        let at_start = camera(10.0).unwrap();
+        assert_eq!(
+            (at_start.screen, at_start.viewport.zoom),
+            ((0.0, 64.0), 2.0)
+        );
+        let midway = camera(12.25).unwrap();
+        assert_eq!((midway.screen, midway.viewport.zoom), ((72.0, 64.0), 2.0));
+        assert_eq!(camera(15.0).unwrap().viewport.zoom, 4.0);
+        assert_eq!(camera(20.5).unwrap().screen, (320.0, 64.0));
+        // The track's last frame is over.
+        assert_eq!(camera(21.0), None);
+        assert_eq!(camera(5000.0), None);
+        // Nothing says what the camera was seen through.
+        assert_eq!(camera_at(&track, &[], 12.0), None);
+        assert_eq!(camera_at(&track, &viewports[1..], 12.0), None);
     }
 
     #[test]
