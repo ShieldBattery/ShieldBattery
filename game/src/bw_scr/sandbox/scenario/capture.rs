@@ -664,6 +664,7 @@ unsafe fn capture_as(bw: &BwScr, players: Vec<GamePlayer>, map: ScenarioMap) -> 
                 ai_off: super::super::computer_ai::is_ai_off(player.id),
                 controlled_by: (!player.local).then_some(ControlledBy::HoldStill),
                 recording: None,
+                rules: None,
                 explored: Vec::new(),
                 team: player.team,
                 minerals: game.minerals(player.id),

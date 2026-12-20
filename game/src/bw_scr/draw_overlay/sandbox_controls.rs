@@ -197,6 +197,7 @@ fn draft_view(bw: &BwVars, draft: &sandbox::DraftPanel, screen: Rect) -> Scenari
                     ControlledBy::HoldStill => SideControl::HoldStill,
                     ControlledBy::Recorded => SideControl::Recorded,
                     ControlledBy::Replay => SideControl::Replay,
+                    ControlledBy::Rules => SideControl::Rules,
                 },
                 recording_frames: side.recording_frames,
                 then: match side.then {
@@ -655,6 +656,7 @@ fn authoring_change(edit: ScenarioEdit, bw: &BwVars, screen: Rect) -> AuthoringC
                 SideControl::HoldStill => ControlledBy::HoldStill,
                 SideControl::Recorded => ControlledBy::Recorded,
                 SideControl::Replay => ControlledBy::Replay,
+                SideControl::Rules => ControlledBy::Rules,
             },
         },
         ScenarioEdit::SetRecordingEnd { player, then } => AuthoringChange::SetRecordingEnd {

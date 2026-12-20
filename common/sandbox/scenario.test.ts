@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest'
+import protossFixture from './round-trip-fixtures/protoss.json'
 import zergFixture from './round-trip-fixtures/zerg.json'
 import {
   MAX_CAMERA_KEYS,
@@ -1561,6 +1562,141 @@ describe('common/sandbox/scenario', () => {
       file.reference.opponentsHash = 'abc'
       const result = readSandboxScenario(file)
       expect(!result.ok && result.reason).toContain('reference.opponentsHash')
+    })
+  })
+
+  describe("a side's simple rules", () => {
+    // The Protoss fixture's Terran side plays by rules: one group with every optional part, and
+    // one with none.
+    const copyOfRules = (): any => JSON.parse(JSON.stringify(protossFixture))
+
+    test('rules read back as they are written', () => {
+      const file = copyOfRules()
+      const result = readSandboxScenario(file)
+      expect(result.ok).toBe(true)
+      expect(result.ok && result.scenario.players[1]).toEqual(file.players[1])
+    })
+
+    test('a group with no retreat, chase or repeat leaves them out', () => {
+      const result = readSandboxScenario(copyOfRules())
+      const group = result.ok ? result.scenario.players[1].rules!.groups[1] : undefined
+      expect(group).toBeDefined()
+      expect(group).not.toHaveProperty('retreat')
+      expect(group).not.toHaveProperty('chase')
+      expect(group).not.toHaveProperty('repeatEvery')
+    })
+
+    test('frames that stay equal are allowed', () => {
+      const file = copyOfRules()
+      file.players[1].rules.groups[0].orders[1].frame = 24
+      expect(readSandboxScenario(file).ok).toBe(true)
+    })
+
+    const refused: Array<[string, (file: any) => void, string]> = [
+      [
+        'rules on a side held still',
+        f => (f.players[1].controlledBy = 'holdStill'),
+        'players[1].rules',
+      ],
+      ['rules on the person', f => (f.players[0].rules = f.players[1].rules), 'players[0].rules'],
+      [
+        'a side with no rules',
+        f => delete f.players[1].rules,
+        'is rules, but the player has no rules',
+      ],
+      [
+        'too many groups',
+        f => {
+          const groups = f.players[1].rules.groups
+          while (groups.length < 17) {
+            groups.push({ ...groups[1] })
+          }
+        },
+        'rules.groups',
+      ],
+      ['a group with no name', f => (f.players[1].rules.groups[0].name = '  '), 'groups[0].name'],
+      [
+        'a name that is too long',
+        f => (f.players[1].rules.groups[0].name = 'x'.repeat(33)),
+        'groups[0].name',
+      ],
+      [
+        'a unit that is no whole number',
+        f => (f.players[1].rules.groups[0].units[1] = 1.5),
+        'units[1]',
+      ],
+      ['a unit the scenario lacks', f => (f.players[1].rules.groups[0].units[1] = 99), 'units[1]'],
+      [
+        'a unit of another player',
+        f => (f.players[1].rules.groups[0].units[1] = 13),
+        'names a unit of another player',
+      ],
+      [
+        'a unit in two groups',
+        f => (f.players[1].rules.groups[1].units[0] = 14),
+        'groups[1].units[0]',
+      ],
+      [
+        'orders out of order',
+        f => (f.players[1].rules.groups[0].orders[1].frame = 23),
+        'is before the frame of the order before it',
+      ],
+      [
+        'a frame past the largest',
+        f => (f.players[1].rules.groups[0].orders[0].frame = 0x10000),
+        'orders[0].frame',
+      ],
+      [
+        'too many orders',
+        f => {
+          const orders = f.players[1].rules.groups[1].orders
+          while (orders.length < 65) {
+            orders.push(orders[0])
+          }
+        },
+        'groups[1].orders',
+      ],
+      [
+        'an unknown order',
+        f => (f.players[1].rules.groups[0].orders[0].order.kind = 'flee'),
+        'orders[0].order.kind',
+      ],
+      [
+        'an attack on a unit the scenario lacks',
+        f => (f.players[1].rules.groups[0].orders[4].order.target = 99),
+        'orders[4].order.target',
+      ],
+      ['no fightBack', f => delete f.players[1].rules.groups[1].fightBack, 'groups[1].fightBack'],
+      [
+        'a retreat below nothing',
+        f => (f.players[1].rules.groups[0].retreat.below = 0),
+        'retreat.below',
+      ],
+      [
+        'a retreat below everything',
+        f => (f.players[1].rules.groups[0].retreat.below = 100),
+        'retreat.below',
+      ],
+      [
+        'a retreat off the map',
+        f => (f.players[1].rules.groups[0].retreat.x = 128 * 32),
+        'retreat.x',
+      ],
+      ['a chase of no range', f => (f.players[1].rules.groups[0].chase.range = 0), 'chase.range'],
+      ['a chase too far', f => (f.players[1].rules.groups[0].chase.range = 33), 'chase.range'],
+      ['a repeat too soon', f => (f.players[1].rules.groups[0].repeatEvery = 23), 'repeatEvery'],
+      [
+        'a repeat before the last order',
+        f => (f.players[1].rules.groups[0].repeatEvery = 680),
+        'repeatEvery',
+      ],
+    ]
+    test.each(refused)('%s is refused', (_name, change, problem) => {
+      const file = copyOfRules()
+      change(file)
+      const result = readSandboxScenario(file)
+      expect(result.ok).toBe(false)
+      expect(!result.ok && result.reason).toContain(problem)
     })
   })
 })

@@ -13,6 +13,7 @@ import {
   ScenarioPlayer,
   ScenarioRecording,
   ScenarioRecordingEnd,
+  ScenarioRuleGroup,
   ScenarioRun,
   ScenarioUnit,
 } from './scenario'
@@ -121,6 +122,7 @@ const PLAYER_FIELDS: Fields<ScenarioPlayer> = {
   controlledBy: true,
   explored: true,
   recording: true,
+  rules: true,
 }
 
 const RECORDING_FIELDS: Fields<ScenarioRecording> = {
@@ -130,6 +132,16 @@ const RECORDING_FIELDS: Fields<ScenarioRecording> = {
   groups: true,
   commands: true,
   then: true,
+}
+
+const RULE_GROUP_FIELDS: Fields<ScenarioRuleGroup> = {
+  name: true,
+  units: true,
+  orders: true,
+  fightBack: true,
+  retreat: true,
+  chase: true,
+  repeatEvery: true,
 }
 
 const RECORDING_END_KINDS: Record<ScenarioRecordingEnd['kind'], true> = {
@@ -307,6 +319,15 @@ describe('common/sandbox/round-trip-fixtures', () => {
     expect(Object.keys(RECORDING_END_KINDS).filter(k => !kinds.has(k as never))).toEqual([])
     const commands = recordings.flatMap(r => r.commands)
     expect(commands.some(c => c.units?.length)).toBe(true)
+  })
+
+  test('every field of a rule group, and every kind of its orders, is held by some file', () => {
+    const groups = allScenarios().flatMap(s => s.players.flatMap(p => p.rules?.groups ?? []))
+    expect(Object.keys(RULE_GROUP_FIELDS).filter(f => !groups.some(g => f in g))).toEqual([])
+    expect(new Set(groups.map(g => g.fightBack))).toEqual(new Set([true, false]))
+    const kinds = new Set(groups.flatMap(g => g.orders.map(o => o.order.kind)))
+    const wanted = ['move', 'attackMove', 'patrol', 'hold', 'attackUnit', 'none']
+    expect(wanted.filter(k => !kinds.has(k as never))).toEqual([])
   })
 
   test('every kind of goal and mark is held by some file, with each of its fields', () => {

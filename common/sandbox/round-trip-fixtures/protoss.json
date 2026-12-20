@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "id": "00000000-0000-4000-8000-000000000003",
   "name": "Round trip: protoss",
-  "description": "Every Protoss state: a Nexus training Probes and rallying to a point, a Gateway training a Zealot and a Dragoon and rallying to a Zealot with four kills that the computer parasited and blinded, a Forge upgrading ground weapons and Templar Archives researching Psionic Storm, both powered by a Pylon, a Zealot and a Dragoon loaded in a Shuttle, a Reaver with three Scarabs, Probes carrying minerals and gas, and a Dragoon holding. A Probe carrying minerals is loaded in the Shuttle. A Carrier holds four Interceptors. A Reaver stands on a spot whose ground its box does not fit.",
+  "description": "Every Protoss state: a Nexus training Probes and rallying to a point, a Gateway training a Zealot and a Dragoon and rallying to a Zealot with four kills that the computer parasited and blinded, a Forge upgrading ground weapons and Templar Archives researching Psionic Storm, both powered by a Pylon, a Zealot and a Dragoon loaded in a Shuttle, a Reaver with three Scarabs, Probes carrying minerals and gas, and a Dragoon holding. A Probe carrying minerals is loaded in the Shuttle. A Carrier holds four Interceptors. A Reaver stands on a spot whose ground its box does not fit. The Terran side plays by simple rules: a group of two Marines with timed orders of every kind, fighting back, retreating, chasing and repeating, and a group of one Marine that holds.",
   "createdAt": "2026-12-18T00:00:00.000Z",
   "updatedAt": "2026-12-18T00:00:00.000Z",
   "map": {
@@ -32,7 +32,85 @@
       "gas": 0,
       "upgrades": [],
       "tech": [],
-      "controlledBy": "holdStill"
+      "controlledBy": "rules",
+      "rules": {
+        "groups": [
+          {
+            "name": "Marines",
+            "units": [14, 18],
+            "orders": [
+              {
+                "frame": 24,
+                "order": {
+                  "kind": "move",
+                  "x": 2600,
+                  "y": 3100
+                }
+              },
+              {
+                "frame": 240,
+                "order": {
+                  "kind": "attackMove",
+                  "x": 3290,
+                  "y": 3790
+                }
+              },
+              {
+                "frame": 400,
+                "order": {
+                  "kind": "patrol",
+                  "x": 3000,
+                  "y": 3400,
+                  "returnX": 2700,
+                  "returnY": 3300
+                }
+              },
+              {
+                "frame": 520,
+                "order": {
+                  "kind": "hold"
+                }
+              },
+              {
+                "frame": 600,
+                "order": {
+                  "kind": "attackUnit",
+                  "target": 13
+                }
+              },
+              {
+                "frame": 680,
+                "order": {
+                  "kind": "none"
+                }
+              }
+            ],
+            "fightBack": true,
+            "retreat": {
+              "below": 40,
+              "x": 2540,
+              "y": 3400
+            },
+            "chase": {
+              "range": 6
+            },
+            "repeatEvery": 720
+          },
+          {
+            "name": "Sentry",
+            "units": [19],
+            "orders": [
+              {
+                "frame": 0,
+                "order": {
+                  "kind": "hold"
+                }
+              }
+            ],
+            "fightBack": false
+          }
+        ]
+      }
     }
   ],
   "units": [
@@ -303,6 +381,32 @@
       "y": 3200,
       "hitPoints": 100,
       "shields": 80,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    },
+    {
+      "index": 18,
+      "unitType": 0,
+      "owner": 1,
+      "x": 2740,
+      "y": 3100,
+      "hitPoints": 40,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      }
+    },
+    {
+      "index": 19,
+      "unitType": 0,
+      "owner": 1,
+      "x": 2760,
+      "y": 3160,
+      "hitPoints": 40,
+      "shields": 0,
       "energy": 0,
       "order": {
         "kind": "none"

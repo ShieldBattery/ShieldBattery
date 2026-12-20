@@ -411,6 +411,11 @@ export interface ScenarioPlayer {
    */
   recording?: ScenarioRecording
   /**
+   * For a computer controlled by `rules`: the groups of its units and the simple rules each plays
+   * by. Present exactly when it is.
+   */
+  rules?: ScenarioRules
+  /**
    * The tiles the player has explored, as runs like the scenario's `creep`, for a scenario taken
    * from a replay. Left out, the player starts with the map unexplored, as every game does.
    */
@@ -419,15 +424,71 @@ export interface ScenarioPlayer {
 
 /**
  * Who gives the orders of a computer player: `holdStill`, nobody; `replay`, the replay the scenario
- * was taken from, whose next commands its units are given; or `recorded`, the player's `recording`.
+ * was taken from, whose next commands its units are given; `recorded`, the player's `recording`; or
+ * `rules`, the player's `rules`.
  */
-export type ScenarioControlledBy = 'holdStill' | 'replay' | 'recorded'
+export type ScenarioControlledBy = 'holdStill' | 'replay' | 'recorded' | 'rules'
 
 export const ALL_SCENARIO_CONTROLLERS: ReadonlyArray<ScenarioControlledBy> = [
   'holdStill',
   'replay',
   'recorded',
+  'rules',
 ]
+
+/**
+ * The simple rules a computer player plays by: groups of its units, each with timed orders and
+ * reactions. Units of the player that are in no group keep still, as `holdStill` does.
+ */
+export interface ScenarioRules {
+  groups: ScenarioRuleGroup[]
+}
+
+/** A group of a computer player's units, and the rules they play by together. */
+export interface ScenarioRuleGroup {
+  /** What the group is called, up to 32 characters. */
+  name: string
+  /** The `index` of each unit of the group, which must be units of the player. */
+  units: number[]
+  /** By frame. */
+  orders: ScenarioTimedOrder[]
+  /**
+   * Whether a unit of the group that an enemy it can attack hits attacks back, the whole group with
+   * it, and then returns to its current order.
+   */
+  fightBack: boolean
+  /** Left out, the group's units never retreat. */
+  retreat?: ScenarioRetreat
+  /** Left out, the group's units only attack what their orders and `fightBack` have them attack. */
+  chase?: ScenarioChase
+  /**
+   * Left out, the group's orders run once. Otherwise they start over every this many frames, their
+   * frames counted from the start of each time round. It is more than every order's frame.
+   */
+  repeatEvery?: number
+}
+
+/** An order the units of a group are given, at `frame` frames from the start of a run. */
+export interface ScenarioTimedOrder {
+  frame: number
+  /** `none` stops the units. */
+  order: ScenarioOrder
+}
+
+/**
+ * A unit below `below` percent of its hit points and shields moves to the point (`x`, `y`), in
+ * pixels, and stays there.
+ */
+export interface ScenarioRetreat {
+  below: number
+  x: number
+  y: number
+}
+
+/** Units attack enemies that come within `range` tiles of them, and give up beyond twice that. */
+export interface ScenarioChase {
+  range: number
+}
 
 /**
  * The orders the author gave a computer player's units in the builder, kept the way a replay's are
@@ -1577,6 +1638,100 @@ function readTaggedCommands(
   })
 }
 
+/** The most groups a computer player's rules can have. */
+const MAX_RULE_GROUPS = 16
+const MAX_RULE_GROUP_NAME = 32
+/** The most timed orders one rule group can have. */
+const MAX_GROUP_ORDERS = 64
+const MIN_REPEAT_EVERY = 24
+const MAX_CHASE_RANGE = 32
+
+/** The rules of the player with index `playerIndex`, at `path`. */
+function readRules(
+  value: unknown,
+  path: string,
+  playerIndex: number,
+  ctx: ScenarioContext,
+): ScenarioRules {
+  const rules = record(value, path)
+  const inGroup = new Set<number>()
+  const groups = array(rules.groups, `${path}.groups`, MAX_RULE_GROUPS).map((value, i) => {
+    const groupPath = `${path}.groups[${i}]`
+    const group = record(value, groupPath)
+    const name = string(group.name, `${groupPath}.name`, MAX_RULE_GROUP_NAME)
+    if (!name.trim()) {
+      fail(`${groupPath}.name`, 'is empty')
+    }
+    const units = array(group.units, `${groupPath}.units`, MAX_UNITS).map((value, j) => {
+      const unitPath = `${groupPath}.units[${j}]`
+      const index = integer(value, unitPath, 0, MAX_UNITS - 1)
+      const unit = ctx.units.get(index)
+      if (!unit) {
+        fail(unitPath, 'names no unit of the scenario')
+      }
+      if (unit.owner !== playerIndex) {
+        fail(unitPath, 'names a unit of another player')
+      }
+      if (inGroup.has(index)) {
+        fail(unitPath, 'names a unit that is already in a group')
+      }
+      inGroup.add(index)
+      return index
+    })
+    let previousFrame = 0
+    const orders = array(group.orders, `${groupPath}.orders`, MAX_GROUP_ORDERS).map((value, j) => {
+      const orderPath = `${groupPath}.orders[${j}]`
+      const timed = record(value, orderPath)
+      const frame = integer(timed.frame, `${orderPath}.frame`, 0, MAX_FRAMES)
+      if (frame < previousFrame) {
+        fail(`${orderPath}.frame`, 'is before the frame of the order before it')
+      }
+      previousFrame = frame
+      const order = readOrder(timed.order, `${orderPath}.order`)
+      if (order.kind === 'attackUnit' && !ctx.units.has(order.target)) {
+        fail(`${orderPath}.order.target`, 'names no unit of the scenario')
+      }
+      return { frame, order }
+    })
+    if (typeof group.fightBack !== 'boolean') {
+      fail(`${groupPath}.fightBack`, 'is not true or false')
+    }
+    let retreat: ScenarioRetreat | undefined
+    if (group.retreat !== undefined) {
+      const retreatPath = `${groupPath}.retreat`
+      const read = record(group.retreat, retreatPath)
+      retreat = {
+        below: integer(read.below, `${retreatPath}.below`, 1, 99),
+        x: mapX(read.x, `${retreatPath}.x`, ctx.map),
+        y: mapY(read.y, `${retreatPath}.y`, ctx.map),
+      }
+    }
+    let chase: ScenarioChase | undefined
+    if (group.chase !== undefined) {
+      const chasePath = `${groupPath}.chase`
+      const read = record(group.chase, chasePath)
+      chase = { range: integer(read.range, `${chasePath}.range`, 1, MAX_CHASE_RANGE) }
+    }
+    const repeatEvery =
+      group.repeatEvery === undefined
+        ? undefined
+        : integer(group.repeatEvery, `${groupPath}.repeatEvery`, MIN_REPEAT_EVERY, MAX_FRAMES)
+    if (repeatEvery !== undefined && orders.some(o => o.frame >= repeatEvery)) {
+      fail(`${groupPath}.repeatEvery`, 'is not more than the frame of every order of the group')
+    }
+    return {
+      name,
+      units,
+      orders,
+      fightBack: group.fightBack,
+      ...(retreat !== undefined ? { retreat } : {}),
+      ...(chase !== undefined ? { chase } : {}),
+      ...(repeatEvery !== undefined ? { repeatEvery } : {}),
+    }
+  })
+  return { groups }
+}
+
 /**
  * The recording of the player at `path`, in a scenario with `unitCount` units, `playerCount`
  * players and `areaCount` areas.
@@ -2111,25 +2266,37 @@ export function readSandboxScenario(value: unknown): SandboxScenarioReadResult {
           : readReplaySource(file.fromReplay, units.length, players.length)
       players = players.map((player, i) => {
         const path = `players[${i}]`
-        const recording = (rawPlayers[i] as Record<string, unknown>).recording
+        const rawPlayer = rawPlayers[i] as Record<string, unknown>
+        const rules = rawPlayer.rules
+        if (rules === undefined) {
+          if (player.controlledBy === 'rules') {
+            fail(`${path}.controlledBy`, 'is rules, but the player has no rules')
+          }
+        } else if (player.controlledBy !== 'rules') {
+          fail(`${path}.rules`, 'is set on a player not controlled by it')
+        }
+        const recording = rawPlayer.recording
         if (recording === undefined) {
           if (player.controlledBy === 'recorded') {
             fail(`${path}.controlledBy`, 'is recorded, but the player has no recording')
           }
-          return player
-        }
-        if (player.controlledBy !== 'recorded') {
+        } else if (player.controlledBy !== 'recorded') {
           fail(`${path}.recording`, 'is set on a player not controlled by it')
         }
         return {
           ...player,
-          recording: readRecording(
-            recording,
-            `${path}.recording`,
-            units.length,
-            players.length,
-            areas?.length ?? 0,
-          ),
+          ...(recording !== undefined
+            ? {
+                recording: readRecording(
+                  recording,
+                  `${path}.recording`,
+                  units.length,
+                  players.length,
+                  areas?.length ?? 0,
+                ),
+              }
+            : {}),
+          ...(rules !== undefined ? { rules: readRules(rules, `${path}.rules`, i, ctx) } : {}),
         }
       })
     }

@@ -89,6 +89,8 @@ pub enum SideControl {
     Recorded,
     /// The replay the scenario was taken from.
     Replay,
+    /// Groups of its units given timed orders, reacting as their rules say.
+    Rules,
 }
 
 /// What a recorded side's idle units do once its recording has played to its end.

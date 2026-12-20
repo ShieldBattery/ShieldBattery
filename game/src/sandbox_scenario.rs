@@ -435,6 +435,65 @@ pub enum ControlledBy {
     /// The player's [`ScenarioPlayer::recording`]: its units are given the orders the author gave
     /// them in the builder, at the same frames of every attempt.
     Recorded,
+    /// The player's [`ScenarioPlayer::rules`]: groups of its units given timed orders, reacting
+    /// to what happens to them as the rules say.
+    Rules,
+}
+
+/// The simple rules a computer player's units follow, by group. Its units in no group keep still,
+/// as a player holding still does.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rules {
+    pub groups: Vec<RuleGroup>,
+}
+
+/// A group of a computer player's units and the rules they follow.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleGroup {
+    pub name: String,
+    /// Its units, by [`ScenarioUnit::index`].
+    pub units: Vec<u32>,
+    /// The orders its units are given, each at a frame counted from the start of a run, by frame.
+    pub orders: Vec<TimedOrder>,
+    /// Whether a unit of the group hit by an enemy it can attack attacks back, the whole group
+    /// with it, and then goes back to its order.
+    pub fight_back: bool,
+    /// Where a unit of the group goes, and stays, once it is low on health.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retreat: Option<Retreat>,
+    /// How near enemies come before the group's units attack them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chase: Option<Chase>,
+    /// Every how many frames the group's orders start over, their frames counted from the start of
+    /// each time round.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat_every: Option<u32>,
+}
+
+/// An order a [`RuleGroup`] is given at `frame`. [`ScenarioOrder::None`] is a Stop.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimedOrder {
+    pub frame: u32,
+    pub order: ScenarioOrder,
+}
+
+/// A unit below `below` percent of its hit points and shields moves to (`x`, `y`) and stays there.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Retreat {
+    pub below: u8,
+    pub x: i32,
+    pub y: i32,
+}
+
+/// Units attack the enemies that come within `range` tiles, and give up on them beyond twice that.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Chase {
+    pub range: u8,
 }
 
 /// The orders the author gave a computer player's units in the builder, kept the way a replay's
@@ -550,6 +609,9 @@ pub struct ScenarioPlayer {
     /// For a computer [`ControlledBy::Recorded`]: the orders the author gave its units.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recording: Option<SideRecording>,
+    /// For a computer [`ControlledBy::Rules`]: the rules its units follow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<Rules>,
     /// The tiles the player has explored, as runs along the map's rows, for a scenario taken from
     /// a replay. Left out, the player starts with the map unexplored, as every game does.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
