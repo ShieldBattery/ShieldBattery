@@ -1086,6 +1086,21 @@ mod test {
         assert!(!scenario.goals.is_empty());
     }
 
+    #[test]
+    fn the_playable_samples_put_their_authors_run_at_diamond() {
+        for sample in [MUTA_SAMPLE, RECORDED_SAMPLE, RULES_SAMPLE] {
+            let scenario: Scenario = serde_json::from_str(sample).expect("The sample reads");
+            let levels = scenario.levels.expect("The sample's levels");
+            assert!(crate::sandbox_levels::bars_ordered(
+                levels.headline,
+                &levels.bars
+            ));
+            let run = levels.run.expect("The author's run");
+            let level = crate::sandbox_levels::level_of(levels.headline, &levels.bars, run);
+            assert_eq!(level.tier, LevelTier::Diamond, "{}", scenario.name);
+        }
+    }
+
     const RECORDED_SAMPLE: &str =
         include_str!("../../common/sandbox/scenario-recorded-sample.json");
 

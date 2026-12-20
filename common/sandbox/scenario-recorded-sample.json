@@ -912,6 +912,18 @@
       }
     ]
   },
+  "levels": {
+    "headline": "valueLost",
+    "bars": {
+      "silver": 375,
+      "gold": 350,
+      "platinum": 325,
+      "diamond": 300,
+      "champion": 275
+    },
+    "setBy": "author",
+    "run": 300
+  },
   "reference": {
     "seed": 1691538551,
     "frames": 371,

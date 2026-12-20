@@ -936,6 +936,18 @@
       }
     ]
   },
+  "levels": {
+    "headline": "timeTaken",
+    "bars": {
+      "silver": 321,
+      "gold": 297,
+      "platinum": 273,
+      "diamond": 249,
+      "champion": 225
+    },
+    "setBy": "author",
+    "run": 249
+  },
   "reference": {
     "seed": 1691538551,
     "frames": 571,
