@@ -103,7 +103,6 @@ mod replay_vision_choice;
 mod sandbox;
 #[cfg(debug_assertions)]
 pub(crate) use sandbox::debug as sandbox_debug;
-#[cfg(debug_assertions)]
 pub(crate) use sandbox::practise as sandbox_practise;
 mod sdf_cache;
 mod selection;

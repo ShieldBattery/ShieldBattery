@@ -71,6 +71,11 @@ impl ReplayCommands {
         let Some((frame, look_at)) = self.pending_seek else {
             return;
         };
+        // Nothing moves the replay while it is followed from a moment to practise it.
+        if view.practise.state.busy() {
+            self.pending_seek = None;
+            return;
+        }
         let now = ctx.input(|input| input.time);
         if view.seek_pending || now - self.last_seek_secs < SEEK_INTERVAL_SECS {
             // Nothing else is asking for the frame that would let this out, so it asks itself.
@@ -127,6 +132,16 @@ impl ReplayCommands {
         let Some(view) = self.playback else {
             return false;
         };
+        if view.practise.state.busy() {
+            return matches!(
+                action,
+                Action::PauseResume
+                    | Action::SpeedUp
+                    | Action::SpeedDown
+                    | Action::SeekBackward
+                    | Action::SeekForward
+            );
+        }
         match action {
             Action::PauseResume => self.request_speed(None, Some(view.playing()), intents),
             Action::SpeedUp | Action::SpeedDown => {

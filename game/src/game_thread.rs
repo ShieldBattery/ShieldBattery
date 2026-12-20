@@ -172,6 +172,9 @@ pub enum GameThreadMessage {
     SandboxScenarioSave(Box<crate::app_messages::SandboxScenarioSave>),
     /// The local user ended an attempt at the scenario they play; the app keeps it.
     SandboxAttempt(Box<crate::app_messages::SandboxAttemptRecord>),
+    /// The local user asked to practise a scenario straight in Try: one cut from the replay they
+    /// watch, or the one they play with its sides swapped; the app opens a sandbox game of it.
+    SandboxPractise(Box<crate::app_messages::SandboxPractise>),
     /// Current minimap color/terrain toggle values, read once when the game loop ends so they can
     /// be persisted to settings. Either field is `None` if its game global wasn't located.
     MinimapSettings {
@@ -934,7 +937,6 @@ pub unsafe fn step_replay_commands(orig: unsafe extern "C" fn()) {
         let replay = bw.replay_data();
         let command_lengths = bw.game_command_lengths();
         let frame = (*game).frame_count;
-        #[cfg(debug_assertions)]
         crate::bw_scr::sandbox_practise::replay_frame(bw, frame);
         let data_end = (*replay).data_start.add((*replay).data_length as usize);
         let remaining_length = (data_end as usize).saturating_sub((*replay).data_pos as usize);
@@ -963,15 +965,12 @@ pub unsafe fn step_replay_commands(orig: unsafe extern "C" fn()) {
             }
             data = rest;
             while let Some((storm_player, command)) = frame_data.next_command(command_lengths) {
-                #[cfg(debug_assertions)]
                 let followed = crate::bw_scr::sandbox_practise::replay_command(
                     bw,
                     storm_player.0,
                     frame_data.frame,
                     command,
                 );
-                #[cfg(not(debug_assertions))]
-                let followed = true;
                 if followed
                     && replay_command_is_known(storm_player, command, frame_data.frame, frame)
                 {

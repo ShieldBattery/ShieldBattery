@@ -490,6 +490,34 @@ pub struct SandboxAttemptRecord {
     pub attempt: crate::sandbox_scenario::ScenarioAttempt,
 }
 
+/// Asks the app to open a sandbox game of `scenario`, played straight in Try: a scenario cut from
+/// the replay being watched, or the scenario being played with its sides swapped.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxPractise {
+    pub scenario: Box<crate::sandbox_scenario::Scenario>,
+    /// Whether the scenario has no file of its own yet: one cut from a replay and not saved since.
+    /// Its id and name are left for the app to give it when they are empty.
+    pub unsaved: bool,
+}
+
+/// Sent by the app when it couldn't open the sandbox game a [`SandboxPractise`] asked for.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxPractiseFailed {
+    pub reason: SandboxPractiseFailure,
+}
+
+/// Why the app couldn't open a sandbox game to practise in.
+#[derive(Copy, Clone, Debug, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SandboxPractiseFailure {
+    /// It found no map file for the replay the scenario was cut from.
+    MapNotFound,
+    /// It couldn't launch the game.
+    NotOpened,
+}
+
 /// Sent by the app once it has saved (or failed to save) a [`SandboxScenarioSave`].
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

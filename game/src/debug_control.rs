@@ -131,6 +131,12 @@ pub enum DebugSandboxAction {
         #[serde(default)]
         drop_side: bool,
     },
+    /// In a replay: practise from the frame it steps to next as the game player `side`, as the
+    /// replay viewer's Practise from here does: the position taken, the replay followed on, and a
+    /// sandbox game of it opened by the app. The replay has to be playing.
+    Practise {
+        side: u8,
+    },
     /// In a game of a scenario taken from a replay: note the units of every run every second, as
     /// lines of JSON appended to `path`.
     PractiseNoteRuns {

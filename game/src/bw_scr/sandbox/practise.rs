@@ -1,11 +1,12 @@
 //! Practising from a moment of a replay: the replay's position at that moment taken as a scenario,
 //! and its players' commands from there on played back in the game rebuilt from it.
 //!
-//! In the replay, the position is captured at the frame asked for (see
+//! In the replay, the position is captured at the frame the viewer asks at (see
 //! [`scenario::capture_replay`]), with the tag each unit had and what each player had selected
-//! and in their control groups. The replay then plays on for the frames asked for, and every
-//! command its players give that acts on units is kept, with what each unit it names was as the
-//! command ran: its owner, type and place. All of it is the scenario's [`ReplaySource`].
+//! and in their control groups. The replay is then followed on for a while (see [`follow`]), and
+//! every command its players give that acts on units is kept, with what each unit it names was as
+//! the command ran: its owner, type and place. All of it is the scenario's [`ReplaySource`], which
+//! goes to the app to open a sandbox game of, straight in Try.
 //!
 //! In the game rebuilt from the position, the replay's commands are played back as a script of
 //! their own (see [`super::playback`]), each tag a command names swapped for the unit standing in
@@ -23,14 +24,19 @@ use crate::sandbox_scenario::{ReplaySource, ReplayUnit};
 
 pub(super) use super::playback::NO_OWNER;
 
-// TODO(practise-from-here): the replay viewer gets a control that takes its position; until then
-// only the debug control asks for it.
-#[cfg(debug_assertions)]
 mod follow;
 #[cfg(debug_assertions)]
-pub(super) use follow::note_run_frame;
+mod notes;
+
 #[cfg(debug_assertions)]
-pub use follow::{ask_replay_capture, note_runs_to, replay_command, replay_frame};
+pub use follow::ask_replay_capture;
+pub use follow::{
+    Failure, Shown, after_frame, begin, cancel, failed, replay_command, replay_frame, shown,
+};
+#[cfg(debug_assertions)]
+pub(super) use notes::note_run_frame;
+#[cfg(debug_assertions)]
+pub use notes::{DebugFollow, note_runs_to};
 
 // ---- In the game rebuilt from the replay's position ----
 

@@ -21,7 +21,7 @@
 mod areas;
 mod authoring;
 mod groups;
-mod icons;
+pub(crate) mod icons;
 mod inspector;
 mod levels;
 pub mod loading;

@@ -317,7 +317,6 @@ pub(super) unsafe fn settle(bw: &BwScr, step: &mut impl FnMut() -> usize) -> Opt
 
 /// Captures a replay at the frame it is on as a scenario played as its game player `side` (see
 /// [`capture::capture_replay`]).
-#[cfg(debug_assertions)]
 pub(super) unsafe fn capture_replay(bw: &BwScr, side: u8) -> Option<capture::Captured> {
     unsafe { capture::capture_replay(bw, side) }
 }

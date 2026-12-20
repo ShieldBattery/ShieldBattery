@@ -50,6 +50,7 @@ pub(super) fn replay() -> PlaybackView {
         multiplier: 1,
         spoiler_free: false,
         seek_pending: false,
+        practise: Default::default(),
     }
 }
 

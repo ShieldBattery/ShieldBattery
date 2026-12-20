@@ -399,7 +399,6 @@ pub unsafe fn capture(bw: &BwScr) -> Option<Captured> {
 /// the replay's: every player of the replay who played, `side` first, as computers controlled by
 /// the replay but for `side`, and what each of them has explored. The map is named as the replay
 /// has it, its hash left empty for whoever knows which map file the replay was played on.
-#[cfg(debug_assertions)]
 pub unsafe fn capture_replay(bw: &BwScr, side: u8) -> Option<Captured> {
     unsafe {
         let game = bw.game();
@@ -785,11 +784,9 @@ unsafe fn tile_runs(bw: &BwScr, is_in: impl Fn(u32) -> bool) -> Vec<CreepRun> {
 
 /// The tile flag bit of a tile the player of id 0 hasn't explored; the bit of player `n` is this
 /// one shifted left by `n`.
-#[cfg(debug_assertions)]
 const UNEXPLORED_TILE: u32 = 0x100;
 
 /// The tiles player `player` has explored, as runs along the map's rows.
-#[cfg(debug_assertions)]
 unsafe fn explored_runs(bw: &BwScr, player: u8) -> Vec<CreepRun> {
     unsafe { tile_runs(bw, |flags| flags & (UNEXPLORED_TILE << player) == 0) }
 }

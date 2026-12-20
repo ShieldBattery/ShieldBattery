@@ -115,6 +115,8 @@ pub enum GameStateMessage {
     ReportResult(crate::app_messages::ReportResult),
     /// The app saved (or couldn't save) a sandbox game's scenario.
     SandboxScenarioSaved(crate::app_messages::SandboxScenarioSaved),
+    /// The app couldn't open the sandbox game asked for to practise from the replay.
+    SandboxPractiseFailed(crate::app_messages::SandboxPractiseFailed),
     SetServerConfig(ServerConfig),
     SetupGame(Box<GameSetupInfo>),
     /// The fully-known joined-player set, built directly from the session roster + slot layout.
@@ -930,6 +932,16 @@ impl GameState {
             SandboxScenarioSaved(saved) => {
                 crate::bw_scr::sandbox_scenario_saved(&saved);
             }
+            SandboxPractiseFailed(failed) => {
+                crate::bw_scr::sandbox_practise::failed(match failed.reason {
+                    crate::app_messages::SandboxPractiseFailure::MapNotFound => {
+                        crate::bw_scr::sandbox_practise::Failure::MapNotFound
+                    }
+                    crate::app_messages::SandboxPractiseFailure::NotOpened => {
+                        crate::bw_scr::sandbox_practise::Failure::NotOpened
+                    }
+                });
+            }
             SetNetcodeV2Setup(setup) => {
                 // SECURITY: `setup` holds the per-session private key; never log its contents.
                 // `NetcodeV2Setup`'s `Debug` redacts the key, but don't `{:?}` it here regardless.
@@ -1221,7 +1233,8 @@ impl GameState {
             SetUserBlocked { .. }
             | ReportPlayer(..)
             | SandboxScenarioSave(..)
-            | SandboxAttempt(..) => (),
+            | SandboxAttempt(..)
+            | SandboxPractise(..) => (),
             MinimapSettings {
                 color_mode,
                 terrain_hidden,

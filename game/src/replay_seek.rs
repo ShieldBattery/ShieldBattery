@@ -77,6 +77,10 @@ static RESTORES: AtomicU32 = AtomicU32::new(0);
 /// fast-forwarding calls with the seeker in use.
 static REQUESTED: AtomicU32 = AtomicU32::new(NO_REQUEST);
 
+/// The frame a fast-forward that restores no keyframe was asked to reach (see [`fast_forward_to`]),
+/// or [`NO_REQUEST`].
+static FORWARD_TO: AtomicU32 = AtomicU32::new(NO_REQUEST);
+
 static SEEKER: Mutex<Seeker> = Mutex::new(Seeker::new());
 
 struct Seeker {
@@ -387,6 +391,7 @@ pub fn reset_for_game_init() {
     ACTIVE.store(false, Ordering::Relaxed);
     RESTORES.store(0, Ordering::Relaxed);
     REQUESTED.store(NO_REQUEST, Ordering::Relaxed);
+    FORWARD_TO.store(NO_REQUEST, Ordering::Relaxed);
     *SEEKER.lock() = Seeker::new();
 }
 
@@ -413,6 +418,19 @@ pub fn take_seek_request(bw: &BwScr, target: u32) -> bool {
         return false;
     }
     REQUESTED.store(target, Ordering::Relaxed);
+    true
+}
+
+/// Asks for the replay to be simulated on to frame `target` as fast as BW's own fast-forward goes,
+/// every frame between where it is and `target` stepped with its commands, no keyframe restored on
+/// the way: for following what the replay's players do from where it is. Returns whether it can
+/// be, which is when seeks are handled here; the replay has to be playing for the fast-forward to
+/// start. A seek asked for afterwards takes its place.
+pub fn fast_forward_to(target: u32) -> bool {
+    if !ACTIVE.load(Ordering::Relaxed) {
+        return false;
+    }
+    FORWARD_TO.store(target, Ordering::Relaxed);
     true
 }
 
@@ -490,6 +508,18 @@ pub unsafe fn run_game_logic_step(
                 #[cfg(debug_assertions)]
                 SCRIPT_AWAITING.store(false, Ordering::Relaxed);
                 seeker.start_seek(bw, frame, requested);
+            }
+            let forward = FORWARD_TO.swap(NO_REQUEST, Ordering::Relaxed);
+            if forward != NO_REQUEST && forward > frame {
+                // As for a seek, the replay's last frame would end it.
+                let header = bw.replay_header();
+                let forward = match header.is_null() {
+                    true => forward,
+                    false => forward.min((*header).replay_end_frame.saturating_sub(1)),
+                };
+                info!("Fast-forwarding replay from frame {frame} to {forward}");
+                seeker.target = Some(forward);
+                seeker.started = Some(Instant::now());
             }
             let native_target = bw.replay_seek_frame();
             if seeker.target.is_none() && native_target > frame {

@@ -556,6 +556,9 @@ impl BwScr {
                             for command in &overlay_out.replay_commands {
                                 self.send_replay_command(*command);
                             }
+                            if game_thread::is_replay() {
+                                crate::bw_scr::sandbox_practise::after_frame(self);
+                            }
                             for command in &overlay_out.game_commands {
                                 (self.send_command)(command.as_ptr(), command.len());
                             }

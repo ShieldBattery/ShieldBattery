@@ -45,7 +45,10 @@ use crate::net_quality::{NetQualityView, render_net_quality};
 use crate::netstat::{NetStatsView, render_netstat_view};
 use crate::observer::{self, ObserverView};
 use crate::options::{OptionsLists, OptionsSection, OptionsView, SettingChange};
-use crate::playback_controls::{PlaybackControlsPlacement, PlaybackView, render_playback_controls};
+use crate::playback_controls::{
+    PlaybackControlsPlacement, PlaybackView, PractiseState, render_playback_controls,
+};
+use crate::practise;
 use crate::sandbox::{SandboxCommand, SandboxUi, SandboxView};
 use crate::setting_toast::SettingToast;
 
@@ -176,6 +179,18 @@ pub enum Intent {
     },
     /// Carry out something the player asked of a sandbox game.
     Sandbox(SandboxCommand),
+    /// Practise from the moment the replay shows, or stop.
+    Practise(PractiseAsk),
+}
+
+/// What the viewer asked of practising from the moment a replay shows.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum PractiseAsk {
+    /// Practise as the game player `side`, from the frame the replay steps to next: the moment it
+    /// is paused on.
+    Begin { side: u8 },
+    /// Stop following the replay, back at the moment, or put away what came of practising.
+    Cancel,
 }
 
 /// What the host knows about the game this frame.
@@ -333,6 +348,9 @@ pub struct Shell {
     host: HostFrame,
     /// The replay commands waiting to go out, and the playback a playback key is relative to.
     replay: ReplayCommands,
+    /// The player picked in the picker Practise from here opened, while it is open: `None` inside
+    /// before one is.
+    practise_picker: Option<Option<u8>>,
     /// Where the observer panels stood and what the watcher had open on them.
     observer: ObserverPanels,
     /// The key holding a hold-to-confirm button, and the modal the button is on, from a press made
@@ -386,6 +404,7 @@ impl Shell {
             modals: ModalStack::default(),
             host: HostFrame::default(),
             replay: ReplayCommands::default(),
+            practise_picker: None,
             observer: ObserverPanels::default(),
             held_button_key: None,
             end_card_key: None,
@@ -825,11 +844,15 @@ impl Shell {
             Some(view) => {
                 // The plate's track is ticked with the timeline's events, which only the observer
                 // view carries: a replay without one has a plate and no ticks.
-                let events = views
-                    .observer
-                    .filter(|_| self.host.mode.is_spectating())
-                    .map_or(&[][..], |observer| &observer.timeline.events[..]);
-                self.frame_playback_controls(ctx, view, events, placement, &mut hit_rects)
+                let observer = views.observer.filter(|_| self.host.mode.is_spectating());
+                let events = observer.map_or(&[][..], |observer| &observer.timeline.events[..]);
+                let players = observer.map_or(&[][..], |observer| &observer.matchup.players[..]);
+                let plate =
+                    self.frame_playback_controls(ctx, view, events, placement, &mut hit_rects);
+                if let Some(plate) = plate {
+                    self.frame_practise(ctx, view, players, plate, &mut hit_rects);
+                }
+                plate
             }
             None => None,
         };
@@ -1045,9 +1068,64 @@ impl Shell {
             if let Some(spoiler_free) = outcome.spoiler_free {
                 self.prefs.spoiler_free = spoiler_free;
             }
+            if outcome.practise {
+                self.open_practise_picker(view);
+            }
         }
         self.replay.send_queued_seek(ctx, view, &mut self.intents);
         outcome.map(|outcome| outcome.rect)
+    }
+
+    /// Draws the card practising from the moment the replay shows stands on the plate `plate` with:
+    /// the side picker Practise from here opened, from the `players` of the replay, or how
+    /// practising from it is going. Turns what the viewer did with it into intents.
+    fn frame_practise(
+        &mut self,
+        ctx: &Context,
+        view: &PlaybackView,
+        players: &[observer::MatchupPlayerView],
+        plate: egui::Rect,
+        hit_rects: &mut Vec<HitRect>,
+    ) {
+        let state = view.practise.state;
+        if state.busy() || matches!(state, PractiseState::Failed(_)) {
+            self.practise_picker = None;
+            let outcome = practise::progress(ctx, plate, state);
+            hit_rects.extend(outcome.rect.map(HitRect::new));
+            if outcome.canceled {
+                self.intents.push(Intent::Practise(PractiseAsk::Cancel));
+            }
+            return;
+        }
+        let Some(picked) = self.practise_picker else {
+            return;
+        };
+        let picked = picked
+            .filter(|x| players.iter().any(|player| player.player_id == *x))
+            .or_else(|| players.first().map(|x| x.player_id));
+        let outcome = practise::picker(ctx, plate, players, picked);
+        hit_rects.extend(outcome.rect.map(HitRect::new));
+        if let Some(side) = outcome.picked {
+            self.practise_picker = Some(Some(side));
+        } else if outcome.canceled {
+            self.practise_picker = None;
+        } else if outcome.confirmed
+            && let Some(side) = picked
+        {
+            self.practise_picker = None;
+            self.intents
+                .push(Intent::Practise(PractiseAsk::Begin { side }));
+        }
+    }
+
+    /// Opens the picker Practise from here opens, on the player `view` starts it on, or the first
+    /// of `players`, the replay paused on the moment.
+    fn open_practise_picker(&mut self, view: &PlaybackView) {
+        self.practise_picker = Some(view.practise.default_side);
+        if !view.paused {
+            self.replay
+                .request_speed(None, Some(true), &mut self.intents);
+        }
     }
 
     /// Records a press of the primary button that the game itself received, at `at` in the
