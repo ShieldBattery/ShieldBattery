@@ -7,6 +7,7 @@ import {
   ScenarioControlledBy,
   ScenarioMoment,
   ScenarioRecordingEnd,
+  ScenarioRetreat,
   ScenarioVision,
 } from '../sandbox/scenario'
 import { SbUserId } from '../users/sb-user-id'
@@ -210,10 +211,39 @@ export interface GameSandboxDebugState {
   runs: Array<{
     seq: number
     run: 'reference' | 'attempt'
-    event: 'start' | 'end' | 'seek' | 'rewind' | 'tryFromHere' | 'record' | 'recorded'
+    event:
+      | 'start'
+      | 'end'
+      | 'seek'
+      | 'rewind'
+      | 'tryFromHere'
+      | 'record'
+      | 'recorded'
+      | 'recordedSides'
+      | 'playback'
+      | 'rules'
     frame: number
     state: string
     keyframe: string | null
+    /** For `playback`: what the playback of the computer players' recorded orders did. */
+    playback?: {
+      played: number
+      dropped: number
+      foundByPlace: number
+      converted: number
+      retried: number
+      sentOn: number
+    }
+    /** For `rules`: what the simple rules of the computer players' sides did. */
+    rules?: {
+      orders: number
+      repeats: number
+      foughtBack: number
+      retreated: number
+      chased: number
+      gaveUp: number
+      returned: number
+    }
   }>
   /** Each attempt ended, as the app keeps it. */
   attempts: Array<{ seq: number; attempt: ScenarioAttempt }>
@@ -292,6 +322,25 @@ export type GameDebugSandboxAction =
   | { kind: 'actAs'; player: number | null }
   | { kind: 'setControlledBy'; player: number; controlledBy: ScenarioControlledBy }
   | { kind: 'setRecordingEnd'; player: number; then: ScenarioRecordingEnd }
+  /**
+   * Makes a group of a computer player's units (by the game's unique ids, or those of them
+   * selected for `null`) and opens it, the side following simple rules from then on.
+   */
+  | { kind: 'newRulesGroup'; player: number; units: number[] | null }
+  /** Opens a group of a side's rules, or closes the one open for `null`. */
+  | { kind: 'openRulesGroup'; player: number; group: number | null }
+  /** Sets the frame an order given to the open group's side in Edit is kept at. */
+  | { kind: 'setOrderCursor'; frame: number }
+  /** Sets a group's reactions and repeat. */
+  | {
+      kind: 'setRulesGroup'
+      player: number
+      group: number
+      fightBack: boolean
+      retreat: ScenarioRetreat | null
+      chase: number | null
+      repeatEvery: number | null
+    }
 
 /** The reply payload for a `debugControl`/`screenshot` request, sent as `/game/debug/screenshot`. */
 export interface GameDebugScreenshotReply {

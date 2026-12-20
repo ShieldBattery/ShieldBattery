@@ -12,14 +12,14 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use parking_lot::Mutex;
 
-use super::{AuthoringChange, Mode, RunKind, SandboxAction, SessionAsk};
+use super::{AuthoringChange, AuthoringUnits, Mode, RunKind, SandboxAction, SessionAsk};
 use crate::bw::Bw;
 use crate::bw_scr::BwScr;
 use crate::debug_control::{
     DebugSandboxAction, SandboxAttemptNote, SandboxFollowingNote, SandboxGoalNote,
     SandboxMomentNote, SandboxPlaybackNote, SandboxPositionKind, SandboxPositionNote,
-    SandboxRunNote, SandboxSaveNote, SandboxSessionNote, SandboxSettleReport, SandboxSnapshot,
-    SandboxSnapshotMode,
+    SandboxRulesNote, SandboxRunNote, SandboxSaveNote, SandboxSessionNote, SandboxSettleReport,
+    SandboxSnapshot, SandboxSnapshotMode,
 };
 use crate::game_thread;
 use crate::sandbox_scenario::{MomentResult, ScenarioAttempt};
@@ -213,6 +213,7 @@ pub(super) fn note_run(
             state: state.into(),
             keyframe: keyframe.map(Into::into),
             playback: None,
+            rules: None,
         },
     );
 }
@@ -238,6 +239,35 @@ pub(super) fn note_playback(kind: RunKind, frame: u32, state: &str, counts: supe
                 converted: counts.converted,
                 retried: counts.retried,
                 sent_on: counts.sent_on,
+            }),
+            rules: None,
+        },
+    );
+}
+
+/// Notes what the simple rules of the computer players' sides did in a run of `kind`, or in the
+/// builder's Play, as it ends at `frame`.
+pub(super) fn note_rules(kind: RunKind, frame: u32, state: &str, counts: super::rules::Counts) {
+    let mut notes = NOTES.lock();
+    let seq = notes.seq();
+    push(
+        &mut notes.runs,
+        SandboxRunNote {
+            seq,
+            run: run_name(kind).into(),
+            event: "rules".into(),
+            frame,
+            state: state.into(),
+            keyframe: None,
+            playback: None,
+            rules: Some(SandboxRulesNote {
+                orders: counts.orders,
+                repeats: counts.repeats,
+                fought_back: counts.fought_back,
+                retreated: counts.retreated,
+                chased: counts.chased,
+                gave_up: counts.gave_up,
+                returned: counts.returned,
             }),
         },
     );
@@ -394,6 +424,45 @@ pub fn act(action: DebugSandboxAction) {
         }),
         DebugSandboxAction::SetRecordingEnd { player, then } => {
             authoring(AuthoringChange::SetRecordingEnd { player, then })
+        }
+        DebugSandboxAction::NewRulesGroup { player, units } => {
+            authoring(AuthoringChange::NewGroup {
+                player,
+                units: units.map_or(AuthoringUnits::Selection, AuthoringUnits::Tags),
+            })
+        }
+        DebugSandboxAction::OpenRulesGroup { player, group } => {
+            authoring(AuthoringChange::OpenGroup(group.map(|x| (player, x))))
+        }
+        DebugSandboxAction::SetOrderCursor { frame } => {
+            authoring(AuthoringChange::SetOrderCursor(frame))
+        }
+        DebugSandboxAction::SetRulesGroup {
+            player,
+            group,
+            fight_back,
+            retreat,
+            chase,
+            repeat_every,
+        } => {
+            let group = (player, group);
+            super::queue(authoring(AuthoringChange::SetFightBack {
+                group,
+                on: fight_back,
+            }));
+            super::queue(authoring(AuthoringChange::SetRetreat {
+                group,
+                below: retreat.map(|x| x.below),
+                at: retreat.map(|x| (x.x, x.y)),
+            }));
+            super::queue(authoring(AuthoringChange::SetChase {
+                group,
+                range: chase,
+            }));
+            authoring(AuthoringChange::SetRepeat {
+                group,
+                every: repeat_every,
+            })
         }
     });
 }

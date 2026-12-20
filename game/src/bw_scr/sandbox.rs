@@ -55,6 +55,7 @@ mod pace;
 mod playback;
 pub(crate) mod practise;
 mod reveal;
+mod rules;
 mod scenario;
 mod session;
 mod start;
@@ -70,7 +71,10 @@ use playback::Counts;
 pub(super) use start::create_starting_units;
 use start::log_starting_players;
 
-pub use authoring::{Change as AuthoringChange, DraftPanel};
+pub use authoring::{
+    Change as AuthoringChange, DraftPanel, Editing as RulesEditing, GroupPanel, OrderKind,
+    OrderPanel, TimedOrderKind, Units as AuthoringUnits,
+};
 pub use coach::Hints;
 pub use judge::{GoalKind, GoalPanel, GoalState};
 pub use pace::{SPEEDS, Speed};
@@ -481,6 +485,14 @@ unsafe fn assert_cheat_flags(bw: &BwScr) {
 
 unsafe fn apply(bw: &BwScr, action: SandboxAction) {
     unsafe {
+        // An order given to a side following simple rules while one of its groups is open is kept
+        // as that group's timed order rather than run.
+        if let SandboxAction::RunCommands { player, commands } = &action
+            && mode::mode() == Mode::Edit
+            && authoring::keep_as_timed_order(bw, *player, commands)
+        {
+            return;
+        }
         let changes_position = match &action {
             SandboxAction::SpawnUnits { .. }
             | SandboxAction::KillSelection

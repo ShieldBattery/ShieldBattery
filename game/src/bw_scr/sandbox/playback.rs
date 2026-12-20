@@ -169,7 +169,7 @@ pub fn swap_tags(command: &[u8], mut swap: impl FnMut(u32) -> Option<u32>) -> Op
 }
 
 /// The target `command` names, if it is an order aimed at a unit: its tag.
-fn target_of(command: &[u8]) -> Option<u32> {
+pub(super) fn target_of(command: &[u8]) -> Option<u32> {
     let first = *command.first()?;
     if !matches!(
         first,
@@ -897,7 +897,7 @@ unsafe fn alive(bw: &BwScr, tag: u32) -> Option<Unit> {
 
 /// Whether `unit` is one an order can send somewhere: not a building, nor one that can't move by
 /// itself.
-fn can_be_sent(unit: Unit) -> bool {
+pub(super) fn can_be_sent(unit: Unit) -> bool {
     use bw_dat::unit as kind;
     let id = unit.id();
     !id.is_building()

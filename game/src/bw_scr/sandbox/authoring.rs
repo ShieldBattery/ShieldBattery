@@ -19,7 +19,13 @@
 //! the scenario was taken from, or the orders the author recorded for it. A recording names units
 //! by the tags they had in the game it was recorded in, which a saved one keeps, so it holds the
 //! tag each unit had as it started with the tag of the unit standing for it in this game, by which
-//! Save writes it the tag of each unit saved (see [`super::playback`]).
+//! Save writes it the tag of each unit saved (see [`super::playback`]). A side following simple
+//! rules names the units of its groups, and the unit an order of theirs attacks, by tag like a goal
+//! does (see [`super::rules`]).
+//!
+//! While one of a rules side's groups is open in the builder, an order given to that side's units
+//! in Edit is kept as the group's order at the builder's order time rather than run (see
+//! [`keep_as_timed_order`]).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,14 +39,16 @@ use parking_lot::Mutex;
 use super::coach::{self, Moment};
 use super::judge::{self, GoalKind, Goals};
 use super::playback::{NO_OWNER, Script, ScriptCommand, SideRules, Then};
+use super::rules::{self, GroupOrder};
 use super::scenario::UnitTag;
 use super::{MapArea, control, is_dying_or_erased, mode, scenario};
 use crate::bw::Bw;
 use crate::bw_scr::BwScr;
 use crate::sandbox_scenario::{
-    ControlledBy, FailGoal, GatheredResource, MomentMark, PassGoal, PlayerKind, Point,
-    RecordedCommand, RecordingEnd, ReplayPlayerState, ReplayUnit, Scenario, ScenarioArea,
-    ScenarioGoals, ScenarioMoment, ScenarioRun, SideRecording, Vision,
+    Chase, ControlledBy, FailGoal, GatheredResource, MomentMark, PassGoal, PlayerKind, Point,
+    RecordedCommand, RecordingEnd, ReplayPlayerState, ReplayUnit, Retreat, RuleGroup, Rules,
+    Scenario, ScenarioArea, ScenarioGoals, ScenarioMoment, ScenarioOrder, ScenarioRun,
+    SideRecording, TimedOrder, Vision,
 };
 
 /// The most pass goals, and the most fail goals, a scenario can have.
@@ -68,6 +76,21 @@ const MAX_PATH_POINTS: usize = 32;
 const MAX_KEY_TEXT: usize = 24;
 /// The most gathered a goal can ask for.
 const MAX_GATHER: u32 = 1_000_000;
+/// The most groups a side's rules have, orders a group has, and UTF-16 code units its name holds.
+const MAX_RULE_GROUPS: usize = 16;
+const MAX_GROUP_ORDERS: usize = 64;
+const MAX_GROUP_NAME: usize = 32;
+/// The range a group's chase can have, in tiles, and the share of health its retreat can be set
+/// below, in percent.
+const MAX_CHASE: u8 = 32;
+const MAX_RETREAT_BELOW: u8 = 99;
+/// The latest frame a timed order, and the longest a group's repeat, can be.
+const MAX_ORDER_FRAME: u32 = 0xffff;
+/// The shortest a group's repeat can be: a second of game time.
+const MIN_REPEAT: u32 = 24;
+/// The game commands a group's hold and stop orders are given with.
+const HOLD_POSITION_COMMAND: u8 = 0x2b;
+const STOP_COMMAND: u8 = 0x1a;
 
 /// How many frames of game time `seconds` are, at the Fastest speed every sandbox game plays at:
 /// 42 ms a frame.
@@ -104,6 +127,19 @@ pub struct Side {
     /// Kept while the side is set to hold still, so that setting it back keeps it, until a save.
     pub recording: Option<Recording>,
     pub then: RecordingEnd,
+    /// Its simple rules, in this game's terms: units by tag, and an attack order's target too.
+    /// Kept while the side is controlled otherwise, as its recording is.
+    pub rules: Option<Rules>,
+}
+
+/// How a side Save writes is controlled, with what it saves of its recording and rules, by the
+/// scenario index of its player.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedSide {
+    pub index: u8,
+    pub controlled_by: ControlledBy,
+    pub recording: Option<SideRecording>,
+    pub rules: Option<Rules>,
 }
 
 /// A side's recorded orders, as this game plays them (see the module's docs).
@@ -300,11 +336,13 @@ impl Authored {
                         })
                         .collect(),
                 });
+                let rules = saved.rules.as_ref().map(|rules| rules_named(rules, &unit));
                 Some(Side {
                     player: id,
                     controlled_by: saved.controlled_by.unwrap_or_default(),
                     then: saved.recording.as_ref().map(|x| x.then).unwrap_or_default(),
                     recording,
+                    rules,
                 })
             })
             .collect();
@@ -320,23 +358,37 @@ impl Authored {
         }
     }
 
-    /// How each side Save writes is controlled, with the recording it saves, by the scenario index
-    /// of its player: `player_index` gives the scenario index of a game player and `unit_index` the
-    /// index a unit (by its tag) is saved at, of `unit_count` units, and `area_count` areas are
-    /// saved. A side set to hold still saves no recording, unless `keep_held` (for the position to
-    /// be rebuilt in this game, where the builder keeps it); one set to be recorded but with none
-    /// holds still. A recording's end naming an area that isn't saved is to stay.
+    /// How each side Save writes is controlled, with the recording and rules it saves, by the
+    /// scenario index of its player: `player_index` gives the scenario index of a game player and
+    /// `unit_index` the index a unit (by its tag) is saved at, of `unit_count` units, and
+    /// `area_count` areas are saved. A side set to be controlled otherwise saves no recording or
+    /// rules, unless `keep_held` (for the position to be rebuilt in this game, where the builder
+    /// keeps them); one set to be recorded but with none holds still. A recording's end naming an
+    /// area that isn't saved is to stay. A group's units not saved are left out of it, and an order
+    /// attacking a unit not saved is left out of its orders.
     pub fn sides_for_save(
         &self,
         player_index: impl Fn(u8) -> Option<u8>,
         unit_index: impl Fn(u32) -> Option<u32>,
         (unit_count, area_count): (usize, usize),
         keep_held: bool,
-    ) -> Vec<(u8, ControlledBy, Option<SideRecording>)> {
+    ) -> Vec<SavedSide> {
         self.sides
             .iter()
             .filter_map(|side| {
                 let index = player_index(side.player)?;
+                let rules = match side.controlled_by {
+                    ControlledBy::Rules => Some(
+                        side.rules
+                            .as_ref()
+                            .map_or_else(Rules::default, |rules| rules_named(rules, &unit_index)),
+                    ),
+                    _ if keep_held => side
+                        .rules
+                        .as_ref()
+                        .map(|rules| rules_named(rules, &unit_index)),
+                    _ => None,
+                };
                 let recording = match side.controlled_by {
                     ControlledBy::Recorded => side.recording.as_ref(),
                     _ if keep_held => side.recording.as_ref(),
@@ -347,7 +399,12 @@ impl Authored {
                         ControlledBy::Recorded => ControlledBy::HoldStill,
                         other => other,
                     };
-                    return Some((index, controlled_by, None));
+                    return Some(SavedSide {
+                        index,
+                        controlled_by,
+                        recording: None,
+                        rules,
+                    });
                 };
                 let mut unit_tags = vec![0; unit_count];
                 for &(tag, stand_in) in &recording.start {
@@ -389,34 +446,52 @@ impl Authored {
                         .collect(),
                     then,
                 };
-                Some((index, side.controlled_by, Some(saved)))
+                Some(SavedSide {
+                    index,
+                    controlled_by: side.controlled_by,
+                    recording: Some(saved),
+                    rules,
+                })
             })
             .collect()
     }
 
-    /// What the recorded sides are recorded doing, as 16 hex digits, `None` with none: the same for
-    /// the same orders and ends, whatever game player ids or tags the units have in a game.
+    /// What the recorded sides are recorded doing and the sides following rules are to do, as 16
+    /// hex digits, `None` with none: the same for the same orders, ends and rules, whatever game
+    /// player ids or tags the units have in a game. A group's units count by their number, and the
+    /// unit an order attacks by none of its own.
     pub fn opponents_hash(&self) -> Option<String> {
         let mut sides: Vec<u64> = self
             .sides
             .iter()
-            .filter(|x| x.controlled_by == ControlledBy::Recorded)
             .filter_map(|side| {
-                let recording = side.recording.as_ref()?;
                 let mut hash = Fnv::default();
-                match side.then {
-                    RecordingEnd::Stay => hash.add(&[0]),
-                    RecordingEnd::AttackMoveTo { area } => {
-                        hash.add(&[1]);
-                        hash.add(&area.to_le_bytes());
+                match side.controlled_by {
+                    ControlledBy::Recorded => {
+                        let recording = side.recording.as_ref()?;
+                        match side.then {
+                            RecordingEnd::Stay => hash.add(&[0]),
+                            RecordingEnd::AttackMoveTo { area } => {
+                                hash.add(&[1]);
+                                hash.add(&area.to_le_bytes());
+                            }
+                            RecordingEnd::Hunt => hash.add(&[2]),
+                        }
+                        hash.add(&recording.frames.to_le_bytes());
+                        for command in &recording.commands {
+                            hash.add(&command.frame.to_le_bytes());
+                            hash.add(&(command.bytes.len() as u32).to_le_bytes());
+                            hash.add(&command.bytes);
+                        }
                     }
-                    RecordingEnd::Hunt => hash.add(&[2]),
-                }
-                hash.add(&recording.frames.to_le_bytes());
-                for command in &recording.commands {
-                    hash.add(&command.frame.to_le_bytes());
-                    hash.add(&(command.bytes.len() as u32).to_le_bytes());
-                    hash.add(&command.bytes);
+                    ControlledBy::Rules => {
+                        hash.add(&[3]);
+                        let groups = side.rules.as_ref().map_or(&[][..], |x| &x.groups);
+                        for group in groups {
+                            hash_group(&mut hash, group);
+                        }
+                    }
+                    ControlledBy::HoldStill | ControlledBy::Replay => return None,
                 }
                 Some(hash.0)
             })
@@ -442,6 +517,7 @@ impl Authored {
                     controlled_by: ControlledBy::HoldStill,
                     recording: None,
                     then: RecordingEnd::Stay,
+                    rules: None,
                 });
                 self.sides.len() - 1
             }
@@ -476,6 +552,41 @@ impl Authored {
                         then,
                     }),
                 }))
+            })
+            .collect()
+    }
+
+    /// The rules of the sides following them, ready to be played on the map as it is now: an order
+    /// attacking a unit not on it is left out.
+    pub unsafe fn rule_sides(&self, bw: &BwScr) -> Vec<Arc<rules::Side>> {
+        let place = |tag: u32| unsafe {
+            let unit = UnitTag(tag).unit(bw)?;
+            let position = unit.position();
+            Some((position.x, position.y))
+        };
+        self.sides
+            .iter()
+            .filter(|x| x.controlled_by == ControlledBy::Rules)
+            .map(|side| {
+                let groups = side.rules.as_ref().map_or(&[][..], |x| &x.groups);
+                Arc::new(rules::Side {
+                    player: side.player,
+                    groups: groups
+                        .iter()
+                        .map(|group| rules::Group {
+                            units: group.units.clone(),
+                            orders: group
+                                .orders
+                                .iter()
+                                .filter_map(|x| Some((x.frame, group_order(x.order, place)?)))
+                                .collect(),
+                            fight_back: group.fight_back,
+                            retreat: group.retreat.map(|x| (x.below, pixel(x.x), pixel(x.y))),
+                            chase: group.chase.map(|x| i32::from(x.range) * 32),
+                            repeat_every: group.repeat_every,
+                        })
+                        .collect(),
+                })
             })
             .collect()
     }
@@ -859,6 +970,16 @@ impl Authored {
                 _ => true,
             });
         }
+        // A group keeps its orders and reactions with no units left; an order attacking a unit
+        // gone goes.
+        for rules in self.sides.iter_mut().filter_map(|x| x.rules.as_mut()) {
+            for group in &mut rules.groups {
+                group.units.retain(|&x| !gone(x));
+                group.orders.retain(
+                    |x| !matches!(x.order, ScenarioOrder::AttackUnit { target } if gone(target)),
+                );
+            }
+        }
     }
 
     /// Every unit a goal or a ring names.
@@ -881,8 +1002,162 @@ impl Authored {
                 }
             }
         }
+        for rules in self.sides.iter().filter_map(|x| x.rules.as_ref()) {
+            for group in &rules.groups {
+                units.extend_from_slice(&group.units);
+                units.extend(group.orders.iter().filter_map(|x| match x.order {
+                    ScenarioOrder::AttackUnit { target } => Some(target),
+                    _ => None,
+                }));
+            }
+        }
         units
     }
+
+    /// The group at `group` of the game player's side, if its side has rules and it is one of them.
+    pub fn group(&self, (player, group): GroupAt) -> Option<&RuleGroup> {
+        self.sides
+            .iter()
+            .find(|x| x.player == player)?
+            .rules
+            .as_ref()?
+            .groups
+            .get(group)
+    }
+
+    fn group_mut(&mut self, (player, group): (u8, usize)) -> Option<&mut RuleGroup> {
+        self.sides
+            .iter_mut()
+            .find(|x| x.player == player)?
+            .rules
+            .as_mut()?
+            .groups
+            .get_mut(group)
+    }
+
+    /// Takes `units` out of every group of the game player `player`'s side.
+    fn ungroup(&mut self, player: u8, units: &[u32]) {
+        let side = self.side_mut(player);
+        for group in side.rules.iter_mut().flat_map(|x| x.groups.iter_mut()) {
+            group.units.retain(|x| !units.contains(x));
+        }
+    }
+}
+
+/// `rules` with each unit it names by `unit`'s answer for it: a group's units with none left out,
+/// once each, and an order attacking a unit with none left out of the group's orders.
+fn rules_named(rules: &Rules, unit: impl Fn(u32) -> Option<u32>) -> Rules {
+    Rules {
+        groups: rules
+            .groups
+            .iter()
+            .map(|group| {
+                let mut units: Vec<u32> = Vec::new();
+                for named in group.units.iter().filter_map(|&x| unit(x)) {
+                    if !units.contains(&named) {
+                        units.push(named);
+                    }
+                }
+                RuleGroup {
+                    units,
+                    orders: group
+                        .orders
+                        .iter()
+                        .filter_map(|x| {
+                            let order = match x.order {
+                                ScenarioOrder::AttackUnit { target } => ScenarioOrder::AttackUnit {
+                                    target: unit(target)?,
+                                },
+                                order => order,
+                            };
+                            Some(TimedOrder {
+                                frame: x.frame,
+                                order,
+                            })
+                        })
+                        .collect(),
+                    ..group.clone()
+                }
+            })
+            .collect(),
+    }
+}
+
+/// Adds what `group` is to do to `hash`, the same in any game: its units by their number, the
+/// unit an order attacks by none of its own.
+fn hash_group(hash: &mut Fnv, group: &RuleGroup) {
+    hash.add(&(group.units.len() as u32).to_le_bytes());
+    hash.add(&(group.orders.len() as u32).to_le_bytes());
+    for order in &group.orders {
+        hash.add(&order.frame.to_le_bytes());
+        let (kind, points): (u8, &[i32]) = match &order.order {
+            ScenarioOrder::None => (0, &[]),
+            ScenarioOrder::Move { x, y } => (1, &[*x, *y]),
+            ScenarioOrder::AttackMove { x, y } => (2, &[*x, *y]),
+            ScenarioOrder::Patrol { x, y, .. } => (3, &[*x, *y]),
+            ScenarioOrder::Hold => (4, &[]),
+            ScenarioOrder::AttackUnit { .. } => (5, &[]),
+            ScenarioOrder::Gather { x, y } => (6, &[*x, *y]),
+        };
+        hash.add(&[kind]);
+        for point in points {
+            hash.add(&point.to_le_bytes());
+        }
+    }
+    hash.add(&[u8::from(group.fight_back)]);
+    match group.retreat {
+        Some(retreat) => {
+            hash.add(&[1, retreat.below]);
+            hash.add(&retreat.x.to_le_bytes());
+            hash.add(&retreat.y.to_le_bytes());
+        }
+        None => hash.add(&[0]),
+    }
+    match group.chase {
+        Some(chase) => hash.add(&[1, chase.range]),
+        None => hash.add(&[0]),
+    }
+    match group.repeat_every {
+        Some(every) => {
+            hash.add(&[1]);
+            hash.add(&every.to_le_bytes());
+        }
+        None => hash.add(&[0]),
+    }
+}
+
+/// `order`, a group's, as the rules play it: `place` gives where the unit an attack names stands,
+/// and an attack at a unit it finds none for is `None`.
+fn group_order(
+    order: ScenarioOrder,
+    place: impl Fn(u32) -> Option<(i16, i16)>,
+) -> Option<GroupOrder> {
+    Some(match order {
+        ScenarioOrder::None => GroupOrder::Stop,
+        ScenarioOrder::Move { x, y } => GroupOrder::Move(pixel(x), pixel(y)),
+        ScenarioOrder::AttackMove { x, y } => GroupOrder::AttackMove(pixel(x), pixel(y)),
+        ScenarioOrder::Patrol { x, y, .. } => GroupOrder::Patrol(pixel(x), pixel(y)),
+        ScenarioOrder::Hold => GroupOrder::Hold,
+        ScenarioOrder::AttackUnit { target } => {
+            let (x, y) = place(target)?;
+            GroupOrder::Attack(target, x, y)
+        }
+        ScenarioOrder::Gather { x, y } => GroupOrder::Gather(pixel(x), pixel(y)),
+    })
+}
+
+/// A map pixel as a command holds it.
+fn pixel(value: i32) -> i16 {
+    value.clamp(0, i32::from(i16::MAX)) as i16
+}
+
+/// The name a new group is given: the first of "Group 1", "Group 2"... the side's groups don't
+/// have.
+fn default_group_name(groups: &[RuleGroup]) -> String {
+    (1..)
+        .map(|n| format!("Group {n}"))
+        .find(|name| groups.iter().all(|x| &x.name != name))
+        .unwrap_or_default()
 }
 
 /// `(x, y)` moved onto a map `map` pixels wide and high, if it is off it.
@@ -1003,7 +1278,114 @@ pub enum Change {
         player: u8,
         then: RecordingEnd,
     },
+    /// Makes a group of the game player `player`'s side of `units` of its own, taken out of the
+    /// side's other groups, and opens it. The side follows simple rules from then on.
+    NewGroup {
+        player: u8,
+        units: Units,
+    },
+    /// Adds the side's `units` to a group, taking them out of its other groups.
+    AddToGroup {
+        group: GroupAt,
+        units: Units,
+    },
+    RemoveFromGroup {
+        group: GroupAt,
+        units: Units,
+    },
+    /// Renames a group: empty text keeps its name.
+    RenameGroup {
+        group: GroupAt,
+        name: String,
+    },
+    RemoveGroup(GroupAt),
+    SetFightBack {
+        group: GroupAt,
+        on: bool,
+    },
+    /// Sets the share of health, in percent, below which a group's units retreat, `None` for them
+    /// not to, and where to: where they retreated to before if `at` is `None`.
+    SetRetreat {
+        group: GroupAt,
+        below: Option<u8>,
+        at: Option<(i32, i32)>,
+    },
+    /// Sets the range of a group's chase, in tiles, `None` for it not to chase.
+    SetChase {
+        group: GroupAt,
+        range: Option<u8>,
+    },
+    /// Sets every how many frames a group's orders start over, `None` for them not to: never as
+    /// soon as one of its orders' frames.
+    SetRepeat {
+        group: GroupAt,
+        every: Option<u32>,
+    },
+    /// Opens a group for its orders to be given and looked over, or closes the one open.
+    OpenGroup(Option<GroupAt>),
+    /// Sets the frame of a run an order given to the open group is kept at.
+    SetOrderCursor(u32),
+    /// Selects one of the open group's orders, by index.
+    SelectOrder(Option<usize>),
+    /// Gives a group `order` at its frame, in this game's terms, in place of one it has at that
+    /// frame, and selects it.
+    AddOrder {
+        group: GroupAt,
+        order: TimedOrder,
+    },
+    SetOrderFrame {
+        group: GroupAt,
+        order: usize,
+        frame: u32,
+    },
+    /// Makes one of a group's orders another kind: a move, attack-move or patrol another of them,
+    /// to the same point, and a hold a stop or a stop a hold.
+    SetOrderKind {
+        group: GroupAt,
+        order: usize,
+        kind: OrderKind,
+    },
+    RemoveOrder {
+        group: GroupAt,
+        order: usize,
+    },
 }
+
+/// A group of a side's rules: the side's game player id and the group's index.
+pub type GroupAt = (u8, usize);
+
+/// The units a change names.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Units {
+    /// The units selected, of the side's player.
+    Selection,
+    Tags(Vec<u32>),
+}
+
+/// A kind of order a group's order can be made.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum OrderKind {
+    Move,
+    AttackMove,
+    Patrol,
+    Hold,
+    Stop,
+}
+
+/// The group being edited in the builder, the frame an order given to it is kept at, and the
+/// order of it selected.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Editing {
+    pub group: Option<GroupAt>,
+    pub cursor: u32,
+    pub order: Option<usize>,
+}
+
+static EDITING: Mutex<Editing> = Mutex::new(Editing {
+    group: None,
+    cursor: 0,
+    order: None,
+});
 
 static AUTHORED: Mutex<Option<Authored>> = Mutex::new(None);
 
@@ -1015,6 +1397,7 @@ static GOALS_CHANGED: AtomicBool = AtomicBool::new(false);
 /// Forgets what the builder made in the game before.
 pub(super) fn reset_for_game_init() {
     *AUTHORED.lock() = None;
+    *EDITING.lock() = Editing::default();
     LOST_WHILE_RUNNING.lock().clear();
     POSITION_CHANGED.store(false, Ordering::Relaxed);
     GOALS_CHANGED.store(false, Ordering::Relaxed);
@@ -1080,6 +1463,7 @@ pub(super) unsafe fn read_again(bw: &BwScr) {
         return;
     };
     *AUTHORED.lock() = Some(authored);
+    *EDITING.lock() = Editing::default();
     LOST_WHILE_RUNNING.lock().clear();
     POSITION_CHANGED.store(false, Ordering::Relaxed);
     GOALS_CHANGED.store(false, Ordering::Relaxed);
@@ -1143,7 +1527,7 @@ pub(super) fn sides_for_save(
     unit_index: impl Fn(u32) -> Option<u32>,
     counts: (usize, usize),
     keep_held: bool,
-) -> Vec<(u8, ControlledBy, Option<SideRecording>)> {
+) -> Vec<SavedSide> {
     AUTHORED.lock().as_ref().map_or_else(Vec::new, |x| {
         x.sides_for_save(player_index, unit_index, counts, keep_held)
     })
@@ -1176,6 +1560,39 @@ pub(super) unsafe fn apply(bw: &BwScr, change: Change) {
                 return;
             }
         },
+        Change::NewGroup { player, units } => Change::NewGroup {
+            player,
+            units: unsafe { units_of(bw, player, units) },
+        },
+        Change::AddToGroup { group, units } => Change::AddToGroup {
+            group,
+            units: unsafe { units_of(bw, group.0, units) },
+        },
+        Change::RemoveFromGroup { group, units } => Change::RemoveFromGroup {
+            group,
+            units: unsafe { units_of(bw, group.0, units) },
+        },
+        // A retreat turned on with nowhere to go yet goes to where the group's units stand.
+        Change::SetRetreat {
+            group,
+            below: Some(below),
+            at: None,
+        } => {
+            let point = {
+                let authored = AUTHORED.lock();
+                let group_units = authored
+                    .as_ref()
+                    .and_then(|x| x.group(group))
+                    .filter(|x| x.retreat.is_none())
+                    .map(|x| x.units.clone());
+                group_units.and_then(|units| unsafe { centre(bw, &units) })
+            };
+            Change::SetRetreat {
+                group,
+                below: Some(below),
+                at: point,
+            }
+        }
         change => change,
     };
     {
@@ -1186,7 +1603,7 @@ pub(super) unsafe fn apply(bw: &BwScr, change: Change) {
         let person = unsafe { control::person(bw) };
         debug!("Sandbox authoring: {change:?}");
         let goals = authored.goals.clone();
-        edit(authored, change, person);
+        edit_with(authored, change, person, &mut EDITING.lock());
         if authored.reference.is_some() && authored.goals != goals {
             GOALS_CHANGED.store(true, Ordering::Relaxed);
         }
@@ -1216,8 +1633,199 @@ unsafe fn unit_at(bw: &BwScr, (x, y): (i32, i32)) -> Option<u32> {
     }
 }
 
-/// Carries out `change` on `authored`, `person` being the local player.
+/// The tags of `units`, those of the game player `player`'s units the person has selected for
+/// [`Units::Selection`].
+unsafe fn units_of(bw: &BwScr, player: u8, units: Units) -> Units {
+    match units {
+        Units::Selection => unsafe {
+            Units::Tags(
+                bw.client_selection()
+                    .into_iter()
+                    .flatten()
+                    .filter(|unit| unit.player() == player && !is_dying_or_erased(*unit))
+                    .filter_map(|unit| Some(UnitTag::of(bw, unit)?.0))
+                    .collect(),
+            )
+        },
+        tags => tags,
+    }
+}
+
+/// Where the units tagged `units` that are on the map stand in the middle of, if any is.
+unsafe fn centre(bw: &BwScr, units: &[u32]) -> Option<(i32, i32)> {
+    let points: Vec<(i32, i32)> = units
+        .iter()
+        .filter_map(|&x| unsafe { UnitTag(x).unit(bw) })
+        .map(|unit| {
+            let position = unit.position();
+            (i32::from(position.x), i32::from(position.y))
+        })
+        .collect();
+    let count = points.len() as i32;
+    (count > 0).then(|| {
+        let sum = points
+            .iter()
+            .fold((0, 0), |acc, x| (acc.0 + x.0, acc.1 + x.1));
+        (sum.0 / count, sum.1 / count)
+    })
+}
+
+/// Keeps `command`, given in Edit as the game player `player`, as the order of the group open in
+/// the builder at its order time, when `player` is that group's side and the command one a group
+/// can be given: a right click, a move, attack, attack-move or patrol, a gather, a hold or a stop.
+/// Returns whether it kept it; the command is then not run. Other commands, selections among
+/// them, run as they always do.
+pub(super) unsafe fn keep_as_timed_order(bw: &BwScr, player: u8, command: &[u8]) -> bool {
+    let editing = *EDITING.lock();
+    let Some(group) = editing.group.filter(|x| x.0 == player) else {
+        return false;
+    };
+    let units = {
+        let authored = AUTHORED.lock();
+        let Some(authored) = authored.as_ref() else {
+            return false;
+        };
+        let rules_side = authored
+            .sides
+            .iter()
+            .any(|x| x.player == player && x.controlled_by == ControlledBy::Rules);
+        match authored.group(group) {
+            Some(x) if rules_side => x.units.clone(),
+            _ => return false,
+        }
+    };
+    let Some(order) = (unsafe { group_order_of(bw, player, &units, command) }) else {
+        return false;
+    };
+    let order = TimedOrder {
+        frame: editing.cursor,
+        order,
+    };
+    debug!("Sandbox authoring: order {command:x?} kept for group {group:?} as {order:?}");
+    unsafe { apply(bw, Change::AddOrder { group, order }) };
+    true
+}
+
+/// The order a group of the game player `player`'s units tagged `units` is given by `command`, if
+/// it is one a group can be given.
+unsafe fn group_order_of(
+    bw: &BwScr,
+    player: u8,
+    units: &[u32],
+    command: &[u8],
+) -> Option<ScenarioOrder> {
+    use crate::bw::commands::id;
+    unsafe {
+        let first = *command.first()?;
+        if first == HOLD_POSITION_COMMAND {
+            return Some(ScenarioOrder::Hold);
+        }
+        if first == STOP_COMMAND {
+            return Some(ScenarioOrder::None);
+        }
+        let (order_at, tag) = match first {
+            id::RIGHT_CLICK | id::RIGHT_CLICK_EXTENDED => {
+                (None, super::playback::target_of(command))
+            }
+            id::TARGETED_ORDER => (Some(9), super::playback::target_of(command)),
+            id::TARGETED_ORDER_EXTENDED => (Some(11), super::playback::target_of(command)),
+            _ => return None,
+        };
+        let x = i32::from(i16::from_le_bytes([*command.get(1)?, *command.get(2)?]));
+        let y = i32::from(i16::from_le_bytes([*command.get(3)?, *command.get(4)?]));
+        let target = tag
+            .and_then(|tag| UnitTag(tag).unit(bw))
+            .filter(|unit| !is_dying_or_erased(*unit));
+        let resource = target.filter(|unit| {
+            let id = unit.id();
+            (id.is_resource_container() && id != bw_dat::unit::VESPENE_GEYSER)
+                || [
+                    bw_dat::unit::REFINERY,
+                    bw_dat::unit::EXTRACTOR,
+                    bw_dat::unit::ASSIMILATOR,
+                ]
+                .contains(&id)
+        });
+        let target_place = target.map(|unit| {
+            let position = unit.position();
+            (i32::from(position.x), i32::from(position.y))
+        });
+        let game = bw_dat::Game::from_ptr(bw.game());
+        let enemy = target.filter(|unit| unit.player() < 8 && !game.allied(player, unit.player()));
+        let tag_of = |unit: Unit| UnitTag::of(bw, unit).map(|x| x.0);
+        let order = match order_at {
+            None => match (resource, enemy, target_place) {
+                (Some(resource), _, _) => {
+                    let position = resource.position();
+                    ScenarioOrder::Gather {
+                        x: i32::from(position.x),
+                        y: i32::from(position.y),
+                    }
+                }
+                (None, Some(enemy), _) => ScenarioOrder::AttackUnit {
+                    target: tag_of(enemy)?,
+                },
+                (None, None, Some((x, y))) => ScenarioOrder::Move { x, y },
+                (None, None, None) => ScenarioOrder::Move { x, y },
+            },
+            Some(at) => {
+                let order = bw_dat::OrderId(*command.get(at)?);
+                let (x, y) = target_place.unwrap_or((x, y));
+                match order {
+                    bw_dat::order::MOVE => ScenarioOrder::Move { x, y },
+                    bw_dat::order::PATROL => {
+                        let (return_x, return_y) = centre(bw, units).unwrap_or((x, y));
+                        ScenarioOrder::Patrol {
+                            x,
+                            y,
+                            return_x,
+                            return_y,
+                        }
+                    }
+                    bw_dat::order::ATTACK
+                    | bw_dat::order::ATTACK_UNIT
+                    | bw_dat::order::ATTACK_MOVE => match target {
+                        Some(unit) => ScenarioOrder::AttackUnit {
+                            target: tag_of(unit)?,
+                        },
+                        None => ScenarioOrder::AttackMove { x, y },
+                    },
+                    order if is_harvest(order) => {
+                        let resource = resource?.position();
+                        ScenarioOrder::Gather {
+                            x: i32::from(resource.x),
+                            y: i32::from(resource.y),
+                        }
+                    }
+                    _ => return None,
+                }
+            }
+        };
+        Some(order)
+    }
+}
+
+/// Whether `order` sends a worker to gather.
+fn is_harvest(order: bw_dat::OrderId) -> bool {
+    use bw_dat::order;
+    [
+        order::HARVEST,
+        order::HARVEST_OBSCURED,
+        order::HARVEST_GAS_MOVE,
+        order::HARVEST_MINERALS_MOVE,
+    ]
+    .contains(&order)
+}
+
+/// Carries out `change` on `authored`, `person` being the local player, with no group open.
+#[cfg(test)]
 fn edit(authored: &mut Authored, change: Change, person: Option<u8>) {
+    edit_with(authored, change, person, &mut Editing::default());
+}
+
+/// Carries out `change` on `authored` and `editing`, the builder's group open and order cursor,
+/// `person` being the local player.
+fn edit_with(authored: &mut Authored, change: Change, person: Option<u8>, editing: &mut Editing) {
     let label = |x: Option<String>| {
         x.map(|x| truncate_utf16(x.trim(), MAX_LABEL))
             .filter(|x| !x.is_empty())
@@ -1534,7 +2142,11 @@ fn edit(authored: &mut Authored, change: Change, person: Option<u8>) {
             controlled_by,
         } => {
             if Some(player) != person && player < 8 {
-                authored.side_mut(player).controlled_by = controlled_by;
+                let side = authored.side_mut(player);
+                side.controlled_by = controlled_by;
+                if controlled_by == ControlledBy::Rules {
+                    side.rules.get_or_insert_with(Rules::default);
+                }
             }
         }
         Change::SetRecordingEnd { player, then } => {
@@ -1546,6 +2158,238 @@ fn edit(authored: &mut Authored, change: Change, person: Option<u8>) {
             };
             if Some(player) != person && player < 8 {
                 authored.side_mut(player).then = then;
+            }
+        }
+        Change::NewGroup { player, units } => {
+            if Some(player) == person || player >= 8 {
+                return;
+            }
+            let units = match units {
+                Units::Tags(x) => x,
+                Units::Selection => Vec::new(),
+            };
+            authored.ungroup(player, &units);
+            let side = authored.side_mut(player);
+            side.controlled_by = ControlledBy::Rules;
+            let rules = side.rules.get_or_insert_with(Rules::default);
+            if rules.groups.len() >= MAX_RULE_GROUPS {
+                return;
+            }
+            let name = default_group_name(&rules.groups);
+            rules.groups.push(RuleGroup {
+                name,
+                units,
+                orders: Vec::new(),
+                fight_back: true,
+                retreat: None,
+                chase: None,
+                repeat_every: None,
+            });
+            *editing = Editing {
+                group: Some((player, rules.groups.len() - 1)),
+                cursor: editing.cursor,
+                order: None,
+            };
+        }
+        Change::AddToGroup { group, units } => {
+            let Units::Tags(units) = units else {
+                return;
+            };
+            if authored.group(group).is_none() {
+                return;
+            }
+            authored.ungroup(group.0, &units);
+            if let Some(found) = authored.group_mut(group) {
+                found.units.extend(units);
+            }
+        }
+        Change::RemoveFromGroup { group, units } => {
+            if let (Some(found), Units::Tags(units)) = (authored.group_mut(group), units) {
+                found.units.retain(|x| !units.contains(x));
+            }
+        }
+        Change::RenameGroup { group, name } => {
+            let name = truncate_utf16(one_line(&name).trim(), MAX_GROUP_NAME);
+            if let Some(found) = authored.group_mut(group)
+                && !name.is_empty()
+            {
+                found.name = name;
+            }
+        }
+        Change::RemoveGroup(group) => {
+            let rules = authored
+                .sides
+                .iter_mut()
+                .find(|x| x.player == group.0)
+                .and_then(|x| x.rules.as_mut());
+            if let Some(rules) = rules
+                && group.1 < rules.groups.len()
+            {
+                rules.groups.remove(group.1);
+                editing.group = match editing.group {
+                    Some(open) if open == group => None,
+                    Some((player, index)) if player == group.0 && index > group.1 => {
+                        Some((player, index - 1))
+                    }
+                    open => open,
+                };
+                if editing.group.is_none() {
+                    editing.order = None;
+                }
+            }
+        }
+        Change::SetFightBack { group, on } => {
+            if let Some(found) = authored.group_mut(group) {
+                found.fight_back = on;
+            }
+        }
+        Change::SetRetreat { group, below, at } => {
+            let Some(found) = authored.group_mut(group) else {
+                return;
+            };
+            found.retreat = match below {
+                None => None,
+                Some(below) => {
+                    let below = below.clamp(1, MAX_RETREAT_BELOW);
+                    let point = at.or(found.retreat.map(|x| (x.x, x.y)));
+                    match point {
+                        Some((x, y)) => Some(Retreat {
+                            below,
+                            x: x.max(0),
+                            y: y.max(0),
+                        }),
+                        None => return,
+                    }
+                }
+            };
+        }
+        Change::SetChase { group, range } => {
+            if let Some(found) = authored.group_mut(group) {
+                found.chase = range.map(|x| Chase {
+                    range: x.clamp(1, MAX_CHASE),
+                });
+            }
+        }
+        Change::SetRepeat { group, every } => {
+            if let Some(found) = authored.group_mut(group) {
+                let last = found.orders.iter().map(|x| x.frame).max();
+                found.repeat_every = every.map(|every| {
+                    every
+                        .max(MIN_REPEAT)
+                        .max(last.map_or(0, |x| x + 1))
+                        .min(MAX_ORDER_FRAME)
+                });
+            }
+        }
+        Change::OpenGroup(group) => {
+            let group = group.filter(|&x| authored.group(x).is_some());
+            if editing.group != group {
+                editing.order = None;
+            }
+            editing.group = group;
+        }
+        Change::SetOrderCursor(frame) => editing.cursor = frame.min(MAX_ORDER_FRAME),
+        Change::SelectOrder(order) => {
+            let count = editing
+                .group
+                .and_then(|x| authored.group(x))
+                .map_or(0, |x| x.orders.len());
+            editing.order = order.filter(|&x| x < count);
+        }
+        Change::AddOrder { group, order } => {
+            let Some(found) = authored.group_mut(group) else {
+                return;
+            };
+            if order.frame > MAX_ORDER_FRAME
+                || found.repeat_every.is_some_and(|every| order.frame >= every)
+            {
+                return;
+            }
+            let index = match found.orders.iter().position(|x| x.frame == order.frame) {
+                Some(index) => {
+                    found.orders[index] = order;
+                    index
+                }
+                None if found.orders.len() < MAX_GROUP_ORDERS => {
+                    let index = found.orders.partition_point(|x| x.frame <= order.frame);
+                    found.orders.insert(index, order);
+                    index
+                }
+                None => return,
+            };
+            if editing.group == Some(group) {
+                editing.order = Some(index);
+            }
+        }
+        Change::SetOrderFrame {
+            group,
+            order,
+            frame,
+        } => {
+            let Some(found) = authored.group_mut(group) else {
+                return;
+            };
+            let limit = found
+                .repeat_every
+                .map_or(MAX_ORDER_FRAME, |every| every.saturating_sub(1));
+            if order >= found.orders.len() {
+                return;
+            }
+            let mut moved = found.orders.remove(order);
+            moved.frame = frame.min(limit);
+            // One at the frame it moves to gives way to it.
+            found.orders.retain(|x| x.frame != moved.frame);
+            let index = found.orders.partition_point(|x| x.frame <= moved.frame);
+            found.orders.insert(index, moved);
+            if editing.group == Some(group) {
+                editing.order = Some(index);
+            }
+        }
+        Change::SetOrderKind { group, order, kind } => {
+            let Some(found) = authored
+                .group_mut(group)
+                .and_then(|x| x.orders.get_mut(order))
+            else {
+                return;
+            };
+            let point = match found.order {
+                ScenarioOrder::Move { x, y }
+                | ScenarioOrder::AttackMove { x, y }
+                | ScenarioOrder::Patrol { x, y, .. } => Some((x, y)),
+                _ => None,
+            };
+            let held = matches!(found.order, ScenarioOrder::Hold | ScenarioOrder::None);
+            found.order = match (kind, point) {
+                (OrderKind::Move, Some((x, y))) => ScenarioOrder::Move { x, y },
+                (OrderKind::AttackMove, Some((x, y))) => ScenarioOrder::AttackMove { x, y },
+                (OrderKind::Patrol, Some((x, y))) => match found.order {
+                    ScenarioOrder::Patrol { .. } => found.order,
+                    // Where a patrol turns back is where the units stand as it is given; the point
+                    // a scenario keeps for it is the one it goes to.
+                    _ => ScenarioOrder::Patrol {
+                        x,
+                        y,
+                        return_x: x,
+                        return_y: y,
+                    },
+                },
+                (OrderKind::Hold, _) if held => ScenarioOrder::Hold,
+                (OrderKind::Stop, _) if held => ScenarioOrder::None,
+                _ => return,
+            };
+        }
+        Change::RemoveOrder { group, order } => {
+            if let Some(found) = authored.group_mut(group)
+                && order < found.orders.len()
+            {
+                found.orders.remove(order);
+                if editing.group == Some(group) {
+                    editing.order = match editing.order {
+                        Some(x) if x == order => None,
+                        Some(x) if x > order => Some(x - 1),
+                        x => x,
+                    };
+                }
             }
         }
     }
@@ -1685,6 +2529,49 @@ pub struct DraftPanel {
     /// While a take is recorded, the computer players the author has given orders to, by game
     /// player id, with whether each had a recording the take replaces.
     pub recording_sides: Vec<(u8, bool)>,
+    /// The group open in the builder, the frame an order given to it is kept at, and its order
+    /// selected.
+    pub editing: Editing,
+    /// How many of the units selected are in the group open.
+    pub selected_in_group: u32,
+}
+
+/// A group of a side's simple rules, as the inspector shows it.
+#[derive(Clone, Debug)]
+pub struct GroupPanel {
+    pub name: String,
+    /// How many of its units are on the map, and where they stand in the middle of.
+    pub units: u32,
+    pub centre: Option<(i32, i32)>,
+    pub orders: Vec<OrderPanel>,
+    pub fight_back: bool,
+    /// Below what share of health, in percent, its units retreat, and to where.
+    pub retreat: Option<(u8, (i32, i32))>,
+    /// In tiles.
+    pub chase: Option<u8>,
+    /// In frames.
+    pub repeat_every: Option<u32>,
+}
+
+/// One of a group's timed orders, as the builder shows it.
+#[derive(Copy, Clone, Debug)]
+pub struct OrderPanel {
+    pub frame: u32,
+    pub kind: TimedOrderKind,
+    /// Where it sends the group, or the unit it attacks stands, if anywhere.
+    pub target: Option<(i32, i32)>,
+}
+
+/// A kind of a group's timed order.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum TimedOrderKind {
+    Move,
+    AttackMove,
+    Patrol,
+    Hold,
+    Stop,
+    AttackUnit,
+    Gather,
 }
 
 /// A computer player's side, as the inspector shows it.
@@ -1695,6 +2582,8 @@ pub struct SidePanel {
     /// How many frames its recording lasts, if it has one, kept or played.
     pub recording_frames: Option<u32>,
     pub then: RecordingEnd,
+    /// Its simple rules' groups, kept while it is controlled otherwise too.
+    pub groups: Vec<GroupPanel>,
 }
 
 /// One moment being made, as the Reference tool shows it.
@@ -1802,6 +2691,17 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<DraftPanel> {
         });
         let goals: Vec<GoalDraft> = pass.chain(fail).collect();
         debug_assert_eq!(goals.len(), authored.goal_count());
+        let editing = *EDITING.lock();
+        let selected_in_group = match editing.group.and_then(|x| authored.group(x)) {
+            Some(group) => bw
+                .client_selection()
+                .into_iter()
+                .flatten()
+                .filter_map(|unit| UnitTag::of(bw, unit))
+                .filter(|tag| group.units.contains(&tag.0))
+                .count() as u32,
+            None => 0,
+        };
         let moments = authored
             .play_moments()
             .iter()
@@ -1836,6 +2736,12 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<DraftPanel> {
                     controlled_by: side.controlled_by,
                     recording_frames: side.recording.as_ref().map(|x| x.frames),
                     then: side.then,
+                    groups: side
+                        .rules
+                        .iter()
+                        .flat_map(|x| x.groups.iter())
+                        .map(|group| group_panel(bw, group))
+                        .collect(),
                 })
                 .collect(),
             opponents_changed: authored
@@ -1844,7 +2750,55 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<DraftPanel> {
                 .is_some_and(|x| x.opponents_hash != authored.opponents_hash()),
             can_replay: super::practise::source().is_some(),
             recording_sides: super::session::recording_sides(),
+            editing,
+            selected_in_group,
         })
+    }
+}
+
+/// What the builder shows of `group`.
+unsafe fn group_panel(bw: &BwScr, group: &RuleGroup) -> GroupPanel {
+    unsafe {
+        let place = |tag: u32| {
+            let unit = UnitTag(tag).unit(bw)?;
+            let position = unit.position();
+            Some((i32::from(position.x), i32::from(position.y)))
+        };
+        GroupPanel {
+            name: group.name.clone(),
+            units: group.units.iter().filter(|&&x| place(x).is_some()).count() as u32,
+            centre: centre(bw, &group.units),
+            orders: group
+                .orders
+                .iter()
+                .map(|x| {
+                    let (kind, target) = match x.order {
+                        ScenarioOrder::None => (TimedOrderKind::Stop, None),
+                        ScenarioOrder::Move { x, y } => (TimedOrderKind::Move, Some((x, y))),
+                        ScenarioOrder::AttackMove { x, y } => {
+                            (TimedOrderKind::AttackMove, Some((x, y)))
+                        }
+                        ScenarioOrder::Patrol { x, y, .. } => {
+                            (TimedOrderKind::Patrol, Some((x, y)))
+                        }
+                        ScenarioOrder::Hold => (TimedOrderKind::Hold, None),
+                        ScenarioOrder::AttackUnit { target } => {
+                            (TimedOrderKind::AttackUnit, place(target))
+                        }
+                        ScenarioOrder::Gather { x, y } => (TimedOrderKind::Gather, Some((x, y))),
+                    };
+                    OrderPanel {
+                        frame: x.frame,
+                        kind,
+                        target,
+                    }
+                })
+                .collect(),
+            fight_back: group.fight_back,
+            retreat: group.retreat.map(|x| (x.below, (x.x, x.y))),
+            chase: group.chase.map(|x| x.range),
+            repeat_every: group.repeat_every,
+        }
     }
 }
 
@@ -2225,12 +3179,16 @@ mod test {
         authored: &Authored,
         keep_held: bool,
     ) -> Vec<(u8, ControlledBy, Option<SideRecording>)> {
-        authored.sides_for_save(
-            |player| [0, 4].iter().position(|&x| x == player).map(|x| x as u8),
-            |tag| tag.checked_sub(1000),
-            (21, authored.areas.len()),
-            keep_held,
-        )
+        authored
+            .sides_for_save(
+                |player| [0, 4].iter().position(|&x| x == player).map(|x| x as u8),
+                |tag| tag.checked_sub(1000),
+                (21, authored.areas.len()),
+                keep_held,
+            )
+            .into_iter()
+            .map(|x| (x.index, x.controlled_by, x.recording))
+            .collect()
     }
 
     #[test]
@@ -2362,5 +3320,289 @@ mod test {
         held.sides[0].controlled_by = ControlledBy::HoldStill;
         assert_eq!(held.opponents_hash(), None);
         assert_eq!(live(&sample()).opponents_hash(), None);
+    }
+
+    fn ruled() -> Scenario {
+        let file = include_str!("../../../../common/sandbox/round-trip-fixtures/protoss.json");
+        serde_json::from_str(file).unwrap()
+    }
+
+    /// The rules of the side Save writes, slot 1 playing as game player 4 and the unit of index
+    /// `i` tagged 1000 + i.
+    fn rules_saved(authored: &Authored, keep_held: bool) -> Vec<(ControlledBy, Option<Rules>)> {
+        authored
+            .sides_for_save(
+                |player| [0, 4].iter().position(|&x| x == player).map(|x| x as u8),
+                |tag| tag.checked_sub(1000),
+                (20, authored.areas.len()),
+                keep_held,
+            )
+            .into_iter()
+            .map(|x| (x.controlled_by, x.rules))
+            .collect()
+    }
+
+    #[test]
+    fn rules_come_back_as_they_were_saved() {
+        let scenario = ruled();
+        let authored = live(&scenario);
+        let side = &authored.sides[0];
+        assert_eq!(side.player, 4);
+        assert_eq!(side.controlled_by, ControlledBy::Rules);
+        let rules = side.rules.as_ref().unwrap();
+        // Units, and the unit an order attacks, by tag.
+        assert_eq!(rules.groups[0].units, vec![1014, 1018]);
+        assert!(
+            rules.groups[0]
+                .orders
+                .iter()
+                .any(|x| x.order == ScenarioOrder::AttackUnit { target: 1013 })
+        );
+        assert_eq!(
+            rules_saved(&authored, false),
+            vec![(ControlledBy::Rules, scenario.players[1].rules.clone())]
+        );
+    }
+
+    #[test]
+    fn a_side_controlled_otherwise_keeps_its_rules_until_saved() {
+        let mut authored = live(&ruled());
+        let kept = authored.sides[0].rules.clone();
+        let hold = Change::SetControlledBy {
+            player: 4,
+            controlled_by: ControlledBy::HoldStill,
+        };
+        edit(&mut authored, hold, Some(0));
+        assert_eq!(authored.sides[0].rules, kept);
+        assert_eq!(
+            rules_saved(&authored, false),
+            vec![(ControlledBy::HoldStill, None)]
+        );
+        assert!(rules_saved(&authored, true)[0].1.is_some());
+        let back = Change::SetControlledBy {
+            player: 4,
+            controlled_by: ControlledBy::Rules,
+        };
+        edit(&mut authored, back, Some(0));
+        assert_eq!(rules_saved(&authored, false)[0].1, ruled().players[1].rules);
+    }
+
+    #[test]
+    fn units_and_targets_not_saved_drop_out_of_the_rules() {
+        let authored = live(&ruled());
+        let saved = authored.sides_for_save(
+            |player| [0, 4].iter().position(|&x| x == player).map(|x| x as u8),
+            // The Dragoon an order attacks, and a Marine, aren't saved.
+            |tag| tag.checked_sub(1000).filter(|&x| x != 13 && x != 18),
+            (20, 0),
+            false,
+        );
+        let rules = saved[0].rules.as_ref().unwrap();
+        assert_eq!(rules.groups[0].units, vec![14]);
+        assert!(
+            rules.groups[0]
+                .orders
+                .iter()
+                .all(|x| !matches!(x.order, ScenarioOrder::AttackUnit { .. }))
+        );
+        assert_eq!(rules.groups[0].orders.len(), 5);
+    }
+
+    #[test]
+    fn groups_are_made_and_changed_as_asked() {
+        let mut authored = live(&sample());
+        let mut editing = Editing::default();
+        let mut change = |authored: &mut Authored, change| {
+            edit_with(authored, change, Some(0), &mut editing);
+        };
+        change(
+            &mut authored,
+            Change::NewGroup {
+                player: 4,
+                units: Units::Tags(vec![1001, 1002]),
+            },
+        );
+        change(
+            &mut authored,
+            Change::NewGroup {
+                player: 4,
+                units: Units::Tags(vec![1002, 1003]),
+            },
+        );
+        let side = &authored.sides[0];
+        assert_eq!(side.controlled_by, ControlledBy::Rules);
+        let groups = &side.rules.as_ref().unwrap().groups;
+        // A unit is in one group at a time.
+        assert_eq!(groups[0].units, vec![1001]);
+        assert_eq!(groups[1].units, vec![1002, 1003]);
+        assert_eq!(groups[1].name, "Group 2");
+        assert!(groups[1].fight_back);
+        // The person's own units are never grouped.
+        change(
+            &mut authored,
+            Change::NewGroup {
+                player: 0,
+                units: Units::Tags(vec![1000]),
+            },
+        );
+        assert!(authored.sides.iter().all(|x| x.player != 0));
+        let group = (4, 1);
+        let order = |frame, order| Change::AddOrder {
+            group,
+            order: TimedOrder { frame, order },
+        };
+        change(&mut authored, order(240, ScenarioOrder::Hold));
+        change(
+            &mut authored,
+            order(24, ScenarioOrder::Move { x: 64, y: 96 }),
+        );
+        // One at the frame of another takes its place.
+        change(&mut authored, order(240, ScenarioOrder::None));
+        let orders = &authored.group(group).unwrap().orders;
+        assert_eq!(
+            orders
+                .iter()
+                .map(|x| (x.frame, x.order))
+                .collect::<Vec<_>>(),
+            vec![
+                (24, ScenarioOrder::Move { x: 64, y: 96 }),
+                (240, ScenarioOrder::None)
+            ]
+        );
+        change(
+            &mut authored,
+            Change::SetOrderKind {
+                group,
+                order: 0,
+                kind: OrderKind::AttackMove,
+            },
+        );
+        // A stop never becomes a move: it has nowhere to go.
+        change(
+            &mut authored,
+            Change::SetOrderKind {
+                group,
+                order: 1,
+                kind: OrderKind::Move,
+            },
+        );
+        change(
+            &mut authored,
+            Change::SetOrderFrame {
+                group,
+                order: 0,
+                frame: 300,
+            },
+        );
+        let orders = &authored.group(group).unwrap().orders;
+        assert_eq!(
+            orders
+                .iter()
+                .map(|x| (x.frame, x.order))
+                .collect::<Vec<_>>(),
+            vec![
+                (240, ScenarioOrder::None),
+                (300, ScenarioOrder::AttackMove { x: 64, y: 96 })
+            ]
+        );
+        // A repeat comes after every order.
+        change(
+            &mut authored,
+            Change::SetRepeat {
+                group,
+                every: Some(48),
+            },
+        );
+        assert_eq!(authored.group(group).unwrap().repeat_every, Some(301));
+        change(
+            &mut authored,
+            Change::SetRetreat {
+                group,
+                below: Some(40),
+                at: Some((320, 480)),
+            },
+        );
+        change(
+            &mut authored,
+            Change::SetChase {
+                group,
+                range: Some(60),
+            },
+        );
+        let found = authored.group(group).unwrap();
+        assert_eq!(
+            found.retreat,
+            Some(Retreat {
+                below: 40,
+                x: 320,
+                y: 480
+            })
+        );
+        assert_eq!(found.chase, Some(Chase { range: MAX_CHASE }));
+        change(&mut authored, Change::RemoveGroup((4, 0)));
+        assert_eq!(authored.sides[0].rules.as_ref().unwrap().groups.len(), 1);
+        assert_eq!(editing.group, Some((4, 0)));
+    }
+
+    #[test]
+    fn units_gone_drop_out_of_the_groups() {
+        let mut authored = live(&ruled());
+        authored.drop_units(|tag| tag == 1013 || tag == 1018);
+        let group = authored.group((4, 0)).unwrap();
+        assert_eq!(group.units, vec![1014]);
+        assert!(
+            group
+                .orders
+                .iter()
+                .all(|x| !matches!(x.order, ScenarioOrder::AttackUnit { .. }))
+        );
+    }
+
+    #[test]
+    fn what_the_rules_do_hashes_the_same_in_any_game() {
+        let scenario = ruled();
+        let here = live(&scenario);
+        let elsewhere = Authored::from_scenario(&scenario, &[Some(2), Some(6)], |i| Some(50 + i));
+        let hash = here.opponents_hash();
+        assert!(hash.is_some());
+        assert_eq!(hash, elsewhere.opponents_hash());
+        // Its name is the author's own.
+        let mut renamed = here.clone();
+        renamed.sides[0].rules.as_mut().unwrap().groups[0].name = "Other".into();
+        assert_eq!(renamed.opponents_hash(), hash);
+        let mut retimed = here.clone();
+        retimed.sides[0].rules.as_mut().unwrap().groups[0].orders[0].frame += 1;
+        assert_ne!(retimed.opponents_hash(), hash);
+        let mut calmer = here.clone();
+        calmer.sides[0].rules.as_mut().unwrap().groups[0].fight_back = false;
+        assert_ne!(calmer.opponents_hash(), hash);
+        let mut held = here.clone();
+        held.sides[0].controlled_by = ControlledBy::HoldStill;
+        assert_eq!(held.opponents_hash(), None);
+    }
+
+    #[test]
+    fn rules_are_played_as_they_are_written() {
+        let groups = &live(&ruled()).sides[0].rules.clone().unwrap().groups;
+        let group = &groups[0];
+        let place = |tag: u32| (tag == 1013).then_some((10, 20));
+        let orders: Vec<GroupOrder> = group
+            .orders
+            .iter()
+            .filter_map(|x| group_order(x.order, place))
+            .collect();
+        assert_eq!(
+            orders,
+            vec![
+                GroupOrder::Move(2600, 3100),
+                GroupOrder::AttackMove(3290, 3790),
+                GroupOrder::Patrol(3000, 3400),
+                GroupOrder::Hold,
+                GroupOrder::Attack(1013, 10, 20),
+                GroupOrder::Stop,
+            ]
+        );
+        // The unit to attack gone, the order is left out.
+        assert!(group_order(ScenarioOrder::AttackUnit { target: 1013 }, |_| None).is_none());
     }
 }

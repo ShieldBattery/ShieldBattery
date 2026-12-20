@@ -555,9 +555,22 @@ unsafe fn capture_scenario(
     );
     if let Some(authored) = &authored {
         let counts = (scenario.units.len(), authored.areas.len());
-        for (index, controlled_by, recording) in
-            super::authoring::sides_for_save(player_index, unit_index, counts, rebuilt)
+        for super::authoring::SavedSide {
+            index,
+            controlled_by,
+            recording,
+            mut rules,
+        } in super::authoring::sides_for_save(player_index, unit_index, counts, rebuilt)
         {
+            // A unit given to another player since it was grouped is no longer the side's.
+            for group in rules.iter_mut().flat_map(|x| x.groups.iter_mut()) {
+                group.units.retain(|&unit| {
+                    scenario
+                        .units
+                        .iter()
+                        .any(|x| x.index == unit && x.owner == index)
+                });
+            }
             if let Some(player) = scenario
                 .players
                 .get_mut(usize::from(index))
@@ -571,6 +584,7 @@ unsafe fn capture_scenario(
                     other => other,
                 });
                 player.recording = recording;
+                player.rules = rules;
             }
         }
     }

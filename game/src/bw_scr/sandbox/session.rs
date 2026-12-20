@@ -57,6 +57,7 @@ use super::mode::{self, Mode};
 use super::pace::{self, Speed};
 use super::playback::{self, Driver, Script};
 use super::practise;
+use super::rules::{self, Rules};
 use super::scenario::{self, UnitTag};
 use super::state::{self, Kept};
 use super::{control, keep_wanted_cheat_flags, orders, reveal};
@@ -106,6 +107,8 @@ struct Keyframe {
     hash: String,
     /// Where an attempt's playback of its opponents' commands had got.
     driver: Option<Driver>,
+    /// Where the rules of the sides following them had got.
+    rules: Rules,
 }
 
 /// How a run ended.
@@ -143,6 +146,10 @@ struct Run {
     /// of every player's in the reference run made from the replay the scenario was taken from,
     /// until the reference run has been followed through once and keeps the commands it gave.
     driver: Option<Driver>,
+    /// The rules of the sides following them, where they have got in the run: giving their orders
+    /// in an attempt being tried, and followed without giving them in a run played back, which
+    /// holds the orders they gave (see [`super::rules`]).
+    rules: Rules,
 }
 
 impl Run {
@@ -209,6 +216,8 @@ struct Session {
     content: Content,
     /// What an attempt plays back of its opponents.
     scripts: Vec<Arc<Script>>,
+    /// The sides following simple rules.
+    rule_sides: Vec<Arc<rules::Side>>,
     person: u8,
     /// Whether it was opened from the builder, to go back to editing as it ends; `None` for a
     /// game started to play its scenario. Holds the speed and reveal the builder had.
@@ -288,6 +297,10 @@ static RECORDING: Mutex<Option<Recording>> = Mutex::new(None);
 /// The playback of the recorded sides' orders in the builder's Play: the game frame Play started
 /// on, and the driver.
 static PLAY_DRIVER: Mutex<Option<(u32, Driver)>> = Mutex::new(None);
+
+/// The rules of the sides following them in the builder's Play: the game frame Play started on,
+/// and where they have got.
+static PLAY_RULES: Mutex<Option<(u32, Rules)>> = Mutex::new(None);
 
 /// Whether a seek's steps are running, which nothing else of the session acts on.
 static SEEKING: AtomicBool = AtomicBool::new(false);
@@ -438,6 +451,7 @@ unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) ->
             scripts.extend(practise::replay_script(bw, &content.replayed));
         }
         scripts.extend(content.recorded.iter().cloned());
+        let rule_sides = authored.rule_sides(bw);
         let Some(start) = state::capture(bw) else {
             warn!(
                 "Sandbox session: the start can't be kept: {:?}",
@@ -466,6 +480,7 @@ unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) ->
             start_hash: String::new(),
             camera: Track(run.camera.clone()),
             driver: None,
+            rules: Rules::new(&rule_sides),
         });
         // A scenario taken from a replay with no reference run of its own has the replay's own
         // run from the moment as one.
@@ -488,6 +503,7 @@ unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) ->
                 start_hash: String::new(),
                 camera: Track::default(),
                 driver: Some(Driver::new(vec![script])),
+                rules: Rules::new(&rule_sides),
             })
         });
         let has_reference = reference.is_some();
@@ -513,6 +529,7 @@ unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) ->
         *SESSION.lock() = Some(Session {
             content,
             scripts,
+            rule_sides,
             person,
             builder,
             start,
@@ -804,6 +821,7 @@ unsafe fn begin_run(bw: &BwScr, kind: RunKind, seed: Option<u32>) -> bool {
             }
             _ => None,
         };
+        let rules = Rules::new(&session.rule_sides);
         let keyframe = state::capture(bw).map(|kept| Keyframe {
             frame: 0,
             kept,
@@ -811,6 +829,7 @@ unsafe fn begin_run(bw: &BwScr, kind: RunKind, seed: Option<u32>) -> bool {
             coach: coach.clone(),
             hash: start_hash.clone(),
             driver: driver.clone(),
+            rules: rules.clone(),
         });
         let progress = vec![(0, judge.progress())];
         match kind {
@@ -847,6 +866,7 @@ unsafe fn begin_run(bw: &BwScr, kind: RunKind, seed: Option<u32>) -> bool {
                 run.cursor = 0;
                 run.judge = judge;
                 run.coach = coach;
+                run.rules = rules;
                 // The reference run plays its kept commands the same way each time, so the goals'
                 // progress noted on an earlier pass through it holds for this one too.
                 if run.progress.is_empty() {
@@ -875,6 +895,7 @@ unsafe fn begin_run(bw: &BwScr, kind: RunKind, seed: Option<u32>) -> bool {
                     start_hash: start_hash.clone(),
                     camera: Track::default(),
                     driver,
+                    rules,
                 });
                 if let Some(run) = session.attempt.as_mut() {
                     run.camera.note(0, camera::view_centre(bw));
@@ -1088,6 +1109,7 @@ unsafe fn rewind(bw: &BwScr) {
         run.judge = keyframe.judge.clone();
         run.coach = keyframe.coach.clone();
         run.driver = keyframe.driver.clone();
+        run.rules = keyframe.rules.clone();
         run.keyframes.truncate(index + 1);
         run.commands.retain(|x| x.frame < frame);
         run.cursor = run.commands.len();
@@ -1135,6 +1157,7 @@ unsafe fn seek(bw: &BwScr, kind: RunKind, to: u32) {
         let from = keyframe.frame;
         run.judge = keyframe.judge.clone();
         run.coach = keyframe.coach.clone();
+        run.rules = keyframe.rules.clone();
         run.cursor = run.commands.partition_point(|x| x.frame < from);
         session.shown = Some(kind);
         session.held_at = None;
@@ -1229,6 +1252,7 @@ unsafe fn try_from_here(bw: &BwScr) {
                 coach: x.coach.clone(),
                 hash: x.hash.clone(),
                 driver: resumed(x.frame, x.driver.as_ref()),
+                rules: x.rules.clone(),
             })
             .collect();
         let attempt = Run {
@@ -1256,6 +1280,8 @@ unsafe fn try_from_here(bw: &BwScr) {
                 track
             },
             driver: (!scripts.is_empty()).then(|| Driver::resumed_from(scripts.clone(), now)),
+            // Followed as the run played, they carry on exactly from where they had got.
+            rules: run.rules.clone(),
         };
         let from = run.kind;
         session.attempt = Some(attempt);
@@ -1296,6 +1322,14 @@ unsafe fn end_attempt(bw: &BwScr, outcome: AttemptOutcome, frame: u32) {
             info!("Sandbox session: attempt ended: {}", driver.summary());
             #[cfg(debug_assertions)]
             super::debug::note_playback(RunKind::Attempt, frame, &state, driver.counts());
+        }
+        if !run.rules.is_empty() {
+            info!(
+                "Sandbox session: attempt ended: rules: {}",
+                run.rules.summary()
+            );
+            #[cfg(debug_assertions)]
+            super::debug::note_rules(RunKind::Attempt, frame, &state, run.rules.counts());
         }
         run.cursor = run.commands.len();
         let attempt = ScenarioAttempt {
@@ -1348,6 +1382,7 @@ pub(super) unsafe fn before_step(bw: &BwScr) {
     unsafe {
         if mode::mode() == Mode::Play {
             drive_play(bw);
+            drive_play_rules(bw);
         }
         // The commands of the players played back in a run: in an attempt run now and kept with
         // it, in the reference run made from a replay kept by it as its own as they run.
@@ -1394,6 +1429,40 @@ pub(super) unsafe fn before_step(bw: &BwScr) {
                 }
             }
         }
+        // The orders of the sides following rules in an attempt being tried, given now and kept
+        // with it after the rest of the frame's.
+        let taken = {
+            let mut guard = SESSION.lock();
+            let Some(session) = guard.as_mut() else {
+                return;
+            };
+            let frame = run_frame(bw, session);
+            session
+                .shown_run_mut()
+                .filter(|x| !x.playback && x.ended.is_none() && !x.rules.is_empty())
+                .map(|run| (std::mem::take(&mut run.rules), frame))
+        };
+        if let Some((mut rules, frame)) = taken {
+            let mut given = Vec::new();
+            rules::drive(bw, &mut rules, frame, &mut |player, bytes| {
+                if let Err(e) = orders::run_commands(bw, player, bytes) {
+                    debug!(
+                        "Sandbox session: couldn't give the rules' command {bytes:x?} as player                          {player}: {e:?}"
+                    );
+                }
+                given.push(Command {
+                    frame,
+                    player,
+                    bytes: bytes.to_vec(),
+                });
+            });
+            let mut guard = SESSION.lock();
+            if let Some(run) = guard.as_mut().and_then(|x| x.run_mut(RunKind::Attempt)) {
+                run.rules = rules;
+                run.commands.extend(given);
+                run.cursor = run.commands.len();
+            }
+        }
         let due: Vec<Command> = {
             let mut guard = SESSION.lock();
             let Some(session) = guard.as_mut() else {
@@ -1403,6 +1472,9 @@ pub(super) unsafe fn before_step(bw: &BwScr) {
             let Some(run) = session.shown_run_mut().filter(|x| x.playback) else {
                 return;
             };
+            // The rules decide what they did as the run was played, before the frame's commands
+            // they gave run again.
+            rules::follow(bw, &mut run.rules, frame);
             let first = run.cursor;
             while run
                 .commands
@@ -1463,17 +1535,67 @@ unsafe fn drive_play(bw: &BwScr) {
     }
 }
 
+/// Gives the orders of the sides following rules due in the builder's Play, keeping them with the
+/// reference run being recorded, if one is.
+unsafe fn drive_play_rules(bw: &BwScr) {
+    unsafe {
+        let Some((start_frame, mut rules)) = PLAY_RULES.lock().take() else {
+            return;
+        };
+        let frame = bw
+            .rollback_frame_count()
+            .unwrap_or(0)
+            .saturating_sub(start_frame);
+        rules::drive(bw, &mut rules, frame, &mut |player, bytes| {
+            if let Err(e) = orders::run_commands(bw, player, bytes) {
+                debug!(
+                    "Sandbox session: couldn't give the rules' command {bytes:x?} as player                      {player}: {e:?}"
+                );
+            }
+            if let Some(recording) = RECORDING.lock().as_mut() {
+                recording.note(bw, player, bytes, frame);
+            }
+        });
+        let mut guard = PLAY_RULES.lock();
+        if guard.is_none() {
+            *guard = Some((start_frame, rules));
+        }
+    }
+}
+
 /// Starts playing back the recorded sides' orders, as the builder's Play starts.
 pub(super) unsafe fn start_play(bw: &BwScr) {
-    let scripts = authoring::current()
+    let authored = authoring::current();
+    let scripts = authored
+        .as_ref()
         .map(|x| x.recorded_scripts())
         .unwrap_or_default();
+    let rule_sides = match &authored {
+        Some(x) => unsafe { x.rule_sides(bw) },
+        None => Vec::new(),
+    };
     let frame = unsafe { bw.rollback_frame_count() }.unwrap_or(0);
     *PLAY_DRIVER.lock() = (!scripts.is_empty()).then(|| (frame, Driver::new(scripts)));
+    *PLAY_RULES.lock() = (!rule_sides.is_empty()).then(|| (frame, Rules::new(&rule_sides)));
 }
 
 /// Stops playing back the recorded sides' orders, as the builder's Play is left.
 pub(super) unsafe fn stop_play(bw: &BwScr) {
+    if let Some((start_frame, rules)) = PLAY_RULES.lock().take() {
+        info!("Sandbox session: Play ended: rules: {}", rules.summary());
+        #[cfg(debug_assertions)]
+        unsafe {
+            let frame = bw.rollback_frame_count().unwrap_or(0);
+            super::debug::note_rules(
+                RunKind::Reference,
+                frame.saturating_sub(start_frame),
+                &hash(bw),
+                rules.counts(),
+            );
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = start_frame;
+    }
     let Some((start_frame, driver)) = PLAY_DRIVER.lock().take() else {
         return;
     };
@@ -1569,6 +1691,9 @@ pub(super) unsafe fn note_command(bw: &BwScr, player: u8, command: &[u8]) {
                 recording.ordered.push(player);
                 if let Some((_, driver)) = PLAY_DRIVER.lock().as_mut() {
                     driver.release(player);
+                }
+                if let Some((_, rules)) = PLAY_RULES.lock().as_mut() {
+                    rules.release(player);
                 }
                 info!("Sandbox session: recording: the author took over player {player}");
             }
@@ -1666,6 +1791,7 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
                             RunKind::Attempt => run.driver.clone(),
                             RunKind::Reference => None,
                         },
+                        rules: run.rules.clone(),
                     });
                     run.thin_keyframes();
                 }
@@ -1692,6 +1818,10 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
                     // Followed through, it keeps the commands of the replay it was made from.
                     if let Some(driver) = run.driver.take() {
                         info!("Sandbox session: reference run ended: {}", driver.summary());
+                    }
+                    #[cfg(debug_assertions)]
+                    if !run.rules.is_empty() {
+                        super::debug::note_rules(kind, frame, &state, run.rules.counts());
                     }
                     info!(
                         "Sandbox session: the reference run reached its end, frame {frame}, in \

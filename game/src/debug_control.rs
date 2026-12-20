@@ -269,6 +269,33 @@ pub enum DebugSandboxAction {
         player: u8,
         then: crate::sandbox_scenario::RecordingEnd,
     },
+    /// Makes a group of the game player `player`'s units tagged `units`, or of those of them the
+    /// person has selected, and opens it, as the inspector's New group from selection does.
+    NewRulesGroup {
+        player: u8,
+        units: Option<Vec<u32>>,
+    },
+    /// Opens the group at `group` of the game player `player`'s side, or closes the group open for
+    /// none, as selecting one in the inspector does.
+    OpenRulesGroup {
+        player: u8,
+        group: Option<usize>,
+    },
+    /// Sets the frame of a run an order given to the open group is kept at, as the orders strip's
+    /// time cursor does.
+    SetOrderCursor {
+        frame: u32,
+    },
+    /// Sets the reactions and repeat of the group at `group` of the game player `player`'s side, as
+    /// the group's inspector does.
+    SetRulesGroup {
+        player: u8,
+        group: usize,
+        fight_back: bool,
+        retreat: Option<crate::sandbox_scenario::Retreat>,
+        chase: Option<u8>,
+        repeat_every: Option<u32>,
+    },
 }
 
 /// One step of a [`DebugControlCommand::Input`] sequence.
@@ -603,9 +630,10 @@ pub struct SandboxRunNote {
     /// `reference` or `attempt`.
     pub run: String,
     /// `start`, `end`, `seek`, `rewind`, `tryFromHere`, `record`, `recorded`, `recordedSides`
-    /// (a take that gave orders only to computer players' sides, the reference run kept), or
+    /// (a take that gave orders only to computer players' sides, the reference run kept),
     /// `playback` (what the playback of its computer players' commands did, as an attempt or the
-    /// builder's Play ends).
+    /// builder's Play ends), or `rules` (what the simple rules of its computer players' sides did,
+    /// as an attempt, the reference run or the builder's Play ends).
     pub event: String,
     /// The frame of the run, counted from its start.
     pub frame: u32,
@@ -615,6 +643,23 @@ pub struct SandboxRunNote {
     pub keyframe: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub playback: Option<SandboxPlaybackNote>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rules: Option<SandboxRulesNote>,
+}
+
+/// What the simple rules of a run's computer players' sides did.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxRulesNote {
+    /// Group orders given at their frames, and of those the ones of a round after the first.
+    pub orders: u32,
+    pub repeats: u32,
+    pub fought_back: u32,
+    pub retreated: u32,
+    pub chased: u32,
+    pub gave_up: u32,
+    /// Units sent back to their group's order, or their retreat, after a reaction.
+    pub returned: u32,
 }
 
 /// What the playback of a run's computer players' commands did.
@@ -1253,6 +1298,7 @@ mod tests {
                     state: "0123456789abcdef".into(),
                     keyframe: Some("0123456789abcdef".into()),
                     playback: None,
+                    rules: None,
                 }],
                 attempts: vec![],
                 session: None,
