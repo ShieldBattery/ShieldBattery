@@ -110,6 +110,27 @@ pub struct FollowedFrame {
     frame: PlaybackFrame,
 }
 
+/// Whether the view of the recorded player at track `index`, who is `player_id` in the game, may
+/// be outlined for a viewer following the player at track `followed` and shown `visions`.
+///
+/// Where a player is looking is something only they and those sharing their vision know. A viewer
+/// following a player is watching what that player saw, so nobody else's view is outlined for
+/// them. A viewer following nobody is shown the views of the players whose vision they have on,
+/// which leaves out a track of someone who isn't one of the game's players.
+fn may_outline_view(
+    followed: Option<usize>,
+    index: usize,
+    player_id: Option<u8>,
+    visions: &bw::ReplayVisions,
+) -> bool {
+    match followed {
+        Some(followed) => followed == index,
+        None => player_id.is_some_and(|id| {
+            id < 8 && (visions.show_entire_map || visions.players & (1 << id) != 0)
+        }),
+    }
+}
+
 impl FollowedFrame {
     /// Index into [`first_person::replay_tracks`].
     pub fn track_index(&self) -> usize {
@@ -474,8 +495,9 @@ impl BwScr {
     ///
     /// A player whose camera the viewer is shown through is outlined only while their view
     /// covers a different part of the map than the viewer's (a different aspect ratio or zoom, a
-    /// camera clamped at the map edge, or the viewer having moved away). Every other player is
-    /// outlined wherever they look. Nobody is on the way to a frame the viewer sought to.
+    /// camera clamped at the map edge, or the viewer having moved away). Any other player is
+    /// outlined wherever they look, as long as the viewer may know where that is (see
+    /// [`may_outline_view`]). Nobody is on the way to a frame the viewer sought to.
     unsafe fn first_person_outlines(
         &self,
         followed: Option<&FollowedFrame>,
@@ -507,6 +529,12 @@ impl BwScr {
                     seen_through: seen_through.is_some_and(|(_, own)| own == index),
                 }
             };
+            let visions = self.replay_visions();
+            let followed_index = followed.map(|x| x.track_index());
+            let may_outline = |index: usize| {
+                let player_id = recorded.get(index).and_then(|x| x.player_id);
+                may_outline_view(followed_index, index, player_id, &visions)
+            };
             let own = seen_through.and_then(|(followed, index)| {
                 let view = followed.frame.track.view_at(followed.frame.time)?;
                 let viewport = view.viewport.filter(|v| v.zoom > 0.0)?;
@@ -519,6 +547,7 @@ impl BwScr {
                 .into_iter()
                 .enumerate()
                 .filter(|&(index, _)| seen_through.is_none_or(|(_, own)| own != index))
+                .filter(|&(index, _)| may_outline(index))
                 .filter_map(|(index, camera)| {
                     let camera = camera?;
                     Some(outline(index, camera.screen, &camera.viewport))
@@ -919,6 +948,28 @@ fn clamp_i16(value: i32) -> i16 {
 mod test {
     use super::*;
     use crate::first_person::track::Footprint;
+
+    #[test]
+    fn a_view_is_outlined_only_for_a_viewer_who_may_know_where_it_is() {
+        let visions = |show_entire_map, players| bw::ReplayVisions {
+            show_entire_map,
+            players,
+        };
+        // Following nobody: the players whose vision is on, or everyone with the entire map.
+        let only_second = visions(false, 0b10);
+        assert!(!may_outline_view(None, 0, Some(0), &only_second));
+        assert!(may_outline_view(None, 1, Some(1), &only_second));
+        let entire_map = visions(true, 0);
+        assert!(may_outline_view(None, 0, Some(0), &entire_map));
+        // One who isn't a player of the game is never outlined.
+        assert!(!may_outline_view(None, 2, None, &visions(false, 0xff)));
+        assert!(!may_outline_view(None, 2, None, &entire_map));
+        // Following a player: theirs alone, whatever is shown, a teammate's vision included.
+        let both = visions(true, 0b11);
+        assert!(may_outline_view(Some(1), 1, Some(1), &both));
+        assert!(!may_outline_view(Some(1), 0, Some(0), &both));
+        assert!(!may_outline_view(Some(1), 2, None, &both));
+    }
 
     #[test]
     fn anchor_ui_x_keeps_edge_distances() {
