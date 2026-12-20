@@ -40,7 +40,16 @@ import {
   ReplayPlaylist,
   ReplayTrashResult,
 } from './replays-library'
-import { SandboxScenarioReadResult, SandboxScenarioSummary } from './sandbox/scenario'
+import {
+  LocalScenarioSummary,
+  PendingScenarioUpload,
+  QueuedScenarioAttempt,
+  ScenarioCacheMeta,
+  ScenarioCacheResult,
+  ScenarioUploaded,
+  ScenarioUploadRefused,
+} from './sandbox/local-scenarios'
+import { SandboxScenarioReadResult } from './sandbox/scenario'
 import {
   BlizzardScrSettings,
   BlizzardScrSettingsCopy,
@@ -124,6 +133,11 @@ export interface SandboxPractiseRequest {
   replayPath?: string
   /** The map the sandbox game was played on, for a request from a sandbox game. */
   map?: MapInfoJson
+  /**
+   * The ShieldBattery game the scenario's position was taken from, for a request from a sandbox
+   * game that was itself practised from a replay of one.
+   */
+  creditGameId?: string
 }
 
 /** Why a sandbox game couldn't be launched to practise from a moment of a replay. */
@@ -263,14 +277,51 @@ interface IpcInvokeables {
   activeGameSetBlockedUsers: (blockedUsers: SbUserId[]) => void
 
   /**
-   * The sandbox scenarios saved on this computer for the map whose hash is `mapHash`, most recently
-   * saved first. Files that aren't scenarios this build can read are left out.
+   * The sandbox scenarios on this computer for the map whose hash is `mapHash` that are the
+   * account `userId`'s (the logged in account where left out, see `sandboxScenarioSetAccount`), or
+   * unclaimed, most recently saved first. Files that aren't scenarios this build can read are left
+   * out.
    */
-  sandboxScenarioList: (mapHash: string) => Promise<SandboxScenarioSummary[]>
+  sandboxScenarioList: (mapHash: string, userId?: SbUserId) => Promise<LocalScenarioSummary[]>
   /** Reads a saved sandbox scenario, checked against the format, to start a game from. */
   sandboxScenarioRead: (id: string) => Promise<SandboxScenarioReadResult>
+  /** Renames a scenario of the logged in account's, which the server gets with its next upload. */
   sandboxScenarioRename: (id: string, name: string) => Promise<void>
+  /** Deletes a scenario from this computer; the server's copy is left as it is. */
   sandboxScenarioDelete: (id: string) => Promise<void>
+  /**
+   * Tells the app which account is logged in, or that none is: its scenarios are the ones listed,
+   * the ones a game may save over, and the ones whose attempts are queued for the server.
+   */
+  sandboxScenarioSetAccount: (userId: SbUserId | undefined) => Promise<void>
+  /**
+   * The scenarios of `userId` whose content the server doesn't have yet, oldest first, after
+   * claiming every scenario file nobody has claimed for it.
+   */
+  sandboxScenarioPendingUploads: (userId: SbUserId) => Promise<PendingScenarioUpload[]>
+  /** Records what the server made of an upload of a scenario. */
+  sandboxScenarioUploaded: (id: string, uploaded: ScenarioUploaded) => Promise<void>
+  /** Records the server's refusal of an upload, which stands until the file changes. */
+  sandboxScenarioUploadRefused: (id: string, refused: ScenarioUploadRefused) => Promise<void>
+  /**
+   * Moves a scenario file to a new id, for one whose id the server knows as another account's
+   * scenario. Resolves to the new id.
+   */
+  sandboxScenarioReassign: (id: string) => Promise<string>
+  /**
+   * Writes a scenario from the server to this computer as a cache of it, to launch a game from.
+   * A file holding its author's changes that the server doesn't have yet is kept unless
+   * `options.replace` is set.
+   */
+  sandboxScenarioCache: (
+    scenario: unknown,
+    meta: ScenarioCacheMeta,
+    options?: { replace?: boolean },
+  ) => Promise<ScenarioCacheResult>
+  /** The attempts of `userId` ready to be sent to the server, in the order they were made. */
+  sandboxScenarioPendingAttempts: (userId: SbUserId) => Promise<QueuedScenarioAttempt[]>
+  /** Takes attempts out of the queue once the server has them, or refused them for good. */
+  sandboxScenarioAttemptsSent: (ids: string[]) => Promise<void>
 
   /** Zips up the logs for a bug report, along with a replay file when one is given. */
   bugReportCollectFiles: (options?: { replayPath?: string }) => Promise<Uint8Array<ArrayBuffer>>
@@ -569,6 +620,8 @@ interface IpcMainSendables {
   activeGameReplaySaved: (gameId: string, replayPath: string) => void
   /** A sandbox scenario of the map whose hash is `mapHash` was saved, renamed or deleted. */
   sandboxScenariosChanged: (mapHash: string) => void
+  /** An attempt at a sandbox scenario was queued to be sent to the server. */
+  sandboxScenarioAttemptQueued: () => void
   activeGameResult: (data: {
     gameId: string
     result: Record<string, GameClientPlayerResult>

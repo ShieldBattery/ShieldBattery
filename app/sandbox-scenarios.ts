@@ -1,6 +1,17 @@
+import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { promises as fsPromises } from 'node:fs'
 import path from 'node:path'
+import {
+  LocalScenarioSummary,
+  LocalScenarioSync,
+  PendingScenarioUpload,
+  QueuedScenarioAttempt,
+  ScenarioCacheMeta,
+  ScenarioCacheResult,
+  ScenarioUploaded,
+  ScenarioUploadRefused,
+} from '../common/sandbox/local-scenarios'
 import {
   ALL_HEADLINE_METRICS,
   ALL_LEVEL_TIERS,
@@ -13,13 +24,20 @@ import {
   readScenarioAttempt,
   SandboxScenario,
   SandboxScenarioReadResult,
-  SandboxScenarioSummary,
   ScenarioAttempt,
   ScenarioBestShown,
   scenarioChallengeHash,
   summarizeSandboxScenario,
 } from '../common/sandbox/scenario'
+import { SbUserId } from '../common/users/sb-user-id'
 import log from './logger'
+import {
+  knownVersionOf,
+  ScenarioAccountFiles,
+  ScenarioRecord,
+  withKnownVersion,
+  writeJsonFile,
+} from './sandbox-scenario-account'
 import { getUserDataPath } from './user-data-path'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -129,12 +147,41 @@ function addBest(bests: StoredBest[], best: StoredBest) {
 export interface SandboxScenarioStoreEvents {
   /** A scenario of the map with this hash was saved, renamed or deleted. */
   changed: [mapHash: string]
+  /** An attempt was queued to be sent to the server. */
+  attemptQueued: []
 }
 
 /** How a scenario a game captured is saved (see {@link SandboxScenarioStore.save}). */
 export interface SandboxScenarioSaveOptions {
   /** Whether it replaces the file of the scenario saved before, rather than being a new one. */
   overwrite: boolean
+  /**
+   * The ShieldBattery game the scenario's position was taken from, credited from its first upload
+   * where it is saved as a new scenario.
+   */
+  creditGameId?: string
+}
+
+/** Thrown for a save over a scenario of another account's than the one logged in. */
+export class ScenarioNotYoursError extends Error {
+  constructor(readonly scenarioId: string) {
+    super(`Sandbox scenario ${scenarioId} is another account's`)
+    this.name = 'ScenarioNotYoursError'
+  }
+}
+
+/** Whether the file a record is of holds changes its author made that the server doesn't have. */
+function hasUnsentChanges(record: ScenarioRecord, updatedAt: string): boolean {
+  return record.uploadedUpdatedAt !== updatedAt || (record.edits ?? 0) > 0
+}
+
+/** Whether the server refused the file a record is of as the file is now. */
+function isRefusedAsIs(record: ScenarioRecord, updatedAt: string): boolean {
+  return (
+    record.refused !== undefined &&
+    record.refused.updatedAt === updatedAt &&
+    record.refused.edits === (record.edits ?? 0)
+  )
 }
 
 /**
@@ -147,15 +194,37 @@ export interface SandboxScenarioSaveOptions {
  *
  * A file is written to a temporary file beside it first and then moved over it, so a scenario is
  * never left half written.
+ *
+ * Scenarios are kept on accounts: the folder is a cache of them plus an outbox. A record per
+ * scenario file (see {@link ScenarioAccountFiles}) says whose it is and which of its content the
+ * server has; a file with none is unclaimed, and becomes the scenario of the next account to sync.
+ * The app learns the logged in account from the renderer ({@link setAccount}), which runs the sync:
+ * it lists what to upload and what attempts to send, and reports back what the server made of them.
+ * The list shows the logged in account its own scenarios and the unclaimed ones, and a game can't
+ * save over another account's.
  */
 export class SandboxScenarioStore extends EventEmitter<SandboxScenarioStoreEvents> {
   /** The writes in progress, by scenario id, which writes of the same scenario wait on. */
   private writing = new Map<string, Promise<unknown>>()
   /** The problem logged for each file left out of the list, so it is logged once. */
   private loggedProblems = new Map<string, string>()
+  private readonly accountFiles: ScenarioAccountFiles
+  /** The account logged in to the app, if one is. */
+  private currentAccount: SbUserId | undefined
 
   constructor(readonly directory: string) {
     super()
+    this.accountFiles = new ScenarioAccountFiles(directory)
+  }
+
+  /** The account logged in to the app, if one is. */
+  get account(): SbUserId | undefined {
+    return this.currentAccount
+  }
+
+  /** Sets the account logged in to the app, or none. */
+  setAccount(userId: SbUserId | undefined) {
+    this.currentAccount = userId
   }
 
   private fileFor(id: string): string {
@@ -219,23 +288,21 @@ export class SandboxScenarioStore extends EventEmitter<SandboxScenarioStoreEvent
   }
 
   /**
-   * The scenarios saved for the map whose hash is `mapHash`, most recently saved first. Files that
-   * aren't scenarios this build can read are left out, each logged once.
+   * Every scenario of the folder this build can read, one at a time: a folder of many scenarios
+   * is read without holding every file open at once. Files that aren't are skipped, each logged
+   * once.
    */
-  async list(mapHash: string): Promise<SandboxScenarioSummary[]> {
+  private async *readAll(): AsyncGenerator<SandboxScenario> {
     let names: string[]
     try {
       names = await fsPromises.readdir(this.directory)
     } catch (err: any) {
       if (err.code === 'ENOENT') {
-        return []
+        return
       }
       throw err
     }
-    const files = names.filter(name => name.toLowerCase().endsWith('.json'))
-    const summaries: SandboxScenarioSummary[] = []
-    // One at a time: a folder of many scenarios is read without holding every file open at once.
-    for (const name of files) {
+    for (const name of names.filter(name => name.toLowerCase().endsWith('.json'))) {
       const id = name.slice(0, -'.json'.length)
       const result = isScenarioId(id)
         ? await this.read(id)
@@ -248,32 +315,306 @@ export class SandboxScenarioStore extends EventEmitter<SandboxScenarioStoreEvent
         continue
       }
       this.loggedProblems.delete(name)
-      if (result.scenario.map.hash === mapHash) {
-        summaries.push(summarizeSandboxScenario(result.scenario))
+      yield result.scenario
+    }
+  }
+
+  /** What this computer knows of the server's copy of `scenario`, by its record. */
+  private syncOf(scenario: SandboxScenario, record: ScenarioRecord | undefined): LocalScenarioSync {
+    if (!record) {
+      return { source: 'unclaimed', pending: true }
+    }
+    const refused = isRefusedAsIs(record, scenario.updatedAt) ? record.refused?.reason : undefined
+    return {
+      source: record.source,
+      authorId: record.authorId,
+      version: record.version,
+      pending: !refused && hasUnsentChanges(record, scenario.updatedAt),
+      ...(refused ? { refused } : {}),
+    }
+  }
+
+  /**
+   * The scenarios of the account `userId` (the logged in one, by default) saved for the map whose
+   * hash is `mapHash`, and the unclaimed ones, most recently saved first. Files that aren't scenarios this build can read are
+   * left out, each logged once.
+   */
+  async list(
+    mapHash: string,
+    userId: SbUserId | undefined = this.currentAccount,
+  ): Promise<LocalScenarioSummary[]> {
+    const summaries: LocalScenarioSummary[] = []
+    for await (const scenario of this.readAll()) {
+      if (scenario.map.hash !== mapHash) {
+        continue
       }
+      const record = await this.accountFiles.readRecord(scenario.id)
+      if (record && record.authorId !== userId) {
+        continue
+      }
+      summaries.push({ ...summarizeSandboxScenario(scenario), sync: this.syncOf(scenario, record) })
     }
     return summaries.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+  }
+
+  /** Whose scenario the file `id` is, where that is known. */
+  async authorOf(id: string): Promise<SbUserId | undefined> {
+    return isScenarioId(id) ? (await this.accountFiles.readRecord(id))?.authorId : undefined
+  }
+
+  /** The game the scenario `id` was taken from, where one is to be credited. */
+  async creditOf(id: string): Promise<string | undefined> {
+    return isScenarioId(id) ? (await this.accountFiles.readRecord(id))?.fromGameId : undefined
+  }
+
+  /**
+   * The scenarios of the account `userId` whose content the server doesn't have yet, claiming
+   * every unclaimed file for it first. Files the server refused as they are now are left out.
+   */
+  async pendingUploads(userId: SbUserId): Promise<PendingScenarioUpload[]> {
+    const pending: PendingScenarioUpload[] = []
+    for await (const scenario of this.readAll()) {
+      const record = await this.serialize(scenario.id, async () => {
+        const existing = await this.accountFiles.readRecord(scenario.id)
+        if (existing) {
+          return existing
+        }
+        log.info(`Claiming sandbox scenario ${scenario.id} for account ${userId}`)
+        const claimed: ScenarioRecord = {
+          formatVersion: 1,
+          scenarioId: scenario.id,
+          authorId: userId,
+          source: 'local',
+        }
+        await this.accountFiles.writeRecord(claimed)
+        return claimed
+      })
+      if (
+        record.authorId === userId &&
+        hasUnsentChanges(record, scenario.updatedAt) &&
+        !isRefusedAsIs(record, scenario.updatedAt)
+      ) {
+        pending.push({
+          id: scenario.id,
+          updatedAt: scenario.updatedAt,
+          edits: record.edits ?? 0,
+          ...(record.fromGameId && record.version === undefined
+            ? { fromGameId: record.fromGameId }
+            : {}),
+        })
+      }
+    }
+    return pending.sort((a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt))
+  }
+
+  /** Records what the server made of an upload of the scenario `id`. */
+  uploaded(id: string, uploaded: ScenarioUploaded): Promise<void> {
+    return this.serialize(id, async () => {
+      const record = await this.accountFiles.readRecord(id)
+      if (!record || record.authorId !== uploaded.userId) {
+        log.warning(`Not recording an upload of sandbox scenario ${id}: it isn't the uploader's`)
+        return
+      }
+      const { refused: _, ...rest } = record
+      await this.accountFiles.writeRecord({
+        ...rest,
+        version: uploaded.version,
+        uploadedUpdatedAt: uploaded.updatedAt,
+        challengeHash: uploaded.challengeHash,
+        known: withKnownVersion(record, {
+          version: uploaded.version,
+          challengeHash: uploaded.challengeHash,
+        }),
+        edits: Math.max(0, (record.edits ?? 0) - uploaded.edits),
+      })
+    })
+  }
+
+  /** Records a refusal of an upload of the scenario `id`, which stands until the file changes. */
+  uploadRefused(id: string, refused: ScenarioUploadRefused): Promise<void> {
+    return this.serialize(id, async () => {
+      const record = await this.accountFiles.readRecord(id)
+      if (!record || record.authorId !== refused.userId) {
+        return
+      }
+      log.warning(`The server refused sandbox scenario ${id}: ${refused.reason}`)
+      await this.accountFiles.writeRecord({
+        ...record,
+        refused: { reason: refused.reason, updatedAt: refused.updatedAt, edits: refused.edits },
+      })
+    })
+  }
+
+  /**
+   * Gives the scenario `id` a new id, for a file whose id the server knows as another account's
+   * scenario: the file, its attempts and the attempts queued for it move to the new id, which is
+   * resolved to.
+   */
+  reassign(id: string): Promise<string> {
+    return this.serialize(id, async () => {
+      const result = await this.read(id)
+      if (!result.ok) {
+        throw new Error(result.reason)
+      }
+      const record = await this.accountFiles.readRecord(id)
+      const newId = randomUUID()
+      const moved: SandboxScenario = { ...result.scenario, id: newId }
+      await this.write(moved)
+      const attempts = await this.readAttemptsFile(id)
+      if (attempts.attempts.length || attempts.bests.length) {
+        await writeJsonFile(this.attemptsFileFor(newId), {
+          formatVersion: ATTEMPTS_FORMAT_VERSION,
+          scenarioId: newId,
+          attempts: attempts.attempts,
+          ...(attempts.bests.length ? { bests: attempts.bests } : {}),
+        } satisfies AttemptsFile)
+      }
+      if (record) {
+        await this.accountFiles.writeRecord({
+          formatVersion: 1,
+          scenarioId: newId,
+          authorId: record.authorId,
+          source: 'local',
+          ...(record.fromGameId ? { fromGameId: record.fromGameId } : {}),
+        })
+      }
+      for (const queued of await this.accountFiles.queuedAttempts()) {
+        if (queued.scenarioId.toLowerCase() === id.toLowerCase()) {
+          const { version: _, ...rest } = queued
+          await this.accountFiles.writeQueuedAttempt({ ...rest, scenarioId: newId })
+        }
+      }
+      await fsPromises.rm(this.fileFor(id), { force: true })
+      await fsPromises.rm(this.attemptsFileFor(id), { force: true })
+      await this.accountFiles.deleteRecord(id)
+      log.info(`Moved sandbox scenario ${id} to ${newId}: the server knows ${id} as another's`)
+      this.emit('changed', moved.map.hash)
+      return newId
+    })
+  }
+
+  /**
+   * Writes a scenario from the server to the folder, as a cache of it, unless the file there holds
+   * changes its author made on this computer that the server doesn't have yet (or `replace` is
+   * set, which writes over them).
+   */
+  cache(
+    scenario: unknown,
+    meta: ScenarioCacheMeta,
+    options: { replace?: boolean } = {},
+  ): Promise<ScenarioCacheResult> {
+    const checked = readSandboxScenario(scenario)
+    if (!checked.ok) {
+      return Promise.reject(new Error(`The scenario isn't valid: ${checked.reason}`))
+    }
+    const incoming = checked.scenario
+    return this.serialize(incoming.id, async () => {
+      const [existing, record] = await Promise.all([
+        this.read(incoming.id),
+        this.accountFiles.readRecord(incoming.id),
+      ])
+      const ownUnsent =
+        existing.ok &&
+        (!record ||
+          (record.authorId === this.currentAccount &&
+            hasUnsentChanges(record, existing.scenario.updatedAt) &&
+            !isRefusedAsIs(record, existing.scenario.updatedAt)))
+      if (ownUnsent && !options.replace && existing.scenario.updatedAt !== incoming.updatedAt) {
+        return 'keptLocal'
+      }
+      const sameContent = existing.ok && existing.scenario.updatedAt === incoming.updatedAt
+      if (!sameContent) {
+        await this.write(incoming)
+      }
+      await this.accountFiles.writeRecord({
+        formatVersion: 1,
+        scenarioId: incoming.id,
+        authorId: meta.authorId,
+        source: record?.authorId === meta.authorId ? record.source : 'server',
+        version: meta.version,
+        uploadedUpdatedAt: incoming.updatedAt,
+        challengeHash: meta.challengeHash,
+        known: withKnownVersion(record?.authorId === meta.authorId ? record : {}, {
+          version: meta.version,
+          challengeHash: meta.challengeHash,
+        }),
+        ...(meta.fromGameId ? { fromGameId: meta.fromGameId } : {}),
+      })
+      if (!sameContent) {
+        this.emit('changed', incoming.map.hash)
+      }
+      return 'written'
+    })
+  }
+
+  /**
+   * The attempts the account `userId` made that are ready to send, in the order they were made,
+   * each with the server's version of the content it was made at. Attempts at content the server
+   * will never have (a scenario deleted from this computer, or changed before the content the
+   * attempt was made at was uploaded) are dropped; those at content still to be uploaded wait.
+   */
+  async pendingAttempts(userId: SbUserId): Promise<QueuedScenarioAttempt[]> {
+    const ready: QueuedScenarioAttempt[] = []
+    for (const queued of await this.accountFiles.queuedAttempts()) {
+      if (queued.userId !== userId) {
+        continue
+      }
+      const record = isScenarioId(queued.scenarioId)
+        ? await this.accountFiles.readRecord(queued.scenarioId)
+        : undefined
+      const version =
+        queued.version ?? (record ? knownVersionOf(record, queued.challengeHash) : undefined)
+      if (version !== undefined) {
+        ready.push({
+          id: queued.id,
+          scenarioId: queued.scenarioId,
+          request: {
+            version,
+            challengeHash: queued.challengeHash,
+            passed: queued.passed,
+            ...(queued.level
+              ? {
+                  headlineValue: queued.level.value,
+                  tier: queued.level.tier,
+                  mmr: queued.level.mmr,
+                }
+              : {}),
+            playedAt: queued.playedAt,
+          },
+        })
+        continue
+      }
+      const file = record?.authorId === userId ? await this.read(queued.scenarioId) : undefined
+      const waiting =
+        record &&
+        file?.ok &&
+        file.scenario.updatedAt === queued.scenarioUpdatedAt &&
+        hasUnsentChanges(record, file.scenario.updatedAt) &&
+        !isRefusedAsIs(record, file.scenario.updatedAt)
+      if (!waiting) {
+        log.info(
+          `Dropping a queued attempt at sandbox scenario ${queued.scenarioId}: the server has no ` +
+            'version of the content it was made at',
+        )
+        await this.accountFiles.removeQueuedAttempt(queued.id)
+      }
+    }
+    return ready
+  }
+
+  /** Takes attempts out of the queue once the server has them (or refused them for good). */
+  async attemptsSent(ids: ReadonlyArray<string>): Promise<void> {
+    for (const id of ids) {
+      await this.accountFiles.removeQueuedAttempt(id)
+    }
   }
 
   private attemptsFileFor(id: string): string {
     return path.join(this.directory, ATTEMPTS_FOLDER, path.basename(this.fileFor(id)))
   }
 
-  /** Writes `value` as the JSON file `file`, which is either all there or not there at all. */
-  private async writeJson(file: string, value: unknown): Promise<void> {
-    await fsPromises.mkdir(path.dirname(file), { recursive: true })
-    const temp = `${file}.${process.pid}.tmp`
-    try {
-      await fsPromises.writeFile(temp, JSON.stringify(value, null, 2), 'utf8')
-      await fsPromises.rename(temp, file)
-    } catch (err) {
-      await fsPromises.rm(temp, { force: true }).catch(() => {})
-      throw err
-    }
-  }
-
   private write(scenario: SandboxScenario): Promise<void> {
-    return this.writeJson(this.fileFor(scenario.id), scenario)
+    return writeJsonFile(this.fileFor(scenario.id), scenario)
   }
 
   /** The attempts file of the scenario `id`, with nothing in it where there is none to read. */
@@ -312,6 +653,8 @@ export class SandboxScenarioStore extends EventEmitter<SandboxScenarioStoreEvent
   /**
    * Adds an attempt, made at the version of the scenario `id` that was saved at `scenarioUpdatedAt`.
    * The attempt is checked against the scenario; the latest {@link MAX_STORED_ATTEMPTS} are kept.
+   * With an account logged in, it is also queued to be sent to the server as that account's
+   * progress.
    */
   addAttempt(id: string, scenarioUpdatedAt: string, attempt: unknown): Promise<void> {
     return this.serialize(id, async () => {
@@ -352,7 +695,33 @@ export class SandboxScenarioStore extends EventEmitter<SandboxScenarioStoreEvent
         attempts: stored.slice(-MAX_STORED_ATTEMPTS),
         ...(bests.length ? { bests: bests.slice(-MAX_STORED_BESTS) } : {}),
       }
-      await this.writeJson(this.attemptsFileFor(id), file)
+      await writeJsonFile(this.attemptsFileFor(id), file)
+
+      const userId = this.currentAccount
+      if (userId === undefined) {
+        return
+      }
+      if (scenario.scenario.updatedAt !== scenarioUpdatedAt) {
+        log.warning(
+          `Not sending an attempt at sandbox scenario ${id} to the server: it was made at ` +
+            'another version of the scenario than the one saved.',
+        )
+        return
+      }
+      const challengeHash = scenarioChallengeHash(scenario.scenario)
+      const record = await this.accountFiles.readRecord(id)
+      const version = record ? knownVersionOf(record, challengeHash) : undefined
+      await this.accountFiles.queueAttempt({
+        userId,
+        scenarioId: scenario.scenario.id,
+        scenarioUpdatedAt,
+        challengeHash,
+        ...(version !== undefined ? { version } : {}),
+        passed: checked.attempt.outcome === 'passed',
+        ...(level ? { level } : {}),
+        playedAt: Date.parse(at),
+      })
+      this.emit('attemptQueued')
     })
   }
 
@@ -417,9 +786,20 @@ export class SandboxScenarioStore extends EventEmitter<SandboxScenarioStoreEvent
    * name, description and creation time it has there are kept: the user may have renamed it while
    * the game ran. The game is the authority on everything else, goals, areas, reference run and
    * moments included. Resolves to the scenario as saved.
+   *
+   * A scenario of another account's than the one logged in is refused with a
+   * {@link ScenarioNotYoursError}; others never change someone's scenario, though they can save it
+   * as a new one of their own. A new scenario saved with an account logged in is that account's.
    */
   save(captured: SandboxScenario, options: SandboxScenarioSaveOptions): Promise<SandboxScenario> {
     return this.serialize(captured.id, async () => {
+      const userId = this.currentAccount
+      const record = isScenarioId(captured.id)
+        ? await this.accountFiles.readRecord(captured.id)
+        : undefined
+      if (record && userId !== undefined && record.authorId !== userId) {
+        throw new ScenarioNotYoursError(captured.id)
+      }
       let scenario: SandboxScenario = { ...captured, updatedAt: new Date().toISOString() }
       if (options.overwrite) {
         const existing = await this.read(captured.id)
@@ -438,12 +818,25 @@ export class SandboxScenarioStore extends EventEmitter<SandboxScenarioStoreEvent
         throw new Error(`The scenario isn't valid: ${checked.reason}`)
       }
       await this.write(checked.scenario)
+      if (!record && userId !== undefined) {
+        const credit = checked.scenario.fromReplay ? options.creditGameId : undefined
+        await this.accountFiles.writeRecord({
+          formatVersion: 1,
+          scenarioId: checked.scenario.id,
+          authorId: userId,
+          source: 'local',
+          ...(credit ? { fromGameId: credit } : {}),
+        })
+      }
       this.emit('changed', checked.scenario.map.hash)
       return checked.scenario
     })
   }
 
-  /** Renames the scenario `id`. */
+  /**
+   * Renames the scenario `id`, which the server gets with its next upload. Another account's
+   * scenario is refused.
+   */
   rename(id: string, name: string): Promise<void> {
     return this.serialize(id, async () => {
       const cleaned = cleanScenarioName(name)
@@ -454,17 +847,28 @@ export class SandboxScenarioStore extends EventEmitter<SandboxScenarioStoreEvent
       if (!result.ok) {
         throw new Error(result.reason)
       }
+      const record = await this.accountFiles.readRecord(id)
+      if (record && this.currentAccount !== undefined && record.authorId !== this.currentAccount) {
+        throw new ScenarioNotYoursError(id)
+      }
       await this.write({ ...result.scenario, name: cleaned })
+      if (record) {
+        await this.accountFiles.writeRecord({ ...record, edits: (record.edits ?? 0) + 1 })
+      }
       this.emit('changed', result.scenario.map.hash)
     })
   }
 
-  /** Deletes the scenario `id`, and the attempts made at it. A scenario already gone counts as deleted. */
+  /**
+   * Deletes the scenario `id` from this computer, with the attempts made at it and its record. A
+   * scenario already gone counts as deleted. The server's copy is left as it is.
+   */
   delete(id: string): Promise<void> {
     return this.serialize(id, async () => {
       const result = await this.read(id)
       await fsPromises.rm(this.fileFor(id), { force: true })
       await fsPromises.rm(this.attemptsFileFor(id), { force: true })
+      await this.accountFiles.deleteRecord(id)
       if (result.ok) {
         this.emit('changed', result.scenario.map.hash)
       }

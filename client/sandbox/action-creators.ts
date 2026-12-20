@@ -102,6 +102,11 @@ export type SandboxSetup = SandboxConditions &
         tryAtOnce?: boolean
         /** Whether the scenario was never saved, so attempts at it aren't kept. */
         unsaved?: boolean
+        /**
+         * The ShieldBattery game the scenario's position was taken from, credited once it is saved
+         * as a new scenario.
+         */
+        creditGameId?: string
       }
   )
 
@@ -285,6 +290,9 @@ function sandboxOptionsFor(sandbox: SandboxSetup): SandboxOptions {
     if (sandbox.unsaved) {
       options.unsaved = true
     }
+    if (sandbox.creditGameId) {
+      options.creditGameId = sandbox.creditGameId
+    }
     const computersWithoutAi = sandbox.scenario.players.flatMap((player, i) =>
       player.kind === 'computer' ? [i] : [],
     )
@@ -390,6 +398,8 @@ export function startSandboxGame(
     })
 
     try {
+      // The account whose scenarios the game may save over and whose attempts are sent.
+      await ipcRenderer.invoke('sandboxScenarioSetAccount', self.user.id)
       await ipcRenderer.invoke('activeGameSetConfig', {
         localUser,
         blockedUsers: Array.from(relationships.blocks.keys()),

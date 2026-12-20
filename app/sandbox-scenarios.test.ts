@@ -2,9 +2,16 @@ import { promises as fsPromises } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { AttemptLevel, SandboxScenario, ScenarioAttempt } from '../common/sandbox/scenario'
+import {
+  AttemptLevel,
+  SandboxScenario,
+  ScenarioAttempt,
+  scenarioChallengeHash,
+} from '../common/sandbox/scenario'
+import replaySample from '../common/sandbox/scenario-replay-sample.json'
 import sample from '../common/sandbox/scenario-sample.json'
-import { SandboxScenarioStore } from './sandbox-scenarios'
+import { makeSbUserId } from '../common/users/sb-user-id'
+import { SandboxScenarioStore, ScenarioNotYoursError } from './sandbox-scenarios'
 
 vi.mock('./user-data-path', () => ({ getUserDataPath: () => os.tmpdir() }))
 vi.mock('./logger', () => ({
@@ -406,6 +413,366 @@ describe('app/sandbox-scenarios', () => {
       const saved = await store.save(scenario(), AS_NEW)
       await store.addAttempt(sample.id, saved.updatedAt, attempt())
       expect((await store.list(sample.map.hash)).map(x => x.id)).toEqual([sample.id])
+    })
+  })
+
+  describe('accounts', () => {
+    const ALICE = makeSbUserId(10)
+    const BOB = makeSbUserId(11)
+    const GAME_ID = '0189797a-7797-7f74-ac6c-f9a02cf0c609'
+    const recordFile = (id: string) => path.join(directory, 'account', `${id}.json`)
+    const readRecord = async (id: string) =>
+      JSON.parse(await fsPromises.readFile(recordFile(id), 'utf8'))
+    const outbox = async () => {
+      const names = await fsPromises.readdir(path.join(directory, 'outbox')).catch(() => [])
+      return Promise.all(
+        names.map(async name =>
+          JSON.parse(await fsPromises.readFile(path.join(directory, 'outbox', name), 'utf8')),
+        ),
+      )
+    }
+    /** Writes a scenario file as one saved before scenarios were kept on accounts. */
+    const writeUnclaimed = (s: SandboxScenario) =>
+      fsPromises.writeFile(path.join(directory, `${s.id}.json`), JSON.stringify(s))
+    const uploadedAs = async (s: SandboxScenario, version: number, userId = ALICE) =>
+      store.uploaded(s.id, {
+        userId,
+        updatedAt: s.updatedAt,
+        edits: 0,
+        version,
+        challengeHash: scenarioChallengeHash(s),
+      })
+
+    test("a scenario saved while logged in is the account's, and pending until uploaded", async () => {
+      store.setAccount(ALICE)
+      const saved = await store.save(scenario(), AS_NEW)
+      expect(await readRecord(sample.id)).toMatchObject({ authorId: ALICE, source: 'local' })
+      expect(await store.pendingUploads(ALICE)).toEqual([
+        { id: sample.id, updatedAt: saved.updatedAt, edits: 0 },
+      ])
+      expect(await store.list(sample.map.hash)).toMatchObject([
+        { id: sample.id, sync: { source: 'local', authorId: ALICE, pending: true } },
+      ])
+
+      await uploadedAs(saved, 1)
+      expect(await store.pendingUploads(ALICE)).toEqual([])
+      expect(await store.list(sample.map.hash)).toMatchObject([
+        { sync: { version: 1, pending: false } },
+      ])
+
+      // Saving it again makes it pending again.
+      await store.save(scenario(), OVER)
+      expect((await store.pendingUploads(ALICE)).map(p => p.id)).toEqual([sample.id])
+    })
+
+    test('unclaimed files are claimed by the first account to sync, and listed only for it', async () => {
+      await writeUnclaimed(scenario())
+      await writeUnclaimed(scenario({ id: OTHER_ID }))
+      // Before anyone syncs, every account sees them.
+      expect(await store.list(sample.map.hash, BOB)).toHaveLength(2)
+      expect((await store.list(sample.map.hash, ALICE))[0].sync).toEqual({
+        source: 'unclaimed',
+        pending: true,
+      })
+
+      expect((await store.pendingUploads(ALICE)).map(p => p.id).sort()).toEqual(
+        [sample.id, OTHER_ID].sort(),
+      )
+      expect(await readRecord(OTHER_ID)).toMatchObject({ authorId: ALICE, source: 'local' })
+      // Another account that syncs later neither claims nor uploads them.
+      expect(await store.pendingUploads(BOB)).toEqual([])
+      expect(await store.list(sample.map.hash, BOB)).toEqual([])
+      expect(await store.list(sample.map.hash, ALICE)).toHaveLength(2)
+      store.setAccount(BOB)
+      expect(await store.list(sample.map.hash)).toEqual([])
+    })
+
+    test("saving over another account's scenario is refused, and saving it as new is not", async () => {
+      store.setAccount(ALICE)
+      await store.save(scenario(), AS_NEW)
+      store.setAccount(BOB)
+      await expect(store.save(scenario(), OVER)).rejects.toBeInstanceOf(ScenarioNotYoursError)
+      await expect(store.save(scenario(), AS_NEW)).rejects.toBeInstanceOf(ScenarioNotYoursError)
+      await expect(store.rename(sample.id, 'Mine now')).rejects.toBeInstanceOf(
+        ScenarioNotYoursError,
+      )
+      const read = await store.read(sample.id)
+      expect(read.ok && read.scenario.name).toBe(sample.name)
+
+      const copy = await store.save(scenario({ id: OTHER_ID }), AS_NEW)
+      expect(copy.id).toBe(OTHER_ID)
+      expect(await readRecord(OTHER_ID)).toMatchObject({ authorId: BOB })
+    })
+
+    test("a server scenario cached for another account can't be saved over", async () => {
+      store.setAccount(BOB)
+      expect(
+        await store.cache(scenario(), { authorId: ALICE, version: 3, challengeHash: 'abc' }),
+      ).toBe('written')
+      await expect(store.save(scenario(), OVER)).rejects.toBeInstanceOf(ScenarioNotYoursError)
+      // Bob doesn't list it as one of his, and doesn't upload it.
+      expect(await store.list(sample.map.hash)).toEqual([])
+      expect(await store.pendingUploads(BOB)).toEqual([])
+    })
+
+    test('a cache write records where it came from and leaves nothing to upload', async () => {
+      store.setAccount(ALICE)
+      const changed = vi.fn()
+      store.on('changed', changed)
+      const content = scenario()
+      const hash = scenarioChallengeHash(content)
+      await store.cache(content, {
+        authorId: ALICE,
+        version: 2,
+        challengeHash: hash,
+        fromGameId: GAME_ID,
+      })
+      expect(changed).toHaveBeenCalledWith(sample.map.hash)
+      expect(await readRecord(sample.id)).toMatchObject({
+        authorId: ALICE,
+        source: 'server',
+        version: 2,
+        uploadedUpdatedAt: content.updatedAt,
+        challengeHash: hash,
+        fromGameId: GAME_ID,
+      })
+      expect(await store.pendingUploads(ALICE)).toEqual([])
+      expect(await store.list(sample.map.hash)).toMatchObject([
+        { sync: { source: 'server', version: 2, pending: false } },
+      ])
+
+      // The same content again writes no file.
+      changed.mockClear()
+      await store.cache(content, { authorId: ALICE, version: 2, challengeHash: hash })
+      expect(changed).not.toHaveBeenCalled()
+    })
+
+    test("a cache write keeps the author's unsent changes unless told to replace them", async () => {
+      store.setAccount(ALICE)
+      const local = await store.save(scenario({ name: 'Edited offline' }), AS_NEW)
+      const server = scenario({ name: 'On the server', updatedAt: '2026-12-01T00:00:00.000Z' })
+      const meta = { authorId: ALICE, version: 4, challengeHash: scenarioChallengeHash(server) }
+      expect(await store.cache(server, meta)).toBe('keptLocal')
+      let read = await store.read(sample.id)
+      expect(read.ok && read.scenario.updatedAt).toBe(local.updatedAt)
+
+      expect(await store.cache(server, meta, { replace: true })).toBe('written')
+      read = await store.read(sample.id)
+      expect(read.ok && read.scenario.name).toBe('On the server')
+      expect(await store.pendingUploads(ALICE)).toEqual([])
+    })
+
+    test('a cache write over a scenario already uploaded replaces it', async () => {
+      store.setAccount(ALICE)
+      const local = await store.save(scenario(), AS_NEW)
+      await uploadedAs(local, 1)
+      const newer = scenario({ name: 'Newer', updatedAt: '2031-01-01T00:00:00.000Z' })
+      expect(
+        await store.cache(newer, {
+          authorId: ALICE,
+          version: 2,
+          challengeHash: scenarioChallengeHash(newer),
+        }),
+      ).toBe('written')
+      const read = await store.read(sample.id)
+      expect(read.ok && read.scenario.name).toBe('Newer')
+    })
+
+    test('an invalid scenario from the server is not cached', async () => {
+      await expect(
+        store.cache(scenario({ players: [] }), { authorId: ALICE, version: 1, challengeHash: 'x' }),
+      ).rejects.toThrow()
+      await expect(fsPromises.stat(path.join(directory, `${sample.id}.json`))).rejects.toThrow()
+    })
+
+    test("a rename is uploaded though it leaves the file's time as it was", async () => {
+      store.setAccount(ALICE)
+      const saved = await store.save(scenario(), AS_NEW)
+      await uploadedAs(saved, 1)
+      await store.rename(sample.id, 'Renamed')
+      const [pending] = await store.pendingUploads(ALICE)
+      expect(pending).toEqual({ id: sample.id, updatedAt: saved.updatedAt, edits: 1 })
+      await store.uploaded(sample.id, {
+        userId: ALICE,
+        updatedAt: saved.updatedAt,
+        edits: pending.edits,
+        version: 1,
+        challengeHash: scenarioChallengeHash(saved),
+      })
+      expect(await store.pendingUploads(ALICE)).toEqual([])
+    })
+
+    test('a rename during an upload is uploaded after it', async () => {
+      store.setAccount(ALICE)
+      const saved = await store.save(scenario(), AS_NEW)
+      const [pending] = await store.pendingUploads(ALICE)
+      await store.rename(sample.id, 'Renamed meanwhile')
+      await store.uploaded(sample.id, {
+        userId: ALICE,
+        updatedAt: saved.updatedAt,
+        edits: pending.edits,
+        version: 1,
+        challengeHash: scenarioChallengeHash(saved),
+      })
+      expect(await store.pendingUploads(ALICE)).toMatchObject([{ id: sample.id, edits: 1 }])
+    })
+
+    test('a refused upload waits until the file changes', async () => {
+      store.setAccount(ALICE)
+      const saved = await store.save(scenario(), AS_NEW)
+      await store.uploadRefused(sample.id, {
+        userId: ALICE,
+        updatedAt: saved.updatedAt,
+        edits: 0,
+        reason: 'invalidScenario' as any,
+      })
+      expect(await store.pendingUploads(ALICE)).toEqual([])
+      expect(await store.list(sample.map.hash)).toMatchObject([
+        { sync: { pending: false, refused: 'invalidScenario' } },
+      ])
+      await store.save(scenario(), OVER)
+      expect((await store.pendingUploads(ALICE)).map(p => p.id)).toEqual([sample.id])
+    })
+
+    test('a practise cut saved as new carries the game to credit until its first upload', async () => {
+      store.setAccount(ALICE)
+      const cut = await store.save(scenario(replaySample as any), {
+        overwrite: false,
+        creditGameId: GAME_ID,
+      })
+      expect(await store.creditOf(cut.id)).toBe(GAME_ID)
+      expect(await store.pendingUploads(ALICE)).toMatchObject([{ id: cut.id, fromGameId: GAME_ID }])
+      await uploadedAs(cut, 1)
+      await store.save(scenario(replaySample as any), OVER)
+      expect((await store.pendingUploads(ALICE))[0]).not.toHaveProperty('fromGameId')
+
+      // A scenario not taken from a replay credits no game.
+      await store.save(scenario(), { overwrite: false, creditGameId: GAME_ID })
+      expect(await store.creditOf(sample.id)).toBeUndefined()
+    })
+
+    test('an attempt made logged in is queued, and sent with the version it was made at', async () => {
+      store.setAccount(ALICE)
+      const queued = vi.fn()
+      store.on('attemptQueued', queued)
+      const saved = await store.save(scenario(), AS_NEW)
+      await store.addAttempt(sample.id, saved.updatedAt, passed(900, 'platinum'))
+      expect(queued).toHaveBeenCalledOnce()
+      // Not uploaded yet, so it waits.
+      expect(await store.pendingAttempts(ALICE)).toEqual([])
+      expect(await outbox()).toHaveLength(1)
+
+      await uploadedAs(saved, 1)
+      const [ready] = await store.pendingAttempts(ALICE)
+      expect(ready).toMatchObject({
+        scenarioId: sample.id,
+        request: {
+          version: 1,
+          challengeHash: scenarioChallengeHash(saved),
+          passed: true,
+          headlineValue: 900,
+          tier: 'platinum',
+          mmr: 6000,
+        },
+      })
+      expect(typeof ready.request.playedAt).toBe('number')
+      // Another account doesn't send it.
+      expect(await store.pendingAttempts(BOB)).toEqual([])
+
+      await store.attemptsSent([ready.id])
+      expect(await outbox()).toEqual([])
+      // The local history for Review is kept either way.
+      expect(await store.attempts(sample.id, saved.updatedAt)).toHaveLength(1)
+    })
+
+    test('a failed attempt is sent as not passed, with no level', async () => {
+      store.setAccount(ALICE)
+      const saved = await store.save(scenario(), AS_NEW)
+      await uploadedAs(saved, 3)
+      await store.addAttempt(sample.id, saved.updatedAt, attempt({ outcome: 'failed' }))
+      const [ready] = await store.pendingAttempts(ALICE)
+      expect(ready.request).toEqual({
+        version: 3,
+        challengeHash: scenarioChallengeHash(saved),
+        passed: false,
+        playedAt: expect.any(Number),
+      })
+    })
+
+    test('an attempt at a version since changed is sent with the version it was made at', async () => {
+      store.setAccount(ALICE)
+      const first = await store.save(scenario(), AS_NEW)
+      await uploadedAs(first, 1)
+      await store.addAttempt(sample.id, first.updatedAt, passed(900))
+      const goals = scenario().goals!
+      const second = await store.save(scenario({ goals: { ...goals, fail: [] } }), OVER)
+      await uploadedAs(second, 2)
+      expect((await store.pendingAttempts(ALICE)).map(a => a.request.version)).toEqual([1])
+    })
+
+    test('an attempt at content the server will never have is dropped', async () => {
+      store.setAccount(ALICE)
+      const first = await store.save(scenario(), AS_NEW)
+      await store.addAttempt(sample.id, first.updatedAt, passed(900))
+      // Changed before the content the attempt was made at was uploaded.
+      const goals = scenario().goals!
+      const second = await store.save(scenario({ goals: { ...goals, fail: [] } }), OVER)
+      expect(await store.pendingAttempts(ALICE)).toEqual([])
+      await uploadedAs(second, 1)
+      expect(await store.pendingAttempts(ALICE)).toEqual([])
+      expect(await outbox()).toEqual([])
+    })
+
+    test('an attempt at a deleted scenario is dropped', async () => {
+      store.setAccount(ALICE)
+      const saved = await store.save(scenario(), AS_NEW)
+      await store.addAttempt(sample.id, saved.updatedAt, passed(900))
+      await store.delete(sample.id)
+      expect(await store.pendingAttempts(ALICE)).toEqual([])
+      expect(await outbox()).toEqual([])
+      await expect(fsPromises.stat(recordFile(sample.id))).rejects.toThrow()
+    })
+
+    test('an attempt at a cached server scenario is sent with the cached version', async () => {
+      store.setAccount(BOB)
+      const content = scenario()
+      await store.cache(content, {
+        authorId: ALICE,
+        version: 5,
+        challengeHash: scenarioChallengeHash(content),
+      })
+      await store.addAttempt(sample.id, content.updatedAt, passed(900))
+      expect(await store.pendingAttempts(BOB)).toMatchObject([{ request: { version: 5 } }])
+    })
+
+    test('no attempt is queued while logged out', async () => {
+      const saved = await store.save(scenario(), AS_NEW)
+      await store.addAttempt(sample.id, saved.updatedAt, passed(900))
+      expect(await outbox()).toEqual([])
+    })
+
+    test('a file moved to a new id takes its attempts, record and queued attempts along', async () => {
+      store.setAccount(ALICE)
+      const saved = await store.save(scenario(replaySample as any), {
+        overwrite: false,
+        creditGameId: GAME_ID,
+      })
+      await store.addAttempt(saved.id, saved.updatedAt, passed(900))
+      const newId = await store.reassign(saved.id)
+      expect(newId).not.toBe(saved.id)
+      expect(await store.read(saved.id)).toMatchObject({ ok: false })
+      const moved = await store.read(newId)
+      expect(moved.ok && moved.scenario.id).toBe(newId)
+      expect(await store.attempts(newId, saved.updatedAt)).toHaveLength(1)
+      expect(await readRecord(newId)).toEqual({
+        formatVersion: 1,
+        scenarioId: newId,
+        authorId: ALICE,
+        source: 'local',
+        fromGameId: GAME_ID,
+      })
+      expect((await outbox()).map(a => a.scenarioId)).toEqual([newId])
+      expect(await store.pendingUploads(ALICE)).toMatchObject([{ id: newId, fromGameId: GAME_ID }])
     })
   })
 })

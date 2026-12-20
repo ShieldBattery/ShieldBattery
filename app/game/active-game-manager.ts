@@ -55,7 +55,11 @@ import {
 import { SbUserId } from '../../common/users/sb-user-id'
 import { gameLogBaseName } from '../log-paths'
 import log from '../logger'
-import { SandboxScenarioSaveOptions, sandboxScenarioStore } from '../sandbox-scenarios'
+import {
+  SandboxScenarioSaveOptions,
+  sandboxScenarioStore,
+  ScenarioNotYoursError,
+} from '../sandbox-scenarios'
 import { applyLaunchOverridesToSettings, startsInSd } from '../scr-launch-overrides'
 import { LocalSettingsManager, ScrSettingsManager } from '../settings'
 import { isRunningUnderWine } from '../wine'
@@ -1304,10 +1308,11 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     scenario: unknown,
     options: SandboxScenarioSaveOptions,
   ) {
-    if (!this.gameFor(gameId)) {
+    const game = this.gameFor(gameId)
+    if (!game) {
       return
     }
-    const reply = (saved: { id: string; name: string; error?: string }) =>
+    const reply = (saved: { id: string; name: string; error?: string; refused?: 'notYours' }) =>
       this.emit('gameCommand', gameId, 'sandboxScenarioSaved', { requestId, ...saved })
     const checked = readSandboxScenario(scenario)
     if (!checked.ok) {
@@ -1315,8 +1320,17 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
       reply({ id: '', name: '', error: checked.reason })
       return
     }
-    sandboxScenarioStore()
-      .save(checked.scenario, options)
+    const store = sandboxScenarioStore()
+    const sandboxOptions =
+      game.config && isSandboxLaunchConfig(game.config)
+        ? game.config.setup.sandboxOptions
+        : undefined
+    // A scenario saved as a new one keeps the credit of the one the game was launched from.
+    const credit = async () =>
+      sandboxOptions?.creditGameId ??
+      (sandboxOptions?.scenario ? await store.creditOf(sandboxOptions.scenario.id) : undefined)
+    credit()
+      .then(creditGameId => store.save(checked.scenario, { ...options, creditGameId }))
       .then(saved => {
         log.info(
           `Saved sandbox scenario ${saved.id} ("${saved.name}") from game ${gameId}: ` +
@@ -1325,6 +1339,16 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
         reply({ id: saved.id, name: saved.name })
       })
       .catch(err => {
+        if (err instanceof ScenarioNotYoursError) {
+          log.warning(`Refused to save over sandbox scenario ${err.scenarioId} from game ${gameId}`)
+          reply({
+            id: checked.scenario.id,
+            name: checked.scenario.name,
+            error: err.message,
+            refused: 'notYours',
+          })
+          return
+        }
         log.error(`Error saving sandbox scenario from game ${gameId}: ${getErrorStack(err)}`)
         reply({ id: checked.scenario.id, name: checked.scenario.name, error: String(err) })
       })
@@ -1381,9 +1405,15 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
       return
     }
     log.info(`Game ${gameId} asked to practise from a moment`)
+    const creditGameId =
+      game?.config && isSandboxLaunchConfig(game.config)
+        ? game.config.setup.sandboxOptions?.creditGameId
+        : undefined
     this.emit(
       'sandboxPractise',
-      isReplayMapInfo(map) ? { gameId, scenario, replayPath: map.path } : { gameId, scenario, map },
+      isReplayMapInfo(map)
+        ? { gameId, scenario, replayPath: map.path }
+        : { gameId, scenario, map, ...(creditGameId ? { creditGameId } : {}) },
     )
   }
 

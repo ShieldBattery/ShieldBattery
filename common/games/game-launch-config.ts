@@ -129,6 +129,11 @@ export interface SandboxOptions {
    * `scenario` that is played.
    */
   best?: ScenarioBestShown
+  /**
+   * The ShieldBattery game the scenario's position was taken from, credited once the scenario is
+   * saved as a new one and uploaded. Only the app reads it; the game process ignores it.
+   */
+  creditGameId?: string
 }
 
 export interface GameSetup {

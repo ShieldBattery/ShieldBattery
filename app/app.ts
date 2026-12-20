@@ -34,6 +34,7 @@ import { TwitchOauthFlowResult, TypedIpcMain, TypedIpcSender } from '../common/i
 import { LOCAL_MAP_IMAGE_PATH_PREFIX, LocalMapRoot } from '../common/map-library'
 import { MAP_TILE_PATH_PREFIX, parseMapTilePath } from '../common/map-tiles'
 import { LocalSettings } from '../common/settings/local-settings'
+import { SbUserId } from '../common/users/sb-user-id'
 import { setAppId } from './app-id'
 import { APP_ROOT } from './app-paths'
 import { checkShieldBatteryFiles } from './check-shieldbattery-files'
@@ -1099,18 +1100,49 @@ function setupIpc(localSettings: LocalSettingsManager, scrSettings: ScrSettingsM
     activeGameManager.reportResult(gameId, result),
   )
   const scenarios = sandboxScenarioStore()
+  const checkUserId = (userId: unknown): SbUserId => {
+    if (!Number.isSafeInteger(userId)) {
+      throw new Error('Invalid user id')
+    }
+    return userId as SbUserId
+  }
   scenarios.on('changed', mapHash => {
     TypedIpcSender.from(mainWindow?.webContents).send('sandboxScenariosChanged', mapHash)
   })
-  ipcMain.handle('sandboxScenarioList', (event, mapHash) => {
+  ipcMain.handle('sandboxScenarioList', (event, mapHash, userId) => {
     if (typeof mapHash !== 'string') {
       throw new Error('Invalid map hash')
     }
-    return scenarios.list(mapHash)
+    return scenarios.list(mapHash, userId === undefined ? undefined : checkUserId(userId))
+  })
+  scenarios.on('attemptQueued', () => {
+    TypedIpcSender.from(mainWindow?.webContents).send('sandboxScenarioAttemptQueued')
   })
   ipcMain.handle('sandboxScenarioRead', (event, id) => scenarios.read(id))
   ipcMain.handle('sandboxScenarioRename', (event, id, name) => scenarios.rename(id, name))
   ipcMain.handle('sandboxScenarioDelete', (event, id) => scenarios.delete(id))
+  ipcMain.handle('sandboxScenarioSetAccount', async (event, userId) => {
+    scenarios.setAccount(userId === undefined ? undefined : checkUserId(userId))
+  })
+  ipcMain.handle('sandboxScenarioPendingUploads', (event, userId) =>
+    scenarios.pendingUploads(checkUserId(userId)),
+  )
+  ipcMain.handle('sandboxScenarioUploaded', (event, id, uploaded) =>
+    scenarios.uploaded(id, { ...uploaded, userId: checkUserId(uploaded?.userId) }),
+  )
+  ipcMain.handle('sandboxScenarioUploadRefused', (event, id, refused) =>
+    scenarios.uploadRefused(id, { ...refused, userId: checkUserId(refused?.userId) }),
+  )
+  ipcMain.handle('sandboxScenarioReassign', (event, id) => scenarios.reassign(id))
+  ipcMain.handle('sandboxScenarioCache', (event, scenario, meta, options) =>
+    scenarios.cache(scenario, { ...meta, authorId: checkUserId(meta?.authorId) }, options),
+  )
+  ipcMain.handle('sandboxScenarioPendingAttempts', (event, userId) =>
+    scenarios.pendingAttempts(checkUserId(userId)),
+  )
+  ipcMain.handle('sandboxScenarioAttemptsSent', (event, ids) =>
+    scenarios.attemptsSent(Array.isArray(ids) ? ids.filter(id => typeof id === 'string') : []),
+  )
   if (isDev) {
     // Dev-only handlers: a release game build doesn't implement the underlying commands anyway,
     // but there's no reason to expose these outside of development.

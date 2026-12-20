@@ -961,16 +961,17 @@ function SavedScenarioItem({
 }
 
 /**
- * The scenarios saved for the map whose hash is `mapHash`, kept up to date as games save them and
- * as they are renamed or deleted. `undefined` until first read.
+ * The scenarios of the logged in account saved for the map whose hash is `mapHash`, kept up to
+ * date as games save them and as they are renamed or deleted. `undefined` until first read.
  */
 function useSavedScenarios(mapHash: string): SandboxScenarioSummary[] | undefined {
+  const userId = useSelfUser()?.id
   const [scenarios, setScenarios] = useState<SandboxScenarioSummary[]>()
   useEffect(() => {
     let current = true
     const load = () => {
       ipcRenderer
-        .invoke('sandboxScenarioList', mapHash)
+        .invoke('sandboxScenarioList', mapHash, userId)
         ?.then(list => {
           if (current) {
             setScenarios(list)
@@ -994,7 +995,7 @@ function useSavedScenarios(mapHash: string): SandboxScenarioSummary[] | undefine
       current = false
       ipcRenderer.removeListener('sandboxScenariosChanged', onChanged)
     }
-  }, [mapHash])
+  }, [mapHash, userId])
   return scenarios
 }
 

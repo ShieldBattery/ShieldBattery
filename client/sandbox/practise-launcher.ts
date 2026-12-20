@@ -31,6 +31,7 @@ ipcRenderer.on('activeGameSandboxPractise', (_event, request) => {
 async function launchPractise(request: SandboxPractiseRequest) {
   let map: ReadonlyDeep<MapInfoJson> | undefined = request.map
   let replay = ''
+  let creditGameId = request.creditGameId
   if (!map && request.replayPath) {
     try {
       const metadata = await ipcRenderer.invoke('replayParseMetadata', request.replayPath)
@@ -38,7 +39,8 @@ async function launchPractise(request: SandboxPractiseRequest) {
         .filter(p => !p.isEmpty && !p.isObserver)
         .map(p => p.name)
       replay = replayName(request.replayPath, players)
-      map = await replayMap(metadata?.shieldBatteryData?.gameId)
+      creditGameId = metadata?.shieldBatteryData?.gameId
+      map = await replayMap(creditGameId)
     } catch (err) {
       logger.error(`Couldn't find the map of ${request.replayPath}: ${getErrorStack(err)}`)
     }
@@ -62,6 +64,7 @@ async function launchPractise(request: SandboxPractiseRequest) {
         play: true,
         tryAtOnce: true,
         unsaved: true,
+        creditGameId,
         cheats: [],
       },
       {
