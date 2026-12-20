@@ -7,7 +7,7 @@ use crate::disconnect::{DisconnectView, SelfState};
 use crate::observer::{
     ControlGroupsView, EconomyView, GraphLineView, GraphsView, MapControlSideView, MapControlView,
     MatchupView, MilitaryPlayerView, MilitaryView, ObserverView, OnScreenView, ProductionIcon,
-    ProductionView, RaceView, SelectedUnitView, SelectionView, TimelineView,
+    ProductionView, RaceView, ResourcesView, SelectedUnitView, SelectionView, TimelineView,
 };
 use crate::playback_controls::PlaybackView;
 
@@ -51,6 +51,9 @@ pub(super) fn empty_game() -> ObserverView {
         },
         team_cards: None,
         economy: EconomyView {
+            players: Vec::new(),
+        },
+        resources: ResourcesView {
             players: Vec::new(),
         },
         military: MilitaryView {

@@ -163,7 +163,7 @@ column included wherever this screen puts it, before any of them is drawn.
 
 A panel the watcher hides leaves its place to its neighbours rather than holding it empty, since the
 screen it was taking is what hiding it asked for: close military and the graphs are drawn where
-military was, close economy and the timeline moves up to the bar, and of the bottom panels each sits
+military was, close economy and the wings under it move up to the bar, and of the bottom panels each sits
 on whatever is below it and slides down when a panel under it goes. They stand on the screen's
 bottom edge, since an observer's screen keeps the minimap and nothing else of BW's console band, and
 keep to a band of it running from the minimap's frame to the minimap's mirror image, short of the
@@ -179,7 +179,7 @@ on the minimap's frame where they do not (a 720p replay). Nothing stands on the 
 a panel crosses its neighbour's height instead of being redrawn somewhere else, and one that is
 still fading out still holds its place while it does.
 
-Under it hang four **stats wings**, tier-0 panels placed against the screen's own edges rather than
+Under it hang five **stats wings**, tier-0 panels placed against the screen's own edges rather than
 at absolute coordinates, so other aspect ratios keep them out of the middle. **Economy** (left) and
 **military** (right) are tables of fixed-width columns, one row per player: worker count with how many
 are idle, income per minute in each resource, and how that income has moved over the last minute; army
@@ -190,7 +190,10 @@ back, wrapping at both ends, and a tab can be clicked instead. In a game with si
 them, two more chips at the right end of the same row switch between the sides and the players; it
 plots the sides by default, since the question a team game poses is which side is ahead. Both tables split their rows the same
 way, with a rule naming each side under the first, and a game with one player a side gets no rules
-at all — a divider between every pair of rows would be a divider for nothing. **Timeline** (left, under economy) is a fixed six rows of `m:ss` plus
+at all — a divider between every pair of rows would be a divider for nothing. **Resources** (left,
+under economy) is a third such table, of what each player has mined all game and what everything of
+theirs that was destroyed had cost, each in minerals and in gas. **Timeline** (left, under those) is
+a fixed six rows of `m:ss` plus
 what happened, newest at the top, naming the thing it is about with the game's own icon rather than
 with a word — the game hands out no readable names for two hundred units, upgrades and technologies.
 The wings on the right keep the screen's edge and stop short of the dock under them, so a
@@ -239,7 +242,7 @@ every panel above it with every click. The
 **obs dock** is part of whichever bottom panel holds the bottom-right corner. In a replay with the
 playback controls up it is the top of their panel: a strip of keycaps over the plate, divided from it
 by the plate's own edge, carrying the all-panels key and the panels a watcher turns on and off as
-the game goes. Otherwise, while anything is selected, it is a column of keycaps two wide against
+the game goes, the selection panel left to the table and its own key. Otherwise, while anything is selected, it is a column of keycaps two wide against
 the selection panel's right edge and as tall as it, carrying every key but the selection panel's own,
 the two drawn as one panel.
 With neither the plate nor the selection panel on screen it is the strip again as a panel of its
@@ -328,6 +331,7 @@ built leaves the game's own behavior alone.
 | Matchup (Shift: form)                | `E`       | Cycle vision              | `V`     |
 | Minimap                              | `Q`       | Spoiler-free              | `L`     |
 | Dock (Shift: form)                   | `R`       | Selection                 | `W`     |
+| Resources                            | `S`       |                           |         |
 
 **Holding `Alt`** (pressed without Ctrl, which with it is AltGr on many keyboards) brings up the
 **on-screen count** (`observer::on_screen`) for as long as it is held, drawn on the map itself

@@ -132,6 +132,69 @@ pub fn invested_cost(catalog: &impl UnitCatalog, id: UnitId) -> HalfCost {
         })
 }
 
+/// The building a zerg building was before it morphed into what it is, or the drone it began as.
+fn morphed_from(id: UnitId) -> Option<UnitId> {
+    match id {
+        unit::LAIR => Some(unit::HATCHERY),
+        unit::HIVE => Some(unit::LAIR),
+        unit::GREATER_SPIRE => Some(unit::SPIRE),
+        unit::SUNKEN_COLONY | unit::SPORE_COLONY => Some(unit::CREEP_COLONY),
+        unit::HATCHERY
+        | unit::CREEP_COLONY
+        | unit::EXTRACTOR
+        | unit::SPAWNING_POOL
+        | unit::EVOLUTION_CHAMBER
+        | unit::HYDRALISK_DEN
+        | unit::SPIRE
+        | unit::QUEENS_NEST
+        | unit::NYDUS_CANAL
+        | unit::ULTRALISK_CAVERN
+        | unit::DEFILER_MOUND => Some(unit::DRONE),
+        _ => None,
+    }
+}
+
+/// What a player is out of when one unit or building of `id` is destroyed, in halves: what it took
+/// to have it (see [`invested_cost`]), and for a zerg building everything spent on what it morphed
+/// from, down to the drone.
+///
+/// Nothing for what a player never paid for, or spent by using it: the turret half of a unit
+/// already counted, larvae, broodlings, scans, and the scarabs, mines and missiles that are gone
+/// once they go off.
+pub fn destroyed_cost(catalog: &impl UnitCatalog, id: UnitId) -> HalfCost {
+    let costs_nothing = catalog.is_subunit(id)
+        || catalog.is_powerup(id)
+        || matches!(
+            id,
+            unit::LARVA
+                | unit::EGG
+                | unit::BROODLING
+                | unit::SCANNER_SWEEP
+                | unit::SCARAB
+                | unit::SPIDER_MINE
+                | unit::NUCLEAR_MISSILE
+                | unit::INFESTED_COMMAND_CENTER
+        );
+    if costs_nothing {
+        return HalfCost::default();
+    }
+    let own = match id {
+        // The morph is paid for as it begins, and dies with the egg.
+        unit::LURKER_EGG => invested_cost(catalog, unit::LURKER),
+        _ => invested_cost(catalog, id),
+    };
+    match morphed_from(id) {
+        Some(before) => own.add(destroyed_cost(catalog, before)),
+        None => own,
+    }
+}
+
+/// Whether a unit of `id` attacks by destroying itself, which the game does not count as a unit
+/// destroyed.
+pub fn dies_attacking(id: UnitId) -> bool {
+    matches!(id, unit::SCOURGE | unit::INFESTED_TERRAN)
+}
+
 /// Whether units of a kind are counted from the moment they exist rather than once the game
 /// completes them.
 ///
@@ -205,6 +268,12 @@ pub mod tests {
                 (unit::HATCHERY, (town_hall, 300, 0)),
                 (unit::LAIR, (town_hall, 150, 100)),
                 (unit::HIVE, (town_hall, 200, 150)),
+                (unit::CREEP_COLONY, (building, 75, 0)),
+                (unit::SUNKEN_COLONY, (building, 50, 0)),
+                (unit::INTERCEPTOR, (0, 25, 0)),
+                (unit::SCARAB, (0, 15, 0)),
+                (unit::SIEGE_TANK_SIEGE, (0, 150, 100)),
+                (unit::SIEGE_TANK_SIEGE_TURRET, (0x10, 1, 1)),
                 (unit::BARRACKS, (building, 150, 0)),
                 (unit::SPIRE, (building, 200, 150)),
                 (unit::GREATER_SPIRE, (building, 100, 150)),
@@ -256,6 +325,43 @@ pub mod tests {
         assert_eq!(whole(unit::DEVOURER), (250, 150));
         assert_eq!(whole(unit::ARCHON), (100, 300));
         assert_eq!(whole(unit::DARK_ARCHON), (250, 200));
+    }
+
+    fn destroyed(id: UnitId) -> (u32, u32) {
+        destroyed_cost(&FakeUnits::standard(), id).whole()
+    }
+
+    #[test]
+    fn a_destroyed_zerg_building_takes_its_drone_and_every_earlier_stage_with_it() {
+        assert_eq!(destroyed(unit::HATCHERY), (350, 0));
+        assert_eq!(destroyed(unit::LAIR), (500, 100));
+        assert_eq!(destroyed(unit::HIVE), (700, 250));
+        assert_eq!(destroyed(unit::GREATER_SPIRE), (350, 300));
+        assert_eq!(destroyed(unit::SUNKEN_COLONY), (175, 0));
+        // The other races' builders walk away from what they put up.
+        assert_eq!(destroyed(unit::BARRACKS), (150, 0));
+        assert_eq!(destroyed(unit::COMMAND_CENTER), (400, 0));
+    }
+
+    #[test]
+    fn a_destroyed_unit_costs_what_it_took_to_have_it() {
+        assert_eq!(destroyed(unit::SCV), (50, 0));
+        assert_eq!(destroyed(unit::ARCHON), (100, 300));
+        assert_eq!(destroyed(unit::SIEGE_TANK_SIEGE), (150, 100));
+        assert_eq!(destroyed(unit::INTERCEPTOR), (25, 0));
+        assert_eq!(destroyed(unit::LURKER_EGG), (125, 125));
+    }
+
+    #[test]
+    fn what_was_used_up_or_never_paid_for_is_no_loss() {
+        for id in [
+            unit::SCARAB,
+            unit::SIEGE_TANK_SIEGE_TURRET,
+            unit::LARVA,
+            unit::SCANNER_SWEEP,
+        ] {
+            assert_eq!(destroyed(id), (0, 0), "{id:?}");
+        }
     }
 
     #[test]

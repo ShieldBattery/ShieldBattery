@@ -40,7 +40,10 @@ pub(crate) use unit_value::DatUnits;
 
 use snapshot::PlayerSnapshot;
 use timeline::Baseline;
-use unit_value::{HalfCost, UnitCatalog, counted_from_creation, counts_as_army, invested_cost};
+use unit_value::{
+    HalfCost, UnitCatalog, counted_from_creation, counts_as_army, destroyed_cost, dies_attacking,
+    invested_cost,
+};
 
 /// How many players the game keeps playable slots for, which is as many as anything here reports on.
 pub const MAX_PLAYERS: usize = 8;
@@ -105,6 +108,12 @@ pub struct Sample {
     /// Everything this player has ever gathered, which only climbs.
     pub gathered_minerals: u32,
     pub gathered_gas: u32,
+    /// What every unit and building of theirs the game counts as destroyed had cost, which only
+    /// climbs too.
+    destroyed: HalfCost,
+    /// The same for the kinds of unit that destroy themselves attacking. The game's count leaves
+    /// out the ones that did, so every death of theirs is added up from sample to sample instead.
+    lost_attacking: HalfCost,
     /// What their standing army cost to build.
     pub army_minerals: u32,
     pub army_gas: u32,
@@ -128,6 +137,11 @@ impl Sample {
     /// graph of an army plots.
     pub fn army_value(&self) -> u32 {
         self.army_minerals.saturating_add(self.army_gas)
+    }
+
+    /// What every unit and building this player has lost had cost, in minerals and in gas.
+    pub fn lost(&self) -> (u32, u32) {
+        self.destroyed.add(self.lost_attacking).whole()
     }
 
     /// Everything gathered so far in both resources together.
@@ -367,7 +381,7 @@ impl GameStats {
             }
         }
         let events_forgotten = self.events.len() != events_before;
-        let row = SampleRow {
+        let mut row = SampleRow {
             frame,
             players: player_samples(&snapshot, catalog),
         };
@@ -392,6 +406,7 @@ impl GameStats {
             let excess = self.deaths.len().saturating_sub(MAX_DEATHS);
             self.deaths.drain(..excess);
         }
+        carry_lost_attacking(&mut row, self.rows.last(), &fresh_deaths, catalog);
         let now = standing(&row, &snapshot);
         let before = previous
             .and(self.rows.last())
@@ -495,14 +510,19 @@ impl GameStats {
                 .players
                 .iter()
                 .map(|sample| {
+                    let (lost_minerals, lost_gas) = sample.lost();
                     format!(
-                        "{},{},{},{},{},{}",
+                        "{},{},{},{},{},{},{},{},{},{}",
                         sample.army_value(),
                         sample.workers,
                         sample.supply_used,
                         sample.units_killed,
                         sample.units_lost,
                         sample.kills_score,
+                        sample.gathered_minerals,
+                        sample.gathered_gas,
+                        lost_minerals,
+                        lost_gas,
                     )
                 })
                 .collect::<Vec<_>>();
@@ -571,6 +591,21 @@ impl<'a> StatsAsOf<'a> {
     /// The most recent sample for a player, or `None` before the first one is taken.
     pub fn latest(&self, player: u8) -> Option<&Sample> {
         self.rows.last()?.players.get(player as usize)
+    }
+
+    /// What a player has gathered of each resource all game.
+    ///
+    /// Counted from the first sample, which is taken before anyone has had time to gather
+    /// anything: the game's own totals start from the minerals every player is handed.
+    pub fn mined(&self, player: u8) -> (u32, u32) {
+        let total = |row: Option<&SampleRow>| {
+            row.and_then(|row| row.players.get(player as usize))
+                .map_or((0, 0), |sample| {
+                    (sample.gathered_minerals, sample.gathered_gas)
+                })
+        };
+        let (now, start) = (total(self.rows.last()), total(self.rows.first()));
+        (now.0.saturating_sub(start.0), now.1.saturating_sub(start.1))
     }
 
     /// What a player gathered of each resource over the last minute of game time.
@@ -744,10 +779,42 @@ fn standing(row: &SampleRow, snapshot: &GameSnapshot) -> engagements::Standing {
     }
 }
 
+/// Carries what each player has lost in units that destroy themselves attacking over from the
+/// sample before `row`, adding the `deaths` found since.
+fn carry_lost_attacking(
+    row: &mut SampleRow,
+    before: Option<&SampleRow>,
+    deaths: &[Death],
+    catalog: &impl UnitCatalog,
+) {
+    if let Some(before) = before {
+        for (sample, before) in row.players.iter_mut().zip(&before.players) {
+            sample.lost_attacking = before.lost_attacking;
+        }
+    }
+    for death in deaths.iter().filter(|death| dies_attacking(death.unit_id)) {
+        if let Some(sample) = row.players.get_mut(death.player as usize) {
+            let cost = destroyed_cost(catalog, death.unit_id);
+            sample.lost_attacking = sample.lost_attacking.add(cost);
+        }
+    }
+}
+
 /// Every player's sample out of one snapshot.
 fn player_samples(snapshot: &GameSnapshot, catalog: &impl UnitCatalog) -> [Sample; MAX_PLAYERS] {
     let mut workers = [0u32; MAX_PLAYERS];
     let mut army = [HalfCost::default(); MAX_PLAYERS];
+    let mut destroyed = [HalfCost::default(); MAX_PLAYERS];
+    for (id, counts) in snapshot.destroyed_units.iter().enumerate() {
+        let unit_id = UnitId(id as u16);
+        if dies_attacking(unit_id) {
+            continue;
+        }
+        let cost = destroyed_cost(catalog, unit_id);
+        for (destroyed, &count) in destroyed.iter_mut().zip(counts) {
+            *destroyed = destroyed.add(cost.times(count));
+        }
+    }
     for (id, counts) in snapshot.completed_units.iter().enumerate() {
         let unit_id = UnitId(id as u16);
         if catalog.is_worker(unit_id) {
@@ -771,6 +838,8 @@ fn player_samples(snapshot: &GameSnapshot, catalog: &impl UnitCatalog) -> [Sampl
         Sample {
             gathered_minerals: read.gathered_minerals,
             gathered_gas: read.gathered_gas,
+            destroyed: destroyed[player],
+            lost_attacking: HalfCost::default(),
             army_minerals,
             army_gas,
             workers: workers[player],
@@ -893,6 +962,7 @@ mod tests {
             players,
             completed_units: vec![[0; MAX_PLAYERS]; UNIT_ID_COUNT as usize].into_boxed_slice(),
             existing_units: vec![[0; MAX_PLAYERS]; UNIT_ID_COUNT as usize].into_boxed_slice(),
+            destroyed_units: vec![[0; MAX_PLAYERS]; UNIT_ID_COUNT as usize].into_boxed_slice(),
             research: ResearchLevels::new(),
             depots: Vec::new(),
             buildings: Vec::new(),
@@ -989,6 +1059,86 @@ mod tests {
         replay(&mut stats, 1..=10 * SECOND + 5);
         assert_eq!(stats.rows.len(), 10);
         assert!(stats.rows.iter().all(|row| row.frame % SECOND == 0));
+    }
+
+    #[test]
+    fn what_a_player_lost_is_everything_destroyed_at_what_it_cost() {
+        let mut snapshot = snapshot(SECOND);
+        for (id, player, count) in [
+            (unit::MARINE, 0, 12),
+            (unit::SCV, 0, 3),
+            (unit::BARRACKS, 0, 1),
+            // An odd zergling is half the price of the pair it hatched with.
+            (unit::ZERGLING, 1, 3),
+            (unit::LAIR, 1, 1),
+        ] {
+            snapshot.destroyed_units[id.0 as usize][player] = count;
+        }
+        let mut stats = GameStats::new();
+        stats.apply(snapshot, Resimulation::Identical, &FakeUnits::standard());
+        let stats = stats.as_of(SECOND);
+        let lost = |player| stats.latest(player).unwrap().lost();
+        assert_eq!(lost(0), (900, 0));
+        assert_eq!(lost(1), (575, 100));
+        assert_eq!(lost(2), (0, 0));
+    }
+
+    #[test]
+    fn scourge_are_lost_whether_they_were_shot_down_or_hit_their_target() {
+        let scourge = |unique_id| RosterUnit {
+            unique_id,
+            player: 1,
+            unit_id: unit::SCOURGE,
+            completed: true,
+            x: 0,
+            y: 0,
+        };
+        // One is shot down in the second second, which the game counts, and two hit in the fourth,
+        // which it does not.
+        let game = |frame| {
+            let mut snapshot = snapshot(frame);
+            snapshot.roster = match frame / SECOND {
+                0 | 1 => (1..=4).map(scourge).collect(),
+                2 | 3 => (2..=4).map(scourge).collect(),
+                _ => vec![scourge(4)],
+            };
+            let shot_down = u32::from(frame >= 2 * SECOND);
+            snapshot.destroyed_units[unit::SCOURGE.0 as usize][1] = shot_down;
+            snapshot
+        };
+        let mut stats = GameStats::new();
+        play(&mut stats, 1..=6 * SECOND, Resimulation::Identical, game);
+        let lost = |stats: &GameStats, second| {
+            let stats = stats.as_of(second * SECOND);
+            stats.latest(1).unwrap().lost()
+        };
+        assert_eq!(lost(&stats, 1), (0, 0));
+        assert_eq!(lost(&stats, 3), (12, 37));
+        assert_eq!(lost(&stats, 6), (37, 112));
+
+        // Stepping the same seconds over again counts none of them twice.
+        play(
+            &mut stats,
+            3 * SECOND..=6 * SECOND,
+            Resimulation::MayDiffer,
+            game,
+        );
+        assert_eq!(lost(&stats, 6), (37, 112));
+        play(&mut stats, 1..=6 * SECOND, Resimulation::Identical, game);
+        assert_eq!(lost(&stats, 6), (37, 112));
+    }
+
+    #[test]
+    fn mined_leaves_out_what_a_player_was_handed_at_the_start() {
+        let mut stats = GameStats::new();
+        play(&mut stats, 0..=MINUTE, Resimulation::Identical, |frame| {
+            let mut snapshot = snapshot(frame);
+            snapshot.players[0].gathered_minerals += 50;
+            snapshot
+        });
+        assert_eq!(stats.as_of(0).mined(0), (0, 0));
+        assert_eq!(stats.as_of(MINUTE).mined(0), (600, 600));
+        assert_eq!(GameStats::new().as_of(MINUTE).mined(0), (0, 0));
     }
 
     #[test]

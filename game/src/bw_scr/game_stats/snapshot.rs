@@ -36,6 +36,11 @@ pub struct GameSnapshot {
     pub completed_units: Box<[[u32; MAX_PLAYERS]]>,
     /// How many units of each kind every player owns, finished or not, indexed by unit id.
     pub existing_units: Box<[[u32; MAX_PLAYERS]]>,
+    /// How many units of each kind every player has had destroyed, indexed by unit id, as the game
+    /// counts them: whatever was killed, finished or not, and nothing that was cancelled, used up in
+    /// making something else, or destroyed by its own attack (see
+    /// [`dies_attacking`](super::unit_value::dies_attacking)).
+    pub destroyed_units: Box<[[u32; MAX_PLAYERS]]>,
     pub research: ResearchLevels,
     /// Every town hall that is finished or turning into the next one up.
     pub depots: Vec<DepotSite>,
@@ -231,24 +236,21 @@ pub unsafe fn read_snapshot(
     let unit_count = UNIT_ID_COUNT.min(UnitId::entry_amount());
     let mut completed_units = vec![[0u32; MAX_PLAYERS]; unit_count as usize].into_boxed_slice();
     let mut existing_units = completed_units.clone();
-    for (id, (completed, existing)) in completed_units
-        .iter_mut()
-        .zip(existing_units.iter_mut())
-        .enumerate()
-    {
+    let mut destroyed_units = completed_units.clone();
+    for id in 0..completed_units.len() {
         let unit_id = UnitId(id as u16);
         let worker = unit_id.is_worker();
-        for (player, (completed, existing)) in completed.iter_mut().zip(existing).enumerate() {
-            *completed = game.completed_count(player as u8, unit_id);
-            *existing = game.unit_count(player as u8, unit_id);
+        for player in 0..MAX_PLAYERS {
+            let destroyed = game.unit_deaths(player as u8, unit_id);
+            completed_units[id][player] = game.completed_count(player as u8, unit_id);
+            existing_units[id][player] = game.unit_count(player as u8, unit_id);
+            destroyed_units[id][player] = destroyed;
             if worker {
                 let snapshot = &mut players[player];
                 snapshot.worker_kills = snapshot
                     .worker_kills
                     .saturating_add(game.unit_kills(player as u8, unit_id));
-                snapshot.worker_losses = snapshot
-                    .worker_losses
-                    .saturating_add(game.unit_deaths(player as u8, unit_id));
+                snapshot.worker_losses = snapshot.worker_losses.saturating_add(destroyed);
             }
         }
     }
@@ -281,6 +283,7 @@ pub unsafe fn read_snapshot(
         players,
         completed_units,
         existing_units,
+        destroyed_units,
         research: read_research(game),
         depots,
         buildings,

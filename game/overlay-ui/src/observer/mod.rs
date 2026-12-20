@@ -21,6 +21,7 @@ pub(crate) mod minimap;
 pub(crate) mod on_screen;
 pub(crate) mod production;
 pub(crate) mod race_icon;
+pub(crate) mod resources;
 pub(crate) mod scoreboard;
 pub(crate) mod selection;
 pub(crate) mod team_cards;
@@ -51,6 +52,7 @@ pub use production::{
     ProductionIcon, ProductionItemView, ProductionOutcome, ProductionPlayerView, ProductionView,
     WIREFRAME_LAYERS, Wireframe, render_production_view,
 };
+pub use resources::{ResourcesPlayerView, ResourcesView, render_resources_view};
 pub use scoreboard::{ScoreboardOutcome, render_scoreboard_view};
 pub use selection::{
     CarriedUnitView, ProductionProgressView, ResourcesLeftView, SelectedUnitClick,
@@ -69,8 +71,8 @@ pub use unit_codes::unit_code;
 
 use egui::emath::GuiRounding;
 use egui::{
-    Align, Align2, Area, Color32, Context, Id, Order, Rect, Stroke, StrokeKind, Ui, Vec2, pos2,
-    vec2,
+    Align, Align2, Area, Color32, Context, Id, Order, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
+    pos2, vec2,
 };
 use serde::{Deserialize, Serialize};
 
@@ -95,6 +97,7 @@ pub struct ObserverView {
     /// rather than into more cards.
     pub team_cards: Option<TeamCardsView>,
     pub economy: EconomyView,
+    pub resources: ResourcesView,
     pub military: MilitaryView,
     pub graphs: GraphsView,
     pub timeline: TimelineView,
@@ -779,6 +782,7 @@ pub(crate) fn panel_name(panel: Panel) -> String {
         Panel::Matchup => tr!("observer.panelMatchup", "Matchup"),
         Panel::MapControl => tr!("observer.mapControl", "Map control"),
         Panel::Economy => tr!("observer.panelEconomy", "Economy"),
+        Panel::Resources => tr!("observer.panelResources", "Resources"),
         Panel::Military => tr!("observer.panelMilitary", "Military"),
         Panel::Graphs => tr!("observer.panelGraphs", "Graphs"),
         Panel::Timeline => tr!("observer.panelTimeline", "Timeline"),
@@ -868,6 +872,29 @@ pub(crate) fn wing_panel<R>(
 /// Paints one heading over a column of values, aligned the way the column's values are.
 pub(crate) fn paint_column_heading(ui: &Ui, rect: Rect, label: &str, align: Align) {
     paint_text(ui, rect, &text::column_label(), label, align);
+}
+
+/// [`paint_column_heading`] for a column whose one word does not say what it counts: `hint` is shown
+/// under the pointer while it rests on the heading's words. `id` is the heading's own.
+pub(crate) fn paint_explained_heading(ui: &Ui, rect: Rect, id: Id, label: &str, hint: &str) {
+    paint_column_heading(ui, rect, label, Align::LEFT);
+    // The words rather than the column: the column's empty width is where the pointer passes on
+    // its way to something else, and a card that sprang up there would be in the way.
+    let words = text::column_label().galley(ui, label).size();
+    let target = Rect::from_min_size(
+        pos2(rect.left(), rect.center().y - words.y * 0.5),
+        vec2(words.x.min(rect.width()), words.y),
+    );
+    let response = ui.interact(target, id, Sense::hover());
+    if let Some(pointer) = response.hover_pos() {
+        widgets::tooltip(ui.ctx(), id.with("hint"), pointer, |ui| {
+            ui.label(
+                text::body(12.0, text::BodyWeight::Regular)
+                    .with_color(theme::TEXT_SECONDARY)
+                    .job(hint),
+            );
+        });
+    }
 }
 
 /// Paints one resource cell of a stats wing: the glyph that says which resource, in `race`'s art,

@@ -16,6 +16,8 @@ pub enum Panel {
     MapControl,
     /// The economy panel.
     Economy,
+    /// The resources panel.
+    Resources,
     /// The military panel.
     Military,
     /// The graphs panel.
@@ -39,10 +41,11 @@ pub enum Panel {
 impl Panel {
     /// Every panel, in the order the dock lists them: the surfaces that report on the game, from
     /// the top of the screen down, then the game's own minimap, then the controls.
-    pub const ALL: [Panel; 12] = [
+    pub const ALL: [Panel; 13] = [
         Panel::Matchup,
         Panel::MapControl,
         Panel::Economy,
+        Panel::Resources,
         Panel::Military,
         Panel::Graphs,
         Panel::Timeline,
@@ -67,6 +70,7 @@ impl Panel {
             Panel::Matchup => Action::ToggleMatchup,
             Panel::MapControl => Action::ToggleMapControl,
             Panel::Economy => Action::ToggleEconomy,
+            Panel::Resources => Action::ToggleResources,
             Panel::Military => Action::ToggleMilitary,
             Panel::Graphs => Action::ToggleGraphs,
             Panel::Timeline => Action::ToggleTimeline,
@@ -91,6 +95,7 @@ impl Panel {
             Panel::Matchup => "matchup",
             Panel::MapControl => "map control",
             Panel::Economy => "economy",
+            Panel::Resources => "resources",
             Panel::Military => "military",
             Panel::Graphs => "graphs",
             Panel::Timeline => "timeline",
@@ -121,6 +126,7 @@ pub struct PanelPrefs {
     pub compact_scoreboard: bool,
     pub map_control: bool,
     pub economy: bool,
+    pub resources: bool,
     pub military: bool,
     pub graphs: bool,
     pub timeline: bool,
@@ -209,6 +215,7 @@ impl Default for PanelPrefs {
             compact_scoreboard: true,
             map_control: false,
             economy: false,
+            resources: false,
             military: false,
             graphs: false,
             timeline: false,
@@ -233,6 +240,7 @@ impl PanelPrefs {
             Panel::Matchup => self.matchup,
             Panel::MapControl => self.map_control,
             Panel::Economy => self.economy,
+            Panel::Resources => self.resources,
             Panel::Military => self.military,
             Panel::Graphs => self.graphs,
             Panel::Timeline => self.timeline,
@@ -250,6 +258,7 @@ impl PanelPrefs {
             Panel::Matchup => self.matchup = shown,
             Panel::MapControl => self.map_control = shown,
             Panel::Economy => self.economy = shown,
+            Panel::Resources => self.resources = shown,
             Panel::Military => self.military = shown,
             Panel::Graphs => self.graphs = shown,
             Panel::Timeline => self.timeline = shown,
@@ -554,8 +563,9 @@ mod tests {
     fn the_stats_wings_answer_their_own_keys() {
         let mut shell = spectating_shell();
         type IsShown = fn(&PanelPrefs) -> bool;
-        let wings: [(Key, IsShown); 3] = [
+        let wings: [(Key, IsShown); 4] = [
             (Key::I, |prefs| prefs.economy),
+            (Key::S, |prefs| prefs.resources),
             (Key::M, |prefs| prefs.military),
             (Key::T, |prefs| prefs.timeline),
         ];
