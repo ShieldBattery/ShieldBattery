@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest'
+import zergFixture from './round-trip-fixtures/zerg.json'
 import {
   MAX_CAMERA_KEYS,
   readSandboxScenario,
@@ -1445,6 +1446,121 @@ describe('common/sandbox/scenario', () => {
       const result = readSandboxScenario(file)
       expect(result.ok).toBe(false)
       expect(!result.ok && result.reason).toContain(problem)
+    })
+  })
+
+  describe("a side's recorded orders", () => {
+    // The Zerg fixture's Terran side is recorded, with what each part of a recording can hold.
+    const copyOfRecorded = (): any => JSON.parse(JSON.stringify(zergFixture))
+
+    test('a recording reads back as it is written', () => {
+      const result = readSandboxScenario(copyOfRecorded())
+      expect(result.ok).toBe(true)
+      if (!result.ok) {
+        return
+      }
+      const player = result.scenario.players[1]
+      expect(player.controlledBy).toBe('recorded')
+      expect(player.recording?.commands).toHaveLength(3)
+      expect(player.recording?.then).toEqual({ kind: 'attackMoveTo', area: 0 })
+    })
+
+    test('an empty selection, groups and units are left out', () => {
+      const file = copyOfRecorded()
+      const recording = file.players[1].recording
+      recording.selection = []
+      recording.groups = []
+      recording.commands[0].units = []
+      const result = readSandboxScenario(file)
+      expect(result.ok).toBe(true)
+      if (!result.ok) {
+        return
+      }
+      const read = result.scenario.players[1].recording!
+      expect(read).not.toHaveProperty('selection')
+      expect(read).not.toHaveProperty('groups')
+      expect(read.commands[0]).not.toHaveProperty('units')
+    })
+
+    test('a hunt or a stay names no area', () => {
+      for (const kind of ['hunt', 'stay']) {
+        const file = copyOfRecorded()
+        file.players[1].recording.then = { kind, area: 0 }
+        const result = readSandboxScenario(file)
+        expect(result.ok && result.scenario.players[1].recording?.then).toEqual({ kind })
+      }
+    })
+
+    test('a side with no recording may hold still', () => {
+      const file = copyOfRecorded()
+      delete file.players[1].recording
+      file.players[1].controlledBy = 'holdStill'
+      expect(readSandboxScenario(file).ok).toBe(true)
+    })
+
+    test('a run recorded against recorded sides says what they did', () => {
+      const file = copyOfSample()
+      file.reference.opponentsHash = '89abcdef01234567'
+      const result = readSandboxScenario(file)
+      expect(result.ok && result.scenario.reference?.opponentsHash).toBe('89abcdef01234567')
+      delete file.reference.opponentsHash
+      const without = readSandboxScenario(file)
+      expect(without.ok && 'opponentsHash' in without.scenario.reference!).toBe(false)
+    })
+
+    const refused: Array<[string, (file: any) => void, string]> = [
+      [
+        'a recorded side with no recording',
+        f => delete f.players[1].recording,
+        'is recorded, but the player has no recording',
+      ],
+      [
+        'a recording on a side held still',
+        f => (f.players[1].controlledBy = 'holdStill'),
+        'players[1].recording',
+      ],
+      [
+        'a recording on the person',
+        f => (f.players[0].recording = f.players[1].recording),
+        'players[0].recording',
+      ],
+      ['a tag short of a unit', f => f.players[1].recording.unitTags.pop(), 'unitTags'],
+      [
+        'commands out of order',
+        f => (f.players[1].recording.commands[0].frame = 20),
+        'is before the frame of the command before it',
+      ],
+      [
+        'a command after the recording ends',
+        f => (f.players[1].recording.commands[2].frame = 241),
+        'commands[2].frame',
+      ],
+      ['no frames', f => (f.players[1].recording.frames = 0), 'recording.frames'],
+      [
+        'an end at an area the scenario lacks',
+        f => (f.players[1].recording.then.area = 1),
+        'names no area of the scenario',
+      ],
+      ['an unknown end', f => (f.players[1].recording.then = { kind: 'flee' }), 'then.kind'],
+      [
+        'an owner no player has',
+        f => (f.players[1].recording.commands[2].units[0][1] = 2),
+        'units[0][1]',
+      ],
+    ]
+    test.each(refused)('%s is refused', (_name, change, problem) => {
+      const file = copyOfRecorded()
+      change(file)
+      const result = readSandboxScenario(file)
+      expect(result.ok).toBe(false)
+      expect(!result.ok && result.reason).toContain(problem)
+    })
+
+    test('an opponents hash that is no 16 hex digits is refused', () => {
+      const file = copyOfSample()
+      file.reference.opponentsHash = 'abc'
+      const result = readSandboxScenario(file)
+      expect(!result.ok && result.reason).toContain('reference.opponentsHash')
     })
   })
 })

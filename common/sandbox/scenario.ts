@@ -256,6 +256,12 @@ export interface ScenarioRun {
    * files that don't keep one.
    */
   camera?: CameraKey[]
+  /**
+   * What the players controlled by recorded orders were recorded doing as the run was recorded, as
+   * 16 lowercase hex digits: other orders, or another end to them, may not give the run's game.
+   * Absent when no player was.
+   */
+  opponentsHash?: string
 }
 
 /**
@@ -400,6 +406,11 @@ export interface ScenarioPlayer {
   /** For a computer: who gives its units their orders. */
   controlledBy?: ScenarioControlledBy
   /**
+   * For a computer controlled by `recorded`: the orders the scenario's author gave its units while
+   * recording, given again at the same frames of every attempt. Present exactly when it is.
+   */
+  recording?: ScenarioRecording
+  /**
    * The tiles the player has explored, as runs like the scenario's `creep`, for a scenario taken
    * from a replay. Left out, the player starts with the map unexplored, as every game does.
    */
@@ -407,12 +418,60 @@ export interface ScenarioPlayer {
 }
 
 /**
- * Who gives the orders of a computer player: `holdStill`, nobody; or `replay`, the replay the
- * scenario was taken from, whose next commands its units are given.
+ * Who gives the orders of a computer player: `holdStill`, nobody; `replay`, the replay the scenario
+ * was taken from, whose next commands its units are given; or `recorded`, the player's `recording`.
  */
-export type ScenarioControlledBy = 'holdStill' | 'replay'
+export type ScenarioControlledBy = 'holdStill' | 'replay' | 'recorded'
 
-export const ALL_SCENARIO_CONTROLLERS: ReadonlyArray<ScenarioControlledBy> = ['holdStill', 'replay']
+export const ALL_SCENARIO_CONTROLLERS: ReadonlyArray<ScenarioControlledBy> = [
+  'holdStill',
+  'replay',
+  'recorded',
+]
+
+/**
+ * The orders the author gave a computer player's units in the builder, kept the way a replay's are
+ * (see `ScenarioReplaySource`): a command names units by the tags they had as it was recorded, so
+ * each tag it names comes with what the unit was then, for the unit standing in for it in an
+ * attempt to be found. `selection` and `groups` are what the player had selected and grouped as
+ * the recording started.
+ */
+export interface ScenarioRecording extends ScenarioReplayPlayerState {
+  /** How many frames it lasts, counted from the start of a run. */
+  frames: number
+  /** The tag each of the scenario's units had as it started, by its index; 0 for none. */
+  unitTags: number[]
+  /** By frame. */
+  commands: ScenarioRecordedCommand[]
+  /** What the player's units do once it has played to its end. */
+  then: ScenarioRecordingEnd
+}
+
+/** A command of a recording, given as its player. */
+export interface ScenarioRecordedCommand {
+  /** The frame it ran on, counted from the start of a run. */
+  frame: number
+  /** The command's bytes, in base64. */
+  bytes: string
+  /** Each unit the command names, as it was when the command ran. Left out when it names none. */
+  units?: ScenarioReplayUnit[]
+}
+
+/**
+ * What a recorded player's idle units do once their recording has ended: `stay`, keep their last
+ * orders and the game's own reactions; `attackMoveTo`, attack-move to the area at index `area`;
+ * `hunt`, attack-move to the nearest enemy they see, or to the nearest enemy anywhere.
+ */
+export type ScenarioRecordingEnd =
+  | { kind: 'stay' }
+  | { kind: 'attackMoveTo'; area: number }
+  | { kind: 'hunt' }
+
+export const ALL_RECORDING_END_KINDS: ReadonlyArray<ScenarioRecordingEnd['kind']> = [
+  'stay',
+  'attackMoveTo',
+  'hunt',
+]
 
 export interface ScenarioUpgrade {
   id: number
@@ -1090,7 +1149,7 @@ const MAX_ATTEMPT_EVENTS = 100_000
 /** The most keys a recorded camera track can hold. */
 export const MAX_CAMERA_KEYS = 4000
 const MAX_SEED = 0xffff_ffff
-const START_HASH_PATTERN = /^[0-9a-f]{16}$/
+const HEX_HASH_PATTERN = /^[0-9a-f]{16}$/
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/
 
 function optionalLine(value: unknown, path: string, maxLength: number): string | undefined {
@@ -1462,9 +1521,31 @@ function readReplaySource(
   if (players.length !== playerCount) {
     fail(`${path}.players`, 'does not have a state for each player of the scenario')
   }
+  const commands = readTaggedCommands(source.commands, `${path}.commands`, frames, playerCount).map(
+    ({ command, read }, i) => ({
+      frame: read.frame,
+      player: integer(command.player, `${path}.commands[${i}].player`, 0, playerCount - 1),
+      bytes: read.bytes,
+      ...(read.units ? { units: read.units } : {}),
+    }),
+  )
+  return { frame, frames, unitTags, players, commands }
+}
+
+/**
+ * Commands of `frames` frames that name units by tags of their own, each with the units it names
+ * (see `ScenarioReplayCommand`), in the order they ran: each command's record and what was read of
+ * it.
+ */
+function readTaggedCommands(
+  value: unknown,
+  path: string,
+  frames: number,
+  playerCount: number,
+): Array<{ command: Record<string, unknown>; read: ScenarioRecordedCommand }> {
   let previousFrame = 0
-  const commands = array(source.commands, `${path}.commands`, MAX_RUN_COMMANDS).map((value, i) => {
-    const commandPath = `${path}.commands[${i}]`
+  return array(value, path, MAX_RUN_COMMANDS).map((value, i) => {
+    const commandPath = `${path}[${i}]`
     const command = record(value, commandPath)
     const commandFrame = integer(command.frame, `${commandPath}.frame`, 0, frames)
     if (commandFrame < previousFrame) {
@@ -1490,13 +1571,62 @@ function readReplaySource(
             readReplayUnit(unit, `${commandPath}.units[${j}]`, playerCount),
           )
     return {
-      frame: commandFrame,
-      player: integer(command.player, `${commandPath}.player`, 0, playerCount - 1),
-      bytes,
-      ...(units?.length ? { units } : {}),
+      command,
+      read: { frame: commandFrame, bytes, ...(units?.length ? { units } : {}) },
     }
   })
-  return { frame, frames, unitTags, players, commands }
+}
+
+/**
+ * The recording of the player at `path`, in a scenario with `unitCount` units, `playerCount`
+ * players and `areaCount` areas.
+ */
+function readRecording(
+  value: unknown,
+  path: string,
+  unitCount: number,
+  playerCount: number,
+  areaCount: number,
+): ScenarioRecording {
+  const recording = record(value, path)
+  const frames = readFrame(recording.frames, `${path}.frames`)
+  const unitTags = readTags(recording.unitTags, `${path}.unitTags`, MAX_UNITS)
+  if (unitTags.length !== unitCount) {
+    fail(`${path}.unitTags`, 'does not have a tag for each unit of the scenario')
+  }
+  const state = readReplayPlayerState(recording, path)
+  const commands = readTaggedCommands(
+    recording.commands,
+    `${path}.commands`,
+    frames,
+    playerCount,
+  ).map(x => x.read)
+  return {
+    frames,
+    unitTags,
+    ...state,
+    commands,
+    then: readRecordingEnd(recording.then, `${path}.then`, areaCount),
+  }
+}
+
+function readRecordingEnd(value: unknown, path: string, areaCount: number): ScenarioRecordingEnd {
+  const end = record(value, path)
+  const kind = oneOf(end.kind, `${path}.kind`, ALL_RECORDING_END_KINDS)
+  switch (kind) {
+    case 'stay':
+    case 'hunt':
+      return { kind }
+    case 'attackMoveTo': {
+      const area = integer(end.area, `${path}.area`, 0, MAX_AREAS - 1)
+      if (area >= areaCount) {
+        fail(`${path}.area`, 'names no area of the scenario')
+      }
+      return { kind, area }
+    }
+    default:
+      return kind satisfies never
+  }
 }
 
 function readCameraTrack(
@@ -1523,8 +1653,15 @@ function readRun(value: unknown, playerCount: number, map: ScenarioMap): Scenari
   const frames = readFrame(run.frames, 'reference.frames')
   const startHash =
     run.startHash === undefined ? undefined : string(run.startHash, 'reference.startHash', 16)
-  if (startHash !== undefined && !START_HASH_PATTERN.test(startHash)) {
+  if (startHash !== undefined && !HEX_HASH_PATTERN.test(startHash)) {
     fail('reference.startHash', 'is not 16 lowercase hex digits')
+  }
+  const opponentsHash =
+    run.opponentsHash === undefined
+      ? undefined
+      : string(run.opponentsHash, 'reference.opponentsHash', 16)
+  if (opponentsHash !== undefined && !HEX_HASH_PATTERN.test(opponentsHash)) {
+    fail('reference.opponentsHash', 'is not 16 lowercase hex digits')
   }
   return {
     seed: integer(run.seed, 'reference.seed', 0, MAX_SEED),
@@ -1534,6 +1671,7 @@ function readRun(value: unknown, playerCount: number, map: ScenarioMap): Scenari
     ...(run.camera !== undefined
       ? { camera: readCameraTrack(run.camera, 'reference.camera', frames, map) }
       : {}),
+    ...(opponentsHash !== undefined ? { opponentsHash } : {}),
   }
 }
 
@@ -1895,7 +2033,7 @@ export function readSandboxScenario(value: unknown): SandboxScenarioReadResult {
     if (readPlayers[0].kind !== 'you' || readPlayers.slice(1).some(p => p.kind === 'you')) {
       fail('players', 'does not have the local player first and only once')
     }
-    const players: ScenarioPlayer[] =
+    let players: ScenarioPlayer[] =
       version === 1
         ? readPlayers.map(p =>
             p.kind === 'computer' ? { ...p, controlledBy: 'holdStill' as const } : p,
@@ -1971,6 +2109,29 @@ export function readSandboxScenario(value: unknown): SandboxScenarioReadResult {
         file.fromReplay === undefined
           ? undefined
           : readReplaySource(file.fromReplay, units.length, players.length)
+      players = players.map((player, i) => {
+        const path = `players[${i}]`
+        const recording = (rawPlayers[i] as Record<string, unknown>).recording
+        if (recording === undefined) {
+          if (player.controlledBy === 'recorded') {
+            fail(`${path}.controlledBy`, 'is recorded, but the player has no recording')
+          }
+          return player
+        }
+        if (player.controlledBy !== 'recorded') {
+          fail(`${path}.recording`, 'is set on a player not controlled by it')
+        }
+        return {
+          ...player,
+          recording: readRecording(
+            recording,
+            `${path}.recording`,
+            units.length,
+            players.length,
+            areas?.length ?? 0,
+          ),
+        }
+      })
     }
 
     const scenario: SandboxScenario = {

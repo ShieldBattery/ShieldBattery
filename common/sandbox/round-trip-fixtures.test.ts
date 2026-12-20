@@ -11,10 +11,13 @@ import {
   ScenarioMoment,
   ScenarioOrder,
   ScenarioPlayer,
+  ScenarioRecording,
+  ScenarioRecordingEnd,
   ScenarioRun,
   ScenarioUnit,
 } from './scenario'
 import muta from './scenario-muta-sample.json'
+import recorded from './scenario-recorded-sample.json'
 import replaySample from './scenario-replay-sample.json'
 import sample from './scenario-sample.json'
 
@@ -25,7 +28,7 @@ const FIXTURES = { terran, zerg, protoss }
 
 // The samples the game's tests read as well: one that holds every field and kind of the format,
 // one of a position as it is played, and one of a position taken from a replay.
-const SAMPLES = { sample, muta, replaySample }
+const SAMPLES = { sample, muta, replaySample, recorded }
 
 // What only a scenario taken from a replay holds. The fixtures are made in the sandbox, so they
 // hold none of it, and the replay sample holds it for the checks below.
@@ -117,6 +120,22 @@ const PLAYER_FIELDS: Fields<ScenarioPlayer> = {
   tech: true,
   controlledBy: true,
   explored: true,
+  recording: true,
+}
+
+const RECORDING_FIELDS: Fields<ScenarioRecording> = {
+  frames: true,
+  unitTags: true,
+  selection: true,
+  groups: true,
+  commands: true,
+  then: true,
+}
+
+const RECORDING_END_KINDS: Record<ScenarioRecordingEnd['kind'], true> = {
+  stay: true,
+  attackMoveTo: true,
+  hunt: true,
 }
 
 const RUN_FIELDS: Fields<ScenarioRun> = {
@@ -125,6 +144,7 @@ const RUN_FIELDS: Fields<ScenarioRun> = {
   commands: true,
   startHash: true,
   camera: true,
+  opponentsHash: true,
 }
 
 const MOMENT_FIELDS: Fields<ScenarioMoment> = {
@@ -276,6 +296,17 @@ describe('common/sandbox/round-trip-fixtures', () => {
     expect(missing(PLAYER_FIELDS, players)).toEqual([])
     expect(missing(RUN_FIELDS, runs)).toEqual([])
     expect(missing(MOMENT_FIELDS, moments)).toEqual([])
+  })
+
+  test('every field of a recording, and every kind of its end, is held by some file', () => {
+    const recordings = allScenarios().flatMap(s =>
+      s.players.flatMap(p => (p.recording ? [p.recording] : [])),
+    )
+    expect(Object.keys(RECORDING_FIELDS).filter(f => !recordings.some(r => f in r))).toEqual([])
+    const kinds = new Set(recordings.map(r => r.then.kind))
+    expect(Object.keys(RECORDING_END_KINDS).filter(k => !kinds.has(k as never))).toEqual([])
+    const commands = recordings.flatMap(r => r.commands)
+    expect(commands.some(c => c.units?.length)).toBe(true)
   })
 
   test('every kind of goal and mark is held by some file, with each of its fields', () => {

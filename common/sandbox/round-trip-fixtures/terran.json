@@ -32,7 +32,28 @@
       "gas": 0,
       "upgrades": [],
       "tech": [],
-      "controlledBy": "holdStill"
+      "controlledBy": "recorded",
+      "recording": {
+        "frames": 96,
+        "unitTags": [
+          0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7001, 0, 0, 0,
+          0, 0, 0, 0, 0, 0
+        ],
+        "commands": [
+          {
+            "frame": 0,
+            "bytes": "YwFZGwAA",
+            "units": [[7001, 1, 41, 760, 560]]
+          },
+          {
+            "frame": 1,
+            "bytes": "YIQDbAIAAAAA5AAA"
+          }
+        ],
+        "then": {
+          "kind": "stay"
+        }
+      }
     }
   ],
   "units": [

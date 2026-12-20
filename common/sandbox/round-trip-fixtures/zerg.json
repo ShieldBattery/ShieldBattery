@@ -37,7 +37,33 @@
       "gas": 0,
       "upgrades": [],
       "tech": [],
-      "controlledBy": "holdStill"
+      "controlledBy": "recorded",
+      "recording": {
+        "frames": 240,
+        "unitTags": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 801, 0, 0, 0, 0],
+        "selection": [801],
+        "groups": [[1, [801]]],
+        "commands": [
+          {
+            "frame": 0,
+            "bytes": "YwEhAwAA",
+            "units": [[801, 1, 0, 1000, 700]]
+          },
+          {
+            "frame": 12,
+            "bytes": "YUwE+AIAAAAA5AAOAA=="
+          },
+          {
+            "frame": 30,
+            "bytes": "YCADCAIpIwAA5AAA",
+            "units": [[9001, 0, 37, 800, 520]]
+          }
+        ],
+        "then": {
+          "kind": "attackMoveTo",
+          "area": 0
+        }
+      }
     }
   ],
   "units": [
@@ -838,5 +864,14 @@
   ],
   "seed": 828401123,
   "varyLuck": false,
-  "vision": "fog"
+  "vision": "fog",
+  "areas": [
+    {
+      "name": "Marine post",
+      "left": 1056,
+      "top": 640,
+      "right": 1312,
+      "bottom": 896
+    }
+  ]
 }
