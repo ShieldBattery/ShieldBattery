@@ -182,7 +182,7 @@ impl Preset {
 /// translated strings, picked as the busiest state each one has, since that is where long text runs
 /// out of room first. The kitchen sink is left out — it is a specimen sheet of the kit, not a screen
 /// whose copy is translated.
-pub const PSEUDOLOCALE_PRESETS: [Preset; 15] = [
+pub const PSEUDOLOCALE_PRESETS: [Preset; 16] = [
     Preset::Disconnect(disconnect::Preset::Droppable),
     Preset::NetStat(netstat::Preset::Degraded),
     Preset::ChatHistory(chat_history::Preset::Busy),
@@ -190,6 +190,9 @@ pub const PSEUDOLOCALE_PRESETS: [Preset; 15] = [
     Preset::Alliances(alliances::Preset::Staged),
     Preset::PlaybackControls(playback_controls::Preset::SpoilerFree),
     Preset::Observer(observer::Preset::hover_showcase(observer::Hover::JumpChip)),
+    Preset::Observer(observer::Preset::hover_showcase(
+        observer::Hover::TimelineFilter,
+    )),
     Preset::Observer(observer::Preset::game(6, 3, observer::Screen::Analyst)),
     Preset::Observer(observer::Preset::game(4, 2, observer::Screen::Resources)),
     Preset::Observer(observer::Preset::vision_picker()),

@@ -8,13 +8,13 @@ use crate::kit::text;
 use crate::kit::theme;
 use crate::kit::widgets::{kbd_button, state_overlay};
 
-/// Height of a panel's title row.
-const HEADER_HEIGHT: f32 = 20.0;
+/// Height of a panel's title row, for a panel that lays something of its own over it.
+pub const PANEL_TITLE_HEIGHT: f32 = 20.0;
 
 /// How much of a panel [`panel_header`] takes from top to bottom: the title row, the space around
 /// the rule under it, and the rule itself. What a panel that must fit a given height measures its
 /// rows against.
-pub const PANEL_HEADER_HEIGHT: f32 = HEADER_HEIGHT + theme::SPACE_XS + 1.0 + theme::SPACE_SM;
+pub const PANEL_HEADER_HEIGHT: f32 = PANEL_TITLE_HEIGHT + theme::SPACE_XS + 1.0 + theme::SPACE_SM;
 
 /// Height of one label-and-value row.
 const STAT_ROW_HEIGHT: f32 = 22.0;
@@ -47,7 +47,7 @@ pub fn panel_header_with_close(ui: &mut Ui, title: &str, hotkey: Option<&str>) -
 /// Draws a title row, returning whether its keycap and its close affordance were clicked.
 fn header(ui: &mut Ui, title: &str, hotkey: Option<&str>, closable: bool) -> (bool, bool) {
     let row = ui.horizontal(|ui| {
-        ui.set_min_height(HEADER_HEIGHT);
+        ui.set_min_height(PANEL_TITLE_HEIGHT);
         ui.label(text::panel_title().job(title));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let closed = closable && close_button(ui).clicked();

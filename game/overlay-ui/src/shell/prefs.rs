@@ -5,7 +5,7 @@ use egui::Modifiers;
 use serde::{Deserialize, Serialize};
 
 use super::hotkeys::{Action, Hotkeys};
-use crate::observer::GraphSeries;
+use crate::observer::{GraphSeries, TimelineFilter};
 
 /// One ambient panel, as a hotkey names it.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -153,6 +153,10 @@ pub struct PanelPrefs {
     /// Sides by default: in a team game the question is which side is ahead, and four lines answer
     /// that only once the watcher has added them up themselves.
     pub graph_per_player: bool,
+    /// Which sorts of event the timeline lists. Flattened, as everything here is saved as a switch
+    /// or a name: the app that keeps these for the game takes nothing nested.
+    #[serde(flatten)]
+    pub timeline_filter: TimelineFilter,
     /// The panels other than the dock that the all-panels control last hid and brings back next.
     /// Kept for the game rather than saved: a watcher who leaves with panels hidden keeps them
     /// hidden on return, and the key then brings back the default panels without changing the dock.
@@ -229,6 +233,7 @@ impl Default for PanelPrefs {
             spoiler_free: false,
             graph_series: GraphSeries::ArmyValue,
             graph_per_player: false,
+            timeline_filter: TimelineFilter::default(),
             hidden_by_all: None,
         }
     }
@@ -509,6 +514,33 @@ mod tests {
         assert!(prefs.playback_controls);
         assert!(!prefs.matchup);
         assert!(prefs.dock);
+    }
+
+    /// The app that saves these takes switches and names alone, and turns down the whole set for
+    /// one value that is neither.
+    #[test]
+    fn what_is_saved_is_flat() {
+        let saved = serde_json::to_value(PanelPrefs::default()).unwrap();
+        for (key, value) in saved.as_object().unwrap() {
+            assert!(value.is_boolean() || value.is_string(), "{key} is {value}");
+        }
+    }
+
+    #[test]
+    fn the_timelines_filter_is_saved_and_starts_out_listing_everything() {
+        let prefs = PanelPrefs {
+            timeline_filter: TimelineFilter {
+                upgrades: false,
+                ..TimelineFilter::default()
+            },
+            ..PanelPrefs::default()
+        };
+        let saved = serde_json::to_value(prefs).unwrap();
+        assert_eq!(serde_json::from_value::<PanelPrefs>(saved).unwrap(), prefs);
+
+        let without = serde_json::json!({ "timeline": true, "graph_series": "Supply" });
+        let read = serde_json::from_value::<PanelPrefs>(without);
+        assert_eq!(read.unwrap().timeline_filter, TimelineFilter::default());
     }
 
     #[test]

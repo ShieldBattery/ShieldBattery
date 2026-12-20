@@ -196,6 +196,9 @@ theirs that was destroyed had cost, each in minerals and in gas. **Timeline** (l
 a fixed six rows of `m:ss` plus
 what happened, newest at the top, naming the thing it is about with the game's own icon rather than
 with a word — the game hands out no readable names for two hundred units, upgrades and technologies.
+Three icon buttons on its title row, left of the keycap, take battles, upgrades and buildings out of
+the feed and put them back; the rows are dealt from what is left, the choice is saved with the
+panels, and the marks on the playback controls' track are not affected by it.
 The wings on the right keep the screen's edge and stop short of the dock under them, so a
 control never covers a number; the table the dock expands into is allowed to sit over them, because
 that is a surface the watcher has just opened. The **map-control bar** is the strip under the matchup bar, and is the one surface drawn
