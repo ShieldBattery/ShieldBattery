@@ -30,6 +30,8 @@ pub enum Action {
     ToggleAllPanels,
     /// The economy panel.
     ToggleEconomy,
+    /// The resources panel.
+    ToggleResources,
     /// The production panel.
     ToggleProduction,
     /// The matchup, as the bar (or the team cards in a larger game) or as the compact scoreboard:
@@ -65,7 +67,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, for a caller walking the table.
-    pub const ALL: [Action; 21] = [
+    pub const ALL: [Action; 22] = [
         Action::PauseResume,
         Action::SpeedUp,
         Action::SpeedDown,
@@ -73,6 +75,7 @@ impl Action {
         Action::SeekForward,
         Action::ToggleAllPanels,
         Action::ToggleEconomy,
+        Action::ToggleResources,
         Action::ToggleProduction,
         Action::ToggleMatchup,
         Action::ToggleMinimap,
@@ -99,6 +102,7 @@ impl Action {
             Action::SeekForward => "seek forward",
             Action::ToggleAllPanels => "all panels",
             Action::ToggleEconomy => "economy",
+            Action::ToggleResources => "resources",
             Action::ToggleProduction => "production",
             Action::ToggleMatchup => "matchup",
             Action::ToggleMinimap => "minimap",
@@ -269,6 +273,7 @@ impl Hotkeys {
             (Action::ToggleMatchup, Chord::ctrl(E)),
             (Action::ToggleMatchup, Chord::alt(E)),
             (Action::ToggleEconomy, Chord::new(I)),
+            (Action::ToggleResources, Chord::new(S)),
             (Action::ToggleProduction, Chord::new(F)),
             (Action::ToggleProduction, Chord::ctrl(F)),
             (Action::ToggleProduction, Chord::alt(F)),

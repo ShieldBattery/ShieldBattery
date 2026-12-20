@@ -23,10 +23,11 @@ use overlay_ui::observer::{
     GraphsView, MapControlSideView, MapControlView, MatchupForm, MatchupPlayerView, MatchupView,
     MilitaryPlayerView, MilitaryView, ObserverView, OnScreenPlayerView, OnScreenUnitView,
     OnScreenView, ProductionIcon, ProductionItemView, ProductionPlayerView, ProductionProgressView,
-    ProductionView, RaceView, ResourcesLeftView, SelectedUnitView, SelectionView, Significance,
-    StatusColor, SubjectProgress, TeamCardPlayerView, TeamCardTotalsView, TeamCardView,
-    TeamCardsView, TimelineEventKind, TimelineEventView, TimelineView, UnitResearchView,
-    UnitStatusView, UnitUpgradeView, UpgradeEffect, WeaponDamageView, team_name,
+    ProductionView, RaceView, ResourcesLeftView, ResourcesPlayerView, ResourcesView,
+    SelectedUnitView, SelectionView, Significance, StatusColor, SubjectProgress,
+    TeamCardPlayerView, TeamCardTotalsView, TeamCardView, TeamCardsView, TimelineEventKind,
+    TimelineEventView, TimelineView, UnitResearchView, UnitStatusView, UnitUpgradeView,
+    UpgradeEffect, WeaponDamageView, team_name,
 };
 use overlay_ui::shell::PanelPrefs;
 use serde::{Deserialize, Serialize};
@@ -480,6 +481,11 @@ pub fn build_view(
                 .map(|index| economy_player(knobs, state, index, t))
                 .collect(),
         },
+        resources: ResourcesView {
+            players: (0..players)
+                .map(|index| resources_player(knobs, state, index, t))
+                .collect(),
+        },
         military: MilitaryView {
             players: (0..players)
                 .map(|index| military_player(knobs, state, index, t))
@@ -610,6 +616,22 @@ fn income_trend(index: usize, t: f64) -> Option<i32> {
         let then = income(index, t - 60.0);
         (now.0 + now.1) as i32 - (then.0 + then.1) as i32
     })
+}
+
+/// What a player has gathered all game and lost of it, in each resource, which only ever climbs.
+fn resources_player(knobs: &Knobs, state: &State, index: usize, t: f64) -> ResourcesPlayerView {
+    let pace = 1.0 + index as f64 * 0.07;
+    ResourcesPlayerView {
+        name: player_name(knobs, index),
+        team: knobs.team_of(index),
+        color: overlay_ui::kit::theme::player_color(index),
+        vision: state.vision[index],
+        race: knobs.race(index),
+        minerals_mined: (t * 14.5 * pace) as u32,
+        gas_mined: (t * 4.9 * pace) as u32,
+        minerals_lost: (t * 6.3 / pace) as u32,
+        gas_lost: (t * 2.1 / pace) as u32,
+    }
 }
 
 fn military_player(knobs: &Knobs, state: &State, index: usize, t: f64) -> MilitaryPlayerView {
@@ -1779,6 +1801,9 @@ pub enum Screen {
     /// The analyst's screen with the production panel hidden and nothing selected, so control groups
     /// stand alone in the column and the selection panel's end of the bottom edge is empty.
     ReflowStack,
+    /// The analyst's screen with the resources panel up as well, which leaves the left edge the
+    /// fullest it gets.
+    Resources,
     /// The analyst's screen watched from an observer slot in a live game, which has no playback
     /// controls, so the dock stands against the selection panel.
     Live,
@@ -1802,6 +1827,7 @@ impl Screen {
         prefs.playback_controls = true;
         prefs.map_control = deep;
         prefs.economy = analysis;
+        prefs.resources = self == Screen::Resources;
         prefs.military = deep;
         prefs.graphs = deep;
         prefs.timeline = deep;
@@ -1831,6 +1857,7 @@ impl Screen {
             // than each named after the panels it happens to hide.
             Screen::ReflowWings => "reflow-a",
             Screen::ReflowStack => "reflow-b",
+            Screen::Resources => "resources",
             Screen::Live => "live",
             Screen::NoPlate => "no-plate",
             Screen::Floating => "floating",
@@ -2026,10 +2053,11 @@ impl Preset {
         }
     }
 
-    pub const ALL: [Preset; 40] = [
+    pub const ALL: [Preset; 44] = [
         Preset::game(2, 1, Screen::Minimal),
         Preset::game(2, 1, Screen::Standard),
         Preset::game(2, 1, Screen::Analyst),
+        Preset::game(2, 1, Screen::Resources),
         // The reflow screens are dealt to the duel alone, which is the shape with the room to read
         // the move each of them is about off.
         Preset::game(2, 1, Screen::ReflowWings),
@@ -2046,9 +2074,11 @@ impl Preset {
         Preset::game(4, 2, Screen::Minimal),
         Preset::game(4, 2, Screen::Standard),
         Preset::game(4, 2, Screen::Analyst),
+        Preset::game(4, 2, Screen::Resources),
         Preset::game(6, 3, Screen::Minimal),
         Preset::game(6, 3, Screen::Standard),
         Preset::game(6, 3, Screen::Analyst),
+        Preset::game(6, 3, Screen::Resources),
         // Two sides a player apart, which the production panel splits into a column for each side
         // rather than into two even ones.
         Preset::game(7, 4, Screen::Analyst),
@@ -2059,6 +2089,7 @@ impl Preset {
         Preset::game(8, 4, Screen::Minimal),
         Preset::game(8, 4, Screen::Standard),
         Preset::game(8, 4, Screen::Analyst),
+        Preset::game(8, 4, Screen::Resources),
         Preset::selection_showcase(Showcase::Producing),
         Preset::selection_showcase(Showcase::Loaded),
         Preset::selection_showcase(Showcase::Constructing),

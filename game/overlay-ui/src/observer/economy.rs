@@ -14,14 +14,14 @@
 //! Every column is a fixed width. These numbers move every second, and a table that resized itself
 //! around them would be unreadable over a game.
 
-use egui::{Align, Color32, Context, Id, Rect, Sense, Ui, pos2, vec2};
+use egui::{Align, Color32, Context, Id, Rect, Sense, Ui, vec2};
 
 use crate::kit::text;
 use crate::kit::theme;
-use crate::kit::widgets::{self, ResourceGlyph};
+use crate::kit::widgets::ResourceGlyph;
 use crate::observer::{
     EdgeCursor, RaceView, STAT_BAR_GAP, STAT_COLOR_BAR, STAT_HEADING_HEIGHT, STAT_ROW_GAP,
-    STAT_ROW_HEIGHT, STAT_VALUE_SIZE, Wing, WingOutcome, paint_column_heading,
+    STAT_ROW_HEIGHT, STAT_VALUE_SIZE, Wing, WingOutcome, paint_explained_heading,
     paint_first_team_name, paint_resource_value, paint_stat_identity, paint_team_divider,
     paint_text, stat_table_height, teams_worth_dividing, vision_alpha, wing_panel,
 };
@@ -213,10 +213,10 @@ fn draw_headings(ui: &mut Ui, first_team: Option<u8>) {
         paint_first_team_name(ui, names, team);
     }
     cursor.skip(COLUMN_GAP);
-    draw_heading(
+    paint_explained_heading(
         ui,
         cursor.take(WORKERS_WIDTH),
-        "workers",
+        Id::new("sb_economy_heading_workers"),
         &tr!("observer.columnWorkers", "Workers"),
         &tr!(
             "observer.columnWorkersHint",
@@ -224,10 +224,10 @@ fn draw_headings(ui: &mut Ui, first_team: Option<u8>) {
         ),
     );
     cursor.skip(COLUMN_GAP);
-    draw_heading(
+    paint_explained_heading(
         ui,
         cursor.take(INCOME_WIDTH),
-        "income",
+        Id::new("sb_economy_heading_income"),
         &tr!("observer.columnIncomePerMinute", "Income / min"),
         &tr!(
             "observer.columnIncomeHint",
@@ -235,39 +235,16 @@ fn draw_headings(ui: &mut Ui, first_team: Option<u8>) {
         ),
     );
     cursor.skip(COLUMN_GAP);
-    draw_heading(
+    paint_explained_heading(
         ui,
         cursor.take(TREND_WIDTH),
-        "trend",
+        Id::new("sb_economy_heading_trend"),
         &tr!("observer.columnTrend", "Trend"),
         &tr!(
             "observer.columnTrendHint",
             "How income per minute has changed since a minute ago"
         ),
     );
-}
-
-/// Draws one column heading, with `hint` under the pointer while it rests on the heading's words.
-fn draw_heading(ui: &Ui, rect: Rect, key: &str, label: &str, hint: &str) {
-    paint_column_heading(ui, rect, label, Align::LEFT);
-    // The words rather than the column: the column's empty width is where the pointer passes on
-    // its way to something else, and a card that sprang up there would be in the way.
-    let words = text::column_label().galley(ui, label).size();
-    let target = Rect::from_min_size(
-        pos2(rect.left(), rect.center().y - words.y * 0.5),
-        vec2(words.x.min(rect.width()), words.y),
-    );
-    let id = Id::new(("sb_economy_heading", key));
-    let response = ui.interact(target, id, Sense::hover());
-    if let Some(pointer) = response.hover_pos() {
-        widgets::tooltip(ui.ctx(), id.with("hint"), pointer, |ui| {
-            ui.label(
-                text::body(12.0, text::BodyWeight::Regular)
-                    .with_color(theme::TEXT_SECONDARY)
-                    .job(hint),
-            );
-        });
-    }
 }
 
 /// Draws one player's row.

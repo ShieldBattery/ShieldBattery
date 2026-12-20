@@ -75,8 +75,10 @@ pub(crate) const FLOATING_STRIP_HEIGHT: f32 = KEY_HEIGHT + tiers::PANEL_MARGIN_H
 pub(crate) const TABLE_WIDTH: f32 = crate::playback_controls::PANEL_WIDTH;
 
 /// Height of the column's keycaps, shorter than the strip's so its rows fit the height of the
-/// selection panel it stands beside: one for the all-panels key and the chevron, then one a pair.
+/// selection panel it stands beside.
 const COLUMN_KEY_HEIGHT: f32 = 20.0;
+
+/// How many rows the column has: one for the all-panels key and the chevron, then one a pair.
 const COLUMN_ROWS: usize = PAIRS.len() + 1;
 
 /// How wide the column is, chrome included: two keycaps side by side.
@@ -103,10 +105,11 @@ const ROW_PAD: f32 = 6.0;
 /// The panels in the order the table lists them, which is the order the keycaps come in: the bars
 /// along the top edge, the left wing, the right wing, the bottom row, and the game's own minimap with
 /// the replay's playback controls.
-const ROWS: [Panel; 11] = [
+const ROWS: [Panel; 12] = [
     Panel::Matchup,
     Panel::MapControl,
     Panel::Economy,
+    Panel::Resources,
     Panel::Timeline,
     Panel::Military,
     Panel::Graphs,
@@ -117,27 +120,33 @@ const ROWS: [Panel; 11] = [
     Panel::PlaybackControls,
 ];
 
-/// The table's rows in the pairs the column lays them out in, a row of keycaps to each. The
-/// selection panel is the table's alone here, for want of room for another row: it is the panel the
-/// column stands against.
-const PAIRS: [[Panel; 2]; 5] = [
-    [Panel::Matchup, Panel::MapControl],
-    [Panel::Economy, Panel::Timeline],
-    [Panel::Military, Panel::Graphs],
-    [Panel::Production, Panel::ControlGroups],
-    [Panel::Minimap, Panel::PlaybackControls],
+/// The table's rows in the pairs the column lays them out in, a row of keycaps to each. Every key
+/// keeps its place in every game, so one this game does not offer leaves a gap rather than moving
+/// the keys after it.
+///
+/// The selection panel is the table's alone, as on the strip (see [`STRIP_GROUPS`]): putting it away
+/// would take the column with it, and the strip that takes the column's place has no key to bring it
+/// back.
+const PAIRS: [[Option<Panel>; 2]; 6] = [
+    [Some(Panel::Matchup), Some(Panel::MapControl)],
+    [Some(Panel::Economy), Some(Panel::Resources)],
+    [Some(Panel::Timeline), None],
+    [Some(Panel::Military), Some(Panel::Graphs)],
+    [Some(Panel::Production), Some(Panel::ControlGroups)],
+    [Some(Panel::Minimap), Some(Panel::PlaybackControls)],
 ];
 
-/// The keys the strip carries after the all-panels key, grouped as the table pairs them: the panels
+/// The keys the strip carries after the all-panels key, grouped by where their panels stand: the ones
 /// a watcher turns on and off as the game goes. The rest are the table's alone, for want of room on
-/// the strip: map control is a sliver of a bar, the minimap is all but never put away, and the
-/// playback controls are the panel the strip is the top of. Floating in a replay, with the playback
-/// controls put away, the strip carries [`PLATE_GROUP`] after these as the way to bring them back.
+/// the strip: map control is a sliver of a bar, the selection panel comes and goes with the
+/// selection itself, the minimap is all but never put away, and the playback controls are the panel
+/// the strip is the top of. Floating in a replay, with the playback controls put away, the strip
+/// carries [`PLATE_GROUP`] after these as the way to bring them back.
 const STRIP_GROUPS: [&[Panel]; 4] = [
     &[Panel::Matchup],
-    &[Panel::Economy, Panel::Timeline],
+    &[Panel::Economy, Panel::Resources, Panel::Timeline],
     &[Panel::Military, Panel::Graphs],
-    &[Panel::Production, Panel::ControlGroups, Panel::Selection],
+    &[Panel::Production, Panel::ControlGroups],
 ];
 
 /// How wide the strip's keys, the rules between their groups and the chevron are laid end to end,
@@ -669,10 +678,12 @@ fn draw_column(ui: &mut Ui, rect: Rect, prefs: &PanelPrefs, dock: &DockContext<'
         outcome.expanded = Some(!prefs.dock_expanded);
     }
     for (row, pair) in PAIRS.iter().enumerate() {
-        for (column, &panel) in pair.iter().enumerate() {
-            if !offered(panel, dock.mode, dock.map_control_available) {
+        for (column, panel) in pair.iter().enumerate() {
+            let Some(panel) =
+                panel.filter(|&it| offered(it, dock.mode, dock.map_control_available))
+            else {
                 continue;
-            }
+            };
             let (clicked, key_hint) = draw_panel_key(ui, cell(row + 1, column), panel, prefs, dock);
             hint = hint.or(key_hint);
             if clicked {
@@ -1133,6 +1144,7 @@ mod tests {
         assert!(
             PAIRS
                 .into_iter()
+                .flatten()
                 .flatten()
                 .eq(ROWS.into_iter().filter(|&panel| panel != Panel::Selection))
         );

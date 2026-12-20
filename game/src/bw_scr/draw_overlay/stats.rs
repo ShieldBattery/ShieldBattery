@@ -15,9 +15,10 @@ use overlay_ui::observer::{
     EconomyPlayerView, EconomyView, GraphGrouping, GraphLineView, GraphSeries, GraphsView,
     MapControlSideView, MapControlView, MatchupPlayerView, MatchupView, MilitaryPlayerView,
     MilitaryView, ObserverView, OnScreenBaseView, OnScreenPlayerView, OnScreenUnitView,
-    OnScreenView, ProductionIcon, ProductionView, RaceView, ResourcesLeftView, SelectedUnitView,
-    SelectionView, StatusColor, TeamCardPlayerView, TeamCardTotalsView, TeamCardView,
-    TeamCardsView, TimelineEventView, TimelineView, UnitStatusView, WorkerJob,
+    OnScreenView, ProductionIcon, ProductionView, RaceView, ResourcesLeftView, ResourcesPlayerView,
+    ResourcesView, SelectedUnitView, SelectionView, StatusColor, TeamCardPlayerView,
+    TeamCardTotalsView, TeamCardView, TeamCardsView, TimelineEventView, TimelineView,
+    UnitStatusView, WorkerJob,
 };
 use overlay_ui::playback_controls;
 use overlay_ui::shell::PanelPrefs;
@@ -591,6 +592,7 @@ pub(super) struct ObserverViewCache {
     /// What each sampled view was built from, or `None` for one that has to be built before it is
     /// shown.
     economy: Option<Option<HistoryStamp>>,
+    resources: Option<Option<HistoryStamp>>,
     military: Option<Option<HistoryStamp>>,
     graphs: Option<GraphsKey>,
     timeline: Option<TimelineKey>,
@@ -658,6 +660,7 @@ impl ObserverViewCache {
                 if cache.players != players {
                     cache.players = players;
                     cache.economy = None;
+                    cache.resources = None;
                     cache.military = None;
                     cache.graphs = None;
                     cache.timeline = None;
@@ -670,6 +673,9 @@ impl ObserverViewCache {
                     matchup,
                     team_cards,
                     economy: EconomyView {
+                        players: Vec::new(),
+                    },
+                    resources: ResourcesView {
                         players: Vec::new(),
                     },
                     military: MilitaryView {
@@ -690,6 +696,7 @@ impl ObserverViewCache {
                 },
                 players,
                 economy: None,
+                resources: None,
                 military: None,
                 graphs: None,
                 timeline: None,
@@ -702,6 +709,10 @@ impl ObserverViewCache {
         if stale(&cache.economy, &samples, prefs.economy) {
             cache.view.economy = build_economy_view(&cache.players, stats);
             cache.economy = Some(samples);
+        }
+        if stale(&cache.resources, &samples, prefs.resources) {
+            cache.view.resources = build_resources_view(&cache.players, stats);
+            cache.resources = Some(samples);
         }
         if stale(&cache.military, &samples, prefs.military) {
             cache.view.military = build_military_view(&cache.players, stats);
@@ -853,6 +864,32 @@ fn build_economy_view(players: &[StatsPlayer], stats: Option<&StatsAsOf<'_>>) ->
                     workers: sample.workers,
                     idle_workers: sample.idle_workers,
                     income_trend: stats.and_then(|stats| stats.income_trend(player.player_id)),
+                }
+            })
+            .collect(),
+    }
+}
+
+/// Builds the resources panel's view.
+fn build_resources_view(players: &[StatsPlayer], stats: Option<&StatsAsOf<'_>>) -> ResourcesView {
+    ResourcesView {
+        players: players
+            .iter()
+            .map(|player| {
+                let (minerals_mined, gas_mined) = stats
+                    .map(|stats| stats.mined(player.player_id))
+                    .unwrap_or((0, 0));
+                let (minerals_lost, gas_lost) = latest(stats, player.player_id).lost();
+                ResourcesPlayerView {
+                    name: player.name.clone(),
+                    team: player.team,
+                    color: player.color,
+                    vision: player.vision,
+                    race: player.race,
+                    minerals_mined,
+                    gas_mined,
+                    minerals_lost,
+                    gas_lost,
                 }
             })
             .collect(),

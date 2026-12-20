@@ -43,11 +43,12 @@ pub(super) struct ObserverPanels {
 /// but the matchup, the minimap, the selection panel and the playback controls, which are placed
 /// before them and never give way to them. Listed in the order they claim room in until the watcher
 /// has turned any of them on: the bottom panels' column first, then the wings.
-const YIELDING: [Panel; 6] = [
+const YIELDING: [Panel; 7] = [
     Panel::ControlGroups,
     Panel::Production,
     Panel::Economy,
     Panel::Military,
+    Panel::Resources,
     Panel::Timeline,
     Panel::Graphs,
 ];
@@ -137,7 +138,7 @@ impl YieldingRoom<'_> {
     /// above whatever stands in its own column, the column included.
     fn all_fit(&self, panels: PanelSet) -> bool {
         use crate::observer::layout::{self, Span};
-        use crate::observer::{control_groups, economy, graphs, military, timeline};
+        use crate::observer::{control_groups, economy, graphs, military, resources, timeline};
 
         let gap = observer::WING_GAP;
         let standing = |slot: observer::StackSlot, size: egui::Vec2| {
@@ -172,6 +173,13 @@ impl YieldingRoom<'_> {
         let mut left_top = self.tops.left;
         if panels.contains(Panel::Economy) {
             let height = economy::panel_height(&self.view.economy);
+            if left_top + height > left_floor {
+                return false;
+            }
+            left_top += height + gap;
+        }
+        if panels.contains(Panel::Resources) {
+            let height = resources::panel_height(&self.view.resources);
             if left_top + height > left_floor {
                 return false;
             }
@@ -572,6 +580,7 @@ impl ObserverPanels {
                         Panel::ControlGroups => !view.control_groups.is_empty(),
                         Panel::Production => !view.production.is_empty(),
                         Panel::Economy => !view.economy.is_empty(),
+                        Panel::Resources => !view.resources.is_empty(),
                         Panel::Military => !view.military.is_empty(),
                         Panel::Graphs => !view.graphs.is_empty(),
                         _ => true,
@@ -596,6 +605,7 @@ impl ObserverPanels {
         let (control_groups_shown, production_shown) =
             (shown(Panel::ControlGroups), shown(Panel::Production));
         let (economy_shown, military_shown) = (shown(Panel::Economy), shown(Panel::Military));
+        let resources_shown = shown(Panel::Resources);
         let (timeline_shown, graphs_shown) = (shown(Panel::Timeline), shown(Panel::Graphs));
 
         let spot = Spot::new(
@@ -662,6 +672,23 @@ impl ObserverPanels {
             }
         }
         let economy = economy.map(|outcome| outcome.rect);
+        let resources_top = tops.left + observer::stack_share(economy);
+        let spot = Spot::new(ctx, spot_id("resources"), resources_shown, [resources_top]);
+        let [eased_resources_top] = spot.at();
+        let resources = observer::render_resources_view(
+            &view.resources,
+            ctx,
+            resources_shown,
+            eased_resources_top,
+        );
+        spot.drawn(resources.is_some());
+        if let Some(outcome) = &resources {
+            hit_rects.push(HitRect::new(outcome.rect));
+            if outcome.closed {
+                prefs.toggle(Panel::Resources);
+            }
+        }
+        let resources = resources.map(|outcome| outcome.rect);
         let spot = Spot::new(ctx, spot_id("military"), military_shown, [tops.right]);
         let [military_top] = spot.at();
         let military =
@@ -704,7 +731,7 @@ impl ObserverPanels {
                 replay.queue_seek(playback.frame_at_secs(u64::from(secs)), None);
             }
         }
-        let timeline_top = tops.left + observer::stack_share(economy);
+        let timeline_top = resources_top + observer::stack_share(resources);
         let spot = Spot::new(ctx, spot_id("timeline"), timeline_shown, [timeline_top]);
         let [eased_timeline_top] = spot.at();
         let timeline = observer::render_timeline_view(
@@ -1418,6 +1445,69 @@ mod tests {
         settle(&mut shell, &ctx, screen, &mut time);
         assert_eq!(wings(&ctx), (true, false));
         assert!(shell.panel_prefs().graphs);
+    }
+
+    #[test]
+    fn resources_hang_between_the_economy_and_the_timeline_and_give_their_place_back() {
+        use crate::observer::{EconomyPlayerView, RaceView, ResourcesPlayerView, WING_GAP};
+        use crate::shell::Panel;
+
+        let ctx = fresh_ctx();
+        let mut shell = spectating_shell();
+        shell.set_panel_prefs(PanelPrefs {
+            economy: true,
+            timeline: true,
+            ..PanelPrefs::default()
+        });
+        let playback = replay();
+        let mut game = empty_game();
+        for team in 1..=2 {
+            let (name, color) = ("Rhynso".to_string(), egui::Color32::WHITE);
+            game.economy.players.push(EconomyPlayerView {
+                name: name.clone(),
+                team,
+                color,
+                vision: true,
+                race: RaceView::Zerg,
+                minerals_per_minute: 0,
+                gas_per_minute: 0,
+                workers: 0,
+                idle_workers: 0,
+                income_trend: None,
+            });
+            game.resources.players.push(ResourcesPlayerView {
+                name,
+                team,
+                color,
+                vision: true,
+                race: RaceView::Zerg,
+                minerals_mined: 0,
+                gas_mined: 0,
+                minerals_lost: 0,
+                gas_lost: 0,
+            });
+        }
+        let screen = egui::vec2(1920.0, 1080.0);
+        let mut time = 0.0;
+        let mut settled = |shell: &mut crate::shell::Shell| {
+            for _ in 0..8 {
+                time += 0.5;
+                run_watched_frame_at(shell, &ctx, &playback, &game, screen, time);
+            }
+            [Panel::Economy, Panel::Resources, Panel::Timeline].map(|panel| {
+                ctx.memory(|memory| memory.area_rect(crate::observer::wing_id(panel)))
+                    .expect("the wing has been drawn")
+            })
+        };
+        assert!(shell.key_pressed(Key::S, Modifiers::NONE));
+        let [economy, resources, timeline] = settled(&mut shell);
+        assert_eq!(resources.top(), economy.bottom() + WING_GAP);
+        assert_eq!(timeline.top(), resources.bottom() + WING_GAP);
+        assert_eq!(resources.x_range(), economy.x_range());
+
+        assert!(shell.key_pressed(Key::S, Modifiers::NONE));
+        let [economy, _, timeline] = settled(&mut shell);
+        assert_eq!(timeline.top(), economy.bottom() + WING_GAP);
     }
 
     #[test]
