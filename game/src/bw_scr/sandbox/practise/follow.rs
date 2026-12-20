@@ -8,19 +8,16 @@ use base64::prelude::{BASE64_STANDARD, Engine as _};
 use parking_lot::Mutex;
 use serde::Serialize;
 
+use super::super::playback::{player_state, units_named};
 use super::super::scenario;
-use super::{NO_OWNER, command_tags, source};
+use super::source;
 use crate::bw::players::StormPlayerId;
 use crate::bw::unit::Unit;
 use crate::bw::{self, Bw};
 use crate::bw_scr::BwScr;
 use crate::bw_scr::replay_playback::ReplayCommand as PlaybackCommand;
-use crate::sandbox_scenario::{
-    ReplayCommand, ReplayPlayerState, ReplaySource, ReplayUnit, Scenario,
-};
+use crate::sandbox_scenario::{ReplayCommand, ReplaySource, Scenario};
 
-/// The control groups a command can assign.
-const GROUPS: usize = 10;
 /// How many frames apart the units of a followed replay, or of a run played from it, are noted.
 const NOTE_INTERVAL: u32 = 24;
 
@@ -214,27 +211,9 @@ pub unsafe fn replay_command(bw: &BwScr, storm: u8, command_frame: u32, command:
             return true;
         }
         let index_of = taken.index_of;
-        let units = match bw.unit_array() {
-            Some(array) => command_tags(command)
-                .into_iter()
-                .filter_map(|tag| {
-                    let unit = array.get_by_unique_id(tag)?;
-                    let position = unit.position();
-                    Some(ReplayUnit(
-                        tag,
-                        index_of
-                            .get(usize::from(unit.player()))
-                            .copied()
-                            .flatten()
-                            .unwrap_or(NO_OWNER),
-                        unit.id().0,
-                        position.x,
-                        position.y,
-                    ))
-                })
-                .collect(),
-            None => Vec::new(),
-        };
+        let units = units_named(bw, command, |player| {
+            index_of.get(usize::from(player)).copied().flatten()
+        });
         taken.commands.push(ReplayCommand {
             frame: command_frame - follow.at,
             player: index,
@@ -269,31 +248,7 @@ unsafe fn take(bw: &BwScr, side: u8) -> Option<Taken> {
         let players = captured
             .player_ids
             .iter()
-            .map(|&id| {
-                let selection = bw
-                    .simulated_selection_of(usize::from(id))
-                    .into_iter()
-                    .filter_map(|x| Unit::from_ptr(x.unit()))
-                    .map(|x| array.to_unique_id(x))
-                    .collect();
-                let groups = (*game)
-                    .selection_hotkeys
-                    .get(usize::from(id))
-                    .map(|groups| {
-                        groups
-                            .iter()
-                            .take(GROUPS)
-                            .enumerate()
-                            .filter_map(|(group, tags)| {
-                                let tags: Vec<u32> =
-                                    tags.iter().copied().filter(|&x| x != 0).collect();
-                                (!tags.is_empty()).then_some((group as u8, tags))
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                ReplayPlayerState { selection, groups }
-            })
+            .map(|&id| player_state(bw, id))
             .collect();
         let simplified = captured
             .simplified

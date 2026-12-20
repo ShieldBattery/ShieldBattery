@@ -45,7 +45,7 @@ use crate::bw::Bw;
 use crate::bw::unit::Unit;
 use crate::bw_scr::BwScr;
 use crate::game_thread::{self, GameThreadMessage};
-use crate::sandbox_scenario::Scenario;
+use crate::sandbox_scenario::{ControlledBy, PlayerKind, Scenario};
 
 /// The game player id each of the setup's slots plays as, `None` for a slot that is no player.
 static SLOT_PLAYERS: Mutex<Vec<Option<u8>>> = Mutex::new(Vec::new());
@@ -222,7 +222,7 @@ pub(super) unsafe fn ask_rebuild(bw: &BwScr) -> bool {
     if !can_rebuild() {
         return false;
     }
-    let Some((mut scenario, _)) = (unsafe { capture_scenario(bw) }) else {
+    let Some((mut scenario, _)) = (unsafe { capture_scenario(bw, true) }) else {
         return false;
     };
     if let Some(identity) = current_identity() {
@@ -458,7 +458,7 @@ pub(super) unsafe fn save(bw: &BwScr, as_new: bool) {
     });
     let request_id = saves.next_request;
     saves.next_request += 1;
-    let Some((mut scenario, simplified)) = (unsafe { capture_scenario(bw) }) else {
+    let Some((mut scenario, simplified)) = (unsafe { capture_scenario(bw, false) }) else {
         warn!("Sandbox scenario: nothing could be captured");
         #[cfg(debug_assertions)]
         super::debug::note_saved(Err("nothing could be captured"));
@@ -511,8 +511,13 @@ pub(super) unsafe fn save(bw: &BwScr, as_new: bool) {
 }
 
 /// Captures the game as a scenario with what the builder made of it, and the states of units it
-/// saved simplified. Must run between logic steps.
-unsafe fn capture_scenario(bw: &BwScr) -> Option<(Scenario, Vec<(SimplifiedState, u32)>)> {
+/// saved simplified. `rebuilt` is whether it is for the position to be rebuilt in this game, which
+/// keeps the recordings of sides set to hold still for the builder (see
+/// [`super::authoring::sides_for_save`]). Must run between logic steps.
+unsafe fn capture_scenario(
+    bw: &BwScr,
+    rebuilt: bool,
+) -> Option<(Scenario, Vec<(SimplifiedState, u32)>)> {
     let capture::Captured {
         mut scenario,
         simplified,
@@ -533,19 +538,42 @@ unsafe fn capture_scenario(bw: &BwScr) -> Option<(Scenario, Vec<(SimplifiedState
         scenario.from_replay = read.from_replay.clone();
         indexes = as_opened;
     }
+    let player_index = |player: u8| {
+        player_ids
+            .iter()
+            .position(|&x| x == player)
+            .map(|x| x as u8)
+    };
+    let unit_index = |tag: u32| {
+        let unit = unsafe { UnitTag(tag).unit(bw)? };
+        indexes.get(&(*unit as usize)).copied()
+    };
     let authored = super::authoring::for_save(
         unsafe { super::authoring::map_pixels(bw) },
-        |player| {
-            player_ids
-                .iter()
-                .position(|&x| x == player)
-                .map(|x| x as u8)
-        },
-        |tag| {
-            let unit = unsafe { UnitTag(tag).unit(bw)? };
-            indexes.get(&(*unit as usize)).copied()
-        },
+        player_index,
+        unit_index,
     );
+    if let Some(authored) = &authored {
+        let counts = (scenario.units.len(), authored.areas.len());
+        for (index, controlled_by, recording) in
+            super::authoring::sides_for_save(player_index, unit_index, counts, rebuilt)
+        {
+            if let Some(player) = scenario
+                .players
+                .get_mut(usize::from(index))
+                .filter(|x| x.kind == PlayerKind::Computer)
+            {
+                // A position no longer the replay's has no replay to be played by.
+                player.controlled_by = Some(match controlled_by {
+                    ControlledBy::Replay if scenario.from_replay.is_none() => {
+                        ControlledBy::HoldStill
+                    }
+                    other => other,
+                });
+                player.recording = recording;
+            }
+        }
+    }
     if let Some(authored) = authored {
         scenario.seed = authored.seed;
         scenario.vary_luck = authored.vary_luck;

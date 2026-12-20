@@ -52,6 +52,7 @@ mod judge;
 mod mode;
 mod orders;
 mod pace;
+mod playback;
 pub(crate) mod practise;
 mod reveal;
 mod scenario;
@@ -64,6 +65,8 @@ pub(super) use control::intercept as intercept_command;
 pub(super) use control::{SelectGesture, note_gesture};
 pub use mode::Mode;
 pub(super) use orders::running_commands;
+#[cfg(debug_assertions)]
+use playback::Counts;
 pub(super) use start::create_starting_units;
 use start::log_starting_players;
 
@@ -136,7 +139,8 @@ pub enum SandboxAction {
     KeepPosition,
     /// Records the scenario's reference run from the edited position (see [`session`]).
     Record,
-    /// Acts as `player` while editing, or as the person themselves for `None` (see [`control`]).
+    /// Acts as `player` while editing or recording a take, or as the person themselves for `None`
+    /// (see [`control`]).
     ActAs(Option<u8>),
     /// Runs a command the local player's input sent as `player`'s (see [`control`]).
     RunCommands { player: u8, commands: Vec<u8> },
@@ -648,7 +652,7 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
             SandboxAction::KeepPosition => mode::keep_position(bw),
             SandboxAction::Record => session::record(bw),
             SandboxAction::ActAs(player) => {
-                if mode::mode() == Mode::Edit {
+                if control::follows_selection() {
                     control::act_as(bw, player);
                 }
             }
@@ -1133,16 +1137,7 @@ unsafe fn order_view(unit: Unit) -> OrderView {
                 OrderView::GatherGas
             }
             ScenarioOrder::Gather { .. } => OrderView::GatherMinerals,
-            ScenarioOrder::None
-                if IDLE_ORDERS.contains(&current)
-                    || [
-                        unit.id().human_init_order().0,
-                        unit.id().return_to_idle_order().0,
-                    ]
-                    .contains(&current) =>
-            {
-                OrderView::Idle
-            }
+            ScenarioOrder::None if is_idle(unit) => OrderView::Idle,
             ScenarioOrder::None => OrderView::Busy,
         }
     }
@@ -1151,6 +1146,17 @@ unsafe fn order_view(unit: Unit) -> OrderView {
 /// The orders a unit waits on while it has been given none: stopping, the guard orders of units,
 /// turrets and bunkers, and a building's. A unit's own first and idle orders count as well.
 const IDLE_ORDERS: [u8; 6] = [0x01, 0x02, 0x03, 0x04, 0x05, 0x17];
+
+/// Whether `unit` waits for an order, doing nothing it was told to.
+fn is_idle(unit: Unit) -> bool {
+    let current = unit.order().0;
+    IDLE_ORDERS.contains(&current)
+        || [
+            unit.id().human_init_order().0,
+            unit.id().return_to_idle_order().0,
+        ]
+        .contains(&current)
+}
 
 /// The engine function and global pointers the powers act through, each `None` where the analysis
 /// could not find it. A power whose engine pieces are missing is left unavailable.

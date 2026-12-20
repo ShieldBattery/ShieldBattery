@@ -4,7 +4,9 @@ import {
   PassGoal,
   ScenarioArea,
   ScenarioAttempt,
+  ScenarioControlledBy,
   ScenarioMoment,
+  ScenarioRecordingEnd,
   ScenarioVision,
 } from '../sandbox/scenario'
 import { SbUserId } from '../users/sb-user-id'
@@ -246,8 +248,8 @@ export interface GameSandboxDebugState {
 /**
  * What a `debugControl`/`sandbox` request asks of a sandbox game, queued the way the overlay control
  * that asks the same queues it. `command` sends what the local player's input sends to give the
- * person's units of `unitType` the game command `command` (its bytes): a selection of them, then
- * the command. Goals, areas and moments added are in the game's own terms: players by game player
+ * units of `unitType` of the player the person acts as (see `actAs`) the game command `command`
+ * (its bytes): a selection of them, then the command. Goals, areas and moments added are in the game's own terms: players by game player
  * id, units by the game's unique ids.
  */
 export type GameDebugSandboxAction =
@@ -284,6 +286,12 @@ export type GameDebugSandboxAction =
   | { kind: 'spawn'; unitType: number; player: number; count: number; x: number; y: number }
   | { kind: 'setVaryLuck'; on: boolean }
   | { kind: 'setVision'; vision: ScenarioVision }
+  /** Kills every unit inside the map pixels given, the map's resources left alone. */
+  | { kind: 'killInArea'; left: number; top: number; right: number; bottom: number }
+  /** Acts as a game player, or as the person themselves for `null`: while editing or recording. */
+  | { kind: 'actAs'; player: number | null }
+  | { kind: 'setControlledBy'; player: number; controlledBy: ScenarioControlledBy }
+  | { kind: 'setRecordingEnd'; player: number; then: ScenarioRecordingEnd }
 
 /** The reply payload for a `debugControl`/`screenshot` request, sent as `/game/debug/screenshot`. */
 export interface GameDebugScreenshotReply {

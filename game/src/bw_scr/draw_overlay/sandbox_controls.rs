@@ -5,11 +5,12 @@
 use bw_dat::UnitId;
 use egui::{Pos2, Rect, pos2};
 use overlay_ui::sandbox::{
-    AreaView, AttemptOutcome, AttemptView, Cheat, DraftGoalView, DraftMomentView, EndedView,
-    EventView, GoalKind, GoalState, GoalView, HintsSetting, MarkView, Mode, MomentOutcome,
-    MomentView, NewMark, PlayerView, PreparingView, ReferenceStale, RosterEntry, RunShown,
-    SandboxCommand, SandboxView, ScenarioDraftView, ScenarioEdit, ScenarioMode, SelectionView,
-    SessionCommand, SessionView, StateUnavailable, VisionSetting, spawn_units,
+    AreaView, AttemptOutcome, AttemptView, Cheat, DraftGoalView, DraftMomentView, DraftSideView,
+    EndedView, EventView, GoalKind, GoalState, GoalView, HintsSetting, MarkView, Mode,
+    MomentOutcome, MomentView, NewMark, PlayerView, PreparingView, RecordingSideView,
+    ReferenceStale, RosterEntry, RunShown, SandboxCommand, SandboxView, ScenarioDraftView,
+    ScenarioEdit, ScenarioMode, SelectionView, SessionCommand, SessionView, SideControl, SideEnd,
+    StateUnavailable, VisionSetting, spawn_units,
 };
 
 use super::{BwVars, MapView, production, stats};
@@ -18,7 +19,9 @@ use crate::bw_scr::sandbox::{
     self, AuthoringChange, MapArea, PanelState, SPEEDS, SandboxAction, SelectGesture, SessionAsk,
     cheat_flag, note_gesture,
 };
-use crate::sandbox_scenario::{self, AttemptEvent, MomentResult, Vision};
+use crate::sandbox_scenario::{
+    self, AttemptEvent, ControlledBy, MomentResult, RecordingEnd, Vision,
+};
 
 /// The view of a sandbox game the controls draw, `removing` saying whether they need to know where
 /// every unit stands on `screen`.
@@ -180,10 +183,35 @@ fn draft_view(bw: &BwVars, draft: &sandbox::DraftPanel, screen: Rect) -> Scenari
         reference_stale: ReferenceStale {
             position: draft.position_changed,
             goals: draft.goals_changed,
+            opponents: draft.opponents_changed,
         },
         can_record: draft.can_record,
         recording: draft.recording.is_some(),
         recording_frames: draft.recording,
+        sides: draft
+            .sides
+            .iter()
+            .map(|side| DraftSideView {
+                player: side.player,
+                controlled_by: match side.controlled_by {
+                    ControlledBy::HoldStill => SideControl::HoldStill,
+                    ControlledBy::Recorded => SideControl::Recorded,
+                    ControlledBy::Replay => SideControl::Replay,
+                },
+                recording_frames: side.recording_frames,
+                then: match side.then {
+                    RecordingEnd::Stay => SideEnd::Stay,
+                    RecordingEnd::AttackMoveTo { area } => SideEnd::AttackMoveTo(area as usize),
+                    RecordingEnd::Hunt => SideEnd::Hunt,
+                },
+            })
+            .collect(),
+        can_replay: draft.can_replay,
+        recording_sides: draft
+            .recording_sides
+            .iter()
+            .map(|&(player, replacing)| RecordingSideView { player, replacing })
+            .collect(),
     }
 }
 
@@ -618,6 +646,25 @@ fn authoring_change(edit: ScenarioEdit, bw: &BwVars, screen: Rect) -> AuthoringC
             VisionSetting::Revealed => Vision::Revealed,
         }),
         ScenarioEdit::SetVaryLuck(on) => AuthoringChange::SetVaryLuck(on),
+        ScenarioEdit::SetControlledBy {
+            player,
+            controlled_by,
+        } => AuthoringChange::SetControlledBy {
+            player,
+            controlled_by: match controlled_by {
+                SideControl::HoldStill => ControlledBy::HoldStill,
+                SideControl::Recorded => ControlledBy::Recorded,
+                SideControl::Replay => ControlledBy::Replay,
+            },
+        },
+        ScenarioEdit::SetRecordingEnd { player, then } => AuthoringChange::SetRecordingEnd {
+            player,
+            then: match then {
+                SideEnd::Stay => RecordingEnd::Stay,
+                SideEnd::AttackMoveTo(area) => RecordingEnd::AttackMoveTo { area: area as u32 },
+                SideEnd::Hunt => RecordingEnd::Hunt,
+            },
+        },
     }
 }
 

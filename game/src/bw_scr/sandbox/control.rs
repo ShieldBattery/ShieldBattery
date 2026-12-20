@@ -16,11 +16,13 @@
 //! them as the person: so each one that acts on units (selecting them, ordering them, training,
 //! building, research and control groups) is taken out there and run between steps as the player
 //! acted as (see [`super::orders::run_commands`]). The orders it gives are part of the edited
-//! position from then on: Test starts from them, and a scenario saved keeps them.
+//! position from then on: Play starts from them, and a scenario saved keeps them.
 //!
 //! Selecting a unit of another player while editing makes the person act as that player, so a
 //! click on one of their units is all it takes to command them, and a click on one of the person's
-//! own takes them back. Leaving the edit for Test, or the game, makes them themselves again.
+//! own takes them back. Leaving the edit for Play, or the game, makes them themselves again. The
+//! same holds while a take of the reference run is recorded in Play, where what the person gives
+//! as another player is recorded as that player's orders (see [`super::session`]).
 //!
 //! Of a box over units that aren't the player acted as's, the game selects just one, and a double
 //! click or a Ctrl+click on one of them selects only it. So the press that made such a selection
@@ -204,14 +206,15 @@ pub(super) unsafe fn act_as(bw: &BwScr, player: Option<u8>) {
     }
 }
 
-/// While the game is edited, makes the person act as the owner of the units they have selected,
-/// when those are all one other player's. The owner's selection in the simulation is made the same
-/// units, since the selection command the game sent for them ran as the player acted as before.
-/// Returns the units to select again once the new identity is in place, which rebuilds the console
-/// for it.
+/// While the game is edited, or a take is recorded, makes the person act as the owner of the units
+/// they have selected, when those are all one other player's. The owner's selection in the
+/// simulation is made the same units, since the selection command the game sent for them ran as the
+/// player acted as before: at once in an edited game, and in a take by a command of the owner's
+/// that it records with the rest. Returns the units to select again once the new identity is in
+/// place, which rebuilds the console for it.
 unsafe fn follow_selection(bw: &BwScr) -> Option<Vec<*mut crate::bw::Unit>> {
     unsafe {
-        if mode::mode() != Mode::Edit || bw.game().is_null() {
+        if !follows_selection() || bw.game().is_null() {
             return None;
         }
         let mut selected: Vec<Unit> = bw.client_selection().into_iter().flatten().collect();
@@ -244,8 +247,15 @@ unsafe fn follow_selection(bw: &BwScr) -> Option<Vec<*mut crate::bw::Unit>> {
         }
         let person = person(bw);
         CONTROL.lock().acting_as = (Some(owner) != person).then_some(owner);
-        if let Err(e) = super::orders::select_as(bw, owner, &selected) {
-            warn!("Sandbox: couldn't select the units of player {owner} as them: {e:?}");
+        if mode::mode() == Mode::Edit {
+            if let Err(e) = super::orders::select_as(bw, owner, &selected) {
+                warn!("Sandbox: couldn't select the units of player {owner} as them: {e:?}");
+            }
+        } else if let Some(commands) = super::orders::select_command(bw, &selected) {
+            queue(SandboxAction::RunCommands {
+                player: owner,
+                commands,
+            });
         }
         debug!(
             "Sandbox: the selection is {} units of player {owner}; acting as them (the person is \
@@ -253,6 +263,16 @@ unsafe fn follow_selection(bw: &BwScr) -> Option<Vec<*mut crate::bw::Unit>> {
             selected.len(),
         );
         Some(selected.iter().map(|x| **x).collect())
+    }
+}
+
+/// Whether the person acts as the owner of the units they select: while the game is edited, and
+/// while a take is recorded.
+pub(super) fn follows_selection() -> bool {
+    match mode::mode() {
+        Mode::Edit => true,
+        Mode::Play => super::session::is_recording(),
+        _ => false,
     }
 }
 

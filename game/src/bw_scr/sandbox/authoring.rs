@@ -14,8 +14,17 @@
 //! A reference run plays back only on the position it was recorded from, which its start hash
 //! names: one kept while the position changes is not dropped, but no longer matches it (see
 //! [`super::session`]).
+//!
+//! Each computer player's side has who gives its units their orders ([`Side`]): nobody, the replay
+//! the scenario was taken from, or the orders the author recorded for it. A recording names units
+//! by the tags they had in the game it was recorded in, which a saved one keeps, so it holds the
+//! tag each unit had as it started with the tag of the unit standing for it in this game, by which
+//! Save writes it the tag of each unit saved (see [`super::playback`]).
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+use base64::prelude::{BASE64_STANDARD, Engine as _};
 
 use bw_dat::{Unit, UnitId};
 use overlay_ui::sandbox::NewGoal;
@@ -23,13 +32,15 @@ use parking_lot::Mutex;
 
 use super::coach::{self, Moment};
 use super::judge::{self, GoalKind, Goals};
+use super::playback::{NO_OWNER, Script, ScriptCommand, SideRules, Then};
 use super::scenario::UnitTag;
 use super::{MapArea, control, is_dying_or_erased, mode, scenario};
 use crate::bw::Bw;
 use crate::bw_scr::BwScr;
 use crate::sandbox_scenario::{
-    FailGoal, GatheredResource, MomentMark, PassGoal, Point, Scenario, ScenarioArea, ScenarioGoals,
-    ScenarioMoment, ScenarioRun, Vision,
+    ControlledBy, FailGoal, GatheredResource, MomentMark, PassGoal, PlayerKind, Point,
+    RecordedCommand, RecordingEnd, ReplayPlayerState, ReplayUnit, Scenario, ScenarioArea,
+    ScenarioGoals, ScenarioMoment, ScenarioRun, SideRecording, Vision,
 };
 
 /// The most pass goals, and the most fail goals, a scenario can have.
@@ -79,6 +90,51 @@ pub struct Authored {
     pub goals: ScenarioGoals,
     pub moments: Vec<ScenarioMoment>,
     pub reference: Option<ScenarioRun>,
+    /// The computer players' sides, those with no side of their own holding still.
+    pub sides: Vec<Side>,
+}
+
+/// A computer player's side: who gives its units their orders, the orders recorded for it, and what
+/// its units do once the recording has played to its end.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Side {
+    /// Its game player id, or its scenario index as Save writes it.
+    pub player: u8,
+    pub controlled_by: ControlledBy,
+    /// Kept while the side is set to hold still, so that setting it back keeps it, until a save.
+    pub recording: Option<Recording>,
+    pub then: RecordingEnd,
+}
+
+/// A side's recorded orders, as this game plays them (see the module's docs).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recording {
+    /// How many frames it lasts.
+    pub frames: u32,
+    /// The tag each unit there was as it started had, with the tag of the unit standing for it in
+    /// this game.
+    pub start: Vec<(u32, u32)>,
+    /// What the side had selected and grouped as it started, in the recording's tags.
+    pub state: ReplayPlayerState,
+    /// By frame, the units' owners game player ids or [`NO_OWNER`].
+    pub commands: Vec<ScriptCommand>,
+}
+
+/// A 64-bit FNV-1a hash, the same on every machine.
+struct Fnv(u64);
+
+impl Default for Fnv {
+    fn default() -> Fnv {
+        Fnv(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Fnv {
+    fn add(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
 }
 
 /// What a scenario played in this game holds beyond its position, ready to be played.
@@ -91,6 +147,12 @@ pub struct Content {
     pub moments: Vec<Moment>,
     /// The reference run, its commands' players game player ids.
     pub reference: Option<ScenarioRun>,
+    /// The recorded orders of the sides controlled by them, as they are played back.
+    pub recorded: Vec<Arc<Script>>,
+    /// The game player ids of the sides controlled by the replay the scenario was taken from.
+    pub replayed: Vec<u8>,
+    /// What the recorded sides are recorded doing (see [`Authored::opponents_hash`]).
+    pub opponents_hash: Option<String>,
 }
 
 impl Authored {
@@ -104,6 +166,7 @@ impl Authored {
             goals: ScenarioGoals::default(),
             moments: Vec::new(),
             reference: None,
+            sides: Vec::new(),
         }
     }
 
@@ -197,6 +260,54 @@ impl Authored {
                 });
             run
         });
+        let sides = scenario
+            .players
+            .iter()
+            .enumerate()
+            .filter(|x| x.1.kind == PlayerKind::Computer)
+            .filter_map(|(index, saved)| {
+                let id = player(index as u8)?;
+                let recording = saved.recording.as_ref().map(|recording| Recording {
+                    frames: recording.frames,
+                    start: recording
+                        .unit_tags
+                        .iter()
+                        .enumerate()
+                        .filter(|x| *x.1 != 0)
+                        .filter_map(|(index, &tag)| Some((tag, unit(index as u32)?)))
+                        .collect(),
+                    state: recording.state.clone(),
+                    commands: recording
+                        .commands
+                        .iter()
+                        .filter_map(|command| {
+                            Some(ScriptCommand {
+                                frame: command.frame,
+                                player: id,
+                                bytes: BASE64_STANDARD.decode(&command.bytes).ok()?,
+                                units: command
+                                    .units
+                                    .iter()
+                                    .map(|&ReplayUnit(tag, owner, unit_type, x, y)| {
+                                        let owner = match owner {
+                                            NO_OWNER => NO_OWNER,
+                                            index => player(index).unwrap_or(NO_OWNER),
+                                        };
+                                        ReplayUnit(tag, owner, unit_type, x, y)
+                                    })
+                                    .collect(),
+                            })
+                        })
+                        .collect(),
+                });
+                Some(Side {
+                    player: id,
+                    controlled_by: saved.controlled_by.unwrap_or_default(),
+                    then: saved.recording.as_ref().map(|x| x.then).unwrap_or_default(),
+                    recording,
+                })
+            })
+            .collect();
         Authored {
             seed: scenario.seed,
             vary_luck: scenario.vary_luck,
@@ -205,7 +316,168 @@ impl Authored {
             goals: ScenarioGoals { pass, fail },
             moments,
             reference,
+            sides,
         }
+    }
+
+    /// How each side Save writes is controlled, with the recording it saves, by the scenario index
+    /// of its player: `player_index` gives the scenario index of a game player and `unit_index` the
+    /// index a unit (by its tag) is saved at, of `unit_count` units, and `area_count` areas are
+    /// saved. A side set to hold still saves no recording, unless `keep_held` (for the position to
+    /// be rebuilt in this game, where the builder keeps it); one set to be recorded but with none
+    /// holds still. A recording's end naming an area that isn't saved is to stay.
+    pub fn sides_for_save(
+        &self,
+        player_index: impl Fn(u8) -> Option<u8>,
+        unit_index: impl Fn(u32) -> Option<u32>,
+        (unit_count, area_count): (usize, usize),
+        keep_held: bool,
+    ) -> Vec<(u8, ControlledBy, Option<SideRecording>)> {
+        self.sides
+            .iter()
+            .filter_map(|side| {
+                let index = player_index(side.player)?;
+                let recording = match side.controlled_by {
+                    ControlledBy::Recorded => side.recording.as_ref(),
+                    _ if keep_held => side.recording.as_ref(),
+                    _ => None,
+                };
+                let Some(recording) = recording else {
+                    let controlled_by = match side.controlled_by {
+                        ControlledBy::Recorded => ControlledBy::HoldStill,
+                        other => other,
+                    };
+                    return Some((index, controlled_by, None));
+                };
+                let mut unit_tags = vec![0; unit_count];
+                for &(tag, stand_in) in &recording.start {
+                    if let Some(slot) =
+                        unit_index(stand_in).and_then(|x| unit_tags.get_mut(x as usize))
+                    {
+                        *slot = tag;
+                    }
+                }
+                let then = match side.then {
+                    RecordingEnd::AttackMoveTo { area } if area as usize >= area_count => {
+                        RecordingEnd::Stay
+                    }
+                    then => then,
+                };
+                let saved = SideRecording {
+                    frames: recording.frames.max(1),
+                    unit_tags,
+                    state: recording.state.clone(),
+                    commands: recording
+                        .commands
+                        .iter()
+                        .filter(|x| x.frame <= recording.frames.max(1))
+                        .map(|command| RecordedCommand {
+                            frame: command.frame,
+                            bytes: BASE64_STANDARD.encode(&command.bytes),
+                            units: command
+                                .units
+                                .iter()
+                                .map(|&ReplayUnit(tag, owner, unit_type, x, y)| {
+                                    let owner = match owner {
+                                        NO_OWNER => NO_OWNER,
+                                        id => player_index(id).unwrap_or(NO_OWNER),
+                                    };
+                                    ReplayUnit(tag, owner, unit_type, x, y)
+                                })
+                                .collect(),
+                        })
+                        .collect(),
+                    then,
+                };
+                Some((index, side.controlled_by, Some(saved)))
+            })
+            .collect()
+    }
+
+    /// What the recorded sides are recorded doing, as 16 hex digits, `None` with none: the same for
+    /// the same orders and ends, whatever game player ids or tags the units have in a game.
+    pub fn opponents_hash(&self) -> Option<String> {
+        let mut sides: Vec<u64> = self
+            .sides
+            .iter()
+            .filter(|x| x.controlled_by == ControlledBy::Recorded)
+            .filter_map(|side| {
+                let recording = side.recording.as_ref()?;
+                let mut hash = Fnv::default();
+                match side.then {
+                    RecordingEnd::Stay => hash.add(&[0]),
+                    RecordingEnd::AttackMoveTo { area } => {
+                        hash.add(&[1]);
+                        hash.add(&area.to_le_bytes());
+                    }
+                    RecordingEnd::Hunt => hash.add(&[2]),
+                }
+                hash.add(&recording.frames.to_le_bytes());
+                for command in &recording.commands {
+                    hash.add(&command.frame.to_le_bytes());
+                    hash.add(&(command.bytes.len() as u32).to_le_bytes());
+                    hash.add(&command.bytes);
+                }
+                Some(hash.0)
+            })
+            .collect();
+        if sides.is_empty() {
+            return None;
+        }
+        sides.sort_unstable();
+        let mut hash = Fnv::default();
+        for side in sides {
+            hash.add(&side.to_le_bytes());
+        }
+        Some(format!("{:016x}", hash.0))
+    }
+
+    /// The side of the game player `player`, made with it holding still if it has none yet.
+    fn side_mut(&mut self, player: u8) -> &mut Side {
+        let at = match self.sides.iter().position(|x| x.player == player) {
+            Some(at) => at,
+            None => {
+                self.sides.push(Side {
+                    player,
+                    controlled_by: ControlledBy::HoldStill,
+                    recording: None,
+                    then: RecordingEnd::Stay,
+                });
+                self.sides.len() - 1
+            }
+        };
+        &mut self.sides[at]
+    }
+
+    /// The recorded orders of the sides controlled by them, ready to be played back.
+    pub fn recorded_scripts(&self) -> Vec<Arc<Script>> {
+        self.sides
+            .iter()
+            .filter(|x| x.controlled_by == ControlledBy::Recorded)
+            .filter_map(|side| {
+                let recording = side.recording.as_ref()?;
+                let then = match side.then {
+                    RecordingEnd::Stay => Then::Stay,
+                    RecordingEnd::Hunt => Then::Hunt,
+                    RecordingEnd::AttackMoveTo { area } => match self.areas.get(area as usize) {
+                        Some(area) => {
+                            Then::AttackMoveTo(area.left, area.top, area.right, area.bottom)
+                        }
+                        None => Then::Stay,
+                    },
+                };
+                Some(Arc::new(Script {
+                    start: recording.start.clone(),
+                    states: vec![(side.player, recording.state.clone())],
+                    commands: recording.commands.clone(),
+                    side: Some(SideRules {
+                        player: side.player,
+                        frames: recording.frames,
+                        then,
+                    }),
+                }))
+            })
+            .collect()
     }
 
     /// What a scenario saves of it: `player_index` gives the scenario index of a game player and
@@ -364,6 +636,7 @@ impl Authored {
             goals: ScenarioGoals { pass, fail },
             moments,
             reference,
+            sides: Vec::new(),
         }
     }
 
@@ -511,9 +784,28 @@ impl Authored {
                 Some((resolved, label.clone()))
             })
             .collect();
+        Content {
+            seed: self.seed,
+            vary_luck: self.vary_luck,
+            vision: self.vision,
+            goals: Goals { pass, fail },
+            moments: self.play_moments(),
+            reference: self.reference.clone(),
+            recorded: self.recorded_scripts(),
+            replayed: self
+                .sides
+                .iter()
+                .filter(|x| x.controlled_by == ControlledBy::Replay)
+                .map(|x| x.player)
+                .collect(),
+            opponents_hash: self.opponents_hash(),
+        }
+    }
+
+    /// The moments, ready to be played.
+    fn play_moments(&self) -> Vec<Moment> {
         let point = |p: &Point| (p.x, p.y);
-        let moments = self
-            .moments
+        self.moments
             .iter()
             .map(|moment| Moment {
                 frame: moment.frame,
@@ -537,15 +829,7 @@ impl Authored {
                     })
                     .collect(),
             })
-            .collect();
-        Content {
-            seed: self.seed,
-            vary_luck: self.vary_luck,
-            vision: self.vision,
-            goals: Goals { pass, fail },
-            moments,
-            reference: self.reference.clone(),
-        }
+            .collect()
     }
 
     /// The goals one after another, pass goals first.
@@ -708,6 +992,17 @@ pub enum Change {
     RemoveMoment(usize),
     SetVision(Vision),
     SetVaryLuck(bool),
+    /// Sets who gives the units of the game player `player` their orders.
+    SetControlledBy {
+        player: u8,
+        controlled_by: ControlledBy,
+    },
+    /// Sets what the units of the game player `player` do once their recording has played to its
+    /// end.
+    SetRecordingEnd {
+        player: u8,
+        then: RecordingEnd,
+    },
 }
 
 static AUTHORED: Mutex<Option<Authored>> = Mutex::new(None);
@@ -795,13 +1090,26 @@ pub(super) fn current() -> Option<Authored> {
     AUTHORED.lock().clone()
 }
 
-/// Makes `run` the reference run.
-pub(super) fn set_reference(run: ScenarioRun) {
+/// Makes `run` the reference run, recorded against the recorded sides as they are now.
+pub(super) fn set_reference(mut run: ScenarioRun) {
     if let Some(authored) = AUTHORED.lock().as_mut() {
+        run.opponents_hash = authored.opponents_hash();
         authored.reference = Some(run);
     }
     POSITION_CHANGED.store(false, Ordering::Relaxed);
     GOALS_CHANGED.store(false, Ordering::Relaxed);
+}
+
+/// Makes `recording` the recorded orders of the game player `player`'s side, which its recording
+/// controls from now on.
+pub(super) fn set_recording(player: u8, recording: Recording) {
+    let mut authored = AUTHORED.lock();
+    let Some(authored) = authored.as_mut() else {
+        return;
+    };
+    let side = authored.side_mut(player);
+    side.controlled_by = ControlledBy::Recorded;
+    side.recording = Some(recording);
 }
 
 /// The moments as they are played, for a session open on what is being made to follow changes to
@@ -810,7 +1118,7 @@ pub(super) fn moments() -> Vec<Moment> {
     AUTHORED
         .lock()
         .as_ref()
-        .map(|x| x.content().moments)
+        .map(|x| x.play_moments())
         .unwrap_or_default()
 }
 
@@ -827,6 +1135,18 @@ pub(super) fn for_save(
             .as_ref()?
             .to_scenario(map, player_index, unit_index),
     )
+}
+
+/// How each side Save writes is controlled, with its recording (see [`Authored::sides_for_save`]).
+pub(super) fn sides_for_save(
+    player_index: impl Fn(u8) -> Option<u8>,
+    unit_index: impl Fn(u32) -> Option<u32>,
+    counts: (usize, usize),
+    keep_held: bool,
+) -> Vec<(u8, ControlledBy, Option<SideRecording>)> {
+    AUTHORED.lock().as_ref().map_or_else(Vec::new, |x| {
+        x.sides_for_save(player_index, unit_index, counts, keep_held)
+    })
 }
 
 /// Carries out `change`. Only an edited game changes what is made, and the reference run being
@@ -1127,6 +1447,15 @@ fn edit(authored: &mut Authored, change: Change, person: Option<u8>) {
                         *area -= 1;
                     }
                 }
+                for side in &mut authored.sides {
+                    if let RecordingEnd::AttackMoveTo { area } = &mut side.then {
+                        match (*area).cmp(&index) {
+                            std::cmp::Ordering::Equal => side.then = RecordingEnd::Stay,
+                            std::cmp::Ordering::Greater => *area -= 1,
+                            std::cmp::Ordering::Less => (),
+                        }
+                    }
+                }
             }
         }
         Change::AddMoment(moment) => {
@@ -1200,6 +1529,25 @@ fn edit(authored: &mut Authored, change: Change, person: Option<u8>) {
         }
         Change::SetVision(vision) => authored.vision = vision,
         Change::SetVaryLuck(on) => authored.vary_luck = on,
+        Change::SetControlledBy {
+            player,
+            controlled_by,
+        } => {
+            if Some(player) != person && player < 8 {
+                authored.side_mut(player).controlled_by = controlled_by;
+            }
+        }
+        Change::SetRecordingEnd { player, then } => {
+            let then = match then {
+                RecordingEnd::AttackMoveTo { area } if area as usize >= authored.areas.len() => {
+                    return;
+                }
+                then => then,
+            };
+            if Some(player) != person && player < 8 {
+                authored.side_mut(player).then = then;
+            }
+        }
     }
 }
 
@@ -1328,6 +1676,25 @@ pub struct DraftPanel {
     pub can_record: bool,
     /// How many frames have been recorded so far, while a reference run is.
     pub recording: Option<u32>,
+    /// The computer players' sides that have a side of their own: the rest hold still.
+    pub sides: Vec<SidePanel>,
+    /// Whether the recorded sides were recorded doing otherwise as the reference run was recorded.
+    pub opponents_changed: bool,
+    /// Whether a side can be controlled by the replay the scenario was taken from.
+    pub can_replay: bool,
+    /// While a take is recorded, the computer players the author has given orders to, by game
+    /// player id, with whether each had a recording the take replaces.
+    pub recording_sides: Vec<(u8, bool)>,
+}
+
+/// A computer player's side, as the inspector shows it.
+#[derive(Clone, Debug)]
+pub struct SidePanel {
+    pub player: u8,
+    pub controlled_by: ControlledBy,
+    /// How many frames its recording lasts, if it has one, kept or played.
+    pub recording_frames: Option<u32>,
+    pub then: RecordingEnd,
 }
 
 /// One moment being made, as the Reference tool shows it.
@@ -1436,8 +1803,7 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<DraftPanel> {
         let goals: Vec<GoalDraft> = pass.chain(fail).collect();
         debug_assert_eq!(goals.len(), authored.goal_count());
         let moments = authored
-            .content()
-            .moments
+            .play_moments()
             .iter()
             .map(|moment| MomentDraft {
                 frame: moment.frame,
@@ -1462,6 +1828,22 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<DraftPanel> {
             goals_changed: GOALS_CHANGED.load(Ordering::Relaxed),
             can_record: scenario::can_rebuild(),
             recording: super::session::recording_frames(bw),
+            sides: authored
+                .sides
+                .iter()
+                .map(|side| SidePanel {
+                    player: side.player,
+                    controlled_by: side.controlled_by,
+                    recording_frames: side.recording.as_ref().map(|x| x.frames),
+                    then: side.then,
+                })
+                .collect(),
+            opponents_changed: authored
+                .reference
+                .as_ref()
+                .is_some_and(|x| x.opponents_hash != authored.opponents_hash()),
+            can_replay: super::practise::source().is_some(),
+            recording_sides: super::session::recording_sides(),
         })
     }
 }
@@ -1829,5 +2211,156 @@ mod test {
     fn a_label_keeps_to_one_short_line() {
         assert_eq!(one_line("a\tb\nc\u{7}"), "a b c");
         assert_eq!(truncate_utf16(&"x".repeat(40), MAX_LABEL).len(), MAX_LABEL);
+    }
+
+    /// The Zerg fixture, whose Terran side is recorded.
+    fn recorded() -> Scenario {
+        let file = include_str!("../../../../common/sandbox/round-trip-fixtures/zerg.json");
+        serde_json::from_str(file).unwrap()
+    }
+
+    /// The sides as Save writes them, of 21 units and one area, slot 1 playing as game player 4
+    /// and the unit of index `i` tagged 1000 + i.
+    fn sides_saved(
+        authored: &Authored,
+        keep_held: bool,
+    ) -> Vec<(u8, ControlledBy, Option<SideRecording>)> {
+        authored.sides_for_save(
+            |player| [0, 4].iter().position(|&x| x == player).map(|x| x as u8),
+            |tag| tag.checked_sub(1000),
+            (21, authored.areas.len()),
+            keep_held,
+        )
+    }
+
+    #[test]
+    fn a_recording_comes_back_as_it_was_saved() {
+        let scenario = recorded();
+        let authored = live(&scenario);
+        let side = &authored.sides[0];
+        assert_eq!(side.player, 4);
+        assert_eq!(side.controlled_by, ControlledBy::Recorded);
+        assert_eq!(side.then, RecordingEnd::AttackMoveTo { area: 0 });
+        let recording = side.recording.as_ref().unwrap();
+        // The marine of index 16, tagged 801 where it was recorded.
+        assert_eq!(recording.start, vec![(801, 1016)]);
+        assert!(recording.commands.iter().all(|x| x.player == 4));
+        // The Zergling the third command names is the person's, game player 0, and the marine
+        // the first names is game player 4's.
+        assert_eq!(recording.commands[2].units[0].1, 0);
+        assert_eq!(recording.commands[0].units[0].1, 4);
+        let saved = sides_saved(&authored, false);
+        assert_eq!(
+            saved,
+            vec![(
+                1,
+                ControlledBy::Recorded,
+                scenario.players[1].recording.clone()
+            )]
+        );
+    }
+
+    #[test]
+    fn a_side_held_still_keeps_its_recording_until_saved() {
+        let mut authored = live(&recorded());
+        let kept = authored.sides[0].recording.clone();
+        let hold = Change::SetControlledBy {
+            player: 4,
+            controlled_by: ControlledBy::HoldStill,
+        };
+        edit(&mut authored, hold, Some(0));
+        assert_eq!(authored.sides[0].recording, kept);
+        let saved = sides_saved(&authored, false);
+        assert_eq!(saved, vec![(1, ControlledBy::HoldStill, None)]);
+        // For the position to be rebuilt in the game, which keeps it for the builder.
+        let rebuilt = sides_saved(&authored, true);
+        assert_eq!(rebuilt[0].1, ControlledBy::HoldStill);
+        assert!(rebuilt[0].2.is_some());
+        let back = Change::SetControlledBy {
+            player: 4,
+            controlled_by: ControlledBy::Recorded,
+        };
+        edit(&mut authored, back, Some(0));
+        assert_eq!(sides_saved(&authored, false)[0].1, ControlledBy::Recorded);
+        assert!(authored.recorded_scripts().len() == 1);
+    }
+
+    #[test]
+    fn a_side_recorded_with_nothing_holds_still_as_saved() {
+        let mut authored = live(&sample());
+        let record = Change::SetControlledBy {
+            player: 4,
+            controlled_by: ControlledBy::Recorded,
+        };
+        edit(&mut authored, record, Some(0));
+        assert_eq!(authored.sides[0].controlled_by, ControlledBy::Recorded);
+        assert!(authored.recorded_scripts().is_empty());
+        let saved = sides_saved(&authored, false);
+        assert_eq!(saved, vec![(1, ControlledBy::HoldStill, None)]);
+        // The person's own side is never anybody else's.
+        let person = Change::SetControlledBy {
+            player: 0,
+            controlled_by: ControlledBy::Recorded,
+        };
+        edit(&mut authored, person, Some(0));
+        assert!(authored.sides.iter().all(|x| x.player != 0));
+    }
+
+    #[test]
+    fn an_end_at_an_area_follows_the_areas() {
+        let mut authored = live(&recorded());
+        let at = |area| Change::SetRecordingEnd {
+            player: 4,
+            then: RecordingEnd::AttackMoveTo { area },
+        };
+        // No area 1 to attack-move to.
+        edit(&mut authored, at(1), Some(0));
+        assert_eq!(
+            authored.sides[0].then,
+            RecordingEnd::AttackMoveTo { area: 0 }
+        );
+        edit(
+            &mut authored,
+            Change::AddArea(ScenarioArea {
+                name: "Second".into(),
+                left: 0,
+                top: 0,
+                right: 64,
+                bottom: 64,
+            }),
+            Some(0),
+        );
+        edit(&mut authored, at(1), Some(0));
+        let script = &authored.recorded_scripts()[0];
+        assert_eq!(
+            script.side.map(|x| x.then),
+            Some(Then::AttackMoveTo(0, 0, 64, 64))
+        );
+        // The area before it goes: it follows its area down the list.
+        edit(&mut authored, Change::RemoveArea(0), Some(0));
+        assert_eq!(
+            authored.sides[0].then,
+            RecordingEnd::AttackMoveTo { area: 0 }
+        );
+        // Its own area goes: the side stays.
+        edit(&mut authored, Change::RemoveArea(0), Some(0));
+        assert_eq!(authored.sides[0].then, RecordingEnd::Stay);
+    }
+
+    #[test]
+    fn what_the_opponents_do_hashes_the_same_in_any_game() {
+        let scenario = recorded();
+        let here = live(&scenario);
+        let elsewhere = Authored::from_scenario(&scenario, &[Some(2), Some(6)], |i| Some(50 + i));
+        let hash = here.opponents_hash();
+        assert!(hash.as_ref().is_some_and(|x| x.len() == 16));
+        assert_eq!(hash, elsewhere.opponents_hash());
+        let mut hunting = here.clone();
+        hunting.sides[0].then = RecordingEnd::Hunt;
+        assert_ne!(hunting.opponents_hash(), hash);
+        let mut held = here.clone();
+        held.sides[0].controlled_by = ControlledBy::HoldStill;
+        assert_eq!(held.opponents_hash(), None);
+        assert_eq!(live(&sample()).opponents_hash(), None);
     }
 }

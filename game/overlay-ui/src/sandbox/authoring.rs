@@ -14,7 +14,7 @@ use egui::{
 
 use super::icons::{Icon, paint_icon};
 use super::inspector::{CHIP_ROW, chip_rows, choice_chip, note, section, step_resource, unit_grid};
-use super::scenario_play::goal_rule;
+use super::scenario_play::{clock_of_frames, goal_rule};
 use super::{
     AreaView, GoalKind, MarkView, SandboxCommand, SandboxView, SpawnRace, Tool, VisionSetting,
     hint, roster, row,
@@ -63,6 +63,12 @@ pub struct ScenarioDraftView {
     pub recording: bool,
     /// How many frames have been recorded so far, while one is.
     pub recording_frames: Option<u32>,
+    /// The computer players' sides that have a side of their own: the rest hold still.
+    pub sides: Vec<DraftSideView>,
+    /// Whether a side can be controlled by the replay the scenario was taken from.
+    pub can_replay: bool,
+    /// While a take is recorded, the computer players given orders in it, in the order they were.
+    pub recording_sides: Vec<RecordingSideView>,
 }
 
 /// What changed since the reference run was recorded, which it may no longer play back on, or meet.
@@ -70,6 +76,49 @@ pub struct ScenarioDraftView {
 pub struct ReferenceStale {
     pub position: bool,
     pub goals: bool,
+    /// What the recorded sides were recorded doing.
+    pub opponents: bool,
+}
+
+/// Who gives a computer player's units their orders.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+pub enum SideControl {
+    #[default]
+    HoldStill,
+    /// The orders the author recorded for it.
+    Recorded,
+    /// The replay the scenario was taken from.
+    Replay,
+}
+
+/// What a recorded side's idle units do once its recording has played to its end.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+pub enum SideEnd {
+    /// Keep their last orders and fight back.
+    #[default]
+    Stay,
+    /// Attack-move to the area of this index.
+    AttackMoveTo(usize),
+    /// Attack-move to the nearest enemy.
+    Hunt,
+}
+
+/// A computer player's side of the scenario being made.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct DraftSideView {
+    pub player: u8,
+    pub controlled_by: SideControl,
+    /// How many frames its recording lasts, if it has one: one kept while it holds still too.
+    pub recording_frames: Option<u32>,
+    pub then: SideEnd,
+}
+
+/// A computer player given orders in the take being recorded.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordingSideView {
+    pub player: u8,
+    /// Whether it had a recording the take replaces.
+    pub replacing: bool,
 }
 
 impl ScenarioDraftView {
@@ -81,19 +130,40 @@ impl ScenarioDraftView {
     /// What to warn of a reference run kept while what it was recorded on changed, if anything.
     pub(super) fn stale_reference(&self) -> Option<String> {
         self.reference_frames?;
-        match (self.reference_stale.position, self.reference_stale.goals) {
-            (false, false) => None,
-            (true, _) => Some(tr!(
+        let stale = self.reference_stale;
+        if stale.position {
+            Some(tr!(
                 "sandbox.referenceStalePosition",
                 "The position changed since the reference run was recorded. Record it again so \
                  it plays back."
-            )),
-            (false, true) => Some(tr!(
+            ))
+        } else if stale.opponents {
+            Some(tr!(
+                "sandbox.referenceStaleOpponents",
+                "The recorded sides changed since the reference run was recorded. Record it again \
+                 so it plays against them."
+            ))
+        } else if stale.goals {
+            Some(tr!(
                 "sandbox.referenceStaleGoals",
                 "The goals changed since the reference run was recorded. Watch it to check it \
                  still passes."
-            )),
+            ))
+        } else {
+            None
         }
+    }
+
+    /// The side of the player `player`: holding still if it has none of its own.
+    pub(super) fn side(&self, player: u8) -> DraftSideView {
+        self.sides
+            .iter()
+            .find(|x| x.player == player)
+            .cloned()
+            .unwrap_or(DraftSideView {
+                player,
+                ..Default::default()
+            })
     }
 }
 
@@ -194,6 +264,16 @@ pub enum ScenarioEdit {
     SetVision(VisionSetting),
     /// Whether each attempt gets other luck (the synced RNG seeded anew) or all the scenario's.
     SetVaryLuck(bool),
+    /// Sets who gives the player `player`'s units their orders.
+    SetControlledBy {
+        player: u8,
+        controlled_by: SideControl,
+    },
+    /// Sets what the player `player`'s units do once their recording has played to its end.
+    SetRecordingEnd {
+        player: u8,
+        then: SideEnd,
+    },
 }
 
 /// A mark to add to a moment, its points on the screen.
@@ -656,22 +736,196 @@ pub(super) fn summary(
     if !others.is_empty() {
         section(ui, &tr!("sandbox.scenarioControlledBy", "Controlled by"));
         for player in others {
-            row(ui, 22.0, |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                let (bar, _) = ui.allocate_exact_size(vec2(3.0, 14.0), Sense::hover());
-                ui.painter().rect_filled(bar, 0.0, player.color);
-                ui.label(text::body(13.0, BodyWeight::Medium).job(&player.name));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(
-                        text::body(13.0, BodyWeight::Regular)
-                            .with_color(theme::TEXT_DIM)
-                            .job(&tr!("sandbox.scenarioHoldsStill", "Holds still")),
-                    );
-                });
-            });
+            controlled_by(ui, draft, player, asked);
         }
     }
     tool
+}
+
+/// Who gives a computer player's units their orders, and, for one recorded, what its recording
+/// holds and what its units do once it has played to its end.
+fn controlled_by(
+    ui: &mut Ui,
+    draft: &ScenarioDraftView,
+    player: &super::PlayerView,
+    asked: &mut Vec<SandboxCommand>,
+) {
+    let side = draft.side(player.id);
+    row(ui, 22.0, |ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let (bar, _) = ui.allocate_exact_size(vec2(3.0, 14.0), Sense::hover());
+        ui.painter().rect_filled(bar, 0.0, player.color);
+        ui.label(text::body(13.0, BodyWeight::Medium).job(&player.name));
+        if let Some(frames) = side
+            .recording_frames
+            .filter(|_| side.controlled_by == SideControl::Recorded)
+        {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    text::body(13.0, BodyWeight::Regular)
+                        .with_color(theme::TEXT_DIM)
+                        .job(&tr!(
+                            "sandbox.scenarioRecordingLength",
+                            "{{time}} of orders",
+                            time = clock_of_frames(frames)
+                        )),
+                );
+            });
+        }
+    });
+    let mut controls = vec![
+        (
+            SideControl::HoldStill,
+            tr!("sandbox.scenarioHoldsStill", "Holds still"),
+        ),
+        (
+            SideControl::Recorded,
+            tr!("sandbox.scenarioRecordedByYou", "Recorded by you"),
+        ),
+    ];
+    if draft.can_replay || side.controlled_by == SideControl::Replay {
+        controls.push((
+            SideControl::Replay,
+            tr!("sandbox.scenarioFromTheReplay", "From the replay"),
+        ));
+    }
+    chip_rows(ui, controls.len(), 2, |ui, index, width| {
+        let (control, label) = &controls[index];
+        let response = choice_chip(
+            ui,
+            Id::new(("sb_scenario_controlled_by", player.id, index)),
+            label,
+            None,
+            side.controlled_by == *control,
+            width,
+        );
+        if response.clicked() && side.controlled_by != *control {
+            asked.push(SandboxCommand::EditScenario(
+                ScenarioEdit::SetControlledBy {
+                    player: player.id,
+                    controlled_by: *control,
+                },
+            ));
+        }
+    });
+    match (side.controlled_by, side.recording_frames) {
+        (SideControl::Recorded, None) => note(
+            ui,
+            &tr!(
+                "sandbox.scenarioRecordFirst",
+                "Record, then give this side orders: click its units to command them."
+            ),
+        ),
+        (SideControl::Recorded, Some(_)) => recording_end(ui, draft, &side, asked),
+        (SideControl::HoldStill, Some(_)) => note(
+            ui,
+            &tr!(
+                "sandbox.scenarioRecordingKept",
+                "Its recorded orders are kept until the scenario is saved."
+            ),
+        ),
+        _ => (),
+    }
+}
+
+/// What a recorded side's idle units do once its recording has played to its end.
+fn recording_end(
+    ui: &mut Ui,
+    draft: &ScenarioDraftView,
+    side: &DraftSideView,
+    asked: &mut Vec<SandboxCommand>,
+) {
+    row(ui, 20.0, |ui| {
+        ui.label(
+            text::body(12.5, BodyWeight::Medium)
+                .with_color(theme::TEXT_SECONDARY)
+                .job(&tr!(
+                    "sandbox.scenarioWhenRecordingEnds",
+                    "When the recording ends"
+                )),
+        );
+    });
+    let has_areas = !draft.areas.is_empty();
+    let area_then = match side.then {
+        SideEnd::AttackMoveTo(area) => SideEnd::AttackMoveTo(area),
+        _ => SideEnd::AttackMoveTo(0),
+    };
+    let ends = [
+        (
+            SideEnd::Stay,
+            tr!("sandbox.scenarioEndStay", "Stay and fight back"),
+            true,
+        ),
+        (
+            area_then,
+            tr!("sandbox.scenarioEndAttackMove", "Attack-move to an area"),
+            has_areas,
+        ),
+        (
+            SideEnd::Hunt,
+            tr!("sandbox.scenarioEndHunt", "Hunt the nearest enemy"),
+            true,
+        ),
+    ];
+    let taken = |end: SideEnd| match (end, side.then) {
+        (SideEnd::AttackMoveTo(_), SideEnd::AttackMoveTo(_)) => true,
+        (end, then) => end == then,
+    };
+    for (index, (end, label, enabled)) in ends.iter().enumerate() {
+        let response = row(ui, CHIP_ROW, |ui| {
+            ui.add_enabled_ui(*enabled, |ui| {
+                choice_chip(
+                    ui,
+                    Id::new(("sb_scenario_recording_end", side.player, index)),
+                    label,
+                    None,
+                    taken(*end),
+                    ui.available_width(),
+                )
+            })
+            .inner
+        });
+        if !enabled {
+            hint(
+                ui,
+                &response,
+                label,
+                Some(&tr!(
+                    "sandbox.scenarioEndNeedsArea",
+                    "Draw an area with the Areas tool first."
+                )),
+                &[],
+            );
+        }
+        if response.clicked() && !taken(*end) {
+            asked.push(SandboxCommand::EditScenario(
+                ScenarioEdit::SetRecordingEnd {
+                    player: side.player,
+                    then: *end,
+                },
+            ));
+        }
+    }
+    if let SideEnd::AttackMoveTo(taken_area) = side.then {
+        chip_rows(ui, draft.areas.len(), 2, |ui, index, width| {
+            let response = choice_chip(
+                ui,
+                Id::new(("sb_scenario_recording_end_area", side.player, index)),
+                &draft.areas[index].name,
+                None,
+                taken_area == index,
+                width,
+            );
+            if response.clicked() && taken_area != index {
+                asked.push(SandboxCommand::EditScenario(
+                    ScenarioEdit::SetRecordingEnd {
+                        player: side.player,
+                        then: SideEnd::AttackMoveTo(index),
+                    },
+                ));
+            }
+        });
+    }
 }
 
 /// How many whole seconds of game time `frames` are, at 42 ms a frame.

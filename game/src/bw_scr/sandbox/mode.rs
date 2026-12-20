@@ -113,6 +113,7 @@ pub(super) unsafe fn enter_play(bw: &BwScr) -> bool {
         control::release(bw);
         let kept = state::save(bw);
         set(Mode::Play);
+        session::start_play(bw);
         pace::set_paused(bw, false);
         debug!("Sandbox: Play started; the edited position was kept: {kept}");
         true
@@ -127,6 +128,7 @@ pub(super) unsafe fn leave_play(bw: &BwScr) {
     }
     unsafe {
         session::finish_recording(bw);
+        session::stop_play(bw);
         let restored = state::restore(bw);
         if restored {
             keep_wanted_cheat_flags(bw);

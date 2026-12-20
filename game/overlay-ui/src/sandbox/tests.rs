@@ -1047,6 +1047,12 @@ fn made() -> ScenarioDraftView {
     });
     draft.reference_frames = Some(1200);
     draft.can_record = true;
+    draft.sides = vec![DraftSideView {
+        player: 1,
+        controlled_by: SideControl::Recorded,
+        recording_frames: Some(1080),
+        then: SideEnd::AttackMoveTo(0),
+    }];
     draft.moments = vec![
         DraftMomentView {
             frame: 240,
@@ -1237,4 +1243,59 @@ fn saving_while_the_run_is_looked_over_leaves_it_first() {
             SandboxCommand::SaveScenario { as_new: false },
         ]
     );
+}
+
+#[test]
+fn a_side_with_none_of_its_own_holds_still() {
+    let draft = made();
+    assert_eq!(draft.side(1).controlled_by, SideControl::Recorded);
+    let other = draft.side(3);
+    assert_eq!(other.controlled_by, SideControl::HoldStill);
+    assert_eq!(other.recording_frames, None);
+}
+
+#[test]
+fn the_reference_run_warns_of_the_opponents_after_the_position() {
+    let mut draft = made();
+    assert_eq!(draft.stale_reference(), None);
+    draft.reference_stale.goals = true;
+    draft.reference_stale.opponents = true;
+    let opponents = draft.stale_reference().unwrap();
+    assert!(opponents.contains("recorded sides"), "{opponents}");
+    draft.reference_stale.position = true;
+    let position = draft.stale_reference().unwrap();
+    assert!(position.contains("position"), "{position}");
+}
+
+#[test]
+fn the_take_being_recorded_names_who_it_records() {
+    let (_, mut view) = editing_with_draft(Some(made()));
+    let draft = view.scenario_draft.as_mut().unwrap();
+    draft.recording = true;
+    let line = reference::recorded_line(&view, view.scenario_draft.as_ref().unwrap());
+    assert!(line.starts_with("Recording · You · "), "{line}");
+    view.scenario_draft.as_mut().unwrap().recording_sides = vec![RecordingSideView {
+        player: 1,
+        replacing: true,
+    }];
+    let line = reference::recorded_line(&view, view.scenario_draft.as_ref().unwrap());
+    assert_eq!(line, "Recording · You, Zerg (replacing)");
+}
+
+#[test]
+fn a_recorded_side_fits_the_inspector_at_1024_by_640() {
+    let size = vec2(1024.0, 640.0);
+    for then in [SideEnd::Stay, SideEnd::AttackMoveTo(0), SideEnd::Hunt] {
+        let ctx = context();
+        let mut draft = made();
+        draft.sides[0].then = then;
+        let (mut ui, view) = editing_with_draft(Some(draft));
+        frame(&ctx, &mut ui, &view, size);
+        frame(&ctx, &mut ui, &view, size);
+        let inspector = ctx
+            .memory(|memory| memory.area_rect(Id::new("sb_sandbox_inspector")))
+            .unwrap();
+        assert!(inspector.right() <= size.x, "{then:?}: {inspector:?}");
+        assert!(inspector.bottom() <= size.y, "{then:?}: {inspector:?}");
+    }
 }

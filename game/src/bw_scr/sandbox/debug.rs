@@ -17,8 +17,9 @@ use crate::bw::Bw;
 use crate::bw_scr::BwScr;
 use crate::debug_control::{
     DebugSandboxAction, SandboxAttemptNote, SandboxFollowingNote, SandboxGoalNote,
-    SandboxMomentNote, SandboxPositionKind, SandboxPositionNote, SandboxRunNote, SandboxSaveNote,
-    SandboxSessionNote, SandboxSettleReport, SandboxSnapshot, SandboxSnapshotMode,
+    SandboxMomentNote, SandboxPlaybackNote, SandboxPositionKind, SandboxPositionNote,
+    SandboxRunNote, SandboxSaveNote, SandboxSessionNote, SandboxSettleReport, SandboxSnapshot,
+    SandboxSnapshotMode,
 };
 use crate::game_thread;
 use crate::sandbox_scenario::{MomentResult, ScenarioAttempt};
@@ -211,6 +212,33 @@ pub(super) fn note_run(
             frame,
             state: state.into(),
             keyframe: keyframe.map(Into::into),
+            playback: None,
+        },
+    );
+}
+
+/// Notes what the playback of the computer players' commands did in a run of `kind`, or in the
+/// builder's Play, as it ends at `frame`.
+pub(super) fn note_playback(kind: RunKind, frame: u32, state: &str, counts: super::Counts) {
+    let mut notes = NOTES.lock();
+    let seq = notes.seq();
+    push(
+        &mut notes.runs,
+        SandboxRunNote {
+            seq,
+            run: run_name(kind).into(),
+            event: "playback".into(),
+            frame,
+            state: state.into(),
+            keyframe: None,
+            playback: Some(SandboxPlaybackNote {
+                played: counts.played,
+                dropped: counts.dropped,
+                found_by_place: counts.found_by_place,
+                converted: counts.converted,
+                retried: counts.retried,
+                sent_on: counts.sent_on,
+            }),
         },
     );
 }
@@ -344,6 +372,29 @@ pub fn act(action: DebugSandboxAction) {
         }
         DebugSandboxAction::SetVaryLuck { on } => authoring(AuthoringChange::SetVaryLuck(on)),
         DebugSandboxAction::SetVision { vision } => authoring(AuthoringChange::SetVision(vision)),
+        DebugSandboxAction::KillInArea {
+            left,
+            top,
+            right,
+            bottom,
+        } => SandboxAction::KillInArea {
+            left,
+            top,
+            right,
+            bottom,
+            boxed: true,
+        },
+        DebugSandboxAction::ActAs { player } => SandboxAction::ActAs(player),
+        DebugSandboxAction::SetControlledBy {
+            player,
+            controlled_by,
+        } => authoring(AuthoringChange::SetControlledBy {
+            player,
+            controlled_by,
+        }),
+        DebugSandboxAction::SetRecordingEnd { player, then } => {
+            authoring(AuthoringChange::SetRecordingEnd { player, then })
+        }
     });
 }
 
@@ -381,7 +432,7 @@ pub fn snapshot() -> Option<SandboxSnapshot> {
 /// another length than the game reads is dropped, as the game would misread the turn holding it.
 pub(super) unsafe fn send_command(bw: &BwScr, unit_type: bw_dat::UnitId, command: &[u8]) {
     unsafe {
-        let Some(person) = super::control::person(bw) else {
+        let Some(player) = super::control::acting_as(bw) else {
             return;
         };
         let length = crate::bw::commands::command_length(command, bw.game_command_lengths());
@@ -397,7 +448,7 @@ pub(super) unsafe fn send_command(bw: &BwScr, unit_type: bw_dat::UnitId, command
         let units: Vec<crate::bw::unit::Unit> = bw
             .active_units()
             .filter(|x| {
-                x.player() == person
+                x.player() == player
                     && x.id() == unit_type
                     && !x.is_burrowed()
                     && !super::is_dying_or_erased(*x)

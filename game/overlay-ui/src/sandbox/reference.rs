@@ -277,7 +277,7 @@ pub(super) fn strip(
                     row(ui, HEIGHT, |ui| {
                         ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
                         if draft.recording {
-                            recording(ui, draft, asked);
+                            recording(ui, view, draft, asked);
                         } else if let Some(session) =
                             preview.filter(|x| x.mode != ScenarioMode::Opening)
                         {
@@ -365,8 +365,13 @@ fn no_run(ui: &mut Ui, draft: &super::ScenarioDraftView, asked: &mut Vec<Sandbox
     note_line(ui, &why);
 }
 
-/// The strip while the run is recorded: how long it is so far, and Stop.
-fn recording(ui: &mut Ui, draft: &super::ScenarioDraftView, asked: &mut Vec<SandboxCommand>) {
+/// The strip while the run is recorded: how long it is so far, who is recorded, and Stop.
+fn recording(
+    ui: &mut Ui,
+    view: &SandboxView,
+    draft: &super::ScenarioDraftView,
+    asked: &mut Vec<SandboxCommand>,
+) {
     let label = tr!("sandbox.referenceStop", "Stop");
     let stop = strip_button(ui, Icon::Stop, &label, true, true);
     hint(
@@ -386,13 +391,45 @@ fn recording(ui: &mut Ui, draft: &super::ScenarioDraftView, asked: &mut Vec<Sand
     ui.painter()
         .circle_filled(dot.center(), 5.0, theme::TEXT_NEGATIVE);
     ui.label(text::numeral(15.0).job(&clock_of_frames(draft.recording_frames.unwrap_or(0))));
-    note_line(
-        ui,
-        &tr!(
-            "sandbox.referenceRecording",
-            "Recording: your commands and where you look are kept"
+    note_line(ui, &recorded_line(view, draft));
+}
+
+/// Who the take being recorded records: the person, and each side given orders in it, by its race
+/// where it has one.
+pub(super) fn recorded_line(view: &SandboxView, draft: &super::ScenarioDraftView) -> String {
+    let mut who = vec![tr!("sandbox.referenceRecordingYou", "You")];
+    for side in &draft.recording_sides {
+        let player = view.players.iter().find(|x| x.id == side.player);
+        let name = match player {
+            Some(player) => match player.race {
+                Some(race) => race.label(),
+                None => player.name.clone(),
+            },
+            None => continue,
+        };
+        who.push(match side.replacing {
+            true => tr!(
+                "sandbox.referenceRecordingReplacing",
+                "{{side}} (replacing)",
+                side = name
+            ),
+            false => name,
+        });
+    }
+    let who = who.join(", ");
+    let others = view.players.iter().any(|x| !x.you);
+    match others && draft.recording_sides.is_empty() {
+        true => tr!(
+            "sandbox.referenceRecordingOthers",
+            "Recording · {{who}} · Click another side's units to command it",
+            who = who
         ),
-    );
+        false => tr!(
+            "sandbox.referenceRecordingWho",
+            "Recording · {{who}}",
+            who = who
+        ),
+    }
 }
 
 /// The strip over a run looked over: play and pause, the time and the track with the moments

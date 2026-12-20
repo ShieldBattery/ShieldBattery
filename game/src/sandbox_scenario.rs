@@ -290,6 +290,11 @@ pub struct ScenarioRun {
     /// Where the person's view was over the run (see [`CameraKey`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub camera: Vec<CameraKey>,
+    /// What the players controlled by recorded orders were recorded doing as the run was recorded,
+    /// as 16 hex digits: other orders, or another end to them, may not give the run's game. None
+    /// when no player was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opponents_hash: Option<String>,
 }
 
 /// Where the person's view was centred from `frame` of a run on, until the next key: a key at each
@@ -427,6 +432,59 @@ pub enum ControlledBy {
     /// The replay the scenario was taken from: its units are given the commands the player gave
     /// there next (see [`ReplaySource`]).
     Replay,
+    /// The player's [`ScenarioPlayer::recording`]: its units are given the orders the author gave
+    /// them in the builder, at the same frames of every attempt.
+    Recorded,
+}
+
+/// The orders the author gave a computer player's units in the builder, kept the way a replay's
+/// are (see [`ReplaySource`]): a command names units by the tags they had as it was recorded, so
+/// each tag it names comes with what the unit was then, for the unit standing in for it in an
+/// attempt to be found.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SideRecording {
+    /// How many frames it lasts, counted from the start of a run.
+    pub frames: u32,
+    /// The tag each of the scenario's units had as it started, by its index; 0 for none.
+    pub unit_tags: Vec<u32>,
+    /// What the player had selected and in their control groups as it started.
+    #[serde(flatten)]
+    pub state: ReplayPlayerState,
+    /// By frame.
+    pub commands: Vec<RecordedCommand>,
+    /// What the player's units do once it has played to its end.
+    pub then: RecordingEnd,
+}
+
+/// A command of a [`SideRecording`], given as its player.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordedCommand {
+    /// The frame it ran on, counted from the start of a run.
+    pub frame: u32,
+    /// The command's bytes, in base64.
+    pub bytes: String,
+    /// Each unit the command names, as it was when the command ran.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub units: Vec<ReplayUnit>,
+}
+
+/// What a recorded player's idle units do once their recording has ended.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum RecordingEnd {
+    /// Keep their last orders and the game's own reactions.
+    #[default]
+    Stay,
+    /// Attack-move to the area at index `area` of [`Scenario::areas`].
+    AttackMoveTo { area: u32 },
+    /// Attack-move to the nearest enemy unit they see, or to the nearest one anywhere.
+    Hunt,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -489,6 +547,9 @@ pub struct ScenarioPlayer {
     /// For a computer: who gives its units their orders.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub controlled_by: Option<ControlledBy>,
+    /// For a computer [`ControlledBy::Recorded`]: the orders the author gave its units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recording: Option<SideRecording>,
     /// The tiles the player has explored, as runs along the map's rows, for a scenario taken from
     /// a replay. Left out, the player starts with the map unexplored, as every game does.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -816,6 +877,33 @@ mod test {
         let sample: serde_json::Value = serde_json::from_str(MUTA_SAMPLE).unwrap();
         assert_eq!(numbers_as_floats(written), numbers_as_floats(sample));
         assert!(!scenario.goals.is_empty());
+    }
+
+    const RECORDED_SAMPLE: &str =
+        include_str!("../../common/sandbox/scenario-recorded-sample.json");
+
+    #[test]
+    fn the_recorded_sample_reads_back_exactly_as_it_is_written() {
+        let scenario: Scenario = serde_json::from_str(RECORDED_SAMPLE).expect("The sample reads");
+        let written = serde_json::to_value(&scenario).expect("The sample writes");
+        let sample: serde_json::Value = serde_json::from_str(RECORDED_SAMPLE).unwrap();
+        assert_eq!(numbers_as_floats(written), numbers_as_floats(sample));
+        let zerg = &scenario.players[1];
+        assert_eq!(zerg.controlled_by, Some(ControlledBy::Recorded));
+        let recording = zerg.recording.as_ref().expect("The Zerg side's recording");
+        assert_eq!(recording.unit_tags.len(), scenario.units.len());
+        assert_eq!(recording.then, RecordingEnd::Hunt);
+        let reference = scenario.reference.as_ref().expect("The reference run");
+        assert!(reference.opponents_hash.is_some());
+        // The reference run holds the Zerg side's commands as they were played back in it.
+        let zerg_commands: Vec<&String> = reference
+            .commands
+            .iter()
+            .filter(|x| x.player == 1)
+            .map(|x| &x.bytes)
+            .collect();
+        let recorded: Vec<&String> = recording.commands.iter().map(|x| &x.bytes).collect();
+        assert_eq!(zerg_commands, recorded);
     }
 
     #[test]

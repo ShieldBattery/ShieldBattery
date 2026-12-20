@@ -30,7 +30,19 @@
 //! Trying is at full speed and the world never stops; the coaching's moments come up as hints
 //! while it runs (see [`super::coach`]). Watching and reviewing go at any speed and pause, and
 //! watching stops at each moment until the person goes on.
+//!
+//! The computer players' sides controlled by the replay the scenario was taken from, or by orders
+//! the author recorded, have them played back in an attempt (see [`super::playback`]), and kept
+//! with it like the person's own; the reference run holds every command given in it, those played
+//! back included, and so plays back as it was without them.
+//!
+//! The reference run is recorded in the builder's Play, in a take: the author's commands are kept
+//! as they act as the person, and as any computer player whose units they click and command (see
+//! [`super::control`]), while the sides with recorded orders they give none play them back. As the
+//! take ends, each side the author gave orders to has the orders it was given in the take, the
+//! ones played back before the author took it over included, as its recording from then on.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -43,7 +55,8 @@ use super::coach::{self, Coach, Hints, Mark, Moment};
 use super::judge::{GoalPanel, Judge, Progress};
 use super::mode::{self, Mode};
 use super::pace::{self, Speed};
-use super::practise::{self, Driver};
+use super::playback::{self, Driver, Script};
+use super::practise;
 use super::scenario::{self, UnitTag};
 use super::state::{self, Kept};
 use super::{control, keep_wanted_cheat_flags, orders, reveal};
@@ -52,8 +65,8 @@ use crate::bw::unit::Unit;
 use crate::bw_scr::BwScr;
 use crate::game_thread;
 use crate::sandbox_scenario::{
-    AttemptEvent, AttemptOutcome, MomentResult, ScenarioAttempt, ScenarioCommand, ScenarioRun,
-    Vision,
+    AttemptEvent, AttemptOutcome, ControlledBy, MomentResult, ReplayPlayerState, ReplayUnit,
+    ScenarioAttempt, ScenarioCommand, ScenarioRun, Vision,
 };
 
 /// How many frames apart a run's keyframes are, at first: a second of game time.
@@ -91,7 +104,7 @@ struct Keyframe {
     judge: Judge,
     coach: Coach,
     hash: String,
-    /// Where an attempt's playback of the replay its scenario was taken from had got.
+    /// Where an attempt's playback of its opponents' commands had got.
     driver: Option<Driver>,
 }
 
@@ -126,9 +139,9 @@ struct Run {
     start_hash: String,
     /// Where the person looked over it.
     camera: Track,
-    /// The playback of the replay the scenario was taken from: of its opponents in an attempt
-    /// being tried, and of every player in the reference run made from it, until the reference
-    /// run has been followed through once and keeps the commands it gave.
+    /// The playback of commands given elsewhere: of its opponents' in an attempt being tried, and
+    /// of every player's in the reference run made from the replay the scenario was taken from,
+    /// until the reference run has been followed through once and keeps the commands it gave.
     driver: Option<Driver>,
 }
 
@@ -194,6 +207,8 @@ pub struct AttemptSummary {
 
 struct Session {
     content: Content,
+    /// What an attempt plays back of its opponents.
+    scripts: Vec<Arc<Script>>,
     person: u8,
     /// Whether it was opened from the builder, to go back to editing as it ends; `None` for a
     /// game started to play its scenario. Holds the speed and reveal the builder had.
@@ -253,10 +268,26 @@ struct Recording {
     start_frame: u32,
     start_hash: String,
     commands: Vec<Command>,
+    /// What each unit each of `commands` names was as it ran, its owner's game player id or
+    /// [`playback::NO_OWNER`].
+    units: Vec<Vec<ReplayUnit>>,
     camera: Track,
+    /// The tags of the units there were at the start.
+    start_units: Vec<u32>,
+    /// What each player had selected and grouped at the start, by game player id.
+    start_states: Vec<(u8, ReplayPlayerState)>,
+    /// The computer players the author has given orders to, by game player id, in the order they
+    /// first did.
+    ordered: Vec<u8>,
+    /// The game player ids of the sides that had recorded orders as the take started.
+    recorded: Vec<u8>,
 }
 
 static RECORDING: Mutex<Option<Recording>> = Mutex::new(None);
+
+/// The playback of the recorded sides' orders in the builder's Play: the game frame Play started
+/// on, and the driver.
+static PLAY_DRIVER: Mutex<Option<(u32, Driver)>> = Mutex::new(None);
 
 /// Whether a seek's steps are running, which nothing else of the session acts on.
 static SEEKING: AtomicBool = AtomicBool::new(false);
@@ -274,6 +305,7 @@ pub fn set_saved_hints(hints: Hints) {
 pub(super) fn reset_for_game_init() {
     *SESSION.lock() = None;
     *RECORDING.lock() = None;
+    *PLAY_DRIVER.lock() = None;
     SEEKING.store(false, Ordering::Relaxed);
     RECORD_AFTER_REBUILD.store(false, Ordering::Relaxed);
 }
@@ -401,6 +433,11 @@ unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) ->
             return false;
         };
         let content = authored.content();
+        let mut scripts = Vec::new();
+        if !content.replayed.is_empty() {
+            scripts.extend(practise::replay_script(bw, &content.replayed));
+        }
+        scripts.extend(content.recorded.iter().cloned());
         let Some(start) = state::capture(bw) else {
             warn!(
                 "Sandbox session: the start can't be kept: {:?}",
@@ -434,6 +471,7 @@ unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) ->
         // run from the moment as one.
         let reference = reference.or_else(|| {
             let players = practise::all_players()?;
+            let script = practise::replay_script(bw, &players)?;
             Some(Run {
                 kind: RunKind::Reference,
                 seed: content.seed,
@@ -449,7 +487,7 @@ unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) ->
                 ended: None,
                 start_hash: String::new(),
                 camera: Track::default(),
-                driver: Some(Driver::new(players)),
+                driver: Some(Driver::new(vec![script])),
             })
         });
         let has_reference = reference.is_some();
@@ -474,6 +512,7 @@ unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) ->
         );
         *SESSION.lock() = Some(Session {
             content,
+            scripts,
             person,
             builder,
             start,
@@ -760,10 +799,10 @@ unsafe fn begin_run(bw: &BwScr, kind: RunKind, seed: Option<u32>) -> bool {
         let judge = Judge::start(bw, &session.content.goals, session.person);
         let coach = Coach::new(&session.content.moments);
         let driver = match kind {
-            RunKind::Attempt => practise::replay_controlled()
-                .filter(|x| !x.is_empty())
-                .map(Driver::new),
-            RunKind::Reference => None,
+            RunKind::Attempt if !session.scripts.is_empty() => {
+                Some(Driver::new(session.scripts.clone()))
+            }
+            _ => None,
         };
         let keyframe = state::capture(bw).map(|kept| Keyframe {
             frame: 0,
@@ -787,6 +826,19 @@ unsafe fn begin_run(bw: &BwScr, kind: RunKind, seed: Option<u32>) -> bool {
                         "Sandbox session: the reference run was recorded from a start hashing \
                          {expected:?}, this one hashes {start_hash}; it may not play back as \
                          recorded"
+                    );
+                }
+                let recorded_against = session
+                    .content
+                    .reference
+                    .as_ref()
+                    .and_then(|x| x.opponents_hash.clone());
+                if recorded_against != session.content.opponents_hash {
+                    session.reference_matches = false;
+                    warn!(
+                        "Sandbox session: the reference run was recorded against opponents \
+                         {recorded_against:?}, these are {:?}; an attempt's may play otherwise",
+                        session.content.opponents_hash
                     );
                 }
                 let Some(run) = session.reference.as_mut() else {
@@ -1154,6 +1206,17 @@ unsafe fn try_from_here(bw: &BwScr) {
         let Some(run) = session.shown_run() else {
             return;
         };
+        let scripts = &session.scripts;
+        // The playback of the attempt's opponents from frame `frame` on: an attempt's own where it
+        // was at a keyframe of it, otherwise one taking up the opponents' commands from there.
+        let resumed = |frame: u32, of_attempt: Option<&Driver>| match run.kind {
+            _ if scripts.is_empty() => None,
+            RunKind::Attempt => of_attempt.cloned(),
+            RunKind::Reference => Some(match frame {
+                0 => Driver::new(scripts.clone()),
+                frame => Driver::resumed_from(scripts.clone(), frame),
+            }),
+        };
         // Keyframes are kept states, cloned as they are.
         let keyframes: Vec<Keyframe> = run
             .keyframes
@@ -1165,7 +1228,7 @@ unsafe fn try_from_here(bw: &BwScr) {
                 judge: x.judge.clone(),
                 coach: x.coach.clone(),
                 hash: x.hash.clone(),
-                driver: x.driver.clone(),
+                driver: resumed(x.frame, x.driver.as_ref()),
             })
             .collect();
         let attempt = Run {
@@ -1192,9 +1255,7 @@ unsafe fn try_from_here(bw: &BwScr) {
                 track.cut_after(now);
                 track
             },
-            driver: practise::replay_controlled()
-                .filter(|x| !x.is_empty())
-                .map(|players| Driver::resumed_after(players, now)),
+            driver: (!scripts.is_empty()).then(|| Driver::resumed_from(scripts.clone(), now)),
         };
         let from = run.kind;
         session.attempt = Some(attempt);
@@ -1233,6 +1294,8 @@ unsafe fn end_attempt(bw: &BwScr, outcome: AttemptOutcome, frame: u32) {
         run.playback = true;
         if let Some(driver) = run.driver.take() {
             info!("Sandbox session: attempt ended: {}", driver.summary());
+            #[cfg(debug_assertions)]
+            super::debug::note_playback(RunKind::Attempt, frame, &state, driver.counts());
         }
         run.cursor = run.commands.len();
         let attempt = ScenarioAttempt {
@@ -1283,55 +1346,52 @@ unsafe fn end_attempt(bw: &BwScr, outcome: AttemptOutcome, frame: u32) {
 /// played back. Runs between steps, once the person's own actions are carried out.
 pub(super) unsafe fn before_step(bw: &BwScr) {
     unsafe {
-        // The replay's commands due in a run of a scenario taken from it: kept by the reference
-        // run, to be played back below as its own, and run now in an attempt, kept with it.
-        let driven: Vec<Command> = {
+        if mode::mode() == Mode::Play {
+            drive_play(bw);
+        }
+        // The commands of the players played back in a run: in an attempt run now and kept with
+        // it, in the reference run made from a replay kept by it as its own as they run.
+        let taken = {
             let mut guard = SESSION.lock();
             let Some(session) = guard.as_mut() else {
                 return;
             };
             let frame = run_frame(bw, session);
-            match session.shown_run_mut() {
-                Some(run) if run.driver.is_some() => {
-                    let due: Vec<Command> = run
-                        .driver
-                        .as_mut()
-                        .map(|x| x.due(bw, frame))
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|(player, bytes)| Command {
-                            frame,
-                            player,
-                            bytes,
-                        })
-                        .collect();
-                    match run.playback {
-                        true => {
-                            run.commands.extend(due);
-                            Vec::new()
-                        }
-                        false => due,
-                    }
-                }
-                _ => Vec::new(),
-            }
+            let person = session.person;
+            session
+                .shown_run_mut()
+                .and_then(|run| Some((run.kind, run.driver.take()?, frame, person)))
         };
-        for command in driven {
-            if let Err(e) = orders::run_commands(bw, command.player, &command.bytes) {
-                debug!(
-                    "Sandbox session: couldn't play back the replay's command {:x?} as player {}: \
-                     {e:?}",
-                    command.bytes, command.player
-                );
-            }
+        if let Some((kind, mut driver, frame, person)) = taken {
+            let mut driven = Vec::new();
+            driver.drive(bw, frame, &mut |player, bytes| {
+                if let Err(e) = orders::run_commands(bw, player, bytes) {
+                    debug!(
+                        "Sandbox session: couldn't play back the command {bytes:x?} as player \
+                         {player}: {e:?}"
+                    );
+                }
+                driven.push(Command {
+                    frame,
+                    player,
+                    bytes: bytes.to_vec(),
+                });
+            });
             let mut guard = SESSION.lock();
-            if let Some(run) = guard
-                .as_mut()
-                .and_then(|x| x.attempt.as_mut())
-                .filter(|x| !x.playback)
-            {
-                run.commands.push(command);
-                run.cursor = run.commands.len();
+            if let Some(session) = guard.as_mut() {
+                let moments = session.content.moments.clone();
+                if let Some(run) = session.run_mut(kind) {
+                    run.driver = Some(driver);
+                    for command in &driven {
+                        if run.playback && command.player == person {
+                            run.coach
+                                .note_command(&moments, command.frame, &command.bytes);
+                        }
+                    }
+                    // They ran after the frame's commands of the person's, and go after them.
+                    run.commands.extend(driven);
+                    run.cursor = run.commands.len();
+                }
             }
         }
         let due: Vec<Command> = {
@@ -1374,17 +1434,144 @@ pub(super) unsafe fn before_step(bw: &BwScr) {
     }
 }
 
+/// Plays back the recorded sides' orders due in the builder's Play, keeping them with the
+/// reference run being recorded, if one is.
+unsafe fn drive_play(bw: &BwScr) {
+    unsafe {
+        let Some((start_frame, mut driver)) = PLAY_DRIVER.lock().take() else {
+            return;
+        };
+        let frame = bw
+            .rollback_frame_count()
+            .unwrap_or(0)
+            .saturating_sub(start_frame);
+        driver.drive(bw, frame, &mut |player, bytes| {
+            if let Err(e) = orders::run_commands(bw, player, bytes) {
+                debug!(
+                    "Sandbox session: couldn't play back the command {bytes:x?} as player \
+                     {player}: {e:?}"
+                );
+            }
+            if let Some(recording) = RECORDING.lock().as_mut() {
+                recording.note(bw, player, bytes, frame);
+            }
+        });
+        let mut guard = PLAY_DRIVER.lock();
+        if guard.is_none() {
+            *guard = Some((start_frame, driver));
+        }
+    }
+}
+
+/// Starts playing back the recorded sides' orders, as the builder's Play starts.
+pub(super) unsafe fn start_play(bw: &BwScr) {
+    let scripts = authoring::current()
+        .map(|x| x.recorded_scripts())
+        .unwrap_or_default();
+    let frame = unsafe { bw.rollback_frame_count() }.unwrap_or(0);
+    *PLAY_DRIVER.lock() = (!scripts.is_empty()).then(|| (frame, Driver::new(scripts)));
+}
+
+/// Stops playing back the recorded sides' orders, as the builder's Play is left.
+pub(super) unsafe fn stop_play(bw: &BwScr) {
+    let Some((start_frame, driver)) = PLAY_DRIVER.lock().take() else {
+        return;
+    };
+    info!("Sandbox session: Play ended: {}", driver.summary());
+    #[cfg(debug_assertions)]
+    unsafe {
+        let frame = bw.rollback_frame_count().unwrap_or(0);
+        super::debug::note_playback(
+            RunKind::Reference,
+            frame.saturating_sub(start_frame),
+            &hash(bw),
+            driver.counts(),
+        );
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = (bw, start_frame);
+}
+
+impl Recording {
+    /// The recording each side the author gave orders to has from the take, of `frames` frames:
+    /// every command given as it, those played back before the author took it over included.
+    fn side_recordings(&self, frames: u32) -> Vec<(u8, authoring::Recording)> {
+        self.ordered
+            .iter()
+            .map(|&player| {
+                let commands = self
+                    .commands
+                    .iter()
+                    .zip(&self.units)
+                    .filter(|x| x.0.player == player)
+                    .map(|(command, units)| playback::ScriptCommand {
+                        frame: command.frame,
+                        player,
+                        bytes: command.bytes.clone(),
+                        units: units.clone(),
+                    })
+                    .collect();
+                let recording = authoring::Recording {
+                    frames: frames.max(1),
+                    // The take's own units, which have their tags in this game.
+                    start: self.start_units.iter().map(|&x| (x, x)).collect(),
+                    state: self
+                        .start_states
+                        .iter()
+                        .find(|x| x.0 == player)
+                        .map(|x| x.1.clone())
+                        .unwrap_or_default(),
+                    commands,
+                };
+                (player, recording)
+            })
+            .collect()
+    }
+
+    /// Whether the take leaves the reference run as it was: it gave orders to other sides only,
+    /// none to the person `person`, so it records their orders alone.
+    fn keeps_reference(&self, person: Option<u8>) -> bool {
+        let person_ordered = self
+            .commands
+            .iter()
+            .any(|x| Some(x.player) == person && playback::is_order(&x.bytes));
+        !self.ordered.is_empty() && !person_ordered
+    }
+
+    /// Keeps `command`, just run as `player` at frame `frame` of the take.
+    unsafe fn note(&mut self, bw: &BwScr, player: u8, command: &[u8], frame: u32) {
+        self.commands.push(Command {
+            frame,
+            player,
+            bytes: command.to_vec(),
+        });
+        self.units.push(unsafe {
+            playback::units_named(bw, command, |owner| (owner < 8).then_some(owner))
+        });
+    }
+}
+
 /// Keeps `command`, just run as `player`, with the attempt being tried or the reference run being
 /// recorded, at the frame of the run it ran at.
 pub(super) unsafe fn note_command(bw: &BwScr, player: u8, command: &[u8]) {
     unsafe {
         let frame = bw.rollback_frame_count().unwrap_or(0);
         if let Some(recording) = RECORDING.lock().as_mut() {
-            recording.commands.push(Command {
-                frame: frame.saturating_sub(recording.start_frame),
-                player,
-                bytes: command.to_vec(),
-            });
+            let at = frame.saturating_sub(recording.start_frame);
+            recording.note(bw, player, command, at);
+            // The author takes a computer player's side over with the first order they give it:
+            // whatever it had recorded stops playing back.
+            let person = control::person(bw);
+            if Some(player) != person
+                && playback::is_order(command)
+                && !recording.ordered.contains(&player)
+            {
+                recording.ordered.push(player);
+                if let Some((_, driver)) = PLAY_DRIVER.lock().as_mut() {
+                    driver.release(player);
+                }
+                info!("Sandbox session: recording: the author took over player {player}");
+            }
             return;
         }
         let mut guard = SESSION.lock();
@@ -1928,16 +2115,34 @@ unsafe fn start_recording(bw: &BwScr) {
         seed_rng(bw, authored.seed);
         let start_hash = hash(bw);
         let start_frame = bw.rollback_frame_count().unwrap_or(0);
+        let start_units = match bw.unit_array() {
+            Some(array) => super::units_with_loaded(bw)
+                .into_iter()
+                .filter(|&x| !super::is_dying_or_erased(x))
+                .map(|x| array.to_unique_id(x))
+                .collect(),
+            None => Vec::new(),
+        };
         *RECORDING.lock() = Some(Recording {
             seed: authored.seed,
             start_frame,
             start_hash: start_hash.clone(),
             commands: Vec::new(),
+            units: Vec::new(),
             camera: {
                 let mut track = Track::default();
                 track.note(0, camera::view_centre(bw));
                 track
             },
+            start_units,
+            start_states: (0..8).map(|x| (x, playback::player_state(bw, x))).collect(),
+            ordered: Vec::new(),
+            recorded: authored
+                .sides
+                .iter()
+                .filter(|x| x.controlled_by == ControlledBy::Recorded && x.recording.is_some())
+                .map(|x| x.player)
+                .collect(),
         });
         info!(
             "Sandbox session: recording the reference run from frame {start_frame}, seed {:#010x}; \
@@ -1947,6 +2152,21 @@ unsafe fn start_recording(bw: &BwScr) {
         #[cfg(debug_assertions)]
         super::debug::note_run(RunKind::Reference, "record", 0, &start_hash, None);
     }
+}
+
+/// While a take is recorded, the computer players the author has given orders to, with whether each
+/// had a recording the take replaces.
+pub(super) fn recording_sides() -> Vec<(u8, bool)> {
+    RECORDING
+        .lock()
+        .as_ref()
+        .map_or_else(Vec::new, |recording| {
+            recording
+                .ordered
+                .iter()
+                .map(|&x| (x, recording.recorded.contains(&x)))
+                .collect()
+        })
 }
 
 /// Whether a reference run is being recorded.
@@ -1963,6 +2183,23 @@ pub(super) unsafe fn finish_recording(bw: &BwScr) {
         let frame = bw.rollback_frame_count().unwrap_or(0);
         let frames = frame.saturating_sub(recording.start_frame);
         let state = hash(bw);
+        let person = control::person(bw);
+        for (player, side) in recording.side_recordings(frames) {
+            info!(
+                "Sandbox session: recorded {} commands of player {player} over {frames} frames",
+                side.commands.len()
+            );
+            authoring::set_recording(player, side);
+        }
+        if recording.keeps_reference(person) {
+            info!(
+                "Sandbox session: recorded the orders of players {:?}; the reference run is kept",
+                recording.ordered
+            );
+            #[cfg(debug_assertions)]
+            super::debug::note_run(RunKind::Reference, "recordedSides", frames, &state, None);
+            return;
+        }
         let run = ScenarioRun {
             seed: recording.seed,
             frames,
@@ -1970,6 +2207,8 @@ pub(super) unsafe fn finish_recording(bw: &BwScr) {
             commands: scenario_commands(&recording.commands, Some),
             start_hash: Some(recording.start_hash),
             camera: recording.camera.0,
+            // Set as it becomes the reference run.
+            opponents_hash: None,
         };
         info!(
             "Sandbox session: recorded a reference run of {frames} frames and {} commands; state \
@@ -2247,6 +2486,80 @@ fn run_kind_name(kind: RunKind) -> &'static str {
 mod test {
     use super::*;
 
+    /// A take of 100 frames that played back player 2's recorded orders until the author gave it
+    /// one at frame 40, with the person's commands among them.
+    fn take(person_orders: bool) -> Recording {
+        let select = |tag: u8| vec![0x63, 1, tag, 0, 0, 0];
+        let stop = vec![0x1a, 0];
+        let mut recording = Recording {
+            seed: 1,
+            start_frame: 500,
+            start_hash: String::new(),
+            commands: Vec::new(),
+            units: Vec::new(),
+            camera: Track::default(),
+            start_units: vec![10, 20],
+            start_states: vec![
+                (0, ReplayPlayerState::default()),
+                (
+                    2,
+                    ReplayPlayerState {
+                        selection: vec![20],
+                        groups: Vec::new(),
+                    },
+                ),
+            ],
+            ordered: vec![2],
+            recorded: vec![2],
+        };
+        let mut add = |frame, player, bytes: Vec<u8>| {
+            recording.commands.push(Command {
+                frame,
+                player,
+                bytes,
+            });
+            recording.units.push(vec![ReplayUnit(20, 2, 37, 64, 64)]);
+        };
+        add(0, 2, select(20));
+        add(10, 0, select(10));
+        if person_orders {
+            add(12, 0, stop.clone());
+        }
+        add(30, 2, stop.clone());
+        add(40, 2, stop);
+        recording
+    }
+
+    #[test]
+    fn a_side_given_orders_records_the_take_it_had_played_back_and_was_given() {
+        let take = take(true);
+        let sides = take.side_recordings(100);
+        assert_eq!(sides.len(), 1);
+        let (player, side) = &sides[0];
+        assert_eq!(*player, 2);
+        assert_eq!(side.frames, 100);
+        assert_eq!(side.start, vec![(10, 10), (20, 20)]);
+        assert_eq!(side.state.selection, vec![20]);
+        let frames: Vec<u32> = side.commands.iter().map(|x| x.frame).collect();
+        assert_eq!(frames, vec![0, 30, 40]);
+        assert!(
+            side.commands
+                .iter()
+                .all(|x| x.player == 2 && x.units.len() == 1)
+        );
+    }
+
+    #[test]
+    fn a_take_of_other_sides_orders_alone_keeps_the_reference_run() {
+        assert!(!take(true).keeps_reference(Some(0)));
+        // The person selected, but gave no order.
+        assert!(take(false).keeps_reference(Some(0)));
+        let mut none = take(false);
+        none.ordered.clear();
+        // Nobody given an order: the take is the reference run, as it always was.
+        assert!(!none.keeps_reference(Some(0)));
+    }
+
     #[test]
     fn commands_keep_their_bytes_through_the_scenario_format() {
         let commands = vec![
@@ -2269,6 +2582,7 @@ mod test {
             commands: saved,
             start_hash: None,
             camera: Vec::new(),
+            opponents_hash: None,
         };
         let back: Vec<Command> = reference_commands(&run)
             .into_iter()

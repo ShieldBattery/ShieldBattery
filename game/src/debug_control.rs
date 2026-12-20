@@ -185,8 +185,8 @@ pub enum DebugSandboxAction {
     SetHints {
         hints: String,
     },
-    /// Send what the local player's input sends to give the game command `command` to the
-    /// person's units of `unit_type`: a selection of them (as many as a selection holds, first in
+    /// Send what the local player's input sends to give the game command `command` to the units of
+    /// `unit_type` of the player the person acts as (see `ActAs`): a selection of them (as many as a selection holds, first in
     /// the unit array first), then the command. Both go through the game's command sender, as a
     /// click on the command card's do. A command of another length than the game reads is dropped.
     Command {
@@ -244,6 +244,30 @@ pub enum DebugSandboxAction {
     },
     SetVision {
         vision: crate::sandbox_scenario::Vision,
+    },
+    /// Kills every unit standing inside the map pixels from (`left`, `top`) to (`right`,
+    /// `bottom`), the map's resources left alone, as a box drawn with the Erase tool does.
+    KillInArea {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    },
+    /// Acts as the game player `player`, or as the person themselves for none, as a click on one
+    /// of their units does: while editing, and while a take is recorded.
+    ActAs {
+        player: Option<u8>,
+    },
+    /// Sets who gives the game player `player`'s units their orders, as the inspector's Controlled
+    /// by does.
+    SetControlledBy {
+        player: u8,
+        controlled_by: crate::sandbox_scenario::ControlledBy,
+    },
+    /// Sets what the game player `player`'s units do once their recording has played to its end.
+    SetRecordingEnd {
+        player: u8,
+        then: crate::sandbox_scenario::RecordingEnd,
     },
 }
 
@@ -578,7 +602,10 @@ pub struct SandboxRunNote {
     pub seq: u32,
     /// `reference` or `attempt`.
     pub run: String,
-    /// `start`, `end`, `seek`, `rewind`, `tryFromHere`, `record` or `recorded`.
+    /// `start`, `end`, `seek`, `rewind`, `tryFromHere`, `record`, `recorded`, `recordedSides`
+    /// (a take that gave orders only to computer players' sides, the reference run kept), or
+    /// `playback` (what the playback of its computer players' commands did, as an attempt or the
+    /// builder's Play ends).
     pub event: String,
     /// The frame of the run, counted from its start.
     pub frame: u32,
@@ -586,6 +613,23 @@ pub struct SandboxRunNote {
     pub state: String,
     /// For a rewind, the hash of the keyframe it went back to as the keyframe was taken.
     pub keyframe: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub playback: Option<SandboxPlaybackNote>,
+}
+
+/// What the playback of a run's computer players' commands did.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxPlaybackNote {
+    pub played: u32,
+    pub dropped: u32,
+    pub found_by_place: u32,
+    /// Orders at an enemy unit gone, given as attack-moves to where it was.
+    pub converted: u32,
+    /// Units sent again to where an order sent them, as they sat idle short of it.
+    pub retried: u32,
+    /// Units sent on by what their side does once its recording has ended.
+    pub sent_on: u32,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]
@@ -1208,6 +1252,7 @@ mod tests {
                     frame: 48,
                     state: "0123456789abcdef".into(),
                     keyframe: Some("0123456789abcdef".into()),
+                    playback: None,
                 }],
                 attempts: vec![],
                 session: None,

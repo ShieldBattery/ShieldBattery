@@ -43,8 +43,8 @@ use crate::observer::ProductionIcon;
 use crate::playback_controls::{ARROW_SIZE, SpeedArrow, paint_speed_arrow, play_pause_button};
 use crate::{tr, tr_plural};
 pub use authoring::{
-    DraftGoalView, DraftMomentView, NewGoal, NewMark, ReferenceStale, RosterEntry,
-    ScenarioDraftView, ScenarioEdit,
+    DraftGoalView, DraftMomentView, DraftSideView, NewGoal, NewMark, RecordingSideView,
+    ReferenceStale, RosterEntry, ScenarioDraftView, ScenarioEdit, SideControl, SideEnd,
 };
 use icons::{Icon, paint_icon};
 pub use placement::spawn_positions;
