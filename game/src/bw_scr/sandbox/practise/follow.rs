@@ -381,6 +381,7 @@ unsafe fn take(bw: &BwScr, side: u8) -> Option<Taken> {
             .map(|&id| player_state(bw, id))
             .collect();
         let mut scenario = captured.scenario;
+        super::view_own_side(&mut scenario);
         scenario.from_replay = Some(ReplaySource {
             frame: (*game).frame_count,
             frames: 0,

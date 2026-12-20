@@ -10,8 +10,15 @@ describe('client/sandbox/practise-name', () => {
   })
 
   test('names a replay by its file, without its folder or extension', () => {
-    expect(replayName('C:\\Replays\\LastReplay.rep')).toBe('LastReplay')
-    expect(replayName('/home/me/replays/a game.REP')).toBe('a game')
-    expect(replayName(undefined)).toBe('')
+    expect(replayName('C:\\Replays\\LastReplay.rep', ['A', 'B'])).toBe('LastReplay')
+    expect(replayName('/home/me/replays/a game.REP', [])).toBe('a game')
+    expect(replayName(undefined, [])).toBe('')
+  })
+
+  test('names a replay kept under an id by its players', () => {
+    const kept = 'C:\\Data\\replays\\3f\\01a29243-efa5-7fea-b802-73cb273df13f.rep'
+    expect(replayName(kept, ['Mar Sara', 'claude'])).toBe('Mar Sara vs claude')
+    expect(replayName(kept, [])).toBe('')
+    expect(replayName(undefined, ['A', 'B'])).toBe('A vs B')
   })
 })

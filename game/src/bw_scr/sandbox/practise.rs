@@ -223,6 +223,21 @@ pub(super) fn swapped(
 /// The size of the view a scenario's camera is placed for, in map pixels: the game's at 640x480.
 const VIEW: (i32, i32) = (640, 400);
 
+/// Moves the camera of a scenario taken from a replay over the units of the player practising, its
+/// first, where the replay's view shows none of them: the replay may have been watched from any
+/// player's side, and the moment opens as this one's.
+pub(super) fn view_own_side(scenario: &mut Scenario) {
+    let camera = scenario.camera;
+    let in_view = scenario.units.iter().any(|unit| {
+        unit.owner == 0
+            && (camera.x..camera.x + VIEW.0).contains(&unit.x)
+            && (camera.y..camera.y + VIEW.1).contains(&unit.y)
+    });
+    if !in_view && let Some(over) = view_over(scenario, 0) {
+        scenario.camera = over;
+    }
+}
+
 /// Where the view starts over the units of the scenario's player `player`: centred on the middle of
 /// them, kept on the map. `None` where they have none.
 fn view_over(scenario: &Scenario, player: u8) -> Option<Point> {
@@ -301,6 +316,30 @@ mod tests {
         back.players[1].replay_end = scenario.players[1].replay_end;
         back.players[1].ai_off = scenario.players[1].ai_off;
         assert_eq!(back, scenario);
+    }
+
+    #[test]
+    fn a_moment_opens_viewing_your_units_where_the_replay_viewed_none_of_them() {
+        let mut scenario = cut();
+        let over = view_over(&scenario, 0).expect("units");
+        let kept = Point {
+            x: over.x + 8,
+            y: over.y + 8,
+        };
+        scenario.camera = kept;
+        view_own_side(&mut scenario);
+        assert_eq!((scenario.camera.x, scenario.camera.y), (kept.x, kept.y));
+
+        let other = view_over(&scenario, 1).expect("units");
+        scenario.camera = other;
+        let shows_yours = scenario.units.iter().any(|x| {
+            x.owner == 0
+                && (other.x..other.x + VIEW.0).contains(&x.x)
+                && (other.y..other.y + VIEW.1).contains(&x.y)
+        });
+        assert!(!shows_yours, "the sample's sides stand apart");
+        view_own_side(&mut scenario);
+        assert_eq!((scenario.camera.x, scenario.camera.y), (over.x, over.y));
     }
 
     #[test]

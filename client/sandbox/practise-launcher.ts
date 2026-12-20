@@ -12,7 +12,7 @@ import logger from '../logging/logger'
 import { fetchJson } from '../network/fetch'
 import { externalShowSnackbar } from '../snackbars/snackbar-controller-registry'
 import { startSandboxGame } from './action-creators'
-import { practiseName } from './practise-name'
+import { practiseName, replayName } from './practise-name'
 
 const ipcRenderer = new TypedIpcRenderer()
 
@@ -30,9 +30,15 @@ ipcRenderer.on('activeGameSandboxPractise', (_event, request) => {
  */
 async function launchPractise(request: SandboxPractiseRequest) {
   let map: ReadonlyDeep<MapInfoJson> | undefined = request.map
+  let replay = ''
   if (!map && request.replayPath) {
     try {
-      map = await replayMap(request.replayPath)
+      const metadata = await ipcRenderer.invoke('replayParseMetadata', request.replayPath)
+      const players = (metadata?.players ?? [])
+        .filter(p => !p.isEmpty && !p.isObserver)
+        .map(p => p.name)
+      replay = replayName(request.replayPath, players)
+      map = await replayMap(metadata?.shieldBatteryData?.gameId)
     } catch (err) {
       logger.error(`Couldn't find the map of ${request.replayPath}: ${getErrorStack(err)}`)
     }
@@ -42,7 +48,7 @@ async function launchPractise(request: SandboxPractiseRequest) {
     return
   }
 
-  const scenario = completeScenario(request, map)
+  const scenario = completeScenario(request, map, replay)
   if (request.replayPath) {
     // A launch replaces a replay by itself only where replays aren't kept alongside other games.
     await ipcRenderer.invoke('activeGameClearConfig', request.gameId)
@@ -71,10 +77,10 @@ async function launchPractise(request: SandboxPractiseRequest) {
   )
 }
 
-/** The map of the ShieldBattery game a replay was saved from, as the server has it. */
-async function replayMap(replayPath: string): Promise<ReadonlyDeep<MapInfoJson> | undefined> {
-  const metadata = await ipcRenderer.invoke('replayParseMetadata', replayPath)
-  const gameId = metadata?.shieldBatteryData?.gameId
+/** The map of the ShieldBattery game `gameId`, as the server has it. */
+async function replayMap(
+  gameId: string | undefined,
+): Promise<ReadonlyDeep<MapInfoJson> | undefined> {
   if (!gameId) {
     return undefined
   }
@@ -84,11 +90,12 @@ async function replayMap(replayPath: string): Promise<ReadonlyDeep<MapInfoJson> 
 
 /**
  * The scenario of `request` with what the game that took it couldn't know filled in: an id and a
- * name for one taken from a replay, its map's hash, and when it was made.
+ * name for one taken from the replay called `replay`, its map's hash, and when it was made.
  */
 function completeScenario(
   request: SandboxPractiseRequest,
   map: ReadonlyDeep<MapInfoJson>,
+  replay: string,
 ): SandboxScenario {
   // Checked against the format as the game launches.
   const scenario = { ...(request.scenario as SandboxScenario) }
@@ -98,7 +105,7 @@ function completeScenario(
   scenario.updatedAt ||= now
   scenario.map = { ...scenario.map, hash: scenario.map?.hash || map.hash }
   if (!scenario.name) {
-    scenario.name = practiseName(map.name, scenario.fromReplay?.frame ?? 0, request.replayPath)
+    scenario.name = practiseName(map.name, scenario.fromReplay?.frame ?? 0, replay)
   }
   return scenario
 }
