@@ -32,6 +32,7 @@ use crate::rollback::selection::fit_for_status_panel;
 use super::console::{MINIMAP_DIALOG, MINIMAP_MAP_CONTROL, SELECTION_SLOT_CONTROLS, STATUS_DIALOG};
 use super::draw_overlay::{
     FirstPersonView, PerspectiveFrame, PlayerViewOutline, RecordedPerspective, ViewEdges,
+    ViewOverGame,
 };
 use super::placement_preview::{FollowedPlacement, geyser_overlay};
 use super::thiscall::Thiscall;
@@ -112,12 +113,13 @@ pub struct FollowedFrame {
 }
 
 /// Whether the view of the recorded player at track `index`, who is `player_id` in the game, may
-/// be outlined for a viewer following the player at track `followed` and shown `visions`.
+/// be outlined for a viewer shown the perspective of the player at track `followed` and shown
+/// `visions`.
 ///
 /// Where a player is looking is something only they and those sharing their vision know. A viewer
-/// following a player is watching what that player saw, so nobody else's view is outlined for
-/// them. A viewer following nobody is shown the views of the players whose vision they have on,
-/// which leaves out a track of someone who isn't one of the game's players.
+/// shown a player's perspective is watching what that player saw, so nobody else's view is
+/// outlined for them. A viewer shown nobody's is shown the views of the players whose vision they
+/// have on, which leaves out a track of someone who isn't one of the game's players.
 fn may_outline_view(
     followed: Option<usize>,
     index: usize,
@@ -494,11 +496,11 @@ impl BwScr {
     /// The outlines to draw of the recorded players' views, `recorded` being the players in track
     /// order.
     ///
-    /// A player whose camera the viewer is shown through is outlined only while an edge of their
-    /// view is inside the viewer's (a narrower aspect ratio or a closer zoom, a camera clamped at
-    /// the map edge, or the viewer having moved away). Any other player is
-    /// outlined wherever they look, as long as the viewer may know where that is (see
-    /// [`may_outline_view`]). Nobody is on the way to a frame the viewer sought to.
+    /// Every player the viewer may know the view of (see [`may_outline_view`]) is outlined on the
+    /// minimap. Over the game, where an outline of someone else's view is in the way of what is
+    /// being watched, only the view of the player whose perspective is shown is outlined, and only
+    /// while the viewer's camera isn't following theirs: the viewer has moved or zoomed it away,
+    /// or has it not follow at all. Nobody is outlined on the way to a frame the viewer sought to.
     unsafe fn first_person_outlines(
         &self,
         followed: Option<&FollowedFrame>,
@@ -517,43 +519,40 @@ impl BwScr {
                     first_person::frame_ms(self.game_speed()),
                 ),
             };
-            let seen_through = followed
-                .filter(|followed| followed.frame.show_cursor)
-                .map(|followed| (followed, followed.track_index()));
-            let outline = |index: usize, screen: (f32, f32), viewport: &Viewport| {
-                let (width, height) = player_view_size(viewport);
-                let end = (screen.0 + width, screen.1 + height);
-                let on_screen = (projection.world(screen), projection.world(end));
-                PlayerViewOutline {
-                    color: recorded.get(index).map_or(Color32::WHITE, |x| x.color),
-                    on_screen,
-                    edges: projection.edges_in_view(on_screen),
-                    on_map: (screen, end),
-                    seen_through: seen_through.is_some_and(|(_, own)| own == index),
-                }
-            };
             let visions = self.replay_visions();
             let followed_index = followed.map(|x| x.track_index());
-            let may_outline = |index: usize| {
-                let player_id = recorded.get(index).and_then(|x| x.player_id);
-                may_outline_view(followed_index, index, player_id, &visions)
-            };
-            let own = seen_through.and_then(|(followed, index)| {
-                let view = followed.frame.track.view_at(followed.frame.time)?;
-                let viewport = view.viewport.filter(|v| v.zoom > 0.0)?;
-                let outline = outline(index, view.screen, &viewport);
-                outline.edges.any().then_some(outline)
-            });
+            // Whether the shown perspective's camera is one the viewer's isn't on.
+            let camera_elsewhere = followed.is_some_and(|x| !x.frame.follow_camera);
+            let left_by_viewer = followed.is_some_and(|x| x.frame.show_cursor) && camera_elsewhere;
             first_person::recorded_cameras(time)
                 .into_iter()
                 .enumerate()
-                .filter(|&(index, _)| seen_through.is_none_or(|(_, own)| own != index))
-                .filter(|&(index, _)| may_outline(index))
+                .filter(|&(index, _)| {
+                    let player_id = recorded.get(index).and_then(|x| x.player_id);
+                    may_outline_view(followed_index, index, player_id, &visions)
+                })
                 .filter_map(|(index, camera)| {
                     let camera = camera?;
-                    Some(outline(index, camera.screen, &camera.viewport))
+                    let (width, height) = player_view_size(&camera.viewport);
+                    let end = (camera.screen.0 + width, camera.screen.1 + height);
+                    let shown = followed_index == Some(index);
+                    let over_game = (shown && camera_elsewhere)
+                        .then(|| {
+                            let on_screen =
+                                (projection.world(camera.screen), projection.world(end));
+                            ViewOverGame {
+                                on_screen,
+                                edges: projection.edges_in_view(on_screen),
+                            }
+                        })
+                        .filter(|over_game| over_game.edges.any());
+                    Some(PlayerViewOutline {
+                        color: recorded.get(index).map_or(Color32::WHITE, |x| x.color),
+                        on_map: (camera.screen, end),
+                        over_game,
+                        left_by_viewer: shown && left_by_viewer,
+                    })
                 })
-                .chain(own)
                 .collect()
         }
     }

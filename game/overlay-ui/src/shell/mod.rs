@@ -289,6 +289,11 @@ pub struct FrameOutput {
     /// The screen rects the overlay owns this frame. A click outside all of them is the game's,
     /// unless the capture says otherwise.
     pub hit_rects: Vec<HitRect>,
+    /// The rects of the panels standing over the game view this frame: the observer panels, the
+    /// playback controls and the dock. A host that draws something of the game's under the
+    /// overlay keeps it out of them: a panel isn't opaque, and the minimap's frames the game's
+    /// own minimap, which is drawn under everything of the overlay's.
+    pub panel_rects: Vec<Rect>,
     pub capture: InputCapture,
     /// Whether the overlay's playback controls are on screen, which is exactly when the game's own
     /// replay plate must not be. Stays true through the plate's exit, so the two never overlap.
@@ -774,16 +779,17 @@ impl Shell {
         let mut health_bars = Vec::new();
         let mut highlighted_units = Vec::new();
         let game_primary_press = self.game_primary_press.take();
+        // Every rect so far is a panel's; the ones after are of what takes the whole screen.
+        let panel_rects: Vec<Rect> = hit_rects.iter().map(|hit| hit.rect).collect();
         match views.observer.filter(|_| observing) {
             Some(view) => {
                 let screen = ctx.viewport_rect();
-                let panels: Vec<Rect> = hit_rects.iter().map(|hit| hit.rect).collect();
                 let outcome = crate::observer::render_on_screen_view(
                     &view.on_screen,
                     ctx,
                     counting_on_screen,
                     screen,
-                    &panels,
+                    &panel_rects,
                     self.host.minimap_rect,
                     game_primary_press,
                 );
@@ -837,6 +843,7 @@ impl Shell {
         FrameOutput {
             intents: std::mem::take(&mut self.intents),
             hit_rects,
+            panel_rects,
             capture: self.capture(),
             playback_controls_shown,
             button_click: widgets::take_activation(ctx) || hotkey_activation,

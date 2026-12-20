@@ -43,7 +43,7 @@ use self::stats::ObserverViewCache;
 
 pub use self::first_person::{
     FirstPersonView, PerspectiveFrame, PerspectiveVision, PlayerViewOutline, RecordedPerspective,
-    ViewEdges,
+    ViewEdges, ViewOverGame,
 };
 
 // The overlay's fonts, colours, and disconnect presentation live in the host-compilable `overlay-ui`
@@ -1035,6 +1035,7 @@ impl OverlayState {
                         &perspectives.outlines,
                         perspectives.render_size,
                         bw.map_size,
+                        &frame_output.panel_rects,
                         &ctx,
                     );
                     if let Some(view) = &perspectives.view {
@@ -1043,6 +1044,7 @@ impl OverlayState {
                             perspectives.render_size,
                             bw.map_size,
                             &frame_output.selection_tiles,
+                            &frame_output.panel_rects,
                             &ctx,
                         );
                     }

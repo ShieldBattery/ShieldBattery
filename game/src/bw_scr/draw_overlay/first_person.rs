@@ -37,19 +37,29 @@ pub struct FirstPersonView {
     pub drag_rect: Option<((f32, f32), (f32, f32))>,
 }
 
-/// The part of the map a recorded player has on screen, to be outlined in their color.
+/// The part of the map a recorded player has on screen, to be outlined in their color on the
+/// minimap.
 #[derive(Clone)]
 pub struct PlayerViewOutline {
     pub color: Color32,
-    /// Its corners on the viewer's screen, in render target pixels.
-    pub on_screen: ((f32, f32), (f32, f32)),
-    /// Which of its edges are drawn over the game.
-    pub edges: ViewEdges,
     /// Its corners on the map, in map pixels.
     pub on_map: ((f32, f32), (f32, f32)),
-    /// Whether the viewer is shown the game through this player's camera. Their outline is part
-    /// of that, and drawn whether or not the viewer has the players' cameras outlined.
-    pub seen_through: bool,
+    /// Where it is outlined over the game as well. Only the view of the player whose perspective
+    /// is shown ever is, and only while the viewer's camera is somewhere other than on it.
+    pub over_game: Option<ViewOverGame>,
+    /// Whether the viewer has moved their camera off this player's, which it otherwise follows.
+    /// The outline shows the way back then, and is drawn whether or not the viewer has the
+    /// players' cameras outlined.
+    pub left_by_viewer: bool,
+}
+
+/// A player's view as it is outlined over the game.
+#[derive(Copy, Clone)]
+pub struct ViewOverGame {
+    /// Its corners on the viewer's screen, in render target pixels.
+    pub on_screen: ((f32, f32), (f32, f32)),
+    /// Which of its edges are drawn.
+    pub edges: ViewEdges,
 }
 
 /// Edges of a player's view outlined over the game.
@@ -62,6 +72,13 @@ pub struct ViewEdges {
 }
 
 impl ViewEdges {
+    pub const ALL: ViewEdges = ViewEdges {
+        left: true,
+        top: true,
+        right: true,
+        bottom: true,
+    };
+
     pub fn any(self) -> bool {
         self.left || self.top || self.right || self.bottom
     }
@@ -110,15 +127,17 @@ impl PerspectiveFrame {
 }
 
 impl OverlayState {
-    /// Outlines the recorded players' views over the game and on the minimap, for a map
-    /// `map_size` map pixels across, `render_size` being the render target size the outlines'
-    /// screen coordinates are in. Only the view the viewer is seeing the game through is outlined
-    /// while they have the players' cameras turned off.
+    /// Outlines the recorded players' views on the minimap, for a map `map_size` map pixels
+    /// across, and over the game where they are to be, `render_size` being the render target size
+    /// the outlines' screen coordinates are in and `panels` the rects of the overlay's panels,
+    /// which an outline over the game is left out of. Only a view the viewer moved their camera
+    /// off is outlined while they have the players' cameras turned off.
     pub(super) fn add_player_view_outlines(
         &self,
         outlines: &[PlayerViewOutline],
         render_size: (u32, u32),
         map_size: (u32, u32),
+        panels: &[Rect],
         ctx: &egui::Context,
     ) {
         if render_size.0 == 0 || outlines.is_empty() {
@@ -135,12 +154,16 @@ impl OverlayState {
             .minimap_place
             .and_then(|place| MinimapMap::shown_at(place, map_size.0, map_size.1));
         let all = self.shell.panel_prefs().player_cameras;
-        for outline in outlines.iter().filter(|x| all || x.seen_through) {
-            let (start, end) = outline.on_screen;
-            let rect = Rect::from_two_pos(to_egui(start), to_egui(end));
-            let color = outline.color.gamma_multiply(VIEW_OUTLINE_ALPHA);
-            for edge in view_edge_rects(rect, outline.edges) {
-                painter.rect_filled(edge, 0.0, color);
+        for outline in outlines.iter().filter(|x| all || x.left_by_viewer) {
+            if let Some(over_game) = outline.over_game {
+                let (start, end) = over_game.on_screen;
+                let rect = Rect::from_two_pos(to_egui(start), to_egui(end));
+                let color = outline.color.gamma_multiply(VIEW_OUTLINE_ALPHA);
+                for edge in view_edge_rects(rect, over_game.edges) {
+                    for piece in self.outside_panels(edge, panels) {
+                        painter.rect_filled(piece, 0.0, color);
+                    }
+                }
             }
             if let Some(minimap) = &minimap {
                 let (start, end) = outline.on_map;
@@ -160,13 +183,15 @@ impl OverlayState {
     /// A cursor over the player's minimap or over a unit of their selection is drawn at the same
     /// place of the viewer's minimap, for a map `map_size` map pixels across, or of the unit's tile
     /// among `selection_tiles` (the selection panel's grid, by unit), wherever the viewer has that
-    /// on screen.
+    /// on screen. The player's selection box is left out of `panels`, the rects of the overlay's
+    /// panels.
     pub(super) fn add_first_person_view(
         &mut self,
         view: &FirstPersonView,
         render_size: (u32, u32),
         map_size: (u32, u32),
         selection_tiles: &[Rect],
+        panels: &[Rect],
         ctx: &egui::Context,
     ) {
         if render_size.0 == 0 {
@@ -181,13 +206,12 @@ impl OverlayState {
             Id::new("first_person_view"),
         ));
         if let Some((start, end)) = view.drag_rect {
-            let rect = egui::Rect::from_two_pos(to_egui(start), to_egui(end));
-            painter.rect_stroke(
-                rect,
-                0.0,
-                Stroke::new(1.0, view.color),
-                egui::StrokeKind::Middle,
-            );
+            let rect = Rect::from_two_pos(to_egui(start), to_egui(end));
+            for edge in view_edge_rects(rect, ViewEdges::ALL) {
+                for piece in self.outside_panels(edge, panels) {
+                    painter.rect_filled(piece, 0.0, view.color);
+                }
+            }
         }
 
         let Some(cursor) = view.cursor else {
@@ -221,6 +245,17 @@ impl OverlayState {
                 self.paint_first_person_cursor(&painter, view, point, view.game_zoom, ctx);
             }
         }
+    }
+
+    /// What of `rect`, a piece of something drawn over the game, isn't under one of `panels`
+    /// (the rects of the overlay's panels) or the minimap.
+    ///
+    /// The overlay is drawn over everything of the game's, the minimap included, and its panels
+    /// let what is under them show through. Something drawn as part of the game would otherwise
+    /// run across both.
+    fn outside_panels(&self, rect: Rect, panels: &[Rect]) -> Vec<Rect> {
+        let minimap = self.minimap_place.map(|place| place.rect);
+        rect_outside_all(rect, panels.iter().chain(&minimap).copied())
     }
 
     /// Paints the followed player's cursor with its hotspot at `point`, in overlay points, at
@@ -289,6 +324,33 @@ impl OverlayState {
             sharing: unsafe { super::team_vision_mask(bw, player_id) },
         }
     }
+}
+
+/// The parts of `rect` outside every one of `covers`.
+fn rect_outside_all(rect: Rect, covers: impl Iterator<Item = Rect>) -> Vec<Rect> {
+    covers.fold(vec![rect], |pieces, cover| {
+        pieces
+            .into_iter()
+            .flat_map(|piece| rect_outside(piece, cover))
+            .collect()
+    })
+}
+
+/// The parts of `rect` outside `cover`: the ones above and below it, as wide as `rect`, and the
+/// ones to its left and right between those.
+fn rect_outside(rect: Rect, cover: Rect) -> impl Iterator<Item = Rect> {
+    let covered = rect.intersect(cover);
+    let pieces = if covered.is_positive() {
+        [
+            Rect::from_min_max(rect.min, pos2(rect.max.x, covered.min.y)),
+            Rect::from_min_max(pos2(rect.min.x, covered.max.y), rect.max),
+            Rect::from_min_max(pos2(rect.min.x, covered.min.y), covered.left_bottom()),
+            Rect::from_min_max(covered.right_top(), pos2(rect.max.x, covered.max.y)),
+        ]
+    } else {
+        [rect, Rect::NOTHING, Rect::NOTHING, Rect::NOTHING]
+    };
+    pieces.into_iter().filter(|piece| piece.is_positive())
 }
 
 /// The edges `edges` of an outline just inside `rect`, each as a rectangle one point thick. The
@@ -546,6 +608,39 @@ const CURSOR_SPRITE_COUNT: usize = CursorSprite::SCROLL + 8;
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn what_is_drawn_over_the_game_is_left_out_of_the_panels() {
+        let rect = |left: f32, top: f32, right: f32, bottom: f32| {
+            Rect::from_min_max(pos2(left, top), pos2(right, bottom))
+        };
+        // The bottom edge of an outline, with a panel standing on its left end, one in its
+        // middle and one that only touches it.
+        let edge = rect(0.0, 99.0, 400.0, 100.0);
+        let panels = [
+            rect(0.0, 60.0, 100.0, 120.0),
+            rect(200.0, 90.0, 250.0, 110.0),
+            rect(300.0, 100.0, 350.0, 120.0),
+        ];
+        assert_eq!(
+            rect_outside_all(edge, panels.into_iter()),
+            vec![
+                rect(100.0, 99.0, 200.0, 100.0),
+                rect(250.0, 99.0, 400.0, 100.0)
+            ],
+        );
+        // A side edge loses what a panel covers of it, and all of it under a panel it is inside.
+        let side = rect(50.0, 0.0, 51.0, 100.0);
+        assert_eq!(
+            rect_outside_all(side, panels.into_iter()),
+            vec![rect(50.0, 0.0, 51.0, 60.0)],
+        );
+        assert_eq!(
+            rect_outside_all(side, [rect(0.0, 0.0, 60.0, 100.0)].into_iter()),
+            vec![]
+        );
+        assert_eq!(rect_outside_all(side, [].into_iter()), vec![side]);
+    }
 
     #[test]
     fn cursor_atlas_matches_sprite_layout() {
