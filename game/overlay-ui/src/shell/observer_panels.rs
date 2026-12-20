@@ -786,18 +786,15 @@ impl ObserverPanels {
         prefs: &mut PanelPrefs,
         plate: Option<Rect>,
         hit_rects: &mut Vec<HitRect>,
-    ) {
-        let Some(DockPlan {
+    ) -> Option<Rect> {
+        let DockPlan {
             mut placement,
             displaced,
-        }) = self.dock_plan.take()
-        else {
-            return;
-        };
+        } = self.dock_plan.take()?;
         if let Some(plate) = plate {
             placement.plate = plate;
         }
-        let Some(outcome) = observer::render_obs_dock(
+        let outcome = observer::render_obs_dock(
             prefs,
             &observer::DockContext {
                 hotkeys,
@@ -807,10 +804,9 @@ impl ObserverPanels {
                 displaced: &displaced,
             },
             ctx,
-        ) else {
-            return;
-        };
+        )?;
         hit_rects.extend(outcome.rects.iter().copied().map(HitRect::new));
+        let area = outcome.rects.iter().copied().reduce(|a, b| a.union(b));
         if let Some(panel) = outcome.toggled {
             prefs.toggle(panel);
         }
@@ -823,6 +819,7 @@ impl ObserverPanels {
         if let Some(expanded) = outcome.expanded {
             prefs.dock_expanded = expanded;
         }
+        area
     }
 
     /// Draws the frame around the game's minimap, where the host can say where the minimap is, and

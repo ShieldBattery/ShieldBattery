@@ -50,7 +50,7 @@ pub fn picker(
     picked: Option<u8>,
 ) -> PractiseCardOutcome {
     let mut outcome = PractiseCardOutcome::default();
-    let rect = card(ctx, plate, |ui, width| {
+    let rect = card(ctx, "sb_practise_picker", plate, |ui, width| {
         title(ui);
         ui.label(
             text::column_label()
@@ -106,7 +106,7 @@ pub fn progress(ctx: &Context, plate: Rect, state: PractiseState) -> PractiseCar
     ) {
         return outcome;
     }
-    let rect = card(ctx, plate, |ui, width| {
+    let rect = card(ctx, "sb_practise_progress", plate, |ui, width| {
         title(ui);
         match state {
             PractiseState::Preparing { percent } => {
@@ -168,9 +168,11 @@ fn title(ui: &mut Ui) {
 }
 
 /// A card as wide as the plate, standing on its top edge, holding what `add` puts in it, given the
-/// width its contents have. Returns where it is.
-fn card(ctx: &Context, plate: Rect, add: impl FnOnce(&mut Ui, f32)) -> Rect {
-    let id = Id::new("sb_practise_card");
+/// width its contents have. Returns where it is. The picker and the progress each have their own
+/// `id`: the card stands on its bottom edge, placed by the size it had the frame before, so one
+/// replacing the other under the same id would stand a frame at the other's height.
+fn card(ctx: &Context, id: &str, plate: Rect, add: impl FnOnce(&mut Ui, f32)) -> Rect {
+    let id = Id::new(id);
     Area::new(id)
         .order(Order::Foreground)
         .pivot(Align2::RIGHT_BOTTOM)

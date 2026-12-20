@@ -840,33 +840,43 @@ impl Shell {
             ),
             _ => PlaybackControlsPlacement::default(),
         };
+        // The plate's track is ticked with the timeline's events, and its practise picker lists
+        // the matchup's players, which only the observer view carries: a replay without one has a
+        // plate with neither.
+        let replay_observer = views.observer.filter(|_| self.host.mode.is_spectating());
         let plate = match views.playback {
             Some(view) => {
-                // The plate's track is ticked with the timeline's events, which only the observer
-                // view carries: a replay without one has a plate and no ticks.
-                let observer = views.observer.filter(|_| self.host.mode.is_spectating());
-                let events = observer.map_or(&[][..], |observer| &observer.timeline.events[..]);
-                let players = observer.map_or(&[][..], |observer| &observer.matchup.players[..]);
-                let plate =
-                    self.frame_playback_controls(ctx, view, events, placement, &mut hit_rects);
-                if let Some(plate) = plate {
-                    self.frame_practise(ctx, view, players, plate, &mut hit_rects);
-                }
-                plate
+                let events =
+                    replay_observer.map_or(&[][..], |observer| &observer.timeline.events[..]);
+                self.frame_playback_controls(ctx, view, events, placement, &mut hit_rects)
             }
             None => None,
         };
         let playback_controls_shown = plate.is_some();
         // The dock may stand on the plate, so it is drawn once the plate is.
-        if observing {
-            self.observer.frame_dock(
+        let dock = match observing {
+            true => self.observer.frame_dock(
                 ctx,
                 self.host.mode,
                 &self.hotkeys,
                 &mut self.prefs,
                 plate,
                 &mut hit_rects,
-            );
+            ),
+            false => None,
+        };
+        // The practise card stands on whatever stands on the plate's top edge.
+        if let (Some(view), Some(plate)) = (views.playback, plate) {
+            let players = replay_observer.map_or(&[][..], |observer| &observer.matchup.players[..]);
+            let mut under = plate;
+            let stands_on_plate = |dock: &Rect| {
+                (plate.top() - 24.0..=plate.top() + 1.0).contains(&dock.bottom())
+                    && dock.x_range().intersects(plate.x_range())
+            };
+            if let Some(dock) = dock.filter(stands_on_plate) {
+                under.min.y = under.min.y.min(dock.top());
+            }
+            self.frame_practise(ctx, view, players, under, &mut hit_rects);
         }
         // Drawn once every panel is, so its labels can be moved out from under them, and under
         // them all. While Alt holds it up it takes the whole screen's presses, so a drag made with
