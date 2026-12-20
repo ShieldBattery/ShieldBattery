@@ -233,11 +233,23 @@ const DiscordActivityPromptDialog = React.lazy(async () => ({
 const RenamePlaylistDialog = React.lazy(async () => ({
   default: (await import('../replays/playlist-dialogs')).RenamePlaylistDialog,
 }))
-const DeleteSandboxScenarioDialog = React.lazy(async () => ({
-  default: (await import('../sandbox/scenario-dialogs')).DeleteSandboxScenarioDialog,
+const ScenarioDeleteDialog = React.lazy(async () => ({
+  default: (await import('../scenarios/scenario-dialogs')).ScenarioDeleteDialog,
 }))
-const RenameSandboxScenarioDialog = React.lazy(async () => ({
-  default: (await import('../sandbox/scenario-dialogs')).RenameSandboxScenarioDialog,
+const ScenarioDelistDialog = React.lazy(async () => ({
+  default: (await import('../scenarios/scenario-dialogs')).ScenarioDelistDialog,
+}))
+const ScenarioDescriptionDialog = React.lazy(async () => ({
+  default: (await import('../scenarios/scenario-dialogs')).ScenarioDescriptionDialog,
+}))
+const ScenarioPublishDialog = React.lazy(async () => ({
+  default: (await import('../scenarios/scenario-dialogs')).ScenarioPublishDialog,
+}))
+const ScenarioRenameDialog = React.lazy(async () => ({
+  default: (await import('../scenarios/scenario-dialogs')).ScenarioRenameDialog,
+}))
+const ScenarioReportDialog = React.lazy(async () => ({
+  default: (await import('../scenarios/scenario-dialogs')).ScenarioReportDialog,
 }))
 const ReplayInfoDialog = React.lazy(async () => ({
   default: (await import('../replays/replay-info-display')).ReplayInfoDialog,
@@ -358,8 +370,6 @@ function getDialog(dialogType: DialogType): {
       return { component: DeleteAccountDialog }
     case DialogType.DeletePlaylist:
       return { component: DeletePlaylistDialog }
-    case DialogType.DeleteSandboxScenario:
-      return { component: DeleteSandboxScenarioDialog }
     case DialogType.DiscordActivityPrompt:
       // Modal, so a click outside it can't close it without going through its own cancel, which
       // records the closing as declining.
@@ -468,8 +478,6 @@ function getDialog(dialogType: DialogType): {
       return { component: RemoveUserAvatarDialog }
     case DialogType.RenamePlaylist:
       return { component: RenamePlaylistDialog }
-    case DialogType.RenameSandboxScenario:
-      return { component: RenameSandboxScenarioDialog }
     case DialogType.RefundGamePoints:
       return { component: RefundGamePointsDialog }
     case DialogType.ReplayInfo:
@@ -480,6 +488,18 @@ function getDialog(dialogType: DialogType): {
       return { component: ReportGameDialog }
     case DialogType.ResolveGameResults:
       return { component: ResolveGameResultsDialog }
+    case DialogType.ScenarioDelete:
+      return { component: ScenarioDeleteDialog }
+    case DialogType.ScenarioDelist:
+      return { component: ScenarioDelistDialog }
+    case DialogType.ScenarioDescription:
+      return { component: ScenarioDescriptionDialog }
+    case DialogType.ScenarioPublish:
+      return { component: ScenarioPublishDialog }
+    case DialogType.ScenarioRename:
+      return { component: ScenarioRenameDialog }
+    case DialogType.ScenarioReport:
+      return { component: ScenarioReportDialog }
     case DialogType.Rules:
       return { component: RulesDialog }
     case DialogType.Simple:

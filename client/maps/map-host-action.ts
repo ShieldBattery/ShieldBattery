@@ -35,8 +35,8 @@ function useOpenCreateLobby(): (url: string) => void {
   return useAppOnlyAction(push)
 }
 
-/** Returns a function that opens the page setting up a sandbox game at `url`. */
-export function useOpenSandbox(): (url: string) => void {
+/** Returns a function that opens the page setting up a new scenario at `url`. */
+export function useOpenNewScenario(): (url: string) => void {
   return useAppOnlyAction(push)
 }
 

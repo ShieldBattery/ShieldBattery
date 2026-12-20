@@ -91,8 +91,8 @@ export function UserRestrictedNotificationUi({
       break
     case RestrictionKind.MapPublishing:
       intro = t(
-        'auth.restriction.mapPublishing.notification',
-        'Your account has been restricted from publishing maps.',
+        'auth.restriction.publishing.notification',
+        'Your account has been restricted from publishing maps and scenarios.',
       )
       break
     default:

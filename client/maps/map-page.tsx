@@ -8,7 +8,6 @@ import { useLocationProperty } from 'wouter/use-browser-location'
 import swallowNonBuiltins from '../../common/async/swallow-non-builtins'
 import { GameType, gameTypeToLabel } from '../../common/games/game-type'
 import {
-  ALL_MAP_PAGE_SUB_PAGES,
   MAP_PAGE_FILE_PARAM,
   MAP_REPORT_PARAM,
   MapCatalogTab,
@@ -16,6 +15,7 @@ import {
   mapIdFromRouteSegment,
   MapPageId,
   MapPageSubPage,
+  mapPageSubPageFromSegments,
   urlForMapCatalog,
   urlForMapCompare,
 } from '../../common/map-url'
@@ -51,6 +51,7 @@ import { makeServerUrl } from '../network/server-url'
 import { LoadingDotsArea } from '../progress/dots'
 import { useAppDispatch } from '../redux-hooks'
 import { SandboxPage } from '../sandbox/sandbox-page'
+import { MapScenariosPage } from '../scenarios/map-scenarios-page'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import { CenteredContentContainer } from '../styles/centered-container'
 import {
@@ -87,7 +88,7 @@ import { DescriptionForm, NameForm } from './map-edit-forms'
 import { correctedMapPageUrl, SelectedFileState, urlForMapFile } from './map-family-files'
 import { useToggleMapFavorite } from './map-favorites'
 import { featuredChipText } from './map-feature-weeks'
-import { useMapHostAction, useOpenSandbox } from './map-host-action'
+import { useMapHostAction } from './map-host-action'
 import { MapFileImage } from './map-image'
 import { claimMenuState } from './map-owner'
 import {
@@ -195,19 +196,25 @@ function MapNotFound() {
 }
 
 /**
- * Sub-pages a map page has here. A sandbox game can only be played in the app, so elsewhere its
- * setup isn't a sub-page, and the page corrects its URL to the map's own.
+ * The sub-page the path segments after a map page's slug name. A new scenario can only be set up
+ * in the app, so elsewhere its setup leads to the map's scenarios, where the way to make one offers
+ * the download.
  */
-const SUB_PAGES = IS_ELECTRON
-  ? ALL_MAP_PAGE_SUB_PAGES
-  : ALL_MAP_PAGE_SUB_PAGES.filter(p => p !== MapPageSubPage.Sandbox)
+function routeSubPage(
+  segment: string | undefined,
+  next: string | undefined,
+): MapPageSubPage | undefined {
+  const subPage = mapPageSubPageFromSegments(segment, next)
+  return subPage === MapPageSubPage.NewScenario && !IS_ELECTRON ? MapPageSubPage.Scenarios : subPage
+}
 
-/** The route for a map's page: `/maps/:id/:slug?/:subPage?`, with an optional `file` param. */
+/**
+ * The route for a map's page: `/maps/:id/:slug?/:subPage?/:subPagePart?`, with an optional `file`
+ * param.
+ */
 export function MapPageRoute() {
-  const [match, params] = useRoute('/maps/:id/:slug?/:subPage?')
-  const subPage = SUB_PAGES.includes(params?.subPage as MapPageSubPage)
-    ? (params?.subPage as MapPageSubPage)
-    : undefined
+  const [match, params] = useRoute('/maps/:id/:slug?/:subPage?/:subPagePart?')
+  const subPage = routeSubPage(params?.subPage, params?.subPagePart)
 
   if (!match) {
     return null
@@ -336,12 +343,21 @@ export function MapPage({ pageId, subPage, correctUrl = true }: MapPageProps) {
       ) : (
         <LoadingDotsArea />
       )
-  } else if (subPage === MapPageSubPage.Sandbox) {
+  } else if (subPage === MapPageSubPage.NewScenario) {
     content = (
       <SandboxPage
         mapId={file.id}
-        backUrl={urlForMapFile(family, file.id)}
+        backUrl={urlForMapFile(family, file.id, MapPageSubPage.Scenarios)}
         scrollParent={scroller}
+      />
+    )
+  } else if (subPage === MapPageSubPage.Scenarios) {
+    content = (
+      <MapScenariosPage
+        familyId={family.id}
+        mapName={filterColorCodes(family.name)}
+        backUrl={urlForMapFile(family, file.id)}
+        newScenarioUrl={urlForMapFile(family, file.id, MapPageSubPage.NewScenario)}
       />
     )
   } else if (subPage === MapPageSubPage.Games) {
@@ -1277,7 +1293,6 @@ function MapActions({
   const selfUser = useSelfUser()
   const canManageMaps = useHasAnyPermission('manageMaps')
   const { isLobbyHost, play } = useMapHostAction()
-  const openSandbox = useOpenSandbox()
 
   const [toggleFavorite, favoritePending] = useToggleMapFavorite()
   const unpublish = useUnpublishMap()
@@ -1605,10 +1620,10 @@ function MapActions({
         />
       )}
       <OutlinedButton
-        label={t('maps.page.sandbox', 'Sandbox')}
+        label={t('maps.page.scenarios', 'Scenarios')}
         iconStart='science'
-        testName='sandbox-button'
-        onClick={() => openSandbox(urlForMapFile(family, map.id, MapPageSubPage.Sandbox))}
+        testName='scenarios-button'
+        onClick={() => push(urlForMapFile(family, map.id, MapPageSubPage.Scenarios))}
       />
       {!map.listed && selfUser && (map.inLibrary || canManageMaps) ? (
         <OutlinedButton

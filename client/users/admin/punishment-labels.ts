@@ -19,7 +19,7 @@ export function restrictionKindToLabel(kind: RestrictionKind): string {
     case RestrictionKind.AvatarUpload:
       return 'Avatar upload'
     case RestrictionKind.MapPublishing:
-      return 'Map publishing'
+      return 'Publishing'
     default:
       return kind satisfies never
   }

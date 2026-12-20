@@ -54,7 +54,7 @@ export function MapsRoot() {
   const [isCatalogTab, params] = useRoute('/maps/:tab')
   const [isComparePage] = useRoute(`/maps/${MAP_COMPARE_SEGMENT}/*?`)
   const [isCollectionPage] = useRoute(`/maps/${MAP_COLLECTIONS_SEGMENT}/:id/:slug?`)
-  const [isMapPage] = useRoute('/maps/:id/:slug?/:subPage?')
+  const [isMapPage] = useRoute('/maps/:id/:slug?/:subPage?/:subPagePart?')
 
   if (isDiscover) {
     return (

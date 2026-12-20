@@ -12,14 +12,40 @@ import { urlPath } from './urls'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-/** Sub-pages of a map page, as the path segment after the slug. */
+/** Sub-pages of a map page, as the path after the slug. */
 export enum MapPageSubPage {
   Games = 'games',
-  /** Sets up a sandbox game on the file the map page shows (desktop app only). */
-  Sandbox = 'sandbox',
+  /** The scenarios on the map, and the way to make a new one. */
+  Scenarios = 'scenarios',
+  /**
+   * Sets up a sandbox game on the file the map page shows, to make a new scenario from (desktop app
+   * only).
+   */
+  NewScenario = 'scenarios/new',
 }
 
 export const ALL_MAP_PAGE_SUB_PAGES: ReadonlyArray<MapPageSubPage> = Object.values(MapPageSubPage)
+
+/**
+ * A path segment after a map page's slug that also leads to {@link MapPageSubPage.NewScenario}, so
+ * links saved with it keep working.
+ */
+export const OLD_MAP_SANDBOX_SEGMENT = 'sandbox'
+
+/**
+ * Returns the sub-page named by the path segments after a map page's slug, if they name one. The
+ * old sandbox segment names the page that replaced it.
+ */
+export function mapPageSubPageFromSegments(
+  segment: string | undefined,
+  next: string | undefined,
+): MapPageSubPage | undefined {
+  if (segment === OLD_MAP_SANDBOX_SEGMENT && !next) {
+    return MapPageSubPage.NewScenario
+  }
+  const path = next ? `${segment}/${next}` : segment
+  return ALL_MAP_PAGE_SUB_PAGES.find(p => p === path)
+}
 
 /**
  * Tabs of the map catalog, as the path segment after `/maps`. None of these can be read as a map
@@ -194,7 +220,9 @@ export function urlForMap(
 ): string {
   let url = urlPath`/maps/${encodePrettyId(id)}/${mapSlug(name)}`
   if (subPage) {
-    url += urlPath`/${subPage}`
+    for (const segment of subPage.split('/')) {
+      url += urlPath`/${segment}`
+    }
   }
   const params: string[] = []
   if (file) {

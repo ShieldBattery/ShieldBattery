@@ -14,6 +14,7 @@ import {
   MatchmakingType,
   PublicMatchmakingRatingChangeJson,
 } from '../../common/matchmaking'
+import { SbScenarioId, ScenarioInfoJson, ScenarioReportId } from '../../common/sandbox/scenario-api'
 import { GameDefaultsPreset } from '../../common/settings/local-settings'
 import { TitleId } from '../../common/titles'
 import { SbUserId } from '../../common/users/sb-user-id'
@@ -44,7 +45,6 @@ export enum DialogType {
   CreatePlaylist = 'createPlaylist',
   DeleteAccount = 'deleteAccount',
   DeletePlaylist = 'deletePlaylist',
-  DeleteSandboxScenario = 'deleteSandboxScenario',
   DiscordActivityPrompt = 'discordActivityPrompt',
   Download = 'download',
   EmailVerification = 'emailVerification',
@@ -99,12 +99,17 @@ export enum DialogType {
   RefundGamePoints = 'refundGamePoints',
   RemoveUserAvatar = 'removeUserAvatar',
   RenamePlaylist = 'renamePlaylist',
-  RenameSandboxScenario = 'renameSandboxScenario',
   ReplayInfo = 'replayInfo',
   ReplayLoad = 'replayLoad',
   ReportGame = 'reportGame',
   ResolveGameResults = 'resolveGameResults',
   Rules = 'rules',
+  ScenarioDelete = 'scenarioDelete',
+  ScenarioDelist = 'scenarioDelist',
+  ScenarioDescription = 'scenarioDescription',
+  ScenarioPublish = 'scenarioPublish',
+  ScenarioRename = 'scenarioRename',
+  ScenarioReport = 'scenarioReport',
   Simple = 'simple',
   ShieldBatteryHealth = 'shieldBatteryHealth',
   StaffNoteDeleteConfirmation = 'staffNoteDeleteConfirmation',
@@ -285,13 +290,6 @@ type DeletePlaylistDialogPayload = BaseDialogPayload<
   typeof DialogType.DeletePlaylist,
   {
     playlistId: number
-    name: string
-  }
->
-type DeleteSandboxScenarioDialogPayload = BaseDialogPayload<
-  typeof DialogType.DeleteSandboxScenario,
-  {
-    scenarioId: string
     name: string
   }
 >
@@ -752,12 +750,47 @@ type RenamePlaylistDialogPayload = BaseDialogPayload<
     currentName: string
   }
 >
-type RenameSandboxScenarioDialogPayload = BaseDialogPayload<
-  typeof DialogType.RenameSandboxScenario,
+type ScenarioDeleteDialogPayload = BaseDialogPayload<
+  typeof DialogType.ScenarioDelete,
+  { scenarioId: SbScenarioId; name: string; onDeleted: () => void }
+>
+type ScenarioDelistDialogPayload = BaseDialogPayload<
+  typeof DialogType.ScenarioDelist,
   {
-    scenarioId: string
-    currentName: string
+    scenarioId: SbScenarioId
+    name: string
+    /** A scenario report to resolve once the scenario is delisted. */
+    reportId?: ScenarioReportId
+    onDelisted: (scenario: ScenarioInfoJson) => void
   }
+>
+type ScenarioDescriptionDialogPayload = BaseDialogPayload<
+  typeof DialogType.ScenarioDescription,
+  {
+    scenarioId: SbScenarioId
+    description: string
+    onSaved: (scenario: ScenarioInfoJson) => void
+  }
+>
+type ScenarioPublishDialogPayload = BaseDialogPayload<
+  typeof DialogType.ScenarioPublish,
+  {
+    scenarioId: SbScenarioId
+    name: string
+    onPublished: (scenario: ScenarioInfoJson) => void
+  }
+>
+type ScenarioRenameDialogPayload = BaseDialogPayload<
+  typeof DialogType.ScenarioRename,
+  {
+    scenarioId: SbScenarioId
+    currentName: string
+    onRenamed: (scenario: ScenarioInfoJson) => void
+  }
+>
+type ScenarioReportDialogPayload = BaseDialogPayload<
+  typeof DialogType.ScenarioReport,
+  { scenarioId: SbScenarioId }
 >
 type ReplayInfoDialogPayload = BaseDialogPayload<
   typeof DialogType.ReplayInfo,
@@ -856,7 +889,6 @@ export type DialogPayload =
   | CreatePlaylistDialogPayload
   | DeleteAccountDialogPayload
   | DeletePlaylistDialogPayload
-  | DeleteSandboxScenarioDialogPayload
   | DiscordActivityPromptDialogPayload
   | DownloadDialogPayload
   | EmailVerificationDialogPayload
@@ -911,7 +943,12 @@ export type DialogPayload =
   | RefundGamePointsDialogPayload
   | RemoveUserAvatarDialogPayload
   | RenamePlaylistDialogPayload
-  | RenameSandboxScenarioDialogPayload
+  | ScenarioDeleteDialogPayload
+  | ScenarioDelistDialogPayload
+  | ScenarioDescriptionDialogPayload
+  | ScenarioPublishDialogPayload
+  | ScenarioRenameDialogPayload
+  | ScenarioReportDialogPayload
   | ReplayInfoDialogPayload
   | ReplayLoadDialogPayload
   | ReportGameDialogPayload

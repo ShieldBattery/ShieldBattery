@@ -13,19 +13,22 @@ import { push } from '../navigation/routing'
 import { NotConnected } from '../network/not-connected'
 import { useStableCallback, useUserLocalStorageValue } from '../react/state-hooks'
 import { useAppSelector } from '../redux-hooks'
+import { ScenariosTab } from '../scenarios/scenarios-tab'
 import { CenteredContentContainer } from '../styles/centered-container'
 
 enum PlayTab {
   Matchmaking = 'matchmaking',
   Lobbies = 'lobbies',
+  Scenarios = 'scenarios',
 }
 
-const ALL_TABS: ReadonlyArray<PlayTab> = [PlayTab.Matchmaking, PlayTab.Lobbies]
+const ALL_TABS: ReadonlyArray<PlayTab> = [PlayTab.Matchmaking, PlayTab.Lobbies, PlayTab.Scenarios]
 
 function normalizeTab(tab: PlayTab | string | undefined): PlayTab | undefined {
   switch (tab) {
     case PlayTab.Matchmaking:
     case PlayTab.Lobbies:
+    case PlayTab.Scenarios:
       return tab
     default:
       return undefined
@@ -41,6 +44,8 @@ function tabToLabel(t: TFunction, tab: PlayTab, lobbyCount: number): string {
         defaultValue: 'Lobbies ({{lobbyCount}})',
         lobbyCount,
       })
+    case PlayTab.Scenarios:
+      return t('scenarios.tab.title', 'Scenarios')
     default:
       return tab satisfies never
   }
@@ -122,6 +127,7 @@ function RoutedPlayRoot({ routeParams }: { routeParams: { tab?: string } }) {
           <Switch>
             <Route path='/play/matchmaking/*?' component={Matchmaking} />
             <Route path='/play/lobbies/*?' component={Lobbies} />
+            <Route path='/play/scenarios/*?' component={ScenariosTab} />
             <Redirect to={`/play/${activeTab}`} replace={true} />
           </Switch>
         </ContentGrid>

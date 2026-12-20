@@ -10,6 +10,7 @@ import {
   mapFileIdFromSegment,
   mapIdFromRouteSegment,
   MapPageSubPage,
+  mapPageSubPageFromSegments,
   mapSlug,
   urlForMap,
   urlForMapCatalog,
@@ -54,6 +55,21 @@ describe('common/map-url', () => {
     expect(urlForMap(MAP_ID, 'Polypoid', MapPageSubPage.Games)).toBe(
       `/maps/${encodePrettyId(MAP_ID)}/polypoid/games`,
     )
+  })
+
+  test('builds URLs of sub-pages more than one segment deep', () => {
+    expect(urlForMap(MAP_ID, 'Polypoid', MapPageSubPage.NewScenario)).toBe(
+      `/maps/${encodePrettyId(MAP_ID)}/polypoid/scenarios/new`,
+    )
+  })
+
+  test('reads sub-pages from the segments after the slug', () => {
+    expect(mapPageSubPageFromSegments('games', undefined)).toBe(MapPageSubPage.Games)
+    expect(mapPageSubPageFromSegments('scenarios', undefined)).toBe(MapPageSubPage.Scenarios)
+    expect(mapPageSubPageFromSegments('scenarios', 'new')).toBe(MapPageSubPage.NewScenario)
+    expect(mapPageSubPageFromSegments('sandbox', undefined)).toBe(MapPageSubPage.NewScenario)
+    expect(mapPageSubPageFromSegments('games', 'new')).toBeUndefined()
+    expect(mapPageSubPageFromSegments(undefined, undefined)).toBeUndefined()
   })
 
   test("builds family page URLs that select one of the family's files", () => {

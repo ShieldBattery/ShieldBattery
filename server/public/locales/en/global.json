@@ -202,11 +202,11 @@
         "notification": "Your account has been restricted from sending chat messages."
       },
       "endsOn": "This restriction will end on:",
-      "mapPublishing": {
-        "notification": "Your account has been restricted from publishing maps."
-      },
       "matchmaking": {
         "notification": "Your account has been restricted from matchmaking."
+      },
+      "publishing": {
+        "notification": "Your account has been restricted from publishing maps and scenarios."
       },
       "reasonLabel": "Reason:",
       "reporting": {
@@ -2652,7 +2652,7 @@
       "publishedOn": "Published {{date}}",
       "recentGames": "Recent games",
       "recentGamesError": "Couldn't load recent games",
-      "sandbox": "Sandbox",
+      "scenarios": "Scenarios",
       "season": "Season",
       "seasonNumber": "Season {{season}}",
       "size": "Size",
@@ -2775,6 +2775,15 @@
       "wrongDefaultOtherOption": "Another version should be recommended",
       "wrongMapOption": "This version doesn't belong in this map",
       "wrongOwnerOption": "{{ownerName}} didn't make this map"
+    },
+    "scenarios": {
+      "listed": "Listed scenarios",
+      "new": "New scenario",
+      "noneListed": "Nobody has listed a scenario on this map yet.",
+      "subtitle": "Set up a position on {{map}}, play it out and save it as a scenario.",
+      "title": "Scenarios on this map",
+      "yoursEmpty": "You haven't saved an unlisted scenario on this map.",
+      "yoursSubtitle": "Only people with the link can see these."
     },
     "server": {
       "regenerated": "Images regenerated",
@@ -3391,8 +3400,6 @@
       "ai": "AI",
       "aiOff": "{{name}}'s AI is off: its units only do what they're told and fight back.",
       "aiOn": "{{name}} plays with its AI.",
-      "blankMap": "Blank map",
-      "blankMapDetail": "Everyone starts with the usual units.",
       "cantStart": "Can't start right now",
       "cheat": {
         "fastBuild": "Fast build",
@@ -3406,7 +3413,6 @@
       "closesForMatch": "Closes by itself when your match starts.",
       "computerAtSlot": "Computer: slot {{slot}}",
       "computerName": "Computer {{number}}",
-      "editScenario": "Edit",
       "eudNote": "Save, Load and Reset are off on EUD maps.",
       "failed": "Sandbox didn't start",
       "inGame": "You're in a game. A sandbox can start once it's over.",
@@ -3418,7 +3424,6 @@
       "melee": "Melee",
       "meleeHelper": "Plain melee on this map: its triggers don't run.",
       "noHumanSlot": "This map has no player slot a person can take under its own settings.",
-      "noScenarios": "Save a sandbox game on this map as a scenario to play it again from here.",
       "noStartLocations": "Start locations aren't known for this map yet. Everyone starts at random.",
       "numberedLocation": "Location {{number}}",
       "openSlot": "Open slot {{slot}}",
@@ -3428,7 +3433,6 @@
       "playerAt": "{{name}}: {{location}}",
       "playerAtSlot": "{{name}}: slot {{slot}}",
       "players": "Players",
-      "playScenario": "Play",
       "playSlot": "Play slot {{slot}}",
       "playSlotHint": "Click an open slot on the map to play it.",
       "playThisSlot": "Play this slot",
@@ -3439,17 +3443,8 @@
       "resources": "Resources",
       "resources100k": "100,000",
       "resources10k": "10,000",
-      "resourcesAsSaved": "As saved: {{minerals}} minerals, {{gas}} gas",
       "resourcesNormal": "Normal",
       "rules": "Rules",
-      "scenario": "Scenario",
-      "scenarioActions": "Scenario actions",
-      "scenarioAiOff": "A scenario's computers play with their AI off: their units only do what they're told and fight back.",
-      "scenarioDetail_one": "Saved {{saved}} · {{count}} unit",
-      "scenarioDetail_other": "Saved {{saved}} · {{count}} units",
-      "scenarioHint": "The scenario's units start where they were saved, with the orders they had.",
-      "scenarioPlayers": "The players, their races and teams are the ones the scenario was saved with.",
-      "scenarioReadFailed": "The scenario couldn't be opened: {{reason}}",
       "slotsFull_one": "This map has room for {{count}} player",
       "slotsFull_other": "This map has room for {{count}} players",
       "slotsUsed": "{{used}} of {{total}} slots",
@@ -3464,7 +3459,6 @@
       "summaryNoComputers": "No computers",
       "summaryRaceAt": "{{race}} at {{location}}",
       "summaryRandomStart": "a random start",
-      "summaryScenario": "Scenario “{{name}}”",
       "summarySlot": "Slot {{slot}}",
       "summarySlotForce": "Slot {{slot}}, {{force}}",
       "teams": "Teams",
@@ -3477,15 +3471,191 @@
       "name": "{{map}} · {{time}} from {{replay}}",
       "nameNoReplay": "{{map}} · {{time}}",
       "notOpened": "The sandbox game couldn't be opened."
+    }
+  },
+  "scenarios": {
+    "browse": {
+      "loadError": "Couldn't load these scenarios",
+      "loadMore": "Load more",
+      "showAll": "Show all"
     },
-    "scenario": {
-      "deleteBody": "Delete \"{{name}}\"? This can't be undone.",
-      "deleteError": "Couldn't delete the scenario: {{errorMessage}}",
-      "deleteTitle": "Delete scenario?",
+    "delete": {
+      "body": "Delete “{{name}}”? It goes from your account and this computer, and links to it stop working. This can't be undone.",
+      "title": "Delete scenario?"
+    },
+    "description": {
+      "intro": "Say what the scenario practises and how to approach it. Players see this on its page.",
+      "label": "Description",
+      "title": "Edit description",
+      "tooLong": "Keep it under {{max}} characters."
+    },
+    "errors": {
+      "deleted": "This scenario was deleted.",
+      "delistedByStaff": "Staff took this scenario out of the listings, so only staff can list it again.",
+      "generic": "Something went wrong. Please try again later.",
+      "notAuthor": "Only its author can change this scenario.",
+      "notFound": "This scenario could not be found.",
+      "notPassed": "Pass the newest version in Try first: a scenario with goals goes public once its author has passed it.",
+      "publishingRestricted": "You're restricted from publishing.",
+      "rateLimited": "You've done that too often recently. Please try again later.",
+      "reportingRestricted": "You're restricted from reporting."
+    },
+    "filters": {
+      "against": "Against",
+      "anyMap": "Any map",
+      "anyRace": "Any race",
+      "map": "Map",
+      "noMaps": "No maps found.",
+      "search": "Search scenarios",
+      "searchMaps": "Search maps",
+      "youPlay": "You play"
+    },
+    "goals": {
+      "aUnit": "a unit",
+      "byTime": "{{goal}} by {{time}}",
+      "enemyEnters": "Keep enemies out of {{area}}",
+      "gas": "Gas",
+      "gather": "{{resource}} to gather: {{number}}",
+      "have": "{{units}} to have: {{number}}",
+      "kill": "{{units}} to kill: {{number}}",
+      "lose": "{{units}} lost: at most {{number}}",
+      "loseNone": "{{units}} lost: none",
+      "minerals": "Minerals",
+      "reach": "{{units}} in {{area}}: {{number}}",
+      "spot": "Spot {{units}}",
+      "survive": "Last until {{time}}",
+      "theArea": "the area",
+      "timeLimit": "Time limit: {{time}}",
+      "units": "Units",
+      "untilTime": "{{goal}} until {{time}}"
+    },
+    "headline": {
+      "mined": "Resources mined",
+      "timeSurvived": "Time survived",
+      "timeTaken": "Time taken",
+      "valueKilled": "Enemy value killed",
+      "valueLost": "Value lost"
+    },
+    "level": {
+      "bronze": "Bronze",
+      "champion": "Champion",
+      "diamond": "Diamond",
+      "gold": "Gold",
+      "platinum": "Platinum",
+      "silver": "Silver",
+      "withMmr": "{{level}} · {{mmr}}"
+    },
+    "matchup": "{{race}} vs {{opponents}}",
+    "open": {
+      "failed": "The scenario couldn't be opened.",
+      "inGame": "You're in a game. A scenario can open once it's over.",
+      "mapDownloadFailed": "The scenario's map couldn't be downloaded."
+    },
+    "page": {
+      "actions": "Scenario actions",
+      "anyPass": "Any pass",
+      "attempts": "Attempts",
+      "barAtLeast": "{{value}} or more",
+      "barAtMost": "{{value}} or less",
+      "bestWith": "{{metric}}: {{value}}",
+      "browse": "Browse scenarios",
+      "by": "by",
+      "computer": "Computer · {{race}}",
+      "copied": "Copied. The copy is in Your scenarios.",
+      "copiedFrom": "Copied from",
+      "copiedFromBy": "by",
+      "copyLink": "Copy link",
+      "creditPlayers": "From a game by",
+      "deleted": "Scenario deleted",
+      "delistedChip": "Delisted",
+      "delistedNotice": "Staff took this scenario out of the listings.",
+      "description": "Description",
+      "earnedOnVersion": "Level earned on version {{version}}. Play this version to set one for it. Last played {{time}}.",
+      "edit": "Edit",
+      "editDescription": "Edit description",
+      "failsIf": "Fails if",
+      "fromReplay": "From a replay",
+      "goals": "Goals",
+      "lastPlayed": "Last played {{time}}.",
+      "levelsBy": "Levels · {{metric}}",
+      "linkCopied": "Link copied",
+      "linkCopyError": "Couldn't copy the link",
+      "madeUnlisted": "Only people with the link can see it now.",
+      "makeCopy": "Make a copy",
+      "makePublic": "Make public",
+      "makeUnlisted": "Make unlisted",
+      "noGoals": "No goals: play it out as you like, and rewind to try again.",
+      "notPlayed": "You haven't played this scenario yet.",
+      "openMap": "Open {{map}}",
+      "passes": "Passes",
+      "play": "Play",
+      "players": "Players",
+      "playerStart": "{{units}} · {{minerals}} minerals · {{gas}} gas",
+      "publishDelisted": "Staff took it out of the listings",
+      "publishedOn": "Published {{date}}",
+      "publishNeedsPass": "Pass it in Try first",
+      "publishRestricted": "You're restricted from publishing",
+      "rename": "Rename",
+      "toPass": "To pass",
+      "unitCount_one": "{{count}} units",
+      "unitCount_other": "{{count}} units",
+      "unlistedNotice": "Only people with the link can see this scenario.",
+      "version": "Version {{version}}",
+      "versionBehind": "Version {{version}}. Players play version {{published}} until you pass this one.",
+      "you": "You · {{race}}",
+      "yourLevel": "Your level",
+      "yourProgress": "Your progress"
+    },
+    "publish": {
+      "body": "It's listed on the Scenarios tab and on its map's page, where everyone can find, play and copy it.",
+      "confirm": "Make public",
+      "title": "Make “{{name}}” public?",
+      "versions": "Players play the version you last passed. When you change what it asks, they keep that version until you pass the new one."
+    },
+    "rename": {
       "nameLabel": "Scenario name",
       "nameRequired": "Enter a scenario name",
-      "renameError": "Couldn't rename the scenario: {{errorMessage}}",
-      "renameTitle": "Rename scenario"
+      "title": "Rename scenario"
+    },
+    "report": {
+      "broken": "It doesn't work",
+      "iconLabel": "Report a problem",
+      "inappropriate": "Inappropriate name, description or content",
+      "menuItem": "Report a problem",
+      "note": "Anything staff should know? (optional)",
+      "noteTooLong": "Keep it under {{max}} characters.",
+      "other": "Something else",
+      "send": "Send to staff",
+      "sent": "Thanks! Staff will take a look.",
+      "spam": "Spam",
+      "title": "Report a problem"
+    },
+    "tab": {
+      "browseMaps": "Browse maps",
+      "continue": "Continue where you left off",
+      "noMatches": "No scenarios match these filters.",
+      "official": "Official scenarios",
+      "officialEmpty": "There are no official scenarios yet.",
+      "officialSubtitle": "Picked by staff",
+      "public": "From players",
+      "publicEmpty": "No player has made a scenario public yet.",
+      "publicSubtitle": "Scenarios players made public. Search them by map, race and matchup.",
+      "subtitle": "Positions to practise from, set up by staff and players. Play one to try it, or copy one to make it your own.",
+      "title": "Scenarios",
+      "yours": "Your scenarios",
+      "yoursEmpty": "Scenarios you save in a sandbox game, and copies you make, show up here. Start one from a map's Scenarios page."
+    },
+    "tile": {
+      "attempts_one": "{{count}} attempt",
+      "attempts_other": "{{count}} attempts",
+      "byAuthor": "by {{author}}",
+      "passed": "Passed",
+      "playedAgo": "Played {{time}}"
+    },
+    "visibility": {
+      "official": "Official",
+      "public": "Public",
+      "unlisted": "Unlisted"
     }
   },
   "settings": {

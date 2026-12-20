@@ -60,6 +60,20 @@ export const fetchScenarioSyncServer: ScenarioSyncServer = {
 
 let runner: ScenarioSyncRunner | undefined
 
+const syncedListeners = new Set<() => void>()
+
+/**
+ * Calls `listener` each time a sync changes the account's scenarios on the server or in the
+ * scenarios folder (an upload, a removal or a replacement), so lists of them can be loaded again.
+ * Returns a function that stops calling it.
+ */
+export function onScenarioSyncChanged(listener: () => void): () => void {
+  syncedListeners.add(listener)
+  return () => {
+    syncedListeners.delete(listener)
+  }
+}
+
 /**
  * Asks for the scenarios folder to be synced with the server soon, for after something changed
  * that the app doesn't tell of itself (such as a scenario deleted on the server). Does nothing
@@ -89,6 +103,11 @@ export default function scenarioSyncHandler({ siteSocket, ipcRenderer }: SocketH
           attemptsSent
         ) {
           logger.verbose(`Scenario sync: ${JSON.stringify(report)}`)
+        }
+        if (uploaded.length || removed.length || replaced.length) {
+          for (const listener of syncedListeners) {
+            listener()
+          }
         }
       }),
     logger,

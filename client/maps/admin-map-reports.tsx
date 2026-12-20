@@ -1,9 +1,18 @@
-import { ReactNode, useState } from 'react'
+import { ReactNode, useEffect, useEffectEvent, useState } from 'react'
 import styled from 'styled-components'
 import { useMutation, useQuery } from 'urql'
 import { Link, useRoute } from 'wouter'
 import { urlForMap, urlForMapCollection } from '../../common/map-url'
 import { filterColorCodes, makeMapCollectionId, makeMapFamilyId } from '../../common/maps'
+import {
+  ALL_SCENARIO_REPORT_STATUSES,
+  ScenarioInfoJson,
+  ScenarioReportId,
+  ScenarioReportJson,
+  ScenarioReportKind,
+  ScenarioReportStatus,
+} from '../../common/sandbox/scenario-api'
+import { urlForScenario } from '../../common/sandbox/scenario-url'
 import { urlPath } from '../../common/urls'
 import { graphql } from '../gql'
 import {
@@ -25,6 +34,8 @@ import { Tooltip } from '../material/tooltip'
 import { useLocationSearchParam } from '../navigation/router-hooks'
 import { push } from '../navigation/routing'
 import { LoadingDotsArea } from '../progress/dots'
+import { useAppDispatch } from '../redux-hooks'
+import { getScenarioReports, setScenarioReportStatus } from '../scenarios/action-creators'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import { bodyLarge, bodyMedium, labelLarge, singleLine, titleLarge } from '../styles/typography'
 import { ConnectedUsername } from '../users/connected-username'
@@ -218,6 +229,7 @@ enum MapReportsTab {
   Reports = 'reports',
   Claims = 'claims',
   Collections = 'collections',
+  Scenarios = 'scenarios',
 }
 
 const ALL_MAP_REPORTS_TABS: ReadonlyArray<MapReportsTab> = Object.values(MapReportsTab)
@@ -228,11 +240,14 @@ function tabText(label: string, count: number | undefined) {
 
 /**
  * Players' reports about maps and their files, files held for review when they were published,
- * players' claims to be the maker of a map, and players' reports about public collections. Each report row opens the report where staff
+ * players' claims to be the maker of a map, players' reports about public collections, and players'
+ * reports about scenarios. Each report row opens the report where staff
  * settle it: on the comparison of the files involved, or on the page of the map or file it's
  * about. A report with nowhere to settle it opens the map's page instead, and is resolved or
  * dismissed from its row's menu. Claims are granted or rejected from their rows. A collection
- * report opens the collection's page, where staff dismiss it or hide the collection.
+ * report opens the collection's page, where staff dismiss it or hide the collection. A scenario
+ * report opens the scenario's page, where staff delist it (resolving the report) or make no change,
+ * and is resolved or dismissed from its row's menu.
  */
 export function AdminMapReports() {
   const [, params] = useRoute<{ tab?: string }>('/admin/maps/reports/:tab?')
@@ -274,8 +289,16 @@ export function AdminMapReports() {
           value={MapReportsTab.Collections}
           text={tabText('Collections', counts?.openCollectionReports)}
         />
+        <TabItem value={MapReportsTab.Scenarios} text='Scenarios' />
       </StyledTabs>
       {tab === MapReportsTab.Claims ? <ClaimsTable key={refreshToken} /> : null}
+      {tab === MapReportsTab.Scenarios ? (
+        <ScenarioReportsTab
+          status={scenarioStatusFromParam(statusParam)}
+          refreshToken={refreshToken}
+          onStatusChange={setStatusParam}
+        />
+      ) : null}
       {tab === MapReportsTab.Collections ? <CollectionReportsTable key={refreshToken} /> : null}
       {tab === MapReportsTab.Reports ? (
         <ReportsTab
@@ -960,5 +983,184 @@ function CollectionReportsPage({
         </LoadMoreRow>
       ) : null}
     </>
+  )
+}
+
+function scenarioStatusFromParam(value: string): ScenarioReportStatus {
+  return ALL_SCENARIO_REPORT_STATUSES.find(s => s === value) ?? ScenarioReportStatus.Open
+}
+
+function scenarioReportKindText(kind: ScenarioReportKind): string {
+  switch (kind) {
+    case ScenarioReportKind.Inappropriate:
+      return 'Inappropriate'
+    case ScenarioReportKind.Spam:
+      return 'Spam'
+    case ScenarioReportKind.Broken:
+      return "Doesn't work"
+    case ScenarioReportKind.Other:
+      return 'Something else'
+    default:
+      return kind satisfies never
+  }
+}
+
+function ScenarioReportsTab({
+  status,
+  refreshToken,
+  onStatusChange,
+}: {
+  status: ScenarioReportStatus
+  refreshToken: number
+  /** Sets the status param of the URL: empty for open reports. */
+  onStatusChange: (value: string) => void
+}) {
+  return (
+    <>
+      <StyledTabs
+        activeTab={status}
+        onChange={(value: ScenarioReportStatus) =>
+          onStatusChange(value === ScenarioReportStatus.Open ? '' : value)
+        }>
+        <TabItem value={ScenarioReportStatus.Open} text='Open' />
+        <TabItem value={ScenarioReportStatus.Resolved} text='Resolved' />
+        <TabItem value={ScenarioReportStatus.Dismissed} text='Dismissed' />
+      </StyledTabs>
+      <ScenarioReportsTable key={`${status}-${refreshToken}`} status={status} />
+    </>
+  )
+}
+
+/**
+ * Players' reports about scenarios of one status, oldest first for open ones. Each row opens the
+ * scenario's page, which can delist it and resolve the report together.
+ */
+function ScenarioReportsTable({ status }: { status: ScenarioReportStatus }) {
+  const dispatch = useAppDispatch()
+  const snackbarController = useSnackbarController()
+  const [reports, setReports] = useState<ScenarioReportJson[]>()
+  const [scenarios, setScenarios] = useState(new Map<string, ScenarioInfoJson>())
+  const [hasMore, setHasMore] = useState(false)
+  const [error, setError] = useState<Error>()
+  const [offset, setOffset] = useState(0)
+  const [version, setVersion] = useState(0)
+  const isOpen = status === ScenarioReportStatus.Open
+
+  const load = useEffectEvent((signal: AbortSignal) => {
+    dispatch(
+      getScenarioReports(
+        { status, offset },
+        {
+          signal,
+          onSuccess: result => {
+            setReports(prev => [...(offset && prev ? prev : []), ...result.reports])
+            setScenarios(prev => {
+              const next = new Map(offset ? prev : [])
+              for (const s of result.scenarios) {
+                next.set(s.id, s)
+              }
+              return next
+            })
+            setHasMore(result.hasMore)
+            setError(undefined)
+          },
+          onError: err => setError(err),
+        },
+      ),
+    )
+  })
+
+  useEffect(() => {
+    const controller = new AbortController()
+    load(controller.signal)
+    return () => controller.abort()
+  }, [offset, version])
+
+  const changeStatus = (id: ScenarioReportId, next: ScenarioReportStatus) => {
+    dispatch(
+      setScenarioReportStatus(id, next, {
+        onSuccess: () => {
+          snackbarController.showSnackbar(`Report ${next === 'open' ? 'reopened' : next}`)
+          setOffset(0)
+          setVersion(v => v + 1)
+        },
+        onError: err =>
+          snackbarController.showSnackbar(`Couldn't change the report: ${err.message}`),
+      }),
+    )
+  }
+
+  return (
+    <Table>
+      <TableHeader>
+        <Cell $width={104}>Reported</Cell>
+        <Cell $width={220}>Scenario</Cell>
+        <Cell $width={140}>Author</Cell>
+        <Cell $width={120}>Report</Cell>
+        <Cell>Note</Cell>
+        <Cell $width={140}>Reporter</Cell>
+        {isOpen ? null : <Cell $width={160}>Closed</Cell>}
+        <Cell $width={64} />
+      </TableHeader>
+      {reports?.map(r => {
+        const scenario = scenarios.get(r.scenarioId)
+        const url = scenario ? urlForScenario(scenario.id, scenario.name, r.id) : undefined
+        const menuItems: Array<[text: string, handler: () => void]> = isOpen
+          ? [
+              ['Resolve', () => changeStatus(r.id, ScenarioReportStatus.Resolved)],
+              ['Dismiss', () => changeStatus(r.id, ScenarioReportStatus.Dismissed)],
+            ]
+          : [['Reopen', () => changeStatus(r.id, ScenarioReportStatus.Open)]]
+        return (
+          <TableRow key={r.id} onClick={url ? () => push(url) : undefined}>
+            <Cell $width={104}>
+              <NarrowDuration to={new Date(r.reportedAt)} />
+            </Cell>
+            <Cell $width={220} onClick={e => e.stopPropagation()}>
+              {scenario && url ? (
+                <NameLink href={url}>
+                  <EllipsizedText text={scenario.name} />
+                </NameLink>
+              ) : (
+                <MutedText>Deleted scenario</MutedText>
+              )}
+              {scenario?.delisted ? <MutedText> (delisted)</MutedText> : null}
+            </Cell>
+            <Cell $width={140} onClick={e => e.stopPropagation()}>
+              {scenario ? <ConnectedUsername userId={scenario.authorId} /> : null}
+            </Cell>
+            <Cell $width={120}>{scenarioReportKindText(r.kind)}</Cell>
+            <WrappingCell>{r.note ? r.note : <MutedText>No note</MutedText>}</WrappingCell>
+            <Cell $width={140} onClick={e => e.stopPropagation()}>
+              <ConnectedUsername userId={r.reportedBy} />
+            </Cell>
+            {isOpen ? null : (
+              <Cell $width={160} onClick={e => e.stopPropagation()}>
+                {r.resolvedAt ? <NarrowDuration to={new Date(r.resolvedAt)} /> : null}
+                {r.resolvedBy ? (
+                  <>
+                    {' by '}
+                    <ConnectedUsername userId={r.resolvedBy} />
+                  </>
+                ) : null}
+              </Cell>
+            )}
+            <ActionsCell $width={64} onClick={e => e.stopPropagation()}>
+              <ReportMenu items={menuItems} />
+            </ActionsCell>
+          </TableRow>
+        )
+      })}
+      {reports && !reports.length ? (
+        <EmptyText>{`No ${status} scenario reports.`}</EmptyText>
+      ) : null}
+      {!reports && !error ? <LoadingDotsArea /> : null}
+      {error ? <ErrorText>Error: {error.message}</ErrorText> : null}
+      {hasMore && reports ? (
+        <LoadMoreRow>
+          <OutlinedButton label='Load more' onClick={() => setOffset(reports.length)} />
+        </LoadMoreRow>
+      ) : null}
+    </Table>
   )
 }
