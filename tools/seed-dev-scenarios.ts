@@ -7,7 +7,9 @@ import '../server/env'
 
 /**
  * Uploads the sample scenarios committed in `common/sandbox/` to the local development server as
- * official scenarios of `claude-admin`, so the Scenarios tab has something in it.
+ * official scenarios of `claude-admin`, so the Scenarios tab has something in it. The samples that
+ * were seeded are also gathered, in the order they were processed, into one official campaign
+ * (“Sandbox basics”) of the same account.
  *
  * Usage:
  *   pnpm run seed-dev-scenarios
@@ -28,6 +30,10 @@ const SAMPLES_DIR = path.join(__dirname, '..', 'common', 'sandbox')
 const ADMIN = 'claude-admin'
 /** The password `pnpm run seed-dev` gives every dev account. */
 const SEED_PASSWORD = 'shieldbattery'
+/** The official campaign made of the seeded samples; its name is how a rerun finds it again. */
+const CAMPAIGN_NAME = 'Sandbox basics'
+const CAMPAIGN_DESCRIPTION =
+  'A first run through the sandbox: hold a position, micro against an army, and defend your workers.'
 
 /**
  * Seeded ids are name-based UUIDs (version 5) of the sample's own id in this namespace, so they stay
@@ -62,7 +68,7 @@ async function request(
     headers.Authorization = `Bearer ${jwt}`
   }
   const res = await got(`${BASE_URL}/api/1${urlPath}`, {
-    method: method as 'GET' | 'POST' | 'PUT',
+    method: method as 'GET' | 'POST' | 'PUT' | 'PATCH',
     headers,
     ...payload,
     throwHttpErrors: false,
@@ -138,6 +144,70 @@ async function main(): Promise<void> {
     }
     console.log(`✓ ${file}: “${scenario.name}” ${id} (${change}, official)`)
   }
+
+  await seedCampaign(jwt, [...seeded])
+}
+
+/**
+ * Makes sure the admin has one official campaign holding exactly the given scenarios, in order.
+ * The admin's campaign with the same name is reused if there is one, so reruns don't pile up
+ * duplicates.
+ */
+async function seedCampaign(jwt: string, scenarioIds: string[]): Promise<void> {
+  if (!scenarioIds.length) {
+    console.log(`- campaign “${CAMPAIGN_NAME}”: skipped, no sample was seeded`)
+    return
+  }
+
+  const mine = await request(jwt, 'GET', '/campaigns?mine=true')
+  if (mine.status !== 200) {
+    console.log(`- campaign “${CAMPAIGN_NAME}”: couldn't list campaigns (${mine.status})`)
+    return
+  }
+  const existing = (mine.data?.campaigns ?? []).find((c: any) => c.name === CAMPAIGN_NAME)
+
+  let id: string
+  let change: string
+  if (existing) {
+    id = existing.id
+    change = 'updated'
+    const patch = await request(jwt, 'PATCH', `/campaigns/${id}`, {
+      json: { description: CAMPAIGN_DESCRIPTION },
+    })
+    if (patch.status !== 200) {
+      console.log(`- campaign “${CAMPAIGN_NAME}”: update failed (${patch.status})`)
+      return
+    }
+  } else {
+    const created = await request(jwt, 'POST', '/campaigns', {
+      json: { name: CAMPAIGN_NAME, description: CAMPAIGN_DESCRIPTION },
+    })
+    if (created.status !== 200 || !created.data?.campaign?.id) {
+      console.log(
+        `- campaign “${CAMPAIGN_NAME}”: create failed (${created.status}): ` +
+          JSON.stringify(created.data),
+      )
+      return
+    }
+    id = created.data.campaign.id
+    change = 'new'
+  }
+
+  const put = await request(jwt, 'PUT', `/campaigns/${id}/scenarios`, { json: { scenarioIds } })
+  if (put.status !== 200) {
+    console.log(`- campaign “${CAMPAIGN_NAME}”: ${id} scenarios not set (${put.status})`)
+    return
+  }
+  const official = await request(jwt, 'POST', `/campaigns/${id}/official`, {
+    json: { official: true },
+  })
+  if (official.status !== 200) {
+    console.log(`- campaign “${CAMPAIGN_NAME}”: ${id} not made official (${official.status})`)
+    return
+  }
+  console.log(
+    `✓ campaign “${CAMPAIGN_NAME}” ${id} (${change}, ${scenarioIds.length} scenarios, official)`,
+  )
 }
 
 main().catch(err => {
