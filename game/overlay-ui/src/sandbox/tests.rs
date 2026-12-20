@@ -362,9 +362,18 @@ fn a_scenario_save_counts_what_it_simplified() {
     );
     let failed = ScenarioSaveView {
         seq: 4,
-        result: Err(()),
+        result: Err(ScenarioSaveFailure::Failed),
     };
     assert_eq!(scenario_saved_text(&failed), "Couldn't save the scenario");
+    let not_yours = ScenarioSaveView {
+        seq: 5,
+        result: Err(ScenarioSaveFailure::NotYours),
+    };
+    assert_eq!(
+        scenario_saved_text(&not_yours),
+        "This scenario is someone else's, so it can't be saved over.\nSave as new to keep a copy \
+         of your own."
+    );
 }
 
 #[test]

@@ -298,12 +298,22 @@ pub struct ScenarioSaved {
     pub simplified: Vec<(SimplifiedState, u32)>,
 }
 
+/// Why a save of the game as a scenario failed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ScenarioSaveFailure {
+    /// It couldn't be written, or the app never answered.
+    Failed,
+    /// The scenario is another player's, which only they can save over; Save as new still keeps
+    /// a copy of it as one of the player's own.
+    NotYours,
+}
+
 /// How the last save of the game as a scenario went.
 #[derive(Clone, PartialEq, Debug)]
 pub struct ScenarioSaveView {
     /// Tells this save from the one before; a new one puts up its notice.
     pub seq: u32,
-    pub result: Result<ScenarioSaved, ()>,
+    pub result: Result<ScenarioSaved, ScenarioSaveFailure>,
 }
 
 /// What the host knows of saving the game as a scenario.
@@ -322,7 +332,20 @@ pub struct ScenarioView {
 fn scenario_saved_text(save: &ScenarioSaveView) -> String {
     let saved = match &save.result {
         Ok(saved) => saved,
-        Err(()) => return tr!("sandbox.scenarioSaveFailed", "Couldn't save the scenario"),
+        Err(ScenarioSaveFailure::Failed) => {
+            return tr!("sandbox.scenarioSaveFailed", "Couldn't save the scenario");
+        }
+        Err(ScenarioSaveFailure::NotYours) => {
+            let refused = tr!(
+                "sandbox.scenarioSaveNotYours",
+                "This scenario is someone else's, so it can't be saved over."
+            );
+            let copy = tr!(
+                "sandbox.scenarioSaveAsNewCopy",
+                "Save as new to keep a copy of your own."
+            );
+            return format!("{refused}\n{copy}");
+        }
     };
     let text = tr!(
         "sandbox.scenarioSaved",

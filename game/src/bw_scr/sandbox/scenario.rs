@@ -35,12 +35,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use overlay_ui::sandbox::{
-    ScenarioSaveView, ScenarioSaved, ScenarioUnavailable, ScenarioView, SimplifiedState,
+    ScenarioSaveFailure, ScenarioSaveView, ScenarioSaved, ScenarioUnavailable, ScenarioView,
+    SimplifiedState,
 };
 use parking_lot::Mutex;
 
 use super::state::{self, Kept};
-use crate::app_messages::{SandboxScenarioSave, SandboxScenarioSaved};
+use crate::app_messages::{SandboxSaveRefusal, SandboxScenarioSave, SandboxScenarioSaved};
 use crate::bw::Bw;
 use crate::bw::unit::Unit;
 use crate::bw_scr::BwScr;
@@ -407,7 +408,7 @@ pub(super) fn panel(bw: &BwScr) -> ScenarioView {
         super::debug::note_saved(Err("the app never answered"));
         saves.last = Some(ScenarioSaveView {
             seq: request,
-            result: Err(()),
+            result: Err(ScenarioSaveFailure::Failed),
         });
     }
     ScenarioView {
@@ -541,7 +542,7 @@ pub(super) unsafe fn save(bw: &BwScr, as_new: bool) {
         super::debug::note_saved(Err("nothing could be captured"));
         saves.last = Some(ScenarioSaveView {
             seq: request_id,
-            result: Err(()),
+            result: Err(ScenarioSaveFailure::Failed),
         });
         return;
     };
@@ -718,7 +719,10 @@ pub fn saved(answer: &SandboxScenarioSaved) {
             );
             #[cfg(debug_assertions)]
             super::debug::note_saved(Err(error));
-            Err(())
+            Err(match answer.refused {
+                Some(SandboxSaveRefusal::NotYours) => ScenarioSaveFailure::NotYours,
+                Some(SandboxSaveRefusal::Other) | None => ScenarioSaveFailure::Failed,
+            })
         }
     };
     saves.last = Some(ScenarioSaveView {

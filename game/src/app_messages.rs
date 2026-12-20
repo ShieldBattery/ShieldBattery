@@ -528,6 +528,20 @@ pub struct SandboxScenarioSaved {
     /// Why it couldn't be saved, if it couldn't.
     #[serde(default)]
     pub error: Option<String>,
+    /// Set where the app refused the save rather than failing to make it.
+    #[serde(default)]
+    pub refused: Option<SandboxSaveRefusal>,
+}
+
+/// Why the app refused to save a scenario.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SandboxSaveRefusal {
+    /// The scenario is another account's than the one logged in, which only it can save over.
+    NotYours,
+    /// A refusal this build doesn't know.
+    #[serde(other)]
+    Other,
 }
 
 /// Sent by the app once it has filed (or failed to file) a [`ReportPlayer`] request.
