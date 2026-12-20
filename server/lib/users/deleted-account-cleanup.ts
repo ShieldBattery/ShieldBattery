@@ -8,6 +8,10 @@ import { withdrawCollectionsOfDeletedAccounts } from '../maps/map-collection-mod
 import { removeMapOwnershipOfDeletedAccounts } from '../maps/map-owner-models'
 import NotificationService from '../notifications/notification-service'
 import {
+  deleteCampaignPlaysOfDeletedAccounts,
+  unpublishCampaignsOfDeletedAccounts,
+} from '../scenarios/campaign-models'
+import {
   deleteScenarioProgressOfDeletedAccounts,
   unpublishScenariosOfDeletedAccounts,
 } from '../scenarios/scenario-models'
@@ -48,16 +52,21 @@ export interface DeletedAccountSweepCounts {
   scenarios: number
   /** How many rows of deleted accounts' scenario progress were deleted. */
   scenarioProgress: number
+  /** How many public campaigns of deleted accounts were taken out of the listings. */
+  campaigns: number
+  /** How many records of the campaigns deleted accounts played from were deleted. */
+  campaignPlays: number
 }
 
 /**
  * Removes deleted accounts from the places other users see them: channels (and the invite links
  * into them), friends lists (and friend request notifications), whisper lists, the title shown
- * under their name, the maps they own, public map collections and scenario listings, and deletes
- * their scenario progress. Each step looks for every deleted account still present there, rather
- * than tracking which accounts were handled already, so a run that failed partway is finished by
- * the next one, and a step added later also covers accounts that were deleted before it existed. A
- * step that fails is logged and doesn't keep the others from running.
+ * under their name, the maps they own, public map collections, and scenario and campaign listings,
+ * and deletes their scenario progress and which campaigns they played from. Each step looks for
+ * every deleted account still present there, rather than tracking which accounts were handled
+ * already, so a run that failed partway is finished by the next one, and a step added later also
+ * covers accounts that were deleted before it existed. A step that fails is logged and doesn't keep
+ * the others from running.
  */
 @singleton()
 export class DeletedAccountCleanup {
@@ -80,6 +89,8 @@ export class DeletedAccountCleanup {
       mapCollections: 0,
       scenarios: 0,
       scenarioProgress: 0,
+      campaigns: 0,
+      campaignPlays: 0,
     }
 
     try {
@@ -169,6 +180,23 @@ export class DeletedAccountCleanup {
     } catch (err) {
       failuresTotalMetric.labels('scenario_progress').inc()
       logger.error({ err }, 'failed to delete scenario progress of deleted accounts')
+    }
+
+    // Official campaigns stay listed, as official scenarios do.
+    try {
+      counts.campaigns = await unpublishCampaignsOfDeletedAccounts()
+      removalsTotalMetric.labels('campaign').inc(counts.campaigns)
+    } catch (err) {
+      failuresTotalMetric.labels('campaigns').inc()
+      logger.error({ err }, 'failed to unpublish campaigns of deleted accounts')
+    }
+
+    try {
+      counts.campaignPlays = await deleteCampaignPlaysOfDeletedAccounts()
+      removalsTotalMetric.labels('campaign_play').inc(counts.campaignPlays)
+    } catch (err) {
+      failuresTotalMetric.labels('campaign_plays').inc()
+      logger.error({ err }, 'failed to delete campaign plays of deleted accounts')
     }
 
     return counts

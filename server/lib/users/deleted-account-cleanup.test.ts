@@ -10,6 +10,10 @@ import { withdrawCollectionsOfDeletedAccounts } from '../maps/map-collection-mod
 import { removeMapOwnershipOfDeletedAccounts } from '../maps/map-owner-models'
 import NotificationService from '../notifications/notification-service'
 import {
+  deleteCampaignPlaysOfDeletedAccounts,
+  unpublishCampaignsOfDeletedAccounts,
+} from '../scenarios/campaign-models'
+import {
   deleteScenarioProgressOfDeletedAccounts,
   unpublishScenariosOfDeletedAccounts,
 } from '../scenarios/scenario-models'
@@ -27,6 +31,10 @@ vi.mock('../maps/map-collection-models', () => ({
 }))
 vi.mock('../maps/map-owner-models', () => ({ removeMapOwnershipOfDeletedAccounts: vi.fn() }))
 vi.mock('../notifications/notification-service', () => ({ default: class {} }))
+vi.mock('../scenarios/campaign-models', () => ({
+  deleteCampaignPlaysOfDeletedAccounts: vi.fn(),
+  unpublishCampaignsOfDeletedAccounts: vi.fn(),
+}))
 vi.mock('../scenarios/scenario-models', () => ({
   deleteScenarioProgressOfDeletedAccounts: vi.fn(),
   unpublishScenariosOfDeletedAccounts: vi.fn(),
@@ -66,6 +74,8 @@ describe('users/deleted-account-cleanup', () => {
     asMockedFunction(withdrawCollectionsOfDeletedAccounts).mockResolvedValue(0)
     asMockedFunction(unpublishScenariosOfDeletedAccounts).mockResolvedValue(0)
     asMockedFunction(deleteScenarioProgressOfDeletedAccounts).mockResolvedValue(0)
+    asMockedFunction(unpublishCampaignsOfDeletedAccounts).mockResolvedValue(0)
+    asMockedFunction(deleteCampaignPlaysOfDeletedAccounts).mockResolvedValue(0)
 
     cleanup = new DeletedAccountCleanup(
       chatService as any as ChatService,
@@ -87,6 +97,8 @@ describe('users/deleted-account-cleanup', () => {
     asMockedFunction(withdrawCollectionsOfDeletedAccounts).mockResolvedValue(10)
     asMockedFunction(unpublishScenariosOfDeletedAccounts).mockResolvedValue(11)
     asMockedFunction(deleteScenarioProgressOfDeletedAccounts).mockResolvedValue(12)
+    asMockedFunction(unpublishCampaignsOfDeletedAccounts).mockResolvedValue(13)
+    asMockedFunction(deleteCampaignPlaysOfDeletedAccounts).mockResolvedValue(14)
 
     await expect(cleanup.sweep()).resolves.toEqual({
       channelMemberships: 3,
@@ -99,6 +111,8 @@ describe('users/deleted-account-cleanup', () => {
       mapCollections: 10,
       scenarios: 11,
       scenarioProgress: 12,
+      campaigns: 13,
+      campaignPlays: 14,
     })
     expect(chatService.removeUserFromAllChannels.mock.calls).toEqual([[USER_A], [USER_B]])
     expect(logger.error).not.toHaveBeenCalled()
@@ -140,6 +154,8 @@ describe('users/deleted-account-cleanup', () => {
       mapCollections: 0,
       scenarios: 0,
       scenarioProgress: 0,
+      campaigns: 0,
+      campaignPlays: 0,
     })
     expect(logger.error).toHaveBeenCalledTimes(2)
   })
@@ -203,6 +219,14 @@ describe('users/deleted-account-cleanup', () => {
       order.push('scenarioProgress')
       return 0
     })
+    asMockedFunction(unpublishCampaignsOfDeletedAccounts).mockImplementation(async () => {
+      order.push('campaigns')
+      return 0
+    })
+    asMockedFunction(deleteCampaignPlaysOfDeletedAccounts).mockImplementation(async () => {
+      order.push('campaignPlays')
+      return 0
+    })
 
     asMockedFunction(clearTitlesOfDeletedAccounts).mockImplementation(async () => {
       order.push('titles')
@@ -220,6 +244,8 @@ describe('users/deleted-account-cleanup', () => {
       'titles',
       'scenarios',
       'scenarioProgress',
+      'campaigns',
+      'campaignPlays',
     ])
   })
 
@@ -241,6 +267,8 @@ describe('users/deleted-account-cleanup', () => {
       mapCollections: 0,
       scenarios: 0,
       scenarioProgress: 0,
+      campaigns: 0,
+      campaignPlays: 0,
     })
     expect(logger.error).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ err: expect.any(Error) }),
@@ -293,6 +321,8 @@ describe('users/deleted-account-cleanup', () => {
     asMockedFunction(withdrawCollectionsOfDeletedAccounts).mockResolvedValue(1)
     asMockedFunction(unpublishScenariosOfDeletedAccounts).mockResolvedValue(1)
     asMockedFunction(deleteScenarioProgressOfDeletedAccounts).mockResolvedValue(2)
+    asMockedFunction(unpublishCampaignsOfDeletedAccounts).mockResolvedValue(3)
+    asMockedFunction(deleteCampaignPlaysOfDeletedAccounts).mockResolvedValue(1)
 
     await cleanup.sweep()
     await cleanup.sweep()
@@ -308,6 +338,8 @@ describe('users/deleted-account-cleanup', () => {
       map_collection: 2,
       scenario: 2,
       scenario_progress: 4,
+      campaign: 6,
+      campaign_play: 2,
     })
     expect(await metricValues('shieldbattery_deleted_account_cleanup_failures_total')).toEqual({})
   })
@@ -327,6 +359,8 @@ describe('users/deleted-account-cleanup', () => {
     )
     asMockedFunction(unpublishScenariosOfDeletedAccounts).mockRejectedValue(new Error('s'))
     asMockedFunction(deleteScenarioProgressOfDeletedAccounts).mockRejectedValue(new Error('p'))
+    asMockedFunction(unpublishCampaignsOfDeletedAccounts).mockRejectedValue(new Error('c'))
+    asMockedFunction(deleteCampaignPlaysOfDeletedAccounts).mockRejectedValue(new Error('cp'))
 
     await cleanup.sweep()
 
@@ -341,6 +375,8 @@ describe('users/deleted-account-cleanup', () => {
       map_collections: 1,
       scenarios: 1,
       scenario_progress: 1,
+      campaigns: 1,
+      campaign_plays: 1,
     })
     expect(await metricValues('shieldbattery_deleted_account_cleanup_removals_total')).toEqual({})
   })
