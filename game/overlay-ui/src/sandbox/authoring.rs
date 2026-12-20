@@ -12,6 +12,7 @@ use egui::{
     Align, Id, Layout, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
+use super::groups::{DraftGroupView, GroupAt, GroupEditingView, OrderChoice};
 use super::icons::{Icon, paint_icon};
 use super::inspector::{CHIP_ROW, chip_rows, choice_chip, note, section, step_resource, unit_grid};
 use super::scenario_play::{clock_of_frames, goal_rule};
@@ -69,6 +70,8 @@ pub struct ScenarioDraftView {
     pub can_replay: bool,
     /// While a take is recorded, the computer players given orders in it, in the order they were.
     pub recording_sides: Vec<RecordingSideView>,
+    /// The group of a side's simple rules open in the builder, and what goes with it.
+    pub editing: GroupEditingView,
 }
 
 /// What changed since the reference run was recorded, which it may no longer play back on, or meet.
@@ -113,6 +116,8 @@ pub struct DraftSideView {
     /// How many frames its recording lasts, if it has one: one kept while it holds still too.
     pub recording_frames: Option<u32>,
     pub then: SideEnd,
+    /// The groups of its simple rules, kept while it is controlled otherwise too.
+    pub groups: Vec<DraftGroupView>,
 }
 
 /// A computer player given orders in the take being recorded.
@@ -275,6 +280,63 @@ pub enum ScenarioEdit {
     SetRecordingEnd {
         player: u8,
         then: SideEnd,
+    },
+    /// Makes a group of the units selected, which are the player `player`'s, taking them out of
+    /// the side's other groups, and opens it. The side follows simple rules from then on.
+    NewGroup {
+        player: u8,
+    },
+    /// Adds the units selected to a group, taking them out of the side's other groups.
+    AddSelectedToGroup(GroupAt),
+    RemoveSelectedFromGroup(GroupAt),
+    /// Renames a group: empty text keeps its name.
+    RenameGroup {
+        group: GroupAt,
+        name: String,
+    },
+    /// Removes a group: the indexes of the side's groups after it move down one.
+    RemoveGroup(GroupAt),
+    SetFightBack {
+        group: GroupAt,
+        on: bool,
+    },
+    /// Sets the share of health, in percent, below which a group's units retreat, `None` for them
+    /// not to, and the screen point they retreat to: where they retreated to before, or where
+    /// the group stands for a retreat turned on, if `at` is `None`.
+    SetRetreat {
+        group: GroupAt,
+        below: Option<u8>,
+        at: Option<Pos2>,
+    },
+    /// Sets the range of a group's chase, in tiles, `None` for it not to chase.
+    SetChase {
+        group: GroupAt,
+        range: Option<u8>,
+    },
+    /// Sets every how many frames a group's orders start over, `None` for them not to.
+    SetRepeat {
+        group: GroupAt,
+        every: Option<u32>,
+    },
+    /// Opens a group for its orders to be given and looked over, or closes the one open.
+    OpenGroup(Option<GroupAt>),
+    /// Sets the frame of a run an order given to the open group is kept at.
+    SetOrderCursor(u32),
+    /// Selects one of the open group's orders, by index.
+    SelectOrder(Option<usize>),
+    SetOrderFrame {
+        group: GroupAt,
+        order: usize,
+        frame: u32,
+    },
+    SetOrderKind {
+        group: GroupAt,
+        order: usize,
+        kind: OrderChoice,
+    },
+    RemoveOrder {
+        group: GroupAt,
+        order: usize,
     },
 }
 
@@ -744,8 +806,8 @@ pub(super) fn summary(
     tool
 }
 
-/// Who gives a computer player's units their orders, and, for one recorded, what its recording
-/// holds and what its units do once it has played to its end.
+/// Who gives a computer player's units their orders: for one recorded, what its recording holds and
+/// what its units do once it has played to its end, and for one following simple rules, its groups.
 fn controlled_by(
     ui: &mut Ui,
     draft: &ScenarioDraftView,
@@ -784,6 +846,10 @@ fn controlled_by(
             SideControl::Recorded,
             tr!("sandbox.scenarioRecordedByYou", "Recorded by you"),
         ),
+        (
+            SideControl::Rules,
+            tr!("sandbox.scenarioRules", "Simple rules"),
+        ),
     ];
     if draft.can_replay || side.controlled_by == SideControl::Replay {
         controls.push((
@@ -819,6 +885,7 @@ fn controlled_by(
             ),
         ),
         (SideControl::Recorded, Some(_)) => recording_end(ui, draft, &side, asked),
+        (SideControl::Rules, _) => super::groups::side_groups(ui, &side, asked),
         (SideControl::HoldStill, Some(_)) => note(
             ui,
             &tr!(

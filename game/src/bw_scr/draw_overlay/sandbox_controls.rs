@@ -5,19 +5,20 @@
 use bw_dat::UnitId;
 use egui::{Pos2, Rect, pos2};
 use overlay_ui::sandbox::{
-    AreaView, AttemptOutcome, AttemptView, Cheat, DraftGoalView, DraftMomentView, DraftSideView,
-    EndedView, EventView, GoalKind, GoalState, GoalView, HintsSetting, MarkView, Mode,
-    MomentOutcome, MomentView, NewMark, PlayerView, PreparingView, RecordingSideView,
-    ReferenceStale, RosterEntry, RunShown, SandboxCommand, SandboxView, ScenarioDraftView,
-    ScenarioEdit, ScenarioMode, SelectionView, SessionCommand, SessionView, SideControl, SideEnd,
+    AreaView, AttemptOutcome, AttemptView, Cheat, DraftGoalView, DraftGroupView, DraftMomentView,
+    DraftOrderView, DraftSideView, EndedView, EventView, GoalKind, GoalState, GoalView,
+    GroupEditingView, GroupOrderKind, HintsSetting, MarkView, Mode, MomentOutcome, MomentView,
+    NewMark, OrderChoice, PlayerView, PreparingView, RecordingSideView, ReferenceStale,
+    RosterEntry, RunShown, SandboxCommand, SandboxView, ScenarioDraftView, ScenarioEdit,
+    ScenarioMode, SelectionView, SessionCommand, SessionView, SideControl, SideEnd,
     StateUnavailable, VisionSetting, spawn_units,
 };
 
 use super::{BwVars, MapView, production, stats};
 use crate::app_messages::{GameSetupInfo, MapInfo};
 use crate::bw_scr::sandbox::{
-    self, AuthoringChange, MapArea, PanelState, SPEEDS, SandboxAction, SelectGesture, SessionAsk,
-    cheat_flag, note_gesture,
+    self, AuthoringChange, AuthoringUnits, MapArea, OrderKind, PanelState, SPEEDS, SandboxAction,
+    SelectGesture, SessionAsk, TimedOrderKind, cheat_flag, note_gesture,
 };
 use crate::sandbox_scenario::{
     self, AttemptEvent, ControlledBy, MomentResult, RecordingEnd, Vision,
@@ -205,6 +206,11 @@ fn draft_view(bw: &BwVars, draft: &sandbox::DraftPanel, screen: Rect) -> Scenari
                     RecordingEnd::AttackMoveTo { area } => SideEnd::AttackMoveTo(area as usize),
                     RecordingEnd::Hunt => SideEnd::Hunt,
                 },
+                groups: side
+                    .groups
+                    .iter()
+                    .map(|group| group_view(bw, group, screen))
+                    .collect(),
             })
             .collect(),
         can_replay: draft.can_replay,
@@ -213,6 +219,53 @@ fn draft_view(bw: &BwVars, draft: &sandbox::DraftPanel, screen: Rect) -> Scenari
             .iter()
             .map(|&(player, replacing)| RecordingSideView { player, replacing })
             .collect(),
+        editing: editing_view(draft.editing, draft.selected_in_group),
+    }
+}
+
+/// The group open in the builder, as the controls are told of it.
+fn editing_view(editing: sandbox::RulesEditing, selected_in_group: u32) -> GroupEditingView {
+    GroupEditingView {
+        group: editing.group,
+        cursor: editing.cursor,
+        order: editing.order,
+        selected_in_group,
+    }
+}
+
+/// A group of a side's simple rules, its points moved from map pixels to the overlay's points on
+/// `screen`.
+fn group_view(bw: &BwVars, group: &sandbox::GroupPanel, screen: Rect) -> DraftGroupView {
+    let point = |(x, y): (i32, i32)| to_screen(bw.map_view, screen, x as f32, y as f32);
+    DraftGroupView {
+        name: group.name.clone(),
+        units: group.units,
+        centre: group.centre.map(point),
+        orders: group
+            .orders
+            .iter()
+            .map(|order| order_view(order, point))
+            .collect(),
+        fight_back: group.fight_back,
+        retreat: group.retreat.map(|(below, at)| (below, point(at))),
+        chase: group.chase,
+        repeat_every: group.repeat_every,
+    }
+}
+
+fn order_view(order: &sandbox::OrderPanel, point: impl Fn((i32, i32)) -> Pos2) -> DraftOrderView {
+    DraftOrderView {
+        frame: order.frame,
+        kind: match order.kind {
+            TimedOrderKind::Move => GroupOrderKind::Move,
+            TimedOrderKind::AttackMove => GroupOrderKind::AttackMove,
+            TimedOrderKind::Patrol => GroupOrderKind::Patrol,
+            TimedOrderKind::Hold => GroupOrderKind::Hold,
+            TimedOrderKind::Stop => GroupOrderKind::Stop,
+            TimedOrderKind::AttackUnit => GroupOrderKind::AttackUnit,
+            TimedOrderKind::Gather => GroupOrderKind::Gather,
+        },
+        target: order.target.map(point),
     }
 }
 
@@ -667,6 +720,52 @@ fn authoring_change(edit: ScenarioEdit, bw: &BwVars, screen: Rect) -> AuthoringC
                 SideEnd::Hunt => RecordingEnd::Hunt,
             },
         },
+        ScenarioEdit::NewGroup { player } => AuthoringChange::NewGroup {
+            player,
+            units: AuthoringUnits::Selection,
+        },
+        ScenarioEdit::AddSelectedToGroup(group) => AuthoringChange::AddToGroup {
+            group,
+            units: AuthoringUnits::Selection,
+        },
+        ScenarioEdit::RemoveSelectedFromGroup(group) => AuthoringChange::RemoveFromGroup {
+            group,
+            units: AuthoringUnits::Selection,
+        },
+        ScenarioEdit::RenameGroup { group, name } => AuthoringChange::RenameGroup { group, name },
+        ScenarioEdit::RemoveGroup(group) => AuthoringChange::RemoveGroup(group),
+        ScenarioEdit::SetFightBack { group, on } => AuthoringChange::SetFightBack { group, on },
+        ScenarioEdit::SetRetreat { group, below, at } => AuthoringChange::SetRetreat {
+            group,
+            below,
+            at: at.map(|at| to_map(bw.map_view, screen, at)),
+        },
+        ScenarioEdit::SetChase { group, range } => AuthoringChange::SetChase { group, range },
+        ScenarioEdit::SetRepeat { group, every } => AuthoringChange::SetRepeat { group, every },
+        ScenarioEdit::OpenGroup(group) => AuthoringChange::OpenGroup(group),
+        ScenarioEdit::SetOrderCursor(frame) => AuthoringChange::SetOrderCursor(frame),
+        ScenarioEdit::SelectOrder(order) => AuthoringChange::SelectOrder(order),
+        ScenarioEdit::SetOrderFrame {
+            group,
+            order,
+            frame,
+        } => AuthoringChange::SetOrderFrame {
+            group,
+            order,
+            frame,
+        },
+        ScenarioEdit::SetOrderKind { group, order, kind } => AuthoringChange::SetOrderKind {
+            group,
+            order,
+            kind: match kind {
+                OrderChoice::Move => OrderKind::Move,
+                OrderChoice::AttackMove => OrderKind::AttackMove,
+                OrderChoice::Patrol => OrderKind::Patrol,
+                OrderChoice::Hold => OrderKind::Hold,
+                OrderChoice::Stop => OrderKind::Stop,
+            },
+        },
+        ScenarioEdit::RemoveOrder { group, order } => AuthoringChange::RemoveOrder { group, order },
     }
 }
 

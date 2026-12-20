@@ -1,4 +1,4 @@
-use egui::{Color32, Context, Id, RawInput, Rect, pos2, vec2};
+use egui::{Color32, Context, Event, Id, Modifiers, PointerButton, RawInput, Rect, pos2, vec2};
 
 use super::*;
 
@@ -1052,6 +1052,7 @@ fn made() -> ScenarioDraftView {
         controlled_by: SideControl::Recorded,
         recording_frames: Some(1080),
         then: SideEnd::AttackMoveTo(0),
+        groups: Vec::new(),
     }];
     draft.moments = vec![
         DraftMomentView {
@@ -1298,4 +1299,323 @@ fn a_recorded_side_fits_the_inspector_at_1024_by_640() {
         assert!(inspector.right() <= size.x, "{then:?}: {inspector:?}");
         assert!(inspector.bottom() <= size.y, "{then:?}: {inspector:?}");
     }
+}
+
+/// A scenario being made whose computer side follows simple rules: a group with orders and every
+/// reaction, named long enough to be cut, and a quieter one.
+fn ruled() -> ScenarioDraftView {
+    let order = |frame, kind, target| DraftOrderView {
+        frame,
+        kind,
+        target,
+    };
+    let mut draft = made();
+    draft.sides = vec![DraftSideView {
+        player: 1,
+        controlled_by: SideControl::Rules,
+        recording_frames: None,
+        then: SideEnd::Stay,
+        groups: vec![
+            DraftGroupView {
+                name: "Zerglings holding the natural ramp".into(),
+                units: 12,
+                centre: Some(pos2(900.0, 420.0)),
+                orders: vec![
+                    order(0, GroupOrderKind::Move, Some(pos2(700.0, 380.0))),
+                    order(240, GroupOrderKind::AttackMove, Some(pos2(600.0, 300.0))),
+                    order(480, GroupOrderKind::Hold, None),
+                ],
+                fight_back: true,
+                retreat: Some((30, pos2(1100.0, 500.0))),
+                chase: Some(7),
+                repeat_every: Some(720),
+            },
+            DraftGroupView {
+                name: "Hydralisks".into(),
+                units: 4,
+                centre: Some(pos2(1000.0, 460.0)),
+                orders: vec![order(360, GroupOrderKind::Patrol, Some(pos2(800.0, 300.0)))],
+                ..DraftGroupView::default()
+            },
+        ],
+    }];
+    draft
+}
+
+/// [`ruled`] with its first group open, the cursor at 300 frames and its attack-move selected.
+fn group_open() -> ScenarioDraftView {
+    ScenarioDraftView {
+        editing: GroupEditingView {
+            group: Some((1, 0)),
+            cursor: 300,
+            order: Some(1),
+            selected_in_group: 0,
+        },
+        ..ruled()
+    }
+}
+
+/// Draws `view` twice, then presses and lets go of the primary button at the screen point where
+/// `target` says, over two more frames. Returns the commands those two frames sent.
+fn click(
+    view: &SandboxView,
+    ui: &mut SandboxUi,
+    size: Vec2,
+    target: impl FnOnce(&Context) -> egui::Pos2,
+) -> Vec<SandboxCommand> {
+    let ctx = context();
+    frame(&ctx, ui, view, size);
+    frame(&ctx, ui, view, size);
+    let at = target(&ctx);
+    let pass = |events: Vec<Event>, ui: &mut SandboxUi| {
+        ctx.begin_pass(RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), size)),
+            events,
+            ..Default::default()
+        });
+        let out = ui.frame(&ctx, view, None);
+        let mut drawn = ctx.end_pass();
+        let _ = ctx.tessellate(drawn.shapes, ctx.pixels_per_point());
+        drawn.textures_delta.clear();
+        out.commands
+    };
+    let button = |pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let mut commands = pass(vec![Event::PointerMoved(at), button(true)], ui);
+    commands.extend(pass(vec![button(false)], ui));
+    commands
+}
+
+/// The middle of the widget `id` as the last frame drew it.
+fn widget(ctx: &Context, id: Id) -> egui::Pos2 {
+    ctx.read_response(id)
+        .unwrap_or_else(|| panic!("{id:?} was drawn"))
+        .rect
+        .center()
+}
+
+fn scenario_edit(edit: ScenarioEdit) -> SandboxCommand {
+    SandboxCommand::EditScenario(edit)
+}
+
+/// Asserts the inspector stands within a screen of `size`, above the command card.
+fn assert_inspector_fits(ctx: &Context, size: Vec2, what: &str) {
+    let inspector = area(ctx, "sb_sandbox_inspector").expect("the inspector");
+    assert!(
+        inspector.right() <= size.x,
+        "{what} {size:?}: {inspector:?}"
+    );
+    assert!(
+        inspector.bottom() <= size.y * 733.0 / 1080.0,
+        "{what} {size:?}: {inspector:?} runs onto the command card"
+    );
+}
+
+#[test]
+fn a_side_following_simple_rules_lists_its_groups_and_opens_one_when_clicked() {
+    for size in [vec2(1024.0, 640.0), vec2(1920.0, 1080.0)] {
+        let ctx = context();
+        let (mut ui, view) = editing_with_draft(Some(ruled()));
+        frame(&ctx, &mut ui, &view, size);
+        frame(&ctx, &mut ui, &view, size);
+        assert_inspector_fits(&ctx, size, "the scenario with a side's groups");
+        assert!(
+            area(&ctx, "sb_sandbox_orders_strip").is_none(),
+            "no strip with no group open"
+        );
+    }
+    let (mut ui, view) = editing_with_draft(Some(ruled()));
+    let commands = click(&view, &mut ui, vec2(1920.0, 1440.0), |ctx| {
+        widget(ctx, Id::new(("sb_rules_group", (1u8, 1usize))))
+    });
+    assert_eq!(
+        commands,
+        [scenario_edit(ScenarioEdit::OpenGroup(Some((1, 1))))]
+    );
+}
+
+#[test]
+fn a_side_following_simple_rules_with_no_groups_says_how_to_make_one() {
+    let mut draft = ruled();
+    draft.sides[0].groups.clear();
+    let ctx = context();
+    let size = vec2(1024.0, 640.0);
+    let (mut ui, view) = editing_with_draft(Some(draft));
+    frame(&ctx, &mut ui, &view, size);
+    frame(&ctx, &mut ui, &view, size);
+    assert_inspector_fits(&ctx, size, "a side with no groups");
+}
+
+#[test]
+fn a_computer_sides_selection_offers_a_group_of_it() {
+    for size in [vec2(1024.0, 640.0), vec2(1920.0, 1080.0)] {
+        let ctx = context();
+        let (mut ui, mut view) = editing_with_draft(Some(ruled()));
+        view.selection = Some(SelectionView {
+            count: 6,
+            name: Some("Zergling".into()),
+            icon: None,
+            owner: 1,
+            unit_type: Some(37),
+            hit_points: 210,
+            max_hit_points: 210,
+            order: Some(OrderView::Idle),
+        });
+        frame(&ctx, &mut ui, &view, size);
+        frame(&ctx, &mut ui, &view, size);
+        assert_inspector_fits(&ctx, size, "a computer's selection");
+    }
+}
+
+#[test]
+fn an_open_group_shows_its_detail_and_the_orders_strip_at_both_sizes() {
+    for size in [
+        vec2(1024.0, 640.0),
+        vec2(1280.0, 720.0),
+        vec2(1920.0, 1080.0),
+    ] {
+        for picking in [false, true] {
+            let ctx = context();
+            let (mut ui, view) = editing_with_draft(Some(group_open()));
+            if picking {
+                ui.groups.pick_retreat_for_test();
+            }
+            frame(&ctx, &mut ui, &view, size);
+            let out = frame(&ctx, &mut ui, &view, size);
+            assert!(out.commands.is_empty(), "{:?}", out.commands);
+            assert_inspector_fits(&ctx, size, "an open group");
+            let bar = area(&ctx, "sb_sandbox_bar").expect("the bar");
+            let strip = area(&ctx, "sb_sandbox_orders_strip").expect("the orders strip");
+            let inspector = area(&ctx, "sb_sandbox_inspector").unwrap();
+            assert!(strip.top() >= bar.bottom(), "{size:?}: {strip:?}");
+            assert!(
+                strip.right() <= inspector.left(),
+                "{size:?}: {strip:?} beside {inspector:?}"
+            );
+            assert!(out.hit_rects.contains(&strip), "{size:?}");
+            assert!(
+                area(&ctx, "sb_sandbox_reference_strip").is_none(),
+                "{size:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_reference_tool_takes_the_strip_from_the_open_group() {
+    let ctx = context();
+    let size = vec2(1920.0, 1080.0);
+    let (mut ui, view) = editing_with_draft(Some(group_open()));
+    ui.set_tool(Tool::Reference, None);
+    frame(&ctx, &mut ui, &view, size);
+    frame(&ctx, &mut ui, &view, size);
+    assert!(area(&ctx, "sb_sandbox_reference_strip").is_some());
+    assert!(area(&ctx, "sb_sandbox_orders_strip").is_none());
+}
+
+#[test]
+fn an_open_groups_reaction_and_order_chips_ask_for_their_changes() {
+    let size = vec2(1920.0, 1440.0);
+    let (mut ui, view) = editing_with_draft(Some(group_open()));
+    let commands = click(&view, &mut ui, size, |ctx| {
+        widget(ctx, Id::new(("sb_rules_fight_back", (1u8, 0usize))))
+    });
+    assert_eq!(
+        commands,
+        [scenario_edit(ScenarioEdit::SetFightBack {
+            group: (1, 0),
+            on: false,
+        })]
+    );
+    let (mut ui, view) = editing_with_draft(Some(group_open()));
+    let commands = click(&view, &mut ui, size, |ctx| {
+        widget(ctx, Id::new(("sb_rules_order", (1u8, 0usize), 2usize)))
+    });
+    assert_eq!(
+        commands,
+        [scenario_edit(ScenarioEdit::SelectOrder(Some(2)))]
+    );
+    let (mut ui, view) = editing_with_draft(Some(group_open()));
+    let commands = click(&view, &mut ui, size, |ctx| {
+        widget(
+            ctx,
+            Id::new(("sb_rules_order_kind", (1u8, 0usize), 1usize, 2usize)),
+        )
+    });
+    assert_eq!(
+        commands,
+        [scenario_edit(ScenarioEdit::SetOrderKind {
+            group: (1, 0),
+            order: 1,
+            kind: OrderChoice::Patrol,
+        })]
+    );
+}
+
+#[test]
+fn the_orders_track_sets_the_cursor_and_selects_an_order_by_its_diamond() {
+    let size = vec2(1920.0, 1080.0);
+    let (mut ui, view) = editing_with_draft(Some(group_open()));
+    let commands = click(&view, &mut ui, size, |ctx| {
+        let track = ctx
+            .read_response(Id::new("sb_rules_orders_track"))
+            .unwrap()
+            .rect;
+        pos2(track.right() - 2.0, track.center().y)
+    });
+    // The timeline runs a minute, the longest of what it spans: its end is near frame 1440.
+    let [SandboxCommand::EditScenario(ScenarioEdit::SetOrderCursor(frame))] = commands[..] else {
+        panic!("{commands:?}");
+    };
+    assert!((1430..=1440).contains(&frame), "{frame}");
+    let (mut ui, view) = editing_with_draft(Some(group_open()));
+    let commands = click(&view, &mut ui, size, |ctx| {
+        let track = ctx
+            .read_response(Id::new("sb_rules_orders_track"))
+            .unwrap()
+            .rect;
+        // The open group's order at 480 frames, of the 1440 the track spans.
+        pos2(track.left() + track.width() / 3.0, track.center().y)
+    });
+    assert_eq!(
+        commands,
+        [scenario_edit(ScenarioEdit::SelectOrder(Some(2)))]
+    );
+}
+
+#[test]
+fn picking_the_retreat_point_takes_the_next_click_on_the_map() {
+    let size = vec2(1920.0, 1080.0);
+    let (mut ui, view) = editing_with_draft(Some(group_open()));
+    ui.groups.pick_retreat_for_test();
+    let commands = click(&view, &mut ui, size, |_| pos2(700.0, 400.0));
+    assert_eq!(
+        commands,
+        [scenario_edit(ScenarioEdit::SetRetreat {
+            group: (1, 0),
+            below: Some(30),
+            at: Some(pos2(700.0, 400.0)),
+        })]
+    );
+}
+
+#[test]
+fn esc_lets_go_of_the_retreat_pick_then_the_tool_then_the_group() {
+    let ctx = context();
+    let size = vec2(1920.0, 1080.0);
+    let (mut ui, view) = editing_with_draft(Some(group_open()));
+    frame(&ctx, &mut ui, &view, size);
+    ui.groups.pick_retreat_for_test();
+    ui.tool = Tool::Areas;
+    assert!(ui.escape(), "the retreat being picked");
+    assert_eq!(ui.tool, Tool::Areas);
+    assert!(ui.escape(), "the tool");
+    assert_eq!(ui.tool, Tool::Select);
+    assert!(ui.escape(), "the group");
+    let out = frame(&ctx, &mut ui, &view, size);
+    assert_eq!(out.commands, [scenario_edit(ScenarioEdit::OpenGroup(None))]);
 }

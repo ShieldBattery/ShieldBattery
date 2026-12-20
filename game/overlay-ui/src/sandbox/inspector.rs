@@ -2,7 +2,8 @@
 //! resource readout and the command card. Its header names what it shows: the scenario with nothing
 //! selected (its players, their starting resources and the cheats), the unit palette with the
 //! Units tool, what the Erase tool does, the units selected (whose they are, their health and
-//! their order), or the scenario's goals with the Goals tool.
+//! their order), the group of a side's simple rules open, or the scenario's goals with the Goals
+//! tool.
 
 use egui::{
     Align, Area, Context, Frame, Id, Layout, Margin, Order, Rect, ScrollArea, Sense, Shape, Stroke,
@@ -122,6 +123,11 @@ pub(super) fn draw(
                                             asked,
                                         );
                                     }
+                                    (Tool::Select, _)
+                                        if super::groups::open_group(view).is_some() =>
+                                    {
+                                        super::groups::detail(ui, &mut sandbox.groups, view, asked)
+                                    }
                                     (Tool::Select, Some(selection)) => {
                                         selected(ui, view, selection, asked)
                                     }
@@ -157,7 +163,11 @@ fn header(ui: &mut Ui, sandbox: &SandboxUi, view: &SandboxView) -> f32 {
         .unit
         .and_then(|unit_id| view.unit(unit_id))
         .filter(|_| sandbox.tool() == Tool::Units);
+    let group = super::groups::header_text(view).filter(|_| sandbox.tool() == Tool::Select);
     let (lead, title, subtitle) = match (sandbox.tool(), &view.selection) {
+        (Tool::Select, _) if let Some((title, subtitle)) = &group => {
+            (Lead::Glyph(Icon::Select), title.clone(), subtitle.clone())
+        }
         (Tool::Units, _) if let Some(unit) = picked => (
             Lead::Unit(unit.icon),
             unit.name.clone(),
@@ -636,6 +646,7 @@ fn selected(
         section(ui, &tr!("sandbox.order", "Order"));
         ui.label(text::body(14.0, BodyWeight::Medium).job(&order.text()));
     }
+    super::groups::selection_section(ui, view, selection, asked);
     ui.add_space(2.0);
     note(
         ui,

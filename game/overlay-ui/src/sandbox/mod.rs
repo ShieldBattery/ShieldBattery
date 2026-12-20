@@ -20,6 +20,7 @@
 
 mod areas;
 mod authoring;
+mod groups;
 mod icons;
 mod inspector;
 pub mod loading;
@@ -45,6 +46,9 @@ use crate::{tr, tr_plural};
 pub use authoring::{
     DraftGoalView, DraftMomentView, DraftSideView, NewGoal, NewMark, RecordingSideView,
     ReferenceStale, RosterEntry, ScenarioDraftView, ScenarioEdit, SideControl, SideEnd,
+};
+pub use groups::{
+    DraftGroupView, DraftOrderView, GroupAt, GroupEditingView, GroupOrderKind, OrderChoice,
 };
 use icons::{Icon, paint_icon};
 pub use placement::spawn_positions;
@@ -703,6 +707,8 @@ pub struct SandboxUi {
     areas: areas::AreasUi,
     /// What the Reference tool keeps of its own.
     reference: reference::ReferenceUi,
+    /// What simple rules keep of their own.
+    groups: groups::GroupsUi,
     /// Whether the last frame was the builder looking over the reference run, a session open on
     /// the edited position that the builder's controls stay up for.
     previewing: bool,
@@ -779,6 +785,7 @@ impl SandboxUi {
             self.authoring.reset();
             self.areas.reset();
             self.reference.reset();
+            self.groups.reset();
         }
         self.play.note_asked();
         if let SandboxCommand::KeepPosition = command {
@@ -889,11 +896,14 @@ impl SandboxUi {
         true
     }
 
-    /// Lets go of whatever `Esc` lets go of first: the save menu, then a scenario played from the
-    /// builder, back to Edit, then what a tool has set up, then a tool other than Select. Returns
-    /// whether there was anything.
+    /// Lets go of whatever `Esc` lets go of first: the save menu, then a retreat point being picked,
+    /// then a scenario played from the builder, back to Edit, then what a tool has set up, then a
+    /// tool other than Select, then the group open. Returns whether there was anything.
     pub fn escape(&mut self) -> bool {
         if std::mem::take(&mut self.save_menu_open) {
+            return true;
+        }
+        if self.groups.escape() {
             return true;
         }
         if self.tool == Tool::Reference && self.reference.escape() {
@@ -922,6 +932,14 @@ impl SandboxUi {
             self.set_tool(Tool::Select, None);
             return true;
         }
+        if self
+            .last_view
+            .as_ref()
+            .is_some_and(|view| groups::open_group(view).is_some())
+        {
+            self.issue(SandboxCommand::EditScenario(ScenarioEdit::OpenGroup(None)));
+            return true;
+        }
         false
     }
 
@@ -933,6 +951,7 @@ impl SandboxUi {
     fn remember(&mut self, view: &SandboxView) {
         self.play.remember(view);
         self.reference.remember(view);
+        self.groups.remember(view);
         self.previewing = view.session.as_ref().is_some_and(|x| x.preview);
         self.recording = view.scenario_draft.as_ref().is_some_and(|x| x.recording);
         self.last_view = Some(view.clone());
@@ -1019,6 +1038,9 @@ impl SandboxUi {
                 &bar,
                 &mut asked,
             ));
+        } else {
+            out.hit_rects
+                .extend(groups::strip(ctx, view, &bar, &mut asked));
         }
         if view.mode == Mode::Edit {
             let rail = self.draw_rail(ctx, view, screen, minimap, layout.compact);
@@ -1069,6 +1091,10 @@ impl SandboxUi {
                     }
                 }
                 Tool::Select => (),
+            }
+            if self.tool != Tool::Reference {
+                out.hit_rects
+                    .extend(groups::map_layer(ctx, &mut self.groups, view, &mut asked));
             }
             let keys = match self.tool {
                 Tool::Reference => reference::keys(&self.reference, view, preview),
@@ -1538,6 +1564,7 @@ impl SandboxUi {
         self.authoring.reset();
         self.areas.reset();
         self.reference.reset();
+        self.groups.reset();
         if let Some((unit_id, count)) = unit.filter(|_| tool == Tool::Units) {
             self.palette.unit = Some(unit_id);
             self.palette.race = SpawnRace::ALL.into_iter().find(|&race| {

@@ -246,10 +246,12 @@ fn paint_erase_box(ui: &Ui, view: &SandboxView, rect: Rect) {
 /// The text of the line above the console for `tool`.
 pub(super) fn tool_hint_text(tool: Tool, palette: &Palette, view: &SandboxView) -> String {
     match tool {
-        Tool::Select => tr!(
-            "sandbox.hintSelect",
-            "Select any player's units and right-click to order them · Delete erases them"
-        ),
+        Tool::Select => super::groups::tool_hint_text(view).unwrap_or_else(|| {
+            tr!(
+                "sandbox.hintSelect",
+                "Select any player's units and right-click to order them · Delete erases them"
+            )
+        }),
         Tool::Units => match palette.unit.and_then(|unit| view.unit(unit)) {
             Some(unit) => tr!(
                 "sandbox.hintPlace",

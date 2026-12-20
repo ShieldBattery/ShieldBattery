@@ -49,11 +49,11 @@ const WINDOW_STEP: u32 = 12;
 const MAX_WINDOW: u32 = 24 * 60;
 
 /// The height of the strip's row, and its track's bar.
-const HEIGHT: f32 = 32.0;
-const BAR: f32 = 4.0;
+pub(super) const HEIGHT: f32 = 32.0;
+pub(super) const BAR: f32 = 4.0;
 /// A moment's diamond, corner to corner, and how far from it a press still lands on it.
-const DIAMOND: f32 = 11.0;
-const MOMENT_REACH: f32 = 8.0;
+pub(super) const DIAMOND: f32 = 11.0;
+pub(super) const MOMENT_REACH: f32 = 8.0;
 /// The widest the strip gets.
 const MAX_WIDTH: f32 = 980.0;
 
@@ -258,10 +258,36 @@ pub(super) fn strip(
     asked: &mut Vec<SandboxCommand>,
 ) -> Option<Rect> {
     let draft = view.scenario_draft.as_ref()?;
+    Some(strip_panel(
+        ctx,
+        "sb_sandbox_reference_strip",
+        bar,
+        |ui, width| {
+            if draft.recording {
+                recording(ui, view, draft, asked);
+            } else if let Some(session) = preview.filter(|x| x.mode != ScenarioMode::Opening) {
+                transport(ui, state, view, draft, session, width, asked);
+            } else if draft.reference_frames.is_some() {
+                note_line(ui, &tr!("sandbox.referenceOpening", "Opening the run…"));
+            } else {
+                no_run(ui, draft, asked);
+            }
+        },
+    ))
+}
+
+/// A panel under the bar holding one row of a strip's controls, as wide as the room beside the
+/// inspector allows: `add` lays out the row, given how wide it is. Returns where the panel is.
+pub(super) fn strip_panel(
+    ctx: &Context,
+    id: &str,
+    bar: &BarPlaces,
+    add: impl FnOnce(&mut Ui, f32),
+) -> Rect {
     let screen = ctx.viewport_rect();
     let room = inspector::place(screen).0.x - EDGE_GAP - bar.bar.left();
     let width = bar.bar.width().max(MAX_WIDTH).min(room);
-    let rect = Area::new(Id::new("sb_sandbox_reference_strip"))
+    Area::new(Id::new(id))
         .order(Order::Middle)
         .constrain(false)
         .fixed_pos(pos2(bar.bar.left(), bar.bar.bottom() + 4.0))
@@ -276,17 +302,7 @@ pub(super) fn strip(
                     ui.set_width(width - 20.0);
                     row(ui, HEIGHT, |ui| {
                         ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
-                        if draft.recording {
-                            recording(ui, view, draft, asked);
-                        } else if let Some(session) =
-                            preview.filter(|x| x.mode != ScenarioMode::Opening)
-                        {
-                            transport(ui, state, view, draft, session, width - 20.0, asked);
-                        } else if draft.reference_frames.is_some() {
-                            note_line(ui, &tr!("sandbox.referenceOpening", "Opening the run…"));
-                        } else {
-                            no_run(ui, draft, asked);
-                        }
+                        add(ui, width - 20.0);
                     });
                 });
             ui.painter().add(Shape::rect_stroke(
@@ -297,8 +313,7 @@ pub(super) fn strip(
             ));
             frame.response.rect
         })
-        .inner;
-    Some(rect)
+        .inner
 }
 
 /// A line of quiet text in the strip.
@@ -585,24 +600,11 @@ fn track(
     let played = Rect::from_min_max(bar.min, pos2(x_of(session.run_frame), bar.max.y));
     painter.rect_filled(played, BAR * 0.5, theme::alpha(BLUE80, 0.6));
     for (index, moment) in draft.moments.iter().enumerate() {
-        let center = pos2(x_of(moment.frame), mid - 9.0);
-        let picked = state.moment == Some(index);
-        let half = DIAMOND * 0.5;
-        let points = vec![
-            center + vec2(0.0, -half),
-            center + vec2(half, 0.0),
-            center + vec2(0.0, half),
-            center + vec2(-half, 0.0),
-        ];
-        let fill = match picked {
+        let fill = match state.moment == Some(index) {
             true => BLUE80,
             false => INK,
         };
-        painter.add(Shape::convex_polygon(
-            points,
-            fill,
-            Stroke::new(1.0, theme::alpha(egui::Color32::BLACK, 0.5)),
-        ));
+        paint_diamond(painter, pos2(x_of(moment.frame), mid - 9.0), DIAMOND, fill);
     }
     let head = x_of(session.run_frame);
     painter.line_segment(
@@ -643,6 +645,21 @@ fn track(
         return Some(Aim::Frame(frame_at(pointer.x)));
     }
     None
+}
+
+/// A diamond on a strip's track at `center`, `size` corner to corner.
+pub(super) fn paint_diamond(painter: &egui::Painter, center: Pos2, size: f32, fill: egui::Color32) {
+    let half = size * 0.5;
+    painter.add(Shape::convex_polygon(
+        vec![
+            center + vec2(0.0, -half),
+            center + vec2(half, 0.0),
+            center + vec2(0.0, half),
+            center + vec2(-half, 0.0),
+        ],
+        fill,
+        Stroke::new(1.0, theme::alpha(egui::Color32::BLACK, 0.5)),
+    ));
 }
 
 /// The Reference tool's inspector: the run, the moments along it, and the moment picked.
