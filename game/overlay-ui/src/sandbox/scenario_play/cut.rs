@@ -1,7 +1,7 @@
 //! The rows a card of a scenario taken from a moment of a replay carries: the side played, with the
 //! way to play another one, who plays the other sides, and saving it where it was never saved.
 
-use egui::{Align, Color32, Rect, Sense, Ui, Vec2, vec2};
+use egui::{Align, Color32, Id, Rect, Sense, Ui, Vec2, vec2};
 
 use super::super::{SandboxCommand, SessionCommand};
 use crate::kit::text::{self, BodyWeight};
@@ -82,13 +82,18 @@ pub(super) fn rows(ui: &mut Ui, cut: &CutView, width: f32, asked: &mut Vec<Sandb
             label(ui, &tr!("sandbox.cutScenario", "Scenario"));
             match (&cut.saved_as, cut.saving) {
                 (Some(name), _) => {
-                    widgets::text_cell(
-                        ui,
-                        &text::body(13.0, BodyWeight::Regular).with_color(theme::TEXT_SECONDARY),
-                        &tr!("sandbox.cutSavedAs", "Saved as “{{name}}”", name = name),
-                        vec2(room, ROW_HEIGHT),
-                        Align::LEFT,
-                    );
+                    let spec =
+                        text::body(13.0, BodyWeight::Regular).with_color(theme::TEXT_SECONDARY);
+                    let saved = tr!("sandbox.cutSavedAs", "Saved as “{{name}}”", name = name);
+                    let cell =
+                        widgets::text_cell(ui, &spec, &saved, vec2(room, ROW_HEIGHT), Align::LEFT);
+                    // A name too long for the row is cut short there, and read whole on hover.
+                    let whole = spec.layout(ui.ctx(), spec.job(&saved)).size().x;
+                    if let (true, Some(pointer)) = (whole > room, cell.hover_pos()) {
+                        widgets::tooltip(ui.ctx(), Id::new("sb_cut_saved_as"), pointer, |ui| {
+                            widgets::hint_card(ui, &saved, None, &[])
+                        });
+                    }
                 }
                 (None, saving) => {
                     let label = match saving {

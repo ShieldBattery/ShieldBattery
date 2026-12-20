@@ -125,15 +125,17 @@ pub(super) struct PlayUi {
 }
 
 /// Whether the attempt just ended has its result up: one that passed or failed, while its last
-/// frame is shown, until the person moves on from it.
+/// frame is shown, until the person moves on from it. One stopped has its result up only in a
+/// scenario taken from a replay, which has no goals to pass or fail and whose result card holds the
+/// only way to save it, swap sides or change its opponent.
 fn result_up(session: &SessionView, seen: Option<u32>) -> bool {
     session.mode == ScenarioMode::Review
         && session.shown == Some(RunShown::Attempt)
         && seen != Some(session.attempts)
-        && session
-            .attempt_ended
-            .as_ref()
-            .is_some_and(|x| x.outcome != AttemptOutcome::Stopped && session.run_frame >= x.frame)
+        && session.attempt_ended.as_ref().is_some_and(|x| {
+            (x.outcome != AttemptOutcome::Stopped || session.cut.is_some())
+                && session.run_frame >= x.frame
+        })
 }
 
 /// Whether the run shown is still undecided at the frame shown, so an attempt can be tried on from

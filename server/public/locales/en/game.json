@@ -782,6 +782,7 @@
     "resultNoUnits": "No units left",
     "resultPassed": "Passed",
     "resultReview": "Review",
+    "resultStopped": "Stopped",
     "resultWatch": "Watch",
     "resultWatchWaits": "Watch: {{percent}}%",
     "resume": "Resume",

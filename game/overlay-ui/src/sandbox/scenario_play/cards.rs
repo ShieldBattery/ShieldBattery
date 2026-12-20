@@ -286,16 +286,22 @@ pub(super) fn result(
     };
     card(ctx, "sb_scenario_result", room, width, |ui, content| {
         let passed = ended.outcome == AttemptOutcome::Passed;
-        let (icon, title, color) = match passed {
-            true => (
+        let stopped = ended.outcome == AttemptOutcome::Stopped;
+        let (icon, title, color) = match ended.outcome {
+            AttemptOutcome::Passed => (
                 Icon::Passed,
                 tr!("sandbox.resultPassed", "Passed"),
                 theme::TEXT_POSITIVE,
             ),
-            false => (
+            AttemptOutcome::Failed => (
                 Icon::Failed,
                 tr!("sandbox.resultFailed", "Failed"),
                 theme::TEXT_NEGATIVE,
+            ),
+            AttemptOutcome::Stopped => (
+                Icon::Stop,
+                tr!("sandbox.resultStopped", "Stopped"),
+                theme::TEXT_PRIMARY,
             ),
         };
         // The level a pass reached: beside the title in a low room, under it otherwise.
@@ -319,7 +325,7 @@ pub(super) fn result(
             attempt = session.attempts,
             time = clock(seconds(ended.frame))
         );
-        let line = match passed {
+        let line = match passed || stopped {
             true => line,
             false => format!("{line} · {}", failed_because(session, ended)),
         };

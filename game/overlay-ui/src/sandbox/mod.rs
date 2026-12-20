@@ -793,7 +793,14 @@ impl SandboxUi {
             self.reference.reset();
             self.groups.reset();
         }
-        self.play.note_asked();
+        // Saving, or changing who plays the other sides, is done from the result and leaves it up to
+        // show what came of it.
+        if !matches!(
+            command,
+            SandboxCommand::Session(SessionCommand::Save | SessionCommand::SetOpponent(_))
+        ) {
+            self.play.note_asked();
+        }
         if let SandboxCommand::KeepPosition = command {
             self.toast = Some(Toast {
                 text: tr!(

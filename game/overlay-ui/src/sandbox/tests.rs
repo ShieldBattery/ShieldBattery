@@ -705,6 +705,71 @@ fn levels_fit_the_opening_the_result_and_the_goals_at_both_sizes() {
     }
 }
 
+/// `view` as a scenario taken from a moment of a replay, never saved: no goals, moments or
+/// reference run, its attempt in Review stopped.
+fn as_cut(mut view: SandboxView) -> SandboxView {
+    let session = view.session.as_mut().unwrap();
+    session.goals.clear();
+    session.moments.clear();
+    session.reference_goals = None;
+    session.has_reference = true;
+    session.cut = Some(CutView {
+        you: crate::observer::RaceView::Terran,
+        next: Some(crate::observer::RaceView::Zerg),
+        from_replay: true,
+        swapping: false,
+        unsaved: true,
+        saving: false,
+        saved_as: None,
+    });
+    if let Some(ended) = session.attempt_ended.as_mut() {
+        ended.outcome = AttemptOutcome::Stopped;
+        ended.events.clear();
+        ended.moments.clear();
+    }
+    view
+}
+
+#[test]
+fn a_stopped_attempt_puts_its_result_up_only_where_the_scenario_was_taken_from_a_replay() {
+    for size in [vec2(1024.0, 640.0), vec2(1920.0, 1080.0)] {
+        let view = as_cut(session_view(ScenarioMode::Review));
+        let (out, rects) = drawn(&view, size, &["sb_scenario_result", "sb_scenario_bar"]);
+        let card = rects[0].expect("the result is up");
+        assert!(card.bottom() < size.y * CONSOLE_TOP, "{size:?}: {card:?}");
+        assert!(
+            card.top() > rects[1].unwrap().bottom(),
+            "{size:?}: {card:?}"
+        );
+        assert!(out.hit_rects.contains(&card));
+
+        let mut kept = view.clone();
+        kept.session.as_mut().unwrap().cut = None;
+        let (_, rects) = drawn(&kept, size, &["sb_scenario_result"]);
+        assert_eq!(rects[0], None, "{size:?}");
+    }
+}
+
+#[test]
+fn saving_or_changing_the_opponent_from_the_result_leaves_it_up() {
+    let size = vec2(1920.0, 1080.0);
+    let view = as_cut(session_view(ScenarioMode::Review));
+    let ctx = context();
+    let mut ui = SandboxUi::default();
+    frame(&ctx, &mut ui, &view, size);
+    let out = frame(&ctx, &mut ui, &view, size);
+    let card = area(&ctx, "sb_scenario_result").expect("the result is up");
+    assert!(out.hit_rects.contains(&card));
+    for asked in [SessionCommand::Save, SessionCommand::SetOpponent(false)] {
+        ui.issue(SandboxCommand::Session(asked));
+        let out = frame(&ctx, &mut ui, &view, size);
+        assert!(out.hit_rects.contains(&card), "{asked:?}");
+    }
+    ui.issue(SandboxCommand::Session(SessionCommand::Flip));
+    let out = frame(&ctx, &mut ui, &view, size);
+    assert!(!out.hit_rects.contains(&card));
+}
+
 #[test]
 fn the_goals_tool_shows_the_levels_and_fits_at_both_sizes() {
     for size in [vec2(1024.0, 640.0), vec2(1920.0, 1080.0)] {
