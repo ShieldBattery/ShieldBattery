@@ -17,7 +17,11 @@ isn't up, and stopping it again at the end if it launched it. `--x86` sets `laun
 instance's `settings-sessionN.json`, restarting the instance if it runs with the other setting, and
 puts the setting back on every exit path. Its scenario files are written to the shared
 `%APPDATA%\ShieldBattery-Local\scenarios` under fresh ids, named `zz round trip …`, and deleted at
-the end, like its games; `--keep` leaves the files, the last game and the instance for debugging.
+the end, like its games, also from the instance's account on the server, which the app's sync
+uploads them to; `--keep` leaves the files, the last game and the instance for debugging. Another
+instance logged in to a different account that syncs while a case runs can claim a case's file
+before the case saves it, and the save is then refused: run nothing else that saves scenarios or
+plays them meanwhile.
 Exit code 0 only if every check passed.
 
 The game is driven only through debug-build controls: `window.__sbDebugGame.queryGameState` (whose

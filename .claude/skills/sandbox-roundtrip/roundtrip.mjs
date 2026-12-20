@@ -404,6 +404,30 @@ class Game {
   }
 
   /**
+   * Deletes the scenarios `ids` from the logged in account on the server and from this computer
+   * (with their attempts and their account records), as the scenario page's Delete does: the
+   * app's sync uploads every scenario file it finds, so the run's files would otherwise stay in
+   * the account's lists. A scenario the server doesn't have, or has as another account's, stays
+   * there.
+   */
+  async forgetScenarios(ids) {
+    await this.page.evaluate(
+      async ({ ids, renderer }) => {
+        const [{ fetchJson }, { apiUrl }] = await Promise.all([
+          import(`${renderer}/client/network/fetch.ts`),
+          import(`${renderer}/common/urls.ts`),
+        ])
+        const ipc = window.SHIELDBATTERY_ELECTRON_API.ipcRenderer
+        for (const id of ids) {
+          await fetchJson(apiUrl`scenarios/${id}`, { method: 'DELETE' }).catch(() => {})
+          await ipc.invoke('sandboxScenarioDelete', id).catch(() => {})
+        }
+      },
+      { ids, renderer: RENDERER },
+    )
+  }
+
+  /**
    * Ends the running game, if any, and checks the game log it wrote, returning the lines of it
    * that fail the log check.
    */
@@ -2604,6 +2628,10 @@ async function main() {
   const cleanUp = async () => {
     if (!o.keep) {
       game?.end()
+      const ids = [...ownFiles]
+        .filter(file => path.dirname(file) === SCENARIO_DIR)
+        .map(file => path.basename(file, '.json'))
+      await game?.forgetScenarios(ids).catch(err => console.log(`  scenarios not deleted: ${err}`))
       for (const file of ownFiles) fs.rmSync(file, { force: true })
     }
     await game?.close()
