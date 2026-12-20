@@ -21,7 +21,7 @@ const HELP = `usage: node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--inst
                 the instance if it runs with the other setting, and puts it back afterwards
   --keep        leave the scenario files, the last game and the instance running, for debugging
   --only        run only these cases: terran, zerg, protoss, play, record, editrecord, preview,
-                finish, long, gas, v1, zgoals, tgoals, nogoals
+                finish, long, gas, v1, zgoals, tgoals, nogoals, layered, fallback
 
 Needs the dev stack running and a debug game DLL. Exit code 0 only if every check passed.`
 
@@ -44,6 +44,8 @@ const CASES = [
   'zgoals',
   'tgoals',
   'nogoals',
+  'layered',
+  'fallback',
 ]
 const APPDATA_DIR = path.join(process.env.APPDATA ?? '', 'ShieldBattery-Local')
 const SCENARIO_DIR = path.join(APPDATA_DIR, 'scenarios')
@@ -413,15 +415,27 @@ function creepTiles(scenario) {
 
 const stable = value => JSON.stringify(value, (k, v) => v)
 
+/** `scenario`'s players, the tags their recordings give each unit by its index left out. */
+const playersUntagged = scenario =>
+  scenario.players?.map(p =>
+    p.recording ? { ...p, recording: { ...p.recording, unitTags: undefined } } : p,
+  )
+
 /**
  * The differences between scenarios `a` and `b`, as lines naming what differs. Units are matched
  * by owner and type, nearest first, so their indexes may differ; the indexes a unit refers to
- * others by are compared through that matching.
+ * others by, and the tags a recorded side gives a unit by its index, are compared through that
+ * matching.
  */
 function compareScenarios(a, b) {
   const diffs = []
+  const untagged = { a: playersUntagged(a), b: playersUntagged(b) }
   for (const key of ['formatVersion', 'map', 'gameType', 'gameSubType', 'players', 'camera']) {
-    if (stable(a[key]) !== stable(b[key])) {
+    if (key === 'players') {
+      if (stable(untagged.a) !== stable(untagged.b)) {
+        diffs.push(`${key}: ${stable(untagged.a)} -> ${stable(untagged.b)}`)
+      }
+    } else if (stable(a[key]) !== stable(b[key])) {
       diffs.push(`${key}: ${stable(a[key])} -> ${stable(b[key])}`)
     }
   }
@@ -506,6 +520,17 @@ function compareScenarios(a, b) {
   for (const ub of b.units) {
     if (!matchedB.has(ub.index)) diffs.push(`${unitLabel(ub)}: extra (not in the first)`)
   }
+  a.players?.forEach((player, i) => {
+    const tagsA = player.recording?.unitTags
+    const tagsB = b.players?.[i]?.recording?.unitTags
+    if (!tagsA || !tagsB) return
+    a.units.forEach((ua, at) => {
+      const atB = b.units.findIndex(u => u.index === toB.get(ua.index))
+      if (atB >= 0 && tagsA[at] !== tagsB[atB]) {
+        diffs.push(`${unitLabel(ua)}: player ${i}'s recording tags it ${tagsA[at]} -> ${tagsB[atB]}`)
+      }
+    })
+  })
   return diffs
 }
 
@@ -1525,6 +1550,364 @@ async function goalCase(game, name, runId) {
 
 // ---- Main ----
 
+// ---- Recorded opponents ----
+
+const ZERGLING = 37
+const SCV = 7
+const MARINE = 0
+/** The game player ids the Terran person and the Zerg computer play as. */
+const PERSON = 0
+const ZERG = 1
+/**
+ * Where the six Zerglings stand, at the west edge of the Terran main, out of reach of the
+ * Terran base: they stay idle until sent.
+ */
+const LING_SPOTS = [
+  [2520, 3396],
+  [2544, 3396],
+  [2568, 3396],
+  [2520, 3420],
+  [2544, 3420],
+  [2568, 3420],
+]
+/** The Terran mineral line, where the Zerglings are sent. */
+const MINERAL_LINE = { x: 3290, y: 3790 }
+/** A box over the Terran mineral line's SCVs (and the units by them), the minerals left out. */
+const MINERAL_LINE_BOX = { left: 2990, top: 3738, right: 3500, bottom: 3840 }
+/** An area round the Terran Command Center, for a recording's end to attack-move to. */
+const BASE_AREA = { name: 'Terran main', left: 3200, top: 3600, right: 3400, bottom: 3720 }
+
+const bytesOf = command => Buffer.from(command).toString('base64')
+const tagBytes = tag => [tag & 0xff, (tag >> 8) & 0xff, (tag >> 16) & 0xff, (tag >>> 24) & 0xff]
+/** A selection of the units tagged `tags`, in the game's extended form. */
+const selectTags = tags => [0x63, tags.length, ...tags.flatMap(tagBytes)]
+/** A right click on the unit tagged `tag` standing at map pixel (`x`, `y`). */
+const rightClickOn = (x, y, tag) => [
+  0x60,
+  x & 0xff,
+  x >> 8,
+  y & 0xff,
+  y >> 8,
+  ...tagBytes(tag),
+  0xe4,
+  0,
+  0,
+]
+
+/**
+ * The muta sample's Terran base played by the person, with four of its Marines, and six Zerglings
+ * in its main for the computer: a Zerg rush on a Terran mineral line. A pass goal to last 45
+ * seconds lets it be tried.
+ */
+function lingDefence(id, name) {
+  const muta = readJsonFile(MUTA_SAMPLE)
+  const [zerg, terran] = muta.players
+  const players = [
+    { ...terran, kind: 'you', aiOff: false },
+    { ...zerg, kind: 'computer', aiOff: true, controlledBy: 'holdStill' },
+  ]
+  delete players[0].controlledBy
+  const terranUnits = muta.units
+    .filter(u => u.owner === 1)
+    .filter(u => u.unitType !== MARINE || u.index < 4)
+    .map(u => ({ ...u, owner: PERSON }))
+  const lings = LING_SPOTS.map(([x, y]) => ({
+    index: 0,
+    unitType: ZERGLING,
+    owner: ZERG,
+    x,
+    y,
+    hitPoints: 35,
+    shields: 0,
+    energy: 0,
+    order: { kind: 'none' },
+  }))
+  const units = [...terranUnits, ...lings].map((u, index) => ({ ...u, index }))
+  return {
+    ...muta,
+    id,
+    name,
+    description: 'Six Zerglings rush a Terran mineral line.',
+    players,
+    units,
+    camera: { x: 3290, y: 3600 },
+    areas: [BASE_AREA],
+    goals: {
+      pass: [{ kind: 'survive', untilFrame: 1080 }],
+      fail: [{ kind: 'loseMoreThan', unitType: SCV, count: 6, label: 'SCVs' }],
+    },
+    reference: undefined,
+    moments: undefined,
+  }
+}
+
+/** `scenario` with its Zerg side recorded as given, the units named tagged 5000 + their index. */
+function withZergRecording(scenario, { frames, orders, then }) {
+  const tagOf = u => 5000 + u.index
+  const lings = scenario.units.filter(u => u.unitType === ZERGLING)
+  const named = u => [tagOf(u), u.owner, u.unitType, u.x, u.y]
+  const commands = [
+    { frame: 0, bytes: bytesOf(selectTags(lings.map(tagOf))), units: lings.map(named) },
+    ...orders(tagOf, named),
+  ]
+  const players = scenario.players.map((p, i) =>
+    i === ZERG
+      ? {
+          ...p,
+          controlledBy: 'recorded',
+          recording: {
+            frames,
+            unitTags: scenario.units.map(tagOf),
+            selection: lings.map(tagOf),
+            commands,
+            then,
+          },
+        }
+      : p,
+  )
+  return { ...scenario, players }
+}
+
+/** Opens scenario `id` in Edit, resolving with the state once it is settled there. */
+async function openToEdit(game, id) {
+  game.end()
+  await game.start(id)
+  return game.waitFor('Edit', s => s.settled && s.mode === 'edit' && s.frame !== null && s, 90000)
+}
+
+/** Saves the game over its file, resolving with what was saved. */
+async function saveTo(game, file) {
+  const before = maxSeq(await game.sandbox())
+  await game.act('save')
+  const note = await game.waitFor('the save', s => s.saves.find(x => x.seq > before))
+  if (!note.id) throw fail(`the save failed: ${note.error}`)
+  return readJsonFile(file)
+}
+
+/**
+ * Tries the scenario, from the builder or in a game opened to play it, until frame `frames` of
+ * the attempt, stops it and seeks its review to that frame: resolves with the hash there and what
+ * the attempt's playback of its opponents did.
+ */
+async function tryTo(game, frames) {
+  let before = maxSeq(await game.sandbox())
+  await game.act('try')
+  await game.waitFor('the attempt to start', s => s.mode === 'try' && runNote(s, before, 'attempt', 'start'))
+  const ran = await game.waitFor(
+    `the attempt to run ${frames} frames`,
+    s => (s.session?.runFrame >= frames + 10 || s.mode === 'review') && s,
+    120000,
+  )
+  if (ran.mode === 'review') {
+    const end = runNote(ran, before, 'attempt', 'end')
+    throw fail(`the attempt ended at frame ${end?.frame}, before frame ${frames}`, stable(ran.attempts.at(-1)?.attempt?.outcome))
+  }
+  await game.act('stop')
+  const reviewed = await game.waitFor(
+    'Review',
+    s => s.mode === 'review' && runNote(s, before, 'attempt', 'end') && s,
+  )
+  const playback = runNote(reviewed, before, 'attempt', 'playback')?.playback ?? null
+  before = maxSeq(reviewed)
+  await game.act('seek', { frame: frames })
+  const sought = await game.waitFor(`the seek to frame ${frames}`, s => runNote(s, before, 'attempt', 'seek'))
+  return { state: sought.state, playback }
+}
+
+/** Goes back to Edit from a session opened from the builder. */
+async function backToEdit(game) {
+  await game.act('edit')
+  await game.waitFor('Edit', s => s.mode === 'edit')
+}
+
+/**
+ * Records a take in the builder: `give` gives the take's commands, and the take ends once frame
+ * `frames` of it is reached. Resolves with the note of its end: `recorded` when it became the
+ * reference run, `recordedSides` when it gave orders to computer players' sides alone.
+ */
+async function take(game, frames, give) {
+  const before = maxSeq(await game.sandbox())
+  await game.act('record')
+  await game.waitFor('the take to start', s => s.mode === 'play' && runNote(s, before, 'reference', 'record'))
+  const from = (await game.sandbox()).frame
+  await give(async at => game.waitFor(`frame ${at} of the take`, s => s.frame >= from + at, 60000))
+  await game.waitFor(`frame ${frames} of the take`, s => s.frame >= from + frames, 60000)
+  await game.act('edit')
+  const ended = await game.waitFor(
+    'the take to end',
+    s =>
+      s.mode === 'edit' &&
+      (runNote(s, before, 'reference', 'recorded') ?? runNote(s, before, 'reference', 'recordedSides')) &&
+      s,
+  )
+  return {
+    end: runNote(ended, before, 'reference', 'recorded') ?? runNote(ended, before, 'reference', 'recordedSides'),
+    playback: runNote(ended, before, 'reference', 'playback')?.playback ?? null,
+  }
+}
+
+/**
+ * Layered recording: the Zerglings recorded first by the author acting as the Zerg side, then a
+ * take of the person's side alone, in which the Zerglings play their recording back; the reference
+ * run keeps them and watches back the same, and attempts at it play the Zerglings back the same,
+ * twice in the builder and in another launch.
+ */
+async function layeredCase(game, runId) {
+  const id = randomUUID()
+  const file = writeScenario(lingDefence(id, `zz round trip layered ${runId}`))
+  let lingsTaken
+  await check('layered', '17a the Zerg side recorded', async () => {
+    await openToEdit(game, id)
+    const { end } = await take(game, 240, async at => {
+      await game.act('actAs', { player: ZERG })
+      await game.command(ZERGLING, attackMoveTo(MINERAL_LINE.x, MINERAL_LINE.y))
+      await at(60)
+      await game.command(ZERGLING, moveTo(2900, 3480))
+      await at(100)
+      await game.command(ZERGLING, attackMoveTo(MINERAL_LINE.x, MINERAL_LINE.y))
+    })
+    if (end.event !== 'recordedSides') throw fail(`the take ended as ${end.event}, not recordedSides`)
+    const saved = await saveTo(game, file)
+    const zerg = saved.players[ZERG]
+    const recording = zerg.recording
+    if (zerg.controlledBy !== 'recorded' || !recording || recording.commands.length < 6 || saved.reference) {
+      throw fail('the save differs', JSON.stringify({ ...zerg, recording: recording && { ...recording, commands: recording.commands.length, unitTags: recording.unitTags.length } }))
+    }
+    lingsTaken = recording
+    return { detail: `${recording.commands.length} commands over ${recording.frames} frames, no reference run` }
+  })
+  let recorded
+  let referenceSaved
+  await check('layered', '17b the person recorded against them', async () => {
+    await game.act('setRecordingEnd', { player: ZERG, then: { kind: 'hunt' } })
+    const { end, playback } = await take(game, 360, async at => {
+      await at(20)
+      await game.command(MARINE, attackMoveTo(3300, 3760))
+    })
+    if (end.event !== 'recorded') throw fail(`the take ended as ${end.event}, not recorded`)
+    if (!playback || playback.played < lingsTaken.commands.length) {
+      throw fail('the Zerglings were not played back in the take', JSON.stringify(playback))
+    }
+    recorded = end
+    const saved = await saveTo(game, file)
+    referenceSaved = saved.reference
+    const zerg = saved.players[ZERG]
+    const players = new Set(referenceSaved?.commands.map(x => x.player))
+    if (!referenceSaved || !players.has(ZERG) || !players.has(PERSON) || !referenceSaved.opponentsHash) {
+      throw fail('the reference run saved differs', JSON.stringify(referenceSaved && { ...referenceSaved, commands: referenceSaved.commands.length, camera: undefined, players: [...players] }))
+    }
+    if (zerg.recording?.then?.kind !== 'hunt' || stable(zerg.recording.commands) !== stable(lingsTaken.commands)) {
+      throw fail("the Zerg side's recording changed", stable(zerg.recording?.then))
+    }
+    return {
+      detail: `${referenceSaved.commands.length} commands, ${referenceSaved.commands.filter(x => x.player === ZERG).length} of them the Zerglings', playback ${stable(playback)}, end ${end.state}`,
+    }
+  })
+  await check('layered', '17c watched twice the same', async () => {
+    // Each Watch from the builder opens a session that follows the run through first, then
+    // watches it: two ends noted.
+    const ends = []
+    for (let i = 0; i < 2; i++) {
+      const before = maxSeq(await game.sandbox())
+      await game.act('watch')
+      const end = await game.waitFor(
+        'the reference run watched to its end',
+        s => s.mode === 'watch' && s.runs.filter(x => x.seq > before && x.run === 'reference' && x.event === 'end').length >= 2 && s.runs.filter(x => x.seq > before && x.event === 'end').at(-1),
+        120000,
+        { goOn: true },
+      )
+      ends.push(end.state)
+      await backToEdit(game)
+    }
+    if (ends.some(x => x !== recorded.state)) throw fail('watching ended elsewhere than the take', `take    ${recorded.state}\nwatched ${ends.join(', ')}`)
+    return { detail: `end ${ends[0]} twice` }
+  })
+  let tried
+  await check('layered', '17d tried twice the same', async () => {
+    const first = await tryTo(game, 300)
+    await backToEdit(game)
+    const second = await tryTo(game, 300)
+    await backToEdit(game)
+    if (first.state !== second.state) throw fail('the attempts differ at frame 300', `${first.state}\n${second.state}`)
+    if (!first.playback?.played) throw fail('the attempt played nothing back', stable(first.playback))
+    tried = first
+    return { detail: `frame 300: ${first.state}, playback ${stable(first.playback)}` }
+  })
+  await check('layered', '17e the same in another launch', async () => {
+    const opened = await openToPlay(game, id)
+    const end = runNote(opened, 0, 'reference', 'end')
+    if (!opened.session.referenceMatches || end.state !== recorded.state) {
+      throw fail('the saved reference run plays back otherwise', `matches ${opened.session.referenceMatches}\nrecorded ${recorded.state}\nplayed   ${end.state}`)
+    }
+    const again = await tryTo(game, 300)
+    if (again.state !== tried.state) throw fail('the attempt differs at frame 300 in this launch', `builder ${tried.state}\nlaunch  ${again.state}`)
+    return { detail: `reference end ${end.state}, attempt ${again.state}` }
+  })
+  game.end()
+}
+
+/**
+ * What a recorded side does where its orders no longer fit: an order at an SCV gone made an
+ * attack-move to where it was, and idle Zerglings sent on once their recording has ended, by
+ * hunting or to an area, the same in another launch.
+ */
+async function fallbackCase(game, runId) {
+  const base = lingDefence(randomUUID(), '')
+  const target = base.units.find(u => u.unitType === SCV)
+  const atScv = withZergRecording(base, {
+    frames: 48,
+    orders: (tagOf, named) => [
+      { frame: 2, bytes: bytesOf(rightClickOn(target.x, target.y, tagOf(target))), units: [named(target)] },
+    ],
+    then: { kind: 'stay' },
+  })
+  const atId = randomUUID()
+  writeScenario({ ...atScv, id: atId, name: `zz round trip fallback target ${runId}` })
+  await check('fallback', '18a an order at a unit gone attack-moves', async () => {
+    await openToEdit(game, atId)
+    const there = await tryTo(game, 60)
+    await backToEdit(game)
+    if (there.playback?.converted !== 0) throw fail('an order at an SCV there was changed', stable(there.playback))
+    await game.act('killInArea', MINERAL_LINE_BOX)
+    await sleep(500)
+    const gone = await tryTo(game, 60)
+    await backToEdit(game)
+    if (!(gone.playback?.converted >= 1)) throw fail('the order at the SCV gone was not made an attack-move', stable(gone.playback))
+    return { detail: `there ${stable(there.playback)}; gone ${stable(gone.playback)}` }
+  })
+  const idle = withZergRecording(base, { frames: 24, orders: () => [], then: { kind: 'stay' } })
+  const idleId = randomUUID()
+  const idleFile = writeScenario({ ...idle, id: idleId, name: `zz round trip fallback idle ${runId}` })
+  let ended
+  await check('fallback', '18b idle units sent on as the recording ends', async () => {
+    await openToEdit(game, idleId)
+    const results = {}
+    for (const then of [{ kind: 'stay' }, { kind: 'hunt' }, { kind: 'attackMoveTo', area: 0 }]) {
+      await game.act('setRecordingEnd', { player: ZERG, then })
+      await sleep(300)
+      results[then.kind] = await tryTo(game, 120)
+      await backToEdit(game)
+    }
+    const sent = kind => results[kind].playback?.sentOn ?? 0
+    if (sent('stay') !== 0 || sent('hunt') < LING_SPOTS.length || sent('attackMoveTo') < LING_SPOTS.length) {
+      throw fail('the recording ends do not send the Zerglings as they should', stable(Object.fromEntries(Object.entries(results).map(([k, v]) => [k, v.playback]))))
+    }
+    if (new Set(Object.values(results).map(x => x.state)).size !== 3) {
+      throw fail('two recording ends play out the same', stable(results))
+    }
+    ended = results.attackMoveTo
+    await saveTo(game, idleFile)
+    return { detail: Object.entries(results).map(([k, v]) => `${k}: ${v.playback.sentOn} sent, ${v.state}`).join('; ') }
+  })
+  await check('fallback', '18c the same in another launch', async () => {
+    await openToPlay(game, idleId, { reference: false })
+    const again = await tryTo(game, 120)
+    if (again.state !== ended.state) throw fail('the attempt differs in this launch', `builder ${ended.state}\nlaunch  ${again.state}`)
+    return { detail: `frame 120: ${again.state}` }
+  })
+  game.end()
+}
+
 async function main() {
   const o = parseArgs(process.argv.slice(2))
   const n = o.instance
@@ -1594,6 +1977,8 @@ async function main() {
         else if (name === 'gas') await gasCase(game, runId)
         else if (name === 'v1') await v1Case(game, runId)
         else if (name === 'nogoals') await noGoalsCase(game, runId)
+        else if (name === 'layered') await layeredCase(game, runId)
+        else if (name === 'fallback') await fallbackCase(game, runId)
         else if (name in GOAL_CASES) await goalCase(game, name, runId)
         else await scenarioCase(game, name, runId)
       } catch (err) {

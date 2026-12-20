@@ -1,12 +1,12 @@
 ---
 name: sandbox-roundtrip
-description: Check that a saved sandbox position still comes back exactly and that a scenario plays back the same every time - open committed fixture scenarios (every unit state, all three races) in a dev app instance's game, check every state settles, save, reopen and re-save and compare the scenarios, play from the edited position and back with equal state hashes, watch a scenario's reference run to the same state hash twice and in another launch, try, rewind, seek and review attempts to the hashes they had, record a reference run in the builder and play it back from the saved file, add a moment while looking over the run in the builder, try past research finishing again after watching it finish, and open a format 1 scenario, on the 64-bit or 32-bit game. Run it before and after changing the sandbox (game/src/bw_scr/sandbox), the scenario format (common/sandbox/scenario.ts, game/src/sandbox_scenario.rs) or the app's scenario handling.
+description: Check that a saved sandbox position still comes back exactly and that a scenario plays back the same every time - open committed fixture scenarios (every unit state, all three races) in a dev app instance's game, check every state settles, save, reopen and re-save and compare the scenarios, play from the edited position and back with equal state hashes, watch a scenario's reference run to the same state hash twice and in another launch, try, rewind, seek and review attempts to the hashes they had, record a reference run in the builder and play it back from the saved file, add a moment while looking over the run in the builder, try past research finishing again after watching it finish, record a computer side's orders and play them back the same in the builder and in another launch, with their fallbacks, and open a format 1 scenario, on the 64-bit or 32-bit game. Run it before and after changing the sandbox (game/src/bw_scr/sandbox), the scenario format (common/sandbox/scenario.ts, game/src/sandbox_scenario.rs) or the app's scenario handling.
 ---
 
 # Sandbox round trip
 
 ```bash
-node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,play,record,editrecord,preview,finish,long,gas,v1,zgoals,tgoals,nogoals]
+node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,play,record,editrecord,preview,finish,long,gas,v1,zgoals,tgoals,nogoals,layered,fallback]
 ```
 
 Unattended, a few minutes. It needs the dev stack up (**dev-env** skill), a debug game DLL built
@@ -27,9 +27,12 @@ rewind, try-from-here, and a recording's start and end, each with the frame of t
 state hash), every attempt kept with its outcome, events and commands, the session's goals,
 moments and frame, the reference run's state hash at each of its frames, and each save's outcome)
 and the `activeGameDebugSandbox` IPC (save, play, edit, record, watch, try, continue, rewind, stop,
-seek, flip, try from here, pause, speed and the scenario changes, queued exactly as the overlay's
-controls queue them; and `command`, which sends a selection of the person's units of a type and a
-game command through the game's command sender, as their input does). Scenarios are started with
+seek, flip, try from here, pause, speed, acting as another player, erasing in a box and the
+scenario changes, queued exactly as the overlay's controls queue them; and `command`, which sends a
+selection of the units of a type of the player the person acts as and a game command through the
+game's command sender, as their input does). A run that played back recorded sides notes what the
+playback did (`playback`: commands played and dropped, units found by place, orders at units gone
+made attack-moves, units sent on again and sent on after their recording ended). Scenarios are started with
 the client's own `startSandboxGame` action, to edit or to play. No clicks on the overlay, so
 redesigning it doesn't break this.
 
@@ -74,6 +77,14 @@ Each case prints one `PASS`/`FAIL` line per check, with a diff on failure.
 | `7a opens to play` | `zgoals`/`tgoals`: the Zerg or Terran fixture, with a pass goal to last 333 frames and fail goals to lose none (of any type, and of the types that change during the attempt), opens to be played. |
 | `7b passes once it lasted` | Attempt 1 passes at frame 333 with nothing lost, while a worker gathers gas, eggs, a Cocoon and a Lurker Egg hatch (`zgoals`) and a Siege Tank unsieges (`tgoals`). |
 | `7c start order left out` | `zgoals`: a Stop given on the start doesn't reach attempt 1, which ends on the same frame and hash as the next. |
+| `17a the Zerg side recorded` | `layered`: a Terran base with six Zerglings for the computer (`lingDefence`), opened in Edit with no reference run: a take in which the author acts as the Zerg side and gives the Zerglings three orders ends as `recordedSides`, and the save holds the Zerg side `recorded` with those commands, and no reference run. |
+| `17b the person recorded against them` | With the side's recording to end hunting, a take of the person's Marines alone plays the Zerglings back, becomes the reference run and is saved with the commands of both players and an `opponentsHash`; the Zerg side's recording is saved unchanged. |
+| `17c watched twice the same` | Watching the reference run from the builder twice ends both times on the hash the take ended on. |
+| `17d tried twice the same` | Two attempts from the builder, the Zerglings played back in them, have the same hash at frame 300. |
+| `17e the same in another launch` | The saved file opened to be played follows its reference run to the take's end hash with `referenceMatches`, and an attempt has the builder's hash at frame 300. |
+| `18a an order at a unit gone attack-moves` | `fallback`: the Zerglings recorded to attack an SCV: in an attempt with the SCV there the order plays as recorded; with the mineral line erased in Edit, it is made an attack-move to where the SCV stood (`converted`). |
+| `18b idle units sent on as the recording ends` | A recording of the Zerglings giving no orders, tried with each end: staying sends none on, hunting and an attack-move to the scenario's area send all six, and the three attempts end on different hashes at frame 120. |
+| `18c the same in another launch` | Saved with the attack-move end and opened to be played, an attempt has the builder's hash at frame 120. |
 | `8a saved without goals` | `nogoals`: the muta sample opened in Edit with every goal removed saves over its file with no goals. |
 | `8b reopens` | That file opens again. |
 | `6 log hygiene` | The game log written during the run has no `Long frame`, `OnIllegalNetRandCall`, `panicked` or `Could not find` line, and there is no new BlizzardError dump or `latest_crash.dmp`. |
@@ -82,7 +93,7 @@ Comparing two scenarios: units are matched by owner and type, nearest first, so 
 a unit may stand up to 4 map pixels (x and y distances summed) from where it was; every other field
 (hit points, shields, energy, the order, every state) must be equal, the indexes a unit names others
 by (`loadedIn`, `attachedTo`, `builder`, `rally.unit`, an attack order's target) compared through
-the matching. Players, resources, cheats, camera, map, game type, seed, luck, vision, areas, goals,
+the matching, as are the tags a recorded side's recording gives units by their indexes (`unitTags`). Players, resources, cheats, camera, map, game type, seed, luck, vision, areas, goals,
 reference run and moments must be equal, and the creep equal tile for tile.
 
 ## Reading a failure
@@ -117,6 +128,11 @@ reference run and moments must be equal, and the creep equal tile for tile.
 - A `run`/`setup` failure is the harness itself (no instance, no debug DLL, no map): the message
   says which. The map is found by the scenario's hash among the listed maps; upload The Gardens if
   the dev database lacks it.
+- `17*`/`18*` failing on hashes with `9*` passing means the recorded sides play back otherwise from
+  one run to the next: their playback (`Sandbox session: ... commands played back` lines and the
+  `playback` notes) differs between runs, or it reads something kept outside the game's state. A
+  fallback count of 0 where one is expected (`18b`) means the units weren't idle: the game's own
+  guard order has them fighting already.
 - Re-run one case with `--only <name> --keep` and look at the game it leaves.
 
 ## The fixtures
@@ -129,8 +145,8 @@ covered (a new format field stops it compiling until a fixture holds it), and
 
 | Fixture | You / computer | Holds |
 | --- | --- | --- |
-| `terran.json` | Terran / Zerg | training queue, rally to a unit and to a point, Nuclear Silo with a nuke, an addon being built, a building an SCV builds (one carrying minerals), carrying minerals and gas, loaded in a Dropship and a Bunker, sieged, Spider Mines, lifted, research (tech) and upgrade, research in a building with an addon and in an addon, stim, cloaked Ghost and Wraith, parasited, blinded, kills, hold, patrol and move orders |
-| `zerg.json` | Zerg / Terran | Larvae, a Hatchery morphing to a Lair, Egg, Cocoon and Lurker Egg, a building being made, upgrade and research, burrowed Zergling, Lurker and Drone carrying minerals, loaded in an Overlord, carrying gas, gather and attack-unit and attack-move orders, parasited, kills, rally to a point, creep, and creep no building spreads |
+| `terran.json` | Terran / Zerg | training queue, rally to a unit and to a point, Nuclear Silo with a nuke, an addon being built, a building an SCV builds (one carrying minerals), carrying minerals and gas, loaded in a Dropship and a Bunker, sieged, Spider Mines, lifted, research (tech) and upgrade, research in a building with an addon and in an addon, stim, cloaked Ghost and Wraith, parasited, blinded, kills, hold, patrol and move orders; the Zerg side recorded (a right click on a Zergling), staying when its recording ends |
+| `zerg.json` | Zerg / Terran | Larvae, a Hatchery morphing to a Lair, Egg, Cocoon and Lurker Egg, a building being made, upgrade and research, burrowed Zergling, Lurker and Drone carrying minerals, loaded in an Overlord, carrying gas, gather and attack-unit and attack-move orders, parasited, kills, rally to a point, creep, and creep no building spreads; an area, and the Terran side recorded (a selection, an attack-move and a right click on a Marine, a control group) to attack-move to it when its recording ends |
 | `protoss.json` | Protoss / Terran | training queues, rally to a point and a unit, upgrade and research powered by a Pylon, loaded in a Shuttle (a Probe carrying minerals among them), a Reaver's and a Carrier's hangars, carrying minerals and gas, parasited, blinded, kills, hold |
 
 What the format can hold that the fixtures leave out, and why, is listed in the module doc of
