@@ -379,11 +379,12 @@ struct Playback {
     /// Whether the viewer's camera follows the player's. The viewer moving the camera themselves
     /// detaches it, leaving everything else shown.
     attached: bool,
-    /// The camera position the last follow move left the camera at, read back after the move.
-    /// Anything else moving the camera away from it means the viewer took control.
-    camera_set_to: Option<(u32, u32)>,
-    /// While detached: where the viewer last had the camera, and when they last moved it.
-    viewer_camera: Option<((u32, u32), Instant)>,
+    /// The camera as the last follow move left it, read back after the move. Anything else
+    /// changing it means the viewer took control. `None` until the first follow move after the
+    /// camera started following.
+    camera_set_to: Option<ViewerCamera>,
+    /// While detached: where the viewer last had the camera, and when they last changed it.
+    viewer_camera: Option<(ViewerCamera, Instant)>,
     clock: Option<FrameClock>,
 }
 
@@ -417,6 +418,15 @@ struct FrameClock {
     frame_shown_at: Instant,
     /// Seconds per frame, measured from how fast frames have been advancing.
     frame_secs: f64,
+}
+
+/// The viewer's camera on a drawn frame.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct ViewerCamera {
+    /// The top-left corner of the view, in map pixels.
+    pub position: (u32, u32),
+    /// How far in the viewer has the view zoomed, in the game's own measure of it.
+    pub zoom: f32,
 }
 
 /// What of a recorded perspective is shown, as seen by the replay UI.
@@ -507,41 +517,66 @@ pub struct PlaybackFrame {
     pub time: f64,
     /// Whether the camera should be moved to the player's camera this frame.
     pub follow_camera: bool,
+    /// Whether the move is the first since the camera started following the player's, which also
+    /// puts the zoom back to the game's default. The viewer zooming afterwards takes the camera
+    /// over as moving it does.
+    pub reset_zoom: bool,
     pub show_cursor: bool,
     pub show_actions: bool,
 }
 
-/// The perspective shown on a drawn frame at `frame`, or `None` when none is. `camera` is where
-/// the viewer's camera currently is: when the viewer has moved it away from where the last follow
-/// move left it, the follow detaches.
-pub fn playback_frame(frame: u32, frame_ms: f64, camera: (u32, u32)) -> Option<PlaybackFrame> {
+/// The perspective shown on a drawn frame at `frame`, or `None` when none is. `camera` is the
+/// viewer's camera as it currently is: when the viewer has moved or zoomed it away from how the
+/// last follow move left it, the follow detaches.
+pub fn playback_frame(frame: u32, frame_ms: f64, camera: ViewerCamera) -> Option<PlaybackFrame> {
     let mut playback = PLAYBACK.lock();
     let now = Instant::now();
     let time = advance_clock(&mut playback.clock, frame, frame_ms, now);
     let track_index = playback.track?;
     let track = replay_tracks().get(track_index)?;
-    if playback.attached && playback.camera_set_to.is_some_and(|set| set != camera) {
-        playback.attached = false;
-        playback.camera_set_to = None;
-    }
-    if !playback.attached {
-        match playback.viewer_camera {
-            Some((last, _)) if last == camera => {
-                if playback.override_remaining(now) == Some(0.0) {
-                    playback.attach();
-                }
-            }
-            _ => playback.viewer_camera = Some((camera, now)),
-        }
-    }
+    playback.note_viewer_camera(camera, now);
     Some(PlaybackFrame {
         track_index,
         track,
         time,
-        follow_camera: playback.show_camera && playback.attached,
+        follow_camera: playback.follows_camera(),
+        reset_zoom: playback.starts_following(),
         show_cursor: playback.show_camera,
         show_actions: playback.show_actions,
     })
+}
+
+impl Playback {
+    /// Takes in how the viewer's camera is on a drawn frame, at `now`: a camera that isn't as the
+    /// last follow move left it is the viewer's from then on, and follows the player's again once
+    /// they have left it alone for [`CAMERA_OVERRIDE`].
+    fn note_viewer_camera(&mut self, camera: ViewerCamera, now: Instant) {
+        if self.attached && self.camera_set_to.is_some_and(|set| set != camera) {
+            self.attached = false;
+            self.camera_set_to = None;
+        }
+        if !self.attached {
+            match self.viewer_camera {
+                Some((last, _)) if last == camera => {
+                    if self.override_remaining(now) == Some(0.0) {
+                        self.attach();
+                    }
+                }
+                _ => self.viewer_camera = Some((camera, now)),
+            }
+        }
+    }
+
+    /// Whether the camera is to be moved to the player's.
+    fn follows_camera(&self) -> bool {
+        self.show_camera && self.attached
+    }
+
+    /// Whether the camera is to be moved to the player's for the first time since it started
+    /// following it.
+    fn starts_following(&self) -> bool {
+        self.follows_camera() && self.camera_set_to.is_none()
+    }
 }
 
 /// The replay time a frame drawn at `frame` shows, in frames, whether or not a perspective is
@@ -550,9 +585,9 @@ pub fn replay_time(frame: u32, frame_ms: f64) -> f64 {
     advance_clock(&mut PLAYBACK.lock().clock, frame, frame_ms, Instant::now())
 }
 
-/// Remembers where a follow move left the camera (as read back after the move, since moves are
+/// Remembers how a follow move left the camera (as read back after the move, since moves are
 /// clamped to the map).
-pub fn camera_moved_to(camera: (u32, u32)) {
+pub fn camera_moved_to(camera: ViewerCamera) {
     let mut playback = PLAYBACK.lock();
     if playback.attached {
         playback.camera_set_to = Some(camera);
@@ -633,6 +668,51 @@ mod test {
             });
         }
         recorder.snapshot(false)
+    }
+
+    #[test]
+    fn a_viewer_who_zooms_takes_the_camera_over_as_one_who_moves_it_does() {
+        let followed = ViewerCamera {
+            position: (640, 480),
+            zoom: 1.0,
+        };
+        let moved = ViewerCamera {
+            position: (700, 480),
+            ..followed
+        };
+        let zoomed = ViewerCamera {
+            zoom: 0.8,
+            ..followed
+        };
+        for taken_to in [moved, zoomed] {
+            let mut playback = Playback {
+                track: Some(0),
+                show_camera: true,
+                show_actions: true,
+                attached: true,
+                camera_set_to: None,
+                viewer_camera: None,
+                clock: None,
+            };
+            let start = Instant::now();
+            // The first frame of following is the one that puts the zoom back.
+            playback.note_viewer_camera(taken_to, start);
+            assert!(playback.starts_following());
+            playback.camera_set_to = Some(followed);
+            playback.note_viewer_camera(followed, start);
+            assert!(playback.follows_camera());
+            assert!(!playback.starts_following());
+
+            playback.note_viewer_camera(taken_to, start);
+            assert!(!playback.follows_camera(), "{taken_to:?}");
+            // Left alone, the camera stays the viewer's until the override runs out, and then
+            // starts following again.
+            let almost = start + CAMERA_OVERRIDE - Duration::from_millis(1);
+            playback.note_viewer_camera(taken_to, almost);
+            assert!(!playback.follows_camera(), "{taken_to:?}");
+            playback.note_viewer_camera(taken_to, start + CAMERA_OVERRIDE);
+            assert!(playback.starts_following(), "{taken_to:?}");
+        }
     }
 
     #[test]

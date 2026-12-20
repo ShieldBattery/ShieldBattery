@@ -1193,6 +1193,26 @@ impl<'e> Analysis<'e> {
         self.0.zoom()
     }
 
+    pub fn zoom_action_active(&mut self) -> Option<Operand<'e>> {
+        self.0.zoom_action_active()
+    }
+
+    pub fn zoom_action_mode(&mut self) -> Option<Operand<'e>> {
+        self.0.zoom_action_mode()
+    }
+
+    pub fn zoom_action_start(&mut self) -> Option<Operand<'e>> {
+        self.0.zoom_action_start()
+    }
+
+    pub fn zoom_action_target(&mut self) -> Option<Operand<'e>> {
+        self.0.zoom_action_target()
+    }
+
+    pub fn zoom_action_completion(&mut self) -> Option<Operand<'e>> {
+        self.0.zoom_action_completion()
+    }
+
     /// Returns the cursor's x in render target pixels, `() -> i32`. The cursor position lives in
     /// the input driver, so there is no global to read instead.
     pub fn get_mouse_x(&mut self) -> Option<VirtualAddress> {

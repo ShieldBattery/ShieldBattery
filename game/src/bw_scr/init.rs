@@ -514,6 +514,15 @@ impl BwScr {
             .ok_or("game_screen_height_bwpx")?;
         let game_screen_height_ratio = analysis.game_screen_height_ratio();
         let zoom = analysis.zoom().ok_or("zoom")?;
+        let zoom_animation = (|| {
+            Some(first_person::ZoomAnimation {
+                active: Value::new(ctx, analysis.zoom_action_active()?),
+                mode: Value::new(ctx, analysis.zoom_action_mode()?),
+                start: Value::new(ctx, analysis.zoom_action_start()?),
+                target: Value::new(ctx, analysis.zoom_action_target()?),
+                completion: Value::new(ctx, analysis.zoom_action_completion()?),
+            })
+        })();
         let bottom_overpan = (|| {
             Some(BottomOverpan {
                 padding_tiles: Value::new(ctx, analysis.screen_scroll_bottom_padding_tiles()?),
@@ -856,6 +865,7 @@ impl BwScr {
             game_screen_width_bwpx: Value::new(ctx, game_screen_width_bwpx),
             game_screen_height_bwpx: Value::new(ctx, game_screen_height_bwpx),
             zoom: Value::new(ctx, zoom),
+            zoom_animation,
             bottom_overpan,
             cursor_scale_factor: Value::new(ctx, cursor_scale_factor),
             game_screen_height_ratio: game_screen_height_ratio.map(move |x| Value::new(ctx, x)),

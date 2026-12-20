@@ -25,7 +25,7 @@ use crate::first_person::track::{
     CursorRegion, HoverKind, HoverTarget, Placement, TrackOwner, UNKNOWN_PLAYER, UiRect, View,
     Viewport,
 };
-use crate::first_person::{self, LiveView, PlaybackFrame};
+use crate::first_person::{self, LiveView, PlaybackFrame, ViewerCamera};
 use crate::game_thread;
 use crate::rollback::selection::fit_for_status_panel;
 
@@ -53,6 +53,23 @@ pub struct FirstPersonEngine {
     pub is_selecting: Option<Value<u8>>,
     pub select_start: Option<(Value<u16>, Value<u16>)>,
 }
+
+/// The game's state of a zoom it is easing the view to, as the mouse wheel starts one.
+pub struct ZoomAnimation {
+    /// Nonzero while the view is being eased.
+    pub active: Value<u32>,
+    /// What the view is kept centered on while it is eased.
+    pub mode: Value<u32>,
+    /// The zoom the view is eased from and to. The wheel zooms by steps of the one it is eased to,
+    /// so that one is also what the viewer last asked for.
+    pub start: Value<f32>,
+    pub target: Value<f32>,
+    /// How far the easing has come, from 0.0 to 1.0.
+    pub completion: Value<f32>,
+}
+
+/// The game's zoom with nobody having changed it.
+const DEFAULT_ZOOM: f32 = 1.0;
 
 /// Command ids of the right click and targeted order commands, the original ones with 16-bit unit
 /// ids and the extended ones with 32-bit ids.
@@ -280,8 +297,48 @@ impl BwScr {
         }
     }
 
+    /// Where the viewer's camera is, and the zoom they last asked of it: the one the game is
+    /// easing the view to while it is, which the viewer has asked for from the moment they turn the
+    /// wheel.
+    unsafe fn first_person_viewer_camera(&self) -> ViewerCamera {
+        unsafe {
+            let zoom = match &self.zoom_animation {
+                Some(animation) if animation.active.resolve() != 0 => animation.target.resolve(),
+                _ => self.zoom.resolve(),
+            };
+            ViewerCamera {
+                position: (self.screen_x.resolve(), self.screen_y.resolve()),
+                zoom,
+            }
+        }
+    }
+
+    /// Puts the game's zoom back to its default at once, ending any easing of it.
+    ///
+    /// The view is left wherever the game puts it for the new zoom; the caller moves it.
+    unsafe fn first_person_reset_zoom(&self) {
+        unsafe {
+            if let Some(animation) = &self.zoom_animation {
+                animation.completion.write(1.0);
+                animation.active.write(0);
+                animation.mode.write(0);
+            }
+            (self.update_game_screen_size)(DEFAULT_ZOOM);
+            if let Some(animation) = &self.zoom_animation {
+                // The game may not allow the default on this map; the wheel steps from wherever
+                // the zoom ended up.
+                let zoom = self.zoom.resolve();
+                animation.start.write(zoom);
+                animation.target.write(zoom);
+            }
+        }
+    }
+
     /// Moves the camera to the shown player's camera, unless the viewer has taken it over.
     /// Called before the replay frame is drawn so the frame shows the moved camera.
+    ///
+    /// A camera that starts following the player's is put back to the default zoom first, so the
+    /// viewer sees about as much of the map around the player's cursor as the player did.
     pub(super) unsafe fn first_person_follow(&self) -> Option<FollowedFrame> {
         unsafe {
             let game = self.game();
@@ -289,7 +346,7 @@ impl BwScr {
                 return None;
             }
             let frame_ms = first_person::frame_ms(self.game_speed());
-            let camera = (self.screen_x.resolve(), self.screen_y.resolve());
+            let camera = self.first_person_viewer_camera();
             let frame = first_person::playback_frame((*game).frame_count, frame_ms, camera)?;
             let followed = FollowedFrame { frame };
             if !followed.frame.follow_camera {
@@ -307,6 +364,9 @@ impl BwScr {
             if target.is_null() {
                 return Some(followed);
             }
+            if followed.frame.reset_zoom {
+                self.first_person_reset_zoom();
+            }
             let Some(zoom) = self.first_person_zoom((*target).width) else {
                 return Some(followed);
             };
@@ -316,7 +376,7 @@ impl BwScr {
             let x = (view.screen.0 + (player_w - viewer_w) / 2.0).max(0.0);
             let y = (view.screen.1 + (player_h - viewer_h) / 2.0).max(0.0);
             (self.move_screen)(x as u32, y as u32);
-            first_person::camera_moved_to((self.screen_x.resolve(), self.screen_y.resolve()));
+            first_person::camera_moved_to(self.first_person_viewer_camera());
             Some(followed)
         }
     }
@@ -554,6 +614,7 @@ impl BwScr {
             Some(FirstPersonView {
                 color,
                 cursor_scale: self.cursor_scale_factor.resolve(),
+                game_zoom: self.zoom.resolve(),
                 legacy_cursor_sizing: self.use_legacy_cursor_sizing.load(Ordering::Relaxed),
                 cursor,
                 hover,

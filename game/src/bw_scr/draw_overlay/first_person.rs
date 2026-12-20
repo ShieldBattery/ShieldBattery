@@ -18,6 +18,10 @@ pub struct FirstPersonView {
     /// this many window pixels per graphic pixel. It is the viewer's own cursor size setting where
     /// they have set one.
     pub cursor_scale: f32,
+    /// How far the viewer's game view is zoomed in, 1.0 being the game's default. A cursor over
+    /// the game is drawn this many times its size, as the game it points at is; one on the
+    /// viewer's panels keeps its size, as they do.
+    pub game_zoom: f32,
     /// Whether the viewer's game shrinks any cursor that comes out more than
     /// [`LEGACY_CURSOR_LIMIT`] pixels across to that size, as the game's own cursor sizing does.
     pub legacy_cursor_sizing: bool,
@@ -194,18 +198,23 @@ impl OverlayState {
                     Order::Tooltip,
                     Id::new("first_person_console_cursor"),
                 ));
-                self.paint_first_person_cursor(&painter, view, point, ctx);
+                self.paint_first_person_cursor(&painter, view, point, 1.0, ctx);
             }
-            None => self.paint_first_person_cursor(&painter, view, to_egui(cursor), ctx),
+            None => {
+                let point = to_egui(cursor);
+                self.paint_first_person_cursor(&painter, view, point, view.game_zoom, ctx);
+            }
         }
     }
 
-    /// Paints the followed player's cursor with its hotspot at `point`, in overlay points.
+    /// Paints the followed player's cursor with its hotspot at `point`, in overlay points, at
+    /// `zoom` times its size.
     fn paint_first_person_cursor(
         &mut self,
         painter: &Painter,
         view: &FirstPersonView,
         point: Pos2,
+        zoom: f32,
         ctx: &egui::Context,
     ) {
         let texture = self
@@ -220,7 +229,7 @@ impl OverlayState {
         let art_scale = sprite.art_scale(view.cursor_scale, view.legacy_cursor_sizing);
         let window_height = self.window_size.1.max(1) as f32;
         let points_per_pixel = self.screen_size.1 as f32 / window_height;
-        let sprite_scale = art_scale / CURSOR_ATLAS_ART_SCALE * points_per_pixel;
+        let sprite_scale = art_scale / CURSOR_ATLAS_ART_SCALE * points_per_pixel * zoom;
         let size = CURSOR_CELL * sprite_scale;
         let top_left = point - sprite.hotspot() * sprite_scale;
         let rect = Rect::from_min_size(top_left, vec2(size, size));

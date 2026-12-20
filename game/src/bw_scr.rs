@@ -213,7 +213,10 @@ pub struct BwScr {
     /// How much of the window is vertically used by game screen (0.0 ..= 1.0)
     /// Usually ~0.8 so that the ui console doesn't cover bottom of the map.
     game_screen_height_ratio: Option<Value<f32>>,
+    /// How far the game view is zoomed in: 1.0 is the default, and less than that is zoomed out.
     zoom: Value<f32>,
+    /// The zoom the game is easing the view to. `None` where the analysis did not find it.
+    zoom_animation: Option<first_person::ZoomAnimation>,
     /// What lets a watcher's view scroll past the map's bottom edge, out from under the overlay's
     /// bottom panels. `None` where the analysis did not find it, which leaves the edge where the
     /// game puts it.
