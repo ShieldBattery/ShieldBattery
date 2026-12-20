@@ -159,8 +159,8 @@ pub enum Hints {
     /// Every moment's.
     Always,
     /// Every moment's on the first attempts, then only those of the moments the last attempt
-    /// missed and of those that ask nothing that can be told done, then none once an attempt has
-    /// passed.
+    /// missed and of those that ask nothing that can be told done, then none once the scenario is
+    /// learned: its top level reached, or for a scenario without levels, an attempt passed.
     Fading,
     Off,
 }
@@ -186,25 +186,26 @@ impl Hints {
 /// How many attempts show every hint before hints start to fade.
 const ATTEMPTS_WITH_EVERY_HINT: usize = 2;
 
-/// Which moments show their hint in the next attempt, given how the attempts before it went
-/// (oldest first: whether it passed, and its moment results).
+/// Which moments show their hint in the next attempt, given the moment results of the attempts
+/// before it (oldest first) and whether the scenario is `learned`.
 pub fn hinted(
     moments: &[Moment],
     hints: Hints,
-    history: &[(bool, Vec<MomentResult>)],
+    history: &[Vec<MomentResult>],
+    learned: bool,
 ) -> Vec<bool> {
     let every = |on| vec![on; moments.len()];
     match hints {
         Hints::Always => every(true),
         Hints::Off => every(false),
         Hints::Fading => {
-            if history.iter().any(|(passed, _)| *passed) {
+            if learned {
                 return every(false);
             }
             if history.len() < ATTEMPTS_WITH_EVERY_HINT {
                 return every(true);
             }
-            let last = history.last().map(|(_, x)| x.as_slice()).unwrap_or(&[]);
+            let last = history.last().map(|x| x.as_slice()).unwrap_or(&[]);
             moments
                 .iter()
                 .enumerate()
@@ -308,7 +309,7 @@ mod test {
     }
 
     #[test]
-    fn hints_fade_after_the_first_attempts_and_stop_after_a_pass() {
+    fn hints_fade_after_the_first_attempts_and_stop_once_learned() {
         let moments = [
             moment(
                 0,
@@ -326,28 +327,31 @@ mod test {
             ),
             moment(20, vec![]),
         ];
-        let missed_second = (
-            false,
-            vec![
-                MomentResult::Done,
-                MomentResult::Missed,
-                MomentResult::Shown,
-            ],
+        let missed_second = vec![
+            MomentResult::Done,
+            MomentResult::Missed,
+            MomentResult::Shown,
+        ];
+        assert_eq!(
+            hinted(&moments, Hints::Fading, &[], false),
+            [true, true, true]
         );
-        assert_eq!(hinted(&moments, Hints::Fading, &[]), [true, true, true]);
         assert_eq!(
             hinted(
                 &moments,
                 Hints::Fading,
-                std::slice::from_ref(&missed_second)
+                std::slice::from_ref(&missed_second),
+                false
             ),
             [true, true, true]
         );
         let two = [missed_second.clone(), missed_second.clone()];
-        assert_eq!(hinted(&moments, Hints::Fading, &two), [false, true, true]);
-        let passed = [missed_second.clone(), (true, missed_second.1.clone())];
-        assert_eq!(hinted(&moments, Hints::Fading, &passed), [false; 3]);
-        assert_eq!(hinted(&moments, Hints::Always, &passed), [true; 3]);
-        assert_eq!(hinted(&moments, Hints::Off, &[]), [false; 3]);
+        assert_eq!(
+            hinted(&moments, Hints::Fading, &two, false),
+            [false, true, true]
+        );
+        assert_eq!(hinted(&moments, Hints::Fading, &two, true), [false; 3]);
+        assert_eq!(hinted(&moments, Hints::Always, &two, true), [true; 3]);
+        assert_eq!(hinted(&moments, Hints::Off, &[], false), [false; 3]);
     }
 }

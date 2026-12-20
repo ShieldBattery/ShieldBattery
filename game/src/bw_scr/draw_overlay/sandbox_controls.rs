@@ -5,23 +5,26 @@
 use bw_dat::UnitId;
 use egui::{Pos2, Rect, pos2};
 use overlay_ui::sandbox::{
-    AreaView, AttemptOutcome, AttemptView, Cheat, DraftGoalView, DraftGroupView, DraftMomentView,
-    DraftOrderView, DraftSideView, EndedView, EventView, GoalKind, GoalState, GoalView,
-    GroupEditingView, GroupOrderKind, HintsSetting, MarkView, Mode, MomentOutcome, MomentView,
-    NewMark, OrderChoice, PlayerView, PreparingView, RecordingSideView, ReferenceStale,
-    RosterEntry, RunShown, SandboxCommand, SandboxView, ScenarioDraftView, ScenarioEdit,
-    ScenarioMode, SelectionView, SessionCommand, SessionView, SideControl, SideEnd,
-    StateUnavailable, VisionSetting, spawn_units,
+    AreaView, AttemptOutcome, AttemptView, Bars, BestView, Cheat, DraftGoalView, DraftGroupView,
+    DraftLevelsView, DraftMomentView, DraftOrderView, DraftSideView, EndedView, EventView,
+    GoalKind, GoalState, GoalView, GroupEditingView, GroupOrderKind, HeadlineKind, HintsSetting,
+    LevelTier, LevelView, LevelsEdit, LevelsView, MarkView, Mode, MomentOutcome, MomentView,
+    NewMark, OrderChoice, PlayerView, PreparingView, ReachedView, RecordingSideView,
+    ReferenceStale, RosterEntry, RunShown, RunSourceView, SandboxCommand, SandboxView,
+    ScenarioDraftView, ScenarioEdit, ScenarioMode, SelectionView, SessionCommand, SessionView,
+    SideControl, SideEnd, StateUnavailable, VisionSetting, spawn_units,
 };
 
 use super::{BwVars, MapView, production, stats};
 use crate::app_messages::{GameSetupInfo, MapInfo};
 use crate::bw_scr::sandbox::{
-    self, AuthoringChange, AuthoringUnits, MapArea, OrderKind, PanelState, SPEEDS, SandboxAction,
-    SelectGesture, SessionAsk, TimedOrderKind, cheat_flag, note_gesture,
+    self, AuthoringChange, AuthoringUnits, LevelChange, MapArea, OrderKind, PanelState, SPEEDS,
+    SandboxAction, SelectGesture, SessionAsk, TimedOrderKind, cheat_flag, note_gesture,
 };
+use crate::sandbox_levels;
 use crate::sandbox_scenario::{
-    self, AttemptEvent, ControlledBy, MomentResult, RecordingEnd, Vision,
+    self, AttemptEvent, AttemptLevel, ControlledBy, HeadlineMetric, LevelsSetBy, MomentResult,
+    RecordingEnd, Vision,
 };
 
 /// The view of a sandbox game the controls draw, `removing` saying whether they need to know where
@@ -220,6 +223,7 @@ fn draft_view(bw: &BwVars, draft: &sandbox::DraftPanel, screen: Rect) -> Scenari
             .map(|&(player, replacing)| RecordingSideView { player, replacing })
             .collect(),
         editing: editing_view(draft.editing, draft.selected_in_group),
+        levels: draft_levels_view(draft),
     }
 }
 
@@ -342,6 +346,94 @@ fn ended_view(ended: &sandbox::EndedPanel) -> EndedView {
         frame: ended.frame,
         events: ended.events.iter().map(event_view).collect(),
         moments: ended.moments.iter().copied().map(moment_outcome).collect(),
+        level: ended.level.map(reached_view),
+        new_best: ended.new_best,
+    }
+}
+
+fn headline_kind(metric: HeadlineMetric) -> HeadlineKind {
+    match metric {
+        HeadlineMetric::TimeTaken => HeadlineKind::TimeTaken,
+        HeadlineMetric::ValueLost => HeadlineKind::ValueLost,
+        HeadlineMetric::ValueKilled => HeadlineKind::ValueKilled,
+        HeadlineMetric::Mined => HeadlineKind::Mined,
+        HeadlineMetric::TimeSurvived => HeadlineKind::TimeSurvived,
+    }
+}
+
+fn headline_metric(kind: HeadlineKind) -> HeadlineMetric {
+    match kind {
+        HeadlineKind::TimeTaken => HeadlineMetric::TimeTaken,
+        HeadlineKind::ValueLost => HeadlineMetric::ValueLost,
+        HeadlineKind::ValueKilled => HeadlineMetric::ValueKilled,
+        HeadlineKind::Mined => HeadlineMetric::Mined,
+        HeadlineKind::TimeSurvived => HeadlineMetric::TimeSurvived,
+    }
+}
+
+fn level_tier_view(tier: sandbox_scenario::LevelTier) -> LevelTier {
+    LevelTier::ALL[tier.index()]
+}
+
+fn level_tier(tier: LevelTier) -> sandbox_scenario::LevelTier {
+    sandbox_scenario::LevelTier::ALL[tier as usize]
+}
+
+fn reached_view(level: AttemptLevel) -> ReachedView {
+    ReachedView {
+        value: level.value,
+        level: LevelView {
+            tier: level_tier_view(level.tier),
+            mmr: level.mmr,
+        },
+    }
+}
+
+fn levels_view(levels: &sandbox::LevelsPanel) -> LevelsView {
+    LevelsView {
+        headline: headline_kind(levels.levels.headline),
+        bars: Bars(levels.levels.bars.values()),
+        set_by_author: levels.levels.set_by == LevelsSetBy::Author,
+        run: levels.run.map(reached_view),
+        best: levels.best.map(|best| BestView {
+            headline: headline_kind(best.headline),
+            reached: reached_view(AttemptLevel {
+                value: best.value,
+                tier: best.tier,
+                mmr: best.mmr,
+            }),
+            earlier: best.earlier,
+        }),
+        value: levels.value,
+        compared: levels.compared,
+    }
+}
+
+fn draft_levels_view(draft: &sandbox::DraftPanel) -> Option<DraftLevelsView> {
+    let levels = draft.levels?;
+    Some(DraftLevelsView {
+        headline: headline_kind(levels.headline),
+        bars: Bars(levels.bars.values()),
+        run: draft.run.map(|(value, source)| {
+            let source = match source {
+                sandbox::RunSource::Reference => RunSourceView::Reference,
+                sandbox::RunSource::Try => RunSourceView::Try,
+                sandbox::RunSource::Saved => RunSourceView::Saved,
+            };
+            (value, source)
+        }),
+        nominal: sandbox_levels::nominal_value(levels.headline),
+        run_tier: level_tier_view(draft.run_tier),
+    })
+}
+
+/// A change to the scenario's levels, as the authoring takes it.
+fn levels_change(edit: LevelsEdit) -> LevelChange {
+    match edit {
+        LevelsEdit::SetHeadline(kind) => LevelChange::SetHeadline(kind.map(headline_metric)),
+        LevelsEdit::SetRunTier(tier) => LevelChange::SetRunTier(level_tier(tier)),
+        LevelsEdit::SetFromRun => LevelChange::SetFromRun,
+        LevelsEdit::StepBar { index, delta } => LevelChange::StepBar { index, delta },
     }
 }
 
@@ -460,6 +552,7 @@ fn session_view(bw: &BwVars, session: &sandbox::SessionPanel, screen: Rect) -> S
             frames: x.frames,
             waiting: x.waiting,
         }),
+        levels: session.levels.as_ref().map(levels_view),
     }
 }
 
@@ -689,6 +782,7 @@ fn authoring_change(edit: ScenarioEdit, bw: &BwVars, screen: Rect) -> AuthoringC
             moment,
             at: to_map(bw.map_view, screen, at),
         },
+        ScenarioEdit::Levels(edit) => AuthoringChange::Levels(levels_change(edit)),
         ScenarioEdit::AddGoal(goal) => AuthoringChange::AddGoal(goal),
         ScenarioEdit::SetGoalAmount { goal, amount } => {
             AuthoringChange::SetGoalAmount { goal, amount }

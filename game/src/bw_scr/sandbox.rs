@@ -72,8 +72,8 @@ pub(super) use start::create_starting_units;
 use start::log_starting_players;
 
 pub use authoring::{
-    Change as AuthoringChange, DraftPanel, Editing as RulesEditing, GroupPanel, OrderKind,
-    OrderPanel, TimedOrderKind, Units as AuthoringUnits,
+    Change as AuthoringChange, DraftPanel, Editing as RulesEditing, GroupPanel, LevelChange,
+    OrderKind, OrderPanel, RunSource, TimedOrderKind, Units as AuthoringUnits,
 };
 pub use coach::Hints;
 pub use judge::{GoalKind, GoalPanel, GoalState};
@@ -81,7 +81,8 @@ pub use pace::{SPEEDS, Speed};
 pub use scenario::saved as scenario_saved;
 pub use session::set_saved_hints;
 pub use session::{
-    Ask as SessionAsk, AttemptSummary, EndedPanel, MarkPanel, MomentPanel, RunKind, SessionPanel,
+    Ask as SessionAsk, AttemptSummary, EndedPanel, LevelsPanel, MarkPanel, MomentPanel, RunKind,
+    SessionPanel,
 };
 pub use state::StatePanel;
 

@@ -296,6 +296,22 @@ pub enum DebugSandboxAction {
         chase: Option<u8>,
         repeat_every: Option<u32>,
     },
+    /// Measures a passing attempt by the headline number `headline`, or by none, as the Goals
+    /// tool's Headline number does.
+    SetHeadline {
+        headline: Option<crate::sandbox_scenario::HeadlineMetric>,
+    },
+    /// Says the author's run is at the level `tier`, as the Goals tool's level picker does.
+    SetRunTier {
+        tier: crate::sandbox_scenario::LevelTier,
+    },
+    /// Spaces the bars from the author's run again, as the Goals tool's Set from my run does.
+    SetBarsFromRun,
+    /// Steps the bar at `index` (0 for Silver) by `delta` of its units, as its stepper does.
+    StepBar {
+        index: usize,
+        delta: i32,
+    },
 }
 
 /// One step of a [`DebugControlCommand::Input`] sequence.
@@ -576,11 +592,26 @@ pub struct SandboxSnapshot {
     pub attempts: Vec<SandboxAttemptNote>,
     /// The scenario played as it stands, while one is.
     pub session: Option<SandboxSessionNote>,
+    /// The levels the builder makes of the scenario, while it is edited.
+    pub draft_levels: Option<SandboxDraftLevelsNote>,
     /// The state hash at each frame of the reference run as it was last played, by its frame: the
     /// first entry is frame 1.
     pub reference_hashes: Vec<String>,
     /// Each save the app answered, or that failed before it could be sent.
     pub saves: Vec<SandboxSaveNote>,
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxDraftLevelsNote {
+    /// The levels, kept while there is no pass goal too.
+    pub levels: Option<crate::sandbox_scenario::ScenarioLevels>,
+    /// The author's run the bars are spaced from: its headline value in the levels' headline
+    /// number and where it came from (`reference`, `try` or `saved`).
+    pub run: Option<u32>,
+    pub run_source: Option<String>,
+    /// The level the author says their run is at.
+    pub run_tier: crate::sandbox_scenario::LevelTier,
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize)]
@@ -706,6 +737,19 @@ pub struct SandboxSessionNote {
     pub moments: Vec<SandboxMomentNote>,
     /// How far the reference run has been followed through as the session opened, until it has.
     pub following: Option<SandboxFollowingNote>,
+    /// The scenario's levels, while it has them.
+    pub levels: Option<crate::sandbox_scenario::ScenarioLevels>,
+    /// The best level reached at the scenario.
+    pub best: Option<crate::sandbox_scenario::ScenarioBest>,
+    /// The headline value of the run shown, and of the other run at the same frame while an
+    /// attempt is reviewed.
+    pub headline: Option<u32>,
+    pub compared_headline: Option<u32>,
+    /// The level the last attempt reached, and whether it was the best so far.
+    pub attempt_level: Option<crate::sandbox_scenario::AttemptLevel>,
+    pub new_best: bool,
+    /// The level the reference run reached, once followed to its end.
+    pub reference_level: Option<crate::sandbox_scenario::AttemptLevel>,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]
@@ -1302,6 +1346,7 @@ mod tests {
                 }],
                 attempts: vec![],
                 session: None,
+                draft_levels: None,
                 reference_hashes: vec!["0123456789abcdef".into()],
                 saves: vec![SandboxSaveNote {
                     seq: 2,
@@ -1383,6 +1428,7 @@ mod tests {
                     }],
                     "attempts": [],
                     "session": null,
+                    "draftLevels": null,
                     "referenceHashes": ["0123456789abcdef"],
                     "saves": [{ "seq": 2, "id": null, "error": "no" }],
                 },

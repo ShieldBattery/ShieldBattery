@@ -7,6 +7,7 @@ import {
   readScenarioAttempt,
   SANDBOX_SCENARIO_FORMAT_VERSION,
   SandboxScenario,
+  scenarioChallengeHash,
   summarizeSandboxScenario,
 } from './scenario'
 import replaySample from './scenario-replay-sample.json'
@@ -217,11 +218,13 @@ describe('common/sandbox/scenario', () => {
     const withPass = (...goals: any[]) => {
       const file = copyOfSample()
       file.goals = { pass: goals, fail: [] }
+      delete file.levels
       return file
     }
     const withFail = (...goals: any[]) => {
       const file = copyOfSample()
       file.goals = { pass: [], fail: goals }
+      delete file.levels
       return file
     }
     const reason = (file: any) => {
@@ -740,6 +743,7 @@ describe('common/sandbox/scenario', () => {
     test('an attempt at a scenario without goals has no goal events', () => {
       const plain = copyOfSample()
       delete plain.goals
+      delete plain.levels
       const result = readSandboxScenario(plain)
       if (!result.ok) {
         throw new Error(result.reason)
@@ -1697,6 +1701,229 @@ describe('common/sandbox/scenario', () => {
       const result = readSandboxScenario(file)
       expect(result.ok).toBe(false)
       expect(!result.ok && result.reason).toContain(problem)
+    })
+  })
+
+  describe('levels', () => {
+    const levelsOf = (file: any) => {
+      const result = readSandboxScenario(file)
+      return result.ok ? 'ok' : result.reason
+    }
+
+    test('levels read back as they are written', () => {
+      const result = readSandboxScenario(copyOfSample())
+      expect(result.ok && result.scenario.levels).toEqual({
+        headline: 'timeTaken',
+        bars: { silver: 1200, gold: 1056, platinum: 912, diamond: 768, champion: 624 },
+        setBy: 'author',
+        run: 768,
+      })
+    })
+
+    test('levels without the run they were spaced from read back', () => {
+      const file = copyOfSample()
+      delete file.levels.run
+      const result = readSandboxScenario(file)
+      expect(result.ok && result.scenario.levels && 'run' in result.scenario.levels).toBe(false)
+    })
+
+    test('a scenario without levels has none', () => {
+      const file = copyOfSample()
+      delete file.levels
+      const result = readSandboxScenario(file)
+      expect(result.ok && 'levels' in result.scenario).toBe(false)
+    })
+
+    test('bars that rise are read for a metric where higher is better', () => {
+      const file = copyOfSample()
+      file.levels = {
+        headline: 'valueKilled',
+        bars: { silver: 100, gold: 200, platinum: 300, diamond: 400, champion: 500 },
+        setBy: 'author',
+      }
+      expect(levelsOf(file)).toBe('ok')
+      file.levels.headline = 'timeSurvived'
+      expect(levelsOf(file)).toBe('ok')
+      file.levels.headline = 'mined'
+      expect(levelsOf(file)).toBe('ok')
+    })
+
+    test('bars that fall are read for a metric where lower is better', () => {
+      const file = copyOfSample()
+      file.levels = {
+        headline: 'valueLost',
+        bars: { silver: 500, gold: 400, platinum: 300, diamond: 200, champion: 100 },
+        setBy: 'author',
+      }
+      expect(levelsOf(file)).toBe('ok')
+    })
+
+    const refused: Array<[string, (file: any) => void, string]> = [
+      [
+        'bars that rise where lower is better',
+        f => (f.levels.bars = { silver: 1, gold: 2, platinum: 3, diamond: 4, champion: 5 }),
+        'levels.bars.gold',
+      ],
+      [
+        'bars that fall where higher is better',
+        f => {
+          f.levels.headline = 'mined'
+        },
+        'levels.bars.gold',
+      ],
+      ['equal bars', f => (f.levels.bars.platinum = f.levels.bars.gold), 'levels.bars.platinum'],
+      ['a champion bar out of order', f => (f.levels.bars.champion = 2000), 'levels.bars.champion'],
+      ['a bad metric', f => (f.levels.headline = 'speed'), 'levels.headline'],
+      ['a bad setBy', f => (f.levels.setBy = 'players'), 'levels.setBy'],
+      ['no setBy', f => delete f.levels.setBy, 'levels.setBy'],
+      ['a negative bar', f => (f.levels.bars.champion = -1), 'levels.bars.champion'],
+      ['a bar too big', f => (f.levels.bars.silver = 10_000_001), 'levels.bars.silver'],
+      ['a fractional bar', f => (f.levels.bars.gold = 1000.5), 'levels.bars.gold'],
+      ['a missing bar', f => delete f.levels.bars.diamond, 'levels.bars.diamond'],
+      ['a negative run', f => (f.levels.run = -1), 'levels.run'],
+      ['a run too big', f => (f.levels.run = 10_000_001), 'levels.run'],
+      ['levels that are no object', f => (f.levels = 5), 'levels'],
+      ['no pass goal', f => (f.goals.pass = []), 'need a pass goal'],
+      ['no goals', f => delete f.goals, 'need a pass goal'],
+    ]
+    test.each(refused)('%s is refused', (_name, change, problem) => {
+      const file = copyOfSample()
+      change(file)
+      const reason = levelsOf(file)
+      expect(reason).not.toBe('ok')
+      expect(reason).toContain(problem)
+    })
+  })
+
+  describe('attempt levels', () => {
+    const scenario = (): SandboxScenario => {
+      const result = readSandboxScenario(copyOfSample())
+      if (!result.ok) {
+        throw new Error(result.reason)
+      }
+      return result.scenario
+    }
+    const attempt = (): any => ({
+      seed: 7,
+      frames: 500,
+      outcome: 'passed',
+      level: { value: 500, tier: 'diamond', mmr: 7600 },
+      commands: [],
+      moments: [],
+      events: [],
+    })
+    const reason = (value: any, at = scenario()) => {
+      const result = readScenarioAttempt(value, at)
+      return result.ok ? 'ok' : result.reason
+    }
+
+    test('the level of a passed attempt reads back', () => {
+      expect(readScenarioAttempt(attempt(), scenario())).toEqual({ ok: true, attempt: attempt() })
+    })
+
+    test('an attempt without a level reads back without one', () => {
+      const value = attempt()
+      delete value.level
+      const result = readScenarioAttempt(value, scenario())
+      expect(result.ok && 'level' in result.attempt).toBe(false)
+    })
+
+    test('a level on an attempt that did not pass is refused', () => {
+      for (const outcome of ['failed', 'stopped']) {
+        const value = attempt()
+        value.outcome = outcome
+        expect(reason(value)).toContain('level')
+      }
+    })
+
+    test('a level at a scenario without levels is refused', () => {
+      const without = scenario()
+      delete without.levels
+      expect(reason(attempt(), without)).toBe('level is set at a scenario without levels')
+    })
+
+    const refused: Array<[string, (value: any) => void, string]> = [
+      ['a bad tier', v => (v.level.tier = 'wood'), 'level.tier'],
+      ['a negative mmr', v => (v.level.mmr = -1), 'level.mmr'],
+      ['an mmr too high', v => (v.level.mmr = 10_001), 'level.mmr'],
+      ['a fractional mmr', v => (v.level.mmr = 7000.5), 'level.mmr'],
+      ['a negative value', v => (v.level.value = -1), 'level.value'],
+      ['a value too big', v => (v.level.value = 10_000_001), 'level.value'],
+      ['a level that is no object', v => (v.level = 3), 'level'],
+    ]
+    test.each(refused)('%s is refused', (_name, change, problem) => {
+      const value = attempt()
+      change(value)
+      expect(reason(value)).toContain(problem)
+    })
+  })
+
+  describe('scenarioChallengeHash', () => {
+    const scenario = (): SandboxScenario => {
+      const result = readSandboxScenario(copyOfSample())
+      if (!result.ok) {
+        throw new Error(result.reason)
+      }
+      return result.scenario
+    }
+
+    test('is 16 lowercase hex digits', () => {
+      expect(scenarioChallengeHash(scenario())).toMatch(/^[0-9a-f]{16}$/)
+    })
+
+    test('does not depend on the order of keys', () => {
+      const shuffled = Object.fromEntries(
+        Object.entries(scenario()).reverse(),
+      ) as unknown as SandboxScenario
+      shuffled.levels = {
+        setBy: 'author',
+        bars: { champion: 624, diamond: 768, platinum: 912, gold: 1056, silver: 1200 },
+        headline: 'timeTaken',
+        run: 768,
+      }
+      expect(scenarioChallengeHash(shuffled)).toBe(scenarioChallengeHash(scenario()))
+    })
+
+    test('does not depend on fields left undefined', () => {
+      expect(
+        scenarioChallengeHash({ ...scenario(), fromReplay: undefined, description: undefined }),
+      ).toBe(scenarioChallengeHash(scenario()))
+    })
+
+    test('stays the same when what does not change the ask does', () => {
+      const before = scenarioChallengeHash(scenario())
+      const changed = scenario()
+      changed.name = 'Another name'
+      changed.description = 'Another description'
+      changed.updatedAt = '2030-01-01T00:00:00.000Z'
+      changed.camera = { x: 0, y: 0 }
+      changed.moments = []
+      delete changed.reference
+      expect(scenarioChallengeHash(changed)).toBe(before)
+    })
+
+    test('changes with the goals', () => {
+      const changed = scenario()
+      changed.goals!.fail = []
+      expect(scenarioChallengeHash(changed)).not.toBe(scenarioChallengeHash(scenario()))
+    })
+
+    test('changes with the bars', () => {
+      const changed = scenario()
+      changed.levels!.bars.gold -= 1
+      expect(scenarioChallengeHash(changed)).not.toBe(scenarioChallengeHash(scenario()))
+    })
+
+    test('changes with the headline metric', () => {
+      const changed = scenario()
+      changed.levels!.headline = 'valueLost'
+      expect(scenarioChallengeHash(changed)).not.toBe(scenarioChallengeHash(scenario()))
+    })
+
+    test('changes with where a unit stands', () => {
+      const changed = scenario()
+      changed.units[0].x += 1
+      expect(scenarioChallengeHash(changed)).not.toBe(scenarioChallengeHash(scenario()))
     })
   })
 })

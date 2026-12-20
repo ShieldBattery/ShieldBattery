@@ -6,6 +6,7 @@ use egui::{Align, Area, Context, Frame, Id, Margin, Order, Rect, Response, Sense
 use egui::{Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 
 use super::super::icons::{Icon, paint_icon};
+use super::super::levels;
 use super::super::{
     AttemptOutcome, AttemptView, EndedView, EventView, PANEL_SHADOW, SandboxCommand,
     SessionCommand, SessionView,
@@ -107,8 +108,10 @@ fn card(ctx: &Context, id: &str, room: Rect, width: f32, add: impl FnOnce(&mut U
 /// The width of the opening card and of the result.
 const CARD_WIDTH: f32 = 440.0;
 
-/// The card a scenario opens on, the world held still behind it: its name, its goals, and the ways
-/// into it: watching the reference run, which is the way in where there is one, and trying.
+/// The card a scenario opens on, the world held still behind it: its name, its goals, its levels,
+/// and the ways into it: watching the reference run, which is the way in where there is one, and
+/// trying. In a room too low for all of that, the levels take one line and the ways in stand in one
+/// row.
 pub(super) fn opening(
     ctx: &Context,
     view_name: &str,
@@ -116,33 +119,36 @@ pub(super) fn opening(
     room: Rect,
     asked: &mut Vec<SandboxCommand>,
 ) -> Rect {
-    card(
-        ctx,
-        "sb_scenario_opening",
-        room,
-        CARD_WIDTH,
-        |ui, content| {
-            ui.label(text::panel_title().job(&tr!("sandbox.scenarioOverline", "Scenario")));
-            ui.label(text::player_name(26.0).job_wrapped(view_name, content));
-            if session.goals.is_empty() {
-                ui.add_space(2.0);
-                ui.label(
-                    text::body(14.0, BodyWeight::Regular)
-                        .with_color(theme::TEXT_SECONDARY)
-                        .job_wrapped(
-                            &tr!(
-                                "sandbox.openingNoGoals",
-                                "No goals: try things out, nothing is judged."
-                            ),
-                            content,
+    let tight = room.height() < TIGHT_ROOM;
+    let width = match tight {
+        true => TIGHT_WIDTH,
+        false => CARD_WIDTH,
+    };
+    card(ctx, "sb_scenario_opening", room, width, |ui, content| {
+        ui.label(text::panel_title().job(&tr!("sandbox.scenarioOverline", "Scenario")));
+        ui.label(text::player_name(26.0).job_wrapped(view_name, content));
+        if session.goals.is_empty() {
+            ui.add_space(2.0);
+            ui.label(
+                text::body(14.0, BodyWeight::Regular)
+                    .with_color(theme::TEXT_SECONDARY)
+                    .job_wrapped(
+                        &tr!(
+                            "sandbox.openingNoGoals",
+                            "No goals: try things out, nothing is judged."
                         ),
-                );
-            } else {
-                goals::rules(ui, &session.goals, content);
-            }
-            if session.has_reference && !session.reference_matches {
-                ui.add_space(2.0);
-                ui.label(
+                        content,
+                    ),
+            );
+        } else {
+            goals::rules(ui, &session.goals, content);
+        }
+        if let Some(levels) = &session.levels {
+            levels::standing(ui, levels, content, tight);
+        }
+        if session.has_reference && !session.reference_matches {
+            ui.add_space(2.0);
+            ui.label(
                 text::body(13.0, BodyWeight::Medium)
                     .with_color(theme::TEXT_WARNING)
                     .job_wrapped(
@@ -154,23 +160,33 @@ pub(super) fn opening(
                         content,
                     ),
             );
-            }
-            ui.add_space(12.0);
+        }
+        ui.add_space(12.0);
+        let buttons = match session.has_reference {
+            true => 2.0,
+            false => 1.0,
+        };
+        let button_width = match tight {
+            true => (content - 8.0 * (buttons - 1.0)) / buttons,
+            false => content,
+        };
+        let ways_in = |ui: &mut Ui, asked: &mut Vec<SandboxCommand>| {
             if session.has_reference {
-                let label = match session.preparing.filter(|x| x.waiting) {
-                    Some(preparing) => tr!(
+                let label = match (session.preparing.filter(|x| x.waiting), tight) {
+                    (Some(preparing), _) => tr!(
                         "sandbox.openingWatchWaits",
                         "Watch once it's ready: {{percent}}%",
                         percent = preparing.percent()
                     ),
-                    None => tr!("sandbox.openingWatch", "Watch the reference run"),
+                    (None, true) => tr!("sandbox.resultWatch", "Watch"),
+                    (None, false) => tr!("sandbox.openingWatch", "Watch the reference run"),
                 };
                 let watch = action_button(
                     ui,
                     Icon::Watch,
                     &label,
                     Some(WATCH_KEY),
-                    content,
+                    button_width,
                     Weight::Primary,
                 );
                 preparing_bar(ui, &watch, session);
@@ -187,14 +203,21 @@ pub(super) fn opening(
                 Icon::Try,
                 &tr!("sandbox.openingTry", "Try now"),
                 Some(TRY_KEY),
-                content,
+                button_width,
                 weight,
             );
             if try_now.clicked() {
                 asked.push(SandboxCommand::Session(SessionCommand::Try));
             }
-        },
-    )
+        };
+        match tight {
+            true => super::super::row(ui, BUTTON_HEIGHT, |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ways_in(ui, asked);
+            }),
+            false => ways_in(ui, asked),
+        }
+    })
 }
 
 /// How much of the reference run is ready to watch, along the bottom of `watch`, the button that
@@ -271,11 +294,20 @@ pub(super) fn result(
                 theme::TEXT_NEGATIVE,
             ),
         };
+        // The level a pass reached: beside the title in a low room, under it otherwise.
+        let level = match passed {
+            true => session.levels.as_ref().zip(ended.level),
+            false => None,
+        };
         super::super::row(ui, 34.0, |ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             let (rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
             paint_icon(ui.painter(), rect.center(), 30.0, icon, color);
             ui.label(text::headline(30.0).with_color(color).job(&title));
+            if let (Some((_, reached)), true) = (level, tight) {
+                ui.add_space(8.0);
+                levels::reached_title(ui, reached, ended.new_best, 22.0);
+            }
         });
         let line = tr!(
             "sandbox.resultLine",
@@ -292,6 +324,16 @@ pub(super) fn result(
                 .with_color(theme::TEXT_SECONDARY)
                 .job_wrapped(&line, content),
         );
+        if let Some((levels, reached)) = level {
+            if !tight {
+                ui.add_space(4.0);
+                super::super::row(ui, 28.0, |ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    levels::reached_title(ui, reached, ended.new_best, 22.0);
+                });
+            }
+            levels::reached_lines(ui, levels, reached, content, tight);
+        }
         if !session.goals.is_empty() {
             ui.add_space(4.0);
             widgets::divider(ui);

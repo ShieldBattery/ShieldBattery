@@ -52,7 +52,7 @@ use parking_lot::Mutex;
 use super::authoring::{self, Content};
 use super::camera::{self, Track};
 use super::coach::{self, Coach, Hints, Mark, Moment};
-use super::judge::{GoalPanel, Judge, Progress};
+use super::judge::{GoalPanel, Goals, Judge, Progress, Tally};
 use super::mode::{self, Mode};
 use super::pace::{self, Speed};
 use super::playback::{self, Driver, Script};
@@ -65,9 +65,11 @@ use crate::bw::Bw;
 use crate::bw::unit::Unit;
 use crate::bw_scr::BwScr;
 use crate::game_thread;
+use crate::sandbox_levels;
 use crate::sandbox_scenario::{
-    AttemptEvent, AttemptOutcome, ControlledBy, MomentResult, ReplayPlayerState, ReplayUnit,
-    ScenarioAttempt, ScenarioCommand, ScenarioRun, Vision,
+    AttemptEvent, AttemptLevel, AttemptOutcome, ControlledBy, LevelTier, MomentResult,
+    ReplayPlayerState, ReplayUnit, ScenarioAttempt, ScenarioBest, ScenarioCommand, ScenarioLevels,
+    ScenarioRun, Vision,
 };
 
 /// How many frames apart a run's keyframes are, at first: a second of game time.
@@ -118,6 +120,10 @@ struct Ended {
     frame: u32,
     events: Vec<AttemptEvent>,
     moments: Vec<MomentResult>,
+    /// The level it reached, if it passed at a scenario with levels.
+    level: Option<AttemptLevel>,
+    /// Whether that level is the best reached at the scenario so far.
+    new_best: bool,
 }
 
 struct Run {
@@ -134,8 +140,9 @@ struct Run {
     interval: u32,
     judge: Judge,
     coach: Coach,
-    /// How the goals stood over the run: each time they changed, from the frame they changed on.
-    progress: Vec<(u32, Vec<Progress>)>,
+    /// How the goals and the tally stood over the run: each time they changed, from the frame
+    /// they changed on.
+    progress: Vec<(u32, Vec<Progress>, Tally)>,
     /// The frames it lasts, once that is known.
     frames: Option<u32>,
     ended: Option<Ended>,
@@ -159,6 +166,12 @@ impl Run {
         self.progress
             .get(at.checked_sub(1)?)
             .map(|x| x.1.as_slice())
+    }
+
+    /// How the tally stood at `frame`, as far as the run has been followed.
+    fn tally_at(&self, frame: u32) -> Option<Tally> {
+        let at = self.progress.partition_point(|x| x.0 <= frame);
+        self.progress.get(at.checked_sub(1)?).map(|x| x.2)
     }
 
     /// The last keyframe at or before `frame`.
@@ -232,6 +245,9 @@ struct Session {
     shown: Option<RunKind>,
     attempts: u32,
     history: Vec<AttemptSummary>,
+    /// The best level reached at the scenario: kept by the app for a game started to play it, and
+    /// over this session's attempts.
+    best: Option<ScenarioBest>,
     hints: Hints,
     /// Which moments show their hint in the attempt being tried.
     hinted: Vec<bool>,
@@ -290,6 +306,9 @@ struct Recording {
     ordered: Vec<u8>,
     /// The game player ids of the sides that had recorded orders as the take started.
     recorded: Vec<u8>,
+    /// The take judged against the scenario's goals, for the author's run to be measured by its
+    /// headline number once it passes.
+    judge: Option<(Judge, Goals)>,
 }
 
 static RECORDING: Mutex<Option<Recording>> = Mutex::new(None);
@@ -464,6 +483,10 @@ unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) ->
             Some(_) => Vec::new(),
             None => launched_attempts(&content),
         };
+        let best = match builder {
+            Some(_) => None,
+            None => launched_best(),
+        };
         let reference = content.reference.as_ref().map(|run| Run {
             kind: RunKind::Reference,
             seed: run.seed,
@@ -540,6 +563,7 @@ unsafe fn open(bw: &BwScr, builder: Option<(Speed, bool)>, then: Option<Ask>) ->
             shown: None,
             attempts: 0,
             history,
+            best,
             hints: *SAVED_HINTS.lock(),
             hinted: Vec::new(),
             held_at: None,
@@ -584,6 +608,11 @@ fn launched_attempts(content: &Content) -> Vec<AttemptSummary> {
             },
         })
         .collect()
+}
+
+/// The best level the app keeps of the scenario the game was started from, if it has one.
+fn launched_best() -> Option<ScenarioBest> {
+    game_thread::setup_info()?.sandbox_options.best
 }
 
 /// Opens the session of a game started to play its scenario, on the position it opened on.
@@ -831,7 +860,7 @@ unsafe fn begin_run(bw: &BwScr, kind: RunKind, seed: Option<u32>) -> bool {
             driver: driver.clone(),
             rules: rules.clone(),
         });
-        let progress = vec![(0, judge.progress())];
+        let progress = vec![(0, judge.progress(), judge.tally())];
         match kind {
             RunKind::Reference => {
                 let expected = session
@@ -934,9 +963,53 @@ fn hinted_now(session: &Session) -> Vec<bool> {
         &session
             .history
             .iter()
-            .map(|x| (x.outcome == AttemptOutcome::Passed, x.moments.clone()))
+            .map(|x| x.moments.clone())
             .collect::<Vec<_>>(),
+        learned(session),
     )
+}
+
+/// Whether the person has learned the scenario, which fading hints stop at: once they reached its
+/// top level, Champion, at a scenario with levels, and once an attempt passed at one without.
+fn learned(session: &Session) -> bool {
+    match &session.content.levels {
+        Some(levels) => session.best.is_some_and(|best| {
+            !best.earlier && best.headline == levels.headline && best.tier == LevelTier::Champion
+        }),
+        None => session
+            .history
+            .iter()
+            .any(|x| x.outcome == AttemptOutcome::Passed),
+    }
+}
+
+/// The level a run that ended on `frame` reached with `tally`, if it passed at a scenario with
+/// `levels`.
+fn level_reached(
+    levels: Option<&ScenarioLevels>,
+    outcome: AttemptOutcome,
+    tally: Tally,
+    frame: u32,
+) -> Option<AttemptLevel> {
+    let levels = levels.filter(|_| outcome == AttemptOutcome::Passed)?;
+    let value = tally.headline(levels.headline, frame);
+    Some(sandbox_levels::level_of(
+        levels.headline,
+        &levels.bars,
+        value,
+    ))
+}
+
+/// Whether `level` is better than `best`, the best reached before at a scenario with `levels`: any
+/// level is, over none or one reached at an earlier version of what the scenario asks.
+fn beats(levels: &ScenarioLevels, best: Option<ScenarioBest>, level: AttemptLevel) -> bool {
+    let Some(best) = best.filter(|x| !x.earlier && x.headline == levels.headline) else {
+        return true;
+    };
+    match levels.headline.lower_is_better() {
+        true => level.value < best.value,
+        false => level.value > best.value,
+    }
 }
 
 /// The moment of the scenario that comes up on `frame` of a run, which watching stops at.
@@ -1310,11 +1383,24 @@ unsafe fn end_attempt(bw: &BwScr, outcome: AttemptOutcome, frame: u32) {
             return;
         };
         run.judge.stop(frame);
+        let level = level_reached(
+            session.content.levels.as_ref(),
+            outcome,
+            run.judge.tally(),
+            frame,
+        );
+        let new_best = match (&session.content.levels, level) {
+            (Some(levels), Some(level)) => beats(levels, session.best, level),
+            _ => false,
+        };
+        let tally = run.judge.tally();
         let ended = Ended {
             outcome,
             frame,
             events: run.judge.events().to_vec(),
             moments: run.coach.results(),
+            level,
+            new_best,
         };
         run.frames = Some(frame);
         run.playback = true;
@@ -1340,8 +1426,18 @@ unsafe fn end_attempt(bw: &BwScr, outcome: AttemptOutcome, frame: u32) {
             moments: ended.moments.clone(),
             events: ended.events.clone(),
             camera: run.camera.0.clone(),
+            level,
         };
         run.ended = Some(ended);
+        if let (Some(levels), Some(level), true) = (&session.content.levels, level, new_best) {
+            session.best = Some(ScenarioBest {
+                headline: levels.headline,
+                value: level.value,
+                tier: level.tier,
+                mmr: level.mmr,
+                earlier: false,
+            });
+        }
         session.history.push(AttemptSummary {
             outcome,
             frames: frame,
@@ -1349,15 +1445,23 @@ unsafe fn end_attempt(bw: &BwScr, outcome: AttemptOutcome, frame: u32) {
         });
         let number = session.attempts;
         drop(guard);
+        // A pass of the author's is a run the scenario's bars can be spaced from.
+        if builder && outcome == AttemptOutcome::Passed {
+            authoring::note_author_run(authoring::AuthorRun {
+                tally,
+                source: authoring::RunSource::Try,
+            });
+        }
         mode::set(Mode::Review);
         pace::set_paused(bw, true);
         camera::set_following(true);
         info!(
             "Sandbox session: attempt {number} {outcome:?} at frame {frame}: {} commands, events \
-             {:?}, moments {:?}; state {state}",
+             {:?}, moments {:?}, level {:?} (best: {new_best}); state {state}",
             attempt.commands.len(),
             attempt.events,
             attempt.moments,
+            attempt.level,
         );
         #[cfg(debug_assertions)]
         super::debug::note_run(RunKind::Attempt, "end", frame, &state, None);
@@ -1738,10 +1842,14 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
                 .unwrap_or(0)
                 .saturating_sub(recording.start_frame);
             recording.camera.note(frame, camera::view_centre(bw));
+            if let Some((judge, goals)) = recording.judge.as_mut() {
+                judge.follow(bw, goals, frame);
+            }
         }
         let mut run_end = None;
         let mut ended_attempt = None;
         let mut held_now = None;
+        let mut reference_run = None;
         {
             let mut guard = SESSION.lock();
             let Some(session) = guard.as_mut() else {
@@ -1753,24 +1861,30 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
             let frame = run_frame(bw, session);
             let goals = session.content.goals.clone();
             let moments = session.content.moments.clone();
+            let levels = session.content.levels;
+            let from_builder = session.builder.is_some();
             let current = mode::mode();
             let Some(run) = session.run_mut(kind) else {
                 return;
             };
             if run.judge.follow(bw, &goals, frame) {
                 let progress = run.judge.progress();
+                let tally = run.judge.tally();
                 if run.playback {
                     // A run played back from kept commands goes the same way every time: what was
                     // noted past this frame stays true, so the other run can be compared with it
                     // at any frame.
                     let at = run.progress.partition_point(|x| x.0 < frame);
                     match run.progress.get_mut(at) {
-                        Some(noted) if noted.0 == frame => noted.1 = progress,
-                        _ => run.progress.insert(at, (frame, progress)),
+                        Some(noted) if noted.0 == frame => {
+                            noted.1 = progress;
+                            noted.2 = tally;
+                        }
+                        _ => run.progress.insert(at, (frame, progress, tally)),
                     }
                 } else {
                     run.progress.retain(|x| x.0 < frame);
-                    run.progress.push((frame, progress));
+                    run.progress.push((frame, progress, tally));
                 }
             }
             run.coach.after_step(&moments, frame);
@@ -1808,12 +1922,22 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
                     let state = hash(bw);
                     if run.ended.is_none() {
                         run.judge.stop(frame);
+                        let (outcome, ended_on) = run
+                            .judge
+                            .outcome()
+                            .unwrap_or((AttemptOutcome::Stopped, frame));
+                        let tally = run.judge.tally();
                         run.ended = Some(Ended {
-                            outcome: run.judge.outcome().map_or(AttemptOutcome::Stopped, |x| x.0),
+                            outcome,
                             frame,
                             events: run.judge.events().to_vec(),
                             moments: run.coach.results(),
+                            level: level_reached(levels.as_ref(), outcome, tally, ended_on),
+                            new_best: false,
                         });
+                        if outcome == AttemptOutcome::Passed && from_builder {
+                            reference_run = Some(tally);
+                        }
                     }
                     // Followed through, it keeps the commands of the replay it was made from.
                     if let Some(driver) = run.driver.take() {
@@ -1878,6 +2002,12 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
         let _ = run_end;
         if let Some(index) = held_now {
             show_moment(bw, index);
+        }
+        if let Some(tally) = reference_run {
+            authoring::note_author_run(authoring::AuthorRun {
+                tally,
+                source: authoring::RunSource::Reference,
+            });
         }
         if let Some((outcome, frame)) = ended_attempt {
             end_attempt(bw, outcome, frame);
@@ -2245,6 +2375,10 @@ unsafe fn start_recording(bw: &BwScr) {
         seed_rng(bw, authored.seed);
         let start_hash = hash(bw);
         let start_frame = bw.rollback_frame_count().unwrap_or(0);
+        let judge = control::person(bw).map(|person| {
+            let goals = authored.content().goals;
+            (Judge::start(bw, &goals, person), goals)
+        });
         let start_units = match bw.unit_array() {
             Some(array) => super::units_with_loaded(bw)
                 .into_iter()
@@ -2273,6 +2407,7 @@ unsafe fn start_recording(bw: &BwScr) {
                 .filter(|x| x.controlled_by == ControlledBy::Recorded && x.recording.is_some())
                 .map(|x| x.player)
                 .collect(),
+            judge,
         });
         info!(
             "Sandbox session: recording the reference run from frame {start_frame}, seed {:#010x}; \
@@ -2348,6 +2483,16 @@ pub(super) unsafe fn finish_recording(bw: &BwScr) {
         #[cfg(debug_assertions)]
         super::debug::note_run(RunKind::Reference, "recorded", frames, &state, None);
         authoring::set_reference(run);
+        // A take that passed is the author's run, which the scenario's bars can be spaced from.
+        if let Some((judge, _)) = recording
+            .judge
+            .filter(|x| x.0.outcome().is_some_and(|x| x.0 == AttemptOutcome::Passed))
+        {
+            authoring::note_author_run(authoring::AuthorRun {
+                tally: judge.tally(),
+                source: authoring::RunSource::Reference,
+            });
+        }
     }
 }
 
@@ -2392,6 +2537,25 @@ pub struct EndedPanel {
     pub frame: u32,
     pub events: Vec<AttemptEvent>,
     pub moments: Vec<MomentResult>,
+    /// The level it reached, if it passed at a scenario with levels.
+    pub level: Option<AttemptLevel>,
+    /// Whether that level is the best reached at the scenario so far.
+    pub new_best: bool,
+}
+
+/// A scenario's levels as the overlay shows them while it is played.
+#[derive(Clone, Debug)]
+pub struct LevelsPanel {
+    pub levels: ScenarioLevels,
+    /// The level of the author's run the bars were spaced from, if they were.
+    pub run: Option<AttemptLevel>,
+    /// The best level reached at the scenario.
+    pub best: Option<ScenarioBest>,
+    /// The headline value of the run shown at the frame the world is on.
+    pub value: Option<u32>,
+    /// The other run's at the same frame, while an attempt is reviewed: the reference run's while
+    /// the attempt is shown, the attempt's while the reference run is.
+    pub compared: Option<u32>,
 }
 
 /// What the overlay shows of the session this frame.
@@ -2440,6 +2604,8 @@ pub struct SessionPanel {
     pub follow: Option<bool>,
     /// How far the reference run has been followed through, until it is.
     pub following: Option<FollowingPanel>,
+    /// The scenario's levels, if it has them.
+    pub levels: Option<LevelsPanel>,
 }
 
 /// How far the reference run has been followed through.
@@ -2500,6 +2666,8 @@ fn ended_panel(ended: &Ended) -> EndedPanel {
         frame: ended.frame,
         events: ended.events.clone(),
         moments: ended.moments.clone(),
+        level: ended.level,
+        new_best: ended.new_best,
     }
 }
 
@@ -2541,6 +2709,28 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<SessionPanel> {
             }
             _ => None,
         };
+        let levels = session.content.levels.map(|levels| {
+            let metric = levels.headline;
+            let compared = match mode::mode() {
+                Mode::Review if reference_goals.is_some() => session
+                    .reference
+                    .as_ref()
+                    .and_then(|x| x.tally_at(run_frame)),
+                Mode::Review if attempt_goals.is_some() => {
+                    session.attempt.as_ref().and_then(|x| x.tally_at(run_frame))
+                }
+                _ => None,
+            };
+            LevelsPanel {
+                levels,
+                run: levels
+                    .run
+                    .map(|run| sandbox_levels::level_of(metric, &levels.bars, run)),
+                best: session.best,
+                value: shown.map(|x| x.judge.tally().headline(metric, run_frame)),
+                compared: compared.map(|x| x.headline(metric, run_frame)),
+            }
+        });
         let moments = session
             .content
             .moments
@@ -2599,6 +2789,7 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<SessionPanel> {
                     .unwrap_or(0),
                 waiting: x.then.is_some(),
             }),
+            levels,
         })
     }
 }
@@ -2615,6 +2806,74 @@ fn run_kind_name(kind: RunKind) -> &'static str {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::sandbox_scenario::{HeadlineMetric, LevelBars, LevelsSetBy};
+
+    fn levels(headline: HeadlineMetric) -> ScenarioLevels {
+        ScenarioLevels {
+            headline,
+            bars: match headline.lower_is_better() {
+                true => LevelBars::from_values([1200, 1100, 1000, 900, 800]),
+                false => LevelBars::from_values([800, 900, 1000, 1100, 1200]),
+            },
+            set_by: LevelsSetBy::Author,
+            run: None,
+        }
+    }
+
+    #[test]
+    fn only_a_pass_reaches_a_level() {
+        let time = levels(HeadlineMetric::TimeTaken);
+        let tally = Tally::of(100, 0, 0, Some(950));
+        let level = level_reached(Some(&time), AttemptOutcome::Passed, tally, 2000).unwrap();
+        assert_eq!((level.value, level.tier), (950, LevelTier::Platinum));
+        assert_eq!(
+            level_reached(Some(&time), AttemptOutcome::Failed, tally, 950),
+            None
+        );
+        assert_eq!(
+            level_reached(None, AttemptOutcome::Passed, tally, 950),
+            None
+        );
+        let lost = levels(HeadlineMetric::ValueLost);
+        let level = level_reached(Some(&lost), AttemptOutcome::Passed, tally, 950).unwrap();
+        assert_eq!((level.value, level.tier), (100, LevelTier::Champion));
+    }
+
+    #[test]
+    fn a_best_is_beaten_only_by_a_better_value_at_the_same_version() {
+        let best = |levels: &ScenarioLevels, value, earlier| {
+            let x = sandbox_levels::level_of(levels.headline, &levels.bars, value);
+            Some(ScenarioBest {
+                headline: levels.headline,
+                value,
+                tier: x.tier,
+                mmr: x.mmr,
+                earlier,
+            })
+        };
+        let time = levels(HeadlineMetric::TimeTaken);
+        let level = |levels: &ScenarioLevels, value| {
+            sandbox_levels::level_of(levels.headline, &levels.bars, value)
+        };
+        assert!(beats(&time, None, level(&time, 1100)));
+        assert!(beats(&time, best(&time, 1000, false), level(&time, 990)));
+        assert!(!beats(&time, best(&time, 1000, false), level(&time, 1000)));
+        assert!(!beats(&time, best(&time, 1000, false), level(&time, 1010)));
+        assert!(beats(&time, best(&time, 800, true), level(&time, 1100)));
+        let killed = levels(HeadlineMetric::ValueKilled);
+        assert!(beats(
+            &killed,
+            best(&killed, 1000, false),
+            level(&killed, 1100)
+        ));
+        assert!(!beats(
+            &killed,
+            best(&killed, 1000, false),
+            level(&killed, 900)
+        ));
+        // A best at another headline number is no best at this one.
+        assert!(beats(&killed, best(&time, 800, false), level(&killed, 10)));
+    }
 
     /// A take of 100 frames that played back player 2's recorded orders until the author gave it
     /// one at frame 40, with the person's commands among them.
@@ -2641,6 +2900,7 @@ mod test {
             ],
             ordered: vec![2],
             recorded: vec![2],
+            judge: None,
         };
         let mut add = |frame, player, bytes: Vec<u8>| {
             recording.commands.push(Command {

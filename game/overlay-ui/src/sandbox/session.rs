@@ -7,6 +7,8 @@
 
 use egui::{Pos2, Rect};
 
+use super::levels::{LevelsView, ReachedView};
+
 /// What a goal counts.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum GoalKind {
@@ -208,6 +210,10 @@ pub struct EndedView {
     pub events: Vec<EventView>,
     /// How it did at each moment, by the moment's index.
     pub moments: Vec<MomentOutcome>,
+    /// The headline value it passed with and the level that reached, at a scenario with levels.
+    pub level: Option<ReachedView>,
+    /// Whether that level is the best reached at the scenario so far.
+    pub new_best: bool,
 }
 
 /// One attempt made, as the history lists it.
@@ -269,6 +275,8 @@ pub struct SessionView {
     pub follow: Option<bool>,
     /// How far the reference run has been played through as the scenario opened, until it has.
     pub preparing: Option<PreparingView>,
+    /// The scenario's levels, if it has them.
+    pub levels: Option<LevelsView>,
 }
 
 /// How far the reference run has been played through as the scenario opened, which watching it

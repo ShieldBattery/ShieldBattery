@@ -4,10 +4,12 @@ import terran from './round-trip-fixtures/terran.json'
 import zerg from './round-trip-fixtures/zerg.json'
 import {
   FailGoal,
+  LevelBars,
   MomentMark,
   PassGoal,
   readSandboxScenario,
   SandboxScenario,
+  ScenarioLevels,
   ScenarioMoment,
   ScenarioOrder,
   ScenarioPlayer,
@@ -107,9 +109,25 @@ const SCENARIO_FIELDS: Fields<SandboxScenario> = {
   vision: true,
   areas: true,
   goals: true,
+  levels: true,
   reference: true,
   moments: true,
   fromReplay: true,
+}
+
+const LEVELS_FIELDS: Fields<ScenarioLevels> = {
+  headline: true,
+  bars: true,
+  setBy: true,
+  run: true,
+}
+
+const LEVEL_BARS_FIELDS: Fields<LevelBars> = {
+  silver: true,
+  gold: true,
+  platinum: true,
+  diamond: true,
+  champion: true,
 }
 
 const PLAYER_FIELDS: Fields<ScenarioPlayer> = {
@@ -310,6 +328,15 @@ describe('common/sandbox/round-trip-fixtures', () => {
     expect(missing(PLAYER_FIELDS, players)).toEqual([])
     expect(missing(RUN_FIELDS, runs)).toEqual([])
     expect(missing(MOMENT_FIELDS, moments)).toEqual([])
+  })
+
+  test('every field of the levels, and of their bars, is held by some file', () => {
+    const levels = allScenarios().flatMap(s => (s.levels ? [s.levels] : []))
+    const bars = levels.map(l => l.bars)
+    const missing = (fields: object, objects: object[]) =>
+      Object.keys(fields).filter(field => !objects.some(o => field in o))
+    expect(missing(LEVELS_FIELDS, levels)).toEqual([])
+    expect(missing(LEVEL_BARS_FIELDS, bars)).toEqual([])
   })
 
   test('every field of a recording, and every kind of its end, is held by some file', () => {

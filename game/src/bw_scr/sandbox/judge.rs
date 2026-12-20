@@ -11,9 +11,16 @@
 //! unit made during the run is counted by no kill or loss. A Drone that becomes an Extractor, and a
 //! Templar merged into an Archon or a Dark Archon, aren't lost: they are part of what they made.
 //!
+//! Beside the goals, a judge keeps the tally a scenario's headline number is read from (see
+//! [`Tally`]): what the person's units lost were worth, what the enemies' units killed were worth,
+//! and what the person gathered. Those count every unit by the same rule, units made during the run
+//! included: a unit is worth what was spent to have it (see [`worth`]).
+//!
 //! A judge is plain data, cloned into each keyframe of a run so that a run sought or rewound to a
 //! keyframe is judged on from where it was there. Everything here reads the game between logic
 //! steps.
+
+use std::collections::HashSet;
 
 use bw_dat::{OrderId, TechId, Unit, UnitId, UpgradeId, order, unit as unit_id};
 
@@ -21,7 +28,8 @@ use super::MapArea;
 use super::scenario::UnitTag;
 use crate::bw::Bw;
 use crate::bw_scr::BwScr;
-use crate::sandbox_scenario::{AttemptEvent, AttemptOutcome, GatheredResource};
+use crate::bw_scr::game_stats::unit_value::{DatUnits, UnitCatalog, invested_cost};
+use crate::sandbox_scenario::{AttemptEvent, AttemptOutcome, GatheredResource, HeadlineMetric};
 
 /// A pass goal in this game's terms: players by game player id, units by their tags.
 #[derive(Clone, Debug)]
@@ -161,16 +169,61 @@ impl FailGoal {
     }
 }
 
-/// A unit the goals count, as the run started: followed by its id, with the owner and the type it
-/// had then, until it is gone.
+/// A unit followed by its id until it is gone, with the owner and the type it had as it was first
+/// seen: one there was as the run started, which the goals count, or one made since, which only
+/// the tally counts.
 #[derive(Clone, Debug)]
 struct Tracked {
     tag: UnitTag,
     player: u8,
     unit_type: UnitId,
+    /// Whether it was there as the run started, for the goals to count it.
+    counted: bool,
+    /// Whether it is an enemy's: neither the person's nor an ally's.
+    enemy: bool,
+    /// What it was worth when last seen, in halves of minerals and gas (see [`worth`]).
+    worth: u32,
     /// What it was doing when last seen, to tell a unit that became part of another from one lost.
     last: LastSeen,
     fate: Fate,
+}
+
+/// What a scenario's headline number is read from, as far as a run has got.
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
+pub struct Tally {
+    /// What the person's units lost were worth, in halves of minerals and gas.
+    lost: u32,
+    /// What the enemies' units killed (or taken) were worth, in halves of minerals and gas.
+    killed: u32,
+    /// The minerals and gas the person gathered.
+    mined: u32,
+    /// The frame the run ended on, once it has.
+    ended: Option<u32>,
+}
+
+impl Tally {
+    /// A run's tally from what it lost, killed and mined, in whole minerals and gas, and the frame
+    /// it ended on.
+    #[cfg(test)]
+    pub fn of(lost: u32, killed: u32, mined: u32, ended: Option<u32>) -> Tally {
+        Tally {
+            lost: lost * 2,
+            killed: killed * 2,
+            mined,
+            ended,
+        }
+    }
+
+    /// The headline value `metric` reads at `frame` of the run: the frames it took or lasted,
+    /// counted to its end once it has ended, or the minerals and gas.
+    pub fn headline(&self, metric: HeadlineMetric, frame: u32) -> u32 {
+        match metric {
+            HeadlineMetric::TimeTaken | HeadlineMetric::TimeSurvived => self.ended.unwrap_or(frame),
+            HeadlineMetric::ValueLost => self.lost / 2,
+            HeadlineMetric::ValueKilled => self.killed / 2,
+            HeadlineMetric::Mined => self.mined,
+        }
+    }
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -208,6 +261,9 @@ fn point(point: crate::bw::Point) -> (i32, i32) {
 pub struct Judge {
     person: u8,
     tracked: Vec<Tracked>,
+    /// The tags of every unit in `tracked`.
+    known: HashSet<u32>,
+    tally: Tally,
     /// The person's minerals and gas gathered over the game as the run started.
     gathered_at_start: (u32, u32),
     pass: Vec<Progress>,
@@ -221,23 +277,18 @@ impl Judge {
     /// Starts judging a run from the world as it is now, its frame 0, for the person `person`.
     pub unsafe fn start(bw: &BwScr, goals: &Goals, person: u8) -> Judge {
         unsafe {
-            let tracked = units_in_game(bw)
+            let tracked: Vec<Tracked> = units_in_game(bw)
                 .into_iter()
                 .filter(|&unit| is_counted(unit))
-                .filter_map(|unit| {
-                    Some(Tracked {
-                        tag: UnitTag::of(bw, unit)?,
-                        player: unit.player(),
-                        unit_type: unit.id(),
-                        last: LastSeen::of(unit),
-                        fate: Fate::Here,
-                    })
-                })
+                .filter_map(|unit| tracked(bw, unit, person, true))
                 .collect();
+            let known = tracked.iter().map(|x| x.tag.0).collect();
             let gathered_at_start = gathered(bw, person);
             let mut judge = Judge {
                 person,
                 tracked,
+                known,
+                tally: Tally::default(),
                 gathered_at_start,
                 pass: Vec::new(),
                 fail: Vec::new(),
@@ -264,6 +315,11 @@ impl Judge {
 
     pub fn events(&self) -> &[AttemptEvent] {
         &self.events
+    }
+
+    /// The tally as far as the run has got.
+    pub fn tally(&self) -> Tally {
+        self.tally
     }
 
     /// How each pass goal and then each fail goal stands.
@@ -298,23 +354,42 @@ impl Judge {
 
     /// Ends the run as stopped on `frame`, unless it has already ended.
     pub fn stop(&mut self, frame: u32) {
-        self.outcome.get_or_insert((AttemptOutcome::Stopped, frame));
+        let (_, at) = *self.outcome.get_or_insert((AttemptOutcome::Stopped, frame));
+        self.tally.ended.get_or_insert(at);
     }
 
     /// Follows the run once a logic step has left it on its frame `frame`, and ends it once it has
-    /// passed or failed. Returns whether anything a goal counts changed.
+    /// passed or failed. Returns whether anything a goal or the tally counts changed.
     pub unsafe fn follow(&mut self, bw: &BwScr, goals: &Goals, frame: u32) -> bool {
         unsafe {
             if self.outcome.is_some() {
                 return false;
             }
-            for (player, unit_type) in follow_tracked(bw, &mut self.tracked) {
-                let unit_type = unit_type.0;
-                self.events.push(match player == self.person {
+            let tally = self.tally;
+            for index in follow_tracked(bw, &mut self.tracked) {
+                let unit = &self.tracked[index];
+                match (unit.player == self.person, unit.enemy) {
+                    (true, _) => self.tally.lost = self.tally.lost.saturating_add(unit.worth),
+                    (false, true) => {
+                        self.tally.killed = self.tally.killed.saturating_add(unit.worth)
+                    }
+                    (false, false) => (),
+                }
+                if !unit.counted {
+                    continue;
+                }
+                let unit_type = unit.unit_type.0;
+                self.events.push(match unit.player == self.person {
                     true => AttemptEvent::Loss { frame, unit_type },
                     false => AttemptEvent::Kill { frame, unit_type },
                 });
             }
+            self.track_made(bw);
+            let (minerals, gas) = gathered(bw, self.person);
+            let (start_minerals, start_gas) = self.gathered_at_start;
+            self.tally.mined = minerals
+                .saturating_sub(start_minerals)
+                .saturating_add(gas.saturating_sub(start_gas));
             let before = self.progress();
             let pass: Vec<Progress> = goals
                 .pass
@@ -359,7 +434,29 @@ impl Judge {
                     self.outcome = Some((AttemptOutcome::Passed, frame));
                 }
             }
-            before != self.progress()
+            if self.outcome.is_some() {
+                self.tally.ended = Some(frame);
+            }
+            before != self.progress() || tally != self.tally
+        }
+    }
+
+    /// Starts following the units made since the run started, for the tally.
+    unsafe fn track_made(&mut self, bw: &BwScr) {
+        unsafe {
+            for unit in units_in_game(bw) {
+                if !is_counted(unit) {
+                    continue;
+                }
+                let Some(tag) = UnitTag::of(bw, unit) else {
+                    continue;
+                };
+                if self.known.insert(tag.0)
+                    && let Some(made) = tracked(bw, unit, self.person, false)
+                {
+                    self.tracked.push(made);
+                }
+            }
         }
     }
 
@@ -372,7 +469,8 @@ impl Judge {
         self.tracked
             .iter()
             .filter(|x| {
-                x.fate == Fate::Lost
+                x.counted
+                    && x.fate == Fate::Lost
                     && x.player == player
                     && unit_type.is_none_or(|t| x.unit_type == t)
                     && units.as_ref().is_none_or(|units| units.contains(&x.tag))
@@ -535,14 +633,40 @@ pub(super) unsafe fn units_in_game(bw: &BwScr) -> Vec<Unit> {
     }
 }
 
-/// Follows the units the goals count to the state the logic step just run left them in, returning
-/// the owner and type of each one lost by it.
-unsafe fn follow_tracked(bw: &BwScr, tracked: &mut [Tracked]) -> Vec<(u8, UnitId)> {
+/// `unit` to follow, as `person` sees it: `counted` by the goals if it was there as the run
+/// started.
+unsafe fn tracked(bw: &BwScr, unit: Unit, person: u8, counted: bool) -> Option<Tracked> {
+    unsafe {
+        let player = unit.player();
+        let game = bw.game();
+        let allied = !game.is_null() && bw_dat::Game::from_ptr(game).allied(person, player);
+        Some(Tracked {
+            tag: UnitTag::of(bw, unit)?,
+            player,
+            unit_type: unit.id(),
+            counted,
+            enemy: player != person && !allied,
+            worth: worth(unit),
+            last: LastSeen::of(unit),
+            fate: Fate::Here,
+        })
+    }
+}
+
+/// Follows the units followed to the state the logic step just run left them in, returning the
+/// index in `tracked` of each one lost by it.
+unsafe fn follow_tracked(bw: &BwScr, tracked: &mut [Tracked]) -> Vec<usize> {
     unsafe {
         let mut lost = Vec::new();
-        for unit in tracked.iter_mut().filter(|x| x.fate == Fate::Here) {
+        for (index, unit) in tracked.iter_mut().enumerate() {
+            if unit.fate != Fate::Here {
+                continue;
+            }
             match unit.tag.unit(bw) {
-                Some(now) if now.player() == unit.player => unit.last = LastSeen::of(now),
+                Some(now) if now.player() == unit.player => {
+                    unit.last = LastSeen::of(now);
+                    unit.worth = worth(now);
+                }
                 Some(_) => unit.fate = Fate::Lost,
                 None => {
                     unit.fate = match merged(bw, unit) {
@@ -552,11 +676,50 @@ unsafe fn follow_tracked(bw: &BwScr, tracked: &mut [Tracked]) -> Vec<(u8, UnitId
                 }
             }
             if unit.fate == Fate::Lost {
-                lost.push((unit.player, unit.unit_type));
+                lost.push(index);
             }
         }
         lost
     }
+}
+
+/// What `unit` is worth, in halves of minerals and gas: what was spent to have it as it is now (see
+/// [`worth_of`]), an egg or a cocoon worth what it hatches into.
+fn worth(unit: Unit) -> u32 {
+    worth_of(&DatUnits, unit.id(), unit.first_queued_unit())
+}
+
+/// What was spent to have a unit of `id`, in halves of minerals and gas, `into` being what an egg
+/// or a cocoon hatches into: its own price and that of every unit it was made from, a building a
+/// Drone made the Drone included, a Lair the Hatchery it was and a Sunken Colony its Creep Colony.
+/// A unit that hatches in pairs is worth half its price, and an egg of them the pair.
+fn worth_of(catalog: &impl UnitCatalog, id: UnitId, into: Option<UnitId>) -> u32 {
+    use unit_id::*;
+    let made_from: &[UnitId] = match id {
+        LAIR => &[HATCHERY],
+        HIVE => &[LAIR],
+        GREATER_SPIRE => &[SPIRE],
+        SUNKEN_COLONY | SPORE_COLONY => &[CREEP_COLONY],
+        HATCHERY | CREEP_COLONY | EXTRACTOR | SPAWNING_POOL | EVOLUTION_CHAMBER | HYDRALISK_DEN
+        | SPIRE | QUEENS_NEST | NYDUS_CANAL | ULTRALISK_CAVERN | DEFILER_MOUND => &[DRONE],
+        _ => &[],
+    };
+    let own = match (id, into) {
+        (EGG, Some(into)) => {
+            let pair = match catalog.hatches_in_pairs(into) {
+                true => 2,
+                false => 1,
+            };
+            return invested_cost(catalog, into).times(pair).total();
+        }
+        (COCOON, Some(into)) => return invested_cost(catalog, into).total(),
+        (LURKER_EGG, _) => return invested_cost(catalog, LURKER).total(),
+        (SIEGE_TANK_SIEGE, _) => invested_cost(catalog, SIEGE_TANK_TANK),
+        _ => invested_cost(catalog, id),
+    };
+    made_from.iter().fold(own.total(), |total, &source| {
+        total.saturating_add(worth_of(catalog, source, None))
+    })
 }
 
 /// Whether `unit`, gone, became part of a unit it made rather than being lost: a Drone that was
@@ -683,6 +846,61 @@ unsafe fn enemy_inside(bw: &BwScr, person: u8, area: &MapArea) -> bool {
 #[cfg(test)]
 mod test {
     use super::*;
+    use crate::bw_scr::game_stats::unit_value::tests::FakeUnits;
+
+    fn whole(id: UnitId, into: Option<UnitId>) -> u32 {
+        let mut units = FakeUnits::standard();
+        for (id, entry) in [
+            (unit_id::SIEGE_TANK_TANK, (0, 150, 100)),
+            (unit_id::SIEGE_TANK_SIEGE, (0, 0, 0)),
+            (unit_id::CREEP_COLONY, (0x1, 75, 0)),
+            (unit_id::SUNKEN_COLONY, (0x1, 50, 0)),
+            (unit_id::SPAWNING_POOL, (0x1, 200, 0)),
+        ] {
+            units.0.insert(id, entry);
+        }
+        worth_of(&units, id, into) / 2
+    }
+
+    #[test]
+    fn a_unit_is_worth_everything_it_was_made_from() {
+        assert_eq!(whole(unit_id::MARINE, None), 50);
+        assert_eq!(whole(unit_id::ZERGLING, None), 25);
+        assert_eq!(whole(unit_id::LURKER, None), 250);
+        assert_eq!(whole(unit_id::GUARDIAN, None), 350);
+        assert_eq!(whole(unit_id::ARCHON, None), 400);
+        assert_eq!(whole(unit_id::SIEGE_TANK_SIEGE, None), 250);
+        assert_eq!(whole(unit_id::HATCHERY, None), 350);
+        assert_eq!(whole(unit_id::HIVE, None), 350 + 250 + 350);
+        assert_eq!(whole(unit_id::GREATER_SPIRE, None), 350 + 250 + 50);
+        assert_eq!(whole(unit_id::SUNKEN_COLONY, None), 50 + 75 + 50);
+        assert_eq!(whole(unit_id::SPAWNING_POOL, None), 250);
+    }
+
+    #[test]
+    fn an_egg_is_worth_what_hatches_from_it() {
+        assert_eq!(whole(unit_id::EGG, Some(unit_id::ZERGLING)), 50);
+        assert_eq!(whole(unit_id::EGG, Some(unit_id::HYDRALISK)), 100);
+        assert_eq!(whole(unit_id::EGG, None), 0);
+        assert_eq!(whole(unit_id::COCOON, Some(unit_id::GUARDIAN)), 350);
+        assert_eq!(whole(unit_id::LURKER_EGG, None), 250);
+    }
+
+    #[test]
+    fn the_tally_reads_each_headline() {
+        let mut tally = Tally {
+            lost: 101,
+            killed: 400,
+            mined: 320,
+            ended: None,
+        };
+        assert_eq!(tally.headline(HeadlineMetric::TimeTaken, 90), 90);
+        assert_eq!(tally.headline(HeadlineMetric::ValueLost, 90), 50);
+        assert_eq!(tally.headline(HeadlineMetric::ValueKilled, 90), 200);
+        assert_eq!(tally.headline(HeadlineMetric::Mined, 90), 320);
+        tally.ended = Some(80);
+        assert_eq!(tally.headline(HeadlineMetric::TimeSurvived, 90), 80);
+    }
 
     #[test]
     fn a_goal_kind_is_its_variants() {

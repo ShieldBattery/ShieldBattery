@@ -15,6 +15,7 @@ use egui::{
 use super::groups::{DraftGroupView, GroupAt, GroupEditingView, OrderChoice};
 use super::icons::{Icon, paint_icon};
 use super::inspector::{CHIP_ROW, chip_rows, choice_chip, note, section, step_resource, unit_grid};
+use super::levels::{DraftLevelsView, HeadlineKind, LevelTier, LevelsEdit, RunSourceView};
 use super::scenario_play::{clock_of_frames, goal_rule};
 use super::{
     AreaView, GoalKind, MarkView, SandboxCommand, SandboxView, SpawnRace, Tool, VisionSetting,
@@ -72,6 +73,8 @@ pub struct ScenarioDraftView {
     pub recording_sides: Vec<RecordingSideView>,
     /// The group of a side's simple rules open in the builder, and what goes with it.
     pub editing: GroupEditingView,
+    /// The scenario's levels, kept while it has no pass goal too.
+    pub levels: Option<DraftLevelsView>,
 }
 
 /// What changed since the reference run was recorded, which it may no longer play back on, or meet.
@@ -222,6 +225,7 @@ pub struct RosterEntry {
 /// A change to the scenario being made.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum ScenarioEdit {
+    Levels(LevelsEdit),
     AddGoal(NewGoal),
     /// Sets a goal's count, or a time limit's seconds.
     SetGoalAmount {
@@ -1071,6 +1075,166 @@ pub(super) fn goals(
     if let Some(stale) = draft.stale_reference() {
         warning(ui, &stale);
     }
+    levels(ui, draft, &mut edit);
+}
+
+/// The scenario's levels: the headline number a passing attempt is measured by, the author's run
+/// the bars are spaced from and the level it is at, and the bars, a row each with a stepper. Only a
+/// scenario with a pass goal has them.
+fn levels(ui: &mut Ui, draft: &ScenarioDraftView, edit: &mut impl FnMut(ScenarioEdit)) {
+    let mut levels_edit = |change: LevelsEdit| edit(ScenarioEdit::Levels(change));
+    section(ui, &tr!("sandbox.levelsTitle", "Levels"));
+    let can = draft.goals.iter().any(|x| x.pass);
+    if !can {
+        note(
+            ui,
+            &tr!(
+                "sandbox.levelsNeedPass",
+                "Add a goal to pass first: levels place a passing attempt."
+            ),
+        );
+    }
+    // No levels, then each headline number.
+    let mut choices = vec![None];
+    choices.extend(HeadlineKind::ALL.iter().copied().map(Some));
+    let current = draft.levels.as_ref().map(|x| x.headline).filter(|_| can);
+    let at = choices.iter().position(|&x| x == current).unwrap_or(0);
+    ui.add_enabled_ui(can, |ui| {
+        let label = current.map_or_else(|| tr!("sandbox.levelsNone", "No levels"), |x| x.name());
+        let delta = stepper_row(
+            ui,
+            "sb_scenario_headline",
+            &tr!("sandbox.levelsHeadline", "Headline number"),
+            None,
+            &label,
+        );
+        if delta != 0 {
+            let next = (at as i32 + delta).rem_euclid(choices.len() as i32) as usize;
+            levels_edit(LevelsEdit::SetHeadline(choices[next]));
+        }
+    });
+    let Some(levels) = draft.levels.as_ref().filter(|_| can) else {
+        return;
+    };
+    let headline = levels.headline;
+    match levels.run {
+        Some((value, source)) => {
+            let line = match source {
+                RunSourceView::Try => tr!(
+                    "sandbox.levelsRunTry",
+                    "Your run: {{value}}, your last passing Try",
+                    value = headline.format(value)
+                ),
+                RunSourceView::Reference => tr!(
+                    "sandbox.levelsRunReference",
+                    "Your run: {{value}}, the reference run",
+                    value = headline.format(value)
+                ),
+                RunSourceView::Saved => tr!(
+                    "sandbox.levelsRunSaved",
+                    "Your run: {{value}}, as saved",
+                    value = headline.format(value)
+                ),
+            };
+            let width = ui.available_width();
+            ui.label(
+                text::body(13.5, BodyWeight::Medium)
+                    .with_color(theme::TEXT_SECONDARY)
+                    .job_wrapped(&line, width),
+            );
+        }
+        None => note(
+            ui,
+            &tr!(
+                "sandbox.levelsNoRun",
+                "No passing run of yours yet, so the bars are spaced from {{value}}. Try the \
+                 scenario or record a reference run that passes, then set them from it.",
+                value = headline.format(levels.nominal)
+            ),
+        ),
+    }
+    let tier = levels.run_tier;
+    let delta = stepper_row(
+        ui,
+        "sb_scenario_run_tier",
+        &tr!("sandbox.levelsRunAt", "Your run is at"),
+        Some(tier.color()),
+        &tier.name(),
+    );
+    if delta != 0 {
+        let index = (tier as i32 + delta).clamp(0, LevelTier::ALL.len() as i32 - 1) as usize;
+        if LevelTier::ALL[index] != tier {
+            levels_edit(LevelsEdit::SetRunTier(LevelTier::ALL[index]));
+        }
+    }
+    let from_run = ui
+        .add_enabled_ui(levels.run.is_some(), |ui| {
+            let spec = text::body(13.0, BodyWeight::Medium).with_color(theme::TEXT_SECONDARY);
+            widgets::chip_button(
+                ui,
+                &spec,
+                &tr!("sandbox.levelsFromRun", "Set from my run"),
+                vec2(ui.available_width(), CHIP_ROW),
+            )
+        })
+        .inner;
+    if from_run.clicked() {
+        levels_edit(LevelsEdit::SetFromRun);
+    }
+    // Best first, as a ladder reads.
+    let bars: Vec<(LevelTier, u32)> = levels.bars.tiers().collect();
+    for (index, &(tier, bar)) in bars.iter().enumerate().rev() {
+        let delta = stepper_row(
+            ui,
+            ("sb_scenario_bar", index),
+            &tier.name(),
+            Some(tier.color()),
+            &headline.format(bar),
+        );
+        if delta != 0 {
+            levels_edit(LevelsEdit::StepBar { index, delta });
+        }
+    }
+    note(
+        ui,
+        &tr!("sandbox.levelsSetByAuthorYou", "Set by the author: you."),
+    );
+}
+
+/// How wide the steppers of the levels' rows are.
+const LEVELS_STEPPER: f32 = 172.0;
+
+/// A row of the levels: its label, after a swatch of `color` if there is one, and a stepper showing
+/// `value`. Returns which way the stepper was asked to step.
+fn stepper_row(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    label: &str,
+    color: Option<egui::Color32>,
+    value: &str,
+) -> i32 {
+    row(ui, CHIP_ROW, |ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let width = ui.available_width() - LEVELS_STEPPER - 8.0;
+        let (rect, _) = ui.allocate_exact_size(vec2(width, CHIP_ROW), Sense::hover());
+        let mut x = rect.left();
+        if let Some(color) = color {
+            let swatch = Rect::from_min_size(pos2(x, rect.center().y - 5.0), Vec2::splat(10.0));
+            ui.painter().rect_filled(swatch, theme::radius(2), color);
+            x += 16.0;
+        }
+        let spec = text::body(13.5, BodyWeight::Medium);
+        let galley = spec.layout(ui.ctx(), spec.job_truncated(label, rect.right() - x));
+        ui.painter().galley(
+            pos2(x, rect.center().y - galley.size().y * 0.5),
+            galley,
+            spec.color,
+        );
+        ui.push_id(id, |ui| {
+            widgets::stepper(ui, value, vec2(LEVELS_STEPPER, CHIP_ROW))
+        })
+        .inner
+    })
 }
 
 /// One goal of the scenario: worded as the start card words it, with its amount and a way to take it

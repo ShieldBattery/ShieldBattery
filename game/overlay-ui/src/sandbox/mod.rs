@@ -23,6 +23,7 @@ mod authoring;
 mod groups;
 mod icons;
 mod inspector;
+mod levels;
 pub mod loading;
 mod map;
 mod placement;
@@ -51,6 +52,10 @@ pub use groups::{
     DraftGroupView, DraftOrderView, GroupAt, GroupEditingView, GroupOrderKind, OrderChoice,
 };
 use icons::{Icon, paint_icon};
+pub use levels::{
+    Bars, BestView, DraftLevelsView, HeadlineKind, LevelTier, LevelView, LevelsEdit, LevelsView,
+    ReachedView, RunSourceView,
+};
 pub use placement::spawn_positions;
 pub use scenario_play::{CONTINUE_KEY, FLIP_KEY, FOLLOW_KEY, REWIND_KEY, TRY_KEY, WATCH_KEY};
 pub use session::{

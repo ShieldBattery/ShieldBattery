@@ -435,6 +435,8 @@ fn session_view(mode: ScenarioMode) -> SandboxView {
             },
         ],
         moments: vec![MomentOutcome::Done, MomentOutcome::Missed],
+        level: None,
+        new_best: false,
     };
     let mut view = busiest().1;
     view.paused = mode != ScenarioMode::Try;
@@ -648,6 +650,80 @@ fn the_opening_and_the_result_stand_in_the_world_clear_of_the_console_and_the_go
                 "the strip of keys stays away from {mode:?}"
             );
             assert!(out.hit_rects.contains(&card));
+        }
+    }
+}
+
+/// `view` with levels in time taken, the attempt reviewed passing at Platinum as a new best and
+/// the reference run's headline beside it, and a best reached at an earlier version.
+fn with_levels(mut view: SandboxView) -> SandboxView {
+    let session = view.session.as_mut().unwrap();
+    let reached = |value, tier, mmr| ReachedView {
+        value,
+        level: LevelView { tier, mmr },
+    };
+    session.levels = Some(LevelsView {
+        headline: HeadlineKind::TimeTaken,
+        bars: Bars([1200, 1100, 1000, 900, 800]),
+        set_by_author: true,
+        run: Some(reached(900, LevelTier::Diamond, 1880)),
+        best: Some(BestView {
+            headline: HeadlineKind::TimeTaken,
+            reached: reached(1050, LevelTier::Gold, 1520),
+            earlier: true,
+        }),
+        value: Some(session.run_frame),
+        compared: Some(380),
+    });
+    if let Some(ended) = session.attempt_ended.as_mut() {
+        ended.outcome = AttemptOutcome::Passed;
+        ended.level = Some(reached(950, LevelTier::Platinum, 1760));
+        ended.new_best = true;
+    }
+    view
+}
+
+#[test]
+fn levels_fit_the_opening_the_result_and_the_goals_at_both_sizes() {
+    for (mode, id) in [
+        (ScenarioMode::Opening, "sb_scenario_opening"),
+        (ScenarioMode::Review, "sb_scenario_result"),
+    ] {
+        for size in [vec2(1024.0, 640.0), vec2(1920.0, 1080.0)] {
+            let view = with_levels(session_view(mode));
+            let (_, rects) = drawn(&view, size, &[id, "sb_scenario_bar", "sb_scenario_goals"]);
+            let card = rects[0].unwrap();
+            assert!(
+                card.bottom() < size.y * CONSOLE_TOP,
+                "{mode:?} {size:?}: {card:?}"
+            );
+            assert!(card.top() > rects[1].unwrap().bottom(), "{mode:?} {size:?}");
+            if let Some(goals) = rects[2] {
+                assert!(goals.bottom() < size.y * CONSOLE_TOP, "{size:?}: {goals:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_goals_tool_shows_the_levels_and_fits_at_both_sizes() {
+    for size in [vec2(1024.0, 640.0), vec2(1920.0, 1080.0)] {
+        for run in [None, Some((900, RunSourceView::Try))] {
+            let ctx = context();
+            let mut draft = made();
+            draft.levels = Some(DraftLevelsView {
+                headline: HeadlineKind::ValueKilled,
+                bars: Bars([400, 500, 600, 700, 800]),
+                run,
+                nominal: 500,
+                run_tier: LevelTier::Diamond,
+            });
+            let (mut ui, view) = editing_with_draft(Some(draft));
+            ui.set_tool(Tool::Goals, None);
+            frame(&ctx, &mut ui, &view, size);
+            let out = frame(&ctx, &mut ui, &view, size);
+            assert!(out.commands.is_empty(), "{:?}", out.commands);
+            assert_inspector_fits(&ctx, size, "the levels");
         }
     }
 }

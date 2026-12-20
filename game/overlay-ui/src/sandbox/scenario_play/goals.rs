@@ -6,6 +6,7 @@ use egui::{
 };
 use egui::{Ui, pos2, vec2};
 
+use super::super::levels::{self, LevelsView};
 use super::super::{EDGE_GAP, GoalKind, GoalState, GoalView, PANEL_SHADOW, RunShown, SessionView};
 use super::{ScenarioMode, clock};
 use crate::kit::text::{self, BodyWeight};
@@ -217,6 +218,9 @@ pub(super) fn panel(ctx: &Context, session: &SessionView, screen: Rect) -> Optio
                             }
                         }
                     }
+                    if let Some(levels) = &session.levels {
+                        headline_rows(ui, session, levels, compared.is_some(), content);
+                    }
                 });
             ui.painter().add(Shape::rect_stroke(
                 frame.response.rect,
@@ -271,6 +275,66 @@ fn header(ui: &mut Ui, session: &SessionView, compared: bool, content: f32) {
         }
     }
     ui.add_space(2.0);
+}
+
+/// The headline number of the run shown, beside the other run's while an attempt is reviewed, with
+/// the bars as a strip under it marking both.
+fn headline_rows(
+    ui: &mut Ui,
+    session: &SessionView,
+    levels: &LevelsView,
+    compared: bool,
+    content: f32,
+) {
+    let Some(value) = levels.value else {
+        return;
+    };
+    ui.add_space(4.0);
+    ui.label(
+        text::body(11.5, BodyWeight::Semibold)
+            .with_color(theme::TEXT_LABEL)
+            .job(&tr!("sandbox.levelsHeadline", "Headline number")),
+    );
+    let headline = levels.headline;
+    let (rect, _) = ui.allocate_exact_size(vec2(content, ROW), Sense::hover());
+    let label_spec = text::body(13.5, BodyWeight::Medium);
+    // The attempt's value, then the reference run's.
+    let columns = match (compared, levels.compared) {
+        (true, Some(other)) => match session.shown {
+            Some(RunShown::Reference) => vec![other, value],
+            _ => vec![value, other],
+        },
+        _ => vec![value],
+    };
+    let room = content - 4.0 - COLUMN * columns.len() as f32;
+    let label = label_spec.layout(ui.ctx(), label_spec.job_truncated(&headline.name(), room));
+    ui.painter().galley(
+        pos2(rect.left(), rect.center().y - label.size().y * 0.5),
+        label,
+        label_spec.color,
+    );
+    let count = columns.len();
+    for (index, value) in columns.iter().enumerate() {
+        let right = rect.right() - (count - 1 - index) as f32 * COLUMN;
+        let spec = text::numeral_strong(17.0);
+        let galley = spec.galley(ui, &headline.format(*value));
+        ui.painter().galley(
+            pos2(
+                right - galley.size().x,
+                rect.center().y - galley.size().y * 0.5,
+            ),
+            galley,
+            spec.color,
+        );
+    }
+    if compared && count == 2 {
+        ui.add_space(2.0);
+        let marks = [
+            (columns[1], theme::alpha(theme::TEXT_SECONDARY, 0.7)),
+            (columns[0], theme::TEXT_PRIMARY),
+        ];
+        levels::strip(ui, levels, &marks, content);
+    }
 }
 
 /// The small mark at the start of a goal's row: a dot while it is to be decided, a tick once met,

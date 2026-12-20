@@ -24,7 +24,7 @@ mod deaths;
 mod engagements;
 mod snapshot;
 mod timeline;
-mod unit_value;
+pub(super) mod unit_value;
 
 use std::collections::VecDeque;
 

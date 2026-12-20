@@ -594,6 +594,7 @@ unsafe fn capture_scenario(
         scenario.vision = authored.vision;
         scenario.areas = authored.areas;
         scenario.goals = authored.goals;
+        scenario.levels = authored.levels;
         scenario.moments = authored.moments;
         scenario.reference = authored.reference;
     }

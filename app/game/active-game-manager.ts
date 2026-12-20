@@ -822,8 +822,8 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
 
   /**
    * Gives a sandbox game that plays its scenario the attempts made at this version of it, which
-   * the game keeps for the person to watch and for the coaching to fade over. A game that can't be
-   * given them still launches, with none.
+   * the game keeps for the person to watch and for the coaching to fade over, and the best level
+   * reached at it. A game that can't be given them still launches, with none.
    */
   private async attachSandboxAttempts(config: GameLaunchConfig) {
     const options = isSandboxLaunchConfig(config) ? config.setup.sandboxOptions : undefined
@@ -831,12 +831,17 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
       return
     }
     delete options.attempts
+    delete options.best
     try {
       const stored = await sandboxScenarioStore().attempts(
         options.scenario.id,
         options.scenario.updatedAt,
       )
       options.attempts = stored.map(({ at, scenarioUpdatedAt, ...attempt }) => attempt)
+      const best = await sandboxScenarioStore().best(options.scenario.id)
+      if (best) {
+        options.best = best
+      }
     } catch (err) {
       log.error(
         `Couldn't read the attempts at sandbox scenario ${options.scenario.id}: ` +

@@ -93,6 +93,7 @@ mod rollback_live;
 mod rollback_probe;
 #[cfg(debug_assertions)]
 mod rollback_soak;
+mod sandbox_levels;
 mod sandbox_scenario;
 mod scr_stdout;
 mod snp;

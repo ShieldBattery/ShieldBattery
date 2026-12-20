@@ -12,14 +12,16 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use parking_lot::Mutex;
 
-use super::{AuthoringChange, AuthoringUnits, Mode, RunKind, SandboxAction, SessionAsk};
+use super::{
+    AuthoringChange, AuthoringUnits, LevelChange, Mode, RunKind, SandboxAction, SessionAsk,
+};
 use crate::bw::Bw;
 use crate::bw_scr::BwScr;
 use crate::debug_control::{
-    DebugSandboxAction, SandboxAttemptNote, SandboxFollowingNote, SandboxGoalNote,
-    SandboxMomentNote, SandboxPlaybackNote, SandboxPositionKind, SandboxPositionNote,
-    SandboxRulesNote, SandboxRunNote, SandboxSaveNote, SandboxSessionNote, SandboxSettleReport,
-    SandboxSnapshot, SandboxSnapshotMode,
+    DebugSandboxAction, SandboxAttemptNote, SandboxDraftLevelsNote, SandboxFollowingNote,
+    SandboxGoalNote, SandboxMomentNote, SandboxPlaybackNote, SandboxPositionKind,
+    SandboxPositionNote, SandboxRulesNote, SandboxRunNote, SandboxSaveNote, SandboxSessionNote,
+    SandboxSettleReport, SandboxSnapshot, SandboxSnapshotMode,
 };
 use crate::game_thread;
 use crate::sandbox_scenario::{MomentResult, ScenarioAttempt};
@@ -141,6 +143,13 @@ pub(super) unsafe fn note_session(bw: &BwScr) {
             frames: x.frames,
             waiting: x.waiting,
         }),
+        levels: panel.levels.as_ref().map(|x| x.levels),
+        best: panel.levels.as_ref().and_then(|x| x.best),
+        headline: panel.levels.as_ref().and_then(|x| x.value),
+        compared_headline: panel.levels.as_ref().and_then(|x| x.compared),
+        attempt_level: panel.attempt_ended.as_ref().and_then(|x| x.level),
+        new_best: panel.attempt_ended.as_ref().is_some_and(|x| x.new_best),
+        reference_level: panel.reference_ended.as_ref().and_then(|x| x.level),
     });
     NOTES.lock().session = note;
 }
@@ -425,6 +434,21 @@ pub fn act(action: DebugSandboxAction) {
         DebugSandboxAction::SetRecordingEnd { player, then } => {
             authoring(AuthoringChange::SetRecordingEnd { player, then })
         }
+        DebugSandboxAction::SetHeadline { headline } => {
+            authoring(AuthoringChange::Levels(LevelChange::SetHeadline(headline)))
+        }
+        DebugSandboxAction::SetRunTier { tier } => {
+            authoring(AuthoringChange::Levels(LevelChange::SetRunTier(tier)))
+        }
+        DebugSandboxAction::SetBarsFromRun => {
+            authoring(AuthoringChange::Levels(LevelChange::SetFromRun))
+        }
+        DebugSandboxAction::StepBar { index, delta } => {
+            authoring(AuthoringChange::Levels(LevelChange::StepBar {
+                index,
+                delta,
+            }))
+        }
         DebugSandboxAction::NewRulesGroup { player, units } => {
             authoring(AuthoringChange::NewGroup {
                 player,
@@ -489,6 +513,21 @@ pub fn snapshot() -> Option<SandboxSnapshot> {
         runs: notes.runs.clone(),
         attempts: notes.attempts.clone(),
         session: notes.session.clone(),
+        draft_levels: super::authoring::levels_note().map(|(levels, run, run_tier)| {
+            SandboxDraftLevelsNote {
+                levels,
+                run: run.map(|x| x.0),
+                run_source: run.map(|x| {
+                    match x.1 {
+                        super::RunSource::Reference => "reference",
+                        super::RunSource::Try => "try",
+                        super::RunSource::Saved => "saved",
+                    }
+                    .into()
+                }),
+                run_tier,
+            }
+        }),
         reference_hashes: notes.reference_hashes.clone(),
         saves: notes.saves.clone(),
     })

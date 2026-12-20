@@ -57,6 +57,10 @@ pub struct Scenario {
     /// What an attempt has to do to pass, and what fails it. Left out when there is neither.
     #[serde(default, skip_serializing_if = "ScenarioGoals::is_empty")]
     pub goals: ScenarioGoals,
+    /// The headline number a passing attempt is measured by, and the bars that place it on a
+    /// level. Left out of a scenario without them, which only a scenario with a pass goal has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub levels: Option<ScenarioLevels>,
     /// A recorded run of the scenario that shows how it is played.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reference: Option<ScenarioRun>,
@@ -236,6 +240,144 @@ pub enum GatheredResource {
     Gas,
 }
 
+/// What a scenario's headline number measures of a passing attempt.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HeadlineMetric {
+    /// The frames it took to pass: lower is better.
+    TimeTaken,
+    /// The minerals and gas the person's units lost were worth: lower is better.
+    ValueLost,
+    /// The minerals and gas the enemies' units killed were worth: higher is better.
+    ValueKilled,
+    /// The minerals and gas the person gathered: higher is better.
+    Mined,
+    /// The frames the attempt lasted: higher is better.
+    TimeSurvived,
+}
+
+impl HeadlineMetric {
+    /// Whether a lower value is the better one.
+    pub fn lower_is_better(self) -> bool {
+        matches!(self, HeadlineMetric::TimeTaken | HeadlineMetric::ValueLost)
+    }
+
+    /// Whether it counts frames rather than minerals and gas.
+    pub fn is_time(self) -> bool {
+        matches!(
+            self,
+            HeadlineMetric::TimeTaken | HeadlineMetric::TimeSurvived
+        )
+    }
+}
+
+/// A level a headline number places an attempt on: the ladder's tiers, lowest first.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LevelTier {
+    Bronze,
+    Silver,
+    Gold,
+    Platinum,
+    Diamond,
+    Champion,
+}
+
+impl LevelTier {
+    pub const ALL: [LevelTier; 6] = [
+        LevelTier::Bronze,
+        LevelTier::Silver,
+        LevelTier::Gold,
+        LevelTier::Platinum,
+        LevelTier::Diamond,
+        LevelTier::Champion,
+    ];
+
+    /// Its place among the tiers, Bronze 0.
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// The headline value an attempt needs for each level above Bronze, which any pass reaches: in
+/// frames for the metrics of time, in minerals and gas for the others.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LevelBars {
+    pub silver: u32,
+    pub gold: u32,
+    pub platinum: u32,
+    pub diamond: u32,
+    pub champion: u32,
+}
+
+impl LevelBars {
+    /// The bars from Silver up.
+    pub fn values(&self) -> [u32; 5] {
+        [
+            self.silver,
+            self.gold,
+            self.platinum,
+            self.diamond,
+            self.champion,
+        ]
+    }
+
+    /// The bars `values` gives, from Silver up.
+    pub fn from_values([silver, gold, platinum, diamond, champion]: [u32; 5]) -> LevelBars {
+        LevelBars {
+            silver,
+            gold,
+            platinum,
+            diamond,
+            champion,
+        }
+    }
+}
+
+/// Who set a scenario's bars.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LevelsSetBy {
+    Author,
+}
+
+/// A scenario's headline number and the bars that place a passing attempt's on a level.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScenarioLevels {
+    pub headline: HeadlineMetric,
+    pub bars: LevelBars,
+    pub set_by: LevelsSetBy,
+    /// The headline value of the author's run the bars were spaced from, if they were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<u32>,
+}
+
+/// The level a passed attempt reached, at a scenario with levels.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttemptLevel {
+    /// Its headline value.
+    pub value: u32,
+    pub tier: LevelTier,
+    /// The MMR its headline value places at.
+    pub mmr: u32,
+}
+
+/// The best level reached at a scenario, as the app keeps it beside the attempts.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScenarioBest {
+    pub headline: HeadlineMetric,
+    pub value: u32,
+    pub tier: LevelTier,
+    pub mmr: u32,
+    /// Whether it was reached at an earlier version of what the scenario asks: its position,
+    /// opponents, goals or levels changed since.
+    pub earlier: bool,
+}
+
 /// A goal that fails an attempt as soon as it trips.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
@@ -376,6 +518,9 @@ pub struct ScenarioAttempt {
     /// Where the person's view was over the attempt (see [`CameraKey`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub camera: Vec<CameraKey>,
+    /// The level it reached, if it passed at a scenario with levels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<AttemptLevel>,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1107,8 +1252,17 @@ mod test {
                     y: 240,
                 },
             ],
+            level: Some(AttemptLevel {
+                value: 312,
+                tier: LevelTier::Platinum,
+                mmr: 1700,
+            }),
         };
         let written = serde_json::to_value(&attempt).unwrap();
+        assert_eq!(
+            written["level"],
+            serde_json::json!({ "value": 312, "tier": "platinum", "mmr": 1700 })
+        );
         assert_eq!(
             written["camera"][1],
             serde_json::json!({ "frame": 9, "x": 352, "y": 240 })

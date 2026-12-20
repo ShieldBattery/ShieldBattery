@@ -2,6 +2,12 @@ import { EventEmitter } from 'node:events'
 import { promises as fsPromises } from 'node:fs'
 import path from 'node:path'
 import {
+  ALL_HEADLINE_METRICS,
+  ALL_LEVEL_TIERS,
+  HeadlineMetric,
+  isLowerBetter,
+  LevelTier,
+  MAX_HEADLINE_VALUE,
   MAX_SANDBOX_SCENARIO_NAME_LENGTH,
   readSandboxScenario,
   readScenarioAttempt,
@@ -9,6 +15,8 @@ import {
   SandboxScenarioReadResult,
   SandboxScenarioSummary,
   ScenarioAttempt,
+  ScenarioBestShown,
+  scenarioChallengeHash,
   summarizeSandboxScenario,
 } from '../common/sandbox/scenario'
 import log from './logger'
@@ -28,6 +36,9 @@ const ATTEMPTS_FORMAT_VERSION = 1
 /** The most attempts kept of a scenario: the latest ones. */
 const MAX_STORED_ATTEMPTS = 10
 
+/** The most bests kept of a scenario: those of its latest versions. */
+const MAX_STORED_BESTS = 5
+
 /** The attempt histories are the smallest of the files, but not by far past a few hundred KB. */
 const MAX_ATTEMPTS_FILE_BYTES = 64 * 1024 * 1024
 
@@ -42,12 +53,44 @@ export type StoredAttempt = ScenarioAttempt & {
   scenarioUpdatedAt: string
 }
 
+/** The best level reached at one version of a scenario's challenge. */
+export interface StoredBest {
+  /** The {@link scenarioChallengeHash} of the scenario the best was reached at. */
+  challenge: string
+  headline: HeadlineMetric
+  value: number
+  tier: LevelTier
+  mmr: number
+  /** When the best was reached, as an ISO 8601 date. */
+  at: string
+}
+
 /** The file holding the attempts of one scenario. */
 interface AttemptsFile {
   formatVersion: typeof ATTEMPTS_FORMAT_VERSION
   scenarioId: string
   /** Oldest first. */
   attempts: StoredAttempt[]
+  /** The best at each version of the challenge, the one reached most recently last. */
+  bests?: StoredBest[]
+}
+
+function isWholeNumber(value: unknown, max: number): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= max
+}
+
+/** Whether `value` is a best as it is kept. */
+function isStoredBest(value: any): value is StoredBest {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof value.challenge === 'string' &&
+    ALL_HEADLINE_METRICS.includes(value.headline) &&
+    isWholeNumber(value.value, MAX_HEADLINE_VALUE) &&
+    ALL_LEVEL_TIERS.includes(value.tier) &&
+    isWholeNumber(value.mmr, 10_000) &&
+    typeof value.at === 'string'
+  )
 }
 
 /** Whether `id` names a scenario file: a UUID, which can't step outside the scenarios folder. */
@@ -64,6 +107,23 @@ export function cleanScenarioName(name: unknown): string | undefined {
   return trimmed.length > 0 && trimmed.length <= MAX_SANDBOX_SCENARIO_NAME_LENGTH
     ? trimmed
     : undefined
+}
+
+/**
+ * Puts `best` among `bests` (the one reached most recently last): it replaces the one kept for its
+ * challenge if it is better, and is added where there is none.
+ */
+function addBest(bests: StoredBest[], best: StoredBest) {
+  const index = bests.findIndex(kept => kept.challenge === best.challenge)
+  if (index >= 0) {
+    const kept = bests[index]
+    const better = isLowerBetter(best.headline) ? best.value < kept.value : best.value > kept.value
+    if (!better) {
+      return
+    }
+    bests.splice(index, 1)
+  }
+  bests.push(best)
 }
 
 export interface SandboxScenarioStoreEvents {
@@ -217,7 +277,9 @@ export class SandboxScenarioStore extends EventEmitter<SandboxScenarioStoreEvent
   }
 
   /** The attempts file of the scenario `id`, with nothing in it where there is none to read. */
-  private async readAttemptsFile(id: string): Promise<StoredAttempt[]> {
+  private async readAttemptsFile(
+    id: string,
+  ): Promise<{ attempts: StoredAttempt[]; bests: StoredBest[] }> {
     const file = this.attemptsFileFor(id)
     let json: any
     try {
@@ -230,7 +292,7 @@ export class SandboxScenarioStore extends EventEmitter<SandboxScenarioStoreEvent
       if (err.code !== 'ENOENT') {
         log.warning(`Ignoring the attempts file of sandbox scenario ${id}: ${err.message ?? err}`)
       }
-      return []
+      return { attempts: [], bests: [] }
     }
     if (
       json?.formatVersion !== ATTEMPTS_FORMAT_VERSION ||
@@ -239,9 +301,12 @@ export class SandboxScenarioStore extends EventEmitter<SandboxScenarioStoreEvent
       json.scenarioId.toLowerCase() !== id.toLowerCase()
     ) {
       log.warning(`Ignoring the attempts file of sandbox scenario ${id}: it is of another format.`)
-      return []
+      return { attempts: [], bests: [] }
     }
-    return json.attempts
+    return {
+      attempts: json.attempts,
+      bests: Array.isArray(json.bests) ? json.bests.filter(isStoredBest) : [],
+    }
   }
 
   /**
@@ -261,12 +326,31 @@ export class SandboxScenarioStore extends EventEmitter<SandboxScenarioStoreEvent
       if (!checked.ok) {
         throw new Error(`The attempt isn't valid: ${checked.reason}`)
       }
-      const stored = await this.readAttemptsFile(id)
-      stored.push({ ...checked.attempt, at: new Date().toISOString(), scenarioUpdatedAt })
+      const { attempts: stored, bests } = await this.readAttemptsFile(id)
+      const at = new Date().toISOString()
+      stored.push({ ...checked.attempt, at, scenarioUpdatedAt })
+      const { level } = checked.attempt
+      const { levels } = scenario.scenario
+      if (level && levels) {
+        if (scenario.scenario.updatedAt === scenarioUpdatedAt) {
+          addBest(bests, {
+            challenge: scenarioChallengeHash(scenario.scenario),
+            headline: levels.headline,
+            ...level,
+            at,
+          })
+        } else {
+          log.warning(
+            `Not keeping the best of an attempt at sandbox scenario ${id}: it was made at ` +
+              'another version of the scenario than the one saved.',
+          )
+        }
+      }
       const file: AttemptsFile = {
         formatVersion: ATTEMPTS_FORMAT_VERSION,
         scenarioId: scenario.scenario.id,
         attempts: stored.slice(-MAX_STORED_ATTEMPTS),
+        ...(bests.length ? { bests: bests.slice(-MAX_STORED_BESTS) } : {}),
       }
       await this.writeJson(this.attemptsFileFor(id), file)
     })
@@ -281,7 +365,7 @@ export class SandboxScenarioStore extends EventEmitter<SandboxScenarioStoreEvent
     if (!isScenarioId(id)) {
       return []
     }
-    const stored = (await this.readAttemptsFile(id)).filter(
+    const stored = (await this.readAttemptsFile(id)).attempts.filter(
       attempt => attempt?.scenarioUpdatedAt === scenarioUpdatedAt,
     )
     if (!stored.length) {
@@ -297,6 +381,35 @@ export class SandboxScenarioStore extends EventEmitter<SandboxScenarioStoreEvent
         ? [{ ...checked.attempt, at, scenarioUpdatedAt }]
         : []
     })
+  }
+
+  /**
+   * The best level reached at the scenario `id`: the one reached at the version of what it asks
+   * that it has now, else the most recent one reached at an earlier version. Nothing where the
+   * scenario has no levels or none was reached.
+   */
+  async best(id: string): Promise<ScenarioBestShown | undefined> {
+    if (!isScenarioId(id)) {
+      return undefined
+    }
+    const scenario = await this.read(id)
+    if (!scenario.ok || !scenario.scenario.levels) {
+      return undefined
+    }
+    const { bests } = await this.readAttemptsFile(id)
+    const challenge = scenarioChallengeHash(scenario.scenario)
+    const current = bests.find(best => best.challenge === challenge)
+    const shown = current ?? bests.at(-1)
+    if (!shown) {
+      return undefined
+    }
+    return {
+      headline: shown.headline,
+      value: shown.value,
+      tier: shown.tier,
+      mmr: shown.mmr,
+      earlier: !current,
+    }
   }
 
   /**

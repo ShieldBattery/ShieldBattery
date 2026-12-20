@@ -717,6 +717,7 @@ unsafe fn capture_as(bw: &BwScr, players: Vec<GamePlayer>, map: ScenarioMap) -> 
                 vision: Default::default(),
                 areas: Vec::new(),
                 goals: Default::default(),
+                levels: None,
                 reference: None,
                 moments: Vec::new(),
                 from_replay: None,

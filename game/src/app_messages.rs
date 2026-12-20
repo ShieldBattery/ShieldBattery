@@ -627,6 +627,9 @@ pub struct SandboxOptions {
     /// The last attempts at this version of the scenario, oldest first.
     #[serde(default)]
     pub attempts: Vec<crate::sandbox_scenario::ScenarioAttempt>,
+    /// The best level reached at the scenario, for one played with levels.
+    #[serde(default)]
+    pub best: Option<crate::sandbox_scenario::ScenarioBest>,
 }
 
 /// The start location picked for one player of a sandbox game.
@@ -1165,10 +1168,14 @@ mod tests {
                 "moments": ["missed"],
                 "events": [{ "kind": "loss", "frame": 150, "unitType": 43 }],
             }],
+            "best": { "headline": "valueKilled", "value": 400, "tier": "gold", "mmr": 1520, "earlier": true },
         }))
         .expect("valid sandbox options");
         assert!(options.play);
         assert_eq!(options.attempts.len(), 1);
+        let best = options.best.expect("a best");
+        assert_eq!(best.tier, crate::sandbox_scenario::LevelTier::Gold);
+        assert!(best.earlier);
         assert!(!options.scenario.expect("a scenario").goals.is_empty());
     }
 

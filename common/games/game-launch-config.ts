@@ -4,7 +4,7 @@ import { MatchmakingDivision, MatchmakingType } from '../matchmaking'
 import { BwTurnRate, BwUserLatency } from '../network'
 import { RaceChar } from '../races'
 import { SandboxCheat } from '../sandbox/sandbox-cheats'
-import { SandboxScenario, ScenarioAttempt } from '../sandbox/scenario'
+import { SandboxScenario, ScenarioAttempt, ScenarioBestShown } from '../sandbox/scenario'
 import { SbUser } from '../users/sb-user'
 import { SbUserId } from '../users/sb-user-id'
 import { GameType } from './game-type'
@@ -114,6 +114,11 @@ export interface SandboxOptions {
    * `scenario` that is played.
    */
   attempts?: ScenarioAttempt[]
+  /**
+   * The best level reached at the scenario, for a scenario played with levels. Only read with a
+   * `scenario` that is played.
+   */
+  best?: ScenarioBestShown
 }
 
 export interface GameSetup {

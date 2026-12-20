@@ -64,6 +64,11 @@ export interface SandboxScenario {
   areas?: ScenarioArea[]
   /** What an attempt has to do to pass and what fails it. Left out where there is neither. */
   goals?: ScenarioGoals
+  /**
+   * How an attempt that passes is measured and placed on the ladder tiers. Only read with pass
+   * goals.
+   */
+  levels?: ScenarioLevels
   /** A recorded run of the scenario that shows how it is played. */
   reference?: ScenarioRun
   /**
@@ -213,6 +218,79 @@ export const ALL_PASS_GOAL_KINDS: ReadonlyArray<PassGoal['kind']> = [
   'survive',
 ]
 
+/**
+ * What an attempt that passes is measured by. The times are in game frames, as the goals' are; the
+ * others count minerals and gas together. `timeTaken` is how long the attempt took, `valueLost`
+ * what the local player lost, `valueKilled` what the opponents lost, `mined` what the local player
+ * gathered and `timeSurvived` how long the attempt lasted before it was passed.
+ */
+export type HeadlineMetric = 'timeTaken' | 'valueLost' | 'valueKilled' | 'mined' | 'timeSurvived'
+
+export const ALL_HEADLINE_METRICS: ReadonlyArray<HeadlineMetric> = [
+  'timeTaken',
+  'valueLost',
+  'valueKilled',
+  'mined',
+  'timeSurvived',
+]
+
+/** Whether a lower headline value is the better one: time taken and value lost. */
+export function isLowerBetter(metric: HeadlineMetric): boolean {
+  return metric === 'timeTaken' || metric === 'valueLost'
+}
+
+/** The tiers of the ladder an attempt is placed on, the lowest first. */
+export type LevelTier = 'bronze' | 'silver' | 'gold' | 'platinum' | 'diamond' | 'champion'
+
+export const ALL_LEVEL_TIERS: ReadonlyArray<LevelTier> = [
+  'bronze',
+  'silver',
+  'gold',
+  'platinum',
+  'diamond',
+  'champion',
+]
+
+/** The largest headline value the format holds. */
+export const MAX_HEADLINE_VALUE = 10_000_000
+
+/**
+ * The headline value an attempt needs to reach each tier above Bronze, which any pass reaches. The
+ * bars are strictly ordered from Silver to Champion, falling for a metric where lower is better and
+ * rising for one where higher is.
+ */
+export interface LevelBars {
+  silver: number
+  gold: number
+  platinum: number
+  diamond: number
+  champion: number
+}
+
+/** How a scenario's passing attempts are measured and placed on the ladder tiers. */
+export interface ScenarioLevels {
+  /** The number that measures a passing attempt. */
+  headline: HeadlineMetric
+  /** The headline value an attempt needs for each level above Bronze, which any pass reaches. */
+  bars: LevelBars
+  /** Who set the bars. Only the author for now. */
+  setBy: 'author'
+  /** The headline value of the author's run the bars were spaced from, if they were. */
+  run?: number
+}
+
+/**
+ * The best level reached at a scenario, as the game shows it: `earlier` when it was reached at an
+ * earlier version of what the scenario asks.
+ */
+export interface ScenarioBestShown {
+  headline: HeadlineMetric
+  value: number
+  tier: LevelTier
+  mmr: number
+  earlier: boolean
+}
+
 export type GatheredResource = 'minerals' | 'gas'
 
 export const ALL_GATHERED_RESOURCES: ReadonlyArray<GatheredResource> = ['minerals', 'gas']
@@ -325,6 +403,11 @@ export interface ScenarioAttempt {
   /** How many frames the attempt lasted. */
   frames: number
   outcome: AttemptOutcome
+  /**
+   * The level a passed attempt reached, at a scenario with levels: its headline value, the tier and
+   * the MMR it places at.
+   */
+  level?: AttemptLevel
   /** The commands of the local player's side, as in `ScenarioRun.commands`. */
   commands: ScenarioCommand[]
   /** How each of the scenario's moments went, by its index. */
@@ -336,6 +419,13 @@ export interface ScenarioAttempt {
    * from files that don't keep one.
    */
   camera?: CameraKey[]
+}
+
+/** The level an attempt reached: its headline value, the tier and the MMR it places at. */
+export interface AttemptLevel {
+  value: number
+  tier: LevelTier
+  mmr: number
 }
 
 /**
@@ -1210,6 +1300,7 @@ const MAX_ATTEMPT_EVENTS = 100_000
 /** The most keys a recorded camera track can hold. */
 export const MAX_CAMERA_KEYS = 4000
 const MAX_SEED = 0xffff_ffff
+const MAX_LEVEL_MMR = 10_000
 const HEX_HASH_PATTERN = /^[0-9a-f]{16}$/
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/
 
@@ -1443,6 +1534,44 @@ function readFailGoal(value: unknown, path: string, ctx: ScenarioContext): FailG
       return { kind, frame: readFrame(goal.frame, `${path}.frame`), ...extras }
     default:
       return kind satisfies never
+  }
+}
+
+function readLevels(value: unknown): ScenarioLevels {
+  const levels = record(value, 'levels')
+  const headline = oneOf(levels.headline, 'levels.headline', ALL_HEADLINE_METRICS)
+  const bars = record(levels.bars, 'levels.bars')
+  const read = (key: keyof LevelBars) =>
+    integer(bars[key], `levels.bars.${key}`, 0, MAX_HEADLINE_VALUE)
+  const result: LevelBars = {
+    silver: read('silver'),
+    gold: read('gold'),
+    platinum: read('platinum'),
+    diamond: read('diamond'),
+    champion: read('champion'),
+  }
+  const lower = isLowerBetter(headline)
+  const keys = ALL_LEVEL_TIERS.slice(1) as Array<keyof LevelBars>
+  for (let i = 1; i < keys.length; i++) {
+    const before = result[keys[i - 1]]
+    const after = result[keys[i]]
+    if (lower ? after >= before : after <= before) {
+      fail(
+        `levels.bars.${keys[i]}`,
+        `is not ${lower ? 'lower' : 'higher'} than ${keys[i - 1]}, as ${headline} needs`,
+      )
+    }
+  }
+  if (levels.setBy !== 'author') {
+    fail('levels.setBy', 'is not author')
+  }
+  return {
+    headline,
+    bars: result,
+    setBy: 'author',
+    ...(levels.run !== undefined
+      ? { run: integer(levels.run, 'levels.run', 0, MAX_HEADLINE_VALUE) }
+      : {}),
   }
 }
 
@@ -1941,12 +2070,29 @@ export function readScenarioAttempt(
     const frames = integer(attempt.frames, 'frames', 0, MAX_FRAME)
     const passGoals = scenario.goals?.pass.length ?? 0
     const failGoals = scenario.goals?.fail.length ?? 0
+    const outcome = oneOf(attempt.outcome, 'outcome', ALL_ATTEMPT_OUTCOMES)
+    let level: AttemptLevel | undefined
+    if (attempt.level !== undefined) {
+      if (outcome !== 'passed') {
+        fail('level', 'is set on an attempt that did not pass')
+      }
+      if (!scenario.levels) {
+        fail('level', 'is set at a scenario without levels')
+      }
+      const read = record(attempt.level, 'level')
+      level = {
+        value: integer(read.value, 'level.value', 0, MAX_HEADLINE_VALUE),
+        tier: oneOf(read.tier, 'level.tier', ALL_LEVEL_TIERS),
+        mmr: integer(read.mmr, 'level.mmr', 0, MAX_LEVEL_MMR),
+      }
+    }
     return {
       ok: true,
       attempt: {
         seed: integer(attempt.seed, 'seed', 0, MAX_SEED),
         frames,
-        outcome: oneOf(attempt.outcome, 'outcome', ALL_ATTEMPT_OUTCOMES),
+        outcome,
+        ...(level !== undefined ? { level } : {}),
         commands: readCommands(attempt.commands, 'commands', scenario.players.length, frames),
         moments: array(attempt.moments, 'moments', scenario.moments?.length ?? 0).map((result, i) =>
           oneOf(result, `moments[${i}]`, ALL_MOMENT_RESULTS),
@@ -2223,6 +2369,7 @@ export function readSandboxScenario(value: unknown): SandboxScenarioReadResult {
     let vision: ScenarioVision
     let areas: ScenarioArea[] | undefined
     let goals: ScenarioGoals | undefined
+    let levels: ScenarioLevels | undefined
     let reference: ScenarioRun | undefined
     let moments: ScenarioMoment[] | undefined
     let fromReplay: ScenarioReplaySource | undefined
@@ -2256,6 +2403,12 @@ export function readSandboxScenario(value: unknown): SandboxScenarioReadResult {
       goals = file.goals === undefined ? undefined : readGoals(file.goals, ctx)
       if (goals && !goals.pass.length && !goals.fail.length) {
         goals = undefined
+      }
+      if (file.levels !== undefined) {
+        levels = readLevels(file.levels)
+        if (!goals?.pass.length) {
+          fail('levels', 'need a pass goal')
+        }
       }
       reference =
         file.reference === undefined ? undefined : readRun(file.reference, players.length, map)
@@ -2335,6 +2488,7 @@ export function readSandboxScenario(value: unknown): SandboxScenarioReadResult {
       vision,
       ...(areas?.length ? { areas } : {}),
       ...(goals !== undefined ? { goals } : {}),
+      ...(levels !== undefined ? { levels } : {}),
       ...(reference !== undefined ? { reference } : {}),
       ...(moments?.length ? { moments } : {}),
       ...(fromReplay !== undefined ? { fromReplay } : {}),
@@ -2349,4 +2503,56 @@ export function readSandboxScenario(value: unknown): SandboxScenarioReadResult {
     }
     throw err
   }
+}
+
+/** Fields of a scenario that say nothing of what an attempt is asked to do. */
+const CHALLENGE_LEFT_OUT: ReadonlySet<string> = new Set([
+  'formatVersion',
+  'id',
+  'name',
+  'description',
+  'createdAt',
+  'updatedAt',
+  'camera',
+  'moments',
+  'reference',
+])
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(item => canonicalJson(item) ?? 'null').join(',')}]`
+  }
+  if (typeof value === 'object' && value !== null) {
+    const entries = Object.keys(value)
+      .sort()
+      .flatMap(key => {
+        const text = canonicalJson((value as Record<string, unknown>)[key])
+        return text === undefined ? [] : [`${JSON.stringify(key)}:${text}`]
+      })
+    return `{${entries.join(',')}}`
+  }
+  return JSON.stringify(value)
+}
+
+const FNV_OFFSET = 0xcbf29ce484222325n
+const FNV_PRIME = 0x100000001b3n
+const UINT64_MASK = 0xffffffffffffffffn
+
+/**
+ * A hash of what a scenario asks of an attempt: its position, opponents, goals and levels. A best
+ * kept at one version is known to be of an earlier one once any of those change. The scenario's
+ * name, camera, coaching and reference run don't change it. It is 16 lowercase hex digits.
+ */
+export function scenarioChallengeHash(scenario: SandboxScenario): string {
+  const kept: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(scenario)) {
+    if (!CHALLENGE_LEFT_OUT.has(key)) {
+      kept[key] = value
+    }
+  }
+  let hash = FNV_OFFSET
+  for (const byte of new TextEncoder().encode(canonicalJson(kept))) {
+    hash = ((hash ^ BigInt(byte)) * FNV_PRIME) & UINT64_MASK
+  }
+  return hash.toString(16).padStart(16, '0')
 }

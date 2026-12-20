@@ -26,6 +26,11 @@
 //! While one of a rules side's groups is open in the builder, an order given to that side's units
 //! in Edit is kept as the group's order at the builder's order time rather than run (see
 //! [`keep_as_timed_order`]).
+//!
+//! A scenario with goals can have levels: a headline number and the bars that place a passing
+//! attempt's on a level (see [`crate::sandbox_levels`]). The author's last passing run in this game
+//! ([`AuthorRun`]: a Try, or a take of the reference run that passed) is what the bars are spaced
+//! from, at the level the author says it is at.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,18 +42,19 @@ use overlay_ui::sandbox::NewGoal;
 use parking_lot::Mutex;
 
 use super::coach::{self, Moment};
-use super::judge::{self, GoalKind, Goals};
+use super::judge::{self, GoalKind, Goals, Tally};
 use super::playback::{NO_OWNER, Script, ScriptCommand, SideRules, Then};
 use super::rules::{self, GroupOrder};
 use super::scenario::UnitTag;
 use super::{MapArea, control, is_dying_or_erased, mode, scenario};
 use crate::bw::Bw;
 use crate::bw_scr::BwScr;
+use crate::sandbox_levels;
 use crate::sandbox_scenario::{
-    Chase, ControlledBy, FailGoal, GatheredResource, MomentMark, PassGoal, PlayerKind, Point,
-    RecordedCommand, RecordingEnd, ReplayPlayerState, ReplayUnit, Retreat, RuleGroup, Rules,
-    Scenario, ScenarioArea, ScenarioGoals, ScenarioMoment, ScenarioOrder, ScenarioRun,
-    SideRecording, TimedOrder, Vision,
+    Chase, ControlledBy, FailGoal, GatheredResource, HeadlineMetric, LevelTier, LevelsSetBy,
+    MomentMark, PassGoal, PlayerKind, Point, RecordedCommand, RecordingEnd, ReplayPlayerState,
+    ReplayUnit, Retreat, RuleGroup, Rules, Scenario, ScenarioArea, ScenarioGoals, ScenarioLevels,
+    ScenarioMoment, ScenarioOrder, ScenarioRun, SideRecording, TimedOrder, Vision,
 };
 
 /// The most pass goals, and the most fail goals, a scenario can have.
@@ -111,6 +117,8 @@ pub struct Authored {
     pub vision: Vision,
     pub areas: Vec<ScenarioArea>,
     pub goals: ScenarioGoals,
+    /// Kept while the scenario has no pass goal, which Save then leaves them out for.
+    pub levels: Option<ScenarioLevels>,
     pub moments: Vec<ScenarioMoment>,
     pub reference: Option<ScenarioRun>,
     /// The computer players' sides, those with no side of their own holding still.
@@ -180,6 +188,8 @@ pub struct Content {
     pub vary_luck: bool,
     pub vision: Vision,
     pub goals: Goals,
+    /// Those of a scenario with a pass goal.
+    pub levels: Option<ScenarioLevels>,
     pub moments: Vec<Moment>,
     /// The reference run, its commands' players game player ids.
     pub reference: Option<ScenarioRun>,
@@ -200,6 +210,7 @@ impl Authored {
             vision: Vision::Fog,
             areas: Vec::new(),
             goals: ScenarioGoals::default(),
+            levels: None,
             moments: Vec::new(),
             reference: None,
             sides: Vec::new(),
@@ -352,6 +363,7 @@ impl Authored {
             vision: scenario.vision,
             areas: scenario.areas.clone(),
             goals: ScenarioGoals { pass, fail },
+            levels: scenario.levels,
             moments,
             reference,
             sides,
@@ -635,7 +647,7 @@ impl Authored {
             .take(MAX_AREAS)
             .collect();
         let area_ok = |area: u32| (area as usize) < areas.len();
-        let pass = self
+        let pass: Vec<PassGoal> = self
             .goals
             .pass
             .iter()
@@ -739,12 +751,17 @@ impl Authored {
                 });
             run
         });
+        // Levels only place a pass, and only bars in order.
+        let levels = self.levels.filter(|levels| {
+            !pass.is_empty() && sandbox_levels::bars_ordered(levels.headline, &levels.bars)
+        });
         Authored {
             seed: self.seed,
             vary_luck: self.vary_luck,
             vision: self.vision,
             areas,
             goals: ScenarioGoals { pass, fail },
+            levels,
             moments,
             reference,
             sides: Vec::new(),
@@ -765,7 +782,7 @@ impl Authored {
         let tags = |units: &[u32]| {
             (!units.is_empty()).then(|| units.iter().map(|&x| UnitTag(x)).collect::<Vec<_>>())
         };
-        let pass = self
+        let pass: Vec<(judge::PassGoal, Option<String>)> = self
             .goals
             .pass
             .iter()
@@ -895,11 +912,15 @@ impl Authored {
                 Some((resolved, label.clone()))
             })
             .collect();
+        let levels = self.levels.filter(|levels| {
+            !pass.is_empty() && sandbox_levels::bars_ordered(levels.headline, &levels.bars)
+        });
         Content {
             seed: self.seed,
             vary_luck: self.vary_luck,
             vision: self.vision,
             goals: Goals { pass, fail },
+            levels,
             moments: self.play_moments(),
             reference: self.reference.clone(),
             recorded: self.recorded_scripts(),
@@ -1349,6 +1370,172 @@ pub enum Change {
         group: GroupAt,
         order: usize,
     },
+    Levels(LevelChange),
+}
+
+/// A change to the scenario's levels.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum LevelChange {
+    /// Measures a passing attempt by this headline number, its bars spaced from the author's run
+    /// in it (or from a nominal one while there is none), or by none for the scenario to have no
+    /// levels.
+    SetHeadline(Option<HeadlineMetric>),
+    /// Says the author's run is at this level, spacing the bars from it there.
+    SetRunTier(LevelTier),
+    /// Spaces the bars from the author's run again, at the level they said it is at.
+    SetFromRun,
+    /// Steps the bar at this index (0 for Silver) by `delta` of its units, keeping the bars in
+    /// order.
+    StepBar { index: usize, delta: i32 },
+}
+
+/// Where the author's run the bars are spaced from came from.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum RunSource {
+    /// The reference run, recorded or watched to its end, passing.
+    Reference,
+    /// A Try of the author's that passed.
+    Try,
+    /// The run the saved bars were spaced from, known only by its headline value.
+    Saved,
+}
+
+/// A passing run of the author's in this game, which the bars can be spaced from in any headline
+/// number.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct AuthorRun {
+    pub tally: Tally,
+    pub source: RunSource,
+}
+
+/// The author's run the bars are spaced from, and the level they say it is at.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct LevelsEditing {
+    pub run: Option<AuthorRun>,
+    pub tier: LevelTier,
+}
+
+impl Default for LevelsEditing {
+    fn default() -> LevelsEditing {
+        LevelsEditing {
+            run: None,
+            tier: LevelTier::Diamond,
+        }
+    }
+}
+
+static LEVELS: Mutex<LevelsEditing> = Mutex::new(LevelsEditing {
+    run: None,
+    tier: LevelTier::Diamond,
+});
+
+/// Notes a passing run of the author's: a Try's is the run the bars are spaced from from then on,
+/// and the reference run's until there is a Try's.
+pub(super) fn note_author_run(run: AuthorRun) {
+    let mut levels = LEVELS.lock();
+    let kept = kept_run(levels.run, run);
+    if kept != levels.run {
+        info!("Sandbox authoring: the author's run: {run:?}");
+        levels.run = kept;
+    }
+}
+
+/// The author's run to space bars from once `run` has passed, `current` the one before it.
+fn kept_run(current: Option<AuthorRun>, run: AuthorRun) -> Option<AuthorRun> {
+    match run.source == RunSource::Try || current.is_none_or(|x| x.source != RunSource::Try) {
+        true => Some(run),
+        false => current,
+    }
+}
+
+/// The headline value in `metric` of the run the bars are spaced from: the author's run in this
+/// game, or else the one saved bars in `metric` were spaced from.
+fn run_value(
+    metric: HeadlineMetric,
+    run: Option<AuthorRun>,
+    levels: Option<&ScenarioLevels>,
+) -> Option<(u32, RunSource)> {
+    match run {
+        Some(run) => Some((run.tally.headline(metric, 0), run.source)),
+        None => levels
+            .filter(|x| x.headline == metric)
+            .and_then(|x| x.run)
+            .map(|value| (value, RunSource::Saved)),
+    }
+}
+
+/// Carries out a change to `authored`'s levels, with `editing` the author's run and the level they
+/// said it is at.
+fn edit_levels(authored: &mut Authored, change: LevelChange, editing: &mut LevelsEditing) {
+    let spaced = |metric: HeadlineMetric, levels: Option<&ScenarioLevels>, tier: LevelTier| {
+        let run = run_value(metric, editing.run, levels).map(|x| x.0);
+        let value = run.unwrap_or_else(|| sandbox_levels::nominal_value(metric));
+        ScenarioLevels {
+            headline: metric,
+            bars: sandbox_levels::spaced_bars(metric, value, tier),
+            set_by: LevelsSetBy::Author,
+            run,
+        }
+    };
+    match change {
+        LevelChange::SetHeadline(None) => authored.levels = None,
+        LevelChange::SetHeadline(Some(metric)) => {
+            if authored.levels.is_none_or(|x| x.headline != metric) {
+                authored.levels = Some(spaced(metric, None, editing.tier));
+            }
+        }
+        LevelChange::SetRunTier(tier) => {
+            editing.tier = tier;
+            if let Some(levels) = authored.levels {
+                let metric = levels.headline;
+                if run_value(metric, editing.run, Some(&levels)).is_some() {
+                    authored.levels = Some(spaced(metric, Some(&levels), tier));
+                }
+            }
+        }
+        LevelChange::SetFromRun => {
+            if let Some(levels) = authored.levels {
+                let metric = levels.headline;
+                if run_value(metric, editing.run, Some(&levels)).is_some() {
+                    authored.levels = Some(spaced(metric, Some(&levels), editing.tier));
+                }
+            }
+        }
+        LevelChange::StepBar { index, delta } => {
+            if let Some(levels) = authored.levels.as_mut() {
+                levels.bars = sandbox_levels::step_bar(levels.headline, &levels.bars, index, delta);
+            }
+        }
+    }
+}
+
+/// The levels, the headline value of the author's run the bars are spaced from and where it came
+/// from, and the level they say it is at.
+#[cfg(debug_assertions)]
+pub(super) type LevelsNote = (Option<ScenarioLevels>, Option<(u32, RunSource)>, LevelTier);
+
+/// The levels made of the scenario, while a game makes one.
+#[cfg(debug_assertions)]
+pub(super) fn levels_note() -> Option<LevelsNote> {
+    let authored = AUTHORED.lock();
+    let authored = authored.as_ref()?;
+    let editing = *LEVELS.lock();
+    let run = authored
+        .levels
+        .and_then(|x| run_value(x.headline, editing.run, Some(&x)));
+    Some((authored.levels, run, editing.tier))
+}
+
+/// The level the author said their run is at, as a game opened on `authored` reads it: where the
+/// run its bars were spaced from places on them, Diamond if there is none.
+fn saved_run_tier(authored: &Authored) -> LevelTier {
+    authored
+        .levels
+        .and_then(|x| {
+            let run = x.run?;
+            Some(sandbox_levels::level_of(x.headline, &x.bars, run).tier)
+        })
+        .unwrap_or(LevelTier::Diamond)
 }
 
 /// A group of a side's rules: the side's game player id and the group's index.
@@ -1398,6 +1585,7 @@ static GOALS_CHANGED: AtomicBool = AtomicBool::new(false);
 pub(super) fn reset_for_game_init() {
     *AUTHORED.lock() = None;
     *EDITING.lock() = Editing::default();
+    *LEVELS.lock() = LevelsEditing::default();
     LOST_WHILE_RUNNING.lock().clear();
     POSITION_CHANGED.store(false, Ordering::Relaxed);
     GOALS_CHANGED.store(false, Ordering::Relaxed);
@@ -1432,6 +1620,7 @@ pub(super) unsafe fn start_if_due(bw: &BwScr) {
         authored.reference.as_ref().map(|x| x.frames),
         authored.seed,
     );
+    LEVELS.lock().tier = saved_run_tier(&authored);
     *AUTHORED.lock() = Some(authored);
 }
 
@@ -2392,6 +2581,7 @@ fn edit_with(authored: &mut Authored, change: Change, person: Option<u8>, editin
                 }
             }
         }
+        Change::Levels(change) => edit_levels(authored, change, &mut LEVELS.lock()),
     }
 }
 
@@ -2534,6 +2724,13 @@ pub struct DraftPanel {
     pub editing: Editing,
     /// How many of the units selected are in the group open.
     pub selected_in_group: u32,
+    /// The levels, kept while there is no pass goal too.
+    pub levels: Option<ScenarioLevels>,
+    /// The headline value of the author's run the bars are spaced from, in the levels' headline
+    /// number, and where the run came from.
+    pub run: Option<(u32, RunSource)>,
+    /// The level the author says their run is at.
+    pub run_tier: LevelTier,
 }
 
 /// A group of a side's simple rules, as the inspector shows it.
@@ -2692,6 +2889,7 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<DraftPanel> {
         let goals: Vec<GoalDraft> = pass.chain(fail).collect();
         debug_assert_eq!(goals.len(), authored.goal_count());
         let editing = *EDITING.lock();
+        let levels_editing = *LEVELS.lock();
         let selected_in_group = match editing.group.and_then(|x| authored.group(x)) {
             Some(group) => bw
                 .client_selection()
@@ -2752,6 +2950,11 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<DraftPanel> {
             recording_sides: super::session::recording_sides(),
             editing,
             selected_in_group,
+            levels: authored.levels,
+            run: authored
+                .levels
+                .and_then(|levels| run_value(levels.headline, levels_editing.run, Some(&levels))),
+            run_tier: levels_editing.tier,
         })
     }
 }
@@ -2878,6 +3081,109 @@ mod test {
             |player| [0, 4].iter().position(|&x| x == player).map(|x| x as u8),
             |tag| tag.checked_sub(1000),
         )
+    }
+
+    #[test]
+    fn levels_are_kept_only_beside_a_pass_goal() {
+        let scenario = sample();
+        let mut authored = live(&scenario);
+        assert!(scenario.levels.is_some());
+        assert_eq!(authored.levels, scenario.levels);
+        assert_eq!(saved(&authored).levels, scenario.levels);
+        let content = authored.content();
+        assert_eq!(content.levels, scenario.levels);
+        authored.goals.pass.clear();
+        assert_eq!(saved(&authored).levels, None);
+        assert_eq!(authored.content().levels, None);
+        // Kept while the pass goals are away, to come back with one.
+        assert_eq!(authored.levels, scenario.levels);
+    }
+
+    #[test]
+    fn bars_are_spaced_from_the_authors_run_at_the_level_they_name() {
+        let mut authored = live(&sample());
+        let mut editing = LevelsEditing::default();
+        let metric = HeadlineMetric::ValueLost;
+        edit_levels(
+            &mut authored,
+            LevelChange::SetHeadline(Some(metric)),
+            &mut editing,
+        );
+        let levels = authored.levels.unwrap();
+        assert_eq!(levels.headline, metric);
+        assert_eq!(levels.run, None);
+        assert_eq!(
+            levels.bars,
+            sandbox_levels::spaced_bars(metric, 500, LevelTier::Diamond)
+        );
+        // Without a run, saying where it is changes nothing yet.
+        edit_levels(
+            &mut authored,
+            LevelChange::SetRunTier(LevelTier::Gold),
+            &mut editing,
+        );
+        assert_eq!(authored.levels.unwrap().bars, levels.bars);
+        assert_eq!(editing.tier, LevelTier::Gold);
+        editing.run = Some(AuthorRun {
+            tally: Tally::of(300, 1200, 0, Some(900)),
+            source: RunSource::Try,
+        });
+        edit_levels(&mut authored, LevelChange::SetFromRun, &mut editing);
+        let levels = authored.levels.unwrap();
+        assert_eq!(levels.run, Some(300));
+        assert_eq!(
+            levels.bars,
+            sandbox_levels::spaced_bars(metric, 300, LevelTier::Gold)
+        );
+        assert_eq!(
+            sandbox_levels::level_of(metric, &levels.bars, 300).tier,
+            LevelTier::Gold
+        );
+        edit_levels(
+            &mut authored,
+            LevelChange::SetRunTier(LevelTier::Champion),
+            &mut editing,
+        );
+        let levels = authored.levels.unwrap();
+        assert_eq!(
+            sandbox_levels::level_of(metric, &levels.bars, 300).tier,
+            LevelTier::Champion
+        );
+        edit_levels(
+            &mut authored,
+            LevelChange::StepBar { index: 0, delta: 1 },
+            &mut editing,
+        );
+        assert_eq!(
+            authored.levels.unwrap().bars.silver,
+            levels.bars.silver + 25
+        );
+        // Another headline number reads the same run.
+        edit_levels(
+            &mut authored,
+            LevelChange::SetHeadline(Some(HeadlineMetric::TimeTaken)),
+            &mut editing,
+        );
+        assert_eq!(authored.levels.unwrap().run, Some(900));
+        edit_levels(&mut authored, LevelChange::SetHeadline(None), &mut editing);
+        assert_eq!(authored.levels, None);
+    }
+
+    #[test]
+    fn a_try_that_passed_is_the_run_until_another_does() {
+        let run = |source, ended| AuthorRun {
+            tally: Tally::of(0, 0, 0, Some(ended)),
+            source,
+        };
+        let reference = run(RunSource::Reference, 900);
+        let tried = run(RunSource::Try, 800);
+        assert_eq!(kept_run(None, reference), Some(reference));
+        assert_eq!(kept_run(Some(reference), tried), Some(tried));
+        let later = run(RunSource::Reference, 700);
+        assert_eq!(kept_run(Some(tried), later), Some(tried));
+        let again = run(RunSource::Try, 1000);
+        assert_eq!(kept_run(Some(tried), again), Some(again));
+        assert_eq!(kept_run(Some(reference), later), Some(later));
     }
 
     #[test]

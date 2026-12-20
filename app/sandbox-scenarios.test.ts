@@ -2,7 +2,7 @@ import { promises as fsPromises } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { SandboxScenario, ScenarioAttempt } from '../common/sandbox/scenario'
+import { AttemptLevel, SandboxScenario, ScenarioAttempt } from '../common/sandbox/scenario'
 import sample from '../common/sandbox/scenario-sample.json'
 import { SandboxScenarioStore } from './sandbox-scenarios'
 
@@ -27,6 +27,10 @@ function attempt(overrides: Partial<ScenarioAttempt> = {}): ScenarioAttempt {
     events: [{ kind: 'met', frame: 20, goal: 0 }],
     ...overrides,
   }
+}
+
+function passed(value: number, tier: AttemptLevel['tier'] = 'gold'): ScenarioAttempt {
+  return attempt({ level: { value, tier, mmr: 6000 } })
 }
 
 function scenario(overrides: Partial<SandboxScenario> = {}): SandboxScenario {
@@ -76,7 +80,7 @@ describe('app/sandbox-scenarios', () => {
   test('saving over a scenario takes the goals, areas, reference and moments of the game', async () => {
     await store.save(scenario(), AS_NEW)
     const bare: Partial<SandboxScenario> = scenario()
-    for (const field of ['goals', 'areas', 'reference', 'moments'] as const) {
+    for (const field of ['goals', 'levels', 'areas', 'reference', 'moments'] as const) {
       delete bare[field]
     }
     const saved = await store.save(bare as SandboxScenario, OVER)
@@ -160,6 +164,146 @@ describe('app/sandbox-scenarios', () => {
   test('a missing folder lists no scenarios', async () => {
     const missing = new SandboxScenarioStore(path.join(directory, 'missing'))
     expect(await missing.list(sample.map.hash)).toEqual([])
+  })
+
+  describe('bests', () => {
+    const attemptsFile = () => path.join(directory, 'attempts', `${sample.id}.json`)
+    const storedBests = async () =>
+      JSON.parse(await fsPromises.readFile(attemptsFile(), 'utf8')).bests
+
+    /** The sample's levels, with the gold bar moved, which makes it ask another challenge. */
+    const withGold = (gold: number): Partial<SandboxScenario> => ({
+      levels: { ...sample.levels, bars: { ...sample.levels.bars, gold } } as any,
+    })
+
+    test('a passed attempt with a level keeps a best', async () => {
+      const saved = await store.save(scenario(), AS_NEW)
+      expect(await store.best(sample.id)).toBeUndefined()
+      await store.addAttempt(sample.id, saved.updatedAt, passed(900, 'platinum'))
+      expect(await store.best(sample.id)).toEqual({
+        headline: 'timeTaken',
+        value: 900,
+        tier: 'platinum',
+        mmr: 6000,
+        earlier: false,
+      })
+    })
+
+    test('a worse attempt keeps the best and a better one replaces it, where lower is better', async () => {
+      const saved = await store.save(scenario(), AS_NEW)
+      await store.addAttempt(sample.id, saved.updatedAt, passed(900))
+      await store.addAttempt(sample.id, saved.updatedAt, passed(1000))
+      await store.addAttempt(sample.id, saved.updatedAt, passed(900))
+      expect((await store.best(sample.id))?.value).toBe(900)
+      await store.addAttempt(sample.id, saved.updatedAt, passed(800))
+      expect((await store.best(sample.id))?.value).toBe(800)
+      expect(await storedBests()).toHaveLength(1)
+    })
+
+    test('a worse attempt keeps the best and a better one replaces it, where higher is better', async () => {
+      const levels = {
+        headline: 'valueKilled',
+        bars: { silver: 100, gold: 200, platinum: 300, diamond: 400, champion: 500 },
+        setBy: 'author',
+      } as const
+      const saved = await store.save(scenario({ levels }), AS_NEW)
+      await store.addAttempt(sample.id, saved.updatedAt, passed(250))
+      await store.addAttempt(sample.id, saved.updatedAt, passed(150))
+      expect((await store.best(sample.id))?.value).toBe(250)
+      await store.addAttempt(sample.id, saved.updatedAt, passed(350))
+      expect(await store.best(sample.id)).toMatchObject({ headline: 'valueKilled', value: 350 })
+    })
+
+    test('an attempt without a level keeps no best', async () => {
+      const saved = await store.save(scenario(), AS_NEW)
+      await store.addAttempt(sample.id, saved.updatedAt, attempt())
+      expect(await store.best(sample.id)).toBeUndefined()
+      expect(JSON.parse(await fsPromises.readFile(attemptsFile(), 'utf8'))).not.toHaveProperty(
+        'bests',
+      )
+    })
+
+    test('a best is of an earlier version once the goals or bars change', async () => {
+      const first = await store.save(scenario(), AS_NEW)
+      await store.addAttempt(sample.id, first.updatedAt, passed(900))
+      const second = await store.save(scenario(withGold(1100)), OVER)
+      expect(await store.best(sample.id)).toMatchObject({ value: 900, earlier: true })
+
+      await store.addAttempt(sample.id, second.updatedAt, passed(1000))
+      expect(await store.best(sample.id)).toMatchObject({ value: 1000, earlier: false })
+      expect(await storedBests()).toHaveLength(2)
+
+      const goals = scenario().goals!
+      const third = await store.save(
+        scenario({ ...withGold(1100), goals: { ...goals, fail: [] } }),
+        OVER,
+      )
+      expect(third.updatedAt).toBeDefined()
+      expect(await store.best(sample.id)).toMatchObject({ value: 1000, earlier: true })
+    })
+
+    test('renaming a scenario keeps its best current', async () => {
+      const saved = await store.save(scenario(), AS_NEW)
+      await store.addAttempt(sample.id, saved.updatedAt, passed(900))
+      await store.rename(sample.id, 'Another name')
+      expect(await store.best(sample.id)).toMatchObject({ earlier: false })
+    })
+
+    test('at most 5 bests are kept, the latest', async () => {
+      for (let gold = 1100; gold < 1106; gold++) {
+        const saved = await store.save(scenario(withGold(gold)), OVER)
+        await store.addAttempt(sample.id, saved.updatedAt, passed(gold))
+      }
+      const bests = await storedBests()
+      expect(bests.map((best: any) => best.value)).toEqual([1101, 1102, 1103, 1104, 1105])
+      expect(await store.best(sample.id)).toMatchObject({ value: 1105, earlier: false })
+    })
+
+    test('an attempt made at another version than the saved one keeps no best', async () => {
+      const first = await store.save(scenario(), AS_NEW)
+      await store.save(scenario(withGold(1100)), OVER)
+      await store.addAttempt(sample.id, first.updatedAt, passed(900))
+      expect(await store.best(sample.id)).toBeUndefined()
+      expect((await store.attempts(sample.id, first.updatedAt)).length).toBe(1)
+    })
+
+    test('a scenario without levels has no best', async () => {
+      const bare: Partial<SandboxScenario> = scenario()
+      delete bare.levels
+      const saved = await store.save(bare as SandboxScenario, AS_NEW)
+      await store.addAttempt(sample.id, saved.updatedAt, attempt())
+      expect(await store.best(sample.id)).toBeUndefined()
+      expect(await store.best('../x')).toBeUndefined()
+      expect(await store.best(OTHER_ID)).toBeUndefined()
+    })
+
+    test('malformed stored bests are ignored', async () => {
+      const saved = await store.save(scenario(), AS_NEW)
+      await store.addAttempt(sample.id, saved.updatedAt, passed(900))
+      const file = JSON.parse(await fsPromises.readFile(attemptsFile(), 'utf8'))
+      const good = file.bests[0]
+      file.bests = [
+        null,
+        'best',
+        { ...good, tier: 'wood' },
+        { ...good, value: -1 },
+        { ...good, mmr: 1.5 },
+        { ...good, headline: 'speed' },
+        { ...good, challenge: 7 },
+        good,
+      ]
+      await fsPromises.writeFile(attemptsFile(), JSON.stringify(file))
+      expect(await store.best(sample.id)).toMatchObject({ value: 900, earlier: false })
+      await store.addAttempt(sample.id, saved.updatedAt, passed(1000))
+      expect(await storedBests()).toEqual([good])
+    })
+
+    test('an attempts file without bests is still read', async () => {
+      const saved = await store.save(scenario(), AS_NEW)
+      await store.addAttempt(sample.id, saved.updatedAt, attempt())
+      expect(await store.best(sample.id)).toBeUndefined()
+      expect(await store.attempts(sample.id, saved.updatedAt)).toHaveLength(1)
+    })
   })
 
   describe('attempts', () => {
