@@ -428,7 +428,7 @@ export function ScenarioPublishDialog({
   )
 }
 
-function reportKindLabel(kind: ScenarioReportKind, t: TFunction): string {
+export function reportKindLabel(kind: ScenarioReportKind, t: TFunction): string {
   switch (kind) {
     case ScenarioReportKind.Inappropriate:
       return t('scenarios.report.inappropriate', 'Inappropriate name, description or content')

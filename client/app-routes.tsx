@@ -15,6 +15,9 @@ import { RULES_PATH } from './rules/rules-urls'
 import { TwitchOAuthCallback } from './twitch/twitch-oauth-callback'
 
 const AdminPanel = React.lazy(() => import('./admin/panel'))
+const CampaignPageRoute = React.lazy(async () => ({
+  default: (await import('./scenarios/campaign-page')).CampaignPageRoute,
+}))
 const ScenarioPageRoute = React.lazy(async () => ({
   default: (await import('./scenarios/scenario-page')).ScenarioPageRoute,
 }))
@@ -140,6 +143,7 @@ export function AppRoutes({
       <Route path='/replays/*?' component={ReplaysRoot} />
       <Route path={RULES_PATH} component={RulesPage} />
       <Route path='/scenarios/:id/:slug?' component={ScenarioPageRoute} />
+      <Route path='/campaigns/:id/:slug?' component={CampaignPageRoute} />
       <Route path='/static-news/:id' component={StaticNewsRedirect} />
       <Route path='/users/*?' component={ProfileRouteComponent} />
       <Route path='/whispers/*?' component={WhisperRouteComponent} />

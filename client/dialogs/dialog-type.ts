@@ -14,6 +14,7 @@ import {
   MatchmakingType,
   PublicMatchmakingRatingChangeJson,
 } from '../../common/matchmaking'
+import { CampaignInfoJson, CampaignReportId, SbCampaignId } from '../../common/sandbox/campaign-api'
 import { SbScenarioId, ScenarioInfoJson, ScenarioReportId } from '../../common/sandbox/scenario-api'
 import { GameDefaultsPreset } from '../../common/settings/local-settings'
 import { TitleId } from '../../common/titles'
@@ -104,6 +105,13 @@ export enum DialogType {
   ReportGame = 'reportGame',
   ResolveGameResults = 'resolveGameResults',
   Rules = 'rules',
+  CampaignAddScenarios = 'campaignAddScenarios',
+  CampaignCreate = 'campaignCreate',
+  CampaignDelete = 'campaignDelete',
+  CampaignDelist = 'campaignDelist',
+  CampaignEdit = 'campaignEdit',
+  CampaignPublish = 'campaignPublish',
+  CampaignReport = 'campaignReport',
   ScenarioDelete = 'scenarioDelete',
   ScenarioDelist = 'scenarioDelist',
   ScenarioDescription = 'scenarioDescription',
@@ -750,6 +758,49 @@ type RenamePlaylistDialogPayload = BaseDialogPayload<
     currentName: string
   }
 >
+type CampaignAddScenariosDialogPayload = BaseDialogPayload<
+  typeof DialogType.CampaignAddScenarios,
+  {
+    campaignId: SbCampaignId
+    scenarioIds: ReadonlyArray<SbScenarioId>
+    onAdded: (campaign: CampaignInfoJson) => void
+  }
+>
+type CampaignCreateDialogPayload = BaseDialogPayload<
+  typeof DialogType.CampaignCreate,
+  { onCreated: (campaign: CampaignInfoJson) => void }
+>
+type CampaignDeleteDialogPayload = BaseDialogPayload<
+  typeof DialogType.CampaignDelete,
+  { campaignId: SbCampaignId; name: string; onDeleted: () => void }
+>
+type CampaignDelistDialogPayload = BaseDialogPayload<
+  typeof DialogType.CampaignDelist,
+  {
+    campaignId: SbCampaignId
+    name: string
+    /** A campaign report to resolve once the campaign is delisted. */
+    reportId?: CampaignReportId
+    onDelisted: (campaign: CampaignInfoJson) => void
+  }
+>
+type CampaignEditDialogPayload = BaseDialogPayload<
+  typeof DialogType.CampaignEdit,
+  {
+    campaignId: SbCampaignId
+    field: 'name' | 'description'
+    value: string
+    onSaved: (campaign: CampaignInfoJson) => void
+  }
+>
+type CampaignPublishDialogPayload = BaseDialogPayload<
+  typeof DialogType.CampaignPublish,
+  { campaignId: SbCampaignId; name: string; onPublished: (campaign: CampaignInfoJson) => void }
+>
+type CampaignReportDialogPayload = BaseDialogPayload<
+  typeof DialogType.CampaignReport,
+  { campaignId: SbCampaignId }
+>
 type ScenarioDeleteDialogPayload = BaseDialogPayload<
   typeof DialogType.ScenarioDelete,
   { scenarioId: SbScenarioId; name: string; onDeleted: () => void }
@@ -943,6 +994,13 @@ export type DialogPayload =
   | RefundGamePointsDialogPayload
   | RemoveUserAvatarDialogPayload
   | RenamePlaylistDialogPayload
+  | CampaignAddScenariosDialogPayload
+  | CampaignCreateDialogPayload
+  | CampaignDeleteDialogPayload
+  | CampaignDelistDialogPayload
+  | CampaignEditDialogPayload
+  | CampaignPublishDialogPayload
+  | CampaignReportDialogPayload
   | ScenarioDeleteDialogPayload
   | ScenarioDelistDialogPayload
   | ScenarioDescriptionDialogPayload

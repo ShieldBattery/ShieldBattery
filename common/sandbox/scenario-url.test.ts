@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'vitest'
 import { encodePrettyId } from '../pretty-id'
+import { makeSbCampaignId } from './campaign-api'
 import { makeSbScenarioId } from './scenario-api'
 import {
+  campaignIdFromSegment,
   scenarioIdFromSegment,
   scenarioSlug,
   ScenariosTabPage,
+  urlForCampaign,
   urlForScenario,
   urlForScenariosTab,
 } from './scenario-url'
@@ -38,5 +41,17 @@ describe('common/sandbox/scenario-url', () => {
     expect(urlForScenariosTab(ScenariosTabPage.Public, 'q=muta')).toBe(
       '/play/scenarios/public?q=muta',
     )
+  })
+
+  test('urlForCampaign and campaignIdFromSegment', () => {
+    const campaignId = makeSbCampaignId('01a294a6-4605-7511-ba40-285c645a067a')
+    expect(urlForCampaign(campaignId, 'Zerg basics')).toBe(
+      `/campaigns/${encodePrettyId(campaignId)}/zerg-basics`,
+    )
+    expect(urlForCampaign(campaignId, 'A', 'r1')).toBe(
+      `/campaigns/${encodePrettyId(campaignId)}/a?report=r1`,
+    )
+    expect(campaignIdFromSegment(encodePrettyId(campaignId))).toBe(campaignId)
+    expect(campaignIdFromSegment('nope')).toBeUndefined()
   })
 })

@@ -1,6 +1,7 @@
 import slug from 'slug'
 import { decodePrettyId, encodePrettyId, isPrettyId } from '../pretty-id'
 import { urlPath } from '../urls'
+import { makeSbCampaignId, SbCampaignId } from './campaign-api'
 import { makeSbScenarioId, SbScenarioId } from './scenario-api'
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -13,6 +14,8 @@ export enum ScenariosTabPage {
   Official = 'official',
   Public = 'public',
   Yours = 'yours',
+  /** Every listed campaign, official ones first. */
+  Campaigns = 'campaigns',
 }
 
 export const ALL_SCENARIOS_TAB_PAGES: ReadonlyArray<ScenariosTabPage> =
@@ -50,6 +53,28 @@ export function scenarioSlug(name: string | undefined): string {
 export function urlForScenario(id: SbScenarioId, name?: string, reportId?: string): string {
   const url = urlPath`/scenarios/${encodePrettyId(id)}/${scenarioSlug(name)}`
   return reportId ? url + urlPath`?${SCENARIO_REPORT_PARAM}=${reportId}` : url
+}
+
+/** The query param of a campaign's page that names the campaign report for staff to review there. */
+export const CAMPAIGN_REPORT_PARAM = 'report'
+
+/**
+ * Returns the URL of a campaign's page. Like a scenario's, its slug is decorative, and a
+ * placeholder without the campaign's name. `reportId` names a campaign report for staff to resolve
+ * there.
+ */
+export function urlForCampaign(id: SbCampaignId, name?: string, reportId?: string): string {
+  const url = urlPath`/campaigns/${encodePrettyId(id)}/${scenarioSlug(name)}`
+  return reportId ? url + urlPath`?${CAMPAIGN_REPORT_PARAM}=${reportId}` : url
+}
+
+/**
+ * Returns a campaign's id from the id segment of its page's URL, a pretty (base64url) id or a raw
+ * UUID. Returns undefined for anything else.
+ */
+export function campaignIdFromSegment(segment: string): SbCampaignId | undefined {
+  const id = scenarioIdFromSegment(segment)
+  return id ? makeSbCampaignId(id) : undefined
 }
 
 /**

@@ -233,6 +233,27 @@ const DiscordActivityPromptDialog = React.lazy(async () => ({
 const RenamePlaylistDialog = React.lazy(async () => ({
   default: (await import('../replays/playlist-dialogs')).RenamePlaylistDialog,
 }))
+const CampaignAddScenariosDialog = React.lazy(async () => ({
+  default: (await import('../scenarios/campaign-dialogs')).CampaignAddScenariosDialog,
+}))
+const CampaignCreateDialog = React.lazy(async () => ({
+  default: (await import('../scenarios/campaign-dialogs')).CampaignCreateDialog,
+}))
+const CampaignDeleteDialog = React.lazy(async () => ({
+  default: (await import('../scenarios/campaign-dialogs')).CampaignDeleteDialog,
+}))
+const CampaignDelistDialog = React.lazy(async () => ({
+  default: (await import('../scenarios/campaign-dialogs')).CampaignDelistDialog,
+}))
+const CampaignEditDialog = React.lazy(async () => ({
+  default: (await import('../scenarios/campaign-dialogs')).CampaignEditDialog,
+}))
+const CampaignPublishDialog = React.lazy(async () => ({
+  default: (await import('../scenarios/campaign-dialogs')).CampaignPublishDialog,
+}))
+const CampaignReportDialog = React.lazy(async () => ({
+  default: (await import('../scenarios/campaign-dialogs')).CampaignReportDialog,
+}))
 const ScenarioDeleteDialog = React.lazy(async () => ({
   default: (await import('../scenarios/scenario-dialogs')).ScenarioDeleteDialog,
 }))
@@ -488,6 +509,20 @@ function getDialog(dialogType: DialogType): {
       return { component: ReportGameDialog }
     case DialogType.ResolveGameResults:
       return { component: ResolveGameResultsDialog }
+    case DialogType.CampaignAddScenarios:
+      return { component: CampaignAddScenariosDialog }
+    case DialogType.CampaignCreate:
+      return { component: CampaignCreateDialog }
+    case DialogType.CampaignDelete:
+      return { component: CampaignDeleteDialog }
+    case DialogType.CampaignDelist:
+      return { component: CampaignDelistDialog }
+    case DialogType.CampaignEdit:
+      return { component: CampaignEditDialog }
+    case DialogType.CampaignPublish:
+      return { component: CampaignPublishDialog }
+    case DialogType.CampaignReport:
+      return { component: CampaignReportDialog }
     case DialogType.ScenarioDelete:
       return { component: ScenarioDeleteDialog }
     case DialogType.ScenarioDelist:

@@ -125,34 +125,44 @@ const CenteredEmpty = styled.div`
   gap: 16px;
 `
 
-const LoadMoreRow = styled.div`
+export const LoadMoreRow = styled.div`
   padding-top: 24px;
   display: flex;
   justify-content: center;
 `
 
-/** A list's state while it has nothing to show: loading, failed to load, or empty. */
-function ListPlaceholder({
-  list,
+/**
+ * A list's state while it has nothing to show: loading, failed to load, or empty. `loaded` is
+ * whether its first page has loaded.
+ */
+export function ListPlaceholder({
+  failed,
+  loaded,
+  onRetry,
+  errorText,
   emptyText,
   emptyAction,
   quiet,
 }: {
-  list: ScenarioList
+  failed: boolean
+  loaded: boolean
+  onRetry: () => void
+  /** What a failure to load says, if not that scenarios couldn't be loaded. */
+  errorText?: string
   emptyText: string
   emptyAction?: React.ReactNode
   /** Whether the empty text is a quiet line, as in a section of a longer page. */
   quiet?: boolean
 }) {
   const { t } = useTranslation()
-  if (list.failed) {
+  if (failed) {
     return (
       <LoadErrorRow
-        message={t('scenarios.browse.loadError', "Couldn't load these scenarios")}
-        onRetry={list.loadMore}
+        message={errorText ?? t('scenarios.browse.loadError', "Couldn't load these scenarios")}
+        onRetry={onRetry}
       />
     )
-  } else if (!list.scenarios) {
+  } else if (!loaded) {
     return <LoadingDotsArea />
   }
   return quiet ? (
@@ -182,7 +192,14 @@ export function ScenarioRail({
 }) {
   if (!list.scenarios?.length) {
     return (
-      <ListPlaceholder list={list} emptyText={emptyText} emptyAction={emptyAction} quiet={true} />
+      <ListPlaceholder
+        failed={list.failed}
+        loaded={!!list.scenarios}
+        onRetry={list.loadMore}
+        emptyText={emptyText}
+        emptyAction={emptyAction}
+        quiet={true}
+      />
     )
   }
   return (
@@ -218,7 +235,9 @@ export function ScenarioGrid({
   if (!list.scenarios?.length) {
     return (
       <ListPlaceholder
-        list={list}
+        failed={list.failed}
+        loaded={!!list.scenarios}
+        onRetry={list.loadMore}
         emptyText={emptyText}
         emptyAction={emptyAction}
         quiet={quietEmpty}

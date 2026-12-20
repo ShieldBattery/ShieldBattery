@@ -269,6 +269,111 @@
     "reportSubmitted": "Bug report submitted.",
     "title": "Report a bug"
   },
+  "campaigns": {
+    "browse": {
+      "loadError": "Couldn't load these campaigns"
+    },
+    "change": {
+      "deleted": "This scenario was deleted, so it is skipped.",
+      "deletedOwner": "This scenario was deleted, so it is skipped. Remove it from the list.",
+      "delisted": "Staff took it out of the listings.",
+      "newVersion": "Changed since it was added: players now play version {{version}}.",
+      "unlisted": "Its author made it unlisted since it was added."
+    },
+    "create": {
+      "confirm": "Create",
+      "descriptionLabel": "Description (optional)",
+      "descriptionTooLong": "Keep it under {{max}} characters.",
+      "intro": "A campaign is a series of scenarios to play in order. Only you can see it until you make it public.",
+      "nameLabel": "Campaign name",
+      "nameTooLong": "Keep it under {{max}} characters.",
+      "title": "New campaign"
+    },
+    "delete": {
+      "body": "Delete “{{name}}”? Links to it stop working. Its scenarios stay as they are. This can't be undone.",
+      "title": "Delete campaign?"
+    },
+    "description": {
+      "intro": "Say what the campaign teaches and who it is for. Players see this on its page.",
+      "label": "Description",
+      "title": "Edit description"
+    },
+    "errors": {
+      "deleted": "This campaign was deleted.",
+      "delistedByStaff": "Staff took this campaign out of the listings, so only staff can list it again.",
+      "duplicate": "That scenario is in the campaign already.",
+      "empty": "Add a scenario first: an empty campaign stays unlisted.",
+      "notAuthor": "Only its author can change this campaign.",
+      "notFound": "This campaign could not be found.",
+      "scenarioNotAddable": "Only your own scenarios and public or official ones can be added.",
+      "tooMany": "A campaign holds at most {{max}} scenarios."
+    },
+    "page": {
+      "actions": "Campaign actions",
+      "addScenarios": "Add scenarios",
+      "allPassed": "You passed every scenario in it.",
+      "chip": "Campaign",
+      "copied": "Copied. The copy is in Your campaigns.",
+      "deleted": "Campaign deleted",
+      "deletedScenario": "Deleted scenario",
+      "delistedNotice": "Staff took this campaign out of the listings.",
+      "doneEditing": "Done",
+      "editList": "Edit list",
+      "empty": "This campaign has no scenarios yet.",
+      "emptyOwner": "No scenarios yet. Add your own, or public and official ones, in the order to play them.",
+      "moveDown": "Move down",
+      "moveUp": "Move up",
+      "notStarted": "Pass each scenario to move along. Play them in any order.",
+      "playAgain": "Play again",
+      "played": "Played",
+      "playNext": "Play next",
+      "progressNote": "Play them in any order.",
+      "publishEmpty": "Add a scenario first",
+      "remove": "Remove from the campaign",
+      "scenarios": "Scenarios",
+      "start": "Start",
+      "unlistedNotice": "Only people with the link can see this campaign.",
+      "upNext": "Up next"
+    },
+    "picker": {
+      "add": "Add",
+      "addCount_one": "Add {{count}}",
+      "addCount_other": "Add {{count}}",
+      "addsToEnd": "Picked scenarios go at the end, in the order picked.",
+      "full": "A campaign holds at most {{max}} scenarios.",
+      "inCampaign": "In this campaign already",
+      "listedEmpty": "There are no scenarios here yet.",
+      "noMatches": "No scenarios match your search.",
+      "title": "Add scenarios",
+      "yours": "Yours",
+      "yoursEmpty": "You haven't saved a scenario yet."
+    },
+    "progress": {
+      "passed": "{{done}} of {{total}} passed"
+    },
+    "publish": {
+      "body": "It's listed on the Scenarios tab, where everyone can find, play and copy it.",
+      "title": "Make “{{name}}” public?",
+      "unlistedScenarios": "Players can open every scenario in it, your unlisted ones too."
+    },
+    "rename": {
+      "title": "Rename campaign"
+    },
+    "scenarioCount_one": "{{count}} scenario",
+    "scenarioCount_other": "{{count}} scenarios",
+    "tab": {
+      "all": "Campaigns",
+      "empty": "There are no public campaigns yet.",
+      "new": "New campaign",
+      "noMatches": "No campaigns match your search.",
+      "official": "Official campaigns",
+      "officialSubtitle": "Series of scenarios to play in order, picked by staff",
+      "publicCampaigns": "Campaigns",
+      "search": "Search campaigns",
+      "yours": "Your campaigns",
+      "yoursEmpty": "Put scenarios in an order to play them as a campaign, for yourself or for others."
+    }
+  },
   "chat": {
     "activity": {
       "gameLabel": "{{mode}} on {{map}}, {{elapsed}}",
@@ -3576,6 +3681,10 @@
       "failsIf": "Fails if",
       "fromReplay": "From a replay",
       "goals": "Goals",
+      "inCampaigns": "In campaigns:",
+      "inCountMoreCampaigns_one": "and {{count}} more",
+      "inCountMoreCampaigns_other": "and {{count}} more",
+      "inMoreCampaigns": "and more",
       "lastPlayed": "Last played {{time}}.",
       "levelsBy": "Levels · {{metric}}",
       "linkCopied": "Link copied",

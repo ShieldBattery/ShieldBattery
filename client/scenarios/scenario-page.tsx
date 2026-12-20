@@ -28,6 +28,7 @@ import {
   SCENARIO_REPORT_PARAM,
   scenarioIdFromSegment,
   ScenariosTabPage,
+  urlForCampaign,
   urlForScenario,
   urlForScenariosTab,
 } from '../../common/sandbox/scenario-url'
@@ -76,6 +77,7 @@ import {
   setScenarioOfficial,
   setScenarioVisibility,
 } from './action-creators'
+import { useCampaignList } from './campaign-lists'
 import { scenarioErrorText } from './scenario-dialogs'
 import { useScenarioLauncher } from './scenario-launch'
 import { shownProgress } from './scenario-progress'
@@ -394,6 +396,44 @@ interface MenuEntry {
   destructive?: boolean
 }
 
+/** How many campaigns the scenario page names before it says how many more there are. */
+const NAMED_CAMPAIGNS = 3
+
+/** The listed campaigns a scenario is part of, as a quiet line of links, if there are any. */
+function InCampaignsLine({ scenarioId }: { scenarioId: SbScenarioId }) {
+  const { t } = useTranslation()
+  const list = useCampaignList({ scenarioId })
+  const campaigns = list.campaigns ?? []
+  if (!campaigns.length) {
+    return null
+  }
+  const named = campaigns.slice(0, NAMED_CAMPAIGNS)
+  const more = campaigns.length - named.length
+  return (
+    <Byline data-test='scenario-in-campaigns'>
+      <InlineParts>
+        {t('scenarios.page.inCampaigns', 'In campaigns:')}
+        {named.map((c, i) => (
+          <React.Fragment key={c.id}>
+            {i > 0 ? <span aria-hidden={true}>·</span> : null}
+            <Link href={urlForCampaign(c.id, c.name)}>{c.name}</Link>
+          </React.Fragment>
+        ))}
+        {more > 0 || list.hasMore ? (
+          <span>
+            {list.hasMore
+              ? t('scenarios.page.inMoreCampaigns', 'and more')
+              : t('scenarios.page.inCountMoreCampaigns', {
+                  defaultValue: 'and {{count}} more',
+                  count: more,
+                })}
+          </span>
+        ) : null}
+      </InlineParts>
+    </Byline>
+  )
+}
+
 function ScenarioHeader({
   data,
   onChanged,
@@ -704,6 +744,7 @@ function ScenarioHeader({
             </InlineParts>
           </Byline>
         ) : null}
+        <InCampaignsLine scenarioId={scenario.id} />
         {unlisted ? (
           <Notice>
             <MaterialIcon icon='link' size={20} />
