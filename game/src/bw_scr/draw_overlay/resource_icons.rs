@@ -1,10 +1,11 @@
-//! The game's own resource icons for the overlay's panels: read out of the game's storage, cleared
-//! of the square its web UI frames them in, and scaled down ahead of time.
+//! The game's own resource icons for the overlay's panels: read out of the game's storage, lifted
+//! off the tile its web UI draws them on, and scaled down ahead of time.
 //!
-//! The web UI's icons are drawn on an opaque navy tile with a lighter edge, which on a panel reads
-//! as a box around every number. The minerals and gas art is lifted off its tile by clearing the
-//! tile's colors inward from its edge; supply's art is a dark figure cut out of a pale tile, so its
-//! darkness is taken as the coverage of a figure drawn in supply's own color instead.
+//! The web UI's icons are drawn on an opaque navy tile with a lighter rim, which on a panel reads
+//! as a box around every number. The art runs out over the rim, so the tile is taken from behind it
+//! rather than cropped away: every file's tile is the same flat colors to the bit, and what a pixel
+//! differs from them by is the art. Supply's art is a dark figure on a pale face, so its darkness is
+//! taken as the coverage of a figure drawn in supply's own color instead.
 //!
 //! The regular set is used with carbot graphics too. Carbot's tiles are a pale blue its own art
 //! shares, and its supply icons are colored creatures rather than cut-out figures, so neither way
@@ -17,13 +18,30 @@ use image::imageops::FilterType;
 use image::{ImageFormat, RgbaImage};
 use overlay_ui::kit::widgets::{IconSizes, ResourceIcons};
 
-/// The share of an icon's width its tile's edge takes on each side, which the art sits inside.
-const TILE_EDGE: f32 = 6.0 / 56.0;
+/// An opaque color, as a point a pixel's distance from another can be measured to.
+type Rgb = [f32; 3];
 
-/// The pixel sizes an icon is scaled to, past its own. A panel draws the smallest that is at
-/// least as big as it needs; anything between two of these is at most a third smaller than the
-/// one it is drawn from, which the renderer's plain filtering keeps clean.
-const SCALED_SIZES: [u32; 4] = [32, 24, 18, 14];
+/// The tile's rim, the face inside it, and the paler face supply's figures stand on.
+const TILE_RIM: Rgb = [4.0, 32.0, 100.0];
+const TILE_FACE: Rgb = [2.0, 13.0, 41.0];
+const SUPPLY_FACE: Rgb = [168.0, 163.0, 229.0];
+
+/// The color supply's figures are drawn in.
+const FIGURE: Rgb = [0.0, 4.0, 20.0];
+
+/// The share of an icon's width from each side within which its tile is the rim, or on its way from
+/// the rim to the face. Past it the tile is the face alone.
+const TILE_EDGE: f32 = 7.0 / 56.0;
+
+/// How much of a pixel something drawn over the tile has to cover for it to be the art rather than
+/// the glow the art is painted with, which goes with the tile: at the size a panel draws an icon, all
+/// it does is blur the edge. Much more than this and the dark foot of the mineral crystals goes too.
+const GLOW: f32 = 0.2;
+
+/// The pixel sizes an icon is scaled to, past its own. A panel draws the smallest that is at least as
+/// big as it needs: one exactly that big at the sizes a panel's rows come to up to a 1440p screen,
+/// where an icon is too small to be scaled again without going soft.
+const SCALED_SIZES: [u32; 15] = [32, 28, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12];
 
 /// The races in the order [`ResourceIcons`] holds their art in, by the names the web UI files
 /// them under.
@@ -90,93 +108,111 @@ enum Art {
     CutOut,
 }
 
-/// Decodes an icon and returns its art alone, cropped to the inside of the tile's edge, with its
-/// colors premultiplied by its coverage.
+/// Decodes an icon and returns its art alone, with its colors premultiplied by its coverage.
 fn lift_art(png: &[u8], kind: Art) -> Option<RgbaImage> {
-    let mut image = image::load_from_memory_with_format(png, ImageFormat::Png)
+    let image = image::load_from_memory_with_format(png, ImageFormat::Png)
         .ok()?
         .to_rgba8();
-    match kind {
-        Art::OnTile => clear_tile(&mut image),
-        Art::CutOut => image = figure_coverage(&image),
-    }
-    let edge = (image.width() as f32 * TILE_EDGE).round() as u32;
-    let inner = image.width().min(image.height()).checked_sub(edge * 2)?;
-    let mut art = image::imageops::crop_imm(&image, edge, edge, inner, inner).to_image();
-    premultiply(&mut art);
-    Some(art)
-}
-
-/// Whether a pixel is the tile's rather than the art's: clear already, or of the tile's navy and
-/// the blue of its edge.
-fn is_tile(pixel: &image::Rgba<u8>) -> bool {
-    let [r, g, b, a] = pixel.0;
-    let (r, g, b) = (f32::from(r), f32::from(g), f32::from(b));
-    a < 10 || (b > r * 1.6 && b > g * 1.1 && r < 60.0 && g < 90.0)
-}
-
-/// Clears the tile from around the art: everything of the tile's colors reachable from the image's
-/// edge without crossing the art. Dark blue inside the art stays, since nothing of the tile reaches
-/// it.
-fn clear_tile(image: &mut RgbaImage) {
-    let (width, height) = image.dimensions();
-    let mut seen = vec![false; (width * height) as usize];
-    let mut pending: Vec<(u32, u32)> = Vec::new();
-    for x in 0..width {
-        pending.push((x, 0));
-        pending.push((x, height - 1));
-    }
-    for y in 0..height {
-        pending.push((0, y));
-        pending.push((width - 1, y));
-    }
-    while let Some((x, y)) = pending.pop() {
-        let index = (y * width + x) as usize;
-        if seen[index] {
-            continue;
-        }
-        seen[index] = true;
-        let pixel = image.get_pixel_mut(x, y);
-        if !is_tile(pixel) {
-            continue;
-        }
-        pixel.0[3] = 0;
-        if x > 0 {
-            pending.push((x - 1, y));
-        }
-        if x + 1 < width {
-            pending.push((x + 1, y));
-        }
-        if y > 0 {
-            pending.push((x, y - 1));
-        }
-        if y + 1 < height {
-            pending.push((x, y + 1));
-        }
-    }
-}
-
-/// A cut-out figure as coverage of a white one: the darker a pixel of the tile, the more of the
-/// figure it is.
-fn figure_coverage(image: &RgbaImage) -> RgbaImage {
-    // Lighter than this is all tile and darker than the other end is all figure, which takes the
-    // figure's own antialiased edge as a soft edge rather than a hard one.
-    const TILE_LIGHTNESS: f32 = 175.0;
-    const RAMP: f32 = 140.0;
-    RgbaImage::from_fn(image.width(), image.height(), |x, y| {
-        let [r, g, b, a] = image.get_pixel(x, y).0;
-        let lightness = (f32::from(r) + f32::from(g) + f32::from(b)) / 3.0;
-        let coverage = ((TILE_LIGHTNESS - lightness) / RAMP).clamp(0.0, 1.0) * f32::from(a) / 255.0;
-        image::Rgba([255, 255, 255, (coverage * 255.0).round() as u8])
+    Some(match kind {
+        Art::OnTile => without_tile(&image),
+        Art::CutOut => figure_coverage(&image),
     })
 }
 
-fn premultiply(image: &mut RgbaImage) {
-    for pixel in image.pixels_mut() {
-        let [r, g, b, a] = pixel.0;
-        let scale = |channel: u8| ((u32::from(channel) * u32::from(a) + 127) / 255) as u8;
-        pixel.0 = [scale(r), scale(g), scale(b), a];
+/// The tile's color behind the pixel at `x`, `y`, which is of `color`, on a tile with `face` inside
+/// its rim.
+///
+/// The rim blends into the face over a few pixels, differently in each file, so near the edge it is
+/// whichever color on the way from one to the other is nearest the pixel's own.
+fn tile_behind(image: &RgbaImage, x: u32, y: u32, color: Rgb, face: Rgb) -> Rgb {
+    let (width, height) = image.dimensions();
+    let from_edge = x.min(y).min(width - 1 - x).min(height - 1 - y);
+    if from_edge as f32 >= width as f32 * TILE_EDGE {
+        return face;
     }
+    let along = share_along(color, TILE_RIM, face).clamp(0.0, 1.0);
+    std::array::from_fn(|i| TILE_RIM[i] + (face[i] - TILE_RIM[i]) * along)
+}
+
+/// How far along the line from `from` to `to` the point nearest `color` is, as a share of it.
+fn share_along(color: Rgb, from: Rgb, to: Rgb) -> f32 {
+    let dot = |a: Rgb, b: Rgb| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let minus = |a: Rgb, b: Rgb| std::array::from_fn(|i| a[i] - b[i]);
+    let line = minus(to, from);
+    dot(minus(color, from), line) / dot(line, line)
+}
+
+/// The least coverage something drawn over `tile` can have had to come out as `color`: none where
+/// the two are the same, and more the further apart they are.
+fn least_coverage(color: Rgb, tile: Rgb) -> f32 {
+    // A channel the tile has next to nothing of can't be darkened by enough to measure.
+    const MEASURABLE: f32 = 12.0;
+    (0..3)
+        .map(|i| match color[i] >= tile[i] {
+            true => (color[i] - tile[i]) / (255.0 - tile[i]),
+            false => (tile[i] - color[i]) / tile[i].max(MEASURABLE),
+        })
+        .fold(0.0, f32::max)
+}
+
+/// An icon with its tile taken from behind its art, premultiplied.
+///
+/// Everything reachable from the image's edge without crossing the art is the tile and the glow over
+/// it. What the art closes off is left solid, however near the tile's color it is.
+fn without_tile(image: &RgbaImage) -> RgbaImage {
+    let (width, height) = image.dimensions();
+    let mut outside = vec![false; (width * height) as usize];
+    let mut pending: Vec<(u32, u32)> = (0..width)
+        .flat_map(|x| [(x, 0), (x, height - 1)])
+        .chain((0..height).flat_map(|y| [(0, y), (width - 1, y)]))
+        .collect();
+    while let Some((x, y)) = pending.pop() {
+        let index = (y * width + x) as usize;
+        if outside[index] {
+            continue;
+        }
+        let [r, g, b, _] = image.get_pixel(x, y).0;
+        let color = [f32::from(r), f32::from(g), f32::from(b)];
+        if least_coverage(color, tile_behind(image, x, y, color, TILE_FACE)) >= GLOW {
+            continue;
+        }
+        outside[index] = true;
+        pending.extend(
+            [
+                (x.checked_sub(1), Some(y)),
+                (Some(x + 1).filter(|&x| x < width), Some(y)),
+                (Some(x), y.checked_sub(1)),
+                (Some(x), Some(y + 1).filter(|&y| y < height)),
+            ]
+            .into_iter()
+            .filter_map(|(x, y)| x.zip(y)),
+        );
+    }
+    RgbaImage::from_fn(width, height, |x, y| {
+        if outside[(y * width + x) as usize] {
+            return image::Rgba([0; 4]);
+        }
+        let [r, g, b, a] = image.get_pixel(x, y).0;
+        let scale = |channel: u8| ((u32::from(channel) * u32::from(a) + 127) / 255) as u8;
+        image::Rgba([scale(r), scale(g), scale(b), a])
+    })
+}
+
+/// A cut-out figure as coverage of a white one, premultiplied: the further a pixel is from the tile
+/// toward the figure's dark, the more of the figure it is.
+fn figure_coverage(image: &RgbaImage) -> RgbaImage {
+    // Nearer the tile than this is all tile, and nearer the figure than the other end is all figure,
+    // whose own shading would otherwise show through as holes.
+    const TILE: f32 = 0.08;
+    const RAMP: f32 = 0.72;
+    RgbaImage::from_fn(image.width(), image.height(), |x, y| {
+        let [r, g, b, a] = image.get_pixel(x, y).0;
+        let color = [f32::from(r), f32::from(g), f32::from(b)];
+        let tile = tile_behind(image, x, y, color, SUPPLY_FACE);
+        let darkness = share_along(color, tile, FIGURE);
+        let coverage = ((darkness - TILE) / RAMP).clamp(0.0, 1.0) * f32::from(a);
+        image::Rgba([coverage.round() as u8; 4])
+    })
 }
 
 /// The art at its own size and at each of [`SCALED_SIZES`] below it. Scaled premultiplied, so the
@@ -204,42 +240,73 @@ fn scaled(art: &RgbaImage) -> Vec<RgbaImage> {
 mod tests {
     use super::*;
 
-    fn tile_with_art() -> RgbaImage {
-        RgbaImage::from_fn(20, 20, |x, y| {
-            let inside = (6..14).contains(&x) && (6..14).contains(&y);
-            match inside {
-                true => image::Rgba([80, 200, 250, 255]),
-                false => image::Rgba([2, 13, 41, 255]),
-            }
+    /// A tile as the game's are, its rim `rim` pixels wide, with `art` drawn over it.
+    fn tile_with(face: Rgb, art: impl Fn(u32, u32) -> Option<[u8; 3]>) -> RgbaImage {
+        let opaque = |[r, g, b]: [u8; 3]| image::Rgba([r, g, b, 255]);
+        RgbaImage::from_fn(56, 56, |x, y| {
+            let rim = x.min(y).min(55 - x).min(55 - y) < 4;
+            let tile = if rim { TILE_RIM } else { face }.map(|channel| channel as u8);
+            opaque(art(x, y).unwrap_or(tile))
         })
     }
 
+    const GREEN: [u8; 3] = [60, 220, 60];
+
     #[test]
-    fn the_tile_clears_and_the_art_stays() {
-        let mut image = tile_with_art();
-        clear_tile(&mut image);
-        assert_eq!(image.get_pixel(1, 1).0[3], 0);
-        assert_eq!(image.get_pixel(10, 10).0[3], 255);
+    fn the_tile_goes_and_art_over_its_rim_stays() {
+        // A band from one side of the image to the other, over the rim at both ends.
+        let icon = tile_with(TILE_FACE, |_, y| (20..36).contains(&y).then_some(GREEN));
+        let art = without_tile(&icon);
+        for x in [0, 3, 10, 28, 55] {
+            assert_eq!(art.get_pixel(x, 5).0, [0; 4], "the tile at {x}");
+            assert_eq!(art.get_pixel(x, 28).0, [60, 220, 60, 255], "the art at {x}");
+        }
     }
 
     #[test]
-    fn a_dark_figure_becomes_coverage() {
-        let image = RgbaImage::from_fn(4, 1, |x, _| match x {
-            0 => image::Rgba([220, 220, 245, 255]),
-            _ => image::Rgba([10, 10, 20, 255]),
+    fn a_tile_colored_part_the_art_closes_off_stays_solid() {
+        let icon = tile_with(TILE_FACE, |x, y| {
+            let ring = (15..41).contains(&x) && (15..41).contains(&y);
+            let hole = (20..36).contains(&x) && (20..36).contains(&y);
+            (ring && !hole).then_some(GREEN)
         });
-        let figure = figure_coverage(&image);
-        assert_eq!(figure.get_pixel(0, 0).0[3], 0);
-        assert_eq!(figure.get_pixel(1, 0).0[3], 255);
+        let art = without_tile(&icon);
+        assert_eq!(art.get_pixel(10, 28).0[3], 0);
+        assert_eq!(art.get_pixel(28, 28).0, [2, 13, 41, 255]);
+    }
+
+    #[test]
+    fn the_glow_around_the_art_goes_with_the_tile() {
+        // A tenth of the art's green over the tile's face, on both sides of it.
+        let glow =
+            std::array::from_fn(|i| (TILE_FACE[i] * 0.9 + f32::from(GREEN[i]) * 0.1).round() as u8);
+        let icon = tile_with(TILE_FACE, |x, _| match x {
+            24..32 => Some(GREEN),
+            20..36 => Some(glow),
+            _ => None,
+        });
+        let art = without_tile(&icon);
+        assert_eq!(art.get_pixel(22, 28).0, [0; 4]);
+        assert_eq!(art.get_pixel(24, 28).0, [60, 220, 60, 255]);
+    }
+
+    #[test]
+    fn a_dark_figure_becomes_coverage_out_to_the_rim() {
+        let figure = FIGURE.map(|channel| channel as u8);
+        let icon = tile_with(SUPPLY_FACE, |x, _| (24..32).contains(&x).then_some(figure));
+        let art = figure_coverage(&icon);
+        for y in [0, 3, 28, 55] {
+            assert_eq!(art.get_pixel(28, y).0, [255; 4], "the figure at {y}");
+            assert_eq!(art.get_pixel(10, y).0, [0; 4], "the tile at {y}");
+        }
     }
 
     #[test]
     fn scaled_colors_stay_within_their_coverage() {
-        let mut image = tile_with_art();
-        clear_tile(&mut image);
-        premultiply(&mut image);
-        let art = image::imageops::resize(&image, 40, 40, FilterType::Nearest);
-        for size in scaled(&art) {
+        let icon = tile_with(TILE_FACE, |x, y| {
+            ((6..50).contains(&x) && (6..50).contains(&y)).then_some(GREEN)
+        });
+        for size in scaled(&without_tile(&icon)) {
             for pixel in size.pixels() {
                 let [r, g, b, a] = pixel.0;
                 assert!(r <= a && g <= a && b <= a);

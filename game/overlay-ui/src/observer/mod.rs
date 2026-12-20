@@ -638,8 +638,8 @@ pub(crate) const STAT_HEADING_HEIGHT: f32 = 14.0;
 pub(crate) const STAT_COLOR_BAR: f32 = PLAYER_SWATCH;
 
 /// Size of a resource glyph in a stats wing, and the gap between it and the number it names.
-pub(crate) const STAT_GLYPH: f32 = 12.0;
-pub(crate) const STAT_GLYPH_GAP: f32 = 5.0;
+pub(crate) const STAT_GLYPH: f32 = 14.0;
+pub(crate) const STAT_GLYPH_GAP: f32 = 3.0;
 
 /// Text size of a number in a stats wing. Smaller than the matchup bar's, which is read at a glance
 /// from across a room; these are read by someone who went looking for them.
