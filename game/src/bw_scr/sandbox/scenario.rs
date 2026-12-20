@@ -46,7 +46,10 @@ use crate::bw::Bw;
 use crate::bw::unit::Unit;
 use crate::bw_scr::BwScr;
 use crate::game_thread::{self, GameThreadMessage};
-use crate::sandbox_scenario::{ControlledBy, PlayerKind, Scenario};
+use crate::sandbox_scenario::{
+    ControlledBy, CreepRun, PlayerKind, Scenario, ScenarioOrder, ScenarioPlayer, ScenarioResource,
+    ScenarioUnit,
+};
 
 /// The game player id each of the setup's slots plays as, `None` for a slot that is no player.
 static SLOT_PLAYERS: Mutex<Vec<Option<u8>>> = Mutex::new(Vec::new());
@@ -98,6 +101,77 @@ impl UnitTag {
 /// The frame and state hash of the position the game opened on, once it has.
 static OPENED: Mutex<Option<(u32, String)>> = Mutex::new(None);
 
+/// What a capture read of the position the game opened on, once it has.
+static OPENED_READ: Mutex<Option<ReadBack>> = Mutex::new(None);
+
+/// What a capture of the game read, its units known by their tags rather than by the indexes the
+/// capture gave them and its resources by where they stand: two captures read the same position
+/// when these are equal, whatever order the game listed things in.
+#[derive(Debug, PartialEq)]
+struct ReadBack {
+    players: Vec<ScenarioPlayer>,
+    /// By tag, each unit's `index` and the indexes it names others by made tags.
+    units: Vec<(u32, ScenarioUnit)>,
+    resources: Vec<ScenarioResource>,
+    creep: Vec<CreepRun>,
+}
+
+impl ReadBack {
+    /// What `scenario` reads as, `tag` giving the tag of each of its units by index. `None` if a
+    /// unit has no tag.
+    fn of(scenario: &Scenario, tag: impl Fn(u32) -> Option<u32>) -> Option<ReadBack> {
+        let mut units = scenario
+            .units
+            .iter()
+            .map(|unit| Some((tag(unit.index)?, renumbered(unit, &tag)?)))
+            .collect::<Option<Vec<_>>>()?;
+        units.sort_by_key(|x| x.0);
+        let mut resources = scenario.resources.clone();
+        resources.sort_by_key(|x| (x.x, x.y, x.amount));
+        Some(ReadBack {
+            players: scenario.players.clone(),
+            units,
+            resources,
+            creep: scenario.creep.clone(),
+        })
+    }
+
+    /// What `captured` read. `None` outside a game.
+    unsafe fn captured(bw: &BwScr, captured: &capture::Captured) -> Option<ReadBack> {
+        let mut tags = HashMap::with_capacity(captured.indexes.len());
+        for (&address, &index) in &captured.indexes {
+            let unit = unsafe { Unit::from_ptr(address as *mut crate::bw::Unit)? };
+            tags.insert(index, unsafe { UnitTag::of(bw, unit)?.0 });
+        }
+        ReadBack::of(&captured.scenario, |index| tags.get(&index).copied())
+    }
+}
+
+/// `unit` with its own index and every index it names another unit by given by `renumber`.
+/// `None` if `renumber` gives none for one.
+fn renumbered(unit: &ScenarioUnit, renumber: impl Fn(u32) -> Option<u32>) -> Option<ScenarioUnit> {
+    let mut unit = unit.clone();
+    unit.index = renumber(unit.index)?;
+    if let ScenarioOrder::AttackUnit { target } = &mut unit.order {
+        *target = renumber(*target)?;
+    }
+    let state = &mut unit.state;
+    for index in [
+        &mut state.loaded_in,
+        &mut state.attached_to,
+        &mut state.builder,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        *index = renumber(*index)?;
+    }
+    if let Some(index) = state.rally.as_mut().and_then(|x| x.unit.as_mut()) {
+        *index = renumber(*index)?;
+    }
+    Some(unit)
+}
+
 /// The scenario Save writes over, once the game has been saved as one.
 static SAVED_AS: Mutex<Option<Identity>> = Mutex::new(None);
 
@@ -143,6 +217,7 @@ pub(super) fn reset_for_game_init() {
     *REREAD.lock() = None;
     *REBUILD_DUE.lock() = None;
     *OPENED.lock() = None;
+    *OPENED_READ.lock() = None;
     *SAVED_AS.lock() = None;
     let mut saves = SAVES.lock();
     saves.in_flight = None;
@@ -344,30 +419,37 @@ pub(super) unsafe fn note_opened(bw: &BwScr) {
     unsafe {
         let frame = bw.rollback_frame_count().unwrap_or(0);
         *OPENED.lock() = Some((frame, super::session::hash(bw)));
+        *OPENED_READ.lock() = capture::capture(bw).and_then(|x| ReadBack::captured(bw, &x));
     }
 }
 
 /// The index in the launched scenario of each unit made for it, by the unit's address, if the
-/// position is still the one the game opened on and every unit in it was made for the scenario:
-/// such a position is the scenario's own, saved as it was read.
+/// position is the one the game opened on and every unit in it was made for the scenario: such a
+/// position is the scenario's own, saved as it was read. It is the one opened on when the game is
+/// on that frame with that state hash, or when `captured` reads it as it was read then: an edit
+/// that saves nothing different (units given to a player the scenario doesn't have, a unit placed
+/// and erased again) leaves it the scenario's.
 unsafe fn units_as_opened(
     bw: &BwScr,
     launched: &Scenario,
-    captured: &HashMap<usize, u32>,
+    captured: &capture::Captured,
 ) -> Option<HashMap<usize, u32>> {
     unsafe {
         let frame = bw.rollback_frame_count()?;
         let opened = OPENED.lock().clone()?;
         if opened != (frame, super::session::hash(bw)) {
-            return None;
+            let read_back = ReadBack::captured(bw, captured)?;
+            if OPENED_READ.lock().as_ref() != Some(&read_back) {
+                return None;
+            }
         }
         let mut indexes = HashMap::new();
         for &(index, tag) in REBUILT_UNITS.lock().iter() {
             indexes.insert(*tag.unit(bw)? as usize, index);
         }
         let all = indexes.len() == launched.units.len()
-            && indexes.len() == captured.len()
-            && captured.keys().all(|x| indexes.contains_key(x));
+            && indexes.len() == captured.indexes.len()
+            && captured.indexes.keys().all(|x| indexes.contains_key(x));
         all.then_some(indexes)
     }
 }
@@ -596,17 +678,24 @@ unsafe fn capture_scenario(
     bw: &BwScr,
     rebuilt: bool,
 ) -> Option<(Scenario, Vec<(SimplifiedState, u32)>)> {
+    let captured = unsafe { capture::capture(bw)? };
+    // A position never edited, or edited back to what it was, is saved as the scenario read, which
+    // the game rebuilds to the same state: what it captures of it may differ, in air units pushed
+    // apart a pixel by their first frame, a patrol's way back, the order units and resources are
+    // listed in and what a file written by an earlier build left out (the creep), and would be
+    // another start, and another challenge.
+    let as_opened = match as_read() {
+        Some(read) => unsafe { units_as_opened(bw, read, &captured) },
+        None => None,
+    };
     let capture::Captured {
         mut scenario,
         simplified,
         mut indexes,
         player_ids,
-    } = unsafe { capture::capture(bw)? };
-    // A position never edited is saved as the scenario read, which the game rebuilds to the same
-    // state: what it captures of it may differ, in air units pushed apart a pixel by their first
-    // frame and in the order units are listed in, and would be another start.
+    } = captured;
     if let Some(read) = as_read()
-        && let Some(as_opened) = unsafe { units_as_opened(bw, read, &indexes) }
+        && let Some(as_opened) = as_opened
     {
         debug!("Sandbox scenario: the position is the one opened on, saved as it was read");
         scenario.players = read.players.clone();
@@ -830,5 +919,77 @@ mod test {
         let long = name_with_time(&"\u{1F600}".repeat(200), time);
         assert!(long.encode_utf16().count() <= MAX_NAME);
         assert!(long.ends_with(time));
+    }
+
+    fn terran() -> Scenario {
+        serde_json::from_str(include_str!(
+            "../../../../common/sandbox/round-trip-fixtures/terran.json"
+        ))
+        .unwrap()
+    }
+
+    /// `scenario` listed in reverse, its units renumbered from 100 down, with the tag each unit
+    /// would have by its new index.
+    fn relisted(scenario: &Scenario) -> (Scenario, impl Fn(u32) -> Option<u32>) {
+        let count = scenario.units.len() as u32;
+        let renumber = move |index: u32| Some(100 + count - index);
+        let mut relisted = scenario.clone();
+        relisted.units = scenario
+            .units
+            .iter()
+            .rev()
+            .map(|unit| renumbered(unit, renumber).unwrap())
+            .collect();
+        relisted.resources.reverse();
+        (relisted, move |index: u32| {
+            Some(1000 + (100 + count - index))
+        })
+    }
+
+    #[test]
+    fn a_position_reads_back_the_same_however_it_is_listed() {
+        let scenario = terran();
+        let (relisted, tag) = relisted(&scenario);
+        let read = ReadBack::of(&scenario, |index| Some(1000 + index)).unwrap();
+        assert_eq!(ReadBack::of(&relisted, tag), Some(read));
+    }
+
+    #[test]
+    fn a_unit_changed_reads_back_otherwise() {
+        let scenario = terran();
+        let read = ReadBack::of(&scenario, |index| Some(1000 + index)).unwrap();
+        let mut moved = scenario.clone();
+        moved.units[0].x += 1;
+        assert_ne!(ReadBack::of(&moved, |index| Some(1000 + index)), Some(read));
+
+        // A passenger moved to another transport names another unit.
+        let read = ReadBack::of(&scenario, |index| Some(1000 + index)).unwrap();
+        let mut reloaded = scenario.clone();
+        let passenger = reloaded
+            .units
+            .iter()
+            .position(|x| x.state.loaded_in.is_some())
+            .unwrap();
+        let transport = reloaded.units[passenger].state.loaded_in.unwrap();
+        let other = reloaded
+            .units
+            .iter()
+            .find(|x| [11, 125].contains(&x.unit_type) && x.index != transport)
+            .unwrap()
+            .index;
+        reloaded.units[passenger].state.loaded_in = Some(other);
+        assert_ne!(
+            ReadBack::of(&reloaded, |index| Some(1000 + index)),
+            Some(read)
+        );
+    }
+
+    #[test]
+    fn a_unit_without_a_tag_reads_back_as_nothing() {
+        let scenario = terran();
+        assert_eq!(
+            ReadBack::of(&scenario, |index| (index != 3).then_some(1000 + index)),
+            None
+        );
     }
 }
