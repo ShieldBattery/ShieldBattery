@@ -346,11 +346,11 @@ fn camera_title() -> String {
     tr!("observer.perspectiveCamera", "Follow camera")
 }
 
-/// What the selection and clicks toggle's card calls it.
+/// What the cursor, selection and clicks toggle's card calls it.
 fn actions_title() -> String {
     tr!(
         "observer.perspectiveActions",
-        "Selection, clicks and sounds"
+        "Cursor, selection, clicks and sounds"
     )
 }
 

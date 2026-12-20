@@ -14,9 +14,9 @@ pub struct PerspectiveView {
     pub choices: Vec<PerspectiveChoice>,
     /// Index into `choices` of the one being shown, if any.
     pub shown: Option<usize>,
-    /// Whether the shown player's camera is followed and their cursor drawn.
+    /// Whether the shown player's camera is followed.
     pub camera: bool,
-    /// Whether the shown player's selection and clicks are shown.
+    /// Whether the shown player's cursor, selection and clicks are shown.
     pub actions: bool,
     /// While the watcher has moved the camera away from a followed player's: how much of the wait
     /// before it follows again is left, from 1.0 down to 0.0. `None` when the camera is not

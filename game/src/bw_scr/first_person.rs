@@ -417,7 +417,7 @@ impl BwScr {
     ) -> Option<FollowedPlacement> {
         unsafe {
             let frame = &followed?.frame;
-            if !frame.show_cursor {
+            if !frame.show_actions {
                 return None;
             }
             let player = self
@@ -523,7 +523,7 @@ impl BwScr {
             let followed_index = followed.map(|x| x.track_index());
             // Whether the shown perspective's camera is one the viewer's isn't on.
             let camera_elsewhere = followed.is_some_and(|x| !x.frame.follow_camera);
-            let left_by_viewer = followed.is_some_and(|x| x.frame.show_cursor) && camera_elsewhere;
+            let left_by_viewer = followed.is_some_and(|x| x.frame.camera_overridden);
             first_person::recorded_cameras(time)
                 .into_iter()
                 .enumerate()
@@ -614,7 +614,7 @@ impl BwScr {
             let mut cursor = None;
             let mut hover = None;
             let mut drag_rect = None;
-            if frame.show_cursor {
+            if frame.show_actions {
                 let visible = view.focused && !view.grab_panning;
                 cursor = visible.then(|| projection.cursor(&view, &viewport));
                 // A tile of the viewer's selection panel is the same unit's as the player's button

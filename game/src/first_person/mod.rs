@@ -305,8 +305,8 @@ fn camera_at(track: &Track, viewports: &[(f64, Viewport)], time: f64) -> Option<
     (viewport.zoom > 0.0).then_some(RecordedCamera { screen, viewport })
 }
 
-/// How long the viewer's mouse has to stay still before their own cursor hides while a player's
-/// camera and cursor are shown, leaving only the player's cursor on screen.
+/// How long the viewer's mouse has to stay still before their own cursor hides while the camera
+/// is set to follow a player's and that player's cursor is shown, leaving only theirs on screen.
 const VIEWER_CURSOR_IDLE: Duration = Duration::from_secs(2);
 
 /// When the viewer last moved their mouse or pressed a button over the game window.
@@ -329,24 +329,25 @@ pub fn viewer_used_mouse() {
     *VIEWER_INPUT_AT.lock() = Some(Instant::now());
 }
 
-/// Whether the last drawn frame of the replay showed a player's camera and cursor. A perspective
-/// can be chosen without that: before its track starts, it has nothing to show.
+/// Whether the last drawn frame of the replay showed a player's perspective. One can be chosen
+/// without that: before its track starts, it has nothing to show.
 static PERSPECTIVE_DRAWN: AtomicBool = AtomicBool::new(false);
 
-/// Notes whether the frame just drawn showed a player's camera and cursor.
+/// Notes whether the frame just drawn showed a player's perspective.
 pub fn set_perspective_drawn(drawn: bool) {
     PERSPECTIVE_DRAWN.store(drawn, Ordering::Relaxed);
 }
 
-/// Whether the viewer's own cursor should be hidden: a player's camera and cursor are shown and the
-/// viewer hasn't used their mouse for a while.
+/// Whether the viewer's own cursor should be hidden: a player's cursor is shown, the camera is set
+/// to follow theirs and the viewer hasn't used their mouse for a while. A viewer who moves the
+/// camera themselves keeps their cursor.
 pub fn hide_viewer_cursor() -> bool {
     if !PERSPECTIVE_DRAWN.load(Ordering::Relaxed) {
         return false;
     }
     {
         let playback = PLAYBACK.lock();
-        if playback.track.is_none() || !playback.show_camera {
+        if playback.track.is_none() || !playback.show_camera || !playback.show_actions {
             return false;
         }
     }
@@ -372,9 +373,10 @@ static PLAYBACK: Mutex<Playback> = Mutex::new(Playback {
 struct Playback {
     /// Index into [`replay_tracks`] of the perspective shown, if any.
     track: Option<usize>,
-    /// Whether the player's camera and cursor are shown.
+    /// Whether the viewer's camera follows the player's.
     show_camera: bool,
-    /// Whether the player's selection and clicks are shown.
+    /// Whether the player's cursor is shown, with what they do with it: their selection, clicks,
+    /// selection box and building placement.
     show_actions: bool,
     /// Whether the viewer's camera follows the player's. The viewer moving the camera themselves
     /// detaches it, leaving everything else shown.
@@ -521,7 +523,10 @@ pub struct PlaybackFrame {
     /// puts the zoom back to the game's default. The viewer zooming afterwards takes the camera
     /// over as moving it does.
     pub reset_zoom: bool,
-    pub show_cursor: bool,
+    /// Whether the camera follows the player's but for the viewer having moved it away, which it
+    /// goes back from once they have left it alone for a while.
+    pub camera_overridden: bool,
+    /// Whether the player's cursor is shown, with what they do with it.
     pub show_actions: bool,
 }
 
@@ -541,7 +546,7 @@ pub fn playback_frame(frame: u32, frame_ms: f64, camera: ViewerCamera) -> Option
         time,
         follow_camera: playback.follows_camera(),
         reset_zoom: playback.starts_following(),
-        show_cursor: playback.show_camera,
+        camera_overridden: playback.show_camera && !playback.attached,
         show_actions: playback.show_actions,
     })
 }
