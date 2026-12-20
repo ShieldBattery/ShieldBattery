@@ -15,6 +15,7 @@ import logger from '../logging/logger'
 import { listRecentOpenMapFamilyReportTimes } from '../maps/map-family-report-models'
 import { getPermissions } from '../models/permissions'
 import { RedisSubscriber } from '../redis/redis'
+import { listRecentOpenScenarioReportTimes } from '../scenarios/scenario-models'
 import { Clock } from '../time/clock'
 import { UserSocketsGroup, UserSocketsManager } from '../websockets/socket-groups'
 import { TypedPublisher } from '../websockets/typed-publisher'
@@ -28,6 +29,23 @@ const KIND_PERMISSIONS: Record<AdminReportKind, keyof SbPermissions> = {
 
 const ALL_KINDS = Object.keys(KIND_PERMISSIONS) as AdminReportKind[]
 
+/**
+ * Map reports and scenario reports go to the same staff queue, so they're counted together: the
+ * newest `limit` of either.
+ */
+async function listRecentOpenMapAndScenarioReportTimes(options: {
+  since: Date
+  limit: number
+}): Promise<Date[]> {
+  const [mapTimes, scenarioTimes] = await Promise.all([
+    listRecentOpenMapFamilyReportTimes(options),
+    listRecentOpenScenarioReportTimes(options),
+  ])
+  return [...mapTimes, ...scenarioTimes]
+    .sort((a, b) => b.getTime() - a.getTime())
+    .slice(0, options.limit)
+}
+
 const KIND_QUERIES: Record<
   AdminReportKind,
   (options: { since: Date; limit: number }) => Promise<Date[]>
@@ -35,7 +53,7 @@ const KIND_QUERIES: Record<
   bugReports: listRecentUnresolvedBugReportTimes,
   gameReports: listRecentUnresolvedGameReportTimes,
   reviewRequests: listRecentPendingReviewRequestTimes,
-  mapReports: listRecentOpenMapFamilyReportTimes,
+  mapReports: listRecentOpenMapAndScenarioReportTimes,
 }
 
 /**

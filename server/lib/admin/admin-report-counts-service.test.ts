@@ -15,6 +15,7 @@ import { listRecentUnresolvedGameReportTimes } from '../games/game-reports-model
 import { listRecentOpenMapFamilyReportTimes } from '../maps/map-family-report-models'
 import { getPermissions } from '../models/permissions'
 import { RedisSubscriber } from '../redis/redis'
+import { listRecentOpenScenarioReportTimes } from '../scenarios/scenario-models'
 import { FakeClock } from '../time/testing/fake-clock'
 import { RequestSessionLookup } from '../websockets/session-lookup'
 import { UserSocketsManager } from '../websockets/socket-groups'
@@ -39,6 +40,9 @@ vi.mock('../games/game-models', () => ({
 vi.mock('../maps/map-family-report-models', () => ({
   listRecentOpenMapFamilyReportTimes: vi.fn(),
 }))
+vi.mock('../scenarios/scenario-models', () => ({
+  listRecentOpenScenarioReportTimes: vi.fn(),
+}))
 vi.mock('../models/permissions', () => ({
   getPermissions: vi.fn(),
 }))
@@ -47,6 +51,7 @@ const bugTimesMock = asMockedFunction(listRecentUnresolvedBugReportTimes)
 const gameTimesMock = asMockedFunction(listRecentUnresolvedGameReportTimes)
 const reviewTimesMock = asMockedFunction(listRecentPendingReviewRequestTimes)
 const mapTimesMock = asMockedFunction(listRecentOpenMapFamilyReportTimes)
+const scenarioTimesMock = asMockedFunction(listRecentOpenScenarioReportTimes)
 const getPermissionsMock = asMockedFunction(getPermissions)
 
 class FakeRedisSubscriber {
@@ -123,6 +128,7 @@ describe('admin/admin-report-counts-service', () => {
     gameTimesMock.mockReset().mockResolvedValue([new Date(BASE_TIME - 2000)])
     reviewTimesMock.mockReset().mockResolvedValue([new Date(BASE_TIME - 3000)])
     mapTimesMock.mockReset().mockResolvedValue([new Date(BASE_TIME - 4000)])
+    scenarioTimesMock.mockReset().mockResolvedValue([])
     getPermissionsMock.mockReset()
 
     nydus = createFakeNydusServer()
@@ -205,6 +211,17 @@ describe('admin/admin-report-counts-service', () => {
     expect(mapTimesMock).toHaveBeenCalledWith({
       since: new Date(BASE_TIME - ADMIN_REPORT_COUNT_WINDOW_MS),
       limit: ADMIN_REPORT_COUNT_MAX,
+    })
+  })
+
+  test('counts scenario reports with map reports, newest first', async () => {
+    scenarioTimesMock.mockResolvedValue([new Date(BASE_TIME - 5000), new Date(BASE_TIME - 100)])
+    const admin = connect(1, perms({ manageMaps: true }))
+    await flush()
+
+    expect(admin.publish).toHaveBeenCalledWith(MAP_PATH, {
+      kind: 'mapReports',
+      createdAt: [BASE_TIME - 100, BASE_TIME - 4000, BASE_TIME - 5000],
     })
   })
 

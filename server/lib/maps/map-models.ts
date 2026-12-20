@@ -258,6 +258,26 @@ export async function resolveMapId(mapId: SbMapId): Promise<SbMapId> {
   return (await resolveMapIds([mapId]))[0]
 }
 
+/**
+ * Returns the ID of the map file whose hash is `hash` (in hex, as the app writes it), or
+ * `undefined` if the server doesn't have that file.
+ */
+export async function findMapIdByHash(hash: string): Promise<SbMapId | undefined> {
+  if (!/^[0-9a-f]{64}$/i.test(hash)) {
+    return undefined
+  }
+
+  const { client, done } = await db()
+  try {
+    const result = await client.query<{ id: SbMapId }>(sql`
+      SELECT id FROM maps WHERE hash = ${Buffer.from(hash, 'hex')}
+    `)
+    return result.rows[0]?.id
+  } finally {
+    done()
+  }
+}
+
 /** The map (family) an ID from a map page URL names. */
 export interface ResolvedMapPageId {
   familyId: MapFamilyId
