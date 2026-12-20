@@ -59,8 +59,6 @@ import {
   MAKER_RAIL_SIZE,
   MAP_RAIL_SIZE,
   MIN_RECENT_MAPS,
-  RAIL_GAP,
-  railColumnSteps,
   RECENT_MAPS_COUNT,
   recommendationShowAllTag,
   recommendationSubtitle,
@@ -72,6 +70,7 @@ import {
 import { urlForMapFile } from './map-family-files'
 import { useMapHostAction } from './map-host-action'
 import { MapFileImage } from './map-image'
+import { Rail } from './map-rail'
 import {
   MapRowControlButton,
   MapRowLink,
@@ -283,72 +282,6 @@ const SectionSubtitle = styled.div`
   ${bodyMedium};
   color: var(--theme-on-surface-variant);
 `
-
-/** The width a rail's grid lays out its columns against. */
-const RailContainer = styled.div`
-  container: discover-rail / inline-size;
-`
-
-/**
- * The container queries giving a rail of cards at least `minCardWidth` wide one column per card
- * that fits, up to `maxColumns`, and taking the cards past the last column out of the layout, so
- * they can't be reached by keyboard either.
- */
-function railColumnRules(minCardWidth: number, maxColumns: number): string {
-  const steps = railColumnSteps(minCardWidth, RAIL_GAP, maxColumns)
-  return steps
-    .map((step, i) => {
-      const next = steps[i + 1]
-      const conditions = [
-        step.fromWidth > 0 ? `(width >= ${step.fromWidth}px)` : undefined,
-        next ? `(width < ${next.fromWidth}px)` : undefined,
-      ]
-        .filter(condition => !!condition)
-        .join(' and ')
-      return `
-        @container discover-rail ${conditions} {
-          grid-template-columns: repeat(${step.columns}, minmax(0, 1fr));
-
-          & > :nth-child(n + ${step.columns + 1}) {
-            display: none;
-          }
-        }
-      `
-    })
-    .join('')
-}
-
-/**
- * One row of cards, as many as fit the width in equal columns, never scrolling sideways. The cards
- * that don't fit aren't shown at all.
- */
-const RailGrid = styled.div<{ $minCardWidth: number; $maxColumns: number }>`
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  column-gap: ${RAIL_GAP}px;
-
-  ${props => railColumnRules(props.$minCardWidth, props.$maxColumns)}
-`
-
-function Rail({
-  minCardWidth,
-  maxColumns,
-  children,
-}: {
-  /** The narrowest a card can be. */
-  minCardWidth: number
-  /** The most cards the rail holds. */
-  maxColumns: number
-  children: React.ReactNode
-}) {
-  return (
-    <RailContainer>
-      <RailGrid $minCardWidth={minCardWidth} $maxColumns={maxColumns}>
-        {children}
-      </RailGrid>
-    </RailContainer>
-  )
-}
 
 /** The breakpoints at which the Jump back in grid narrows, by the width of its container. */
 const RecentGridContainer = styled.div`
