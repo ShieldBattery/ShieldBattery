@@ -10,6 +10,7 @@ import {
   FramePacing,
   LocalSettings,
   MAX_ROLLBACK_TARGET,
+  OVERLAY_SIZES,
   ScrSettings,
 } from '../../common/settings/local-settings'
 
@@ -75,6 +76,7 @@ const LOCAL_SETTING_VALIDATORS: Partial<Record<keyof LocalSettings, Validator>> 
   legacyCursorSizing: isBoolean,
   startingFog: isOneOf(ALL_STARTING_FOG),
   minimapTerrainHidden: isBoolean,
+  overlaySize: isOneOf(OVERLAY_SIZES),
   minimapColorMode: isOneOf(ALL_MINIMAP_COLOR_MODES),
   framePacing: isOneOf(ALL_FRAME_PACINGS),
   rollbackTarget: isIntegerIn(0, MAX_ROLLBACK_TARGET),

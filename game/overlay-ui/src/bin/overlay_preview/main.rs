@@ -67,7 +67,7 @@ const VIEWPORT_EDGE: Color32 = Color32::from_rgb(0x35, 0x3d, 0x45);
 
 /// The resolutions every scenario preset is rendered at offline: the smallest and the reference
 /// 16:9 screens, the common windowed one between them, 1440p, where the overlay is drawn at a third
-/// more pixels than points, and the 4:3 screen SD graphics give the game.
+/// more pixels to the point, and the 4:3 screen SD graphics give the game.
 const RENDER_SIZES: [ResolutionPreset; 5] = [
     ResolutionPreset::R1280x720,
     ResolutionPreset::R1600x900,
@@ -101,6 +101,8 @@ struct Args {
     /// Only the offline renders whose file name contains this, for looking at one screen without
     /// waiting on all of them.
     only: Option<String>,
+    /// The overlay size offline renders are drawn at, in percent of the default size.
+    size_percent: u32,
 }
 
 fn parse_args() -> Args {
@@ -111,6 +113,7 @@ fn parse_args() -> Args {
         lang: None,
         blending: raster::Blending::Premultiplied,
         only: None,
+        size_percent: overlay_ui::kit::pixels::DEFAULT_SIZE_PERCENT,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -120,6 +123,10 @@ fn parse_args() -> Args {
             "--render" => args.render_dir = it.next().map(PathBuf::from),
             "--game-blending" => args.blending = raster::Blending::Straight,
             "--only" => args.only = it.next(),
+            "--size" => match it.next().and_then(|percent| percent.parse::<u32>().ok()) {
+                Some(percent) => args.size_percent = percent,
+                None => eprintln!("overlay-preview: --size takes a percentage"),
+            },
             "--lang" => match it.next().as_deref().and_then(Locale::from_tag) {
                 Some(locale) => args.lang = Some(locale),
                 None => {
@@ -150,6 +157,7 @@ fn main() -> eframe::Result<()> {
             args.lang,
             args.blending,
             args.only.as_deref(),
+            args.size_percent,
         ) {
             Ok(paths) => {
                 for path in paths {
@@ -166,7 +174,14 @@ fn main() -> eframe::Result<()> {
 
     if args.smoke {
         let dir = std::env::temp_dir().join("overlay-preview-smoke");
-        match render_all(&dir, backdrop.as_ref(), None, args.blending, None) {
+        match render_all(
+            &dir,
+            backdrop.as_ref(),
+            None,
+            args.blending,
+            None,
+            overlay_ui::kit::pixels::DEFAULT_SIZE_PERCENT,
+        ) {
             Ok(paths) => {
                 println!(
                     "overlay-preview smoke: OK ({} images under {})",
@@ -296,13 +311,15 @@ fn pinned_pointer_event(knobs: &Knobs, ctx: &egui::Context) -> Option<Event> {
 }
 
 /// Renders every scenario preset at every offline resolution into `dir`, returning what it wrote.
-/// `only` keeps the renders whose file name contains it.
+/// `only` keeps the renders whose file name contains it, and `size_percent` is the overlay size
+/// every render is drawn at.
 fn render_all(
     dir: &Path,
     backdrop: Option<&RgbaImage>,
     lang: Option<Locale>,
     blending: raster::Blending,
     only: Option<&str>,
+    size_percent: u32,
 ) -> std::io::Result<Vec<PathBuf>> {
     std::fs::create_dir_all(dir)?;
     let mut written = Vec::new();
@@ -314,18 +331,15 @@ fn render_all(
         for &resolution in case.sizes() {
             let mut knobs = Knobs::default();
             case.preset.apply(&mut knobs);
+            knobs.screen.size_percent = size_percent;
             knobs.pseudolocale = case.pseudolocale;
             if let Some(lang) = lang {
                 knobs.language = lang;
             }
             apply_language(&knobs);
             // Offline there is no window to match, so the preset's own pixels set the scale.
-            let screen = VirtualScreen::resolve(
-                resolution,
-                ScaleMode::EmulateResolution,
-                knobs.screen.compact_ramp,
-                0.0,
-            );
+            let screen =
+                VirtualScreen::resolve(resolution, ScaleMode::EmulateResolution, size_percent, 0.0);
 
             let mut host = GameHost::new();
             let mut state = scenarios::UiState::new(&knobs);
@@ -336,7 +350,7 @@ fn render_all(
             let width = screen.physical.x.round() as u32;
             let height = screen.physical.y.round() as u32;
             let path = dir.join(format!(
-                "{}-{}{}{}{}-{}x{}.png",
+                "{}-{}{}{}{}{}-{}x{}.png",
                 case.preset.kind().slug(),
                 case.preset.label(),
                 case.moment
@@ -345,6 +359,7 @@ fn render_all(
                 if case.pseudolocale { "-pseudo" } else { "" },
                 lang.map(|lang| format!("-{}", lang.tag()))
                     .unwrap_or_default(),
+                size_suffix(size_percent),
                 width,
                 height
             ));
@@ -395,6 +410,30 @@ fn render_all(
         }
     }
     Ok(written)
+}
+
+/// How a render's file name says it was drawn at other than the default size.
+fn size_suffix(size_percent: u32) -> String {
+    if size_percent == overlay_ui::kit::pixels::DEFAULT_SIZE_PERCENT {
+        String::new()
+    } else {
+        format!("-size{size_percent}")
+    }
+}
+
+/// The knob for the player's overlay size preference. Returns whether it changed.
+fn size_percent_ui(ui: &mut egui::Ui, size_percent: &mut u32) -> bool {
+    let mut changed = false;
+    egui::ComboBox::from_label("overlay size")
+        .selected_text(format!("{size_percent}%"))
+        .show_ui(ui, |ui| {
+            for percent in overlay_ui::kit::pixels::SIZE_PERCENTS {
+                changed |= ui
+                    .selectable_value(size_percent, percent, format!("{percent}%"))
+                    .changed();
+            }
+        });
+    changed
 }
 
 /// What the last frame's pass reported, for the status line under the viewport.
@@ -502,7 +541,7 @@ impl PreviewApp {
         let screen = VirtualScreen::resolve(
             screen_knobs.preset,
             screen_knobs.scale_mode,
-            screen_knobs.compact_ramp,
+            screen_knobs.size_percent,
             viewport.height() * host_pixels_per_point,
         );
         let blit = Blit::new(viewport, screen.points);
@@ -564,6 +603,14 @@ impl PreviewApp {
         if outcome.open_game_menu {
             self.knobs.host.game_menu_spawned = true;
             self.dirty = true;
+        }
+        // The game DLL draws the overlay at the size picked from the next frame on; the knob is what
+        // the emulated screen is drawn at.
+        for change in &outcome.setting_changes {
+            if let overlay_ui::options::SettingChange::OverlaySize(size) = *change {
+                self.knobs.screen.size_percent = size;
+                self.dirty = true;
+            }
         }
         // Hotkeys move the panel prefs, and where they leave them is what persists.
         let prefs = *self.shell.panel_prefs();
@@ -691,9 +738,7 @@ impl PreviewApp {
                 .on_hover_text(mode.description());
             changed |= response.changed();
         }
-        changed |= ui
-            .checkbox(&mut screen.compact_ramp, "compact ramp (scale / 1.25)")
-            .changed();
+        changed |= size_percent_ui(ui, &mut screen.size_percent);
         changed |= ui
             .checkbox(&mut self.knobs.show_guides, "show reserve guides")
             .changed();

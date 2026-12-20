@@ -35,7 +35,7 @@ use crate::observer::{
 };
 
 /// How wide the panel is laid out as one row, in overlay points.
-pub const PANEL_WIDTH: f32 = 651.0;
+pub const PANEL_WIDTH: f32 = super::BOTTOM_COLUMN_WIDTH;
 
 /// The room inside the panel's chrome.
 const CONTENT_WIDTH: f32 = PANEL_WIDTH - 24.0;
@@ -44,7 +44,7 @@ const CONTENT_WIDTH: f32 = PANEL_WIDTH - 24.0;
 const COLOR_BAR: f32 = super::PLAYER_SWATCH;
 
 /// Gap between that square and the first slot.
-const BAR_GAP: f32 = 10.0;
+const BAR_GAP: f32 = super::COLUMN_SWATCH_GAP;
 
 /// The digits a group answers to, in the order a keyboard reads them.
 ///
@@ -53,11 +53,11 @@ const BAR_GAP: f32 = 10.0;
 const GROUP_KEYS: [u8; 10] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 0];
 
 /// Size of one slot: the digit over what the group is, with how many tucked into its corner.
-const TILE_WIDTH: f32 = 56.0;
+const TILE_WIDTH: f32 = super::COLUMN_TILE_WIDTH;
 const TILE_HEIGHT: f32 = 46.0;
 
 /// Gap between two slots.
-const TILE_GAP: f32 = 5.0;
+const TILE_GAP: f32 = super::COLUMN_TILE_GAP;
 
 /// The narrowest a slot is drawn, on a screen that leaves the panel less than its design width: as
 /// narrow as a group of two kinds still names both of them in.

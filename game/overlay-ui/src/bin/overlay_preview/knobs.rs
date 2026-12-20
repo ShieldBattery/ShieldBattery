@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use overlay_ui::i18n::Locale;
+use overlay_ui::kit::pixels::DEFAULT_SIZE_PERCENT;
 use serde::{Deserialize, Serialize};
 
 use crate::host_knobs;
@@ -13,14 +14,23 @@ use crate::scenarios::{
 use crate::virtual_screen::{ResolutionPreset, ScaleMode};
 
 /// How the emulated screen is set up.
-#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ScreenKnobs {
     pub preset: ResolutionPreset,
     pub scale_mode: ScaleMode,
-    /// The design's opt-in compact ramp, which divides the scale so the overlay takes less of a
-    /// high-resolution screen.
-    pub compact_ramp: bool,
+    /// The player's overlay size setting, in percent of the default size.
+    pub size_percent: u32,
+}
+
+impl Default for ScreenKnobs {
+    fn default() -> Self {
+        ScreenKnobs {
+            preset: ResolutionPreset::default(),
+            scale_mode: ScaleMode::default(),
+            size_percent: DEFAULT_SIZE_PERCENT,
+        }
+    }
 }
 
 /// What is drawn behind the overlay on the emulated screen.

@@ -289,14 +289,16 @@ impl BwScr {
                     // pass scales it onto the backbuffer. The backbuffer's backend target can't
                     // tell the renderers apart, being null under Prism's DX11 as well.
                     let backbuffer_drawable = self.is_prism_renderer(renderer);
+                    // Read every frame, as the player can pick another size mid-game.
+                    let overlay_size = self.options.lock().overlay_size;
                     let render_target = if backbuffer_drawable {
-                        draw_inject::RenderTarget::backbuffer(backbuffer, ui_target)
+                        draw_inject::RenderTarget::backbuffer(backbuffer, ui_target, overlay_size)
                     } else {
                         warn_once!(
                             "The overlay draws to the UI target, as the renderer isn't Prism \
                              (DX9 renderer: {is_dx9_renderer})"
                         );
-                        draw_inject::RenderTarget::whole(ui_target, 1)
+                        draw_inject::RenderTarget::whole(ui_target, 1, overlay_size)
                     };
                     let ui_render_target =
                         draw_inject::RenderTarget::sharing_points(ui_target, 1, &render_target);
@@ -309,7 +311,7 @@ impl BwScr {
                         // which reports the game as it was before its first second.
                         let game_stats_guard = self.game_stats.lock();
                         let game_stats = game_stats_guard.as_deref();
-                        let size = render_target.size();
+                        let screen = render_target.overlay_screen();
                         // A snapshot of who has lost connection, for the survivor overlay. `None`
                         // (a replay, or a re-entrant lock) renders as an all-healthy status.
                         let disconnect_status =
@@ -402,7 +404,7 @@ impl BwScr {
                                 },
                                 apm,
                                 game_stats,
-                                size,
+                                screen,
                                 game_thread::setup_info(),
                                 &disconnect_status,
                                 net_stats.as_ref(),

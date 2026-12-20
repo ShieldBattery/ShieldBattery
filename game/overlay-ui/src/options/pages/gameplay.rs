@@ -2,14 +2,20 @@
 
 use egui::Ui;
 
+use crate::kit::pixels::{SIZE_PERCENTS, largest_size_percent_on};
 use crate::options::fields::{
-    group_header, group_note, hint, segmented_row, slider_row, stepper_row, switch_row,
+    group_header, group_note, hint, segmented_row, slider_row, stepper_row, switch_row, warning,
 };
 use crate::options::{
     APM_ALERT_VALUE, CONSOLE_SKINS, MinimapColorMode, MinimapPosition, MinimapTerrain,
     OptionsOutcome, OptionsView, SettingChange, StartingFog, UNIT_SKINS, UnitPortraits,
 };
 use crate::tr;
+
+/// How one of the overlay's sizes ([`SIZE_PERCENTS`]) is written.
+fn overlay_size_label(percent: u32) -> String {
+    tr!("options.sizePercent", "{{percent}}%", percent = percent)
+}
 
 pub(super) fn draw(ui: &mut Ui, view: &OptionsView, outcome: &mut OptionsOutcome) {
     group_header(ui, &tr!("options.groupInterface", "Interface"), false);
@@ -24,6 +30,36 @@ pub(super) fn draw(ui: &mut Ui, view: &OptionsView, outcome: &mut OptionsOutcome
         outcome
             .changes
             .push(SettingChange::UnitPortraits(portraits));
+    }
+    if let Some(size) = segmented_row(
+        ui,
+        &tr!("options.overlaySize", "Interface size"),
+        &SIZE_PERCENTS,
+        view.overlay_size,
+        overlay_size_label,
+        false,
+    ) {
+        outcome.changes.push(SettingChange::OverlaySize(size));
+    }
+    hint(
+        ui,
+        &tr!(
+            "options.overlaySizeHint",
+            "How large ShieldBattery's panels and text are drawn over the game."
+        ),
+    );
+    // Past the largest size the screen has room for, every size draws the same as that one, so a
+    // player who picked one of them is told why it did not grow.
+    let largest = largest_size_percent_on(ui.ctx());
+    if view.overlay_size > largest {
+        warning(
+            ui,
+            &tr!(
+                "options.overlaySizeNoRoom",
+                "This screen only has room for {{size}}.",
+                size = overlay_size_label(largest)
+            ),
+        );
     }
     switch_row(
         ui,

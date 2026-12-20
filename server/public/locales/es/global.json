@@ -3216,6 +3216,11 @@
           "shown": "Visible",
           "title": "Terreno del minimapa"
         },
+        "overlaySize": {
+          "percent": "{{percent}}%",
+          "title": "Tamaño de la interfaz",
+          "tooltip": "Tamaño de los paneles y textos de ShieldBattery sobre el juego. Nunca serán más grandes de lo que permite la pantalla."
+        },
         "showBonusSkins": "Mostrar aspectos de bonificación",
         "skins": {
           "description": "Deben comprarse a Blizzard.",

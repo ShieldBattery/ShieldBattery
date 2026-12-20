@@ -598,14 +598,21 @@ pub(crate) const WING_TOP_GAP: f32 = 14.0;
 /// Gap between a panel and whatever the next one down is placed under.
 pub(crate) const WING_GAP: f32 = 12.0;
 
-/// How wide the bottom panels' column of production stood on control groups is laid out: the
-/// design's width of the wider of the two.
-pub(crate) const BOTTOM_COLUMN_WIDTH: f32 = if control_groups::PANEL_WIDTH > production::PANEL_WIDTH
-{
-    control_groups::PANEL_WIDTH
-} else {
-    production::PANEL_WIDTH
-};
+/// How wide the bottom panels' column of production stood on control groups is laid out. Both
+/// panels are this wide with a full row of tiles on them.
+///
+/// Five points more would leave a 16:9 replay from 1080p up, at the default size, no room for the
+/// column beside the selection panel (see [`ROW_WIDTH`]).
+pub(crate) const BOTTOM_COLUMN_WIDTH: f32 = 620.0;
+
+/// How wide a tile of that column is, and the gap between two. Production and control groups both
+/// lay their rows out by these, so the tiles of one stand straight over the tiles of the other.
+pub(crate) const COLUMN_TILE_WIDTH: f32 = 52.0;
+pub(crate) const COLUMN_TILE_GAP: f32 = 6.0;
+
+/// Gap between the square of the player's own color that leads a row of that column and the row's
+/// first tile.
+pub(crate) const COLUMN_SWATCH_GAP: f32 = 10.0;
 
 /// The narrowest run of the bottom edge the bottom panels are laid along as one row: the production
 /// and control-group column, and the selection panel beside it. Any narrower and the row would have

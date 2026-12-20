@@ -1875,8 +1875,7 @@ pub enum Showcase {
 /// Where a preset rests the pointer, for the readings the overlay only gives while it is hovered.
 ///
 /// An offline render has no pointer of its own, so a screen whose whole point is what the pointer
-/// is over has to say where it is. The points are the design's own 1920x1080 ones, which is the
-/// space every render size is laid out in.
+/// is over has to say where it is.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Hover {
     /// Nowhere: every screen that is only being read.

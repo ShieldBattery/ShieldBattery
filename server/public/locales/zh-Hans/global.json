@@ -3098,6 +3098,11 @@
           "shown": "显示",
           "title": "小地图地形"
         },
+        "overlaySize": {
+          "percent": "{{percent}}%",
+          "title": "界面大小",
+          "tooltip": "游戏画面上 ShieldBattery 面板和文字的显示大小，不会超出屏幕所能容纳的范围。"
+        },
         "showBonusSkins": "显示奖励皮肤",
         "skins": {
           "description": "需从暴雪购买。",

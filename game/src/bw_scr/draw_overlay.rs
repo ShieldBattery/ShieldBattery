@@ -542,6 +542,15 @@ fn load_dynamic_fonts() -> overlay_ui::DynamicFonts {
     overlay_ui::load_dynamic_fonts(&directory.join(overlay_ui::fonts::DYNAMIC_FONT_DIR))
 }
 
+/// The screen the overlay is laid out on this frame.
+#[derive(Copy, Clone, Debug)]
+pub struct OverlayScreen {
+    /// Its size in pixels.
+    pub size: (u32, u32),
+    /// How many of those pixels a point covers (see `overlay_ui::kit::pixels::pixels_per_point`).
+    pub pixels_per_point: f32,
+}
+
 /// The draw layer the overlay is drawn at.
 ///
 /// Above every layer SC:R draws, including the final pass that scales its UI render target onto the
@@ -655,7 +664,7 @@ impl OverlayState {
         bw: &BwVars,
         apm: Option<&ApmStats>,
         game_stats: Option<&GameStats>,
-        screen_size: (u32, u32),
+        screen: OverlayScreen,
         setup_info: Option<&GameSetupInfo>,
         disconnect_status: &DisconnectStatus,
         net_stats: Option<&NetStatsStatus>,
@@ -686,10 +695,13 @@ impl OverlayState {
         // render target and other times 1706x960 on HD with 1080p screen?
         // And 3412x1920 when forcing 4k assets..
         //
-        // The overlay is at most 1080 points tall, at a higher pixel density on a taller target,
-        // and scaled down further on a target narrower than 16:10 (see `pixels_per_point`).
-        let pixels_per_point =
-            overlay_ui::kit::pixels::pixels_per_point(screen_size.0 as f32, screen_size.1 as f32);
+        // The overlay is laid out on the same number of points on every wide target past a certain
+        // height, at a higher pixel density on a taller one, and scaled down on a target narrower
+        // than 16:10, then scaled by the player's size setting (see `pixels_per_point`).
+        let OverlayScreen {
+            size: screen_size,
+            pixels_per_point,
+        } = screen;
         self.ctx.set_pixels_per_point(pixels_per_point);
 
         // This exists for the weird 3412x1920 render target, since
@@ -716,8 +728,10 @@ impl OverlayState {
         let screen_size_changed = self.screen_size != screen_size;
         if screen_size_changed {
             debug!(
-                "Overlay screen is {}x{} points at {pixels_per_point} pixels per point",
-                screen_size.0, screen_size.1
+                "Overlay screen is {}x{} points at {pixels_per_point} pixels per point (size {}%)",
+                screen_size.0,
+                screen_size.1,
+                options.lock().overlay_size,
             );
         }
         self.screen_size = screen_size;

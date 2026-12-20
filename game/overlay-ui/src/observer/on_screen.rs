@@ -67,9 +67,9 @@ use crate::observer::{
     unit_codes, vision_alpha,
 };
 
-// A label's sizes, in points on a screen 1080 lines tall, which the overlay scales a point to keep
-// to. They are set for a watcher of a stream 720 lines tall, where a point is two thirds of a
-// pixel, to still read the counts through its encoding.
+// A label's sizes, in points. They are set for a watcher of a 1080p game streamed at 720 lines,
+// where a point is under three quarters of a pixel, to still read the counts through the stream's
+// encoding.
 
 /// Height of the band a group's owner is named on.
 const NAME_BAND_HEIGHT: f32 = 19.0;

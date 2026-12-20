@@ -1,10 +1,11 @@
 //! Where the observer's surfaces go on a screen of whatever shape the game hands the overlay.
 //!
-//! The design draws its panels on a 1920-point-wide screen, which every 16:9 resolution gives. A
-//! 4:3 screen is 1280 points wide, and so is a 720p one, and on those the panels the design sets
-//! side by side no longer fit side by side. So nothing here is placed at the design's absolute
-//! coordinates: each surface is placed against the screen's edges and against the surfaces already
-//! placed, and a surface with no room left gives way rather than overlapping one that has it.
+//! How many points a screen has depends on its resolution, its shape and the size the player draws
+//! the overlay at (see [`crate::kit::pixels`]): at the default one a 1080p screen is 1728 points wide,
+//! and a 720p one is 1280, where the panels the wider screen sets side by side no longer fit side by
+//! side. So nothing here is placed at absolute coordinates: each surface is placed against the
+//! screen's edges and against the surfaces already placed, and a surface with no room left gives way
+//! rather than overlapping one that has it.
 //!
 //! The surfaces a watcher can least do without never give way: the matchup, the minimap, the
 //! selection panel and the playback controls are placed first. The rest, the bottom panels' column
@@ -350,16 +351,31 @@ mod tests {
         bottom_band(screen, run, corner)
     }
 
+    /// The 16:9 and wider render targets a player is likely to have from 1080p up, and 1080p a
+    /// pixel short of its width, which is what HD graphics can leave the game drawn in.
+    const WIDE_TARGETS: [(f32, f32); 6] = [
+        (1919.0, 1080.0),
+        (1920.0, 1080.0),
+        (2560.0, 1080.0),
+        (2560.0, 1440.0),
+        (3440.0, 1440.0),
+        (3840.0, 2160.0),
+    ];
+
     #[test]
     fn a_wide_screen_lays_the_bottom_panels_along_one_row() {
-        for plate in [true, false] {
-            let run = bottom_run(1920.0, 1080.0, plate);
-            let row = BottomRow::along(run).expect("a 1080p screen has room for the row");
-            assert_eq!(row.column.left, run.left);
-            assert_eq!(row.column.width(), BOTTOM_COLUMN_WIDTH);
-            assert_eq!(row.selection.right, run.right);
-            assert_eq!(row.selection.width(), selection::PANEL_WIDTH);
-            assert!(row.selection.left - row.column.right >= WING_GAP);
+        for (pixel_width, pixel_height) in WIDE_TARGETS {
+            let (width, height) = points(pixel_width, pixel_height);
+            for plate in [true, false] {
+                let run = bottom_run(width, height, plate);
+                let row = BottomRow::along(run)
+                    .unwrap_or_else(|| panic!("{pixel_width}x{pixel_height} has room for the row"));
+                assert_eq!(row.column.left, run.left);
+                assert!((row.column.width() - BOTTOM_COLUMN_WIDTH).abs() < 0.01);
+                assert_eq!(row.selection.right, run.right);
+                assert_eq!(row.selection.width(), selection::PANEL_WIDTH);
+                assert!(row.selection.left - row.column.right >= WING_GAP);
+            }
         }
     }
 
@@ -444,7 +460,12 @@ mod tests {
 
     /// The size in points of a render target `width` x `height` pixels.
     fn points(width: f32, height: f32) -> (f32, f32) {
-        let scale = crate::kit::pixels::pixels_per_point(width, height);
+        points_at(width, height, crate::kit::pixels::DEFAULT_SIZE_PERCENT)
+    }
+
+    /// The same, with the overlay drawn at `size_percent` of the default size.
+    fn points_at(width: f32, height: f32, size_percent: u32) -> (f32, f32) {
+        let scale = crate::kit::pixels::pixels_per_point(width, height, size_percent);
         (width / scale, height / scale)
     }
 
@@ -523,6 +544,39 @@ mod tests {
             assert_eq!(
                 selection_run(bottom_run(width, height, true)).width(),
                 selection::PANEL_WIDTH
+            );
+        }
+    }
+
+    /// However large the player sets the overlay, the screen keeps room for the selection panel
+    /// between the minimap and the plate, so the surfaces that never give way still share the
+    /// bottom edge.
+    #[test]
+    fn the_largest_size_keeps_the_selection_panel_between_the_minimap_and_the_plate() {
+        use crate::kit::pixels::SIZE_PERCENTS;
+        use crate::observer::minimap;
+        use crate::playback_controls::PlaybackControlsPlacement;
+        let wide = [
+            (1280.0, 720.0),
+            (1366.0, 768.0),
+            (1600.0, 900.0),
+            (1920.0, 1080.0),
+            (1920.0, 1200.0),
+            (2560.0, 1080.0),
+            (2560.0, 1440.0),
+            (3840.0, 2160.0),
+        ];
+        let largest = *SIZE_PERCENTS.last().unwrap();
+        for (pixel_width, pixel_height) in NARROW_TARGETS.into_iter().chain(wide) {
+            let (width, height) = points_at(pixel_width, pixel_height, largest);
+            let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, height));
+            let frame = minimap::footprint(screen, minimap_square(screen, None));
+            let plate = PlaybackControlsPlacement::default().rect(screen);
+            let beside = span(frame.right() + WING_GAP, plate.left() - WING_GAP);
+            assert!(
+                beside.width() >= selection::PANEL_WIDTH,
+                "{pixel_width}x{pixel_height} leaves {} beside the plate",
+                beside.width()
             );
         }
     }

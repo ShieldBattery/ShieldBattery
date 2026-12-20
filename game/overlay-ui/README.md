@@ -171,7 +171,8 @@ replay plate's corner whether or not the plate is up: the bottom-right corner st
 plate or a streamer's camera, and the selection panel never moves as the plate comes and goes. The
 selection panel keeps the band's far end, and the column of production stood on control groups
 keeps to the minimap: next to it on the bottom edge where the band has room for the two side by
-side, and on the minimap's frame, lined up with the economy wing over it, where it does not.
+side, and on the minimap's frame, lined up with the economy wing over it, where it does not. The two
+lay their rows out on one grid of tiles, so production's stand straight over the control groups'.
 Without that room control groups fold into two rows of five, which stand on the bottom edge between
 the minimap and the selection panel where they fit there (every 4:3 screen), and under production
 on the minimap's frame where they do not (a 720p replay). Nothing stands on the selection panel, and the plate keeps its corner on every screen. Every one of those offsets is animated rather than assigned, so
@@ -425,6 +426,20 @@ as the control rail, which is one surface in two forms rather than two panels; a
 and `graph_per_player`, which are what the one graphs panel is currently about rather than panels of
 their own.
 
+**Size.** The overlay is laid out in points, a screen being 972 of them tall
+(`kit::pixels::REFERENCE_HEIGHT`) whatever its resolution, so the overlay keeps its share of it: a
+point is ten ninths of a pixel at 1080p. A shorter screen than that keeps a point to a pixel and has
+fewer of them, and one narrower than 16:10 is scaled down for its width
+(`kit::pixels::pixels_per_point`). The player's size (`OptionsView::overlay_size`, one of
+`kit::pixels::SIZE_PERCENTS`, picked on the options screen or in the app's settings) multiplies
+that, and 100% is the screen's own size exactly. Windows' display scale plays no part: SC:R handles
+DPI itself, so Windows never enlarges it, and the overlay follows the game's pixels rather than the
+desktop's. A size never takes the screen below `kit::pixels::SMALLEST_SCREEN`, 1280x720 points: a
+larger point leaves fewer of them on the screen, and the layout above is made to fit down to a 720p
+screen, the panels that give way doing so as they would on one. A size past what a screen has room
+for draws the same as the largest that has room (`largest_size_percent`), which the options screen
+says in words.
+
 **Native dialog replacements** (`shell::native_dialogs`) are the list of SC:R dialogs the overlay
 stands in for: `TimeOut`, `ChatHistory` and `GameMenu`. A host matches a spawning dialog with
 `replacement_for(runtime_name)` (case-insensitive), hides it, swallows its events, and tells the shell
@@ -478,6 +493,7 @@ Pass arguments through the watcher after a `--`, e.g.
 
 | `--lang <tag>`     | With `--render`: renders the translated screens (`PSEUDOLOCALE_PRESETS`) in that language (`es`, `ko`, `ru`, `zh-Hans`) instead of every preset in English. |
 | `--only <text>`    | With `--render`: keeps only the renders whose file name contains `<text>`, for looking at one screen without rendering them all.                          |
+| `--size <percent>` | With `--render`: draws every render at this overlay size, one of `kit::pixels::SIZE_PERCENTS`. File names gain `-size<percent>`.                          |
 
 `--render` and `--smoke` go through a small CPU rasterizer over the tessellated meshes, so they need
 neither a GPU nor a window. File names are `<scenario>-<preset>-<width>x<height>.png`, plus a
@@ -497,8 +513,7 @@ defaults independently, so a file written by an older build still loads.
 - _Resolution_ — 1280x720, 1600x900, 1920x1080, 2560x1440, 3840x2160 (16:9) and 1024x768, 1280x960,
   1600x1200 (4:3).
 - _Scale mode_ — see below.
-- _Compact ramp_ — the design's opt-in denser ramp, which divides the scale by 1.25 so the overlay
-  takes less of a high-resolution screen.
+- _Overlay size_ — the player's size setting, which the options screen also sets.
 - _Show reserve guides_ — outlines the regions BW's own HUD owns and overlays must stay out of: the
   348x348 unit minimap square in the bottom-left corner and the 200 unit console band across the
   rest of the bottom edge. A unit is 1px at 1080p, and the screen is 1080 units tall whatever the
@@ -572,7 +587,7 @@ panel, a tier-1 panel, a tier-2 dialog, every type style with Korean, Simplified
 samples, the color swatches, the plots and bars, a hold-to-confirm with a live readout, and a panel
 with entrance and exit motion — so a change to a token, a face or a widget can be judged against
 everything it touches, at the resolutions the game runs at. Its knobs are the dialog, the disabled
-state, the animated panel, and the emulated screen's compact ramp passed through for comparison.
+state, the animated panel, and the emulated screen's overlay size passed through for comparison.
 
 A status line under the viewport reads out the preset, the resolved `pixels_per_point`, the logical
 screen size in points, the blit scale, whether the overlay's context wants pointer or keyboard input
@@ -580,10 +595,10 @@ this frame, the shell's pointer and keyboard capture, and which modal owns the s
 
 ## Scale modes
 
-The game derives `pixels_per_point` from its render target's pixel height against a 1080-line
-baseline, clamped so it never drops below 1.0 — so one point is one design unit and the overlay
-tracks the display rather than the OS DPI. Both preview modes reproduce that derivation and differ
-only in which pixel height they feed it:
+The game derives `pixels_per_point` from its render target's size, so that one point is one design
+unit and the overlay tracks the display rather than the OS DPI, and multiplies it by the overlay
+size (see **Size**). Both preview modes reproduce that derivation and differ only in which pixel
+height they feed it:
 
 - **match window** (default) takes the on-screen viewport's own physical pixel height, so every
   glyph is rasterized once at exactly the size it is displayed at and the blit is a 1:1 pixel copy.

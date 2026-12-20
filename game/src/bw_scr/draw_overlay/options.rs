@@ -9,6 +9,7 @@
 //! leaves that row on the default a fresh install plays on: one unreadable setting must not cost
 //! the screen the other fifty. Every such key is named once, together, in a single log line.
 
+use overlay_ui::kit::pixels::SIZE_PERCENTS;
 use overlay_ui::options::{
     ANNOUNCERS, APM_ALERT_VALUE, BRIGHTNESS, CONSOLE_SKINS, CURSOR_SIZE_EIGHTHS, DisplayMode,
     FPS_LIMIT, FramePacing, GRAB_PAN_SENSITIVITY, MOUSE_SENSITIVITY, MinimapColorMode,
@@ -238,6 +239,13 @@ pub fn options_view_from_settings(
     view.show_latency = settings
         .flag(Source::Scr, "showTurnRate")
         .unwrap_or(view.show_latency);
+    // A size the overlay does not offer is as unread as a missing one: the app and the overlay
+    // disagree about the sizes, and the overlay would otherwise be drawn at one nobody picked.
+    view.overlay_size = settings
+        .decoded(Source::Local, "overlaySize", |percent| {
+            SIZE_PERCENTS.contains(&percent).then_some(percent)
+        })
+        .unwrap_or(view.overlay_size);
     // The minimap has two places it can stand, so the app carries the one that is not standard as
     // a flag.
     view.minimap_position = settings.flag(Source::Scr, "minimapPosition").map_or(
@@ -396,6 +404,7 @@ pub fn app_setting(change: SettingChange) -> Option<AppSetting> {
             scr("unitPortraits", unit_portraits_value(portraits).into())
         }
         SettingChange::ShowLatency(on) => scr("showTurnRate", on.into()),
+        SettingChange::OverlaySize(percent) => local("overlaySize", percent.into()),
         SettingChange::MinimapPosition(position) => scr(
             "minimapPosition",
             (position == MinimapPosition::BottomLeft).into(),
@@ -845,6 +854,7 @@ mod tests {
             "useCustomCursorSize": true,
             "customCursorSize": 0.625,
             "minimapTerrainHidden": true,
+            "overlaySize": 110,
             "startingFog": "legacy",
             "minimapColorMode": 2,
             "monitorId": 2_528_732_444u64,
@@ -911,6 +921,7 @@ mod tests {
             SettingChange::GameTimerOn(false),
             SettingChange::ColorCyclingOn(false),
             SettingChange::UnitPortraits(UnitPortraits::Still),
+            SettingChange::OverlaySize(110),
             SettingChange::ShowLatency(true),
             SettingChange::MinimapPosition(MinimapPosition::BottomLeft),
             SettingChange::MinimapTerrain(MinimapTerrain::Hidden),
@@ -1021,6 +1032,7 @@ mod tests {
             game_timer_on: true,
             color_cycling_on: false,
             unit_portraits: UnitPortraits::Animated,
+            overlay_size: 110,
             show_latency: true,
             minimap_position: MinimapPosition::BottomLeft,
             minimap_terrain: MinimapTerrain::Hidden,
@@ -1076,6 +1088,13 @@ mod tests {
             assert_eq!(
                 view_of_scr("minimapPosition", json!(encoded)).minimap_position,
                 position
+            );
+        }
+        // A size the overlay doesn't offer leaves the overlay at the default one.
+        for (encoded, size) in [(80, 80), (110, 110), (105, 100), (150, 100)] {
+            assert_eq!(
+                view_of_local("overlaySize", json!(encoded)).overlay_size,
+                size
             );
         }
         for (encoded, terrain) in [

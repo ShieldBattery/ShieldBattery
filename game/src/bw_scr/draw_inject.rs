@@ -9,7 +9,7 @@ use hashbrown::HashMap;
 use quick_error::quick_error;
 
 use super::bw_vector::{bw_vector_push, bw_vector_reserve};
-use super::draw_overlay;
+use super::draw_overlay::{self, OverlayScreen};
 use super::scr;
 
 macro_rules! warn_once {
@@ -105,6 +105,8 @@ pub struct RenderTarget {
     /// Used for egui <-> bw coordinate translations.
     pub w_recip: f32,
     pub h_recip: f32,
+    /// The scale the overlay is laid out at.
+    pub pixels_per_point: f32,
     /// 1.0 / render_target_width
     /// Used for BW-visible shader constants
     /// (may be unused depending on shader, but BW sets it always so we may as well too do that)
@@ -123,15 +125,19 @@ impl RenderTarget {
     /// part the game is shown in: with SD graphics or the pillarbox setting, the 4:3 middle of a
     /// wider window. That part is exactly where the game's UI target is scaled to at the end of a
     /// frame, so it has the UI target's shape at the backbuffer's height.
+    ///
+    /// `size_percent` is the overlay's size setting, which with the shown part's size decides how
+    /// large the overlay is drawn.
     pub unsafe fn backbuffer(
         bw: *mut scr::RenderTarget,
         ui: *mut scr::RenderTarget,
+        size_percent: u32,
     ) -> RenderTarget {
         unsafe {
             let height = (*bw).height;
             let full_width = (*bw).width.max(1);
             let width = shown_width(full_width, height, (*ui).width, (*ui).height);
-            let mut target = RenderTarget::with_size(0, width, height);
+            let mut target = RenderTarget::with_size(0, width, height, size_percent);
             // The shown part is centered in the window.
             target.scissor_left = full_width.saturating_sub(width) as f32 * 0.5 / full_width as f32;
             target.scissor_width = width.max(1) as f32 / full_width as f32;
@@ -140,8 +146,8 @@ impl RenderTarget {
     }
 
     /// All of a render target, at its own size.
-    pub unsafe fn whole(bw: *mut scr::RenderTarget, id: u32) -> RenderTarget {
-        unsafe { RenderTarget::with_size(id, (*bw).width, (*bw).height) }
+    pub unsafe fn whole(bw: *mut scr::RenderTarget, id: u32, size_percent: u32) -> RenderTarget {
+        unsafe { RenderTarget::with_size(id, (*bw).width, (*bw).height, size_percent) }
     }
 
     /// The size of the part of the target that is drawn into, in pixels.
@@ -152,15 +158,24 @@ impl RenderTarget {
         )
     }
 
-    fn with_size(id: u32, width: u32, height: u32) -> RenderTarget {
+    /// The screen the overlay is laid out on when drawn to this target.
+    pub fn overlay_screen(&self) -> OverlayScreen {
+        OverlayScreen {
+            size: self.size(),
+            pixels_per_point: self.pixels_per_point,
+        }
+    }
+
+    fn with_size(id: u32, width: u32, height: u32, size_percent: u32) -> RenderTarget {
         let width = width.max(1) as f32;
         let height = height.max(1) as f32;
-        // The same scale the overlay is laid out at, so a point lands where the layout put it.
-        let scale = overlay_ui::kit::pixels::pixels_per_point(width, height);
+        // The scale the overlay is laid out at, so a point lands where the layout put it.
+        let scale = overlay_ui::kit::pixels::pixels_per_point(width, height, size_percent);
         RenderTarget {
             id,
             w_recip: scale / width,
             h_recip: scale / height,
+            pixels_per_point: scale,
             bw_w_recip: 1.0 / width,
             bw_h_recip: 1.0 / height,
             scissor_left: 0.0,
@@ -180,6 +195,7 @@ impl RenderTarget {
                 id,
                 w_recip: points_from.w_recip,
                 h_recip: points_from.h_recip,
+                pixels_per_point: points_from.pixels_per_point,
                 bw_w_recip: 1.0 / (*bw).width.max(1) as f32,
                 bw_h_recip: 1.0 / (*bw).height.max(1) as f32,
                 scissor_left: 0.0,
@@ -1057,7 +1073,8 @@ mod tests {
     #[test]
     fn a_clip_rect_in_a_pillarboxed_window_is_scissored_where_it_is_shown() {
         // SD in a 1920x1080 window: the game is the 1440 wide middle, 240 in from each side.
-        let mut target = RenderTarget::with_size(0, 1440, 1080);
+        let mut target =
+            RenderTarget::with_size(0, 1440, 1080, overlay_ui::kit::pixels::DEFAULT_SIZE_PERCENT);
         target.scissor_left = 240.0 / 1920.0;
         target.scissor_width = 1440.0 / 1920.0;
         // 1440x1080 is laid out at 0.9 pixels per point.
