@@ -110,6 +110,9 @@ pub struct MirroredSelection {
 /// The perspective shown on a drawn frame of a replay and the replay time to show it at.
 pub struct FollowedFrame {
     frame: PlaybackFrame,
+    /// What the perspective's track shows at the frame's time. Looked up once for everything
+    /// drawn of the frame, as finding what holds at a time walks back through the track's events.
+    view: Option<View>,
 }
 
 /// Whether the view of the recorded player at track `index`, who is `player_id` in the game, may
@@ -372,11 +375,12 @@ impl BwScr {
             let frame_ms = first_person::frame_ms(self.game_speed());
             let camera = self.first_person_viewer_camera();
             let frame = first_person::playback_frame((*game).frame_count, frame_ms, camera)?;
-            let followed = FollowedFrame { frame };
+            let view = frame.track.view_at(frame.time);
+            let followed = FollowedFrame { frame, view };
             if !followed.frame.follow_camera {
                 return Some(followed);
             }
-            let Some(view) = followed.frame.track.view_at(followed.frame.time) else {
+            let Some(view) = followed.view else {
                 return Some(followed);
             };
             let Some(viewport) = view.viewport.filter(|v| v.zoom > 0.0) else {
@@ -416,14 +420,15 @@ impl BwScr {
         followed: Option<&FollowedFrame>,
     ) -> Option<FollowedPlacement> {
         unsafe {
-            let frame = &followed?.frame;
+            let followed = followed?;
+            let frame = &followed.frame;
             if !frame.show_actions {
                 return None;
             }
             let player = self
                 .first_person_owner_slot(&frame.track.owner)
                 .filter(|&player| player < 8)?;
-            let view = frame.track.view_at(frame.time)?;
+            let view = followed.view?;
             let placing_protoss = view
                 .placement
                 .and_then(|placement| UnitId::optional(placement.building.unit_id as u32))
@@ -607,8 +612,7 @@ impl BwScr {
     ) -> Option<FirstPersonView> {
         unsafe {
             let frame = &followed.frame;
-            let track = frame.track;
-            let view = track.view_at(frame.time)?;
+            let view = followed.view?;
             let viewport = view.viewport.filter(|v| v.zoom > 0.0)?;
 
             let mut cursor = None;
@@ -618,12 +622,19 @@ impl BwScr {
                 let visible = view.focused && !view.grab_panning;
                 cursor = visible.then(|| projection.cursor(&view, &viewport));
                 // A tile of the viewer's selection panel is the same unit's as the player's button
-                // only while the viewer's selection is all of the player's.
+                // only while the viewer's selection is all of the player's: all of it could be
+                // copied, and the viewer hasn't selected anything else since.
+                let selected = self.client_selection();
+                let selected = || selected.iter().flatten().map(|unit| **unit as usize);
                 let same_selection = self
                     .first_person_mirrored_selection
                     .lock()
                     .as_ref()
-                    .is_some_and(|x| x.copied.len() == x.units.len());
+                    .is_some_and(|x| {
+                        x.copied.len() == x.units.len()
+                            && selected().count() == x.copied.len()
+                            && selected().all(|unit| x.copied.contains(&unit))
+                    });
                 hover = visible
                     .then(|| console_hover(&view))
                     .flatten()
