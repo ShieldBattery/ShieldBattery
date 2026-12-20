@@ -446,9 +446,9 @@ export class SandboxScenarioStore extends EventEmitter<SandboxScenarioStoreEvent
   }
 
   /**
-   * Gives the scenario `id` a new id, for a file whose id the server knows as another account's
-   * scenario: the file, its attempts and the attempts queued for it move to the new id, which is
-   * resolved to.
+   * Gives the scenario `id` a new id, for a file of the logged in account's whose id the server
+   * knows as another account's scenario: the file, its attempts and the attempts queued for it move
+   * to the new id, which is resolved to. The moved file is uploaded as a scenario of its own.
    */
   reassign(id: string): Promise<string> {
     return this.serialize(id, async () => {
@@ -456,47 +456,58 @@ export class SandboxScenarioStore extends EventEmitter<SandboxScenarioStoreEvent
       if (!result.ok) {
         throw new Error(result.reason)
       }
-      const record = await this.accountFiles.readRecord(id)
-      const newId = randomUUID()
-      const moved: SandboxScenario = { ...result.scenario, id: newId }
-      await this.write(moved)
-      const attempts = await this.readAttemptsFile(id)
-      if (attempts.attempts.length || attempts.bests.length) {
-        await writeJsonFile(this.attemptsFileFor(newId), {
-          formatVersion: ATTEMPTS_FORMAT_VERSION,
-          scenarioId: newId,
-          attempts: attempts.attempts,
-          ...(attempts.bests.length ? { bests: attempts.bests } : {}),
-        } satisfies AttemptsFile)
-      }
-      if (record) {
-        await this.accountFiles.writeRecord({
-          formatVersion: 1,
-          scenarioId: newId,
-          authorId: record.authorId,
-          source: 'local',
-          ...(record.fromGameId ? { fromGameId: record.fromGameId } : {}),
-        })
-      }
-      for (const queued of await this.accountFiles.queuedAttempts()) {
-        if (queued.scenarioId.toLowerCase() === id.toLowerCase()) {
-          const { version: _, ...rest } = queued
-          await this.accountFiles.writeQueuedAttempt({ ...rest, scenarioId: newId })
-        }
-      }
-      await fsPromises.rm(this.fileFor(id), { force: true })
-      await fsPromises.rm(this.attemptsFileFor(id), { force: true })
-      await this.accountFiles.deleteRecord(id)
-      log.info(`Moved sandbox scenario ${id} to ${newId}: the server knows ${id} as another's`)
-      this.emit('changed', moved.map.hash)
-      return newId
+      return this.moveToNewId(result.scenario, await this.accountFiles.readRecord(id))
     })
+  }
+
+  /** Moves `scenario` to a new id (see {@link reassign}). Must run serialized for its id. */
+  private async moveToNewId(
+    scenario: SandboxScenario,
+    record: ScenarioRecord | undefined,
+  ): Promise<string> {
+    const { id } = scenario
+    const newId = randomUUID()
+    const moved: SandboxScenario = { ...scenario, id: newId }
+    await this.write(moved)
+    const attempts = await this.readAttemptsFile(id)
+    if (attempts.attempts.length || attempts.bests.length) {
+      await writeJsonFile(this.attemptsFileFor(newId), {
+        formatVersion: ATTEMPTS_FORMAT_VERSION,
+        scenarioId: newId,
+        attempts: attempts.attempts,
+        ...(attempts.bests.length ? { bests: attempts.bests } : {}),
+      } satisfies AttemptsFile)
+    }
+    const authorId = record?.authorId ?? this.currentAccount
+    if (authorId !== undefined) {
+      await this.accountFiles.writeRecord({
+        formatVersion: 1,
+        scenarioId: newId,
+        authorId,
+        source: 'local',
+        ...(record?.fromGameId ? { fromGameId: record.fromGameId } : {}),
+      })
+    }
+    for (const queued of await this.accountFiles.queuedAttempts()) {
+      if (queued.scenarioId.toLowerCase() === id.toLowerCase()) {
+        const { version: _, ...rest } = queued
+        await this.accountFiles.writeQueuedAttempt({ ...rest, scenarioId: newId })
+      }
+    }
+    await fsPromises.rm(this.fileFor(id), { force: true })
+    await fsPromises.rm(this.attemptsFileFor(id), { force: true })
+    await this.accountFiles.deleteRecord(id)
+    log.info(`Moved sandbox scenario ${id} to ${newId}: the server knows ${id} as another's`)
+    this.emit('changed', moved.map.hash)
+    return newId
   }
 
   /**
    * Writes a scenario from the server to the folder, as a cache of it, unless the file there holds
    * changes its author made on this computer that the server doesn't have yet (or `replace` is
-   * set, which writes over them).
+   * set, which writes over them). A file there of the logged in account's (or unclaimed) that the
+   * server says is another account's scenario is moved to a new id of its own first, so neither is
+   * lost.
    */
   cache(
     scenario: unknown,
@@ -509,20 +520,29 @@ export class SandboxScenarioStore extends EventEmitter<SandboxScenarioStoreEvent
     }
     const incoming = checked.scenario
     return this.serialize(incoming.id, async () => {
-      const [existing, record] = await Promise.all([
+      const [read, readRecord] = await Promise.all([
         this.read(incoming.id),
         this.accountFiles.readRecord(incoming.id),
       ])
+      let existing = read.ok ? read.scenario : undefined
+      let record = readRecord
+      const userId = this.currentAccount
+      const ours = record ? record.authorId === userId : userId !== undefined
+      if (existing && ours && meta.authorId !== userId) {
+        await this.moveToNewId(existing, record)
+        existing = undefined
+        record = undefined
+      }
       const ownUnsent =
-        existing.ok &&
+        existing &&
         (!record ||
-          (record.authorId === this.currentAccount &&
-            hasUnsentChanges(record, existing.scenario.updatedAt) &&
-            !isRefusedAsIs(record, existing.scenario.updatedAt)))
-      if (ownUnsent && !options.replace && existing.scenario.updatedAt !== incoming.updatedAt) {
+          (record.authorId === userId &&
+            hasUnsentChanges(record, existing.updatedAt) &&
+            !isRefusedAsIs(record, existing.updatedAt)))
+      if (ownUnsent && !options.replace && existing?.updatedAt !== incoming.updatedAt) {
         return 'keptLocal'
       }
-      const sameContent = existing.ok && existing.scenario.updatedAt === incoming.updatedAt
+      const sameContent = existing?.updatedAt === incoming.updatedAt
       if (!sameContent) {
         await this.write(incoming)
       }

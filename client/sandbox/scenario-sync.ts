@@ -24,7 +24,6 @@ export interface ScenarioSyncLocal {
   read(id: string): Promise<SandboxScenarioReadResult>
   uploaded(id: string, uploaded: ScenarioUploaded): Promise<void>
   uploadRefused(id: string, refused: ScenarioUploadRefused): Promise<void>
-  reassign(id: string): Promise<string>
   remove(id: string): Promise<void>
   cache(
     scenario: unknown,
@@ -63,8 +62,6 @@ export class ScenarioSyncInterrupted extends Error {
 export interface ScenarioSyncReport {
   uploaded: string[]
   refused: string[]
-  /** Scenario files moved to a new id, as `[old, new]`. */
-  reassigned: Array<[string, string]>
   /** Scenarios deleted on the server, and so from this computer. */
   removed: string[]
   /** Scenarios whose file was replaced by the server's newer content. */
@@ -92,6 +89,7 @@ function answerOf(err: unknown): { code?: string; status: number } | undefined {
 
 function refusalOf(answer: { code?: string; status: number }): LocalScenarioRefusal {
   switch (answer.code) {
+    case ScenarioErrorCode.NotAuthor:
     case ScenarioErrorCode.InvalidScenario:
     case ScenarioErrorCode.NewerFormat:
     case ScenarioErrorCode.TooLarge:
@@ -112,10 +110,10 @@ function skipKey(upload: PendingScenarioUpload): string {
  * then sends the attempts it made, in order.
  *
  * What the server answers decides what becomes of a file: a newer version on the server
- * (`outOfDate`) replaces it, one deleted there is deleted here, and one the server knows as another
- * account's moves to a new id of its own and is uploaded as that. Files the server refuses as they
- * are (not a valid scenario, too large) wait until they change; those whose map the server doesn't
- * have wait for a later session, kept in `skipped`. An attempt the server refuses is dropped.
+ * (`outOfDate`) replaces it, and one deleted there is deleted here. Files the server refuses as
+ * they are (not a valid scenario, too large, or under an id that is another account's scenario)
+ * wait until they change; those whose map the server doesn't have wait for a later session, kept
+ * in `skipped`. An attempt the server refuses is dropped.
  *
  * Throws {@link ScenarioSyncInterrupted} when the server can't be reached or answers with trouble
  * of its own; what was done before then is kept, and the rest is tried again on the next run.
@@ -130,7 +128,6 @@ export async function syncScenarios(
   const report: ScenarioSyncReport = {
     uploaded: [],
     refused: [],
-    reassigned: [],
     removed: [],
     replaced: [],
     skipped: [],
@@ -138,18 +135,9 @@ export async function syncScenarios(
     attemptsDropped: 0,
   }
 
-  // A file moved to a new id is uploaded in a second pass, under that id.
-  for (let pass = 0; pass < 2; pass++) {
-    let reassigned = false
-    for (const pending of await local.pendingUploads(userId)) {
-      if (skipped.has(skipKey(pending))) {
-        continue
-      }
-      reassigned =
-        (await uploadOne(userId, pending, local, server, log, skipped, report)) || reassigned
-    }
-    if (!reassigned) {
-      break
+  for (const pending of await local.pendingUploads(userId)) {
+    if (!skipped.has(skipKey(pending))) {
+      await uploadOne(userId, pending, local, server, log, skipped, report)
     }
   }
 
@@ -182,7 +170,7 @@ export async function syncScenarios(
   return report
 }
 
-/** Uploads one scenario file. Resolves to whether it was moved to a new id, to upload again. */
+/** Uploads one scenario file, and records what the server made of it. */
 async function uploadOne(
   userId: SbUserId,
   pending: PendingScenarioUpload,
@@ -191,7 +179,7 @@ async function uploadOne(
   log: ScenarioSyncLogger,
   skipped: Set<string>,
   report: ScenarioSyncReport,
-): Promise<boolean> {
+): Promise<void> {
   const { id, edits } = pending
   const read = await local.read(id)
   if (!read.ok) {
@@ -202,7 +190,7 @@ async function uploadOne(
       reason: 'unreadable',
     })
     report.refused.push(id)
-    return false
+    return
   }
   const { scenario } = read
   try {
@@ -215,7 +203,7 @@ async function uploadOne(
       challengeHash: scenarioChallengeHash(scenario),
     })
     report.uploaded.push(id)
-    return false
+    return
   } catch (err) {
     const answer = answerOf(err)
     if (!answer) {
@@ -231,23 +219,18 @@ async function uploadOne(
           { replace: true },
         )
         report.replaced.push(id)
-        return false
+        return
       }
       case ScenarioErrorCode.Deleted:
         log.verbose(`Sandbox scenario ${id} was deleted on the server; deleting the file`)
         await local.remove(id)
         report.removed.push(id)
-        return false
-      case ScenarioErrorCode.NotAuthor: {
-        const newId = await local.reassign(id)
-        report.reassigned.push([id, newId])
-        return true
-      }
+        return
       case ScenarioErrorCode.MapNotFound:
         log.warning(`The server doesn't have the map of sandbox scenario ${id}; trying it later`)
         skipped.add(skipKey(pending))
         report.skipped.push(id)
-        return false
+        return
       default:
         await local.uploadRefused(id, {
           userId,
@@ -256,7 +239,6 @@ async function uploadOne(
           reason: refusalOf(answer),
         })
         report.refused.push(id)
-        return false
     }
   }
 }

@@ -27,7 +27,6 @@ export function ipcScenarioSyncLocal(ipcRenderer: TypedIpcRenderer): ScenarioSyn
     uploaded: (id, uploaded) => invoke(ipcRenderer.invoke('sandboxScenarioUploaded', id, uploaded)),
     uploadRefused: (id, refused) =>
       invoke(ipcRenderer.invoke('sandboxScenarioUploadRefused', id, refused)),
-    reassign: id => invoke(ipcRenderer.invoke('sandboxScenarioReassign', id)),
     remove: id => invoke(ipcRenderer.invoke('sandboxScenarioDelete', id)),
     cache: (scenario, meta, options) =>
       invoke(ipcRenderer.invoke('sandboxScenarioCache', scenario, meta, options)),
@@ -81,11 +80,10 @@ export default function scenarioSyncHandler({ siteSocket, ipcRenderer }: SocketH
   runner = new ScenarioSyncRunner(
     (userId, skipped) =>
       syncScenarios(userId, local, fetchScenarioSyncServer, logger, skipped).then(report => {
-        const { uploaded, refused, reassigned, removed, replaced, attemptsSent } = report
+        const { uploaded, refused, removed, replaced, attemptsSent } = report
         if (
           uploaded.length ||
           refused.length ||
-          reassigned.length ||
           removed.length ||
           replaced.length ||
           attemptsSent

@@ -578,6 +578,47 @@ describe('app/sandbox-scenarios', () => {
       expect(read.ok && read.scenario.name).toBe('Newer')
     })
 
+    test("a file the server knows as another's scenario moves to a new id when that is opened", async () => {
+      store.setAccount(BOB)
+      const own = await store.save(scenario({ name: "Bob's edit" }), AS_NEW)
+      await store.addAttempt(sample.id, own.updatedAt, passed(900))
+      await store.uploadRefused(sample.id, {
+        userId: BOB,
+        updatedAt: own.updatedAt,
+        edits: 0,
+        reason: 'notAuthor' as any,
+      })
+      expect(await store.pendingUploads(BOB)).toEqual([])
+
+      const server = scenario({ name: "Alice's" })
+      expect(
+        await store.cache(server, {
+          authorId: ALICE,
+          version: 1,
+          challengeHash: scenarioChallengeHash(server),
+        }),
+      ).toBe('written')
+      const read = await store.read(sample.id)
+      expect(read.ok && read.scenario.name).toBe("Alice's")
+      const [mine] = await store.list(sample.map.hash)
+      expect(mine).toMatchObject({ name: "Bob's edit", sync: { authorId: BOB, pending: true } })
+      expect(mine.id).not.toBe(sample.id)
+      expect(await store.attempts(mine.id, own.updatedAt)).toHaveLength(1)
+      expect((await store.pendingUploads(BOB)).map(p => p.id)).toEqual([mine.id])
+    })
+
+    test("an unclaimed file under the id of another's scenario moves aside when that is opened", async () => {
+      store.setAccount(BOB)
+      await writeUnclaimed(scenario({ name: 'Unclaimed' }))
+      const server = scenario({ name: "Alice's" })
+      await store.cache(server, {
+        authorId: ALICE,
+        version: 1,
+        challengeHash: scenarioChallengeHash(server),
+      })
+      expect((await store.list(sample.map.hash)).map(s => s.name)).toEqual(['Unclaimed'])
+    })
+
     test('an invalid scenario from the server is not cached', async () => {
       await expect(
         store.cache(scenario({ players: [] }), { authorId: ALICE, version: 1, challengeHash: 'x' }),

@@ -16,7 +16,6 @@ import {
 
 const USER = makeSbUserId(10)
 const ID = sample.id
-const OTHER_ID = '1f8e2c71-5d3a-4b9e-8c1f-2a6b7d9e4f11'
 const GAME_ID = '0189797a-7797-7f74-ac6c-f9a02cf0c609'
 
 const log = { verbose: () => {}, warning: () => {}, error: () => {} }
@@ -62,12 +61,6 @@ function fakeLocal(files: Record<string, SandboxScenario> = { [ID]: scenario() }
     }),
     uploadRefused: vi.fn(async () => {
       uploads = []
-    }),
-    reassign: vi.fn(async (id: string) => {
-      files[OTHER_ID] = { ...files[id], id: OTHER_ID }
-      delete files[id]
-      uploads = [pending({ id: OTHER_ID })]
-      return OTHER_ID
     }),
     remove: vi.fn(async () => {
       uploads = []
@@ -180,18 +173,6 @@ describe('client/sandbox/scenario-sync', () => {
     expect(local.remove).toHaveBeenCalledWith(ID)
   })
 
-  test("a file whose id is another account's moves to a new id and is uploaded as that", async () => {
-    const { local, setUploads } = fakeLocal()
-    setUploads([pending()])
-    const server = fakeServer()
-    server.upload.mockRejectedValueOnce(fetchError(403, { code: ScenarioErrorCode.NotAuthor }))
-    const report = await syncScenarios(USER, local, server, log, new Set())
-    expect(local.reassign).toHaveBeenCalledWith(ID)
-    expect(server.upload).toHaveBeenLastCalledWith(OTHER_ID, expect.any(String), undefined)
-    expect(report.reassigned).toEqual([[ID, OTHER_ID]])
-    expect(report.uploaded).toEqual([OTHER_ID])
-  })
-
   test('a file whose map the server lacks waits for a later session', async () => {
     const { local, setUploads } = fakeLocal()
     setUploads([pending()])
@@ -213,6 +194,7 @@ describe('client/sandbox/scenario-sync', () => {
   })
 
   test.each([
+    [403, ScenarioErrorCode.NotAuthor, ScenarioErrorCode.NotAuthor],
     [400, ScenarioErrorCode.InvalidScenario, ScenarioErrorCode.InvalidScenario],
     [400, ScenarioErrorCode.NewerFormat, ScenarioErrorCode.NewerFormat],
     [413, undefined, ScenarioErrorCode.TooLarge],

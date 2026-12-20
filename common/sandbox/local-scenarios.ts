@@ -28,9 +28,13 @@ export type LocalScenarioSummary = SandboxScenarioSummary & { sync: LocalScenari
 
 /**
  * Why the server refused an upload of a scenario file, for refusals that stand until the file
- * changes: its content isn't a scenario the server takes, or it can't be read on this computer.
+ * changes: its content isn't a scenario the server takes, it can't be read on this computer, or
+ * its id is another account's scenario on the server (`notAuthor`: the file stays on this computer
+ * only, and is moved to an id of its own once that scenario is opened from the server, or with
+ * `sandboxScenarioReassign`).
  */
 export type LocalScenarioRefusal =
+  | ScenarioErrorCode.NotAuthor
   | ScenarioErrorCode.InvalidScenario
   | ScenarioErrorCode.NewerFormat
   | ScenarioErrorCode.TooLarge
