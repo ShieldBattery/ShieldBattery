@@ -22,7 +22,7 @@ const HELP = `usage: node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--inst
   --keep        leave the scenario files, the last game and the instance running, for debugging
   --only        run only these cases: terran, zerg, protoss, play, record, editrecord, preview,
                 finish, long, gas, v1, zgoals, tgoals, nogoals, layered, fallback, rules,
-                levels
+                levels, cut
 
 Needs the dev stack running and a debug game DLL. Exit code 0 only if every check passed.`
 
@@ -49,6 +49,7 @@ const CASES = [
   'fallback',
   'rules',
   'levels',
+  'cut',
 ]
 const APPDATA_DIR = path.join(process.env.APPDATA ?? '', 'ShieldBattery-Local')
 const SCENARIO_DIR = path.join(APPDATA_DIR, 'scenarios')
@@ -267,20 +268,36 @@ class Game {
 
   /** Starts a sandbox game from the saved scenario `id`, resolving once it is playing. */
   async start(id, play = false) {
+    await this.launch({ id, play })
+  }
+
+  /**
+   * Starts a sandbox game of `scenario`, never saved, straight in Try, as one practised from a
+   * moment of a replay is launched, resolving once it is playing.
+   */
+  async startCut(scenario) {
+    // As it would come from the game: no field left undefined.
+    await this.launch({ scenario: JSON.parse(JSON.stringify(scenario)), play: true, cut: true })
+  }
+
+  async launch({ id, scenario: given, play, cut = false }) {
     // Starting through the client's own action is what the sandbox page's buttons do, without
     // clicking them; the map is found among the listed maps by the scenario's hash. The page is
     // served by the dev stack's renderer, whose modules are imported from it.
     await this.page.evaluate(
-      async ({ id, play, renderer }) => {
+      async ({ id, given, play, cut, renderer }) => {
         const [{ startSandboxGame }, { fetchJson }, { apiUrl }] = await Promise.all([
           import(`${renderer}/client/sandbox/action-creators.ts`),
           import(`${renderer}/client/network/fetch.ts`),
           import(`${renderer}/common/urls.ts`),
         ])
         const ipc = window.SHIELDBATTERY_ELECTRON_API.ipcRenderer
-        const read = await ipc.invoke('sandboxScenarioRead', id)
-        if (!read?.ok) throw new Error(`scenario ${id} can't be read: ${read?.reason}`)
-        const { scenario } = read
+        let scenario = given
+        if (!scenario) {
+          const read = await ipc.invoke('sandboxScenarioRead', id)
+          if (!read?.ok) throw new Error(`scenario ${id} can't be read: ${read?.reason}`)
+          scenario = read.scenario
+        }
         let map
         for (const visibility of ['OFFICIAL', 'PUBLIC', 'UNLISTED']) {
           const listed = await fetchJson(apiUrl`maps?visibility=${visibility}&q=${scenario.map.name}`)
@@ -296,15 +313,40 @@ class Game {
           window.__sbReduxStore.dispatch(
             startSandboxGame(
               map,
-              { rules: 'scenario', scenario, cheats: scenario.cheats, play },
+              cut
+                ? { rules: 'scenario', scenario, cheats: [], play, tryAtOnce: true, unsaved: true }
+                : { rules: 'scenario', scenario, cheats: scenario.cheats, play },
               { onSuccess: resolve, onError: reject },
             ),
           ),
         )
       },
-      { id, play, renderer: RENDERER },
+      { id, given, play, cut, renderer: RENDERER },
     )
-    this.gameId = await this.page.evaluate(() => window.__sbReduxStore.getState().gameClient.gameId)
+    this.gameId = await this.currentGameId()
+  }
+
+  currentGameId() {
+    return this.page.evaluate(() => window.__sbReduxStore.getState().gameClient.gameId)
+  }
+
+  /**
+   * Waits for a game other than the one running to take its place, as one a game asks the app
+   * for does, and checks the log of the one it replaced.
+   */
+  async replaced(timeoutMs = 60000) {
+    const before = this.gameId
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      const id = await this.currentGameId().catch(() => undefined)
+      if (id && id !== before) {
+        if (before) checkGameLog(this.n, before)
+        this.gameId = id
+        return id
+      }
+      await sleep(250)
+    }
+    throw fail(`no game took the place of ${before} in ${timeoutMs / 1000}s`)
   }
 
   /** The sandbox game's debug state, or `null` outside one. */
@@ -606,8 +648,12 @@ const logScan = { games: 0, bytes: 0, problems: [] }
  * next launch can trim it.
  */
 function checkGameLog(n, gameId) {
-  const file = path.join(LOGS_DIR, `game-session${n}.0.log`)
-  const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
+  // A game that took another's place may have rolled the log over already.
+  const files = [0, 1].map(i => path.join(LOGS_DIR, `game-session${n}.${i}.log`))
+  const read = files.map(f => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : ''))
+  const which = Math.max(0, read.findIndex(t => t.includes(`game_id=${gameId}`)))
+  const file = files[which]
+  const text = read[which]
   const marker = text.lastIndexOf(`game_id=${gameId}`)
   logScan.games++
   if (marker < 0) {
@@ -1956,6 +2002,180 @@ async function fallbackCase(game, runId) {
   game.end()
 }
 
+/** How long the commands of the cut scenario's replay last, in frames. */
+const CUT_FRAMES = 480
+/** The frame of the cut scenario's attempts their hashes are compared at. */
+const CUT_AT = 240
+
+/**
+ * The Zerg rush of `lingDefence` as a scenario practised from a moment of a replay would be: no
+ * goals, the Zerg side controlled by the replay, and the replay's commands of both sides from
+ * the moment on. In the replay, the Zerglings attack-move into the mineral line at frame 24 and
+ * the Marines attack-move to where the Zerglings stood at frame 30.
+ */
+function cutFromReplay(id, name) {
+  const base = lingDefence(id, name)
+  const tagOf = u => 5000 + u.index
+  const named = u => [tagOf(u), u.owner, u.unitType, u.x, u.y]
+  const lings = base.units.filter(u => u.unitType === ZERGLING)
+  const marines = base.units.filter(u => u.unitType === MARINE)
+  const players = base.players.map((p, i) => (i === ZERG ? { ...p, controlledBy: 'replay' } : p))
+  const { description, areas, goals, ...rest } = base
+  return {
+    ...rest,
+    players,
+    fromReplay: {
+      frame: 9000,
+      frames: CUT_FRAMES,
+      unitTags: base.units.map(tagOf),
+      players: [{ selection: marines.map(tagOf) }, { selection: lings.map(tagOf) }],
+      commands: [
+        { frame: 0, player: ZERG, bytes: bytesOf(selectTags(lings.map(tagOf))), units: lings.map(named) },
+        { frame: 24, player: ZERG, bytes: bytesOf(attackMoveTo(MINERAL_LINE.x, MINERAL_LINE.y)) },
+        { frame: 2, player: PERSON, bytes: bytesOf(selectTags(marines.map(tagOf))), units: marines.map(named) },
+        { frame: 30, player: PERSON, bytes: bytesOf(attackMoveTo(LING_SPOTS[1][0], LING_SPOTS[1][1])) },
+      ].sort((a, b) => a.frame - b.frame),
+    },
+  }
+}
+
+/**
+ * Stops the attempt running and seeks its review to frame `frames`, once it has run past it:
+ * resolves with the hash there and what its playback of the other sides did.
+ */
+async function stopAt(game, frames, before) {
+  await game.waitFor(`the attempt to run ${frames} frames`, s => s.session?.runFrame >= frames + 10, 120000)
+  await game.act('stop')
+  const reviewed = await game.waitFor('Review', s => s.mode === 'review' && runNote(s, before, 'attempt', 'end') && s)
+  const playback = runNote(reviewed, before, 'attempt', 'playback')?.playback ?? null
+  const seekFrom = maxSeq(reviewed)
+  await game.act('seek', { frame: frames })
+  const sought = await game.waitFor(`the seek to frame ${frames}`, s => runNote(s, seekFrom, 'attempt', 'seek'))
+  return { state: sought.state, playback }
+}
+
+/**
+ * A scenario practised from a moment of a replay: launched never saved and straight in Try, its
+ * attempts the same every time, a rewind and Try again back at the moment, watching the replay's
+ * own run, the other side held still from the next attempt, saved as a scenario of its own and
+ * reopened to the same attempt, and played as the other side.
+ */
+async function cutCase(game, runId) {
+  const id = randomUUID()
+  const name = `zz round trip cut ${runId}`
+  const scenario = cutFromReplay(id, name)
+  // Saved in the game, its file is this run's to delete.
+  ownFiles.add(path.join(SCENARIO_DIR, `${id}.json`))
+  ownFiles.add(attemptsFileOf(id))
+  let start
+  let first
+  await check('cut', '21a opens in Try, never saved', async () => {
+    game.end()
+    await game.startCut(scenario)
+    const opened = await game.waitFor(
+      'the first attempt',
+      s => s.settled && s.mode === 'try' && runNote(s, 0, 'attempt', 'start') && s,
+      120000,
+    )
+    start = runNote(opened, 0, 'attempt', 'start')
+    const cut = opened.session?.cut
+    if (!cut || !cut.unsaved || !cut.fromReplay || cut.you !== 't') {
+      throw fail('the session is not of an unsaved scenario taken from a replay', stable(cut))
+    }
+    if (fs.existsSync(path.join(SCENARIO_DIR, `${id}.json`))) throw fail('the scenario was saved as it launched')
+    if (start.frame !== 0) throw fail(`the attempt started at frame ${start.frame}`)
+    return { detail: `attempt from ${hashOf(start.state)}` }
+  })
+  await check('cut', '21b tried twice the same', async () => {
+    first = await stopAt(game, CUT_AT, 0)
+    if (!(first.playback?.played >= 2)) throw fail("the replay's commands were not played", stable(first.playback))
+    const before = maxSeq(await game.sandbox())
+    const again = await tryTo(game, CUT_AT)
+    const againStart = runNote(await game.sandbox(), before, 'attempt', 'start')
+    if (againStart.state !== start.state) {
+      throw fail('Try again starts elsewhere than the moment', `first ${start.state}\nagain ${againStart.state}`)
+    }
+    if (again.state !== first.state) throw fail('the attempts differ', `first ${first.state}\nagain ${again.state}`)
+    return { detail: `frame ${CUT_AT}: ${hashOf(first.state)}, playback ${stable(first.playback)}` }
+  })
+  await check('cut', '21c rewinds to the moment', async () => {
+    const before = maxSeq(await game.sandbox())
+    await game.act('try')
+    await game.waitFor('the attempt to start', s => s.mode === 'try' && runNote(s, before, 'attempt', 'start'))
+    await game.waitFor('the attempt to run 60 frames', s => s.session?.runFrame >= 60)
+    await game.act('rewind')
+    const rewound = await game.waitFor('the rewind', s => runNote(s, before, 'attempt', 'rewind'))
+    if (rewound.frame !== 0 || rewound.state !== start.state) {
+      throw fail('the rewind did not come back to the moment', `moment   ${start.state}\nframe ${rewound.frame} ${rewound.state}`)
+    }
+    const after = await stopAt(game, CUT_AT, before)
+    if (after.state !== first.state) throw fail('the attempt rewound plays on otherwise', `first   ${first.state}\nrewound ${after.state}`)
+    return { detail: `to frame 0: ${hashOf(rewound.state)}` }
+  })
+  await check('cut', "21d watch plays the replay's run", async () => {
+    const ends = []
+    for (let i = 0; i < 2; i++) {
+      const end = await watchToEnd(game)
+      ends.push(end)
+    }
+    if (ends[0].frame !== CUT_FRAMES) throw fail(`the run ended at frame ${ends[0].frame}`)
+    if (ends[0].state !== ends[1].state) throw fail('watching twice ends otherwise', `${ends[0].state}\n${ends[1].state}`)
+    if (ends[0].state === first.state) throw fail('the run is the attempt')
+    return { detail: `frame ${ends[0].frame}: ${hashOf(ends[0].state)}` }
+  })
+  await check('cut', '21e the other side held still', async () => {
+    // The opponent is switched where the controls offer it: on the opening card and the result
+    // of an attempt.
+    await tryTo(game, 30)
+    await game.act('setOpponent', { fromReplay: false })
+    await game.waitFor('the switch', s => s.session?.cut?.fromReplay === false)
+    const still = await tryTo(game, CUT_AT)
+    if (still.state === first.state) throw fail('the attempt is the same as with the replay played')
+    if (still.playback?.played) throw fail('commands were played back', stable(still.playback))
+    await game.act('setOpponent', { fromReplay: true })
+    await game.waitFor('the switch back', s => s.session?.cut?.fromReplay === true)
+    const back = await tryTo(game, CUT_AT)
+    if (back.state !== first.state) throw fail('switched back, the attempt differs', `first ${first.state}\nback  ${back.state}`)
+    return { detail: `held still: ${hashOf(still.state)}` }
+  })
+  await check('cut', '21f saved and reopened', async () => {
+    const before = maxSeq(await game.sandbox())
+    await game.act('saveLaunched')
+    const note = await game.waitFor('the save', s => s.saves.find(x => x.seq > before))
+    if (!note.id) throw fail(`the save failed: ${note.error}`)
+    const named = await game.waitFor('the name saved under', s => s.session?.cut?.savedAs)
+    const saved = readJsonFile(path.join(SCENARIO_DIR, `${id}.json`))
+    if (saved.name !== name || named !== name) throw fail(`saved as ${saved.name} (shown ${named})`)
+    if (saved.players[ZERG].controlledBy !== 'replay' || !saved.fromReplay || saved.goals) {
+      throw fail('the save is not the scenario launched', stable({ players: saved.players, goals: saved.goals }))
+    }
+    const reopened = await openToPlay(game, id, { reference: false })
+    if (reopened.session?.cut?.unsaved !== false) throw fail('the reopened scenario is not saved', stable(reopened.session?.cut))
+    const again = await tryTo(game, CUT_AT)
+    if (again.state !== first.state) throw fail('reopened, the attempt differs', `first    ${first.state}\nreopened ${again.state}`)
+    return { detail: `${saved.units.length} units, ${saved.fromReplay.commands.length} commands; frame ${CUT_AT}: ${hashOf(again.state)}` }
+  })
+  await check('cut', '21g played as the other side', async () => {
+    await game.act('swapSides')
+    await game.replaced()
+    const opened = await game.waitFor(
+      'the swapped scenario to open in Try',
+      s => s.settled && s.mode === 'try' && runNote(s, 0, 'attempt', 'start') && s,
+      120000,
+    )
+    const cut = opened.session?.cut
+    if (cut?.you !== 'z' || !cut.unsaved || !cut.fromReplay) throw fail('not played as the Zerg side, unsaved', stable(cut))
+    const swapped = await stopAt(game, CUT_AT, 0)
+    if (!(swapped.playback?.played >= 2)) throw fail("the Terran side's commands were not played", stable(swapped.playback))
+    if (swapped.state === first.state) throw fail('the attempt is the same as played as the Terran side')
+    const files = fs.readdirSync(SCENARIO_DIR).filter(f => f.endsWith('.json'))
+    const stray = files.filter(f => readJsonFile(path.join(SCENARIO_DIR, f)).name === name && f !== `${id}.json`)
+    if (stray.length) throw fail(`the swapped scenario was saved: ${stray.join(', ')}`)
+    return { detail: `frame ${CUT_AT}: ${hashOf(swapped.state)}, playback ${stable(swapped.playback)}` }
+  })
+  game.end()
+}
+
 const HYDRALISK = 38
 const WRAITH = 8
 /** Where the two Hydralisks guarding the Zerg side's spot stand. */
@@ -2438,6 +2658,7 @@ async function main() {
         else if (name === 'fallback') await fallbackCase(game, runId)
         else if (name === 'rules') await rulesCase(game, runId)
         else if (name === 'levels') await levelsCase(game, runId)
+        else if (name === 'cut') await cutCase(game, runId)
         else if (name in GOAL_CASES) await goalCase(game, name, runId)
         else await scenarioCase(game, name, runId)
       } catch (err) {

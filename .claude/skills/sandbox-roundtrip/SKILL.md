@@ -1,12 +1,12 @@
 ---
 name: sandbox-roundtrip
-description: Check that a saved sandbox position still comes back exactly and that a scenario plays back the same every time - open committed fixture scenarios (every unit state, all three races) in a dev app instance's game, check every state settles, save, reopen and re-save and compare the scenarios, play from the edited position and back with equal state hashes, watch a scenario's reference run to the same state hash twice and in another launch, try, rewind, seek and review attempts to the hashes they had, record a reference run in the builder and play it back from the saved file, add a moment while looking over the run in the builder, try past research finishing again after watching it finish, record a computer side's orders and play them back the same in the builder and in another launch, with their fallbacks, play a computer side by simple rules the same every time with each reaction happening, place a passing attempt on the same level every time and keep its best, and open a format 1 scenario, on the 64-bit or 32-bit game. Run it before and after changing the sandbox (game/src/bw_scr/sandbox), the scenario format (common/sandbox/scenario.ts, game/src/sandbox_scenario.rs) or the app's scenario handling.
+description: Check that a saved sandbox position still comes back exactly and that a scenario plays back the same every time - open committed fixture scenarios (every unit state, all three races) in a dev app instance's game, check every state settles, save, reopen and re-save and compare the scenarios, play from the edited position and back with equal state hashes, watch a scenario's reference run to the same state hash twice and in another launch, try, rewind, seek and review attempts to the hashes they had, record a reference run in the builder and play it back from the saved file, add a moment while looking over the run in the builder, try past research finishing again after watching it finish, record a computer side's orders and play them back the same in the builder and in another launch, with their fallbacks, play a computer side by simple rules the same every time with each reaction happening, place a passing attempt on the same level every time and keep its best, open a format 1 scenario, and practise a moment cut from a replay straight in Try (the same every time, rewound to the moment, the other side held still, saved, played as the other side), on the 64-bit or 32-bit game. Run it before and after changing the sandbox (game/src/bw_scr/sandbox), the scenario format (common/sandbox/scenario.ts, game/src/sandbox_scenario.rs) or the app's scenario handling.
 ---
 
 # Sandbox round trip
 
 ```bash
-node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,play,record,editrecord,preview,finish,long,gas,v1,zgoals,tgoals,nogoals,layered,fallback,rules,levels]
+node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,play,record,editrecord,preview,finish,long,gas,v1,zgoals,tgoals,nogoals,layered,fallback,rules,levels,cut]
 ```
 
 Unattended, a few minutes. It needs the dev stack up (**dev-env** skill), a debug game DLL built
@@ -97,6 +97,13 @@ Each case prints one `PASS`/`FAIL` line per check, with a diff on failure.
 | `20b a pass reaches the same level twice` | Opened to be played, no best is shown; an attempt passes on the Diamond bar at MMR 1880 and is a new best, and a second reaches the same level and isn't. |
 | `20c the best is kept and shown on reopening` | The attempts file keeps one best, and in another launch the session shows it (`earlier` false) and an attempt reaches the same level. |
 | `20d a changed challenge makes the best earlier` | With a fail goal's count changed in the file, the best is shown as of an earlier version, a pass is a new best and the attempts file keeps two. |
+| `21a opens in Try, never saved` | `cut`: the Zerg rush of `layered` as a scenario practised from a moment of a replay is (no goals, the Zerg side controlled by the replay, the replay's commands of both sides from the moment on) is launched as the replay viewer's Practise from here launches one: straight in Try, never saved. The first attempt starts at the moment, the session offers what a cut scenario switches between, and no file is written. |
+| `21b tried twice the same` | The first attempt and Try again have the same hash 240 frames on, the Zerglings' commands played back; Try again starts on the first attempt's start hash. |
+| `21c rewinds to the moment` | Rewound at frame 60, an attempt comes back to frame 0 on the moment's hash, and plays on to the first attempt's hash. |
+| `21d watch plays the replay's run` | Watching plays both sides' commands to the replay's end (480 frames), twice to the same hash. |
+| `21e the other side held still` | With the opponent switched to hold still, the next attempt plays no commands back and ends elsewhere; switched back, it has the first attempt's hash again. |
+| `21f saved and reopened` | Save as a scenario writes the scenario as launched under its own id (no goals, the Zerg side still the replay's); opened to be played, it is a saved one and an attempt has the first attempt's hash. |
+| `21g played as the other side` | Play as the other side opens a new game of the scenario played as the Zerg side, straight in Try and never saved, the Terran side's commands played back. |
 | `8a saved without goals` | `nogoals`: the muta sample opened in Edit with every goal removed saves over its file with no goals. |
 | `8b reopens` | That file opens again. |
 | `6 log hygiene` | The game log written during the run has no `Long frame`, `OnIllegalNetRandCall`, `panicked` or `Could not find` line, and there is no new BlizzardError dump or `latest_crash.dmp`. |
@@ -152,6 +159,11 @@ reference run and moments must be equal, and the creep equal tile for tile.
   went with `--only rules --keep`.
 - `20*` failing on the level with the Try passing means the attempt's tally differs from the
   builder's: compare the `level` of the attempts and the `headline` the session notes.
+- `21*` failing on hashes with `17*` passing means a replay side plays back otherwise from one run
+  to the next: compare the `playback` notes, and the game log's `Sandbox playback:` lines (a side
+  handing over early to its end because the run drifted from the replay's is logged there).
+  `21g` timing out on `no game took the place` means the swap never reached the app: look for
+  `asked to practise` in the app log.
 - Re-run one case with `--only <name> --keep` and look at the game it leaves.
 
 ## The fixtures
