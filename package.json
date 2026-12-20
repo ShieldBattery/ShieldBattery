@@ -65,6 +65,7 @@
     "packstaging": "node tools/codesign/with-pin.cjs pnpm run packstaging:signed",
     "packstaging:signed": "SB_SERVER=https://staging.shieldbattery.net pnpm run build:release && electron-builder build --dir --win --x64 -c staging.yml",
     "seed-dev": "node -r @swc-node/register tools/seed-dev-users.ts",
+    "seed-dev-scenarios": "node -r @swc-node/register tools/seed-dev-scenarios.ts",
     "sqlx-prepare": "[ \"${NODE_ENV:-}\" = \"production\" ] && echo \"In production, not sqlx-preparing\" || (cd ./server-rs && cargo sqlx prepare --workspace -- --all-targets --all-features)",
     "start-server": "node --trace-warnings -r @swc-node/register ./server/app.ts | pino-pretty -c -t -i pid,hostname,req.headers,res.headers,req.remoteAddress,req.remotePort",
     "test": "vitest",
