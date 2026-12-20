@@ -8,7 +8,9 @@
 //! to its state by the settle (see [`super::settle`]), which gives every unit its order once it is
 //! done. A lifted building is made last, landed on the free ground nearest where it flies, and
 //! lifts off and flies there; an attached addon isn't made, its building builds it, and it starts
-//! its research once complete; a loaded unit is made beside its transport. A Hatchery, Lair or Hive
+//! its research once complete; a Terran building no SCV builds, or a Protoss one warping in, isn't
+//! made either: an SCV or a Probe made for it alone builds it, and is erased once it has; a loaded
+//! unit is made beside its transport. A Hatchery, Lair or Hive
 //! spawns its Larvae in the settle. A unit the settle doesn't walk elsewhere is made at rest where
 //! it was saved, not moved off ground its box doesn't fit or other units it overlaps. A unit's
 //! kills, who parasited or blinded it and a building's rally point are set as it is made, as fields
@@ -83,6 +85,7 @@ pub unsafe fn rebuild(
             first.into_iter().partition(|x| x.state.lifted);
         let mut built_by_building = Vec::new();
         let mut built_by_scv = Vec::new();
+        let mut built_by_stand_in = Vec::new();
         for unit in first.into_iter().chain(then).chain(lifted) {
             let Some(player) = player_of(unit.owner) else {
                 not_made.push(unit.index);
@@ -96,6 +99,15 @@ pub unsafe fn rebuild(
                 && unit.state.frames_left.is_some()
             {
                 built_by_scv.push((unit, *scv));
+                continue;
+            }
+            if let Some(worker) = stand_in_builder(unit) {
+                // Beside the building's place, below it, out of its way.
+                let below = i32::from(UnitId(unit.unit_type).placement().height) / 2 + 16;
+                match creation.create(bw, worker, unit.x, unit.y + below, player) {
+                    Some(created) => built_by_stand_in.push((unit, created)),
+                    None => not_made.push(unit.index),
+                }
                 continue;
             }
             let unit_type = made_as(unit);
@@ -203,6 +215,7 @@ pub unsafe fn rebuild(
                         x,
                         y,
                         frames_left,
+                        stand_in: false,
                     })
                 }
                 _ => (),
@@ -253,15 +266,18 @@ pub unsafe fn rebuild(
                 },
             });
         }
-        for (building, scv) in built_by_scv {
+        let by_scv = built_by_scv.into_iter().map(|x| (x, false));
+        let by_stand_in = built_by_stand_in.into_iter().map(|x| (x, true));
+        for ((building, builder), stand_in) in by_scv.chain(by_stand_in) {
             wanted.push(Wanted {
                 index: building.index,
-                unit: scv,
+                unit: builder,
                 goal: WantedGoal::Construct {
                     unit_type: UnitId(building.unit_type),
                     x: clamp_i16(building.x),
                     y: clamp_i16(building.y),
                     frames_left: building.state.frames_left.unwrap_or(1),
+                    stand_in,
                 },
             });
         }
@@ -545,6 +561,28 @@ fn made_as(unit: &ScenarioUnit) -> UnitId {
             unit_id::DRONE
         }
         _ => unit_type,
+    }
+}
+
+/// The worker made to build `unit` where the scenario has none building it, the settle erasing it
+/// once the building is started: an SCV for a Terran building under construction that no SCV of
+/// the scenario's builds, a Probe for a Protoss building warping in.
+fn stand_in_builder(unit: &ScenarioUnit) -> Option<UnitId> {
+    let unit_type = UnitId(unit.unit_type);
+    let state = &unit.state;
+    if state.frames_left.is_none()
+        || state.into.is_some()
+        || state.attached_to.is_some()
+        || state.builder.is_some()
+        || !unit_type.is_building()
+        || unit_type.is_addon()
+    {
+        return None;
+    }
+    match unit_type.primary_race() {
+        Some(bw_dat::Race::Terran) => Some(unit_id::SCV),
+        Some(bw_dat::Race::Protoss) => Some(unit_id::PROBE),
+        _ => None,
     }
 }
 

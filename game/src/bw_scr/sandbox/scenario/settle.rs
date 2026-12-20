@@ -9,8 +9,9 @@
 //! stims and a Ghost or Wraith cloaks, their energy and hit points set enough for it and their
 //! saved ones set again once settled. What was unfinished is started the same way: a Larva, a
 //! Hydralisk or a Mutalisk morphs into its egg, a building morphs to its next tier, a Drone made
-//! where a Zerg building stands builds it, an SCV builds the building it was building, a building
-//! builds its addon, trains its queue or starts its research; then the game's own timer of each is
+//! where a Zerg building stands builds it, an SCV builds the building it was building, an SCV or a
+//! Probe made to stand in builds a Terran building no SCV builds or a Protoss one warping in, and
+//! is erased once the settle is done, a building builds its addon, trains its queue or starts its research; then the game's own timer of each is
 //! set to the frames it had left, which is all the game keeps of how far along it is, and set again
 //! after each of the settle's later steps, so that none counts it down. That takes game time, so
 //! the game runs logic steps for it, all within the call of the game loop that ran the first one,
@@ -80,6 +81,9 @@ const MAX_STEPS: u32 = 1500;
 const STALL_STEPS: u32 = 240;
 /// How long a building told to build its addon is given to start it before it is told again.
 const ADDON_RETRY_STEPS: u32 = 16;
+/// How many steps a Protoss building that needs power waits before it is placed: the game works
+/// out the Pylons' power within them.
+const POWER_STEPS: u32 = 16;
 /// How many times a building is told to build its addon before it is given up: each refusal shows
 /// the person the game's error.
 const ADDON_TRIES: u8 = 3;

@@ -3,6 +3,7 @@
 use super::ADDON_RETRY_STEPS;
 use crate::bw::Bw;
 use crate::bw_scr::BwScr;
+use crate::bw_scr::sandbox::orders;
 use crate::remembered_buildings::TileArea;
 use bw_dat::{Unit, UnitId, unit as unit_id};
 
@@ -42,6 +43,59 @@ pub(super) unsafe fn place_ready(
             );
         }
         explored && blocker.is_none()
+    }
+}
+
+/// Tells each idle unit standing in the place of a building of `unit_type` at `(x, y)` to move off
+/// it, past its nearest edge, except `builder`. The rebuild makes units at rest where they were
+/// saved, and the game walks one that overlaps another to the nearest free ground: where a
+/// building made later by the settle is to stand, as it isn't there yet.
+pub(super) unsafe fn clear_place(bw: &BwScr, builder: Unit, unit_type: UnitId, (x, y): (i16, i16)) {
+    let place = building_place(unit_type, (x, y));
+    let (left, top) = (place.left * 32, place.top * 32);
+    let (right, bottom) = (left + place.width * 32, top + place.height * 32);
+    unsafe {
+        let in_place: Vec<Unit> = bw
+            .active_units()
+            .filter(|&x| x != builder && !x.is_air() && !x.id().is_building())
+            .filter(|&x| {
+                use bw_dat::order::{GUARD, NOTHING, PLAYER_GUARD};
+                matches!(x.order(), GUARD | PLAYER_GUARD | NOTHING)
+            })
+            .filter(|&x| {
+                let rect = x.collision_rect();
+                i32::from(rect.left) < right
+                    && i32::from(rect.right) > left
+                    && i32::from(rect.top) < bottom
+                    && i32::from(rect.bottom) > top
+            })
+            .collect();
+        for unit in in_place {
+            let position = unit.position();
+            let (ux, uy) = (i32::from(position.x), i32::from(position.y));
+            // Past the nearest edge by the unit's own size and a little.
+            let margin = 24;
+            let (to_x, to_y) = [
+                (left - margin, uy, ux - left),
+                (right + margin, uy, right - ux),
+                (ux, top - margin, uy - top),
+                (ux, bottom + margin, bottom - uy),
+            ]
+            .into_iter()
+            .min_by_key(|x| x.2)
+            .map(|x| (x.0, x.1))
+            .unwrap_or((ux, uy));
+            let order = orders::UnitOrder::Move {
+                x: to_x.clamp(0, i32::from(i16::MAX)) as i16,
+                y: to_y.clamp(0, i32::from(i16::MAX)) as i16,
+            };
+            if let Err(e) = orders::order_unit(bw, unit, order) {
+                debug!(
+                    "Sandbox scenario: a {:?} in a building's place not moved: {e:?}",
+                    unit.id()
+                );
+            }
+        }
     }
 }
 

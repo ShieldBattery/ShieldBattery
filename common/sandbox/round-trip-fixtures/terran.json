@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "id": "00000000-0000-4000-8000-000000000001",
   "name": "Round trip: terran",
-  "description": "Every Terran state: a Command Center training SCVs and rallying to a Marine, a Nuclear Silo holding a nuke, a Factory rallying to a point with its Machine Shop being built, a Supply Depot an SCV is building, SCVs carrying minerals and gas, Marines loaded in a Dropship and a Bunker, a sieged Siege Tank, a Vulture with two Spider Mines, a lifted Barracks, an Academy researching Restoration, an Engineering Bay upgrading infantry weapons, a stimmed Marine with three kills that the computer parasited and blinded, a cloaked Ghost and Wraith, and units holding, patrolling and moving. An SCV carrying minerals builds a Missile Turret. A second Factory has a Machine Shop researching Siege Mode. A Science Facility with a Physics Lab researches EMP Shockwave. A Supply Depot and a Marine stand under the lifted Barracks. A Marine patrols from a spot whose ground its box does not fit.",
+  "description": "Every Terran state: a Command Center training SCVs and rallying to a Marine, a Nuclear Silo holding a nuke, a Factory rallying to a point with its Machine Shop being built, a Supply Depot an SCV is building, SCVs carrying minerals and gas, Marines loaded in a Dropship and a Bunker, a sieged Siege Tank, a Vulture with two Spider Mines, a lifted Barracks, an Academy researching Restoration, an Engineering Bay upgrading infantry weapons, a stimmed Marine with three kills that the computer parasited and blinded, a cloaked Ghost and Wraith, and units holding, patrolling and moving. An SCV carrying minerals builds a Missile Turret. A second Factory has a Machine Shop researching Siege Mode. A Science Facility with a Physics Lab researches EMP Shockwave. A Supply Depot and a Marine stand under the lifted Barracks. A Marine patrols from a spot whose ground its box does not fit. A second Supply Depot stands half built with no SCV building it.",
   "createdAt": "2026-12-18T00:00:00.000Z",
   "updatedAt": "2026-12-18T00:00:00.000Z",
   "map": {
@@ -37,7 +37,7 @@
         "frames": 96,
         "unitTags": [
           0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7001, 0, 0, 0,
-          0, 0, 0, 0, 0, 0
+          0, 0, 0, 0, 0, 0, 0
         ],
         "commands": [
           {
@@ -578,6 +578,20 @@
         "returnX": 2900,
         "returnY": 3150
       }
+    },
+    {
+      "index": 35,
+      "unitType": 109,
+      "owner": 0,
+      "x": 3440,
+      "y": 3232,
+      "hitPoints": 150,
+      "shields": 0,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      },
+      "framesLeft": 250
     }
   ],
   "resources": [

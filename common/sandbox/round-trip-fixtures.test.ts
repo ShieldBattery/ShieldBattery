@@ -224,6 +224,9 @@ const OVERLORD = 42
 const SHUTTLE = 69
 const BUNKER = 125
 const REAVER = 83
+const SUPPLY_DEPOT = 109
+const PYLON = 156
+const PHOTON_CANNON = 162
 /** The Refinery, Extractor and Assimilator. */
 const GAS_BUILDINGS = [110, 149, 157]
 
@@ -278,6 +281,13 @@ describe('common/sandbox/round-trip-fixtures', () => {
     expect(units.some(u => u.rally?.unit !== undefined)).toBe(true)
     expect(units.some(u => u.unitType === REAVER && u.hangar)).toBe(true)
     expect(units.some(u => u.attachedTo !== undefined && u.framesLeft !== undefined)).toBe(true)
+    // A building under construction: by an SCV, by none, and a Protoss one warping in, needing a
+    // Pylon's power or not.
+    const building = (u: ScenarioUnit) => u.framesLeft !== undefined && u.into === undefined
+    expect(units.some(u => building(u) && u.builder !== undefined)).toBe(true)
+    expect(units.some(u => building(u) && u.unitType === SUPPLY_DEPOT && !u.builder)).toBe(true)
+    expect(units.some(u => building(u) && u.unitType === PHOTON_CANNON)).toBe(true)
+    expect(units.some(u => building(u) && u.unitType === PYLON)).toBe(true)
     expect(fixtures.some(f => 'creep' in f && f.creep.length > 0)).toBe(true)
   })
 

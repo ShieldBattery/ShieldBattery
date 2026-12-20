@@ -4,13 +4,14 @@ use super::command::{build_addon, right_click};
 use super::goal::{Goal, Nuke, Outcome, Task, Waits};
 use super::hold::{Done, Timer, cut_short, set_trained_hit_points};
 use super::place::{
-    addon_place_explored, addon_place_taken, addon_place_tiles_refused, building_place, place_ready,
+    addon_place_explored, addon_place_taken, addon_place_tiles_refused, building_place,
+    clear_place, place_ready,
 };
 use super::unit_state::{
     CLOAK_ENERGY, CLOAKED_FADED, CLOAKING_FIELD, PERSONNEL_CLOAKING, STIM_PACKS, is_idle,
-    is_loaded, may_use_tech, nearest_resource,
+    is_loaded, may_use_tech, nearest_resource, unfinished_at,
 };
-use super::{ADDON_RETRY_STEPS, ADDON_TRIES, command};
+use super::{ADDON_RETRY_STEPS, ADDON_TRIES, POWER_STEPS, command};
 use crate::bw_scr::BwScr;
 use crate::bw_scr::sandbox::orders::{self, UnitOrder};
 use crate::sandbox_scenario::Carried;
@@ -267,10 +268,15 @@ pub(super) unsafe fn step_task(
                         task.phase = 2;
                         refused(orders::order_unit(bw, unit, UnitOrder::Move { x, y }))
                     }
-                    2 => {
+                    // One that stops short of its place, the way there taken by the workers
+                    // standing at the minerals, is put there.
+                    2 if is_idle(unit) => {
                         let position = unit.position();
                         let here = (position.x - x).abs() <= 2 && (position.y - y).abs() <= 2;
-                        (here && is_idle(unit)).then_some(Outcome::Reached)
+                        if !here {
+                            bw.move_unit(unit, &crate::bw::Point { x, y });
+                        }
+                        Some(Outcome::Reached)
                     }
                     _ => None,
                 }
@@ -305,22 +311,60 @@ pub(super) unsafe fn step_task(
                 y,
                 frames_left,
                 index,
+                stand_in,
             } => match task.phase {
-                0 if !place_ready(bw, unit, unit_type, (x, y), steps) => None,
+                0 if !place_ready(bw, unit, unit_type, (x, y), steps) => {
+                    if stand_in && steps.is_multiple_of(ADDON_RETRY_STEPS) {
+                        clear_place(bw, unit, unit_type, (x, y));
+                    }
+                    None
+                }
+                // The game works out where its Pylons power only after the step that made them;
+                // a building placed sooner is refused, and the person told it must be near one.
+                0 if unit_type.require_psi() && steps < POWER_STEPS => None,
                 0 => {
                     task.phase = 1;
                     let place = building_place(unit_type, (x, y));
                     let mut build = vec![
                         command::BUILD,
-                        match unit.id() == unit_id::DRONE {
-                            true => command::DRONE_BUILD,
-                            false => command::SCV_BUILD,
+                        match unit.id() {
+                            unit_id::DRONE => command::DRONE_BUILD,
+                            unit_id::PROBE => command::PROBE_BUILD,
+                            _ => command::SCV_BUILD,
                         },
                     ];
                     build.extend_from_slice(&(place.left as u16).to_le_bytes());
                     build.extend_from_slice(&(place.top as u16).to_le_bytes());
                     build.extend_from_slice(&unit_type.0.to_le_bytes());
                     refused(orders::command_unit(bw, unit, &build))
+                }
+                // A stand-in is done with once the building stands: a Probe leaves it warping
+                // in by itself, and an SCV is erased from building it.
+                _ if stand_in => {
+                    let Some(building) = unfinished_at(bw, unit_type, (x, y), Some(unit.player()))
+                    else {
+                        // The game can refuse the place as the order runs, as it does a Protoss
+                        // building's before the Pylons' power is first worked out; the builder
+                        // is then told again.
+                        let building = matches!(
+                            unit.order(),
+                            order::SCV_BUILD
+                                | order::PROBE_BUILD
+                                | order::PROBE_CREATE_BUILDING
+                                | order::CONSTRUCTING_BUILDING
+                        );
+                        if !building && steps.is_multiple_of(ADDON_RETRY_STEPS) {
+                            if task.tries >= ADDON_TRIES {
+                                return Some(Outcome::GivenUp("the game refused the building"));
+                            }
+                            task.tries += 1;
+                            task.phase = 0;
+                        }
+                        return None;
+                    };
+                    done.set_build_time(building, frames_left);
+                    done.built.push((index, building));
+                    Some(Outcome::Reached)
                 }
                 // A Drone becomes the building; an SCV builds it beside it.
                 _ if unit.id() == unit_type => {

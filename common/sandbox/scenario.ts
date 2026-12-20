@@ -684,7 +684,10 @@ export interface ScenarioUnit {
   framesLeft?: number
   /** The unit type an egg, a cocoon or a Lurker egg hatches into, or a Zerg building morphs to. */
   into?: number
-  /** For a Terran building under construction, the `index` of the SCV building it. */
+  /**
+   * For a Terran building under construction, the `index` of the SCV building it. A Terran
+   * building under construction without one stands with its construction halted.
+   */
   builder?: number
   /** The units a building is training, the first being trained. */
   training?: ScenarioTraining

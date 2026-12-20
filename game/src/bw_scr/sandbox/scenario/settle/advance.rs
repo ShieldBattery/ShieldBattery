@@ -7,24 +7,12 @@ use super::hold::{
     Done, hold_creep_spread, hold_larva_timers, hold_no_tech_requirements, set_timers_again,
 };
 use super::step::step_task;
+use super::unit_state::unfinished_at;
 use super::{STALL_STEPS, Settle};
-use crate::bw::Bw;
 use crate::bw_scr::BwScr;
 use crate::sandbox_scenario::ResearchKind;
 use bw_dat::{Unit, unit as unit_id};
 use std::collections::HashMap;
-
-/// The Extractor under construction standing at `(x, y)`, if there is one.
-unsafe fn extractor_at(bw: &BwScr, (x, y): (i16, i16)) -> Option<Unit> {
-    unsafe {
-        bw.active_units().find(|unit| {
-            let position = unit.position();
-            unit.id() == unit_id::EXTRACTOR
-                && !unit.is_completed()
-                && (position.x, position.y) == (x, y)
-        })
-    }
-}
 
 /// The unit of `task` if it lives, noting the type it has: a unit that morphs, or a Drone that
 /// becomes its building, is the same unit.
@@ -84,9 +72,10 @@ pub(super) unsafe fn advance(bw: &BwScr, settle: &mut Settle) {
                     y,
                     frames_left,
                     index,
+                    ..
                 } = task.goal
                     && task.phase > 0
-                    && let Some(extractor) = extractor_at(bw, (x, y))
+                    && let Some(extractor) = unfinished_at(bw, unit_id::EXTRACTOR, (x, y), None)
                 {
                     done.set_build_time(extractor, frames_left);
                     done.built.push((index, extractor));

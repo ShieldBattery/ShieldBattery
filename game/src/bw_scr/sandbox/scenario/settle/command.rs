@@ -19,9 +19,10 @@ pub(super) const UPGRADE: u8 = 0x32;
 pub(super) const BUILDING_MORPH: u8 = 0x35;
 pub(super) const CLOAK: u8 = 0x21;
 pub(super) const STIM: u8 = 0x36;
-/// The orders a Build command builds a building with: a Drone's and an SCV's.
+/// The orders a Build command builds a building with: a Drone's, an SCV's and a Probe's.
 pub(super) const DRONE_BUILD: u8 = 0x19;
 pub(super) const SCV_BUILD: u8 = 0x1e;
+pub(super) const PROBE_BUILD: u8 = 0x1f;
 /// The order a Build command builds an addon with.
 pub(super) const PLACE_ADDON: u8 = 0x24;
 /// The fog unit id of a command that names no unit type to find under the fog.

@@ -117,12 +117,14 @@ pub(in crate::bw_scr::sandbox::scenario) unsafe fn begin(
                     x,
                     y,
                     frames_left,
+                    stand_in,
                 } => Goal::Construct {
                     unit_type,
                     x,
                     y,
                     frames_left,
                     index: wanted.index,
+                    stand_in,
                 },
                 WantedGoal::Train {
                     queue,
@@ -146,7 +148,13 @@ pub(in crate::bw_scr::sandbox::scenario) unsafe fn begin(
                 WantedGoal::Cloak => Goal::Cloak,
             };
             let index = match goal {
-                // The index of what is built is in the goal; the unit acting is its builder.
+                // The index of what is built is in the goal; the unit acting is its builder, or
+                // stands in for one, and is no unit of the scenario's.
+                Goal::Construct {
+                    stand_in: true,
+                    index,
+                    ..
+                } => index,
                 Goal::Addon { .. } | Goal::Construct { .. } => index_of(unit),
                 _ => wanted.index,
             };

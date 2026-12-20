@@ -257,7 +257,8 @@ pub enum ScenarioUnavailable {
 /// What a unit saved in a scenario had that the scenario couldn't keep (see the host's capture).
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum SimplifiedState {
-    /// A Protoss building warping in, or a Terran building no SCV is building, left out.
+    /// An addon no building is building, left out, or a unit not finished that the format holds
+    /// no unfinished state of, saved finished.
     Constructing,
     /// A hallucination, left out.
     Hallucination,

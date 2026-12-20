@@ -1283,7 +1283,7 @@ const LONG_FRAMES = 2880
  * plays the Terran fixture on with no commands, so this changes only when the fixture, or what the
  * game simulates from it, does.
  */
-const LONG_END_HASH = 'f3a3e0674c28cc9f'
+const LONG_END_HASH = '9b2716d73a4344e3'
 
 /**
  * The Terran fixture with a reference run of no commands lasting two minutes, followed through as

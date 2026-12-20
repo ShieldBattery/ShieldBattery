@@ -52,14 +52,17 @@ pub(super) enum Goal {
         into: UnitId,
         frames_left: u16,
     },
-    /// A Drone or an SCV building a building of `unit_type` standing at `(x, y)`, `frames_left`
-    /// frames from done, for the scenario's unit `index`.
+    /// A Drone, an SCV or a Probe building a building of `unit_type` standing at `(x, y)`,
+    /// `frames_left` frames from done, for the scenario's unit `index`. A `stand_in` builder was
+    /// made for the building alone: an SCV for a Terran building no SCV builds, a Probe for a
+    /// Protoss one warping in. It is erased once the building is started, or given up on.
     Construct {
         unit_type: UnitId,
         x: i16,
         y: i16,
         frames_left: u16,
         index: u32,
+        stand_in: bool,
     },
     /// A building training `queue`, its first `frames_left` frames from done.
     Train {
@@ -187,6 +190,7 @@ pub(in crate::bw_scr::sandbox::scenario) enum WantedGoal {
         x: i16,
         y: i16,
         frames_left: u16,
+        stand_in: bool,
     },
     Train {
         queue: [UnitId; 5],

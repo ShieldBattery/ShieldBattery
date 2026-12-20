@@ -2,7 +2,7 @@
   "formatVersion": 2,
   "id": "00000000-0000-4000-8000-000000000003",
   "name": "Round trip: protoss",
-  "description": "Every Protoss state: a Nexus training Probes and rallying to a point, a Gateway training a Zealot and a Dragoon and rallying to a Zealot with four kills that the computer parasited and blinded, a Forge upgrading ground weapons and Templar Archives researching Psionic Storm, both powered by a Pylon, a Zealot and a Dragoon loaded in a Shuttle, a Reaver with three Scarabs, Probes carrying minerals and gas, and a Dragoon holding. A Probe carrying minerals is loaded in the Shuttle. A Carrier holds four Interceptors. A Reaver stands on a spot whose ground its box does not fit. The Terran side plays by simple rules: a group of two Marines with timed orders of every kind, fighting back, retreating, chasing and repeating, and a group of one Marine that holds.",
+  "description": "Every Protoss state: a Nexus training Probes and rallying to a point, a Gateway training a Zealot and a Dragoon and rallying to a Zealot with four kills that the computer parasited and blinded, a Forge upgrading ground weapons and Templar Archives researching Psionic Storm, both powered by a Pylon, a Zealot and a Dragoon loaded in a Shuttle, a Reaver with three Scarabs, Probes carrying minerals and gas, and a Dragoon holding. A Probe carrying minerals is loaded in the Shuttle. A Carrier holds four Interceptors. A Reaver stands on a spot whose ground its box does not fit. The Terran side plays by simple rules: a group of two Marines with timed orders of every kind, fighting back, retreating, chasing and repeating, and a group of one Marine that holds. A Photon Cannon the Pylon powers and a second Pylon warp in.",
   "createdAt": "2026-12-18T00:00:00.000Z",
   "updatedAt": "2026-12-18T00:00:00.000Z",
   "map": {
@@ -411,6 +411,34 @@
       "order": {
         "kind": "none"
       }
+    },
+    {
+      "index": 20,
+      "unitType": 162,
+      "owner": 0,
+      "x": 3456,
+      "y": 3520,
+      "hitPoints": 60,
+      "shields": 60,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      },
+      "framesLeft": 500
+    },
+    {
+      "index": 21,
+      "unitType": 156,
+      "owner": 0,
+      "x": 3456,
+      "y": 3232,
+      "hitPoints": 100,
+      "shields": 100,
+      "energy": 0,
+      "order": {
+        "kind": "none"
+      },
+      "framesLeft": 300
     }
   ],
   "resources": [

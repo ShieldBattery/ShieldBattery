@@ -862,7 +862,8 @@ pub struct UnitState {
     /// The unit type an egg, a cocoon or a Lurker egg hatches into, or a Zerg building morphs to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub into: Option<u16>,
-    /// For a Terran building under construction, the scenario's index of the SCV building it.
+    /// For a Terran building under construction, the scenario's index of the SCV building it. A
+    /// Terran building under construction without one stands with its construction halted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub builder: Option<u32>,
     /// The units a building is training, the first being trained.

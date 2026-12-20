@@ -12,16 +12,17 @@
 //! What is unfinished is saved with the frames it has left, which is all the game keeps of how far
 //! along it is: an egg, a cocoon or a Lurker egg with what hatches from it, a Zerg building
 //! morphing to its next tier with that tier, a Zerg building under construction, a Terran one with
-//! the SCV building it, an addon being built, a building's training queue, and the tech or upgrade
-//! it researches. A Nuclear Missile being built is its silo's training.
+//! the SCV building it if one is, a Protoss one warping in, an addon being built, a building's
+//! training queue, and the tech or upgrade it researches. A Nuclear Missile being built is its
+//! silo's training.
 //!
 //! Of the spells and abilities a unit is under, what is saved is what the game keeps as the unit's
 //! own state alone, or restarts by a command: a stim with its timer, a Ghost's or Wraith's own
 //! cloak, who parasited it and who blinded it with Optical Flare. Its kills and a building's rally
 //! point are saved too.
 //!
-//! What is left out is counted, for the player to be told: a Protoss building warping in, a Terran
-//! building no SCV is building, a hallucination, and a unit under Defensive Matrix, Irradiate,
+//! What is left out is counted, for the player to be told: an addon no building builds, a
+//! hallucination, and a unit under Defensive Matrix, Irradiate,
 //! Plague, Ensnare, Lockdown, Stasis Field, Maelstrom or Acid Spores, which is saved without the
 //! spell: each of those also shows on the unit, and some slow or disable it, in ways the game does
 //! only as the spell hits.
@@ -107,9 +108,10 @@ fn saved_as(unit: Unit, built: bool) -> Saved {
     }
     if !unit.is_completed() && !is_egg(id) && !unit.is_morphing_building() {
         if id.is_building() {
+            // An addon is only ever built by its building.
             let kept = match id.primary_race() {
-                Some(bw_dat::Race::Zerg) => true,
-                Some(bw_dat::Race::Terran) => built,
+                Some(bw_dat::Race::Zerg | bw_dat::Race::Protoss) => true,
+                Some(bw_dat::Race::Terran) => built || !id.is_addon(),
                 _ => false,
             };
             return match kept {

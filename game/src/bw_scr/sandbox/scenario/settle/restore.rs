@@ -9,11 +9,27 @@ use crate::bw_scr::sandbox::orders;
 use bw_dat::Unit;
 use std::collections::HashMap;
 
-/// Stops each unit whose goal was given up and puts it back where it is saved standing, and puts
-/// an SCV that builds back where it is saved building (see the docs of the settle module).
+/// Stops each unit whose goal was given up and puts it back where it is saved standing, puts an
+/// SCV that builds back where it is saved building (see the docs of the settle module), and erases
+/// each builder made to stand in for one the scenario has none of, whether or not its building
+/// was started.
 pub(super) unsafe fn put_back(bw: &BwScr, settle: &Settle) {
     unsafe {
+        let stand_ins: Vec<Unit> = settle
+            .tasks
+            .iter()
+            .filter(|x| matches!(x.goal, Goal::Construct { stand_in: true, .. }))
+            .filter_map(|x| x.unit.unit(bw))
+            .collect();
+        if !stand_ins.is_empty()
+            && crate::bw_scr::sandbox::erase(bw, &stand_ins, "settle").is_none()
+        {
+            warn!("Sandbox scenario: the builders made to stand in couldn't be erased");
+        }
         for task in &settle.tasks {
+            if matches!(task.goal, Goal::Construct { stand_in: true, .. }) {
+                continue;
+            }
             let Some((x, y)) = task.home else {
                 continue;
             };
