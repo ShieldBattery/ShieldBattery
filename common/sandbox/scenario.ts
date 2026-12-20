@@ -2552,6 +2552,238 @@ function canonicalJson(value: unknown): string {
   return JSON.stringify(value)
 }
 
+/** The `index` of each unit `unit` names, with the field that names it. */
+function unitReferences(unit: ScenarioUnit): Array<[field: string, index: number]> {
+  const references: Array<[string, number]> = []
+  if (unit.order.kind === 'attackUnit') {
+    references.push(['target', unit.order.target])
+  }
+  if (unit.loadedIn !== undefined) {
+    references.push(['loadedIn', unit.loadedIn])
+  }
+  if (unit.attachedTo !== undefined) {
+    references.push(['attachedTo', unit.attachedTo])
+  }
+  if (unit.builder !== undefined) {
+    references.push(['builder', unit.builder])
+  }
+  if (unit.rally?.unit !== undefined) {
+    references.push(['rally', unit.rally.unit])
+  }
+  return references
+}
+
+/** `unit` with its own index and each index it names another unit by given by `renumber`. */
+function renumberUnit(unit: ScenarioUnit, renumber: (index: number) => number): ScenarioUnit {
+  const renumbered: ScenarioUnit = { ...unit, index: renumber(unit.index) }
+  if (unit.order.kind === 'attackUnit') {
+    renumbered.order = { kind: 'attackUnit', target: renumber(unit.order.target) }
+  }
+  if (unit.loadedIn !== undefined) {
+    renumbered.loadedIn = renumber(unit.loadedIn)
+  }
+  if (unit.attachedTo !== undefined) {
+    renumbered.attachedTo = renumber(unit.attachedTo)
+  }
+  if (unit.builder !== undefined) {
+    renumbered.builder = renumber(unit.builder)
+  }
+  if (unit.rally?.unit !== undefined) {
+    renumbered.rally = { ...unit.rally, unit: renumber(unit.rally.unit) }
+  }
+  if (unit.parasitedBy) {
+    renumbered.parasitedBy = sortedNumbers(unit.parasitedBy)
+  }
+  if (unit.blindedBy) {
+    renumbered.blindedBy = sortedNumbers(unit.blindedBy)
+  }
+  return renumbered
+}
+
+function sortedNumbers(values: ReadonlyArray<number>): number[] {
+  return [...values].sort((a, b) => a - b)
+}
+
+/** `order` with the unit it attacks, if any, given by `renumber`. */
+function renumberOrder(order: ScenarioOrder, renumber: (index: number) => number): ScenarioOrder {
+  return order.kind === 'attackUnit'
+    ? { kind: 'attackUnit', target: renumber(order.target) }
+    : order
+}
+
+/** The tiles `runs` cover, as the runs along rows a capture writes: by row, then column. */
+function canonicalRuns(runs: ReadonlyArray<ScenarioCreepRun>): ScenarioCreepRun[] {
+  const sorted = [...runs].sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  const merged: ScenarioCreepRun[] = []
+  for (const [y, x, length] of sorted) {
+    const last = merged.at(-1)
+    if (last && last[0] === y && x <= last[1] + last[2]) {
+      last[2] = Math.max(last[2], x + length - last[1])
+    } else {
+      merged.push([y, x, length])
+    }
+  }
+  return merged
+}
+
+function compareText(a: string, b: string): number {
+  if (a === b) {
+    return 0
+  }
+  return a < b ? -1 : 1
+}
+
+/**
+ * The order of `units` by what each is, its `index` aside: by the unit itself, the units it names
+ * and those that name it, and `labels`, what else names each of them (goals, rules groups, the tags
+ * recordings know it by). Returns positions in `units`. Units alike in all of that keep the order
+ * they had, which only units no saved position tells apart can be left in.
+ */
+function unitOrder(units: ReadonlyArray<ScenarioUnit>, labels: ReadonlyArray<string[]>): number[] {
+  const positionOf = new Map(units.map((unit, i) => [unit.index, i]))
+  const references = units.map(unit =>
+    unitReferences(unit).flatMap(([field, index]) => {
+      const target = positionOf.get(index)
+      return target === undefined ? [] : [[field, target] as const]
+    }),
+  )
+  const referrers = units.map((): Array<readonly [string, number]> => [])
+  references.forEach((named, i) => {
+    for (const [field, target] of named) {
+      referrers[target].push([field, i])
+    }
+  })
+  // Each round tells apart the units whose neighbours were told apart in the round before, until
+  // a round tells none more apart.
+  const rank = (keys: string[]): number[] => {
+    const ranks = new Map([...new Set(keys)].sort(compareText).map((key, i) => [key, i]))
+    return keys.map(key => ranks.get(key)!)
+  }
+  let ranks = rank(
+    units.map((unit, i) =>
+      canonicalJson([renumberUnit(unit, () => 0), [...labels[i]].sort(compareText)]),
+    ),
+  )
+  let kinds = new Set(ranks).size
+  for (let round = 0; round < units.length; round++) {
+    const next = rank(
+      units.map((_, i) =>
+        canonicalJson([
+          ranks[i],
+          references[i].map(([field, target]) => `${field}>${ranks[target]}`),
+          referrers[i].map(([field, from]) => `${field}<${ranks[from]}`).sort(compareText),
+        ]),
+      ),
+    )
+    const nextKinds = new Set(next).size
+    ranks = next
+    if (nextKinds === kinds) {
+      break
+    }
+    kinds = nextKinds
+  }
+  return units.map((_, i) => i).sort((a, b) => ranks[a] - ranks[b] || a - b)
+}
+
+/**
+ * `scenario` with what the order of doesn't matter put in an order of its own, so that the same
+ * position captured twice reads the same whatever order the game listed its units and resources
+ * in. Units are ordered by what they are (see `unitOrder`) and given their place in that order as
+ * their index, every index that names a unit given with them; resources, creep, explored tiles and
+ * the lists that are sets are sorted.
+ */
+function inChallengeOrder(scenario: SandboxScenario): SandboxScenario {
+  const { units } = scenario
+  const positionOf = new Map(units.map((unit, i) => [unit.index, i]))
+  const labels = units.map((): string[] => [])
+  const label = (index: number, text: string) => {
+    const position = positionOf.get(index)
+    if (position !== undefined) {
+      labels[position].push(text)
+    }
+  }
+  scenario.goals?.pass.forEach(
+    (goal, i) => goal.kind === 'kill' && goal.units?.forEach(x => label(x, `pass${i}`)),
+  )
+  scenario.goals?.fail.forEach(
+    (goal, i) => goal.kind === 'loseMoreThan' && goal.units?.forEach(x => label(x, `fail${i}`)),
+  )
+  scenario.players.forEach((player, p) => {
+    player.rules?.groups.forEach((group, g) => {
+      group.units.forEach(x => label(x, `group${p}.${g}`))
+      group.orders.forEach(
+        ({ order }, o) => order.kind === 'attackUnit' && label(order.target, `order${p}.${g}.${o}`),
+      )
+    })
+    const tags = player.recording?.unitTags
+    if (tags) {
+      units.forEach(unit => label(unit.index, `recorded${p}:${tags[unit.index] ?? 0}`))
+    }
+  })
+  const replayTags = scenario.fromReplay?.unitTags
+  if (replayTags) {
+    units.forEach(unit => label(unit.index, `replay:${replayTags[unit.index] ?? 0}`))
+  }
+
+  const order = unitOrder(units, labels)
+  const newIndex = new Map(order.map((position, i) => [units[position].index, i]))
+  const renumber = (index: number) => newIndex.get(index) ?? index
+  const renumberAll = (indexes: ReadonlyArray<number>) => sortedNumbers(indexes.map(renumber))
+  const reorderTags = (tags: ReadonlyArray<number>) =>
+    order.map(position => tags[units[position].index] ?? 0)
+  const renumberGoal = <G extends PassGoal | FailGoal>(goal: G): G =>
+    'units' in goal && goal.units ? { ...goal, units: renumberAll(goal.units) } : goal
+
+  return {
+    ...scenario,
+    players: scenario.players.map(player => ({
+      ...player,
+      upgrades: [...player.upgrades].sort((a, b) => a.id - b.id || a.level - b.level),
+      tech: sortedNumbers(player.tech),
+      ...(player.recording
+        ? { recording: { ...player.recording, unitTags: reorderTags(player.recording.unitTags) } }
+        : {}),
+      ...(player.rules
+        ? {
+            rules: {
+              groups: player.rules.groups.map(group => ({
+                ...group,
+                units: renumberAll(group.units),
+                orders: group.orders.map(timed => ({
+                  ...timed,
+                  order: renumberOrder(timed.order, renumber),
+                })),
+              })),
+            },
+          }
+        : {}),
+      ...(player.explored ? { explored: canonicalRuns(player.explored) } : {}),
+    })),
+    units: order.map(position => renumberUnit(units[position], renumber)),
+    resources: [...scenario.resources].sort(
+      (a, b) => a.x - b.x || a.y - b.y || a.amount - b.amount,
+    ),
+    cheats: [...scenario.cheats].sort(compareText),
+    ...(scenario.creep ? { creep: canonicalRuns(scenario.creep) } : {}),
+    ...(scenario.goals
+      ? {
+          goals: {
+            pass: scenario.goals.pass.map(renumberGoal),
+            fail: scenario.goals.fail.map(renumberGoal),
+          },
+        }
+      : {}),
+    ...(scenario.fromReplay
+      ? {
+          fromReplay: {
+            ...scenario.fromReplay,
+            unitTags: reorderTags(scenario.fromReplay.unitTags),
+          },
+        }
+      : {}),
+  }
+}
+
 const FNV_OFFSET = 0xcbf29ce484222325n
 const FNV_PRIME = 0x100000001b3n
 const UINT64_MASK = 0xffffffffffffffffn
@@ -2559,11 +2791,12 @@ const UINT64_MASK = 0xffffffffffffffffn
 /**
  * A hash of what a scenario asks of an attempt: its position, opponents, goals and levels. A best
  * kept at one version is known to be of an earlier one once any of those change. The scenario's
- * name, camera, coaching and reference run don't change it. It is 16 lowercase hex digits.
+ * name, camera, coaching and reference run don't change it, nor does the order its units and
+ * resources are listed in (see `inChallengeOrder`). It is 16 lowercase hex digits.
  */
 export function scenarioChallengeHash(scenario: SandboxScenario): string {
   const kept: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(scenario)) {
+  for (const [key, value] of Object.entries(inChallengeOrder(scenario))) {
     if (!CHALLENGE_LEFT_OUT.has(key)) {
       kept[key] = value
     }

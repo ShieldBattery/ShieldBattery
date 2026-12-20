@@ -8,6 +8,7 @@ import {
   MAX_SANDBOX_SCENARIO_NAME_LENGTH,
   readSandboxScenario,
   SandboxScenario,
+  SandboxScenarioReadResult,
   scenarioChallengeHash,
 } from '../../../common/sandbox/scenario'
 import {
@@ -31,6 +32,7 @@ import { RestrictionKind } from '../../../common/users/restrictions'
 import { SbUser } from '../../../common/users/sb-user'
 import { SbUserId } from '../../../common/users/sb-user-id'
 import { AdminReportCountsService } from '../admin/admin-report-counts-service'
+import { DbClient } from '../db'
 import transact from '../db/transaction'
 import { CodedError } from '../errors/coded-error'
 import { findMapIdByHash, getMapInfos, resolveMapPageId } from '../maps/map-models'
@@ -64,9 +66,11 @@ import {
   ScenarioListFilters,
   ScenarioRecord,
   ScenarioVersionContent,
+  ScenarioVersionRecord,
   setScenarioDelisted,
   setScenarioOfficial,
   setScenarioReportStatus,
+  setScenarioVersionChallengeHash,
   toScenarioInfo,
   unpublishScenario,
   viewerVersion,
@@ -136,6 +140,37 @@ export function describeScenarioVersion(
     headline: scenario.levels?.headline,
     ...scenarioMatchup(scenario),
   }
+}
+
+/**
+ * The challenge hash of the stored `version` as this build hashes its content (`json`, read from
+ * the store if not given), which becomes the version's if it differs from the one stored. The hash
+ * stored is the one computed as the version was stored, and a later build can hash the same content
+ * otherwise, so a stored hash that doesn't match a newly computed one is checked against this.
+ */
+async function rehashedChallenge(
+  version: ScenarioVersionRecord,
+  { json, client }: { json?: string; client?: DbClient } = {},
+): Promise<string> {
+  let read: SandboxScenarioReadResult
+  try {
+    read = readSandboxScenario(JSON.parse(json ?? (await readScenarioContent(version.contentHash))))
+  } catch {
+    return version.challengeHash
+  }
+  if (!read.ok) {
+    return version.challengeHash
+  }
+  const challengeHash = scenarioChallengeHash(read.scenario)
+  if (challengeHash !== version.challengeHash) {
+    await setScenarioVersionChallengeHash(
+      version.scenarioId,
+      version.version,
+      challengeHash,
+      client,
+    )
+  }
+  return challengeHash
 }
 
 /**
@@ -276,7 +311,13 @@ export class ScenarioService {
         }
         ensureAuthor(record, userId)
 
-        const current = (await getScenarioVersion(id, record.currentVersion, client))!
+        let current = (await getScenarioVersion(id, record.currentVersion, client))!
+        if (
+          current.contentHash !== versionContent.contentHash &&
+          current.challengeHash !== versionContent.challengeHash
+        ) {
+          current = { ...current, challengeHash: await rehashedChallenge(current, { client }) }
+        }
         const decision = decideScenarioUpload(current, versionContent)
         switch (decision) {
           case 'unchanged':
@@ -408,11 +449,8 @@ export class ScenarioService {
     if (!versionRecord) {
       throw new ScenarioServiceError(ScenarioErrorCode.VersionNotFound, 'No such version')
     }
-    return {
-      version,
-      challengeHash: versionRecord.challengeHash,
-      json: await readScenarioContent(versionRecord.contentHash),
-    }
+    const json = await readScenarioContent(versionRecord.contentHash)
+    return { version, challengeHash: await rehashedChallenge(versionRecord, { json }), json }
   }
 
   /** Lists scenarios for `viewer`, with what they need to show them. */
@@ -625,7 +663,10 @@ export class ScenarioService {
     if (!version) {
       throw new ScenarioServiceError(ScenarioErrorCode.VersionNotFound, 'No such version')
     }
-    if (version.challengeHash !== attempt.challengeHash) {
+    if (
+      version.challengeHash !== attempt.challengeHash &&
+      (await rehashedChallenge(version)) !== attempt.challengeHash
+    ) {
       throw new ScenarioServiceError(
         ScenarioErrorCode.ChallengeMismatch,
         "The attempt wasn't made at that version of the scenario",

@@ -31,6 +31,7 @@ import {
   replaceScenarioVersionContent,
   ScenarioRecord,
   ScenarioVersionRecord,
+  setScenarioVersionChallengeHash,
   unpublishScenario,
 } from './scenario-models'
 import {
@@ -317,6 +318,26 @@ describe('scenarios/scenario-service/ScenarioService', () => {
       expect(addScenarioVersion).not.toHaveBeenCalled()
     })
 
+    test('the same position listed in another order replaces a version stored with an older hash', async () => {
+      const scenario = { ...makeSample(), id: SCENARIO_ID }
+      useScenario(makeRecord(), [versionOf(scenario, { challengeHash: 'aaaaaaaaaaaaaaaa' })])
+      vi.mocked(readScenarioContent).mockResolvedValue(JSON.stringify(scenario))
+      const relisted = makeSample()
+      relisted.resources.reverse()
+
+      const result = await upload({ ...relisted, updatedAt: '2030-01-01T00:00:00.000Z' })
+
+      expect(result).toMatchObject({ created: false, newVersion: false })
+      expect(addScenarioVersion).not.toHaveBeenCalled()
+      expect(replaceScenarioVersionContent).toHaveBeenCalled()
+      expect(setScenarioVersionChallengeHash).toHaveBeenCalledWith(
+        SCENARIO_ID,
+        1,
+        versionOf(scenario).challengeHash,
+        expect.anything(),
+      )
+    })
+
     test('a challenge edit adds a version, which waits for a pass while the scenario is listed', async () => {
       const scenario = { ...makeSample(), id: SCENARIO_ID }
       useScenario(makeRecord({ listed: true, publishedVersion: 1, publishedAt: new Date() }), [
@@ -522,6 +543,24 @@ describe('scenarios/scenario-service/ScenarioService', () => {
       )
       expect(err.code).toBe(ScenarioErrorCode.ChallengeMismatch)
       expect(recordScenarioAttempt).not.toHaveBeenCalled()
+    })
+
+    test('counts an attempt at a version stored with an older hash of its content', async () => {
+      useScenario(makeRecord(), [{ ...version, challengeHash: 'aaaaaaaaaaaaaaaa' }])
+      vi.mocked(readScenarioContent).mockResolvedValue(JSON.stringify(scenario))
+      await service.recordAttempt(SCENARIO_ID, OTHER, {
+        version: 1,
+        challengeHash: version.challengeHash,
+        passed: false,
+        playedAt: new Date(),
+      })
+      expect(recordScenarioAttempt).toHaveBeenCalled()
+      expect(setScenarioVersionChallengeHash).toHaveBeenCalledWith(
+        SCENARIO_ID,
+        1,
+        version.challengeHash,
+        undefined,
+      )
     })
 
     test('refuses an attempt at a version that does not exist', async () => {

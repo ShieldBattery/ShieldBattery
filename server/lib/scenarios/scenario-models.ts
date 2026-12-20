@@ -466,6 +466,25 @@ export async function replaceScenarioVersionContent(
   `)
 }
 
+/** Sets the challenge hash of `version` of the scenario `id`. */
+export async function setScenarioVersionChallengeHash(
+  id: SbScenarioId,
+  version: number,
+  challengeHash: string,
+  withClient?: DbClient,
+): Promise<void> {
+  const { client, done } = await db(withClient)
+  try {
+    await client.query(sql`
+      UPDATE scenario_versions
+      SET challenge_hash = ${challengeHash}
+      WHERE scenario_id = ${id} AND version = ${version}
+    `)
+  } finally {
+    done()
+  }
+}
+
 /** Whether any version of any scenario has its content stored as `contentHash`. */
 export async function isScenarioContentReferenced(
   contentHash: string,

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import protossFixture from './round-trip-fixtures/protoss.json'
+import terranFixture from './round-trip-fixtures/terran.json'
 import zergFixture from './round-trip-fixtures/zerg.json'
 import {
   MAX_CAMERA_KEYS,
@@ -8,6 +9,7 @@ import {
   SANDBOX_SCENARIO_FORMAT_VERSION,
   SandboxScenario,
   scenarioChallengeHash,
+  ScenarioCreepRun,
   summarizeSandboxScenario,
 } from './scenario'
 import replaySample from './scenario-replay-sample.json'
@@ -1942,6 +1944,144 @@ describe('common/sandbox/scenario', () => {
       const changed = scenario()
       changed.units[0].x += 1
       expect(scenarioChallengeHash(changed)).not.toBe(scenarioChallengeHash(scenario()))
+    })
+
+    const read = (file: unknown): SandboxScenario => {
+      const result = readSandboxScenario(JSON.parse(JSON.stringify(file)))
+      if (!result.ok) {
+        throw new Error(result.reason)
+      }
+      return result.scenario
+    }
+    const positions = {
+      terran: () => read(terranFixture),
+      zerg: () => read(zergFixture),
+      protoss: () => read(protossFixture),
+      sample: () => scenario(),
+      replay: () => read(replaySample),
+    }
+
+    /**
+     * `scenario` with its units listed in reverse and renumbered from 100 down, every index that
+     * names a unit renumbered with them, as another capture of the same position could list them.
+     */
+    function relisted(scenario: SandboxScenario): SandboxScenario {
+      const count = scenario.units.length
+      const renumber = (index: number) => 100 + count - index
+      const result: SandboxScenario = JSON.parse(JSON.stringify(scenario))
+      result.units = result.units.reverse().map(unit => {
+        unit.index = renumber(unit.index)
+        if (unit.order.kind === 'attackUnit') {
+          unit.order.target = renumber(unit.order.target)
+        }
+        if (unit.loadedIn !== undefined) unit.loadedIn = renumber(unit.loadedIn)
+        if (unit.attachedTo !== undefined) unit.attachedTo = renumber(unit.attachedTo)
+        if (unit.builder !== undefined) unit.builder = renumber(unit.builder)
+        if (unit.rally?.unit !== undefined) unit.rally.unit = renumber(unit.rally.unit)
+        return unit
+      })
+      for (const goal of [...(result.goals?.pass ?? []), ...(result.goals?.fail ?? [])]) {
+        if ('units' in goal && goal.units) {
+          goal.units = goal.units.map(renumber).reverse()
+        }
+      }
+      // Tags are kept by index, which the renumbered units no longer go from 0 by.
+      const retag = (tags: number[]) => {
+        const byIndex: number[] = []
+        tags.forEach((tag, index) => (byIndex[renumber(index)] = tag))
+        return byIndex
+      }
+      for (const player of result.players) {
+        for (const group of player.rules?.groups ?? []) {
+          group.units = group.units.map(renumber).reverse()
+          for (const timed of group.orders) {
+            if (timed.order.kind === 'attackUnit') {
+              timed.order.target = renumber(timed.order.target)
+            }
+          }
+        }
+        if (player.recording) {
+          player.recording.unitTags = retag(player.recording.unitTags)
+        }
+        player.tech.reverse()
+        player.upgrades.reverse()
+      }
+      if (result.fromReplay) {
+        result.fromReplay.unitTags = retag(result.fromReplay.unitTags)
+      }
+      result.resources.reverse()
+      result.cheats.reverse()
+      result.creep?.reverse()
+      return result
+    }
+
+    test.each(Object.keys(positions) as Array<keyof typeof positions>)(
+      'does not depend on the order the units of %s are listed and numbered in',
+      name => {
+        const position = positions[name]()
+        expect(scenarioChallengeHash(relisted(position))).toBe(scenarioChallengeHash(position))
+      },
+    )
+
+    test('does not depend on how the creep is split into runs', () => {
+      const position = positions.zerg()
+      const split = position.creep!.flatMap(([y, x, length]): ScenarioCreepRun[] =>
+        length > 1
+          ? [
+              [y, x + 1, length - 1],
+              [y, x, 1],
+            ]
+          : [[y, x, length]],
+      )
+      expect(scenarioChallengeHash({ ...position, creep: split })).toBe(
+        scenarioChallengeHash(position),
+      )
+    })
+
+    test('changes when a passenger is loaded in another transport', () => {
+      const position = positions.terran()
+      const changed = positions.terran()
+      const passenger = changed.units.find(unit => unit.loadedIn !== undefined)!
+      // A Marine in the Dropship moved to the Bunker, or the other way round.
+      const other = changed.units.find(
+        unit => [11, 125].includes(unit.unitType) && unit.index !== passenger.loadedIn,
+      )!
+      passenger.loadedIn = other.index
+      expect(scenarioChallengeHash(relisted(changed))).not.toBe(scenarioChallengeHash(position))
+    })
+
+    test('changes when two units of a kind trade hit points', () => {
+      const position = positions.sample()
+      const changed = positions.sample()
+      // Two Mutalisks, one of them hurt.
+      const [a, b] = changed.units.filter(unit => unit.unitType === 43)
+      expect(a.hitPoints).not.toBe(b.hitPoints)
+      ;[a.hitPoints, b.hitPoints] = [b.hitPoints, a.hitPoints]
+      expect(scenarioChallengeHash(relisted(changed))).not.toBe(scenarioChallengeHash(position))
+    })
+
+    test('changes when a goal counts other units', () => {
+      const position = positions.sample()
+      const changed = positions.sample()
+      // The kill goal that names three Marines names two of them and the Missile Turret.
+      const goal = changed.goals!.pass.find(x => x.kind === 'kill' && x.units)!
+      if (goal.kind !== 'kill') {
+        throw new Error('the sample has a kill goal naming units')
+      }
+      const counted = new Set(goal.units)
+      const other = changed.units.find(x => x.owner === goal.owner && !counted.has(x.index))!
+      goal.units = [...goal.units!.slice(1), other.index]
+      expect(scenarioChallengeHash(relisted(changed))).not.toBe(scenarioChallengeHash(position))
+    })
+
+    test('changes when a recording knows a unit by another tag', () => {
+      const position = positions.terran()
+      const changed = positions.terran()
+      const tags = changed.players.find(x => x.recording)!.recording!.unitTags
+      const tagged = tags.findIndex(tag => tag !== 0)
+      const other = tags.findIndex(tag => tag !== tags[tagged])
+      ;[tags[tagged], tags[other]] = [tags[other], tags[tagged]]
+      expect(scenarioChallengeHash(relisted(changed))).not.toBe(scenarioChallengeHash(position))
     })
   })
 })
