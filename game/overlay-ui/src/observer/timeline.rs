@@ -11,12 +11,18 @@
 //!
 //! In a replay a row is also a way back to its moment: clicking one moves playback to just before
 //! it, so the watcher sees it happen rather than arriving after it has.
+//!
+//! The title row carries a button for each [`EventGroup`], which takes that sort of event out of the
+//! feed and puts it back. The rows are dealt from what is left, so a feed of battles alone reaches
+//! six battles back rather than showing the gaps between them.
 
-use egui::{Align, Color32, Context, Rect, Sense, Ui, vec2};
+use egui::{Align, Color32, Context, Id, Painter, Rect, Sense, Shape, Stroke, Ui, Vec2, vec2};
+use serde::{Deserialize, Serialize};
 
 use crate::kit::text::{self, BodyWeight};
 use crate::kit::theme;
 use crate::kit::{tiers, widgets};
+use crate::observer::dock::{RowState, paint_chip_face};
 use crate::observer::{
     EdgeCursor, ProductionIcon, STAT_ROW_GAP, Wing, centred, game_clock, paint_player_dot,
     paint_text, paint_tile_chrome, wing_panel,
@@ -75,6 +81,15 @@ const DOT_COLUMN: f32 = 4.0;
 
 /// Text size of the icon's number, for a host with no atlas to draw it from.
 const ICON_TEXT_SIZE: f32 = 10.0;
+
+/// Side of the title row's filter buttons, which is the keycap's beside them, and the gaps between
+/// two of them and between the last of them and the keycap.
+const FILTER_BUTTON: f32 = 20.0;
+const FILTER_GAP: f32 = 3.0;
+const FILTER_KEY_GAP: f32 = 10.0;
+
+/// Side of the square a filter button's glyph is drawn in.
+const FILTER_GLYPH: f32 = 13.0;
 
 /// What happened.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
@@ -204,6 +219,24 @@ impl TimelineEventKind {
         }
     }
 
+    /// The sort of event this is.
+    pub fn group(self) -> EventGroup {
+        match self {
+            TimelineEventKind::FightWon { .. }
+            | TimelineEventKind::FightEven { .. }
+            | TimelineEventKind::WorkersKilled { .. }
+            | TimelineEventKind::WorkersLost { .. }
+            | TimelineEventKind::BaseDestroyed
+            | TimelineEventKind::BaseLost => EventGroup::Battles,
+            TimelineEventKind::UpgradeCompleted
+            | TimelineEventKind::TechStarted
+            | TimelineEventKind::TechCompleted => EventGroup::Upgrades,
+            TimelineEventKind::BuildingCompleted | TimelineEventKind::ExpansionTaken => {
+                EventGroup::Buildings
+            }
+        }
+    }
+
     /// Whether this is a fight, won or even.
     pub fn is_fight(self) -> bool {
         matches!(
@@ -224,6 +257,97 @@ impl TimelineEventKind {
                 | TimelineEventKind::TechStarted
                 | TimelineEventKind::TechCompleted
         )
+    }
+}
+
+/// A sort of event, which the feed can be told to leave out.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum EventGroup {
+    /// Fights, and what was destroyed in an attack: workers, and bases.
+    Battles,
+    /// Upgrades and research.
+    Upgrades,
+    /// What was built, expansions included.
+    Buildings,
+}
+
+impl EventGroup {
+    /// Every group, in the order the title row has their buttons in.
+    pub const ALL: [EventGroup; 3] = [
+        EventGroup::Battles,
+        EventGroup::Upgrades,
+        EventGroup::Buildings,
+    ];
+
+    /// What the group is called, and what is in it.
+    fn describe(self) -> (String, String) {
+        match self {
+            EventGroup::Battles => (
+                tr!("observer.timelineBattles", "Battles"),
+                tr!(
+                    "observer.timelineBattlesHint",
+                    "Fights, killed workers and destroyed bases"
+                ),
+            ),
+            EventGroup::Upgrades => (
+                tr!("observer.timelineUpgrades", "Upgrades"),
+                tr!("observer.timelineUpgradesHint", "Upgrades and research"),
+            ),
+            EventGroup::Buildings => (
+                tr!("observer.timelineBuildings", "Buildings"),
+                tr!(
+                    "observer.timelineBuildingsHint",
+                    "New buildings and expansions"
+                ),
+            ),
+        }
+    }
+}
+
+/// Which sorts of event the feed lists: all of them, until the watcher turns one off.
+///
+/// Named in full where it is saved, since it is saved as part of
+/// [`PanelPrefs`](crate::shell::PanelPrefs) rather than as an object of its own.
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TimelineFilter {
+    #[serde(rename = "timeline_battles")]
+    pub battles: bool,
+    #[serde(rename = "timeline_upgrades")]
+    pub upgrades: bool,
+    #[serde(rename = "timeline_buildings")]
+    pub buildings: bool,
+}
+
+impl Default for TimelineFilter {
+    fn default() -> TimelineFilter {
+        TimelineFilter {
+            battles: true,
+            upgrades: true,
+            buildings: true,
+        }
+    }
+}
+
+impl TimelineFilter {
+    /// Whether the feed lists events of `group`.
+    pub fn shows(self, group: EventGroup) -> bool {
+        match group {
+            EventGroup::Battles => self.battles,
+            EventGroup::Upgrades => self.upgrades,
+            EventGroup::Buildings => self.buildings,
+        }
+    }
+
+    /// This filter with `group` turned off if it was on, and on if it was off.
+    fn toggled(mut self, group: EventGroup) -> TimelineFilter {
+        let shown = match group {
+            EventGroup::Battles => &mut self.battles,
+            EventGroup::Upgrades => &mut self.upgrades,
+            EventGroup::Buildings => &mut self.buildings,
+        };
+        *shown = !*shown;
+        self
     }
 }
 
@@ -326,6 +450,8 @@ pub struct TimelineOutcome {
     pub closed: bool,
     /// The event whose row was clicked.
     pub clicked: Option<ClickedEvent>,
+    /// What the feed is to list from now on, where one of the title row's buttons was clicked.
+    pub filter: Option<TimelineFilter>,
 }
 
 /// Draws the timeline against the left edge of the screen at `top`, fading and sliding it in and
@@ -333,6 +459,7 @@ pub struct TimelineOutcome {
 ///
 /// Before anything has happened it is still drawn, with a line saying so: a watcher turning the
 /// feed on early in a game would otherwise see nothing come of the key and take it for broken.
+/// `filter` is which sorts of event it lists, and a feed left with nothing to list says so too.
 ///
 /// The panel ends above `floor`, showing fewer rows at once to do so, down to [`MIN_ROWS`]: it is the
 /// lowest thing hung on the left edge, and under it is the corner the game's minimap owns. A feed
@@ -342,6 +469,7 @@ pub struct TimelineOutcome {
 /// row then answers the pointer, says what a click on it does, and reports the click.
 pub fn render_timeline_view(
     view: &TimelineView,
+    filter: TimelineFilter,
     ctx: &Context,
     shown: bool,
     top: f32,
@@ -356,67 +484,193 @@ pub fn render_timeline_view(
         top,
         PANEL_WIDTH,
         shown && rows > 0,
-        |ui| draw_panel(ui, view, rows, seekable),
+        |ui| {
+            let toggled = draw_filter(ui, filter);
+            // The rows are drawn by the filter as just changed, so they answer the click at once.
+            let filter = toggled.unwrap_or(filter);
+            (
+                draw_rows(ui, view, filter, toggled.is_some(), rows, seekable),
+                toggled,
+            )
+        },
     )?;
+    let (clicked, filter) = wing.inner;
     Some(TimelineOutcome {
         rect: wing.rect,
         closed: wing.closed,
-        clicked: wing.inner,
+        clicked,
+        filter,
     })
 }
 
-/// Draws the panel, returning the event whose row was clicked.
-fn draw_panel(
+/// Draws the buttons saying which sorts of event the feed lists at the right end of the title row
+/// already drawn at the top of `ui`, short of its keycap, the ones it lists lit. Returns the filter a
+/// click on one of them makes of `filter`.
+fn draw_filter(ui: &Ui, filter: TimelineFilter) -> Option<TimelineFilter> {
+    let title_row = Rect::from_min_size(
+        ui.min_rect().min,
+        vec2(CONTENT_WIDTH, widgets::PANEL_TITLE_HEIGHT),
+    );
+    let keycap = Panel::Timeline
+        .key_label()
+        .map_or(0.0, |key| widgets::kbd_size(ui, &key).x + FILTER_KEY_GAP);
+    let mut cursor = EdgeCursor::from_right(title_row.with_max_x(title_row.right() - keycap));
+    let mut changed = None;
+    // From the keycap leftward, so the buttons are laid out last to first.
+    for group in EventGroup::ALL.into_iter().rev() {
+        let button = centred(cursor.take(FILTER_BUTTON), FILTER_BUTTON);
+        cursor.skip(FILTER_GAP);
+        let id = ui.id().with(("sb_timeline_filter", group as usize));
+        let response = ui.interact(button, id, Sense::click());
+        let state = match filter.shows(group) {
+            true => RowState::On,
+            false => RowState::Off,
+        };
+        let color = paint_chip_face(ui, button, state);
+        let glyph = Rect::from_center_size(button.center(), Vec2::splat(FILTER_GLYPH));
+        paint_group_glyph(ui.painter(), glyph, group, color);
+        widgets::state_overlay(ui, &response, button, theme::radius(theme::RADIUS_CHIP));
+        if response.clicked() {
+            changed = Some(filter.toggled(group));
+        }
+        if let Some(pointer) = response.hover_pos() {
+            // Over the pointer rather than under it, where the card would cover the rows the button
+            // is about.
+            let (name, contents) = group.describe();
+            let card = Id::new("sb_timeline_filter_hint");
+            widgets::tooltip_above(ui.ctx(), card, pointer, |ui| {
+                widgets::hint_card(ui, &name, Some(&contents), &[]);
+            });
+        }
+    }
+    changed
+}
+
+/// Paints the glyph standing for `group` in the square at `rect`: a pair of crossed swords, a flask,
+/// or a castle's tower.
+///
+/// Every shape is built from a unit square and scaled, so each glyph is one size-independent
+/// description.
+fn paint_group_glyph(painter: &Painter, rect: Rect, group: EventGroup, color: Color32) {
+    let side = rect.width();
+    let at = |x: f32, y: f32| rect.min + vec2(x, y) * side;
+    let line = |from: (f32, f32), to: (f32, f32)| {
+        painter.line_segment(
+            [at(from.0, from.1), at(to.0, to.1)],
+            Stroke::new(0.11 * side, color),
+        );
+    };
+    let solid = |points: &[(f32, f32)]| {
+        let points = points.iter().map(|&(x, y)| at(x, y)).collect();
+        painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
+    };
+    let block = |left: f32, top: f32, right: f32, bottom: f32| {
+        solid(&[(left, top), (right, top), (right, bottom), (left, bottom)]);
+    };
+    match group {
+        // Points up, each sword with its guard across it near the hand.
+        EventGroup::Battles => {
+            line((0.04, 0.04), (0.96, 0.96));
+            line((0.96, 0.04), (0.04, 0.96));
+            line((0.66, 0.94), (0.94, 0.66));
+            line((0.34, 0.94), (0.06, 0.66));
+        }
+        // A lip and a neck over a body that widens to the foot, its corners there cut off.
+        EventGroup::Upgrades => {
+            block(0.28, 0.02, 0.72, 0.14);
+            block(0.37, 0.10, 0.63, 0.44);
+            solid(&[
+                (0.37, 0.40),
+                (0.63, 0.40),
+                (0.96, 0.88),
+                (0.88, 0.98),
+                (0.12, 0.98),
+                (0.04, 0.88),
+            ]);
+        }
+        // Three battlements on a parapet, over a narrower wall with the gateway left open in it.
+        EventGroup::Buildings => {
+            block(0.06, 0.04, 0.26, 0.28);
+            block(0.40, 0.04, 0.60, 0.28);
+            block(0.74, 0.04, 0.94, 0.28);
+            block(0.06, 0.24, 0.94, 0.42);
+            block(0.16, 0.38, 0.84, 0.60);
+            block(0.16, 0.58, 0.38, 0.96);
+            block(0.62, 0.58, 0.84, 0.96);
+        }
+    }
+}
+
+/// Draws the feed's rows under the title row, returning the event whose row was clicked. `refiltered`
+/// is whether `filter` has just changed, which takes the feed back to its newest event.
+fn draw_rows(
     ui: &mut Ui,
     view: &TimelineView,
+    filter: TimelineFilter,
+    refiltered: bool,
     rows: usize,
     seekable: bool,
 ) -> Option<ClickedEvent> {
+    let note = |ui: &Ui, row: Rect, words: &str| {
+        let spec = text::body(TIME_SIZE, BodyWeight::Regular).with_color(theme::TEXT_DIM);
+        paint_text(ui, row, &spec, words, Align::LEFT);
+    };
     if view.is_empty() {
         let (row, _) = ui.allocate_exact_size(vec2(CONTENT_WIDTH, ROW_HEIGHT), Sense::hover());
-        paint_text(
-            ui,
-            row,
-            &text::body(TIME_SIZE, BodyWeight::Regular).with_color(theme::TEXT_DIM),
-            &tr!("observer.timelineEmpty", "Nothing has happened yet"),
-            Align::LEFT,
-        );
+        let words = tr!("observer.timelineEmpty", "Nothing has happened yet");
+        note(ui, row, &words);
+        return None;
+    }
+    let events: Vec<&TimelineEventView> = view
+        .events
+        .iter()
+        .filter(|event| filter.shows(event.kind.group()))
+        .collect();
+    // `rows` of the feed are in view, newest first, and the wheel scrolls back through the rest.
+    let height = rows as f32 * ROW_HEIGHT + rows.saturating_sub(1) as f32 * STAT_ROW_GAP;
+    if events.is_empty() {
+        // As tall as the rows it stands in for, so turning a button off and on again does not fold
+        // the panel up and out.
+        let (feed, _) = ui.allocate_exact_size(vec2(CONTENT_WIDTH, height), Sense::hover());
+        let words = tr!("observer.timelineFiltered", "No events match the filter");
+        note(ui, feed.with_max_y(feed.top() + ROW_HEIGHT), &words);
         return None;
     }
     let mut clicked = None;
-    // `rows` of the feed are in view, newest first, and the wheel scrolls back through the rest.
     ui.spacing_mut().item_spacing.y = STAT_ROW_GAP;
-    let height = rows as f32 * ROW_HEIGHT + rows.saturating_sub(1) as f32 * STAT_ROW_GAP;
-    egui::ScrollArea::vertical()
+    let mut area = egui::ScrollArea::vertical()
         .id_salt("sb_timeline_rows")
         .max_height(height)
         .min_scrolled_height(height)
-        .auto_shrink([false, false])
-        .show_rows(ui, ROW_HEIGHT, view.events.len(), |ui, range| {
-            let width = ui.available_width();
-            // The rows' wash reaches past their sides (see below), which the area would clip.
-            ui.set_clip_rect(ui.clip_rect().expand2(vec2(theme::SPACE_XS, 0.0)));
-            for event in &view.events[range] {
-                let sense = match seekable {
-                    true => Sense::click(),
-                    false => Sense::hover(),
-                };
-                let (row, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), sense);
-                if seekable {
-                    // The kit's wash runs a little past the row's own cells, so the row reads as
-                    // one target rather than as its clock or its text.
-                    let wash = row.expand2(vec2(theme::SPACE_XS, STAT_ROW_GAP * 0.5));
-                    widgets::state_overlay(ui, &response, wash, theme::radius(theme::RADIUS_TIGHT));
-                    if response.clicked() {
-                        clicked = Some(ClickedEvent {
-                            secs: event.secs,
-                            position: event.position,
-                        });
-                    }
+        .auto_shrink([false, false]);
+    if refiltered {
+        area = area.vertical_scroll_offset(0.0);
+    }
+    area.show_rows(ui, ROW_HEIGHT, events.len(), |ui, range| {
+        let width = ui.available_width();
+        // The rows' wash reaches past their sides (see below), which the area would clip.
+        ui.set_clip_rect(ui.clip_rect().expand2(vec2(theme::SPACE_XS, 0.0)));
+        for event in &events[range] {
+            let sense = match seekable {
+                true => Sense::click(),
+                false => Sense::hover(),
+            };
+            let (row, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), sense);
+            if seekable {
+                // The kit's wash runs a little past the row's own cells, so the row reads as
+                // one target rather than as its clock or its text.
+                let wash = row.expand2(vec2(theme::SPACE_XS, STAT_ROW_GAP * 0.5));
+                widgets::state_overlay(ui, &response, wash, theme::radius(theme::RADIUS_TIGHT));
+                if response.clicked() {
+                    clicked = Some(ClickedEvent {
+                        secs: event.secs,
+                        position: event.position,
+                    });
                 }
-                draw_row(ui, row, event);
             }
-        });
+            draw_row(ui, row, event);
+        }
+    });
     clicked
 }
 
@@ -499,6 +753,8 @@ fn draw_icon(ui: &Ui, rect: Rect, icon: Option<ProductionIcon>) {
 
 #[cfg(test)]
 mod tests {
+    use egui::pos2;
+
     use super::*;
 
     fn events(count: usize) -> TimelineView {
@@ -519,7 +775,12 @@ mod tests {
     }
 
     /// Renders `view` a few times at `top` and returns the height the panel settled on.
-    fn settled_height(view: &TimelineView, top: f32, floor: f32) -> Option<f32> {
+    fn settled_height(
+        view: &TimelineView,
+        filter: TimelineFilter,
+        top: f32,
+        floor: f32,
+    ) -> Option<f32> {
         let ctx = egui::Context::default();
         crate::install_fonts_and_style(&ctx, &crate::DynamicFonts::default());
         let mut height = None;
@@ -529,7 +790,7 @@ mod tests {
                 ..Default::default()
             };
             ctx.begin_pass(raw);
-            height = render_timeline_view(view, &ctx, true, top, floor, false)
+            height = render_timeline_view(view, filter, &ctx, true, top, floor, false)
                 .map(|outcome| outcome.rect.height());
             let mut out = ctx.end_pass();
             let _ = ctx.tessellate(out.shapes, ctx.pixels_per_point());
@@ -543,7 +804,8 @@ mod tests {
     #[test]
     fn the_panel_is_its_chrome_plus_its_rows() {
         let view = events(ROWS);
-        let full = settled_height(&view, 100.0, 1080.0).expect("the panel draws");
+        let all = TimelineFilter::default();
+        let full = settled_height(&view, all, 100.0, 1080.0).expect("the panel draws");
         assert_eq!(
             full,
             CHROME_HEIGHT + ROW_HEIGHT * ROWS as f32 + STAT_ROW_GAP * (ROWS as f32 - 1.0)
@@ -551,13 +813,89 @@ mod tests {
         // A floor that leaves room for three rows and a bit gets three.
         let floor = 100.0 + CHROME_HEIGHT + ROW_HEIGHT * 3.0 + STAT_ROW_GAP * 2.0 + 5.0;
         assert_eq!(rows_that_fit(100.0, floor), 3);
-        let three = settled_height(&view, 100.0, floor).expect("the panel draws");
+        let three = settled_height(&view, all, 100.0, floor).expect("the panel draws");
         assert_eq!(three, CHROME_HEIGHT + ROW_HEIGHT * 3.0 + STAT_ROW_GAP * 2.0);
         // A floor with room for fewer than the fewest rows it is drawn with is a panel not drawn at
         // all.
         let short = 100.0 + CHROME_HEIGHT + ROW_HEIGHT * 2.0 + STAT_ROW_GAP + 5.0;
         assert_eq!(rows_that_fit(100.0, short), 0);
-        assert_eq!(settled_height(&view, 100.0, short), None);
+        assert_eq!(settled_height(&view, all, 100.0, short), None);
+    }
+
+    /// A panel that folded up whenever a button left it nothing to list would jump about under a
+    /// watcher trying the buttons out.
+    #[test]
+    fn a_feed_with_everything_filtered_out_keeps_its_size() {
+        let view = events(ROWS);
+        let without_buildings = TimelineFilter::default().toggled(EventGroup::Buildings);
+        assert_eq!(
+            settled_height(&view, without_buildings, 100.0, 1080.0),
+            settled_height(&view, TimelineFilter::default(), 100.0, 1080.0)
+        );
+    }
+
+    /// Clicks its way along the title row, a button's gap at a time.
+    #[test]
+    fn the_title_row_has_a_button_for_every_group_and_still_its_keycap() {
+        let ctx = egui::Context::default();
+        crate::install_fonts_and_style(&ctx, &crate::DynamicFonts::default());
+        let view = events(ROWS);
+        let all = TimelineFilter::default();
+        let mut time = 0.0;
+        let mut frame = |events: Vec<egui::Event>| {
+            time += 0.25;
+            ctx.begin_pass(egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1920.0, 1080.0))),
+                time: Some(time),
+                events,
+                ..Default::default()
+            });
+            let outcome = render_timeline_view(&view, all, &ctx, true, 100.0, 1080.0, false);
+            ctx.end_pass().textures_delta.clear();
+            outcome.expect("the panel draws")
+        };
+        for _ in 0..4 {
+            frame(Vec::new());
+        }
+        let panel = frame(Vec::new()).rect;
+        let title_row = panel.top() + tiers::PANEL_MARGIN_HEIGHT * 0.5 + FILTER_BUTTON * 0.5;
+        let mut filters = Vec::new();
+        let mut closed = 0;
+        for step in 0..(PANEL_WIDTH / FILTER_GAP) as usize {
+            let pos = pos2(panel.left() + step as f32 * FILTER_GAP, title_row);
+            let button = |pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(vec![egui::Event::PointerMoved(pos)]);
+            frame(vec![button(true)]);
+            let outcome = frame(vec![button(false)]);
+            closed += usize::from(outcome.closed);
+            if let Some(filter) = outcome.filter
+                && filters.last() != Some(&filter)
+            {
+                filters.push(filter);
+            }
+        }
+        assert_eq!(filters, EventGroup::ALL.map(|group| all.toggled(group)));
+        assert!(closed > 0, "the keycap still puts the panel away");
+    }
+
+    #[test]
+    fn turning_a_group_off_hides_that_group_alone() {
+        for off in EventGroup::ALL {
+            let filter = TimelineFilter::default().toggled(off);
+            for group in EventGroup::ALL {
+                assert_eq!(
+                    filter.shows(group),
+                    group != off,
+                    "{group:?} without {off:?}"
+                );
+            }
+            assert_eq!(filter.toggled(off), TimelineFilter::default());
+        }
     }
 
     #[test]

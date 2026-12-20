@@ -736,6 +736,7 @@ impl ObserverPanels {
         let [eased_timeline_top] = spot.at();
         let timeline = observer::render_timeline_view(
             &view.timeline,
+            prefs.timeline_filter,
             ctx,
             timeline_shown,
             eased_timeline_top,
@@ -747,6 +748,9 @@ impl ObserverPanels {
             hit_rects.push(HitRect::scrolling(outcome.rect));
             if outcome.closed {
                 prefs.toggle(Panel::Timeline);
+            }
+            if let Some(filter) = outcome.filter {
+                prefs.timeline_filter = filter;
             }
             if let (Some(playback), Some(event)) = (seekable, outcome.clicked) {
                 replay.queue_seek(playback.event_seek_target(event.secs), event.position);

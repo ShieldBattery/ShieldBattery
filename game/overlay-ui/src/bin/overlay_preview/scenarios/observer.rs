@@ -26,8 +26,8 @@ use overlay_ui::observer::{
     ProductionView, RaceView, ResourcesLeftView, ResourcesPlayerView, ResourcesView,
     SelectedUnitView, SelectionView, Significance, StatusColor, SubjectProgress,
     TeamCardPlayerView, TeamCardTotalsView, TeamCardView, TeamCardsView, TimelineEventKind,
-    TimelineEventView, TimelineView, UnitResearchView, UnitStatusView, UnitUpgradeView,
-    UpgradeEffect, WeaponDamageView, team_name,
+    TimelineEventView, TimelineFilter, TimelineView, UnitResearchView, UnitStatusView,
+    UnitUpgradeView, UpgradeEffect, WeaponDamageView, team_name,
 };
 use overlay_ui::shell::PanelPrefs;
 use serde::{Deserialize, Serialize};
@@ -1804,6 +1804,8 @@ pub enum Screen {
     /// The analyst's screen with the resources panel up as well, which leaves the left edge the
     /// fullest it gets.
     Resources,
+    /// The analyst's screen with the timeline cut down to its battles.
+    Battles,
     /// The analyst's screen watched from an observer slot in a live game, which has no playback
     /// controls, so the dock stands against the selection panel.
     Live,
@@ -1831,6 +1833,11 @@ impl Screen {
         prefs.military = deep;
         prefs.graphs = deep;
         prefs.timeline = deep;
+        prefs.timeline_filter = TimelineFilter {
+            battles: true,
+            upgrades: self != Screen::Battles,
+            buildings: self != Screen::Battles,
+        };
         prefs.production = analysis;
         prefs.control_groups = analysis;
         // Each reflow screen is the analyst's with a hole in it, which is what the panels around
@@ -1858,6 +1865,7 @@ impl Screen {
             Screen::ReflowWings => "reflow-a",
             Screen::ReflowStack => "reflow-b",
             Screen::Resources => "resources",
+            Screen::Battles => "battles",
             Screen::Live => "live",
             Screen::NoPlate => "no-plate",
             Screen::Floating => "floating",
@@ -1913,6 +1921,8 @@ pub enum Hover {
     DockMatchup,
     /// Over one of the timeline's rows, which in a replay says what clicking it does.
     TimelineRow,
+    /// Over the first of the buttons on the timeline's title row, whose card names what it filters.
+    TimelineFilter,
     /// Over one of the markers ticked along the replay plate's track.
     TrackMarker,
     /// Over the replay plate's +1m chip, whose card names a chord of two keys.
@@ -1959,6 +1969,12 @@ impl Hover {
                 234.0,
                 80.0,
             )),
+            Hover::TimelineFilter => Some(on(
+                overlay_ui::observer::wing_id(Panel::Timeline),
+                egui::Align2::RIGHT_TOP,
+                -98.0,
+                20.0,
+            )),
             // A tick on the plate's track well clear of the playhead, so the card is not read
             // against its glow.
             Hover::TrackMarker => Some(on(plate, egui::Align2::LEFT_BOTTOM, 60.0, -68.0)),
@@ -1986,6 +2002,7 @@ impl Hover {
             Hover::Graphs => "graph-hover",
             Hover::DockMatchup => "dock-hover",
             Hover::TimelineRow => "timeline-hover",
+            Hover::TimelineFilter => "timeline-filter-hover",
             Hover::TrackMarker => "marker-hover",
             Hover::JumpChip => "jump-chip-hover",
             Hover::MinimapVision => "minimap-vision-hover",
@@ -2053,11 +2070,12 @@ impl Preset {
         }
     }
 
-    pub const ALL: [Preset; 44] = [
+    pub const ALL: [Preset; 46] = [
         Preset::game(2, 1, Screen::Minimal),
         Preset::game(2, 1, Screen::Standard),
         Preset::game(2, 1, Screen::Analyst),
         Preset::game(2, 1, Screen::Resources),
+        Preset::game(2, 1, Screen::Battles),
         // The reflow screens are dealt to the duel alone, which is the shape with the room to read
         // the move each of them is about off.
         Preset::game(2, 1, Screen::ReflowWings),
@@ -2105,6 +2123,7 @@ impl Preset {
         Preset::hover_showcase(Hover::Graphs),
         Preset::hover_showcase(Hover::DockMatchup),
         Preset::hover_showcase(Hover::TimelineRow),
+        Preset::hover_showcase(Hover::TimelineFilter),
         Preset::hover_showcase(Hover::TrackMarker),
         Preset::hover_showcase(Hover::JumpChip),
         Preset::hover_showcase(Hover::MinimapVision),
