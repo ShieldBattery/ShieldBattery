@@ -1,12 +1,12 @@
 ---
 name: sandbox-roundtrip
-description: Check that a saved sandbox position still comes back exactly and that a scenario plays back the same every time - open committed fixture scenarios (every unit state, all three races) in a dev app instance's game, check every state settles, save, reopen and re-save and compare the scenarios, play from the edited position and back with equal state hashes, watch a scenario's reference run to the same state hash twice and in another launch, try, rewind, seek and review attempts to the hashes they had, record a reference run in the builder and play it back from the saved file, add a moment while looking over the run in the builder, try past research finishing again after watching it finish, record a computer side's orders and play them back the same in the builder and in another launch, with their fallbacks, and open a format 1 scenario, on the 64-bit or 32-bit game. Run it before and after changing the sandbox (game/src/bw_scr/sandbox), the scenario format (common/sandbox/scenario.ts, game/src/sandbox_scenario.rs) or the app's scenario handling.
+description: Check that a saved sandbox position still comes back exactly and that a scenario plays back the same every time - open committed fixture scenarios (every unit state, all three races) in a dev app instance's game, check every state settles, save, reopen and re-save and compare the scenarios, play from the edited position and back with equal state hashes, watch a scenario's reference run to the same state hash twice and in another launch, try, rewind, seek and review attempts to the hashes they had, record a reference run in the builder and play it back from the saved file, add a moment while looking over the run in the builder, try past research finishing again after watching it finish, record a computer side's orders and play them back the same in the builder and in another launch, with their fallbacks, play a computer side by simple rules the same every time with each reaction happening, and open a format 1 scenario, on the 64-bit or 32-bit game. Run it before and after changing the sandbox (game/src/bw_scr/sandbox), the scenario format (common/sandbox/scenario.ts, game/src/sandbox_scenario.rs) or the app's scenario handling.
 ---
 
 # Sandbox round trip
 
 ```bash
-node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,play,record,editrecord,preview,finish,long,gas,v1,zgoals,tgoals,nogoals,layered,fallback]
+node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,play,record,editrecord,preview,finish,long,gas,v1,zgoals,tgoals,nogoals,layered,fallback,rules]
 ```
 
 Unattended, a few minutes. It needs the dev stack up (**dev-env** skill), a debug game DLL built
@@ -85,6 +85,14 @@ Each case prints one `PASS`/`FAIL` line per check, with a diff on failure.
 | `18a an order at a unit gone attack-moves` | `fallback`: the Zerglings recorded to attack an SCV: in an attempt with the SCV there the order plays as recorded; with the mineral line erased in Edit, it is made an attack-move to where the SCV stood (`converted`). |
 | `18b idle units sent on as the recording ends` | A recording of the Zerglings giving no orders, tried with each end: staying sends none on, hunting and an attack-move to the scenario's area send all six, and the three attempts end on different hashes at frame 120. |
 | `18c the same in another launch` | Saved with the attack-move end and opened to be played, an attempt has the builder's hash at frame 120. |
+| `19a tried twice the same` | `rules`: the Zerg rush played by simple rules (`rulesRush`): four Zerglings attack-move into the mineral line at frame 24, fighting back, retreating below 60% to where they started and starting over every 240 frames; two Zerglings and two Hydralisks hold their spot and chase within 5 tiles; the person's Marines attack-move to the mineral line and a Wraith flies past the spot. Two attempts in the builder have the same hash at frame 360 and the same `rules` note, which gave orders. |
+| `19b rewound and tried on from here exactly` | An attempt run to frame 300 and rewound comes back on its keyframe's hash and has the first attempt's hash at frame 360; tried on from frame 200 of its review, the new attempt has it at frame 360 too. |
+| `19c each reaction happens` | The first attempt's `rules` note counts units that fought back, retreated, chased, gave up and went back to their order; with the reactions turned off none happen and the hash at frame 360 differs. |
+| `19d the repeat starts the orders over` | The Raiders' orders were given again in a second round (`repeats`). |
+| `19e an order given in Edit is kept, not run` | With the Guards open and the order time at frame 120, a move given as the Zerg side to the Hydralisks is saved as the Guards' order at frame 120, and the Hydralisks are saved where they stood. |
+| `19f a reference run recorded against the rules` | A take of the person's Marines ends as `recorded`, and the save holds a reference run with the person's and the rules' commands and an opponents hash, the Zerg side still following its rules. |
+| `19g watched twice the same` | Watched twice from the builder, the reference run ends on the take's hash. |
+| `19h the same in another launch` | The saved file opened to be played follows its reference run to the take's end hash with `referenceMatches`, and an attempt has the builder's hash at frame 360. |
 | `8a saved without goals` | `nogoals`: the muta sample opened in Edit with every goal removed saves over its file with no goals. |
 | `8b reopens` | That file opens again. |
 | `6 log hygiene` | The game log written during the run has no `Long frame`, `OnIllegalNetRandCall`, `panicked` or `Could not find` line, and there is no new BlizzardError dump or `latest_crash.dmp`. |
@@ -133,6 +141,11 @@ reference run and moments must be equal, and the creep equal tile for tile.
   `playback` notes) differs between runs, or it reads something kept outside the game's state. A
   fallback count of 0 where one is expected (`18b`) means the units weren't idle: the game's own
   guard order has them fighting already.
+- `19*` failing on hashes with `17*` passing means the rules decide otherwise from one run to the
+  next: compare the `rules` notes, and look for what they read that a command changes at once or
+  that the run's keyframes don't keep (see the module docs of `game/src/bw_scr/sandbox/rules.rs`).
+  A reaction counted 0 in `19c` means the units never met: check where the Marines and the Wraith
+  went with `--only rules --keep`.
 - Re-run one case with `--only <name> --keep` and look at the game it leaves.
 
 ## The fixtures

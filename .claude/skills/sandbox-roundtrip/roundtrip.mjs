@@ -21,7 +21,7 @@ const HELP = `usage: node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--inst
                 the instance if it runs with the other setting, and puts it back afterwards
   --keep        leave the scenario files, the last game and the instance running, for debugging
   --only        run only these cases: terran, zerg, protoss, play, record, editrecord, preview,
-                finish, long, gas, v1, zgoals, tgoals, nogoals, layered, fallback
+                finish, long, gas, v1, zgoals, tgoals, nogoals, layered, fallback, rules
 
 Needs the dev stack running and a debug game DLL. Exit code 0 only if every check passed.`
 
@@ -46,6 +46,7 @@ const CASES = [
   'nogoals',
   'layered',
   'fallback',
+  'rules',
 ]
 const APPDATA_DIR = path.join(process.env.APPDATA ?? '', 'ShieldBattery-Local')
 const SCENARIO_DIR = path.join(APPDATA_DIR, 'scenarios')
@@ -416,10 +417,29 @@ function creepTiles(scenario) {
 const stable = value => JSON.stringify(value, (k, v) => v)
 
 /** `scenario`'s players, the tags their recordings give each unit by its index left out. */
+/**
+ * The scenario's players with what names units by index left out: a recorded side's tags, and
+ * a rules side's group units and attacked units (compared through the unit matching instead).
+ */
 const playersUntagged = scenario =>
-  scenario.players?.map(p =>
-    p.recording ? { ...p, recording: { ...p.recording, unitTags: undefined } } : p,
-  )
+  scenario.players?.map(p => {
+    let player = p.recording ? { ...p, recording: { ...p.recording, unitTags: undefined } } : p
+    if (p.rules) {
+      player = {
+        ...player,
+        rules: {
+          groups: p.rules.groups.map(g => ({
+            ...g,
+            units: undefined,
+            orders: g.orders.map(o =>
+              o.order.kind === 'attackUnit' ? { ...o, order: { kind: 'attackUnit' } } : o,
+            ),
+          })),
+        },
+      }
+    }
+    return player
+  })
 
 /**
  * The differences between scenarios `a` and `b`, as lines naming what differs. Units are matched
@@ -521,6 +541,23 @@ function compareScenarios(a, b) {
     if (!matchedB.has(ub.index)) diffs.push(`${unitLabel(ub)}: extra (not in the first)`)
   }
   a.players?.forEach((player, i) => {
+    player.rules?.groups.forEach((group, g) => {
+      const other = b.players?.[i]?.rules?.groups[g]
+      if (!other) return
+      const unitsA = group.units.map(ref).sort()
+      const unitsB = [...other.units].sort()
+      if (stable(unitsA) !== stable(unitsB)) {
+        diffs.push(`player ${i}'s group ${group.name}: units ${stable(unitsA)} -> ${stable(unitsB)}`)
+      }
+      group.orders.forEach((order, o) => {
+        const theirs = other.orders[o]?.order
+        if (order.order.kind === 'attackUnit' && theirs?.kind === 'attackUnit') {
+          if (ref(order.order.target) !== theirs.target) {
+            diffs.push(`player ${i}'s group ${group.name}: order ${o} attacks #${ref(order.order.target)} -> #${theirs.target}`)
+          }
+        }
+      })
+    })
     const tagsA = player.recording?.unitTags
     const tagsB = b.players?.[i]?.recording?.unitTags
     if (!tagsA || !tagsB) return
@@ -1708,10 +1745,11 @@ async function tryTo(game, frames) {
     s => s.mode === 'review' && runNote(s, before, 'attempt', 'end') && s,
   )
   const playback = runNote(reviewed, before, 'attempt', 'playback')?.playback ?? null
+  const rules = runNote(reviewed, before, 'attempt', 'rules')?.rules ?? null
   before = maxSeq(reviewed)
   await game.act('seek', { frame: frames })
   const sought = await game.waitFor(`the seek to frame ${frames}`, s => runNote(s, before, 'attempt', 'seek'))
-  return { state: sought.state, playback }
+  return { state: sought.state, playback, rules }
 }
 
 /** Goes back to Edit from a session opened from the builder. */
@@ -1908,6 +1946,242 @@ async function fallbackCase(game, runId) {
   game.end()
 }
 
+const HYDRALISK = 38
+const WRAITH = 8
+/** Where the two Hydralisks guarding the Zerg side's spot stand. */
+const HYDRA_SPOTS = [
+  [2520, 3460],
+  [2560, 3460],
+]
+/** Where the Zerglings retreat to: back where they started. */
+const LING_RETREAT = { x: 2544, y: 3400 }
+
+/**
+ * The Zerg rush on a Terran mineral line played by simple rules: four Zerglings attack-move into
+ * the mineral line, fighting back, retreating below 60% and starting over every 10 seconds, while
+ * two Zerglings and two Hydralisks hold their spot and chase what comes within 5 tiles. The
+ * person's Marines attack-move to the mineral line to meet the rush, and a Wraith of theirs flies
+ * past the spot and on, faster than the Hydralisks.
+ */
+function rulesRush(id, name) {
+  const base = lingDefence(id, name)
+  const hydras = HYDRA_SPOTS.map(([x, y]) => ({
+    index: 0,
+    unitType: HYDRALISK,
+    owner: ZERG,
+    x,
+    y,
+    hitPoints: 80,
+    shields: 0,
+    energy: 0,
+    order: { kind: 'none' },
+  }))
+  const wraith = {
+    index: 0,
+    unitType: WRAITH,
+    owner: PERSON,
+    x: 2100,
+    y: 3400,
+    hitPoints: 120,
+    shields: 0,
+    energy: 50,
+    order: { kind: 'move', x: 3400, y: 3150 },
+  }
+  const units = [...base.units, ...hydras, wraith]
+    .map((u, index) => ({ ...u, index }))
+    .map(u =>
+      u.owner === PERSON && u.unitType === MARINE
+        ? { ...u, order: { kind: 'attackMove', x: MINERAL_LINE.x, y: MINERAL_LINE.y } }
+        : u,
+    )
+  const lings = units.filter(u => u.unitType === ZERGLING).map(u => u.index)
+  const guards = [...lings.slice(4), ...units.filter(u => u.unitType === HYDRALISK).map(u => u.index)]
+  const rules = {
+    groups: [
+      {
+        name: 'Raiders',
+        units: lings.slice(0, 4),
+        orders: [{ frame: 24, order: { kind: 'attackMove', x: MINERAL_LINE.x, y: MINERAL_LINE.y } }],
+        fightBack: true,
+        retreat: { below: 60, ...LING_RETREAT },
+        repeatEvery: 240,
+      },
+      {
+        name: 'Guards',
+        units: guards,
+        orders: [{ frame: 0, order: { kind: 'hold' } }],
+        fightBack: false,
+        chase: { range: 5 },
+      },
+    ],
+  }
+  const players = base.players.map((p, i) => (i === ZERG ? { ...p, controlledBy: 'rules', rules } : p))
+  return {
+    ...base,
+    description: 'Zerglings rush a Terran mineral line by simple rules, guards chasing what comes near.',
+    players,
+    units,
+  }
+}
+
+/** Waits for the attempt being tried to reach frame `frame`, resolving with the state. */
+async function attemptAt(game, frame) {
+  const ran = await game.waitFor(
+    `the attempt to run ${frame} frames`,
+    s => (s.session?.runFrame >= frame || s.mode === 'review') && s,
+    120000,
+  )
+  if (ran.mode === 'review') throw fail(`the attempt ended before frame ${frame}`)
+  return ran
+}
+
+/** Stops the attempt being tried and seeks its review to frame `frame`, resolving with the hash. */
+async function stopAndSeek(game, frame) {
+  let before = maxSeq(await game.sandbox())
+  await game.act('stop')
+  const reviewed = await game.waitFor('Review', s => s.mode === 'review' && runNote(s, before, 'attempt', 'end') && s)
+  before = maxSeq(reviewed)
+  await game.act('seek', { frame })
+  return (await game.waitFor(`the seek to frame ${frame}`, s => runNote(s, before, 'attempt', 'seek'))).state
+}
+
+/**
+ * A side played by simple rules: the same in two attempts and in another launch, exact after a
+ * rewind and tried on from a frame of its review, each reaction and the repeat happening, an order
+ * given in Edit kept as a group's timed order rather than run, and a reference run recorded against
+ * it watched back to the end it was recorded to, twice and in another launch.
+ */
+async function rulesCase(game, runId) {
+  const id = randomUUID()
+  const file = writeScenario(rulesRush(id, `zz round trip rules ${runId}`))
+  const FRAMES = 360
+  let first
+  await check('rules', '19a tried twice the same', async () => {
+    await openToEdit(game, id)
+    first = await tryTo(game, FRAMES)
+    await backToEdit(game)
+    const second = await tryTo(game, FRAMES)
+    await backToEdit(game)
+    if (first.state !== second.state) throw fail(`the attempts differ at frame ${FRAMES}`, `${first.state}\n${second.state}`)
+    if (stable(first.rules) !== stable(second.rules)) throw fail('the rules did otherwise', `${stable(first.rules)}\n${stable(second.rules)}`)
+    if (!first.rules?.orders) throw fail('the rules gave no orders', stable(first.rules))
+    return { detail: `frame ${FRAMES}: ${first.state}, rules ${stable(first.rules)}` }
+  })
+  await check('rules', '19b rewound and tried on from here exactly', async () => {
+    let before = maxSeq(await game.sandbox())
+    await game.act('try')
+    await game.waitFor('the attempt to start', s => s.mode === 'try' && runNote(s, before, 'attempt', 'start'))
+    await attemptAt(game, 300)
+    await game.act('rewind')
+    const rewound = await game.waitFor('the rewind', s => runNote(s, before, 'attempt', 'rewind'))
+    if (rewound.state !== rewound.keyframe) throw fail('the rewind left another state than the keyframe', `${rewound.keyframe}\n${rewound.state}`)
+    await attemptAt(game, FRAMES + 10)
+    const afterRewind = await stopAndSeek(game, FRAMES)
+    if (afterRewind !== first.state) throw fail(`after the rewind to frame ${rewound.frame} the attempt differs at frame ${FRAMES}`, `first  ${first.state}\nrewound ${afterRewind}`)
+    // Tried on from frame 200 of the attempt reviewed.
+    before = maxSeq(await game.sandbox())
+    await game.act('seek', { frame: 200 })
+    await game.waitFor('the seek to frame 200', s => runNote(s, before, 'attempt', 'seek'))
+    before = maxSeq(await game.sandbox())
+    await game.act('tryFromHere')
+    await game.waitFor('the attempt from here', s => s.mode === 'try' && runNote(s, before, 'attempt', 'tryFromHere'))
+    await attemptAt(game, FRAMES + 10)
+    const fromHere = await stopAndSeek(game, FRAMES)
+    await backToEdit(game)
+    if (fromHere !== first.state) throw fail(`tried on from frame 200 the attempt differs at frame ${FRAMES}`, `first     ${first.state}\nfrom here ${fromHere}`)
+    return { detail: `rewound to frame ${rewound.frame}, tried on from 200: both ${fromHere} at frame ${FRAMES}` }
+  })
+  await check('rules', '19c each reaction happens', async () => {
+    const r = first.rules
+    if (!(r.foughtBack > 0) || !(r.retreated > 0) || !(r.chased > 0) || !(r.gaveUp > 0) || !(r.returned > 0)) {
+      throw fail('a reaction never happened', stable(r))
+    }
+    // With fighting back, retreating and chasing off, the run goes otherwise.
+    await game.act('setRulesGroup', { player: ZERG, group: 0, fightBack: false, retreat: null, chase: null, repeatEvery: 240 })
+    await game.act('setRulesGroup', { player: ZERG, group: 1, fightBack: false, retreat: null, chase: null, repeatEvery: null })
+    await sleep(300)
+    const calm = await tryTo(game, FRAMES)
+    await backToEdit(game)
+    if (calm.rules.foughtBack || calm.rules.retreated || calm.rules.chased) throw fail('reactions turned off still happened', stable(calm.rules))
+    if (calm.state === first.state) throw fail('the run goes the same without the reactions', calm.state)
+    // Back as the file has it.
+    await openToEdit(game, id)
+    return { detail: `fought back ${r.foughtBack}, retreated ${r.retreated}, chased ${r.chased}, gave up ${r.gaveUp}, returned ${r.returned}; without them ${calm.state}` }
+  })
+  await check('rules', '19d the repeat starts the orders over', async () => {
+    const r = first.rules
+    // Rounds at frames 24 and 264 of the first 360.
+    if (r.orders < 3 || r.repeats < 1) throw fail('the Raiders did not start over', stable(r))
+    return { detail: `${r.orders} orders given, ${r.repeats} of them repeats` }
+  })
+  await check('rules', '19e an order given in Edit is kept, not run', async () => {
+    const before = readJsonFile(file)
+    await game.act('openRulesGroup', { player: ZERG, group: 1 })
+    await game.act('setOrderCursor', { frame: 120 })
+    await game.act('actAs', { player: ZERG })
+    await game.command(HYDRALISK, moveTo(2700, 3300))
+    await sleep(500)
+    await game.act('actAs', { player: null })
+    await game.act('openRulesGroup', { player: ZERG, group: null })
+    const saved = await saveTo(game, file)
+    const orders = saved.players[ZERG].rules?.groups[1]?.orders ?? []
+    const kept = orders.find(o => o.frame === 120)
+    if (stable(kept?.order) !== stable({ kind: 'move', x: 2700, y: 3300 })) throw fail('the order was not kept at frame 120', stable(orders))
+    const hydrasBefore = before.units.filter(u => u.unitType === HYDRALISK).map(u => [u.x, u.y])
+    const hydrasAfter = saved.units.filter(u => u.unitType === HYDRALISK).map(u => [u.x, u.y])
+    if (stable(hydrasBefore) !== stable(hydrasAfter)) throw fail('the Hydralisks were moved', `${stable(hydrasBefore)}\n${stable(hydrasAfter)}`)
+    // The scenario as it was, for the reference run.
+    writeScenario(rulesRush(id, `zz round trip rules ${runId}`))
+    return { detail: `kept ${stable(kept)}` }
+  })
+  let recorded
+  await check('rules', '19f a reference run recorded against the rules', async () => {
+    await openToEdit(game, id)
+    const { end } = await take(game, FRAMES, async at => {
+      await at(20)
+      await game.command(MARINE, attackMoveTo(3300, 3760))
+    })
+    if (end.event !== 'recorded') throw fail(`the take ended as ${end.event}, not recorded`)
+    recorded = end
+    const saved = await saveTo(game, file)
+    const reference = saved.reference
+    const players = new Set(reference?.commands.map(x => x.player))
+    if (!reference || !players.has(ZERG) || !players.has(PERSON) || !reference.opponentsHash) {
+      throw fail('the reference run saved differs', JSON.stringify(reference && { ...reference, commands: reference.commands.length, camera: undefined, players: [...players] }))
+    }
+    if (saved.players[ZERG].controlledBy !== 'rules') throw fail('the Zerg side no longer follows its rules', saved.players[ZERG].controlledBy)
+    return { detail: `${reference.commands.length} commands, ${reference.commands.filter(x => x.player === ZERG).length} of them the rules', end ${end.state}` }
+  })
+  await check('rules', '19g watched twice the same', async () => {
+    const ends = []
+    for (let i = 0; i < 2; i++) {
+      const before = maxSeq(await game.sandbox())
+      await game.act('watch')
+      const end = await game.waitFor(
+        'the reference run watched to its end',
+        s => s.mode === 'watch' && s.runs.filter(x => x.seq > before && x.run === 'reference' && x.event === 'end').length >= 2 && s.runs.filter(x => x.seq > before && x.event === 'end').at(-1),
+        120000,
+        { goOn: true },
+      )
+      ends.push(end.state)
+      await backToEdit(game)
+    }
+    if (ends.some(x => x !== recorded.state)) throw fail('watching ended elsewhere than the take', `take    ${recorded.state}\nwatched ${ends.join(', ')}`)
+    return { detail: `end ${ends[0]} twice` }
+  })
+  await check('rules', '19h the same in another launch', async () => {
+    const opened = await openToPlay(game, id)
+    const end = runNote(opened, 0, 'reference', 'end')
+    if (!opened.session.referenceMatches || end.state !== recorded.state) {
+      throw fail('the saved reference run plays back otherwise', `matches ${opened.session.referenceMatches}\nrecorded ${recorded.state}\nplayed   ${end.state}`)
+    }
+    const again = await tryTo(game, FRAMES)
+    if (again.state !== first.state) throw fail(`the attempt differs at frame ${FRAMES} in this launch`, `builder ${first.state}\nlaunch  ${again.state}`)
+    return { detail: `reference end ${end.state}, attempt ${again.state}` }
+  })
+  game.end()
+}
+
 async function main() {
   const o = parseArgs(process.argv.slice(2))
   const n = o.instance
@@ -1979,6 +2253,7 @@ async function main() {
         else if (name === 'nogoals') await noGoalsCase(game, runId)
         else if (name === 'layered') await layeredCase(game, runId)
         else if (name === 'fallback') await fallbackCase(game, runId)
+        else if (name === 'rules') await rulesCase(game, runId)
         else if (name in GOAL_CASES) await goalCase(game, name, runId)
         else await scenarioCase(game, name, runId)
       } catch (err) {
