@@ -2,8 +2,10 @@
 //!
 //! Edit is the world held still: the simulation is paused, and everything the person does to it
 //! (placing and erasing units, setting each player's resources and the cheats, ordering units of
-//! any player, see [`super::control`]) changes the position Play starts from. Every game started to
-//! edit starts in Edit, from its first frame.
+//! any player, see [`super::control`]) changes the position Play starts from. A game started to
+//! edit a saved scenario starts in Edit, from its first frame; a game started from nothing but a
+//! map and its setup starts in Play, its first frame kept as the edited position, so that it runs
+//! as soon as it opens.
 //!
 //! Play runs the game from the edited position. Leaving Play puts the edited position back as it
 //! was when Play began ([`super::state`]), unless Keep this position made the position Play had
@@ -74,7 +76,8 @@ pub(super) fn set(mode: Mode) {
 ///
 /// The logic step the world is held in still simulates its frame, so the position edited, or the
 /// scenario played from, is the one the next call finds: that call notes it as the position the
-/// scenario opened on, and opens a game started to play on it.
+/// scenario opened on, opens a game started to play on it, and runs a game started from no
+/// scenario from it in Play.
 pub(super) unsafe fn start_if_due(bw: &BwScr) {
     let started = {
         let mut mode = MODE.lock();
@@ -97,6 +100,9 @@ pub(super) unsafe fn start_if_due(bw: &BwScr) {
             Started::Held => {
                 super::scenario::note_opened(bw);
                 session::open_if_play(bw);
+                if !session::is_play() && super::scenario::launched_scenario().is_none() {
+                    enter_play(bw);
+                }
             }
             Started::Yes => (),
         }
