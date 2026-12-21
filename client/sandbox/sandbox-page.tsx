@@ -1,7 +1,7 @@
 import { TFunction } from 'i18next'
 import { useAtomValue } from 'jotai'
 import { ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Trans, useTranslation } from 'react-i18next'
+import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
 import { MAP_DOWNLOAD_FAILED_MESSAGE } from '../../common/games/game-status'
@@ -12,7 +12,6 @@ import { SbUserId } from '../../common/users/sb-user-id'
 import { ActiveGameError, ActiveGameQuitError } from '../active-game/wait-for-active-game'
 import { useSelfUser } from '../auth/auth-utils'
 import { ConnectedAvatar } from '../avatars/avatar'
-import { TransInterpolation } from '../i18n/i18next'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { LoadErrorRow } from '../lists/load-error-row'
 import { isInLobby } from '../lobbies/lobby-reducer'
@@ -27,6 +26,7 @@ import { buttonReset } from '../material/button-reset'
 import { CheckBox } from '../material/check-box'
 import { EllipsizedText } from '../material/ellipsized-text'
 import { FilterChip } from '../material/filter-chip'
+import { SegmentedButtonGroup } from '../material/segmented-button'
 import { Tooltip } from '../material/tooltip'
 import { push } from '../navigation/routing'
 import { DotsIndicator, LoadingDotsArea } from '../progress/dots'
@@ -36,7 +36,6 @@ import { healthChecked } from '../starcraft/health-checked'
 import { ContainerLevel, containerStyles, getRaceColor } from '../styles/colors'
 import {
   bodyMedium,
-  bodySmall,
   labelLarge,
   labelMedium,
   singleLine,
@@ -66,6 +65,7 @@ const HINT_HEIGHT = 8 + HINT_LINE_HEIGHT
 const HINT_CLEARANCE = 8
 /** The page background kept over the sticky status bar, so nothing scrolls right up to it. */
 const STATUS_BAR_STRIP = 24
+/** The status bar's height with its summary on one line, until it has been measured. */
 const STATUS_BAR_HEIGHT = 80
 
 const STAGE_MIN = 280
@@ -73,12 +73,12 @@ const STAGE_MAX = 592
 /** The smallest the stage gets when the window is too narrow for anything else. */
 const STAGE_FLOOR = 200
 
-// The player rows' grid: avatar | name | race picker | AI | start | remove.
+// The player rows' grid: avatar | name | race picker | start | remove, with a computer's choices
+// on a line of their own under its name.
 const ROW_PADDING = 12
 const ROW_GAP = 12
 const AVATAR_COLUMN = 40
 const RACE_COLUMN = 156
-const AI_COLUMN = 64
 const START_COLUMN = 120
 const REMOVE_COLUMN = 40
 const NAME_MIN = 96
@@ -88,37 +88,41 @@ const RIGHT_COLUMN_MIN =
   2 * ROW_PADDING +
   AVATAR_COLUMN +
   RACE_COLUMN +
-  AI_COLUMN +
   START_COLUMN +
   REMOVE_COLUMN +
-  5 * ROW_GAP +
+  4 * ROW_GAP +
   NAME_MIN
 
 /**
  * Returns the stage's size for a scroll area whose content box is `width` x `height`, with a hint
- * under the stage that is `hintWidth` wide on one line: as tall as fits above the status bar with
- * the header and the hint (wrapped to the stage's width), up to {@link STAGE_MAX}, and never so
- * wide that the right column gets narrower than its player rows need. It only goes below
- * {@link STAGE_MIN} to keep the hint clear of the status bar, and never below
+ * under the stage that is `hintWidth` wide on one line, if there is one: as tall as fits above the
+ * status bar with the header and the hint (wrapped to the stage's width), up to {@link STAGE_MAX},
+ * and never so wide that the right column gets narrower than its player rows need. It only goes
+ * below {@link STAGE_MIN} to keep the hint clear of the status bar, and never below
  * {@link STAGE_FLOOR}; a window too small even for that scrolls.
  */
-function stageSizeFor(width: number, height: number, hintWidth: number): number {
+function stageSizeFor(
+  width: number,
+  height: number,
+  hintWidth: number | undefined,
+  statusBarHeight: number,
+): number {
   const available =
     height -
     PAGE_PADDING_TOP -
     HEADER_HEIGHT -
     BLOCK_GAP -
-    HINT_HEIGHT -
+    (hintWidth === undefined ? 0 : HINT_HEIGHT) -
     HINT_CLEARANCE -
     STATUS_BAR_STRIP -
-    STATUS_BAR_HEIGHT -
+    statusBarHeight -
     PAGE_PADDING_BOTTOM
   const byWidth = width - COLUMN_GAP - RIGHT_COLUMN_MIN
   let size = Math.min(available, STAGE_MAX, byWidth)
   // The hint is as wide as the stage, so a smaller stage can wrap it onto more lines, which leave
   // less room for the stage. A few rounds settle it.
   for (let i = 0; i < 4; i++) {
-    const lines = Math.max(1, Math.ceil(hintWidth / Math.max(size, STAGE_MIN)))
+    const lines = Math.max(1, Math.ceil((hintWidth ?? 0) / Math.max(size, STAGE_MIN)))
     const room = available - (lines - 1) * HINT_LINE_HEIGHT
     size = Math.max(Math.min(STAGE_MIN, room), Math.min(room, STAGE_MAX, byWidth))
   }
@@ -149,6 +153,8 @@ interface RememberedSandboxSetup {
   computerRaces: RaceChar[]
   /** Whether each computer's AI is off, in the order of `computerRaces`. */
   computerAiOff?: boolean[]
+  /** Whether each computer is the user's ally under teams, in the order of `computerRaces`. */
+  computerAllies?: boolean[]
   teams: SandboxTeams
   rules: SandboxRules
   resources?: number
@@ -195,7 +201,11 @@ function validateRememberedSetup(value: unknown): RememberedSandboxSetup | undef
     computerAiOff: Array.isArray(v.computerAiOff)
       ? v.computerAiOff.map(off => off === true).slice(0, 7)
       : undefined,
-    teams: v.teams === 'versusComputers' ? 'versusComputers' : 'freeForAll',
+    computerAllies: Array.isArray(v.computerAllies)
+      ? v.computerAllies.map(ally => ally === true).slice(0, 7)
+      : undefined,
+    // Teams were once only the user against every computer, which is teams without allies.
+    teams: v.teams === 'teams' || v.teams === 'versusComputers' ? 'teams' : 'freeForAll',
     rules: v.rules === 'melee' ? 'melee' : 'map',
     resources,
     cheats: ALL_SANDBOX_CHEATS.filter(c => cheats.includes(c)),
@@ -374,12 +384,6 @@ const HintMeasure = styled.span`
   pointer-events: none;
 `
 
-const HintName = styled.span`
-  ${labelLarge};
-  white-space: nowrap;
-  color: var(--theme-on-surface);
-`
-
 const RightColumn = styled.div`
   min-width: 0;
 
@@ -428,26 +432,48 @@ const ForceLabel = styled(EllipsizedText)`
   }
 `
 
+/**
+ * A player's row. The active one, whom the stage places, is ringed in the color that rings their
+ * token on the stage.
+ */
 const Row = styled.div<{ $selectable?: boolean; $active?: boolean }>`
   ${containerStyles(ContainerLevel.Low)};
-  height: 56px;
   padding-inline: ${ROW_PADDING}px;
 
-  display: grid;
-  grid-template-columns:
-    ${AVATAR_COLUMN}px minmax(0, 1fr) ${RACE_COLUMN}px ${AI_COLUMN}px ${START_COLUMN}px
-    ${REMOVE_COLUMN}px;
-  align-items: center;
-  column-gap: ${ROW_GAP}px;
+  display: flex;
+  flex-direction: column;
 
-  border: 1px solid ${props => (props.$active ? 'var(--theme-amber)' : 'transparent')};
   border-radius: 8px;
-  cursor: ${props => (props.$selectable ? 'pointer' : 'default')};
+  box-shadow: ${props => (props.$active ? 'inset 0 0 0 2px var(--theme-amber)' : 'none')};
+  background-color: ${props =>
+    props.$active ? 'var(--theme-container)' : 'var(--theme-container-low)'};
+  cursor: ${props => (props.$selectable && !props.$active ? 'pointer' : 'default')};
 
   &:hover {
     background-color: ${props =>
-      props.$selectable ? 'var(--theme-container)' : 'var(--theme-container-low)'};
+      props.$selectable || props.$active ? 'var(--theme-container)' : 'var(--theme-container-low)'};
   }
+`
+
+const RowMain = styled.div`
+  height: 56px;
+
+  display: grid;
+  grid-template-columns:
+    ${AVATAR_COLUMN}px minmax(0, 1fr) ${RACE_COLUMN}px ${START_COLUMN}px
+    ${REMOVE_COLUMN}px;
+  align-items: center;
+  column-gap: ${ROW_GAP}px;
+`
+
+/** A computer's choices, under its name. */
+const RowChoices = styled.div`
+  padding: 0 0 10px ${AVATAR_COLUMN + ROW_GAP}px;
+
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
 `
 
 const SelfAvatar = styled(ConnectedAvatar)`
@@ -631,12 +657,6 @@ const Chips = styled.div`
   gap: 8px;
 `
 
-const Helper = styled.p`
-  ${bodySmall};
-  margin: 0;
-  color: var(--theme-on-surface-variant);
-`
-
 const Checks = styled.div`
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -707,9 +727,15 @@ const StatusHeadline = styled(EllipsizedText)`
   color: var(--theme-on-surface);
 `
 
-const StatusDetail = styled(EllipsizedText)<{ $error?: boolean }>`
+const StatusDetail = styled.div<{ $error?: boolean }>`
   ${bodyMedium};
   color: ${props => (props.$error ? 'var(--theme-error)' : 'var(--theme-on-surface-variant)')};
+  overflow-wrap: anywhere;
+`
+
+/** The parts of the summary that differ from a normal game, which stand out from the rest. */
+const StatusChanges = styled.span`
+  color: var(--theme-on-surface);
 `
 
 const StatusDots = styled.div`
@@ -734,15 +760,6 @@ const StatusOutlinedButton = styled(OutlinedButton)`
 
 const LoadErrorArea = styled.div`
   padding: 32px 16px;
-`
-
-const AiCell = styled.div`
-  min-width: 0;
-
-  /* CheckBox's root puts 2px before its box; the box's edge is the column's edge. */
-  & > * {
-    margin-left: -2px;
-  }
 `
 
 export interface SandboxPageProps {
@@ -810,12 +827,18 @@ export function SandboxPage({ mapId, backUrl, scrollParent }: SandboxPageProps) 
 }
 
 /**
- * Returns the stage size for the scroll area `scrollParent` and the hint whose one-line width
- * `hintMeasure` shows, kept up to date as either resizes.
+ * Returns the stage size for the scroll area `scrollParent`, the hint whose one-line width
+ * `hintMeasure` shows (`null` without a hint) and the status bar `statusBar`, whose summary can
+ * take more than one line, kept up to date as any of them resizes.
  */
-function useStageSize(scrollParent: HTMLElement | null, hintMeasure: HTMLElement | null): number {
+function useStageSize(
+  scrollParent: HTMLElement | null,
+  hintMeasure: HTMLElement | null,
+  statusBar: HTMLElement | null,
+): number {
   const [box, setBox] = useState<{ width: number; height: number }>()
   const [hintWidth, setHintWidth] = useState(0)
+  const [statusBarHeight, setStatusBarHeight] = useState(STATUS_BAR_HEIGHT)
 
   useLayoutEffect(() => {
     if (!scrollParent) {
@@ -845,7 +868,20 @@ function useStageSize(scrollParent: HTMLElement | null, hintMeasure: HTMLElement
     return () => observer.disconnect()
   }, [hintMeasure])
 
-  return box ? stageSizeFor(box.width, box.height, hintWidth) : STAGE_MIN
+  useLayoutEffect(() => {
+    if (!statusBar) {
+      return undefined
+    }
+    const measure = () => setStatusBarHeight(statusBar.offsetHeight)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(statusBar)
+    return () => observer.disconnect()
+  }, [statusBar])
+
+  return box
+    ? stageSizeFor(box.width, box.height, hintMeasure ? hintWidth : undefined, statusBarHeight)
+    : STAGE_MIN
 }
 
 function SandboxSetupPage({
@@ -862,7 +898,7 @@ function SandboxSetupPage({
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
   const [hintMeasure, setHintMeasure] = useState<HTMLSpanElement | null>(null)
-  const stageSize = useStageSize(scrollParent, hintMeasure)
+  const [statusBar, setStatusBar] = useState<HTMLDivElement | null>(null)
 
   const inNonSandboxGame = useAppSelector(s => isInNonSandboxGame(s.gameClient))
   const inLobby = useAppSelector(s => isInLobby(s.lobby))
@@ -905,6 +941,7 @@ function SandboxSetupPage({
         race: computerRace,
         startLocation: location,
         aiOff: remembered.computerAiOff?.[i] === true,
+        ally: remembered.computerAllies?.[i] === true,
       }
     })
   })
@@ -934,6 +971,7 @@ function SandboxSetupPage({
   const activeComputerIndex = computers.findIndex(c => c.id === active)
   const activeName =
     activeComputerIndex === -1 ? selfUser.name : computerName(activeComputerIndex, t)
+  const activeRace = activeComputerIndex === -1 ? race : computers[activeComputerIndex].race
   const effectiveTeams: SandboxTeams = computers.length >= 2 ? teams : 'freeForAll'
   const slotsFull = computers.length + 1 >= totalSlots
 
@@ -1028,6 +1066,7 @@ function SandboxSetupPage({
         race,
         computerRaces: computers.map(c => c.race),
         computerAiOff: computers.map(c => c.aiOff === true),
+        computerAllies: computers.map(c => c.ally === true),
         teams,
         rules: chosenRules,
         resources,
@@ -1048,6 +1087,7 @@ function SandboxSetupPage({
               race: c.race,
               startLocation: c.startLocation,
               aiOff: c.aiOff,
+              ally: c.ally,
             })),
             teams: effectiveTeams,
           }
@@ -1076,6 +1116,7 @@ function SandboxSetupPage({
           x: location.x,
           y: location.y,
           label: startLocationLabel(location),
+          race: activeRace,
           tooltip,
           onClick: () => placeActive(location.slot),
         })
@@ -1144,6 +1185,7 @@ function SandboxSetupPage({
           x: location.x,
           y: location.y,
           label: String(slotNumber),
+          race: slot.forcedRace ?? race,
           tooltip: t('sandbox.page.playSlot', 'Play slot {{slot}}', { slot: slotNumber }),
           onClick: () => setUmsPlayerId(slot.playerId),
         })
@@ -1151,22 +1193,15 @@ function SandboxSetupPage({
     }
   }
 
-  let hint: ReactNode
-  if (melee && !locations.length) {
-    hint = t(
-      'sandbox.page.noStartLocations',
-      "Start locations aren't known for this map yet. Everyone starts at random.",
-    )
-  } else if (melee) {
-    hint = (
-      <Trans t={t} i18nKey='sandbox.page.placeHint'>
-        Click a start location to place{' '}
-        <HintName>{{ name: activeName } as TransInterpolation}</HintName> there.
-      </Trans>
-    )
-  } else {
-    hint = t('sandbox.page.playSlotHint', 'Click an open slot on the map to play it.')
-  }
+  // The stage shows where everyone can go by itself, but not why nobody can be placed.
+  const hint =
+    melee && !locations.length
+      ? t(
+          'sandbox.page.noStartLocations',
+          "Start locations aren't known for this map yet. Everyone starts at random.",
+        )
+      : undefined
+  const stageSize = useStageSize(scrollParent, hint ? hintMeasure : null, statusBar)
 
   // The right column
   const raceValue = (valueRace: RaceChar) => (
@@ -1211,49 +1246,19 @@ function SandboxSetupPage({
     )
   }
 
-  const aiCell = (
-    name: string,
-    on: boolean,
-    disabled: boolean,
-    onChange?: (on: boolean) => void,
-    tooltip?: string,
-  ) => (
-    <AiCell>
-      <Tooltip
-        text={
-          tooltip ??
-          (on
-            ? t('sandbox.page.aiOn', '{{name}} plays with its AI.', { name })
-            : t(
-                'sandbox.page.aiOff',
-                "{{name}}'s AI is off: its units only do what they're told and fight back.",
-                { name },
-              ))
-        }
-        position='bottom'
-        tabIndex={-1}>
-        <CheckBox
-          checked={on}
-          label={t('sandbox.page.ai', 'AI')}
-          disabled={disabled}
-          onChange={event => onChange?.(event.target.checked)}
-        />
-      </Tooltip>
-    </AiCell>
-  )
-
   const meleeRows = [
     <Row
       key={YOU}
       $selectable={!starting}
       $active={active === YOU}
       onClick={starting ? undefined : () => setActive(YOU)}>
-      <SelfAvatar userId={selfUser.id} showLiveIndicator={false} />
-      <Name text={selfUser.name} />
-      <RowRacePicker race={race} allowInteraction={!starting} onSetRace={setRace} />
-      <div />
-      {startCell(selfUser.name, startLocation, () => setStartLocation(undefined))}
-      <div />
+      <RowMain>
+        <SelfAvatar userId={selfUser.id} showLiveIndicator={false} />
+        <Name text={selfUser.name} />
+        <RowRacePicker race={race} allowInteraction={!starting} onSetRace={setRace} />
+        {startCell(selfUser.name, startLocation, () => setStartLocation(undefined))}
+        <div />
+      </RowMain>
     </Row>,
     ...computers.map((computer, i) => {
       const name = computerName(i, t)
@@ -1263,34 +1268,72 @@ function SandboxSetupPage({
           key={computer.id}
           $selectable={!starting}
           $active={active === computer.id}
+          data-test='sandbox-computer-row'
           onClick={starting ? undefined : () => setActive(computer.id)}>
-          <ComputerAvatar>
-            <MaterialIcon icon='memory' />
-          </ComputerAvatar>
-          <Name text={name} />
-          <RowRacePicker
-            race={computer.race}
-            allowInteraction={!starting}
-            onSetRace={(computerRace: RaceChar) => setComputer(computer.id, { race: computerRace })}
-          />
-          {aiCell(name, !computer.aiOff, starting, on => setComputer(computer.id, { aiOff: !on }))}
-          {startCell(name, computer.startLocation, () =>
-            setComputer(computer.id, { startLocation: undefined }),
-          )}
-          <div>
-            <Tooltip text={removeLabel} position='left' tabIndex={-1} disabled={starting}>
-              <RemoveButton
-                icon={<MaterialIcon icon='delete' />}
-                ariaLabel={removeLabel}
+          <RowMain>
+            <ComputerAvatar>
+              <MaterialIcon icon='memory' />
+            </ComputerAvatar>
+            <Name text={name} />
+            <RowRacePicker
+              race={computer.race}
+              allowInteraction={!starting}
+              onSetRace={(computerRace: RaceChar) =>
+                setComputer(computer.id, { race: computerRace })
+              }
+            />
+            {startCell(name, computer.startLocation, () =>
+              setComputer(computer.id, { startLocation: undefined }),
+            )}
+            <div>
+              <Tooltip text={removeLabel} position='left' tabIndex={-1} disabled={starting}>
+                <RemoveButton
+                  icon={<MaterialIcon icon='delete' />}
+                  ariaLabel={removeLabel}
+                  disabled={starting}
+                  onClick={event => {
+                    // The row would otherwise make the removed computer the active player.
+                    event.stopPropagation()
+                    removeComputer(computer.id)
+                  }}
+                />
+              </Tooltip>
+            </div>
+          </RowMain>
+          <RowChoices>
+            <SegmentedButtonGroup
+              ariaLabel={t('sandbox.page.computerBehaviour', 'What {{name}} does', { name })}
+              segments={[
+                { value: false, label: t('sandbox.page.plays', 'Plays') },
+                {
+                  value: true,
+                  label: t('sandbox.page.holdsStill', 'Holds still'),
+                  neutral: true,
+                  tooltip: t(
+                    'sandbox.page.holdsStillTip',
+                    'Its units move only when told to, and fight back',
+                  ),
+                },
+              ]}
+              value={computer.aiOff === true}
+              disabled={starting}
+              testName='sandbox-computer-ai'
+              onChange={aiOff => setComputer(computer.id, { aiOff })}
+            />
+            {effectiveTeams === 'teams' ? (
+              <SegmentedButtonGroup
+                ariaLabel={t('sandbox.page.computerSide', "{{name}}'s side", { name })}
+                segments={[
+                  { value: true, label: t('sandbox.page.ally', 'Ally') },
+                  { value: false, label: t('sandbox.page.enemy', 'Enemy') },
+                ]}
+                value={computer.ally === true}
                 disabled={starting}
-                onClick={event => {
-                  // The row would otherwise make the removed computer the active player.
-                  event.stopPropagation()
-                  removeComputer(computer.id)
-                }}
+                testName='sandbox-computer-side'
+                onChange={ally => setComputer(computer.id, { ally })}
               />
-            </Tooltip>
-          </div>
+            ) : null}
+          </RowChoices>
         </Row>
       )
     }),
@@ -1307,29 +1350,31 @@ function SandboxSetupPage({
         if (slot.computer) {
           umsRows.push(
             <Row key={slot.playerId}>
-              <ComputerAvatar>
-                <MaterialIcon icon='memory' />
-              </ComputerAvatar>
-              <Name text={t('sandbox.page.mapComputer', 'Computer')} />
-              {raceValue(slot.forcedRace ?? 'r')}
-              <div />
-              <div />
-              <div />
+              <RowMain>
+                <ComputerAvatar>
+                  <MaterialIcon icon='memory' />
+                </ComputerAvatar>
+                <Name text={t('sandbox.page.mapComputer', 'Computer')} />
+                {raceValue(slot.forcedRace ?? 'r')}
+                <div />
+                <div />
+              </RowMain>
             </Row>,
           )
         } else if (slot.playerId === playedSlot?.playerId) {
           umsRows.push(
             <Row key={slot.playerId} $selectable={!starting} $active={true}>
-              <SelfAvatar userId={selfUser.id} showLiveIndicator={false} />
-              <Name text={selfUser.name} />
-              {slot.forcedRace ? (
-                raceValue(slot.forcedRace)
-              ) : (
-                <RowRacePicker race={race} allowInteraction={!starting} onSetRace={setRace} />
-              )}
-              <div />
-              <div />
-              <div />
+              <RowMain>
+                <SelfAvatar userId={selfUser.id} showLiveIndicator={false} />
+                <Name text={selfUser.name} />
+                {slot.forcedRace ? (
+                  raceValue(slot.forcedRace)
+                ) : (
+                  <RowRacePicker race={race} allowInteraction={!starting} onSetRace={setRace} />
+                )}
+                <div />
+                <div />
+              </RowMain>
             </Row>,
           )
         } else {
@@ -1338,19 +1383,20 @@ function SandboxSetupPage({
               key={slot.playerId}
               $selectable={!starting}
               onClick={starting ? undefined : () => setUmsPlayerId(slot.playerId)}>
-              <OpenAvatar />
-              <Name
-                $secondary={true}
-                text={t('sandbox.page.openSlot', 'Open slot {{slot}}', { slot: slotNumber })}
-              />
-              {raceValue(slot.forcedRace ?? 'r')}
-              <div />
-              <StartCell>
-                {starting ? null : (
-                  <PlayThisSlot text={t('sandbox.page.playThisSlot', 'Play this slot')} />
-                )}
-              </StartCell>
-              <div />
+              <RowMain>
+                <OpenAvatar />
+                <Name
+                  $secondary={true}
+                  text={t('sandbox.page.openSlot', 'Open slot {{slot}}', { slot: slotNumber })}
+                />
+                {raceValue(slot.forcedRace ?? 'r')}
+                <StartCell>
+                  {starting ? null : (
+                    <PlayThisSlot text={t('sandbox.page.playThisSlot', 'Play this slot')} />
+                  )}
+                </StartCell>
+                <div />
+              </RowMain>
             </Row>,
           )
         }
@@ -1363,6 +1409,8 @@ function SandboxSetupPage({
   // The status bar
   let headline: string
   let detail: string
+  /** What differs from a normal game, which the summary lists after the rest. */
+  let changes: string[] = []
   let detailIsError = false
   let button: ReactNode
   if (starting) {
@@ -1418,10 +1466,28 @@ function SandboxSetupPage({
           : t('sandbox.page.summaryNoComputers', 'No computers'),
       )
       if (computers.length >= 2) {
+        const allies = computers.filter(c => c.ally).length
         parts.push(
-          effectiveTeams === 'versusComputers'
-            ? t('sandbox.page.teamsVersusComputers', 'You vs computers')
+          effectiveTeams === 'teams'
+            ? t('sandbox.page.summaryTeams', 'Teams {{top}} vs {{bottom}}', {
+                top: 1 + allies,
+                bottom: computers.length - allies,
+              })
             : t('sandbox.page.teamsFreeForAll', 'Free for all'),
+        )
+      }
+      const holdingStill = computers.flatMap((c, i) => (c.aiOff ? [computerName(i, t)] : []))
+      if (holdingStill.length && holdingStill.length === computers.length && computers.length > 1) {
+        changes.push(t('sandbox.page.summaryAllHoldStill', 'All computers hold still'))
+      } else if (holdingStill.length === 1) {
+        changes.push(
+          t('sandbox.page.summaryHoldsStill', '{{name}} holds still', { name: holdingStill[0] }),
+        )
+      } else if (holdingStill.length) {
+        changes.push(
+          t('sandbox.page.summarySomeHoldStill', '{{count}} computers hold still', {
+            count: holdingStill.length,
+          }),
         )
       }
     } else if (playedSlot) {
@@ -1435,9 +1501,20 @@ function SandboxSetupPage({
           : t('sandbox.page.summarySlot', 'Slot {{slot}}', { slot: playedSlot.playerId + 1 }),
       )
     }
+    if (!melee && isEud) {
+      changes.push(t('sandbox.page.summaryEud', 'No Save, Load or Reset on an EUD map'))
+    }
+    if (resources !== undefined) {
+      changes.push(
+        t('sandbox.page.summaryResources', '{{amount}} minerals and gas', {
+          amount: resourcesLabel(resources, t),
+        }),
+      )
+    }
+    changes = [...changes, ...cheats.map(cheat => cheatLabel(cheat, t))]
     if (inLobby || isMatchmaking || isInDraft) {
       // A game the user takes part in replaces a running sandbox game when it launches.
-      parts.push(t('sandbox.page.closesForMatch', 'Closes by itself when your match starts.'))
+      changes.push(t('sandbox.page.closesForMatch', 'Closes by itself when your match starts.'))
     }
     detail = parts.join(' · ')
     button = (
@@ -1456,6 +1533,15 @@ function SandboxSetupPage({
       checkmark={false}
       disabled={starting || !humanSlots.length}
       onClick={() => setChosenRules('map')}
+    />
+  )
+  const meleeChip = (
+    <FilterChip
+      label={t('sandbox.page.melee', 'Melee')}
+      selected={melee}
+      checkmark={false}
+      disabled={starting}
+      onClick={() => setChosenRules('melee')}
     />
   )
 
@@ -1480,12 +1566,14 @@ function SandboxSetupPage({
       <Columns $stageSize={stageSize}>
         <StageColumn>
           <SandboxStage map={map} marks={marks} size={stageSize} disabled={starting} />
-          <Hint $hidden={starting}>
-            <HintMeasure ref={setHintMeasure} aria-hidden={true}>
+          {hint ? (
+            <Hint $hidden={starting}>
+              <HintMeasure ref={setHintMeasure} aria-hidden={true}>
+                {hint}
+              </HintMeasure>
               {hint}
-            </HintMeasure>
-            {hint}
-          </Hint>
+            </Hint>
+          ) : null}
         </StageColumn>
         <RightColumn>
           {hasUmsContent ? (
@@ -1494,44 +1582,29 @@ function SandboxSetupPage({
                 <Overline>{t('sandbox.page.rules', 'Rules')}</Overline>
               </SectionHeader>
               <Chips>
-                {humanSlots.length ? (
-                  mapSettingsChip
-                ) : (
-                  <Tooltip
-                    text={t(
-                      'sandbox.page.noHumanSlot',
-                      'This map has no player slot a person can take under its own settings.',
-                    )}
-                    position='bottom'
-                    tabIndex={-1}>
-                    {mapSettingsChip}
-                  </Tooltip>
-                )}
-                <FilterChip
-                  label={t('sandbox.page.melee', 'Melee')}
-                  selected={melee}
-                  checkmark={false}
-                  disabled={starting}
-                  onClick={() => setChosenRules('melee')}
-                />
+                <Tooltip
+                  text={
+                    humanSlots.length
+                      ? t(
+                          'sandbox.page.mapSettingsTip',
+                          'The map decides forces, computers, starting units and triggers',
+                        )
+                      : t(
+                          'sandbox.page.noHumanSlot',
+                          'This map has no player slot a person can take under its own settings.',
+                        )
+                  }
+                  position='bottom'
+                  tabIndex={-1}>
+                  {mapSettingsChip}
+                </Tooltip>
+                <Tooltip
+                  text={t('sandbox.page.meleeTip', "Plain melee: the map's triggers don't run")}
+                  position='bottom'
+                  tabIndex={-1}>
+                  {meleeChip}
+                </Tooltip>
               </Chips>
-              <Helper>
-                {melee
-                  ? t(
-                      'sandbox.page.meleeHelper',
-                      "Plain melee on this map: its triggers don't run.",
-                    )
-                  : t(
-                      'sandbox.page.mapSettingsHelper',
-                      'The map decides forces, computers, starting units and how the game ends. ' +
-                        'Victory and defeat are ignored here.',
-                    )}
-              </Helper>
-              {isEud && !melee ? (
-                <Helper>
-                  {t('sandbox.page.eudNote', 'Save, Load and Reset are off on EUD maps.')}
-                </Helper>
-              ) : null}
             </Section>
           ) : null}
           <Section>
@@ -1577,11 +1650,11 @@ function SandboxSetupPage({
                     onClick={() => setTeams('freeForAll')}
                   />
                   <FilterChip
-                    label={t('sandbox.page.teamsVersusComputers', 'You vs computers')}
-                    selected={teams === 'versusComputers'}
+                    label={t('sandbox.page.teamsTwo', 'Two teams')}
+                    selected={teams === 'teams'}
                     checkmark={false}
                     disabled={starting}
-                    onClick={() => setTeams('versusComputers')}
+                    onClick={() => setTeams('teams')}
                   />
                 </Chips>
               </ChoiceLine>
@@ -1621,10 +1694,18 @@ function SandboxSetupPage({
           </Section>
         </RightColumn>
       </Columns>
-      <StatusBar>
+      <StatusBar ref={setStatusBar}>
         <StatusText>
           <StatusHeadline text={headline} />
-          <StatusDetail $error={detailIsError} text={detail} />
+          <StatusDetail $error={detailIsError} data-test='sandbox-summary'>
+            {detail}
+            {changes.length ? (
+              <>
+                {detail ? ' · ' : ''}
+                <StatusChanges>{changes.join(' · ')}</StatusChanges>
+              </>
+            ) : null}
+          </StatusDetail>
         </StatusText>
         {starting ? (
           <StatusDots>

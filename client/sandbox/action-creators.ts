@@ -39,13 +39,16 @@ export interface SandboxComputer {
    * like the units of a player nobody is playing. Left out, it plays with its AI.
    */
   aiOff?: boolean
+  /** Whether the computer is on the local user's team, in a game with teams. */
+  ally?: boolean
 }
 
 /**
  * How the players of a melee sandbox game with computers are teamed up: everyone for themselves
- * (alliances can still be changed in game), or the local user alone against all the computers.
+ * (alliances can still be changed in game), or two teams, the local user's with the computers that
+ * are their allies against the rest.
  */
-export type SandboxTeams = 'freeForAll' | 'versusComputers'
+export type SandboxTeams = 'freeForAll' | 'teams'
 
 /** What the local user starts with, under any rules. */
 interface SandboxConditions {
@@ -118,38 +121,61 @@ export function isInNonSandboxGame(gameClient: ReadonlyDeep<GameClientState>): b
   return isInParticipatingGame(gameClient) && !gameClient.status?.isSandbox
 }
 
+/** Whether a melee sandbox game with `computers` set up as `teams` is played in teams. */
+function hasTeams(computers: ReadonlyArray<SandboxComputer>, teams: SandboxTeams): boolean {
+  return teams === 'teams' && computers.length > 0
+}
+
+/**
+ * Returns the index into `computers` of the computer in each computer slot of a melee sandbox game,
+ * in slot order: as given, or in a game with teams, the local user's allies before the rest, as a
+ * Top vs Bottom lobby seats its top team first.
+ */
+export function meleeComputerOrder(
+  computers: ReadonlyArray<SandboxComputer>,
+  teams: SandboxTeams,
+): number[] {
+  const order = computers.map((_c, i) => i)
+  if (!hasTeams(computers, teams)) {
+    return order
+  }
+  return [...order.filter(i => computers[i].ally), ...order.filter(i => !computers[i].ally)]
+}
+
 /**
  * Lays out a melee sandbox game's slots the way a lobby of its game type has them: the local user
- * first, then a computer per entry of `computers`. Free for all is a Free For All game, in which
- * every player fights every other (a Melee game allies its computers with each other), and the
- * user against the computers is a Top vs Bottom game with the user alone on the top team.
+ * first, then a computer per entry of `computers`, in {@link meleeComputerOrder}. Free for all is a
+ * Free For All game, in which every player fights every other (a Melee game allies its computers
+ * with each other), and teams are a Top vs Bottom game with the user and their allies on the top
+ * team.
  */
-function meleeSlots(
+export function meleeSlots(
   userId: SbUserId,
   race: RaceChar,
   computers: ReadonlyArray<SandboxComputer>,
   teams: SandboxTeams,
 ) {
-  const versus = teams === 'versusComputers' && computers.length > 0
+  const versus = hasTeams(computers, teams)
   // Team games number their teams from 1, as their lobbies do; a Free For All game's one team is 0.
-  const userTeam = versus ? 1 : 0
-  const computerTeam = versus ? 2 : 0
+  const topTeam = versus ? 1 : 0
+  const bottomTeam = versus ? 2 : 0
   const human: PlayerInfo = {
     id: nanoid(),
     type: SlotType.Human,
     typeId: 6,
     race,
-    teamId: userTeam,
+    teamId: topTeam,
     userId,
   }
+  const ordered = meleeComputerOrder(computers, teams).map(i => computers[i])
   const slots: PlayerInfo[] = [
     human,
-    ...computers.map((computer): PlayerInfo => ({
+    ...ordered.map((computer): PlayerInfo => ({
       id: nanoid(),
       type: SlotType.Computer,
       typeId: 0,
       race: computer.race,
-      teamId: computerTeam,
+      teamId: computer.ally ? topTeam : bottomTeam,
     })),
   ]
   return {
@@ -157,7 +183,7 @@ function meleeSlots(
     slots,
     gameType: versus ? GameType.TopVsBottom : GameType.FreeForAll,
     // A Top vs Bottom game's sub-type is the size of its top team.
-    gameSubType: versus ? 1 : 0,
+    gameSubType: versus ? 1 + ordered.filter(c => c.ally).length : 0,
   }
 }
 
@@ -254,17 +280,20 @@ function scenarioSlots(userId: SbUserId, scenario: SandboxScenario) {
 
 /**
  * Returns the launch's sandbox options for `sandbox`. A melee game's slots are laid out by
- * {@link meleeSlots}: the user first, then the computers in order, which is what the start
- * locations' slot indexes refer to.
+ * {@link meleeSlots}: the user first, then the computers in {@link meleeComputerOrder}, which is
+ * what the start locations' slot indexes refer to.
  */
-function sandboxOptionsFor(sandbox: SandboxSetup): SandboxOptions {
+export function sandboxOptionsFor(sandbox: SandboxSetup): SandboxOptions {
   const options: SandboxOptions = {}
   if (sandbox.rules === 'melee') {
     const startLocations: Array<{ slot: number; location: number }> = []
     if (sandbox.startLocation !== undefined) {
       startLocations.push({ slot: 0, location: sandbox.startLocation })
     }
-    sandbox.computers.forEach((computer, i) => {
+    const ordered = meleeComputerOrder(sandbox.computers, sandbox.teams).map(
+      i => sandbox.computers[i],
+    )
+    ordered.forEach((computer, i) => {
       if (computer.startLocation !== undefined) {
         startLocations.push({ slot: i + 1, location: computer.startLocation })
       }
@@ -272,9 +301,7 @@ function sandboxOptionsFor(sandbox: SandboxSetup): SandboxOptions {
     if (startLocations.length) {
       options.startLocations = startLocations
     }
-    const computersWithoutAi = sandbox.computers.flatMap((computer, i) =>
-      computer.aiOff ? [i + 1] : [],
-    )
+    const computersWithoutAi = ordered.flatMap((computer, i) => (computer.aiOff ? [i + 1] : []))
     if (computersWithoutAi.length) {
       options.computersWithoutAi = computersWithoutAi
     }

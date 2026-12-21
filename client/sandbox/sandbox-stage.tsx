@@ -46,6 +46,18 @@ const FreeLocationSpot = styled.div`
   height: ${FREE_LOCATION_SIZE}px;
 `
 
+const FreeLocationLabel = styled.span``
+
+/** The race of whoever clicking the location places there, shown in its place while hovered. */
+const FreeLocationRace = styled(StyledRaceIcon)`
+  && {
+    display: none;
+    width: 20px;
+    height: 20px;
+    margin: 0;
+  }
+`
+
 const FreeLocation = styled.button`
   ${labelMedium};
   width: ${FREE_LOCATION_SIZE}px;
@@ -64,9 +76,17 @@ const FreeLocation = styled.button`
   cursor: pointer;
   outline: none;
 
-  &:hover {
-    border-color: #fff;
-    background-color: rgb(0 0 0 / 0.8);
+  &:hover:not(:disabled) {
+    border: 2px solid var(--theme-amber);
+    background-color: var(--theme-container-lowest);
+  }
+
+  &:hover:not(:disabled):has(${FreeLocationRace}) ${FreeLocationLabel} {
+    display: none;
+  }
+
+  &:hover:not(:disabled) ${FreeLocationRace} {
+    display: block;
   }
 
   &:focus-visible {
@@ -134,6 +154,8 @@ export type StageMark =
       y: number
       /** The short text in the circle (a clock hour or a number). */
       label: string
+      /** The race of whoever clicking the circle places there, which it shows while hovered. */
+      race?: RaceChar
       /** The circle's tooltip, which also names it for assistive tech. */
       tooltip: string
       onClick: () => void
@@ -244,7 +266,10 @@ export function SandboxStage({ map, marks, size, disabled }: SandboxStageProps) 
                     aria-label={mark.tooltip}
                     disabled={disabled}
                     onClick={mark.onClick}>
-                    {mark.label}
+                    <FreeLocationLabel>{mark.label}</FreeLocationLabel>
+                    {mark.race ? (
+                      <FreeLocationRace race={mark.race} $size={RacePickerSize.Medium} />
+                    ) : null}
                   </FreeLocation>
                 </Tooltip>
               </FreeLocationSpot>
