@@ -4,8 +4,8 @@ use super::command::{build_addon, right_click};
 use super::goal::{Goal, Nuke, Outcome, Task, Waits};
 use super::hold::{Done, Timer, cut_short, set_trained_hit_points};
 use super::place::{
-    addon_place_explored, addon_place_taken, addon_place_tiles_refused, building_place,
-    clear_place, place_ready,
+    addon_place, addon_place_explored, addon_place_taken, addon_place_tiles_refused,
+    building_place, clear_place, place_ready,
 };
 use super::unit_state::{
     CLOAK_ENERGY, CLOAKED_FADED, CLOAKING_FIELD, PERSONNEL_CLOAKING, STIM_PACKS, is_idle,
@@ -121,6 +121,8 @@ pub(super) unsafe fn step_task(
                 // player so.
                 0 if let Some(blocker) = addon_place_taken(bw, unit, addon) => {
                     if steps.is_multiple_of(ADDON_RETRY_STEPS) {
+                        let cleared = clear_place(bw, unit, addon_place(unit, addon));
+                        done.cleared.extend(cleared);
                         debug!(
                             "Sandbox scenario: settling unit {}: its addon's place is taken by a \
                              {:?} at {:?}",
@@ -314,8 +316,9 @@ pub(super) unsafe fn step_task(
                 stand_in,
             } => match task.phase {
                 0 if !place_ready(bw, unit, unit_type, (x, y), steps) => {
-                    if stand_in && steps.is_multiple_of(ADDON_RETRY_STEPS) {
-                        clear_place(bw, unit, unit_type, (x, y));
+                    if steps.is_multiple_of(ADDON_RETRY_STEPS) {
+                        let cleared = clear_place(bw, unit, building_place(unit_type, (x, y)));
+                        done.cleared.extend(cleared);
                     }
                     None
                 }
@@ -338,47 +341,48 @@ pub(super) unsafe fn step_task(
                     build.extend_from_slice(&unit_type.0.to_le_bytes());
                     refused(orders::command_unit(bw, unit, &build))
                 }
-                // A stand-in is done with once the building stands: a Probe leaves it warping
-                // in by itself, and an SCV is erased from building it.
-                _ if stand_in => {
-                    let Some(building) = unfinished_at(bw, unit_type, (x, y), Some(unit.player()))
-                    else {
-                        // The game can refuse the place as the order runs, as it does a Protoss
-                        // building's before the Pylons' power is first worked out; the builder
-                        // is then told again.
-                        let building = matches!(
-                            unit.order(),
-                            order::SCV_BUILD
-                                | order::PROBE_BUILD
-                                | order::PROBE_CREATE_BUILDING
-                                | order::CONSTRUCTING_BUILDING
-                        );
-                        if !building && steps.is_multiple_of(ADDON_RETRY_STEPS) {
-                            if task.tries >= ADDON_TRIES {
-                                return Some(Outcome::GivenUp("the game refused the building"));
-                            }
-                            task.tries += 1;
-                            task.phase = 0;
-                        }
-                        return None;
-                    };
-                    done.set_build_time(building, frames_left);
-                    done.built.push((index, building));
-                    Some(Outcome::Reached)
-                }
-                // A Drone becomes the building; an SCV builds it beside it.
-                _ if unit.id() == unit_type => {
-                    done.set_build_time(unit, frames_left);
-                    Some(Outcome::Reached)
-                }
                 _ => {
-                    let building = unit
-                        .target()
-                        .filter(|_| unit.is_constructing_building())
-                        .filter(|x| x.id() == unit_type && !x.is_completed())?;
-                    done.set_build_time(building, frames_left);
-                    done.built.push((index, building));
-                    Some(Outcome::Reached)
+                    let built = match stand_in {
+                        // A stand-in is done with once the building stands: a Probe leaves it
+                        // warping in by itself, and an SCV is erased from building it.
+                        true => unfinished_at(bw, unit_type, (x, y), Some(unit.player())),
+                        // A Drone becomes the building.
+                        false if unit.id() == unit_type => Some(unit),
+                        // An SCV builds it beside it.
+                        false => unit
+                            .target()
+                            .filter(|_| unit.is_constructing_building())
+                            .filter(|x| x.id() == unit_type && !x.is_completed()),
+                    };
+                    if let Some(building) = built {
+                        done.set_build_time(building, frames_left);
+                        if building != unit {
+                            done.built.push((index, building));
+                        }
+                        return Some(Outcome::Reached);
+                    }
+                    // The game can refuse the place as the order runs: a Protoss building's before
+                    // the Pylons' power is first worked out, or any building's when a unit walked
+                    // into it after the command, as a worker gathering beside it may. The builder
+                    // then stands idle, and is told again. A Drone on its way into a geyser has
+                    // orders of its own.
+                    let refused = matches!(
+                        unit.order(),
+                        order::GUARD | order::PLAYER_GUARD | order::NOTHING
+                    );
+                    if refused && steps.is_multiple_of(ADDON_RETRY_STEPS) {
+                        if task.tries >= ADDON_TRIES {
+                            return Some(Outcome::GivenUp("the game refused the building"));
+                        }
+                        debug!(
+                            "Sandbox scenario: settling unit {}: the game refused its building, \
+                             told again",
+                            task.index,
+                        );
+                        task.tries += 1;
+                        task.phase = 0;
+                    }
+                    None
                 }
             },
             Goal::Train {

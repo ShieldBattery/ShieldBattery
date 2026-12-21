@@ -1,6 +1,7 @@
 //! Putting back what the settle changed: the units it gave up on, the players' alliances, supply
 //! and the cheat flags, and every unit's saved state.
 
+use super::super::rebuild::clamp_i16;
 use super::goal::{Goal, Outcome};
 use super::{NO_TECH_REQUIREMENTS, Settle, command};
 use crate::bw::Bw;
@@ -9,10 +10,10 @@ use crate::bw_scr::sandbox::orders;
 use bw_dat::Unit;
 use std::collections::HashMap;
 
-/// Stops each unit whose goal was given up and puts it back where it is saved standing, puts an
-/// SCV that builds back where it is saved building (see the docs of the settle module), and erases
-/// each builder made to stand in for one the scenario has none of, whether or not its building
-/// was started.
+/// Stops each unit whose goal was given up, or that was told off the place of something built, and
+/// puts it back where it is saved standing, puts an SCV that builds back where it is saved building
+/// (see the docs of the settle module), and erases each builder made to stand in for one the
+/// scenario has none of, whether or not its building was started.
 pub(super) unsafe fn put_back(bw: &BwScr, settle: &Settle) {
     unsafe {
         let stand_ins: Vec<Unit> = settle
@@ -26,6 +27,7 @@ pub(super) unsafe fn put_back(bw: &BwScr, settle: &Settle) {
         {
             warn!("Sandbox scenario: the builders made to stand in couldn't be erased");
         }
+        put_back_cleared(bw, settle);
         for task in &settle.tasks {
             if matches!(task.goal, Goal::Construct { stand_in: true, .. }) {
                 continue;
@@ -76,6 +78,38 @@ pub(super) unsafe fn put_back(bw: &BwScr, settle: &Settle) {
                 task.goal,
                 (from.x, from.y),
                 (to.x, to.y),
+            );
+        }
+    }
+}
+
+/// Stops each unit told to move off the place of something built and puts it back where it is
+/// saved standing, unless a goal of its own moved it, which leaves it to that goal's own putting
+/// back.
+unsafe fn put_back_cleared(bw: &BwScr, settle: &Settle) {
+    unsafe {
+        for &tag in &settle.cleared {
+            if settle.tasks.iter().any(|x| x.unit == tag) {
+                continue;
+            }
+            let Some(unit) = tag.unit(bw) else {
+                continue;
+            };
+            let index = settle.made.iter().find(|x| *x.1 == tag).map(|x| *x.0);
+            let Some(saved) =
+                index.and_then(|i| settle.scenario.units.iter().find(|x| x.index == i))
+            else {
+                continue;
+            };
+            if let Err(e) = orders::command_unit(bw, unit, &[command::STOP, 0]) {
+                debug!("Sandbox scenario: unit {} not stopped: {e:?}", saved.index);
+            }
+            bw.move_unit(
+                unit,
+                &crate::bw::Point {
+                    x: clamp_i16(saved.x),
+                    y: clamp_i16(saved.y),
+                },
             );
         }
     }

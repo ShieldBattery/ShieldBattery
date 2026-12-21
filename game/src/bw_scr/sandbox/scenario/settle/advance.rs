@@ -94,11 +94,29 @@ pub(super) unsafe fn advance(bw: &BwScr, settle: &mut Settle) {
                 (steps.saturating_sub(task.progressed_at) > STALL_STEPS)
                     .then_some(Outcome::GivenUp("it made no progress"))
             });
+            if task.outcome == Some(Outcome::GivenUp("it made no progress")) {
+                debug!(
+                    "Sandbox scenario: settling unit {}: stalled in phase {} as a {:?} at {:?} \
+                     with order {:?}",
+                    task.index,
+                    task.phase,
+                    unit.id(),
+                    unit.position(),
+                    unit.order(),
+                );
+            }
             if task.outcome.is_none() {
                 busy.push(task.unit);
             }
         }
         // Kept by tag: a unit's address names whatever its slot holds after a step.
+        for unit in done.cleared {
+            if let Some(tag) = UnitTag::of(bw, unit)
+                && !settle.cleared.contains(&tag)
+            {
+                settle.cleared.push(tag);
+            }
+        }
         for (unit, timer) in done.timers {
             if let Some(tag) = UnitTag::of(bw, unit) {
                 settle.timers.push((tag, timer));

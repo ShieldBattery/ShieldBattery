@@ -35,7 +35,10 @@
 //! units), a building is built once its place is explored and free of units, every player has
 //! supply to spare for what is trained or morphed while settling, and the game's own cheat that
 //! lifts tech requirements (Modify the Phase Variance) is held on for the settle, so that a Comsat
-//! Station or a Nuclear Silo whose Academy or Covert Ops is gone is still built.
+//! Station or a Nuclear Silo whose Academy or Covert Ops is gone is still built. A unit at rest
+//! where a building or an addon goes, as a worker saved beside a building may stand in the place of
+//! an addon made after it, is told to walk off it, a Larva moved off it, and each is put back where
+//! it was saved once settled.
 //!
 //! A unit whose state the settle gives up on is stopped and put back where it is saved standing, or
 //! for a passenger beside its transport where it was made, so that a worker that set out for far
@@ -104,6 +107,8 @@ struct Settle {
     supply: Vec<(u8, bw_dat::Race, u32, u32)>,
     /// Whether the settle turned the cheat that lifts tech requirements on, to turn it off again.
     lifted_requirements: bool,
+    /// The units told to move off the place of something built (see [`place::clear_place`]).
+    cleared: Vec<UnitTag>,
 }
 
 /// The cheat flag of Modify the Phase Variance, which lifts every tech requirement.

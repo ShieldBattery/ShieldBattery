@@ -1,7 +1,7 @@
 //! Hooks and other code that is running on the game/main thread (As opposed to async threads).
 
 mod lobby_init;
-mod pathing;
+pub mod pathing;
 
 use std::cell::RefCell;
 use std::path::PathBuf;

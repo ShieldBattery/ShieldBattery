@@ -79,6 +79,9 @@ pub(super) struct Done {
     /// The units built for the scenario's units, by their index.
     pub(super) built: Vec<(u32, Unit)>,
     pub(super) timers: Vec<(Unit, Timer)>,
+    /// The units told to move off the place of a building or an addon, to be put back where they
+    /// were saved once settled.
+    pub(super) cleared: Vec<Unit>,
 }
 
 impl Done {

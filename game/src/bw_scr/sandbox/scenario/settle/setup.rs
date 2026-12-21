@@ -238,6 +238,7 @@ pub(in crate::bw_scr::sandbox::scenario) unsafe fn begin(
             timers: Vec::new(),
             supply,
             lifted_requirements,
+            cleared: Vec::new(),
         };
         advance(bw, &mut settle);
         info!(

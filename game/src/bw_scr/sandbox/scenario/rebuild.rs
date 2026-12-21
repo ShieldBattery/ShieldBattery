@@ -450,7 +450,7 @@ unsafe fn unit_order(
     })
 }
 
-fn clamp_i16(value: i32) -> i16 {
+pub(super) fn clamp_i16(value: i32) -> i16 {
     value.clamp(0, i32::from(i16::MAX)) as i16
 }
 
