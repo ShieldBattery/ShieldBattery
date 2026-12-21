@@ -28,7 +28,8 @@ pub(super) enum Weight {
 /// The height of a card's buttons.
 const BUTTON_HEIGHT: f32 = 40.0;
 
-/// A card's button: a plate, its glyph and label, and the key that presses it at its right end.
+/// A card's button: a plate, its glyph and label, and the key that presses it at its right end. A
+/// label cut short shows whole on hover.
 pub(super) fn action_button(
     ui: &mut Ui,
     icon: Icon,
@@ -61,6 +62,15 @@ pub(super) fn action_button(
     );
     if let Some(key) = key {
         widgets::paint_button_kbd(ui, response.rect, key);
+    }
+    let cut = spec
+        .layout(
+            ui.ctx(),
+            spec.job_truncated(label, (width - inset * 2.0).max(0.0)),
+        )
+        .elided;
+    if cut {
+        super::super::hint(ui, &response, label, None, key.as_slice());
     }
     response
 }
@@ -183,6 +193,11 @@ pub(super) fn opening(
                         percent = preparing.percent()
                     ),
                     (None, true) => tr!("sandbox.resultWatch", "Watch"),
+                    // A scenario taken from a replay has the replay's run to watch, not one an
+                    // author recorded.
+                    (None, false) if session.cut.is_some() => {
+                        tr!("sandbox.openingWatchReplay", "Watch the replay's run")
+                    }
                     (None, false) => tr!("sandbox.openingWatch", "Watch the reference run"),
                 };
                 let watch = action_button(
@@ -363,10 +378,15 @@ pub(super) fn result(
         }
         ui.add_space(10.0);
         let try_again = |ui: &mut Ui, width: f32, asked: &mut Vec<SandboxCommand>| {
+            // Three to a row in a low room, where the longer label doesn't fit.
+            let label = match tight {
+                true => tr!("sandbox.attemptRetryShort", "Retry"),
+                false => tr!("sandbox.attemptRetry", "Try again"),
+            };
             let again = action_button(
                 ui,
                 Icon::Restart,
-                &tr!("sandbox.attemptRetry", "Try again"),
+                &label,
                 Some(TRY_KEY),
                 width,
                 Weight::Primary,
@@ -431,6 +451,9 @@ pub(super) fn result(
 const TIGHT_ROOM: f32 = 420.0;
 /// The width of the result in a low room, its three ways on in one row.
 const TIGHT_WIDTH: f32 = 520.0;
+
+/// The width of the widest card.
+pub(super) const WIDEST: f32 = TIGHT_WIDTH;
 
 /// How many attempts the result's bars have room for.
 const HISTORY_SLOTS: usize = 10;
