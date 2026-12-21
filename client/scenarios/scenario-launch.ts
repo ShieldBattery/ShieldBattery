@@ -15,8 +15,11 @@ import { cacheServerScenario } from '../sandbox/server-scenarios'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import { healthChecked } from '../starcraft/health-checked'
 
-/** How a scenario is opened: played (paused at its start, to watch or try), or edited. */
-export type ScenarioOpenMode = 'play' | 'edit'
+/**
+ * How a scenario is opened: played (paused at its start, to watch or try), played straight in an
+ * attempt, or edited.
+ */
+export type ScenarioOpenMode = 'play' | 'try' | 'edit'
 
 export interface ScenarioLauncher {
   /**
@@ -79,7 +82,13 @@ export function useScenarioLauncher(): ScenarioLauncher {
         dispatch(
           startSandboxGame(
             meta.map,
-            { rules: 'scenario', scenario, play: mode === 'play', cheats: scenario.cheats },
+            {
+              rules: 'scenario',
+              scenario,
+              play: mode !== 'edit',
+              tryAtOnce: mode === 'try',
+              cheats: scenario.cheats,
+            },
             {
               signal: controller.signal,
               onSuccess: () => setOpening(undefined),

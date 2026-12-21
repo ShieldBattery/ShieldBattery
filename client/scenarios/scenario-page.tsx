@@ -301,14 +301,9 @@ function LoadedScenarioPage({
           </LeftColumn>
           <RightColumn>
             <ScenarioHeader data={data} onChanged={onChanged} onReload={onReload} />
+            {scenario.description ? <ProseText>{scenario.description}</ProseText> : null}
             <ProgressCard data={data} />
             <GoalsCard scenario={content} />
-            {scenario.description ? (
-              <ProseCard>
-                <SectionLabel>{t('scenarios.page.description', 'Description')}</SectionLabel>
-                <ProseText>{scenario.description}</ProseText>
-              </ProseCard>
-            ) : null}
             <VersionLine scenario={scenario} />
           </RightColumn>
         </Columns>
@@ -521,17 +516,25 @@ function ScenarioHeader({
         delistedByStaff: !!scenario.delisted,
         restricted,
       })
-      ownerItems.push({
-        text: t('scenarios.page.makePublic', 'Make public'),
-        disabledReason: block ? publishBlockText(block, t) : undefined,
-        onClick: () =>
-          dispatch(
-            openDialog({
-              type: DialogType.ScenarioPublish,
-              initData: { scenarioId: scenario.id, name: scenario.name, onPublished: onChanged },
-            }),
-          ),
-      })
+      if (block === ScenarioErrorCode.NotPassed) {
+        // Passing it in Try is what lets it go public, so the item opens it there.
+        ownerItems.push({
+          text: t('scenarios.page.passToPublish', 'Pass it to make public'),
+          onClick: () => launcher.open(scenario.id, 'try'),
+        })
+      } else {
+        ownerItems.push({
+          text: t('scenarios.page.makePublic', 'Make public'),
+          disabledReason: block ? publishBlockText(block, t) : undefined,
+          onClick: () =>
+            dispatch(
+              openDialog({
+                type: DialogType.ScenarioPublish,
+                initData: { scenarioId: scenario.id, name: scenario.name, onPublished: onChanged },
+              }),
+            ),
+        })
+      }
     } else if (!official) {
       ownerItems.push({
         text: t('scenarios.page.makeUnlisted', 'Make unlisted'),
@@ -676,7 +679,7 @@ function ScenarioHeader({
   const playButton = (
     <FilledButton
       label={playLabel}
-      iconStart={opening && launcher.opening?.mode === 'play' ? 'hourglass_top' : 'play_arrow'}
+      iconStart={opening && launcher.opening?.mode !== 'edit' ? 'hourglass_top' : 'play_arrow'}
       disabled={blocked || opening}
       testName='scenario-play'
       onClick={() => launcher.open(scenario.id, 'play')}
@@ -870,15 +873,10 @@ const ActionMenuList = styled(MenuList)`
 `
 
 function publishBlockText(
-  block:
-    | ScenarioErrorCode.PublishingRestricted
-    | ScenarioErrorCode.DelistedByStaff
-    | ScenarioErrorCode.NotPassed,
+  block: ScenarioErrorCode.PublishingRestricted | ScenarioErrorCode.DelistedByStaff,
   t: ReturnType<typeof useTranslation>['t'],
 ): string {
   switch (block) {
-    case ScenarioErrorCode.NotPassed:
-      return t('scenarios.page.publishNeedsPass', 'Pass it in Try first')
     case ScenarioErrorCode.DelistedByStaff:
       return t('scenarios.page.publishDelisted', 'Staff took it out of the listings')
     case ScenarioErrorCode.PublishingRestricted:
@@ -1133,12 +1131,7 @@ function GoalsCard({ scenario }: { scenario: SandboxScenario }) {
     return (
       <ProseCard>
         <SectionLabel>{t('scenarios.page.goals', 'Goals')}</SectionLabel>
-        <QuietText>
-          {t(
-            'scenarios.page.noGoals',
-            'No goals: play it out as you like, and rewind to try again.',
-          )}
-        </QuietText>
+        <QuietText>{t('scenarios.page.goalsNone', 'No goals')}</QuietText>
       </ProseCard>
     )
   }
