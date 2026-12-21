@@ -375,7 +375,10 @@ impl BwScr {
             let frame_ms = first_person::frame_ms(self.game_speed());
             let camera = self.first_person_viewer_camera();
             let frame = first_person::playback_frame((*game).frame_count, frame_ms, camera)?;
-            let view = frame.track.view_at(frame.time);
+            // A player who has left the game has no view to show or to follow.
+            let view = (!first_person::recording_over(frame.track, frame.time))
+                .then(|| frame.track.view_at(frame.time))
+                .flatten();
             let followed = FollowedFrame { frame, view };
             if !followed.frame.follow_camera {
                 return Some(followed);

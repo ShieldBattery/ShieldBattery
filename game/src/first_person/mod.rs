@@ -288,15 +288,21 @@ pub fn recorded_cameras(time: f64) -> Vec<Option<RecordedCamera>> {
         .collect()
 }
 
+/// Whether `track`'s recording is over at `time`, in frames: its player has left the game.
+///
+/// A track's last tick holds for any time after it, which would leave the camera and cursor of a
+/// player who has left standing where they left them, so nothing of a track is shown once it is
+/// over.
+pub fn recording_over(track: &Track, time: f64) -> bool {
+    track
+        .last_frame()
+        .is_none_or(|last| time >= last as f64 + 1.0)
+}
+
 /// The camera `track` shows at `time`, `viewports` being the track's own (see
 /// [`ReplayTracks::viewports`]).
 fn camera_at(track: &Track, viewports: &[(f64, Viewport)], time: f64) -> Option<RecordedCamera> {
-    // A track's last tick holds for any time after it, which for a camera would leave the view
-    // of a player who has left the game standing where they left it.
-    let over = track
-        .last_frame()
-        .is_none_or(|last| time >= last as f64 + 1.0);
-    if over {
+    if recording_over(track, time) {
         return None;
     }
     let screen = track.camera_at(time)?;
@@ -739,6 +745,10 @@ mod test {
         // The track's last frame is over.
         assert_eq!(camera(21.0), None);
         assert_eq!(camera(5000.0), None);
+        assert!(!recording_over(&track, 20.5));
+        assert!(recording_over(&track, 21.0));
+        // The track itself would go on holding its last tick.
+        assert!(track.view_at(21.0).is_some());
         // Nothing says what the camera was seen through.
         assert_eq!(camera_at(&track, &[], 12.0), None);
         assert_eq!(camera_at(&track, &viewports[1..], 12.0), None);
