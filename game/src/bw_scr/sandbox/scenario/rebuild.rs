@@ -408,8 +408,9 @@ unsafe fn give_orders(
                     if let ScenarioOrder::Patrol {
                         return_x, return_y, ..
                     } = unit.order
+                        && (return_x, return_y) != (unit.x, unit.y)
                     {
-                        set_patrol_return(created, return_x, return_y);
+                        queue_patrol_return(bw, created, unit.index, (return_x, return_y));
                     }
                 }
                 Err(e) => {
@@ -474,21 +475,46 @@ unsafe fn resource_at(bw: &BwScr, x: i32, y: i32) -> Option<Unit> {
     }
 }
 
-/// Points the way back of a patrol just ordered at `(x, y)`: the order queues it to where the unit
-/// stood when ordered, which for a rebuilt unit is partway along its patrol.
-unsafe fn set_patrol_return(unit: Unit, x: i32, y: i32) {
+/// Queues the way back of a patrol just ordered to `(x, y)`, for the scenario's unit `index`. The
+/// game's patrol order queues its way back as it first runs, when nothing queued after it is a
+/// patrol: a patrol back to where the unit stands then. For a unit rebuilt partway along its patrol
+/// that is partway, so the way back is queued here first, the way that first run queues it, and the
+/// order goes on along its leg with it queued. A patrol whose way back is where the unit stands is
+/// left for the order to queue.
+///
+/// The game queues a patrol only after an order it can be queued after, which it tells by the
+/// unit's current order: a patrol isn't one, so the unit is taken for moving while it queues it.
+unsafe fn queue_patrol_return(bw: &BwScr, unit: Unit, index: u32, (x, y): (i32, i32)) {
+    unsafe {
+        if unit.order().0 != PATROL {
+            return;
+        }
+        let point = (clamp_i16(x), clamp_i16(y));
+        (**unit).order = bw_dat::order::MOVE.0;
+        let queued = orders::queue_patrol(bw, unit, point);
+        (**unit).order = PATROL;
+        // The command moves a point onto ground the unit can walk to; the way back is where it was.
+        if queued.is_err() || !set_patrol_return(unit, point) {
+            warn!(
+                "Sandbox scenario: unit {index}'s way back to {point:?} wasn't queued: {queued:?}"
+            );
+        }
+    }
+}
+
+/// Points the first patrol queued after `unit`'s current order at `(x, y)`. Returns whether it
+/// has one.
+unsafe fn set_patrol_return(unit: Unit, (x, y): (i16, i16)) -> bool {
     unsafe {
         let mut next = (**unit).order_queue_begin;
         while !next.is_null() {
             if (*next).order_id == PATROL {
-                (*next).target.pos = bw::Point {
-                    x: clamp_i16(x),
-                    y: clamp_i16(y),
-                };
-                return;
+                (*next).target.pos = bw::Point { x, y };
+                return true;
             }
             next = (*next).next;
         }
+        false
     }
 }
 

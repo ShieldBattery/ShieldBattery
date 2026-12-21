@@ -110,6 +110,25 @@ pub(super) unsafe fn order_unit(
     }
 }
 
+/// Queues a patrol to `(x, y)` after the order `unit` is carrying out, as its owner's command
+/// queued with Shift would. The game replaces some orders rather than queue after them (a patrol,
+/// a guard, being idle), which it tells by the unit's current order.
+///
+/// Must run between logic steps, where the sandbox's queued actions run.
+pub(super) unsafe fn queue_patrol(
+    bw: &BwScr,
+    unit: Unit,
+    (x, y): (i16, i16),
+) -> Result<(), OrderRefused> {
+    unsafe {
+        let mut command = targeted_order(order::PATROL, (x, y), 0);
+        if let Some(queued) = command.last_mut() {
+            *queued = QUEUED;
+        }
+        command_unit(bw, unit, &command)
+    }
+}
+
 /// Runs the game command `command` for `unit` alone, as its owner would after selecting just it,
 /// putting the owner's selection back after. The game may refuse it as it refuses a player's.
 ///
@@ -234,6 +253,8 @@ const HOLD_POSITION: u8 = 0x2b;
 /// The last byte of an order command: the order replaces the unit's orders rather than being
 /// queued after them.
 const NOT_QUEUED: u8 = 0;
+/// The last byte of an order command: the order is queued after the unit's orders.
+const QUEUED: u8 = 1;
 /// The fog unit id of a command that names no unit type to find under the fog.
 const NO_FOW_UNIT: u16 = 0xe4;
 
