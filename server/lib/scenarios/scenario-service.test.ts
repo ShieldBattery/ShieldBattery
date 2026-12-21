@@ -663,5 +663,7 @@ describe('scenarios/scenario-service/copiedScenarioName', () => {
   test('names a copy after what it was copied from, within the name length', () => {
     expect(copiedScenarioName('Muta micro')).toBe('Copy of Muta micro')
     expect(copiedScenarioName('x'.repeat(100))).toHaveLength(100)
+    // Cut before an emoji whose second half would be past the limit.
+    expect(copiedScenarioName('x'.repeat(91) + '🙂')).toBe('Copy of ' + 'x'.repeat(91))
   })
 })

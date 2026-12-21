@@ -114,6 +114,7 @@ features = [
   "fileapi",
   "handleapi",
   "heapapi",
+  "imm",
   "knownfolders",
   "libloaderapi",
   "memoryapi",

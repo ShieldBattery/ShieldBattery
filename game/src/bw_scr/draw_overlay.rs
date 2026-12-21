@@ -67,6 +67,7 @@ mod production;
 mod resource_icons;
 mod sandbox_controls;
 mod stats;
+mod text_input;
 mod wireframe;
 
 pub use self::wireframe::WireframeRemap;
@@ -182,6 +183,13 @@ pub struct OverlayState {
     /// The selection tile the followed player's cursor was last drawn on; see
     /// [`first_person::HeldSlotCursor`].
     first_person_held_slot: Option<first_person::HeldSlotCursor>,
+    /// The text typed into the overlay's fields: characters and input method compositions.
+    text_input: text_input::TextInput,
+    /// Where the text cursor of the overlay field that has the keyboard is, in the window's client
+    /// area, as the last frame left it: the input method lists its candidates there.
+    ime_cursor: Option<(i32, i32)>,
+    /// [`ime_cursor`](Self::ime_cursor) as the window was last told it.
+    ime_cursor_applied: Option<(i32, i32)>,
 }
 
 /// Which physical key a key or character message is about, extended keys apart from the rest.
@@ -688,6 +696,9 @@ impl OverlayState {
             perspective_vision_kept: None,
             first_person_cursors: None,
             first_person_held_slot: None,
+            text_input: text_input::TextInput::default(),
+            ime_cursor: None,
+            ime_cursor_applied: None,
             chat_history: None,
             observer_view: None,
             alliances: AlliancesState::default(),
@@ -1114,6 +1125,10 @@ impl OverlayState {
                 self.add_loading_screen_ui(bw, setup_info, loading_connectivity, ui);
             }
         });
+        self.ime_cursor = output
+            .platform_output
+            .ime
+            .map(|ime| self.egui_pos_to_window(ime.cursor_rect.left_bottom()));
         self.chat_history = chat_history_view;
         self.observer_view = observer_view;
         self.capture = frame_output.capture;
@@ -1857,6 +1872,11 @@ impl OverlayState {
             if fresh_alt {
                 self.vetoes_layout_switch = false;
             }
+            if self.ime_cursor != self.ime_cursor_applied {
+                self.ime_cursor_applied = self.ime_cursor;
+                self.text_input
+                    .update(window, self.ime_cursor.map(|(x, y)| POINT { x, y }));
+            }
             match msg {
                 // Windows asks the focused window before switching layouts, and turning it down
                 // leaves the layout as it was.
@@ -2042,6 +2062,11 @@ impl OverlayState {
                     // Windows sends an Alt chord as a system key, and F10 too, Alt or not: it is the
                     // key that opens a window's menu bar.
                     modifiers.alt |= is_syskey && vkey != VK_F10;
+                    // A key an input method takes for what it composes comes as VK_PROCESSKEY;
+                    // what it makes of it arrives as the composition.
+                    if vkey == VK_PROCESSKEY && self.ctx.egui_wants_keyboard_input() {
+                        return Some(0);
+                    }
                     let key = vkey_to_egui_key(vkey);
                     let scan_code = message_scan_code(lparam);
                     let bw_key_down = self.bw_keys_down.get_mut(wparam & 0xff);
@@ -2141,20 +2166,23 @@ impl OverlayState {
                             false => None,
                         };
                     }
-                    if wparam >= 0x80 {
-                        // Too lazy to figure out how windows sends
-                        // unicode chars to SC:R window, and we shouldn't need
-                        // egui to support actual text input outside some
-                        // debug stuff
-                        return Some(0);
-                    }
-                    // Backspace, Tab, Enter and Ctrl chords also come as characters; what they do
-                    // arrives as their key, and as text they would be typed into the field.
-                    if let Some(c) = char::from_u32(wparam as u32)
-                        && !c.is_control()
-                    {
-                        self.events.push(Event::Text(c.into()));
-                    }
+                    self.text_input.char_unit(wparam as u16, &mut self.events);
+                    Some(0)
+                }
+                // What an input method composes goes to the field that has the keyboard, drawn
+                // there, rather than to SC:R or the window's own composition window.
+                WM_IME_STARTCOMPOSITION if self.ctx.egui_wants_keyboard_input() => Some(0),
+                WM_IME_COMPOSITION if self.ctx.egui_wants_keyboard_input() => {
+                    self.text_input
+                        .composition(window, lparam, &mut self.events);
+                    Some(0)
+                }
+                WM_IME_ENDCOMPOSITION if self.ctx.egui_wants_keyboard_input() => {
+                    self.text_input.end_composition(&mut self.events);
+                    Some(0)
+                }
+                WM_IME_CHAR if self.ctx.egui_wants_keyboard_input() => {
+                    self.text_input.char_unit(wparam as u16, &mut self.events);
                     Some(0)
                 }
                 _ => None,
@@ -2186,6 +2214,44 @@ impl OverlayState {
                 sandbox_controls::game_released(view, screen, from, pos);
             }
         }
+    }
+
+    /// The point of the window's client area that `pos`, in egui's points, is drawn at: the
+    /// reverse of [`window_pos_to_egui`](Self::window_pos_to_egui).
+    fn egui_pos_to_window(&self, pos: Pos2) -> (i32, i32) {
+        let window_w = self.window_size.0 as f32;
+        let window_h = self.window_size.1 as f32;
+        let screen_w = (self.screen_size.0 as f32).max(1.0);
+        let screen_h = (self.screen_size.1 as f32).max(1.0);
+        let (x, y) = if self.mouse_scaling {
+            const GAME_HEIGHT: f32 = 480.0;
+            let game_w = (GAME_HEIGHT * screen_w / screen_h).round().max(1.0);
+            let origin_x = ((window_w - game_w) / 2.0).trunc();
+            let origin_y = ((window_h - GAME_HEIGHT) / 2.0).trunc();
+            (
+                origin_x + pos.x / screen_w * game_w,
+                origin_y + pos.y / screen_h * GAME_HEIGHT,
+            )
+        } else {
+            let ratio = (screen_w / screen_h) / (window_w / window_h.max(1.0)).max(f32::EPSILON);
+            if (ratio - 1.0).abs() < 0.001 {
+                (pos.x / screen_w * window_w, pos.y / screen_h * window_h)
+            } else if ratio < 1.0 {
+                let x_offset = window_w * (1.0 - ratio) * 0.5;
+                (
+                    x_offset + pos.x / screen_w * window_w * ratio,
+                    pos.y / screen_h * window_h,
+                )
+            } else {
+                let ratio = ratio.recip();
+                let y_offset = window_h * (1.0 - ratio) * 0.5;
+                (
+                    pos.x / screen_w * window_w,
+                    y_offset + pos.y / screen_h * window_h * ratio,
+                )
+            }
+        };
+        (x.round() as i32, y.round() as i32)
     }
 
     fn window_pos_to_egui(&self, x: i32, y: i32) -> Pos2 {

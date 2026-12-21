@@ -15,6 +15,19 @@ const OLDEST_READABLE_FORMAT_VERSION = 1
 export const MAX_SANDBOX_SCENARIO_NAME_LENGTH = 100
 
 /**
+ * `text` cut to at most `max` UTF-16 units, the way a scenario's text is measured, never between
+ * the two halves of a character outside the Basic Multilingual Plane (an emoji, say).
+ */
+export function cutText(text: string, max: number): string {
+  if (text.length <= max) {
+    return text
+  }
+  const cut = text.slice(0, max)
+  const last = cut.charCodeAt(cut.length - 1)
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut
+}
+
+/**
  * A position built in a sandbox game, saved to be played again later: what is on the map and what
  * each unit was doing, rather than a copy of the game's memory, so that it can be rebuilt by any
  * later build of the game. The game DLL writes the same format (`game/src/sandbox_scenario.rs`); the

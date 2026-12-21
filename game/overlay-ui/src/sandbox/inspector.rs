@@ -310,7 +310,8 @@ pub(super) fn section(ui: &mut Ui, label: &str) {
 }
 
 /// A one-line field to type into, as wide as the room it stands in, `placeholder` shown while it
-/// is empty. Takes at most `max` characters.
+/// is empty. Takes at most `max` UTF-16 units, as a scenario's text is measured where it is checked
+/// and stored: a character outside the Basic Multilingual Plane (an emoji, say) counts twice.
 pub(super) fn text_field(
     ui: &mut Ui,
     id: Id,
@@ -332,7 +333,11 @@ pub(super) fn text_field(
         .char_limit(max)
         .margin(Margin::symmetric(8, 6))
         .desired_width(ui.available_width());
-    ui.add(field)
+    let response = ui.add(field);
+    if typed.encode_utf16().count() > max {
+        *typed = super::authoring::truncate_utf16(typed, max);
+    }
+    response
 }
 
 /// A line of quiet text, wrapped to the inspector.

@@ -16,6 +16,7 @@ import {
   MAX_CAMPAIGN_SCENARIOS,
   SbCampaignId,
 } from '../../../common/sandbox/campaign-api'
+import { cutText } from '../../../common/sandbox/scenario'
 import {
   playableScenarioVersion,
   SbScenarioId,
@@ -83,7 +84,7 @@ export function publicScenarioVersion(
 
 /** The name a copy of the campaign named `name` gets. */
 export function copiedCampaignName(name: string): string {
-  return `Copy of ${name}`.slice(0, MAX_CAMPAIGN_NAME_LENGTH).trimEnd()
+  return cutText(`Copy of ${name}`, MAX_CAMPAIGN_NAME_LENGTH).trimEnd()
 }
 
 /**

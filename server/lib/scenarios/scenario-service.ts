@@ -3,6 +3,7 @@ import { singleton } from 'tsyringe'
 import { assertUnreachable } from '../../../common/assert-unreachable'
 import { MapInfo, SbMapId } from '../../../common/maps'
 import {
+  cutText,
   isLowerBetter,
   LevelTier,
   MAX_SANDBOX_SCENARIO_NAME_LENGTH,
@@ -214,7 +215,7 @@ export async function readUploadedScenario(
 
 /** The name a copy of the scenario named `name` gets. */
 export function copiedScenarioName(name: string): string {
-  return `Copy of ${name}`.slice(0, MAX_SANDBOX_SCENARIO_NAME_LENGTH).trimEnd()
+  return cutText(`Copy of ${name}`, MAX_SANDBOX_SCENARIO_NAME_LENGTH).trimEnd()
 }
 
 function notFound(): ScenarioServiceError {

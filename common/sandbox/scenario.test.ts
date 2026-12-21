@@ -3,6 +3,7 @@ import protossFixture from './round-trip-fixtures/protoss.json'
 import terranFixture from './round-trip-fixtures/terran.json'
 import zergFixture from './round-trip-fixtures/zerg.json'
 import {
+  cutText,
   MAX_CAMERA_KEYS,
   readSandboxScenario,
   readScenarioAttempt,
@@ -28,6 +29,38 @@ describe('common/sandbox/scenario', () => {
       return
     }
     expect(JSON.parse(JSON.stringify(result.scenario))).toEqual(sample)
+  })
+
+  test("any text reads back as it is written, a field's length counted in UTF-16 units", () => {
+    const text = 'Мута 뮤탈 微操 🙂'
+    const file = copyOfSample()
+    file.name = text
+    file.areas[0].name = text
+    file.moments[0].caption = text
+    const key = file.moments[1].marks.find((x: any) => x.kind === 'key')
+    key.text = '뮤탈 🙂'
+    const result = readSandboxScenario(JSON.parse(JSON.stringify(file)))
+    expect(result.ok).toBe(true)
+    if (!result.ok) {
+      return
+    }
+    expect(result.scenario.name).toBe(text)
+    expect(result.scenario.areas?.[0].name).toBe(text)
+    expect(result.scenario.moments?.[0].caption).toBe(text)
+    expect(JSON.parse(JSON.stringify(result.scenario))).toEqual(file)
+
+    // An area name takes 32 units: 16 emoji fill it, a 17th is too many.
+    file.areas[0].name = '🙂'.repeat(16)
+    expect(readSandboxScenario(JSON.parse(JSON.stringify(file))).ok).toBe(true)
+    file.areas[0].name = '🙂'.repeat(17)
+    expect(readSandboxScenario(JSON.parse(JSON.stringify(file))).ok).toBe(false)
+  })
+
+  test('text is cut between characters, never inside one', () => {
+    expect(cutText('Мута 🙂', 10)).toBe('Мута 🙂')
+    expect(cutText('Мута 🙂', 6)).toBe('Мута ')
+    expect(cutText('Мута 🙂', 7)).toBe('Мута 🙂')
+    expect(cutText('뮤탈', 1)).toBe('뮤')
   })
 
   test('the sample is of the format this build writes', () => {

@@ -1769,3 +1769,89 @@ fn esc_lets_go_of_the_retreat_pick_then_the_tool_then_the_group() {
     let out = frame(&ctx, &mut ui, &view, size);
     assert_eq!(out.commands, [scenario_edit(ScenarioEdit::OpenGroup(None))]);
 }
+
+/// Runs one pass of a field of `max` units holding `typed`, with `events` as its input.
+fn type_into_field(ctx: &Context, typed: &mut String, max: usize, events: Vec<Event>) {
+    let id = Id::new("typed field");
+    ctx.memory_mut(|x| x.request_focus(id));
+    ctx.begin_pass(RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 720.0))),
+        events,
+        ..Default::default()
+    });
+    egui::Area::new(Id::new("field area")).show(ctx, |ui| {
+        ui.set_width(300.0);
+        inspector::text_field(ui, id, typed, "", max);
+    });
+    let mut pass = ctx.end_pass();
+    let _ = ctx.tessellate(pass.shapes, ctx.pixels_per_point());
+    pass.textures_delta.clear();
+}
+
+#[test]
+fn a_field_takes_any_text_up_to_its_limit_in_utf16_units() {
+    let ctx = context();
+    let mut typed = String::new();
+    type_into_field(&ctx, &mut typed, 8, Vec::new());
+    type_into_field(&ctx, &mut typed, 8, vec![Event::Text("Мута 🙂".into())]);
+    assert_eq!(typed, "Мута 🙂");
+    // A second emoji would make 9 units.
+    type_into_field(&ctx, &mut typed, 8, vec![Event::Text("🙂".into())]);
+    assert_eq!(typed, "Мута 🙂");
+}
+
+#[test]
+fn a_field_shows_what_an_input_method_composes_and_keeps_what_it_commits() {
+    let ctx = context();
+    let mut typed = String::from("微操 ");
+    type_into_field(&ctx, &mut typed, 32, Vec::new());
+    let preedit = |text: &str| {
+        Event::Ime(egui::ImeEvent::Preedit {
+            text: text.into(),
+            active_range_chars: None,
+        })
+    };
+    type_into_field(&ctx, &mut typed, 32, vec![preedit("ㅁ")]);
+    assert_eq!(typed, "微操 ㅁ");
+    type_into_field(&ctx, &mut typed, 32, vec![preedit("뮤")]);
+    assert_eq!(typed, "微操 뮤");
+    type_into_field(
+        &ctx,
+        &mut typed,
+        32,
+        vec![
+            Event::Ime(egui::ImeEvent::Commit("뮤".into())),
+            preedit("ㅌ"),
+        ],
+    );
+    assert_eq!(typed, "微操 뮤ㅌ");
+    type_into_field(&ctx, &mut typed, 32, vec![preedit("탈")]);
+    type_into_field(
+        &ctx,
+        &mut typed,
+        32,
+        vec![Event::Ime(egui::ImeEvent::Commit("탈".into())), preedit("")],
+    );
+    assert_eq!(typed, "微操 뮤탈");
+}
+
+/// Emoji are left out: egui's own emoji face, an older set, ends every chain, and it is also the
+/// face of the glyph drawn for a missing one, which `has_glyph` can't tell apart.
+#[test]
+fn a_fields_font_draws_cyrillic_hangul_and_hanzi() {
+    let ctx = Context::default();
+    let fonts = crate::load_dynamic_fonts(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../files/fonts/dynamic"),
+    );
+    assert!(!fonts.is_empty(), "the dynamic fonts are in the checkout");
+    crate::install_fonts_and_style(&ctx, &fonts);
+    ctx.begin_pass(RawInput::default());
+    let font = text::body(13.5, text::BodyWeight::Regular).font;
+    for c in "Мута 뮤탈 微操".chars().filter(|x| !x.is_whitespace()) {
+        assert!(
+            ctx.fonts_mut(|x| x.has_glyph(&font, c)),
+            "no glyph for {c:?}"
+        );
+    }
+    ctx.end_pass().textures_delta.clear();
+}
