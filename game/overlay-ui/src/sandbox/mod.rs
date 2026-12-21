@@ -1234,11 +1234,14 @@ impl SandboxUi {
             }
             let step = chip(
                 ui,
-                ChipSpec::new(Icon::Step, &tr!("sandbox.step", "Step"), true).enabled(view.paused),
+                ChipSpec::new(Icon::Step, &tr!("sandbox.step", "Step"), true),
             );
             let step_note = match view.paused {
                 true => tr!("sandbox.stepNote", "Moves the game on by one frame."),
-                false => tr!("sandbox.stepPausedOnly", "Pause the game first."),
+                false => tr!(
+                    "sandbox.stepWhileRunning",
+                    "Pauses the game and moves it on by one frame."
+                ),
             };
             hint(
                 ui,
@@ -1248,6 +1251,9 @@ impl SandboxUi {
                 &[],
             );
             if step.clicked() {
+                if !view.paused {
+                    asked.push(SandboxCommand::SetPaused(true));
+                }
                 asked.push(SandboxCommand::StepFrame);
             }
             divider(ui);
