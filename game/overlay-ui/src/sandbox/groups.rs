@@ -316,9 +316,24 @@ pub(super) fn side_groups(ui: &mut Ui, side: &DraftSideView, asked: &mut Vec<San
 }
 
 /// A row naming a group, how many units and orders it has and what it does beyond them, which
-/// opens it when clicked.
+/// opens it when clicked. What it does goes on to a second line where one is too short for it, and
+/// only past that is it cut, the whole of it then shown on hover.
 fn group_row(ui: &mut Ui, at: GroupAt, group: &DraftGroupView) -> egui::Response {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
+    let width = ui.available_width();
+    let summary = reactions(group);
+    // Wrapped between the reactions rather than inside one.
+    let unbroken = summary
+        .split(" · ")
+        .map(|part| part.replace(' ', "\u{a0}"))
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let summary_spec = text::body(12.0, BodyWeight::Regular).with_color(theme::TEXT_DIM);
+    let mut summary_job = summary_spec.job_wrapped(&unbroken, width - 36.0);
+    summary_job.wrap.max_rows = 2;
+    let summary_galley = summary_spec.layout(ui.ctx(), summary_job);
+    let one_line = summary_spec.galley(ui, "Ag").size().y;
+    let height = 46.0 + (summary_galley.size().y - one_line).max(0.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let response = ui.interact(rect, Id::new(("sb_rules_group", at)), Sense::click());
     let corner_radius = theme::radius(theme::RADIUS_CHIP);
     ui.painter().add(Shape::rect_stroke(
@@ -357,13 +372,8 @@ fn group_row(ui: &mut Ui, at: GroupAt, group: &DraftGroupView) -> egui::Response
         ui.ctx(),
         name_spec.job_truncated(&group.name, right - counts.size().x - 8.0 - left),
     );
-    let mut cut = name.elided;
+    let cut = name.elided || summary_galley.elided;
     ui.painter().galley(pos2(left, top), name, name_spec.color);
-    let summary = reactions(group);
-    let summary_spec = text::body(12.0, BodyWeight::Regular).with_color(theme::TEXT_DIM);
-    let summary_galley =
-        summary_spec.layout(ui.ctx(), summary_spec.job_truncated(&summary, right - left));
-    cut |= summary_galley.elided;
     ui.painter().galley(
         pos2(left, rect.bottom() - 6.0 - summary_galley.size().y),
         summary_galley,

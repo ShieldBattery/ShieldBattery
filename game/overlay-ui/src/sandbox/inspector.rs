@@ -88,7 +88,7 @@ pub(super) fn draw(
                     // the frame before, which would hold the inspector at its first height.
                     let body_height = body_height.max(40.0);
                     ui.allocate_ui(vec2(content, body_height), |ui| {
-                        ScrollArea::vertical()
+                        let scrolled = ScrollArea::vertical()
                             .id_salt("sb_sandbox_inspector_body")
                             .max_height(body_height)
                             .auto_shrink([false, true])
@@ -138,6 +138,13 @@ pub(super) fn draw(
                                     }
                                 }
                             });
+                        let below = scrolled.content_size.y
+                            - scrolled.state.offset.y
+                            - scrolled.inner_rect.height();
+                        if below > 1.0 {
+                            ui.painter()
+                                .add(more_below_fade(scrolled.inner_rect, below.min(MORE_BELOW)));
+                        }
                     });
                 });
             ui.painter().add(Shape::rect_stroke(
@@ -149,6 +156,30 @@ pub(super) fn draw(
             frame.response.rect
         })
         .inner
+}
+
+/// How tall the fade over the bottom of the inspector's body is while more of it lies below.
+const MORE_BELOW: f32 = 32.0;
+
+/// A fade into the inspector's fill along the bottom of `body`, `height` tall, saying more of the
+/// body lies below where it scrolls to.
+fn more_below_fade(body: Rect, height: f32) -> Shape {
+    const ROWS: usize = 6;
+    let top = body.bottom() - height;
+    let mut mesh = egui::Mesh::default();
+    for row in 0..=ROWS {
+        let along = row as f32 / ROWS as f32;
+        let y = top + height * along;
+        let color = theme::TIER0_FILL.gamma_multiply(along * along * (3.0 - 2.0 * along));
+        mesh.colored_vertex(pos2(body.left(), y), color);
+        mesh.colored_vertex(pos2(body.right(), y), color);
+    }
+    for row in 0..ROWS as u32 {
+        let top = row * 2;
+        mesh.add_triangle(top, top + 1, top + 2);
+        mesh.add_triangle(top + 1, top + 3, top + 2);
+    }
+    Shape::mesh(mesh)
 }
 
 /// The header: a glyph or the selected units' icon, what the inspector shows, and a line under it.
@@ -242,7 +273,8 @@ fn header(ui: &mut Ui, sandbox: &SandboxUi, view: &SandboxView) -> f32 {
     };
     let lead_size = 34.0;
     let height = 40.0;
-    row(ui, height, |ui| {
+    let place = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
+    let cut = row(ui, height, |ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(lead_size), Sense::hover());
         match lead {
@@ -276,11 +308,26 @@ fn header(ui: &mut Ui, sandbox: &SandboxUi, view: &SandboxView) -> f32 {
             ui.spacing_mut().item_spacing.y = 0.0;
             let width = ui.available_width();
             let title_spec = text::player_name(20.0);
-            ui.label(title_spec.job_truncated(&title, width));
+            let title_galley = title_spec.layout(ui.ctx(), title_spec.job_truncated(&title, width));
             let subtitle_spec = text::body(12.5, BodyWeight::Regular).with_color(theme::TEXT_DIM);
-            ui.label(subtitle_spec.job_truncated(&subtitle, width));
-        });
+            let subtitle_galley =
+                subtitle_spec.layout(ui.ctx(), subtitle_spec.job_truncated(&subtitle, width));
+            let cut = title_galley.elided || subtitle_galley.elided;
+            ui.label(title_galley);
+            ui.label(subtitle_galley);
+            cut
+        })
+        .inner
     });
+    // Cut short, the header's whole title and subtitle show on hover.
+    if cut {
+        let response = ui.interact(
+            place,
+            Id::new("sb_sandbox_inspector_header"),
+            Sense::hover(),
+        );
+        hint(ui, &response, &title, Some(&subtitle), &[]);
+    }
     height
 }
 
