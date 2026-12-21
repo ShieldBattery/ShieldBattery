@@ -174,8 +174,25 @@ unsafe fn has_replay_magic_bytes_res(file: *mut c_void) -> Result<bool, io::Erro
     Ok(buffer == REPLAY_MAGIC)
 }
 
+/// Writes `section`, a whole replay section with its id and length, at the end of a winapi file.
+///
+/// A replay's sections follow each other with nothing between them, so the part of one that a
+/// failed write got into the file would be read as a section, and whatever was added after it as
+/// its data. A write that fails is taken back out, leaving the file as it was.
+unsafe fn append_section(file: *mut c_void, section: &[u8]) -> Result<(), io::Error> {
+    unsafe {
+        let end = windows::file_seek(file, io::SeekFrom::End(0))?;
+        let result = windows::file_write(file, section);
+        if result.is_err()
+            && let Err(e) = windows::file_truncate(file, end)
+        {
+            error!("Unable to take a partly written replay section back out: {e}");
+        }
+        result
+    }
+}
+
 /// Adds shieldbattery replay data to end of a winapi file.
-/// (Seeks to the end if not already)
 pub unsafe fn add_shieldbattery_data(
     file: *mut c_void,
     bw: &BwScr,
@@ -183,9 +200,6 @@ pub unsafe fn add_shieldbattery_data(
     setup_info: &GameSetupInfo,
     player_id_mapping: &[game_thread::PlayerIdMapping],
 ) -> Result<(), io::Error> {
-    unsafe {
-        windows::file_seek(file, io::SeekFrom::End(0))?;
-    }
     // Current format: (The first two u32s are required by SC:R, after that we can have anything)
     // u32 section_id
     // u32 data_length (Not counting these first 8 bytes)
@@ -250,14 +264,11 @@ pub unsafe fn add_shieldbattery_data(
 
     let length = buffer.len() as u32 - 8;
     (&mut buffer[4..]).write_u32::<LE>(length)?;
-    unsafe {
-        windows::file_write(file, &buffer)?;
-    }
-    Ok(())
+    unsafe { append_section(file, &buffer) }
 }
 
 /// Adds the local player's recorded first-person track to the end of a winapi file, if anything
-/// was recorded. (Seeks to the end if not already)
+/// was recorded.
 pub unsafe fn add_first_person_data(
     file: *mut c_void,
     setup_info: &GameSetupInfo,
@@ -269,11 +280,7 @@ pub unsafe fn add_first_person_data(
     write_uuid(&mut game_id[..], &setup_info.game_id)?;
     let mut buffer = Vec::new();
     crate::first_person::track::write_section(&mut buffer, game_id, &[track])?;
-    unsafe {
-        windows::file_seek(file, io::SeekFrom::End(0))?;
-        windows::file_write(file, &buffer)?;
-    }
-    Ok(())
+    unsafe { append_section(file, &buffer) }
 }
 
 /// Id is expected to be "12345678-9abc-def0-1234-56789abcdef0"

@@ -384,6 +384,19 @@ pub unsafe fn file_write(file: *mut c_void, data: &[u8]) -> Result<(), io::Error
     }
 }
 
+/// Ends `file` at `length` bytes, leaving its position there.
+pub unsafe fn file_truncate(file: *mut c_void, length: u64) -> Result<(), io::Error> {
+    use winapi::um::fileapi::SetEndOfFile;
+
+    unsafe {
+        file_seek(file, io::SeekFrom::Start(length))?;
+        match SetEndOfFile(file as *mut _) {
+            0 => Err(io::Error::last_os_error()),
+            _ => Ok(()),
+        }
+    }
+}
+
 #[cfg(test)]
 mod test {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -415,5 +428,24 @@ mod test {
                 .is_null()
         );
         check();
+    }
+
+    #[test]
+    fn truncating_a_file_ends_it_where_writing_goes_on() {
+        use std::os::windows::io::AsRawHandle;
+
+        let path = std::env::temp_dir().join(format!("sb-truncate-{}.bin", std::process::id()));
+        let file = std::fs::File::create(&path).unwrap();
+        let handle = file.as_raw_handle();
+        // SAFETY: the handle is the open file's, which outlives the calls.
+        unsafe {
+            file_write(handle, b"0123456789").unwrap();
+            file_truncate(handle, 4).unwrap();
+            file_write(handle, b"ab").unwrap();
+        }
+        drop(file);
+        let written = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(written, b"0123ab");
     }
 }

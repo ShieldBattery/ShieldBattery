@@ -3151,6 +3151,8 @@ impl BwScr {
                 );
                 if let Err(e) = result {
                     error!("Unable to write extended replay data: {e}");
+                    // A file that wouldn't take one section is left alone.
+                    return;
                 }
                 let result = crate::replay::add_first_person_data(
                     handle,
