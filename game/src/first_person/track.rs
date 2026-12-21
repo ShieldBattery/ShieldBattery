@@ -321,7 +321,7 @@ pub struct Placement {
     pub addon_parent: Option<Footprint>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum EventKind {
     Viewport(Viewport),
     Button {
@@ -335,11 +335,21 @@ pub enum EventKind {
     /// The cursor came over a piece of the player's console (`Some`) or left it (`None`).
     Hover(Option<HoverTarget>),
     /// The player's building placement preview changed (`Some`) or they stopped placing (`None`).
-    Placement(Option<Placement>),
+    ///
+    /// Boxed: a preview is several times the size of anything else an event holds, and few of a
+    /// track's events are previews, while every event takes the room of the largest kind.
+    Placement(Option<Box<Placement>>),
+}
+
+impl EventKind {
+    /// The event of the building placement preview changing to `placement`.
+    pub fn placement(placement: Option<Placement>) -> EventKind {
+        EventKind::Placement(placement.map(Box::new))
+    }
 }
 
 /// One raw event, as recorded.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Event {
     pub frame: u32,
     /// How far into `frame` the event happened, in eighths of a frame (0..=7; larger values count
@@ -355,7 +365,7 @@ impl Event {
 }
 
 /// An event of a track, on the tick at or before the time it happened.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct TrackEvent {
     tick: u32,
     kind: EventKind,
@@ -429,11 +439,11 @@ impl TrackEvents {
     }
 
     /// The latest of the first `end` events to say `held`.
-    fn latest(&self, held: Held, end: usize) -> Option<EventKind> {
+    fn latest(&self, held: Held, end: usize) -> Option<&EventKind> {
         let saying = &self.saying[held as usize];
         let before = saying.partition_point(|&index| (index as usize) < end);
         let index = *saying[..before].last()?;
-        Some(self.list[index as usize].kind)
+        Some(&self.list[index as usize].kind)
     }
 
     fn says(&self, held: Held) -> bool {
@@ -584,7 +594,7 @@ impl Track {
             previous = tick.max(previous);
             track.events.push(TrackEvent {
                 tick: previous,
-                kind: event.kind,
+                kind: event.kind.clone(),
             });
         }
         track.flags |= truncated_flags(truncated);
@@ -656,19 +666,19 @@ impl Track {
         let end = self.events.partition_point(|e| e.tick as f64 <= at);
         let latest = |held| self.events.latest(held, end);
         let viewport = match latest(Held::Viewport) {
-            Some(EventKind::Viewport(viewport)) => Some(viewport),
+            Some(EventKind::Viewport(viewport)) => Some(*viewport),
             _ => None,
         };
         let drag_start = match latest(Held::Drag) {
-            Some(EventKind::Drag(start)) => start,
+            Some(EventKind::Drag(start)) => *start,
             _ => None,
         };
         let hover = match latest(Held::Hover) {
-            Some(EventKind::Hover(target)) => target,
+            Some(EventKind::Hover(target)) => *target,
             _ => None,
         };
         let placement = match latest(Held::Placement) {
-            Some(EventKind::Placement(placement)) => placement,
+            Some(EventKind::Placement(placement)) => placement.as_deref().copied(),
             _ => None,
         };
 
@@ -896,9 +906,9 @@ fn eighth_ticks((frame, sub): (u32, u8), ticks_per_frame: u8) -> u64 {
     (frame as u64 * SUBFRAMES as u64 + sub as u64) * ticks_per_frame as u64
 }
 
-/// Collects a track during a live game. Pushes are cheap (no allocation beyond `Vec` growth), as
-/// they run on the render thread; the raw samples and events are resampled onto ticks when a
-/// snapshot is taken.
+/// Collects a track during a live game. Pushes are cheap (no allocation beyond `Vec` growth and a
+/// placement preview's own), as they run on the render thread; the raw samples and events are
+/// resampled onto ticks when a snapshot is taken.
 ///
 /// A track holds [`MAX_TRACK_TICKS`] ticks from its first sample and [`MAX_TRACK_EVENTS`]
 /// events. The first sample or event past either ends the recording: nothing more is kept, so
@@ -1361,8 +1371,9 @@ fn write_event(out: &mut Vec<u8>, kind: &EventKind) {
                 out.extend_from_slice(&value.to_le_bytes());
             }
         }
-        EventKind::Placement(placement) => {
+        EventKind::Placement(ref placement) => {
             let footprints = placement
+                .as_deref()
                 .map(|p| [Some(p.building), p.addon_parent])
                 .unwrap_or_default();
             let footprints = footprints.iter().flatten();
@@ -1771,7 +1782,7 @@ fn decode_event(reader: &mut Reader<'_>) -> Option<Option<EventKind>> {
         }
         EVENT_PLACEMENT => {
             let count = data.read_u8().ok()?;
-            decode_placement(count, &mut data).map(EventKind::Placement)
+            decode_placement(count, &mut data).map(EventKind::placement)
         }
         _ => None,
     };
@@ -2188,7 +2199,9 @@ mod test {
                         down,
                     } if middle.is_none() => middle = Some(down),
                     EventKind::Hover(h) if hover.is_none() => hover = Some(h),
-                    EventKind::Placement(p) if placement.is_none() => placement = Some(p),
+                    EventKind::Placement(ref p) if placement.is_none() => {
+                        placement = Some(p.as_deref().copied())
+                    }
                     _ => (),
                 }
             }
@@ -2402,7 +2415,7 @@ mod test {
             });
             if preview != placement {
                 placement = preview;
-                recorder.push_event(stamp(EventKind::Placement(placement)));
+                recorder.push_event(stamp(EventKind::placement(placement)));
             }
             recorder.push_sample(Sample {
                 frame,
@@ -2611,42 +2624,38 @@ mod test {
         for kind in 0..10 {
             assert!(
                 track.events.iter().any(|e| {
+                    let with_addon = match &e.kind {
+                        EventKind::Placement(Some(placement)) => {
+                            Some(placement.addon_parent.is_some())
+                        }
+                        _ => None,
+                    };
                     matches!(
-                        (kind, e.kind),
-                        (0, EventKind::Viewport(_))
-                            | (1, EventKind::Button { .. })
-                            | (2, EventKind::Focus(_))
-                            | (3, EventKind::Drag(_))
-                            | (4, EventKind::Hover(None))
+                        (kind, &e.kind, with_addon),
+                        (0, EventKind::Viewport(_), _)
+                            | (1, EventKind::Button { .. }, _)
+                            | (2, EventKind::Focus(_), _)
+                            | (3, EventKind::Drag(_), _)
+                            | (4, EventKind::Hover(None), _)
                             | (
                                 5,
                                 EventKind::Hover(Some(HoverTarget {
                                     kind: HoverKind::Minimap,
                                     ..
-                                }))
+                                })),
+                                _
                             )
                             | (
                                 6,
                                 EventKind::Hover(Some(HoverTarget {
                                     kind: HoverKind::SelectionSlot(_),
                                     ..
-                                }))
+                                })),
+                                _
                             )
-                            | (7, EventKind::Placement(None))
-                            | (
-                                8,
-                                EventKind::Placement(Some(Placement {
-                                    addon_parent: None,
-                                    ..
-                                }))
-                            )
-                            | (
-                                9,
-                                EventKind::Placement(Some(Placement {
-                                    addon_parent: Some(_),
-                                    ..
-                                }))
-                            )
+                            | (7, EventKind::Placement(None), _)
+                            | (8, _, Some(false))
+                            | (9, _, Some(true))
                     )
                 }),
                 "{kind}"
@@ -3113,7 +3122,7 @@ mod test {
     }
 
     fn placement_event(tick: u32, placement: Option<Placement>) -> TrackEvent {
-        track_event(tick, EventKind::Placement(placement))
+        track_event(tick, EventKind::placement(placement))
     }
 
     #[test]
@@ -3173,7 +3182,7 @@ mod test {
         let mut events = Vec::new();
         write_event(
             &mut events,
-            &EventKind::Placement(Some(Placement {
+            &EventKind::placement(Some(Placement {
                 building: stray,
                 addon_parent: None,
             })),
@@ -4190,7 +4199,11 @@ mod test {
         let mut section = Vec::new();
         write_section(&mut section, [0; 16], &[recorder.snapshot(false)]).unwrap();
         let parsed = parse_section(&section[8..]).unwrap();
-        let events: Vec<EventKind> = parsed.tracks[0].events.iter().map(|x| x.kind).collect();
+        let events: Vec<EventKind> = parsed.tracks[0]
+            .events
+            .iter()
+            .map(|x| x.kind.clone())
+            .collect();
         assert_eq!(events, [EventKind::Focus(false)]);
     }
 
@@ -4238,6 +4251,13 @@ mod test {
     }
 
     #[test]
+    fn an_event_takes_no_more_room_than_its_common_kinds_need() {
+        // A placement preview is 40 bytes, and a track can hold a million events.
+        assert!(size_of::<Placement>() > size_of::<TrackEvent>());
+        assert!(size_of::<TrackEvent>() <= 24, "{}", size_of::<TrackEvent>());
+    }
+
+    #[test]
     fn a_view_holds_the_latest_word_of_each_kind_of_event() {
         let mut seed = 0x5eed_u64;
         let mut next = |below: u64| {
@@ -4274,7 +4294,7 @@ mod test {
                             ..Default::default()
                         },
                     })),
-                    6 => EventKind::Placement(on.then_some(Placement {
+                    6 => EventKind::placement(on.then_some(Placement {
                         building: Footprint {
                             unit_id: i,
                             tile: (0, 0),

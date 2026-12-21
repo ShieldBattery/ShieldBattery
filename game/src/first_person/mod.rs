@@ -174,7 +174,7 @@ pub fn record(view: LiveView) {
         recording.recorder.push_event(Event {
             frame,
             sub,
-            kind: EventKind::Placement(view.placement),
+            kind: EventKind::placement(view.placement),
         });
     }
     recording.recorder.push_sample(Sample {
