@@ -160,21 +160,6 @@ pub(super) fn opening(
             ui.add_space(4.0);
             super::cut::rows(ui, cut, content, asked);
         }
-        if session.has_reference && !session.reference_matches {
-            ui.add_space(2.0);
-            ui.label(
-                text::body(13.0, BodyWeight::Medium)
-                    .with_color(theme::TEXT_WARNING)
-                    .job_wrapped(
-                        &tr!(
-                            "sandbox.referenceMismatch",
-                            "The scenario changed since its reference run was recorded, so the run \
-                             may not play out as it was."
-                        ),
-                        content,
-                    ),
-            );
-        }
         ui.add_space(12.0);
         let buttons = match session.has_reference {
             true => 2.0,
@@ -192,13 +177,12 @@ pub(super) fn opening(
                         "Watch once it's ready: {{percent}}%",
                         percent = preparing.percent()
                     ),
-                    (None, true) => tr!("sandbox.resultWatch", "Watch"),
                     // A scenario taken from a replay has the replay's run to watch, not one an
                     // author recorded.
                     (None, false) if session.cut.is_some() => {
-                        tr!("sandbox.openingWatchReplay", "Watch the replay's run")
+                        tr!("sandbox.openingWatchTheReplay", "Watch the replay")
                     }
-                    (None, false) => tr!("sandbox.openingWatch", "Watch the reference run"),
+                    (None, _) => tr!("sandbox.resultWatch", "Watch"),
                 };
                 let watch = action_button(
                     ui,
@@ -209,6 +193,25 @@ pub(super) fn opening(
                     Weight::Primary,
                 );
                 preparing_bar(ui, &watch, session);
+                // A run recorded on an earlier version is marked on its button, with what that
+                // means on the button's card.
+                if !session.reference_matches {
+                    super::super::paint_warning_badge(
+                        ui.painter(),
+                        watch.rect.right_top() + vec2(-10.0, 10.0),
+                    );
+                    super::super::hint(
+                        ui,
+                        &watch,
+                        &label,
+                        Some(&tr!(
+                            "sandbox.referenceMismatch",
+                            "The scenario changed since this run was recorded, so it may not play \
+                             out as it was."
+                        )),
+                        &[WATCH_KEY],
+                    );
+                }
                 if watch.clicked() {
                     asked.push(SandboxCommand::Session(SessionCommand::Watch));
                 }

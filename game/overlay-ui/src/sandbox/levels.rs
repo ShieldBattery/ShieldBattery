@@ -66,20 +66,40 @@ impl HeadlineKind {
         }
     }
 
-    /// A bar of `value` as the value it asks for: "1:12 or faster", "300 or less".
+    /// A bar of `value` as the value it asks for, saying what is measured where a time taken
+    /// doesn't: "1:12 or faster", "Lose 300 or less".
     pub fn aim(self, value: u32) -> String {
         let value = self.format(value);
         match self {
             HeadlineKind::TimeTaken => {
                 tr!("sandbox.aimFaster", "{{value}} or faster", value = value)
             }
-            HeadlineKind::ValueLost => tr!("sandbox.aimLess", "{{value}} or less", value = value),
-            HeadlineKind::ValueKilled | HeadlineKind::Mined => {
-                tr!("sandbox.aimMore", "{{value}} or more", value = value)
+            HeadlineKind::ValueLost => {
+                tr!(
+                    "sandbox.aimLoseLess",
+                    "Lose {{value}} or less",
+                    value = value
+                )
             }
-            HeadlineKind::TimeSurvived => {
-                tr!("sandbox.aimLonger", "{{value}} or longer", value = value)
+            HeadlineKind::ValueKilled => {
+                tr!(
+                    "sandbox.aimKillMore",
+                    "Kill {{value}} or more",
+                    value = value
+                )
             }
+            HeadlineKind::Mined => {
+                tr!(
+                    "sandbox.aimMineMore",
+                    "Mine {{value}} or more",
+                    value = value
+                )
+            }
+            HeadlineKind::TimeSurvived => tr!(
+                "sandbox.aimSurviveLonger",
+                "Survive {{value}} or longer",
+                value = value
+            ),
         }
     }
 }
@@ -346,28 +366,19 @@ pub(super) fn standing(ui: &mut Ui, levels: &LevelsView, width: f32, tight: bool
             );
         }
         None => {
+            // The aim says what is measured: "Aim for Diamond: 0:10 or faster".
             let (tier, bar) = levels.aim();
             let label = format!("{}   ", tr!("sandbox.levelsAimFor", "Aim for"));
-            let aim = format!("   {}", headline.aim(bar));
+            let aim = format!(": {}", headline.aim(bar));
             line(
                 ui,
                 &[
                     (&label, label_spec),
-                    (&tier.level_name(), level_spec(tier)),
+                    (&tier.name(), level_spec(tier)),
                     (&aim, value_spec),
                 ],
                 width,
             );
-            if !tight {
-                small(
-                    ui,
-                    &tr!(
-                        "sandbox.levelsMeasuredBy",
-                        "Headline number: {{headline}}",
-                        headline = headline.name()
-                    ),
-                );
-            }
         }
     }
 }
@@ -430,9 +441,9 @@ pub(super) fn reached_lines(
 fn next_line(levels: &LevelsView, tier: LevelTier) -> String {
     match levels.next(tier) {
         Some((next, bar)) => tr!(
-            "sandbox.levelsNext",
-            "Next: {{level}} at {{aim}}",
-            level = next.level_name(),
+            "sandbox.levelsNextAim",
+            "Next, {{level}}: {{aim}}",
+            level = next.name(),
             aim = levels.headline.aim(bar)
         ),
         None => tr!("sandbox.levelsTop", "The top level"),
