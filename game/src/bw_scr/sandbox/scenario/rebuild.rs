@@ -102,9 +102,16 @@ pub unsafe fn rebuild(
                 continue;
             }
             if let Some(worker) = stand_in_builder(unit) {
-                // Beside the building's place, below it, out of its way.
+                // Beside the building's place, below it, out of its way, where the builder can walk
+                // from there to the place; on the place otherwise, which a builder may stand on:
+                // ground beside it can be over a cliff from it, and the game would tell the
+                // player the builder couldn't reach it.
                 let below = i32::from(UnitId(unit.unit_type).placement().height) / 2 + 16;
-                match creation.create(bw, worker, unit.x, unit.y + below, player) {
+                let y = match walkable_between(bw, (unit.x, unit.y + below), (unit.x, unit.y)) {
+                    true => unit.y + below,
+                    false => unit.y,
+                };
+                match creation.create(bw, worker, unit.x, y, player) {
                     Some(created) => built_by_stand_in.push((unit, created)),
                     None => not_made.push(unit.index),
                 }
@@ -609,6 +616,35 @@ fn stand_in_builder(unit: &ScenarioUnit) -> Option<UnitId> {
         Some(bw_dat::Race::Terran) => Some(unit_id::SCV),
         Some(bw_dat::Race::Protoss) => Some(unit_id::PROBE),
         _ => None,
+    }
+}
+
+/// Whether a unit on the ground at `from` can walk to `to`: both are on the map, on walkable ground
+/// that connects them.
+unsafe fn walkable_between(bw: &BwScr, from: (i32, i32), to: (i32, i32)) -> bool {
+    unsafe {
+        let pathing = bw.pathing();
+        if pathing.is_null() {
+            return false;
+        }
+        let pathing = bw_dat::Pathing::from_ptr(pathing);
+        let game = bw_dat::Game::from_ptr(bw.game());
+        let width = i32::from(game.map_width_tiles()) * 32;
+        let height = i32::from(game.map_height_tiles()) * 32;
+        let group = |(x, y): (i32, i32)| {
+            if x < 0 || y < 0 || x >= width || y >= height {
+                return None;
+            }
+            let point = bw::Point {
+                x: x as i16,
+                y: y as i16,
+            };
+            let region = pathing.region_for_point(&point)?;
+            // The walkability of the regions no unit walks.
+            const UNWALKABLE: u16 = 0x1ffd;
+            ((**region).walkability != UNWALKABLE).then(|| (**region).group)
+        };
+        matches!((group(from), group(to)), (Some(a), Some(b)) if a == b)
     }
 }
 
