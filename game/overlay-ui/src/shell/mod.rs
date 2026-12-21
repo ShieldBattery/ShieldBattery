@@ -335,6 +335,10 @@ pub struct FrameOutput {
     pub selection_tiles: Vec<Rect>,
 }
 
+/// How long, in seconds, practising from a moment prepares before the card says how far along it
+/// is.
+const PRACTISE_PREPARING_DELAY: f64 = 0.25;
+
 /// The overlay's per-frame state machine. See the module docs.
 pub struct Shell {
     prefs: PanelPrefs,
@@ -351,6 +355,8 @@ pub struct Shell {
     /// The player picked in the picker Practise from here opened, while it is open: `None` inside
     /// before one is.
     practise_picker: Option<Option<u8>>,
+    /// When, in the context's time, practising from the moment started preparing, while it is.
+    practise_preparing_since: Option<f64>,
     /// Where the observer panels stood and what the watcher had open on them.
     observer: ObserverPanels,
     /// The key holding a hold-to-confirm button, and the modal the button is on, from a press made
@@ -405,6 +411,7 @@ impl Shell {
             host: HostFrame::default(),
             replay: ReplayCommands::default(),
             practise_picker: None,
+            practise_preparing_since: None,
             observer: ObserverPanels::default(),
             held_button_key: None,
             end_card_key: None,
@@ -1098,8 +1105,24 @@ impl Shell {
         hit_rects: &mut Vec<HitRect>,
     ) {
         let state = view.practise.state;
+        let now = ctx.input(|input| input.time);
+        let preparing_for = match state {
+            PractiseState::Preparing { .. } => {
+                now - *self.practise_preparing_since.get_or_insert(now)
+            }
+            _ => {
+                self.practise_preparing_since = None;
+                f64::INFINITY
+            }
+        };
         if state.busy() || matches!(state, PractiseState::Failed(_)) {
             self.practise_picker = None;
+            // Most moments are ready sooner than the card could be read, so it waits a little
+            // before it shows how far along preparing is.
+            if preparing_for < PRACTISE_PREPARING_DELAY {
+                ctx.request_repaint();
+                return;
+            }
             let outcome = practise::progress(ctx, plate, state);
             hit_rects.extend(outcome.rect.map(HitRect::new));
             if outcome.canceled {
@@ -1400,6 +1423,34 @@ impl Shell {
 mod tests {
     use super::test_support::*;
     use super::*;
+
+    #[test]
+    fn the_practise_card_waits_a_moment_before_it_shows_preparing() {
+        let ctx = fresh_ctx();
+        let mut shell = spectating_shell();
+        let game = game_with_right_wings();
+        let mut view = replay();
+        view.paused = true;
+        // How many rects the overlay holds at `at`: the card's is one more.
+        let rects = |at: f64, shell: &mut Shell, view: &PlaybackView| {
+            run_watched_frame_at(shell, &ctx, view, &game, egui::vec2(1280.0, 720.0), at)
+                .hit_rects
+                .len()
+        };
+        rects(9.0, &mut shell, &view);
+        let without = rects(9.5, &mut shell, &view);
+        view.practise.state = PractiseState::Preparing { percent: 12 };
+        assert_eq!(rects(10.0, &mut shell, &view), without);
+        assert_eq!(rects(10.2, &mut shell, &view), without);
+        assert_eq!(rects(10.3, &mut shell, &view), without + 1);
+        // Preparing again later waits again, and the opening after it shows at once.
+        view.practise.state = PractiseState::Ready;
+        assert_eq!(rects(11.0, &mut shell, &view), without);
+        view.practise.state = PractiseState::Preparing { percent: 0 };
+        assert_eq!(rects(11.1, &mut shell, &view), without);
+        view.practise.state = PractiseState::Opening;
+        assert_eq!(rects(11.15, &mut shell, &view), without + 1);
+    }
 
     #[test]
     fn spectator_hotkeys_click_once_per_frame() {
