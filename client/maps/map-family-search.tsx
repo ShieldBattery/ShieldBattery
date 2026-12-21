@@ -107,8 +107,12 @@ const FILE_PARAM_PATTERN = new RegExp(`[?&]${MAP_PAGE_FILE_PARAM}=([^&#]+)`)
 /**
  * The maps found by a search, or by a pasted map link or id (which also finds unlisted maps). A
  * pasted link to a map page that selects one of the map's files finds the map with that file.
+ * With `popularWhenEmpty`, an empty search finds the maps played most lately.
  */
-export function useCandidateSearch(value: string): {
+export function useCandidateSearch(
+  value: string,
+  { popularWhenEmpty = false }: { popularWhenEmpty?: boolean } = {},
+): {
   results: MapFamilyCandidate[]
   fetching: boolean
   /** Whether the search failed, so having no results doesn't mean there are none. */
@@ -133,7 +137,7 @@ export function useCandidateSearch(value: string): {
   const [{ data: bySearch, fetching, error }, reexecuteSearch] = useQuery({
     query: MapFamilySearchQuery,
     variables: { search: trimmed },
-    pause: !trimmed || !!pastedId,
+    pause: (!trimmed && !popularWhenEmpty) || !!pastedId,
     context: NO_SUSPENSE_CONTEXT,
   })
 
@@ -148,7 +152,7 @@ export function useCandidateSearch(value: string): {
       retry: () => reexecuteById({ requestPolicy: 'network-only' }),
     }
   }
-  if (!trimmed) {
+  if (!trimmed && !popularWhenEmpty) {
     return { results: [], fetching: false, failed: false, retry: () => {} }
   }
   return {

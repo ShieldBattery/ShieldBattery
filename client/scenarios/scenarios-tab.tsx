@@ -1,7 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { useRoute } from 'wouter'
-import { MapCatalogTab, urlForMapCatalog } from '../../common/map-url'
 import { CampaignInfoJson } from '../../common/sandbox/campaign-api'
 import { ScenarioVisibility } from '../../common/sandbox/scenario-api'
 import {
@@ -18,12 +17,13 @@ import { OutlinedButton } from '../material/button'
 import { useLocationSearchParam } from '../navigation/router-hooks'
 import { push } from '../navigation/routing'
 import { useAppDispatch } from '../redux-hooks'
-import { bodyMedium, titleLarge, titleSmall } from '../styles/typography'
+import { titleLarge, titleSmall } from '../styles/typography'
 import { recordCampaignPlay } from './campaign-actions'
 import { CampaignList, useCampaignList } from './campaign-lists'
 import { CampaignGrid, CampaignRail, CampaignRecentCard } from './campaign-tile'
 import {
   hasScenarioFilters,
+  NewSandboxButton,
   ScenarioFilters,
   ScenarioGrid,
   ScenarioRail,
@@ -64,11 +64,6 @@ const TitleBlock = styled.div`
 const PageTitle = styled.h1`
   ${titleLarge};
   margin: 0;
-`
-
-const Subtitle = styled.div`
-  ${bodyMedium};
-  color: var(--theme-on-surface-variant);
 `
 
 const RecentGridContainer = styled.div`
@@ -129,14 +124,8 @@ function ScenariosHome() {
       <Header>
         <TitleBlock>
           <PageTitle>{t('scenarios.tab.title', 'Scenarios')}</PageTitle>
-          <Subtitle>
-            {t(
-              'scenarios.tab.subtitle',
-              'Positions to practise from, set up by staff and players. Play one to try it, ' +
-                'or copy one to make it your own.',
-            )}
-          </Subtitle>
         </TitleBlock>
+        <NewSandboxButton align='right' />
       </Header>
 
       {recent.length || recentCampaigns.length ? (
@@ -164,10 +153,6 @@ function ScenariosHome() {
       {officialCampaigns.campaigns?.length ? (
         <ScenarioSection
           title={t('campaigns.tab.official', 'Official campaigns')}
-          subtitle={t(
-            'campaigns.tab.officialSubtitle',
-            'Series of scenarios to play in order, picked by staff',
-          )}
           action={
             <ShowAllButton onClick={() => push(urlForScenariosTab(ScenariosTabPage.Campaigns))} />
           }
@@ -178,7 +163,6 @@ function ScenariosHome() {
 
       <ScenarioSection
         title={t('scenarios.tab.official', 'Official scenarios')}
-        subtitle={t('scenarios.tab.officialSubtitle', 'Picked by staff')}
         action={
           official.scenarios?.length ? (
             <ShowAllButton onClick={() => push(urlForScenariosTab(ScenariosTabPage.Official))} />
@@ -193,10 +177,6 @@ function ScenariosHome() {
 
       <ScenarioSection
         title={t('scenarios.tab.public', 'From players')}
-        subtitle={t(
-          'scenarios.tab.publicSubtitle',
-          'Scenarios players made public. Search them by map, race and matchup.',
-        )}
         action={
           publicList.scenarios?.length ? (
             <ShowAllButton onClick={() => push(urlForScenariosTab(ScenariosTabPage.Public))} />
@@ -267,10 +247,7 @@ function YourCampaigns({ list, rail }: { list: CampaignList; rail: boolean }) {
         initData: { onCreated: c => push(urlForCampaign(c.id, c.name)) },
       }),
     )
-  const emptyText = t(
-    'campaigns.tab.yoursEmpty',
-    'Put scenarios in an order to play them as a campaign, for yourself or for others.',
-  )
+  const emptyText = t('campaigns.tab.noneMade', "You haven't made a campaign yet.")
   return (
     <SubSection data-test='campaigns-yours'>
       <SubSectionHeader>
@@ -321,18 +298,8 @@ function RecentCampaign({
 /** What a list of the viewer's own scenarios says while it's empty, and the way to make one. */
 function yoursEmpty(t: ReturnType<typeof useTranslation>['t']) {
   return {
-    emptyText: t(
-      'scenarios.tab.yoursEmpty',
-      'Scenarios you save in a sandbox game, and copies you make, show up here. ' +
-        "Start one from a map's Scenarios page.",
-    ),
-    emptyAction: (
-      <OutlinedButton
-        label={t('scenarios.tab.browseMaps', 'Browse maps')}
-        iconStart='map'
-        onClick={() => push(urlForMapCatalog(MapCatalogTab.Discover))}
-      />
-    ),
+    emptyText: t('scenarios.tab.noneSaved', "You haven't saved a scenario yet."),
+    emptyAction: <NewSandboxButton />,
   }
 }
 

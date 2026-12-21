@@ -54,7 +54,7 @@ const Subtitle = styled.div`
 
 /**
  * The Scenarios sub-page of a map's page: the official scenarios on the map, then players' public
- * ones and the viewer's own, and the way to make a new one on it.
+ * ones and the viewer's own, and the way to start a sandbox on it.
  */
 export function MapScenariosPage({
   familyId,
@@ -68,7 +68,7 @@ export function MapScenariosPage({
   mapName: string
   /** The URL of the map's page, which the back button leads to. */
   backUrl: string
-  /** The URL of the page that sets up a new scenario on the map's shown file. */
+  /** The URL of the page that sets up a sandbox on the map's shown file. */
   newScenarioUrl: string
 }) {
   const { t } = useTranslation()
@@ -92,18 +92,11 @@ export function MapScenariosPage({
         <TitleRow>
           <TitleBlock>
             <Title>{t('maps.scenarios.title', 'Scenarios on this map')}</Title>
-            <Subtitle>
-              {t(
-                'maps.scenarios.subtitle',
-                'Set up a position on {{map}}, play it out and save it as a scenario.',
-                { map: mapName },
-              )}
-            </Subtitle>
           </TitleBlock>
           <FilledButton
-            label={t('maps.scenarios.new', 'New scenario')}
+            label={t('maps.scenarios.newSandbox', 'New sandbox')}
             iconStart='add'
-            testName='new-scenario'
+            testName='new-sandbox'
             onClick={() => openNewScenario(newScenarioUrl)}
           />
         </TitleRow>
@@ -131,9 +124,7 @@ export function MapScenariosPage({
         </ScenarioSection>
       ) : null}
       {selfUser ? (
-        <ScenarioSection
-          title={t('scenarios.tab.yours', 'Your scenarios')}
-          subtitle={t('maps.scenarios.yoursSubtitle', 'Only people with the link can see these.')}>
+        <ScenarioSection title={t('maps.scenarios.yoursUnlisted', 'Your unlisted scenarios')}>
           <ScenarioGrid
             list={yoursUnlisted}
             showVisibility={true}

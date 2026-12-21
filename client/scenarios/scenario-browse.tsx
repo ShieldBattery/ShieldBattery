@@ -2,7 +2,8 @@ import * as React from 'react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
-import { filterColorCodes } from '../../common/maps'
+import { MapPageSubPage, urlForMap } from '../../common/map-url'
+import { filterColorCodes, makeMapFamilyId } from '../../common/maps'
 import { ALL_ASSIGNED_RACE_CHARS, AssignedRaceChar, raceCharToLabel } from '../../common/races'
 import { GetScenariosQueryParams } from '../../common/sandbox/scenario-api'
 import { useFragment } from '../gql'
@@ -10,11 +11,13 @@ import { LoadErrorRow } from '../lists/load-error-row'
 import { CatalogSearchInput } from '../maps/map-catalog'
 import { CatalogDensity, DENSITY_LAYOUT, EmptyText, Grid } from '../maps/map-catalog-list'
 import {
+  MapFamilyCandidate,
   MapFamilyCandidateRow,
   MapFamilySearch_FamilyFragment,
   useCandidateSearch,
   useFamilyCandidate,
 } from '../maps/map-family-search'
+import { useOpenNewScenario } from '../maps/map-host-action'
 import { Rail } from '../maps/map-rail'
 import { useAutoFocusRef } from '../material/auto-focus'
 import { OutlinedButton } from '../material/button'
@@ -466,6 +469,109 @@ function MapFilterChip({
                 }}>
                 <MapFamilyCandidateRow candidate={c} />
               </MapCandidateButton>
+            ))}
+            {search.trim() && !fetching && !results.length ? (
+              <MapPickerNote>{t('scenarios.filters.noMaps', 'No maps found.')}</MapPickerNote>
+            ) : null}
+          </MapCandidates>
+        </MapPickerBody>
+      </Popover>
+    </>
+  )
+}
+
+/** A map to start a sandbox on, in {@link NewSandboxButton}'s list. */
+function SandboxMapCandidate({
+  candidate,
+  onPick,
+}: {
+  candidate: MapFamilyCandidate
+  onPick: (url: string) => void
+}) {
+  const family = useFragment(MapFamilySearch_FamilyFragment, candidate.family)
+  return (
+    <MapCandidateButton
+      type='button'
+      onClick={() =>
+        onPick(
+          urlForMap(
+            makeMapFamilyId(family.id),
+            filterColorCodes(family.name),
+            MapPageSubPage.NewScenario,
+            candidate.file?.id,
+          ),
+        )
+      }>
+      <MapFamilyCandidateRow candidate={candidate} />
+    </MapCandidateButton>
+  )
+}
+
+/**
+ * An outlined New sandbox button, which picks a map (the most played ones, or any by searching) and
+ * opens the page that sets up a sandbox on it. Outside the app it offers the download instead.
+ */
+export function NewSandboxButton({
+  align = 'left',
+}: {
+  /** Which edge of the button the map list lines up with. */
+  align?: 'left' | 'right'
+}) {
+  const { t } = useTranslation()
+  const openNewScenario = useOpenNewScenario()
+  const [search, setSearch] = useState('')
+  const { results, fetching } = useCandidateSearch(search, { popularWhenEmpty: true })
+  const searchRef = useAutoFocusRef<HTMLInputElement>()
+  const [anchorRef, anchorX, anchorY, refreshAnchorPos] = useRefAnchorPosition<HTMLButtonElement>(
+    align,
+    'bottom',
+  )
+  const [open, openPopover, closePopover] = usePopoverController({ refreshAnchorPos })
+
+  const onPick = (url: string) => {
+    closePopover()
+    setSearch('')
+    openNewScenario(url)
+  }
+
+  return (
+    <>
+      <OutlinedButton
+        ref={anchorRef}
+        label={t('scenarios.tab.newSandbox', 'New sandbox')}
+        iconStart='add'
+        testName='new-sandbox'
+        onClick={event => {
+          if (!IS_ELECTRON) {
+            // Outside the app this offers the download, which no map pick would change.
+            openNewScenario('')
+          } else if (open) {
+            closePopover()
+          } else {
+            openPopover(event)
+          }
+        }}
+      />
+      <Popover
+        open={open}
+        onDismiss={closePopover}
+        anchorX={anchorX ?? 0}
+        anchorY={anchorY ?? 0}
+        originX={align}
+        originY='top'>
+        <MapPickerBody>
+          <TextField
+            label={t('scenarios.filters.searchMaps', 'Search maps')}
+            dense={true}
+            allowErrors={false}
+            hasClearButton={true}
+            value={search}
+            ref={searchRef}
+            onChange={e => setSearch(e.target.value)}
+          />
+          <MapCandidates>
+            {results.map(c => (
+              <SandboxMapCandidate key={c.familyId} candidate={c} onPick={onPick} />
             ))}
             {search.trim() && !fetching && !results.length ? (
               <MapPickerNote>{t('scenarios.filters.noMaps', 'No maps found.')}</MapPickerNote>
