@@ -138,6 +138,9 @@ const WIDTH_COMPARED: f32 = 312.0;
 /// How far down the screen the panel starts, clear of the resource readout.
 const TOP: f32 = 64.0;
 
+/// The room between the panel and the bar or timeline above it, where they share a column.
+const ABOVE_GAP: f32 = 8.0;
+
 /// The height of one goal's row.
 const ROW: f32 = 24.0;
 
@@ -145,9 +148,16 @@ const ROW: f32 = 24.0;
 const COLUMN: f32 = 58.0;
 
 /// The goals of the run shown and how far it got with them, at the right edge of the screen under
-/// the resource readout, with the other run's beside them while an attempt is reviewed. Drawn only
-/// for a scenario with goals, once a run is under way. Returns where it is.
-pub(super) fn panel(ctx: &Context, session: &SessionView, screen: Rect) -> Option<Rect> {
+/// the resource readout, with the other run's beside them while an attempt is reviewed. On a screen
+/// narrow enough that `above`, the bar and the timeline hung under it, reaches over the panel's
+/// column, the panel starts under them. Drawn only for a scenario with goals, once a run is under
+/// way. Returns where it is.
+pub(super) fn panel(
+    ctx: &Context,
+    session: &SessionView,
+    screen: Rect,
+    above: Rect,
+) -> Option<Rect> {
     if session.goals.is_empty() || session.mode == ScenarioMode::Opening {
         return None;
     }
@@ -170,7 +180,12 @@ pub(super) fn panel(ctx: &Context, session: &SessionView, screen: Rect) -> Optio
         Some(_) => WIDTH_COMPARED,
         None => WIDTH,
     };
-    let origin = pos2(screen.right() - EDGE_GAP - width, screen.top() + TOP);
+    let left = screen.right() - EDGE_GAP - width;
+    let top = match above.right() + ABOVE_GAP > left {
+        true => (screen.top() + TOP).max(above.bottom() + ABOVE_GAP),
+        false => screen.top() + TOP,
+    };
+    let origin = pos2(left, top);
     let rect = Area::new(Id::new("sb_scenario_goals"))
         .order(Order::Middle)
         .constrain(false)

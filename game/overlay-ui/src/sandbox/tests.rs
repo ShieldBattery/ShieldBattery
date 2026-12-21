@@ -714,6 +714,44 @@ fn levels_fit_the_opening_the_result_and_the_goals_at_both_sizes() {
     }
 }
 
+#[test]
+fn the_goals_panel_keeps_off_the_timeline_and_the_result_off_the_goals_on_a_narrow_screen() {
+    for size in [
+        vec2(1024.0, 640.0),
+        vec2(1280.0, 720.0),
+        vec2(1920.0, 1080.0),
+    ] {
+        for mode in [ScenarioMode::Watch, ScenarioMode::Review] {
+            let view = with_levels(session_view(mode));
+            let (_, rects) = drawn(
+                &view,
+                size,
+                &[
+                    "sb_scenario_bar",
+                    "sb_scenario_timeline",
+                    "sb_scenario_goals",
+                    "sb_scenario_result",
+                ],
+            );
+            let goals = rects[2].unwrap();
+            for above in [rects[0].unwrap(), rects[1].unwrap()] {
+                assert!(
+                    !goals.intersects(above),
+                    "{mode:?} {size:?}: {goals:?} on {above:?}"
+                );
+            }
+            assert!(goals.bottom() < size.y * CONSOLE_TOP, "{size:?}: {goals:?}");
+            if let Some(card) = rects[3] {
+                assert!(
+                    !card.intersects(goals),
+                    "{mode:?} {size:?}: {card:?} on {goals:?}"
+                );
+                assert!(card.left() >= 0.0, "{size:?}: {card:?}");
+            }
+        }
+    }
+}
+
 /// `view` as a scenario taken from a moment of a replay, never saved: no goals, moments or
 /// reference run, its attempt in Review stopped.
 fn as_cut(mut view: SandboxView) -> SandboxView {

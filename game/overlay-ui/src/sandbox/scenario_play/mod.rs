@@ -356,10 +356,12 @@ pub(super) fn frame(
     }
     out.hit_rects.push(bar.rect);
     let mut top = bar.rect.bottom() + 12.0;
+    let mut above = bar.rect;
     if matches!(session.mode, ScenarioMode::Watch | ScenarioMode::Review) {
         let (rect, sought) = timeline::draw(ctx, view, session, bar.rect);
         out.hit_rects.push(rect);
         top = rect.bottom() + 12.0;
+        above = above.union(rect);
         if let Some(frame) = sought {
             out.commands
                 .push(SandboxCommand::Session(SessionCommand::Seek(frame)));
@@ -375,13 +377,20 @@ pub(super) fn frame(
         ScenarioMode::Review => result_up,
         ScenarioMode::Try => false,
     };
-    let goals = goals::panel(ctx, session, screen);
+    let goals = goals::panel(ctx, session, screen, above);
     out.hit_rects.extend(goals);
     if !card_up {
         coaching::draw(ctx, session, screen, top, goals);
     }
     let world = coaching::world(screen);
-    let room = Rect::from_min_max(pos2(world.left(), top), world.max);
+    let mut room = Rect::from_min_max(pos2(world.left(), top), world.max);
+    // On a screen too narrow for a card centred on it to keep off the goals panel, the cards are
+    // centred in the room left of the panel instead.
+    if let Some(goals) = goals
+        && room.center().x + cards::WIDEST * 0.5 > goals.left() - CARD_GAP
+    {
+        room.set_right(goals.left() - CARD_GAP);
+    }
     let mut dismissed = false;
     match session.mode {
         ScenarioMode::Opening => {
@@ -449,6 +458,9 @@ struct BarPlaces {
 
 /// The height of the bar's row.
 const BAR_HEIGHT: f32 = 38.0;
+
+/// The least room between a card and the goals panel beside it.
+const CARD_GAP: f32 = 12.0;
 
 /// How wide the scenario's name may run on the bar.
 const NAME_WIDTH: f32 = 220.0;
