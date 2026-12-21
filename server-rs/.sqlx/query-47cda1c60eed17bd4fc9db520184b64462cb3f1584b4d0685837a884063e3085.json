@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n                SELECT\n                    change_date AT TIME ZONE 'UTC' AS \"change_date!: DateTime<Utc>\",\n                    rating AS \"rating!: f32\",\n                    points AS \"points?: f32\",\n                    lifetime_games AS \"lifetime_games!\"\n                FROM matchmaking_rating_changes\n                WHERE user_id = $1 AND matchmaking_type = $2\n                ORDER BY change_date ASC\n            ",
+  "query": "\n                SELECT\n                    change_date AT TIME ZONE 'UTC' AS \"change_date!: DateTime<Utc>\",\n                    COALESCE(display_rating, rating) AS \"rating!: f32\",\n                    points AS \"points?: f32\",\n                    lifetime_games AS \"lifetime_games!\"\n                FROM matchmaking_rating_changes\n                WHERE user_id = $1 AND matchmaking_type = $2\n                ORDER BY change_date ASC\n            ",
   "describe": {
     "columns": [
       {
@@ -13,12 +13,7 @@
         "ordinal": 1,
         "name": "rating!: f32",
         "type_info": "Float4",
-        "origin": {
-          "Table": {
-            "table": "matchmaking_rating_changes",
-            "name": "rating"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 2,
@@ -68,10 +63,10 @@
     },
     "nullable": [
       null,
-      false,
+      null,
       true,
       true
     ]
   },
-  "hash": "903fde93006363a249a0e5bb0579947cde97510fbff1e975b0cedc1dff8130ba"
+  "hash": "47cda1c60eed17bd4fc9db520184b64462cb3f1584b4d0685837a884063e3085"
 }

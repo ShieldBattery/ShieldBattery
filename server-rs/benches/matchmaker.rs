@@ -65,6 +65,7 @@ fn production_player(id: usize, case: ProductionTickCase) -> Player {
             PlayerModeRating {
                 rating: 1000.0 + (id % 7) as f32 * 2.0,
                 uncertainty: Some(35.0 + (id % 3) as f32 * 5.0),
+                ..Default::default()
             },
         )]),
         map_selections,
@@ -101,6 +102,7 @@ fn bench_1v1(c: &mut Criterion) {
             PlayerModeRating {
                 rating: 1000.0,
                 uncertainty: None,
+                ..Default::default()
             },
         )]),
         map_selections: HashMap::new(),
@@ -128,6 +130,7 @@ fn bench_2v2(c: &mut Criterion) {
             PlayerModeRating {
                 rating: 1000.0,
                 uncertainty: None,
+                ..Default::default()
             },
         )]),
         map_selections: HashMap::new(),
@@ -158,6 +161,7 @@ fn bench_3v3_scaling(c: &mut Criterion) {
                 PlayerModeRating {
                     rating: 1000.0,
                     uncertainty: None,
+                    ..Default::default()
                 },
             )]),
             map_selections: HashMap::new(),
@@ -198,6 +202,7 @@ fn bench_tick_3v3_scaling(c: &mut Criterion) {
                 PlayerModeRating {
                     rating: 1000.0,
                     uncertainty: None,
+                    ..Default::default()
                 },
             )]),
             map_selections: HashMap::new(),

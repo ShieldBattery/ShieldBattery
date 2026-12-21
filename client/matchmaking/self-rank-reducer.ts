@@ -49,7 +49,7 @@ export default immerKeyedReducer(DEFAULT_STATE, {
 
     state.byType.set(mmrChange.matchmakingType, {
       matchmakingType: mmrChange.matchmakingType,
-      rating: mmrChange.rating,
+      rating: mmrChange.displayRating ?? mmrChange.rating,
       points: mmrChange.points,
       bonusUsed: mmrChange.bonusUsed,
       lifetimeGames: mmrChange.lifetimeGames,

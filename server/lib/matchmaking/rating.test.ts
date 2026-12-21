@@ -2543,6 +2543,61 @@ describe('matchmaking/rating/calculateChangedRatings', () => {
   })
 })
 
+describe('matchmaking/rating/calculateChangedRatings with points anchors', () => {
+  // Points sit at the 1900 anchor's target. The bonus pool is used up, so point changes are the base
+  // amounts alone.
+  const BONUS_USED = 100_000
+  const player = createMatchmakingRating({
+    userId: 1,
+    rating: 1700,
+    uncertainty: 60,
+    points: 4 * 1900 + BONUS_USED,
+    pointsConverged: true,
+    bonusUsed: BONUS_USED,
+    lastPlayedDate: GAME_DATE,
+  })
+  const opponent = createMatchmakingRating({
+    userId: 2,
+    rating: 1700,
+    uncertainty: 60,
+    points: 4 * 1700 + BONUS_USED,
+    pointsConverged: true,
+    bonusUsed: BONUS_USED,
+    lastPlayedDate: GAME_DATE,
+  })
+
+  function calculate(pointsAnchor?: { rating: number; uncertainty: number }) {
+    return calculateChangedRatings({
+      season: SEASON,
+      gameId: GAME_ID,
+      gameDate: GAME_DATE,
+      results: new Map([
+        [player.userId, WIN],
+        [opponent.userId, LOSS],
+      ]),
+      mmrs: [player, opponent],
+      teams: [[player.userId], [opponent.userId]],
+      activeLeagues: new Map(),
+      pointsAnchors: pointsAnchor ? new Map([[player.userId, pointsAnchor]]) : undefined,
+    }).get(player.userId)!.matchmaking
+  }
+
+  test('scores a game off the anchor as an even game for points', () => {
+    // Matched on their 1700 race against a 1700 opponent: an even game, worth half the full swing.
+    expect(calculate({ rating: 1900, uncertainty: 60 }).pointsChange).toBeCloseTo(4 * 24 * 0.5)
+  })
+
+  test('without the anchor, the same win is priced as a heavy favorite', () => {
+    expect(calculate().pointsChange).toBeLessThan(4 * 24 * 0.3)
+  })
+
+  test('leaves the rating change to the rating that was played', () => {
+    expect(calculate({ rating: 1900, uncertainty: 60 }).ratingChange).toBeCloseTo(
+      calculate().ratingChange,
+    )
+  })
+})
+
 describe('matchmaking/rating/adjustMatchmakingRatingForInactivity', () => {
   const LAST_PLAYED = new Date('2022-05-01T00:00:00.000Z')
   const TWO_WEEKS_LATER = new Date('2022-05-15T00:00:00.000Z')
