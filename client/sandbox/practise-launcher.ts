@@ -17,7 +17,12 @@ import { practiseName, replayName } from './practise-name'
 const ipcRenderer = new TypedIpcRenderer()
 
 // Registered once for the life of the page rather than per mount: listeners cross the preload's
-// context bridge as fresh proxies, so `removeListener` can never find one to remove.
+// context bridge as fresh proxies, so `removeListener` can never find one to remove. A hot reload
+// runs this module again, so the listener it replaces goes by channel (nothing else listens on it);
+// otherwise one request would launch a game per run, each quitting the one before.
+import.meta.hot?.dispose(() => {
+  ipcRenderer.removeAllListeners('activeGameSandboxPractise')
+})
 ipcRenderer.on('activeGameSandboxPractise', (_event, request) => {
   launchPractise(request).catch(swallowNonBuiltins)
 })
