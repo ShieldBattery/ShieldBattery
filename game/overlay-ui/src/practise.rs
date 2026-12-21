@@ -1,6 +1,6 @@
 //! Practising from a moment of a replay: the card that stands over the playback controls once
-//! Practise from here is pressed. First it asks which player to play as, the replay paused on the
-//! moment; then, once asked, it says how far the replay has been followed on from the moment and
+//! Practise from here is pressed. First it offers a way in as each player, the replay paused on
+//! the moment; then, once asked, it says how far the replay has been followed on from the moment and
 //! that the sandbox game is opening, with the one way back while it can be taken; and if it came to
 //! nothing, why.
 //!
@@ -8,8 +8,7 @@
 //! than it has to and reads as the plate's own.
 
 use egui::{
-    Align, Align2, Area, Color32, Context, Id, Order, Rect, Response, Sense, Shape, Stroke,
-    StrokeKind, Ui, Vec2, pos2, vec2,
+    Align, Align2, Area, Color32, Context, Id, Order, Rect, Response, Ui, Vec2, pos2, vec2,
 };
 
 use crate::colors::BLUE60;
@@ -26,71 +25,39 @@ const GAP: f32 = 8.0;
 const ROW_HEIGHT: f32 = 30.0;
 /// The height of the card's buttons.
 const BUTTON_HEIGHT: f32 = 30.0;
-/// The gap between two buttons side by side.
-const BUTTON_GAP: f32 = 8.0;
 
 /// What the person did with the card this frame.
 #[derive(Default, Debug, PartialEq, Eq)]
 pub struct PractiseCardOutcome {
     /// Where the card is on screen, for the host's hit testing.
     pub rect: Option<Rect>,
-    /// The player picked in the picker.
+    /// Practise as this player.
     pub picked: Option<u8>,
-    /// Practise as the player picked.
-    pub confirmed: bool,
     /// Put the card away without practising, or stop following the replay.
     pub canceled: bool,
 }
 
-/// The picker's contents: the players, the one picked marked.
+/// The picker's contents: a button playing as each of the players, `first` the filled one, and
+/// Cancel.
 pub fn picker(
     ctx: &Context,
     plate: Rect,
     players: &[MatchupPlayerView],
-    picked: Option<u8>,
+    first: Option<u8>,
 ) -> PractiseCardOutcome {
     let mut outcome = PractiseCardOutcome::default();
     let rect = card(ctx, "sb_practise_picker", plate, |ui, width| {
         title(ui);
-        ui.label(
-            text::column_label()
-                .with_color(theme::TEXT_SECONDARY)
-                .job(&tr!("practise.playAs", "Play as")),
-        );
-        ui.add_space(2.0);
         for player in players {
-            let row = player_row(ui, player, picked == Some(player.player_id), width);
-            if row.clicked() {
+            let primary = first.unwrap_or(players[0].player_id) == player.player_id;
+            if play_as_button(ui, player, primary, width).clicked() {
                 outcome.picked = Some(player.player_id);
             }
         }
-        ui.add_space(4.0);
-        ui.label(
-            text::body(12.0, BodyWeight::Regular)
-                .with_color(theme::TEXT_SECONDARY)
-                .job_wrapped(
-                    &tr!(
-                        "practise.pickerNote",
-                        "The other players do what they did in the game from here. You start \
-                         trying straight away."
-                    ),
-                    width,
-                ),
-        );
-        ui.add_space(6.0);
-        let half = (width - BUTTON_GAP) * 0.5;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing = vec2(BUTTON_GAP, 0.0);
-            if button(ui, &tr!("practise.cancel", "Cancel"), half, false).clicked() {
-                outcome.canceled = true;
-            }
-            let go = ui.add_enabled_ui(picked.is_some(), |ui| {
-                button(ui, &tr!("practise.confirm", "Practise"), half, true)
-            });
-            if go.inner.clicked() {
-                outcome.confirmed = true;
-            }
-        });
+        ui.add_space(2.0);
+        if button(ui, &tr!("practise.cancel", "Cancel"), width, false).clicked() {
+            outcome.canceled = true;
+        }
     });
     outcome.rect = Some(rect);
     outcome
@@ -192,56 +159,50 @@ fn card(ctx: &Context, id: &str, plate: Rect, add: impl FnOnce(&mut Ui, f32)) ->
         .inner
 }
 
-/// A row of the picker: the player's color, name and race, marked where it is the one picked.
-fn player_row(ui: &mut Ui, player: &MatchupPlayerView, picked: bool, width: f32) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click());
-    if !ui.is_rect_visible(rect) {
-        return response;
-    }
-    let corner_radius = theme::radius(theme::RADIUS_CHIP);
-    if picked {
-        ui.painter()
-            .rect_filled(rect, corner_radius, theme::alpha(BLUE60, 0.22));
-        ui.painter().add(Shape::rect_stroke(
-            rect,
-            corner_radius,
-            Stroke::new(theme::HAIRLINE, BLUE60),
-            StrokeKind::Inside,
-        ));
-    }
-    widgets::state_overlay(ui, &response, rect, corner_radius);
-    widgets::focus_ring(ui, &response, rect, corner_radius);
-    let mut x = rect.left() + 10.0;
-    // The ring of a choice of one, filled where picked.
-    let ring = pos2(x + 6.0, rect.center().y);
-    ui.painter().circle_stroke(
-        ring,
-        6.0,
-        Stroke::new(theme::HAIRLINE + 0.5, theme::TEXT_SECONDARY),
+/// The picker's button playing as `player`: "Play as" and their name, their color before it and
+/// their race's icon after, filled for the one most likely wanted.
+fn play_as_button(ui: &mut Ui, player: &MatchupPlayerView, primary: bool, width: f32) -> Response {
+    let label = tr!(
+        "practise.playAsPlayer",
+        "Play as {{name}}",
+        name = player.name
     );
-    if picked {
-        ui.painter().circle_filled(ring, 3.5, theme::TEXT_PRIMARY);
-    }
-    x += 20.0;
+    let plate = match primary {
+        true => widgets::ButtonPlate::primary(),
+        false => widgets::ButtonPlate::standard(),
+    };
+    let swatch = 10.0;
+    let icon = 18.0;
+    let inset = 12.0;
+    // The label stands between the swatch and the race icon, cut short to fit.
+    let spec = text::button_label(13.0);
+    let room = width - inset * 2.0 - (icon + 8.0) * 2.0;
+    let shown = spec
+        .layout(ui.ctx(), spec.job_truncated(&label, room))
+        .text()
+        .to_string();
+    let response = widgets::plate_button_aligned(
+        ui,
+        &spec,
+        &shown,
+        vec2(width, ROW_HEIGHT + 4.0),
+        plate,
+        Align::Center,
+        inset,
+    );
+    let rect = response.rect;
     ui.painter().rect_filled(
-        Rect::from_center_size(pos2(x + 5.0, rect.center().y), Vec2::splat(10.0)),
+        Rect::from_center_size(
+            pos2(rect.left() + inset + swatch * 0.5, rect.center().y),
+            Vec2::splat(swatch),
+        ),
         theme::radius(2),
         player.color,
-    );
-    x += 18.0;
-    let icon = 18.0;
-    let name_width = rect.right() - 10.0 - icon - 8.0 - x;
-    let spec = text::body(14.0, BodyWeight::Medium).with_color(theme::TEXT_PRIMARY);
-    let galley = spec.layout(ui.ctx(), spec.job_truncated(&player.name, name_width));
-    ui.painter().galley(
-        pos2(x, rect.center().y - galley.size().y * 0.5),
-        galley,
-        theme::TEXT_PRIMARY,
     );
     paint_race_icon(
         ui.painter(),
         Rect::from_center_size(
-            pos2(rect.right() - 10.0 - icon * 0.5, rect.center().y),
+            pos2(rect.right() - inset - icon * 0.5, rect.center().y),
             Vec2::splat(icon),
         ),
         player.race,

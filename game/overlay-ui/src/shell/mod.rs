@@ -352,8 +352,8 @@ pub struct Shell {
     host: HostFrame,
     /// The replay commands waiting to go out, and the playback a playback key is relative to.
     replay: ReplayCommands,
-    /// The player picked in the picker Practise from here opened, while it is open: `None` inside
-    /// before one is.
+    /// The player the picker Practise from here opened offers first, while it is open: `None`
+    /// inside for the replay's first.
     practise_picker: Option<Option<u8>>,
     /// When, in the context's time, practising from the moment started preparing, while it is.
     practise_preparing_since: Option<f64>,
@@ -1130,24 +1130,21 @@ impl Shell {
             }
             return;
         }
-        let Some(picked) = self.practise_picker else {
+        let Some(first) = self.practise_picker else {
             return;
         };
-        let picked = picked
-            .filter(|x| players.iter().any(|player| player.player_id == *x))
-            .or_else(|| players.first().map(|x| x.player_id));
-        let outcome = practise::picker(ctx, plate, players, picked);
+        if players.is_empty() {
+            return;
+        }
+        let first = first.filter(|x| players.iter().any(|player| player.player_id == *x));
+        let outcome = practise::picker(ctx, plate, players, first);
         hit_rects.extend(outcome.rect.map(HitRect::new));
         if let Some(side) = outcome.picked {
-            self.practise_picker = Some(Some(side));
-        } else if outcome.canceled {
-            self.practise_picker = None;
-        } else if outcome.confirmed
-            && let Some(side) = picked
-        {
             self.practise_picker = None;
             self.intents
                 .push(Intent::Practise(PractiseAsk::Begin { side }));
+        } else if outcome.canceled {
+            self.practise_picker = None;
         }
     }
 
