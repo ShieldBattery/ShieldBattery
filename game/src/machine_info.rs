@@ -25,7 +25,8 @@ use winapi::shared::minwindef::{BOOL, LPARAM, TRUE};
 use winapi::shared::ntdef::{LARGE_INTEGER, LUID};
 use winapi::shared::windef::{HDC, HMONITOR, LPRECT};
 use winapi::um::handleapi::{CloseHandle, INVALID_HANDLE_VALUE};
-use winapi::um::processthreadsapi::GetCurrentProcessId;
+use winapi::um::processthreadsapi::{GetCurrentProcess, GetCurrentProcessId};
+use winapi::um::psapi::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
 use winapi::um::sysinfoapi::{
     GetSystemDirectoryW, GetSystemInfo, GetWindowsDirectoryW, GlobalMemoryStatusEx, MEMORYSTATUSEX,
     SYSTEM_INFO,
@@ -74,10 +75,12 @@ pub fn log_at_startup() {
     });
 }
 
-/// Logs the third-party modules that were not loaded when [`log_at_startup`] listed them, for
-/// injectors that wait until the game is running. Needs the async runtime.
+/// Logs the memory left now that the game has loaded, and the third-party modules that were not
+/// loaded when [`log_at_startup`] listed them, for injectors that wait until the game is running.
+/// Needs the async runtime.
 pub fn log_modules_loaded_since_startup() {
     crate::async_handle().spawn_blocking(|| {
+        log_memory("at game start");
         let mut listed = LISTED_MODULES.lock();
         let Some(listed) = listed.as_mut() else {
             return;
@@ -95,6 +98,7 @@ pub fn log_modules_loaded_since_startup() {
 fn log_system() {
     info!("Machine: {}", describe_windows(system_version()));
     info!("Machine: {}", describe_cpu_and_memory());
+    log_memory("at launch");
     // Listing the GPUs makes a DXGI factory, which can block inside Windows for seconds or queue
     // behind another factory creation that does, and when the game has to make the first factory
     // the listing waits for that as well. It gets a thread of its own rather than one of the
@@ -234,18 +238,59 @@ fn describe_cpu_and_memory() -> String {
         GetSystemInfo(&mut info);
         info.dwNumberOfProcessors
     };
-    let memory = unsafe {
-        let mut status: MEMORYSTATUSEX = mem::zeroed();
-        status.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
-        (GlobalMemoryStatusEx(&mut status) != 0).then_some(status.ullTotalPhys)
-    };
-    match memory {
-        Some(bytes) => format!(
+    match memory_status() {
+        Some(status) => format!(
             "CPU {brand}, {logical_processors} logical processors, {} RAM",
-            format_gibibytes(bytes)
+            format_gibibytes(status.ullTotalPhys)
         ),
         None => format!("CPU {brand}, {logical_processors} logical processors, RAM unknown"),
     }
+}
+
+fn memory_status() -> Option<MEMORYSTATUSEX> {
+    unsafe {
+        let mut status: MEMORYSTATUSEX = mem::zeroed();
+        status.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
+        (GlobalMemoryStatusEx(&mut status) != 0).then_some(status)
+    }
+}
+
+/// How much memory this process has committed.
+fn process_commit() -> Option<u64> {
+    unsafe {
+        let mut counters: PROCESS_MEMORY_COUNTERS_EX = mem::zeroed();
+        let size = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        counters.cb = size;
+        let ok =
+            K32GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut counters).cast(), size) != 0;
+        ok.then_some(counters.PrivateUsage as u64)
+    }
+}
+
+/// Logs how much memory the system has left and how much of it this process has taken. `when` ends
+/// the line's label, e.g. "at launch".
+///
+/// Allocations fail once the system's commit limit (RAM plus page file) is used up, however much
+/// RAM is free. Running out can show up as a lost graphics device as well as a failed allocation.
+pub fn log_memory(when: &str) {
+    match memory_status() {
+        Some(status) => info!(
+            "Machine: Memory {when}: {}",
+            describe_memory(&status, process_commit())
+        ),
+        None => info!("Machine: Memory {when}: unknown"),
+    }
+}
+
+fn describe_memory(status: &MEMORYSTATUSEX, process_commit: Option<u64>) -> String {
+    format!(
+        "{} of {} RAM free, {} of {} commit limit left, {} committed by this process",
+        format_gibibytes(status.ullAvailPhys),
+        format_gibibytes(status.ullTotalPhys),
+        format_gibibytes(status.ullAvailPageFile),
+        format_gibibytes(status.ullTotalPageFile),
+        process_commit.map_or("an unknown amount".into(), format_gibibytes),
+    )
 }
 
 fn cpu_brand() -> Option<String> {
@@ -654,6 +699,31 @@ mod tests {
     fn gibibytes_have_one_decimal() {
         assert_eq!(format_gibibytes(16 << 30), "16.0 GiB");
         assert_eq!(format_gibibytes(17_000_000_000), "15.8 GiB");
+    }
+
+    #[test]
+    fn memory_description() {
+        let status = MEMORYSTATUSEX {
+            dwLength: 0,
+            dwMemoryLoad: 0,
+            ullTotalPhys: 8 << 30,
+            ullAvailPhys: 1 << 30,
+            ullTotalPageFile: 12 << 30,
+            ullAvailPageFile: 1 << 29,
+            ullTotalVirtual: 0,
+            ullAvailVirtual: 0,
+            ullAvailExtendedVirtual: 0,
+        };
+        assert_eq!(
+            describe_memory(&status, Some(3 << 29)),
+            "1.0 GiB of 8.0 GiB RAM free, 0.5 GiB of 12.0 GiB commit limit left, \
+             1.5 GiB committed by this process"
+        );
+    }
+
+    #[test]
+    fn reads_this_process_commit() {
+        assert!(process_commit().is_some_and(|bytes| bytes > 0));
     }
 
     #[test]

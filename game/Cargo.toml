@@ -123,6 +123,7 @@ features = [
   "processenv",
   "processthreadsapi",
   "profileapi",
+  "psapi",
   "realtimeapiset",
   "shlobj",
   "stringapiset",

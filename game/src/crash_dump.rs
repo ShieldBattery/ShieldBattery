@@ -1276,6 +1276,7 @@ unsafe fn crash_dump_and_exit(exception: *mut EXCEPTION_POINTERS) -> ! {
             error!("Couldn't write dump: {e}");
             message = format!("{message}\nCouldn't write dump: {e}");
         }
+        crate::machine_info::log_memory("at the crash");
         finish_crash(&message);
     }
 }
@@ -1340,6 +1341,7 @@ unsafe fn dump_thread_main() {
             error!("Couldn't write dump: {e}");
             message = format!("{message}\nCouldn't write dump: {e}");
         }
+        crate::machine_info::log_memory("at the crash");
         finish_crash(&message);
     }
 }
