@@ -532,6 +532,11 @@ interface IpcMainSendables {
    */
   activeGameBattleNetLaunchFailed: (gameId: string, reason: BattleNetLaunchFailure) => void
   activeGameReplaySaved: (gameId: string, replayPath: string) => void
+  /**
+   * The player chose, from the game's end-of-game screen, to watch its replay once the game has
+   * closed. The replay's path follows separately, in `activeGameReplaySaved`.
+   */
+  activeGameWatchReplayRequested: (gameId: string) => void
   activeGameResult: (data: {
     gameId: string
     result: Record<string, GameClientPlayerResult>

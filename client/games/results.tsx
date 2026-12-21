@@ -1,4 +1,5 @@
 import type { TFunction } from 'i18next'
+import { useAtomValue } from 'jotai'
 import { Transition } from 'motion/react'
 import * as m from 'motion/react-m'
 import prettyBytes from 'pretty-bytes'
@@ -72,7 +73,7 @@ import { fetchJson } from '../network/fetch'
 import { isFetchError } from '../network/fetch-errors'
 import { LoadingDotsArea } from '../progress/dots'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
-import { watchReplayFromUrl } from '../replays/action-creators'
+import { startReplay, watchReplayFromUrl } from '../replays/action-creators'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import { CenteredContentContainer } from '../styles/centered-container'
 import { ContainerLevel, containerStyles } from '../styles/colors'
@@ -103,6 +104,7 @@ import {
 import { getChatSides } from './chat-transcript'
 import { ChatTranscriptSection } from './chat-transcript-display'
 import { CommendIcon } from './commend-icon'
+import { recentReplayPathsAtom } from './game-atoms'
 import { commendBlockedText, GameFeedbackState, useGameRecordFeedback } from './game-feedback'
 import { GameFeedbackMenuProvider } from './game-feedback-menu'
 import { PunishForGameMenuProvider } from './punish-for-game-menu'
@@ -275,6 +277,8 @@ export function ConnectedGameResultsPage({
   const canRequestReview = useAppSelector(s => s.games.reviewRequestableIds.has(gameId))
   const snackbarController = useSnackbarController()
   const replayInfo = useAppSelector(s => s.games.replayInfoById.get(gameId))
+  const localReplayPath = useAtomValue(recentReplayPathsAtom).get(gameId)
+  const canWatchReplay = IS_ELECTRON && (!!replayInfo || !!localReplayPath)
   const [loadingError, setLoadingError] = useState<Error>()
   const [isLoading, setIsLoading] = useState(!game)
   const cancelLoadRef = useRef(new AbortController())
@@ -431,7 +435,15 @@ export function ConnectedGameResultsPage({
       : undefined
 
   const onWatchReplay = (fromSeconds?: number) => {
-    if (!replayInfo || !IS_ELECTRON) return
+    if (!IS_ELECTRON) return
+    const startFrame = fromSeconds !== undefined ? replayFrameForSeconds(fromSeconds) : undefined
+
+    if (localReplayPath) {
+      recordReplayView(gameId, 'watch')
+      dispatch(startReplay({ path: localReplayPath, name: `Replay ${gameId}`, startFrame }))
+      return
+    }
+    if (!replayInfo) return
 
     recordReplayView(gameId, 'watch')
     setIsDownloadingReplay(true)
@@ -458,7 +470,7 @@ export function ConnectedGameResultsPage({
             )
           },
         },
-        fromSeconds !== undefined ? replayFrameForSeconds(fromSeconds) : undefined,
+        startFrame,
       ),
     )
   }
@@ -692,7 +704,7 @@ export function ConnectedGameResultsPage({
         </DisputeNotice>
       ) : null}
       <ButtonBar>
-        {replayInfo && IS_ELECTRON && startTimestamp !== undefined ? (
+        {canWatchReplay && startTimestamp !== undefined ? (
           <OutlinedButton
             label={t('gameDetails.buttonWatchReplayFrom', {
               defaultValue: 'Watch from {{time}}',
@@ -703,7 +715,7 @@ export function ConnectedGameResultsPage({
             onClick={() => onWatchReplay(startTimestamp)}
           />
         ) : null}
-        {replayInfo && IS_ELECTRON ? (
+        {canWatchReplay ? (
           <OutlinedButton
             label={
               isDownloadingReplay
