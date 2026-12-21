@@ -361,6 +361,104 @@ struct TrackEvent {
     kind: EventKind,
 }
 
+/// What a [`View`] has from the latest event to say it, each said by its own kinds of event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    Viewport,
+    Focus,
+    Drag,
+    /// Whether the middle button is down: its presses and releases, and the window losing focus,
+    /// which lets go of it.
+    MiddleButton,
+    Hover,
+    Placement,
+}
+
+const HELD_COUNT: usize = 6;
+
+impl Held {
+    /// What an event of `kind` says, which can be two things.
+    fn said_by(kind: &EventKind) -> &'static [Held] {
+        match kind {
+            EventKind::Viewport(_) => &[Held::Viewport],
+            EventKind::Button {
+                button: MouseButton::Middle,
+                ..
+            } => &[Held::MiddleButton],
+            EventKind::Button { .. } => &[],
+            EventKind::Focus(true) => &[Held::Focus],
+            EventKind::Focus(false) => &[Held::Focus, Held::MiddleButton],
+            EventKind::Drag(_) => &[Held::Drag],
+            EventKind::Hover(_) => &[Held::Hover],
+            EventKind::Placement(_) => &[Held::Placement],
+        }
+    }
+}
+
+/// A track's events in order, which it derefs to, with the places of the ones that say each
+/// thing a view holds.
+///
+/// A view takes the latest word on each of them, and a track can go its whole length without an
+/// event of some kind, so looking for one back through the events from a point in time would
+/// walk all of them, on every drawn frame.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct TrackEvents {
+    list: Vec<TrackEvent>,
+    /// For each [`Held`], the indices in `list` of the events that say it, ascending.
+    saying: [Vec<u32>; HELD_COUNT],
+}
+
+impl TrackEvents {
+    fn with_capacity(capacity: usize) -> TrackEvents {
+        TrackEvents {
+            list: Vec::with_capacity(capacity),
+            saying: Default::default(),
+        }
+    }
+
+    /// Adds an event after the ones already there. Holds at most `u32::MAX` events; a track's
+    /// are limited to far fewer.
+    fn push(&mut self, event: TrackEvent) {
+        let Ok(index) = u32::try_from(self.list.len()) else {
+            return;
+        };
+        for &held in Held::said_by(&event.kind) {
+            self.saying[held as usize].push(index);
+        }
+        self.list.push(event);
+    }
+
+    /// The latest of the first `end` events to say `held`.
+    fn latest(&self, held: Held, end: usize) -> Option<EventKind> {
+        let saying = &self.saying[held as usize];
+        let before = saying.partition_point(|&index| (index as usize) < end);
+        let index = *saying[..before].last()?;
+        Some(self.list[index as usize].kind)
+    }
+
+    fn says(&self, held: Held) -> bool {
+        !self.saying[held as usize].is_empty()
+    }
+}
+
+impl std::ops::Deref for TrackEvents {
+    type Target = [TrackEvent];
+
+    fn deref(&self) -> &[TrackEvent] {
+        &self.list
+    }
+}
+
+impl FromIterator<TrackEvent> for TrackEvents {
+    fn from_iter<I: IntoIterator<Item = TrackEvent>>(events: I) -> TrackEvents {
+        let mut out = TrackEvents::default();
+        for event in events {
+            out.push(event);
+        }
+        out
+    }
+}
+
 /// Who a track belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TrackOwner {
@@ -388,7 +486,7 @@ pub struct Track {
     ticks: Vec<SampleFields>,
     /// Ordered by tick, which may be outside the ticks `ticks` covers. At most
     /// [`MAX_TRACK_EVENTS`].
-    events: Vec<TrackEvent>,
+    events: TrackEvents,
 }
 
 /// What a track shows at one point in time.
@@ -428,7 +526,7 @@ impl Track {
             ticks_per_frame: 1,
             first_tick: 0,
             ticks: Vec::new(),
-            events: Vec::new(),
+            events: TrackEvents::default(),
         }
     }
 
@@ -471,7 +569,7 @@ impl Track {
             }
         }
 
-        track.events = Vec::with_capacity(events.len().min(MAX_TRACK_EVENTS as usize));
+        track.events = TrackEvents::with_capacity(events.len().min(MAX_TRACK_EVENTS as usize));
         let mut previous = 0;
         for event in events {
             let tick = u32::try_from(eighth_ticks(event.key()) / SUBFRAMES as u64);
@@ -501,9 +599,7 @@ impl Track {
     /// Whether the track says what its player's view was at any time. Without that, neither their
     /// camera nor their cursor can be placed.
     pub fn has_viewport(&self) -> bool {
-        self.events
-            .iter()
-            .any(|event| matches!(event.kind, EventKind::Viewport(_)))
+        self.events.says(Held::Viewport)
     }
 
     /// The frame a tick is in.
@@ -558,40 +654,23 @@ impl Track {
         let screen = self.screen_between(index, fraction);
 
         let end = self.events.partition_point(|e| e.tick as f64 <= at);
-        let mut viewport = None;
-        let mut focused = None;
-        let mut drag = None;
-        let mut middle = None;
-        let mut hover = None;
-        let mut placement = None;
-        for event in self.events[..end].iter().rev() {
-            match event.kind {
-                EventKind::Viewport(v) if viewport.is_none() => viewport = Some(v),
-                EventKind::Focus(f) => {
-                    focused.get_or_insert(f);
-                    if !f {
-                        middle.get_or_insert(false);
-                    }
-                }
-                EventKind::Drag(d) if drag.is_none() => drag = Some(d),
-                EventKind::Button {
-                    button: MouseButton::Middle,
-                    down,
-                } if middle.is_none() => middle = Some(down),
-                EventKind::Hover(h) if hover.is_none() => hover = Some(h),
-                EventKind::Placement(p) if placement.is_none() => placement = Some(p),
-                _ => (),
-            }
-            if viewport.is_some()
-                && focused.is_some()
-                && drag.is_some()
-                && middle.is_some()
-                && hover.is_some()
-                && placement.is_some()
-            {
-                break;
-            }
-        }
+        let latest = |held| self.events.latest(held, end);
+        let viewport = match latest(Held::Viewport) {
+            Some(EventKind::Viewport(viewport)) => Some(viewport),
+            _ => None,
+        };
+        let drag_start = match latest(Held::Drag) {
+            Some(EventKind::Drag(start)) => start,
+            _ => None,
+        };
+        let hover = match latest(Held::Hover) {
+            Some(EventKind::Hover(target)) => target,
+            _ => None,
+        };
+        let placement = match latest(Held::Placement) {
+            Some(EventKind::Placement(placement)) => placement,
+            _ => None,
+        };
 
         Some(View {
             cursor: (cursor.0 as f32, cursor.1 as f32),
@@ -599,11 +678,15 @@ impl Track {
             region: current.region,
             cursor_type: current.cursor_type,
             viewport,
-            focused: focused.unwrap_or(true),
-            drag_start: drag.flatten(),
-            grab_panning: middle.unwrap_or(false),
-            hover: hover.flatten(),
-            placement: placement.flatten(),
+            focused: !matches!(latest(Held::Focus), Some(EventKind::Focus(false))),
+            drag_start,
+            // The latest word on the button is a release when it is the window losing focus.
+            grab_panning: matches!(
+                latest(Held::MiddleButton),
+                Some(EventKind::Button { down: true, .. })
+            ),
+            hover,
+            placement,
         })
     }
 
@@ -862,11 +945,16 @@ impl TrackRecorder {
     /// sample's isn't kept, and only moves the end of the recording to its stamp. A stamp earlier
     /// than the previous sample's is raised to it, keeping the samples ordered, and `sub` is
     /// clamped to 7.
+    ///
+    /// The first sample to change something after ones that changed nothing is kept together
+    /// with a copy of the sample before it at the stamp of the last of those. The view between
+    /// two kept samples is interpolated, so without that copy a cursor or camera that rested and
+    /// then moved would read as moving for the whole of its rest.
     pub fn push_sample(&mut self, mut sample: Sample) {
         if self.truncated {
             return;
         }
-        let last = self.samples.last();
+        let last = self.samples.last().copied();
         let unchanged = last.is_some_and(|last| last.fields() == sample.fields());
         let key = sample
             .key()
@@ -876,9 +964,14 @@ impl TrackRecorder {
             self.truncated = true;
             return;
         }
-        self.recorded_until = Some(key);
+        let held_until = self.recorded_until.replace(key);
         if unchanged {
             return;
+        }
+        if let Some(last) = last
+            && let Some((frame, sub)) = held_until.filter(|&until| until > last.key())
+        {
+            self.samples.push(Sample { frame, sub, ..last });
         }
         (sample.frame, sample.sub) = key;
         self.samples.push(sample);
@@ -1214,7 +1307,7 @@ fn encode_columns(track: &Track, quantization: &[(u32, u32)]) -> io::Result<Colu
         }
     }
     let mut previous = 0u32;
-    for event in &track.events {
+    for event in track.events.iter() {
         let gap = event.tick.checked_sub(previous).ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidInput, "track events are out of order")
         })?;
@@ -1380,7 +1473,7 @@ struct DecodedTrack {
     ticks_per_frame: u8,
     first_tick: u32,
     ticks: Vec<SampleFields>,
-    events: Vec<TrackEvent>,
+    events: TrackEvents,
     /// The payload was malformed; what decoded before the malformation was kept.
     truncated: bool,
 }
@@ -1512,7 +1605,7 @@ fn decode_payload(data: &[u8], budget: &mut DecodeBudget) -> DecodedTrack {
         ticks_per_frame: 1,
         first_tick: 0,
         ticks: Vec::new(),
-        events: Vec::new(),
+        events: TrackEvents::default(),
         truncated: true,
     };
     let Some(header) = read_header(data, budget) else {
@@ -2038,7 +2131,75 @@ mod test {
             ticks_per_frame,
             first_tick,
             ticks,
-            events,
+            events: events.into_iter().collect(),
+        }
+    }
+
+    impl<const N: usize> PartialEq<[TrackEvent; N]> for TrackEvents {
+        fn eq(&self, other: &[TrackEvent; N]) -> bool {
+            self.list == other
+        }
+    }
+
+    /// What a view holds from the events up to its time.
+    #[derive(Debug, PartialEq)]
+    struct HeldView {
+        viewport: Option<Viewport>,
+        focused: bool,
+        drag_start: Option<(i16, i16)>,
+        grab_panning: bool,
+        hover: Option<HoverTarget>,
+        placement: Option<Placement>,
+    }
+
+    impl HeldView {
+        fn of(view: &View) -> HeldView {
+            HeldView {
+                viewport: view.viewport,
+                focused: view.focused,
+                drag_start: view.drag_start,
+                grab_panning: view.grab_panning,
+                hover: view.hover,
+                placement: view.placement,
+            }
+        }
+
+        /// What a view holds from the first `end` of `events`, found by walking back through
+        /// them for the latest to say each thing.
+        fn by_walking_back(events: &[TrackEvent], end: usize) -> HeldView {
+            let mut viewport = None;
+            let mut focused = None;
+            let mut drag = None;
+            let mut middle = None;
+            let mut hover = None;
+            let mut placement = None;
+            for event in events[..end].iter().rev() {
+                match event.kind {
+                    EventKind::Viewport(v) if viewport.is_none() => viewport = Some(v),
+                    EventKind::Focus(f) => {
+                        focused.get_or_insert(f);
+                        if !f {
+                            middle.get_or_insert(false);
+                        }
+                    }
+                    EventKind::Drag(d) if drag.is_none() => drag = Some(d),
+                    EventKind::Button {
+                        button: MouseButton::Middle,
+                        down,
+                    } if middle.is_none() => middle = Some(down),
+                    EventKind::Hover(h) if hover.is_none() => hover = Some(h),
+                    EventKind::Placement(p) if placement.is_none() => placement = Some(p),
+                    _ => (),
+                }
+            }
+            HeldView {
+                viewport,
+                focused: focused.unwrap_or(true),
+                drag_start: drag.flatten(),
+                grab_panning: middle.unwrap_or(false),
+                hover: hover.flatten(),
+                placement: placement.flatten(),
+            }
         }
     }
 
@@ -3933,7 +4094,7 @@ mod test {
         assert_eq!(track.last_frame(), Some(30));
         track.ticks.clear();
         assert_eq!(track.last_frame(), Some(30));
-        track.events.clear();
+        track.events = TrackEvents::default();
         assert_eq!(track.first_frame(), None);
         assert_eq!(track.last_frame(), None);
     }
@@ -3973,7 +4134,12 @@ mod test {
         assert_eq!(track.owner, owner(7));
         assert_eq!(track.ticks[..snapshot.ticks.len()], snapshot.ticks);
         let keys: Vec<_> = recorder.samples.iter().map(|s| (s.frame, s.sub)).collect();
-        assert_eq!(keys, [(1, 0), (9, 2), (9, 5), (10, 0), (10, 0), (11, 7)]);
+        // The second one holds the first sample's view up to the last sample that changed
+        // nothing.
+        assert_eq!(
+            keys,
+            [(1, 0), (9, 0), (9, 2), (9, 5), (10, 0), (10, 0), (11, 7)]
+        );
         let keys: Vec<_> = recorder.events.iter().map(|e| (e.frame, e.sub)).collect();
         assert_eq!(keys, [(4, 0), (4, 0), (4, 7)]);
         // Ticks from frame 1 to 11 7/8.
@@ -4069,6 +4235,121 @@ mod test {
         recorder.push_sample(sample(10 + MAX_TRACK_TICKS, 0, (5, 1), (32, 0)));
         assert_ne!(recorder.snapshot(false).flags & TRACK_FLAG_TRUNCATED, 0);
         assert_eq!(recorder.snapshot(false).last_frame(), Some(40));
+    }
+
+    #[test]
+    fn a_view_holds_the_latest_word_of_each_kind_of_event() {
+        let mut seed = 0x5eed_u64;
+        let mut next = |below: u64| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) % below
+        };
+        let mut tick = 0;
+        let events: Vec<TrackEvent> = (0..600u16)
+            .map(|i| {
+                tick += next(3) as u32;
+                let on = next(2) == 0;
+                let kind = match next(8) {
+                    0 => EventKind::Viewport(Viewport {
+                        render_width: 100 + i,
+                        render_height: 100,
+                        zoom: 1.0,
+                    }),
+                    1 => EventKind::Button {
+                        button: MouseButton::Middle,
+                        down: on,
+                    },
+                    2 => EventKind::Button {
+                        button: MouseButton::Left,
+                        down: on,
+                    },
+                    3 => EventKind::Focus(on),
+                    4 => EventKind::Drag(on.then_some((i as i16, 0))),
+                    5 => EventKind::Hover(on.then_some(HoverTarget {
+                        kind: HoverKind::Minimap,
+                        rect: UiRect {
+                            left: i as i16,
+                            ..Default::default()
+                        },
+                    })),
+                    6 => EventKind::Placement(on.then_some(Placement {
+                        building: Footprint {
+                            unit_id: i,
+                            tile: (0, 0),
+                            width: 1,
+                            height: 1,
+                            blocked: 0,
+                        },
+                        addon_parent: None,
+                    })),
+                    _ => EventKind::Focus(false),
+                };
+                track_event(tick, kind)
+            })
+            .collect();
+        let ticks = vec![fields((0, 0), (0, 0)); tick as usize + 2];
+        let track = tick_track(1, 0, ticks, events.clone());
+        for half_tick in 0..=(tick + 1) * 2 {
+            let time = half_tick as f64 / 2.0;
+            let end = events.partition_point(|e| e.tick as f64 <= time);
+            let view = track.view_at(time).unwrap();
+            assert_eq!(
+                HeldView::of(&view),
+                HeldView::by_walking_back(&events, end),
+                "{time}"
+            );
+        }
+        // Before any event says otherwise, the window has focus and nothing else is held.
+        let quiet = tick_track(1, 0, vec![fields((0, 0), (0, 0))], Vec::new());
+        assert_eq!(
+            HeldView::of(&quiet.view_at(0.0).unwrap()),
+            HeldView {
+                viewport: None,
+                focused: true,
+                drag_start: None,
+                grab_panning: false,
+                hover: None,
+                placement: None,
+            }
+        );
+    }
+
+    #[test]
+    fn a_view_that_rested_and_then_moved_stays_at_rest_until_it_moved() {
+        let mut recorder = TrackRecorder::new(owner(1), 2);
+        // The camera stays where it is for three frames and scrolls on the fourth, too soon for
+        // the gap between the two samples that differ to read as a rest by its length.
+        for frame in 10..=12 {
+            recorder.push_sample(sample(frame, 0, (1, 1), (0, 0)));
+        }
+        recorder.push_sample(sample(13, 0, (1, 1), (96, 0)));
+        let keys: Vec<_> = recorder
+            .samples
+            .iter()
+            .map(|s| (s.key(), s.screen))
+            .collect();
+        assert_eq!(
+            keys,
+            [((10, 0), (0, 0)), ((12, 0), (0, 0)), ((13, 0), (96, 0))]
+        );
+        let track = recorder.snapshot(false);
+        let screens: Vec<_> = track.ticks.iter().map(|tick| tick.screen.0).collect();
+        assert_eq!(screens, [0, 0, 0, 0, 0, 48, 96]);
+
+        // Samples that follow each other without one that changed nothing between them are
+        // kept as they are.
+        recorder.push_sample(sample(13, 4, (1, 1), (128, 0)));
+        assert_eq!(recorder.samples.len(), 4);
+        // A rest that ends on the stamp of the sample that moved is a cut at that stamp.
+        recorder.push_sample(sample(14, 0, (1, 1), (128, 0)));
+        recorder.push_sample(sample(14, 0, (1, 1), (160, 0)));
+        let keys: Vec<_> = recorder.samples[4..]
+            .iter()
+            .map(|s| (s.key(), s.screen))
+            .collect();
+        assert_eq!(keys, [((14, 0), (128, 0)), ((14, 0), (160, 0))]);
     }
 
     #[test]
