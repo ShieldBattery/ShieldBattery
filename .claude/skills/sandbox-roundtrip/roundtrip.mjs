@@ -20,9 +20,9 @@ const HELP = `usage: node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--inst
   --x86         run against the 32-bit game: sets launch32Bit for the instance's session, restarting
                 the instance if it runs with the other setting, and puts it back afterwards
   --keep        leave the scenario files, the last game and the instance running, for debugging
-  --only        run only these cases: terran, zerg, protoss, play, record, editrecord, preview,
-                finish, long, gas, v1, zgoals, tgoals, nogoals, layered, fallback, rules,
-                levels, cut
+  --only        run only these cases: terran, zerg, protoss, drift, play, record, editrecord,
+                preview, finish, long, gas, untouched, v1, zgoals, tgoals, nogoals, layered,
+                fallback, rules, levels, cut
 
 Needs the dev stack running and a debug game DLL. Exit code 0 only if every check passed.`
 
@@ -31,7 +31,7 @@ const SB_APP = path.join(ROOT, '.claude', 'skills', 'verify-app', 'sb-app.mjs')
 const FIXTURE_DIR = path.join(ROOT, 'common', 'sandbox', 'round-trip-fixtures')
 const MUTA_SAMPLE = path.join(ROOT, 'common', 'sandbox', 'scenario-muta-sample.json')
 const V1_SAMPLE = path.join(ROOT, 'common', 'sandbox', 'scenario-v1-sample.json')
-const FIXTURES = ['terran', 'zerg', 'protoss']
+const FIXTURES = ['terran', 'zerg', 'protoss', 'drift']
 /** The cases beyond the fixtures' own round trips. */
 const CASES = [
   'play',
@@ -41,6 +41,7 @@ const CASES = [
   'finish',
   'long',
   'gas',
+  'untouched',
   'v1',
   'zgoals',
   'tgoals',
@@ -1495,6 +1496,142 @@ async function gasCase(game, runId) {
   game.end()
 }
 
+const FIREBAT = 32
+/** How many frames Play runs before Keep this position in the `untouched` case's last check. */
+const KEEP_AFTER_FRAMES = 16
+
+/** `value` as JSON with every object's keys in order, to compare values whatever their order. */
+const canonical = value =>
+  JSON.stringify(value, (k, v) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)))
+      : v,
+  )
+
+/**
+ * The drift fixture opened in Edit and edited for real: its Firebat ordered, its last unit (a
+ * Zergling) erased and a Marine placed, then Play run and left. The save lists every other unit
+ * exactly as the fixture does, index included, though the rebuild pushed the stacked air units
+ * apart; the players keep what they had explored. Opened again and edited again, the untouched
+ * units are still the fixture's. And with the position Play reached kept, the units partway along
+ * a patrol are saved going on along it, their way back where it was.
+ */
+async function untouchedCase(game, runId) {
+  const fixture = readJsonFile(path.join(FIXTURE_DIR, 'drift.json'))
+  // As a moment cut from a replay has them, which a sandbox capture doesn't read.
+  const explored = [[[110, 90, 30], [111, 90, 30]], [[10, 10, 20]]]
+  const players = fixture.players.map((p, i) => ({ ...p, explored: explored[i] }))
+  const id = randomUUID()
+  const file = writeScenario({ ...fixture, players, id, name: `zz round trip untouched ${runId}` })
+  const erased = fixture.units.at(-1)
+  const firebat = fixture.units.find(u => u.unitType === FIREBAT)
+  const untouched = fixture.units.filter(u => u !== erased && u !== firebat)
+  const marineAt = [{ x: 3100, y: 3400 }, { x: 3160, y: 3400 }]
+  /** What of `saved` isn't as the fixture, for the units the edits left untouched. */
+  const notAsRead = saved => {
+    const problems = []
+    for (const unit of untouched) {
+      const same = saved.units.find(u => u.index === unit.index)
+      if (canonical(same) !== canonical(unit)) {
+        problems.push(`${unitLabel(unit)}: saved as ${canonical(same) ?? 'nothing'}`)
+      }
+    }
+    if (canonical(saved.players.map(p => p.explored)) !== canonical(explored)) {
+      problems.push(`explored: ${canonical(saved.players.map(p => p.explored))}`)
+    }
+    return problems
+  }
+  // Placed for game player 0, which may be either side: the game shuffles the players.
+  const placed = (saved, at) =>
+    saved.units.find(
+      u =>
+        u.unitType === MARINE &&
+        Math.abs(u.x - at.x) + Math.abs(u.y - at.y) <= 32 &&
+        !untouched.some(x => x.index === u.index),
+    )
+
+  let first
+  await check('untouched', '22a an edit saves the units it left untouched as read', async () => {
+    await openToEdit(game, id)
+    await game.command(FIREBAT, moveTo(2600, 3000))
+    await game.act('killInArea', {
+      left: erased.x - 4,
+      top: erased.y - 4,
+      right: erased.x + 4,
+      bottom: erased.y + 4,
+    })
+    await game.act('spawn', { unitType: MARINE, player: 0, count: 1, ...marineAt[0] })
+    await sleep(500)
+    // Play run from the edited position and left changes nothing: the position is put back.
+    const before = maxSeq(await game.sandbox())
+    await game.act('play')
+    const kept = await game.waitFor('Play', s => s.mode === 'play' && s.positions.find(x => x.seq > before && x.kind === 'kept'))
+    await game.waitFor('Play to run 120 frames', s => s.frame >= kept.frame + 120, 60000)
+    await backToEdit(game)
+    first = await saveTo(game, file)
+    const problems = notAsRead(first)
+    const ordered = first.units.find(u => u.index === firebat.index)
+    if (ordered?.unitType !== FIREBAT || ordered.order.kind !== 'move') {
+      problems.push(`the Firebat ordered is saved as ${canonical(ordered)}`)
+    }
+    if (first.units.some(u => u.unitType === erased.unitType && u.owner === erased.owner)) {
+      problems.push(`the ${unitLabel(erased)} erased is still saved`)
+    }
+    const marine = placed(first, marineAt[0])
+    if (marine?.index !== fixture.units.length - 1) {
+      problems.push(`the Marine placed is saved as ${canonical(marine)}, not last`)
+    }
+    if (first.units.length !== fixture.units.length) {
+      problems.push(`${first.units.length} units saved, not ${fixture.units.length}`)
+    }
+    if (problems.length) throw fail(`${problems.length} problems:`, problems.join('\n'))
+    return { detail: `${untouched.length} units saved as read, the Firebat ordered, one erased, one placed` }
+  })
+  await check('untouched', '22b another edit and save leaves them as read', async () => {
+    await openToEdit(game, id)
+    await game.act('spawn', { unitType: MARINE, player: 0, count: 1, ...marineAt[1] })
+    await sleep(500)
+    const second = await saveTo(game, file)
+    const problems = notAsRead(second)
+    const marine = placed(first, marineAt[0])
+    const again = second.units.find(u => u.index === marine?.index)
+    if (canonical(again) !== canonical(marine)) {
+      problems.push(`the Marine placed first is saved as ${canonical(again)}, not ${canonical(marine)}`)
+    }
+    if (placed(second, marineAt[1])?.index !== fixture.units.length) {
+      problems.push(`the second Marine placed isn't saved last`)
+    }
+    if (problems.length) throw fail(`${problems.length} problems:`, problems.join('\n'))
+    return { detail: `${second.units.length} units, ${untouched.length} as the fixture has them` }
+  })
+  await check('untouched', '22c a patrol moved on keeps its way back', async () => {
+    const keptId = randomUUID()
+    const keptFile = writeScenario({ ...fixture, id: keptId, name: `zz round trip untouched kept ${runId}` })
+    await openToEdit(game, keptId)
+    let before = maxSeq(await game.sandbox())
+    await game.act('play')
+    const kept = await game.waitFor('Play', s => s.mode === 'play' && s.positions.find(x => x.seq > before && x.kind === 'kept'))
+    await game.waitFor(`Play to run ${KEEP_AFTER_FRAMES} frames`, s => s.frame >= kept.frame + KEEP_AFTER_FRAMES, 60000)
+    before = maxSeq(await game.sandbox())
+    await game.act('keep')
+    const reached = await game.waitFor('the position reached to be kept', s => s.positions.find(x => x.seq > before && x.kind === 'kept'))
+    await backToEdit(game)
+    const saved = await saveTo(game, keptFile)
+    const problems = []
+    const patrols = fixture.units.filter(u => u.order.kind === 'patrol')
+    for (const unit of patrols) {
+      const now = saved.units.find(u => u.index === unit.index)
+      const moved = now ? Math.abs(now.x - unit.x) + Math.abs(now.y - unit.y) : 0
+      if (canonical(now?.order) !== canonical(unit.order) || moved <= POSITION_TOLERANCE) {
+        problems.push(`${unitLabel(unit)}: saved at (${now?.x}, ${now?.y}) with ${canonical(now?.order)}`)
+      }
+    }
+    if (problems.length) throw fail(`${problems.length} problems:`, problems.join('\n'))
+    return { detail: `${patrols.length} patrols kept at frame ${reached.frame}, their way back as saved` }
+  })
+  game.end()
+}
+
 async function v1Case(game, runId) {
   const sample = readJsonFile(V1_SAMPLE)
   const id = randomUUID()
@@ -2680,6 +2817,7 @@ async function main() {
         else if (name === 'finish') await finishCase(game, runId)
         else if (name === 'long') await longCase(game, runId)
         else if (name === 'gas') await gasCase(game, runId)
+        else if (name === 'untouched') await untouchedCase(game, runId)
         else if (name === 'v1') await v1Case(game, runId)
         else if (name === 'nogoals') await noGoalsCase(game, runId)
         else if (name === 'layered') await layeredCase(game, runId)

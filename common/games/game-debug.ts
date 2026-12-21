@@ -288,6 +288,8 @@ export type GameDebugSandboxAction =
         | 'save'
         | 'play'
         | 'edit'
+        /** In Play: makes the position it has reached the edited one. */
+        | 'keep'
         | 'record'
         | 'watch'
         | 'try'

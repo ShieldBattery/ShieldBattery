@@ -345,6 +345,7 @@ pub fn act(action: DebugSandboxAction) {
         DebugSandboxAction::Save => SandboxAction::SaveScenario { as_new: false },
         DebugSandboxAction::Play => SandboxAction::EnterPlay,
         DebugSandboxAction::Edit => SandboxAction::BackToEdit,
+        DebugSandboxAction::Keep => SandboxAction::KeepPosition,
         DebugSandboxAction::Record => SandboxAction::Record,
         DebugSandboxAction::Watch => session(SessionAsk::Watch),
         DebugSandboxAction::Try => session(SessionAsk::Try),

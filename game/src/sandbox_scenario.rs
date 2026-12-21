@@ -1053,7 +1053,7 @@ mod test {
 
     /// The scenarios the sandbox round-trip check opens in the game, which between them hold every
     /// state a unit can be saved in.
-    const ROUND_TRIP_FIXTURES: [(&str, &str); 3] = [
+    const ROUND_TRIP_FIXTURES: [(&str, &str); 4] = [
         (
             "terran",
             include_str!("../../common/sandbox/round-trip-fixtures/terran.json"),
@@ -1065,6 +1065,10 @@ mod test {
         (
             "protoss",
             include_str!("../../common/sandbox/round-trip-fixtures/protoss.json"),
+        ),
+        (
+            "drift",
+            include_str!("../../common/sandbox/round-trip-fixtures/drift.json"),
         ),
     ];
 

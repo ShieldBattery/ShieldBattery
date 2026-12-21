@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest'
+import drift from './round-trip-fixtures/drift.json'
 import protoss from './round-trip-fixtures/protoss.json'
 import terran from './round-trip-fixtures/terran.json'
 import zerg from './round-trip-fixtures/zerg.json'
@@ -27,8 +28,10 @@ import sample from './scenario-sample.json'
 
 // The scenarios the sandbox round-trip check (`.claude/skills/sandbox-roundtrip`) opens, saves and
 // reopens in the game. Between them they hold every state a scenario's unit can be saved in, so a
-// format change that leaves one out, or that no longer reads one of them, fails here first.
-const FIXTURES = { terran, zerg, protoss }
+// format change that leaves one out, or that no longer reads one of them, fails here first. One of
+// them holds what a rebuild doesn't bring back exactly as saved: units partway along a patrol, and
+// air units over one another.
+const FIXTURES = { terran, zerg, protoss, drift }
 
 // The samples the game's tests read as well: one that holds every field and kind of the format,
 // one of a position as it is played, one of a position taken from a replay, one with a side the
@@ -244,7 +247,7 @@ describe('common/sandbox/round-trip-fixtures', () => {
 
   test('each race is played as the person in one of them', () => {
     const races = Object.values(FIXTURES).map(f => f.players.find(p => p.kind === 'you')?.race)
-    expect(races.sort()).toEqual(['p', 't', 'z'])
+    expect([...new Set(races)].sort()).toEqual(['p', 't', 'z'])
   })
 
   test('every state field is held by some unit', () => {

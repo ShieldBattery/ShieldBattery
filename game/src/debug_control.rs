@@ -150,6 +150,8 @@ pub enum DebugSandboxAction {
     /// Hold the world still again, back at the edited position: from Play, or from a scenario
     /// played from the builder.
     Edit,
+    /// In Play: make the position it has reached the edited one, as Keep this position does.
+    Keep,
     /// Record the scenario's reference run from the edited position: Play, the person's commands
     /// kept. Edit ends the recording and makes it the reference run.
     Record,

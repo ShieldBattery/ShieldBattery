@@ -6,7 +6,7 @@ description: Check that a saved sandbox position still comes back exactly and th
 # Sandbox round trip
 
 ```bash
-node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,play,record,editrecord,preview,finish,long,gas,v1,zgoals,tgoals,nogoals,layered,fallback,rules,levels,cut]
+node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,drift,play,record,editrecord,preview,finish,long,gas,untouched,v1,zgoals,tgoals,nogoals,layered,fallback,rules,levels,cut]
 ```
 
 Unattended, a few minutes. It needs the dev stack up (**dev-env** skill), a debug game DLL built
@@ -77,6 +77,9 @@ Each case prints one `PASS`/`FAIL` line per check, with a diff on failure.
 | `16a followed as it opens` | `long`: the Terran fixture, with a reference run of no commands lasting 2880 frames, opens to be played: its reference run is followed to its end over many calls of the game loop, ending on the state hash the harness has for it (`LONG_END_HASH`, the same on both games), and the game logs no `Long frame`. |
 | `16b tried and watched meanwhile` | Opened again, an attempt asked for at once starts before the reference run is followed through, from the same start hash; stopped and reviewed, the follow-through finishes in Review on the same hash, Watch asked meanwhile starts after it, and watching ends on that hash too, with no `Long frame` logged. |
 | `15 gas buildings take their geysers` | `gas`: the Terran fixture opened in Edit, a Refinery made on a free geyser and the position saved: the save lists the place of each completed gas building, the one the rebuild made and the new one, once, with no geyser left under it. |
+| `22a an edit saves the units it left untouched as read` | `untouched`: the drift fixture (with explored tiles added to its players) opened in Edit, its Firebat ordered, its last unit erased and a Marine placed, then Play run and left: the save lists every other unit exactly as the fixture does, index included, though the rebuild pushed the stacked air units apart and a capture reads them elsewhere; the Firebat with its new order, the Marine last, and each player's explored tiles as they were. |
+| `22b another edit and save leaves them as read` | The save opened again, another Marine placed and saved: the untouched units and the first Marine are saved as before. |
+| `22c a patrol moved on keeps its way back` | The drift fixture opened in Edit, Play run 16 frames or so and the position kept: the Marine and the Wraith partway along their patrols are saved farther along, with the same patrol and way back as the fixture. |
 | `11 v1 converts and opens` | `v1`: `common/sandbox/scenario-v1-sample.json`, of format 1, opens to be played with its goals. |
 | `7a opens to play` | `zgoals`/`tgoals`: the Zerg or Terran fixture, with a pass goal to last 333 frames and fail goals to lose none (of any type, and of the types that change during the attempt), opens to be played. |
 | `7b passes once it lasted` | Attempt 1 passes at frame 333 with nothing lost, while a worker gathers gas, eggs, a Cocoon and a Lurker Egg hatch (`zgoals`) and a Siege Tank unsieges (`tgoals`). |
@@ -124,6 +127,11 @@ reference run and moments must be equal, and the creep equal tile for tile.
 - A diff line reads `unit #12 Siege Tank (sieged) [type 30, owner 0] at (2700, 3300): 'hangar' 4 -> 3`:
   the unit by its index in the first scenario, then the field, before and after. `missing` and
   `extra` are units with no match; a unit that changed type shows as one of each.
+- `22a`/`22b` failing on an untouched unit means Save captured it afresh rather than as it was read:
+  look for `the position was edited: N units saved as they were read` in the game log, and at what
+  a capture reads of the unit at opening against what it reads at the save (see `is_untouched` in
+  `game/src/bw_scr/sandbox/scenario.rs`). `22c` failing on the way back means the rebuild didn't
+  queue it (`way back ... wasn't queued` in the game log).
 - `3a` failing alone means the rebuild or the settle doesn't make the fixture's units what it says
   (or the capture reads them back differently); `3c` failing too means it isn't even stable from
   the game's own save. Look at the game log's `Sandbox scenario:` lines for the rebuild and settle.
@@ -183,6 +191,7 @@ covered (a new format field stops it compiling until a fixture holds it), and
 | `terran.json` | Terran / Zerg | training queue, rally to a unit and to a point, Nuclear Silo with a nuke, an addon being built, a building an SCV builds (one carrying minerals), a building no SCV builds, carrying minerals and gas, loaded in a Dropship and a Bunker, sieged, Spider Mines, lifted, research (tech) and upgrade, research in a building with an addon and in an addon, stim, cloaked Ghost and Wraith, parasited, blinded, kills, hold, patrol and move orders; the Zerg side recorded (a right click on a Zergling), staying when its recording ends |
 | `zerg.json` | Zerg / Terran | Larvae, a Hatchery morphing to a Lair, Egg, Cocoon and Lurker Egg, a building being made, upgrade and research, burrowed Zergling, Lurker and Drone carrying minerals, loaded in an Overlord, carrying gas, gather and attack-unit and attack-move orders, parasited, kills, rally to a point, creep, and creep no building spreads; an area, and the Terran side recorded (a selection, an attack-move and a right click on a Marine, a control group) to attack-move to it when its recording ends |
 | `protoss.json` | Protoss / Terran | training queues, rally to a point and a unit, upgrade and research powered by a Pylon, loaded in a Shuttle (a Probe carrying minerals among them), a Reaver's and a Carrier's hangars, a Photon Cannon and a Pylon warping in, carrying minerals and gas, parasited, blinded, kills, hold |
+| `drift.json` | Terran / Zerg | what a rebuild doesn't bring back exactly as saved: a Marine and a Wraith partway along their patrols, their way back elsewhere; Wraiths and Mutalisks stacked over one another, which the game pushes apart as it runs; a Firebat and a last Zergling for `untouched` to order and erase |
 
 What the format can hold that the fixtures leave out, and why, is listed in the module doc of
 `game/src/bw_scr/sandbox/scenario/capture.rs` and below:
