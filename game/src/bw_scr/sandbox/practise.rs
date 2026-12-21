@@ -28,7 +28,7 @@ use super::playback::{Script, ScriptCommand, SideRules, Then};
 use super::scenario::{self, UnitTag};
 use crate::bw_scr::BwScr;
 use crate::sandbox_scenario::{
-    ControlledBy, PlayerKind, Point, ReplaySource, ReplayUnit, Scenario,
+    ControlledBy, PlayerKind, Point, ReplaySource, ReplayUnit, Scenario, ScenarioUnit,
 };
 
 pub(super) use super::playback::NO_OWNER;
@@ -238,8 +238,17 @@ pub(super) fn view_own_side(scenario: &mut Scenario) {
     }
 }
 
-/// Where the view starts over the units of the scenario's player `player`: centred on the middle of
-/// them, kept on the map. `None` where they have none.
+/// The units.dat ids of the town halls: the Command Center, the Hatchery, the Lair, the Hive and
+/// the Nexus.
+const TOWN_HALLS: [u16; 5] = [0x6a, 0x83, 0x84, 0x85, 0x9a];
+
+/// How far from a town hall a unit of its owner counts as at its base, in map pixels.
+const BASE_REACH: i64 = 384;
+
+/// Where the view starts over the units of the scenario's player `player`: centred on their main
+/// building, the town hall with the most of their units at its base (the first listed of those
+/// with as many), or on the middle of their units where they have no town hall; kept on the map.
+/// `None` where they have no units.
 fn view_over(scenario: &Scenario, player: u8) -> Option<Point> {
     let units: Vec<_> = scenario
         .units
@@ -249,14 +258,37 @@ fn view_over(scenario: &Scenario, player: u8) -> Option<Point> {
     if units.is_empty() {
         return None;
     }
-    let count = units.len() as i64;
-    let x = units.iter().map(|x| i64::from(x.x)).sum::<i64>() / count;
-    let y = units.iter().map(|x| i64::from(x.y)).sum::<i64>() / count;
+    let at_base = |hall: &ScenarioUnit| {
+        units
+            .iter()
+            .filter(|x| {
+                let dx = i64::from(x.x - hall.x);
+                let dy = i64::from(x.y - hall.y);
+                dx * dx + dy * dy <= BASE_REACH * BASE_REACH
+            })
+            .count()
+    };
+    let mut main: Option<(&ScenarioUnit, usize)> = None;
+    for &hall in units.iter().filter(|x| TOWN_HALLS.contains(&x.unit_type)) {
+        let count = at_base(hall);
+        if main.is_none_or(|(_, most)| count > most) {
+            main = Some((hall, count));
+        }
+    }
+    let (x, y) = match main {
+        Some((hall, _)) => (hall.x, hall.y),
+        None => {
+            let count = units.len() as i64;
+            let x = units.iter().map(|x| i64::from(x.x)).sum::<i64>() / count;
+            let y = units.iter().map(|x| i64::from(x.y)).sum::<i64>() / count;
+            (x as i32, y as i32)
+        }
+    };
     let width = i32::from(scenario.map.width) * 32;
     let height = i32::from(scenario.map.height) * 32;
     Some(Point {
-        x: (x as i32 - VIEW.0 / 2).clamp(0, (width - VIEW.0).max(0)),
-        y: (y as i32 - VIEW.1 / 2).clamp(0, (height - VIEW.1).max(0)),
+        x: (x - VIEW.0 / 2).clamp(0, (width - VIEW.0).max(0)),
+        y: (y - VIEW.1 / 2).clamp(0, (height - VIEW.1).max(0)),
     })
 }
 
@@ -340,6 +372,59 @@ mod tests {
         assert!(!shows_yours, "the sample's sides stand apart");
         view_own_side(&mut scenario);
         assert_eq!((scenario.camera.x, scenario.camera.y), (over.x, over.y));
+    }
+
+    #[test]
+    fn a_moment_opens_viewing_the_main_building_of_a_side_with_two_bases() {
+        let mut scenario = cut();
+        let hatchery = scenario
+            .units
+            .iter()
+            .find(|x| x.owner == 0 && x.unit_type == 0x83)
+            .expect("the sample's Hatchery")
+            .clone();
+        // A second Hatchery far off with a lone Drone beside it, and the main's units as they are.
+        let mut natural = hatchery.clone();
+        natural.index = 100;
+        natural.x = 3000;
+        natural.y = 3000;
+        let mut drone = natural.clone();
+        drone.index = 101;
+        drone.unit_type = 0x29;
+        drone.x += 40;
+        scenario.units.push(natural.clone());
+        scenario.units.push(drone);
+        let camera = view_over(&scenario, 0).expect("units");
+        assert_eq!(
+            (camera.x, camera.y),
+            (hatchery.x - VIEW.0 / 2, hatchery.y - VIEW.1 / 2)
+        );
+
+        // Listed first or not, the base with more units is the main one.
+        scenario.units.retain(|x| x.index != hatchery.index);
+        scenario.units.insert(0, hatchery.clone());
+        let units = scenario.units.clone();
+        scenario.units = units
+            .iter()
+            .filter(|x| x.index == natural.index)
+            .chain(units.iter().filter(|x| x.index != natural.index))
+            .cloned()
+            .collect();
+        let camera = view_over(&scenario, 0).expect("units");
+        assert_eq!(
+            (camera.x, camera.y),
+            (hatchery.x - VIEW.0 / 2, hatchery.y - VIEW.1 / 2)
+        );
+
+        // With no town hall, the middle of the side's units.
+        scenario
+            .units
+            .retain(|x| x.owner != 0 || !TOWN_HALLS.contains(&x.unit_type));
+        let units: Vec<_> = scenario.units.iter().filter(|x| x.owner == 0).collect();
+        let x = units.iter().map(|x| x.x).sum::<i32>() / units.len() as i32;
+        let y = units.iter().map(|x| x.y).sum::<i32>() / units.len() as i32;
+        let camera = view_over(&scenario, 0).expect("units");
+        assert_eq!((camera.x, camera.y), (x - VIEW.0 / 2, y - VIEW.1 / 2));
     }
 
     #[test]
