@@ -2028,6 +2028,7 @@ async fn read_replay_extensions(path: &Path) -> Result<ReplayExtensions, io::Err
     let mut buffer = vec![0u8; length];
     file.read_exact(&mut buffer).await?;
     let mut pos = 0;
+    let mut first_person_read = false;
     while pos < length {
         let header = match buffer.get(pos..(pos + 8)) {
             Some(s) => s,
@@ -2041,8 +2042,11 @@ async fn read_replay_extensions(path: &Path) -> Result<ReplayExtensions, io::Err
                 Some(o) => extensions.sbat = Some(o),
                 None => return Err(io::Error::other("Failed to parse shieldbattery section")),
             }
-        } else if id == crate::first_person::track::SECTION_ID && extensions.first_person.is_empty()
-        {
+        } else if id == crate::first_person::track::SECTION_ID && !first_person_read {
+            // Only a replay's first such section is read, whatever comes of it: reading one
+            // can take a while and a lot of memory, both of which a section has limits on, and
+            // a file can hold any number of sections.
+            first_person_read = true;
             // First-person data is optional; a section that doesn't parse just isn't shown.
             match payload().and_then(crate::first_person::track::parse_section) {
                 Some(section) => extensions.first_person = section.tracks,
