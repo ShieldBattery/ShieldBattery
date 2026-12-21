@@ -14,7 +14,6 @@ import { numberFormat, relativeTimeFormat, useFormat } from '../i18n/locale-form
 import { MaterialIcon } from '../icons/material/material-icon'
 import { RaceIcon } from '../lobbies/race-icon'
 import { RoomChip } from '../lobbies/room/room-parts'
-import { MapInfoImage, MapNoImage } from '../maps/map-image'
 import {
   MapRowControlButton,
   MapRowLink,
@@ -31,6 +30,7 @@ import { Tooltip } from '../material/tooltip'
 import { useAppSelector } from '../redux-hooks'
 import { bodySmall, labelMedium, labelSmall, singleLine, titleSmall } from '../styles/typography'
 import { ScenarioLauncher } from './scenario-launch'
+import { ScenarioMapImage } from './scenario-map-image'
 import { shownProgress } from './scenario-progress'
 import { levelDivision, levelTierLabel, matchupText, visibilityLabel } from './scenario-text'
 
@@ -50,8 +50,7 @@ const MatchupIcon = styled(RaceIcon)`
   flex-shrink: 0;
 `
 
-const MatchupText = styled.span`
-  ${singleLine};
+const MatchupText = styled(EllipsizedText)`
   min-width: 0;
 `
 
@@ -72,7 +71,7 @@ export function ScenarioMatchup({
       {opponentRaces.map(r => (
         <MatchupIcon key={r} race={r} />
       ))}
-      <MatchupText>{matchupText(race, opponentRaces, t)}</MatchupText>
+      <MatchupText text={matchupText(race, opponentRaces, t)} />
     </MatchupRoot>
   )
 }
@@ -114,7 +113,7 @@ export function ScenarioLevel({
   return (
     <LevelRoot className={className}>
       <LevelIcon division={division} size={iconSize} $size={iconSize} />
-      <MatchupText>{levelText(best, t, n => format.format(n))}</MatchupText>
+      <MatchupText text={levelText(best, t, n => format.format(n))} />
     </LevelRoot>
   )
 }
@@ -278,7 +277,7 @@ export function ScenarioTile({
     <Root>
       <TileLink href={urlForScenario(scenario.id, scenario.name)}>
         <ImageBox>
-          {map ? <MapInfoImage map={map} size={imageSize} forceAspectRatio={1} /> : <MapNoImage />}
+          <ScenarioMapImage map={map} unitBounds={scenario.unitBounds} size={imageSize} />
           {official ? <TileBadge>{visibilityLabel(scenario.visibility, t)}</TileBadge> : null}
         </ImageBox>
         <Text>
@@ -325,6 +324,12 @@ const RecentThumbnail = styled(MapRowThumbnail)`
   height: 56px;
 `
 
+/** Above the cover of the link it is in, so its cut-off text shows its Tooltip on hover. */
+const RecentText = styled(MapRowText)`
+  position: relative;
+  z-index: 1;
+`
+
 const RecentMeta = styled.div`
   ${bodySmall};
   ${singleLine};
@@ -341,9 +346,20 @@ const RecentPlay = styled.div`
   flex-shrink: 0;
 `
 
+/** Kept whole while there is room for it, the time played giving way first. */
 const RecentLevel = styled(ScenarioLevel)`
   ${labelMedium};
+  flex-shrink: 0;
+  max-width: 100%;
   color: var(--theme-on-surface);
+`
+
+const RecentSeparator = styled.span`
+  flex-shrink: 0;
+`
+
+const RecentPlayed = styled(EllipsizedText)`
+  min-width: 0;
 `
 
 /**
@@ -371,16 +387,18 @@ export function ScenarioRecentCard({
     <RecentRoot as='li'>
       <RecentLink href={urlForScenario(scenario.id, scenario.name)}>
         <RecentThumbnail>
-          {map ? <MapInfoImage map={map} size={64} forceAspectRatio={1} /> : <MapNoImage />}
+          <ScenarioMapImage map={map} unitBounds={scenario.unitBounds} size={56} />
         </RecentThumbnail>
-        <MapRowText>
+        <RecentText>
           <MapRowName text={scenario.name} />
           <RecentMeta>
             {shown.best ? <RecentLevel best={shown.best.best} iconSize={18} /> : null}
-            {shown.best ? <span>·</span> : null}
-            <span>{t('scenarios.tile.playedAgo', 'Played {{time}}', { time: played })}</span>
+            {shown.best ? <RecentSeparator>·</RecentSeparator> : null}
+            <RecentPlayed
+              text={t('scenarios.tile.playedAgo', 'Played {{time}}', { time: played })}
+            />
           </RecentMeta>
-        </MapRowText>
+        </RecentText>
       </RecentLink>
       {IS_ELECTRON ? (
         <RecentPlay>

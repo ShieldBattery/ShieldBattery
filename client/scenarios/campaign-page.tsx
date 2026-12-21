@@ -39,7 +39,6 @@ import { dateTimeFormat, useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { LoadErrorRow } from '../lists/load-error-row'
 import { RoomChip, SectionLabel } from '../lobbies/room/room-parts'
-import { MapInfoImage } from '../maps/map-image'
 import { MapRowControlButton, MapRowLink, MapRowName, MapRowThumbnail } from '../maps/map-row-parts'
 import { FilledButton, IconButton, OutlinedButton } from '../material/button'
 import { Card } from '../material/card'
@@ -83,6 +82,7 @@ import {
 import { campaignErrorText } from './campaign-dialogs'
 import { campaignCountText, CampaignMosaic, CampaignProgressBar } from './campaign-tile'
 import { useScenarioLauncher } from './scenario-launch'
+import { ScenarioMapImage } from './scenario-map-image'
 import { shownProgress } from './scenario-progress'
 import { visibilityLabel } from './scenario-text'
 import { ScenarioLevel, ScenarioMatchup } from './scenario-tile'
@@ -1233,7 +1233,10 @@ const EntryLink = styled(MapRowLink)`
   min-width: 0;
 `
 
+/** Above the cover of the link it is in, so its cut-off text shows its Tooltip on hover. */
 const EntryText = styled.div`
+  position: relative;
+  z-index: 1;
   flex: 1 1 auto;
   min-width: 0;
 
@@ -1462,8 +1465,13 @@ function EntryRow({
         {markerState === 'done' ? <MaterialIcon icon='check' size={18} /> : index + 1}
       </Marker>
       <Thumb>
-        {map && !entry.deleted ? (
-          <MapInfoImage map={map} size={48} forceAspectRatio={1} noImageElem={<span />} />
+        {scenario && !entry.deleted ? (
+          <ScenarioMapImage
+            map={map}
+            unitBounds={scenario.unitBounds}
+            size={48}
+            noImageElem={<span />}
+          />
         ) : null}
       </Thumb>
       {scenario && !entry.deleted ? (
