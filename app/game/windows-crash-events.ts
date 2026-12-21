@@ -1,11 +1,7 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
-
-const execFileAsync = promisify(execFile)
+import { parseWindowsEvents, queryWindowsEvents, WindowsEvent } from './windows-event-log'
 
 const GAME_EXE_NAME = 'StarCraft.exe'
-const WEVTUTIL_TIMEOUT_MS = 5000
-const WEVTUTIL_MAX_BUFFER = 4 * 1024 * 1024
+const MAX_EVENTS = 10
 /** Event ID of the Application log's "Application Error" entries. */
 const APPLICATION_ERROR_EVENT_ID = 1000
 
@@ -42,48 +38,14 @@ export interface WindowsCrashEvent {
   processId: string | undefined
 }
 
-const XML_ENTITIES: Record<string, string> = {
-  '&lt;': '<',
-  '&gt;': '>',
-  '&amp;': '&',
-  '&quot;': '"',
-  '&apos;': "'",
-}
-
-function decodeXmlEntities(text: string): string {
-  return text.replace(/&(?:lt|gt|amp|quot|apos);/g, entity => XML_ENTITIES[entity])
-}
-
-/** Returns the `<Data>` values of an event's `<EventData>`, with the name attribute if it has one. */
-function readEventData(eventXml: string): Array<{ name: string | undefined; value: string }> {
-  const eventData = /<EventData\b[^>]*>([\s\S]*?)<\/EventData>/.exec(eventXml)
-  if (!eventData) {
-    return []
-  }
-
-  const result: Array<{ name: string | undefined; value: string }> = []
-  const dataPattern = /<Data(?=[\s>/])([^>]*?)(?:\/>|>([\s\S]*?)<\/Data>)/g
-  for (const match of eventData[1].matchAll(dataPattern)) {
-    const name = /\bName\s*=\s*(['"])(.*?)\1/.exec(match[1])?.[2]
-    result.push({
-      name: name !== undefined ? decodeXmlEntities(name) : undefined,
-      value: decodeXmlEntities((match[2] ?? '').trim()),
-    })
-  }
-  return result
-}
-
-function parseEvent(eventXml: string, exeName: string): WindowsCrashEvent | undefined {
-  const eventId = /<EventID\b[^>]*>\s*(\d+)\s*<\/EventID>/.exec(eventXml)?.[1]
-  if (Number(eventId) !== APPLICATION_ERROR_EVENT_ID) {
-    return undefined
-  }
-  const timeCreated = /<TimeCreated\b[^>]*\bSystemTime\s*=\s*(['"])(.*?)\1/.exec(eventXml)?.[2]
-  if (!timeCreated) {
+function toCrashEvent(
+  { id, timeCreated, data }: WindowsEvent,
+  exeName: string,
+): WindowsCrashEvent | undefined {
+  if (id !== APPLICATION_ERROR_EVENT_ID) {
     return undefined
   }
 
-  const data = readEventData(eventXml)
   const isNamed = data.some(d => d.name !== undefined)
   const field = (fieldName: DataFieldName): string | undefined => {
     if (isNamed) {
@@ -122,18 +84,11 @@ function parseEvent(eventXml: string, exeName: string): WindowsCrashEvent | unde
  * case-insensitively. Anything that can't be read is skipped.
  */
 export function parseApplicationErrorEvents(xml: string, exeName: string): WindowsCrashEvent[] {
-  const events: WindowsCrashEvent[] = []
-  for (const match of xml.matchAll(/<Event\b[^>]*>([\s\S]*?)<\/Event>/g)) {
-    try {
-      const event = parseEvent(match[1], exeName)
-      if (event) {
-        events.push(event)
-      }
-    } catch {
-      // Skip an event that can't be read
-    }
-  }
-  return events
+  return toCrashEvents(parseWindowsEvents(xml), exeName)
+}
+
+function toCrashEvents(events: WindowsEvent[], exeName: string): WindowsCrashEvent[] {
+  return events.map(e => toCrashEvent(e, exeName)).filter(e => e !== undefined)
 }
 
 /**
@@ -144,10 +99,5 @@ export async function findRecentGameCrashEvents(sinceMs: number): Promise<Window
   const query =
     `*[System[Provider[@Name='Application Error'] and (EventID=${APPLICATION_ERROR_EVENT_ID}) ` +
     `and TimeCreated[timediff(@SystemTime) <= ${Math.ceil(sinceMs)}]]]`
-  const { stdout } = await execFileAsync(
-    'wevtutil.exe',
-    ['qe', 'Application', '/q:' + query, '/f:xml', '/c:10', '/rd:true'],
-    { windowsHide: true, timeout: WEVTUTIL_TIMEOUT_MS, maxBuffer: WEVTUTIL_MAX_BUFFER },
-  )
-  return parseApplicationErrorEvents(stdout, GAME_EXE_NAME)
+  return toCrashEvents(await queryWindowsEvents('Application', query, MAX_EVENTS), GAME_EXE_NAME)
 }

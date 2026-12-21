@@ -49,6 +49,7 @@ import { findBattleNetExe } from './game/battle-net-launch'
 import { checkStarcraftPath } from './game/check-starcraft-path'
 import createGameServer, { GameServer } from './game/game-server'
 import { GameWindowMinimizer } from './game/game-window-minimizer'
+import { logGpuResets } from './game/gpu-resets'
 import { MapStore } from './game/map-store'
 import { ReplayStore } from './game/replay-store'
 import { classifyLaunchArgs, DeepLink } from './launch-args'
@@ -117,6 +118,9 @@ app
         `exitCode=${details.exitCode} name=${details.name ?? ''} ` +
         `serviceName=${details.serviceName ?? ''}`,
     )
+    if (details.type === 'GPU') {
+      logGpuResets().catch(swallowNonBuiltins)
+    }
   })
 
 let modelId: string

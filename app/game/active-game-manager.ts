@@ -6,6 +6,7 @@ import { promises as fsPromises } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { singleton } from 'tsyringe'
+import swallowNonBuiltins from '../../common/async/swallow-non-builtins'
 import { getErrorStack } from '../../common/errors'
 import { BattleNetLaunchFailure } from '../../common/games/battle-net-launch'
 import {
@@ -55,6 +56,7 @@ import {
 } from './crash-exit-code'
 import { GameProcessReaper } from './game-process-reaper'
 import { holdHighPerformanceGpu } from './gpu-preference'
+import { logGpuResets } from './gpu-resets'
 import { MapStore } from './map-store'
 import { NetcodeV2KeyRing } from './netcode-v2-key-ring'
 import { generateNetcodeV2KeyPair, NetcodeV2KeyPair } from './netcode-v2-keys'
@@ -1242,6 +1244,7 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
       logCrashEvidence(ranForMs).catch(err => {
         log.warning(`Error checking for a crash dump: ${getErrorStack(err)}`)
       })
+      logGpuResets().catch(swallowNonBuiltins)
     }
 
     if (shouldRelaunchAfterExit(exitCode, game.launchAttempt, game.status?.state)) {
