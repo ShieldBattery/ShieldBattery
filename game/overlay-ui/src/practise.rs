@@ -139,7 +139,8 @@ pub fn progress(ctx: &Context, plate: Rect, state: PractiseState) -> PractiseCar
                     ),
                     PractiseFailure::MapNotFound => tr!(
                         "practise.mapNotFound",
-                        "The map this game was played on couldn't be found."
+                        "The map this game was played on couldn't be found, on ShieldBattery \
+                         or in your map folders."
                     ),
                     PractiseFailure::NotOpened => {
                         tr!("practise.notOpened", "The sandbox couldn't be opened.")

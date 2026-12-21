@@ -3687,6 +3687,12 @@ export type NewsPostQuery = {
   } | null
 }
 
+export type PractiseKnownMapQueryVariables = Exact<{
+  hashes: Array<string> | string
+}>
+
+export type PractiseKnownMapQuery = { mapsByHash: Array<{ id: Types.SbMapId }> }
+
 export type AccountSettings_CurrentUserFragment = {
   id: Types.SbUserId
   name: string
@@ -24842,6 +24848,52 @@ export const NewsPostDocument = {
     },
   ],
 } as unknown as DocumentNode<NewsPostQuery, NewsPostQueryVariables>
+export const PractiseKnownMapDocument = {
+  kind: 'Document',
+  definitions: [
+    {
+      kind: 'OperationDefinition',
+      operation: 'query',
+      name: { kind: 'Name', value: 'PractiseKnownMap' },
+      variableDefinitions: [
+        {
+          kind: 'VariableDefinition',
+          variable: { kind: 'Variable', name: { kind: 'Name', value: 'hashes' } },
+          type: {
+            kind: 'NonNullType',
+            type: {
+              kind: 'ListType',
+              type: {
+                kind: 'NonNullType',
+                type: { kind: 'NamedType', name: { kind: 'Name', value: 'String' } },
+              },
+            },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: 'SelectionSet',
+        selections: [
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'mapsByHash' },
+            arguments: [
+              {
+                kind: 'Argument',
+                name: { kind: 'Name', value: 'hashes' },
+                value: { kind: 'Variable', name: { kind: 'Name', value: 'hashes' } },
+              },
+            ],
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<PractiseKnownMapQuery, PractiseKnownMapQueryVariables>
 export const AccountSettingsDocument = {
   kind: 'Document',
   definitions: [

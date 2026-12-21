@@ -51,6 +51,15 @@ export interface IndexedMapFile {
 }
 
 /** Existing index state for a path, for reconciling the folders on disk with the index. */
+/** An indexed, readable map file, as found by its map's size. */
+export interface SizedMapFile {
+  path: string
+  /** The file's hash, as `LocalMapFile.hash`. */
+  hash: string
+  /** The map's own name, with color codes removed. */
+  name: string
+}
+
 export interface ExistingMapFile {
   fileMtime: number
   fileSize: number
@@ -86,6 +95,7 @@ export class MapDb {
   private readonly upsertStmt: Statement
   private readonly deleteByPathStmt: Statement
   private readonly findByHashStmt: Statement
+  private readonly findBySizeStmt: Statement
   private readonly existingStmt: Statement
   private readonly totalStmt: Statement
   private readonly folderCountsStmt: Statement
@@ -120,6 +130,10 @@ export class MapDb {
     this.deleteByPathStmt = this.db.prepare('DELETE FROM map_files WHERE path = ?')
     this.findByHashStmt = this.db.prepare(
       'SELECT * FROM map_files WHERE hash = ? AND kind IS NOT NULL LIMIT 1',
+    )
+    this.findBySizeStmt = this.db.prepare(
+      'SELECT path, hash, name FROM map_files ' +
+        'WHERE width = ? AND height = ? AND tileset = ? AND hash IS NOT NULL AND kind IS NOT NULL',
     )
     this.existingStmt = this.db.prepare('SELECT path, file_mtime, file_size FROM map_files')
     this.totalStmt = this.db.prepare('SELECT COUNT(*) AS total FROM map_files')
@@ -184,6 +198,11 @@ export class MapDb {
   findMapInfoByHash(hash: string): LocalMapInfo | undefined {
     const row = this.findByHashStmt.get(hash) as DbMapFileRow | undefined
     return row ? fromRow(row).map : undefined
+  }
+
+  /** The indexed, readable files of maps of this size and tileset. */
+  findBySize(width: number, height: number, tileset: number): SizedMapFile[] {
+    return this.findBySizeStmt.all(width, height, tileset) as SizedMapFile[]
   }
 
   /** The path of an indexed, readable file with this hash. */

@@ -3,13 +3,18 @@ import swallowNonBuiltins from '../../common/async/swallow-non-builtins'
 import { getErrorStack } from '../../common/errors'
 import { GetGameResponse } from '../../common/games/games'
 import { SandboxPractiseRequest, TypedIpcRenderer } from '../../common/ipc'
-import { MapInfoJson } from '../../common/maps'
+import { MapInfoJson, SbMapId } from '../../common/maps'
 import { SandboxScenario } from '../../common/sandbox/scenario'
 import { apiUrl } from '../../common/urls'
 import { dispatch } from '../dispatch-registry'
+import { graphql } from '../gql'
 import i18n from '../i18n/i18next'
 import logger from '../logging/logger'
+import { getMapInfo, uploadMapFile } from '../maps/action-creators'
+import { UploadedMap } from '../maps/actions'
 import { fetchJson } from '../network/fetch'
+import { createGraphqlClient } from '../network/graphql-client'
+import { getServerConfig } from '../server-config-storage'
 import { externalShowSnackbar } from '../snackbars/snackbar-controller-registry'
 import { startSandboxGame } from './action-creators'
 import { practiseName, replayName } from './practise-name'
@@ -45,7 +50,7 @@ async function launchPractise(request: SandboxPractiseRequest) {
         .map(p => p.name)
       replay = replayName(request.replayPath, players)
       creditGameId = metadata?.shieldBatteryData?.gameId
-      map = await replayMap(creditGameId)
+      map = creditGameId ? await replayMap(creditGameId) : await localReplayMap(request.replayPath)
     } catch (err) {
       logger.error(`Couldn't find the map of ${request.replayPath}: ${getErrorStack(err)}`)
     }
@@ -94,6 +99,49 @@ async function replayMap(
   }
   const response = await fetchJson<GetGameResponse>(apiUrl`games/${gameId}`)
   return response.map
+}
+
+const KnownMapQuery = graphql(/* GraphQL */ `
+  query PractiseKnownMap($hashes: [String!]!) {
+    mapsByHash(hashes: $hashes) {
+      id
+    }
+  }
+`)
+
+/**
+ * The map of a replay played elsewhere than on ShieldBattery, which names no game to find it from:
+ * the map file in the user's map folders that the replay's map is (see `localMapsFindReplayMap`),
+ * as the server has it, or uploaded to the user's maps where the server hasn't, as a map file
+ * picked for a lobby is.
+ */
+async function localReplayMap(replayPath: string): Promise<ReadonlyDeep<MapInfoJson> | undefined> {
+  const file = await ipcRenderer.invoke('localMapsFindReplayMap', replayPath)
+  if (!file) {
+    return undefined
+  }
+  const client = createGraphqlClient(getServerConfig(), undefined)
+  const known = await client
+    .query(KnownMapQuery, { hashes: [file.hash] }, { requestPolicy: 'network-only' })
+    .toPromise()
+  const knownId = known.data?.mapsByHash[0]?.id as SbMapId | undefined
+  if (knownId) {
+    await new Promise<void>((resolve, reject) =>
+      dispatch(getMapInfo(knownId, { onSuccess: resolve, onError: reject })),
+    )
+    return new Promise(resolve =>
+      dispatch((_, getState) => resolve(getState().maps.byId.get(knownId))),
+    )
+  }
+  const bytes = await ipcRenderer.invoke('fsReadFile', file.path)
+  if (!bytes) {
+    return undefined
+  }
+  const fileName = file.path.split(/[\\/]/).pop() ?? 'map.scx'
+  const uploaded = await new Promise<UploadedMap>((resolve, reject) =>
+    dispatch(uploadMapFile(new File([bytes], fileName), { onSuccess: resolve, onError: reject })),
+  )
+  return uploaded.map
 }
 
 /**

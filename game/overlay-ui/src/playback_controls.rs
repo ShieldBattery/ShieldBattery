@@ -390,9 +390,6 @@ impl PractiseState {
 pub enum PractiseUnavailable {
     /// It was played under its map's own settings, whose triggers the sandbox doesn't run.
     MapSettings,
-    /// It wasn't played on ShieldBattery, so the map file its position is rebuilt on can't be
-    /// found.
-    NotShieldBattery,
     /// It is at its end, past the last moment it has to play on from.
     AtEnd,
 }
@@ -780,11 +777,6 @@ fn draw_practise_button(
             "playbackControls.practiseMapSettings",
             "A game played under its map's own settings can't be practised from: the sandbox \
              doesn't run the map's triggers."
-        ),
-        PractiseState::Unavailable(PractiseUnavailable::NotShieldBattery) => tr!(
-            "playbackControls.practiseNotShieldBattery",
-            "Only a game played on ShieldBattery can be practised from: its map is found from \
-             the game's record."
         ),
         PractiseState::Unavailable(PractiseUnavailable::AtEnd) => tr!(
             "playbackControls.practiseAtEnd",

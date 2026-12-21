@@ -197,6 +197,7 @@ type Documents = {
   '\n  mutation NewsUpdatePost($id: UUID!, $updates: NewsPostUpdates!) {\n    newsUpdatePost(id: $id, updates: $updates) {\n      id\n      title\n      summary\n      content\n      translations {\n        language\n        title\n        summary\n        content\n      }\n      publishedAt\n      updatedAt\n      coverImagePath\n      coverImageUrl\n      coverImageSmallUrl\n    }\n  }\n': typeof types.NewsUpdatePostDocument
   '\n  mutation NewsDeletePost($id: UUID!) {\n    newsDeletePost(id: $id)\n  }\n': typeof types.NewsDeletePostDocument
   '\n  query NewsPost($id: UUID!) {\n    newsPost(id: $id) {\n      id\n      title\n      content\n      translations {\n        language\n        title\n        content\n      }\n      publishedAt\n      coverImageUrl\n      coverImageSmallUrl\n      author {\n        id\n        name\n      }\n    }\n  }\n': typeof types.NewsPostDocument
+  '\n  query PractiseKnownMap($hashes: [String!]!) {\n    mapsByHash(hashes: $hashes) {\n      id\n    }\n  }\n': typeof types.PractiseKnownMapDocument
   '\n  fragment AccountSettings_CurrentUser on CurrentUser {\n    id\n    name\n    loginName\n    email\n    emailVerified\n    lastLoginNameChange\n    lastNameChange\n    nameChangeTokens\n    canChangeDisplayName\n    nextDisplayNameChangeAllowedAt\n  }\n': typeof types.AccountSettings_CurrentUserFragmentDoc
   '\n  query AccountSettings {\n    currentUser {\n      ...AccountSettings_CurrentUser\n    }\n  }\n': typeof types.AccountSettingsDocument
   '\n  mutation AccountSettingsChangePassword($currentPassword: String!, $newPassword: String!) {\n    userUpdateCurrent(currentPassword: $currentPassword, changes: { newPassword: $newPassword }) {\n      ...AccountSettings_CurrentUser\n    }\n  }\n': typeof types.AccountSettingsChangePasswordDocument
@@ -592,6 +593,8 @@ const documents: Documents = {
     types.NewsDeletePostDocument,
   '\n  query NewsPost($id: UUID!) {\n    newsPost(id: $id) {\n      id\n      title\n      content\n      translations {\n        language\n        title\n        content\n      }\n      publishedAt\n      coverImageUrl\n      coverImageSmallUrl\n      author {\n        id\n        name\n      }\n    }\n  }\n':
     types.NewsPostDocument,
+  '\n  query PractiseKnownMap($hashes: [String!]!) {\n    mapsByHash(hashes: $hashes) {\n      id\n    }\n  }\n':
+    types.PractiseKnownMapDocument,
   '\n  fragment AccountSettings_CurrentUser on CurrentUser {\n    id\n    name\n    loginName\n    email\n    emailVerified\n    lastLoginNameChange\n    lastNameChange\n    nameChangeTokens\n    canChangeDisplayName\n    nextDisplayNameChangeAllowedAt\n  }\n':
     types.AccountSettings_CurrentUserFragmentDoc,
   '\n  query AccountSettings {\n    currentUser {\n      ...AccountSettings_CurrentUser\n    }\n  }\n':
@@ -1759,6 +1762,12 @@ export function graphql(
 export function graphql(
   source: '\n  query NewsPost($id: UUID!) {\n    newsPost(id: $id) {\n      id\n      title\n      content\n      translations {\n        language\n        title\n        content\n      }\n      publishedAt\n      coverImageUrl\n      coverImageSmallUrl\n      author {\n        id\n        name\n      }\n    }\n  }\n',
 ): (typeof documents)['\n  query NewsPost($id: UUID!) {\n    newsPost(id: $id) {\n      id\n      title\n      content\n      translations {\n        language\n        title\n        content\n      }\n      publishedAt\n      coverImageUrl\n      coverImageSmallUrl\n      author {\n        id\n        name\n      }\n    }\n  }\n']
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(
+  source: '\n  query PractiseKnownMap($hashes: [String!]!) {\n    mapsByHash(hashes: $hashes) {\n      id\n    }\n  }\n',
+): (typeof documents)['\n  query PractiseKnownMap($hashes: [String!]!) {\n    mapsByHash(hashes: $hashes) {\n      id\n    }\n  }\n']
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */

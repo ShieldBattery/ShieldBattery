@@ -397,6 +397,13 @@ interface IpcInvokeables {
   /** Returns the page of indexed local map files matching `query`, plus the total match count. */
   localMapsQuery: (query: LocalMapQuery) => Promise<LocalMapQueryResult>
   /**
+   * The file in the local map index of the map the replay at `replayPath` was played on, by its
+   * path and its hash, or `undefined` if none is.
+   */
+  localMapsFindReplayMap: (
+    replayPath: string,
+  ) => Promise<{ path: string; hash: string } | undefined>
+  /**
    * Returns the folders directly beneath `parent` that hold map files (at any depth), or the
    * indexed roots when `parent` is unset.
    */

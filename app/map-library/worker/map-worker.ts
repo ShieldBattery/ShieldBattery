@@ -75,6 +75,7 @@ const calls: MapIndexCalls = {
     roots: watcher.getRoots(),
   }),
   findPathByHash: hash => db.findPathByHash(hash),
+  findBySize: (width, height, tileset) => db.findBySize(width, height, tileset),
   setRoots: nextRoots => watcher.setRoots(nextRoots),
 }
 

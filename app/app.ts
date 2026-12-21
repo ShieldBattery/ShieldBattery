@@ -63,6 +63,7 @@ import { LocalMapLibraryService, setupLocalMapLibrary } from './map-library'
 import { MapRootFolder } from './map-library/map-folders'
 import { LOCAL_MAP_JPEG_QUALITY, LocalMapImages } from './map-library/map-images'
 import { LocalMapTiles, MAP_TILE_JPEG_QUALITY } from './map-library/map-tiles'
+import { findReplayMapFile } from './map-library/replay-map'
 import { RenderedMapImage, WorkerMapImageRenderer } from './map-library/worker/map-renderer-client'
 import { ReplayLibraryService, setupReplayLibrary } from './replay-library'
 import { parseReplayChat, parseReplayMetadata } from './replay-library/replay-parser'
@@ -1315,6 +1316,15 @@ function setupIpc(localSettings: LocalSettingsManager, scrSettings: ScrSettingsM
     return parseReplayMetadata(replayPath)
   })
   ipcMain.handle('replayParseChat', (event, replayPath) => parseReplayChat(replayPath))
+  ipcMain.handle('localMapsFindReplayMap', async (event, replayPath) => {
+    const library = localMapLibrary
+    if (typeof replayPath !== 'string' || !library) {
+      return undefined
+    }
+    return findReplayMapFile(replayPath, (width, height, tileset) =>
+      library.findBySize(width, height, tileset),
+    )
+  })
 
   ipcMain.handle('shieldbatteryCheckFiles', () => checkShieldBatteryFiles())
   ipcMain.handle('shieldbatteryCheckGameConnection', () =>

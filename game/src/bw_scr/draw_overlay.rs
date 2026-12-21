@@ -2508,9 +2508,6 @@ fn practise_view(bw: &BwVars, replay: ReplayVars, replay_visions: u8) -> Practis
         None if crate::game_thread::is_ums() => {
             PractiseState::Unavailable(PractiseUnavailable::MapSettings)
         }
-        None if crate::game_thread::sbat_replay_data().is_none() => {
-            PractiseState::Unavailable(PractiseUnavailable::NotShieldBattery)
-        }
         // The replay steps no frame past its last, where the position would be taken.
         None if frame.saturating_add(1) >= replay.end_frame => {
             PractiseState::Unavailable(PractiseUnavailable::AtEnd)

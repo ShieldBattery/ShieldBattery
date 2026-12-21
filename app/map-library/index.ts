@@ -4,6 +4,7 @@ import createDeferred, { Deferred } from '../../common/async/deferred'
 import { getErrorStack } from '../../common/errors'
 import { TypedIpcMain, TypedIpcSender } from '../../common/ipc'
 import log from '../logger'
+import type { SizedMapFile } from './map-db'
 import { MapRootFolder } from './map-folders'
 import {
   CallRequest,
@@ -51,6 +52,11 @@ export class LocalMapLibraryService {
   /** The path of an indexed, readable map file with this hash. */
   findPathByHash(hash: string): Promise<string | undefined> {
     return this.call('findPathByHash', hash)
+  }
+
+  /** The indexed, readable files of maps of this size and tileset. */
+  findBySize(width: number, height: number, tileset: number): Promise<SizedMapFile[]> {
+    return this.call('findBySize', width, height, tileset)
   }
 
   /** Swaps the indexed folders. */
