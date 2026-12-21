@@ -729,6 +729,24 @@ All of the matchmaking types that we support. These values match the enum values
 """
 scalar MatchmakingType
 
+"""
+One of a player's most played maps, with their record on it across every game source, all
+time.
+"""
+type MostPlayedMap {
+	id: String!
+	"""
+	Games with a win or a loss for the player; always `wins + losses`.
+	"""
+	games: Int!
+	wins: Int!
+	losses: Int!
+	"""
+	The upload of this map file that the player played most.
+	"""
+	map: UploadedMap!
+}
+
 type Mutation {
 	"""
 	Commends another player from a game both users played in.
@@ -921,6 +939,19 @@ input NewsPostUpdates {
 	translations: [NewsPostTranslationInput!]
 	publishedAt: DateTime
 	coverImagePath: String
+}
+
+"""
+A player's record against one opponent race in 1v1 matchmaking games this season.
+"""
+type OneVOneMatchup {
+	id: String!
+	"""
+	The race the opponent played, after Random was resolved.
+	"""
+	opponentRace: AssignedRace!
+	wins: Int!
+	losses: Int!
 }
 
 """
@@ -1196,6 +1227,16 @@ type SbUser {
 	How many commends this user has received from other players, all time.
 	"""
 	commendCount: Int!
+	"""
+	This user's record against each opponent race in 1v1 matchmaking games this season, in
+	the order Terran, Protoss, Zerg. Races they have not played against are left out.
+	"""
+	oneVOneMatchups: [OneVOneMatchup!]!
+	"""
+	The maps this user has played most, all time and across every game source, most games
+	first. At most three; maps they have no finished games on are left out.
+	"""
+	mostPlayedMaps: [MostPlayedMap!]!
 }
 
 """

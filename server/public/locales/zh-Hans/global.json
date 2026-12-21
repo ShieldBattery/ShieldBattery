@@ -3619,8 +3619,7 @@
       "badge": "直播中",
       "uptimeHoursMinutes": "{{hours}}小时{{minutes}}分钟",
       "uptimeMinutes": "{{minutes}}分钟",
-      "viewerCount_other": "{{count}} 人观看",
-      "watch": "观看直播"
+      "viewerCount_other": "{{count}} 人观看"
     },
     "liveStreams": {
       "empty": "目前没有人在直播星际争霸。",
@@ -3644,9 +3643,6 @@
     "matchHistory": {
       "noMatchingGames": "没有符合条件的对局。",
       "retrievingError": "获取比赛历史时发生错误。"
-    },
-    "miniMatchHistory": {
-      "viewFullHistory": "查看完整对战记录"
     },
     "seasons": {
       "noMatchingGames": "{{user}} 在之前的赛季中没有进行过比赛。",
@@ -3760,6 +3756,8 @@
     },
     "contextMenu": {
       "addFriend": "添加好友",
+      "changeAvatar": "更换头像",
+      "changeDisplayName": "更改显示名",
       "copyUserId": "复制ID",
       "friendRemoved": "已删除好友",
       "friendRequestAccepted": "已接受好友请求",
@@ -3801,7 +3799,6 @@
       "receivedFriendRequest": "<0>{{user}}</0>向您发送了好友请求。"
     },
     "profile": {
-      "achievements": "成就",
       "admin": {
         "avatarRemoved": "头像已移除",
         "avatarRemoveError": "移除头像时出错",
@@ -3809,16 +3806,45 @@
         "removeAvatarBody": "这将永久删除 {{user}} 的头像。此操作无法撤销。",
         "removeAvatarTitle": "移除头像？"
       },
+      "allSeasons": "全部赛季",
+      "channelOwner": "所有者",
+      "channels": "频道",
       "commendCount_other": "{{count}} 次赞扬",
       "copyLink": "复制个人资料链接",
+      "fullStats": "完整统计",
+      "gameCount_other": "{{formattedCount}} 场游戏",
+      "hero": {
+        "games": "比赛",
+        "joined": "加入于 {{date}}",
+        "mainRace": "主种族",
+        "record": "战绩",
+        "winRate": "胜率"
+      },
       "latestGames": "最近游戏",
+      "live": {
+        "twitchHeading": "正在 Twitch 直播"
+      },
+      "mapWinRate": "胜率 <0>{{percent}}</0>",
+      "matchups": "对阵",
+      "matchupsScope": "1v1，本赛季",
       "moreActions": "更多操作",
+      "moreStats": "更多统计",
+      "mostPlayedMaps": "最常玩的地图",
+      "pastSeasons": "往期赛季",
+      "pastSeasonsLoadError": "加载往期赛季时出错。",
       "points": "积分",
+      "races": "种族",
+      "raceShareBelowOne": "<{{percent}}",
       "rank": "排名",
+      "ranks": {
+        "allLadders": "全部天梯",
+        "noRankedGames": "{{season}}没有排位对局",
+        "pastSeasons": "往期赛季",
+        "points_other": "积分",
+        "rating": "评分 {{rating}}"
+      },
       "rating": "评分",
       "record": "战绩",
-      "showAllRanks": "显示全部 {{total}} 个排名",
-      "showFewerRanks": "收起",
       "stats": {
         "allTime": "所有赛季",
         "downsampled_other": "为保持图表清晰，已精简显示{{count}}场游戏的数据。",
@@ -3831,17 +3857,18 @@
         "season": "赛季",
         "seasonDelta": "较上赛季 {{amount}}"
       },
-      "tabs": {
+      "subPages": {
         "admin": "管理",
-        "matchHistory": "比赛历史",
-        "season": "赛季",
-        "stats": "统计数据",
-        "summary": "概要"
+        "backToProfile": "资料",
+        "label": "资料页面",
+        "matchHistory": "对战记录",
+        "seasons": "赛季",
+        "stats": "统计数据"
       },
       "totalGames": "总比赛数",
-      "twitch": {
-        "liveBadge": "直播中"
-      },
+      "versusRace": "对{{race}}",
+      "viewAll": "查看全部",
+      "viewAllGames": "查看全部游戏",
       "viewAllRanks": "查看全部{{total}}项排名"
     },
     "profileOverlay": {

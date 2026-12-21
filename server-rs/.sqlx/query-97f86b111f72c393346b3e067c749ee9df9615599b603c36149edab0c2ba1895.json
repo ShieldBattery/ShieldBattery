@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n        WITH season AS (\n            SELECT COALESCE(\n                (\n                    SELECT start_date\n                    FROM matchmaking_seasons\n                    WHERE start_date <= (now() AT TIME ZONE 'UTC')\n                    ORDER BY start_date DESC\n                    LIMIT 1\n                ),\n                (SELECT MIN(start_date) FROM matchmaking_seasons)\n            ) AS start_date\n        )\n        SELECT\n            opponent.assigned_race::text AS \"race!\",\n            COUNT(*) FILTER (WHERE me.result = 'win') AS \"wins!\",\n            COUNT(*) FILTER (WHERE me.result = 'loss') AS \"losses!\"\n        FROM season\n        JOIN games_users me\n            ON me.user_id = $1\n            AND me.start_time >= season.start_date\n        JOIN games g ON g.id = me.game_id\n        JOIN games_users opponent\n            ON opponent.game_id = me.game_id\n            AND opponent.user_id <> me.user_id\n        WHERE me.result IN ('win', 'loss')\n            AND g.config->>'gameSource' = 'MATCHMAKING'\n            AND g.config->'gameSourceExtra'->>'type' = '1v1'\n            AND g.canceled_at IS NULL\n            AND NOT g.disputable\n            AND g.assigned_matchup IS NOT NULL\n            AND opponent.assigned_race IS NOT NULL\n        GROUP BY opponent.assigned_race\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "race!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "wins!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "losses!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "97f86b111f72c393346b3e067c749ee9df9615599b603c36149edab0c2ba1895"
+}

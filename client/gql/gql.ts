@@ -78,10 +78,13 @@ type Documents = {
   '\n  query AdminUserProfile($userId: SbUserId!, $includePermissions: Boolean!) {\n    user(id: $userId) {\n      id\n      ...AdminUserProfile_Permissions @include(if: $includePermissions)\n    }\n  }\n': typeof types.AdminUserProfileDocument
   '\n  fragment AdminUserProfile_Permissions on SbUser {\n    id\n    permissions {\n      id\n      editPermissions\n      debug\n      useDevelopmentClient\n      banUsers\n      manageLeagues\n      manageMaps\n      manageMapPools\n      manageMatchmaking\n      manageMatchmakingTimes\n      manageMatchmakingSeasons\n      massDeleteMaps\n      moderateChatChannels\n      manageNews\n      manageBugReports\n      manageGameReports\n      manageRestrictedNames\n      manageSignupCodes\n      manageLiveStreams\n    }\n  }\n': typeof types.AdminUserProfile_PermissionsFragmentDoc
   '\n  mutation AdminUpdateUserPermissions($userId: SbUserId!, $permissions: SbPermissionsInput!) {\n    userUpdatePermissions(userId: $userId, permissions: $permissions) {\n      ...AdminUserProfile_Permissions\n    }\n  }\n': typeof types.AdminUpdateUserPermissionsDocument
+  '\n  query OwnProfileMenu {\n    currentUser {\n      id\n      name\n      lastNameChange\n      canChangeDisplayName\n      nextDisplayNameChangeAllowedAt\n    }\n  }\n': typeof types.OwnProfileMenuDocument
+  '\n  query ProfileMatchups($userId: SbUserId!) {\n    user(id: $userId) {\n      id\n      oneVOneMatchups {\n        id\n        opponentRace\n        wins\n        losses\n      }\n    }\n  }\n': typeof types.ProfileMatchupsDocument
+  '\n  query ProfileMostPlayedMaps($userId: SbUserId!) {\n    user(id: $userId) {\n      id\n      mostPlayedMaps {\n        id\n        games\n        wins\n        losses\n        map {\n          id\n          name\n          mapFile {\n            id\n            image256Url\n            image512Url\n            image1024Url\n            image2048Url\n            width\n            height\n          }\n        }\n      }\n    }\n  }\n': typeof types.ProfileMostPlayedMapsDocument
   '\n  query UserProfileOverlayLive($userId: SbUserId!) {\n    user(id: $userId) {\n      id\n      commendCount\n      liveStream {\n        id\n        twitchLogin\n        title\n        viewerCount\n      }\n    }\n  }\n': typeof types.UserProfileOverlayLiveDocument
   '\n  query UserRankedModes($userId: SbUserId!) {\n    userRankedModes(userId: $userId) {\n      matchmakingType\n      totalGames\n      wins\n      losses\n      rating\n      delta\n    }\n  }\n': typeof types.UserRankedModesDocument
   '\n  query UserRatingHistory($userId: SbUserId!, $matchmakingType: MatchmakingType!) {\n    userRatingHistory(userId: $userId, matchmakingType: $matchmakingType) {\n      matchmakingType\n      totalGames\n      downsampled\n      points {\n        changeDate\n        rating\n        points\n        seasonId\n      }\n    }\n  }\n': typeof types.UserRatingHistoryDocument
-  '\n  query UserProfileHeader($userId: SbUserId!) {\n    user(id: $userId) {\n      id\n      commendCount\n      twitchChannel {\n        id\n        twitchLogin\n        twitchDisplayName\n      }\n      liveStream {\n        id\n        twitchLogin\n        title\n        gameName\n        viewerCount\n        startedAt\n        thumbnailUrl\n      }\n    }\n  }\n': typeof types.UserProfileHeaderDocument
+  '\n  query UserProfileHeader($userId: SbUserId!) {\n    user(id: $userId) {\n      id\n      commendCount\n      twitchChannel {\n        id\n        twitchLogin\n        twitchDisplayName\n      }\n      liveStream {\n        id\n        twitchLogin\n        title\n        viewerCount\n        startedAt\n        thumbnailUrl\n      }\n    }\n  }\n': typeof types.UserProfileHeaderDocument
 }
 const documents: Documents = {
   '\n  query AdminNewsList($first: Int, $after: String) {\n    newsPosts(includeUnpublished: true, first: $first, after: $after) {\n      edges {\n        node {\n          id\n          title\n          summary\n          publishedAt\n          updatedAt\n          author {\n            id\n            name\n          }\n        }\n      }\n      pageInfo {\n        hasNextPage\n        endCursor\n      }\n    }\n  }\n':
@@ -211,13 +214,19 @@ const documents: Documents = {
     types.AdminUserProfile_PermissionsFragmentDoc,
   '\n  mutation AdminUpdateUserPermissions($userId: SbUserId!, $permissions: SbPermissionsInput!) {\n    userUpdatePermissions(userId: $userId, permissions: $permissions) {\n      ...AdminUserProfile_Permissions\n    }\n  }\n':
     types.AdminUpdateUserPermissionsDocument,
+  '\n  query OwnProfileMenu {\n    currentUser {\n      id\n      name\n      lastNameChange\n      canChangeDisplayName\n      nextDisplayNameChangeAllowedAt\n    }\n  }\n':
+    types.OwnProfileMenuDocument,
+  '\n  query ProfileMatchups($userId: SbUserId!) {\n    user(id: $userId) {\n      id\n      oneVOneMatchups {\n        id\n        opponentRace\n        wins\n        losses\n      }\n    }\n  }\n':
+    types.ProfileMatchupsDocument,
+  '\n  query ProfileMostPlayedMaps($userId: SbUserId!) {\n    user(id: $userId) {\n      id\n      mostPlayedMaps {\n        id\n        games\n        wins\n        losses\n        map {\n          id\n          name\n          mapFile {\n            id\n            image256Url\n            image512Url\n            image1024Url\n            image2048Url\n            width\n            height\n          }\n        }\n      }\n    }\n  }\n':
+    types.ProfileMostPlayedMapsDocument,
   '\n  query UserProfileOverlayLive($userId: SbUserId!) {\n    user(id: $userId) {\n      id\n      commendCount\n      liveStream {\n        id\n        twitchLogin\n        title\n        viewerCount\n      }\n    }\n  }\n':
     types.UserProfileOverlayLiveDocument,
   '\n  query UserRankedModes($userId: SbUserId!) {\n    userRankedModes(userId: $userId) {\n      matchmakingType\n      totalGames\n      wins\n      losses\n      rating\n      delta\n    }\n  }\n':
     types.UserRankedModesDocument,
   '\n  query UserRatingHistory($userId: SbUserId!, $matchmakingType: MatchmakingType!) {\n    userRatingHistory(userId: $userId, matchmakingType: $matchmakingType) {\n      matchmakingType\n      totalGames\n      downsampled\n      points {\n        changeDate\n        rating\n        points\n        seasonId\n      }\n    }\n  }\n':
     types.UserRatingHistoryDocument,
-  '\n  query UserProfileHeader($userId: SbUserId!) {\n    user(id: $userId) {\n      id\n      commendCount\n      twitchChannel {\n        id\n        twitchLogin\n        twitchDisplayName\n      }\n      liveStream {\n        id\n        twitchLogin\n        title\n        gameName\n        viewerCount\n        startedAt\n        thumbnailUrl\n      }\n    }\n  }\n':
+  '\n  query UserProfileHeader($userId: SbUserId!) {\n    user(id: $userId) {\n      id\n      commendCount\n      twitchChannel {\n        id\n        twitchLogin\n        twitchDisplayName\n      }\n      liveStream {\n        id\n        twitchLogin\n        title\n        viewerCount\n        startedAt\n        thumbnailUrl\n      }\n    }\n  }\n':
     types.UserProfileHeaderDocument,
 }
 
@@ -623,6 +632,24 @@ export function graphql(
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
 export function graphql(
+  source: '\n  query OwnProfileMenu {\n    currentUser {\n      id\n      name\n      lastNameChange\n      canChangeDisplayName\n      nextDisplayNameChangeAllowedAt\n    }\n  }\n',
+): (typeof documents)['\n  query OwnProfileMenu {\n    currentUser {\n      id\n      name\n      lastNameChange\n      canChangeDisplayName\n      nextDisplayNameChangeAllowedAt\n    }\n  }\n']
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(
+  source: '\n  query ProfileMatchups($userId: SbUserId!) {\n    user(id: $userId) {\n      id\n      oneVOneMatchups {\n        id\n        opponentRace\n        wins\n        losses\n      }\n    }\n  }\n',
+): (typeof documents)['\n  query ProfileMatchups($userId: SbUserId!) {\n    user(id: $userId) {\n      id\n      oneVOneMatchups {\n        id\n        opponentRace\n        wins\n        losses\n      }\n    }\n  }\n']
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(
+  source: '\n  query ProfileMostPlayedMaps($userId: SbUserId!) {\n    user(id: $userId) {\n      id\n      mostPlayedMaps {\n        id\n        games\n        wins\n        losses\n        map {\n          id\n          name\n          mapFile {\n            id\n            image256Url\n            image512Url\n            image1024Url\n            image2048Url\n            width\n            height\n          }\n        }\n      }\n    }\n  }\n',
+): (typeof documents)['\n  query ProfileMostPlayedMaps($userId: SbUserId!) {\n    user(id: $userId) {\n      id\n      mostPlayedMaps {\n        id\n        games\n        wins\n        losses\n        map {\n          id\n          name\n          mapFile {\n            id\n            image256Url\n            image512Url\n            image1024Url\n            image2048Url\n            width\n            height\n          }\n        }\n      }\n    }\n  }\n']
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(
   source: '\n  query UserProfileOverlayLive($userId: SbUserId!) {\n    user(id: $userId) {\n      id\n      commendCount\n      liveStream {\n        id\n        twitchLogin\n        title\n        viewerCount\n      }\n    }\n  }\n',
 ): (typeof documents)['\n  query UserProfileOverlayLive($userId: SbUserId!) {\n    user(id: $userId) {\n      id\n      commendCount\n      liveStream {\n        id\n        twitchLogin\n        title\n        viewerCount\n      }\n    }\n  }\n']
 /**
@@ -641,8 +668,8 @@ export function graphql(
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
 export function graphql(
-  source: '\n  query UserProfileHeader($userId: SbUserId!) {\n    user(id: $userId) {\n      id\n      commendCount\n      twitchChannel {\n        id\n        twitchLogin\n        twitchDisplayName\n      }\n      liveStream {\n        id\n        twitchLogin\n        title\n        gameName\n        viewerCount\n        startedAt\n        thumbnailUrl\n      }\n    }\n  }\n',
-): (typeof documents)['\n  query UserProfileHeader($userId: SbUserId!) {\n    user(id: $userId) {\n      id\n      commendCount\n      twitchChannel {\n        id\n        twitchLogin\n        twitchDisplayName\n      }\n      liveStream {\n        id\n        twitchLogin\n        title\n        gameName\n        viewerCount\n        startedAt\n        thumbnailUrl\n      }\n    }\n  }\n']
+  source: '\n  query UserProfileHeader($userId: SbUserId!) {\n    user(id: $userId) {\n      id\n      commendCount\n      twitchChannel {\n        id\n        twitchLogin\n        twitchDisplayName\n      }\n      liveStream {\n        id\n        twitchLogin\n        title\n        viewerCount\n        startedAt\n        thumbnailUrl\n      }\n    }\n  }\n',
+): (typeof documents)['\n  query UserProfileHeader($userId: SbUserId!) {\n    user(id: $userId) {\n      id\n      commendCount\n      twitchChannel {\n        id\n        twitchLogin\n        twitchDisplayName\n      }\n      liveStream {\n        id\n        twitchLogin\n        title\n        viewerCount\n        startedAt\n        thumbnailUrl\n      }\n    }\n  }\n']
 
 export function graphql(source: string) {
   return (documents as any)[source] ?? {}

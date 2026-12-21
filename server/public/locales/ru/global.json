@@ -3814,8 +3814,7 @@
       "viewerCount_one": "{{count}} зритель",
       "viewerCount_few": "{{count}} зрителя",
       "viewerCount_many": "{{count}} зрителей",
-      "viewerCount_other": "{{count}} зрителя",
-      "watch": "Смотреть стрим"
+      "viewerCount_other": "{{count}} зрителя"
     },
     "liveStreams": {
       "empty": "Сейчас никто не стримит StarCraft.",
@@ -3842,9 +3841,6 @@
     "matchHistory": {
       "noMatchingGames": "Нет подходящих игр.",
       "retrievingError": "Не удалось получить историю матчей."
-    },
-    "miniMatchHistory": {
-      "viewFullHistory": "Посмотреть полную историю матчей"
     },
     "seasons": {
       "noMatchingGames": "Пользователь {{user}} не играл в прошлых сезонах.",
@@ -3964,6 +3960,8 @@
     },
     "contextMenu": {
       "addFriend": "Добавить в друзья",
+      "changeAvatar": "Изменить аватар",
+      "changeDisplayName": "Изменить отображаемое имя",
       "copyUserId": "Скопировать ID",
       "friendRemoved": "Друг удалён",
       "friendRequestAccepted": "Запрос дружбы принят",
@@ -4005,7 +4003,6 @@
       "receivedFriendRequest": "<0>{{user}}</0> отправил вам запрос на добавление в друзья."
     },
     "profile": {
-      "achievements": "Достижения",
       "admin": {
         "avatarRemoved": "Аватар удалён",
         "avatarRemoveError": "Не удалось удалить аватар",
@@ -4013,19 +4010,54 @@
         "removeAvatarBody": "Аватар пользователя {{user}} будет удалён навсегда. Это действие нельзя отменить.",
         "removeAvatarTitle": "Удалить аватар?"
       },
+      "allSeasons": "Все сезоны",
+      "channelOwner": "Владелец",
+      "channels": "Каналы",
       "commendCount_one": "{{count}} похвала",
       "commendCount_few": "{{count}} похвалы",
       "commendCount_many": "{{count}} похвал",
       "commendCount_other": "{{count}} похвалы",
       "copyLink": "Скопировать ссылку на профиль",
+      "fullStats": "Вся статистика",
+      "gameCount_one": "{{formattedCount}} игра",
+      "gameCount_few": "{{formattedCount}} игры",
+      "gameCount_many": "{{formattedCount}} игр",
+      "gameCount_other": "{{formattedCount}} игры",
+      "hero": {
+        "games": "Игры",
+        "joined": "В сообществе с {{date}}",
+        "mainRace": "Основная раса",
+        "record": "Победы/поражения",
+        "winRate": "Процент побед"
+      },
       "latestGames": "Последние игры",
+      "live": {
+        "twitchHeading": "В эфире на Twitch"
+      },
+      "mapWinRate": "<0>{{percent}}</0> побед",
+      "matchups": "Матчапы",
+      "matchupsScope": "1v1, этот сезон",
       "moreActions": "Больше действий",
+      "moreStats": "Больше статистики",
+      "mostPlayedMaps": "Самые частые карты",
+      "pastSeasons": "Прошлые сезоны",
+      "pastSeasonsLoadError": "Не удалось загрузить прошлые сезоны.",
       "points": "Очки",
+      "races": "Расы",
+      "raceShareBelowOne": "<{{percent}}",
       "rank": "Ранг",
+      "ranks": {
+        "allLadders": "Все ладдеры",
+        "noRankedGames": "Нет рейтинговых игр в {{season}}",
+        "pastSeasons": "Прошлые сезоны",
+        "points_one": "очко",
+        "points_few": "очка",
+        "points_many": "очков",
+        "points_other": "очка",
+        "rating": "рейтинг {{rating}}"
+      },
       "rating": "Рейтинг",
       "record": "Рекорд",
-      "showAllRanks": "Показать все ранги ({{total}})",
-      "showFewerRanks": "Свернуть",
       "stats": {
         "allTime": "Все сезоны",
         "downsampled_one": "Чтобы график оставался читаемым, показан упрощённый вид {{count}} игры.",
@@ -4041,17 +4073,18 @@
         "season": "Сезон",
         "seasonDelta": "{{amount}} к прошлому сезону"
       },
-      "tabs": {
-        "admin": "Админ",
+      "subPages": {
+        "admin": "Администрирование",
+        "backToProfile": "Профиль",
+        "label": "Разделы профиля",
         "matchHistory": "История матчей",
-        "season": "Сезоны",
-        "stats": "Статистика",
-        "summary": "Краткое содержание"
+        "seasons": "Сезоны",
+        "stats": "Статистика"
       },
       "totalGames": "Всего игр",
-      "twitch": {
-        "liveBadge": "В эфире"
-      },
+      "versusRace": "vs {{race}}",
+      "viewAll": "Показать все",
+      "viewAllGames": "Все игры",
       "viewAllRanks": "Показать все ранги ({{total}})"
     },
     "profileOverlay": {

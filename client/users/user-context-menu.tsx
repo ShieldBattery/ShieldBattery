@@ -5,7 +5,6 @@ import styled from 'styled-components'
 import { assertUnreachable } from '../../common/assert-unreachable'
 import { appendToMultimap, mergeMultimaps } from '../../common/data-structures/maps'
 import { getLobbyPlayers } from '../../common/lobbies'
-import { UserRelationshipKind } from '../../common/users/relationships'
 import { makeSbUserId, SbUserId } from '../../common/users/sb-user-id'
 import { useCurrentActivity } from '../activity/current-activity'
 import { useHasAnyPermission } from '../admin/admin-permissions'
@@ -22,17 +21,17 @@ import { useNavigationTracker } from '../navigation/navigation-tracker'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import {
-  acceptFriendRequest,
   blockUser,
   removeFriend,
   removeFriendRequest,
-  sendFriendRequest,
   unblockUser,
 } from '../social/action-creators'
 import { useJoinFriendLobby } from '../social/join-friend-lobby'
 import { userRelationshipErrorToString } from '../social/relationship-errors'
+import { useFriendRequestActions, useViewerRelationship } from '../social/viewer-relationship'
 import { navigateToWhisper } from '../whispers/action-creators'
 import { navigateToUserProfile } from './action-creators'
+import { useOwnProfileMenuItems } from './own-profile-menu-items'
 import { UserProfileSubPage } from './user-profile-sub-page'
 
 const LoadingItem = styled(MenuItem)`
@@ -142,7 +141,10 @@ export function useBaseUserMenuItems(userId: SbUserId) {
 
 export interface ConnectedUserContextMenuProps {
   userId: SbUserId
-  /** The profile menu omits profile navigation, since it's already on that user's profile. */
+  /**
+   * The profile menu omits profile navigation, since it's already on that user's profile. On your
+   * own profile it holds the actions for editing it.
+   */
   variant?: 'context' | 'profile'
   /**
    * An optional component that will be used for rendering menu items. This component can modify
@@ -194,31 +196,12 @@ function ConnectedUserContextMenuContents({
   const isInCurrentLobby = useAppSelector(s => getLobbyPlayers(s.lobby.info).includes(userId))
   const joinFriendLobby = useJoinFriendLobby(userId)
 
-  const relationshipKind = useAppSelector(s => {
-    if (s.relationships.friends.has(userId)) {
-      return UserRelationshipKind.Friend
-    } else if (s.relationships.incomingRequests.has(userId)) {
-      return UserRelationshipKind.FriendRequest
-    } else if (s.relationships.outgoingRequests.has(userId)) {
-      return UserRelationshipKind.FriendRequest
-    } else if (s.relationships.blocks.has(userId)) {
-      return UserRelationshipKind.Block
-    } else {
-      return undefined
-    }
-  })
-  const isOutgoing = useAppSelector(s => {
-    if (s.relationships.friends.has(userId)) {
-      return false
-    } else if (s.relationships.incomingRequests.has(userId)) {
-      return false
-    } else if (s.relationships.outgoingRequests.has(userId)) {
-      return true
-    } else if (s.relationships.blocks.has(userId)) {
-      return false
-    } else {
-      return false
-    }
+  const relationship = useViewerRelationship(userId)
+  const isBlocked = relationship === 'blocked'
+  const friendRequestActions = useFriendRequestActions()
+  const ownProfileItems = useOwnProfileMenuItems({
+    enabled: variant === 'profile' && !!selfUser && selfUser.id === userId,
+    onDismiss,
   })
 
   const baseItems = useBaseUserMenuItems(userId)
@@ -231,6 +214,10 @@ function ConnectedUserContextMenuContents({
       <LoadingItem key='loading' text={t('users.contextMenu.loadingUsers', 'Loading user…')} />,
     )
   } else {
+    for (const item of ownProfileItems) {
+      appendToMultimap(items, MenuItemCategory.General, item)
+    }
+
     if (isNavigationAvailable && variant === 'context') {
       appendToMultimap(
         items,
@@ -247,7 +234,7 @@ function ConnectedUserContextMenuContents({
       )
     }
 
-    if (canOpenAdminPage && isNavigationAvailable && variant === 'context') {
+    if (canOpenAdminPage && isNavigationAvailable) {
       appendToMultimap(
         items,
         MenuItemCategory.General,
@@ -281,11 +268,7 @@ function ConnectedUserContextMenuContents({
     }
 
     if (user.id !== selfUser?.id) {
-      if (
-        currentActivity?.kind === 'lobby' &&
-        relationshipKind !== UserRelationshipKind.Block &&
-        !isInCurrentLobby
-      ) {
+      if (currentActivity?.kind === 'lobby' && !isBlocked && !isInCurrentLobby) {
         appendToMultimap(
           items,
           MenuItemCategory.General,
@@ -314,7 +297,7 @@ function ConnectedUserContextMenuContents({
         )
       }
 
-      if (isNavigationAvailable && relationshipKind !== UserRelationshipKind.Block) {
+      if (isNavigationAvailable && !isBlocked) {
         appendToMultimap(
           items,
           MenuItemCategory.General,
@@ -347,8 +330,8 @@ function ConnectedUserContextMenuContents({
         )
       }
 
-      switch (relationshipKind) {
-        case UserRelationshipKind.Friend:
+      switch (relationship) {
+        case 'friend':
           appendToMultimap(
             items,
             MenuItemCategory.General,
@@ -382,76 +365,59 @@ function ConnectedUserContextMenuContents({
             />,
           )
           break
-        case UserRelationshipKind.FriendRequest:
-          if (isOutgoing) {
-            appendToMultimap(
-              items,
-              MenuItemCategory.General,
-              <MenuItem
-                key='remove-friend-request'
-                text={t('users.contextMenu.removeFriendRequest', 'Remove friend request')}
-                onClick={() => {
-                  dispatch(
-                    removeFriendRequest(userId, {
-                      onSuccess: () => {
-                        snackbarController.showSnackbar(
-                          t('users.contextMenu.friendRequestRemoved', 'Friend request removed'),
-                        )
-                      },
-                      onError: err => {
-                        snackbarController.showSnackbar(
-                          userRelationshipErrorToString(
-                            err,
-                            t(
-                              'users.errors.friendsList.errorRemovingFriendRequest',
-                              'Error removing friend request',
-                            ),
-                            t,
+        case 'outgoingRequest':
+          appendToMultimap(
+            items,
+            MenuItemCategory.General,
+            <MenuItem
+              key='remove-friend-request'
+              text={t('users.contextMenu.removeFriendRequest', 'Remove friend request')}
+              onClick={() => {
+                dispatch(
+                  removeFriendRequest(userId, {
+                    onSuccess: () => {
+                      snackbarController.showSnackbar(
+                        t('users.contextMenu.friendRequestRemoved', 'Friend request removed'),
+                      )
+                    },
+                    onError: err => {
+                      snackbarController.showSnackbar(
+                        userRelationshipErrorToString(
+                          err,
+                          t(
+                            'users.errors.friendsList.errorRemovingFriendRequest',
+                            'Error removing friend request',
                           ),
-                        )
-                      },
-                    }),
-                  )
-                  onDismiss()
-                }}
-              />,
-            )
-          } else {
-            appendToMultimap(
-              items,
-              MenuItemCategory.General,
-              <MenuItem
-                key='accept-friend-request'
-                text={t('users.contextMenu.addFriend', 'Add friend')}
-                onClick={() => {
-                  dispatch(
-                    acceptFriendRequest(userId, {
-                      onSuccess: () => {
-                        snackbarController.showSnackbar(
-                          t('users.contextMenu.friendRequestAccepted', 'Friend request accepted'),
-                        )
-                      },
-                      onError: err => {
-                        snackbarController.showSnackbar(
-                          userRelationshipErrorToString(
-                            err,
-                            t(
-                              'users.errors.friendsList.errorAcceptingFriendRequest',
-                              'Error accepting friend request',
-                            ),
-                            t,
-                          ),
-                        )
-                      },
-                    }),
-                  )
-                  onDismiss()
-                }}
-              />,
-            )
-          }
+                          t,
+                        ),
+                      )
+                    },
+                  }),
+                )
+                onDismiss()
+              }}
+            />,
+          )
           break
-        case UserRelationshipKind.Block:
+        case 'incomingRequest':
+          // The profile hero has its own Add friend button for this relationship.
+          if (variant === 'profile') {
+            break
+          }
+          appendToMultimap(
+            items,
+            MenuItemCategory.General,
+            <MenuItem
+              key='accept-friend-request'
+              text={t('users.contextMenu.addFriend', 'Add friend')}
+              onClick={() => {
+                friendRequestActions.accept(userId)
+                onDismiss()
+              }}
+            />,
+          )
+          break
+        case 'blocked':
           appendToMultimap(
             items,
             MenuItemCategory.General,
@@ -486,6 +452,10 @@ function ConnectedUserContextMenuContents({
           )
           break
         case undefined:
+          // The profile hero has its own Add friend button for this relationship.
+          if (variant === 'profile') {
+            break
+          }
           appendToMultimap(
             items,
             MenuItemCategory.General,
@@ -493,37 +463,17 @@ function ConnectedUserContextMenuContents({
               key='add-friend'
               text={t('users.contextMenu.addFriend', 'Add friend')}
               onClick={() => {
-                dispatch(
-                  sendFriendRequest(userId, {
-                    onSuccess: () => {
-                      snackbarController.showSnackbar(
-                        t('users.contextMenu.friendRequestSent', 'Friend request sent'),
-                      )
-                    },
-                    onError: err => {
-                      snackbarController.showSnackbar(
-                        userRelationshipErrorToString(
-                          err,
-                          t(
-                            'users.errors.friendsList.errorSendingFriendRequest',
-                            'Error sending friend request',
-                          ),
-                          t,
-                        ),
-                      )
-                    },
-                  }),
-                )
+                friendRequestActions.send(userId)
                 onDismiss()
               }}
             />,
           )
           break
         default:
-          assertUnreachable(relationshipKind)
+          assertUnreachable(relationship)
       }
 
-      if (relationshipKind !== UserRelationshipKind.Block) {
+      if (!isBlocked) {
         appendToMultimap(
           items,
           MenuItemCategory.General,

@@ -3619,8 +3619,7 @@
       "badge": "라이브",
       "uptimeHoursMinutes": "{{hours}}시간 {{minutes}}분",
       "uptimeMinutes": "{{minutes}}분",
-      "viewerCount_other": "시청자 {{count}}명",
-      "watch": "방송 보기"
+      "viewerCount_other": "시청자 {{count}}명"
     },
     "liveStreams": {
       "empty": "지금 스타크래프트를 방송 중인 사람이 없습니다.",
@@ -3644,9 +3643,6 @@
     "matchHistory": {
       "noMatchingGames": "일치하는 게임이 없습니다.",
       "retrievingError": "전적을 불러오는 중 오류가 발생했습니다."
-    },
-    "miniMatchHistory": {
-      "viewFullHistory": "전체 전적 보기"
     },
     "seasons": {
       "noMatchingGames": "{{user}}님은 이전 시즌에 게임을 플레이하지 않았습니다.",
@@ -3760,6 +3756,8 @@
     },
     "contextMenu": {
       "addFriend": "친구 추가",
+      "changeAvatar": "아바타 변경",
+      "changeDisplayName": "표시 이름 변경",
       "copyUserId": "ID 복사",
       "friendRemoved": "친구가 제거되었습니다",
       "friendRequestAccepted": "친구 요청이 수락되었습니다",
@@ -3801,7 +3799,6 @@
       "receivedFriendRequest": "<0>{{user}}</0>님이 친구 요청을 보냈습니다."
     },
     "profile": {
-      "achievements": "업적",
       "admin": {
         "avatarRemoved": "아바타가 제거되었습니다",
         "avatarRemoveError": "아바타를 제거하는 중 문제가 발생했습니다",
@@ -3809,16 +3806,45 @@
         "removeAvatarBody": "{{user}}님의 아바타를 영구적으로 삭제합니다. 이 작업은 되돌릴 수 없습니다.",
         "removeAvatarTitle": "아바타를 제거하시겠습니까?"
       },
+      "allSeasons": "모든 시즌",
+      "channelOwner": "소유자",
+      "channels": "채널",
       "commendCount_other": "칭찬 {{count}}회",
       "copyLink": "프로필 링크 복사",
+      "fullStats": "전체 스탯",
+      "gameCount_other": "{{formattedCount}}게임",
+      "hero": {
+        "games": "경기",
+        "joined": "{{date}} 가입",
+        "mainRace": "주종족",
+        "record": "전적",
+        "winRate": "승률"
+      },
       "latestGames": "최근 게임",
+      "live": {
+        "twitchHeading": "Twitch에서 방송 중"
+      },
+      "mapWinRate": "승률 <0>{{percent}}</0>",
+      "matchups": "종족전",
+      "matchupsScope": "1v1, 이번 시즌",
       "moreActions": "추가 작업",
+      "moreStats": "추가 스탯",
+      "mostPlayedMaps": "많이 플레이한 맵",
+      "pastSeasons": "지난 시즌",
+      "pastSeasonsLoadError": "지난 시즌을 불러오는 중 오류가 발생했습니다.",
       "points": "점수",
+      "races": "종족",
+      "raceShareBelowOne": "<{{percent}}",
       "rank": "순위",
+      "ranks": {
+        "allLadders": "모든 래더",
+        "noRankedGames": "{{season}}에는 래더 게임이 없습니다",
+        "pastSeasons": "지난 시즌",
+        "points_other": "점",
+        "rating": "레이팅 {{rating}}"
+      },
       "rating": "레이팅",
       "record": "전적",
-      "showAllRanks": "전체 순위 {{total}}개 보기",
-      "showFewerRanks": "간략히 보기",
       "stats": {
         "allTime": "전체 시즌",
         "downsampled_other": "차트가 잘 보이도록 게임 {{count}}개를 간추려 표시합니다.",
@@ -3831,17 +3857,18 @@
         "season": "시즌",
         "seasonDelta": "지난 시즌 대비 {{amount}}"
       },
-      "tabs": {
+      "subPages": {
         "admin": "관리자",
-        "matchHistory": "경기 기록",
-        "season": "시즌",
-        "stats": "통계",
-        "summary": "요약"
+        "backToProfile": "프로필",
+        "label": "프로필 페이지",
+        "matchHistory": "전적",
+        "seasons": "시즌",
+        "stats": "스탯"
       },
       "totalGames": "총 게임 수",
-      "twitch": {
-        "liveBadge": "라이브"
-      },
+      "versusRace": "vs {{race}}",
+      "viewAll": "모두 보기",
+      "viewAllGames": "모든 게임 보기",
       "viewAllRanks": "{{total}}개 순위 모두 보기"
     },
     "profileOverlay": {

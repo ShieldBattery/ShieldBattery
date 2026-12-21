@@ -1231,6 +1231,63 @@ export type AdminUpdateUserPermissionsMutation = {
   }
 }
 
+export type OwnProfileMenuQueryVariables = Exact<{ [key: string]: never }>
+
+export type OwnProfileMenuQuery = {
+  currentUser: {
+    id: Types.SbUserId
+    name: string
+    lastNameChange: string | null
+    canChangeDisplayName: boolean
+    nextDisplayNameChangeAllowedAt: string | null
+  } | null
+}
+
+export type ProfileMatchupsQueryVariables = Exact<{
+  userId: Types.SbUserId
+}>
+
+export type ProfileMatchupsQuery = {
+  user: {
+    id: Types.SbUserId
+    oneVOneMatchups: Array<{
+      id: string
+      opponentRace: Types.AssignedRaceChar
+      wins: number
+      losses: number
+    }>
+  } | null
+}
+
+export type ProfileMostPlayedMapsQueryVariables = Exact<{
+  userId: Types.SbUserId
+}>
+
+export type ProfileMostPlayedMapsQuery = {
+  user: {
+    id: Types.SbUserId
+    mostPlayedMaps: Array<{
+      id: string
+      games: number
+      wins: number
+      losses: number
+      map: {
+        id: Types.SbMapId
+        name: string
+        mapFile: {
+          id: string
+          image256Url: string
+          image512Url: string
+          image1024Url: string
+          image2048Url: string
+          width: number
+          height: number
+        }
+      }
+    }>
+  } | null
+}
+
 export type UserProfileOverlayLiveQueryVariables = Exact<{
   userId: Types.SbUserId
 }>
@@ -1285,7 +1342,6 @@ export type UserProfileHeaderQuery = {
       id: string
       twitchLogin: string
       title: string
-      gameName: string
       viewerCount: number
       startedAt: string
       thumbnailUrl: string
@@ -6584,6 +6640,172 @@ export const AdminUpdateUserPermissionsDocument = {
   AdminUpdateUserPermissionsMutation,
   AdminUpdateUserPermissionsMutationVariables
 >
+export const OwnProfileMenuDocument = {
+  kind: 'Document',
+  definitions: [
+    {
+      kind: 'OperationDefinition',
+      operation: 'query',
+      name: { kind: 'Name', value: 'OwnProfileMenu' },
+      selectionSet: {
+        kind: 'SelectionSet',
+        selections: [
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'currentUser' },
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'name' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'lastNameChange' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'canChangeDisplayName' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'nextDisplayNameChangeAllowedAt' } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<OwnProfileMenuQuery, OwnProfileMenuQueryVariables>
+export const ProfileMatchupsDocument = {
+  kind: 'Document',
+  definitions: [
+    {
+      kind: 'OperationDefinition',
+      operation: 'query',
+      name: { kind: 'Name', value: 'ProfileMatchups' },
+      variableDefinitions: [
+        {
+          kind: 'VariableDefinition',
+          variable: { kind: 'Variable', name: { kind: 'Name', value: 'userId' } },
+          type: {
+            kind: 'NonNullType',
+            type: { kind: 'NamedType', name: { kind: 'Name', value: 'SbUserId' } },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: 'SelectionSet',
+        selections: [
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'user' },
+            arguments: [
+              {
+                kind: 'Argument',
+                name: { kind: 'Name', value: 'id' },
+                value: { kind: 'Variable', name: { kind: 'Name', value: 'userId' } },
+              },
+            ],
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'oneVOneMatchups' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'opponentRace' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'wins' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'losses' } },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<ProfileMatchupsQuery, ProfileMatchupsQueryVariables>
+export const ProfileMostPlayedMapsDocument = {
+  kind: 'Document',
+  definitions: [
+    {
+      kind: 'OperationDefinition',
+      operation: 'query',
+      name: { kind: 'Name', value: 'ProfileMostPlayedMaps' },
+      variableDefinitions: [
+        {
+          kind: 'VariableDefinition',
+          variable: { kind: 'Variable', name: { kind: 'Name', value: 'userId' } },
+          type: {
+            kind: 'NonNullType',
+            type: { kind: 'NamedType', name: { kind: 'Name', value: 'SbUserId' } },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: 'SelectionSet',
+        selections: [
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'user' },
+            arguments: [
+              {
+                kind: 'Argument',
+                name: { kind: 'Name', value: 'id' },
+                value: { kind: 'Variable', name: { kind: 'Name', value: 'userId' } },
+              },
+            ],
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'mostPlayedMaps' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'games' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'wins' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'losses' } },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'map' },
+                        selectionSet: {
+                          kind: 'SelectionSet',
+                          selections: [
+                            { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                            { kind: 'Field', name: { kind: 'Name', value: 'name' } },
+                            {
+                              kind: 'Field',
+                              name: { kind: 'Name', value: 'mapFile' },
+                              selectionSet: {
+                                kind: 'SelectionSet',
+                                selections: [
+                                  { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                                  { kind: 'Field', name: { kind: 'Name', value: 'image256Url' } },
+                                  { kind: 'Field', name: { kind: 'Name', value: 'image512Url' } },
+                                  { kind: 'Field', name: { kind: 'Name', value: 'image1024Url' } },
+                                  { kind: 'Field', name: { kind: 'Name', value: 'image2048Url' } },
+                                  { kind: 'Field', name: { kind: 'Name', value: 'width' } },
+                                  { kind: 'Field', name: { kind: 'Name', value: 'height' } },
+                                ],
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<ProfileMostPlayedMapsQuery, ProfileMostPlayedMapsQueryVariables>
 export const UserProfileOverlayLiveDocument = {
   kind: 'Document',
   definitions: [
@@ -6813,7 +7035,6 @@ export const UserProfileHeaderDocument = {
                       { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                       { kind: 'Field', name: { kind: 'Name', value: 'twitchLogin' } },
                       { kind: 'Field', name: { kind: 'Name', value: 'title' } },
-                      { kind: 'Field', name: { kind: 'Name', value: 'gameName' } },
                       { kind: 'Field', name: { kind: 'Name', value: 'viewerCount' } },
                       { kind: 'Field', name: { kind: 'Name', value: 'startedAt' } },
                       { kind: 'Field', name: { kind: 'Name', value: 'thumbnailUrl' } },
