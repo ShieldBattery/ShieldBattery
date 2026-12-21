@@ -6,6 +6,12 @@
 //! started from, or the one it was last saved as; a game started without one, and Save as new,
 //! make a new one.
 //!
+//! A position saved as the game opened on it is saved as the scenario read it. One edited is
+//! captured afresh, but each unit the edit left untouched (see [`is_untouched`]) is still saved as
+//! read, and so are the resources and creep where nothing changed them: what a capture reads of a
+//! rebuilt unit is what the game made of the file, which for air units over one another is never
+//! quite the file, and saving that would move them a little further with every edit and save.
+//!
 //! A game started from a scenario makes none of the usual starting units (see
 //! [`start`](super::start)); at its first logic step, before the state it started from is taken,
 //! the scenario's units are made and given their orders again ([`rebuild`]), and those saved in a
@@ -138,13 +144,186 @@ impl ReadBack {
 
     /// What `captured` read. `None` outside a game.
     unsafe fn captured(bw: &BwScr, captured: &capture::Captured) -> Option<ReadBack> {
-        let mut tags = HashMap::with_capacity(captured.indexes.len());
-        for (&address, &index) in &captured.indexes {
-            let unit = unsafe { Unit::from_ptr(address as *mut crate::bw::Unit)? };
-            tags.insert(index, unsafe { UnitTag::of(bw, unit)?.0 });
-        }
+        let tags = unsafe { capture_tags(bw, captured)? };
         ReadBack::of(&captured.scenario, |index| tags.get(&index).copied())
     }
+
+    /// Whether `now` reads the position as this read it: the same in everything, each unit
+    /// [untouched](is_untouched).
+    fn reads_as(&self, now: &ReadBack) -> bool {
+        self.players == now.players
+            && self.resources == now.resources
+            && self.creep == now.creep
+            && self.units.len() == now.units.len()
+            && self
+                .units
+                .iter()
+                .zip(&now.units)
+                .all(|(a, b)| a.0 == b.0 && is_untouched(&a.1, &b.1))
+    }
+}
+
+/// The tag of each unit `captured` saved, by the index it saved it at. `None` outside a game.
+unsafe fn capture_tags(bw: &BwScr, captured: &capture::Captured) -> Option<HashMap<u32, u32>> {
+    let mut tags = HashMap::with_capacity(captured.indexes.len());
+    for (&address, &index) in &captured.indexes {
+        let unit = unsafe { Unit::from_ptr(address as *mut crate::bw::Unit)? };
+        tags.insert(index, unsafe { UnitTag::of(bw, unit)?.0 });
+    }
+    Some(tags)
+}
+
+/// How far a unit may stand from where a capture read it at opening, in map pixels (the x and y
+/// distances summed), and still be the unit read then. Air units over one another are pushed apart
+/// a pixel or two each time the world runs, and a rebuild places them where they were saved, which
+/// the world then pushes apart again: what a capture reads of them is never quite where they were
+/// saved. The round trip's comparison of saved positions allows as much.
+const UNMOVED_PIXELS: i32 = 4;
+
+/// Whether a unit read as `now` is still the unit read as `opened` at opening, both read back with
+/// their tags (see [`ReadBack`]): every field the same, but for its place, which may be up to
+/// [`UNMOVED_PIXELS`] away.
+///
+/// This is what a unit untouched since the position opened is. A unit is changed by whatever
+/// changes what a capture reads of it: an order given to it in Edit, as the person or acting as
+/// its owner (in the held world it changes the order read, not the place); its hit points set; a
+/// unit it names (its transport, its building, its target, its rally) erased; anything a run of
+/// Play that Keep this position made the edited one changed of it (moved farther, hurt, an order
+/// done, research or training on, energy regained); or being given to another player. A unit
+/// killed or erased is gone from the capture, and one placed is new to it. A change that leaves
+/// nothing different for a capture to read (an order the unit was already following, health set
+/// to what it had) leaves it untouched: the file has no way to say otherwise.
+fn is_untouched(opened: &ScenarioUnit, now: &ScenarioUnit) -> bool {
+    let moved = (opened.x - now.x).abs() + (opened.y - now.y).abs();
+    moved <= UNMOVED_PIXELS
+        && ScenarioUnit {
+            x: opened.x,
+            y: opened.y,
+            ..now.clone()
+        } == *opened
+}
+
+/// A fresh capture's units with each unit untouched since opening saved as it was read (see
+/// [`merge_units`]).
+#[derive(Debug, PartialEq)]
+struct Merged {
+    units: Vec<ScenarioUnit>,
+    /// The index each unit is saved at, by its tag.
+    indexes: HashMap<u32, u32>,
+    /// How many units were saved as read, as captured although read, captured as new, and how many
+    /// units read are gone.
+    kept: usize,
+    changed: usize,
+    added: usize,
+    removed: usize,
+}
+
+/// The units of a fresh capture, `captured` (`captured_tag` giving the tag of each by its index),
+/// to be saved for a position read as `read` (`read_tag` giving the tag of the unit made for each
+/// by its index), whose capture at opening read `opened` (by tag, see [`ReadBack`]).
+///
+/// A unit read and still there is saved where it was listed in `read`, as it was read if it is
+/// [untouched](is_untouched) and as captured otherwise; units new to the position follow, as
+/// captured, in the order the capture listed them. The units are numbered in that order, and
+/// every index a unit names another by follows: a unit saved as read names the units it named,
+/// at their new indexes. So a position read from a capture of the same build, in which nothing was
+/// removed, keeps every untouched unit exactly as its file had it, index included. `None` if a
+/// captured unit has no tag, or names a unit with none.
+fn merge_units(
+    read: &[ScenarioUnit],
+    read_tag: impl Fn(u32) -> Option<u32>,
+    opened: &[(u32, ScenarioUnit)],
+    captured: &[ScenarioUnit],
+    captured_tag: impl Fn(u32) -> Option<u32>,
+) -> Option<Merged> {
+    let mut by_tag: HashMap<u32, (&ScenarioUnit, ScenarioUnit)> = HashMap::new();
+    for unit in captured {
+        let tag = captured_tag(unit.index)?;
+        by_tag.insert(tag, (unit, renumbered(unit, &captured_tag)?));
+    }
+    let opened: HashMap<u32, &ScenarioUnit> = opened.iter().map(|(tag, x)| (*tag, x)).collect();
+    let mut order: Vec<(u32, Option<&ScenarioUnit>)> = Vec::with_capacity(captured.len());
+    let mut placed = std::collections::HashSet::new();
+    let mut removed = 0;
+    for unit in read {
+        match read_tag(unit.index) {
+            Some(tag) if by_tag.contains_key(&tag) && placed.insert(tag) => {
+                order.push((tag, Some(unit)))
+            }
+            _ => removed += 1,
+        }
+    }
+    let mut added = 0;
+    for unit in captured {
+        let tag = captured_tag(unit.index)?;
+        if placed.insert(tag) {
+            order.push((tag, None));
+            added += 1;
+        }
+    }
+    let indexes: HashMap<u32, u32> = order
+        .iter()
+        .enumerate()
+        .map(|(i, &(tag, _))| (tag, i as u32))
+        .collect();
+    let (mut kept, mut changed) = (0, 0);
+    let mut units = Vec::with_capacity(order.len());
+    for &(tag, read) in &order {
+        let (unit, read_back) = by_tag.get(&tag)?;
+        let as_read = read
+            .filter(|_| opened.get(&tag).is_some_and(|x| is_untouched(x, read_back)))
+            .and_then(|x| renumbered(x, |index| indexes.get(&read_tag(index)?).copied()));
+        units.push(match as_read {
+            Some(unit) => {
+                kept += 1;
+                unit
+            }
+            None => {
+                if read.is_some() {
+                    changed += 1;
+                }
+                renumbered(unit, |index| indexes.get(&captured_tag(index)?).copied())?
+            }
+        });
+    }
+    Some(Merged {
+        units,
+        indexes,
+        kept,
+        changed,
+        added,
+        removed,
+    })
+}
+
+/// The resources a fresh capture found, `captured`, to be saved for a position read as `read`,
+/// whose capture at opening found `opened` (sorted by place, see [`ReadBack`]): those read, as
+/// listed, if the capture finds them as it did at opening; else those still there in the order
+/// `read` listed them, with the amounts they hold now, and those new to it after.
+fn merge_resources(
+    read: &[ScenarioResource],
+    opened: &[ScenarioResource],
+    captured: &[ScenarioResource],
+) -> Vec<ScenarioResource> {
+    let mut sorted = captured.to_vec();
+    sorted.sort_by_key(|x| (x.x, x.y, x.amount));
+    if sorted == opened {
+        return read.to_vec();
+    }
+    let mut taken = vec![false; captured.len()];
+    let mut merged = Vec::with_capacity(captured.len());
+    for resource in read {
+        let found = captured
+            .iter()
+            .enumerate()
+            .position(|(i, x)| !taken[i] && (x.x, x.y) == (resource.x, resource.y));
+        if let Some(i) = found {
+            taken[i] = true;
+            merged.push(captured[i]);
+        }
+    }
+    merged.extend(captured.iter().zip(&taken).filter(|x| !x.1).map(|x| *x.0));
+    merged
 }
 
 /// `unit` with its own index and every index it names another unit by given by `renumber`.
@@ -426,9 +605,9 @@ pub(super) unsafe fn note_opened(bw: &BwScr) {
 /// The index in the launched scenario of each unit made for it, by the unit's address, if the
 /// position is the one the game opened on and every unit in it was made for the scenario: such a
 /// position is the scenario's own, saved as it was read. It is the one opened on when the game is
-/// on that frame with that state hash, or when `captured` reads it as it was read then: an edit
-/// that saves nothing different (units given to a player the scenario doesn't have, a unit placed
-/// and erased again) leaves it the scenario's.
+/// on that frame with that state hash, or when `captured` reads it as it was read then, each unit
+/// [untouched](is_untouched): an edit that saves nothing different (units given to a player the
+/// scenario doesn't have, a unit placed and erased again) leaves it the scenario's.
 unsafe fn units_as_opened(
     bw: &BwScr,
     launched: &Scenario,
@@ -439,7 +618,11 @@ unsafe fn units_as_opened(
         let opened = OPENED.lock().clone()?;
         if opened != (frame, super::session::hash(bw)) {
             let read_back = ReadBack::captured(bw, captured)?;
-            if OPENED_READ.lock().as_ref() != Some(&read_back) {
+            if !OPENED_READ
+                .lock()
+                .as_ref()
+                .is_some_and(|x| x.reads_as(&read_back))
+            {
                 return None;
             }
         }
@@ -452,6 +635,63 @@ unsafe fn units_as_opened(
             && captured.indexes.keys().all(|x| indexes.contains_key(x));
         all.then_some(indexes)
     }
+}
+
+/// The units of `captured` with those untouched since the position opened saved as `read` has them
+/// (see [`merge_units`]), and the index each unit is saved at by its address, with the resources
+/// and creep saved as read where the capture finds them as it did at opening. `None` outside a
+/// game, or before the position opened.
+unsafe fn untouched_as_read(
+    bw: &BwScr,
+    read: &Scenario,
+    captured: &capture::Captured,
+) -> Option<Untouched> {
+    unsafe {
+        let opened = OPENED_READ.lock();
+        let opened = opened.as_ref()?;
+        let read_tags: HashMap<u32, u32> = REBUILT_UNITS
+            .lock()
+            .iter()
+            .map(|&(index, tag)| (index, tag.0))
+            .collect();
+        let tags = capture_tags(bw, captured)?;
+        let merged = merge_units(
+            &read.units,
+            |index| read_tags.get(&index).copied(),
+            &opened.units,
+            &captured.scenario.units,
+            |index| tags.get(&index).copied(),
+        )?;
+        let indexes = captured
+            .indexes
+            .iter()
+            .filter_map(|(&address, index)| Some((address, *merged.indexes.get(tags.get(index)?)?)))
+            .collect();
+        let resources = merge_resources(
+            &read.resources,
+            &opened.resources,
+            &captured.scenario.resources,
+        );
+        let creep = match captured.scenario.creep == opened.creep {
+            true => read.creep.clone(),
+            false => captured.scenario.creep.clone(),
+        };
+        Some(Untouched {
+            merged,
+            indexes,
+            resources,
+            creep,
+        })
+    }
+}
+
+/// What an edited position saves as it was read (see [`untouched_as_read`]).
+struct Untouched {
+    merged: Merged,
+    /// The index each unit is saved at, by its address.
+    indexes: HashMap<usize, u32>,
+    resources: Vec<ScenarioResource>,
+    creep: Vec<CreepRun>,
 }
 
 /// The game player id each of the setup's slots plays as.
@@ -681,12 +921,20 @@ unsafe fn capture_scenario(
     let captured = unsafe { capture::capture(bw)? };
     // A position never edited, or edited back to what it was, is saved as the scenario read, which
     // the game rebuilds to the same state: what it captures of it may differ, in air units pushed
-    // apart a pixel by their first frame, a patrol's way back, the order units and resources are
-    // listed in and what a file written by an earlier build left out (the creep), and would be
-    // another start, and another challenge.
+    // apart a pixel by their first frame, the order units and resources are listed in and what a
+    // file written by an earlier build left out (the creep), and would be another start, and
+    // another challenge.
     let as_opened = match as_read() {
         Some(read) => unsafe { units_as_opened(bw, read, &captured) },
         None => None,
+    };
+    // A position edited is captured afresh, but the units the edit left untouched are saved as
+    // they were read, and so are the resources and creep it left as they were: a fresh capture of
+    // them is what the rebuild made of the file, not the file, and every edit and save would move
+    // them a little further from it.
+    let untouched = match (as_read(), &as_opened) {
+        (Some(read), None) => unsafe { untouched_as_read(bw, read, &captured) },
+        _ => None,
     };
     let capture::Captured {
         mut scenario,
@@ -704,6 +952,31 @@ unsafe fn capture_scenario(
         scenario.units = read.units.clone();
         scenario.from_replay = read.from_replay.clone();
         indexes = as_opened;
+    } else if let Some(read) = as_read() {
+        // What each player has explored isn't captured from a sandbox game, which may show the
+        // whole map: it stays as read, as a moment cut from a replay has it.
+        if read.players.len() == scenario.players.len() {
+            for (player, read) in scenario.players.iter_mut().zip(&read.players) {
+                player.explored = read.explored.clone();
+            }
+        }
+        if let Some(Untouched {
+            merged,
+            indexes: merged_indexes,
+            resources,
+            creep,
+        }) = untouched
+        {
+            debug!(
+                "Sandbox scenario: the position was edited: {} units saved as they were read, {} \
+                 changed, {} added, {} gone",
+                merged.kept, merged.changed, merged.added, merged.removed,
+            );
+            scenario.units = merged.units;
+            scenario.resources = resources;
+            scenario.creep = creep;
+            indexes = merged_indexes;
+        }
     }
     let player_index = |player: u8| {
         player_ids
@@ -981,6 +1254,173 @@ mod test {
         assert_ne!(
             ReadBack::of(&reloaded, |index| Some(1000 + index)),
             Some(read)
+        );
+    }
+
+    /// The terran fixture's units as a capture would list them afresh: in reverse, numbered from
+    /// 100 down, each with the tag of the unit read at its old index (`1000 + index`), and how
+    /// to tell a captured unit's tag by its index.
+    fn captured_again(scenario: &Scenario) -> (Vec<ScenarioUnit>, impl Fn(u32) -> Option<u32>) {
+        let (relisted, _) = relisted(scenario);
+        let count = scenario.units.len() as u32;
+        (relisted.units, move |index: u32| {
+            (index > 100 && index <= 100 + count).then(|| 1000 + (100 + count - index))
+        })
+    }
+
+    fn opened(scenario: &Scenario) -> Vec<(u32, ScenarioUnit)> {
+        ReadBack::of(scenario, |index| Some(1000 + index))
+            .unwrap()
+            .units
+    }
+
+    fn read_tag(index: u32) -> Option<u32> {
+        Some(1000 + index)
+    }
+
+    #[test]
+    fn untouched_units_are_saved_as_read_and_new_ones_follow() {
+        let scenario = terran();
+        let (mut captured, tag) = captured_again(&scenario);
+        // The world pushed one unit two pixels, which leaves it untouched; another was given a
+        // new order, and one more was placed.
+        captured[0].x += 2;
+        let changed = captured[1].index;
+        captured[1].order = ScenarioOrder::Move { x: 100, y: 200 };
+        let placed = ScenarioUnit {
+            index: 7,
+            x: 1000,
+            order: ScenarioOrder::None,
+            state: Default::default(),
+            ..scenario.units[0].clone()
+        };
+        captured.push(placed.clone());
+        let tag = |index: u32| match index {
+            7 => Some(5000),
+            other => tag(other),
+        };
+        let merged = merge_units(
+            &scenario.units,
+            read_tag,
+            &opened(&scenario),
+            &captured,
+            tag,
+        )
+        .unwrap();
+        let count = scenario.units.len();
+        assert_eq!(
+            (merged.kept, merged.changed, merged.added, merged.removed),
+            (count - 1, 1, 1, 0)
+        );
+        let changed = (tag(changed).unwrap() - 1000) as usize;
+        for (i, unit) in merged.units[..count].iter().enumerate() {
+            match i == changed {
+                true => assert_eq!(unit.order, ScenarioOrder::Move { x: 100, y: 200 }),
+                false => assert_eq!(unit, &scenario.units[i]),
+            }
+        }
+        assert_eq!(
+            merged.units[count],
+            ScenarioUnit {
+                index: count as u32,
+                ..placed
+            }
+        );
+        assert_eq!(merged.indexes.get(&5000), Some(&(count as u32)));
+    }
+
+    #[test]
+    fn a_unit_moved_further_or_changed_is_captured() {
+        let scenario = terran();
+        let (mut captured, tag) = captured_again(&scenario);
+        captured[0].x += 3;
+        captured[0].y += 2;
+        captured[1].hit_points -= 1.0;
+        let merged = merge_units(
+            &scenario.units,
+            read_tag,
+            &opened(&scenario),
+            &captured,
+            &tag,
+        )
+        .unwrap();
+        assert_eq!(merged.changed, 2);
+        let moved = (tag(captured[0].index).unwrap() - 1000) as usize;
+        assert_eq!(merged.units[moved].x, scenario.units[moved].x + 3);
+        let hurt = (tag(captured[1].index).unwrap() - 1000) as usize;
+        assert_eq!(
+            merged.units[hurt].hit_points,
+            scenario.units[hurt].hit_points - 1.0
+        );
+    }
+
+    #[test]
+    fn units_after_one_gone_are_numbered_down_with_what_names_them() {
+        let scenario = terran();
+        let (captured, tag) = captured_again(&scenario);
+        // The first unit that names no other and that none names is erased.
+        let named: Vec<u32> = scenario
+            .units
+            .iter()
+            .flat_map(|unit| {
+                let named = std::cell::RefCell::new(Vec::new());
+                renumbered(unit, |index| {
+                    named.borrow_mut().push(index);
+                    Some(index)
+                });
+                named.into_inner()
+            })
+            .collect();
+        let gone = scenario
+            .units
+            .iter()
+            .position(|x| named.iter().filter(|&&i| i == x.index).count() == 1)
+            .unwrap();
+        let gone_tag = 1000 + gone as u32;
+        let captured: Vec<ScenarioUnit> = captured
+            .into_iter()
+            .filter(|x| tag(x.index) != Some(gone_tag))
+            .collect();
+        let merged = merge_units(
+            &scenario.units,
+            read_tag,
+            &opened(&scenario),
+            &captured,
+            &tag,
+        )
+        .unwrap();
+        assert_eq!((merged.kept, merged.removed), (scenario.units.len() - 1, 1));
+        let expected: Vec<ScenarioUnit> = scenario
+            .units
+            .iter()
+            .filter(|x| x.index != gone as u32)
+            .map(|unit| {
+                renumbered(unit, |index| {
+                    Some(if index > gone as u32 {
+                        index - 1
+                    } else {
+                        index
+                    })
+                })
+                .unwrap()
+            })
+            .collect();
+        assert_eq!(merged.units, expected);
+    }
+
+    #[test]
+    fn resources_are_saved_as_read_unless_they_changed() {
+        let resource = |x: i32, amount: u16| ScenarioResource { x, y: 0, amount };
+        let read = vec![resource(3, 30), resource(1, 10), resource(2, 20)];
+        let mut opened = read.clone();
+        opened.sort_by_key(|x| (x.x, x.y, x.amount));
+        let captured = vec![resource(1, 10), resource(2, 20), resource(3, 30)];
+        assert_eq!(merge_resources(&read, &opened, &captured), read);
+        // One mined, one mined out, one new: those left keep their order.
+        let captured = vec![resource(4, 40), resource(2, 20), resource(3, 25)];
+        assert_eq!(
+            merge_resources(&read, &opened, &captured),
+            vec![resource(3, 25), resource(2, 20), resource(4, 40)]
         );
     }
 
