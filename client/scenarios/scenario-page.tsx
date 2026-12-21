@@ -1045,7 +1045,7 @@ const GroupTitle = styled.div`
   color: var(--theme-on-surface-variant);
 `
 
-const LevelBars = styled.div`
+const LevelBarList = styled.div`
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
@@ -1181,7 +1181,7 @@ function GoalsCard({ scenario }: { scenario: SandboxScenario }) {
               metric: headlineLabel(levels.headline, t),
             })}
           </GroupTitle>
-          <LevelBars>
+          <LevelBarList>
             {ALL_LEVEL_TIERS.map(tier => (
               <LevelBar key={tier}>
                 <BarIcon division={tierDivision(tier)} size={28} />
@@ -1193,7 +1193,7 @@ function GoalsCard({ scenario }: { scenario: SandboxScenario }) {
                 </BarText>
               </LevelBar>
             ))}
-          </LevelBars>
+          </LevelBarList>
         </GoalGroup>
       ) : null}
     </ProseCard>
