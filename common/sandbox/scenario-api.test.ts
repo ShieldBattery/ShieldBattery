@@ -5,6 +5,7 @@ import {
   ScenarioErrorCode,
   scenarioMatchup,
   scenarioPublishBlock,
+  scenarioUnitBounds,
 } from './scenario-api'
 import sample from './scenario-sample.json'
 
@@ -60,5 +61,23 @@ describe('common/sandbox/scenario-api/scenarioMatchup', () => {
     const scenario: SandboxScenario = JSON.parse(JSON.stringify(sample))
     scenario.players = scenario.players.map(p => ({ ...p, team: 0 }))
     expect(scenarioMatchup(scenario)).toEqual({ race: 'z', opponentRaces: ['t'] })
+  })
+})
+
+describe('common/sandbox/scenario-api/scenarioUnitBounds', () => {
+  test('is the box the positions of all the units are in', () => {
+    const scenario: SandboxScenario = JSON.parse(JSON.stringify(sample))
+    scenario.units = [
+      { ...scenario.units[0], x: 300, y: 900 },
+      { ...scenario.units[0], x: 120, y: 1000 },
+      { ...scenario.units[0], x: 410, y: 640 },
+    ]
+    expect(scenarioUnitBounds(scenario)).toEqual({ left: 120, top: 640, right: 410, bottom: 1000 })
+  })
+
+  test("is left out where there's no unit", () => {
+    const scenario: SandboxScenario = JSON.parse(JSON.stringify(sample))
+    scenario.units = []
+    expect(scenarioUnitBounds(scenario)).toBeUndefined()
   })
 })

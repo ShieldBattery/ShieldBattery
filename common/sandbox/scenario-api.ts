@@ -109,6 +109,8 @@ export interface ScenarioInfo {
   race: AssignedRaceChar
   /** The races of the computers they play against, each once. */
   opponentRaces: AssignedRaceChar[]
+  /** Where the units stand when it starts. Left out where it has none, or isn't known. */
+  unitBounds?: ScenarioUnitBounds
   createdAt: Date
   updatedAt: Date
   publishedAt?: Date
@@ -297,6 +299,29 @@ export function scenarioMatchup(scenario: SandboxScenario): {
     race: you.race,
     opponentRaces: Array.from(new Set(opponents.map(p => p.race))).sort(),
   }
+}
+
+/** The smallest box, in map pixels, that the positions of a scenario's units are all in. */
+export interface ScenarioUnitBounds {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+/** The box the units of `scenario` stand in, or `undefined` if it has no units. */
+export function scenarioUnitBounds(scenario: SandboxScenario): ScenarioUnitBounds | undefined {
+  if (!scenario.units.length) {
+    return undefined
+  }
+  const bounds = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity }
+  for (const { x, y } of scenario.units) {
+    bounds.left = Math.min(bounds.left, x)
+    bounds.top = Math.min(bounds.top, y)
+    bounds.right = Math.max(bounds.right, x)
+    bounds.bottom = Math.max(bounds.bottom, y)
+  }
+  return bounds
 }
 
 /** Sent with a scenario upload, beside the file (`scenario`). */

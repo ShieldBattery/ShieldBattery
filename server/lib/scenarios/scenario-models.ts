@@ -12,6 +12,7 @@ import {
   ScenarioReportId,
   ScenarioReportKind,
   ScenarioReportStatus,
+  ScenarioUnitBounds,
   ScenarioVersionInfo,
   ScenarioVisibility,
 } from '../../../common/sandbox/scenario-api'
@@ -85,6 +86,7 @@ export interface ScenarioVersionRecord {
   headline?: HeadlineMetric
   race: AssignedRaceChar
   opponentRaces: AssignedRaceChar[]
+  unitBounds?: ScenarioUnitBounds
   createdAt: Date
   updatedAt: Date
   authorPassedAt?: Date
@@ -111,6 +113,7 @@ function toScenarioVersionRecord(
     headline: row.headline ?? undefined,
     race: row.race,
     opponentRaces: row.opponent_races,
+    unitBounds: row.unit_bounds ?? undefined,
     createdAt,
     updatedAt,
     authorPassedAt: row.author_passed_at ?? undefined,
@@ -130,6 +133,7 @@ export interface ScenarioVersionContent {
   headline?: HeadlineMetric
   race: AssignedRaceChar
   opponentRaces: AssignedRaceChar[]
+  unitBounds?: ScenarioUnitBounds
 }
 
 /** The visibility a scenario's row amounts to. */
@@ -167,6 +171,7 @@ export function toScenarioInfo(
     headline: version.headline,
     race: version.race,
     opponentRaces: version.opponentRaces,
+    unitBounds: version.unitBounds,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
     publishedAt: record.listed ? record.publishedAt : undefined,
@@ -203,7 +208,8 @@ function viewerVersionSql(userId: SbUserId | undefined): SqlTemplate {
 const VERSION_COLUMNS = sql`
   v.scenario_id, v.version, v.map_id, v.challenge_hash, v.reference_hash, v.content_hash, v.content_size,
   v.content_updated_at, v.has_goals, v.has_reference, v.headline, v.race, v.opponent_races,
-  v.created_at AS version_created_at, v.updated_at AS version_updated_at, v.author_passed_at
+  v.unit_bounds, v.created_at AS version_created_at, v.updated_at AS version_updated_at,
+  v.author_passed_at
 `
 
 type DbScenarioWithVersion = DbScenarioRecord &
@@ -381,12 +387,12 @@ async function insertScenarioVersion(
   await client.query(sql`
     INSERT INTO scenario_versions (
       scenario_id, version, map_id, challenge_hash, reference_hash, content_hash, content_size,
-      content_updated_at, has_goals, has_reference, headline, race, opponent_races
+      content_updated_at, has_goals, has_reference, headline, race, opponent_races, unit_bounds
     ) VALUES (
       ${id}, ${version}, ${content.mapId}, ${content.challengeHash}, ${content.referenceHash ?? null},
       ${content.contentHash}, ${content.contentSize}, ${content.contentUpdatedAt},
       ${content.hasGoals}, ${content.hasReference}, ${content.headline ?? null}, ${content.race},
-      ${content.opponentRaces}
+      ${content.opponentRaces}, ${content.unitBounds ? JSON.stringify(content.unitBounds) : null}
     )
   `)
 }
@@ -438,6 +444,7 @@ export async function replaceScenarioVersionContent(
     contentHash,
     contentSize,
     contentUpdatedAt,
+    unitBounds,
   }: {
     id: SbScenarioId
     version: number
@@ -446,6 +453,11 @@ export async function replaceScenarioVersionContent(
     contentHash: string
     contentSize: number
     contentUpdatedAt: Date
+    /**
+     * Where the content's units stand. Content that asks the same of an attempt has its units in
+     * the same places, so this only fills in a box the version didn't have stored.
+     */
+    unitBounds?: ScenarioUnitBounds
   },
   client: DbClient,
 ): Promise<void> {
@@ -454,6 +466,7 @@ export async function replaceScenarioVersionContent(
     SET content_hash = ${contentHash},
       content_size = ${contentSize},
       content_updated_at = ${contentUpdatedAt},
+      unit_bounds = COALESCE(unit_bounds, ${unitBounds ? JSON.stringify(unitBounds) : null}::jsonb),
       updated_at = now()
     WHERE scenario_id = ${id} AND version = ${version}
   `)

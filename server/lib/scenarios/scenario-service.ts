@@ -26,6 +26,7 @@ import {
   ScenarioReportId,
   ScenarioReportKind,
   ScenarioReportStatus,
+  scenarioUnitBounds,
   ScenarioVersionInfo,
   ScenarioVisibility,
 } from '../../../common/sandbox/scenario-api'
@@ -140,6 +141,7 @@ export function describeScenarioVersion(
     hasReference: scenario.reference !== undefined,
     headline: scenario.levels?.headline,
     ...scenarioMatchup(scenario),
+    unitBounds: scenarioUnitBounds(scenario),
   }
 }
 
@@ -339,6 +341,7 @@ export class ScenarioService {
                 contentHash: content.hash,
                 contentSize: content.size,
                 contentUpdatedAt: versionContent.contentUpdatedAt,
+                unitBounds: versionContent.unitBounds,
               },
               client,
             )
