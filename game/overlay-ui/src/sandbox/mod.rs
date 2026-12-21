@@ -747,6 +747,11 @@ pub struct SandboxUi {
     recording: bool,
     /// What the last frame was told, which keys pressed between frames act on.
     last_view: Option<SandboxView>,
+    /// Whether the builder shows what makes the game a scenario (its goals, areas, reference run,
+    /// vision, luck and who controls the other sides) besides the tinkering tools: once an author
+    /// tool was picked, the game was saved, or the scenario already has any of it. Kept for the
+    /// rest of the game once on.
+    authoring_shown: bool,
 }
 
 /// The tools of the rail, each with the key that picks it with Alt held: the digits, in the rail's
@@ -997,6 +1002,9 @@ impl SandboxUi {
         self.paused = view.paused;
         self.can_remove = view.can_remove;
         self.no_return = view.state_unavailable.is_some();
+        if !self.authoring_shown && is_authored(view) {
+            self.authoring_shown = true;
+        }
         if !view.can_spawn && self.tool == Tool::Units {
             self.palette.unit = None;
         }
@@ -1062,13 +1070,14 @@ impl SandboxUi {
             None => view,
         };
         let bar = self.draw_bar(ctx, view, &layout, &mut asked);
-        out.hit_rects.push(bar.bar);
+        // The panels standing over the map, which the pointer's label keeps off.
+        let mut panels = vec![bar.bar];
         if let Some(rect) = self.save_menu(ctx, &bar, &mut asked) {
-            out.hit_rects.push(rect);
+            panels.push(rect);
         }
         let recording = view.scenario_draft.as_ref().is_some_and(|x| x.recording);
         if (view.mode == Mode::Edit && self.tool == Tool::Reference) || recording {
-            out.hit_rects.extend(reference::strip(
+            panels.extend(reference::strip(
                 ctx,
                 &mut self.reference,
                 view,
@@ -1077,14 +1086,13 @@ impl SandboxUi {
                 &mut asked,
             ));
         } else {
-            out.hit_rects
-                .extend(groups::strip(ctx, view, &bar, &mut asked));
+            panels.extend(groups::strip(ctx, view, &bar, &mut asked));
         }
         if view.mode == Mode::Edit {
-            let rail = self.draw_rail(ctx, view, screen, minimap, layout.compact);
-            out.hit_rects.push(rail);
-            let inspector = inspector::draw(ctx, self, view, preview, screen, &mut asked);
-            out.hit_rects.push(inspector);
+            panels.push(self.draw_rail(ctx, view, screen, minimap, layout.compact));
+            panels.push(inspector::draw(
+                ctx, self, view, preview, screen, &mut asked,
+            ));
             match self.tool {
                 Tool::Units | Tool::Erase => {
                     let placing = self.tool == Tool::Units && self.palette.unit.is_some();
@@ -1134,15 +1142,16 @@ impl SandboxUi {
                 out.hit_rects
                     .extend(groups::map_layer(ctx, &mut self.groups, view, &mut asked));
             }
-            let keys = match self.tool {
-                Tool::Reference => reference::keys(&self.reference, view, preview),
-                _ => Vec::new(),
-            };
-            map::tool_hint(ctx, self.tool, &self.palette, view, &keys);
-        } else if recording {
-            let keys = reference::keys(&self.reference, view, None);
-            map::tool_hint(ctx, Tool::Reference, &self.palette, view, &keys);
         }
+        let cursor_hint = match view.mode {
+            Mode::Edit => map::cursor_hint(self.tool, view, &self.reference, &self.groups),
+            _ if recording => reference::recording_cursor_hint(view),
+            _ => None,
+        };
+        if let Some(label) = cursor_hint {
+            map::cursor_label(ctx, &label, &panels);
+        }
+        out.hit_rects.extend(panels);
         self.draw_toast(ctx, &bar);
         for command in asked {
             self.issue(command);
@@ -1196,8 +1205,16 @@ impl SandboxUi {
         asked: &mut Vec<SandboxCommand>,
         places: &mut BarPlaces,
     ) {
-        if let Some(mode) = mode_switch(ui, view, compact) {
-            asked.push(SandboxCommand::SetMode(mode));
+        match mode_switch(ui, view, compact) {
+            Some(Mode::Scenario) if try_needs_goal(view) => {
+                // Nothing to pass yet: Try takes the person to where a goal to pass is added.
+                if view.mode != Mode::Edit {
+                    asked.push(SandboxCommand::SetMode(Mode::Edit));
+                }
+                self.set_tool(Tool::Goals, None);
+            }
+            Some(mode) => asked.push(SandboxCommand::SetMode(mode)),
+            None => (),
         }
         scenario_title(ui, view, compact);
 
@@ -1477,9 +1494,22 @@ impl SandboxUi {
                     .inner_margin(Margin::same(RAIL_PAD as i8))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing = vec2(0.0, RAIL_GAP);
+                        // A reference run kept while what it was recorded on changed is marked on
+                        // its tool, with what changed on the tool's card.
+                        let stale = view
+                            .scenario_draft
+                            .as_ref()
+                            .and_then(|x| x.stale_reference());
                         for (tool, icon, label, enabled) in tools {
                             let response =
                                 rail_button(ui, icon, &label, size, self.tool == tool, enabled);
+                            let stale = stale.as_ref().filter(|_| tool == Tool::Reference);
+                            if stale.is_some() {
+                                paint_warning_badge(
+                                    ui.painter(),
+                                    response.rect.right_top() + vec2(-9.0, 9.0),
+                                );
+                            }
                             let note = match tool {
                                 Tool::Select => tr!(
                                     "sandbox.toolSelectNote",
@@ -1502,11 +1532,14 @@ impl SandboxUi {
                                     "sandbox.toolAreasNote",
                                     "Draw and name the areas of the map that goals refer to."
                                 ),
-                                Tool::Reference => tr!(
-                                    "sandbox.toolReferenceNote",
-                                    "Record how the scenario is played, and add moments of \
-                                     coaching along it."
-                                ),
+                                Tool::Reference => match stale {
+                                    Some(stale) => stale.clone(),
+                                    None => tr!(
+                                        "sandbox.toolReferenceNote",
+                                        "Record how the scenario is played, and add moments of \
+                                         coaching along it."
+                                    ),
+                                },
                             };
                             hint(
                                 ui,
@@ -1587,6 +1620,11 @@ impl SandboxUi {
         self.tool
     }
 
+    /// Whether the builder shows the scenario's own parts (see [`Self::authoring_shown`]).
+    pub(crate) fn shows_authoring(&self) -> bool {
+        self.authoring_shown
+    }
+
     /// Picks `tool`, and the unit the Units tool places and how many, as the player's own clicks
     /// would: the palette lists the race of the unit picked.
     pub fn set_tool(&mut self, tool: Tool, unit: Option<(u16, u8)>) {
@@ -1595,6 +1633,9 @@ impl SandboxUi {
             self.previewing = false;
             self.pending
                 .push(SandboxCommand::Session(SessionCommand::Leave));
+        }
+        if matches!(tool, Tool::Goals | Tool::Areas | Tool::Reference) {
+            self.authoring_shown = true;
         }
         self.tool = tool;
         self.drag_origin = None;
@@ -1722,6 +1763,21 @@ impl Default for BarPlaces {
     }
 }
 
+/// Whether the game is a scenario already: saved, started from one, or with goals, areas, a
+/// reference run, moments or a side controlled otherwise than holding still.
+fn is_authored(view: &SandboxView) -> bool {
+    if view.scenario.name.is_some() || view.scenario.last_save.is_some() {
+        return true;
+    }
+    view.scenario_draft.as_ref().is_some_and(|draft| {
+        !draft.goals.is_empty()
+            || !draft.areas.is_empty()
+            || !draft.moments.is_empty()
+            || draft.reference_frames.is_some()
+            || !draft.sides.is_empty()
+    })
+}
+
 /// Why the scenario being made can't be tried from the builder, or `None` where it can.
 fn try_unavailable(view: &SandboxView) -> Option<String> {
     match &view.scenario_draft {
@@ -1733,18 +1789,20 @@ fn try_unavailable(view: &SandboxView) -> Option<String> {
             "sandbox.modeTryNoReturn",
             "This map can't go back to the edited position, so its scenario can't be tried here."
         )),
-        Some(draft) if !draft.playable() => Some(tr!(
-            "sandbox.modeTryNoGoal",
-            "Add a Kill goal or a time limit with the Goals tool first: an attempt passes by \
-             meeting a goal."
-        )),
         Some(_) => None,
     }
 }
 
+/// Whether Try, picked, opens the Goals tool instead: the scenario being made has nothing to pass
+/// yet, which an attempt needs.
+fn try_needs_goal(view: &SandboxView) -> bool {
+    try_unavailable(view).is_none() && view.scenario_draft.as_ref().is_some_and(|x| !x.playable())
+}
+
 /// The switch between Edit, Play and Try, the first thing on the bar and the boldest: a segment
-/// for each, the mode the game is in lit. Try is disabled, with the reason on its card, until the
-/// scenario being made can be tried. Returns the mode the player switched to.
+/// for each, the mode the game is in lit. Try is disabled, with the reason on its card, in a game
+/// whose scenario can't be tried at all; one with nothing to pass yet still takes the click, which
+/// its caller turns into the Goals tool. Returns the mode the player switched to.
 fn mode_switch(ui: &mut Ui, view: &SandboxView, compact: bool) -> Option<Mode> {
     let width = |mode: Mode| match (compact, view.mode == mode) {
         (false, _) => MODE_SIZE.x,
@@ -1842,8 +1900,7 @@ fn mode_switch(ui: &mut Ui, view: &SandboxView, compact: bool) -> Option<Mode> {
             Mode::Edit => match view.state_unavailable {
                 None => tr!(
                     "sandbox.modeEditNote",
-                    "Hold the world still to place, erase and order units. Leaving Play brings \
-                     back the position Play started from."
+                    "Hold the world still to place, erase and order units."
                 ),
                 Some(_) => tr!(
                     "sandbox.modeEditNoReturn",
@@ -1855,13 +1912,14 @@ fn mode_switch(ui: &mut Ui, view: &SandboxView, compact: bool) -> Option<Mode> {
                 "sandbox.modePlayNote",
                 "Run the game from the edited position."
             ),
-            Mode::Scenario => try_unavailable.clone().unwrap_or_else(|| {
-                tr!(
+            Mode::Scenario => match (&try_unavailable, try_needs_goal(view)) {
+                (Some(why), _) => why.clone(),
+                (None, true) => tr!("sandbox.modeTryNeedsGoal", "Add a goal to pass first."),
+                (None, false) => tr!(
                     "sandbox.modeTryNote",
-                    "Try the scenario from the edited position as a player would. Esc comes back \
-                     to Edit."
-                )
-            }),
+                    "Try the scenario from the edited position as a player would."
+                ),
+            },
         };
         if !active {
             hint(ui, &response, &label, Some(&note), &[]);
@@ -2037,6 +2095,19 @@ fn rail_button(
         response
     })
     .inner
+}
+
+/// A small warning mark centred on `center`: an exclamation mark on a disc in the warning colour.
+pub(super) fn paint_warning_badge(painter: &egui::Painter, center: Pos2) {
+    let radius = 7.0;
+    painter.circle_filled(center, radius + 1.5, theme::TIER0_FILL);
+    painter.circle_filled(center, radius, theme::TEXT_WARNING);
+    let ink = Color32::from_rgb(24, 20, 8);
+    painter.line_segment(
+        [center + vec2(0.0, -3.8), center + vec2(0.0, 1.0)],
+        Stroke::new(2.0, ink),
+    );
+    painter.circle_filled(center + vec2(0.0, 3.6), 1.15, ink);
 }
 
 /// One of the bar's chips.

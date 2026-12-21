@@ -16,7 +16,7 @@ use egui::{
     Ui, pos2, vec2,
 };
 
-use super::authoring::{icon_button, unavailable, warning};
+use super::authoring::{icon_button, unavailable};
 use super::icons::{Icon, paint_icon};
 use super::inspector::{CHIP_ROW, chip_rows, choice_chip, note, section, text_field};
 use super::map::console_top;
@@ -124,6 +124,28 @@ impl ReferenceUi {
         }
         if draft.reference_frames.is_none() || draft.recording {
             self.preview_asked = false;
+        }
+    }
+
+    /// What the pointer's label over the map says while a mark is being placed: where the next
+    /// click puts it, and how a path is ended.
+    pub(super) fn cursor_hint(&self) -> Option<String> {
+        match self.arming.as_ref()? {
+            Arming::Move { from: None } => {
+                Some(tr!("sandbox.cursorMoveFrom", "Click where the move starts"))
+            }
+            Arming::Move { from: Some(_) } => {
+                Some(tr!("sandbox.cursorMoveTo", "Click where the move ends"))
+            }
+            Arming::Ring => Some(tr!("sandbox.cursorRing", "Click units to ring them")),
+            Arming::Path { points } => Some(match points.len() {
+                0 | 1 => tr!("sandbox.cursorPath", "Click each point of the path"),
+                _ => tr!(
+                    "sandbox.cursorPathEnd",
+                    "Click more points · Enter or right-click ends"
+                ),
+            }),
+            Arming::Key => None,
         }
     }
 
@@ -359,7 +381,7 @@ fn strip_button(
     response
 }
 
-/// The strip with no run yet: Record, and what it does or why it can't.
+/// The strip with no run yet: Record, its Tooltip saying what it does or why it can't.
 fn no_run(ui: &mut Ui, draft: &super::ScenarioDraftView, asked: &mut Vec<SandboxCommand>) {
     let label = tr!("sandbox.referenceRecord", "Record");
     let button = strip_button(ui, Icon::Record, &label, true, draft.can_record);
@@ -377,7 +399,6 @@ fn no_run(ui: &mut Ui, draft: &super::ScenarioDraftView, asked: &mut Vec<Sandbox
     if button.clicked() {
         asked.extend(record(false));
     }
-    note_line(ui, &why);
 }
 
 /// The strip while the run is recorded: how long it is so far, who is recorded, and Stop.
@@ -432,19 +453,24 @@ pub(super) fn recorded_line(view: &SandboxView, draft: &super::ScenarioDraftView
         });
     }
     let who = who.join(", ");
+    tr!(
+        "sandbox.referenceRecordingWho",
+        "Recording · {{who}}",
+        who = who
+    )
+}
+
+/// The pointer's label over the map while a take is recorded, until another side is given orders
+/// in it: that clicking a side's units commands it.
+pub(super) fn recording_cursor_hint(view: &SandboxView) -> Option<String> {
+    let draft = view.scenario_draft.as_ref()?;
     let others = view.players.iter().any(|x| !x.you);
-    match others && draft.recording_sides.is_empty() {
-        true => tr!(
-            "sandbox.referenceRecordingOthers",
-            "Recording · {{who}} · Click another side's units to command it",
-            who = who
-        ),
-        false => tr!(
-            "sandbox.referenceRecordingWho",
-            "Recording · {{who}}",
-            who = who
-        ),
-    }
+    (others && draft.recording_sides.is_empty()).then(|| {
+        tr!(
+            "sandbox.cursorRecordOthers",
+            "Click another side's units to command them"
+        )
+    })
 }
 
 /// The strip over a run looked over: play and pause, the time and the track with the moments
@@ -674,19 +700,8 @@ pub(super) fn inspector(
         unavailable(ui);
         return;
     };
-    if let Some(stale) = draft.stale_reference() {
-        warning(ui, &stale);
-    }
     let Some(frames) = draft.reference_frames else {
         section(ui, &tr!("sandbox.referenceRun", "Reference run"));
-        note(
-            ui,
-            &tr!(
-                "sandbox.referenceExplain",
-                "The reference run shows how the scenario is played. Players watch it, and compare \
-                 their attempts with it. Record it, then add moments of coaching along it."
-            ),
-        );
         if !draft.can_record {
             note(
                 ui,
@@ -712,16 +727,6 @@ pub(super) fn inspector(
                     time = clock_of_frames(frames)
                 ),
             );
-            if draft.moments.is_empty() {
-                note(
-                    ui,
-                    &tr!(
-                        "sandbox.referenceNoMoments",
-                        "No moments yet. Play or scrub the run to where coaching helps, then Add \
-                         moment."
-                    ),
-                );
-            }
             for (index, moment) in draft.moments.iter().enumerate() {
                 if moment_row(ui, index, moment).clicked() {
                     state.pick(Some(index));
@@ -962,34 +967,6 @@ fn moment_editor(
             &tr!("sandbox.marksFull", "A moment has at most 8 marks."),
         );
     }
-    let how = match &state.arming {
-        Some(Arming::Move { from: None }) => Some(tr!(
-            "sandbox.markMoveFrom",
-            "Click the map where the move starts."
-        )),
-        Some(Arming::Move { from: Some(_) }) => Some(tr!(
-            "sandbox.markMoveTo",
-            "Click the map where the move ends."
-        )),
-        Some(Arming::Ring) => Some(tr!(
-            "sandbox.markRingHow",
-            "Click units to ring them, and a ringed unit to take its ring off."
-        )),
-        Some(Arming::Path { points }) => Some(match points.len() {
-            0 | 1 => tr!(
-                "sandbox.markPathHow",
-                "Click the map at each point of the path."
-            ),
-            _ => tr!(
-                "sandbox.markPathEnd",
-                "Click more points, or press Enter to end the path."
-            ),
-        }),
-        Some(Arming::Key) | None => None,
-    };
-    if let Some(how) = how {
-        note(ui, &how);
-    }
     if state.arming == Some(Arming::Key) {
         row(ui, CHIP_ROW + 4.0, |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
@@ -1189,44 +1166,4 @@ fn paint_handles(painter: &egui::Painter, marks: &[MarkView]) {
 fn handle(painter: &egui::Painter, at: Pos2) {
     painter.circle_filled(at, 5.0, BLUE60);
     painter.circle_stroke(at, 5.0, Stroke::new(1.5, BLUE99));
-}
-
-/// The keys the strip shows for the tool as it stands.
-pub(super) fn keys(
-    state: &ReferenceUi,
-    view: &SandboxView,
-    preview: Option<&SessionView>,
-) -> Vec<(Vec<&'static str>, String)> {
-    let mut keys = Vec::new();
-    let Some(draft) = &view.scenario_draft else {
-        return keys;
-    };
-    if draft.recording {
-        keys.push((
-            vec!["Alt", RECORD_KEY],
-            tr!("sandbox.referenceStop", "Stop"),
-        ));
-        return keys;
-    }
-    if preview.is_some() {
-        keys.push((vec!["Space"], tr!("sandbox.keyPlayPause", "Play / pause")));
-        keys.push((
-            vec![MOMENT_KEY],
-            tr!("sandbox.referenceAddMoment", "Add moment"),
-        ));
-        if matches!(state.arming, Some(Arming::Path { .. })) {
-            keys.push((vec!["Enter"], tr!("sandbox.keyEndPath", "End path")));
-        }
-        if state.moment.is_some() {
-            keys.push((vec!["Delete"], tr!("sandbox.momentDelete", "Delete moment")));
-        }
-    }
-    if draft.can_record {
-        let label = match draft.reference_frames {
-            Some(_) => tr!("sandbox.referenceRecordAgain", "Record again"),
-            None => tr!("sandbox.referenceRecord", "Record"),
-        };
-        keys.push((vec!["Alt", RECORD_KEY], label));
-    }
-    keys
 }

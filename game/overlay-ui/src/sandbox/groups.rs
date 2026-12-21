@@ -722,15 +722,6 @@ fn reactions_editor(
         if pick.clicked() {
             state.picking_retreat = !state.picking_retreat;
         }
-        if state.picking_retreat {
-            note(
-                ui,
-                &tr!(
-                    "sandbox.groupRetreatPicking",
-                    "Click the map where its units retreat to. Right-click or Esc to stop."
-                ),
-            );
-        }
     }
 
     let range = group.chase.unwrap_or(DEFAULT_CHASE);
@@ -883,15 +874,6 @@ fn orders(
             group.orders.len() as u64,
             one = "Orders · {{count}}",
             other = "Orders · {{count}}"
-        ),
-    );
-    note(
-        ui,
-        &tr!(
-            "sandbox.groupOrdersNote",
-            "Act as this side and give orders on the map: each is kept at the strip's time, \
-             {{time}}.",
-            time = clock_of_frames(editing.cursor)
         ),
     );
     chip_rows(ui, group.orders.len(), 2, |ui, index, width| {
@@ -1359,23 +1341,28 @@ fn paint_point(ctx: &Context, painter: &Painter, at: Pos2, label: &str) {
     painter.galley(pill.min + vec2(6.0, 2.0), galley, spec.color);
 }
 
-/// The line above the console while a group is open in Select: how to give it orders.
-pub(super) fn tool_hint_text(view: &SandboxView) -> Option<String> {
-    let ((player, _), _) = open_group(view)?;
+/// The pointer's label over the map while a group is open in Select: how its orders are given.
+pub(super) fn cursor_hint(state: &GroupsUi, view: &SandboxView) -> Option<String> {
+    let ((player, _), group) = open_group(view)?;
+    if state.picking_retreat {
+        return Some(tr!(
+            "sandbox.cursorRetreat",
+            "Click where its units retreat to · Right-click stops"
+        ));
+    }
     let cursor = view.scenario_draft.as_ref()?.editing.cursor;
-    let side = view.player_name(player);
     Some(match view.acting_as == Some(player) {
         true => tr!(
-            "sandbox.hintGroupOrders",
-            "Orders you give {{side}}'s units are kept for the group at {{time}} · Esc closes the \
-             group",
-            side = side,
+            "sandbox.cursorGroupOrders",
+            "Orders go to {{group}} at {{time}}",
+            group = group.name,
             time = clock_of_frames(cursor)
         ),
         false => tr!(
-            "sandbox.hintGroupActAs",
-            "Click one of {{side}}'s units to give the group orders · Esc closes the group",
-            side = side
+            "sandbox.cursorGroupActAs",
+            "Click {{side}}'s units to order {{group}}",
+            side = view.player_name(player),
+            group = group.name
         ),
     })
 }

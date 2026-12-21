@@ -150,12 +150,8 @@ pub(super) fn inspector(
         unavailable(ui);
         return;
     };
-    section(ui, &tr!("sandbox.toolAreas", "Areas"));
-    if draft.areas.is_empty() {
-        note(
-            ui,
-            &tr!("sandbox.areasNone", "Drag on the map to draw an area."),
-        );
+    if !draft.areas.is_empty() {
+        section(ui, &tr!("sandbox.toolAreas", "Areas"));
     }
     let mut edit = |edit: ScenarioEdit| asked.push(SandboxCommand::EditScenario(edit));
     for (index, area) in draft.areas.iter().enumerate() {
@@ -222,14 +218,6 @@ pub(super) fn inspector(
         note(
             ui,
             &tr!("sandbox.areasFull", "A scenario has at most 16 areas."),
-        );
-    } else if !draft.areas.is_empty() {
-        note(
-            ui,
-            &tr!(
-                "sandbox.areasNote",
-                "Drag on the map to draw another. Reach and Enemy enters goals refer to areas."
-            ),
         );
     }
 }

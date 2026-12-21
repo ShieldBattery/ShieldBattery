@@ -491,6 +491,8 @@ impl NewKind {
 #[derive(Default)]
 pub(super) struct Authoring {
     pub(super) goal_form: Option<GoalForm>,
+    /// A tool a goal that needs what it makes asked for, taken by the inspector to pick it.
+    pub(super) open_tool: Option<Tool>,
 }
 
 impl Authoring {
@@ -502,6 +504,7 @@ impl Authoring {
     /// Lets go of everything a tool or mode change ends.
     pub(super) fn reset(&mut self) {
         self.goal_form = None;
+        self.open_tool = None;
     }
 }
 
@@ -734,10 +737,6 @@ pub(super) fn summary(
             tool = Some(opens);
         }
     }
-    if let Some(stale) = draft.stale_reference() {
-        warning(ui, &stale);
-    }
-
     section(ui, &tr!("sandbox.scenarioVision", "Vision"));
     let visions = [
         (
@@ -767,14 +766,6 @@ pub(super) fn summary(
     });
 
     section(ui, &tr!("sandbox.scenarioLuck", "Luck"));
-    row(ui, CHIP_ROW, |ui| {
-        let spec = text::body(13.0, BodyWeight::Regular).with_color(theme::TEXT_SECONDARY);
-        ui.label(spec.job(&tr!(
-            "sandbox.scenarioSeed",
-            "Seed {{seed}}",
-            seed = draft.seed
-        )));
-    });
     let vary = choice_chip(
         ui,
         Id::new("sb_scenario_vary_luck"),
@@ -789,8 +780,7 @@ pub(super) fn summary(
         &tr!("sandbox.scenarioVaryLuck", "Vary the luck each attempt"),
         Some(&tr!(
             "sandbox.scenarioVaryLuckNote",
-            "Off: every attempt has the seed's luck, as the reference run had. On: each attempt \
-             rolls its own."
+            "Off: every attempt has the reference run's luck. On: each attempt rolls its own."
         )),
         &[],
     );
@@ -804,7 +794,7 @@ pub(super) fn summary(
     if !others.is_empty() {
         section(ui, &tr!("sandbox.scenarioControlledBy", "Controlled by"));
         for player in others {
-            controlled_by(ui, draft, player, asked);
+            tool = controlled_by(ui, draft, player, asked).or(tool);
         }
     }
     tool
@@ -812,12 +802,13 @@ pub(super) fn summary(
 
 /// Who gives a computer player's units their orders: for one recorded, what its recording holds and
 /// what its units do once it has played to its end, and for one following simple rules, its groups.
+/// Returns the tool asked for.
 fn controlled_by(
     ui: &mut Ui,
     draft: &ScenarioDraftView,
     player: &super::PlayerView,
     asked: &mut Vec<SandboxCommand>,
-) {
+) -> Option<Tool> {
     let side = draft.side(player.id);
     row(ui, 22.0, |ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
@@ -871,6 +862,22 @@ fn controlled_by(
             side.controlled_by == *control,
             width,
         );
+        // A recording kept while the side holds still says so on the way back to it.
+        if *control == SideControl::Recorded
+            && side.controlled_by != SideControl::Recorded
+            && side.recording_frames.is_some()
+        {
+            hint(
+                ui,
+                &response,
+                label,
+                Some(&tr!(
+                    "sandbox.scenarioRecordingKept",
+                    "Its recorded orders are kept until the scenario is saved."
+                )),
+                &[],
+            );
+        }
         if response.clicked() && side.controlled_by != *control {
             asked.push(SandboxCommand::EditScenario(
                 ScenarioEdit::SetControlledBy {
@@ -881,33 +888,64 @@ fn controlled_by(
         }
     });
     match (side.controlled_by, side.recording_frames) {
-        (SideControl::Recorded, None) => note(
-            ui,
-            &tr!(
-                "sandbox.scenarioRecordFirst",
-                "Record, then give this side orders: click its units to command them."
-            ),
-        ),
-        (SideControl::Recorded, Some(_)) => recording_end(ui, draft, &side, asked),
+        (SideControl::Recorded, None) => return record_side(ui, draft, player, asked),
+        (SideControl::Recorded, Some(_)) => return recording_end(ui, draft, &side, asked),
         (SideControl::Rules, _) => super::groups::side_groups(ui, &side, asked),
-        (SideControl::HoldStill, Some(_)) => note(
-            ui,
-            &tr!(
-                "sandbox.scenarioRecordingKept",
-                "Its recorded orders are kept until the scenario is saved."
-            ),
-        ),
         _ => (),
     }
+    None
 }
 
-/// What a recorded side's idle units do once its recording has played to its end.
+/// The way to record a side that is to be recorded but has no recording yet: Record, whose take
+/// gives the side the orders its units are clicked and commanded with. A take replaces the
+/// reference run, so with one there it opens the Reference tool, whose Record asks first. Returns
+/// the tool asked for.
+fn record_side(
+    ui: &mut Ui,
+    draft: &ScenarioDraftView,
+    player: &super::PlayerView,
+    asked: &mut Vec<SandboxCommand>,
+) -> Option<Tool> {
+    let label = tr!(
+        "sandbox.scenarioRecordSide",
+        "Record {{side}}'s orders",
+        side = player.name
+    );
+    let spec = text::body(13.0, BodyWeight::Medium).with_color(theme::TEXT_SECONDARY);
+    let response = ui
+        .add_enabled_ui(draft.can_record, |ui| {
+            widgets::chip_button(ui, &spec, &label, vec2(ui.available_width(), CHIP_ROW))
+        })
+        .inner;
+    let why = match draft.can_record {
+        true => tr!(
+            "sandbox.scenarioRecordSideNote",
+            "Plays from the edited position: click this side's units to command them, then Stop."
+        ),
+        false => tr!(
+            "sandbox.referenceRecordUnavailable",
+            "Save the scenario and open it again to record a reference run."
+        ),
+    };
+    hint(ui, &response, &label, Some(&why), &[]);
+    if !response.clicked() {
+        return None;
+    }
+    if draft.reference_frames.is_some() {
+        return Some(Tool::Reference);
+    }
+    asked.push(SandboxCommand::Record);
+    None
+}
+
+/// What a recorded side's idle units do once its recording has played to its end. Attack-moving
+/// to an area with none drawn yet opens the Areas tool, which it returns.
 fn recording_end(
     ui: &mut Ui,
     draft: &ScenarioDraftView,
     side: &DraftSideView,
     asked: &mut Vec<SandboxCommand>,
-) {
+) -> Option<Tool> {
     row(ui, 20.0, |ui| {
         ui.label(
             text::body(12.5, BodyWeight::Medium)
@@ -944,31 +982,33 @@ fn recording_end(
         (SideEnd::AttackMoveTo(_), SideEnd::AttackMoveTo(_)) => true,
         (end, then) => end == then,
     };
-    for (index, (end, label, enabled)) in ends.iter().enumerate() {
+    let mut tool = None;
+    for (index, (end, label, has_what_it_needs)) in ends.iter().enumerate() {
         let response = row(ui, CHIP_ROW, |ui| {
-            ui.add_enabled_ui(*enabled, |ui| {
-                choice_chip(
-                    ui,
-                    Id::new(("sb_scenario_recording_end", side.player, index)),
-                    label,
-                    None,
-                    taken(*end),
-                    ui.available_width(),
-                )
-            })
-            .inner
+            choice_chip(
+                ui,
+                Id::new(("sb_scenario_recording_end", side.player, index)),
+                label,
+                None,
+                taken(*end),
+                ui.available_width(),
+            )
         });
-        if !enabled {
+        if !has_what_it_needs {
             hint(
                 ui,
                 &response,
                 label,
                 Some(&tr!(
-                    "sandbox.scenarioEndNeedsArea",
-                    "Draw an area with the Areas tool first."
+                    "sandbox.scenarioDrawAreaFirst",
+                    "Draws an area first."
                 )),
                 &[],
             );
+            if response.clicked() {
+                tool = Some(Tool::Areas);
+            }
+            continue;
         }
         if response.clicked() && !taken(*end) {
             asked.push(SandboxCommand::EditScenario(
@@ -999,6 +1039,7 @@ fn recording_end(
             }
         });
     }
+    tool
 }
 
 /// How many whole seconds of game time `frames` are, at 42 ms a frame.
@@ -1057,63 +1098,47 @@ pub(super) fn goals(
                 goal_row(ui, view, index, goal, &mut edit);
             }
         }
-        if !any {
+        if !any && !pass {
             note(
                 ui,
-                &match pass {
-                    true => tr!(
-                        "sandbox.scenarioNoPassGoals",
-                        "Nothing to pass yet. A scenario needs one of these to be played."
-                    ),
-                    false => tr!("sandbox.scenarioNoFailGoals", "Nothing fails an attempt."),
-                },
+                &tr!("sandbox.scenarioNoFailGoals", "Nothing fails an attempt."),
             );
         }
-        add_goal_chips(ui, authoring, view, draft, pass);
+        // With nothing to pass yet, the ways to add a goal to pass are lit: a scenario needs one
+        // to be played.
+        add_goal_chips(ui, authoring, view, draft, pass, pass && !any);
         ui.add_space(4.0);
     }
-    if let Some(stale) = draft.stale_reference() {
-        warning(ui, &stale);
+    if draft.playable() {
+        levels(ui, draft, asked);
     }
-    levels(ui, draft, &mut edit);
 }
 
 /// The scenario's levels: the headline number a passing attempt is measured by, the author's run
 /// the bars are spaced from and the level it is at, and the bars, a row each with a stepper. Only a
-/// scenario with a pass goal has them.
-fn levels(ui: &mut Ui, draft: &ScenarioDraftView, edit: &mut impl FnMut(ScenarioEdit)) {
-    let mut levels_edit = |change: LevelsEdit| edit(ScenarioEdit::Levels(change));
+/// scenario with a pass goal has them, so only one is shown them.
+fn levels(ui: &mut Ui, draft: &ScenarioDraftView, asked: &mut Vec<SandboxCommand>) {
+    let mut levels_edit =
+        |change: LevelsEdit| asked.push(SandboxCommand::EditScenario(ScenarioEdit::Levels(change)));
     section(ui, &tr!("sandbox.levelsTitle", "Levels"));
-    let can = draft.goals.iter().any(|x| x.pass);
-    if !can {
-        note(
-            ui,
-            &tr!(
-                "sandbox.levelsNeedPass",
-                "Add a goal to pass first: levels place a passing attempt."
-            ),
-        );
-    }
     // No levels, then each headline number.
     let mut choices = vec![None];
     choices.extend(HeadlineKind::ALL.iter().copied().map(Some));
-    let current = draft.levels.as_ref().map(|x| x.headline).filter(|_| can);
+    let current = draft.levels.as_ref().map(|x| x.headline);
     let at = choices.iter().position(|&x| x == current).unwrap_or(0);
-    ui.add_enabled_ui(can, |ui| {
-        let label = current.map_or_else(|| tr!("sandbox.levelsNone", "No levels"), |x| x.name());
-        let delta = stepper_row(
-            ui,
-            "sb_scenario_headline",
-            &tr!("sandbox.levelsHeadline", "Headline number"),
-            None,
-            &label,
-        );
-        if delta != 0 {
-            let next = (at as i32 + delta).rem_euclid(choices.len() as i32) as usize;
-            levels_edit(LevelsEdit::SetHeadline(choices[next]));
-        }
-    });
-    let Some(levels) = draft.levels.as_ref().filter(|_| can) else {
+    let label = current.map_or_else(|| tr!("sandbox.levelsNone", "No levels"), |x| x.name());
+    let delta = stepper_row(
+        ui,
+        "sb_scenario_headline",
+        &tr!("sandbox.levelsHeadline", "Headline number"),
+        None,
+        &label,
+    );
+    if delta != 0 {
+        let next = (at as i32 + delta).rem_euclid(choices.len() as i32) as usize;
+        levels_edit(LevelsEdit::SetHeadline(choices[next]));
+    }
+    let Some(levels) = draft.levels.as_ref() else {
         return;
     };
     let headline = levels.headline;
@@ -1143,15 +1168,19 @@ fn levels(ui: &mut Ui, draft: &ScenarioDraftView, edit: &mut impl FnMut(Scenario
                     .job_wrapped(&line, width),
             );
         }
-        None => note(
-            ui,
-            &tr!(
-                "sandbox.levelsNoRun",
-                "No passing run of yours yet, so the bars are spaced from {{value}}. Try the \
-                 scenario or record a reference run that passes, then set them from it.",
+        None => {
+            let line = tr!(
+                "sandbox.levelsNoRunYet",
+                "Your run: none yet, bars from {{value}}",
                 value = headline.format(levels.nominal)
-            ),
-        ),
+            );
+            let width = ui.available_width();
+            ui.label(
+                text::body(13.5, BodyWeight::Medium)
+                    .with_color(theme::TEXT_DIM)
+                    .job_wrapped(&line, width),
+            );
+        }
     }
     let tier = levels.run_tier;
     let delta = stepper_row(
@@ -1167,18 +1196,17 @@ fn levels(ui: &mut Ui, draft: &ScenarioDraftView, edit: &mut impl FnMut(Scenario
             levels_edit(LevelsEdit::SetRunTier(LevelTier::ALL[index]));
         }
     }
-    let from_run = ui
-        .add_enabled_ui(levels.run.is_some(), |ui| {
-            let spec = text::body(13.0, BodyWeight::Medium).with_color(theme::TEXT_SECONDARY);
-            widgets::chip_button(
-                ui,
-                &spec,
-                &tr!("sandbox.levelsFromRun", "Set from my run"),
-                vec2(ui.available_width(), CHIP_ROW),
-            )
-        })
-        .inner;
-    if from_run.clicked() {
+    // With no passing run of the author's to set the bars from, the button tries the scenario to
+    // make one.
+    let spec = text::body(13.0, BodyWeight::Medium).with_color(theme::TEXT_SECONDARY);
+    let from_label = match levels.run {
+        Some(_) => tr!("sandbox.levelsFromRun", "Set from my run"),
+        None => tr!("sandbox.levelsTryForRun", "Try it to set from your run"),
+    };
+    let from_run =
+        widgets::chip_button(ui, &spec, &from_label, vec2(ui.available_width(), CHIP_ROW));
+    let try_for_run = from_run.clicked() && levels.run.is_none();
+    if from_run.clicked() && levels.run.is_some() {
         levels_edit(LevelsEdit::SetFromRun);
     }
     // Best first, as a ladder reads, in rows closer together than the controls above them so the
@@ -1206,10 +1234,9 @@ fn levels(ui: &mut Ui, draft: &ScenarioDraftView, edit: &mut impl FnMut(Scenario
             }
         }
     });
-    note(
-        ui,
-        &tr!("sandbox.levelsSetByAuthorYou", "Set by the author: you."),
-    );
+    if try_for_run {
+        asked.push(SandboxCommand::SetMode(super::Mode::Scenario));
+    }
 }
 
 /// How wide the steppers of the levels' rows are.
@@ -1400,13 +1427,15 @@ pub(super) fn icon_button(ui: &mut Ui, icon: Icon, size: f32, enabled: bool) -> 
 }
 
 /// The goals that can be added to one list, `pass` or fail, each disabled with the reason where it
-/// can't be.
+/// can't be. One that needs an area while there is none opens the Areas tool instead. `lit` marks
+/// them as the way on.
 fn add_goal_chips(
     ui: &mut Ui,
     authoring: &mut Authoring,
     view: &SandboxView,
     draft: &ScenarioDraftView,
     pass: bool,
+    lit: bool,
 ) {
     let full = draft.goals.len() >= MAX_GOALS;
     let others = view.players.iter().any(|x| !x.you);
@@ -1440,10 +1469,6 @@ fn add_goal_chips(
                     "sandbox.scenarioNoOtherPlayer",
                     "There's no other player whose units could count."
                 )),
-                NewKind::Reach | NewKind::EnemyEnters if !has_areas => Some(tr!(
-                    "sandbox.scenarioNoAreas",
-                    "Draw an area with the Areas tool first."
-                )),
                 NewKind::Survive | NewKind::TimeRunsOut if has(kind.goal_kind()) => Some(tr!(
                     "sandbox.scenarioOneTime",
                     "A scenario has one of these."
@@ -1452,15 +1477,36 @@ fn add_goal_chips(
             }
         };
         let label = kind.add_label();
+        let needs_area = matches!(kind, NewKind::Reach | NewKind::EnemyEnters) && !has_areas;
+        let color = match lit && why.is_none() {
+            true => crate::colors::BLUE99,
+            false => theme::TEXT_SECONDARY,
+        };
         let response = ui
             .add_enabled_ui(why.is_none(), |ui| {
-                let spec = text::body(13.0, BodyWeight::Medium).with_color(theme::TEXT_SECONDARY);
+                let spec = text::body(13.0, BodyWeight::Medium).with_color(color);
                 widgets::chip_button(ui, &spec, &label, vec2(width, CHIP_ROW))
             })
             .inner;
-        hint(ui, &response, &label, why.as_deref(), &[]);
+        if lit && why.is_none() {
+            ui.painter().add(Shape::rect_stroke(
+                response.rect,
+                theme::radius(theme::RADIUS_CHIP),
+                Stroke::new(theme::HAIRLINE, crate::colors::BLUE80),
+                StrokeKind::Inside,
+            ));
+        }
+        let note = match (&why, needs_area) {
+            (Some(why), _) => Some(why.clone()),
+            (None, true) => Some(tr!("sandbox.scenarioDrawAreaFirst", "Draws an area first.")),
+            (None, false) => None,
+        };
+        hint(ui, &response, &label, note.as_deref(), &[]);
         if response.clicked() {
-            authoring.goal_form = Some(new_form(kind, view, draft));
+            match needs_area {
+                true => authoring.open_tool = Some(Tool::Areas),
+                false => authoring.goal_form = Some(new_form(kind, view, draft)),
+            }
         }
     });
 }

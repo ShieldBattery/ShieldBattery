@@ -97,7 +97,7 @@ pub(super) fn draw(
                                 ui.spacing_mut().item_spacing = vec2(0.0, 6.0);
                                 match (sandbox.tool(), &view.selection) {
                                     (Tool::Units, _) => units(ui, sandbox, view),
-                                    (Tool::Erase, _) => erase(ui),
+                                    (Tool::Erase, _) => erase(ui, view, asked),
                                     (Tool::Goals, _) => {
                                         super::authoring::goals(
                                             ui,
@@ -105,6 +105,9 @@ pub(super) fn draw(
                                             view,
                                             asked,
                                         );
+                                        if let Some(tool) = sandbox.authoring.open_tool.take() {
+                                            sandbox.set_tool(tool, None);
+                                        }
                                     }
                                     (Tool::Areas, _) => {
                                         super::areas::inspector(
@@ -128,11 +131,16 @@ pub(super) fn draw(
                                     {
                                         super::groups::detail(ui, &mut sandbox.groups, view, asked)
                                     }
-                                    (Tool::Select, Some(selection)) => {
-                                        selected(ui, view, selection, asked)
-                                    }
+                                    (Tool::Select, Some(selection)) => selected(
+                                        ui,
+                                        view,
+                                        selection,
+                                        sandbox.shows_authoring(),
+                                        asked,
+                                    ),
                                     (Tool::Select, None) => {
-                                        if let Some(tool) = scenario(ui, view, asked) {
+                                        let authoring = sandbox.shows_authoring();
+                                        if let Some(tool) = scenario(ui, view, authoring, asked) {
                                             sandbox.set_tool(tool, None);
                                         }
                                     }
@@ -220,34 +228,22 @@ fn header(ui: &mut Ui, sandbox: &SandboxUi, view: &SandboxView) -> f32 {
         (Tool::Erase, _) => (
             Lead::Glyph(Icon::Erase),
             tr!("sandbox.toolErase", "Erase"),
-            tr!(
-                "sandbox.eraseSubtitle",
-                "Click a unit or drag a box to erase"
-            ),
+            tr!("sandbox.eraseSubtitle", "Any player's units"),
         ),
         (Tool::Goals, _) => (
             Lead::Glyph(Icon::Goals),
             tr!("sandbox.toolGoals", "Goals"),
-            tr!(
-                "sandbox.goalsSubtitle",
-                "What an attempt has to do to pass, and what fails it"
-            ),
+            view.scenario_name(),
         ),
         (Tool::Areas, _) => (
             Lead::Glyph(Icon::Areas),
             tr!("sandbox.toolAreas", "Areas"),
-            tr!(
-                "sandbox.areasSubtitle",
-                "Parts of the map the goals refer to"
-            ),
+            view.scenario_name(),
         ),
         (Tool::Reference, _) => (
             Lead::Glyph(Icon::Reference),
             tr!("sandbox.toolReference", "Reference"),
-            tr!(
-                "sandbox.referenceSubtitle",
-                "The run players watch, and its coaching"
-            ),
+            view.scenario_name(),
         ),
         (Tool::Select, Some(selection)) => {
             let owner = view.player_name(selection.owner);
@@ -502,11 +498,20 @@ fn acting_as(ui: &mut Ui, view: &SandboxView, asked: &mut Vec<SandboxCommand>) {
     );
 }
 
-/// The scenario, with nothing selected: its goals, its players and their starting resources, and
-/// the cheats. Returns the tool a row of the goals asks for.
-fn scenario(ui: &mut Ui, view: &SandboxView, asked: &mut Vec<SandboxCommand>) -> Option<Tool> {
+/// The scenario, with nothing selected: who the person commands as, its goals and settings once
+/// the builder shows them (`authoring`), its players and their starting resources, and the cheats.
+/// Returns the tool a row of the goals asks for.
+fn scenario(
+    ui: &mut Ui,
+    view: &SandboxView,
+    authoring: bool,
+    asked: &mut Vec<SandboxCommand>,
+) -> Option<Tool> {
     acting_as(ui, view, asked);
-    let tool = super::authoring::summary(ui, view, asked);
+    let tool = match authoring {
+        true => super::authoring::summary(ui, view, asked),
+        false => None,
+    };
     // The players' heading names the two columns of steppers under each player as well.
     let half = (ui.available_width() - 6.0) / 2.0;
     row(ui, 18.0, |ui| {
@@ -590,25 +595,6 @@ fn scenario(ui: &mut Ui, view: &SandboxView, asked: &mut Vec<SandboxCommand>) ->
             asked.push(SandboxCommand::SetCheat { cheat, on: !on });
         }
     });
-    ui.add_space(2.0);
-    if view.state_unavailable.is_some() {
-        note(
-            ui,
-            &tr!(
-                "sandbox.scenarioNoReturn",
-                "This map can't go back to the edited position after Play: Edit carries on from \
-                 where Play stops."
-            ),
-        );
-    }
-    note(
-        ui,
-        &tr!(
-            "sandbox.scenarioNote",
-            "Everything here is part of the edited position, which Play starts from and Save \
-             writes."
-        ),
-    );
     tool
 }
 
@@ -640,6 +626,7 @@ fn selected(
     ui: &mut Ui,
     view: &SandboxView,
     selection: &SelectionView,
+    authoring: bool,
     asked: &mut Vec<SandboxCommand>,
 ) {
     acting_as(ui, view, asked);
@@ -698,28 +685,43 @@ fn selected(
         section(ui, &tr!("sandbox.order", "Order"));
         ui.label(text::body(14.0, BodyWeight::Medium).job(&order.text()));
     }
-    super::groups::selection_section(ui, view, selection, asked);
+    if authoring {
+        super::groups::selection_section(ui, view, selection, asked);
+    }
     ui.add_space(2.0);
-    note(
-        ui,
-        &tr!(
-            "sandbox.selectedNote",
-            "Right-click to order them; the order is part of the edited position. Delete erases \
-             them."
-        ),
-    );
+    erase_selected(ui, view, selection, asked);
 }
 
-/// What the Erase tool does.
-fn erase(ui: &mut Ui) {
-    note(
-        ui,
-        &tr!(
-            "sandbox.eraseNote",
-            "Erases the units of every player under a click or inside a box. In Select, Delete \
-             erases the units selected."
-        ),
+/// The Erase tool's inspector: the way to erase the units selected, while some are.
+fn erase(ui: &mut Ui, view: &SandboxView, asked: &mut Vec<SandboxCommand>) {
+    if let Some(selection) = &view.selection {
+        erase_selected(ui, view, selection, asked);
+    }
+}
+
+/// The button erasing the units selected, which Delete does too.
+fn erase_selected(
+    ui: &mut Ui,
+    view: &SandboxView,
+    selection: &SelectionView,
+    asked: &mut Vec<SandboxCommand>,
+) {
+    let label = tr_plural!(
+        "sandbox.eraseSelected",
+        selection.count as u64,
+        one = "Erase the unit selected",
+        other = "Erase the {{count}} selected"
     );
+    let spec = text::body(13.0, BodyWeight::Medium).with_color(theme::TEXT_SECONDARY);
+    let response = ui
+        .add_enabled_ui(view.can_remove, |ui| {
+            widgets::chip_button(ui, &spec, &label, vec2(ui.available_width(), CHIP_ROW))
+        })
+        .inner;
+    hint(ui, &response, &label, None, &["Delete"]);
+    if response.clicked() {
+        asked.push(SandboxCommand::RemoveSelection);
+    }
 }
 
 /// The unit palette: whose units it places, the race listed, the units placed last, every unit of

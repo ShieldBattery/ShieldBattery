@@ -1,10 +1,10 @@
 //! What the sandbox draws over the map itself while the game is edited: where a placement will put
-//! its units, the box an erase is drawn with, and the line above the console saying what the tool
-//! in use does with the map.
+//! its units, the box an erase is drawn with, and the label beside the pointer naming a gesture
+//! the tool in use takes that nothing on screen shows.
 
 use egui::{
-    Align2, Area, Color32, Context, Frame, Id, Margin, Order, Pos2, Rect, Sense, Shape, Stroke,
-    StrokeKind, Ui, Vec2, pos2, vec2,
+    Area, Color32, Context, Id, Order, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
+    pos2, vec2,
 };
 
 use super::{Palette, SandboxCommand, SandboxView, Tool, spawn_positions};
@@ -22,9 +22,6 @@ pub(super) struct ArmedOutcome {
     /// Whether the player let go of the unit being placed.
     pub(super) disarm: bool,
 }
-
-/// How far above the console the tool's line stands.
-const HINT_GAP: f32 = 12.0;
 
 /// A press that moves less than this far is a click rather than a box.
 const BOX_MIN: f32 = 4.0;
@@ -243,90 +240,61 @@ fn paint_erase_box(ui: &Ui, view: &SandboxView, rect: Rect) {
     );
 }
 
-/// The text of the line above the console for `tool`.
-pub(super) fn tool_hint_text(tool: Tool, palette: &Palette, view: &SandboxView) -> String {
+/// What the pointer's label says over the map while `tool` is in use in Edit, where the tool
+/// takes a gesture nothing on screen shows: a box an erase drags, an area drawn, the units of a
+/// side whose group is open, and the marks of a moment placed by clicking.
+pub(super) fn cursor_hint(
+    tool: Tool,
+    view: &SandboxView,
+    reference: &super::reference::ReferenceUi,
+    groups: &super::groups::GroupsUi,
+) -> Option<String> {
     match tool {
-        Tool::Select => super::groups::tool_hint_text(view).unwrap_or_else(|| {
-            tr!(
-                "sandbox.hintSelect",
-                "Select any player's units and right-click to order them · Delete erases them"
-            )
-        }),
-        Tool::Units => match palette.unit.and_then(|unit| view.unit(unit)) {
-            Some(unit) => tr!(
-                "sandbox.hintPlace",
-                "Click to place {{name}} · Right-click or Esc to stop",
-                name = unit.name
-            ),
-            None => tr!(
-                "sandbox.hintPickUnit",
-                "Pick a unit in the palette to place it"
-            ),
-        },
-        Tool::Erase => tr!(
-            "sandbox.hintErase",
-            "Click a unit or drag a box to erase · Esc for Select"
-        ),
-        Tool::Goals => tr!(
-            "sandbox.hintGoals",
-            "Select another player's units to count them in a Kill goal · Esc for Select"
-        ),
-        Tool::Areas => tr!("sandbox.hintAreas", "Drag to draw an area · Esc for Select"),
-        Tool::Reference => match view.scenario_draft.as_ref() {
-            Some(draft) if draft.recording => tr!(
-                "sandbox.hintRecording",
-                "Play your side as the scenario should be played"
-            ),
-            Some(draft) if draft.reference_frames.is_some() => tr!(
-                "sandbox.hintReference",
-                "Scrub the run, then add moments where coaching helps"
-            ),
-            _ => tr!(
-                "sandbox.hintReferenceEmpty",
-                "Record a reference run to add moments"
-            ),
-        },
+        Tool::Select => super::groups::cursor_hint(groups, view),
+        Tool::Erase => Some(tr!("sandbox.cursorErase", "Drag a box to erase many")),
+        Tool::Areas => Some(tr!("sandbox.cursorAreas", "Drag to draw an area")),
+        Tool::Reference => reference.cursor_hint(),
+        Tool::Units | Tool::Goals => None,
     }
 }
 
-/// The quiet line above the console saying what the tool in use does with the map, and the keys
-/// that act in it.
-pub(super) fn tool_hint(
-    ctx: &Context,
-    tool: Tool,
-    palette: &Palette,
-    view: &SandboxView,
-    keys: &[(Vec<&'static str>, String)],
-) {
+/// How far from the pointer its label stands.
+const CURSOR_LABEL_OFFSET: Vec2 = vec2(18.0, 20.0);
+
+/// A short label beside the pointer while it is over the map, saying what a gesture there does.
+/// Not drawn while the pointer is over one of `panels`, or over the console. It takes no input.
+pub(super) fn cursor_label(ctx: &Context, label: &str, panels: &[Rect]) {
     let screen = ctx.viewport_rect();
-    let bottom = console_top(ctx, screen) - HINT_GAP;
-    let label = tool_hint_text(tool, palette, view);
-    Area::new(Id::new("sb_sandbox_tool_hint"))
-        .order(Order::Middle)
-        .interactable(false)
-        .constrain(false)
-        .pivot(Align2::CENTER_BOTTOM)
-        .fixed_pos(pos2(screen.center().x, bottom))
-        .show(ctx, |ui| {
-            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-            Frame::NONE
-                .fill(Color32::from_black_alpha(150))
-                .corner_radius(theme::radius(theme::RADIUS_CHIP))
-                .inner_margin(Margin::symmetric(10, 4))
-                .show(ui, |ui| {
-                    super::row(ui, 20.0, |ui| {
-                        ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
-                        let spec =
-                            text::body(12.5, BodyWeight::Regular).with_color(theme::TEXT_SECONDARY);
-                        ui.label(spec.job(&label));
-                        for (caps, name) in keys {
-                            ui.add_space(8.0);
-                            for cap in caps {
-                                crate::kit::widgets::kbd(ui, cap);
-                            }
-                            ui.label(spec.job(name));
-                        }
-                    });
-                });
-        });
+    let field = Rect::from_min_max(screen.min, pos2(screen.right(), console_top(ctx, screen)));
+    let Some(pointer) = ctx.pointer_hover_pos() else {
+        return;
+    };
+    if !field.contains(pointer) || panels.iter().any(|x| x.contains(pointer)) {
+        return;
+    }
+    let spec = text::body(12.5, BodyWeight::Medium).with_color(theme::TEXT_PRIMARY);
+    let galley = spec.layout(ctx, spec.job(label));
+    let size = galley.size() + vec2(16.0, 8.0);
+    // Kept on the screen: one near the right or bottom edge stands on the pointer's other side.
+    let mut at = pointer + CURSOR_LABEL_OFFSET;
+    if at.x + size.x > screen.right() - 4.0 {
+        at.x = pointer.x - CURSOR_LABEL_OFFSET.x - size.x;
+    }
+    if at.y + size.y > field.bottom() - 4.0 {
+        at.y = pointer.y - CURSOR_LABEL_OFFSET.y - size.y;
+    }
+    let rect = Rect::from_min_size(at, size);
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        Order::Foreground,
+        Id::new("sb_sandbox_cursor_label"),
+    ));
+    let corner_radius = theme::radius(theme::RADIUS_CHIP);
+    painter.rect_filled(rect, corner_radius, Color32::from_black_alpha(190));
+    painter.add(Shape::rect_stroke(
+        rect,
+        corner_radius,
+        Stroke::new(theme::HAIRLINE, theme::alpha(BLUE80, 0.45)),
+        StrokeKind::Inside,
+    ));
+    painter.galley(rect.min + vec2(8.0, 4.0), galley, spec.color);
 }

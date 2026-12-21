@@ -1079,19 +1079,73 @@ fn the_edit_bar_with_its_three_modes_fits_its_band() {
 }
 
 #[test]
-fn try_waits_for_a_pass_goal_and_a_position_to_come_back_to() {
+fn a_game_that_is_no_scenario_yet_shows_its_parts_once_an_author_tool_is_picked() {
+    let size = vec2(1920.0, 1080.0);
+    let ctx = context();
+    let (mut ui, mut view) = editing_with_draft(Some(ScenarioDraftView::default()));
+    view.scenario = ScenarioView::default();
+    view.selection = None;
+    let goals_row = Id::new(("sb_scenario_summary", "goals"));
+    frame(&ctx, &mut ui, &view, size);
+    frame(&ctx, &mut ui, &view, size);
+    assert!(
+        ctx.read_response(goals_row).is_none(),
+        "slim until authored"
+    );
+    assert!(
+        ctx.read_response(Id::new(("sb_sandbox_cheat", Cheat::FastBuild as u8)))
+            .is_some()
+    );
+    ui.set_tool(Tool::Areas, None);
+    ui.set_tool(Tool::Select, None);
+    frame(&ctx, &mut ui, &view, size);
+    frame(&ctx, &mut ui, &view, size);
+    assert!(
+        ctx.read_response(goals_row).is_some(),
+        "shown once an author tool was picked"
+    );
+
+    // A game started from a saved scenario shows them from the start.
+    let ctx = context();
+    let (mut ui, view) = editing_with_draft(Some(ScenarioDraftView::default()));
+    frame(&ctx, &mut ui, &view, size);
+    frame(&ctx, &mut ui, &view, size);
+    assert!(ctx.read_response(goals_row).is_some());
+}
+
+#[test]
+fn try_needs_a_position_to_come_back_to_and_leads_to_a_pass_goal() {
     let (_, mut view) = editing_with_draft(None);
     assert!(try_unavailable(&view).is_some(), "no scenario can be made");
+    assert!(!try_needs_goal(&view));
     view.scenario_draft = Some(ScenarioDraftView::default());
-    assert!(try_unavailable(&view).is_some(), "no goal yet");
+    assert_eq!(try_unavailable(&view), None);
+    assert!(try_needs_goal(&view), "no goal yet");
     let mut losses_only = draft();
     losses_only.goals.retain(|x| !x.pass);
     view.scenario_draft = Some(losses_only);
-    assert!(try_unavailable(&view).is_some(), "no attempt can pass");
+    assert!(try_needs_goal(&view), "no attempt can pass");
     view.scenario_draft = Some(draft());
     assert_eq!(try_unavailable(&view), None);
+    assert!(!try_needs_goal(&view));
     view.state_unavailable = Some(StateUnavailable::EudTriggers);
     assert!(try_unavailable(&view).is_some(), "no way back to Edit");
+    assert!(!try_needs_goal(&view));
+}
+
+#[test]
+fn try_with_nothing_to_pass_opens_the_goals_tool() {
+    let mut losses_only = draft();
+    losses_only.goals.retain(|x| !x.pass);
+    let (mut ui, view) = editing_with_draft(Some(losses_only));
+    let commands = click(&view, &mut ui, vec2(1920.0, 1080.0), |ctx| {
+        widget(ctx, Id::new(("sb_sandbox_mode", 2)))
+    });
+    assert!(
+        !commands.contains(&SandboxCommand::SetMode(Mode::Scenario)),
+        "{commands:?}"
+    );
+    assert_eq!(ui.tool(), Tool::Goals);
 }
 
 /// A scenario being tried, from the builder (`from_builder`) or in a game started to play it.
@@ -1462,7 +1516,8 @@ fn the_take_being_recorded_names_who_it_records() {
     let draft = view.scenario_draft.as_mut().unwrap();
     draft.recording = true;
     let line = reference::recorded_line(&view, view.scenario_draft.as_ref().unwrap());
-    assert!(line.starts_with("Recording · You · "), "{line}");
+    assert_eq!(line, "Recording · You");
+    assert!(reference::recording_cursor_hint(&view).is_some());
     view.scenario_draft.as_mut().unwrap().recording_sides = vec![RecordingSideView {
         player: 1,
         replacing: true,
