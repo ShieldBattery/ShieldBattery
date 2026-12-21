@@ -525,7 +525,6 @@ function CampaignHeader({
       let disabledReason: string | undefined
       switch (block) {
         case CampaignErrorCode.Empty:
-          disabledReason = t('campaigns.page.publishEmpty', 'Add a scenario first')
           break
         case CampaignErrorCode.DelistedByStaff:
           disabledReason = t('scenarios.page.publishDelisted', 'Staff took it out of the listings')
@@ -541,17 +540,31 @@ function CampaignHeader({
         default:
           block satisfies never
       }
-      ownerItems.push({
-        text: t('scenarios.page.makePublic', 'Make public'),
-        disabledReason,
-        onClick: () =>
-          dispatch(
-            openDialog({
-              type: DialogType.CampaignPublish,
-              initData: { campaignId: campaign.id, name: campaign.name, onPublished: onChanged },
-            }),
-          ),
-      })
+      if (block === CampaignErrorCode.Empty) {
+        // An empty campaign goes public once it has a scenario, so the item adds one.
+        ownerItems.push({
+          text: t('campaigns.page.addToPublish', 'Add a scenario to make public'),
+          onClick: () =>
+            dispatch(
+              openDialog({
+                type: DialogType.CampaignAddScenarios,
+                initData: { campaignId: campaign.id, scenarioIds: [], onAdded: onReload },
+              }),
+            ),
+        })
+      } else {
+        ownerItems.push({
+          text: t('scenarios.page.makePublic', 'Make public'),
+          disabledReason,
+          onClick: () =>
+            dispatch(
+              openDialog({
+                type: DialogType.CampaignPublish,
+                initData: { campaignId: campaign.id, name: campaign.name, onPublished: onChanged },
+              }),
+            ),
+        })
+      }
     } else if (!official) {
       ownerItems.push({
         text: t('scenarios.page.makeUnlisted', 'Make unlisted'),
@@ -893,11 +906,6 @@ const ProgressCount = styled.div`
   color: var(--theme-on-surface);
 `
 
-const ProgressNote = styled.div`
-  ${bodyMedium};
-  color: var(--theme-on-surface-variant);
-`
-
 const ProgressBar = styled(CampaignProgressBar)`
   height: 8px;
 `
@@ -913,17 +921,6 @@ function ProgressCard({
   total: number
 }) {
   const { t } = useTranslation()
-  let note: string
-  if (done === total) {
-    note = t('campaigns.page.allPassed', 'You passed every scenario in it.')
-  } else if (!done) {
-    note = t(
-      'campaigns.page.notStarted',
-      'Pass each scenario to move along. Play them in any order.',
-    )
-  } else {
-    note = t('campaigns.page.progressNote', 'Play them in any order.')
-  }
   return (
     <ProseCard>
       <SectionLabel>{t('scenarios.page.yourProgress', 'Your progress')}</SectionLabel>
@@ -931,7 +928,6 @@ function ProgressCard({
         <ProgressCount data-test='campaign-progress'>
           {t('campaigns.progress.passed', '{{done}} of {{total}} passed', { done, total })}
         </ProgressCount>
-        <ProgressNote>{note}</ProgressNote>
       </ProgressHead>
       <ProgressBar done={entries.filter(e => !e.deleted).map(e => e.done)} />
     </ProseCard>
@@ -1105,11 +1101,7 @@ function ScenarioListSection({
       ) : (
         <EmptyList>
           {isAuthor
-            ? t(
-                'campaigns.page.emptyOwner',
-                'No scenarios yet. Add your own, or public and official ones, in the order to ' +
-                  'play them.',
-              )
+            ? t('campaigns.page.noScenarios', 'No scenarios yet.')
             : t('campaigns.page.empty', 'This campaign has no scenarios yet.')}
           {isAuthor ? (
             <OutlinedButton
