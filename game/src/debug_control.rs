@@ -715,7 +715,7 @@ pub struct SandboxRulesNote {
 }
 
 /// What the playback of a run's computer players' commands did.
-#[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize)]
+#[derive(Debug, Clone, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SandboxPlaybackNote {
     pub played: u32,
@@ -727,6 +727,9 @@ pub struct SandboxPlaybackNote {
     pub retried: u32,
     /// Units sent on by what their side does once its recording has ended.
     pub sent_on: u32,
+    /// The sides that handed over to what they do once their commands end before those ran out,
+    /// the run having drifted too far from the replay's: each one's game player and frame.
+    pub handed_over: Vec<(u8, u32)>,
 }
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]

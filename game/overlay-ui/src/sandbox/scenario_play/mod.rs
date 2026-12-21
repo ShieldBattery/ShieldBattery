@@ -17,6 +17,8 @@ mod cut;
 mod goals;
 mod timeline;
 
+pub use cut::handed_over_notice;
+
 use egui::{
     Area, Color32, Context, Frame, Id, Key, LayerId, Margin, Modifiers, Order, Rect, Response,
     Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2,

@@ -139,6 +139,16 @@ fn button(ui: &mut Ui, label: &str, width: f32, chosen: bool) -> egui::Response 
 }
 
 /// What a race is called.
+/// The notice the game shows as a side played from the replay stops following it, the run having
+/// drifted too far from the replay's for its commands to make sense: `race` is the side's.
+pub fn handed_over_notice(race: RaceView) -> String {
+    tr!(
+        "sandbox.cutHandedOver",
+        "{{race}} stopped following the replay.",
+        race = race_name(race)
+    )
+}
+
 fn race_name(race: RaceView) -> String {
     match race {
         RaceView::Terran => tr!("sandbox.raceTerran", "Terran"),
@@ -162,5 +172,13 @@ mod tests {
         ] {
             assert!(!race_name(race).is_empty());
         }
+    }
+
+    #[test]
+    fn the_handover_notice_names_the_sides_race() {
+        assert_eq!(
+            handed_over_notice(RaceView::Zerg),
+            "Zerg stopped following the replay."
+        );
     }
 }

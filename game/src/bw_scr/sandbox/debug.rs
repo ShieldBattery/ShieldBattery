@@ -236,7 +236,15 @@ pub(super) fn note_run(
 
 /// Notes what the playback of the computer players' commands did in a run of `kind`, or in the
 /// builder's Play, as it ends at `frame`.
-pub(super) fn note_playback(kind: RunKind, frame: u32, state: &str, counts: super::Counts) {
+/// `handed_over` holds each side that handed over to its end before its commands ran out, by its
+/// game player, with the frame it did.
+pub(super) fn note_playback(
+    kind: RunKind,
+    frame: u32,
+    state: &str,
+    counts: super::Counts,
+    handed_over: Vec<(u8, u32)>,
+) {
     let mut notes = NOTES.lock();
     let seq = notes.seq();
     push(
@@ -255,6 +263,7 @@ pub(super) fn note_playback(kind: RunKind, frame: u32, state: &str, counts: supe
                 converted: counts.converted,
                 retried: counts.retried,
                 sent_on: counts.sent_on,
+                handed_over,
             }),
             rules: None,
         },

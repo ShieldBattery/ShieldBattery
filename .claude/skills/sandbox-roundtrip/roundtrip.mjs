@@ -22,7 +22,7 @@ const HELP = `usage: node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--inst
   --keep        leave the scenario files, the last game and the instance running, for debugging
   --only        run only these cases: terran, zerg, protoss, drift, play, record, editrecord,
                 preview, finish, long, gas, untouched, v1, zgoals, tgoals, nogoals, layered,
-                fallback, rules, levels, cut
+                fallback, rules, levels, cut, handover
 
 Needs the dev stack running and a debug game DLL. Exit code 0 only if every check passed.`
 
@@ -51,6 +51,7 @@ const CASES = [
   'rules',
   'levels',
   'cut',
+  'handover',
 ]
 const APPDATA_DIR = path.join(process.env.APPDATA ?? '', 'ShieldBattery-Local')
 const SCENARIO_DIR = path.join(APPDATA_DIR, 'scenarios')
@@ -2347,6 +2348,126 @@ async function cutCase(game, runId) {
   game.end()
 }
 
+/** The frame the handover scenario's replay side finds itself drifted on. */
+const HANDOVER_AT = 14
+
+/**
+ * The cut scenario with the Zerg side's replay drifted from the start: after selecting its
+ * Zerglings at frame 0 it selects a Hydralisk the position doesn't have, at frames 10, 12 and 14,
+ * so on frame 14 three of its four commands naming units were dropped and it stops following the
+ * replay, its Zerglings hunting rather than attack-moving into the mineral line at frame 24.
+ */
+function handoverFromReplay(id, name) {
+  const scenario = cutFromReplay(id, name)
+  const ghost = 9001
+  const missing = [ghost, ZERG, 38, 2000, 600]
+  const strays = [10, 12, HANDOVER_AT].map(frame => ({
+    frame,
+    player: ZERG,
+    bytes: bytesOf(selectTags([ghost])),
+    units: [missing],
+  }))
+  const commands = [...scenario.fromReplay.commands, ...strays].sort((a, b) => a.frame - b.frame)
+  return { ...scenario, fromReplay: { ...scenario.fromReplay, commands } }
+}
+
+/** Fails if the attempt's playback of its opponents lost its place in a review since `since`. */
+function noPlaybackLost(s, since) {
+  const lost = runNote(s, since, 'attempt', 'playbackLost')
+  if (lost) throw fail(`the review's playback lost its place at frame ${lost.frame}`)
+}
+
+/**
+ * A side played from a replay that drifts hands over to what it does at the replay's end: on the
+ * same frame in every attempt, after a rewind past it, tried on from before and after it in a
+ * review, and with the review flipped to the replay's run and back.
+ */
+async function handoverCase(game, runId) {
+  const id = randomUUID()
+  const scenario = handoverFromReplay(id, `zz round trip handover ${runId}`)
+  ownFiles.add(path.join(SCENARIO_DIR, `${id}.json`))
+  ownFiles.add(attemptsFileOf(id))
+  const handedOver = playback => {
+    const at = playback?.handedOver ?? []
+    if (at.length !== 1 || at[0][1] !== HANDOVER_AT) {
+      throw fail(`the Zerg side did not hand over at frame ${HANDOVER_AT}`, stable(playback))
+    }
+  }
+  let first
+  await check('handover', '23a hands over on the frame it drifts', async () => {
+    game.end()
+    await game.startCut(scenario)
+    await game.waitFor('the first attempt', s => s.settled && s.mode === 'try' && runNote(s, 0, 'attempt', 'start') && s, 120000)
+    first = await stopAt(game, CUT_AT, 0)
+    handedOver(first.playback)
+    if (first.playback.played !== 1 || first.playback.dropped !== 3) {
+      throw fail('commands after the handover were followed', stable(first.playback))
+    }
+    if (!(first.playback.sentOn > 0)) throw fail('nothing took the side over', stable(first.playback))
+    noPlaybackLost(await game.sandbox(), 0)
+    return { detail: `frame ${CUT_AT}: ${hashOf(first.state)}, playback ${stable(first.playback)}` }
+  })
+  await check('handover', '23b the same in another attempt', async () => {
+    const before = maxSeq(await game.sandbox())
+    const again = await tryTo(game, CUT_AT)
+    handedOver(again.playback)
+    if (again.state !== first.state) throw fail('the attempts differ', `first ${first.state}\nagain ${again.state}`)
+    noPlaybackLost(await game.sandbox(), before)
+    return { detail: `frame ${CUT_AT}: ${hashOf(again.state)}` }
+  })
+  await check('handover', '23c rewound past the handover', async () => {
+    const before = maxSeq(await game.sandbox())
+    await game.act('try')
+    await game.waitFor('the attempt to start', s => s.mode === 'try' && runNote(s, before, 'attempt', 'start'))
+    await attemptAt(game, 200)
+    await game.act('rewind')
+    const rewound = await game.waitFor('the rewind', s => runNote(s, before, 'attempt', 'rewind'))
+    if (rewound.frame <= HANDOVER_AT) throw fail(`the rewind went back to frame ${rewound.frame}, before the handover`)
+    const after = await stopAt(game, CUT_AT, before)
+    handedOver(after.playback)
+    if (after.state !== first.state) throw fail('the attempt rewound plays on otherwise', `first   ${first.state}\nrewound ${after.state}`)
+    return { detail: `rewound to frame ${rewound.frame}` }
+  })
+  for (const [label, from] of [
+    ['23d tried on from after the handover', 100],
+    ['23e tried on from before the handover', 8],
+  ]) {
+    await check('handover', label, async () => {
+      let before = maxSeq(await game.sandbox())
+      await game.act('seek', { frame: from })
+      await game.waitFor(`the seek to frame ${from}`, s => runNote(s, before, 'attempt', 'seek'))
+      before = maxSeq(await game.sandbox())
+      await game.act('tryFromHere')
+      await game.waitFor('the attempt from here', s => s.mode === 'try' && runNote(s, before, 'attempt', 'tryFromHere'))
+      const fromHere = await stopAt(game, CUT_AT, before)
+      handedOver(fromHere.playback)
+      noPlaybackLost(await game.sandbox(), before)
+      if (fromHere.state !== first.state) throw fail(`tried on from frame ${from} the attempt differs`, `first     ${first.state}\nfrom here ${fromHere.state}`)
+      return { detail: `frame ${CUT_AT}: ${hashOf(fromHere.state)}` }
+    })
+  }
+  await check('handover', '23f flipped to the replay and back', async () => {
+    let before = maxSeq(await game.sandbox())
+    await game.act('flip')
+    await game.waitFor('the flip to the replay', s => runNote(s, before, 'reference', 'seek'))
+    before = maxSeq(await game.sandbox())
+    await game.act('flip')
+    const back = await game.waitFor('the flip back', s => runNote(s, before, 'attempt', 'seek'))
+    if (back.frame !== CUT_AT || back.state !== first.state) throw fail('flipped back, the attempt differs', `first ${first.state}\nframe ${back.frame} ${back.state}`)
+    // Reviewed from the start after the flip, the playback follows along to the end.
+    before = maxSeq(await game.sandbox())
+    await game.act('seek', { frame: 0 })
+    await game.waitFor('the seek to frame 0', s => runNote(s, before, 'attempt', 'seek'))
+    before = maxSeq(await game.sandbox())
+    await game.act('seek', { frame: CUT_AT })
+    const again = await game.waitFor(`the seek to frame ${CUT_AT}`, s => runNote(s, before, 'attempt', 'seek'))
+    if (again.state !== first.state) throw fail('sought again, the attempt differs', `first ${first.state}\nagain ${again.state}`)
+    noPlaybackLost(await game.sandbox(), 0)
+    return { detail: `frame ${CUT_AT}: ${hashOf(back.state)}` }
+  })
+  game.end()
+}
+
 const HYDRALISK = 38
 const WRAITH = 8
 /** Where the two Hydralisks guarding the Zerg side's spot stand. */
@@ -2835,6 +2956,7 @@ async function main() {
         else if (name === 'rules') await rulesCase(game, runId)
         else if (name === 'levels') await levelsCase(game, runId)
         else if (name === 'cut') await cutCase(game, runId)
+        else if (name === 'handover') await handoverCase(game, runId)
         else if (name in GOAL_CASES) await goalCase(game, name, runId)
         else await scenarioCase(game, name, runId)
       } catch (err) {

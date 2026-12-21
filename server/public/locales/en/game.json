@@ -459,6 +459,7 @@
     "cheatUnlimitedEnergy": "Unlimited energy",
     "count": "Count",
     "cutFromReplay": "From the replay",
+    "cutHandedOver": "{{race}} stopped following the replay.",
     "cutHoldsStill": "Holds still",
     "cutOpponent": "Opponent",
     "cutPlayAs": "Play as",

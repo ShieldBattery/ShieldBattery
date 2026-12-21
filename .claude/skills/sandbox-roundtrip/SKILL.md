@@ -1,12 +1,12 @@
 ---
 name: sandbox-roundtrip
-description: Check that a saved sandbox position still comes back exactly and that a scenario plays back the same every time - open committed fixture scenarios (every unit state, all three races) in a dev app instance's game, check every state settles, save, reopen and re-save and compare the scenarios, play from the edited position and back with equal state hashes, watch a scenario's reference run to the same state hash twice and in another launch, try, rewind, seek and review attempts to the hashes they had, record a reference run in the builder and play it back from the saved file, add a moment while looking over the run in the builder, try past research finishing again after watching it finish, record a computer side's orders and play them back the same in the builder and in another launch, with their fallbacks, play a computer side by simple rules the same every time with each reaction happening, place a passing attempt on the same level every time and keep its best, open a format 1 scenario, and practise a moment cut from a replay straight in Try (the same every time, rewound to the moment, the other side held still, saved, played as the other side), on the 64-bit or 32-bit game. Run it before and after changing the sandbox (game/src/bw_scr/sandbox), the scenario format (common/sandbox/scenario.ts, game/src/sandbox_scenario.rs) or the app's scenario handling.
+description: Check that a saved sandbox position still comes back exactly and that a scenario plays back the same every time - open committed fixture scenarios (every unit state, all three races) in a dev app instance's game, check every state settles, save, reopen and re-save and compare the scenarios, play from the edited position and back with equal state hashes, watch a scenario's reference run to the same state hash twice and in another launch, try, rewind, seek and review attempts to the hashes they had, record a reference run in the builder and play it back from the saved file, add a moment while looking over the run in the builder, try past research finishing again after watching it finish, record a computer side's orders and play them back the same in the builder and in another launch, with their fallbacks, play a computer side by simple rules the same every time with each reaction happening, place a passing attempt on the same level every time and keep its best, open a format 1 scenario, and practise a moment cut from a replay straight in Try (the same every time, rewound to the moment, the other side held still, saved, played as the other side, and a replay side that drifts handing over on the same frame every time), on the 64-bit or 32-bit game. Run it before and after changing the sandbox (game/src/bw_scr/sandbox), the scenario format (common/sandbox/scenario.ts, game/src/sandbox_scenario.rs) or the app's scenario handling.
 ---
 
 # Sandbox round trip
 
 ```bash
-node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,drift,play,record,editrecord,preview,finish,long,gas,untouched,v1,zgoals,tgoals,nogoals,layered,fallback,rules,levels,cut]
+node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,drift,play,record,editrecord,preview,finish,long,gas,untouched,v1,zgoals,tgoals,nogoals,layered,fallback,rules,levels,cut,handover]
 ```
 
 Unattended, a few minutes. It needs the dev stack up (**dev-env** skill), a debug game DLL built
@@ -111,6 +111,12 @@ Each case prints one `PASS`/`FAIL` line per check, with a diff on failure.
 | `21e the other side held still` | With the opponent switched to hold still, the next attempt plays no commands back and ends elsewhere; switched back, it has the first attempt's hash again. |
 | `21f saved and reopened` | Save as a scenario writes the scenario as launched under its own id (no goals, the Zerg side still the replay's); opened to be played, it is a saved one and an attempt has the first attempt's hash. |
 | `21g played as the other side` | Play as the other side opens a new game of the scenario played as the Zerg side, straight in Try and never saved, the Terran side's commands played back. |
+| `23a hands over on the frame it drifts` | `handover`: the `cut` scenario with the Zerg side also selecting a Hydralisk the position doesn't have at frames 10, 12 and 14. On frame 14 three of its four commands naming units were dropped, so it hands over to its end (hunt): the attempt's `playback` note has the side handed over at frame 14, 1 command played and 3 dropped (its attack-move at frame 24 isn't followed), and units sent on by the hunt. |
+| `23b the same in another attempt` | Try again hands over at frame 14 and has the same hash at frame 240. |
+| `23c rewound past the handover` | Rewound at frame 200 to a keyframe after frame 14, the attempt plays on to the first attempt's hash, handed over at frame 14. |
+| `23d tried on from after the handover` | Tried on from frame 100 of the attempt reviewed, the side stays handed over (at frame 14) and the attempt has the first attempt's hash at frame 240. The review's playback never loses its place (no `playbackLost` note). |
+| `23e tried on from before the handover` | Tried on from frame 8, the side hands over at frame 14 again and the attempt has the first attempt's hash. |
+| `23f flipped to the replay and back` | Flipped to the replay's run at frame 240 and back, then sought to frame 0 and to 240 again, the attempt has the first attempt's hash, its playback following along without losing its place. |
 | `8a saved without goals` | `nogoals`: the muta sample opened in Edit with every goal removed saves over its file with no goals. |
 | `8b reopens` | That file opens again. |
 | `6 log hygiene` | The game log written during the run has no `Long frame`, `OnIllegalNetRandCall`, `panicked` or `Could not find` line, and there is no new BlizzardError dump or `latest_crash.dmp`. |
@@ -176,6 +182,11 @@ reference run and moments must be equal, and the creep equal tile for tile.
   handing over early to its end because the run drifted from the replay's is logged there).
   `21g` timing out on `no game took the place` means the swap never reached the app: look for
   `asked to practise` in the app log.
+- `23*` failing on the handover frame means the drift is judged otherwise (see `Following` in
+  `game/src/bw_scr/sandbox/playback.rs`). Hashes failing in `23d`-`23f` with `23a`-`23c` passing
+  mean an attempt played back no longer brings its playback of the opponents to where it stood: a
+  `playbackLost` note names the frame where the playback gave other commands than the attempt
+  kept.
 - Re-run one case with `--only <name> --keep` and look at the game it leaves.
 
 ## The fixtures

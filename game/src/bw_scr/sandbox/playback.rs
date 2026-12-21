@@ -22,8 +22,15 @@
 //! sent there once more. Once the recording has played to its end, the side's idle units do what
 //! its [`Then`] says, checked every [`THEN_INTERVAL`] frames, units made since included. A side
 //! played from a replay hands over to its `Then` sooner, once the run has drifted too far from the
-//! replay's for its commands to make sense (see [`Drift`]). Every command that sends them is given
+//! replay's for its commands to make sense (see [`Following`]): from that frame on none of the
+//! replay's commands are played back for any of its units. Every command that sends them is given
 //! as the side, and kept with the run like the rest, so the run plays back the same.
+//!
+//! What a playback decides reads the world as the run has it as the side's commands run, so a run
+//! played back from the commands it kept can follow its playback along, each command the playback
+//! gives taken from those kept rather than given again (see [`FrameCommands`]): the playback then
+//! stands at every frame where it stood as the run was made, and a run tried on from any frame
+//! carries on from there exactly.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -404,6 +411,38 @@ impl Drift {
     }
 }
 
+/// Whether a side that hands over once the run drifts still follows its commands: it does until
+/// the frame a command played back finds it drifted (see [`Drift`]), and from then on follows
+/// none of them, its [`Then`] taking every unit of it over. Decided by the commands played back
+/// alone, as the run's simulation has them, so a run from the same start given the same commands
+/// hands over on the same frame, and a copy kept at a frame carries on as the run did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Following {
+    drift: Drift,
+    /// The frame the side handed over on.
+    handed_over: Option<u32>,
+}
+
+impl Following {
+    /// Whether the side still follows its commands.
+    fn follows(&self) -> bool {
+        self.handed_over.is_none()
+    }
+
+    /// Notes a command naming units played back at `frame`, `dropped` or not. Returns whether this
+    /// hands the side over, which happens once.
+    fn note(&mut self, frame: u32, dropped: bool) -> bool {
+        if !self.follows() {
+            return false;
+        }
+        if !self.drift.note(frame, dropped) {
+            return false;
+        }
+        self.handed_over = Some(frame);
+        true
+    }
+}
+
 /// Plays back one [`Script`] in a run.
 #[derive(Clone, Debug)]
 struct Track {
@@ -420,11 +459,86 @@ struct Track {
     released: Vec<u8>,
     /// For a recorded side: where its orders sent its units, by the units' tags.
     headings: BTreeMap<u32, Heading>,
-    /// For a side that hands over once the run drifts: how far it has.
-    drift: Drift,
-    /// The frame the side handed over to its `Then` at, before its recording ended.
-    handed_over: Option<u32>,
+    /// For a side that hands over once the run drifts: whether it still follows its commands.
+    following: Following,
     counts: Counts,
+}
+
+/// The commands a run kept for one of its frames, as a run played back from them follows its
+/// playback of other players' commands along. The kept commands of the players the playback gives
+/// commands for are those it gave as the run was made, after the ones the person gave that frame
+/// and before the rest, so the kept commands run in their order: first the person's
+/// ([`FrameCommands::before_playback`]), then each the playback gives, as it gives it, taken from
+/// the kept ones ([`FrameCommands::take`]), then what is left ([`FrameCommands::rest`]). The world
+/// runs exactly the commands kept whatever the playback gives: one it gives that isn't the next
+/// kept, or kept ones of its players it doesn't give, mean it no longer stands where it stood as
+/// the run was made ([`FrameCommands::lost`]).
+#[derive(Debug)]
+pub(super) struct FrameCommands {
+    /// Each kept command's game player and bytes, in order.
+    kept: Vec<(u8, Vec<u8>)>,
+    /// The game players the playback gives commands for.
+    driven: Vec<u8>,
+    /// How many of `kept` have been given out to run.
+    next: usize,
+    /// Whether the playback gave a command other than the next kept one.
+    strayed: bool,
+}
+
+impl FrameCommands {
+    pub(super) fn new(kept: Vec<(u8, Vec<u8>)>, driven: Vec<u8>) -> FrameCommands {
+        FrameCommands {
+            kept,
+            driven,
+            next: 0,
+            strayed: false,
+        }
+    }
+
+    /// The indexes of the kept commands to run before the playback gives its own: those before the
+    /// first of a player it gives commands for.
+    pub(super) fn before_playback(&mut self) -> std::ops::Range<usize> {
+        let from = self.next;
+        while self
+            .kept
+            .get(self.next)
+            .is_some_and(|x| !self.driven.contains(&x.0))
+        {
+            self.next += 1;
+        }
+        from..self.next
+    }
+
+    /// The index of the kept command to run for one the playback gives as `player`: the next kept
+    /// one, if it is the same, otherwise none.
+    pub(super) fn take(&mut self, player: u8, bytes: &[u8]) -> Option<usize> {
+        if self.strayed {
+            return None;
+        }
+        match self.kept.get(self.next) {
+            Some((kept_player, kept)) if *kept_player == player && kept == bytes => {
+                self.next += 1;
+                Some(self.next - 1)
+            }
+            _ => {
+                self.strayed = true;
+                None
+            }
+        }
+    }
+
+    /// The indexes of the kept commands left to run once the playback has given its own.
+    pub(super) fn rest(&mut self) -> std::ops::Range<usize> {
+        let from = self.next;
+        self.next = self.kept.len();
+        from..self.next
+    }
+
+    /// Whether the playback no longer stands where it stood as the run was made: it gave a command
+    /// other than the next kept one, or left kept ones of its players to [`FrameCommands::rest`].
+    pub(super) fn lost(&self, rest: std::ops::Range<usize>) -> bool {
+        self.strayed || self.kept[rest].iter().any(|x| self.driven.contains(&x.0))
+    }
 }
 
 /// What a playback did, for the log and the tooling.
@@ -490,10 +604,40 @@ impl Driver {
     /// given as and its bytes: the commands of that frame, the tags they name swapped for those of
     /// the units standing in for them, and what a recorded side's rules send its units to. `run`
     /// runs each at once, as what a recorded side's units were sent to is read after it has.
-    pub(super) unsafe fn drive(&mut self, bw: &BwScr, frame: u32, run: &mut dyn FnMut(u8, &[u8])) {
+    /// Returns the game players of the sides that handed over to their `Then` on this frame, the
+    /// run having drifted too far from the replay's.
+    pub(super) unsafe fn drive(
+        &mut self,
+        bw: &BwScr,
+        frame: u32,
+        run: &mut dyn FnMut(u8, &[u8]),
+    ) -> Vec<u8> {
+        let mut handed_over = Vec::new();
         for track in &mut self.tracks {
-            unsafe { track.drive(bw, frame, run) };
+            if unsafe { track.drive(bw, frame, run) }
+                && let Some(side) = track.script.side
+            {
+                handed_over.push(side.player);
+            }
         }
+        handed_over
+    }
+
+    /// The game players whose commands it plays back, as their sides.
+    pub(super) fn side_players(&self) -> Vec<u8> {
+        self.tracks
+            .iter()
+            .filter_map(|x| x.script.side.map(|x| x.player))
+            .collect()
+    }
+
+    /// The sides that handed over to their `Then` before their commands ran out: each one's game
+    /// player and the frame it did.
+    pub(super) fn handed_over(&self) -> Vec<(u8, u32)> {
+        self.tracks
+            .iter()
+            .filter_map(|x| Some((x.script.side?.player, x.following.handed_over?)))
+            .collect()
     }
 
     /// What the playback did.
@@ -512,9 +656,15 @@ impl Driver {
     /// What the playback did, for the log.
     pub(super) fn summary(&self) -> String {
         let counts = self.counts();
+        let handed_over: String = self
+            .handed_over()
+            .into_iter()
+            .map(|(player, frame)| format!(", player {player} handed over at frame {frame}"))
+            .collect();
         format!(
             "{} commands played back, {} dropped, {} units found by place, {} orders at units \
-             gone made attack-moves, {} units sent on again, {} sent on after their recording",
+             gone made attack-moves, {} units sent on again, {} sent on after their \
+             recording{handed_over}",
             counts.played,
             counts.dropped,
             counts.found_by_place,
@@ -535,21 +685,23 @@ impl Track {
             stand_ins: HashMap::new(),
             released: Vec::new(),
             headings: BTreeMap::new(),
-            drift: Drift::default(),
-            handed_over: None,
+            following: Following::default(),
             counts: Counts::default(),
         }
     }
 
-    unsafe fn drive(&mut self, bw: &BwScr, frame: u32, run: &mut dyn FnMut(u8, &[u8])) {
+    /// Gives what is due at frame `frame` through `run` (see [`Driver::drive`]). Returns whether
+    /// the side handed over to its `Then` on this frame.
+    unsafe fn drive(&mut self, bw: &BwScr, frame: u32, run: &mut dyn FnMut(u8, &[u8])) -> bool {
         unsafe {
             let script = self.script.clone();
             if !self.primed {
                 self.primed = true;
                 self.prime(bw, run);
             }
+            let mut handed_over = false;
             while let Some(command) = script.commands.get(self.cursor) {
-                if command.frame > frame || self.handed_over.is_some() {
+                if command.frame > frame || !self.following.follows() {
                     break;
                 }
                 self.cursor += 1;
@@ -569,26 +721,27 @@ impl Track {
                 }
                 if let Some(rules) = script.side.filter(|x| x.hands_over)
                     && !tag_places(&command.bytes).is_empty()
-                    && self.drift.note(frame, swapped.is_none())
+                    && self.following.note(frame, swapped.is_none())
                 {
-                    let (dropped, of) = self.drift.tally();
+                    let (dropped, of) = self.following.drift.tally();
                     info!(
                         "Sandbox playback: player {} hands over to {:?} at frame {frame}, \
                          {dropped} of its last {of} commands naming units dropped",
                         rules.player, rules.then,
                     );
-                    self.handed_over = Some(frame);
+                    handed_over = true;
                 }
             }
             if let Some(rules) = script.side {
                 if frame.is_multiple_of(STUCK_INTERVAL) {
                     self.send_on_stuck(bw, rules.player, frame, run);
                 }
-                let ended = frame >= rules.frames || self.handed_over.is_some();
+                let ended = frame >= rules.frames || !self.following.follows();
                 if ended && frame.is_multiple_of(THEN_INTERVAL) {
                     self.follow_then(bw, rules, run);
                 }
             }
+            handed_over
         }
     }
 
@@ -1016,6 +1169,100 @@ mod test {
         edge.note(DRIFT_WINDOW - 1, true);
         edge.note(DRIFT_WINDOW, false);
         assert_eq!(edge.tally(), (1, 2));
+    }
+
+    #[test]
+    fn a_side_hands_over_on_the_frame_it_drifts_and_follows_nothing_after() {
+        let mut following = Following::default();
+        assert!(following.follows());
+        assert!(!following.note(0, false));
+        assert!(!following.note(10, true));
+        assert!(!following.note(12, true));
+        // The fourth command naming units makes three of four dropped.
+        assert!(following.note(14, true), "hands over");
+        assert_eq!(following.handed_over, Some(14));
+        assert!(!following.follows());
+        // It hands over once: nothing noted after takes it back or hands it over again.
+        for frame in 15..400 {
+            assert!(!following.note(frame, false));
+        }
+        assert_eq!(following.handed_over, Some(14));
+        assert!(!following.follows());
+    }
+
+    #[test]
+    fn a_copy_kept_before_the_handover_hands_over_on_the_same_frame() {
+        let notes = [
+            (0, false),
+            (30, true),
+            (31, false),
+            (40, true),
+            (52, true),
+            (60, false),
+        ];
+        let mut run = Following::default();
+        let mut kept = None;
+        let mut handed_over = None;
+        for (i, &(frame, dropped)) in notes.iter().enumerate() {
+            if i == 2 {
+                kept = Some(run.clone());
+            }
+            if run.note(frame, dropped) {
+                handed_over = Some(frame);
+            }
+        }
+        assert_eq!(handed_over, Some(52));
+        let mut again = kept.unwrap();
+        let again_at = notes[2..]
+            .iter()
+            .find(|&&(frame, dropped)| again.note(frame, dropped))
+            .map(|x| x.0);
+        assert_eq!(again_at, Some(52));
+        assert_eq!(again, run);
+    }
+
+    fn kept(commands: &[(u8, &[u8])]) -> Vec<(u8, Vec<u8>)> {
+        commands.iter().map(|&(p, b)| (p, b.to_vec())).collect()
+    }
+
+    #[test]
+    fn a_frames_kept_commands_run_in_order_the_playbacks_taken_from_them() {
+        // The person (0), then the side played back (1), then a side following rules (2).
+        let mut frame = FrameCommands::new(
+            kept(&[(0, &[1]), (0, &[2]), (1, &[3]), (1, &[4]), (2, &[5])]),
+            vec![1],
+        );
+        assert_eq!(frame.before_playback(), 0..2);
+        assert_eq!(frame.take(1, &[3]), Some(2));
+        assert_eq!(frame.take(1, &[4]), Some(3));
+        let rest = frame.rest();
+        assert_eq!(rest, 4..5);
+        assert!(!frame.lost(rest));
+    }
+
+    #[test]
+    fn a_playback_giving_other_commands_than_kept_is_lost_and_the_kept_ones_still_run() {
+        let commands = kept(&[(0, &[1]), (1, &[3]), (1, &[4])]);
+        let mut other = FrameCommands::new(commands.clone(), vec![1]);
+        assert_eq!(other.before_playback(), 0..1);
+        assert_eq!(other.take(1, &[9]), None);
+        // Once lost, nothing more is taken: the kept ones are all left to run as kept.
+        assert_eq!(other.take(1, &[3]), None);
+        let rest = other.rest();
+        assert_eq!(rest, 1..3);
+        assert!(other.lost(rest));
+        // Giving fewer than were kept leaves kept ones of its player to run after it.
+        let mut fewer = FrameCommands::new(commands, vec![1]);
+        fewer.before_playback();
+        assert_eq!(fewer.take(1, &[3]), Some(1));
+        let rest = fewer.rest();
+        assert_eq!(rest, 2..3);
+        assert!(fewer.lost(rest));
+        // A frame with nothing kept and nothing given stands where it stood.
+        let mut none = FrameCommands::new(Vec::new(), vec![1]);
+        assert_eq!(none.before_playback(), 0..0);
+        let rest = none.rest();
+        assert!(!none.lost(rest));
     }
 
     #[test]

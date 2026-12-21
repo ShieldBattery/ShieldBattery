@@ -42,6 +42,7 @@
 //! take ends, each side the author gave orders to has the orders it was given in the take, the
 //! ones played back before the author took it over included, as its recording from then on.
 
+use std::ffi::CString;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -55,7 +56,7 @@ use super::coach::{self, Coach, Hints, Mark, Moment};
 use super::judge::{GoalPanel, Goals, Judge, Progress, Tally};
 use super::mode::{self, Mode};
 use super::pace::{self, Speed};
-use super::playback::{self, Driver, Script};
+use super::playback::{self, Driver, FrameCommands, Script};
 use super::practise;
 use super::rules::{self, Rules};
 use super::scenario::{self, UnitTag};
@@ -151,7 +152,10 @@ struct Run {
     camera: Track,
     /// The playback of commands given elsewhere: of its opponents' in an attempt being tried, and
     /// of every player's in the reference run made from the replay the scenario was taken from,
-    /// until the reference run has been followed through once and keeps the commands it gave.
+    /// until the reference run has been followed through once and keeps the commands it gave. An
+    /// attempt played back keeps its playback following along with the commands it gave (see
+    /// [`FrameCommands`]), so that trying on from any frame of it carries on from where the
+    /// playback stood there; `None` once it no longer gives the commands kept.
     driver: Option<Driver>,
     /// The rules of the sides following them, where they have got in the run: giving their orders
     /// in an attempt being tried, and followed without giving them in a run played back, which
@@ -1377,6 +1381,11 @@ unsafe fn seek(bw: &BwScr, kind: RunKind, to: u32) {
         run.judge = keyframe.judge.clone();
         run.coach = keyframe.coach.clone();
         run.rules = keyframe.rules.clone();
+        // An attempt's playback of its opponents follows along as it is played back; the
+        // reference run's, while it has one, runs on from where its follow-through got.
+        if kind == RunKind::Attempt {
+            run.driver = keyframe.driver.clone();
+        }
         run.cursor = run.commands.partition_point(|x| x.frame < from);
         session.shown = Some(kind);
         session.held_at = None;
@@ -1498,7 +1507,13 @@ unsafe fn try_from_here(bw: &BwScr) {
                 track.cut_after(now);
                 track
             },
-            driver: (!scripts.is_empty()).then(|| Driver::resumed_from(scripts.clone(), now)),
+            // An attempt's playback followed along as it played back carries on exactly from
+            // where it had got; otherwise the opponents' commands are taken up from here.
+            driver: match (run.kind, &run.driver) {
+                _ if scripts.is_empty() => None,
+                (RunKind::Attempt, Some(driver)) => Some(driver.clone()),
+                _ => Some(Driver::resumed_from(scripts.clone(), now)),
+            },
             // Followed as the run played, they carry on exactly from where they had got.
             rules: run.rules.clone(),
         };
@@ -1550,10 +1565,18 @@ unsafe fn end_attempt(bw: &BwScr, outcome: AttemptOutcome, frame: u32) {
         };
         run.frames = Some(frame);
         run.playback = true;
-        if let Some(driver) = run.driver.take() {
+        // Kept, where its playback of the opponents had got: reviewed, the attempt plays back the
+        // commands it gave, the playback following along to stand where it stood at each frame.
+        if let Some(driver) = &run.driver {
             info!("Sandbox session: attempt ended: {}", driver.summary());
             #[cfg(debug_assertions)]
-            super::debug::note_playback(RunKind::Attempt, frame, &state, driver.counts());
+            super::debug::note_playback(
+                RunKind::Attempt,
+                frame,
+                &state,
+                driver.counts(),
+                driver.handed_over(),
+            );
         }
         if !run.rules.is_empty() {
             info!(
@@ -1639,7 +1662,8 @@ pub(super) unsafe fn before_step(bw: &BwScr) {
             drive_play_rules(bw);
         }
         // The commands of the players played back in a run: in an attempt run now and kept with
-        // it, in the reference run made from a replay kept by it as its own as they run.
+        // it, in the reference run made from a replay kept by it as its own as they run. An attempt
+        // played back runs the commands it kept, its playback following along with them below.
         let taken = {
             let mut guard = SESSION.lock();
             let Some(session) = guard.as_mut() else {
@@ -1649,11 +1673,12 @@ pub(super) unsafe fn before_step(bw: &BwScr) {
             let person = session.person;
             session
                 .shown_run_mut()
+                .filter(|run| !(run.kind == RunKind::Attempt && run.playback))
                 .and_then(|run| Some((run.kind, run.driver.take()?, frame, person)))
         };
         if let Some((kind, mut driver, frame, person)) = taken {
             let mut driven = Vec::new();
-            driver.drive(bw, frame, &mut |player, bytes| {
+            let handed_over = driver.drive(bw, frame, &mut |player, bytes| {
                 if let Err(e) = orders::run_commands(bw, player, bytes) {
                     debug!(
                         "Sandbox session: couldn't play back the command {bytes:x?} as player \
@@ -1666,6 +1691,7 @@ pub(super) unsafe fn before_step(bw: &BwScr) {
                     bytes: bytes.to_vec(),
                 });
             });
+            tell_handed_over(bw, &handed_over);
             let mut guard = SESSION.lock();
             if let Some(session) = guard.as_mut() {
                 let moments = session.content.moments.clone();
@@ -1717,7 +1743,7 @@ pub(super) unsafe fn before_step(bw: &BwScr) {
                 run.cursor = run.commands.len();
             }
         }
-        let due: Vec<Command> = {
+        let (due, follower, frame) = {
             let mut guard = SESSION.lock();
             let Some(session) = guard.as_mut() else {
                 return;
@@ -1737,25 +1763,106 @@ pub(super) unsafe fn before_step(bw: &BwScr) {
             {
                 run.cursor += 1;
             }
-            run.commands[first..run.cursor].to_vec()
+            let follower = match run.kind {
+                RunKind::Attempt => run.driver.take(),
+                RunKind::Reference => None,
+            };
+            (run.commands[first..run.cursor].to_vec(), follower, frame)
         };
-        for command in due {
-            if let Err(e) = orders::run_commands(bw, command.player, &command.bytes) {
-                warn!(
-                    "Sandbox session: couldn't play back command {:x?} as player {}: {e:?}",
-                    command.bytes, command.player
-                );
+        let Some(mut follower) = follower else {
+            for command in &due {
+                play_back(bw, command);
             }
-            let mut guard = SESSION.lock();
-            if let Some(session) = guard.as_mut()
-                && command.player == session.person
-            {
-                let moments = session.content.moments.clone();
-                if let Some(run) = session.shown_run_mut() {
-                    run.coach
-                        .note_command(&moments, command.frame, &command.bytes);
-                }
+            return;
+        };
+        // An attempt's playback of its opponents follows along as the commands it gave run again,
+        // so that it stands where it stood as the attempt was made at every frame of it.
+        let mut commands = FrameCommands::new(
+            due.iter().map(|x| (x.player, x.bytes.clone())).collect(),
+            follower.side_players(),
+        );
+        for at in commands.before_playback() {
+            play_back(bw, &due[at]);
+        }
+        let handed_over = follower.drive(bw, frame, &mut |player, bytes| {
+            if let Some(at) = commands.take(player, bytes) {
+                play_back(bw, &due[at]);
             }
+        });
+        let rest = commands.rest();
+        for at in rest.clone() {
+            play_back(bw, &due[at]);
+        }
+        let lost = commands.lost(rest);
+        if lost {
+            warn!(
+                "Sandbox session: the attempt's playback of its opponents no longer gives the \
+                 commands it kept at frame {frame}; trying on from past here takes the commands up \
+                 afresh"
+            );
+            #[cfg(debug_assertions)]
+            super::debug::note_run(RunKind::Attempt, "playbackLost", frame, &hash(bw), None);
+        } else if mode::mode() == Mode::Review {
+            tell_handed_over(bw, &handed_over);
+        }
+        let mut guard = SESSION.lock();
+        if let Some(run) = guard.as_mut().and_then(|x| x.run_mut(RunKind::Attempt))
+            && run.playback
+        {
+            run.driver = (!lost).then_some(follower);
+        }
+    }
+}
+
+/// Runs `command`, kept with the run shown, again.
+unsafe fn play_back(bw: &BwScr, command: &Command) {
+    unsafe {
+        if let Err(e) = orders::run_commands(bw, command.player, &command.bytes) {
+            warn!(
+                "Sandbox session: couldn't play back command {:x?} as player {}: {e:?}",
+                command.bytes, command.player
+            );
+        }
+        let mut guard = SESSION.lock();
+        if let Some(session) = guard.as_mut()
+            && command.player == session.person
+        {
+            let moments = session.content.moments.clone();
+            if let Some(run) = session.shown_run_mut() {
+                run.coach
+                    .note_command(&moments, command.frame, &command.bytes);
+            }
+        }
+    }
+}
+
+/// Tells the person that the sides of the game players `players`, played from the replay, stopped
+/// following it, the run having drifted too far from the replay's for their commands to make
+/// sense. Said in the game's own messages, and not in the steps of a seek, which the person doesn't
+/// see.
+unsafe fn tell_handed_over(bw: &BwScr, players: &[u8]) {
+    if players.is_empty() || SEEKING.load(Ordering::Relaxed) {
+        return;
+    }
+    let races: Vec<Race> = {
+        let guard = SESSION.lock();
+        let Some(cut) = guard.as_ref().and_then(|x| x.cut.as_ref()) else {
+            return;
+        };
+        players
+            .iter()
+            .filter_map(|player| cut.players.iter().find(|x| x.0 == *player).map(|x| x.1))
+            .collect()
+    };
+    for race in races {
+        let text = overlay_ui::sandbox::handed_over_notice(match race {
+            Race::Zerg => overlay_ui::observer::RaceView::Zerg,
+            Race::Terran => overlay_ui::observer::RaceView::Terran,
+            Race::Protoss => overlay_ui::observer::RaceView::Protoss,
+        });
+        info!("Sandbox session: told the person: {text}");
+        if let Ok(text) = CString::new(text) {
+            bw.print_text(&text);
         }
     }
 }
@@ -1862,6 +1969,7 @@ pub(super) unsafe fn stop_play(bw: &BwScr) {
             frame.saturating_sub(start_frame),
             &hash(bw),
             driver.counts(),
+            driver.handed_over(),
         );
     }
     #[cfg(not(debug_assertions))]
