@@ -42,7 +42,6 @@ impl Default for Knobs {
             speed_step: 2,
             paused: false,
             seek_pending: false,
-            practise: Default::default(),
         }
     }
 }

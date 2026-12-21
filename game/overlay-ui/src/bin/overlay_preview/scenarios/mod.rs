@@ -489,6 +489,8 @@ pub fn render(
             Intent::OpenGameMenu => outcome.open_game_menu = true,
             // The emulated game has no map to have objectives for.
             Intent::OpenObjectives => {}
+            // The emulated replay has no moment to practise.
+            Intent::Practise(_) => {}
             // The emulated game has no settings to write, so a change is only reported: the shell
             // is already showing it, which is what the screen is being looked at for.
             Intent::ChangeSetting(change) => outcome.setting_changes.push(change),

@@ -3,12 +3,15 @@
 //! the HUD of a scenario being played.
 
 use egui::{Color32, Rect, pos2};
+use overlay_ui::observer::RaceView;
 use overlay_ui::sandbox::{
-    AreaView, AttemptOutcome, AttemptView, Cheat, DraftGoalView, DraftMomentView, EndedView,
-    EventView, GoalKind, GoalState, GoalView, HintsSetting, MarkView, Mode, MomentOutcome,
-    MomentView, OrderView, PlayerView, PreparingView, RosterEntry, RunShown, SandboxView,
-    ScenarioDraftView, ScenarioMode, ScenarioView, SelectionView, SessionView, SpawnRace,
-    StateUnavailable, Tool, spawn_units,
+    AreaView, AttemptOutcome, AttemptView, Bars, BestView, Cheat, CutView, DraftGoalView,
+    DraftGroupView, DraftLevelsView, DraftMomentView, DraftOrderView, DraftSideView, EndedView,
+    EventView, GoalKind, GoalState, GoalView, GroupEditingView, GroupOrderKind, HeadlineKind,
+    HintsSetting, LevelTier, LevelView, LevelsView, MarkView, Mode, MomentOutcome, MomentView,
+    OrderView, PlayerView, PreparingView, ReachedView, RosterEntry, RunShown, RunSourceView,
+    SandboxView, ScenarioDraftView, ScenarioMode, ScenarioView, SelectionView, SessionView,
+    SideControl, SpawnRace, StateUnavailable, Tool, spawn_units,
 };
 use serde::{Deserialize, Serialize};
 
@@ -37,6 +40,24 @@ pub struct Knobs {
     pub reference_preview: bool,
     /// The reference run being recorded.
     pub recording: bool,
+    /// Whether the scenario has levels: the builder's Levels section, and the levels a played
+    /// scenario shows.
+    pub levels: bool,
+    /// Whether the scenario played was taken from a moment of a replay.
+    pub cut: bool,
+    /// The computer's side following simple rules, and whether one of its groups is open.
+    pub rules: RulesKnob,
+}
+
+/// The computer's side following simple rules, as the preview persists it.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum RulesKnob {
+    #[default]
+    None,
+    /// The side follows simple rules, its groups listed.
+    Side,
+    /// One of its groups is open.
+    Group,
 }
 
 /// The state of a scenario being played, as the preview persists it.
@@ -85,6 +106,9 @@ impl Default for Knobs {
             draft: false,
             reference_preview: false,
             recording: false,
+            levels: false,
+            cut: false,
+            rules: RulesKnob::None,
         }
     }
 }
@@ -158,10 +182,26 @@ pub enum Preset {
     Reference,
     /// The reference run being recorded.
     Recording,
+    /// The Goals tool with two goals and levels.
+    GoalsLevels,
+    /// The scenario being made, the computer's side following simple rules in three groups.
+    Rules,
+    /// One of those groups open.
+    RulesGroup,
+    /// The opening card of a scenario with levels and a best.
+    ScenarioOpeningLevels,
+    /// A passed attempt at a scenario with levels, a new best.
+    ScenarioPassedLevels,
+    /// An attempt at a scenario with levels reviewed.
+    ScenarioReviewLevels,
+    /// The opening card of a scenario taken from a replay, never saved.
+    ScenarioOpeningCut,
+    /// The result of a failed attempt at a scenario taken from a replay.
+    ScenarioFailedCut,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 27] = [
+    pub const ALL: [Preset; 35] = [
         Preset::Edit,
         Preset::Units,
         Preset::Selection,
@@ -189,6 +229,14 @@ impl Preset {
         Preset::ReferenceEmpty,
         Preset::Reference,
         Preset::Recording,
+        Preset::GoalsLevels,
+        Preset::Rules,
+        Preset::RulesGroup,
+        Preset::ScenarioOpeningLevels,
+        Preset::ScenarioPassedLevels,
+        Preset::ScenarioReviewLevels,
+        Preset::ScenarioOpeningCut,
+        Preset::ScenarioFailedCut,
     ];
 
     pub fn label(self) -> &'static str {
@@ -220,6 +268,14 @@ impl Preset {
             Preset::ReferenceEmpty => "reference-empty",
             Preset::Reference => "reference",
             Preset::Recording => "recording",
+            Preset::GoalsLevels => "goals-levels",
+            Preset::Rules => "rules",
+            Preset::RulesGroup => "rules-group",
+            Preset::ScenarioOpeningLevels => "scenario-opening-levels",
+            Preset::ScenarioPassedLevels => "scenario-passed-levels",
+            Preset::ScenarioReviewLevels => "scenario-review-levels",
+            Preset::ScenarioOpeningCut => "scenario-opening-cut",
+            Preset::ScenarioFailedCut => "scenario-failed-cut",
         }
     }
 
@@ -287,6 +343,38 @@ impl Preset {
                 sandbox.tool = ToolKnob::Reference;
                 sandbox.playing = true;
                 sandbox.recording = true;
+            }
+            Preset::GoalsLevels => {
+                sandbox.draft = true;
+                sandbox.tool = ToolKnob::Goals;
+                sandbox.levels = true;
+            }
+            Preset::Rules | Preset::RulesGroup => {
+                sandbox.draft = true;
+                sandbox.rules = match self {
+                    Preset::Rules => RulesKnob::Side,
+                    _ => RulesKnob::Group,
+                };
+            }
+            Preset::ScenarioOpeningLevels => {
+                sandbox.scenario = PlayKnob::Opening;
+                sandbox.levels = true;
+            }
+            Preset::ScenarioPassedLevels => {
+                sandbox.scenario = PlayKnob::Passed;
+                sandbox.levels = true;
+            }
+            Preset::ScenarioReviewLevels => {
+                sandbox.scenario = PlayKnob::Review;
+                sandbox.levels = true;
+            }
+            Preset::ScenarioOpeningCut => {
+                sandbox.scenario = PlayKnob::Opening;
+                sandbox.cut = true;
+            }
+            Preset::ScenarioFailedCut => {
+                sandbox.scenario = PlayKnob::Failed;
+                sandbox.cut = true;
             }
         }
     }
@@ -416,6 +504,8 @@ fn session_view(knob: PlayKnob, screen: Rect) -> Option<(SessionView, bool)> {
             }),
         ),
         moments: vec![MomentOutcome::Done; 4],
+        level: None,
+        new_best: false,
     };
     let failed = EndedView {
         outcome: AttemptOutcome::Failed,
@@ -434,6 +524,8 @@ fn session_view(knob: PlayKnob, screen: Rect) -> Option<(SessionView, bool)> {
             MomentOutcome::Missed,
             MomentOutcome::Shown,
         ],
+        level: None,
+        new_best: false,
     };
     let passed = EndedView {
         outcome: AttemptOutcome::Passed,
@@ -452,6 +544,8 @@ fn session_view(knob: PlayKnob, screen: Rect) -> Option<(SessionView, bool)> {
             MomentOutcome::Missed,
             MomentOutcome::Done,
         ],
+        level: None,
+        new_best: false,
     };
     let history = |ended: &[(AttemptOutcome, u32)]| {
         ended
@@ -616,7 +710,7 @@ fn session_view(knob: PlayKnob, screen: Rect) -> Option<(SessionView, bool)> {
 
 /// The scenario being made: a goal of every kind, the first of which has lost some of the units it
 /// counts, an area, and a reference run with moments along it, marked for `screen`.
-fn draft_view(screen: Rect) -> ScenarioDraftView {
+fn draft_view(screen: Rect, knobs: &Knobs) -> ScenarioDraftView {
     let goal = |kind, pass, owner, label: Option<&str>, amount| DraftGoalView {
         kind,
         pass,
@@ -628,8 +722,13 @@ fn draft_view(screen: Rect) -> ScenarioDraftView {
         area: matches!(kind, GoalKind::Reach | GoalKind::EnemyEnters).then_some(0),
     };
     let at = |x: f32, y: f32| pos2(screen.width() * x, screen.height() * y);
-    ScenarioDraftView {
-        goals: vec![
+    // With levels, the two goals a scenario with levels is usually made of, so the levels show.
+    let goals = match knobs.levels {
+        true => vec![
+            goal(GoalKind::Kill, true, Some(1), Some("Zergling"), 12),
+            goal(GoalKind::LoseMoreThan, false, None, Some("Marine"), 2),
+        ],
+        false => vec![
             goal(GoalKind::Kill, true, Some(1), Some("Zergling"), 12),
             goal(GoalKind::Have, true, None, Some("Terran SCV"), 8),
             goal(GoalKind::Reach, true, None, Some("Terran Marine"), 4),
@@ -638,6 +737,9 @@ fn draft_view(screen: Rect) -> ScenarioDraftView {
             goal(GoalKind::EnemyEnters, false, None, Some("Natural ramp"), 1),
             goal(GoalKind::TimeRunsOut, false, None, None, 90),
         ],
+    };
+    ScenarioDraftView {
+        goals,
         areas: vec![AreaView {
             name: "Natural ramp".into(),
             rect: Rect::from_min_max(at(0.36, 0.30), at(0.52, 0.50)),
@@ -673,7 +775,102 @@ fn draft_view(screen: Rect) -> ScenarioDraftView {
                 marks: Vec::new(),
             },
         ],
+        levels: knobs.levels.then(|| DraftLevelsView {
+            headline: HeadlineKind::TimeTaken,
+            bars: Bars([13 * 24, 12 * 24, 11 * 24, 10 * 24, 9 * 24]),
+            run: Some((10 * 24, RunSourceView::Saved)),
+            nominal: 10 * 24,
+            run_tier: LevelTier::Diamond,
+        }),
+        sides: match knobs.rules {
+            RulesKnob::None => Vec::new(),
+            RulesKnob::Side | RulesKnob::Group => vec![rules_side(screen)],
+        },
+        editing: GroupEditingView {
+            group: (knobs.rules == RulesKnob::Group).then_some((1, 0)),
+            cursor: 240,
+            order: Some(1),
+            selected_in_group: 6,
+        },
         ..ScenarioDraftView::default()
+    }
+}
+
+/// The computer's side following simple rules: a raiding group that does everything a group can,
+/// one that keeps to its orders, and one that only holds.
+fn rules_side(screen: Rect) -> DraftSideView {
+    let at = |x: f32, y: f32| pos2(screen.width() * x, screen.height() * y);
+    let order = |frame, kind, target| DraftOrderView {
+        frame,
+        kind,
+        target,
+    };
+    DraftSideView {
+        player: 1,
+        controlled_by: SideControl::Rules,
+        groups: vec![
+            DraftGroupView {
+                name: "Raiders at the natural".into(),
+                units: 6,
+                centre: Some(at(0.30, 0.55)),
+                orders: vec![
+                    order(0, GroupOrderKind::Move, Some(at(0.40, 0.45))),
+                    order(240, GroupOrderKind::AttackMove, Some(at(0.55, 0.35))),
+                    order(720, GroupOrderKind::Patrol, Some(at(0.45, 0.60))),
+                ],
+                fight_back: true,
+                retreat: Some((30, at(0.20, 0.70))),
+                chase: Some(7),
+                repeat_every: Some(30 * 24),
+            },
+            DraftGroupView {
+                name: "Main army".into(),
+                units: 12,
+                centre: Some(at(0.60, 0.40)),
+                orders: vec![order(480, GroupOrderKind::AttackMove, Some(at(0.35, 0.50)))],
+                ..DraftGroupView::default()
+            },
+            DraftGroupView {
+                name: "Ramp guard".into(),
+                units: 4,
+                centre: Some(at(0.45, 0.40)),
+                orders: vec![order(0, GroupOrderKind::Hold, None)],
+                fight_back: true,
+                ..DraftGroupView::default()
+            },
+        ],
+        ..DraftSideView::default()
+    }
+}
+
+/// Gives the scenario played levels by time taken: a best at Diamond on the opening card, the
+/// Platinum a passed attempt reached as a new best, and both runs' times while one is reviewed.
+fn add_levels(session: &mut SessionView) {
+    let reached = |seconds: u32, tier, mmr| ReachedView {
+        value: seconds * 24,
+        level: LevelView { tier, mmr },
+    };
+    let shown = session.run_frame;
+    session.levels = Some(LevelsView {
+        headline: HeadlineKind::TimeTaken,
+        bars: Bars([13 * 24, 12 * 24, 11 * 24, 10 * 24, 9 * 24]),
+        set_by_author: true,
+        run: Some(reached(10, LevelTier::Diamond, 1880)),
+        best: Some(BestView {
+            headline: HeadlineKind::TimeTaken,
+            reached: reached(10, LevelTier::Diamond, 1880),
+            earlier: false,
+        }),
+        value: (session.mode == ScenarioMode::Review).then_some(shown),
+        compared: (session.mode == ScenarioMode::Review).then_some(shown.saturating_sub(18)),
+    });
+    for ended in [&mut session.attempt_ended, &mut session.reference_ended]
+        .into_iter()
+        .flatten()
+        .filter(|x| x.outcome == AttemptOutcome::Passed)
+    {
+        ended.level = Some(reached(ended.frame / 24, LevelTier::Platinum, 1650));
+        ended.new_best = true;
     }
 }
 
@@ -737,6 +934,22 @@ pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
     if let Some(session) = session.as_mut().filter(|_| knobs.from_builder) {
         session.from_builder = true;
     }
+    if let Some(session) = session.as_mut() {
+        if knobs.levels {
+            add_levels(session);
+        }
+        if knobs.cut {
+            session.cut = Some(CutView {
+                you: RaceView::Zerg,
+                next: Some(RaceView::Terran),
+                from_replay: true,
+                swapping: false,
+                unsaved: true,
+                saving: false,
+                saved_as: None,
+            });
+        }
+    }
     SandboxView {
         mode: match (knobs.playing, &session) {
             (_, Some(session)) if session.from_builder => Mode::Scenario,
@@ -790,7 +1003,7 @@ pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
         },
         session,
         scenario_draft: Some(match (knobs.draft, knobs.recording) {
-            (true, _) => draft_view(screen),
+            (true, _) => draft_view(screen, knobs),
             (false, true) => ScenarioDraftView {
                 can_record: true,
                 recording: true,
@@ -842,6 +1055,22 @@ pub fn knobs_ui(knobs: &mut crate::knobs::Knobs, ui: &mut egui::Ui) -> bool {
     changed |= ui
         .checkbox(&mut sandbox.from_builder, "scenario from the builder")
         .changed();
+    changed |= ui.checkbox(&mut sandbox.levels, "levels").changed();
+    changed |= ui
+        .checkbox(&mut sandbox.cut, "taken from a replay")
+        .changed();
+    ui.horizontal(|ui| {
+        ui.label("Simple rules:");
+        for (rules, label) in [
+            (RulesKnob::None, "none"),
+            (RulesKnob::Side, "side"),
+            (RulesKnob::Group, "group open"),
+        ] {
+            changed |= ui
+                .selectable_value(&mut sandbox.rules, rules, label)
+                .changed();
+        }
+    });
     ui.horizontal_wrapped(|ui| {
         ui.label("Scenario:");
         for (scenario, label) in [
