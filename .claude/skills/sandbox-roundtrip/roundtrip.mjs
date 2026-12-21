@@ -58,6 +58,8 @@ const LOGS_DIR = path.join(APPDATA_DIR, 'logs')
 const CRASH_DUMP = path.join(LOGS_DIR, 'latest_crash.dmp')
 const BLIZZARD_ERROR_DIR = path.join(process.env.LOCALAPPDATA ?? '', 'Temp', 'BlizzardError')
 
+/** Text in Cyrillic, Hangul and Hanzi with an emoji, which UTF-16 holds as a surrogate pair. */
+const ANY_TEXT = 'Мута 뮤탈 微操 🙂'
 /** How far a unit may stand from where it was saved, in map pixels (x and y distances summed). */
 const POSITION_TOLERANCE = 4
 /** How many frames Test runs before going back to the edited position. */
@@ -706,7 +708,9 @@ function crashState() {
 async function scenarioCase(game, name, runId) {
   const fixture = readJsonFile(path.join(FIXTURE_DIR, `${name}.json`))
   const id = randomUUID()
-  const copy = { ...fixture, id, name: `zz round trip ${name} ${runId}` }
+  // Text of other scripts, and a character beyond the Basic Multilingual Plane, comes back as
+  // written through the game.
+  const copy = { ...fixture, id, name: `zz round trip ${name} ${runId} ${ANY_TEXT}` }
   const file = writeScenario(copy)
 
   const openAndSettle = async () => {
@@ -755,6 +759,7 @@ async function scenarioCase(game, name, runId) {
   await check(name, '3a saved = fixture', async () => {
     first = await save()
     const diffs = compareScenarios(fixture, first)
+    if (first.name !== copy.name) diffs.push(`name: ${copy.name} -> ${first.name}`)
     if (diffs.length) throw fail(`${diffs.length} differences (fixture -> saved):`, diffs.join('\n'))
     return { detail: `${first.units.length} units` }
   })
@@ -791,6 +796,7 @@ async function scenarioCase(game, name, runId) {
   await check(name, '3c re-saved = saved', async () => {
     const second = await save()
     const diffs = compareScenarios(first, second)
+    if (second.name !== first.name) diffs.push(`name: ${first.name} -> ${second.name}`)
     if (diffs.length) {
       throw fail(`${diffs.length} differences (saved -> re-saved):`, diffs.join('\n'))
     }
@@ -1183,7 +1189,7 @@ async function previewCase(game, runId) {
   const sample = readJsonFile(MUTA_SAMPLE)
   const id = randomUUID()
   const file = writeScenario({ ...sample, id, name: `zz round trip preview ${runId}` })
-  const caption = 'zz looked over'
+  const caption = `zz looked over ${ANY_TEXT}`
   const path = [
     { x: 3790, y: 3680 },
     { x: 3600, y: 3640 },

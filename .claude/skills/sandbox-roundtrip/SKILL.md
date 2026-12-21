@@ -48,10 +48,10 @@ Each case prints one `PASS`/`FAIL` line per check, with a diff on failure.
 | --- | --- |
 | `1 opens` | The fixture's game starts, its units are rebuilt and settled, and it is in Edit. |
 | `2 settle` | The DLL's settle report has every state reached and none given up. |
-| `3a saved = fixture` | Saving straight away gives back the fixture (see comparing, below). |
+| `3a saved = fixture` | Saving straight away gives back the fixture (see comparing, below), and the name given the copy, which holds Cyrillic, Hangul, Hanzi and an emoji. |
 | `4 edit/play/edit hash` | Play runs 300 frames from the edited position; going back to Edit puts back the position kept at the same frame with the same state hash. |
 | `3b reopened settles` | The saved file opens and settles again. |
-| `3c re-saved = saved` | Saving the reopened game gives back the first save. |
+| `3c re-saved = saved` | Saving the reopened game gives back the first save, its name too. |
 | `9a opens` | `play`: the muta sample (`common/sandbox/scenario-muta-sample.json`, a copy with a moment added on frame 0) opens to be played, its reference run followed to its end as it opens, from the start hash it was recorded from. |
 | `9b watch = followed` | Watching the reference run at 8x ends on the state hash it was followed to, and notes a state hash for each of its frames. |
 | `9c watch again` | Watching it again ends on the same hash. |
@@ -70,7 +70,7 @@ Each case prints one `PASS`/`FAIL` line per check, with a diff on failure.
 | `12a records from an edited position` | `editrecord`: the muta sample with no reference run opens in Edit, three Mutalisks are added, and Record rebuilds the edited position in the game before recording from it. |
 | `12b saves it` | The saved file holds the added Mutalisks and the run, with its start hash and where the view was. |
 | `12c played back in another launch` | The saved file opened to be played starts on the rebuilt position's hash and follows the run to the recording's end hash. |
-| `13a moments edited over the run` | `preview`: the muta sample opened in Edit has its reference run looked over from the builder (the Reference tool's session, paused at the run's start); a moment added at frame 150 after a seek there comes into the run, gets a caption and a path, and Edit puts back the edited position kept at the same frame with the same state hash. |
+| `13a moments edited over the run` | `preview`: the muta sample opened in Edit has its reference run looked over from the builder (the Reference tool's session, paused at the run's start); a moment added at frame 150 after a seek there comes into the run, gets a caption (in several scripts, with an emoji) and a path, and Edit puts back the edited position kept at the same frame with the same state hash. |
 | `13b saves the moment` | The saved file holds the sample's moments and the new one, with its caption and path, and the reference run unchanged. |
 | `14a watched to its end` | `finish`: the Terran fixture, with a reference run of no commands lasting a second past the first of its research and upgrades finishing, opens to be played and is watched to its end. |
 | `14b tried past it` | An attempt then runs past that frame: the research finishes again in it, which the game's observer UI, whose records the sandbox doesn't put back, has seen finish before. |
