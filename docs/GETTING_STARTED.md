@@ -31,6 +31,10 @@ Visual Studio 2022 or higher is required for its MSVC toolchain, which links the
 builds native Node modules. The easiest/cheapest way to get this is through the
 [Community edition](https://visualstudio.microsoft.com/downloads/).
 
+In the Visual Studio Installer, also select the optional **C++ Spectre-mitigated libs** component
+matching your installed MSVC toolset (under Individual components); some native Node modules
+enable `/Qspectre` and will fail to build without it.
+
 ### Rust
 
 The code that runs within the BW process (the `game/` directory) and the `server-rs` GraphQL

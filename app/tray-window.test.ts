@@ -51,7 +51,7 @@ describe('tray-window', () => {
     hideToTray(window)
     calls.length = 0
     showWindow(window)
-    expect(calls).toEqual(['show', 'restore'])
+    expect(calls).toEqual(['show', 'restore', 'focus'])
     expect(state.minimized).toBe(false)
   })
 
@@ -70,6 +70,6 @@ describe('tray-window', () => {
     showWindow(window)
     calls.length = 0
     showWindow(window)
-    expect(calls).toEqual(['show'])
+    expect(calls).toEqual(['show', 'focus'])
   })
 })

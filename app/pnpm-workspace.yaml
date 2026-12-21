@@ -18,3 +18,5 @@ allowBuilds:
   # its node-gyp build would only waste time and require a local toolchain
   better-sqlite3: false
   core-js: true
+  # compiles a small N-API addon (no prebuilds shipped); ABI-stable across Node and Electron
+  windows-foreground-love: true

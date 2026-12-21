@@ -13,6 +13,15 @@ export interface NativeAddonsPlugin extends Plugin {
   unpackagedAddons(): string[]
 }
 
+export interface NativeAddonsOptions {
+  /**
+   * Basenames (without `.node`) of addons that must be resolved during the build. If any are
+   * missing — e.g. a native module failed to compile or changed its require path — the build fails
+   * rather than leaving a broken require in the bundle.
+   */
+  required?: string[]
+}
+
 /**
  * Ships the native addons (`.node`) that bundled dependencies require, since the packaged app
  * carries no `node_modules` for them to be resolved from.
@@ -23,9 +32,10 @@ export interface NativeAddonsPlugin extends Plugin {
  * is the point: an addon is a binary the bundler has nothing useful to do with, and Node (and
  * Electron, which extracts it from the asar on demand) can load it directly.
  */
-export function nativeAddons(): NativeAddonsPlugin {
+export function nativeAddons({ required = [] }: NativeAddonsOptions = {}): NativeAddonsPlugin {
   /** Addon copies this build needs, keyed by output-relative name. */
   const wanted = new Map<string, string>()
+  const resolvedNames = new Set<string>()
 
   return {
     name: 'sb:native-addons',
@@ -34,22 +44,41 @@ export function nativeAddons(): NativeAddonsPlugin {
       return Array.from(new Set(wanted.values())).filter(source => !packageDirOf(source))
     },
 
-    resolveId: {
-      filter: { id: /\.node$/ },
-      async handler(source, importer, options) {
-        const resolved = await this.resolve(source, importer, { ...options, skipSelf: true })
-        if (!resolved || resolved.external) {
-          return resolved
-        }
+    async resolveId(source, importer, options) {
+      if (source.startsWith('\0')) {
+        return null
+      }
 
-        const contents = await readFile(resolved.id)
-        const hash = createHash('sha256').update(contents).digest('hex').slice(0, 32)
-        const fileName = `native/${path.basename(resolved.id, '.node')}-${hash}.node`
-        // The same addon reached from two entries resolves twice.
-        wanted.set(fileName, resolved.id)
+      let resolved = await this.resolve(source, importer, { ...options, skipSelf: true })
+      if (!resolved && importer && !path.extname(source)) {
+        // Node's CJS loader resolves extensionless requires to `.node` addons (e.g.
+        // `require('./build/Release/foo')`); the bundler's default extension list does not.
+        resolved = await this.resolve(`${source}.node`, importer, { ...options, skipSelf: true })
+      }
+      if (!resolved || resolved.external || !resolved.id.endsWith('.node')) {
+        return resolved
+      }
 
-        return { id: `./${fileName}`, external: true }
-      },
+      const contents = await readFile(resolved.id)
+      const hash = createHash('sha256').update(contents).digest('hex').slice(0, 32)
+      const baseName = path.basename(resolved.id, '.node')
+      const fileName = `native/${baseName}-${hash}.node`
+      // The same addon reached from two entries resolves twice.
+      wanted.set(fileName, resolved.id)
+      resolvedNames.add(baseName)
+
+      return { id: `./${fileName}`, external: true }
+    },
+
+    buildEnd(err) {
+      if (err) return
+      const missing = required.filter(name => !resolvedNames.has(name))
+      if (missing.length) {
+        this.error(
+          `Required native addon(s) were not resolved during the build: ${missing.join(', ')}. ` +
+            'Make sure native dependencies in app/ were built (e.g. `pnpm run installall`).',
+        )
+      }
     },
 
     /**

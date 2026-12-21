@@ -227,7 +227,12 @@ let twitchOauthFlowActive = false
 let cancelActiveTwitchOauthFlow: (() => void) | undefined
 
 export function notifyNewInstance(data: NewInstanceNotification) {
-  logger.info('Another instance was launched, handing off to this one')
+  logger.info(
+    `Another instance was launched, handing off to this one` +
+      (data.foregroundGranted !== undefined
+        ? ` (foregroundGranted=${data.foregroundGranted})`
+        : ''),
+  )
   bringWindowForward()
 
   if (data.args.length > 1) {
@@ -663,7 +668,6 @@ function setupIpc(localSettings: LocalSettingsManager, scrSettings: ScrSettingsM
       // Bring the app back to the foreground now that the browser detour is done.
       if (mainWindow) {
         showWindow(mainWindow)
-        mainWindow.focus()
       }
       return result
     } finally {

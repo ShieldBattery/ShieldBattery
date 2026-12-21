@@ -45,4 +45,5 @@ export function showWindow(window: TrayWindow) {
   if (window.isMinimized()) {
     window.restore()
   }
+  window.focus()
 }

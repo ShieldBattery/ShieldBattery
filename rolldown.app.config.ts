@@ -70,7 +70,11 @@ const shared: RolldownOptions = {
   output,
 }
 
-const mainAddons = nativeAddons()
+const mainAddons = nativeAddons({
+  // `windows-foreground-love` wraps its addon require in a try/catch, so a missing binary would
+  // otherwise only warn at build time and ship silently broken.
+  required: ['foreground_love'],
+})
 
 export default defineConfig([
   {
