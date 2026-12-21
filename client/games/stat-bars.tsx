@@ -3,6 +3,7 @@ import * as m from 'motion/react-m'
 import { useEffect, useEffectEvent, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled, { css } from 'styled-components'
+import { getWinChance } from '../../common/matchmaking'
 import { useIsDocumentVisible } from '../dom/document-visibility'
 import { useOverflowingElement } from '../dom/overflowing-element'
 import { listFormat, numberFormat, useFormat } from '../i18n/locale-formats'
@@ -39,6 +40,39 @@ export interface StatBarRow {
    * entry for a player whose numbers aren't known (yet).
    */
   values: ReadonlyMap<StatPlayerId, number | null>
+  /**
+   * Ratings that split a two-sided bar by each side's chance to win (from the average of its
+   * players' ratings), in place of the sides' figures. `null` for a player without a rating.
+   */
+  winChanceRatings?: ReadonlyMap<StatPlayerId, number | null>
+}
+
+/**
+ * Returns the share of a two-sided bar that goes to its first side: the first side's chance to win
+ * for a row with `winChanceRatings`, otherwise its share of the two figures. A side without a
+ * figure (or rating) leaves the bar split down the middle, as does a 0 to 0.
+ */
+export function getStatBarSplit(
+  row: Pick<StatBarRow, 'combine' | 'values' | 'winChanceRatings'>,
+  sides: readonly [ReadonlyArray<StatPlayerId>, ReadonlyArray<StatPlayerId>],
+): number {
+  const [playersA, playersB] = sides
+  if (row.winChanceRatings) {
+    const ratings = { combine: 'average', values: row.winChanceRatings } as const
+    const ratingA = getStatSideFigure(ratings, playersA)
+    const ratingB = getStatSideFigure(ratings, playersB)
+    return ratingA.kind === 'value' && ratingB.kind === 'value'
+      ? getWinChance(ratingA.value, ratingB.value)
+      : 0.5
+  }
+
+  const figureA = getStatSideFigure(row, playersA)
+  const figureB = getStatSideFigure(row, playersB)
+  if (figureA.kind !== 'value' || figureB.kind !== 'value') {
+    return 0.5
+  }
+  const total = figureA.value + figureB.value
+  return total > 0 ? figureA.value / total : 0.5
 }
 
 interface StatBarsCommonProps {
@@ -445,12 +479,7 @@ function TwoSidedBar({
   const viewA = getSideView(row, playersA, figureA, figureB, highlightedPlayer, format)
   const viewB = getSideView(row, playersB, figureB, figureA, highlightedPlayer, format)
 
-  // A side without a figure leaves the bar split down the middle, as does a 0 to 0
-  let fractionA = 0.5
-  if (figureA.kind === 'value' && figureB.kind === 'value') {
-    const total = figureA.value + figureB.value
-    fractionA = total > 0 ? figureA.value / total : 0.5
-  }
+  const fractionA = getStatBarSplit(row, sides)
 
   const figureText = (figure: StatSideFigure) =>
     figure.kind === 'value' ? format(figure.value) : NO_VALUE

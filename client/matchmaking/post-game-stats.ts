@@ -75,7 +75,10 @@ const COMPARED_STATS = ['unitsProduced', 'unitsKilled', 'mineralsGathered', 'gas
 /**
  * Works out the numbers the screen shows for `outcome`. `storedStats` are the numbers stored with
  * the game's results, if it has them. `ratings` are each player's MMR (see
- * `getPostGamePlayerRatings`); without them the sides aren't compared on MMR.
+ * `getPostGamePlayerRatings`); without them the sides aren't compared on MMR. The MMR bar is split by
+ * each side's chance to win going into the game, from the MMR the players had then, so it shows the
+ * advantage the game was played under; if a side had no rated player going in, the chance comes
+ * from the MMR shown instead.
  *
  * A team game is only compared once some other player's numbers are known: a side's figure made
  * from the user's numbers alone would pass for their team's total. A 1v1 is compared as soon as
@@ -125,7 +128,17 @@ export function getPostGameStats({
     }
     const everySideRated = sides.every(side => side.some(p => values.get(p.userId) != null))
     if (everySideRated) {
-      rows.push({ stat: 'mmr', average: isTeam, values })
+      const ratingsBefore = new Map<SbUserId, number | null>()
+      for (const { userId, rating } of players) {
+        ratingsBefore.set(userId, rating ?? null)
+      }
+      const everySideRatedBefore = sides.every(side => side.some(p => p.rating !== undefined))
+      rows.push({
+        stat: 'mmr',
+        average: isTeam,
+        values,
+        winChanceRatings: everySideRatedBefore ? ratingsBefore : values,
+      })
     }
   }
 

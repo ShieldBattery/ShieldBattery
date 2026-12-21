@@ -4,7 +4,7 @@ import { LazyMotion } from 'motion/react'
 import { initReactI18next } from 'react-i18next'
 import { beforeAll, describe, expect, test, vi } from 'vitest'
 import { domMax } from '../motion-features'
-import { getStatSideFigure, StatBarRow, StatBars } from './stat-bars'
+import { getStatBarSplit, getStatSideFigure, StatBarRow, StatBars } from './stat-bars'
 
 beforeAll(async () => {
   await i18next
@@ -61,7 +61,66 @@ describe('client/games/stat-bars/getStatSideFigure', () => {
   })
 })
 
+describe('client/games/stat-bars/getStatBarSplit', () => {
+  const SIDES = [
+    [1, 2],
+    [3, 4],
+  ] as const
+
+  test("splits by the sides' figures", () => {
+    expect(
+      getStatBarSplit(
+        row('Units produced', [
+          [1, 10],
+          [2, 20],
+          [3, 30],
+        ]),
+        SIDES,
+      ),
+    ).toBe(0.5)
+    expect(getStatBarSplit(row('Units produced', [[1, 10]]), SIDES)).toBe(0.5)
+  })
+
+  test("splits by the sides' chances to win from their average ratings", () => {
+    const mmr = {
+      ...row('MMR', [
+        [1, 1700],
+        [3, 1500],
+      ]),
+      winChanceRatings: new Map([
+        [1, 1650],
+        [2, 1550],
+        [3, 1500],
+        [4, null],
+      ]),
+    }
+    expect(getStatBarSplit(mmr, SIDES)).toBeCloseTo(0.64, 2)
+  })
+
+  test('splits down the middle when a side has no rating', () => {
+    const mmr = { ...row('MMR', [[1, 1700]]), winChanceRatings: new Map([[1, 1700]]) }
+    expect(getStatBarSplit(mmr, SIDES)).toBe(0.5)
+  })
+})
+
 describe('client/games/stat-bars/StatBars', () => {
+  test("sizes the first side's end of a win-chance bar by its chance to win", () => {
+    renderBars([
+      {
+        ...row('MMR', [
+          [1, 1720],
+          [3, 1480],
+        ]),
+        winChanceRatings: new Map([
+          [1, 1700],
+          [3, 1500],
+        ]),
+      },
+    ])
+    const bar = screen.getByRole('img', { name: 'MMR: 1,720 to 1,480' })
+    expect(parseFloat((bar.firstElementChild as HTMLElement).style.width)).toBeCloseTo(76, 0)
+  })
+
   test("names each bar after its sides' figures, with a dash for a side without one", () => {
     renderBars([
       row('Units produced', [

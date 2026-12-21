@@ -47,6 +47,11 @@ export interface GameStatRow {
    * for a player whose numbers aren't known (yet).
    */
   values: ReadonlyMap<SbUserId, number | null>
+  /**
+   * Ratings to split the bar by each side's chance to win (from the average of its players'
+   * ratings), in place of the sides' figures. `null` for a player without a rating.
+   */
+  winChanceRatings?: ReadonlyMap<SbUserId, number | null>
 }
 
 /** Converts `rows` to the rows of a {@link StatBars} component, labeled for the current language. */
@@ -56,5 +61,6 @@ export function toStatBarRows(rows: ReadonlyArray<GameStatRow>, t: TFunction): S
     label: getGameStatLabel(row.stat, t, row.average),
     combine: row.average ? 'average' : 'sum',
     values: row.values,
+    winChanceRatings: row.winChanceRatings,
   }))
 }

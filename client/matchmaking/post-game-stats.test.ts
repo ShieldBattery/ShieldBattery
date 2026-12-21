@@ -311,6 +311,50 @@ describe('client/matchmaking/post-game-stats/getPostGameStats', () => {
     )
   })
 
+  test("splits the MMR bar by the MMR going into the game, once it's changed", () => {
+    const postGame = makeOneVsOne()
+    const result = getPostGameStats({
+      postGame,
+      outcome: 'victory',
+      storedStats: undefined,
+      ratings: getPostGamePlayerRatings(
+        postGame,
+        new Map([
+          [SELF, change(SELF, 1520, 30)],
+          [OPPONENT, change(OPPONENT, 1530, 30)],
+        ]),
+      ),
+    })
+    const rows = result.kind === 'compare' ? result.rows : []
+    const mmr = rows.find(r => r.stat === 'mmr')!
+    expect(mmr.values).toEqual(
+      new Map([
+        [SELF, 1520],
+        [OPPONENT, 1530],
+      ]),
+    )
+    expect(mmr.winChanceRatings).toEqual(
+      new Map([
+        [SELF, 1500],
+        [OPPONENT, 1550],
+      ]),
+    )
+  })
+
+  test('splits the MMR bar by the MMR shown when a side had none going into the game', () => {
+    const postGame = makeTwoVsTwo(FINISHED_2V2.localResult!.results, { [SELF]: 1500 })
+    const result = getPostGameStats({
+      postGame,
+      outcome: 'victory',
+      storedStats: undefined,
+      ratings: getPostGamePlayerRatings(postGame, new Map([[OPPONENT, change(OPPONENT, 1450, 5)]])),
+    })
+    const rows = result.kind === 'compare' ? result.rows : []
+    const mmr = rows.find(r => r.stat === 'mmr')!
+    expect(mmr.winChanceRatings).toBe(mmr.values)
+    expect(mmr.values.get(OPPONENT)).toBe(1450)
+  })
+
   test('leaves out MMR when a side has no rated player', () => {
     const postGame = makeTwoVsTwo(FINISHED_2V2.localResult!.results, {
       [SELF]: 1500,
