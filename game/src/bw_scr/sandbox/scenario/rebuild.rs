@@ -2,7 +2,8 @@
 //! resources, upgrades and tech first, so that the units made next have their upgrades from the
 //! start; the resources the map's mineral fields and geysers hold, taking off those mined out; the
 //! creep; the units, with their hit points, shields and energy; and once every unit exists, their
-//! orders, which can name each other. The view is moved where it was.
+//! orders, which can name each other. The view is moved where it was, or in a game to play the
+//! scenario, onto the person's units and the first coaching moment's marks where it leaves them out.
 //!
 //! A unit saved in a state (see [`crate::sandbox_scenario::UnitState`]) is made plain, and brought
 //! to its state by the settle (see [`super::settle`]), which gives every unit its order once it is
@@ -24,12 +25,15 @@ use std::collections::HashMap;
 use bw_dat::{Unit, UnitId, unit as unit_id};
 
 use super::super::SyncedRngEnabled;
+use super::super::camera;
 use super::super::orders::{self, UnitOrder};
 use super::capture::FLYING_BUILDING;
 use super::settle::{self, Nuke, Wanted, WantedGoal};
 use crate::bw::{self, Bw};
 use crate::bw_scr::BwScr;
-use crate::sandbox_scenario::{ResearchKind, Scenario, ScenarioOrder, ScenarioUnit, raw_points};
+use crate::sandbox_scenario::{
+    MomentMark, PlayerKind, ResearchKind, Scenario, ScenarioOrder, ScenarioUnit, raw_points,
+};
 
 const PATROL: u8 = 0x98;
 /// The unit flag that has the unit's movement check that it stands where it fits at its next step.
@@ -294,12 +298,12 @@ pub unsafe fn rebuild(
             false => give_orders(bw, scenario, &made),
         };
 
-        let camera = scenario.camera;
         let width = bw.game_screen_width_bwpx.resolve() as i32;
         let height = bw.game_screen_height_bwpx.resolve() as i32;
+        let (x, y) = opening_view(scenario, (width, height));
         bw.center_screen(&bw::Point {
-            x: (camera.x + width / 2).clamp(0, i32::from(i16::MAX)) as i16,
-            y: (camera.y + height / 2).clamp(0, i32::from(i16::MAX)) as i16,
+            x: x.clamp(0, i32::from(i16::MAX)) as i16,
+            y: y.clamp(0, i32::from(i16::MAX)) as i16,
         });
 
         info!(
@@ -757,4 +761,143 @@ fn on_tile_grid(unit_type: UnitId, (x, y): (i32, i32)) -> (i32, i32) {
         left + half
     };
     (snap(x, placement.width), snap(y, placement.height))
+}
+
+/// Where the view opens centred on a scenario's game, for a view `screen` map pixels big: where it
+/// was saved, unless the game plays the scenario and that view leaves out what the person needs
+/// first (see [`play_centre`]). The author's view is kept as it was in a game to edit, which
+/// saves it again.
+fn opening_view(scenario: &Scenario, screen: (i32, i32)) -> (i32, i32) {
+    let camera = scenario.camera;
+    let saved = (camera.x + screen.0 / 2, camera.y + screen.1 / 2);
+    if !super::super::session::is_play() {
+        return saved;
+    }
+    let Some(you) = scenario
+        .players
+        .iter()
+        .position(|x| x.kind == PlayerKind::You)
+        .and_then(|x| u8::try_from(x).ok())
+    else {
+        return saved;
+    };
+    play_centre(scenario, you, screen).unwrap_or(saved)
+}
+
+/// Where a view `screen` map pixels big opens centred for the scenario's player `player` to play
+/// it, where the saved view doesn't show what they need first: their units together with the marks
+/// of the first coaching moment, if they all fit in the part of the view nothing covers; else
+/// their units, if the saved view shows none of them. `None` keeps the saved view.
+fn play_centre(scenario: &Scenario, player: u8, screen: (i32, i32)) -> Option<(i32, i32)> {
+    let units: Vec<(i32, i32)> = scenario
+        .units
+        .iter()
+        .filter(|x| x.owner == player)
+        .map(|x| (x.x, x.y))
+        .collect();
+    if units.is_empty() {
+        return None;
+    }
+    let mut marks = Vec::new();
+    for mark in scenario
+        .moments
+        .first()
+        .map(|x| &x.marks[..])
+        .unwrap_or_default()
+    {
+        match mark {
+            MomentMark::Move { from, to } => {
+                marks.extend(from.iter().chain([to]).map(|x| (x.x, x.y)));
+            }
+            MomentMark::Ring { units } => marks.extend(
+                units
+                    .iter()
+                    .filter_map(|&x| scenario.units.get(x as usize))
+                    .map(|x| (x.x, x.y)),
+            ),
+            MomentMark::Path { points } => marks.extend(points.iter().map(|x| (x.x, x.y))),
+            MomentMark::Key { .. } => (),
+        }
+    }
+    let corner = (scenario.camera.x, scenario.camera.y);
+    let shown = |&point: &(i32, i32)| camera::uncovered_shows(corner, screen, point);
+    let all: Vec<_> = units.iter().chain(&marks).copied().collect();
+    if all.iter().all(shown) {
+        return None;
+    }
+    if let Some(centre) = camera::centre_on(&all, screen) {
+        return Some(centre);
+    }
+    if units.iter().any(shown) {
+        return None;
+    }
+    camera::centre_on(&units, screen)
+        .or_else(|| super::super::practise::centre_over(scenario, player))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MUTA_SAMPLE: &str =
+        include_str!("../../../../../common/sandbox/scenario-muta-sample.json");
+    const SCREEN: (i32, i32) = (853, 480);
+
+    fn muta() -> Scenario {
+        serde_json::from_str(MUTA_SAMPLE).expect("the sample reads")
+    }
+
+    /// Whether a view centred at `centre` shows `point` clear of the bars and the console.
+    fn clear_at(centre: (i32, i32), point: (i32, i32)) -> bool {
+        let corner = (centre.0 - SCREEN.0 / 2, centre.1 - SCREEN.1 / 2);
+        camera::uncovered_shows(corner, SCREEN, point)
+    }
+
+    #[test]
+    fn a_play_view_shows_the_units_and_the_first_moments_marks() {
+        let scenario = muta();
+        let centre = play_centre(&scenario, 0, SCREEN).expect("the saved view cuts the mark off");
+        for unit in scenario.units.iter().filter(|x| x.owner == 0) {
+            assert!(clear_at(centre, (unit.x, unit.y)), "{unit:?} at {centre:?}");
+        }
+        assert!(
+            clear_at(centre, (3440, 3600)),
+            "the arrow's end at {centre:?}"
+        );
+    }
+
+    #[test]
+    fn a_saved_view_that_shows_it_all_is_kept() {
+        let mut scenario = muta();
+        let centre = play_centre(&scenario, 0, SCREEN).expect("moved");
+        scenario.camera.x = centre.0 - SCREEN.0 / 2;
+        scenario.camera.y = centre.1 - SCREEN.1 / 2;
+        assert_eq!(play_centre(&scenario, 0, SCREEN), None);
+    }
+
+    #[test]
+    fn a_saved_view_showing_none_of_the_units_moves_onto_them() {
+        let mut scenario = muta();
+        scenario.moments.clear();
+        scenario.camera.x = 0;
+        scenario.camera.y = 0;
+        let centre = play_centre(&scenario, 0, SCREEN).expect("moved");
+        for unit in scenario.units.iter().filter(|x| x.owner == 0) {
+            assert!(clear_at(centre, (unit.x, unit.y)), "{unit:?} at {centre:?}");
+        }
+    }
+
+    #[test]
+    fn a_saved_view_showing_some_units_stays_when_the_rest_cannot_fit() {
+        let mut scenario = muta();
+        scenario.moments.clear();
+        let far = scenario
+            .units
+            .iter()
+            .position(|x| x.owner == 0)
+            .expect("a unit");
+        scenario.units[far].x = 100;
+        scenario.units[far].y = 100;
+        assert_eq!(play_centre(&scenario, 0, SCREEN), None);
+    }
 }

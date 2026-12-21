@@ -250,6 +250,18 @@ const BASE_REACH: i64 = 384;
 /// with as many), or on the middle of their units where they have no town hall; kept on the map.
 /// `None` where they have no units.
 fn view_over(scenario: &Scenario, player: u8) -> Option<Point> {
+    let (x, y) = centre_over(scenario, player)?;
+    let width = i32::from(scenario.map.width) * 32;
+    let height = i32::from(scenario.map.height) * 32;
+    Some(Point {
+        x: (x - VIEW.0 / 2).clamp(0, (width - VIEW.0).max(0)),
+        y: (y - VIEW.1 / 2).clamp(0, (height - VIEW.1).max(0)),
+    })
+}
+
+/// The map pixel the view over the units of the scenario's player `player` is centred on (see
+/// [`view_over`]), or `None` where they have no units.
+pub(super) fn centre_over(scenario: &Scenario, player: u8) -> Option<(i32, i32)> {
     let units: Vec<_> = scenario
         .units
         .iter()
@@ -275,7 +287,7 @@ fn view_over(scenario: &Scenario, player: u8) -> Option<Point> {
             main = Some((hall, count));
         }
     }
-    let (x, y) = match main {
+    Some(match main {
         Some((hall, _)) => (hall.x, hall.y),
         None => {
             let count = units.len() as i64;
@@ -283,12 +295,6 @@ fn view_over(scenario: &Scenario, player: u8) -> Option<Point> {
             let y = units.iter().map(|x| i64::from(x.y)).sum::<i64>() / count;
             (x as i32, y as i32)
         }
-    };
-    let width = i32::from(scenario.map.width) * 32;
-    let height = i32::from(scenario.map.height) * 32;
-    Some(Point {
-        x: (x - VIEW.0 / 2).clamp(0, (width - VIEW.0).max(0)),
-        y: (y - VIEW.1 / 2).clamp(0, (height - VIEW.1).max(0)),
     })
 }
 

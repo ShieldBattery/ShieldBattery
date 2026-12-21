@@ -5,7 +5,7 @@
 //! an attempt follow the run's own track, moving the view to where the person who made the run
 //! looked. The person moving the view themselves stops following, until they ask for it again
 //! (see [`follow`]). A moment watching holds on is brought into view if its marks are off screen
-//! (see [`bring_into_view`]).
+//! or under the overlay's bars or the game's console (see [`bring_into_view`]).
 //!
 //! The view is the game's, which nothing of the simulation reads: moving it never changes a run.
 
@@ -175,32 +175,75 @@ pub(super) unsafe fn follow(bw: &BwScr, track: &Track, frame: u32, held: bool) {
     }
 }
 
-/// Centres the view on `points` (map pixels) if any of them is off screen, where following, if on,
-/// carries on from.
+/// Centres the view on `points` (map pixels) if any of them is off screen or under the overlay's
+/// bars or the game's console, where following, if on, carries on from.
 pub(super) unsafe fn bring_into_view(bw: &BwScr, points: &[(i32, i32)]) {
     if points.is_empty() {
         return;
     }
     unsafe {
         let (left, top, right, bottom) = view_rect(bw);
-        // A point at the view's very edge is as good as off it.
-        let margin = 48;
-        let shown = points.iter().all(|&(x, y)| {
-            x >= left + margin && x <= right - margin && y >= top + margin && y <= bottom - margin
-        });
-        if shown {
+        let screen = (right - left, bottom - top);
+        if points
+            .iter()
+            .all(|&x| uncovered_shows((left, top), screen, x))
+        {
             return;
         }
-        let min_x = points.iter().map(|x| x.0).min().unwrap_or(0);
-        let max_x = points.iter().map(|x| x.0).max().unwrap_or(0);
-        let min_y = points.iter().map(|x| x.1).min().unwrap_or(0);
-        let max_y = points.iter().map(|x| x.1).max().unwrap_or(0);
-        let centre = move_view(bw, ((min_x + max_x) / 2, (min_y + max_y) / 2));
+        let at = centre_on(points, screen).unwrap_or_else(|| {
+            let min_x = points.iter().map(|x| x.0).min().unwrap_or(0);
+            let max_x = points.iter().map(|x| x.0).max().unwrap_or(0);
+            let min_y = points.iter().map(|x| x.1).min().unwrap_or(0);
+            let max_y = points.iter().map(|x| x.1).max().unwrap_or(0);
+            ((min_x + max_x) / 2, (min_y + max_y) / 2)
+        });
+        let centre = move_view(bw, at);
         let mut follow = FOLLOW.lock();
         if follow.on {
             follow.set = Some(centre);
         }
     }
+}
+
+/// How much of the edge of a view the overlay's bars and the game's console cover, in map pixels:
+/// at the sides, at the top, and as a share of its height at the bottom.
+const COVERED_SIDE: i32 = 48;
+const COVERED_TOP: i32 = 96;
+const COVERED_BOTTOM_SHARE: (i32, i32) = (3, 10);
+
+/// The part of a view `screen` map pixels big that nothing covers, as its size and the offset of
+/// its top left corner from the view's.
+fn uncovered(screen: (i32, i32)) -> ((i32, i32), (i32, i32)) {
+    let bottom = screen.1 * COVERED_BOTTOM_SHARE.0 / COVERED_BOTTOM_SHARE.1;
+    (
+        (COVERED_SIDE, COVERED_TOP),
+        (screen.0 - 2 * COVERED_SIDE, screen.1 - COVERED_TOP - bottom),
+    )
+}
+
+/// Whether a view `screen` map pixels big, its top left corner at `corner`, shows `point` where
+/// nothing covers it.
+pub(super) fn uncovered_shows(corner: (i32, i32), screen: (i32, i32), point: (i32, i32)) -> bool {
+    let (offset, size) = uncovered(screen);
+    let left = corner.0 + offset.0;
+    let top = corner.1 + offset.1;
+    (left..=left + size.0).contains(&point.0) && (top..=top + size.1).contains(&point.1)
+}
+
+/// The centre of a view `screen` map pixels big with the part of it nothing covers centred on
+/// `points`, if they fit in that part.
+pub(super) fn centre_on(points: &[(i32, i32)], screen: (i32, i32)) -> Option<(i32, i32)> {
+    let left = points.iter().map(|x| x.0).min()?;
+    let right = points.iter().map(|x| x.0).max()?;
+    let top = points.iter().map(|x| x.1).min()?;
+    let bottom = points.iter().map(|x| x.1).max()?;
+    let (offset, size) = uncovered(screen);
+    (right - left <= size.0 && bottom - top <= size.1).then(|| {
+        (
+            (left + right) / 2 - (offset.0 + size.0 / 2) + screen.0 / 2,
+            (top + bottom) / 2 - (offset.1 + size.1 / 2) + screen.1 / 2,
+        )
+    })
 }
 
 #[cfg(test)]
