@@ -1532,12 +1532,31 @@ pub(super) fn has_pick(picks: u8, player_id: u8) -> bool {
 /// Whether this game player id's slot is a computer's.
 pub(super) fn is_computer(bw: &BwVars, player_id: u8) -> bool {
     // SAFETY: the player table is the game's, with a slot for every player id.
-    unsafe { (*bw.players.add(usize::from(player_id))).player_type == bw::PLAYER_TYPE_COMPUTER }
+    unsafe { is_computer_slot(bw.players, player_id) }
+}
+
+/// Whether this slot of the game's player table is a computer's.
+///
+/// # Safety
+///
+/// `players` must be the game's player table, with a slot for every player id.
+pub(super) unsafe fn is_computer_slot(players: *mut bw::Player, player_id: u8) -> bool {
+    unsafe { (*players.add(usize::from(player_id))).player_type == bw::PLAYER_TYPE_COMPUTER }
 }
 
 /// What this player is called, falling back to their slot for a slot that carries no name.
 pub(super) fn player_name(bw: &BwVars, player_id: u8) -> String {
-    let name = unsafe { bw::player_name(bw.players.add(player_id as usize)) };
+    // SAFETY: the player table is the game's, with a slot for every player id.
+    unsafe { slot_name(bw.players, player_id) }
+}
+
+/// What this slot of the game's player table is called, falling back to its number.
+///
+/// # Safety
+///
+/// `players` must be the game's player table, with a slot for every player id.
+pub(super) unsafe fn slot_name(players: *mut bw::Player, player_id: u8) -> String {
+    let name = unsafe { bw::player_name(players.add(usize::from(player_id))) };
     if name.is_empty() {
         format!("Player {}", player_id + 1)
     } else {
