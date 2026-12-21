@@ -76,8 +76,14 @@ export function ScenarioMatchup({
   )
 }
 
-/** "Gold · 1,520", the way the game names a level. */
+/**
+ * "Gold · 1,520", the way the game names a level. A level without an MMR above 0 (the lowest one)
+ * is named alone.
+ */
 export function levelText(best: ScenarioBest, t: TFunction, format: (n: number) => string): string {
+  if (best.mmr <= 0) {
+    return levelTierLabel(best.tier, t)
+  }
   return t('scenarios.level.withMmr', '{{level}} · {{mmr}}', {
     level: levelTierLabel(best.tier, t),
     mmr: format(best.mmr),
@@ -97,7 +103,10 @@ const LevelRoot = styled.span`
   gap: 4px;
 `
 
-/** A level as an icon of the ladder division its MMR is in, with its name and MMR. */
+/**
+ * A level as an icon of the ladder division its MMR is in, with its name and MMR as
+ * {@link levelText} gives them.
+ */
 export function ScenarioLevel({
   best,
   iconSize = 20,
