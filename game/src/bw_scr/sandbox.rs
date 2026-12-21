@@ -226,12 +226,19 @@ pub(super) unsafe fn apply_pending(bw: &BwScr) {
             mode::start_if_due(bw);
         }
         // The steps of a seek or of the reference run's follow-through are in a run the person
-        // doesn't see, the position shown put back after them: what they ask for meanwhile,
-        // which may come in from another thread while the steps run, waits for it.
-        if !session::is_seeking() {
-            let actions = mem::take(&mut *PENDING.lock());
-            for action in actions {
+        // doesn't see, the position shown put back after them, and those of an edited position's
+        // rebuild and of a settle make the position the person is to see: what they ask for
+        // meanwhile, which may come in from another thread while the steps run, waits for them.
+        // An action that asks for a rebuild holds the ones queued after it back for the rebuilt
+        // position too.
+        if !session::is_seeking() && !scenario::is_rebuild_due() && scenario::is_settled() {
+            let mut actions = mem::take(&mut *PENDING.lock()).into_iter();
+            while let Some(action) = actions.next() {
                 apply(bw, action);
+                if scenario::is_rebuild_due() {
+                    PENDING.lock().splice(0..0, actions);
+                    break;
+                }
             }
         }
         session::before_step(bw);
