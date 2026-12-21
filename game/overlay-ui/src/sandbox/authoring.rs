@@ -1181,20 +1181,31 @@ fn levels(ui: &mut Ui, draft: &ScenarioDraftView, edit: &mut impl FnMut(Scenario
     if from_run.clicked() {
         levels_edit(LevelsEdit::SetFromRun);
     }
-    // Best first, as a ladder reads.
+    // Best first, as a ladder reads, in rows closer together than the controls above them so the
+    // five read as one ladder.
+    ui.add_space(2.0);
+    ui.label(
+        text::body(11.5, BodyWeight::Semibold)
+            .with_color(theme::TEXT_LABEL)
+            .job(&tr!("sandbox.levelsBars", "Bar for each level")),
+    );
     let bars: Vec<(LevelTier, u32)> = levels.bars.tiers().collect();
-    for (index, &(tier, bar)) in bars.iter().enumerate().rev() {
-        let delta = stepper_row(
-            ui,
-            ("sb_scenario_bar", index),
-            &tier.name(),
-            Some(tier.color()),
-            &headline.format(bar),
-        );
-        if delta != 0 {
-            levels_edit(LevelsEdit::StepBar { index, delta });
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 3.0;
+        for (index, &(tier, bar)) in bars.iter().enumerate().rev() {
+            let delta = stepper_row_sized(
+                ui,
+                ("sb_scenario_bar", index),
+                &tier.name(),
+                Some(tier.color()),
+                &headline.format(bar),
+                BAR_ROW,
+            );
+            if delta != 0 {
+                levels_edit(LevelsEdit::StepBar { index, delta });
+            }
         }
-    }
+    });
     note(
         ui,
         &tr!("sandbox.levelsSetByAuthorYou", "Set by the author: you."),
@@ -1203,6 +1214,9 @@ fn levels(ui: &mut Ui, draft: &ScenarioDraftView, edit: &mut impl FnMut(Scenario
 
 /// How wide the steppers of the levels' rows are.
 const LEVELS_STEPPER: f32 = 172.0;
+
+/// How tall a bar's row of the levels is.
+const BAR_ROW: f32 = 26.0;
 
 /// A row of the levels: its label, after a swatch of `color` if there is one, and a stepper showing
 /// `value`. Returns which way the stepper was asked to step.
@@ -1213,10 +1227,22 @@ fn stepper_row(
     color: Option<egui::Color32>,
     value: &str,
 ) -> i32 {
-    row(ui, CHIP_ROW, |ui| {
+    stepper_row_sized(ui, id, label, color, value, CHIP_ROW)
+}
+
+/// A row of the levels `height` tall, as [`stepper_row`] draws one.
+fn stepper_row_sized(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    label: &str,
+    color: Option<egui::Color32>,
+    value: &str,
+    height: f32,
+) -> i32 {
+    row(ui, height, |ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         let width = ui.available_width() - LEVELS_STEPPER - 8.0;
-        let (rect, _) = ui.allocate_exact_size(vec2(width, CHIP_ROW), Sense::hover());
+        let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
         let mut x = rect.left();
         if let Some(color) = color {
             let swatch = Rect::from_min_size(pos2(x, rect.center().y - 5.0), Vec2::splat(10.0));
@@ -1225,13 +1251,16 @@ fn stepper_row(
         }
         let spec = text::body(13.5, BodyWeight::Medium);
         let galley = spec.layout(ui.ctx(), spec.job_truncated(label, rect.right() - x));
+        if galley.elided {
+            hint(ui, &response, label, None, &[]);
+        }
         ui.painter().galley(
             pos2(x, rect.center().y - galley.size().y * 0.5),
             galley,
             spec.color,
         );
         ui.push_id(id, |ui| {
-            widgets::stepper(ui, value, vec2(LEVELS_STEPPER, CHIP_ROW))
+            widgets::stepper(ui, value, vec2(LEVELS_STEPPER, height))
         })
         .inner
     })

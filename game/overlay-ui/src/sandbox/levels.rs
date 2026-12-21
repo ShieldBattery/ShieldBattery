@@ -311,7 +311,7 @@ pub(super) fn standing(ui: &mut Ui, levels: &LevelsView, width: f32, tight: bool
                 ),
             };
             let label = format!("{label}   ");
-            let value = format!("   {}", headline.format(best.reached.value));
+            let value = format!(" · {}", headline.format(best.reached.value));
             line(
                 ui,
                 &[
@@ -440,7 +440,7 @@ fn next_line(levels: &LevelsView, tier: LevelTier) -> String {
 }
 
 /// The height of the strip of bars.
-const STRIP: f32 = 16.0;
+const STRIP: f32 = 22.0;
 
 /// The bars as a strip, worst at the left: each level's stretch in its colour, a tick at each bar,
 /// and a mark at each of `marks`' headline values, in its colour. A value past the strip's ends
@@ -461,8 +461,8 @@ pub(super) fn strip(ui: &mut Ui, levels: &LevelsView, marks: &[(u32, Color32)], 
         rect.left() + share as f32 * rect.width()
     };
     let track = Rect::from_min_max(
-        pos2(rect.left(), rect.center().y - 2.0),
-        pos2(rect.right(), rect.center().y + 2.0),
+        pos2(rect.left(), rect.center().y + 1.0),
+        pos2(rect.right(), rect.center().y + 6.0),
     );
     let painter = ui.painter();
     let mut left = track.left();
@@ -487,15 +487,15 @@ pub(super) fn strip(ui: &mut Ui, levels: &LevelsView, marks: &[(u32, Color32)], 
         painter.add(egui::Shape::convex_polygon(
             vec![
                 pos2(at, track.top() - 1.0),
-                pos2(at - 4.5, rect.top()),
-                pos2(at + 4.5, rect.top()),
+                pos2(at - 6.5, rect.top()),
+                pos2(at + 6.5, rect.top()),
             ],
             color,
             Stroke::NONE,
         ));
         painter.line_segment(
             [pos2(at, track.top() - 1.0), pos2(at, rect.bottom())],
-            Stroke::new(1.5, color),
+            Stroke::new(2.0, color),
         );
     }
 }
