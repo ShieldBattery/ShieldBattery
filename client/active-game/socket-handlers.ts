@@ -243,6 +243,9 @@ export default function ({
         doFetch()
       }
     })
+    .on('activeGameGraphicsDeviceLost', (_, _gameId, info) => {
+      dispatch(openDialog({ type: DialogType.GraphicsDeviceLost, initData: info }))
+    })
     .on('activeGameReplaySaved', (_, gameId, path) => {
       jotaiStore.set(addRecentReplayPathAtom, { gameId, path })
     })

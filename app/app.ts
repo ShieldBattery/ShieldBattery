@@ -987,6 +987,13 @@ function setupIpc(localSettings: LocalSettingsManager, scrSettings: ScrSettingsM
         reason,
       )
     })
+    .on('graphicsDeviceLost', (gameId, info) => {
+      TypedIpcSender.from(mainWindow?.webContents).send(
+        'activeGameGraphicsDeviceLost',
+        gameId,
+        info,
+      )
+    })
     .on('gameResult', info => {
       TypedIpcSender.from(mainWindow?.webContents).send('activeGameResult', info)
     })

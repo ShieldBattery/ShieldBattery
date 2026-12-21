@@ -6,6 +6,7 @@ import { CheckBox } from '../../material/check-box'
 import { CenteredContentContainer } from '../../styles/centered-container'
 import { TitleMedium } from '../../styles/typography'
 import { GameVerificationFailedDialog } from '../game-verification-failed-dialog'
+import { GraphicsDeviceLostDialog } from '../graphics-device-lost-dialog'
 import {
   gameConnectionAvailable,
   shieldBatteryFilesState,
@@ -31,6 +32,7 @@ export function HealthChecksDev() {
         <StarcraftContent />
         <ShieldBatteryContent />
         <VerificationContent />
+        <GraphicsDeviceLostContent />
       </Root>
     </Provider>
   )
@@ -138,6 +140,55 @@ function VerificationContent() {
       {shown && (
         <GameVerificationFailedDialog
           matchmaking={matchmaking}
+          onCancel={() => {
+            setShown(false)
+          }}
+          close={() => {
+            setShown(false)
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+function GraphicsDeviceLostContent() {
+  const [lowMemory, setLowMemory] = useState(false)
+  const [nvidiaGpu, setNvidiaGpu] = useState(true)
+  const [intelGpu, setIntelGpu] = useState(true)
+  const [shown, setShown] = useState(false)
+
+  return (
+    <div>
+      <TitleMedium>Graphics device</TitleMedium>
+      <CheckBox
+        label='Low memory'
+        checked={lowMemory}
+        onChange={e => setLowMemory(e.target.checked)}
+      />
+      <CheckBox
+        label='NVIDIA GPU'
+        checked={nvidiaGpu}
+        onChange={e => setNvidiaGpu(e.target.checked)}
+      />
+      <CheckBox
+        label='Intel GPU'
+        checked={intelGpu}
+        onChange={e => setIntelGpu(e.target.checked)}
+      />
+      <FilledButton
+        label='Show Graphics Device Lost Dialog'
+        onClick={() => {
+          setShown(true)
+        }}
+      />
+      {shown && (
+        <GraphicsDeviceLostDialog
+          lowMemory={lowMemory}
+          gpus={[
+            ...(nvidiaGpu ? ['NVIDIA GeForce RTX 3050 Laptop GPU'] : []),
+            ...(intelGpu ? ['Intel(R) Iris(R) Xe Graphics'] : []),
+          ]}
           onCancel={() => {
             setShown(false)
           }}

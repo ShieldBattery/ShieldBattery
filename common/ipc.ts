@@ -13,7 +13,7 @@ import { GameServerRegion, GameServerRegionLatencies } from './game-server-regio
 import { BattleNetLaunchFailure } from './games/battle-net-launch'
 import { GameDebugInputEvent, GameDebugScreenshot, GameDebugState } from './games/game-debug'
 import { GameLaunchConfig } from './games/game-launch-config'
-import { ReportedGameStatus } from './games/game-status'
+import { GraphicsDeviceLostInfo, ReportedGameStatus } from './games/game-status'
 import { NetcodeV2ServerSetup } from './games/netcode-v2'
 import { GameClientPlayerResult } from './games/results'
 import { SbLobbyId } from './lobbies/sb-lobby-id'
@@ -531,6 +531,11 @@ interface IpcMainSendables {
    * have the licenses Battle.net's sign-in grants.
    */
   activeGameBattleNetLaunchFailed: (gameId: string, reason: BattleNetLaunchFailure) => void
+  /**
+   * A game lost its graphics device, which it can't recover from, so it is ending (or failing to
+   * load).
+   */
+  activeGameGraphicsDeviceLost: (gameId: string, info: GraphicsDeviceLostInfo) => void
   activeGameReplaySaved: (gameId: string, replayPath: string) => void
   activeGameResult: (data: {
     gameId: string

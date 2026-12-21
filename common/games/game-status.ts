@@ -91,12 +91,21 @@ export interface GameNetworkStatus {
 }
 
 /**
- * Why a game failed to launch, for the failures a player can fix themselves:
+ * Why a game failed to launch, for the failures that are explained to the player:
  *
  * - `verification`: the game's files couldn't be verified
  * - `gameConnection`: the app has no local connection for the game to talk to it through
+ * - `graphicsDeviceLost`: the GPU stopped working for the game while it was loading
  */
-export type GameLaunchErrorKind = 'verification' | 'gameConnection'
+export type GameLaunchErrorKind = 'verification' | 'gameConnection' | 'graphicsDeviceLost'
+
+/** What a game that lost its graphics device reports about it. */
+export interface GraphicsDeviceLostInfo {
+  /** Whether the system had almost no memory left to give out, a likely reason for the loss. */
+  lowMemory: boolean
+  /** The names of the GPUs that rendered the game and that its monitor is plugged into. */
+  gpus: string[]
+}
 
 export interface ReportedGameStatus {
   id: string

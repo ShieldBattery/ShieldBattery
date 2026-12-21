@@ -606,6 +606,7 @@ export class GameApi {
               userId: r.userId,
               reportedAt: r.reportedAt,
               reportedResults: { time: derived.time, playerResults: derived.playerResults },
+              endCause: r.reportedResults.endCause,
             }
           }
           return { userId: r.userId, reportedAt: r.reportedAt, reportedResults: r.reportedResults }

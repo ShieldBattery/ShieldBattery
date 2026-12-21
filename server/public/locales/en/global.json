@@ -1379,6 +1379,9 @@
       },
       "detailedResults": "Detailed Individual Results",
       "downloadReplay": "Download replay",
+      "endCause": {
+        "graphicsDeviceLost": "Lost graphics device"
+      },
       "hasReport": "Has Report",
       "network": {
         "address": "Address",
@@ -3648,6 +3651,23 @@
       "matchmakingCost": "Each match that fails to start this way counts toward a matchmaking ban.",
       "repair": "Run Scan and Repair for StarCraft in the Battle.net app, then try again. If this keeps happening, reinstall ShieldBattery from shieldbattery.net.",
       "title": "Game files couldn't be verified"
+    },
+    "graphicsDeviceLost": {
+      "closeGpuPrograms": "Close other programs that use your graphics card, such as recording software, overlays, and other games.",
+      "closePrograms": "Close other programs before you play, especially browsers and other games.",
+      "intro": "If it happens more than once, try these:",
+      "lead": "Your graphics driver stopped responding or was reset. StarCraft can't recover from that, so the game had to close.",
+      "lowMemoryIntro": "To keep it from happening again:",
+      "lowMemoryLead": "Your PC was almost out of memory, which likely caused the game's graphics to fail. StarCraft can't recover from that, so the game had to close.",
+      "overclock": "If you overclock or undervolt your graphics card, reset it to its default settings.",
+      "overheating": "Check that your PC isn't overheating.",
+      "pageFile": "Make sure your Windows drive has free space. If you changed your virtual memory (paging file) settings, let Windows manage it automatically.",
+      "report": "If this keeps happening, send a bug report. It includes logs that help us look into it.",
+      "reportBug": "Report a bug",
+      "title": "A graphics problem closed your game",
+      "updateBothDrivers": "Update the graphics drivers for both {{firstGpu}} and {{secondGpu}} from each manufacturer's website. Windows Update doesn't always have the latest versions.",
+      "updateDriver": "Update the graphics driver for {{gpu}} from the manufacturer's website. Windows Update doesn't always have the latest version.",
+      "updateDrivers": "Update your graphics drivers from the manufacturer's website. Windows Update doesn't always have the latest versions."
     },
     "shieldbatteryHealth": {
       "bottomContents": "If you are able to, reporting these as false positives to your anti-virus vendor will help this stop happening for other users as well!",

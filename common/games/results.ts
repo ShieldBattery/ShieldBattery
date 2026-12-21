@@ -145,6 +145,19 @@ export const ALL_GAME_CLIENT_LOSE_TYPES: ReadonlyArray<GameClientLoseType> = [
 ]
 
 /**
+ * What made the reporting client leave the game, when it was neither the player nor the game's own
+ * end:
+ *
+ * - `graphicsDeviceLost`: the GPU stopped responding, its driver crashed or was updated, or the
+ *   system ran out of memory for it. StarCraft can't recover from that, so the game leaves.
+ *
+ * The client's own claim, kept for statistics and debugging. It has no effect on the outcome.
+ */
+export type GameClientEndCause = 'graphicsDeviceLost'
+
+export const ALL_GAME_CLIENT_END_CAUSES: ReadonlyArray<GameClientEndCause> = ['graphicsDeviceLost']
+
+/**
  * One player's raw end-of-game evidence, exactly as captured from StarCraft by the reporting game
  * client. This is the pre-digest form: the server derives the per-player verdicts from these.
  */
@@ -197,6 +210,8 @@ export interface RawGameResultsReport {
   netPlayers: RawNetPlayer[]
   /** How the local (reporting) player lost, if applicable. */
   localPlayerLoseType: GameClientLoseType | null
+  /** What made the reporting client leave, if it wasn't the player or the game's own end. */
+  endCause?: GameClientEndCause
 }
 
 /** The stored form of a raw report (the wire report minus `userId`/`resultCode`). */
@@ -206,6 +221,7 @@ export interface StoredRawGameResults {
   players: RawPlayerResult[]
   netPlayers: RawNetPlayer[]
   localPlayerLoseType: GameClientLoseType | null
+  endCause?: GameClientEndCause
 }
 
 /**

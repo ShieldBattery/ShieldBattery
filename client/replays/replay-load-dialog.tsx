@@ -60,8 +60,11 @@ export function ReplayLoadDialog({ onCancel, gameId, close }: ReplayLoadDialogPr
           )
           return
         }
-        if (err instanceof ActiveGameError && err.launchErrorKind === 'gameConnection') {
-          // The health dialog opened for this failure explains it.
+        if (
+          err instanceof ActiveGameError &&
+          (err.launchErrorKind === 'gameConnection' || err.launchErrorKind === 'graphicsDeviceLost')
+        ) {
+          // The dialog opened for this failure explains it.
           close()
           return
         }

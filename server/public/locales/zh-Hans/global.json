@@ -1364,6 +1364,9 @@
       },
       "detailedResults": "个人详细战绩",
       "downloadReplay": "下载录像",
+      "endCause": {
+        "graphicsDeviceLost": "图形设备丢失"
+      },
       "hasReport": "已提交",
       "network": {
         "address": "地址",
@@ -3584,6 +3587,23 @@
       "matchmakingCost": "每场因此未能开始的对局都会被记录，多次出现将导致被禁止匹配。",
       "repair": "请在战网客户端中对《星际争霸》执行“扫描和修复”，然后重试。如果问题仍然出现，请从 shieldbattery.net 重新安装 ShieldBattery。",
       "title": "无法验证游戏文件"
+    },
+    "graphicsDeviceLost": {
+      "closeGpuPrograms": "关闭其他占用显卡的程序，例如录屏软件、游戏内叠加层和其他游戏。",
+      "closePrograms": "开始游戏前请关闭其他程序，尤其是浏览器和其他游戏。",
+      "intro": "如果多次出现此问题，请尝试以下方法：",
+      "lead": "您的显卡驱动程序停止响应或被重置。《星际争霸》无法从这种情况中恢复，因此游戏只能关闭。",
+      "lowMemoryIntro": "为避免再次发生：",
+      "lowMemoryLead": "您的电脑内存几乎耗尽，这很可能导致了游戏图形出错。《星际争霸》无法从这种情况中恢复，因此游戏只能关闭。",
+      "overclock": "如果您对显卡进行了超频或降压，请将其恢复为默认设置。",
+      "overheating": "检查您的电脑是否过热。",
+      "pageFile": "请确保 Windows 所在的驱动器有可用空间。如果您更改过虚拟内存（分页文件）设置，请改回由 Windows 自动管理。",
+      "report": "如果问题仍然出现，请反馈 bug。反馈中包含的日志有助于我们调查。",
+      "reportBug": "反馈 bug",
+      "title": "图形问题导致游戏关闭",
+      "updateBothDrivers": "请分别从各制造商网站更新 {{firstGpu}} 和 {{secondGpu}} 的显卡驱动程序。Windows 更新不一定提供最新版本。",
+      "updateDriver": "请从制造商网站更新 {{gpu}} 的显卡驱动程序。Windows 更新不一定提供最新版本。",
+      "updateDrivers": "请从制造商网站更新显卡驱动程序。Windows 更新不一定提供最新版本。"
     },
     "shieldbatteryHealth": {
       "bottomContents": "如果可以的话，向您的杀毒软件供应商报告这些误报可以避免其他用户遭遇同样的问题！",

@@ -1227,6 +1227,29 @@ impl GameState {
                     .map(|_| ())
                     .boxed();
             }
+            GraphicsDeviceLost(loss) => {
+                let ws_send = self.ws_send.clone();
+                let async_stop = self.async_stop.clone();
+                let game_started = get_bw().has_game_started();
+                return async move {
+                    let _ =
+                        app_socket::send_message(&ws_send, "/game/graphicsDeviceLost", loss).await;
+                    if game_started {
+                        // The game thread leaves the game by itself.
+                        return;
+                    }
+                    let message = SetupProgress {
+                        status: crate::app_messages::SetupProgressInfo {
+                            state: GAME_STATUS_ERROR,
+                            extra: Some("The graphics device was lost while loading".into()),
+                        },
+                    };
+                    let _ =
+                        app_socket::send_message(&ws_send, "/game/setupProgress", message).await;
+                    tokio::spawn(async move { expect_quit(&async_stop).await });
+                }
+                .boxed();
+            }
             PlayersRandomized(new_mapping) => {
                 if let InitState::Started(ref mut state) = self.init_state {
                     if state.setup_info.is_replay() {

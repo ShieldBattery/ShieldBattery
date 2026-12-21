@@ -21,7 +21,7 @@ import {
 } from './game-filters'
 import { MatchupString } from './matchups'
 import { NetcodeV2RelayEvent, NetcodeV2RequestedRegion } from './netcode-v2'
-import { GameClientPlayerResult, ReconciledPlayerResult } from './results'
+import { GameClientEndCause, GameClientPlayerResult, ReconciledPlayerResult } from './results'
 
 export const GET_GAMES_LIMIT = 40
 
@@ -74,6 +74,8 @@ export interface GameDebugInfo {
       time: number
       playerResults: Array<[SbUserId, GameClientPlayerResult]>
     }
+    /** What made this user's client leave, if it wasn't the player or the game's own end. */
+    endCause?: GameClientEndCause
   }>
   /** All replays uploaded for this game. */
   replays?: GameReplayDebugInfo[]
@@ -125,6 +127,7 @@ export function toGameDebugInfoJson(debugInfo: GameDebugInfo): GameDebugInfoJson
       userId: result.userId,
       reportedAt: result.reportedAt ? Number(result.reportedAt) : undefined,
       reportedResults: result.reportedResults,
+      endCause: result.endCause,
     })),
     replays: debugInfo.replays,
     netcodeV2: debugInfo.netcodeV2,

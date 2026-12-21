@@ -31,11 +31,7 @@ use winapi::shared::dxgi1_2::{
 };
 use winapi::shared::ntdef::LARGE_INTEGER;
 use winapi::shared::windef::HWND;
-use winapi::shared::winerror::{
-    DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET,
-    DXGI_ERROR_DRIVER_INTERNAL_ERROR, DXGI_ERROR_INVALID_CALL, HRESULT, S_OK,
-};
-use winapi::um::d3d11::ID3D11Device;
+use winapi::shared::winerror::HRESULT;
 use winapi::um::memoryapi::VirtualProtect;
 use winapi::um::profileapi::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use winapi::um::unknwnbase::IUnknown;
@@ -370,7 +366,8 @@ fn note_swap_chain(window: HWND, device: *mut IUnknown, swap_chain: usize) {
         info!("Frame statistics: tracking the game's swap chain");
         unsafe {
             let swap_chain = swap_chain as *mut IDXGISwapChain;
-            log_swap_chain(device, swap_chain);
+            let gpus = log_swap_chain(device, swap_chain);
+            crate::graphics_device::track(device, gpus);
             let vtable = (*swap_chain).lpVtbl as *mut winapi::shared::dxgi::IDXGISwapChainVtbl;
             replace(
                 (&raw mut (*vtable).Present).cast(),
@@ -387,8 +384,9 @@ fn note_swap_chain(window: HWND, device: *mut IUnknown, swap_chain: usize) {
 /// Logs which GPU SC:R renders the game on, the monitor showing it and the adapter that monitor is
 /// plugged into, and how its swap chain presents. When that adapter isn't the rendering GPU (the
 /// other GPU of a hybrid-graphics laptop, a second card, or an indirect display adapter), every
-/// frame has to be passed on to it, which adds latency.
-unsafe fn log_swap_chain(device: *mut IUnknown, swap_chain: *mut IDXGISwapChain) {
+/// frame has to be passed on to it, which adds latency. Returns the names of the GPUs among those
+/// adapters.
+unsafe fn log_swap_chain(device: *mut IUnknown, swap_chain: *mut IDXGISwapChain) -> Vec<String> {
     unsafe {
         let rendering = device_adapter(device).map(|desc| (desc, adapter_device(desc.AdapterLuid)));
         let output = containing_output(swap_chain);
@@ -457,7 +455,35 @@ unsafe fn log_swap_chain(device: *mut IUnknown, swap_chain: *mut IDXGISwapChain)
                     describe_adapter(adapter, device)
                 )),
         );
+        gpu_names(
+            rendering
+                .iter()
+                .map(|(adapter, device)| (adapter, device))
+                .chain(display.iter().map(|(_, adapter, device)| (adapter, device))),
+        )
     }
+}
+
+/// The names of the GPUs among `adapters`, each once: not the indirect displays, nor the adapters
+/// Windows itself provides, which render in software.
+fn gpu_names<'a>(
+    adapters: impl Iterator<Item = (&'a DXGI_ADAPTER_DESC, &'a AdapterDevice)>,
+) -> Vec<String> {
+    const VENDOR_MICROSOFT: u32 = 0x1414;
+    let mut names = Vec::new();
+    for (desc, device) in adapters {
+        if desc.VendorId == VENDOR_MICROSOFT || device.indirect == Some(true) {
+            continue;
+        }
+        let name = os_string_from_winapi_with_nul(&desc.Description)
+            .to_string_lossy()
+            .trim()
+            .to_owned();
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
 }
 
 /// How the adapter the game's monitor is plugged into relates to the GPU rendering the game.
@@ -566,58 +592,9 @@ unsafe extern "system" fn present(
         };
         let result = original(swap_chain, sync_interval, flags);
         OCCLUDED.store(result == DXGI_STATUS_OCCLUDED, Ordering::Relaxed);
-        if is_device_lost(result) && !LOGGED_DEVICE_LOST.swap(true, Ordering::Relaxed) {
-            log_device_lost(swap_chain, result);
-        }
+        crate::graphics_device::presented(result);
         result
     }
-}
-
-/// Whether the loss of SC:R's graphics device has been logged. SC:R never makes another one, so
-/// every present after the first failed one fails the same way.
-static LOGGED_DEVICE_LOST: AtomicBool = AtomicBool::new(false);
-
-fn is_device_lost(result: HRESULT) -> bool {
-    matches!(
-        result,
-        DXGI_ERROR_DEVICE_REMOVED
-            | DXGI_ERROR_DEVICE_HUNG
-            | DXGI_ERROR_DEVICE_RESET
-            | DXGI_ERROR_DRIVER_INTERNAL_ERROR
-    )
-}
-
-/// Logs why the device is gone. A failed present only says that it is, and only the device knows
-/// the reason. The memory left goes with it, as running out also ends in a lost device.
-unsafe fn log_device_lost(swap_chain: *mut IDXGISwapChain, result: HRESULT) {
-    unsafe {
-        let mut device = null_mut();
-        let reason = if (*swap_chain).GetDevice(&ID3D11Device::uuidof(), &mut device) >= 0
-            && !device.is_null()
-        {
-            let device = device as *mut ID3D11Device;
-            let reason = (*device).GetDeviceRemovedReason();
-            (*device).Release();
-            describe_removed_reason(reason)
-        } else {
-            "unknown, no D3D11 device".into()
-        };
-        warn!("Graphics device lost: present failed with {result:#x}, reason: {reason}");
-        crate::machine_info::log_memory("when the graphics device was lost");
-    }
-}
-
-fn describe_removed_reason(reason: HRESULT) -> String {
-    let name = match reason {
-        S_OK => "none given",
-        DXGI_ERROR_DEVICE_HUNG => "DEVICE_HUNG",
-        DXGI_ERROR_DEVICE_REMOVED => "DEVICE_REMOVED",
-        DXGI_ERROR_DEVICE_RESET => "DEVICE_RESET",
-        DXGI_ERROR_DRIVER_INTERNAL_ERROR => "DRIVER_INTERNAL_ERROR",
-        DXGI_ERROR_INVALID_CALL => "INVALID_CALL",
-        _ => "unrecognized",
-    };
-    format!("{name} ({reason:#x})")
 }
 
 /// `IDXGISwapChain::Present`'s status for a window nothing of which is visible.
@@ -768,18 +745,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tells_a_lost_device_from_other_failures() {
-        assert!(is_device_lost(DXGI_ERROR_DEVICE_REMOVED));
-        assert!(!is_device_lost(S_OK));
-        assert!(!is_device_lost(DXGI_STATUS_OCCLUDED));
-        assert!(!is_device_lost(DXGI_ERROR_INVALID_CALL));
-        assert_eq!(
-            describe_removed_reason(DXGI_ERROR_DEVICE_HUNG),
-            "DEVICE_HUNG (0x887a0006)"
-        );
-    }
-
-    #[test]
     fn install_starts_once() {
         let gate = InstallGate::new();
         assert!(gate.start());
@@ -847,6 +812,38 @@ mod tests {
                 "not a GPU, frames are handed to its driver",
             );
         }
+    }
+
+    #[test]
+    fn gpus_are_named_once_and_only_gpus() {
+        let adapter = |name: &str, vendor| {
+            let mut desc: DXGI_ADAPTER_DESC = unsafe { std::mem::zeroed() };
+            for (out, unit) in desc.Description.iter_mut().zip(name.encode_utf16()) {
+                *out = unit;
+            }
+            desc.VendorId = vendor;
+            desc
+        };
+        let device = |indirect| AdapterDevice {
+            hardware: None,
+            indirect,
+        };
+        let nvidia = adapter("NVIDIA GeForce RTX 3050 Laptop GPU", 0x10de);
+        let intel = adapter("Intel(R) UHD Graphics ", 0x8086);
+        let software = adapter("Microsoft Basic Render Driver", 0x1414);
+        let (gpu, unknown, usb) = (device(Some(false)), device(None), device(Some(true)));
+        assert_eq!(
+            gpu_names([(&nvidia, &gpu), (&intel, &unknown)].into_iter()),
+            [
+                "NVIDIA GeForce RTX 3050 Laptop GPU",
+                "Intel(R) UHD Graphics"
+            ],
+        );
+        assert_eq!(
+            gpu_names([(&nvidia, &gpu), (&nvidia, &gpu)].into_iter()).len(),
+            1,
+        );
+        assert!(gpu_names([(&software, &gpu), (&nvidia, &usb)].into_iter()).is_empty());
     }
 
     #[test]

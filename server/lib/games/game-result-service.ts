@@ -19,6 +19,7 @@ import {
 } from '../../../common/games/matchups'
 import {
   ALL_GAME_CLIENT_ALLIANCE_STATES,
+  ALL_GAME_CLIENT_END_CAUSES,
   ALL_GAME_CLIENT_LOSE_TYPES,
   ALL_GAME_CLIENT_RESULTS,
   GameResultErrorCode,
@@ -395,6 +396,7 @@ export const SUBMIT_GAME_RESULTS_REQUEST_SCHEMA = Joi.object<RawGameResultsRepor
     .valid(...ALL_GAME_CLIENT_LOSE_TYPES)
     .allow(null)
     .required(),
+  endCause: Joi.string().valid(...ALL_GAME_CLIENT_END_CAUSES),
 }).required()
 
 /**
@@ -859,6 +861,7 @@ export default class GameResultService {
       players: report.players,
       netPlayers: report.netPlayers,
       localPlayerLoseType: report.localPlayerLoseType,
+      endCause: report.endCause,
     }
 
     const recorded = await setReportedResults({

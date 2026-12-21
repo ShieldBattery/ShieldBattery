@@ -1394,6 +1394,9 @@
       },
       "detailedResults": "Resultados Individuales Detallados",
       "downloadReplay": "Descargar replay",
+      "endCause": {
+        "graphicsDeviceLost": "Dispositivo gráfico perdido"
+      },
       "hasReport": "Ha reportado",
       "network": {
         "address": "Dirección",
@@ -3712,6 +3715,23 @@
       "matchmakingCost": "Cada partida que no se inicia por este motivo cuenta para un baneo de emparejamiento.",
       "repair": "Usa “Analizar y reparar” con StarCraft en la app de Battle.net y vuelve a intentarlo. Si sigue pasando, reinstala ShieldBattery desde shieldbattery.net.",
       "title": "No se pudieron verificar los archivos del juego"
+    },
+    "graphicsDeviceLost": {
+      "closeGpuPrograms": "Cierra otros programas que usen tu tarjeta gráfica, como software de grabación, overlays y otros juegos.",
+      "closePrograms": "Cierra otros programas antes de jugar, sobre todo navegadores y otros juegos.",
+      "intro": "Si te pasa más de una vez, prueba lo siguiente:",
+      "lead": "El controlador de tu tarjeta gráfica dejó de responder o se reinició. StarCraft no puede recuperarse de eso, así que la partida tuvo que cerrarse.",
+      "lowMemoryIntro": "Para evitar que vuelva a pasar:",
+      "lowMemoryLead": "Tu PC estaba casi sin memoria, y probablemente por eso fallaron los gráficos del juego. StarCraft no puede recuperarse de eso, así que la partida tuvo que cerrarse.",
+      "overclock": "Si le haces overclock o undervolt a tu tarjeta gráfica, restablece sus valores predeterminados.",
+      "overheating": "Comprueba que tu PC no se esté sobrecalentando.",
+      "pageFile": "Asegúrate de que la unidad de Windows tenga espacio libre. Si cambiaste la configuración de la memoria virtual (archivo de paginación), deja que Windows la administre automáticamente.",
+      "report": "Si sigue pasando, envía un reporte de errores. Incluye registros que nos ayudan a investigarlo.",
+      "reportBug": "Reportar un error",
+      "title": "Un problema gráfico cerró tu partida",
+      "updateBothDrivers": "Actualiza los controladores de {{firstGpu}} y de {{secondGpu}} desde el sitio web de cada fabricante. Windows Update no siempre tiene las últimas versiones.",
+      "updateDriver": "Actualiza el controlador de {{gpu}} desde el sitio web del fabricante. Windows Update no siempre tiene la última versión.",
+      "updateDrivers": "Actualiza los controladores de tu tarjeta gráfica desde el sitio web del fabricante. Windows Update no siempre tiene las últimas versiones."
     },
     "shieldbatteryHealth": {
       "bottomContents": "Si puede, informar estos como falsos positivos a su proveedor de antivirus ayudará a que esto deje de suceder también para otros usuarios.",

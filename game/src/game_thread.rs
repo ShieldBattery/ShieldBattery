@@ -176,6 +176,8 @@ pub enum GameThreadMessage {
     },
     /// Settings the player changed on the in-game options screen, for the app to save.
     SettingsChanged(crate::app_messages::SettingsChanged),
+    /// The game lost its graphics device, so it can't go on.
+    GraphicsDeviceLost(crate::app_messages::GraphicsDeviceLost),
 }
 
 /// Sends a message from game thread to the async system.
@@ -324,6 +326,7 @@ unsafe fn handle_game_request(request: GameThreadRequestType) {
                 // first in-game receive has turns to dispatch. No-op without a rally-point2 session.
                 bw.seed_netcode_v2_pipe();
                 bw.run_game_loop();
+                crate::graphics_device::game_loop_ended();
 
                 // Report the game result before announcing the leave. `send_game_results` sets the
                 // result-expected latch synchronously (see its body), and the driver holds any

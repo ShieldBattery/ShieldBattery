@@ -5,9 +5,10 @@ use base64::prelude::{BASE64_STANDARD, Engine as _};
 use bytes::Bytes;
 
 use crate::app_messages::{
-    GameResults, GameResultsMessage, GameServerAuth, RawGameResultsReport, ReplayRejected, SbUserId,
+    GameEndCause, GameResults, GameResultsMessage, GameServerAuth, RawGameResultsReport,
+    ReplayRejected, SbUserId,
 };
-use crate::{app_socket, companion, machine_info, netcode_v2};
+use crate::{app_socket, companion, graphics_device, machine_info, netcode_v2};
 
 pub(super) async fn send_game_result(
     results: &GameResults,
@@ -44,6 +45,7 @@ pub(super) async fn send_game_result(
         players: &results.raw_players,
         net_players: &results.raw_net_players,
         local_player_lose_type: results.local_player_lose_type,
+        end_cause: graphics_device::is_lost().then_some(GameEndCause::GraphicsDeviceLost),
     };
     match serde_json::to_vec(&report) {
         Ok(bytes) => {

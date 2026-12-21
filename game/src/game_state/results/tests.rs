@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::app_messages::RawGameResultsReport;
+use crate::app_messages::{GameEndCause, RawGameResultsReport};
 use crate::bw::BwGameType;
 use crate::bw::players::{
     AllianceState, AssignedRace, FinalNetworkStatus, PlayerLoseType, PlayerResult, StormPlayerId,
@@ -1825,6 +1825,7 @@ fn raw_report_serializes_expected_json() {
         players: &players,
         net_players: &net_players,
         local_player_lose_type: Some(PlayerLoseType::TargetedDisconnect),
+        end_cause: Some(GameEndCause::GraphicsDeviceLost),
     };
 
     let value = serde_json::to_value(&report).unwrap();
@@ -1857,6 +1858,7 @@ fn raw_report_serializes_expected_json() {
                 { "stormId": 0, "wasDropped": false, "hasQuit": true },
             ],
             "localPlayerLoseType": "targetedDisconnect",
+            "endCause": "graphicsDeviceLost",
         })
     );
 }
@@ -1888,6 +1890,7 @@ fn maximal_raw_report_fits_relay_cap() {
         players: &players,
         net_players: &net_players,
         local_player_lose_type: Some(PlayerLoseType::MassDisconnect),
+        end_cause: Some(GameEndCause::GraphicsDeviceLost),
     };
 
     let bytes = serde_json::to_vec(&report).unwrap();

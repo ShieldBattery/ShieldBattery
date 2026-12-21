@@ -740,6 +740,28 @@ describe('games/game-result-service/GameResultService#submitGameResults', () => 
     expect(listener).toHaveBeenCalledWith({ gameId: GAME_ID, userId: p1 })
   })
 
+  test('stores what made the client leave the game along with its report', async () => {
+    asMockedFunction(getUserGameRecord).mockResolvedValue({
+      userId: p1,
+      gameId: GAME_ID,
+      resultCode: 'abc123abc123',
+      reportedResults: null,
+    } as any)
+    asMockedFunction(setReportedResults).mockResolvedValue(true)
+
+    await service.submitGameResults({
+      gameId: GAME_ID,
+      report: { ...makeReport(), endCause: 'graphicsDeviceLost' },
+      logger: loggerStub as any,
+    })
+
+    expect(setReportedResults).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reportedResults: expect.objectContaining({ endCause: 'graphicsDeviceLost' }),
+      }),
+    )
+  })
+
   test('throws AlreadyReported and emits nothing for a record that already has reported results', async () => {
     asMockedFunction(getUserGameRecord).mockResolvedValue({
       userId: p1,
@@ -936,6 +958,13 @@ describe('SUBMIT_GAME_RESULTS_REQUEST_SCHEMA', () => {
   test('rejects more net player rows than the storm id space holds', () => {
     const { error } = SUBMIT_GAME_RESULTS_REQUEST_SCHEMA.validate(rawReport(13))
     expect(error).toBeDefined()
+  })
+
+  test('accepts what ended the game for the client, if it is a known cause', () => {
+    const validate = (endCause: string) =>
+      SUBMIT_GAME_RESULTS_REQUEST_SCHEMA.validate({ ...rawReport(12), endCause })
+    expect(validate('graphicsDeviceLost').error).toBeUndefined()
+    expect(validate('boredom').error).toBeDefined()
   })
 
   test('rejects a digested report of per-player verdicts', () => {

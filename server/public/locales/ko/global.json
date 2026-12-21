@@ -1364,6 +1364,9 @@
       },
       "detailedResults": "개별 상세 결과",
       "downloadReplay": "리플레이 다운로드",
+      "endCause": {
+        "graphicsDeviceLost": "그래픽 장치 손실"
+      },
       "hasReport": "보고함",
       "network": {
         "address": "주소",
@@ -3584,6 +3587,23 @@
       "matchmakingCost": "이렇게 시작하지 못한 경기가 쌓이면 매치메이킹이 금지됩니다.",
       "repair": "Battle.net 런처에서 스타크래프트의 ‘검사 및 복구’를 실행한 후 다시 시도해 주세요. 문제가 계속되면 shieldbattery.net에서 ShieldBattery를 재설치해 주세요.",
       "title": "게임 파일을 확인할 수 없습니다"
+    },
+    "graphicsDeviceLost": {
+      "closeGpuPrograms": "녹화 프로그램, 오버레이, 다른 게임 등 그래픽 카드를 사용하는 다른 프로그램을 종료하세요.",
+      "closePrograms": "게임을 하기 전에 다른 프로그램, 특히 브라우저와 다른 게임을 종료하세요.",
+      "intro": "이 문제가 반복되면 다음 방법을 시도해 보세요.",
+      "lead": "그래픽 드라이버가 응답을 멈췄거나 재설정되었습니다. 스타크래프트는 이 상태에서 복구할 수 없어 게임을 종료해야 했습니다.",
+      "lowMemoryIntro": "다시 발생하지 않게 하려면 다음과 같이 해 주세요.",
+      "lowMemoryLead": "PC의 메모리가 거의 다 차서 게임 그래픽에 오류가 발생한 것으로 보입니다. 스타크래프트는 이 상태에서 복구할 수 없어 게임을 종료해야 했습니다.",
+      "overclock": "그래픽 카드를 오버클럭하거나 언더볼팅했다면 기본 설정으로 되돌리세요.",
+      "overheating": "PC가 과열되지 않는지 확인하세요.",
+      "pageFile": "Windows가 설치된 드라이브에 여유 공간이 있는지 확인하세요. 가상 메모리(페이징 파일) 설정을 변경했다면 Windows가 자동으로 관리하도록 되돌리세요.",
+      "report": "문제가 계속되면 버그를 신고해 주세요. 함께 전송되는 로그가 원인을 찾는 데 도움이 됩니다.",
+      "reportBug": "버그 신고",
+      "title": "그래픽 문제로 게임이 종료되었습니다",
+      "updateBothDrivers": "각 제조사 웹사이트에서 {{firstGpu}} 및 {{secondGpu}}의 그래픽 드라이버를 모두 업데이트하세요. Windows 업데이트에는 최신 버전이 없을 수도 있습니다.",
+      "updateDriver": "제조사 웹사이트에서 {{gpu}}의 그래픽 드라이버를 업데이트하세요. Windows 업데이트에는 최신 버전이 없을 수도 있습니다.",
+      "updateDrivers": "제조사 웹사이트에서 그래픽 드라이버를 업데이트하세요. Windows 업데이트에는 최신 버전이 없을 수도 있습니다."
     },
     "shieldbatteryHealth": {
       "bottomContents": "가능하다면 이 파일들이 오탐(false positive)이라고 백신 업체에 신고해 주세요. 그래야 다른 사용자들에게도 이런 문제가 생기지 않을 거예요!",

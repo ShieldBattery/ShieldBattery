@@ -182,6 +182,14 @@ export class GameServer {
           log.error(`Invalid replayRejected payload from game ${gameId}`)
         }
         break
+      case '/game/graphicsDeviceLost':
+        this.activeGameManager.handleGraphicsDeviceLost(gameId, {
+          lowMemory: payload?.lowMemory === true,
+          gpus: Array.isArray(payload?.gpus)
+            ? payload.gpus.filter((gpu: unknown) => typeof gpu === 'string')
+            : [],
+        })
+        break
       case '/game/networkStatus':
         this.activeGameManager.handleNetworkStatus(gameId, payload)
         break

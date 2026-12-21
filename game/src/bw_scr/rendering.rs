@@ -17,6 +17,14 @@ use super::{
 };
 
 impl BwScr {
+    /// Leaves the game the way the in-game menu's End Game does: the step loop exits once it sees
+    /// the flag, and a stalled step lets it go too (see `end_session_for_requested_exit`).
+    unsafe fn leave_game_loop(&self) {
+        unsafe {
+            self.netcode_v2.continue_game_loop.write(0);
+        }
+    }
+
     /// Reads the bottom rows of the scenario's terrain as it is loaded, from under any creep
     /// already spread over it. The game's classic palette provides a color for each base tile in
     /// either graphics mode without sampling a frame or any of its sprites.
@@ -486,10 +494,7 @@ impl BwScr {
                                 self.apply_perspective_vision(overlay_out.perspective_vision);
                             }
                             if overlay_out.leave_game {
-                                // What the in-game menu's End Game does: the step loop exits
-                                // once it sees the flag, and a stalled step lets it go too (see
-                                // `end_session_for_requested_exit`).
-                                self.netcode_v2.continue_game_loop.write(0);
+                                self.leave_game_loop();
                             }
                             if let Some(unit) = overlay_out.select_unit {
                                 let units = [*unit];
@@ -729,6 +734,10 @@ impl BwScr {
             exe.hook_closure_address(
                 Renderer_Render,
                 move |renderer, commands, width, height, orig| {
+                    if crate::graphics_device::check() {
+                        self.leave_game_loop();
+                        return 0;
+                    }
                     crate::frame_pacing::render_started();
                     let draw_command_count = (*commands).draw_command_count as usize;
 
@@ -924,6 +933,10 @@ impl BwScr {
             exe.hook_closure_address(
                 Renderer_SwapBuffers,
                 move |renderer, orig| {
+                    if crate::graphics_device::is_lost() {
+                        self.leave_game_loop();
+                        return 0;
+                    }
                     crate::frame_pacing::presenting_frame();
                     let ret = {
                         let _timing = crate::frame_timing::present();

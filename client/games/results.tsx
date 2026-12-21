@@ -1799,6 +1799,14 @@ function DebugInfoDisplay({
                           {report.reportedResults
                             ? getGameDurationString(report.reportedResults.time)
                             : '—'}
+                          {report.endCause === 'graphicsDeviceLost' ? (
+                            <div>
+                              {t(
+                                'gameDetails.debugInfo.endCause.graphicsDeviceLost',
+                                'Lost graphics device',
+                              )}
+                            </div>
+                          ) : null}
                         </td>
                         <td>
                           {replay ? (

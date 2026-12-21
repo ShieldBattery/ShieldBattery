@@ -404,6 +404,26 @@ pub struct RawGameResultsReport<'a> {
     pub players: &'a [RawPlayerResult],
     pub net_players: &'a [RawNetPlayer],
     pub local_player_lose_type: Option<PlayerLoseType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_cause: Option<GameEndCause>,
+}
+
+/// Tells the app the game is ending because it lost its graphics device, and what the player may
+/// be able to do about it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphicsDeviceLost {
+    /// Whether the system had almost no memory left to give out, a likely reason for the loss.
+    pub low_memory: bool,
+    /// The names of the GPUs that render the game and that the monitor showing it is plugged into.
+    pub gpus: Vec<String>,
+}
+
+/// What made this client leave a game, when it wasn't the player or the game's own end.
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GameEndCause {
+    GraphicsDeviceLost,
 }
 
 #[derive(Serialize)]

@@ -58,11 +58,14 @@ mod dxgi;
 mod first_person;
 #[cfg(debug_assertions)]
 mod forced_crash;
+#[cfg(debug_assertions)]
+mod forced_device_loss;
 mod forge;
 mod frame_pacing;
 mod frame_timing;
 mod game_state;
 mod game_thread;
+mod graphics_device;
 #[cfg(debug_assertions)]
 mod group_recall_probe;
 #[cfg(debug_assertions)]

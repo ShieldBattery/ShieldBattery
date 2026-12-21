@@ -1,4 +1,5 @@
 import { ChannelPermissions, SbChannelId } from '../../common/chat'
+import { GraphicsDeviceLostInfo } from '../../common/games/game-status'
 import { GameRecordJson } from '../../common/games/games'
 import { TranslationLanguage } from '../../common/i18n'
 import { ClientLeagueUserChangeJson, LeagueId, LeagueJson } from '../../common/leagues/leagues'
@@ -46,6 +47,7 @@ export enum DialogType {
   EmailVerification = 'emailVerification',
   ExternalLink = 'externalLink',
   GameVerificationFailed = 'gameVerificationFailed',
+  GraphicsDeviceLost = 'graphicsDeviceLost',
   FailedToAcceptMatch = 'failedToAcceptMatch',
   FindMatchSettings = 'findMatchSettings',
   BattleNetSettingsCopy = 'battleNetSettingsCopy',
@@ -364,6 +366,10 @@ type GameVerificationFailedDialogPayload = BaseDialogPayload<
     matchmaking: boolean
   }
 >
+type GraphicsDeviceLostDialogPayload = BaseDialogPayload<
+  typeof DialogType.GraphicsDeviceLost,
+  GraphicsDeviceLostInfo
+>
 type MarkdownDialogPayload = BaseDialogPayload<
   typeof DialogType.Markdown,
   {
@@ -581,6 +587,7 @@ export type DialogPayload =
   | MapPreviewDialogPayload
   | MarkdownDialogPayload
   | GameVerificationFailedDialogPayload
+  | GraphicsDeviceLostDialogPayload
   | MatchCanceledDialogPayload
   | MatchmakingBannedDialogPayload
   | NewsPostDeleteConfirmationDialogPayload

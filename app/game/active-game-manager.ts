@@ -24,6 +24,7 @@ import {
   GameLaunchErrorKind,
   GameNetworkStatus,
   GameStatus,
+  GraphicsDeviceLostInfo,
   ReportedGameStatus,
   statusToString,
 } from '../../common/games/game-status'
@@ -77,6 +78,8 @@ const DEBUG_SCREENSHOT_TIMEOUT_MS = 10000
 const RUNNING_GAME_EXIT_WAIT_MS = 5000
 // Extra history searched in the Windows event log beyond the crashed process's lifetime.
 const CRASH_EVENT_LOOKBACK_PADDING_MS = 30_000
+// Windows records a GPU reset a moment after it takes the graphics device away.
+const GPU_RESET_LOG_DELAY_MS = 5000
 // Windows writes a crash's event log entry a moment after the process dies.
 const CRASH_EVENT_RETRY_DELAY_MS = 3000
 
@@ -138,6 +141,8 @@ interface ActiveGameInfo {
    * game's status can't tell: it is also reset while a connected process keeps running.
    */
   processConnected?: boolean
+  /** Whether the current game process has reported losing its graphics device. */
+  lostGraphicsDevice?: boolean
   /**
    * The results of the game delivered once our local process has completed.
    */
@@ -239,6 +244,7 @@ export type ActiveGameManagerEvents = {
    * server being started.
    */
   gameWindowShown: [gameId: string]
+  graphicsDeviceLost: [gameId: string, info: GraphicsDeviceLostInfo]
   replaySaved: [gameId: string, path: string]
   resendReplay: [request: ResendReplayRequest]
   replayDiagnosticsRequested: [request: ReplayDiagnosticsRequest]
@@ -789,8 +795,28 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
   handleSetupProgress(gameId: string, info: any) {
     const game = this.gameFor(gameId)
     if (game) {
-      this.setStatus(game, info.state, info.extra)
+      const lostGraphicsDevice = info.state === GameStatus.Error && game.lostGraphicsDevice
+      this.setStatus(
+        game,
+        info.state,
+        info.extra,
+        lostGraphicsDevice ? 'graphicsDeviceLost' : undefined,
+      )
     }
+  }
+
+  /** The game ends itself after this, or reports an error status if it was still loading. */
+  handleGraphicsDeviceLost(gameId: string, info: GraphicsDeviceLostInfo) {
+    const game = this.gameFor(gameId)
+    if (!game) {
+      return
+    }
+    log.warning(`Game ${gameId} lost its graphics device: ${JSON.stringify(info)}`)
+    game.lostGraphicsDevice = true
+    setTimeout(() => {
+      logGpuResets().catch(swallowNonBuiltins)
+    }, GPU_RESET_LOG_DELAY_MS)
+    this.emit('graphicsDeviceLost', gameId, info)
   }
 
   handleGameWindowShown(gameId: string) {
@@ -1329,6 +1355,7 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     game.launchAttempt = attempt
     game.processConfigured = false
     game.processConnected = false
+    game.lostGraphicsDevice = false
     game.networkStatus = undefined
     game.promise = Promise.resolve(game.promise).then(() => {
       if (this.gameFor(game.id) !== game) {

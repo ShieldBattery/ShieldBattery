@@ -255,6 +255,11 @@ fn memory_status() -> Option<MEMORYSTATUSEX> {
     }
 }
 
+/// How much more memory can be committed before the system's commit limit is reached.
+pub fn commit_left() -> Option<u64> {
+    memory_status().map(|status| status.ullAvailPageFile)
+}
+
 /// How much memory this process has committed.
 fn process_commit() -> Option<u64> {
     unsafe {
