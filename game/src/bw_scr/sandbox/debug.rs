@@ -529,6 +529,7 @@ pub fn snapshot() -> Option<SandboxSnapshot> {
         },
         frame: Some(FRAME.load(Ordering::Relaxed)).filter(|&x| x != NO_FRAME),
         settled: super::scenario::is_rebuilt_and_settled(),
+        acting_as: super::control::acting_as_other(),
         settle: notes.settle.clone(),
         positions: notes.positions.clone(),
         runs: notes.runs.clone(),

@@ -599,6 +599,8 @@ pub struct SandboxSnapshot {
     /// Whether the units of the scenario the game was started from have been made and brought to
     /// their saved states. Always `true` in a game started without a scenario.
     pub settled: bool,
+    /// The other player the person acts as, or `None` while they are themselves.
+    pub acting_as: Option<u8>,
     /// How bringing the scenario's units to their saved states went, or `None` where none had a
     /// state to be brought to.
     pub settle: Option<SandboxSettleReport>,
@@ -1358,6 +1360,7 @@ mod tests {
                 mode: SandboxSnapshotMode::Edit,
                 frame: Some(1),
                 settled: true,
+                acting_as: None,
                 settle: Some(SandboxSettleReport {
                     steps: 32,
                     reached: 3,
@@ -1447,6 +1450,7 @@ mod tests {
                     "mode": "edit",
                     "frame": 1,
                     "settled": true,
+                    "actingAs": null,
                     "settle": { "steps": 32, "reached": 3, "total": 3, "givenUp": [] },
                     "positions": [{
                         "seq": 1,

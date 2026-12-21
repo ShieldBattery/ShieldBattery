@@ -138,6 +138,9 @@ pub(super) unsafe fn leave_play(bw: &BwScr) {
             authoring::drop_lost_while_running();
         }
         set(Mode::Edit);
+        // A take has the person act as the sides whose units they select; once it ends they
+        // command their own side again, as they did when Play started.
+        control::release(bw);
         pace::set_paused(bw, true);
         debug!("Sandbox: back to Edit; the edited position was put back: {restored}");
     }

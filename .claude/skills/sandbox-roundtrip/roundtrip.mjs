@@ -2022,6 +2022,10 @@ async function layeredCase(game, runId) {
       await game.command(ZERGLING, attackMoveTo(MINERAL_LINE.x, MINERAL_LINE.y))
     })
     if (end.event !== 'recordedSides') throw fail(`the take ended as ${end.event}, not recordedSides`)
+    const after = await game.sandbox()
+    if (after.actingAs !== null) {
+      throw fail(`the take ended with the person still acting as player ${after.actingAs}`)
+    }
     const saved = await saveTo(game, file)
     const zerg = saved.players[ZERG]
     const recording = zerg.recording

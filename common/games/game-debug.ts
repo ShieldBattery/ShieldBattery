@@ -191,6 +191,8 @@ export interface GameSandboxDebugState {
    * their saved states. Always `true` in a game started without a scenario.
    */
   settled: boolean
+  /** The other player the person acts as, or `null` while they are themselves. */
+  actingAs: number | null
   /**
    * How bringing the scenario's units to their saved states went, or `null` where none had a state
    * to be brought to.

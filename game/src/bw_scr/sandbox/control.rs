@@ -22,7 +22,8 @@
 //! click on one of their units is all it takes to command them, and a click on one of the person's
 //! own takes them back. Leaving the edit for Play, or the game, makes them themselves again. The
 //! same holds while a take of the reference run is recorded in Play, where what the person gives
-//! as another player is recorded as that player's orders (see [`super::session`]).
+//! as another player is recorded as that player's orders (see [`super::session`]); the take's end
+//! makes them themselves again.
 //!
 //! Of a box over units that aren't the player acted as's, the game selects just one, and a double
 //! click or a Ctrl+click on one of them selects only it. So the press that made such a selection
@@ -154,6 +155,12 @@ pub(super) unsafe fn person(bw: &BwScr) -> Option<u8> {
 pub(super) unsafe fn acting_as(bw: &BwScr) -> Option<u8> {
     let acting_as = CONTROL.lock().acting_as;
     acting_as.or_else(|| unsafe { person(bw) })
+}
+
+/// The other player the person acts as, or `None` while they are themselves.
+#[cfg(debug_assertions)]
+pub(super) fn acting_as_other() -> Option<u8> {
+    CONTROL.lock().acting_as
 }
 
 /// Writes the person's own id back, if another is written.
