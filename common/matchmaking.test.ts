@@ -6,6 +6,7 @@ import {
   getDivisionBeforeRatingChange,
   getDivisionContext,
   getMatchmakingTypesForFormat,
+  getWinChance,
   hasVetoes,
   isSoloType,
   makeSeasonId,
@@ -26,6 +27,16 @@ function ctx(bonusPool: number): DivisionContext {
 }
 
 describe('common/matchmaking', () => {
+  describe('getWinChance', () => {
+    it('gives the favourite the larger chance, by the rating difference alone', () => {
+      expect(getWinChance(1500, 1500)).toBe(0.5)
+      expect(getWinChance(1600, 1500)).toBeCloseTo(0.64, 2)
+      expect(getWinChance(1700, 1500)).toBeCloseTo(0.76, 2)
+      expect(getWinChance(2300, 2100)).toBeCloseTo(getWinChance(1700, 1500), 10)
+      expect(getWinChance(1500, 1700) + getWinChance(1700, 1500)).toBeCloseTo(1, 10)
+    })
+  })
+
   describe('pointsToMatchmakingDivisionAndBounds', () => {
     it('works without bonus', () => {
       expect(pointsToMatchmakingDivisionAndBounds(SOLO, 0, ctx(0))).toEqual([

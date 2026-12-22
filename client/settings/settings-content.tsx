@@ -4,9 +4,8 @@ import React from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { MaterialIcon } from '../icons/material/material-icon'
-import { IconButton } from '../material/button'
 import { buttonReset } from '../material/button-reset'
-import { Tooltip } from '../material/tooltip'
+import { LabeledCloseButton } from '../material/labeled-close-button'
 import { zIndexSettings } from '../material/zindex'
 import { LoadingDotsArea } from '../progress/dots'
 import { styledWithAttrs } from '../styles/styled-with-attrs'
@@ -14,7 +13,6 @@ import {
   bodyLarge,
   headlineMedium,
   labelMedium,
-  labelSmall,
   singleLine,
   titleLarge,
   titleSmall,
@@ -202,31 +200,13 @@ const Title = styled.span`
   ${headlineMedium};
 `
 
-const CloseButton = styled(IconButton)`
-  &::after {
-    content: '';
-    position: absolute;
-    width: 100%;
-    height: 100%;
-    border: 2px solid var(--theme-outline);
-    border-radius: inherit;
-  }
-`
-
-const LabeledCloseButton = styled.div`
+const StickyCloseButton = styled(LabeledCloseButton)`
   /*
     Stays put while the settings body scrolls beneath it. Sticky offsets are measured from inside
     ContentContainer's padding, so an offset of 0 sticks it exactly where it starts.
   */
   position: sticky;
   top: 0;
-  ${labelSmall};
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-
-  color: var(--theme-on-surface-variant);
-  text-align: center;
 `
 
 export function SettingsContent({
@@ -253,17 +233,7 @@ export function SettingsContent({
         <React.Suspense fallback={<LoadingDotsArea />}>{children}</React.Suspense>
       </Content>
 
-      <LabeledCloseButton>
-        <Tooltip text={closeLabel} position='left' tabIndex={-1}>
-          <CloseButton
-            ariaLabel={closeLabel}
-            icon={<MaterialIcon icon='close' />}
-            onClick={onCloseSettings}
-            testName='close-settings'
-          />
-        </Tooltip>
-        <span>ESC</span>
-      </LabeledCloseButton>
+      <StickyCloseButton label={closeLabel} onClick={onCloseSettings} testName='close-settings' />
     </ContentContainer>
   )
 }

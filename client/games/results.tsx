@@ -3,22 +3,18 @@ import { Transition } from 'motion/react'
 import * as m from 'motion/react-m'
 import prettyBytes from 'pretty-bytes'
 import * as React from 'react'
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
-import { useSearch } from 'wouter/use-browser-location'
-import { assertUnreachable } from '../../common/assert-unreachable'
+import { useHistoryState, useSearch } from 'wouter/use-browser-location'
 import { getErrorStack } from '../../common/errors'
-import { GameConfigPlayer, GameSource } from '../../common/games/configuration'
-import { isTeamType } from '../../common/games/game-type'
+import { GameSource } from '../../common/games/configuration'
 import {
   GameDebugInfoJson,
   GameRecordJson,
   GameReplayDebugInfo,
   getGameDurationString,
-  getGameTypeLabel,
-  ReviewRequestErrorCode,
 } from '../../common/games/games'
 import {
   NetcodeV2FlightBlobInfo,
@@ -32,45 +28,27 @@ import {
   REPLAY_TIMESTAMP_PARAM,
   replayFrameForSeconds,
 } from '../../common/games/replay-timestamp'
-import {
-  GameClientResult,
-  getResultLabel,
-  ReconciledPlayerResult,
-  ReconciledResult,
-} from '../../common/games/results'
-import { ResultsSubPage } from '../../common/games/results-sub-page'
-import { TypedIpcRenderer } from '../../common/ipc'
-import { getTeamNames } from '../../common/maps'
-import { NUM_PLACEMENT_MATCHES, PublicMatchmakingRatingChangeJson } from '../../common/matchmaking'
+import { GameClientResult } from '../../common/games/results'
 import { apiUrl } from '../../common/urls'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { useSelfPermissions, useSelfUser } from '../auth/auth-utils'
-import { Avatar } from '../avatars/avatar'
-import ComputerAvatar from '../avatars/computer-avatar'
-import { ComingSoon } from '../coming-soon/coming-soon'
 import { openDialog, openSimpleDialog } from '../dialogs/action-creators'
 import { DialogType } from '../dialogs/dialog-type'
-import { useContextMenu } from '../dom/use-context-menu'
-import { longTimestamp, longTimestampWithSeconds, shortTimestamp } from '../i18n/date-formats'
-import { dateTimeFormat, useFormat } from '../i18n/locale-formats'
+import { longTimestamp, longTimestampWithSeconds } from '../i18n/date-formats'
+import { useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { RaceIcon } from '../lobbies/race-icon'
 import logger from '../logging/logger'
 import { batchGetMapInfo } from '../maps/action-creators'
 import { ReduxMapThumbnail } from '../maps/map-thumbnail'
-import { IconButton, OutlinedButton, TextButton, useButtonState } from '../material/button'
-import { buttonReset } from '../material/button-reset'
-import { Card } from '../material/card'
-import { Popover, usePopoverController, useRefAnchorPosition } from '../material/popover'
-import { Ripple } from '../material/ripple'
+import { IconButton, OutlinedButton } from '../material/button'
 import { elevationPlus1 } from '../material/shadows'
-import { TabItem, Tabs } from '../material/tabs'
-import { Tooltip, TooltipContent, TooltipPosition } from '../material/tooltip'
-import { CopyLinkButton } from '../navigation/copy-link-button'
+import { Tooltip } from '../material/tooltip'
 import { replace } from '../navigation/routing'
 import { fetchJson } from '../network/fetch'
 import { isFetchError } from '../network/fetch-errors'
 import { LoadingDotsArea } from '../progress/dots'
+import { useStableCallback } from '../react/state-hooks'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
 import { watchReplayFromUrl } from '../replays/action-creators'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
@@ -80,142 +58,47 @@ import { styledWithAttrs } from '../styles/styled-with-attrs'
 import {
   bodyLarge,
   bodyMedium,
-  DisplaySmall,
   labelMedium,
-  singleLine,
   titleLarge,
   titleMedium,
   titleSmall,
 } from '../styles/typography'
-import { navigateToUserProfile } from '../users/action-creators'
 import { ConnectedUsername } from '../users/connected-username'
-import { ConnectedUserContextMenu } from '../users/user-context-menu'
 import {
   dismissGameReviewRequest,
   getGameDeepLink,
   navigateToGameResults,
   recordReplayView,
-  requestGameReview,
   subscribeToGame,
   unsubscribeFromGame,
   viewGame,
 } from './action-creators'
 import { getChatSides } from './chat-transcript'
 import { ChatTranscriptSection } from './chat-transcript-display'
-import { CommendIcon } from './commend-icon'
-import { commendBlockedText, GameFeedbackState, useGameRecordFeedback } from './game-feedback'
+import { getDisputeNotice, requestGameReviewWithFeedback } from './game-disputes'
+import { GameFeedbackState, useGameRecordFeedback } from './game-feedback'
 import { GameFeedbackMenuProvider } from './game-feedback-menu'
+import {
+  linkedTimeOfferKey,
+  wasLinkedTimeOffered,
+  withLinkedTimeOffered,
+} from './linked-time-offer'
 import { PunishForGameMenuProvider } from './punish-for-game-menu'
-import { SaveReplayMenuContent } from './save-replay-menu'
-import { SpoilerFreeChip, useSpoilerFree } from './spoiler-free'
+import { isReplayKnownMissing } from './replay-absence'
+import { ResultsActionBar, ResultsActionBarProps } from './results-action-bar'
+import { GameResultsBanner, HeadlineTone } from './results-banner'
+import { getResultsMenuGroups, ResultsMenuItemKind } from './results-menu'
+import { ConnectedResultsRoster } from './results-roster'
+import { ConnectedResultsStatBars } from './results-stat-bars'
+import { useSpoilerFree } from './spoiler-free'
 
 const Container = styled(CenteredContentContainer)`
   padding-block: 16px;
 `
 
-const TabArea = styled.div`
-  width: 100%;
-  max-width: 720px;
-  padding: 0 24px;
-`
-
-const ButtonBar = styled.div`
-  width: 100%;
-  margin: 0 0 16px;
-  padding: 0 24px;
-
-  display: flex;
-
-  & > * + * {
-    margin-left: 8px;
-  }
-`
-
-// The chip is shorter than the buttons beside it, so it centers itself in the bar rather than
-// sitting at the top.
-const SpoilerFreeChipSlot = styled.div`
-  align-self: center;
-`
-
-const ButtonSpacer = styled.div`
-  flex-grow: 1;
-`
-
-const HeaderArea = styled.div`
-  height: 72px;
-  margin: 8px 0;
-  padding: 0 24px;
-
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-`
-
-const HeaderInfo = styled.div`
-  display: grid;
-  grid-auto-flow: column;
-  grid-template-rows: repeat(2, min-content);
-  grid-template-columns: repeat(2, min-content);
-  grid-gap: 4px 32px;
-
-  align-items: center;
-  justify-items: start;
-`
-
-const HeaderInfoItem = styled.div`
-  display: flex;
-  align-items: baseline;
-
-  color: var(--theme-on-surface);
-`
-
-const HeaderInfoLabel = styled.div`
-  ${labelMedium};
-  ${singleLine};
-  width: 88px;
-  margin-right: 16px;
-
-  color: var(--theme-on-surface-variant);
-  text-align: right;
-`
-
-const HeaderInfoValue = styled.div`
-  ${bodyLarge};
-  ${singleLine};
-`
-
-const LiveFinalIndicator = styled.div<{ $isLive: boolean }>`
-  ${titleSmall};
-  ${singleLine};
-
-  color: ${props => (props.$isLive ? 'var(--color-amber90)' : 'var(--theme-on-surface)')};
-`
-
-const StatusRow = styled.div`
-  display: flex;
-  align-items: center;
-  gap: 8px;
-`
-
-const StatusChip = styled.div<{ $color: string }>`
-  ${labelMedium};
-  ${singleLine};
-
-  height: 24px;
-  padding: 0 12px;
-
-  display: flex;
-  align-items: center;
-  flex-shrink: 0;
-
-  border: 1px solid currentColor;
-  border-radius: 12px;
-  color: ${props => props.$color};
-`
-
 const DisputeNotice = styled.div`
   ${bodyMedium};
-  margin: 0 24px 16px;
+  margin: 24px 24px 0;
   padding: 12px 16px;
 
   display: flex;
@@ -232,38 +115,24 @@ const DisputeNoticeIcon = styled(MaterialIcon)`
   color: var(--theme-amber);
 `
 
-const gameDateFormat = dateTimeFormat({
-  year: 'numeric',
-  month: 'short',
-  day: '2-digit',
-})
-
-const ipcRenderer = new TypedIpcRenderer()
+/**
+ * How long after a game's results reach its open page to fetch the game again, giving the replay
+ * upload that follows the results a moment to land.
+ */
+const RESULTS_REFETCH_DELAY_MS = 5000
 
 export interface ConnectedGameResultsPageProps {
   gameId: string
-  subPage?: ResultsSubPage
 }
 
-export function ConnectedGameResultsPage({
-  gameId,
-  subPage = ResultsSubPage.Summary,
-}: ConnectedGameResultsPageProps) {
+export function ConnectedGameResultsPage({ gameId }: ConnectedGameResultsPageProps) {
   const dispatch = useAppDispatch()
   const { t } = useTranslation()
-  const longTimestampFormat = useFormat(longTimestamp)
-  const gameDateFormatter = useFormat(gameDateFormat)
 
   const search = useSearch()
   const isPostGame = search === '?post-game'
   const linkedTimestamp = parseReplayTimestamp(
     new URLSearchParams(search).get(REPLAY_TIMESTAMP_PARAM),
-  )
-  const onTabChange = useCallback(
-    (tab: ResultsSubPage) => {
-      navigateToGameResults(gameId, isPostGame, tab)
-    },
-    [gameId, isPostGame],
   )
 
   const selfUser = useSelfUser()
@@ -275,21 +144,20 @@ export function ConnectedGameResultsPage({
   const canRequestReview = useAppSelector(s => s.games.reviewRequestableIds.has(gameId))
   const snackbarController = useSnackbarController()
   const replayInfo = useAppSelector(s => s.games.replayInfoById.get(gameId))
+  const replayViewerCount = useAppSelector(s => s.games.replayViewerCountById.get(gameId))
+  const mapId = game?.mapId
+  const map = useAppSelector(s => (mapId ? s.maps.byId.get(mapId) : undefined))
   const [loadingError, setLoadingError] = useState<Error>()
   const [isLoading, setIsLoading] = useState(!game)
   const cancelLoadRef = useRef(new AbortController())
-  const cancelSaveRef = useRef(new AbortController())
   const [isDownloadingReplay, setIsDownloadingReplay] = useState(false)
-  const [isSavingReplay, setIsSavingReplay] = useState(false)
-  const [isReplaySaved, setIsReplaySaved] = useState(false)
   const [isUpdatingReviewRequest, setIsUpdatingReviewRequest] = useState(false)
-  const [saveAnchor, saveAnchorX, saveAnchorY, refreshSaveAnchorPos] =
-    useRefAnchorPosition<HTMLButtonElement>('left', 'bottom')
-  const [saveMenuOpen, openSaveMenu, closeSaveMenu] = usePopoverController({
-    refreshAnchorPos: refreshSaveAnchorPos,
-  })
+  // The page instance is reused across game navigations, so the time is kept with its game.
+  const [lastFetch, setLastFetch] = useState<{ gameId: string; time: number }>()
+  const lastFetchedAt = lastFetch?.gameId === gameId ? lastFetch.time : undefined
 
   const results = game?.results
+  const resultsExempt = !!game?.config.resultsExempt
 
   const [spoilerFree, setSpoilerFree] = useSpoilerFree()
   const selfIsParticipant =
@@ -315,6 +183,7 @@ export function ConnectedGameResultsPage({
         onSuccess: () => {
           setLoadingError(undefined)
           setIsLoading(false)
+          setLastFetch({ gameId, time: Date.now() })
         },
         onError: err => {
           setLoadingError(err)
@@ -329,11 +198,61 @@ export function ConnectedGameResultsPage({
     }
   }, [gameId, dispatch])
 
+  // Results that reach the open page (over its subscription, or with the matchmaking results) come
+  // without the replay, which is uploaded after them, so the record is fetched again a little later.
+  // Only a game the page had loaded without results counts: loading a game that already has them
+  // brings the replay along.
+  const awaitingResults = !!game && !isLoading && !results && !resultsExempt
+  const [resultsArrival, setResultsArrival] = useState({
+    gameId,
+    awaitingResults,
+    arrived: false,
+  })
+  if (resultsArrival.gameId !== gameId || resultsArrival.awaitingResults !== awaitingResults) {
+    setResultsArrival({
+      gameId,
+      awaitingResults,
+      arrived:
+        resultsArrival.gameId === gameId &&
+        (resultsArrival.arrived || (resultsArrival.awaitingResults && !!results)),
+    })
+  }
+  const resultsArrived = resultsArrival.gameId === gameId && resultsArrival.arrived
+
+  useEffect(() => {
+    if (!resultsArrived) {
+      return undefined
+    }
+
+    // Kept off `isLoading` so the page doesn't dim for it, and separate from the main load's abort
+    // controller so neither cancels the other.
+    const abortController = new AbortController()
+    const timeout = setTimeout(() => {
+      dispatch(
+        viewGame(gameId, {
+          signal: abortController.signal,
+          onSuccess: () => {
+            setLastFetch({ gameId, time: Date.now() })
+          },
+          onError: err => {
+            logger.error(`Error refetching a game after its results arrived: ${getErrorStack(err)}`)
+          },
+        }),
+      )
+    }, RESULTS_REFETCH_DELAY_MS)
+
+    return () => {
+      clearTimeout(timeout)
+      abortController.abort()
+    }
+  }, [dispatch, gameId, resultsArrived])
+
   useEffect(() => {
     // At the moment the only time a game will really change is when it doesn't have results yet, so
-    // we only subscribe in that case. If we start updating game records more often, we may want to
-    // subscribe all the time
-    if (selfUser && !isLoading && !results) {
+    // we only subscribe in that case. A results-exempt game never gets results, so there is nothing
+    // to wait for. If we start updating game records more often, we may want to subscribe all the
+    // time
+    if (selfUser && !isLoading && !results && !resultsExempt) {
       dispatch(subscribeToGame(gameId))
       return () => {
         // TODO(tec27): We may want to be more picky about when we do this, so we limit the number
@@ -343,7 +262,7 @@ export function ConnectedGameResultsPage({
     }
 
     return () => {}
-  }, [gameId, isLoading, results, dispatch, selfUser])
+  }, [gameId, isLoading, results, resultsExempt, dispatch, selfUser])
 
   useEffect(() => {
     if (
@@ -355,74 +274,41 @@ export function ConnectedGameResultsPage({
       // If the user isn't in this game, they shouldn't be looking at the post-game screen. Mostly
       // just handles someone getting linked here somehow (or trying to be tricky :) ). Stops
       // potential local errors, nothing this really enables remotely
-      navigateToGameResults(game.id, false, subPage, replace)
+      navigateToGameResults(game.id, false, undefined, replace)
     }
-  }, [isPostGame, game, selfUser, subPage])
+  }, [isPostGame, game, selfUser])
 
-  useEffect(() => {
-    if (!IS_ELECTRON) {
-      return () => {}
-    }
+  const isLive = !!game && !game.results && !game.canceledAt && !resultsExempt
 
-    let isMounted = true
-    ipcRenderer
-      .invoke('replayLibraryFindByGameId', gameId)
-      ?.then(replayId => {
-        // Set unconditionally: this page isn't keyed by gameId, so the instance (and this state) is
-        // reused across navigations -- without resetting, a previously-saved game would leave the
-        // button stuck on "In library" for a game whose replay isn't saved.
-        if (isMounted) {
-          setIsReplaySaved(replayId !== undefined)
-        }
-      })
-      .catch(err => {
-        logger.error(`Error checking replay library: ${getErrorStack(err)}`)
-      })
-
-    return () => {
-      isMounted = false
-    }
-  }, [gameId])
-
-  useEffect(() => {
-    return () => {
-      // This page instance is reused across game navigations, so an in-flight save for the
-      // previous game must be aborted -- otherwise its stale onSuccess would mark the newly
-      // displayed game's replay as saved.
-      cancelSaveRef.current.abort()
-      setIsSavingReplay(false)
-    }
-  }, [gameId])
-
-  const headline = useMemo<string>(() => {
-    if (game?.cancellationReason === 'gameAnomaly') {
-      return t('game.gameAnomaly', 'Game anomalies detected')
-    } else if (game?.canceledAt) {
-      return t('gameDetails.headlineCanceled', 'Game canceled')
-    } else if (game && !game.results) {
-      return t('gameDetails.headlineInProgress', 'In progress…')
-    } else if (selfUser && game && selfIsParticipant && !masked) {
-      const [, result] = game.results?.find(([id]) => id === selfUser.id) ?? []
-      if (!result) {
-        return ''
-      }
-
+  let headline = t('gameDetails.headlineDefault', 'Results')
+  let headlineTone: HeadlineTone = 'neutral'
+  if (game?.cancellationReason === 'gameAnomaly') {
+    headline = t('game.gameAnomaly', 'Game anomalies detected')
+  } else if (game?.canceledAt) {
+    headline = t('gameDetails.headlineCanceled', 'Game canceled')
+  } else if (isLive) {
+    headline = t('gameDetails.headlineInProgress', 'In progress…')
+  } else if (selfUser && selfIsParticipant && !masked) {
+    const [, result] = game?.results?.find(([id]) => id === selfUser.id) ?? []
+    if (result) {
       switch (result.result) {
         case 'win':
-          return t('gameDetails.headlineVictory', 'Victory!')
+          headline = t('gameDetails.headlineVictory', 'Victory!')
+          headlineTone = 'positive'
+          break
         case 'loss':
-          return t('gameDetails.headlineDefeat', 'Defeat!')
+          headline = t('gameDetails.headlineDefeat', 'Defeat!')
+          headlineTone = 'negative'
+          break
         case 'draw':
         case 'unknown':
-          return t('gameDetails.headlineDraw', 'Draw!')
+          headline = t('gameDetails.headlineDraw', 'Draw!')
+          break
         default:
           result.result satisfies never
-          return ''
       }
     }
-
-    return t('gameDetails.headlineDefault', 'Results')
-  }, [game, t, selfUser, selfIsParticipant, masked])
+  }
 
   // A link to a time past the end of the game has nothing to show there.
   const startTimestamp =
@@ -462,18 +348,49 @@ export function ConnectedGameResultsPage({
       ),
     )
   }
+  const watchFromLinkedTime = useStableCallback((fromSeconds: number | undefined) => {
+    onWatchReplay(fromSeconds)
+  })
 
-  const isLive = !game?.results && !game?.canceledAt
-  let statusText = t('gameDetails.statusFinal', 'Final')
-  if (game?.canceledAt) {
-    statusText = t('gameDetails.headlineCanceled', 'Game canceled')
-  } else if (isLive) {
-    statusText = t('gameDetails.statusLive', 'Live')
-  }
+  const hasReplay = !!replayInfo
+  const hasLoadedGame = !!game
+  // Changes whenever another history entry becomes current, including a new entry for this same
+  // URL, which gets the offer again.
+  const historyState: unknown = useHistoryState()
+  useEffect(() => {
+    if (!IS_ELECTRON || !hasLoadedGame || !hasReplay || startTimestamp === undefined) {
+      return
+    }
+
+    const offerKey = linkedTimeOfferKey(gameId, startTimestamp)
+    if (wasLinkedTimeOffered(historyState, offerKey)) {
+      return
+    }
+    const offeredState = withLinkedTimeOffered(historyState, offerKey)
+    if (!offeredState) {
+      // An overlay's entry is current, so the offer waits until the page's own entry is again.
+      return
+    }
+    history.replaceState(offeredState, '')
+
+    dispatch(
+      openDialog({
+        type: DialogType.WatchReplayFrom,
+        initData: { timestampSeconds: startTimestamp, onWatch: watchFromLinkedTime },
+      }),
+    )
+  }, [
+    dispatch,
+    gameId,
+    hasLoadedGame,
+    hasReplay,
+    historyState,
+    startTimestamp,
+    watchFromLinkedTime,
+  ])
 
   const feedback = useGameRecordFeedback(gameId, game)
-  const canReport = feedback.candidates.length > 0
-  const openReportDialog = (initialReportedUserId?: SbUserId) => {
+  const openReportDialog = (initialReportedUserId: SbUserId) => {
     dispatch(
       openDialog({
         type: DialogType.ReportGame,
@@ -486,66 +403,14 @@ export function ConnectedGameResultsPage({
     )
   }
 
-  let content: React.ReactNode
-  switch (subPage) {
-    case ResultsSubPage.Summary:
-      content = (
-        <SummaryPage
-          gameId={gameId}
-          game={game}
-          loadingError={loadingError}
-          isLoading={isLoading}
-          feedback={feedback}
-          onReport={openReportDialog}
-          masked={masked}
-        />
-      )
-      break
-
-    case ResultsSubPage.Stats:
-    case ResultsSubPage.BuildOrders:
-      content = <ComingSoonPage />
-      break
-
-    default:
-      content = assertUnreachable(subPage)
-  }
-
   const isDisputed = !!game?.disputable && !game.canceledAt
   const showDisputeState = isDisputed && (selfIsParticipant || canManageGameReports)
   const isReviewPending = isDisputed && game.disputeRequested && !game.disputeReviewed
-  const isReviewDismissed = isDisputed && game.disputeRequested && game.disputeReviewed
   // The flag is as of the last fetch, so the game's own state (which socket updates can change) is
   // checked too.
   const showRequestReview = canRequestReview && isDisputed && !game.disputeRequested
 
-  let disputeNotice: string | undefined
-  if (showDisputeState) {
-    const effectsNotice =
-      game.config.gameSource === GameSource.Matchmaking
-        ? t(
-            'gameDetails.disputeNoticeMatchmaking',
-            "The players' reported results didn't agree, so no MMR, points or win/loss " +
-              'changes were applied.',
-          )
-        : t(
-            'gameDetails.disputeNoticeCustom',
-            "The players' reported results didn't agree, so no win/loss changes were applied.",
-          )
-    let reviewNotice: string | undefined
-    if (isReviewPending) {
-      reviewNotice = t(
-        'gameDetails.disputeNoticeReviewPending',
-        'An admin has been asked to review this game.',
-      )
-    } else if (isReviewDismissed) {
-      reviewNotice = t(
-        'gameDetails.disputeNoticeReviewDismissed',
-        'An admin reviewed this game and left its results as they were.',
-      )
-    }
-    disputeNotice = reviewNotice ? `${effectsNotice} ${reviewNotice}` : effectsNotice
-  }
+  const disputeNotice = showDisputeState ? getDisputeNotice(game, t) : undefined
 
   const onRequestReview = () => {
     if (isUpdatingReviewRequest) {
@@ -553,51 +418,10 @@ export function ConnectedGameResultsPage({
     }
 
     dispatch(
-      requestGameReview(gameId, {
+      requestGameReviewWithFeedback(gameId, {
+        snackbarController,
         onStart: () => setIsUpdatingReviewRequest(true),
-        onSuccess: () => {
-          setIsUpdatingReviewRequest(false)
-          snackbarController.showSnackbar(
-            t('gameDetails.reviewRequested', 'Review requested. An admin will look at this game.'),
-          )
-        },
-        onError: err => {
-          setIsUpdatingReviewRequest(false)
-          // Whatever went wrong, the game may have changed underneath the page (another player
-          // requested a review first, or an admin resolved it), so show its current state.
-          dispatch(viewGame(gameId, { onSuccess: () => {}, onError: () => {} }))
-
-          const code = isFetchError(err) ? err.code : undefined
-          let message: string
-          if (code === ReviewRequestErrorCode.AlreadyRequested) {
-            message = t(
-              'gameDetails.reviewRequestErrorAlreadyRequested',
-              'A review of this game has already been requested.',
-            )
-          } else if (code === ReviewRequestErrorCode.NotDisputed) {
-            message = t(
-              'gameDetails.reviewRequestErrorNotDisputed',
-              "This game's results are no longer disputed.",
-            )
-          } else if (code === ReviewRequestErrorCode.SeasonFinalized) {
-            message = t(
-              'gameDetails.reviewRequestErrorSeasonFinalized',
-              "This game's season has been finalized, so its results can no longer be reviewed.",
-            )
-          } else {
-            logger.error(`Error requesting a game review: ${getErrorStack(err)}`)
-            message = t(
-              'gameDetails.reviewRequestErrorGeneric',
-              'Something went wrong while requesting a review. Please try again later.',
-            )
-          }
-          dispatch(
-            openSimpleDialog(
-              t('gameDetails.reviewRequestErrorTitle', "Couldn't request a review"),
-              message,
-            ),
-          )
-        },
+        onDone: () => setIsUpdatingReviewRequest(false),
       }),
     )
   }
@@ -631,261 +455,146 @@ export function ConnectedGameResultsPage({
     )
   }
 
-  let saveReplayLabel: string
-  if (isSavingReplay) {
-    saveReplayLabel = t('gameDetails.buttonSaveReplayLoading', 'Saving…')
-  } else if (isReplaySaved) {
-    saveReplayLabel = t('gameDetails.buttonReplaySaved', 'In library')
-  } else {
-    saveReplayLabel = t('gameDetails.buttonSaveReplay', 'Save replay')
+  const menuGroups = getResultsMenuGroups({
+    hasReplay,
+    isElectron: IS_ELECTRON,
+    canManageGameReports,
+    hasDebugPermission,
+    isDisputable: !!game?.disputable,
+    isMatchmaking: game?.config.gameSource === GameSource.Matchmaking,
+    isReviewPending,
+  })
+
+  const onMenuItem = (kind: ResultsMenuItemKind) => {
+    switch (kind) {
+      case 'saveReplay':
+        if (replayInfo) {
+          dispatch(openDialog({ type: DialogType.SaveReplay, initData: { replayInfo } }))
+        }
+        break
+
+      case 'downloadReplay':
+        if (replayInfo) {
+          recordReplayView(gameId, 'download')
+          const a = document.createElement('a')
+          a.href = replayInfo.url
+          a.target = '_blank'
+          a.click()
+        }
+        break
+
+      case 'resolveResults':
+        dispatch(openDialog({ type: DialogType.ResolveGameResults, initData: { gameId } }))
+        break
+
+      case 'refundPoints':
+        if (game) {
+          dispatch(
+            openDialog({
+              type: DialogType.RefundGamePoints,
+              initData: {
+                gameId,
+                teams: game.config.teams.map(team =>
+                  team
+                    .filter(p => !p.isComputer)
+                    .map(p => ({ id: p.id, name: usersById.get(p.id)?.name ?? '' })),
+                ),
+              },
+            }),
+          )
+        }
+        break
+
+      case 'dismissReviewRequest':
+        onDismissReviewRequest()
+        break
+
+      case 'copyGameId':
+        navigator.clipboard.writeText(gameId).catch(err => {
+          logger.error(`Error writing game ID to clipboard: ${getErrorStack(err)}`)
+        })
+        break
+
+      default:
+        kind satisfies never
+    }
+  }
+
+  let primaryAction: ResultsActionBarProps['primary']
+  if (hasReplay && IS_ELECTRON) {
+    primaryAction = {
+      label: isDownloadingReplay
+        ? t('gameDetails.buttonWatchReplayLoading', 'Loading…')
+        : t('gameDetails.buttonWatchReplay', 'Watch replay'),
+      iconStart: 'play_circle',
+      disabled: isDownloadingReplay,
+      onClick: () => onWatchReplay(),
+    }
+  } else if (hasReplay && !IS_ELECTRON && window.SB_DEEP_LINK_SCHEME) {
+    primaryAction = {
+      label: t('gameDetails.buttonOpenInApp', 'Open in ShieldBattery'),
+      iconStart: 'open_in_new',
+      onClick: () => {
+        window.location.href = getGameDeepLink(window.SB_DEEP_LINK_SCHEME!, gameId, startTimestamp)
+      },
+    }
   }
 
   return (
     <Container layoutScroll>
-      <HeaderArea>
-        <DisplaySmall>{headline}</DisplaySmall>
-        <HeaderInfo>
-          {game ? (
-            <>
-              <HeaderInfoItem>
-                <HeaderInfoLabel>{t('gameDetails.infoGameType', 'Type')}</HeaderInfoLabel>
-                <HeaderInfoValue>{getGameTypeLabel(game, t)}</HeaderInfoValue>
-              </HeaderInfoItem>
-              <HeaderInfoItem>
-                <HeaderInfoLabel>{t('gameDetails.infoDate', 'Date')}</HeaderInfoLabel>
-                <HeaderInfoValue title={longTimestampFormat.format(game.startTime)}>
-                  {gameDateFormatter.format(game.startTime)}
-                </HeaderInfoValue>
-              </HeaderInfoItem>
-              <HeaderInfoItem>
-                <HeaderInfoLabel>{t('gameDetails.infoDuration', 'Duration')}</HeaderInfoLabel>
-                <HeaderInfoValue>
-                  {game.gameLength && !masked ? getGameDurationString(game.gameLength) : '—'}
-                </HeaderInfoValue>
-              </HeaderInfoItem>
-            </>
-          ) : null}
-        </HeaderInfo>
-        <StatusRow>
-          <LiveFinalIndicator $isLive={isLive}>{statusText}</LiveFinalIndicator>
-          {game?.manuallyResolved ? (
-            <StatusChip $color='var(--theme-on-surface-variant)'>
-              {t('gameDetails.statusManuallyResolved', 'Manually resolved')}
-            </StatusChip>
-          ) : null}
-          {showDisputeState ? (
-            <StatusChip $color='var(--theme-amber)'>
-              {t('gameDetails.statusDisputed', 'Disputed')}
-            </StatusChip>
-          ) : null}
-          {showDisputeState && isReviewPending ? (
-            <StatusChip $color='var(--theme-on-surface-variant)'>
-              {t('gameDetails.statusReviewRequested', 'Review requested')}
-            </StatusChip>
-          ) : null}
-        </StatusRow>
-      </HeaderArea>
+      {game ? (
+        <GameResultsBanner
+          game={game}
+          map={map}
+          headline={headline}
+          headlineTone={headlineTone}
+          isLive={isLive}
+          showDisputed={showDisputeState}
+          showReviewRequested={showDisputeState && isReviewPending}
+          masked={masked}
+        />
+      ) : null}
       {disputeNotice ? (
         <DisputeNotice>
           <DisputeNoticeIcon icon='info' />
           <span>{disputeNotice}</span>
         </DisputeNotice>
       ) : null}
-      <ButtonBar>
-        {replayInfo && IS_ELECTRON && startTimestamp !== undefined ? (
-          <OutlinedButton
-            label={t('gameDetails.buttonWatchReplayFrom', {
-              defaultValue: 'Watch from {{time}}',
-              time: getGameDurationString(startTimestamp * 1000),
-            })}
-            iconStart='resume'
-            disabled={isDownloadingReplay}
-            onClick={() => onWatchReplay(startTimestamp)}
-          />
-        ) : null}
-        {replayInfo && IS_ELECTRON ? (
-          <OutlinedButton
-            label={
-              isDownloadingReplay
-                ? t('gameDetails.buttonWatchReplayLoading', 'Loading…')
-                : t('gameDetails.buttonWatchReplay', 'Watch replay')
-            }
-            iconStart='play_circle'
-            disabled={isDownloadingReplay}
-            onClick={() => onWatchReplay()}
-          />
-        ) : null}
-        {replayInfo && !IS_ELECTRON && window.SB_DEEP_LINK_SCHEME ? (
-          <OutlinedButton
-            label={t('gameDetails.buttonOpenInApp', 'Open in ShieldBattery')}
-            iconStart='open_in_new'
-            onClick={() => {
-              window.location.href = getGameDeepLink(
-                window.SB_DEEP_LINK_SCHEME!,
-                gameId,
-                startTimestamp,
-              )
-            }}
-          />
-        ) : null}
-        {replayInfo && IS_ELECTRON ? (
-          <>
-            <OutlinedButton
-              ref={saveAnchor}
-              label={saveReplayLabel}
-              iconStart={isReplaySaved ? 'check' : 'save'}
-              disabled={isSavingReplay}
-              onClick={openSaveMenu}
-            />
-            <Popover
-              open={saveMenuOpen}
-              onDismiss={closeSaveMenu}
-              anchorX={saveAnchorX ?? 0}
-              anchorY={saveAnchorY ?? 0}
-              originX='left'
-              originY='top'>
-              <SaveReplayMenuContent
-                replayInfo={replayInfo}
-                onDismiss={closeSaveMenu}
-                getAbortSignal={() => {
-                  cancelSaveRef.current.abort()
-                  const abortController = new AbortController()
-                  cancelSaveRef.current = abortController
-                  return abortController.signal
-                }}
-                onSaveStart={() => setIsSavingReplay(true)}
-                onSaveSettled={result => {
-                  setIsSavingReplay(false)
-                  if (result) {
-                    setIsReplaySaved(true)
-                  }
-                }}
-                onUndone={() => setIsReplaySaved(false)}
-              />
-            </Popover>
-          </>
-        ) : null}
-        {replayInfo ? (
-          <OutlinedButton
-            label={t('gameDetails.buttonDownloadReplay', 'Download replay')}
-            iconStart='download'
-            onClick={() => {
-              recordReplayView(gameId, 'download')
-              const a = document.createElement('a')
-              a.href = replayInfo.url
-              a.target = '_blank'
-              a.click()
-            }}
-          />
-        ) : null}
-        {canReport ? (
-          <OutlinedButton
-            label={t('gameDetails.buttonReport', 'Report')}
-            iconStart='flag'
-            onClick={() => openReportDialog()}
-          />
-        ) : null}
-        {showRequestReview ? (
-          <OutlinedButton
-            label={t('gameDetails.buttonRequestReview', 'Request review')}
-            iconStart='gavel'
-            disabled={isUpdatingReviewRequest}
-            onClick={onRequestReview}
-          />
-        ) : null}
-        <ButtonSpacer />
-        {showsOutcomeAlways ? null : (
-          <SpoilerFreeChipSlot>
-            <SpoilerFreeChip spoilerFree={spoilerFree} setSpoilerFree={setSpoilerFree} />
-          </SpoilerFreeChipSlot>
-        )}
-        {canManageGameReports && isReviewPending ? (
-          <TextButton
-            label={t('gameDetails.buttonDismissReviewRequest', 'Dismiss request')}
-            disabled={isUpdatingReviewRequest}
-            onClick={onDismissReviewRequest}
-          />
-        ) : null}
-        {canManageGameReports && game?.disputable ? (
-          <OutlinedButton
-            label={t('gameDetails.buttonResolveResults', 'Resolve results')}
-            onClick={() => {
-              dispatch(
-                openDialog({
-                  type: DialogType.ResolveGameResults,
-                  initData: { gameId },
-                }),
-              )
-            }}
-          />
-        ) : null}
-        {canManageGameReports && game?.config.gameSource === GameSource.Matchmaking ? (
-          <OutlinedButton
-            label={t('gameDetails.buttonRefundPoints', 'Refund points')}
-            iconStart='paid'
-            onClick={() => {
-              dispatch(
-                openDialog({
-                  type: DialogType.RefundGamePoints,
-                  initData: {
-                    gameId,
-                    teams: game.config.teams.map(team =>
-                      team
-                        .filter(p => !p.isComputer)
-                        .map(p => ({ id: p.id, name: usersById.get(p.id)?.name ?? '' })),
-                    ),
-                  },
-                }),
-              )
-            }}
-          />
-        ) : null}
-        {hasDebugPermission ? (
-          <Tooltip text={t('gameDetails.buttonCopyGameId', 'Copy ID')} position='left'>
-            <IconButton
-              icon={<MaterialIcon icon='frame_source' />}
-              onClick={() => {
-                navigator.clipboard.writeText(gameId).catch(err => {
-                  logger.error(`Error writing game ID to clipboard: ${getErrorStack(err)}`)
-                })
-              }}
-            />
-          </Tooltip>
-        ) : null}
-        <CopyLinkButton
-          startingText={t('gameDetails.buttonCopyLink', 'Copy link to game')}
-          tooltipPosition='left'
-        />
-      </ButtonBar>
-      <TabArea>
-        <Tabs activeTab={subPage} onChange={onTabChange}>
-          <TabItem value={ResultsSubPage.Summary} text={t('gameDetails.tabSummary', 'Summary')} />
-          <TabItem value={ResultsSubPage.Stats} text={t('gameDetails.tabStats', 'Stats')} />
-          <TabItem
-            value={ResultsSubPage.BuildOrders}
-            text={t('gameDetails.tabBuildOrders', 'Build orders')}
-          />
-        </Tabs>
-      </TabArea>
-      {content}
+      <ResultsActionBar
+        primary={primaryAction}
+        showRequestReview={showRequestReview}
+        requestReviewDisabled={isUpdatingReviewRequest}
+        onRequestReview={onRequestReview}
+        menuGroups={menuGroups}
+        disabledMenuItems={isUpdatingReviewRequest ? DISABLED_WHILE_UPDATING : NO_DISABLED_ITEMS}
+        onMenuItem={onMenuItem}
+        viewCount={hasReplay ? (replayViewerCount ?? 0) : 0}
+        spoilerFree={spoilerFree}
+        setSpoilerFree={setSpoilerFree}
+        hideSpoilerFree={showsOutcomeAlways}
+      />
+      <SummaryPage
+        gameId={gameId}
+        game={game}
+        loadingError={loadingError}
+        isLoading={isLoading}
+        selfId={selfUser?.id}
+        feedback={feedback}
+        onReport={openReportDialog}
+        masked={masked}
+        showNoReplayNotice={
+          !!game &&
+          !isLoading &&
+          !loadingError &&
+          isReplayKnownMissing({ game, hasReplay, lastFetchedAt, viewerId: selfUser?.id })
+        }
+      />
     </Container>
   )
 }
 
-const ComingSoonRoot = styled.div`
-  /* 34px + 6px from tab = 40px */
-  margin-top: 34px;
-  padding: 0 24px;
-  text-align: center;
-`
-
-function ComingSoonPage() {
-  return (
-    <ComingSoonRoot>
-      <ComingSoon />
-    </ComingSoonRoot>
-  )
-}
+const NO_DISABLED_ITEMS: ReadonlySet<ResultsMenuItemKind> = new Set()
+const DISABLED_WHILE_UPDATING: ReadonlySet<ResultsMenuItemKind> = new Set(['dismissReviewRequest'])
 
 const LoadingError = styled.div`
   ${bodyLarge};
@@ -897,23 +606,25 @@ const LoadingError = styled.div`
 
 const SummaryRoot = styled.div<{ $isLoading?: boolean }>`
   width: 100%;
-  margin-top: 16px;
+  margin-top: 24px;
   padding: 0 24px;
 
   display: grid;
   grid-auto-flow: row;
   grid-auto-rows: max-content;
-  grid-template-columns: repeat(8, 1fr);
+  /* The map narrows in small windows, leaving the players' tables room for their names */
+  grid-template-columns: minmax(0, 1fr) clamp(240px, 28%, 320px);
   grid-gap: 24px 24px;
+  align-items: start;
 
   opacity: ${props => (props.$isLoading ? 0.6 : 1)};
   transition: opacity linear 100ms;
 `
 
-const MAP_SIZE = ((960 - 48 - 24) / 8) * 3
+const MAP_SIZE = 320
 
 const MapContainer = styled.div`
-  grid-column: 6 / 9;
+  min-width: 0;
   height: auto;
 
   text-align: center;
@@ -925,43 +636,47 @@ const StyledMapThumbnail = styled(ReduxMapThumbnail)`
 `
 
 const PlayerListContainer = styled.div`
-  grid-column: 1 / 6;
+  min-width: 0;
+
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 `
 
-const PlayerListCard = styled(Card)`
-  padding: 8px;
-`
+const NoReplayNotice = styled.div`
+  ${bodyMedium};
 
-const TeamLabel = styled.div`
-  ${labelMedium};
-  ${singleLine};
+  padding: 0 8px;
 
-  height: 24px;
-  line-height: 24px;
-  margin: 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 
   color: var(--theme-on-surface-variant);
 `
-
-type ConfigAndResult = [config: GameConfigPlayer, result: ReconciledPlayerResult | undefined]
 
 function SummaryPage({
   gameId,
   game,
   loadingError,
   isLoading,
+  selfId,
   feedback,
   onReport,
   masked,
+  showNoReplayNotice,
 }: {
   gameId: string
   game?: ReadonlyDeep<GameRecordJson>
   loadingError?: Error
   isLoading: boolean
+  selfId: SbUserId | undefined
   feedback: GameFeedbackState
   onReport: (userId: SbUserId) => void
   /** Hides the outcome and everything derived from it. */
   masked: boolean
+  /** Says that no replay was uploaded for the game. */
+  showNoReplayNotice: boolean
 }) {
   const dispatch = useAppDispatch()
   const { t } = useTranslation()
@@ -969,55 +684,7 @@ function SummaryPage({
 
   const mapId = game?.mapId
   const map = useAppSelector(s => (mapId ? s.maps.byId.get(mapId) : undefined))
-  const mmrChanges = useAppSelector(s => s.games.mmrChangesById.get(gameId))
   const debugInfo = useAppSelector(s => s.games.debugInfoById.get(gameId))
-
-  const [configAndResults, teamLabels] = useMemo((): [
-    Map<SbUserId | string, ConfigAndResult>,
-    string[],
-  ] => {
-    const result = new Map<SbUserId | string, ConfigAndResult>()
-
-    if (!game) {
-      return [result, []]
-    }
-
-    const teamLabels =
-      isTeamType(game.config.gameType) && map
-        ? getTeamNames(
-            {
-              gameType: game.config.gameType,
-              gameSubType: game.config.gameSubType,
-              umsForces: map.mapData.umsForces,
-            },
-            t,
-          )
-        : []
-
-    for (let i = 0; i < game.config.teams.length; i++) {
-      const team = game.config.teams[i]
-      for (let j = 0; j < team.length; j++) {
-        const p = team[j]
-        // Computers annoyingly have no unique ID, so we create one here :(
-        const key = p.isComputer ? `${i}-${j}` : p.id
-        result.set(key, [p, undefined])
-      }
-    }
-
-    if (game.results) {
-      for (const [id, r] of game.results) {
-        // Results and the player config are written separately, so a result can reference a user
-        // the config doesn't list (e.g. inconsistent/corrupted rows) -- drop those rather than
-        // taking down the whole page.
-        const entry = result.get(id)
-        if (entry) {
-          entry[1] = r
-        }
-      }
-    }
-
-    return [result, teamLabels]
-  }, [game, map, t])
 
   useEffect(() => {
     if (mapId) {
@@ -1037,49 +704,35 @@ function SummaryPage({
     return <LoadingDotsArea />
   }
 
-  const showTeams = isTeamType(game.config.gameType)
-  const playerListItems = game.config.teams.flatMap((team, i) => {
-    const elems = team.map((p, j) => {
-      const key = p.isComputer ? `${i}-${j}` : p.id
-      const [config, result] = configAndResults.get(key)!
-      return (
-        <PlayerResult
-          key={String(key)}
-          config={config}
-          result={result}
-          raceAssigned={!game.canceledAt}
-          mmrChange={!p.isComputer ? mmrChanges?.get(p.id) : undefined}
-          hideOutcome={masked}
-        />
-      )
-    })
-
-    if (showTeams) {
-      elems.unshift(
-        <TeamLabel key={`team-${i}`}>
-          {teamLabels.length > i
-            ? teamLabels[i]
-            : t('game.teamName.number', {
-                defaultValue: 'Team {{teamNumber}}',
-                teamNumber: i + 1,
-              })}
-        </TeamLabel>,
-      )
-    }
-
-    return elems
-  })
-
   return (
     <SummaryRoot $isLoading={isLoading}>
       <PlayerListContainer>
-        <ResultsFeedbackContext.Provider value={{ feedback, onReport }}>
-          <GameFeedbackMenuProvider gameId={gameId} feedback={feedback}>
-            <PunishForGameMenuProvider gameId={gameId}>
-              <PlayerListCard>{playerListItems}</PlayerListCard>
-            </PunishForGameMenuProvider>
-          </GameFeedbackMenuProvider>
-        </ResultsFeedbackContext.Provider>
+        <GameFeedbackMenuProvider gameId={gameId} feedback={feedback}>
+          <PunishForGameMenuProvider gameId={gameId}>
+            <ConnectedResultsRoster
+              gameId={gameId}
+              game={game}
+              map={map}
+              masked={masked}
+              selfId={selfId}
+              feedback={feedback}
+              onReport={onReport}
+            />
+          </PunishForGameMenuProvider>
+        </GameFeedbackMenuProvider>
+        <ConnectedResultsStatBars
+          gameId={gameId}
+          game={game}
+          map={map}
+          masked={masked}
+          selfId={selfId}
+        />
+        {showNoReplayNotice ? (
+          <NoReplayNotice>
+            <MaterialIcon icon='info' size={20} />
+            {t('gameDetails.noReplays', 'No replays were uploaded for this game.')}
+          </NoReplayNotice>
+        ) : null}
       </PlayerListContainer>
       <MapContainer>
         {map ? <StyledMapThumbnail mapId={map.id} size={MAP_SIZE} showInfoLayer /> : null}
@@ -1106,368 +759,11 @@ function SummaryPage({
   )
 }
 
-const PlayerResultRow = styled.div`
-  position: relative;
-  width: 100%;
-  display: flex;
-  align-items: center;
-
-  & + ${TeamLabel} {
-    margin-top: 16px;
-  }
-`
-
-const PlayerResultContainer = styled.button`
-  ${buttonReset};
-
-  height: 56px;
-  padding: 8px;
-  flex: 1 1 auto;
-  min-width: 0;
-
-  display: flex;
-  align-items: center;
-  cursor: pointer;
-  text-align: left;
-`
-
-/**
- * Commend and report buttons at the end of a row. The column is reserved on every row while any
- * player can still be commended or reported, so the other columns line up; the buttons themselves
- * appear on hover or keyboard focus.
- */
-const FeedbackActions = styled.div`
-  width: 92px;
-  flex-shrink: 0;
-  padding-left: 12px;
-
-  display: flex;
-
-  opacity: 0;
-  transition: opacity 150ms ease-out;
-
-  ${PlayerResultRow}:hover &, ${PlayerResultRow}:focus-within & {
-    opacity: 1;
-  }
-`
-
-const FeedbackButton = styled(IconButton)`
-  width: 40px;
-  min-height: 40px;
-`
-
-const CommendButton = styled(FeedbackButton)`
-  color: var(--theme-amber);
-`
-
-const ReportButton = styled(FeedbackButton)`
-  color: var(--theme-negative);
-`
-
-interface ResultsFeedbackContextValue {
-  feedback: GameFeedbackState
-  onReport: (userId: SbUserId) => void
-}
-
-/** The current user's commend/report state for the game whose results are shown. */
-const ResultsFeedbackContext = React.createContext<ResultsFeedbackContextValue>({
-  feedback: {
-    candidates: [],
-    commendAvailability: () => ({ kind: 'available' }),
-    commend: () => {},
-  },
-  onReport: () => {},
-})
-
-const RaceRoot = styled.div`
-  position: relative;
-  width: auto;
-  height: 32px;
-`
-
 const StyledRaceIcon = styled(RaceIcon)`
   width: auto;
   height: 100%;
   aspect-ratio: 1;
 `
-
-const SelectedRandomIcon = styled(RaceIcon)`
-  position: absolute;
-  bottom: 0;
-  right: 0;
-
-  && {
-    width: 20px;
-    height: 20px;
-  }
-
-  & > * {
-    text-shadow: 0 0 2px rgba(0, 0, 0, 0.7);
-  }
-`
-
-const PlayerAvatar = styled(Avatar)`
-  width: 40px;
-  height: 40px;
-  margin-left: 8px;
-`
-
-const StyledComputerAvatar = styled(ComputerAvatar).attrs({ size: 40 })`
-  width: 40px;
-  height: 40px;
-  margin-left: 8px;
-  color: var(--theme-on-surface-variant);
-`
-
-const PlayerName = styled.div`
-  ${titleLarge};
-  ${singleLine};
-  margin-left: 16px;
-  margin-right: 8px;
-  flex-grow: 1;
-`
-
-const MmrChangeColumn = styled.div`
-  width: 136px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-`
-
-const GameResultColumn = styled.div`
-  width: 72px;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-`
-
-const StyledGameResultText = styled(GameResultText)`
-  ${bodyMedium};
-  ${singleLine};
-  width: 100%;
-  text-align: right;
-`
-
-const StyledPointsChangeText = styled(MmrChangeText)`
-  ${bodyMedium};
-  ${singleLine};
-  text-align: right;
-`
-
-export interface PlayerResultProps {
-  className?: string
-  config: GameConfigPlayer
-  result?: ReconciledPlayerResult
-  raceAssigned?: boolean
-  mmrChange?: ReadonlyDeep<PublicMatchmakingRatingChangeJson>
-  /** Hides the player's result and rating change. */
-  hideOutcome?: boolean
-}
-
-export function PlayerResult({
-  className,
-  config,
-  result,
-  raceAssigned = true,
-  mmrChange,
-  hideOutcome = false,
-}: PlayerResultProps) {
-  const { t } = useTranslation()
-  const { feedback, onReport } = useContext(ResultsFeedbackContext)
-  const shortTimestampFormat = useFormat(shortTimestamp)
-  // Reserved on every row while any player can still be commended or reported, so columns align
-  const showFeedbackColumn = feedback.candidates.length > 0
-  const user = useAppSelector(s => (config.isComputer ? undefined : s.users.byId.get(config.id)))
-  const [buttonProps, rippleRef] = useButtonState({
-    onClick: () => user && navigateToUserProfile(user.id, user.name),
-  })
-  const { onContextMenu, contextMenuPopoverProps } = useContextMenu()
-
-  const isCandidate = !config.isComputer && feedback.candidates.includes(config.id)
-  const name = user?.name ?? ''
-  const commendAvailability = isCandidate ? feedback.commendAvailability(config.id) : undefined
-  const commendBlocked = commendAvailability
-    ? commendBlockedText(commendAvailability, name, t, shortTimestampFormat)
-    : undefined
-  const commendLabel = t('gameCommend.action', 'Commend')
-  const reportLabel = t('gameReport.action', 'Report')
-
-  // Hover is tracked on the whole row (and the ripple spans it) so the highlight stays lit behind
-  // the feedback buttons and while hovering them
-  const { onMouseEnter, onMouseLeave, ...containerProps } = buttonProps
-
-  const row = (
-    <PlayerResultRow
-      onContextMenu={config.isComputer ? undefined : onContextMenu}
-      onMouseEnter={onMouseEnter}
-      onMouseLeave={onMouseLeave}>
-      <Ripple ref={rippleRef} />
-      <PlayerResultContainer className={className} {...containerProps}>
-        <RaceRoot>
-          <StyledRaceIcon race={raceAssigned ? (result?.race ?? config.race) : config.race} />
-          {raceAssigned && result?.race && config.race === 'r' ? (
-            <SelectedRandomIcon race='r' />
-          ) : null}
-        </RaceRoot>
-        {config.isComputer ? (
-          <StyledComputerAvatar />
-        ) : (
-          <PlayerAvatar user={user?.name ?? ''} image={user?.avatarUrl} />
-        )}
-        <PlayerName>
-          {config.isComputer ? t('game.playerName.computer', 'Computer') : (user?.name ?? '')}
-        </PlayerName>
-        {mmrChange && !hideOutcome ? (
-          <MmrChangeColumn>
-            <StyledPointsChangeText change={mmrChange} />
-          </MmrChangeColumn>
-        ) : undefined}
-        {hideOutcome ? null : (
-          <GameResultColumn>
-            <StyledGameResultText result={result?.result ?? 'unknown'} />
-          </GameResultColumn>
-        )}
-      </PlayerResultContainer>
-      {showFeedbackColumn ? (
-        <FeedbackActions>
-          {isCandidate ? (
-            <>
-              <Tooltip
-                text={commendBlocked ?? commendLabel}
-                position='top'
-                tabIndex={commendBlocked ? 0 : -1}>
-                <CommendButton
-                  icon={<CommendIcon />}
-                  ariaLabel={commendBlocked ?? commendLabel}
-                  disabled={!!commendBlocked}
-                  onClick={() => feedback.commend(config.id, name)}
-                />
-              </Tooltip>
-              <Tooltip text={reportLabel} position='top' tabIndex={-1}>
-                <ReportButton
-                  icon={<MaterialIcon icon='flag' />}
-                  ariaLabel={reportLabel}
-                  onClick={() => onReport(config.id)}
-                />
-              </Tooltip>
-            </>
-          ) : null}
-        </FeedbackActions>
-      ) : null}
-    </PlayerResultRow>
-  )
-
-  if (config.isComputer) {
-    return row
-  }
-
-  return (
-    <>
-      <ConnectedUserContextMenu userId={config.id} popoverProps={contextMenuPopoverProps} />
-      {row}
-    </>
-  )
-}
-
-export interface GameResultTextProps {
-  className?: string
-  result: ReconciledResult
-}
-
-const PositiveText = styled.span`
-  color: var(--theme-positive);
-`
-
-const NegativeText = styled.span`
-  color: var(--theme-negative);
-`
-
-export function GameResultText({ className, result }: GameResultTextProps) {
-  const { t } = useTranslation()
-
-  const resultLabel = getResultLabel(result, t)
-  switch (result) {
-    case 'win':
-      return <PositiveText className={className}>{resultLabel}</PositiveText>
-    case 'loss':
-      return <NegativeText className={className}>{resultLabel}</NegativeText>
-    case 'draw':
-      return <span className={className}>{resultLabel}</span>
-    case 'unknown':
-      return <span className={className}>—</span>
-    default:
-      return assertUnreachable(result)
-  }
-}
-
-function MmrChangeText({
-  className,
-  change,
-}: {
-  className?: string
-  change: PublicMatchmakingRatingChangeJson
-}) {
-  const { t } = useTranslation()
-
-  const roundPoints = Math.round(change.points)
-  const roundChange = Math.round(change.pointsChange)
-  const changeWithoutBonus = Math.round(change.pointsChange - change.bonusUsedChange)
-  const bonusChange = Math.round(change.bonusUsedChange)
-
-  const PointsOverview = useCallback(
-    (props: { $position: TooltipPosition }) => (
-      <TooltipContent
-        $position={props.$position}
-        style={
-          {
-            '--theme-positive': 'var(--theme-positive-invert)',
-            '--theme-negative': 'var(--theme-negative-invert)',
-          } as any
-        }>
-        <div>
-          <div>
-            {t('gameDetails.summary.pointsBase', 'Base')}:{' '}
-            <NumberDelta delta={changeWithoutBonus} />
-          </div>
-          <div>
-            {t('gameDetails.summary.pointsBonus', 'Bonus')}: <NumberDelta delta={bonusChange} />
-          </div>
-        </div>
-      </TooltipContent>
-    ),
-    [t, changeWithoutBonus, bonusChange],
-  )
-
-  const roundRating = Math.round(change.rating)
-  const ratingChange = Math.round(change.ratingChange)
-
-  return (
-    <>
-      {/* Ratings (and rating changes) are zeroed by the server until placements complete, so the
-          MMR portion is meaningless (and misleading) to show until then. */}
-      {change.lifetimeGames >= NUM_PLACEMENT_MATCHES ? (
-        <span>
-          {roundRating} {t('gameDetails.summary.mmr', 'MMR')} (<NumberDelta delta={ratingChange} />)
-        </span>
-      ) : null}
-      <Tooltip className={className} text={''} ContentComponent={PointsOverview} position={'right'}>
-        <span>
-          {roundPoints} {t('gameDetails.summary.rp', 'RP')} (<NumberDelta delta={roundChange} />)
-        </span>
-      </Tooltip>
-    </>
-  )
-}
-
-function NumberDelta({ className, delta }: { className?: string; delta: number }) {
-  if (delta === 0) {
-    return <span className={className}>+0</span>
-  } else if (delta > 0) {
-    return <PositiveText className={className}>+{delta}</PositiveText>
-  } else {
-    return <NegativeText className={className}>{delta}</NegativeText>
-  }
-}
 
 const DebugInfoSection = styled(m.div)`
   grid-column: 1 / -1;

@@ -88,6 +88,12 @@ const RefundGamePointsDialog = React.lazy(async () => ({
 const ResolveGameResultsDialog = React.lazy(async () => ({
   default: (await import('../games/resolve-game-dialog')).ResolveGameResultsDialog,
 }))
+const SaveReplayDialog = React.lazy(async () => ({
+  default: (await import('../games/save-replay-dialog')).SaveReplayDialog,
+}))
+const WatchReplayFromDialog = React.lazy(async () => ({
+  default: (await import('../games/watch-replay-from-dialog')).WatchReplayFromDialog,
+}))
 const LeagueExplainerDialog = React.lazy(async () => ({
   default: (await import('../leagues/league-explainer')).LeagueExplainerDialog,
 }))
@@ -202,9 +208,6 @@ const NewsPostDeleteConfirmation = React.lazy(async () => ({
 }))
 const NewsPostSettingsDialog = React.lazy(async () => ({
   default: (await import('../admin/news-post-settings-dialog')).NewsPostSettingsDialog,
-}))
-const PostMatchDialog = React.lazy(async () => ({
-  default: (await import('../matchmaking/post-match-dialog')).PostMatchDialog,
 }))
 const ExternalLinkDialog = React.lazy(async () => ({
   default: (await import('../navigation/external-link-dialog')).ExternalLinkDialog,
@@ -450,8 +453,6 @@ function getDialog(dialogType: DialogType): {
       return { component: NewsPostDeleteConfirmation }
     case DialogType.NewsPostSettings:
       return { component: NewsPostSettingsDialog }
-    case DialogType.PostMatch:
-      return { component: PostMatchDialog }
     case DialogType.PrivacyPolicy:
       return { component: PrivacyPolicyDialog }
     case DialogType.PunishFromReport:
@@ -472,6 +473,8 @@ function getDialog(dialogType: DialogType): {
       return { component: ResolveGameResultsDialog }
     case DialogType.Rules:
       return { component: RulesDialog }
+    case DialogType.SaveReplay:
+      return { component: SaveReplayDialog }
     case DialogType.Simple:
       return { component: SimpleDialog }
     case DialogType.ShieldBatteryHealth:
@@ -486,6 +489,8 @@ function getDialog(dialogType: DialogType): {
       return { component: TitlePickerDialog }
     case DialogType.TwitchRemoveLiveStreamConfirmation:
       return { component: TwitchRemoveLiveStreamConfirmation }
+    case DialogType.WatchReplayFrom:
+      return { component: WatchReplayFromDialog }
     default:
       return dialogType satisfies never
   }

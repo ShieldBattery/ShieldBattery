@@ -2,6 +2,7 @@ import { app, screen } from 'electron'
 import http from 'http'
 import { container } from 'tsyringe'
 import { WebSocket, WebSocketServer } from 'ws'
+import { sanitizePlayerColors } from '../../common/games/results'
 import { IN_GAME_REPORT_REASONS } from '../../common/ipc'
 import { ALL_MINIMAP_COLOR_MODES, LocalSettings } from '../../common/settings/local-settings'
 import { makeSbUserId } from '../../common/users/sb-user-id'
@@ -131,6 +132,7 @@ export class GameServer {
           payload.results,
           payload.time,
           payload.tempReplayPath,
+          sanitizePlayerColors(payload.playerColors),
         )
         break
       case '/game/finished':

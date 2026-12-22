@@ -5,8 +5,9 @@ use crate::app_messages::{
     GamePlayerResult, GameResults, NetworkStallInfo, RawNetPlayer, RawPlayerResult, SbUser,
     SbUserId,
 };
-use crate::bw::players::{AllianceState, BwPlayerId, PlayerLoseType, VictoryState};
+use crate::bw::players::{AllianceState, BwPlayerId, PlayerLoseType, PlayerStats, VictoryState};
 use crate::game_thread::GameThreadResults;
+use crate::team_colors::{Color, format_hex_color};
 
 use super::JoinedPlayer;
 
@@ -24,6 +25,7 @@ pub(super) fn build(
     let raw_players = build_raw_players(&game_results, joined_players);
     let raw_net_players = build_raw_net_players(&game_results);
     let local_player_lose_type = game_results.local_player_lose_type;
+    let player_colors = build_player_colors(game_results.player_colors.as_ref(), joined_players);
     let results = determine_game_results(game_results, joined_players, local_user);
 
     GameResults {
@@ -34,11 +36,32 @@ pub(super) fn build(
         raw_net_players,
         local_player_lose_type,
         replay_path,
+        player_colors,
     }
 }
 
+/// Maps each joined non-observer player to the `#rrggbb` color of their player slot. Empty when the
+/// slot colors are unknown.
+fn build_player_colors(
+    slot_colors: Option<&[Color; 8]>,
+    joined_players: &[JoinedPlayer],
+) -> HashMap<SbUserId, String> {
+    let Some(slot_colors) = slot_colors else {
+        return HashMap::new();
+    };
+    joined_players
+        .iter()
+        .filter_map(|player| {
+            let bw_id = player.player_id.filter(|id| !id.is_observer())?;
+            let color = slot_colors.get(bw_id.0 as usize)?;
+            Some((player.sb_user_id, format_hex_color(*color)))
+        })
+        .collect()
+}
+
 /// Builds the raw per-player evidence rows for the server report. A player row is a human when its
-/// BW id belongs to a joined player, otherwise it is a computer (no user id / storm id).
+/// BW id belongs to a joined player, otherwise it is a computer (no user id / storm id, and no APM:
+/// a computer sends no commands, so the game's figure for it is no measure of anything).
 fn build_raw_players(
     game_thread_results: &GameThreadResults,
     joined_players: &[JoinedPlayer],
@@ -60,6 +83,10 @@ fn build_raw_players(
                 race: result.race,
                 victory_state: result.victory_state,
                 alliances: result.alliances,
+                stats: PlayerStats {
+                    apm: result.stats.apm.filter(|_| human.is_some()),
+                    ..result.stats
+                },
             }
         })
         .collect::<Vec<_>>();
@@ -101,7 +128,8 @@ fn determine_game_results(
                         GamePlayerResult {
                             result: r.victory_state,
                             race: r.race,
-                            apm: r.apm,
+                            apm: r.stats.apm.unwrap_or(0),
+                            stats: r.stats,
                         },
                     )
                 })

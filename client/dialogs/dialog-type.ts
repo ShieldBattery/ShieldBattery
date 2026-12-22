@@ -1,18 +1,16 @@
 import { ChannelPermissions, SbChannelId } from '../../common/chat'
 import { GraphicsDeviceLostInfo } from '../../common/games/game-status'
-import { GameRecordJson } from '../../common/games/games'
+import { GameReplayInfo } from '../../common/games/games'
 import type { ScrHotkeyAction } from '../../common/hotkeys/scr-hotkey-data'
 import { TranslationLanguage } from '../../common/i18n'
-import { ClientLeagueUserChangeJson, LeagueId, LeagueJson } from '../../common/leagues/leagues'
+import { LeagueId } from '../../common/leagues/leagues'
 import { SbLobbyId } from '../../common/lobbies/sb-lobby-id'
 import { SbMapId } from '../../common/maps'
 import {
   CancelLoadingEvent,
   LobbyViolationPenaltyEvent,
   MatchCanceledReason,
-  MatchmakingSeasonJson,
   MatchmakingType,
-  PublicMatchmakingRatingChangeJson,
 } from '../../common/matchmaking'
 import { GameDefaultsPreset } from '../../common/settings/local-settings'
 import { TitleId } from '../../common/titles'
@@ -92,7 +90,6 @@ export enum DialogType {
   MatchmakingBanned = 'matchmakingBanned',
   NewsPostDeleteConfirmation = 'newsPostDeleteConfirmation',
   NewsPostSettings = 'newsPostSettings',
-  PostMatch = 'postMatch',
   PrivacyPolicy = 'privacyPolicy',
   PunishFromReport = 'punishFromReport',
   RefundGamePoints = 'refundGamePoints',
@@ -103,6 +100,7 @@ export enum DialogType {
   ReportGame = 'reportGame',
   ResolveGameResults = 'resolveGameResults',
   Rules = 'rules',
+  SaveReplay = 'saveReplay',
   Simple = 'simple',
   ShieldBatteryHealth = 'shieldBatteryHealth',
   StaffNoteDeleteConfirmation = 'staffNoteDeleteConfirmation',
@@ -110,6 +108,7 @@ export enum DialogType {
   TermsOfService = 'termsOfService',
   TitlePicker = 'titlePicker',
   TwitchRemoveLiveStreamConfirmation = 'twitchRemoveLiveStreamConfirmation',
+  WatchReplayFrom = 'watchReplayFrom',
 }
 
 type BaseDialogPayload<D, DataType = undefined> = DataType extends undefined
@@ -706,16 +705,6 @@ type NewsPostSettingsDialogPayload = BaseDialogPayload<
     onApply: (settings: NewsPostSettingsValues) => void
   }
 >
-export type PostMatchDialogPayload = BaseDialogPayload<
-  typeof DialogType.PostMatch,
-  {
-    game: GameRecordJson
-    mmrChange: PublicMatchmakingRatingChangeJson
-    leagueChanges: ClientLeagueUserChangeJson[]
-    leagues: LeagueJson[]
-    season: MatchmakingSeasonJson
-  }
->
 type PrivacyPolicyDialogPayload = BaseDialogPayload<typeof DialogType.PrivacyPolicy>
 type PunishFromReportDialogPayload = BaseDialogPayload<
   typeof DialogType.PunishFromReport,
@@ -781,6 +770,12 @@ type ResolveGameResultsDialogPayload = BaseDialogPayload<
     gameId: string
   }
 >
+type SaveReplayDialogPayload = BaseDialogPayload<
+  typeof DialogType.SaveReplay,
+  {
+    replayInfo: GameReplayInfo
+  }
+>
 type SimpleDialogPayload = BaseDialogPayload<
   typeof DialogType.Simple,
   {
@@ -813,6 +808,15 @@ type TwitchRemoveLiveStreamConfirmationDialogPayload = BaseDialogPayload<
     name: string
     /** Performs the removal (and its own undo snackbar) once the user confirms. */
     onConfirm: () => void
+  }
+>
+type WatchReplayFromDialogPayload = BaseDialogPayload<
+  typeof DialogType.WatchReplayFrom,
+  {
+    /** The game time the link points at, in seconds. */
+    timestampSeconds: number
+    /** Called with the time to start at, or `undefined` to start from the beginning. */
+    onWatch: (fromSeconds: number | undefined) => void
   }
 >
 
@@ -888,7 +892,6 @@ export type DialogPayload =
   | MatchmakingBannedDialogPayload
   | NewsPostDeleteConfirmationDialogPayload
   | NewsPostSettingsDialogPayload
-  | PostMatchDialogPayload
   | PrivacyPolicyDialogPayload
   | PunishFromReportDialogPayload
   | RefundGamePointsDialogPayload
@@ -899,6 +902,7 @@ export type DialogPayload =
   | ReportGameDialogPayload
   | ResolveGameResultsDialogPayload
   | RulesDialogPayload
+  | SaveReplayDialogPayload
   | SimpleDialogPayload
   | ShieldBatteryHealthDialogPayload
   | StaffNoteDeleteConfirmationDialogPayload
@@ -906,3 +910,4 @@ export type DialogPayload =
   | TermsOfServiceDialogPayload
   | TitlePickerDialogPayload
   | TwitchRemoveLiveStreamConfirmationDialogPayload
+  | WatchReplayFromDialogPayload

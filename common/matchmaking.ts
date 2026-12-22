@@ -194,6 +194,15 @@ export function isSoloType(type: MatchmakingType): boolean {
 export const POINTS_FOR_RATING_TARGET_FACTOR = 4
 
 /**
+ * Returns the chance, from 0 to 1, that a player rated `rating` beats one rated `opponentRating`:
+ * the Glicko-2 expected score the rating update uses, without its adjustment for the opponent's
+ * uncertainty. A team's chance comes from the average ratings of the two teams.
+ */
+export function getWinChance(rating: number, opponentRating: number): number {
+  return 1 / (1 + Math.pow(10, (opponentRating - rating) / 400))
+}
+
+/**
  * Divisions that players can place into, based on their points.
  *
  * NOTE(tec27): Be careful changing the values of these, they are expected to match image filenames.

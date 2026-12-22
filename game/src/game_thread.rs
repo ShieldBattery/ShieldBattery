@@ -25,13 +25,15 @@ use crate::app_messages::{
 };
 use crate::bw::players::{
     AllianceState, AssignedRace, BwPlayerId, FinalNetworkStatus, PlayerLoseType, PlayerResult,
-    StormPlayerId, VictoryState,
+    PlayerStats, StormPlayerId, VictoryState,
 };
 use crate::bw::{Bw, BwGameType, get_bw};
 use crate::bw_scr::BwScr;
 use crate::forge::TRACK_WINDOW_POS;
 use crate::game_thread::lobby_init::LobbyInitCompleter;
 use crate::replay::{self, LogicFix};
+use crate::rollback::game_end::{self, Outcome};
+use crate::team_colors::Color;
 use crate::{bw, forge};
 
 lazy_static! {
@@ -158,7 +160,8 @@ pub enum GameThreadMessage {
     /// considered invalid and updated to match this mapping.
     PlayersRandomized([Option<BwPlayerId>; bw::MAX_STORM_PLAYERS]),
     GameStarting,
-    Results(GameThreadResults),
+    /// Boxed because it is large and sent once per game.
+    Results(Box<GameThreadResults>),
     NetworkStall(Duration),
     ReplaySaved(PathBuf),
     /// The local user blocked or unblocked a player with an in-game chat command; the app saves it.
@@ -424,7 +427,7 @@ pub fn send_game_results() {
         // live v2 session.
         crate::netcode_v2::with_turn_state(|s| s.expect_result_report());
         let results = unsafe { game_results() };
-        send_game_msg_to_async(GameThreadMessage::Results(results));
+        send_game_msg_to_async(GameThreadMessage::Results(Box::new(results)));
     }
 }
 
@@ -440,22 +443,9 @@ pub struct GameThreadResults {
     /// Path to a temporary replay file that was saved for upload purposes.
     /// This file should be cleaned up after upload completes.
     pub replay_path: Option<PathBuf>,
-}
-
-/// Who won and lost, the alliances and who was dropped, as a result report reads them: the
-/// game's current ones, except in a game that rolls back, which has simulated past its newest
-/// confirmed frame on predictions and reports that frame's instead.
-unsafe fn reported_outcome(game: *mut bw::Game) -> ([u8; 8], [[u8; 12]; 12], [u8; 8]) {
-    if let Some(x) = crate::rollback::game_end::confirmed_outcome() {
-        return (x.victory_state, x.alliances, x.player_was_dropped);
-    }
-    unsafe {
-        (
-            (*game).victory_state,
-            (*game).alliances,
-            (*game).player_was_dropped,
-        )
-    }
+    /// The color each player slot's units were drawn in for the local viewer when the results
+    /// were read, indexed by BW player id. `None` when unknown (units drawn from palette indexes).
+    pub player_colors: Option<[Color; 8]>,
 }
 
 unsafe fn game_results() -> GameThreadResults {
@@ -463,7 +453,13 @@ unsafe fn game_results() -> GameThreadResults {
         let bw = get_bw();
         let game = bw.game();
         let players = bw.players();
-        let (victory_states, all_alliances, player_was_dropped) = reported_outcome(game);
+        let outcome = game_end::reported_outcome(|| Outcome::read(game));
+        let Outcome {
+            victory_state: victory_states,
+            alliances: all_alliances,
+            player_was_dropped,
+            ..
+        } = outcome;
 
         let read_player_result = |id: BwPlayerId| {
             let victory_state = VictoryState::from_game(victory_states[id.0 as usize])
@@ -493,7 +489,12 @@ unsafe fn game_results() -> GameThreadResults {
                 victory_state,
                 race,
                 alliances,
-                apm: bw.average_apm(id.0).unwrap_or(0),
+                // The action counters are never rolled back and count each turn once, so they are
+                // read as they stand rather than from the confirmed frame.
+                stats: PlayerStats {
+                    totals: outcome.player_totals(id.0),
+                    apm: bw.average_apm(id.0),
+                },
             }
         };
 
@@ -538,6 +539,8 @@ unsafe fn game_results() -> GameThreadResults {
             })
             .collect::<HashMap<_, _>>();
 
+        let player_colors = bw.player_unit_colors();
+
         // The replay is only ever uploaded (by us, or by the app's retry) for a game the server
         // issued a result code for. Replay playback and untracked games have nothing to upload, so
         // don't ask BW to write a file nobody will read.
@@ -552,9 +555,9 @@ unsafe fn game_results() -> GameThreadResults {
             player_results,
             network_results,
             local_player_lose_type: (*game).player_lose_type.try_into().ok(),
-            // Assuming fastest speed
-            time: Duration::from_millis(((*game).frame_count as u64).saturating_mul(42)),
+            time: outcome.game_length(),
             replay_path,
+            player_colors,
         }
     }
 }

@@ -40,6 +40,7 @@ import { useKeyListener } from '../keyboard/key-listener'
 import { LoadErrorRow } from '../lists/load-error-row'
 import logger from '../logging/logger'
 import { isInDraftAtom } from '../matchmaking/draft-atoms'
+import { useIsPostGameScreenOpen } from '../matchmaking/post-game-atoms'
 import { IconButton, keyEventMatches, OutlinedButton, useButtonState } from '../material/button'
 import { Divider } from '../material/menu/divider'
 import { DestructiveMenuItem, MenuItem } from '../material/menu/item'
@@ -197,6 +198,7 @@ export function SocialSidebar({
   const [activeTab, setActiveTab] = useState(SocialTab.Chat)
   const [windowWidth] = useWindowSize()
   const inDraft = useAtomValue(isInDraftAtom)
+  const postGameOpen = useIsPostGameScreenOpen()
 
   const [focusableElem, setFocusableElem] = useState<HTMLSpanElement | null>(null)
 
@@ -388,10 +390,11 @@ export function SocialSidebar({
         {content}
       </RootPinned>
     )
-  } else if (inDraft) {
-    // The floating sidebar and its scrim draw above the draft screen, where they'd take the clicks
-    // meant for picking a race. They're dropped without an exit animation because an exiting scrim
-    // would still take clicks, and `visible` is left alone so the sidebar returns after the draft.
+  } else if (inDraft || postGameOpen) {
+    // The floating sidebar and its scrim draw above the draft and post-game screens, where they'd
+    // take the clicks meant for those screens. They're dropped without an exit animation because
+    // an exiting scrim would still take clicks, and `visible` is left alone so the sidebar returns
+    // once the screen closes.
     return null
   } else {
     return (

@@ -33,6 +33,7 @@ import {
   NetcodeV2RehomeRequest,
   NetcodeV2RehomeResponse,
 } from '../../../common/games/netcode-v2'
+import { canUserAccessReplay } from '../../../common/games/replay-access'
 import {
   GameResultErrorCode,
   isRawStoredGameResults,
@@ -59,7 +60,6 @@ import { insertGameRollbackStats } from '../models/game-rollback-stats'
 import { getGameReportedResults, getUserGameRecord } from '../models/games-users'
 import { NetcodeV2Service } from '../netcode-v2/netcode-v2-service'
 import { checkAllPermissions } from '../permissions/check-permissions'
-import { canUserAccessReplay } from '../replays/replay-access'
 import { generateReplayFilename } from '../replays/replay-filenames'
 import { getAllReplaysForGame, getBestReplayForGame } from '../replays/replay-models'
 import { ReplayService } from '../replays/replay-service'
@@ -529,12 +529,15 @@ export class GameApi {
     const usersToRetrieve = game.config.teams.flatMap(t =>
       t.filter(p => !p.isComputer).map(p => p.id),
     )
-    const [mapArray, users, mmrChanges, canRequestReview] = await Promise.all([
-      getMapInfos([game.mapId]),
-      findUsersByIdAsMap(usersToRetrieve),
-      this.gameResultService.retrieveMatchmakingRatingChanges(game),
-      this.reviewRequestService.canRequestReview(game, ctx.session?.user?.id),
-    ])
+    const [mapArray, users, mmrChanges, playerStats, canRequestReview, viewerStanding] =
+      await Promise.all([
+        getMapInfos([game.mapId]),
+        findUsersByIdAsMap(usersToRetrieve),
+        this.gameResultService.retrieveMatchmakingRatingChanges(game),
+        this.gameResultService.retrievePlayerStats(game),
+        this.reviewRequestService.canRequestReview(game, ctx.session?.user?.id),
+        this.gameResultService.retrieveViewerStanding(game, ctx.session?.user?.id),
+      ])
 
     const mapName = mapArray[0]?.name ?? 'Unknown Map'
 
@@ -629,10 +632,12 @@ export class GameApi {
       map: mapArray.length ? toMapInfoJson(mapArray[0]) : undefined,
       users: Array.from(users.values()),
       mmrChanges: mmrChanges.map(m => toPublicMatchmakingRatingChangeJson(m)),
+      playerStats,
       replay,
       replayViewerCount,
       debugInfo: debugInfo ? toGameDebugInfoJson(debugInfo) : undefined,
       canRequestReview,
+      viewerStanding,
     }
   }
 
