@@ -14,6 +14,7 @@ export const MapOwner_FamilyOwnerFragment = graphql(/* GraphQL */ `
     ownerKind
     ownerSetAt
     credit
+    filesLocked
   }
 `)
 
@@ -41,6 +42,15 @@ const RelinquishMutation = graphql(/* GraphQL */ `
     mapOwnerRelinquish(familyId: $familyId) {
       id
       ...MapOwner_FamilyOwnerFragment
+    }
+  }
+`)
+
+const SetFilesLockedMutation = graphql(/* GraphQL */ `
+  mutation MapFamilySetFilesLocked($familyId: UUID!, $locked: Boolean!) {
+    mapFamilySetFilesLocked(familyId: $familyId, locked: $locked) {
+      id
+      filesLocked
     }
   }
 `)
@@ -144,6 +154,20 @@ export function useRelinquishMapOwner() {
   const [, relinquish] = useMutation(RelinquishMutation)
   return async (familyId: string): Promise<void> => {
     const result = await relinquish({ familyId })
+    if (result.error || !result.data) {
+      throw result.error ?? new Error('No result')
+    }
+  }
+}
+
+/**
+ * Returns a function that keeps everyone but a map's maker from adding files to it, or lets them
+ * again.
+ */
+export function useSetMapFilesLocked() {
+  const [, setFilesLocked] = useMutation(SetFilesLockedMutation)
+  return async (familyId: string, locked: boolean): Promise<void> => {
+    const result = await setFilesLocked({ familyId, locked })
     if (result.error || !result.data) {
       throw result.error ?? new Error('No result')
     }

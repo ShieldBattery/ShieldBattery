@@ -99,6 +99,7 @@ import {
   ownerErrorText,
   useClaimMapOwner,
   useRelinquishMapOwner,
+  useSetMapFilesLocked,
 } from './map-owner-actions'
 import { MapLiveGames, MapOpenLobbies, MapRecentGames } from './map-page-activity'
 import { MapCollectionsCard } from './map-page-collections'
@@ -134,6 +135,7 @@ const MapPageFamilyQuery = graphql(/* GraphQL */ `
           name
         }
         ownerKind
+        filesLocked
         credit
         ...MapPage_TagsFragment
         ...MapPage_FeaturedFragment
@@ -369,6 +371,7 @@ export function MapPage({ pageId, subPage, correctUrl = true }: MapPageProps) {
                 fileCount: familyFileIds.length,
                 owner: family.owner ?? undefined,
                 ownerKind: family.ownerKind ?? undefined,
+                filesLocked: family.filesLocked,
                 credit: family.credit ?? undefined,
               }}
               onChanged={refresh}
@@ -1206,6 +1209,8 @@ interface ActionsFamily {
   /** The map's maker, if it has one. */
   owner?: { id: SbUserId; name: string }
   ownerKind?: MapOwnerKind
+  /** Whether only the map's maker (and staff) can add files to it. */
+  filesLocked: boolean
   /** The maker's name staff credited the map to, for a maker with no account. */
   credit?: string
 }
@@ -1273,6 +1278,7 @@ function MapActions({
   const [, unlinkFile] = useMutation(MapPageFileUnlinkMutation)
   const [claimOwner] = useClaimMapOwner()
   const relinquishOwner = useRelinquishMapOwner()
+  const setFilesLocked = useSetMapFilesLocked()
   const restrictedFromPublishing = useAppSelector(
     s => !!s.auth.self?.restrictions.has(RestrictionKind.MapPublishing),
   )
@@ -1356,6 +1362,18 @@ function MapActions({
       .catch(() => showError(ownerErrorText(t)))
   }
 
+  const onSetFilesLocked = (locked: boolean) => {
+    setFilesLocked(family.id, locked)
+      .then(() =>
+        snackbarController.showSnackbar(
+          locked
+            ? t('maps.owner.filesLocked', "Only the map's maker can add files now.")
+            : t('maps.owner.filesUnlocked', 'Other players can add files again.'),
+        ),
+      )
+      .catch(() => showError(ownerErrorText(t)))
+  }
+
   // The menu's items in groups, shown in this order with dividers between them: the shown file,
   // the map as a whole, the viewer's own maps, and reporting
   const fileItems: MenuEntry[] = []
@@ -1405,6 +1423,14 @@ function MapActions({
       t('maps.owner.addFileMenuItem', 'Add a file'),
       () => dispatch(openMapOwnerAddFileDialog({ familyId: family.id, mapName: family.name })),
     ])
+    if (family.owner) {
+      mapItems.push([
+        family.filesLocked
+          ? t('maps.owner.unlockFilesMenuItem', 'Let others add files')
+          : t('maps.owner.lockFilesMenuItem', 'Stop others adding files'),
+        () => onSetFilesLocked(!family.filesLocked),
+      ])
+    }
   }
   if (!canManageMaps) {
     const claimState = claimMenuState(

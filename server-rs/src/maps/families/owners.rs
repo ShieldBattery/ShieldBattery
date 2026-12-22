@@ -4,8 +4,9 @@
 //! for a maker who has no account.
 //!
 //! An owner who isn't restricted from publishing may pick their map's default file, remove any file
-//! from it, and add files they published to it (see [`edit`](super::edit) and
-//! [`publish`](super::publish)). Nothing else. Staff can do all of that on any map.
+//! from it, add files they published to it, and lock it so that nobody else can add files (see
+//! [`edit`](super::edit) and [`publish`](super::publish)). Nothing else. Staff can do all of that on
+//! any map, except that only a map with an owner can be locked.
 //!
 //! Like every other family change, each owner change takes the families lock before touching
 //! anything and records one history entry.
@@ -141,6 +142,10 @@ pub enum OwnerError {
     NotOwner,
     #[error("only an open claim can be granted or rejected")]
     NotOpenClaim,
+    #[error("you are currently restricted from publishing maps")]
+    PublishingRestricted,
+    #[error("only a map with an owner can be locked")]
+    NoOwner,
     #[error(transparent)]
     Other(#[from] eyre::Report),
 }
@@ -371,11 +376,24 @@ pub(crate) async fn owns(
     .wrap_err("Failed to check the family's owner")
 }
 
+/// Whether `family_id` only takes files from its owner (and staff).
+pub(crate) async fn files_locked(conn: &mut PgConnection, family_id: Uuid) -> eyre::Result<bool> {
+    let locked = sqlx::query_scalar!(
+        "SELECT files_locked FROM map_families WHERE id = $1",
+        family_id
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .wrap_err("Failed to check the family's lock")?;
+    Ok(locked.unwrap_or(false))
+}
+
 /// A family's owner and credit as stored.
 struct OwnerRow {
     owner_id: Option<SbUserId>,
     owner_kind: Option<String>,
     credit: Option<String>,
+    files_locked: bool,
     /// The family's name: its current file's name.
     name: String,
 }
@@ -390,7 +408,7 @@ async fn load_owner(conn: &mut PgConnection, family_id: Uuid) -> Result<OwnerRow
     sqlx::query_as!(
         OwnerRow,
         r#"
-            SELECT f.owner_id as "owner_id: SbUserId", f.owner_kind, f.credit,
+            SELECT f.owner_id as "owner_id: SbUserId", f.owner_kind, f.credit, f.files_locked,
                 m.name as "name!"
             FROM map_families f
             INNER JOIN maps m ON m.id = f.current_map_id
@@ -404,7 +422,8 @@ async fn load_owner(conn: &mut PgConnection, family_id: Uuid) -> Result<OwnerRow
     .ok_or(OwnerError::FamilyNotFound)
 }
 
-/// Stores `owner` as the family's owner (or none), set by `actor`.
+/// Stores `owner` as the family's owner (or none), set by `actor`. A family locked by the owner
+/// before them is unlocked.
 async fn write_owner(
     tx: &mut Transaction<'_, Postgres>,
     family_id: Uuid,
@@ -418,6 +437,7 @@ async fn write_owner(
             SET owner_id = $2, owner_kind = $3,
                 owner_set_by = CASE WHEN $4 THEN $5::integer END,
                 owner_set_at = CASE WHEN $4 THEN now() END,
+                files_locked = files_locked AND owner_id IS NOT DISTINCT FROM $2,
                 updated_at = now()
             WHERE id = $1
         "#,
@@ -483,6 +503,9 @@ struct ClaimState {
     recent_claims: i64,
     /// The user's open claim on the family, if they have one.
     open_claim: Option<Uuid>,
+    /// Whether staff decided before that the family isn't the user's: they took it from them, or
+    /// rejected their claim on it.
+    refused_by_staff: bool,
 }
 
 async fn load_claim_state(
@@ -493,6 +516,11 @@ async fn load_claim_state(
     sqlx::query_as!(
         ClaimState,
         r#"
+            WITH family_ids AS (
+                SELECT $1::uuid AS id
+                UNION ALL
+                SELECT old_id FROM map_family_aliases WHERE family_id = $1
+            )
             SELECT f.owner_id as "owner_id: SbUserId", f.credit IS NOT NULL as "has_credit!",
                 (
                     SELECT count(*) FROM maps m WHERE m.family_id = f.id AND m.listed
@@ -515,7 +543,21 @@ async fn load_claim_state(
                 (
                     SELECT c.id FROM map_owner_claims c
                     WHERE c.family_id = f.id AND c.claimant = $2 AND c.status = 'open'
-                ) as "open_claim"
+                ) as "open_claim",
+                (
+                    EXISTS (
+                        SELECT 1 FROM map_family_history h
+                        WHERE h.family_id IN (SELECT id FROM family_ids)
+                            AND h.kind IN ('set_owner', 'remove_owner') AND h.actor <> $2
+                            AND (h.details->'owner'->>'before')::integer = $2
+                            AND (h.details->'owner'->>'after')::integer IS DISTINCT FROM $2
+                    )
+                    OR EXISTS (
+                        SELECT 1 FROM map_owner_claims c
+                        WHERE c.family_id IN (SELECT id FROM family_ids) AND c.claimant = $2
+                            AND c.status = 'rejected'
+                    )
+                ) as "refused_by_staff!"
             FROM map_families f
             WHERE f.id = $1
         "#,
@@ -527,13 +569,15 @@ async fn load_claim_state(
     .wrap_err("Failed to load the claim's map")
 }
 
-/// Whether claiming the family is granted at once: nobody owns it or is credited with it, and the
-/// claimant published every one of its listed files (of which it has at least one).
+/// Whether claiming the family is granted at once: nobody owns it or is credited with it, the
+/// claimant published every one of its listed files (of which it has at least one), and staff never
+/// decided that it isn't theirs.
 fn is_instant(state: &ClaimState) -> bool {
     state.owner_id.is_none()
         && !state.has_credit
         && state.listed_files > 0
         && state.others_listed == 0
+        && !state.refused_by_staff
 }
 
 /// Why `user` can't claim the family, if they can't. Staff are only blocked by the state of the
@@ -603,7 +647,7 @@ fn trimmed_note(note: Option<&str>) -> Result<Option<&str>, OwnerError> {
 
 /// Claims `family_id` for `user`, who is staff if `staff`. A user who published every listed file
 /// of a family that has no owner and no credit becomes its owner at once (granting their open claim
-/// on it, if they have one). Any other claim needs a note for staff: it's stored as an open claim,
+/// on it, if they have one), unless staff decided before that it isn't theirs. Any other claim needs a note for staff: it's stored as an open claim,
 /// or updates the note of the user's open claim on the family. A family with an owner can be
 /// claimed this way too, for staff to settle.
 pub async fn claim(
@@ -707,6 +751,83 @@ pub async fn relinquish(db: &PgPool, family_id: Uuid, user: SbUserId) -> Result<
     Ok(())
 }
 
+/// Keeps everyone but its owner from adding files to `family_id`, or (with `locked` false) lets them
+/// again, as the family's owner or as staff (`staff`). Staff can always add files.
+pub async fn set_files_locked(
+    db: &PgPool,
+    family_id: Uuid,
+    locked: bool,
+    actor: SbUserId,
+    staff: bool,
+) -> Result<(), OwnerError> {
+    let mut tx = db.begin().await.wrap_err("Failed to start transaction")?;
+    lock_families(&mut tx).await?;
+    let current = load_owner(&mut tx, family_id).await?;
+    if !staff {
+        match owner_power(&mut tx, family_id, actor).await? {
+            OwnerPower::Owner => {}
+            OwnerPower::NotOwner => return Err(OwnerError::NotOwner),
+            OwnerPower::Restricted => return Err(OwnerError::PublishingRestricted),
+        }
+    }
+    if current.files_locked == locked {
+        return Ok(());
+    }
+    if current.owner_id.is_none() {
+        return Err(OwnerError::NoOwner);
+    }
+    sqlx::query!(
+        "UPDATE map_families SET files_locked = $2, updated_at = now() WHERE id = $1",
+        family_id,
+        locked,
+    )
+    .execute(&mut *tx)
+    .await
+    .wrap_err("Failed to store the family's lock")?;
+    history::record(
+        &mut tx,
+        HistoryEntry {
+            kind: if locked {
+                MapFamilyHistoryKind::LockFiles
+            } else {
+                MapFamilyHistoryKind::UnlockFiles
+            },
+            actor,
+            family_id,
+            other_family_id: None,
+            map_id: None,
+            details: HistoryDetails::default(),
+        },
+    )
+    .await?;
+    tx.commit().await.wrap_err("Failed to commit lock")?;
+    Ok(())
+}
+
+/// Checks that `user` has an account that can own a map: one that exists and wasn't deleted.
+async fn check_can_own(conn: &mut PgConnection, user: SbUserId) -> Result<(), OwnerError> {
+    let can_own = sqlx::query_scalar!(
+        r#"
+            SELECT EXISTS (
+                SELECT 1 FROM users u
+                WHERE u.id = $1 AND NOT EXISTS (
+                    SELECT 1 FROM account_deletions ad
+                    WHERE ad.user_id = u.id AND ad.finalized_at IS NOT NULL
+                )
+            ) as "can_own!"
+        "#,
+        user as _,
+    )
+    .fetch_one(&mut *conn)
+    .await
+    .wrap_err("Failed to look up the user")?;
+    if can_own {
+        Ok(())
+    } else {
+        Err(OwnerError::UserNotFound)
+    }
+}
+
 /// What an owner change by staff did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnerChange {
@@ -729,16 +850,7 @@ pub async fn set_owner(
 ) -> Result<OwnerChange, OwnerError> {
     let mut tx = db.begin().await.wrap_err("Failed to start transaction")?;
     lock_families(&mut tx).await?;
-    let exists = sqlx::query_scalar!(
-        r#"SELECT EXISTS (SELECT 1 FROM users WHERE id = $1) as "exists!""#,
-        owner as _,
-    )
-    .fetch_one(&mut *tx)
-    .await
-    .wrap_err("Failed to look up the user")?;
-    if !exists {
-        return Err(OwnerError::UserNotFound);
-    }
+    check_can_own(&mut tx, owner).await?;
     let current = load_owner(&mut tx, family_id).await?;
     if current.owner_id == Some(owner) && current.kind() == Some(MapOwnerKind::Staff) {
         return Ok(OwnerChange {
@@ -933,6 +1045,7 @@ pub async fn grant_claim(
     let mut tx = db.begin().await.wrap_err("Failed to start transaction")?;
     lock_families(&mut tx).await?;
     let (claim, family_id) = load_open_claim_for_update(&mut tx, claim_id).await?;
+    check_can_own(&mut tx, claim.claimant).await?;
     let current = load_owner(&mut tx, family_id).await?;
     let after = Some((claim.claimant, MapOwnerKind::Staff));
     write_owner(&mut tx, family_id, after, actor).await?;
@@ -995,6 +1108,7 @@ mod tests {
         restricted: false,
         recent_claims: MAX_CLAIMS_PER_DAY - 1,
         open_claim: None,
+        refused_by_staff: false,
     };
 
     #[test]
@@ -1020,12 +1134,22 @@ mod tests {
                 ..MINE
             },
             ClaimState {
+                refused_by_staff: true,
+                ..MINE
+            },
+            ClaimState {
                 listed_files: 0,
                 ..MINE
             },
         ] {
             assert!(!is_instant(&state), "{state:?}");
         }
+        // A map staff took from someone can still be claimed by them, for staff to decide again.
+        let refused = ClaimState {
+            refused_by_staff: true,
+            ..MINE
+        };
+        assert_eq!(claim_block(&refused, ME, false), None);
         // Someone else's map can still be claimed, for staff to decide.
         let owned = ClaimState {
             owner_id: Some(SOMEONE),

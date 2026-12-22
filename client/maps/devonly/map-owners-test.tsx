@@ -189,6 +189,7 @@ function fixtureExchange(initialMaker: MakerFixture): Exchange {
     name: 'Eclipse 1.2',
     ...maker,
     ownerSetAt: maker.owner ? new Date(NOW - 10 * DAY).toISOString() : null,
+    filesLocked: false,
   })
   const resolve = (operation: Operation): object | undefined => {
     switch (getOperationName(operation.query)) {

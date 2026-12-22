@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use crate::maps::SbMapId;
 use crate::maps::parse::TriggerProfile;
+use crate::users::SbUserId;
 
 /// The least terrain similarity for a file to be listed as similar to another.
 pub const MIN_SIMILAR_FILE_SIMILARITY: f32 = 0.90;
@@ -211,10 +212,12 @@ fn better_file(a: &SuggestionCandidate, b: &SuggestionCandidate) -> Ordering {
 
 /// The maps `file_id` most likely is a version of: maps with a listed file of the same dimensions
 /// whose terrain is at least [`MIN_SUGGESTION_SIMILARITY`] similar, ranked by [`rank_suggestions`].
-/// The file's own map is never suggested. A file without a terrain fingerprint gets none.
+/// The file's own map is never suggested, and with a `publisher`, neither are maps they can't add
+/// files to because someone else locked them. A file without a terrain fingerprint gets none.
 pub async fn publish_suggestions(
     conn: &mut PgConnection,
     file_id: SbMapId,
+    publisher: Option<SbUserId>,
 ) -> eyre::Result<Vec<PublishSuggestion>> {
     let Some(target) = sqlx::query!(
         r#"
@@ -253,13 +256,16 @@ pub async fn publish_suggestions(
                 ) as "games!"
             FROM maps m
             INNER JOIN map_analysis a ON a.map_id = m.id
+            INNER JOIN map_families f ON f.id = m.family_id
             WHERE m.listed AND m.width = $1 AND m.height = $2 AND m.family_id <> $3
                 AND a.fingerprint_version = $4 AND a.terrain_fingerprint IS NOT NULL
+                AND ($5::integer IS NULL OR NOT f.files_locked OR f.owner_id = $5)
         "#,
         target.width,
         target.height,
         target.family_id,
         target.fingerprint_version,
+        publisher as _,
     )
     .fetch_all(&mut *conn)
     .await

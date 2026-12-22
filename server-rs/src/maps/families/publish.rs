@@ -33,6 +33,9 @@ use crate::users::names::{NameChecker, RestrictedNameReason};
 
 /// The most files a user can publish in a rolling 24 hours, counting the ones held for review.
 pub const MAX_PUBLISHES_PER_DAY: i64 = 10;
+/// The most times a user can move files they published into or out of maps they don't own in a
+/// rolling hour. Each move notifies the map's owner.
+pub const MAX_PUBLISHER_MOVES_PER_HOUR: i64 = 30;
 /// The longest note staff can leave when delisting a file, in characters.
 pub const MAX_DELIST_NOTE_LENGTH: usize = MAX_REPORT_NOTE_LENGTH;
 /// The most strings of a file's name and description checked against the restricted names list.
@@ -57,6 +60,8 @@ pub enum PublishBlock {
     EmptyName,
     /// Staff took the file out of the listings, so only staff can list it again.
     StaffDelisted,
+    /// The file belongs to a map whose owner lets nobody else add files to it.
+    MapLocked,
 }
 
 impl PublishBlock {
@@ -69,6 +74,7 @@ impl PublishBlock {
             Self::NotInLibrary => "NOT_IN_LIBRARY",
             Self::EmptyName => "EMPTY_NAME",
             Self::StaffDelisted => "STAFF_DELISTED",
+            Self::MapLocked => "MAP_LOCKED",
         }
     }
 
@@ -81,6 +87,7 @@ impl PublishBlock {
             Self::NotInLibrary => "only files in your maps can be published",
             Self::EmptyName => "the file has no name",
             Self::StaffDelisted => "staff took this file out of the listings",
+            Self::MapLocked => "this file's map only takes files from its owner",
         }
     }
 }
@@ -101,6 +108,8 @@ pub enum PublishError {
     HasExistingMap,
     #[error("that map isn't one of the maps suggested for this file")]
     NotSuggested,
+    #[error("you've moved too many files recently, please try again later")]
+    TooManyMoves,
     #[error("the file isn't listed")]
     NotListed,
     #[error("the file isn't delisted")]
@@ -252,6 +261,8 @@ struct PublisherState {
     email_verified: bool,
     restricted: bool,
     in_library: bool,
+    /// Whether the file is in a map that someone else locked.
+    map_locked: bool,
     /// Files the user published in the last 24 hours, plus their open publish reviews from then.
     recent_publishes: i64,
 }
@@ -275,6 +286,11 @@ async fn load_publisher(
                 EXISTS (
                     SELECT 1 FROM map_library WHERE user_id = $1 AND map_id = $2
                 ) as "in_library!",
+                EXISTS (
+                    SELECT 1 FROM maps m
+                    INNER JOIN map_families f ON f.id = m.family_id
+                    WHERE m.id = $2 AND f.files_locked AND f.owner_id IS DISTINCT FROM $1
+                ) as "map_locked!",
                 (
                     SELECT count(*) FROM maps
                     WHERE published_by = $1 AND published_at > now() - interval '24 hours'
@@ -323,6 +339,8 @@ fn block_reason(file: &PublishFile, publisher: Option<&PublisherState>) -> Optio
         Some(PublishBlock::NotInLibrary)
     } else if file.delisted_kind.as_deref() == Some("staff") {
         Some(PublishBlock::StaffDelisted)
+    } else if publisher.map_locked {
+        Some(PublishBlock::MapLocked)
     } else if filter_color_codes(&file.name).trim().is_empty() {
         Some(PublishBlock::EmptyName)
     } else if publisher.recent_publishes >= MAX_PUBLISHES_PER_DAY {
@@ -420,7 +438,7 @@ pub async fn preview(
     let suggestions = if existing_family.is_some() || file.move_erases_protected_map(user) {
         Vec::new()
     } else {
-        publish_suggestions(&mut conn, file_id).await?
+        publish_suggestions(&mut conn, file_id, (!staff).then_some(user)).await?
     };
     drop(conn);
     let needs_review = !staff && hits_restricted_names(names, &file).await?;
@@ -490,7 +508,7 @@ async fn check_answer_target(
         return Err(PublishError::ProtectedMap);
     }
     if !owned {
-        let suggestions = publish_suggestions(tx, file_id).await?;
+        let suggestions = publish_suggestions(tx, file_id, Some(user)).await?;
         if !suggestions.iter().any(|s| s.family_id == target) {
             return Err(PublishError::NotSuggested);
         }
@@ -558,7 +576,11 @@ pub async fn publish(
     if let PublishAnswer::Join(family_id) | PublishAnswer::Unsure(family_id) = answer {
         let join = matches!(answer, PublishAnswer::Join(_));
         match check_answer_target(&mut tx, &file, file_id, family_id, join, user).await {
-            Ok(()) => {}
+            Ok(()) => {
+                if join && !staff && !owners::owns(&mut tx, family_id, user).await? {
+                    check_move_limit(&mut tx, user).await?;
+                }
+            }
             Err(e) if join && staff && e.is_waived_for_staff_moves() => join_by = MoveBy::Staff,
             Err(e) => return Err(e),
         }
@@ -651,7 +673,9 @@ fn stays_alone(file: &PublishFile, answer: PublishAnswer) -> bool {
     file.family_size == 1 && !matches!(answer, PublishAnswer::Join(_))
 }
 
-/// Lists a file as published by `published_by`, recorded as done by `actor`.
+/// Lists a file as published by `published_by`, recorded as done by `actor`. A file they published
+/// before keeps the date they first did, so that taking it out of the listings and publishing it
+/// again doesn't make it one of the newest maps.
 async fn list_file(
     tx: &mut Transaction<'_, Postgres>,
     file_id: SbMapId,
@@ -662,8 +686,12 @@ async fn list_file(
     sqlx::query!(
         r#"
             UPDATE maps
-            SET published_by = $2, published_at = now(), delisted_by = NULL, delisted_at = NULL,
-                delisted_kind = NULL, delisted_note = NULL
+            SET published_by = $2,
+                published_at = CASE
+                    WHEN published_by = $2 THEN COALESCE(published_at, now())
+                    ELSE now()
+                END,
+                delisted_by = NULL, delisted_at = NULL, delisted_kind = NULL, delisted_note = NULL
             WHERE id = $1
         "#,
         file_id as _,
@@ -706,7 +734,7 @@ fn held_answer_target(target: Option<Uuid>, file: &PublishFile, owns_target: boo
 /// already in it, or when the file shares its own map with other files, unless the answer is a
 /// `Join` into a map the publisher owns and none of those files is listed. A `Join` answer is also
 /// skipped when the file's own map has a credit or an owner other than the publisher, which moving
-/// the file would merge away.
+/// the file would merge away, and when someone else has locked the map it names.
 pub async fn approve_review(
     db: &PgPool,
     report_id: Uuid,
@@ -758,6 +786,8 @@ pub async fn approve_review(
             if let Some(target) = held_answer_target(target, &file, owns_target) {
                 match answer {
                     MapPublishReviewAnswer::Join if file.move_erases_protected_map(publisher) => {}
+                    MapPublishReviewAnswer::Join
+                        if !owns_target && owners::files_locked(&mut tx, target).await? => {}
                     MapPublishReviewAnswer::Join => {
                         moved = Some(
                             edit::move_file(&mut tx, file_id, target, publisher, MoveBy::Publisher)
@@ -993,7 +1023,30 @@ pub async fn link_suggestions(
     if file.move_erases_protected_map(file.published_by.unwrap_or(user)) {
         return Ok(Vec::new());
     }
-    Ok(publish_suggestions(&mut conn, file_id).await?)
+    Ok(publish_suggestions(&mut conn, file_id, (!staff).then_some(user)).await?)
+}
+
+/// Checks that `user` hasn't moved too many files into and out of maps recently.
+async fn check_move_limit(
+    tx: &mut Transaction<'_, Postgres>,
+    user: SbUserId,
+) -> Result<(), PublishError> {
+    let recent = sqlx::query_scalar!(
+        r#"
+            SELECT count(*) as "count!"
+            FROM map_family_history
+            WHERE actor = $1 AND kind IN ('link', 'unlink')
+                AND created_at > now() - interval '1 hour'
+        "#,
+        user as _,
+    )
+    .fetch_one(&mut **tx)
+    .await
+    .wrap_err("Failed to count recent file moves")?;
+    if recent >= MAX_PUBLISHER_MOVES_PER_HOUR {
+        return Err(PublishError::TooManyMoves);
+    }
+    Ok(())
 }
 
 /// Checks that `user` may link or unlink `file`: they aren't restricted from publishing, and they
@@ -1041,7 +1094,7 @@ async fn check_publisher_link(
         return Err(PublishError::ProtectedMap);
     }
     if !owners::owns(tx, target, user).await? {
-        let suggestions = publish_suggestions(tx, file_id).await?;
+        let suggestions = publish_suggestions(tx, file_id, Some(user)).await?;
         if !suggestions.iter().any(|s| s.family_id == target) {
             return Err(PublishError::NotSuggested);
         }
@@ -1072,6 +1125,9 @@ pub async fn link(
         Err(e) if staff && e.is_waived_for_staff_moves() => MoveBy::Staff,
         Err(e) => return Err(e),
     };
+    if !staff && !owners::owns(&mut tx, family_id, user).await? {
+        check_move_limit(&mut tx, user).await?;
+    }
     let moved = edit::move_file(&mut tx, file_id, family_id, user, by).await?;
     tx.commit().await.wrap_err("Failed to commit link")?;
     Ok(moved)
@@ -1090,6 +1146,9 @@ pub async fn unlink(
     check_publisher_move(&mut tx, &file, user, true).await?;
     if file.family_size == 1 {
         return Err(PublishError::AlreadyAlone);
+    }
+    if file.family_owner_id != Some(user) {
+        check_move_limit(&mut tx, user).await?;
     }
     let moved = edit::split_file(&mut tx, file_id, user, MoveBy::Publisher).await?;
     tx.commit().await.wrap_err("Failed to commit unlink")?;
@@ -1119,6 +1178,7 @@ mod tests {
         email_verified: true,
         restricted: false,
         in_library: true,
+        map_locked: false,
         recent_publishes: MAX_PUBLISHES_PER_DAY - 1,
     };
 
@@ -1150,6 +1210,13 @@ mod tests {
                     ..ALLOWED
                 },
                 PublishBlock::NotInLibrary,
+            ),
+            (
+                PublisherState {
+                    map_locked: true,
+                    ..ALLOWED
+                },
+                PublishBlock::MapLocked,
             ),
             (
                 PublisherState {

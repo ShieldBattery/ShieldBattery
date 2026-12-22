@@ -34,6 +34,8 @@ pub enum FamilyEditError {
     FamilyNotFound,
     #[error("report not found")]
     ReportNotFound,
+    #[error("an open report already says the same as this one")]
+    DuplicateReport,
     #[error("the file is already in that map")]
     AlreadyInFamily,
     #[error("the file is already the only file of its map")]
@@ -942,7 +944,14 @@ pub async fn set_report_status(
     )
     .execute(&mut **tx)
     .await
-    .wrap_err("Failed to update family report")?;
+    .map_err(|e| match e.as_database_error() {
+        Some(db) if db.constraint() == Some("map_family_reports_open_unique_index") => {
+            FamilyEditError::DuplicateReport
+        }
+        _ => {
+            FamilyEditError::Other(eyre::Report::from(e).wrap_err("Failed to update family report"))
+        }
+    })?;
     history::record(
         tx,
         HistoryEntry {

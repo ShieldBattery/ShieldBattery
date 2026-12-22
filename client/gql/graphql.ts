@@ -289,6 +289,8 @@ export enum MapPublishBlockedReason {
   EmailUnverified = 'EMAIL_UNVERIFIED',
   /** The file's name is empty once color codes are stripped. */
   EmptyName = 'EMPTY_NAME',
+  /** The file belongs to a map whose owner lets nobody else add files to it. */
+  MapLocked = 'MAP_LOCKED',
   /** The file isn't in the user's library. */
   NotInLibrary = 'NOT_IN_LIBRARY',
   /** The user published too many files recently. */
@@ -2556,6 +2558,7 @@ export type MapOwner_FamilyOwnerFragmentFragment = {
   ownerKind: MapOwnerKind | null
   ownerSetAt: string | null
   credit: string | null
+  filesLocked: boolean
   owner: { id: Types.SbUserId; name: string } | null
 } & { ' $fragmentName'?: 'MapOwner_FamilyOwnerFragmentFragment' }
 
@@ -2587,6 +2590,15 @@ export type MapOwnerRelinquishMutation = {
       MapOwner_FamilyOwnerFragmentFragment: MapOwner_FamilyOwnerFragmentFragment
     }
   }
+}
+
+export type MapFamilySetFilesLockedMutationVariables = Exact<{
+  familyId: string
+  locked: boolean
+}>
+
+export type MapFamilySetFilesLockedMutation = {
+  mapFamilySetFilesLocked: { id: string; filesLocked: boolean }
 }
 
 export type MapFamilyRemoveOwnerMutationVariables = Exact<{
@@ -2895,6 +2907,7 @@ export type MapPageFamilyQuery = {
       id: string
       name: string
       ownerKind: MapOwnerKind | null
+      filesLocked: boolean
       credit: string | null
       current: { id: Types.SbMapId; kind: MapKind }
       files: Array<{ id: Types.SbMapId }>
@@ -6364,6 +6377,7 @@ export const MapOwner_FamilyOwnerFragmentFragmentDoc = {
           { kind: 'Field', name: { kind: 'Name', value: 'ownerKind' } },
           { kind: 'Field', name: { kind: 'Name', value: 'ownerSetAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'credit' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
         ],
       },
     },
@@ -10825,6 +10839,7 @@ export const AdminMapOwnerClaimGrantDocument = {
           { kind: 'Field', name: { kind: 'Name', value: 'ownerKind' } },
           { kind: 'Field', name: { kind: 'Name', value: 'ownerSetAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'credit' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
         ],
       },
     },
@@ -18715,6 +18730,7 @@ export const MapOwnerClaimDocument = {
           { kind: 'Field', name: { kind: 'Name', value: 'ownerKind' } },
           { kind: 'Field', name: { kind: 'Name', value: 'ownerSetAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'credit' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
         ],
       },
     },
@@ -18786,11 +18802,71 @@ export const MapOwnerRelinquishDocument = {
           { kind: 'Field', name: { kind: 'Name', value: 'ownerKind' } },
           { kind: 'Field', name: { kind: 'Name', value: 'ownerSetAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'credit' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
         ],
       },
     },
   ],
 } as unknown as DocumentNode<MapOwnerRelinquishMutation, MapOwnerRelinquishMutationVariables>
+export const MapFamilySetFilesLockedDocument = {
+  kind: 'Document',
+  definitions: [
+    {
+      kind: 'OperationDefinition',
+      operation: 'mutation',
+      name: { kind: 'Name', value: 'MapFamilySetFilesLocked' },
+      variableDefinitions: [
+        {
+          kind: 'VariableDefinition',
+          variable: { kind: 'Variable', name: { kind: 'Name', value: 'familyId' } },
+          type: {
+            kind: 'NonNullType',
+            type: { kind: 'NamedType', name: { kind: 'Name', value: 'UUID' } },
+          },
+        },
+        {
+          kind: 'VariableDefinition',
+          variable: { kind: 'Variable', name: { kind: 'Name', value: 'locked' } },
+          type: {
+            kind: 'NonNullType',
+            type: { kind: 'NamedType', name: { kind: 'Name', value: 'Boolean' } },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: 'SelectionSet',
+        selections: [
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'mapFamilySetFilesLocked' },
+            arguments: [
+              {
+                kind: 'Argument',
+                name: { kind: 'Name', value: 'familyId' },
+                value: { kind: 'Variable', name: { kind: 'Name', value: 'familyId' } },
+              },
+              {
+                kind: 'Argument',
+                name: { kind: 'Name', value: 'locked' },
+                value: { kind: 'Variable', name: { kind: 'Name', value: 'locked' } },
+              },
+            ],
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<
+  MapFamilySetFilesLockedMutation,
+  MapFamilySetFilesLockedMutationVariables
+>
 export const MapFamilyRemoveOwnerDocument = {
   kind: 'Document',
   definitions: [
@@ -18857,6 +18933,7 @@ export const MapFamilyRemoveOwnerDocument = {
           { kind: 'Field', name: { kind: 'Name', value: 'ownerKind' } },
           { kind: 'Field', name: { kind: 'Name', value: 'ownerSetAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'credit' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
         ],
       },
     },
@@ -18939,6 +19016,7 @@ export const MapOwnerEditFamilyDocument = {
           { kind: 'Field', name: { kind: 'Name', value: 'ownerKind' } },
           { kind: 'Field', name: { kind: 'Name', value: 'ownerSetAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'credit' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
         ],
       },
     },
@@ -19023,6 +19101,7 @@ export const MapFamilySetOwnerDocument = {
           { kind: 'Field', name: { kind: 'Name', value: 'ownerKind' } },
           { kind: 'Field', name: { kind: 'Name', value: 'ownerSetAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'credit' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
         ],
       },
     },
@@ -19104,6 +19183,7 @@ export const MapFamilySetCreditDocument = {
           { kind: 'Field', name: { kind: 'Name', value: 'ownerKind' } },
           { kind: 'Field', name: { kind: 'Name', value: 'ownerSetAt' } },
           { kind: 'Field', name: { kind: 'Name', value: 'credit' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
         ],
       },
     },
@@ -20362,6 +20442,7 @@ export const MapPageFamilyDocument = {
                         },
                       },
                       { kind: 'Field', name: { kind: 'Name', value: 'ownerKind' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
                       { kind: 'Field', name: { kind: 'Name', value: 'credit' } },
                       {
                         kind: 'FragmentSpread',

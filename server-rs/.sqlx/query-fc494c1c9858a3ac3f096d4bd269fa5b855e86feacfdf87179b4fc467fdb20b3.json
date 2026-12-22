@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            UPDATE maps\n            SET published_by = $2,\n                published_at = CASE\n                    WHEN published_by = $2 THEN COALESCE(published_at, now())\n                    ELSE now()\n                END,\n                delisted_by = NULL, delisted_at = NULL, delisted_kind = NULL, delisted_note = NULL\n            WHERE id = $1\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fc494c1c9858a3ac3f096d4bd269fa5b855e86feacfdf87179b4fc467fdb20b3"
+}

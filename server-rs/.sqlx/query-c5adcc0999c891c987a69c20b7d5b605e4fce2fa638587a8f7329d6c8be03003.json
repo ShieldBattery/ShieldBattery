@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT files_locked FROM map_families WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "files_locked",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "map_families",
+            "name": "files_locked"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "c5adcc0999c891c987a69c20b7d5b605e4fce2fa638587a8f7329d6c8be03003"
+}

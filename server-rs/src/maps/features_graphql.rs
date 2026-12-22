@@ -61,7 +61,7 @@ async fn publish_feature_message(ctx: &Context<'_>, message: PublishedMapFeature
 fn feature_error(error: FeatureError) -> async_graphql::Error {
     match error.code() {
         Some(code) => graphql_error(code, error.to_string()),
-        None => async_graphql::Error::new(format!("{error:?}")),
+        None => error.into(),
     }
 }
 

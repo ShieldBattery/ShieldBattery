@@ -10,7 +10,8 @@ use uuid::Uuid;
 use crate::graphql::errors::graphql_error;
 use crate::maps::SbMapId;
 use crate::maps::catalog::{
-    SbMap, is_staff, load_sb_map, require_current_user, resolve_existing_map_id,
+    SbMap, UNBATCHED_COMPLEXITY, is_staff, load_sb_map, require_current_user,
+    resolve_existing_map_id,
 };
 use crate::maps::families::graphql::{
     MapFamily, MapFamilyFileMove, MapFamilyReport, PublishedMapFamilyReportMessage, edit_error,
@@ -76,7 +77,7 @@ fn publish_error(error: PublishError) -> async_graphql::Error {
     match error {
         PublishError::Edit(error) => edit_error(error),
         PublishError::Tags(error) => tag_error(error),
-        PublishError::Other(e) => async_graphql::Error::new(format!("{e:?}")),
+        PublishError::Other(e) => e.into(),
         error => {
             let code = match &error {
                 PublishError::MapNotFound
@@ -84,6 +85,7 @@ fn publish_error(error: PublishError) -> async_graphql::Error {
                 | PublishError::ReportNotFound => "NOT_FOUND",
                 PublishError::Blocked(block) => block.code(),
                 PublishError::NotSuggested => "NOT_SUGGESTED",
+                PublishError::TooManyMoves => "TOO_MANY_MOVES",
                 PublishError::ProtectedMap => "PROTECTED_MAP",
                 PublishError::HasExistingMap => "HAS_EXISTING_MAP",
                 PublishError::NotPublisher | PublishError::NotPublisherOrOwner => "FORBIDDEN",
@@ -252,6 +254,7 @@ impl MapPublishingQuery {
     /// What publishing a file would do for the current user: whether they can, the map it would be
     /// listed in if it's the same as a file already there, the maps it may be a version of, and
     /// whether it would be held for review. Changes nothing.
+    #[graphql(complexity = "UNBATCHED_COMPLEXITY + child_complexity")]
     async fn map_publish_preview(
         &self,
         ctx: &Context<'_>,
@@ -271,6 +274,7 @@ impl MapPublishingQuery {
     /// to. Empty when the file's own map has a credit or an owner other than its publisher: linking
     /// would merge it away, which only staff may do. Only available to the file's publisher and
     /// users who can manage maps.
+    #[graphql(complexity = "UNBATCHED_COMPLEXITY + child_complexity")]
     async fn map_link_suggestions(
         &self,
         ctx: &Context<'_>,

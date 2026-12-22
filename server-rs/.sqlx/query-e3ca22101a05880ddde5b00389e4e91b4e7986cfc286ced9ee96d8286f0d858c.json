@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT EXISTS (\n                SELECT 1 FROM users u\n                WHERE u.id = $1 AND NOT EXISTS (\n                    SELECT 1 FROM account_deletions ad\n                    WHERE ad.user_id = u.id AND ad.finalized_at IS NOT NULL\n                )\n            ) as \"can_own!\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "can_own!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int4"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "e3ca22101a05880ddde5b00389e4e91b4e7986cfc286ced9ee96d8286f0d858c"
+}

@@ -1,0 +1,85 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            WITH family_ids AS (\n                SELECT $1::uuid AS id\n                UNION ALL\n                SELECT old_id FROM map_family_aliases WHERE family_id = $1\n            )\n            SELECT f.owner_id as \"owner_id: SbUserId\", f.credit IS NOT NULL as \"has_credit!\",\n                (\n                    SELECT count(*) FROM maps m WHERE m.family_id = f.id AND m.listed\n                ) as \"listed_files!\",\n                (\n                    SELECT count(*) FROM maps m\n                    WHERE m.family_id = f.id AND m.listed AND m.published_by IS DISTINCT FROM $2\n                ) as \"others_listed!\",\n                COALESCE((SELECT email_verified FROM users WHERE id = $2), false)\n                    as \"email_verified!\",\n                EXISTS (\n                    SELECT 1 FROM user_restrictions\n                    WHERE user_id = $2 AND kind = 'map_publishing'::restriction_kind\n                        AND start_time <= now() AND end_time > now()\n                ) as \"restricted!\",\n                (\n                    SELECT count(*) FROM map_owner_claims\n                    WHERE claimant = $2 AND created_at > now() - interval '24 hours'\n                ) as \"recent_claims!\",\n                (\n                    SELECT c.id FROM map_owner_claims c\n                    WHERE c.family_id = f.id AND c.claimant = $2 AND c.status = 'open'\n                ) as \"open_claim\",\n                (\n                    EXISTS (\n                        SELECT 1 FROM map_family_history h\n                        WHERE h.family_id IN (SELECT id FROM family_ids)\n                            AND h.kind IN ('set_owner', 'remove_owner') AND h.actor <> $2\n                            AND (h.details->'owner'->>'before')::integer = $2\n                            AND (h.details->'owner'->>'after')::integer IS DISTINCT FROM $2\n                    )\n                    OR EXISTS (\n                        SELECT 1 FROM map_owner_claims c\n                        WHERE c.family_id IN (SELECT id FROM family_ids) AND c.claimant = $2\n                            AND c.status = 'rejected'\n                    )\n                ) as \"refused_by_staff!\"\n            FROM map_families f\n            WHERE f.id = $1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "owner_id: SbUserId",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "map_families",
+            "name": "owner_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "has_credit!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "listed_files!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "others_listed!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "email_verified!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "restricted!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 6,
+        "name": "recent_claims!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "open_claim",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "refused_by_staff!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      true,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "c73d24053a070e89bfaa377910aa14bbb9a3805d91a2c80e13f8cc4e0b0221d3"
+}

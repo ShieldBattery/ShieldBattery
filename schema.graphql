@@ -1101,6 +1101,11 @@ type MapFamily {
 	"""
 	credit: String
 	"""
+	Whether only the map's owner (and staff) can add files to it. Always false when nobody owns
+	the map.
+	"""
+	filesLocked: Boolean!
+	"""
 	The file staff or the map's owner picked as its default, even while it isn't eligible (it's
 	unlisted while another file is listed). Null when the default is derived, or when the viewer
 	can't see the picked file (see `files`).
@@ -1378,6 +1383,14 @@ enum MapFamilyHistoryKind {
 	A map's tags were changed: by staff, its maker or a player, or by publishing its file.
 	"""
 	SET_TAGS
+	"""
+	Staff or a map's owner kept everyone but the owner from adding files to it.
+	"""
+	LOCK_FILES
+	"""
+	Staff or a map's owner let others add files to it again.
+	"""
+	UNLOCK_FILES
 }
 
 """
@@ -2077,6 +2090,10 @@ enum MapPublishBlockedReason {
 	Staff took the file out of the listings, so only staff can list it again.
 	"""
 	STAFF_DELISTED
+	"""
+	The file belongs to a map whose owner lets nobody else add files to it.
+	"""
+	MAP_LOCKED
 }
 
 type MapPublishPreview {
@@ -2713,7 +2730,8 @@ type Mutation {
 	"""
 	Claims to be the maker of a map. Someone who published every listed file of a map nobody
 	owns or is credited with becomes its owner at once (`granted`). Any other claim needs a
-	`note` (at most 500 characters) telling staff why the map is theirs, and waits for staff;
+	`note` (at most 500 characters) telling staff why the map is theirs, and waits for staff, as
+	does a claim on a map staff took from them or already rejected their claim on;
 	claiming again while it waits updates its note. A map that already has an owner can be
 	claimed this way too.
 	"""
@@ -2722,6 +2740,14 @@ type Mutation {
 	Gives up the current user's ownership of a map.
 	"""
 	mapOwnerRelinquish(familyId: UUID!): MapFamily!
+	"""
+	Keeps everyone but its owner from adding files to a map (`locked`), or lets them again. Staff
+	can add files either way, and files already in the map stay. Only available to the map's
+	owner, unless they're restricted from publishing (`RESTRICTED`), and to users who can manage
+	maps. A map without an owner can't be locked, and a locked map is unlocked when its owner
+	changes.
+	"""
+	mapFamilySetFilesLocked(familyId: UUID!, locked: Boolean!): MapFamily!
 	"""
 	Makes a user a map's owner, as granted by staff, replacing any owner it has. Setting a map's
 	self-claimed owner again verifies them. The user's claim on the map waiting for staff, if

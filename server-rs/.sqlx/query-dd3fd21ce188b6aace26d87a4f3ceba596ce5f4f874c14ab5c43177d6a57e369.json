@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT f.owner_id as \"owner_id: SbUserId\", f.owner_kind, f.credit,\n                m.name as \"name!\"\n            FROM map_families f\n            INNER JOIN maps m ON m.id = f.current_map_id\n            WHERE f.id = $1\n        ",
+  "query": "\n            SELECT f.owner_id as \"owner_id: SbUserId\", f.owner_kind, f.credit, f.files_locked,\n                m.name as \"name!\"\n            FROM map_families f\n            INNER JOIN maps m ON m.id = f.current_map_id\n            WHERE f.id = $1\n        ",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,17 @@
       },
       {
         "ordinal": 3,
+        "name": "files_locked",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "map_families",
+            "name": "files_locked"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "name!",
         "type_info": "Text",
         "origin": {
@@ -57,8 +68,9 @@
       true,
       true,
       true,
+      false,
       true
     ]
   },
-  "hash": "042f53b1705481ea95313eeced3528a3fb7ad7b229de78d4f1d6683a14d0d49e"
+  "hash": "dd3fd21ce188b6aace26d87a4f3ceba596ce5f4f874c14ab5c43177d6a57e369"
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n                SELECT id, default_map_id as \"default_map_id: SbMapId\",\n                    default_set_by as \"default_set_by: SbUserId\", default_set_at,\n                    current_map_id as \"current_map_id: SbMapId\", listed,\n                    owner_id as \"owner_id: SbUserId\", owner_kind,\n                    owner_set_by as \"owner_set_by: SbUserId\", owner_set_at, credit\n                FROM map_families\n                WHERE id = ANY($1)\n            ",
+  "query": "\n                SELECT id, default_map_id as \"default_map_id: SbMapId\",\n                    default_set_by as \"default_set_by: SbUserId\", default_set_at,\n                    current_map_id as \"current_map_id: SbMapId\", listed,\n                    owner_id as \"owner_id: SbUserId\", owner_kind,\n                    owner_set_by as \"owner_set_by: SbUserId\", owner_set_at, credit,\n                    files_locked\n                FROM map_families\n                WHERE id = ANY($1)\n            ",
   "describe": {
     "columns": [
       {
@@ -123,6 +123,17 @@
             "name": "credit"
           }
         }
+      },
+      {
+        "ordinal": 11,
+        "name": "files_locked",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "map_families",
+            "name": "files_locked"
+          }
+        }
       }
     ],
     "parameters": {
@@ -141,8 +152,9 @@
       true,
       true,
       true,
-      true
+      true,
+      false
     ]
   },
-  "hash": "b503efc6ca3379beef302fd6e0ec2bf2ae9274130a7b7b092d429bd2d1e98a65"
+  "hash": "e49ce78d83f194f38c77a29f4b896a75d4d0c158d1b9ffd90ce087126b5a7858"
 }

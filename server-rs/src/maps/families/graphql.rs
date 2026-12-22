@@ -16,8 +16,8 @@ use uuid::Uuid;
 use crate::graphql::errors::graphql_error;
 use crate::maps::SbMapId;
 use crate::maps::catalog::{
-    MapStats, MapStatsKey, SbMap, SbMapLoader, ViewerMapFlagsLoader, is_staff, load_sb_map,
-    load_user, require_current_user, resolve_existing_map_id,
+    MapStats, MapStatsKey, SbMap, SbMapLoader, UNBATCHED_COMPLEXITY, ViewerMapFlagsLoader,
+    is_staff, load_sb_map, load_user, require_current_user, resolve_existing_map_id,
 };
 use crate::maps::collections::graphql::{
     DEFAULT_FAMILY_COLLECTIONS, MapCollection, family_collections, viewer_collection_ids,
@@ -61,6 +61,7 @@ pub struct MapFamilyRow {
     pub owner_set_by: Option<SbUserId>,
     pub owner_set_at: Option<DateTime<Utc>>,
     pub credit: Option<String>,
+    pub files_locked: bool,
 }
 
 /// Loads families by id. Aliases aren't resolved here: see [`resolve_family_id`].
@@ -86,7 +87,8 @@ impl Loader<Uuid> for MapFamilyLoader {
                     default_set_by as "default_set_by: SbUserId", default_set_at,
                     current_map_id as "current_map_id: SbMapId", listed,
                     owner_id as "owner_id: SbUserId", owner_kind,
-                    owner_set_by as "owner_set_by: SbUserId", owner_set_at, credit
+                    owner_set_by as "owner_set_by: SbUserId", owner_set_at, credit,
+                    files_locked
                 FROM map_families
                 WHERE id = ANY($1)
             "#,
@@ -292,6 +294,12 @@ impl MapFamily {
         self.0.credit.as_deref()
     }
 
+    /// Whether only the map's owner (and staff) can add files to it. Always false when nobody owns
+    /// the map.
+    async fn files_locked(&self) -> bool {
+        self.0.files_locked
+    }
+
     /// The file staff or the map's owner picked as its default, even while it isn't eligible (it's
     /// unlisted while another file is listed). Null when the default is derived, or when the viewer
     /// can't see the picked file (see `files`).
@@ -361,6 +369,7 @@ impl MapFamily {
 
     /// The staff collections, then the public players' collections, holding this map (or one of
     /// its files), the most saved first within each; `first` of them (at most 20).
+    #[graphql(complexity = "UNBATCHED_COMPLEXITY + child_complexity")]
     async fn collections(
         &self,
         ctx: &Context<'_>,
@@ -372,6 +381,7 @@ impl MapFamily {
     /// The ids of the viewer's own collections holding this map, and of the staff collections
     /// holding it when the viewer can manage maps. Starred isn't included (see
     /// `SbMap.isFavorited`). Empty when logged out.
+    #[graphql(complexity = "UNBATCHED_COMPLEXITY + child_complexity")]
     async fn viewer_collection_ids(&self, ctx: &Context<'_>) -> Result<Vec<Uuid>> {
         viewer_collection_ids(ctx, self.0.id).await
     }
@@ -379,12 +389,14 @@ impl MapFamily {
     /// The files of this map that current ladder map pools hold, one entry for each file a pool
     /// holds, in matchmaking type order. The ladder plays these exact files, which needn't be the
     /// map's current file.
+    #[graphql(complexity = "UNBATCHED_COMPLEXITY + child_complexity")]
     async fn ladder_files(&self, ctx: &Context<'_>) -> Result<Vec<MapLadderFile>> {
         family_ladder_files(ctx, self.0.id).await
     }
 
     /// The ladder map pools that have started and hold a file of this map, newest first (current
     /// pools included); `first` of them (at most 100). Pools the viewer can't see are left out.
+    #[graphql(complexity = "UNBATCHED_COMPLEXITY + child_complexity")]
     async fn ladder_pools(
         &self,
         ctx: &Context<'_>,
@@ -434,6 +446,7 @@ impl MapFamily {
     /// The games played on any of the map's files in each of the last `weeks` weeks (at most 104),
     /// oldest first. Weeks start on Monday (UTC) and end with the current week, which is still in
     /// progress. Weeks without games are included.
+    #[graphql(complexity = "UNBATCHED_COMPLEXITY + child_complexity")]
     async fn weekly_activity(
         &self,
         ctx: &Context<'_>,
@@ -669,6 +682,10 @@ pub(crate) async fn load_report(
 }
 
 pub(crate) fn edit_error(error: FamilyEditError) -> async_graphql::Error {
+    let error = match error {
+        FamilyEditError::Other(e) => return e.into(),
+        error => error,
+    };
     let code = match &error {
         FamilyEditError::MapNotFound
         | FamilyEditError::FamilyNotFound
@@ -679,7 +696,6 @@ pub(crate) fn edit_error(error: FamilyEditError) -> async_graphql::Error {
         FamilyEditError::NotOwner => "FORBIDDEN",
         FamilyEditError::TooManyReports => "RATE_LIMITED",
         FamilyEditError::InLadderPool(_) => "IN_LADDER_POOL",
-        FamilyEditError::Other(e) => return async_graphql::Error::new(format!("{e:?}")),
         _ => "BAD_REQUEST",
     };
     graphql_error(code, error.to_string())

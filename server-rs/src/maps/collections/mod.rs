@@ -640,6 +640,16 @@ pub async fn update(
         }
     }
     let text_changed = title.is_some() || description.is_some();
+    if row.kind == CollectionKind::User
+        && was_public
+        && will_be_public
+        && text_changed
+        && !viewer.staff
+        && let Some(owner) = row.owner_id
+        && load_publisher(&mut tx, owner).await?.restricted
+    {
+        return Err(CollectionError::PublishingRestricted);
+    }
     if row.kind == CollectionKind::User && will_be_public && (publishing || text_changed) {
         let final_title = title.as_deref().or(row.title.as_deref()).unwrap_or("");
         let final_description = description.as_deref().unwrap_or(&row.description);

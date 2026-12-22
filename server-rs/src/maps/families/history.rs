@@ -52,6 +52,10 @@ pub enum MapFamilyHistoryKind {
     SetCredit,
     /// A map's tags were changed: by staff, its maker or a player, or by publishing its file.
     SetTags,
+    /// Staff or a map's owner kept everyone but the owner from adding files to it.
+    LockFiles,
+    /// Staff or a map's owner let others add files to it again.
+    UnlockFiles,
 }
 
 impl MapFamilyHistoryKind {
@@ -73,6 +77,8 @@ impl MapFamilyHistoryKind {
             Self::RemoveOwner => "remove_owner",
             Self::SetCredit => "set_credit",
             Self::SetTags => "set_tags",
+            Self::LockFiles => "lock_files",
+            Self::UnlockFiles => "unlock_files",
         }
     }
 
@@ -93,6 +99,8 @@ impl MapFamilyHistoryKind {
             "remove_owner" => Self::RemoveOwner,
             "set_credit" => Self::SetCredit,
             "set_tags" => Self::SetTags,
+            "lock_files" => Self::LockFiles,
+            "unlock_files" => Self::UnlockFiles,
             _ => Self::MoveFile,
         }
     }

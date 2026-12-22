@@ -175,7 +175,7 @@ pub(crate) async fn notify_file_move(
 
 fn owner_error(error: OwnerError) -> async_graphql::Error {
     if let OwnerError::Other(e) = error {
-        return async_graphql::Error::new(format!("{e:?}"));
+        return e.into();
     }
     let code = match &error {
         OwnerError::FamilyNotFound | OwnerError::UserNotFound | OwnerError::ClaimNotFound => {
@@ -183,6 +183,7 @@ fn owner_error(error: OwnerError) -> async_graphql::Error {
         }
         OwnerError::Blocked(block) => block.code(),
         OwnerError::NotOwner => "FORBIDDEN",
+        OwnerError::PublishingRestricted => "RESTRICTED",
         _ => "BAD_REQUEST",
     };
     graphql_error(code, error.to_string())
@@ -405,7 +406,8 @@ pub struct MapOwnersMutation;
 impl MapOwnersMutation {
     /// Claims to be the maker of a map. Someone who published every listed file of a map nobody
     /// owns or is credited with becomes its owner at once (`granted`). Any other claim needs a
-    /// `note` (at most 500 characters) telling staff why the map is theirs, and waits for staff;
+    /// `note` (at most 500 characters) telling staff why the map is theirs, and waits for staff, as
+    /// does a claim on a map staff took from them or already rejected their claim on;
     /// claiming again while it waits updates its note. A map that already has an owner can be
     /// claimed this way too.
     async fn map_owner_claim(
@@ -434,6 +436,27 @@ impl MapOwnersMutation {
         let db = ctx.data::<MapSearchRepo>()?.db();
         let family_id = resolve_existing_family_id(db, family_id).await?;
         owners::relinquish(db, family_id, user.id)
+            .await
+            .map_err(owner_error)?;
+        load_family(ctx, family_id).await
+    }
+
+    /// Keeps everyone but its owner from adding files to a map (`locked`), or lets them again. Staff
+    /// can add files either way, and files already in the map stay. Only available to the map's
+    /// owner, unless they're restricted from publishing (`RESTRICTED`), and to users who can manage
+    /// maps. A map without an owner can't be locked, and a locked map is unlocked when its owner
+    /// changes.
+    async fn map_family_set_files_locked(
+        &self,
+        ctx: &Context<'_>,
+        family_id: Uuid,
+        locked: bool,
+    ) -> Result<MapFamily> {
+        let user = require_current_user(ctx)?;
+        let db = ctx.data::<MapSearchRepo>()?.db();
+        let family_id = resolve_existing_family_id(db, family_id).await?;
+        let staff = is_staff(ctx).await;
+        owners::set_files_locked(db, family_id, locked, user.id, staff)
             .await
             .map_err(owner_error)?;
         load_family(ctx, family_id).await

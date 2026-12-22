@@ -26,14 +26,14 @@ use crate::users::{CurrentUser, SbUserId};
 pub(crate) fn tag_error(error: TagError) -> async_graphql::Error {
     match error.code() {
         Some(code) => graphql_error(code, error.to_string()),
-        None => async_graphql::Error::new(format!("{error:?}")),
+        None => error.into(),
     }
 }
 
 fn tag_list_error(error: TagListError) -> async_graphql::Error {
     match error.code() {
         Some(code) => graphql_error(code, error.to_string()),
-        None => async_graphql::Error::new(format!("{error:?}")),
+        None => error.into(),
     }
 }
 

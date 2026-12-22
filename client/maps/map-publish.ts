@@ -28,6 +28,8 @@ export function publishBlockedReasonText(reason: MapPublishBlockedReason, t: TFu
         'maps.publish.staffDelisted',
         "Staff took this file out of the listings, so it can't be published.",
       )
+    case MapPublishBlockedReason.MapLocked:
+      return t('maps.publish.mapLocked', "Only this map's maker can publish files to it.")
     default:
       reason satisfies never
       return publishGenericErrorText(t)
@@ -49,12 +51,25 @@ export function inLadderPoolText(t: TFunction): string {
   )
 }
 
+function tooManyMovesText(t: TFunction): string {
+  return t(
+    'maps.publish.tooManyMoves',
+    "You've moved a lot of files between maps. Try again in an hour.",
+  )
+}
+
 /**
  * What a failed unpublish, delist, unlink, move or split tells the user, given the error code the
  * server sent and the text to show for any other failure.
  */
 export function fileChangeErrorText(code: unknown, fallback: string, t: TFunction): string {
-  return code === 'IN_LADDER_POOL' ? inLadderPoolText(t) : fallback
+  if (code === 'IN_LADDER_POOL') {
+    return inLadderPoolText(t)
+  } else if (code === 'TOO_MANY_MOVES') {
+    return tooManyMovesText(t)
+  } else {
+    return fallback
+  }
 }
 
 function isBlockedReason(code: unknown): code is MapPublishBlockedReason {
@@ -82,6 +97,8 @@ export function publishErrorText(code: unknown, t: TFunction, sentTags = false):
     return publishBlockedReasonText(code, t)
   } else if (code === 'PROTECTED_MAP') {
     return protectedMapText(t)
+  } else if (code === 'TOO_MANY_MOVES') {
+    return tooManyMovesText(t)
   } else if (code === 'HAS_EXISTING_MAP') {
     return t(
       'maps.publish.hasExistingMap',
