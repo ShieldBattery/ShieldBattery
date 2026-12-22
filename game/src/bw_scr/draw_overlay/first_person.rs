@@ -140,11 +140,11 @@ impl OverlayState {
         panels: &[Rect],
         ctx: &egui::Context,
     ) {
-        if render_size.0 == 0 || outlines.is_empty() {
+        if render_size.0 == 0 || render_size.1 == 0 || outlines.is_empty() {
             return;
         }
-        let scale = self.screen.points().x / render_size.0 as f32;
-        let to_egui = |(x, y): (f32, f32)| pos2(x * scale, y * scale);
+        let screen = self.screen;
+        let to_egui = |point| screen.target_point(point, render_size);
         // Under every panel, as the game's own outline of the viewer's view on the minimap is.
         let painter = ctx.layer_painter(LayerId::new(
             Order::Background,
@@ -193,11 +193,11 @@ impl OverlayState {
         panels: &[Rect],
         ctx: &egui::Context,
     ) {
-        if render_size.0 == 0 {
+        if render_size.0 == 0 || render_size.1 == 0 {
             return;
         }
-        let scale = self.screen.points().x / render_size.0 as f32;
-        let to_egui = |(x, y): (f32, f32)| pos2(x * scale, y * scale);
+        let screen = self.screen;
+        let to_egui = |point| screen.target_point(point, render_size);
         // Under every panel: the cursor is part of the game being watched, not of the controls
         // over it.
         let painter = ctx.layer_painter(LayerId::new(
