@@ -239,15 +239,16 @@ impl RenderTarget {
 /// How wide the part of a `backbuffer_width` x `height` backbuffer is that the game is shown in,
 /// given the size of the game's UI target.
 ///
-/// The UI target has the shape of the shown part, but only to the nearest pixel below: a 16:9 UI
-/// target 960 tall is 1706 wide, not 1706.67. Scaled to the backbuffer, that shortfall would make
-/// the shown part a pixel narrower than a 16:9 window and center it half a pixel in, which leaves
-/// every edge the overlay draws straddling two pixel columns. A backbuffer no wider than the UI
-/// target could have meant is shown whole.
+/// The UI target has the shape of the shown part, but only to the nearest pixel below at 960 tall:
+/// a 16:9 one is 1706 wide, not 1706.67, and 3412 at twice the size. Scaled to the backbuffer, that
+/// shortfall would make the shown part a pixel narrower than a 16:9 window, which puts what the
+/// overlay draws up to a pixel off across the screen. A backbuffer no wider than the UI target could
+/// have meant is shown whole.
 fn shown_width(backbuffer_width: u32, height: u32, ui_width: u32, ui_height: u32) -> u32 {
     let ui_height = ui_height.max(1) as f32;
+    let shortfall = (ui_height / 960.0).max(1.0);
     let narrowest = height as f32 * ui_width as f32 / ui_height;
-    let widest = height as f32 * (ui_width + 1) as f32 / ui_height;
+    let widest = height as f32 * (ui_width as f32 + shortfall) / ui_height;
     if backbuffer_width as f32 <= widest {
         backbuffer_width
     } else {
@@ -1063,9 +1064,14 @@ mod tests {
         assert_eq!(shown_width(1600, 900, 1706, 960), 1600);
         assert_eq!(shown_width(1920, 1080, 1706, 960), 1920);
         assert_eq!(shown_width(1600, 900, 1920, 1080), 1600);
+        // The same UI target at twice the size, which doubles what the rounding took off.
+        assert_eq!(shown_width(1920, 1080, 3412, 1920), 1920);
+        assert_eq!(shown_width(2560, 1440, 3412, 1920), 2560);
+        assert_eq!(shown_width(3840, 2160, 3412, 1920), 3840);
         // SD, or the pillarbox setting: the 4:3 middle of the window.
         assert_eq!(shown_width(1600, 900, 1280, 960), 1200);
         assert_eq!(shown_width(1920, 1080, 1280, 960), 1440);
+        assert_eq!(shown_width(1920, 1080, 2560, 1920), 1440);
         // A window narrower than the UI target's shape is never asked for more than it has.
         assert_eq!(shown_width(1200, 900, 1280, 960), 1200);
     }
