@@ -7,10 +7,12 @@ import { useSelfUser } from '../auth/auth-utils'
 import { FragmentType, graphql, useFragment } from '../gql'
 import { numberFormat, useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
+import { LoadErrorRow } from '../lists/load-error-row'
 import { SectionLabel } from '../lobbies/room/room-parts'
 import { buttonReset } from '../material/button-reset'
 import { TextField } from '../material/text-field'
 import { bodyMedium } from '../styles/typography'
+import { useCoalescedSearch } from './map-catalog-list'
 import { orderFamilyFiles, useFamilyFileLabel } from './map-family-files'
 import {
   familyCandidateMeta,
@@ -183,6 +185,9 @@ export function MapComparePicker({
 }) {
   const { t } = useTranslation()
   const [search, setSearch] = useState('')
+  // What's searched for, which follows the field's text once typing pauses
+  const [query, setQuery] = useState('')
+  const updateQuery = useCoalescedSearch(setQuery)
   const ownFile = useFragment(MapComparePicker_FileFragment, own?.file)
   const otherFile = useFragment(MapComparePicker_FileFragment, other?.file)
   const ownFamily = useFragment(MapComparePicker_FamilyFragment, own?.family)
@@ -228,11 +233,14 @@ export function MapComparePicker({
         hasClearButton={true}
         leadingIcons={[<MaterialIcon icon='search' key='search' />]}
         value={search}
-        onChange={e => setSearch(e.target.value)}
+        onChange={e => {
+          setSearch(e.target.value)
+          updateQuery(e.target.value)
+        }}
       />
       <List>
-        {search.trim() ? (
-          <SearchResults search={search} excluded={excluded} onPick={onPick} />
+        {query.trim() ? (
+          <SearchResults search={query} excluded={excluded} onPick={onPick} />
         ) : (
           <>
             {own ? (
@@ -389,20 +397,18 @@ function SearchResults({
   onPick: (fileId: SbMapId) => void
 }) {
   const { t } = useTranslation()
-  const { results, fetching } = useCandidateSearch(search)
+  const { results, fetching, failed, retry } = useCandidateSearch(search)
 
-  return (
-    <CandidateGroup
-      candidates={results}
-      excluded={excluded}
-      onPick={onPick}
-      empty={
-        fetching ? null : (
-          <MutedText>{t('maps.familySearch.noResults', 'No maps found.')}</MutedText>
-        )
-      }
-    />
-  )
+  let empty: ReactNode = null
+  if (failed) {
+    empty = (
+      <LoadErrorRow message={t('maps.catalog.loadError', "Couldn't load maps")} onRetry={retry} />
+    )
+  } else if (!fetching) {
+    empty = <MutedText>{t('maps.familySearch.noResults', 'No maps found.')}</MutedText>
+  }
+
+  return <CandidateGroup candidates={results} excluded={excluded} onPick={onPick} empty={empty} />
 }
 
 /**

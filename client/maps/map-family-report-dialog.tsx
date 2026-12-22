@@ -9,6 +9,7 @@ import { CommonDialogProps } from '../dialogs/common-dialog-props'
 import { graphql } from '../gql'
 import { MapFamilyReportKind } from '../gql/graphql'
 import { dateTimeFormat, useFormat } from '../i18n/locale-formats'
+import { LoadErrorRow } from '../lists/load-error-row'
 import { TextButton } from '../material/button'
 import { Dialog } from '../material/dialog'
 import { RadioButton, RadioGroup } from '../material/radio'
@@ -150,11 +151,12 @@ export function MapFamilyReportDialog({
   const [note, setNote] = useState('')
   const [submitError, setSubmitError] = useState<string>()
   const [{ fetching: sending }, report] = useMutation(ReportMutation)
-  const [{ data: familyData }] = useQuery({
-    query: ReportFamilyQuery,
-    variables: { id: familyId },
-    context: NO_SUSPENSE_CONTEXT,
-  })
+  const [{ data: familyData, error: familyError, fetching: familyFetching }, refetchFamily] =
+    useQuery({
+      query: ReportFamilyQuery,
+      variables: { id: familyId },
+      context: NO_SUSPENSE_CONTEXT,
+    })
 
   const family = familyData?.mapFamily?.family
   const { options, wrongDefault, inappropriate } = mapReportOptions({
@@ -318,6 +320,12 @@ export function MapFamilyReportDialog({
         ) : (
           <Intro>{labels[options[0]]}</Intro>
         )}
+        {familyError && !familyFetching ? (
+          <LoadErrorRow
+            message={t('maps.page.loadError', "Couldn't load this map")}
+            onRetry={() => refetchFamily({ requestPolicy: 'network-only' })}
+          />
+        ) : null}
         {kind === 'wrongDefault' ? fileSelect('wrongDefault', wrongDefault) : null}
         {kind === 'inappropriate' ? fileSelect('inappropriate', inappropriate) : null}
         {kind === 'sameMap' ? (

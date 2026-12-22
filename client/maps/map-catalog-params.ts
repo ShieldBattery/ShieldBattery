@@ -338,6 +338,19 @@ export function filtersOf(params: CatalogFilters): CatalogFilters {
 }
 
 /**
+ * The filters to save as the map picker's defaults after the viewer changes `filters` in it. A lens
+ * the lobby's game type set (`lensFromGameType`) isn't the viewer's choice, so the one in `saved` is
+ * kept in its place.
+ */
+export function pickerFiltersToSave(
+  filters: CatalogFilters,
+  saved: CatalogFilters,
+  lensFromGameType: boolean,
+): CatalogFilters {
+  return { ...filtersOf(filters), lens: lensFromGameType ? saved.lens : filters.lens }
+}
+
+/**
  * The sort the listing uses: the one picked in `params`, else Best match while searching, else the
  * viewer's saved sort for the tab, else `defaultSort`. Best match only applies while searching,
  * and only sorts in `allowed` (every sort, by default) are used.

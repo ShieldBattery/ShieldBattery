@@ -12,10 +12,12 @@ import { filterColorCodes, SbMapId } from '../../common/maps'
 import { FragmentType, graphql, useFragment } from '../gql'
 import { MapFamilySearch_FamilyFragmentFragment } from '../gql/graphql'
 import { numberFormat, useFormat } from '../i18n/locale-formats'
+import { LoadErrorRow } from '../lists/load-error-row'
 import { EllipsizedText } from '../material/ellipsized-text'
 import { RadioButton, RadioGroup } from '../material/radio'
 import { TextField } from '../material/text-field'
 import { bodyMedium, bodySmall, singleLine, titleSmall } from '../styles/typography'
+import { useCoalescedSearch } from './map-catalog-list'
 import { MapFileImage, MapFileImage_FileFragment } from './map-image'
 
 /**
@@ -109,6 +111,10 @@ const FILE_PARAM_PATTERN = new RegExp(`[?&]${MAP_PAGE_FILE_PARAM}=([^&#]+)`)
 export function useCandidateSearch(value: string): {
   results: MapFamilyCandidate[]
   fetching: boolean
+  /** Whether the search failed, so having no results doesn't mean there are none. */
+  failed: boolean
+  /** Runs the search again. */
+  retry: () => void
 } {
   const trimmed = value.trim()
   const urlSegment = /\/maps\/([^/?#]+)/.exec(trimmed)?.[1] ?? trimmed
@@ -118,13 +124,13 @@ export function useCandidateSearch(value: string): {
       mapIdFromRouteSegment(urlSegment))
     : undefined
 
-  const [{ data: byId, fetching: fetchingById }] = useQuery({
+  const [{ data: byId, fetching: fetchingById, error: byIdError }, reexecuteById] = useQuery({
     query: MapFamilySearchByIdQuery,
     variables: { id: pastedId ?? '' },
     pause: !pastedId,
     context: NO_SUSPENSE_CONTEXT,
   })
-  const [{ data: bySearch, fetching }] = useQuery({
+  const [{ data: bySearch, fetching, error }, reexecuteSearch] = useQuery({
     query: MapFamilySearchQuery,
     variables: { search: trimmed },
     pause: !trimmed || !!pastedId,
@@ -138,10 +144,12 @@ export function useCandidateSearch(value: string): {
         ? [{ familyId: lookup.family.id, family: lookup.family, file: lookup.file ?? undefined }]
         : [],
       fetching: fetchingById,
+      failed: !!byIdError && !fetchingById,
+      retry: () => reexecuteById({ requestPolicy: 'network-only' }),
     }
   }
   if (!trimmed) {
-    return { results: [], fetching: false }
+    return { results: [], fetching: false, failed: false, retry: () => {} }
   }
   return {
     results: (bySearch?.maps.nodes ?? []).map(node => ({
@@ -149,6 +157,8 @@ export function useCandidateSearch(value: string): {
       family: node.family,
     })),
     fetching,
+    failed: !!error && !fetching,
+    retry: () => reexecuteSearch({ requestPolicy: 'network-only' }),
   }
 }
 
@@ -346,7 +356,10 @@ export function MapFamilySearch({
 }) {
   const { t } = useTranslation()
   const [search, setSearch] = useState('')
-  const { results, fetching } = useCandidateSearch(search)
+  // What's searched for, which follows the field's text once typing pauses
+  const [query, setQuery] = useState('')
+  const updateQuery = useCoalescedSearch(setQuery)
+  const { results, fetching, failed, retry } = useCandidateSearch(query)
 
   const candidates: MapFamilyCandidate[] = []
   const shown = new Set<string>([excludeFamilyId])
@@ -366,7 +379,10 @@ export function MapFamilySearch({
         hasClearButton={true}
         disabled={disabled}
         value={search}
-        onChange={e => setSearch(e.target.value)}
+        onChange={e => {
+          setSearch(e.target.value)
+          updateQuery(e.target.value)
+        }}
       />
       {candidates.length ? (
         <CandidateList>
@@ -390,7 +406,10 @@ export function MapFamilySearch({
           </RadioGroup>
         </CandidateList>
       ) : null}
-      {search.trim() && !fetching && !results.length ? (
+      {failed ? (
+        <LoadErrorRow message={t('maps.catalog.loadError', "Couldn't load maps")} onRetry={retry} />
+      ) : null}
+      {query.trim() && !fetching && !failed && !results.length ? (
         <MutedText>{t('maps.familySearch.noResults', 'No maps found.')}</MutedText>
       ) : null}
     </Root>

@@ -30,9 +30,9 @@ import {
   DEFAULT_CATALOG_FILTERS,
   defaultPickerSortForListing,
   effectiveSort,
-  filtersOf,
   LOCAL_SORTS,
   MapListing,
+  pickerFiltersToSave,
   ServerMapListing,
   toMapFilter,
   validateSavedFilters,
@@ -414,12 +414,13 @@ export function MapPicker({
 
   const onFiltersChange = (changes: Partial<CatalogRowFilters>) => {
     const next = applyFilterChanges(params, changes, tagList)
+    const lensFromGameType = session.lensFromGameType && changes.lens === undefined
     updateSession(s => ({
       ...s,
       params: applyFilterChanges(s.params, changes, tagList),
       lensFromGameType: s.lensFromGameType && changes.lens === undefined,
     }))
-    saved.setFilters(filtersOf(next))
+    saved.setFilters(pickerFiltersToSave(next, saved.filters, lensFromGameType))
   }
 
   const onSortChange = (nextSort: CatalogSort) => {

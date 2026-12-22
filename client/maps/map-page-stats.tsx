@@ -40,7 +40,13 @@ const ACTIVITY_WEEKS = 26
 
 const percentFormat = numberFormat({ style: 'percent', maximumFractionDigits: 0 })
 const countFormat = numberFormat()
-const weekFormat = dateTimeFormat({ year: 'numeric', month: 'short', day: 'numeric' })
+/** Weeks start on Mondays at midnight UTC, which is still Sunday in time zones west of it. */
+const weekFormat = dateTimeFormat({
+  year: 'numeric',
+  month: 'short',
+  day: 'numeric',
+  timeZone: 'UTC',
+})
 
 export const MapPageStats_FamilyFragment = graphql(/* GraphQL */ `
   fragment MapPageStats_FamilyFragment on MapFamily {
@@ -420,7 +426,7 @@ export function MapMatchupsCard({
     }
   }, [needsSeasonNames])
 
-  const [{ data, error }] = useQuery({
+  const [{ data, error, operation }] = useQuery({
     query: MapMatchupsQuery,
     variables: {
       id: map.id,
@@ -435,6 +441,12 @@ export function MapMatchupsCard({
     return null
   }
 
+  // While other results load, the query still holds the ones of the previous selection
+  const isLoaded =
+    operation?.variables.id === map.id &&
+    operation.variables.matchmakingType === matchmakingType &&
+    (operation.variables.seasonId ?? undefined) === seasonId
+
   const seasonName = (id: number) =>
     seasonsById.get(makeSeasonId(id))?.name ??
     t('maps.page.seasonNumber', { defaultValue: 'Season {{season}}', season: id })
@@ -444,14 +456,15 @@ export function MapMatchupsCard({
   const isOneVsOne = getMatchmakingModeInfo(matchmakingType).format === '1v1'
 
   let body: React.ReactNode
-  if (!data) {
-    body = error ? (
-      <MatchupSubtext>
-        {t('maps.page.matchupsError', "Couldn't load the matchup results.")}
-      </MatchupSubtext>
-    ) : (
-      <LoadingDotsArea />
-    )
+  if (!isLoaded || !data) {
+    body =
+      isLoaded && error ? (
+        <MatchupSubtext>
+          {t('maps.page.matchupsError', "Couldn't load the matchup results.")}
+        </MatchupSubtext>
+      ) : (
+        <LoadingDotsArea />
+      )
   } else if (!rows.length) {
     body = (
       <MatchupSubtext>

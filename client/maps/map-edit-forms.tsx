@@ -12,11 +12,13 @@ const ESCAPE = 'Escape'
 
 interface NameFormProps {
   initialName: string
+  /** Whether the name is being saved, which keeps the form from changing or closing meanwhile. */
+  saving: boolean
   onSubmit: (model: { name: string }) => void
   onCancel: () => void
 }
 
-export function NameForm({ initialName, onSubmit, onCancel }: NameFormProps) {
+export function NameForm({ initialName, saving, onSubmit, onCancel }: NameFormProps) {
   const { t } = useTranslation()
   const autoFocusRef = useAutoFocusRef<HTMLInputElement>()
   const { bindInput, submit, form } = useForm<{ name: string }>(
@@ -34,12 +36,14 @@ export function NameForm({ initialName, onSubmit, onCancel }: NameFormProps) {
     <IconButton
       icon={<MaterialIcon icon='check' />}
       title={t('common.actions.save', 'Save')}
+      disabled={saving}
       onClick={submit}
       key='save'
     />,
     <IconButton
       icon={<MaterialIcon icon='close' />}
       title={t('common.actions.cancel', 'Cancel')}
+      disabled={saving}
       onClick={onCancel}
       key='cancel'
     />,
@@ -48,7 +52,9 @@ export function NameForm({ initialName, onSubmit, onCancel }: NameFormProps) {
   useKeyListener({
     onKeyDown: event => {
       if (event.code === ESCAPE) {
-        onCancel()
+        if (!saving) {
+          onCancel()
+        }
         return true
       }
 
@@ -63,6 +69,7 @@ export function NameForm({ initialName, onSubmit, onCancel }: NameFormProps) {
         {...bindInput('name')}
         ref={autoFocusRef}
         label={t('maps.details.mapName', 'Map name')}
+        disabled={saving}
         trailingIcons={trailingIcons}
       />
     </form>
@@ -71,11 +78,20 @@ export function NameForm({ initialName, onSubmit, onCancel }: NameFormProps) {
 
 interface DescriptionFormProps {
   initialDescription: string
+  /**
+   * Whether the description is being saved, which keeps the form from changing or closing meanwhile.
+   */
+  saving: boolean
   onSubmit: (model: { description: string }) => void
   onCancel: () => void
 }
 
-export function DescriptionForm({ initialDescription, onSubmit, onCancel }: DescriptionFormProps) {
+export function DescriptionForm({
+  initialDescription,
+  saving,
+  onSubmit,
+  onCancel,
+}: DescriptionFormProps) {
   const { t } = useTranslation()
   const autoFocusRef = useAutoFocusRef<HTMLInputElement>()
   const { bindInput, submit, form } = useForm<{ description: string }>(
@@ -89,12 +105,14 @@ export function DescriptionForm({ initialDescription, onSubmit, onCancel }: Desc
     <IconButton
       icon={<MaterialIcon icon='check' />}
       title={t('common.actions.save', 'Save')}
+      disabled={saving}
       onClick={submit}
       key='save'
     />,
     <IconButton
       icon={<MaterialIcon icon='close' />}
       title={t('common.actions.cancel', 'Cancel')}
+      disabled={saving}
       onClick={onCancel}
       key='cancel'
     />,
@@ -103,7 +121,9 @@ export function DescriptionForm({ initialDescription, onSubmit, onCancel }: Desc
   useKeyListener({
     onKeyDown: event => {
       if (event.code === ESCAPE) {
-        onCancel()
+        if (!saving) {
+          onCancel()
+        }
         return true
       }
 
@@ -121,6 +141,7 @@ export function DescriptionForm({ initialDescription, onSubmit, onCancel }: Desc
         {...bindInput('description')}
         ref={autoFocusRef}
         label={t('maps.details.mapDescription', 'Map description')}
+        disabled={saving}
         multiline={true}
         rows={5}
         maxRows={5}

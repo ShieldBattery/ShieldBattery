@@ -7,6 +7,7 @@ import { urlForMap } from '../../common/map-url'
 import { filterColorCodes, SbMapId, Tileset, tilesetToName } from '../../common/maps'
 import { matchmakingTypeToLabel } from '../../common/matchmaking'
 import { useSelfUser } from '../auth/auth-utils'
+import { useWindowFocus } from '../dom/window-focus'
 import { FragmentType, graphql, useFragment } from '../gql'
 import { MapKind, MapTile_SbMapFragmentFragment } from '../gql/graphql'
 import { narrowDuration } from '../i18n/date-formats'
@@ -24,6 +25,7 @@ import { push } from '../navigation/routing'
 import { LoadingDotsArea } from '../progress/dots'
 import { useAppDispatch } from '../redux-hooks'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
+import { steppedEaseInOut } from '../styles/stepped-keyframes'
 import { bodySmall, labelMedium, labelSmall, singleLine, titleSmall } from '../styles/typography'
 import {
   openMapDownloadDialog,
@@ -1035,21 +1037,38 @@ const ProgressFill = styled.div`
   transition: width 150ms linear;
 `
 
-const processingSweep = keyframes`
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(250%);
-  }
-`
+const PROCESSING_SWEEP_MS = 1200
 
-/** Fills the track while the server works on a file that's been sent, for as long as that takes. */
-const ProcessingFill = styled.div`
+/**
+ * How often the sweep moves. Holding still between steps lets the browser skip drawing the frames in
+ * between, which a running animation otherwise makes it draw on every display refresh.
+ */
+const PROCESSING_STEP_MS = 100
+
+const processingSweep = keyframes`${steppedEaseInOut(
+  PROCESSING_SWEEP_MS,
+  PROCESSING_STEP_MS,
+  [
+    { at: 0, values: [-100] },
+    { at: 1, values: [250] },
+  ],
+  ([x]) => `transform: translateX(${Number(x.toFixed(3))}%);`,
+)}`
+
+/**
+ * Fills the track while the server works on a file that's been sent, for as long as that takes. It
+ * holds still unless `$active`.
+ */
+const ProcessingFill = styled.div<{ $active: boolean }>`
   width: 40%;
   height: 100%;
   background-color: var(--theme-primary);
-  animation: ${processingSweep} 1.2s ease-in-out infinite;
+  animation-name: ${processingSweep};
+  animation-duration: ${PROCESSING_SWEEP_MS}ms;
+  /* Starts midway through the sweep, so the fill is in view even if it never gets to move. */
+  animation-delay: -${PROCESSING_SWEEP_MS / 2}ms;
+  animation-iteration-count: infinite;
+  animation-play-state: ${props => (props.$active ? 'running' : 'paused')};
 
   @media (prefers-reduced-motion: reduce) {
     width: 100%;
@@ -1060,10 +1079,11 @@ const ProcessingFill = styled.div`
 
 /** The bar for {@link uploadStatusText}: filling as the file is sent, then sweeping. */
 function UploadProgressBar({ progress, overImage }: { progress: number; overImage?: boolean }) {
+  const isWindowFocused = useWindowFocus()
   return (
     <ProgressTrack $overImage={overImage}>
       {progress >= 1 ? (
-        <ProcessingFill />
+        <ProcessingFill $active={isWindowFocused} />
       ) : (
         <ProgressFill style={{ width: `${progress * 100}%` }} />
       )}

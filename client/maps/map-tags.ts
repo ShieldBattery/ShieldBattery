@@ -303,8 +303,27 @@ const MapTagListQuery = graphql(/* GraphQL */ `
 /** Requests results without suspending. Module-level so the query sees the same context. */
 const NO_SUSPENSE_CONTEXT = { suspense: false }
 
+/**
+ * The server's list of map tags, in list order, once it's loaded, along with whether loading it
+ * failed and a way to load it again.
+ */
+export function useMapTagListQuery(): {
+  tagList: ReadonlyArray<TagListEntry> | undefined
+  failed: boolean
+  retry: () => void
+} {
+  const [{ data, error, fetching }, reexecute] = useQuery({
+    query: MapTagListQuery,
+    context: NO_SUSPENSE_CONTEXT,
+  })
+  return {
+    tagList: data?.mapTags,
+    failed: !!error && !fetching,
+    retry: () => reexecute({ requestPolicy: 'network-only' }),
+  }
+}
+
 /** The server's list of map tags, in list order, once it's loaded. */
 export function useMapTagList(): ReadonlyArray<TagListEntry> | undefined {
-  const [{ data }] = useQuery({ query: MapTagListQuery, context: NO_SUSPENSE_CONTEXT })
-  return data?.mapTags
+  return useMapTagListQuery().tagList
 }

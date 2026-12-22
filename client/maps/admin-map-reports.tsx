@@ -36,6 +36,9 @@ import { useChangeReportStatus } from './map-report-status'
 
 const PAGE_SIZE = 50
 
+/** Requests results without suspending: the page renders its own loading state. */
+const NO_SUSPENSE_CONTEXT = { suspense: false }
+
 const MapFamilyReportsQuery = graphql(/* GraphQL */ `
   query AdminMapFamilyReports($status: MapFamilyReportStatus!, $limit: Int!, $offset: Int!) {
     mapFamilyReports(status: $status, limit: $limit, offset: $offset) {
@@ -241,6 +244,7 @@ export function AdminMapReports() {
   const [{ data: counts }, refetchCounts] = useQuery({
     query: MapFamilyReportCountsQuery,
     requestPolicy: 'cache-and-network',
+    context: NO_SUSPENSE_CONTEXT,
   })
 
   return (
@@ -362,6 +366,7 @@ function ReportsPage({
     query: MapFamilyReportsQuery,
     variables: { status, limit: PAGE_SIZE, offset },
     requestPolicy: 'cache-and-network',
+    context: NO_SUSPENSE_CONTEXT,
   })
   const reports = data?.mapFamilyReports ?? []
   const isOpen = status === MapFamilyReportStatus.Open
@@ -724,6 +729,7 @@ function ClaimsPage({
     query: MapOwnerClaimsQuery,
     variables: { limit: CLAIMS_PAGE_SIZE, offset },
     requestPolicy: 'cache-and-network',
+    context: NO_SUSPENSE_CONTEXT,
   })
   const [{ fetching: granting }, grant] = useMutation(GrantClaimMutation)
   const [{ fetching: rejecting }, reject] = useMutation(RejectClaimMutation)
@@ -900,6 +906,7 @@ function CollectionReportsPage({
     query: MapCollectionReportsQuery,
     variables: { after: after ?? undefined, first: COLLECTION_REPORTS_PAGE_SIZE },
     requestPolicy: 'cache-and-network',
+    context: NO_SUSPENSE_CONTEXT,
   })
   const connection = data?.mapCollectionReports
   const reports = connection?.edges.map(e => e.node) ?? []

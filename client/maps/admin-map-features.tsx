@@ -40,6 +40,9 @@ import { errorCode } from './map-owner-actions'
 /** How many picks each page of the schedule loads. */
 const PAGE_SIZE = 30
 
+/** Requests results without suspending: the page renders its own loading state. */
+const NO_SUSPENSE_CONTEXT = { suspense: false }
+
 const AdminMapFeaturesQueryDocument = graphql(/* GraphQL */ `
   query AdminMapFeatures($after: String, $first: Int!) {
     mapFeatures(after: $after, first: $first) {
@@ -216,6 +219,7 @@ function FeaturesPage({
     query: AdminMapFeaturesQueryDocument,
     variables: { after: after ?? undefined, first: PAGE_SIZE },
     requestPolicy: 'cache-and-network',
+    context: NO_SUSPENSE_CONTEXT,
   })
   const connection = data?.mapFeatures
   const features = connection?.edges.map(e => e.node) ?? []

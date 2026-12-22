@@ -356,6 +356,8 @@ export function MapPage({ pageId, subPage, correctUrl = true }: MapPageProps) {
           </LeftColumn>
           <RightColumn>
             <MapHeaderAndActions
+              // An open edit holds text typed for one file, so it can't carry over to another
+              key={file.id}
               header={file}
               actions={file}
               tags={family}
@@ -584,8 +586,8 @@ function MapFacts({ map: mapRef }: { map: FragmentType<typeof MapPage_FactsFragm
           : teams,
       ])
     }
-  } else {
-    facts.push([t('maps.page.bases', 'Bases'), file.analysis?.baseCount ?? '—'])
+  } else if (typeof file.analysis?.baseCount === 'number') {
+    facts.push([t('maps.page.bases', 'Bases'), file.analysis.baseCount])
   }
   if (file.isEud) {
     facts.push([t('maps.page.eud', 'EUD'), t('maps.page.eudRemasteredOnly', 'Remastered only')])
@@ -883,12 +885,14 @@ function MapHeader({
   editing: 'name' | 'description' | undefined
   /** The map's actions, shown between its header and the card of its description. */
   actions: React.ReactNode
-  onEditDone: () => void
+  /** Closes the form editing `field`, if it's the one open. */
+  onEditDone: (field: 'name' | 'description') => void
   onChanged: () => void
 }) {
   const { t } = useTranslation()
   const dispatch = useAppDispatch()
   const snackbarController = useSnackbarController()
+  const [saving, setSaving] = useState(false)
   const map = useFragment(MapPage_HeaderFragment, mapRef)
   const tagsData = useFragment(MapPage_TagsFragment, tags)
   const publishedDate = useFormat(publishedDateFormat)
@@ -908,12 +912,21 @@ function MapHeader({
       : undefined
   const delisted = map.moderation?.delistedAt ? map.moderation : undefined
 
-  const saveChange = (change: { name?: string; description?: string }) => {
-    onEditDone()
+  // The form stays open until its text is saved, so a failed save can be tried again
+  const saveChange = (
+    field: 'name' | 'description',
+    change: { name?: string; description?: string },
+  ) => {
+    setSaving(true)
     dispatch(
       updateMap(map.id, change, {
-        onSuccess: onChanged,
+        onSuccess: () => {
+          setSaving(false)
+          onEditDone(field)
+          onChanged()
+        },
         onError: () => {
+          setSaving(false)
           snackbarController.showSnackbar(
             t('maps.page.updateError', 'An error occurred while updating the map'),
           )
@@ -957,8 +970,9 @@ function MapHeader({
     descriptionElem = (
       <DescriptionForm
         initialDescription={map.description}
-        onSubmit={({ description }) => saveChange({ description })}
-        onCancel={onEditDone}
+        saving={saving}
+        onSubmit={({ description }) => saveChange('description', { description })}
+        onCancel={() => onEditDone('description')}
       />
     )
   } else if (showDescription) {
@@ -1004,8 +1018,9 @@ function MapHeader({
       {editing === 'name' ? (
         <NameForm
           initialName={map.name}
-          onSubmit={({ name }) => saveChange({ name })}
-          onCancel={onEditDone}
+          saving={saving}
+          onSubmit={({ name }) => saveChange('name', { name })}
+          onCancel={() => onEditDone('name')}
         />
       ) : (
         <TitleRow>
@@ -1223,7 +1238,7 @@ function MapHeaderAndActions({
         tags={tags}
         featured={featured}
         editing={editing}
-        onEditDone={() => setEditing(undefined)}
+        onEditDone={field => setEditing(prev => (prev === field ? undefined : prev))}
         onChanged={onChanged}
         actions={
           <MapActions map={actions} family={family} onEdit={setEditing} onChanged={onChanged} />

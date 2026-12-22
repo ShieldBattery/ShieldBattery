@@ -189,6 +189,10 @@ export const Grid = styled.div<{ $minTileWidth: number }>`
   gap: 18px 16px;
 `
 
+const ChunkErrorRow = styled(LoadErrorRow)`
+  grid-column: 1 / -1;
+`
+
 export const EmptyState = styled.div`
   padding: 48px 16px;
 
@@ -814,7 +818,7 @@ export function MapCatalogList({
         onLoadNextData={onLoadMore}>
         <Grid $minTileWidth={layout.minTileWidth}>
           {showPending ? <PendingUploadTiles /> : null}
-          {pageCursors.map(cursor => (
+          {pageCursors.map((cursor, i) => (
             <MapCatalogChunk
               key={cursor ?? 'first'}
               listing={listing}
@@ -824,6 +828,8 @@ export function MapCatalogList({
               signal={signal}
               imageSize={layout.imageSize}
               pick={pick}
+              // The end of the list says so when its last page fails to load
+              showError={i < pageCursors.length - 1}
             />
           ))}
         </Grid>
@@ -857,6 +863,7 @@ function MapCatalogChunk({
   signal,
   imageSize,
   pick,
+  showError,
 }: {
   listing: ServerMapListing
   filter: MapFilter
@@ -865,9 +872,18 @@ function MapCatalogChunk({
   signal: MapTileSignal
   imageSize: number
   pick?: MapPickOptions
+  /** Whether to show, in place of the page's tiles, that loading them failed. */
+  showError: boolean
 }) {
-  const { connection } = useCatalogPage(listing, filter, sort, after)
+  const { t } = useTranslation()
+  const { connection, fetching, error, retry } = useCatalogPage(listing, filter, sort, after)
   const bumpLibrary = useSetLibraryVersion()
+
+  if (showError && !connection && error && !fetching) {
+    return (
+      <ChunkErrorRow message={t('maps.catalog.loadError', "Couldn't load maps")} onRetry={retry} />
+    )
+  }
 
   return (
     <>

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { useMutation, useQuery } from 'urql'
@@ -23,7 +23,7 @@ import {
   tagChipStates,
   tagEditErrorText,
   toggleMapTag,
-  useMapTagList,
+  useMapTagListQuery,
 } from './map-tags'
 
 const MapTagsDialogFamilyQuery = graphql(/* GraphQL */ `
@@ -162,6 +162,8 @@ export interface MapTagsDialogContentsProps {
   family: TagsDialogFamily
   /** The server's list of tags, once loaded. */
   tagList?: ReadonlyArray<{ id: string; kind: MapKind } & MapTagNames>
+  /** Loads the list of tags again. Set when loading it failed. */
+  onRetryTagList?: () => void
   /** Whether a save is being sent. */
   saving: boolean
   /** Why the last save failed, if it did. */
@@ -175,6 +177,7 @@ export interface MapTagsDialogContentsProps {
 export function MapTagsDialogContents({
   family,
   tagList,
+  onRetryTagList,
   saving,
   errorMessage,
   onSave,
@@ -197,6 +200,36 @@ export function MapTagsDialogContents({
     />,
   ]
 
+  let content: ReactNode
+  if (options) {
+    content = (
+      <>
+        <MapTagToggleChips
+          options={options}
+          selected={selected}
+          locked={family.lockedTagIds}
+          disabled={saving || !family.canEditTags}
+          onChange={setPicked}
+        />
+        <CountText>
+          {t('maps.tags.selectedCount', '{{selected}} of {{max}}', {
+            selected: selected.length,
+            max: MAX_MAP_TAGS,
+          })}
+        </CountText>
+      </>
+    )
+  } else if (onRetryTagList) {
+    content = (
+      <LoadErrorRow
+        message={t('maps.tags.loadError', "Couldn't load the tags")}
+        onRetry={onRetryTagList}
+      />
+    )
+  } else {
+    content = <LoadingDotsArea />
+  }
+
   return (
     <StyledDialog
       title={t('maps.tags.editTitle', 'Edit tags')}
@@ -205,25 +238,7 @@ export function MapTagsDialogContents({
       showCloseButton={true}>
       <Layout>
         {errorMessage ? <ErrorText>{errorMessage}</ErrorText> : null}
-        {options ? (
-          <>
-            <MapTagToggleChips
-              options={options}
-              selected={selected}
-              locked={family.lockedTagIds}
-              disabled={saving || !family.canEditTags}
-              onChange={setPicked}
-            />
-            <CountText>
-              {t('maps.tags.selectedCount', '{{selected}} of {{max}}', {
-                selected: selected.length,
-                max: MAX_MAP_TAGS,
-              })}
-            </CountText>
-          </>
-        ) : (
-          <LoadingDotsArea />
-        )}
+        {content}
       </Layout>
     </StyledDialog>
   )
@@ -244,7 +259,7 @@ export function MapTagsDialog({ familyId, onCancel, close }: MapTagsDialogProps)
     requestPolicy: 'network-only',
     context: NO_SUSPENSE_CONTEXT,
   })
-  const tagList = useMapTagList()
+  const { tagList, failed: tagListFailed, retry: retryTagList } = useMapTagListQuery()
   const [{ fetching: saving }, setTags] = useMutation(MapSetTagsMutation)
   const [errorMessage, setErrorMessage] = useState<string>()
   // Changing this starts the picks over from the map's tags
@@ -296,6 +311,7 @@ export function MapTagsDialog({ familyId, onCancel, close }: MapTagsDialogProps)
         canEditTags: family.canEditTags,
       }}
       tagList={tagList}
+      onRetryTagList={tagListFailed ? retryTagList : undefined}
       saving={saving}
       errorMessage={errorMessage}
       onSave={onSave}

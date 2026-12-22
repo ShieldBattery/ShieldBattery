@@ -17,6 +17,7 @@ import {
   LOCAL_SORTS,
   MapListing,
   parseCatalogParams,
+  pickerFiltersToSave,
   serializeCatalogParams,
   toLocalMapQuery,
   toMapFilter,
@@ -89,6 +90,17 @@ describe('client/maps/map-catalog-params', () => {
       lens: MapLens.Ums,
       eud: EudFilter.Exclude,
     })
+  })
+
+  test("keeps the picker's saved lens while the lobby's game type sets the lens", () => {
+    const saved = { ...DEFAULT_CATALOG_FILTERS, lens: MapLens.Melee }
+    const filters = parse('lens=ums&players=4&tags=defense')
+
+    expect(pickerFiltersToSave(filters, saved, true)).toEqual({
+      ...filtersOf(filters),
+      lens: MapLens.Melee,
+    })
+    expect(pickerFiltersToSave(filters, saved, false)).toEqual(filtersOf(filters))
   })
 
   test("links to the catalog showing a tag's maps", () => {
