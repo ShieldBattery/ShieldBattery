@@ -101,6 +101,32 @@ export async function createLadderPoolCollection(
   return id
 }
 
+/**
+ * Makes the public collections of deleted accounts private, so nobody finds them anymore, and takes
+ * those accounts out of the save counts of other players' collections.
+ *
+ * @returns how many collections and saves changed
+ */
+export async function withdrawCollectionsOfDeletedAccounts(withClient?: DbClient): Promise<number> {
+  const { client, done } = await db(withClient)
+  try {
+    const collectionsResult = await client.query(sql`
+      UPDATE collections c
+      SET published_at = NULL, updated_at = now()
+      FROM account_deletions ad
+      WHERE ad.user_id = c.owner_id AND ad.finalized_at IS NOT NULL AND c.published_at IS NOT NULL
+    `)
+    const savesResult = await client.query(sql`
+      DELETE FROM collection_saves s
+      USING account_deletions ad
+      WHERE ad.user_id = s.user_id AND ad.finalized_at IS NOT NULL
+    `)
+    return (collectionsResult.rowCount ?? 0) + (savesResult.rowCount ?? 0)
+  } finally {
+    done()
+  }
+}
+
 /** Deletes a collection, with its entries, saves and reports. */
 export async function deleteCollection(client: DbClient, id: MapCollectionId): Promise<void> {
   await client.query(sql`

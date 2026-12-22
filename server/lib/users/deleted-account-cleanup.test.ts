@@ -6,6 +6,8 @@ import { findDeletedAccountsInChannels } from '../chat/chat-models'
 import ChatService from '../chat/chat-service'
 import { deleteInviteLinksOfDeletedAccounts } from '../chat/invite-link-models'
 import logger from '../logging/logger'
+import { withdrawCollectionsOfDeletedAccounts } from '../maps/map-collection-models'
+import { removeMapOwnershipOfDeletedAccounts } from '../maps/map-owner-models'
 import NotificationService from '../notifications/notification-service'
 import WhisperService from '../whispers/whisper-service'
 import { DeletedAccountCleanup } from './deleted-account-cleanup'
@@ -16,6 +18,10 @@ vi.mock('../logging/logger', () => ({ default: { error: vi.fn() } }))
 vi.mock('../chat/chat-models', () => ({ findDeletedAccountsInChannels: vi.fn() }))
 vi.mock('../chat/chat-service', () => ({ default: class {} }))
 vi.mock('../chat/invite-link-models', () => ({ deleteInviteLinksOfDeletedAccounts: vi.fn() }))
+vi.mock('../maps/map-collection-models', () => ({
+  withdrawCollectionsOfDeletedAccounts: vi.fn(),
+}))
+vi.mock('../maps/map-owner-models', () => ({ removeMapOwnershipOfDeletedAccounts: vi.fn() }))
 vi.mock('../notifications/notification-service', () => ({ default: class {} }))
 vi.mock('../whispers/whisper-service', () => ({ default: class {} }))
 vi.mock('./user-model', () => ({ clearTitlesOfDeletedAccounts: vi.fn() }))
@@ -48,6 +54,8 @@ describe('users/deleted-account-cleanup', () => {
     notificationService.clearFriendRequestsFromDeletedAccounts.mockResolvedValue(0)
     whisperService.closeDeletedAccountSessions.mockResolvedValue(0)
     asMockedFunction(clearTitlesOfDeletedAccounts).mockResolvedValue(0)
+    asMockedFunction(removeMapOwnershipOfDeletedAccounts).mockResolvedValue(0)
+    asMockedFunction(withdrawCollectionsOfDeletedAccounts).mockResolvedValue(0)
 
     cleanup = new DeletedAccountCleanup(
       chatService as any as ChatService,
@@ -65,6 +73,8 @@ describe('users/deleted-account-cleanup', () => {
     notificationService.clearFriendRequestsFromDeletedAccounts.mockResolvedValue(7)
     whisperService.closeDeletedAccountSessions.mockResolvedValue(5)
     asMockedFunction(clearTitlesOfDeletedAccounts).mockResolvedValue(8)
+    asMockedFunction(removeMapOwnershipOfDeletedAccounts).mockResolvedValue(9)
+    asMockedFunction(withdrawCollectionsOfDeletedAccounts).mockResolvedValue(10)
 
     await expect(cleanup.sweep()).resolves.toEqual({
       channelMemberships: 3,
@@ -73,6 +83,8 @@ describe('users/deleted-account-cleanup', () => {
       friendRequestNotifications: 7,
       whisperSessions: 5,
       titles: 8,
+      mapOwnerships: 9,
+      mapCollections: 10,
     })
     expect(chatService.removeUserFromAllChannels.mock.calls).toEqual([[USER_A], [USER_B]])
     expect(logger.error).not.toHaveBeenCalled()
@@ -110,6 +122,8 @@ describe('users/deleted-account-cleanup', () => {
       friendRequestNotifications: 3,
       whisperSessions: 2,
       titles: 0,
+      mapOwnerships: 0,
+      mapCollections: 0,
     })
     expect(logger.error).toHaveBeenCalledTimes(2)
   })
@@ -197,6 +211,8 @@ describe('users/deleted-account-cleanup', () => {
       friendRequestNotifications: 0,
       whisperSessions: 2,
       titles: 0,
+      mapOwnerships: 0,
+      mapCollections: 0,
     })
     expect(logger.error).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ err: expect.any(Error) }),
@@ -245,6 +261,8 @@ describe('users/deleted-account-cleanup', () => {
     notificationService.clearFriendRequestsFromDeletedAccounts.mockResolvedValue(7)
     whisperService.closeDeletedAccountSessions.mockResolvedValue(5)
     asMockedFunction(clearTitlesOfDeletedAccounts).mockResolvedValue(2)
+    asMockedFunction(removeMapOwnershipOfDeletedAccounts).mockResolvedValue(3)
+    asMockedFunction(withdrawCollectionsOfDeletedAccounts).mockResolvedValue(1)
 
     await cleanup.sweep()
     await cleanup.sweep()
@@ -256,6 +274,8 @@ describe('users/deleted-account-cleanup', () => {
       friend_request_notification: 14,
       whisper_session: 10,
       title: 4,
+      map_ownership: 6,
+      map_collection: 2,
     })
     expect(await metricValues('shieldbattery_deleted_account_cleanup_failures_total')).toEqual({})
   })
@@ -267,6 +287,12 @@ describe('users/deleted-account-cleanup', () => {
     notificationService.clearFriendRequestsFromDeletedAccounts.mockRejectedValue(new Error('n'))
     whisperService.closeDeletedAccountSessions.mockRejectedValue(new Error('y'))
     asMockedFunction(clearTitlesOfDeletedAccounts).mockRejectedValue(new Error('t'))
+    asMockedFunction(removeMapOwnershipOfDeletedAccounts).mockRejectedValue(
+      new Error('map ownerships failed'),
+    )
+    asMockedFunction(withdrawCollectionsOfDeletedAccounts).mockRejectedValue(
+      new Error('map collections failed'),
+    )
 
     await cleanup.sweep()
 
@@ -277,6 +303,8 @@ describe('users/deleted-account-cleanup', () => {
       notifications: 1,
       whispers: 1,
       titles: 1,
+      map_ownerships: 1,
+      map_collections: 1,
     })
     expect(await metricValues('shieldbattery_deleted_account_cleanup_removals_total')).toEqual({})
   })

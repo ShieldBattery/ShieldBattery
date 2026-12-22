@@ -4,6 +4,8 @@ import { findDeletedAccountsInChannels } from '../chat/chat-models'
 import ChatService from '../chat/chat-service'
 import { deleteInviteLinksOfDeletedAccounts } from '../chat/invite-link-models'
 import logger from '../logging/logger'
+import { withdrawCollectionsOfDeletedAccounts } from '../maps/map-collection-models'
+import { removeMapOwnershipOfDeletedAccounts } from '../maps/map-owner-models'
 import NotificationService from '../notifications/notification-service'
 import WhisperService from '../whispers/whisper-service'
 import { clearTitlesOfDeletedAccounts } from './user-model'
@@ -34,15 +36,20 @@ export interface DeletedAccountSweepCounts {
   whisperSessions: number
   /** How many deleted accounts stopped displaying a title. */
   titles: number
+  /** How many maps, and claims to own one, were taken from deleted accounts. */
+  mapOwnerships: number
+  /** How many public map collections, and saves of others' collections, were withdrawn. */
+  mapCollections: number
 }
 
 /**
  * Removes deleted accounts from the places other users see them: channels (and the invite links
- * into them), friends lists (and friend request notifications), whisper lists, and the title shown
- * under their name. Each step looks for every deleted account still present there, rather than
- * tracking which accounts were handled already, so a run that failed partway is finished by the
- * next one, and a step added later also covers accounts that were deleted before it existed. A step
- * that fails is logged and doesn't keep the others from running.
+ * into them), friends lists (and friend request notifications), whisper lists, the title shown
+ * under their name, the maps they own, and public map collections. Each step looks for every
+ * deleted account still present there, rather than tracking which accounts were handled already, so
+ * a run that failed partway is finished by the next one, and a step added later also covers
+ * accounts that were deleted before it existed. A step that fails is logged and doesn't keep the
+ * others from running.
  */
 @singleton()
 export class DeletedAccountCleanup {
@@ -61,6 +68,8 @@ export class DeletedAccountCleanup {
       friendRequestNotifications: 0,
       whisperSessions: 0,
       titles: 0,
+      mapOwnerships: 0,
+      mapCollections: 0,
     }
 
     try {
@@ -117,6 +126,22 @@ export class DeletedAccountCleanup {
     } catch (err) {
       failuresTotalMetric.labels('titles').inc()
       logger.error({ err }, 'failed to clear the titles of deleted accounts')
+    }
+
+    try {
+      counts.mapOwnerships = await removeMapOwnershipOfDeletedAccounts()
+      removalsTotalMetric.labels('map_ownership').inc(counts.mapOwnerships)
+    } catch (err) {
+      failuresTotalMetric.labels('map_ownerships').inc()
+      logger.error({ err }, 'failed to take maps from deleted accounts')
+    }
+
+    try {
+      counts.mapCollections = await withdrawCollectionsOfDeletedAccounts()
+      removalsTotalMetric.labels('map_collection').inc(counts.mapCollections)
+    } catch (err) {
+      failuresTotalMetric.labels('map_collections').inc()
+      logger.error({ err }, 'failed to withdraw the map collections of deleted accounts')
     }
 
     return counts
