@@ -350,7 +350,7 @@ fn camera_title() -> String {
 fn actions_title() -> String {
     tr!(
         "observer.perspectiveActions",
-        "Cursor, selection, clicks and sounds"
+        "Cursor, selection, clicks, and sounds"
     )
 }
 
