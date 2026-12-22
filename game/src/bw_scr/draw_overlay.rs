@@ -462,18 +462,6 @@ impl MinimapMap {
         })
     }
 
-    /// As [`Self::shown_at`], in the part of `place` the minimap's frame leaves clear, for what is
-    /// drawn along the map's edges to stay out from under the frame.
-    fn inside_frame(
-        mut place: MinimapPlace,
-        pixels_per_point: f32,
-        map_width: u32,
-        map_height: u32,
-    ) -> Option<MinimapMap> {
-        place.rect = clear_square(place.rect, pixels_per_point);
-        MinimapMap::shown_at(place, map_width, map_height)
-    }
-
     /// The minimap of a map `map_width` by `map_height` pixels fitted into `square`: the map fills
     /// the square along its longer side and stands in the middle of it along its shorter one,
     /// which is how the game lays a map that is not square out in the room it has for its minimap.
@@ -506,14 +494,15 @@ impl MinimapMap {
         )
     }
 
-    /// Where on the screen the minimap shows a view with the corners `start` and `end` on the map,
-    /// in map pixels.
+    /// Where on the screen to outline a view with the corners `start` and `end` on the map, in map
+    /// pixels: where the minimap shows it, less what its frame covers along the map's edges.
     ///
     /// The game lets a view scroll past the map's bottom edge, to bring the bottom of the map out
     /// from under the console. As with SC:R's own box of the viewer's view, the bottom side then
     /// stays at the map's edge and only the top side moves further down.
-    fn view_rect(&self, (start, end): ((f32, f32), (f32, f32))) -> Rect {
-        Rect::from_two_pos(self.screen_point(start), self.screen_point(end)).intersect(self.area)
+    fn view_rect(&self, (start, end): ((f32, f32), (f32, f32)), pixels_per_point: f32) -> Rect {
+        Rect::from_two_pos(self.screen_point(start), self.screen_point(end))
+            .intersect(clear_square(self.area, pixels_per_point))
     }
 
     /// The place on the map the minimap shows at `point` of the screen, kept to the map.
@@ -2720,9 +2709,9 @@ mod tests {
             ),
             is_the_map: true,
         };
-        let minimap = MinimapMap::inside_frame(place, scale, 4096, 4096).unwrap();
+        let minimap = MinimapMap::shown_at(place, 4096, 4096).unwrap();
         // The left and right edges fall halfway into pixels 13 and 301, which the frame covers.
-        let whole_map = minimap.view_rect(((0.0, 0.0), (4096.0, 4096.0))) * scale;
+        let whole_map = minimap.view_rect(((0.0, 0.0), (4096.0, 4096.0)), scale) * scale;
         assert!(
             (whole_map.min - pos2(14.0, 783.0)).length() < 0.001,
             "{whole_map:?}"
@@ -2730,6 +2719,17 @@ mod tests {
         assert!(
             (whole_map.max - pos2(301.0, 1071.0)).length() < 0.001,
             "{whole_map:?}"
+        );
+        // Only what is under the frame is cut off: the rest is where the minimap shows it, a map
+        // pixel being 288 / 4096 of a screen pixel.
+        let inside = minimap.view_rect(((512.0, 1024.0), (1536.0, 1536.0)), scale) * scale;
+        assert!(
+            (inside.min - pos2(49.5, 855.0)).length() < 0.001,
+            "{inside:?}"
+        );
+        assert!(
+            (inside.max - pos2(121.5, 891.0)).length() < 0.001,
+            "{inside:?}"
         );
     }
 
@@ -2741,12 +2741,12 @@ mod tests {
         };
         let minimap = MinimapMap::shown_at(place, 4096, 4096).unwrap();
         assert_eq!(
-            minimap.view_rect(((1024.0, 3680.0), (1872.0, 4160.0))),
+            minimap.view_rect(((1024.0, 3680.0), (1872.0, 4160.0)), 1.0),
             egui::Rect::from_min_max(pos2(74.0, 730.0), pos2(127.0, 756.0))
         );
         // A view inside the map keeps its full height.
         assert_eq!(
-            minimap.view_rect(((1024.0, 1600.0), (1872.0, 2080.0))),
+            minimap.view_rect(((1024.0, 1600.0), (1872.0, 2080.0)), 1.0),
             egui::Rect::from_min_max(pos2(74.0, 600.0), pos2(127.0, 630.0))
         );
     }

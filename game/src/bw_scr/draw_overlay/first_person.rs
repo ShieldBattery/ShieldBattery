@@ -150,9 +150,9 @@ impl OverlayState {
             Order::Background,
             Id::new("player_view_outlines"),
         ));
-        let minimap = self.minimap_place.and_then(|place| {
-            MinimapMap::inside_frame(place, painter.pixels_per_point(), map_size.0, map_size.1)
-        });
+        let minimap = self
+            .minimap_place
+            .and_then(|place| MinimapMap::shown_at(place, map_size.0, map_size.1));
         let all = self.shell.panel_prefs().player_cameras;
         for outline in outlines.iter().filter(|x| all || x.left_by_viewer) {
             if let Some(over_game) = outline.over_game {
@@ -167,7 +167,7 @@ impl OverlayState {
             }
             if let Some(minimap) = &minimap {
                 painter.rect_stroke(
-                    minimap.view_rect(outline.on_map),
+                    minimap.view_rect(outline.on_map, painter.pixels_per_point()),
                     0.0,
                     Stroke::new(1.0, outline.color),
                     egui::StrokeKind::Inside,
