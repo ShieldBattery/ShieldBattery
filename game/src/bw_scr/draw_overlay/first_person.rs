@@ -143,7 +143,7 @@ impl OverlayState {
         if render_size.0 == 0 || outlines.is_empty() {
             return;
         }
-        let scale = self.screen_size.0 as f32 / render_size.0 as f32;
+        let scale = self.screen.points().x / render_size.0 as f32;
         let to_egui = |(x, y): (f32, f32)| pos2(x * scale, y * scale);
         // Under every panel, as the game's own outline of the viewer's view on the minimap is.
         let painter = ctx.layer_painter(LayerId::new(
@@ -196,7 +196,7 @@ impl OverlayState {
         if render_size.0 == 0 {
             return;
         }
-        let scale = self.screen_size.0 as f32 / render_size.0 as f32;
+        let scale = self.screen.points().x / render_size.0 as f32;
         let to_egui = |(x, y): (f32, f32)| pos2(x * scale, y * scale);
         // Under every panel: the cursor is part of the game being watched, not of the controls
         // over it.
@@ -278,7 +278,7 @@ impl OverlayState {
         // size setting the same way.
         let art_scale = sprite.art_scale(view.cursor_scale, view.legacy_cursor_sizing);
         let window_height = self.window_size.1.max(1) as f32;
-        let points_per_pixel = self.screen_size.1 as f32 / window_height;
+        let points_per_pixel = self.screen.points().y / window_height;
         let sprite_scale = art_scale / CURSOR_ATLAS_ART_SCALE * points_per_pixel * zoom;
         let size = CURSOR_CELL * sprite_scale;
         let top_left = point - sprite.hotspot() * sprite_scale;
