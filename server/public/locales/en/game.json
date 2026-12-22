@@ -707,7 +707,7 @@
     "order": "Order",
     "orderAttack": "Attacking a unit",
     "orderAttackMove": "Attack-move to ({{x}}, {{y}})",
-    "orderBusy": "Busy with an order of its own",
+    "orderBusy": "Busy",
     "orderGatherGas": "Gathering gas",
     "orderGatherMinerals": "Gathering minerals",
     "orderHold": "Hold position",

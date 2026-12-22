@@ -561,7 +561,13 @@ pub(super) fn held_moment(
         .memory(|memory| memory.area_rect(id))
         .map_or(120.0, |x| x.height());
     let anchor = coaching::anchor(moment);
-    let rect = coaching::place_callout(vec2(width, height), anchor, world, top, avoid);
+    let rect = coaching::place_callout(
+        vec2(width, height),
+        anchor,
+        coaching::callout_room(screen),
+        top,
+        avoid,
+    );
     let painter = ctx
         .layer_painter(egui::LayerId::new(
             Order::Background,

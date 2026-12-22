@@ -472,6 +472,15 @@ struct BarPlaces {
 /// The height of the bar's row.
 const BAR_HEIGHT: f32 = 38.0;
 
+/// How far the strip of keys stands above the console.
+const KEY_STRIP_GAP: f32 = 10.0;
+
+/// How tall the strip of keys is, its padding included.
+const KEY_STRIP_HEIGHT: f32 = 32.0;
+
+/// The strip of keys' padding above and below its row.
+const KEY_STRIP_PAD: i8 = 5;
+
 /// The least room between a card and the goals panel beside it.
 const CARD_GAP: f32 = 12.0;
 
@@ -1283,7 +1292,7 @@ fn key_strip(ctx: &Context, screen: Rect, keys: &[KeyEntry]) {
     if keys.is_empty() {
         return;
     }
-    let bottom = coaching::world(screen).bottom() - 10.0;
+    let bottom = coaching::world(screen).bottom() - KEY_STRIP_GAP;
     let id = Id::new("sb_scenario_keys");
     // Centered by its width as last drawn.
     let width = ctx
@@ -1301,22 +1310,26 @@ fn key_strip(ctx: &Context, screen: Rect, keys: &[KeyEntry]) {
             Frame::NONE
                 .fill(theme::alpha(BLUE10, 0.72))
                 .corner_radius(corner_radius)
-                .inner_margin(Margin::symmetric(12, 5))
+                .inner_margin(Margin::symmetric(12, KEY_STRIP_PAD))
                 .show(ui, |ui| {
-                    row(ui, 22.0, |ui| {
-                        ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
-                        let spec =
-                            text::body(12.5, BodyWeight::Medium).with_color(theme::TEXT_SECONDARY);
-                        for (index, (caps, label)) in keys.iter().enumerate() {
-                            if index > 0 {
-                                ui.add_space(10.0);
+                    row(
+                        ui,
+                        KEY_STRIP_HEIGHT - 2.0 * f32::from(KEY_STRIP_PAD),
+                        |ui| {
+                            ui.spacing_mut().item_spacing = vec2(6.0, 0.0);
+                            let spec = text::body(12.5, BodyWeight::Medium)
+                                .with_color(theme::TEXT_SECONDARY);
+                            for (index, (caps, label)) in keys.iter().enumerate() {
+                                if index > 0 {
+                                    ui.add_space(10.0);
+                                }
+                                for cap in caps {
+                                    widgets::kbd(ui, cap);
+                                }
+                                ui.label(spec.job(label));
                             }
-                            for cap in caps {
-                                widgets::kbd(ui, cap);
-                            }
-                            ui.label(spec.job(label));
-                        }
-                    });
+                        },
+                    );
                 });
         });
 }

@@ -1135,6 +1135,31 @@ fn the_scenario_surfaces_draw_a_goal_of_every_kind() {
 }
 
 #[test]
+fn a_hint_for_something_below_the_screen_stands_clear_of_the_strip_of_keys() {
+    for size in [
+        vec2(1920.0, 1080.0),
+        vec2(1280.0, 720.0),
+        vec2(1024.0, 640.0),
+    ] {
+        let mut view = session_view(ScenarioMode::Watch);
+        let session = view.session.as_mut().unwrap();
+        session.moments[0].marks = vec![MarkView::Ring {
+            units: vec![(pos2(size.x * 0.5, size.y * 3.0), 14.0)],
+        }];
+        let (_, rects) = drawn(
+            &view,
+            size,
+            &["sb_scenario_moment_card", "sb_scenario_keys"],
+        );
+        let (hint, keys) = (rects[0].unwrap(), rects[1].unwrap());
+        assert!(
+            hint.bottom() <= keys.top(),
+            "{size:?}: {hint:?} over {keys:?}"
+        );
+    }
+}
+
+#[test]
 fn a_played_scenario_draws_none_of_the_setups_controls() {
     for mode in MODES {
         let (_, rects) = drawn(

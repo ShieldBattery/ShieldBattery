@@ -435,7 +435,7 @@ impl OrderView {
     fn text(self) -> String {
         match self {
             OrderView::Idle => tr!("sandbox.orderIdle", "Idle"),
-            OrderView::Busy => tr!("sandbox.orderBusy", "Busy with an order of its own"),
+            OrderView::Busy => tr!("sandbox.orderBusy", "Busy"),
             OrderView::Move { x, y } => {
                 tr!("sandbox.orderMove", "Move to ({{x}}, {{y}})", x = x, y = y)
             }

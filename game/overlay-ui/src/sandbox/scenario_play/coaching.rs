@@ -54,6 +54,14 @@ pub(super) fn world(screen: Rect) -> Rect {
     Rect::from_min_max(screen.min, pos2(screen.right(), console_top))
 }
 
+/// The part of the world callouts stand in: all of it above the strip of keys at its foot, which one
+/// tied to something below the screen would otherwise cover.
+pub(super) fn callout_room(screen: Rect) -> Rect {
+    let mut room = world(screen);
+    room.max.y -= super::KEY_STRIP_GAP + super::KEY_STRIP_HEIGHT;
+    room
+}
+
 /// Draws the moments that show at the frame the world is on: their marks under everything, and
 /// the caption of each one but `held` in a callout. `top` is where the room below the bar and the
 /// timeline starts, which a callout with nothing to tie to stands under; callouts keep off `avoid`,
@@ -72,6 +80,7 @@ pub(super) fn draw(
             Id::new("sb_scenario_coach"),
         ))
         .with_clip_rect(world);
+    let room = callout_room(screen);
     let mut stacked = 0.0;
     for (index, moment) in session.moments.iter().enumerate() {
         let shown = ctx.animate_bool_with_time(
@@ -91,7 +100,7 @@ pub(super) fn draw(
             continue;
         };
         let size = callout_size(ctx, caption);
-        let rect = place_callout(size, anchor(moment), world, top + stacked, avoid);
+        let rect = place_callout(size, anchor(moment), room, top + stacked, avoid);
         if anchor(moment).is_none() {
             stacked += size.y + 8.0;
         }
@@ -241,22 +250,22 @@ fn callout_size(ctx: &Context, caption: &str) -> egui::Vec2 {
 }
 
 /// Where a callout of `size` stands: to the right of what it ties to, or to its left where the
-/// right has no room, above it and kept in `world` under `top`; with nothing to tie to, centered
+/// right has no room, above it and kept in `room` under `top`; with nothing to tie to, centered
 /// under `top`. One that would stand on `avoid` moves left of it, or under it where that would
 /// cover what it ties to.
 pub(super) fn place_callout(
     size: egui::Vec2,
     anchor: Option<(Pos2, f32)>,
-    world: Rect,
+    room: Rect,
     top: f32,
     avoid: Option<Rect>,
 ) -> Rect {
     let margin = super::super::EDGE_GAP;
-    let rect = callout_spot(size, anchor, world, top, margin);
+    let rect = callout_spot(size, anchor, room, top, margin);
     let Some(avoid) = avoid.filter(|x| x.expand(margin * 0.5).intersects(rect)) else {
         return rect;
     };
-    let left = (avoid.left() - margin - size.x).max(world.left() + margin);
+    let left = (avoid.left() - margin - size.x).max(room.left() + margin);
     let beside = rect.translate(vec2(left - rect.left(), 0.0));
     let covers = |rect: Rect| {
         anchor.is_some_and(|(point, radius)| {
@@ -268,7 +277,7 @@ pub(super) fn place_callout(
     };
     let below = avoid.bottom() + margin;
     let under = rect.translate(vec2(0.0, below - rect.top()));
-    if covers(beside) && under.bottom() <= world.bottom() - margin && !covers(under) {
+    if covers(beside) && under.bottom() <= room.bottom() - margin && !covers(under) {
         under
     } else {
         beside
@@ -278,26 +287,26 @@ pub(super) fn place_callout(
 fn callout_spot(
     size: egui::Vec2,
     anchor: Option<(Pos2, f32)>,
-    world: Rect,
+    room: Rect,
     top: f32,
     margin: f32,
 ) -> Rect {
     match anchor {
         Some((point, radius)) => {
             let mut left = point.x + radius + CALLOUT_GAP;
-            if left + size.x > world.right() - margin {
+            if left + size.x > room.right() - margin {
                 left = point.x - radius - CALLOUT_GAP - size.x;
             }
             let left = left.clamp(
-                world.left() + margin,
-                (world.right() - margin - size.x).max(0.0),
+                room.left() + margin,
+                (room.right() - margin - size.x).max(0.0),
             );
             let top = (point.y - radius - 18.0 - size.y)
                 .max(top)
-                .min(world.bottom() - size.y - margin);
+                .min(room.bottom() - size.y - margin);
             Rect::from_min_size(pos2(left, top), size)
         }
-        None => Rect::from_min_size(pos2(world.center().x - size.x * 0.5, top), size),
+        None => Rect::from_min_size(pos2(room.center().x - size.x * 0.5, top), size),
     }
 }
 
