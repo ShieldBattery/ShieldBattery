@@ -22,6 +22,7 @@ import {
   UpdateLobbyPreferencesRequest,
   UpdateLobbySettingsRequest,
 } from '../../common/lobbies/lobby-network'
+import { carriedOverGameSubType, gameTypeForMap } from '../../common/lobbies/map-game-type'
 import { SbLobbyId } from '../../common/lobbies/sb-lobby-id'
 import { SlotType } from '../../common/lobbies/slot'
 import { SbMapId } from '../../common/maps'
@@ -32,6 +33,7 @@ import { SbUserId } from '../../common/users/sb-user-id'
 import { ThunkAction } from '../dispatch-registry'
 import { resolveDesiredRegion } from '../game-server-regions/region-resolution'
 import logger from '../logging/logger'
+import { fetchBatchMapInfo } from '../maps/action-creators'
 import { abortableThunk, RequestHandlingSpec } from '../network/abortable-thunk'
 import { clientId } from '../network/client-id'
 import { encodeBodyAsParams, fetchJson } from '../network/fetch'
@@ -357,6 +359,42 @@ export function updateLobbySettings(
       signal: spec.signal,
     }),
   )
+}
+
+/**
+ * Changes the map of the lobby the user is currently hosting, along with the game type and teams if
+ * the new map can't be played with the lobby's current ones.
+ */
+export function changeLobbyMap(mapId: SbMapId, spec: RequestHandlingSpec<void>): ThunkAction {
+  return abortableThunk(spec, async (dispatch, getState) => {
+    const { maps } = await fetchBatchMapInfo([mapId], spec.signal)
+    const map = maps.find(m => m.id === mapId)
+    if (!map) {
+      throw new Error(`map ${mapId} could not be found`)
+    }
+
+    const { gameType, gameSubType, map: currentMap } = getState().lobby.info
+    const nextGameType = gameTypeForMap(gameType, map.kind)
+    const nextGameSubType = carriedOverGameSubType({
+      gameType,
+      gameSubType,
+      prevSlots: currentMap?.mapData.slots,
+      nextGameType,
+      slots: map.mapData.slots,
+    })
+    await new Promise<void>((resolve, reject) => {
+      dispatch(
+        updateLobbySettings(
+          {
+            map: mapId,
+            gameType: nextGameType !== gameType ? nextGameType : undefined,
+            gameSubType: nextGameSubType !== gameSubType ? nextGameSubType : undefined,
+          },
+          { signal: spec.signal, onSuccess: resolve, onError: reject },
+        ),
+      )
+    })
+  })
 }
 
 /** Moves the occupant of `fromSlotId` into `toSlotId`, swapping the two occupants if it's taken. */

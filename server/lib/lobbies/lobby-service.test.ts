@@ -2400,6 +2400,29 @@ describe('lobbies/lobby-service', () => {
       })
     })
 
+    test('a queued UMS map is skipped by a lobby with a melee game type', async () => {
+      mockMaps(BIG_GAME_HUNTERS, TWO_SLOT_MAP, UMS_MAP)
+      const { id } = await createLobby(host, 'Listed lobby', 'listed')
+      await joinLobby(joiner, id)
+      await lobbyService.updateSettings({
+        client: host.client,
+        lobbyId: id,
+        mapQueue: [UMS_MAP.id, TWO_SLOT_MAP.id],
+      })
+      await runCountdown(host)
+      fakeNydus.publish.mockClear()
+
+      endGame()
+
+      const lobby = lobbyService.lobbies.get(id)!
+      expect(lobby.gameType).toBe(GameType.Melee)
+      expect(lobby.map!.id).toBe(TWO_SLOT_MAP.id)
+      expect(lobbyPublishes(id).at(-1)).toMatchObject({
+        type: 'mapQueueAdvance',
+        skippedMapIds: [UMS_MAP.id],
+      })
+    })
+
     test('a queue loops back to the first map after every queued map has been played', async () => {
       mockMaps(BIG_GAME_HUNTERS, TWO_SLOT_MAP)
       const { id } = await createLobby(host, 'Listed lobby', 'listed')

@@ -1,4 +1,4 @@
-import { useId, useImperativeHandle } from 'react'
+import { useId, useImperativeHandle, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { ReadonlyDeep } from 'type-fest'
@@ -10,7 +10,8 @@ import {
   gameTypeToLabel,
   isTeamType,
 } from '../../../common/games/game-type'
-import { adjustedGameSubType, MAX_OBSERVERS } from '../../../common/lobbies'
+import { adjustedGameSubType, isUms, MAX_OBSERVERS } from '../../../common/lobbies'
+import { carriedOverGameSubType, gameTypeForMap } from '../../../common/lobbies/map-game-type'
 import { SbMapId, tilesetToName } from '../../../common/maps'
 import { useForm, useFormCallbacks, Validator } from '../../forms/form-hook'
 import { MaterialIcon } from '../../icons/material/material-icon'
@@ -24,7 +25,6 @@ import { InputError } from '../../material/input-error'
 import { useAppDispatch, useAppSelector } from '../../redux-hooks'
 import { bodyLarge, bodySmall, labelLarge, singleLine } from '../../styles/typography'
 import { warpFieldDescription, WarpFieldFixesInfo } from '../warp-field'
-import { gameTypeForSelectedMap } from './map-game-type'
 import { SlotsPreview } from './slots-preview'
 import { TeamSplitPicker } from './team-split-picker'
 
@@ -384,6 +384,9 @@ export function GameSetupForm({
   const mapIdError = bindCustom('mapId').errorText
   const gameType = getInputValue('gameType')
   const selectedMapInfo = useAppSelector(s => (mapId ? s.maps.byId.get(mapId) : undefined))
+  // The last game type other than Use Map Settings, to go back to when a UMS map that switched the
+  // form to it is swapped for a melee one
+  const [regularGameType, setRegularGameType] = useState<GameType>()
 
   const changeMap = (newMapId: SbMapId) => {
     // Every path that delivers a pickable map (recent maps, the server browser, local uploads)
@@ -396,50 +399,33 @@ export function GameSetupForm({
         return
       }
 
-      if (isTeamType(gameType)) {
-        const subType = getInputValue('gameSubType')
-        const adjusted = adjustedGameSubType({
-          gameType,
-          subType,
-          prevSlots: selectedMapInfo?.mapData.slots,
-          slots: newMapInfo.mapData.slots,
-        })
-        if (adjusted !== subType) {
-          setInputValue('gameSubType', adjusted)
-        }
-      }
-
-      const impliedGameType = gameTypeForSelectedMap(gameType, newMapInfo.kind)
-      if (impliedGameType !== gameType) {
-        changeGameType(impliedGameType)
-      }
+      const newGameType = gameTypeForMap(gameType, newMapInfo.kind, regularGameType)
+      changeSetup(newGameType, newMapInfo.mapData.slots)
     })
     setInputValue('mapId', newMapId)
   }
 
-  const changeGameType = (newGameType: GameType) => {
-    if (isTeamType(newGameType) && selectedMapInfo) {
+  /** Changes the game type, on a map with `slots` player slots, keeping the sub-type valid. */
+  const changeSetup = (newGameType: GameType, slots: number | undefined) => {
+    if (isTeamType(newGameType) && slots !== undefined) {
       const subType = getInputValue('gameSubType')
-      const {
-        mapData: { slots },
-      } = selectedMapInfo
-      // Sub-types only share meaning within a kind: a seat count for top vs bottom, a team count
-      // for team melee/FFA. A sub-type carried across kinds (or in from a non-team type) has no
-      // meaning to preserve, so it's treated as never set and takes the new type's default.
-      const sameSubTypeKind =
-        isTeamType(gameType) &&
-        (gameType === GameType.TopVsBottom) === (newGameType === GameType.TopVsBottom)
-      const adjusted = adjustedGameSubType({
-        gameType: newGameType,
-        subType: sameSubTypeKind ? subType : 0,
-        prevSlots: slots,
+      const newSubType = carriedOverGameSubType({
+        gameType,
+        gameSubType: subType,
+        prevSlots: selectedMapInfo?.mapData.slots,
+        nextGameType: newGameType,
         slots,
       })
-      if (adjusted !== subType) {
-        setInputValue('gameSubType', adjusted)
+      if (newSubType !== subType) {
+        setInputValue('gameSubType', newSubType)
       }
     }
-    setInputValue('gameType', newGameType)
+    if (newGameType !== gameType) {
+      setInputValue('gameType', newGameType)
+      if (!isUms(gameType)) {
+        setRegularGameType(gameType)
+      }
+    }
   }
 
   useImperativeHandle(ref, () => ({
@@ -475,7 +461,7 @@ export function GameSetupForm({
                   selected={type === gameType}
                   checkmark={false}
                   disabled={disabled}
-                  onClick={() => changeGameType(type)}
+                  onClick={() => changeSetup(type, selectedMapInfo?.mapData.slots)}
                 />
               ))}
             </GameTypeRow>

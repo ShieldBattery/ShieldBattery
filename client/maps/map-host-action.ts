@@ -4,7 +4,7 @@ import { urlPath } from '../../common/urls'
 import { redirectToLogin, useSelfUser } from '../auth/auth-utils'
 import { openDialog } from '../dialogs/action-creators'
 import { DialogType } from '../dialogs/dialog-type'
-import { updateLobbySettings } from '../lobbies/action-creators'
+import { changeLobbyMap } from '../lobbies/action-creators'
 import { isInLobby } from '../lobbies/lobby-reducer'
 import { navigateToLobby } from '../lobbies/lobby-url'
 import { push } from '../navigation/routing'
@@ -68,19 +68,16 @@ export function useMapHostAction(): {
       return
     }
     dispatch(
-      updateLobbySettings(
-        { map: mapId },
-        {
-          onSuccess: () => navigateToLobby(lobbyId, lobbyName),
-          onError: () =>
-            snackbarController.showSnackbar(
-              t(
-                'maps.page.useInLobbyError',
-                "Couldn't change your lobby's map. It may not fit the lobby's current setup.",
-              ),
+      changeLobbyMap(mapId, {
+        onSuccess: () => navigateToLobby(lobbyId, lobbyName),
+        onError: () =>
+          snackbarController.showSnackbar(
+            t(
+              'maps.page.useInLobbyError',
+              "Couldn't change your lobby's map. It may not fit the lobby's current setup.",
             ),
-        },
-      ),
+          ),
+      }),
     )
   }
 

@@ -34,7 +34,7 @@ import { makeServerRsUrl } from '../network/server-url'
 import { UploadedMap } from './actions'
 import { ClientSideUploadError, uploadFile } from './upload'
 
-function fetchBatchMapInfo(mapIds: ReadonlyArray<SbMapId>, signal?: AbortSignal) {
+export function fetchBatchMapInfo(mapIds: ReadonlyArray<SbMapId>, signal?: AbortSignal) {
   const params = mapIds.map(m => urlPath`m=${m}`).join('&')
   return fetchJson<GetBatchMapInfoResponse>(apiUrl`maps/batch-info` + '?' + params, { signal })
 }

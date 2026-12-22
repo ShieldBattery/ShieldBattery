@@ -12,6 +12,7 @@ import { MapPicker, MapPickerMode, useMapPickerSession } from '../../maps/map-pi
 import { MAP_FILE_EXTENSIONS, useUploadMapFiles } from '../../maps/map-uploads'
 import { IconButton } from '../../material/button'
 import { elevationPlus1 } from '../../material/shadows'
+import { useStableCallback } from '../../react/state-hooks'
 import { bodyLarge, bodySmall, singleLine, titleLarge } from '../../styles/typography'
 import { GameSetupModel } from './game-setup-form'
 
@@ -187,6 +188,7 @@ export function GameSetupPage({
   const { t } = useTranslation()
   const pickerSession = useMapPickerSession()
   const browsing = picker.mode !== undefined
+  const getSelectedMapId = useStableCallback(() => selectedMapId)
 
   const uploadFiles = useUploadMapFiles({
     onStart: () => {
@@ -196,8 +198,13 @@ export function GameSetupPage({
       pickerSession.showUploads()
     },
     onUploaded: (map, files) => {
-      // With several files there's no telling which one was meant, so they're only shown
-      if (files.length === 1) {
+      // With several files there's no telling which one was meant, so they're only shown. The upload
+      // keeps the callback of the render it started in, so `selectedMapId` is the lobby's map from
+      // back then: another one picked since is the one the user wants.
+      if (
+        files.length === 1 &&
+        (picker.mode === MapPickerMode.Queue || getSelectedMapId() === selectedMapId)
+      ) {
         onMapPicked(map.id)
       }
     },

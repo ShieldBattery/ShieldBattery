@@ -6,7 +6,6 @@ import { GameServerRegion, GameServerRegionId } from '../../../common/game-serve
 import { GameConfig, GameSource } from '../../../common/games/configuration'
 import { GameType, isTeamType } from '../../../common/games/game-type'
 import {
-  adjustedGameSubType,
   BenchedUser,
   findBenchedUser,
   findSlotById,
@@ -52,6 +51,7 @@ import {
   LobbySlotCreateEvent,
   LobbySummaryJson,
 } from '../../../common/lobbies/lobby-network'
+import { carriedOverGameSubType, gameTypeForMap } from '../../../common/lobbies/map-game-type'
 import { SbLobbyId } from '../../../common/lobbies/sb-lobby-id'
 import * as Slots from '../../../common/lobbies/slot'
 import { Slot, SlotType } from '../../../common/lobbies/slot'
@@ -406,18 +406,21 @@ async function fetchMapQueue(mapIds: ReadonlyArray<SbMapId>): Promise<MapInfo[]>
 function advanceMapQueue(lobby: Lobby): { lobby: Lobby; skippedMapIds: SbMapId[] } {
   const skippedMapIds: SbMapId[] = []
   for (const [i, map] of lobby.mapQueue.entries()) {
+    if (gameTypeForMap(lobby.gameType, map.kind) !== lobby.gameType) {
+      skippedMapIds.push(map.id)
+      continue
+    }
     try {
       const settings = validatedLobbySettings({
         map,
         gameType: lobby.gameType,
-        gameSubType: isTeamType(lobby.gameType)
-          ? adjustedGameSubType({
-              gameType: lobby.gameType,
-              subType: lobby.gameSubType,
-              prevSlots: lobby.map!.mapData.slots,
-              slots: map.mapData.slots,
-            })
-          : 0,
+        gameSubType: carriedOverGameSubType({
+          gameType: lobby.gameType,
+          gameSubType: lobby.gameSubType,
+          prevSlots: lobby.map!.mapData.slots,
+          nextGameType: lobby.gameType,
+          slots: map.mapData.slots,
+        }),
         allowObservers: hasObservers(lobby),
         useLegacyLimits: lobby.useLegacyLimits,
         starcraftCompatibleReplays: lobby.starcraftCompatibleReplays,

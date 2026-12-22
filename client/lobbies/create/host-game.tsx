@@ -9,6 +9,7 @@ import { LOBBY_NAME_MAXLENGTH } from '../../../common/constants'
 import { GameType, gameTypeToLabel, isTeamType } from '../../../common/games/game-type'
 import { LobbyVisibility, MAX_MAP_QUEUE, NUM_RECENT_MAPS } from '../../../common/lobbies'
 import { UpdateLobbyPreferencesRequest } from '../../../common/lobbies/lobby-network'
+import { gameTypeForMap } from '../../../common/lobbies/map-game-type'
 import { makeMapCollectionId, makeSbMapId, MapCollectionId, SbMapId } from '../../../common/maps'
 import { useSelfUser } from '../../auth/auth-utils'
 import { openDialog, openSimpleDialog } from '../../dialogs/action-creators'
@@ -39,7 +40,6 @@ import {
   SectionHeader,
 } from './game-setup-form'
 import { formatGameSetupSummary, GameSetupPage, useMapPickerState } from './game-setup-page'
-import { gameTypeForSelectedMap } from './map-game-type'
 import { VisibilityPicker } from './visibility-picker'
 
 const LoadingContainer = styled.div`
@@ -274,10 +274,9 @@ function HostGameContent({
   // edit would keep overwriting what the user is typing.
   const [initial] = useState(() => ({
     name: prefsName,
-    gameType: gameTypeForSelectedMap(
-      prefsGameType ?? GameType.Melee,
-      preselectedMapKind ?? 'melee',
-    ),
+    gameType: preselectedMapKind
+      ? gameTypeForMap(prefsGameType ?? GameType.Melee, preselectedMapKind)
+      : (prefsGameType ?? GameType.Melee),
     gameSubType: prefsGameSubType,
     useLegacyLimits: prefsUseLegacyLimits ?? false,
     starcraftCompatibleReplays: prefsStarcraftCompatibleReplays ?? true,
