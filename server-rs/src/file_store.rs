@@ -113,6 +113,15 @@ impl FileStore {
         }
     }
 
+    /// Reads the entire contents of `filename`, or returns `None` if there is no such file. Any
+    /// other failure to read it (e.g. the store being unreachable) is an error.
+    pub async fn read_if_exists(&self, filename: &str) -> eyre::Result<Option<Vec<u8>>> {
+        match self {
+            FileStore::Local(store) => store.read_if_exists(filename).await,
+            FileStore::Spaces(store) => store.read_if_exists(filename).await,
+        }
+    }
+
     /// Deletes `filename`. Deleting a file that doesn't exist is not an error.
     pub async fn delete(&self, filename: &str) -> eyre::Result<()> {
         match self {
@@ -142,7 +151,12 @@ trait FileStoreImpl {
         data: Vec<u8>,
         options: &WriteOptions,
     ) -> eyre::Result<()>;
-    async fn read(&self, filename: &str) -> eyre::Result<Vec<u8>>;
+    async fn read_if_exists(&self, filename: &str) -> eyre::Result<Option<Vec<u8>>>;
+    async fn read(&self, filename: &str) -> eyre::Result<Vec<u8>> {
+        self.read_if_exists(filename)
+            .await?
+            .ok_or_else(|| eyre::eyre!("Failed to read file: it doesn't exist"))
+    }
     async fn delete(&self, filename: &str) -> eyre::Result<()>;
 }
 
@@ -305,11 +319,13 @@ impl FileStoreImpl for LocalFileStore {
         Ok(())
     }
 
-    async fn read(&self, filename: &str) -> eyre::Result<Vec<u8>> {
+    async fn read_if_exists(&self, filename: &str) -> eyre::Result<Option<Vec<u8>>> {
         let full_path = self.get_full_path(filename)?;
-        tokio::fs::read(&full_path)
-            .await
-            .wrap_err("Failed to read file")
+        match tokio::fs::read(&full_path).await {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(err).wrap_err("Failed to read file"),
+        }
     }
 
     async fn delete(&self, filename: &str) -> eyre::Result<()> {
@@ -504,23 +520,29 @@ impl FileStoreImpl for SpacesFileStore {
         Ok(())
     }
 
-    async fn read(&self, filename: &str) -> eyre::Result<Vec<u8>> {
+    async fn read_if_exists(&self, filename: &str) -> eyre::Result<Option<Vec<u8>>> {
         let normalized = self.normalize_path(filename)?;
-        let output = self
+        let output = match self
             .client
             .get_object()
             .bucket(&self.bucket)
             .key(&normalized)
             .send()
             .await
-            .wrap_err("Failed to download file")?;
+        {
+            Ok(output) => output,
+            Err(err) if err.as_service_error().is_some_and(|e| e.is_no_such_key()) => {
+                return Ok(None);
+            }
+            Err(err) => return Err(err).wrap_err("Failed to download file"),
+        };
         let bytes = output
             .body
             .collect()
             .await
             .wrap_err("Failed to read file body")?;
 
-        Ok(bytes.to_vec())
+        Ok(Some(bytes.to_vec()))
     }
 
     async fn delete(&self, filename: &str) -> eyre::Result<()> {
@@ -629,6 +651,21 @@ mod tests {
     async fn read_missing_file_errors() {
         let root = TempRoot::new();
         assert!(root.store().read("missing").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn read_if_exists_only_reports_missing_files_as_missing() {
+        let root = TempRoot::new();
+        let store = root.store();
+        let opts = WriteOptions::default();
+        store.write("dir/f", b"x".to_vec(), &opts).await.unwrap();
+        assert_eq!(
+            store.read_if_exists("dir/f").await.unwrap(),
+            Some(b"x".to_vec())
+        );
+        assert_eq!(store.read_if_exists("dir/missing").await.unwrap(), None);
+        // A directory is there, but can't be read
+        assert!(store.read_if_exists("dir").await.is_err());
     }
 
     #[tokio::test]

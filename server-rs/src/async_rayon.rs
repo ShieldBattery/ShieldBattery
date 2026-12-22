@@ -6,6 +6,7 @@ use std::{
     thread,
 };
 
+use rayon::ThreadPool;
 use tokio::sync::oneshot;
 
 /// Spawns a task on the Rayon thread pool in LIFO order, producing a future that can be polled on
@@ -16,14 +17,37 @@ where
     F: FnOnce() -> R + Send + 'static,
     R: Send + 'static,
 {
+    let (job, future) = into_job(func);
+    rayon::spawn(job);
+    future
+}
+
+/// Like [`spawn_rayon`], but runs the task in `pool` instead of the global thread pool. Any Rayon
+/// work the task starts stays in `pool` as well, so heavy tasks can't keep the global pool's users
+/// waiting.
+pub fn spawn_rayon_in<F, R>(pool: &ThreadPool, func: F) -> RayonFuture<R>
+where
+    F: FnOnce() -> R + Send + 'static,
+    R: Send + 'static,
+{
+    let (job, future) = into_job(func);
+    pool.spawn(job);
+    future
+}
+
+/// Wraps `func` into a job for a Rayon thread pool, and the future that gets its result.
+fn into_job<F, R>(func: F) -> (impl FnOnce() + Send + 'static, RayonFuture<R>)
+where
+    F: FnOnce() -> R + Send + 'static,
+    R: Send + 'static,
+{
     let rt = tokio::runtime::Handle::current();
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    rayon::spawn(move || {
+    let (tx, rx) = oneshot::channel();
+    let job = move || {
         let _guard = rt.enter();
         let _ = tx.send(catch_unwind(AssertUnwindSafe(func)));
-    });
-
-    RayonFuture(rx)
+    };
+    (job, RayonFuture(rx))
 }
 
 #[must_use]
@@ -70,6 +94,22 @@ mod tests {
 
         assert_eq!(result, 4);
         assert_eq!(rayon::current_thread_index(), None);
+    }
+
+    #[tokio::test]
+    async fn spawn_rayon_in_runs_nested_work_in_the_given_pool() {
+        let pool = ThreadPoolBuilder::new()
+            .num_threads(2)
+            .thread_name(|i| format!("given-pool-{i}"))
+            .build()
+            .unwrap();
+        let in_pool = || {
+            thread::current()
+                .name()
+                .is_some_and(|name| name.starts_with("given-pool-"))
+        };
+        let result = spawn_rayon_in(&pool, move || rayon::join(in_pool, in_pool)).await;
+        assert_eq!(result, (true, true));
     }
 
     #[tokio::test]

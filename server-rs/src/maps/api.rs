@@ -3,16 +3,18 @@
 //! to 100 MB.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::extract::multipart::MultipartError;
-use axum::extract::{DefaultBodyLimit, Multipart, Path, State};
-use axum::http::StatusCode;
+use axum::extract::{DefaultBodyLimit, FromRequest, Multipart, Path, Request, State};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use color_eyre::eyre::eyre;
 use serde::Serialize;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tower_http::timeout::TimeoutLayer;
 use tracing::error;
 use typeshare::typeshare;
@@ -29,6 +31,12 @@ const MAP_REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 /// Room for the multipart framing and the other form fields around the file.
 const MULTIPART_OVERHEAD_BYTES: usize = 64 * 1024;
 
+/// The most bytes of uploads held in memory at once, from reading their bodies until they're
+/// stored. Uploads that don't fit wait for their turn. Almost every map is under 1 MB, so this only
+/// limits how many of the largest ones are handled at once.
+const MAX_UPLOAD_BYTES_IN_MEMORY: usize = 3 * MAX_REQUEST_BYTES;
+const MAX_REQUEST_BYTES: usize = MAX_MAP_FILE_BYTES + MULTIPART_OVERHEAD_BYTES;
+
 const UPLOADS_PER_WINDOW: u32 = 20;
 const UPLOAD_WINDOW: Duration = Duration::from_secs(60);
 
@@ -40,9 +48,7 @@ pub fn create_maps_api() -> Router<AppState> {
             "/collections/{collection_id}/download-files",
             get(list_download_files),
         )
-        .layer(DefaultBodyLimit::max(
-            MAX_MAP_FILE_BYTES + MULTIPART_OVERHEAD_BYTES,
-        ))
+        .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
             MAP_REQUEST_TIMEOUT,
@@ -138,13 +144,44 @@ impl From<MultipartError> for MapApiError {
     }
 }
 
-/// Limits how many maps each user can upload per minute.
-#[derive(Default)]
+/// Limits how many maps each user can upload per minute, and how much memory all uploads take.
 pub struct UploadThrottle {
     windows: Mutex<HashMap<SbUserId, (Instant, u32)>>,
+    /// Has one permit for each byte of uploads that can be in memory.
+    memory: Arc<Semaphore>,
+}
+
+impl Default for UploadThrottle {
+    fn default() -> Self {
+        Self {
+            windows: Mutex::default(),
+            memory: Arc::new(Semaphore::new(MAX_UPLOAD_BYTES_IN_MEMORY)),
+        }
+    }
+}
+
+/// The most bytes the body of a request with `headers` can have. The body can't be longer than its
+/// `Content-Length`, and one without a length is only held to the limit for all uploads.
+fn max_body_bytes(headers: &HeaderMap) -> usize {
+    headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok()?.parse().ok())
+        .unwrap_or(MAX_REQUEST_BYTES)
+        .min(MAX_REQUEST_BYTES)
 }
 
 impl UploadThrottle {
+    /// Waits until `bytes` more of uploads fit in memory, and reserves them until the returned
+    /// permit is dropped.
+    async fn reserve_memory(&self, bytes: usize) -> OwnedSemaphorePermit {
+        let bytes = u32::try_from(bytes).expect("a request's size fits in a u32");
+        self.memory
+            .clone()
+            .acquire_many_owned(bytes)
+            .await
+            .expect("upload semaphore is never closed")
+    }
+
     fn try_acquire(&self, user_id: SbUserId) -> bool {
         let now = Instant::now();
         let mut windows = self.windows.lock().expect("upload throttle lock");
@@ -187,7 +224,7 @@ async fn read_upload(mut multipart: Multipart) -> Result<MapUpload, MapApiError>
                 if data.len() > MAX_MAP_FILE_BYTES {
                     return Err(MapApiError::FileTooLarge);
                 }
-                bytes = Some(data.to_vec());
+                bytes = Some(Vec::from(data));
             }
             _ => {}
         }
@@ -203,16 +240,30 @@ async fn read_upload(mut multipart: Multipart) -> Result<MapUpload, MapApiError>
 async fn upload_map(
     State(state): State<AppState>,
     current_user: CurrentUser,
-    multipart: Multipart,
+    request: Request,
 ) -> Result<Json<UploadMapResponse>, MapApiError> {
     if !state.map_upload_throttle.try_acquire(current_user.id) {
         return Err(MapApiError::TooManyUploads);
     }
+    let memory = state
+        .map_upload_throttle
+        .reserve_memory(max_body_bytes(request.headers()))
+        .await;
+    let multipart = Multipart::from_request(request, &state)
+        .await
+        .map_err(|_| MapApiError::BadRequest("Invalid multipart body"))?;
     let upload = read_upload(multipart).await?;
-    let map_id = state
-        .map_ingester
-        .upload(upload.bytes, upload.extension, current_user.id)
-        .await?;
+    // In a task of its own, so a request that times out or is dropped partway doesn't give its
+    // memory back while the map is still being processed.
+    let map_id = tokio::spawn(async move {
+        let _memory = memory;
+        state
+            .map_ingester
+            .upload(upload.bytes, upload.extension, current_user.id)
+            .await
+    })
+    .await
+    .map_err(|e| MapIngestError::Internal(eyre!("Storing an upload failed: {e}")))??;
     Ok(Json(UploadMapResponse { map_id }))
 }
 
@@ -226,4 +277,40 @@ async fn regenerate_map_images(
     }
     state.map_ingester.regenerate_images(map_id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with_content_length(value: &'static str) -> HeaderMap {
+        HeaderMap::from_iter([(header::CONTENT_LENGTH, value.parse().unwrap())])
+    }
+
+    #[test]
+    fn a_body_is_at_most_its_content_length() {
+        assert_eq!(max_body_bytes(&with_content_length("1234")), 1234);
+        assert_eq!(
+            max_body_bytes(&with_content_length("99999999999")),
+            MAX_REQUEST_BYTES
+        );
+        assert_eq!(max_body_bytes(&HeaderMap::new()), MAX_REQUEST_BYTES);
+    }
+
+    #[tokio::test]
+    async fn uploads_wait_until_they_fit_in_memory() {
+        let throttle = UploadThrottle::default();
+        let first = throttle.reserve_memory(MAX_REQUEST_BYTES).await;
+        let _second = throttle.reserve_memory(MAX_REQUEST_BYTES).await;
+        let _third = throttle.reserve_memory(MAX_REQUEST_BYTES).await;
+
+        let mut waiting = Box::pin(throttle.reserve_memory(1));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), &mut waiting)
+                .await
+                .is_err()
+        );
+        drop(first);
+        let _fourth = waiting.await;
+    }
 }

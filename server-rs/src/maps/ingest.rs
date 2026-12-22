@@ -9,12 +9,13 @@ use std::time::Duration;
 use async_graphql::futures_util::{StreamExt, stream};
 use color_eyre::eyre::{self, WrapErr, eyre};
 use data_encoding::HEXLOWER;
+use rayon::{ThreadPool, ThreadPoolBuilder};
 use sqlx::types::Json;
 use sqlx::{PgPool, Postgres, Transaction};
 use tokio::sync::Semaphore;
 use tracing::{error, info, warn};
 
-use crate::async_rayon::spawn_rayon;
+use crate::async_rayon::spawn_rayon_in;
 use crate::configuration::Settings;
 use crate::file_store::{FileStore, WriteOptions};
 use crate::maps::catalog::resolve_map_id;
@@ -45,6 +46,8 @@ const MAINTENANCE_LOCK_KEY: i64 = 0x5342_4d41_5052_5345; // "SBMAPRSE"
 /// Map images are never overwritten (every render is a new generation), so they can be cached
 /// forever.
 const IMAGE_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
+/// The failure recorded for a map whose file isn't in the file store.
+const MISSING_MAP_FILE: &str = "the map file is missing";
 
 #[derive(Debug, thiserror::Error)]
 pub enum MapIngestError {
@@ -117,6 +120,13 @@ fn map_reject_path(hash: &MapHash, extension: &str) -> String {
     format!("map_rejects/{}.{extension}", HEXLOWER.encode(&hash.0))
 }
 
+/// How many threads maps are processed on: half the machine's cores, but at least one for each map
+/// that can be processed at once.
+fn processing_threads(max_concurrent_maps: usize) -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    (cores / 2).max(max_concurrent_maps)
+}
+
 pub struct MapIngester {
     db: PgPool,
     file_store: FileStore,
@@ -125,6 +135,19 @@ pub struct MapIngester {
     /// Limits how many maps are parsed or rendered at once, across uploads and the reparse job.
     parse_permits: Arc<Semaphore>,
     parse_concurrency: usize,
+    /// Where maps are parsed and rendered. Encoding one image spreads over a whole pool, so this
+    /// is kept apart from the global one, and leaves some of the machine's cores alone.
+    pool: ThreadPool,
+}
+
+/// Which images to render when processing a map file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RenderKind {
+    None,
+    /// Real renders, or zero-asset minimaps when there are no render assets.
+    Best,
+    /// Zero-asset minimaps.
+    Minimap,
 }
 
 struct Processed {
@@ -171,23 +194,38 @@ impl MapIngester {
             render_assets,
             parse_permits: Arc::new(Semaphore::new(settings.map_parser_max_concurrent)),
             parse_concurrency: settings.map_parser_max_concurrent,
+            pool: ThreadPoolBuilder::new()
+                .num_threads(processing_threads(settings.map_parser_max_concurrent))
+                .thread_name(|i| format!("map-ingest-{i}"))
+                .build()
+                .expect("map processing threads can be started"),
         }
     }
 
-    /// Parses a map file, and renders its images if `render` is set, on the Rayon pool. Without
-    /// render assets the images are zero-asset minimaps.
-    async fn process(&self, bytes: Arc<Vec<u8>>, render: bool) -> Result<Processed, MapParseError> {
-        let _permit = self
+    /// Parses a map file, and renders its images as `render` says.
+    async fn process(
+        &self,
+        bytes: Arc<Vec<u8>>,
+        render: RenderKind,
+    ) -> Result<Processed, MapParseError> {
+        let permit = self
             .parse_permits
-            .acquire()
+            .clone()
+            .acquire_owned()
             .await
             .expect("parse semaphore is never closed");
         let tables = self.analysis_tables.clone();
-        let assets = self.render_assets.clone();
-        spawn_rayon(move || {
+        let assets = match render {
+            RenderKind::Best => self.render_assets.clone(),
+            RenderKind::Minimap | RenderKind::None => None,
+        };
+        spawn_rayon_in(&self.pool, move || {
+            // Held by the task itself, since it runs to its end even if nothing waits for it
+            // anymore.
+            let _permit = permit;
             catch_unwind(AssertUnwindSafe(|| {
                 let ParsedMapFile { parsed, chk } = parse_map(&bytes, tables.as_deref())?;
-                let images = render.then(|| {
+                let images = (render != RenderKind::None).then(|| {
                     catch_unwind(AssertUnwindSafe(|| {
                         render_map_images(&chk, parsed.ums_content, assets.as_deref())
                             .map_err(|e| format!("{e:#}"))
@@ -257,42 +295,47 @@ impl MapIngester {
         uploaded_by: SbUserId,
     ) -> Result<SbMapId, MapIngestError> {
         let bytes = Arc::new(bytes);
-        let Processed { parsed, images } = match self.process(bytes.clone(), true).await {
+        let Processed { parsed, images } = match self.process(bytes.clone(), RenderKind::Best).await
+        {
             Ok(processed) => processed,
             Err(MapParseError::InvalidFile(reason)) => {
-                warn!(
-                    hash = HEXLOWER.encode(&hash.0),
-                    "Rejected map upload: {reason}"
-                );
-                if let Err(e) = self
-                    .record_rejection(&bytes, extension, &hash, &reason, uploaded_by)
-                    .await
-                {
-                    error!("Failed to record rejected map upload: {e:?}");
-                }
-                return Err(MapIngestError::InvalidMapFile);
+                return Err(self
+                    .reject(&bytes, extension, &hash, &reason, uploaded_by)
+                    .await);
             }
         };
         if !parsed.has_player_slots() {
             return Err(MapIngestError::NoPlayerSlots);
         }
 
+        // Every stored map has images, so a map that can't be rendered gets minimaps instead.
+        let (images, render_error) = match images.expect("images were requested") {
+            Ok(images) => (images, None),
+            Err(reason) => {
+                error!(
+                    hash = HEXLOWER.encode(&hash.0),
+                    "Rendering map images failed: {reason}"
+                );
+                let minimap = self
+                    .process(bytes.clone(), RenderKind::Minimap)
+                    .await
+                    .map_err(|MapParseError::InvalidFile(reason)| reason)
+                    .and_then(|processed| processed.images.expect("images were requested"));
+                match minimap {
+                    Ok(images) => (images, Some(reason)),
+                    Err(minimap_reason) => {
+                        let reason = format!("no image could be made of it: {minimap_reason}");
+                        return Err(self
+                            .reject(&bytes, extension, &hash, &reason, uploaded_by)
+                            .await);
+                    }
+                }
+            }
+        };
+
         // Files go first, so a map row never points at missing files.
-        let (render_version, render_fallback, render_error) =
-            match images.expect("images were requested") {
-                Ok(images) => {
-                    let fallback = images.fallback;
-                    self.write_images(&hash, 1, images).await?;
-                    (MAP_RENDER_VERSION, fallback, None)
-                }
-                Err(reason) => {
-                    error!(
-                        hash = HEXLOWER.encode(&hash.0),
-                        "Rendering map images failed: {reason}"
-                    );
-                    (0, false, Some(reason))
-                }
-            };
+        let render_fallback = images.fallback;
+        self.write_images(&hash, 1, images).await?;
         let bytes = Arc::try_unwrap(bytes).unwrap_or_else(|bytes| (*bytes).clone());
         self.file_store
             .write(
@@ -335,7 +378,7 @@ impl MapIngester {
             MAP_PARSER_VERSION,
             Json(&parsed.start_locations) as _,
             parsed.ums_content,
-            render_version,
+            MAP_RENDER_VERSION,
             render_fallback,
             render_error.as_ref().map(|_| MAP_RENDER_VERSION),
             render_error,
@@ -415,6 +458,28 @@ impl MapIngester {
         Ok(())
     }
 
+    /// Records why an upload was rejected, and returns the error to reject it with.
+    async fn reject(
+        &self,
+        bytes: &[u8],
+        extension: MapExtension,
+        hash: &MapHash,
+        reason: &str,
+        uploaded_by: SbUserId,
+    ) -> MapIngestError {
+        warn!(
+            hash = HEXLOWER.encode(&hash.0),
+            "Rejected map upload: {reason}"
+        );
+        if let Err(e) = self
+            .record_rejection(bytes, extension, hash, reason, uploaded_by)
+            .await
+        {
+            error!("Failed to record rejected map upload: {e:?}");
+        }
+        MapIngestError::InvalidMapFile
+    }
+
     async fn record_rejection(
         &self,
         bytes: &[u8],
@@ -471,17 +536,18 @@ impl MapIngester {
     }
 
     /// Renders a stored map's images as a new generation and makes it the current one. Returns
-    /// why rendering failed, if it did; failures to read or write are returned as errors.
+    /// why the map can't be rendered, if it can't; failures to read or write, which say nothing
+    /// about the map itself, are returned as errors.
     async fn render_map(&self, target: &RenderTarget) -> eyre::Result<Result<(), String>> {
-        let bytes = match self
+        let Some(bytes) = self
             .file_store
-            .read(&map_file_path(&target.hash, target.extension.trim()))
+            .read_if_exists(&map_file_path(&target.hash, target.extension.trim()))
             .await
-        {
-            Ok(bytes) => bytes,
-            Err(e) => return Ok(Err(format!("map file unavailable: {e:#}"))),
+            .wrap_err("Failed to read a map file to render")?
+        else {
+            return Ok(Err(MISSING_MAP_FILE.into()));
         };
-        let images = match self.process(Arc::new(bytes), true).await {
+        let images = match self.process(Arc::new(bytes), RenderKind::Best).await {
             Ok(processed) => match processed.images.expect("images were requested") {
                 Ok(images) => images,
                 Err(reason) => return Ok(Err(reason)),
@@ -564,8 +630,10 @@ impl MapIngester {
 
     /// Brings every stored map to the current parser version, joins unlisted files to the family
     /// of another file with the same scenario, then (when render assets are available) brings
-    /// images to the current render version, the most visible maps first. A map that fails keeps
-    /// its old values and isn't retried until the version changes.
+    /// images to the current render version, the most visible maps first. A map that can't be
+    /// parsed or rendered keeps its old values and isn't retried until the version changes. Failing
+    /// to reach the file store or the database ends the run instead, and the next one picks up
+    /// where it stopped.
     pub async fn update_outdated_maps(&self) -> eyre::Result<()> {
         // The lock is held by this connection's session, so it's released if the process dies.
         let mut lock_conn = self.db.acquire().await?;
@@ -757,7 +825,8 @@ impl MapIngester {
     }
 
     /// Reparses one stored map. Returns whether it parsed; failures to parse are recorded on the
-    /// map, while failures to write are returned as errors.
+    /// map, while failures to read or write, which say nothing about the map itself, are returned
+    /// as errors.
     async fn reparse_map(
         &self,
         map_id: SbMapId,
@@ -765,13 +834,18 @@ impl MapIngester {
         extension: &str,
         public_name: Option<&str>,
     ) -> eyre::Result<bool> {
-        let parsed = match self.file_store.read(&map_file_path(hash, extension)).await {
-            Ok(bytes) => self
-                .process(Arc::new(bytes), false)
+        let bytes = self
+            .file_store
+            .read_if_exists(&map_file_path(hash, extension))
+            .await
+            .wrap_err("Failed to read a map file to reparse")?;
+        let parsed = match bytes {
+            Some(bytes) => self
+                .process(Arc::new(bytes), RenderKind::None)
                 .await
                 .map(|processed| processed.parsed)
                 .map_err(|MapParseError::InvalidFile(reason)| reason),
-            Err(e) => Err(format!("map file unavailable: {e:#}")),
+            None => Err(MISSING_MAP_FILE.into()),
         };
         let parsed = match parsed {
             Ok(parsed) => parsed,
