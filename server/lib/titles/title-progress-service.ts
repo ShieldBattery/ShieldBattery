@@ -61,7 +61,7 @@ const BATCH_SIZE = 500
  * How many users' progress is derived from history per transaction. Their progress rows stay locked
  * for the whole transaction, which holds up recording any of their games' results until it commits.
  */
-const HISTORY_BATCH_SIZE = 100
+const HISTORY_BATCH_SIZE = 25
 
 /** The titles some users newly hold, which they haven't been told about yet. */
 export type TitleUnlocks = ReadonlyMap<SbUserId, ReadonlyArray<TitleId>>
