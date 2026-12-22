@@ -2437,7 +2437,7 @@
       "tab": "发现",
       "tagWithCount_other": "{{tag}} · {{count}}",
       "trending": "本周热门",
-      "verifiedMakerTooltip": "工作人员已确认该玩家是地图作者",
+      "verifiedMakerTooltip": "工作人员已确认该用户是地图作者",
       "viewCollection": "查看合集"
     },
     "familySearch": {
@@ -2522,7 +2522,7 @@
       "lookFurther": "显示更早的地图",
       "makeRecommended": "设为推荐版本",
       "notListed": "只有已发布的地图才能认领。",
-      "othersCanAdd": "其他玩家可以添加版本",
+      "othersCanAdd": "其他用户可以添加版本",
       "ownerSetNotification": "工作人员已将您设为 <1>{{name}}</1> 的作者。",
       "ownershipRemovedNotification": "您已不再被列为 <2>{{name}}</2> 的作者。",
       "publishAndAdd": "发布并添加",
@@ -2600,7 +2600,7 @@
       "useInLobbyError": "无法更换房间地图。它可能不适合房间当前的设置。",
       "useInMyLobby": "用于房间",
       "verified": "已确认",
-      "verifiedTooltip": "工作人员已确认该玩家是此地图的作者",
+      "verifiedTooltip": "工作人员已确认该用户是此地图的作者",
       "weekGames_other": "{{week}} 当周：{{count}} 场游戏",
       "weeklyGamesCaption_other": "每周游戏场数，最近 {{count}} 周"
     },
@@ -4453,7 +4453,7 @@
       "latestGames": "最近游戏",
       "moreActions": "更多操作",
       "moreMaps": "显示更多地图",
-      "noMaps": "该玩家还没有制作过地图。",
+      "noMaps": "该用户还没有制作过地图。",
       "points": "积分",
       "rank": "排名",
       "rating": "评分",

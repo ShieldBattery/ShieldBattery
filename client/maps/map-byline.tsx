@@ -37,13 +37,13 @@ const MakerName = styled(ConnectedUsername)`
 `
 
 /**
- * Who published the shown file and when, plus the separator leading into it. Smaller and fainter
- * than the rest of the line, and sized by its own rule so a byline restyling its root's text size
+ * Who published the shown file and when, plus the separator leading into it. Smaller than
+ * the rest of the line, and sized by its own rule so a byline restyling its root's text size
  * doesn't resize it.
  */
 const PublishedPart = styled.span`
   ${bodySmall};
-  color: var(--color-grey-blue60);
+  color: var(--theme-on-surface-variant);
 
   display: inline-flex;
   flex-wrap: wrap;
@@ -129,7 +129,7 @@ export function MapByline({
         </span>
         {ownerKind === MapOwnerKind.Staff ? (
           <VerifiedMakerIcon
-            tooltip={t('maps.page.verifiedTooltip', 'Staff confirmed this player made this map')}
+            tooltip={t('maps.page.verifiedTooltip', 'Staff confirmed this user made this map')}
           />
         ) : null}
       </>

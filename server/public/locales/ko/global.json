@@ -2437,7 +2437,7 @@
       "tab": "둘러보기",
       "tagWithCount_other": "{{tag}} · {{count}}",
       "trending": "이번 주 인기 급상승",
-      "verifiedMakerTooltip": "운영진이 이 플레이어를 맵 제작자로 확인했습니다",
+      "verifiedMakerTooltip": "운영진이 이 사용자를 맵 제작자로 확인했습니다",
       "viewCollection": "컬렉션 보기"
     },
     "familySearch": {
@@ -2522,7 +2522,7 @@
       "lookFurther": "이전 맵 더 보기",
       "makeRecommended": "권장 버전으로 지정",
       "notListed": "게시된 맵만 신청할 수 있습니다.",
-      "othersCanAdd": "다른 플레이어도 버전을 추가할 수 있음",
+      "othersCanAdd": "다른 사용자도 버전을 추가할 수 있음",
       "ownerSetNotification": "운영진이 <1>{{name}}</1> 맵의 제작자로 지정했습니다.",
       "ownershipRemovedNotification": "더 이상 <2>{{name}}</2> 맵의 제작자로 표시되지 않습니다.",
       "publishAndAdd": "게시 후 추가",
@@ -2600,7 +2600,7 @@
       "useInLobbyError": "로비의 맵을 바꿀 수 없습니다. 현재 로비 설정에 맞지 않는 맵일 수 있습니다.",
       "useInMyLobby": "로비에서 사용",
       "verified": "확인됨",
-      "verifiedTooltip": "운영진이 이 플레이어가 만든 맵임을 확인했습니다",
+      "verifiedTooltip": "운영진이 이 사용자가 만든 맵임을 확인했습니다",
       "weekGames_other": "{{week}} 주간: {{count}}게임",
       "weeklyGamesCaption_other": "주간 게임 수, 최근 {{count}}주"
     },
@@ -4453,7 +4453,7 @@
       "latestGames": "최근 게임",
       "moreActions": "추가 작업",
       "moreMaps": "맵 더 보기",
-      "noMaps": "이 플레이어는 아직 만든 맵이 없습니다.",
+      "noMaps": "이 사용자는 아직 만든 맵이 없습니다.",
       "points": "점수",
       "rank": "순위",
       "rating": "레이팅",

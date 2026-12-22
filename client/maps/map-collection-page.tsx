@@ -454,7 +454,7 @@ const Description = styled.div`
 
 const MetaLine = styled.div`
   ${bodySmall};
-  color: var(--color-grey-blue70);
+  color: var(--theme-on-surface-variant);
 `
 
 const Notice = styled.div`
@@ -1292,7 +1292,7 @@ const RowNumber = styled.div`
   ${labelMedium};
   width: 24px;
   flex-shrink: 0;
-  color: var(--color-grey-blue70);
+  color: var(--theme-on-surface-variant);
   text-align: end;
   font-variant-numeric: tabular-nums;
 `

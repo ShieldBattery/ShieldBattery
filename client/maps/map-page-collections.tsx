@@ -9,6 +9,7 @@ import { useSelfUser } from '../auth/auth-utils'
 import { graphql, useFragment } from '../gql'
 import { MapPageCollections_CollectionFragmentFragment } from '../gql/graphql'
 import { MaterialIcon } from '../icons/material/material-icon'
+import { SectionLabel } from '../lobbies/room/room-parts'
 import { TextButton } from '../material/button'
 import { Card } from '../material/card'
 import { EllipsizedText } from '../material/ellipsized-text'
@@ -17,7 +18,6 @@ import { useLastSettledData } from './map-collection-actions'
 import { useCollectionSubtitleDate } from './map-collection-card'
 import { splitLadderPools } from './map-collection-lists'
 import { collectionSubtitle, collectionTitle } from './map-collection-text'
-import { MapSectionLabel } from './map-row-parts'
 
 const MapPageCollections_CollectionFragment = graphql(/* GraphQL */ `
   fragment MapPageCollections_CollectionFragment on MapCollection {
@@ -73,7 +73,7 @@ const CollectionsCard = styled(Card)`
   gap: 8px;
 `
 
-const CardLabel = styled(MapSectionLabel)`
+const CardLabel = styled(SectionLabel)`
   /** Lines the label up with the rows' text. */
   padding-inline: 12px;
 `
@@ -120,7 +120,7 @@ const RowMeta = styled.span`
   flex-shrink: 1;
   min-width: 0;
 
-  color: var(--color-grey-blue70);
+  color: var(--theme-on-surface-variant);
   font-variant-numeric: tabular-nums;
 `
 

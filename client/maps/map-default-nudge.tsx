@@ -47,7 +47,7 @@ const Root = styled.div`
 
 const NudgeIcon = styled(MaterialIcon).attrs({ icon: 'info', size: 16 })`
   flex-shrink: 0;
-  color: var(--color-amber80);
+  color: var(--theme-amber);
 `
 
 const NudgeText = styled.div`

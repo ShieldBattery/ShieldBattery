@@ -176,7 +176,7 @@ const Name = styled(EllipsizedText)`
 
 const Subtitle = styled(EllipsizedText)`
   ${bodySmall};
-  color: var(--color-grey-blue80);
+  color: var(--theme-on-surface-variant);
 `
 
 const shortDateFormat = dateTimeFormat({ month: 'short', day: 'numeric' })

@@ -483,7 +483,7 @@ const MakerName = styled(EllipsizedText)`
 
 const MakerMeta = styled.div`
   ${bodySmall};
-  color: var(--color-grey-blue70);
+  color: var(--theme-on-surface-variant);
 `
 
 /** Sits above the link that covers the card, so hovering it shows its tooltip. */
@@ -872,7 +872,7 @@ export function MapMakerCard({
             <VerifiedMakerIcon
               tooltip={t(
                 'maps.discover.verifiedMakerTooltip',
-                'Staff confirmed this player as a mapmaker',
+                'Staff confirmed this user as a mapmaker',
               )}
             />
           </MakerVerified>

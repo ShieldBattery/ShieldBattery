@@ -36,7 +36,7 @@ import { MapDelistedKind, MapKind, MapOwnerKind } from '../gql/graphql'
 import { dateTimeFormat, useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { LoadErrorRow } from '../lists/load-error-row'
-import { RoomChip } from '../lobbies/room/room-parts'
+import { RoomChip, SectionLabel } from '../lobbies/room/room-parts'
 import { FilledButton, IconButton, OutlinedButton } from '../material/button'
 import { buttonReset } from '../material/button-reset'
 import { Card } from '../material/card'
@@ -105,7 +105,6 @@ import { MapMatchupsCard, MapStatsCard } from './map-page-stats'
 import { forceTeamsText, umsForceLayout } from './map-page-summaries'
 import { fileChangeErrorText } from './map-publish'
 import { MapReportBar } from './map-report-bar'
-import { MapSectionLabel } from './map-row-parts'
 import { TagChip, TagLink } from './map-tag-chip'
 import { mapTagLabel } from './map-tags'
 import { useUnpublishMap } from './map-unpublish'
@@ -543,7 +542,7 @@ const FactRow = styled.div`
 
 const FactLabel = styled.div`
   ${bodyMedium};
-  color: var(--color-grey-blue70);
+  color: var(--theme-on-surface-variant);
 `
 
 const FactValue = styled.div`
@@ -739,7 +738,7 @@ const ProseCard = styled(Card)`
   gap: 8px;
 
   /* The label lines up with the text under it, which starts flush with the card's padding. */
-  & ${MapSectionLabel} {
+  & ${SectionLabel} {
     padding: 0;
   }
 `
@@ -1081,7 +1080,7 @@ function MapHeader({
       {actions}
       {fromFileName || fromFileDescription ? (
         <ProseCard>
-          <MapSectionLabel>{t('maps.page.fromMapFile', 'From the map file')}</MapSectionLabel>
+          <SectionLabel>{t('maps.page.fromMapFile', 'From the map file')}</SectionLabel>
           {fromFileName ? <FromFileName>{fromFileName}</FromFileName> : null}
           {fromFileDescription ? <ProseText>{fromFileDescription}</ProseText> : null}
         </ProseCard>
@@ -1695,7 +1694,7 @@ function MapHowToPlay({ map: mapRef }: { map: FragmentType<typeof MapPage_HowToP
 
   return (
     <ProseCard>
-      <MapSectionLabel>{t('maps.page.howToPlay', 'How to play')}</MapSectionLabel>
+      <SectionLabel>{t('maps.page.howToPlay', 'How to play')}</SectionLabel>
       <ProseText>{text}</ProseText>
     </ProseCard>
   )

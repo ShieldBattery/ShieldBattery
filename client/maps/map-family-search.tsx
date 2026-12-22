@@ -222,14 +222,14 @@ const CandidateName = styled(EllipsizedText)`
 const CandidateMeta = styled.div`
   ${bodySmall};
   ${singleLine};
-  color: var(--color-grey-blue70);
+  color: var(--theme-on-surface-variant);
 `
 
 const CandidateNote = styled.div`
   ${bodySmall};
   flex-shrink: 0;
 
-  color: var(--color-grey-blue70);
+  color: var(--theme-on-surface-variant);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 `

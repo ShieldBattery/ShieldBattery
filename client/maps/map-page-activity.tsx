@@ -14,6 +14,7 @@ import { LoadErrorRow } from '../lists/load-error-row'
 import { LobbyRow } from '../lobbies/browser/lobby-row'
 import { compareSummaries, LobbyBrowserSort } from '../lobbies/browser/summary-utils'
 import { navigateToLobby } from '../lobbies/lobby-url'
+import { SectionLabel } from '../lobbies/room/room-parts'
 import logger from '../logging/logger'
 import { TextButton } from '../material/button'
 import { elevationPlus1 } from '../material/shadows'
@@ -24,7 +25,6 @@ import { useUserLocalStorageValue } from '../react/state-hooks'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
 import { ContainerLevel, containerStyles } from '../styles/colors'
 import { getMapGames } from './action-creators'
-import { MapSectionLabel } from './map-row-parts'
 
 /** How many of a map's latest games its page lists before linking to all of them. */
 const RECENT_GAMES_COUNT = 5
@@ -134,7 +134,7 @@ export function MapRecentGames({
   return (
     <Section>
       <SectionHeader>
-        <MapSectionLabel>{t('maps.page.recentGames', 'Recent games')}</MapSectionLabel>
+        <SectionLabel>{t('maps.page.recentGames', 'Recent games')}</SectionLabel>
         {gameIds?.length ? (
           <TextButton
             label={t('maps.page.allGames', 'All games')}
@@ -196,7 +196,7 @@ export function MapOpenLobbies({ mapIds }: { mapIds: ReadonlyArray<SbMapId> }) {
   return (
     <Section>
       <SectionHeader>
-        <MapSectionLabel>{t('maps.page.openLobbies', 'Open lobbies')}</MapSectionLabel>
+        <SectionLabel>{t('maps.page.openLobbies', 'Open lobbies')}</SectionLabel>
       </SectionHeader>
       <LobbyRows>
         {lobbies.map(summary => (
@@ -266,7 +266,7 @@ export function MapLiveGames({ mapIds }: { mapIds: ReadonlyArray<SbMapId> }) {
   return (
     <Section>
       <SectionHeader>
-        <MapSectionLabel>{t('maps.page.liveNow', 'Live now')}</MapSectionLabel>
+        <SectionLabel>{t('maps.page.liveNow', 'Live now')}</SectionLabel>
       </SectionHeader>
       <LiveGameEntries>
         {games.map(game => (

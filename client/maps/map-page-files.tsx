@@ -17,7 +17,7 @@ import {
 } from '../gql/graphql'
 import { numberFormat, useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
-import { RoomChip } from '../lobbies/room/room-parts'
+import { RoomChip, SectionLabel } from '../lobbies/room/room-parts'
 import { IconButton, TextButton } from '../material/button'
 import { Card } from '../material/card'
 import { CheckBox } from '../material/check-box'
@@ -46,7 +46,6 @@ import {
 import { MapFamilySetDefaultMutation } from './map-make-recommended'
 import { errorCode, ownerErrorText, useSetMapFilesLocked } from './map-owner-actions'
 import { fileChangeErrorText } from './map-publish'
-import { MapSectionLabel } from './map-row-parts'
 
 export const MapPageFiles_FileFragment = graphql(/* GraphQL */ `
   fragment MapPageFiles_FileFragment on SbMap {
@@ -294,7 +293,7 @@ const DefaultChipStar = styled(MaterialIcon)`
  */
 const metaText = css`
   ${bodySmall};
-  color: var(--color-grey-blue70);
+  color: var(--theme-on-surface-variant);
   font-variant-numeric: tabular-nums;
   transition: opacity 80ms linear;
 
@@ -365,7 +364,7 @@ const Header = styled.div`
   gap: 8px;
 `
 
-const FilesLabel = styled(MapSectionLabel)`
+const FilesLabel = styled(SectionLabel)`
   padding: 0;
 `
 
@@ -491,7 +490,7 @@ function FilesLockSetting({ familyId, locked }: { familyId: string; locked: bool
   return (
     <LockSetting>
       <CheckBox
-        label={t('maps.owner.othersCanAdd', 'Other players can add versions')}
+        label={t('maps.owner.othersCanAdd', 'Other users can add versions')}
         checked={!locked}
         disabled={pending}
         onChange={event => {

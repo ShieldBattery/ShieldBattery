@@ -302,7 +302,7 @@ const Name = styled(EllipsizedText)`
 
 const Meta = styled(EllipsizedText)`
   ${bodySmall};
-  color: var(--color-grey-blue80);
+  color: var(--theme-on-surface-variant);
 `
 
 enum SignalTone {
@@ -319,11 +319,11 @@ const Signal = styled(EllipsizedText)<{ $tone?: SignalTone }>`
       case SignalTone.Rising:
         return 'var(--theme-positive)'
       case SignalTone.Fresh:
-        return 'var(--color-amber70)'
+        return 'var(--theme-amber)'
       case SignalTone.Error:
         return 'var(--theme-error)'
       default:
-        return 'var(--color-grey-blue70)'
+        return 'var(--theme-on-surface-variant)'
     }
   }};
 `
