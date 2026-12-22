@@ -154,4 +154,21 @@ glossary and `terms/`, brand/proper nouns, register, general rules) and look ter
 - **Platform rules (`rules.*`):** barcode (an unreadable `IIllIlI`-style name)→**barcode** (community loanword: los barcodes), a player’s name→**nombre**, type (on a keyboard)→**teclear** ("escribir a mano" means handwriting).
 
 - **Account emails (`--ns email`) and recovery forms:** login name→**nombre de inicio de sesión**, display name→**nombre para mostrar** (the settings labels), username→**nombre de usuario**. Account settings→**ajustes de la cuenta**. Same informal tú as the app. The sign-off "gl hf gogogo" stays as it is.
+- **Support page / paid support (`support.*`, `users.supporterBadge.*`):** this is paying to back the
+  project, never charity: **never donar / donación / donativo**. support→**apoyar / apoyo** (matches
+  the heart button's Apoyar); monthly / one-time support→**Apoyo mensual / Apoyo único** (segments
+  Mensual / Una vez); **Supporter (the badge and every mention of it)→Mecenas** (Patreon's Spanish
+  word for a backer; one form for every gender: "tu insignia de Mecenas", tooltip "Mecenas de
+  ShieldBattery"). badge→insignia (in-file), amount→**monto** (LatAm, like computadora/video),
+  card→tarjeta, receipt→recibo, "didn't go through"→"no se completó".
+- **Funding goals (`admin.fundingGoals.*`, and the Support page's goal card):** funding goal→**meta de
+  financiación** (pan-Hispanic, the crowdfunding word; "goal" alone→**meta**, feminine: statuses
+  Activa / Programada / Finalizada, Nueva meta, Finalizar meta); Monthly goal→**Meta mensual**; the
+  dated kind→**por periodo**. contributions (payments counted toward a goal)→**aportes** ("{{count}}
+  aportes"; LatAm like monto, "aportación" is the Spain form). raised→**recaudado**, target→**monto
+  objetivo**, the Support page in running text→**la página de Apoyo**. On the goal block (`support.goal.*`):
+  "$880 raised"→"880 US$ **recaudados**", "of $1,000"→"de 1000 US$", monthly supporters→**mecenas
+  mensuales** (Mecenas is invariable), "12 days left"→"Quedan 12 días" / "Queda 1 día", Reached→**Meta
+  alcanzada**, the payment card's tag "Toward: X"→**Para la meta: X**. The footer link and the home card
+  button reuse the heart button's **Apoyar**.
 - **Battle.net launch (`settings.game.starcraft.*BattleNet*`):** PC bang→**cibercafé** (the Spanish-speaking equivalent; "PC bang" is a Korean term), the Battle.net app→**la app de Battle.net** (as the Discord prompt says "la app de Discord").

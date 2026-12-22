@@ -30,6 +30,12 @@ export interface SbUser {
    * Absent (rather than `false`) for the common case of accounts without it.
    */
   staffBadge?: boolean
+  /**
+   * Whether the user currently supports ShieldBattery with money (as of when the user was loaded),
+   * which clients render as a Supporter label beside their title. Absent (rather than `false`) for
+   * the common case of accounts without it.
+   */
+  supporter?: boolean
 }
 
 /** Information about the current user. */
@@ -72,6 +78,7 @@ export function toSelfUserJson(user: SelfUser): SelfUserJson {
     created: user.created,
     avatarUrl: user.avatarUrl,
     staffBadge: user.staffBadge,
+    supporter: user.supporter,
     loginName: user.loginName,
     email: user.email,
     emailVerified: user.emailVerified,
@@ -93,6 +100,7 @@ export function fromSelfUserJson(userJson: SelfUserJson): SelfUser {
     created: userJson.created,
     avatarUrl: userJson.avatarUrl,
     staffBadge: userJson.staffBadge,
+    supporter: userJson.supporter,
     loginName: userJson.loginName,
     email: userJson.email,
     emailVerified: userJson.emailVerified,

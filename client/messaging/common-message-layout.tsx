@@ -31,8 +31,8 @@ import { Tooltip } from '../material/tooltip'
 import { ExternalLink } from '../navigation/external-link'
 import { useIsNavigationAvailable } from '../navigation/navigation-available'
 import { labelMedium, labelSmall, titleSmall } from '../styles/typography'
+import { BadgedAvatar } from '../users/badged-avatar'
 import { ConnectedUsername } from '../users/connected-username'
-import { StaffBadgedAvatar } from '../users/staff-badge'
 import { userFromMessageLink, UserLinkCard, UserLinkTarget } from '../users/user-card'
 import { UserMenuComponent } from '../users/user-context-menu'
 import { ChatContext } from './chat-context'
@@ -155,7 +155,7 @@ const CozyAvatarSlot = styled.div.attrs({ 'aria-hidden': true })`
   }
 `
 
-const CozyAvatar = styled(StaffBadgedAvatar)`
+const CozyAvatar = styled(BadgedAvatar)`
   width: 100%;
   height: 100%;
 `

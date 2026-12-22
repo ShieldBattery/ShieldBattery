@@ -30,7 +30,7 @@ import { useAppDispatch, useAppSelector } from '../../redux-hooks'
 import { ErrorText } from '../../settings/settings-content'
 import { useSnackbarController } from '../../snackbars/snackbar-overlay'
 import { labelMedium } from '../../styles/typography'
-import { StaffBadgedAvatar } from '../../users/staff-badge'
+import { BadgedAvatar } from '../../users/badged-avatar'
 import { listUserChannelEntries, updateChannelUserPermissions } from '../action-creators'
 import {
   UserListCardActions,
@@ -64,7 +64,7 @@ const TransferOwnershipButton = styled(IconButton)`
   min-height: 36px;
 `
 
-const StyledAvatar = styled(StaffBadgedAvatar)`
+const StyledAvatar = styled(BadgedAvatar)`
   width: 40px;
   height: 40px;
 `

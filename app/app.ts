@@ -26,6 +26,10 @@ import { buffer } from 'node:stream/consumers'
 import { container } from 'tsyringe'
 import { URL } from 'url'
 import swallowNonBuiltins from '../common/async/swallow-non-builtins'
+import {
+  CSP_FRAME_SOURCES,
+  CSP_THIRD_PARTY_SCRIPT_SOURCES,
+} from '../common/content-security-policy'
 import { DEEP_LINK_SCHEMES } from '../common/deep-links'
 import { DISCORD_APPLICATION_IDS } from '../common/discord-presence'
 import { getErrorStack } from '../common/errors'
@@ -1355,13 +1359,16 @@ function setupCspProtocol(curSession: Session) {
         // server serves real modules rather than eval'd bundles.
         const devServerPolicy = isHot ? ` ${DEV_SERVER_ORIGIN}` : ''
         const allowedFonts = "'self'" + (isDev ? ' data:' : '')
+        const scriptSources = CSP_THIRD_PARTY_SCRIPT_SOURCES.join(' ')
+        const frameSources = CSP_FRAME_SOURCES.join(' ')
 
         return new Response(result, {
           headers: {
             'content-type': 'text/html',
             'content-security-policy':
-              `script-src 'self' 'nonce-${nonce}'${devServerPolicy};` +
+              `script-src 'self' 'nonce-${nonce}'${devServerPolicy} ${scriptSources};` +
               `style-src 'self' 'nonce-${nonce}';` +
+              `frame-src ${frameSources};` +
               `font-src ${allowedFonts};` +
               "object-src 'none';" +
               "form-action 'none';",

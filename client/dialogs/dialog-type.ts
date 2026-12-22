@@ -14,6 +14,8 @@ import {
   PublicMatchmakingRatingChangeJson,
 } from '../../common/matchmaking'
 import { GameDefaultsPreset } from '../../common/settings/local-settings'
+import { AdminFundingGoalJson } from '../../common/support/funding-goals'
+import { GetSupportStatusResponse, SupportSubscriptionJson } from '../../common/support/support'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { PunishFromReportOutcome, ReportRole } from '../games/report-punishments'
 import { GameReportReason } from '../gql/graphql'
@@ -50,6 +52,9 @@ export enum DialogType {
   GraphicsDeviceLost = 'graphicsDeviceLost',
   FailedToAcceptMatch = 'failedToAcceptMatch',
   FindMatchSettings = 'findMatchSettings',
+  FundingGoalDelete = 'fundingGoalDelete',
+  FundingGoalEdit = 'fundingGoalEdit',
+  FundingGoalEnd = 'fundingGoalEnd',
   BattleNetSettingsCopy = 'battleNetSettingsCopy',
   GameDefaultsApply = 'gameDefaultsApply',
   GameDefaultsFirstRun = 'gameDefaultsFirstRun',
@@ -83,6 +88,9 @@ export enum DialogType {
   ShieldBatteryHealth = 'shieldBatteryHealth',
   StaffNoteDeleteConfirmation = 'staffNoteDeleteConfirmation',
   StarcraftHealth = 'starcraftHealth',
+  SupportCancel = 'supportCancel',
+  SupportChangeAmount = 'supportChangeAmount',
+  SupportUpdateCard = 'supportUpdateCard',
   TermsOfService = 'termsOfService',
   TwitchRemoveLiveStreamConfirmation = 'twitchRemoveLiveStreamConfirmation',
 }
@@ -514,6 +522,50 @@ type ResolveGameResultsDialogPayload = BaseDialogPayload<
     gameId: string
   }
 >
+type FundingGoalDeleteDialogPayload = BaseDialogPayload<
+  typeof DialogType.FundingGoalDelete,
+  {
+    goal: AdminFundingGoalJson
+    onDeleted: () => void
+  }
+>
+type FundingGoalEditDialogPayload = BaseDialogPayload<
+  typeof DialogType.FundingGoalEdit,
+  {
+    /** The goal to edit. Leave unset to create a new one. */
+    goal?: AdminFundingGoalJson
+    onSaved: (goal: AdminFundingGoalJson) => void
+  }
+>
+type FundingGoalEndDialogPayload = BaseDialogPayload<
+  typeof DialogType.FundingGoalEnd,
+  {
+    goal: AdminFundingGoalJson
+    onEnded: (goal: AdminFundingGoalJson) => void
+  }
+>
+type SupportCancelDialogPayload = BaseDialogPayload<
+  typeof DialogType.SupportCancel,
+  {
+    subscription: SupportSubscriptionJson
+    onStatusChanged: (status: GetSupportStatusResponse) => void
+  }
+>
+type SupportChangeAmountDialogPayload = BaseDialogPayload<
+  typeof DialogType.SupportChangeAmount,
+  {
+    subscription: SupportSubscriptionJson
+    onStatusChanged: (status: GetSupportStatusResponse) => void
+  }
+>
+type SupportUpdateCardDialogPayload = BaseDialogPayload<
+  typeof DialogType.SupportUpdateCard,
+  {
+    onStatusChanged: (status: GetSupportStatusResponse) => void
+    /** Shows a stand-in for Stripe's form, for devonly pages. */
+    preview?: boolean
+  }
+>
 type SimpleDialogPayload = BaseDialogPayload<
   typeof DialogType.Simple,
   {
@@ -572,6 +624,9 @@ export type DialogPayload =
   | ExternalLinkDialogPayload
   | FailedToAcceptMatchDialogPayload
   | FindMatchSettingsDialogPayload
+  | FundingGoalDeleteDialogPayload
+  | FundingGoalEditDialogPayload
+  | FundingGoalEndDialogPayload
   | BattleNetSettingsCopyDialogPayload
   | GameDefaultsApplyDialogPayload
   | GameDefaultsFirstRunDialogPayload
@@ -604,6 +659,9 @@ export type DialogPayload =
   | ResolveGameResultsDialogPayload
   | RulesDialogPayload
   | SimpleDialogPayload
+  | SupportCancelDialogPayload
+  | SupportChangeAmountDialogPayload
+  | SupportUpdateCardDialogPayload
   | ShieldBatteryHealthDialogPayload
   | StaffNoteDeleteConfirmationDialogPayload
   | StarcraftHealthDialogPayload

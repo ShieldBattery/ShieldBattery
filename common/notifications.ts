@@ -48,6 +48,8 @@ export enum NotificationType {
   CommendReceived = 'commendReceived',
   /** The user was automatically banned or warned for not readying up or not loading into a match. */
   MatchmakingBan = 'matchmakingBan',
+  /** A monthly support payment didn't go through. */
+  SupportRenewalFailed = 'supportRenewalFailed',
   /** The user has been invited to a lobby. */
   LobbyInvite = 'lobbyInvite',
   /**
@@ -76,6 +78,7 @@ export type SbNotification =
   | GamePointsRefundedNotification
   | CommendReceivedNotification
   | MatchmakingBanNotification
+  | SupportRenewalFailedNotification
   | LobbyInviteNotification
   | BattleNetLaunchFailedNotification
 
@@ -242,6 +245,17 @@ export interface LobbyInviteNotification extends BaseNotification {
 export interface BattleNetLaunchFailedNotification extends BaseNotification {
   type: NotificationType.BattleNetLaunchFailed
   reason: BattleNetLaunchFailure
+}
+
+/**
+ * Tells a monthly supporter that a renewal payment failed, so they can update their card before
+ * Stripe's retries run out and the subscription ends.
+ */
+export interface SupportRenewalFailedNotification extends BaseNotification {
+  type: NotificationType.SupportRenewalFailed
+  amountCents: number
+  /** When Stripe retries the payment, in epoch milliseconds, if it will. */
+  retryAt?: number
 }
 
 export type NotificationEvent =

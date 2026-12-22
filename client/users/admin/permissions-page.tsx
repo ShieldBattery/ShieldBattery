@@ -96,6 +96,7 @@ const PermissionsFragment = graphql(/* GraphQL */ `
       manageRestrictedNames
       manageSignupCodes
       manageLiveStreams
+      manageSupport
     }
   }
 `)
@@ -335,6 +336,12 @@ function PermissionsEditor({
           <CheckBox
             {...bindCheckable('manageLiveStreams')}
             label={PERMISSION_LABELS.manageLiveStreams}
+            inputProps={inputProps}
+            disabled={fetching}
+          />
+          <CheckBox
+            {...bindCheckable('manageSupport')}
+            label={PERMISSION_LABELS.manageSupport}
             inputProps={inputProps}
             disabled={fetching}
           />

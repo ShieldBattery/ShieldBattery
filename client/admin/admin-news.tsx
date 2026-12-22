@@ -33,6 +33,7 @@ import {
   ToolbarButton,
 } from '../markdown/markdown-toolbar'
 import { FilledButton, IconButton, OutlinedButton, TextButton } from '../material/button'
+import { toDateTimeLocalString } from '../material/datetime-text-field'
 import { DestructiveMenuItem, MenuItem } from '../material/menu/item'
 import { MenuList } from '../material/menu/menu'
 import { Popover, usePopoverController, useRefAnchorPosition } from '../material/popover'
@@ -161,15 +162,6 @@ const NewsCreatePostMutation = graphql(/* GraphQL */ `
 `)
 
 const PAGE_SIZE = 20
-
-/** Formats a `Date` for a `datetime-local` input value (`YYYY-MM-DDTHH:mm`, local time). */
-export function toDateTimeLocalString(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return (
-    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
-    `T${pad(date.getHours())}:${pad(date.getMinutes())}`
-  )
-}
 
 export function AdminNews() {
   return (

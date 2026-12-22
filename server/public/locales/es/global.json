@@ -8,6 +8,75 @@
     }
   },
   "admin": {
+    "fundingGoals": {
+      "delete": {
+        "body": "La meta aún no ha empezado, así que nadie la ha visto. Esto no se puede deshacer.",
+        "startedBody": "La meta se quita de la página de Apoyo de inmediato. Esto no se puede deshacer.",
+        "title": "¿Eliminar “{{title}}”?"
+      },
+      "end": {
+        "datedBody_one": "La meta termina ahora y no se reembolsa nada. La página de Apoyo muestra su total final durante {{count}} día.",
+        "datedBody_many": "La meta termina ahora y no se reembolsa nada. La página de Apoyo muestra su total final durante {{count}} de días.",
+        "datedBody_other": "La meta termina ahora y no se reembolsa nada. La página de Apoyo muestra su total final durante {{count}} días.",
+        "done": "Meta finalizada",
+        "monthlyBody": "La meta termina ahora y sale de la página de Apoyo. No se reembolsa nada, y el apoyo mensual se sigue renovando.",
+        "title": "¿Finalizar “{{title}}”?"
+      },
+      "error": {
+        "alreadyStarted": "Esta meta ya empezó, así que su inicio no se puede cambiar.",
+        "ended": "Esta meta ya terminó y no se puede cambiar.",
+        "generic": "Algo salió mal. Inténtalo de nuevo.",
+        "hasPayments": "Esta meta ya recibió pagos, así que no se puede eliminar.",
+        "invalidEndTime": "El fin tiene que ser en el futuro y después del inicio.",
+        "notFound": "Esta meta ya no existe.",
+        "overlap": "Otra meta de este tipo está activa en ese periodo. Finalízala primero o elige otras fechas."
+      },
+      "form": {
+        "description": "Descripción",
+        "editTitle": "Editar meta",
+        "endInvalid": "Elige un fin en el futuro, después del inicio",
+        "ends": "Fin (opcional)",
+        "kind": "Tipo",
+        "kindDated": "Por periodo: se recauda con pagos únicos mientras está activa",
+        "kindMonthly": "Mensual: lo que suma el apoyo mensual cada mes",
+        "newTitle": "Nueva meta",
+        "schedule": "Programar meta",
+        "start": "Iniciar meta",
+        "startLocked": "No se puede cambiar una vez que la meta empieza.",
+        "startRequired": "Elige un inicio",
+        "starts": "Inicio",
+        "targetDated": "Monto objetivo (opcional)",
+        "targetDatedHelper": "Déjalo vacío para mostrar solo lo recaudado.",
+        "targetInvalid": "Introduce un monto en dólares",
+        "targetMonthly": "Monto objetivo al mes",
+        "targetMonthlyHelper": "Cuenta el apoyo mensual que está al día ahora mismo.",
+        "targetRequired": "Introduce un monto al mes",
+        "title": "Título",
+        "titleRequired": "Introduce un título"
+      },
+      "list": {
+        "actions": "Acciones de la meta",
+        "empty": "Aún no hay metas de financiación.",
+        "end": "Finalizar meta",
+        "from": "A partir del {{date}}",
+        "goal": "Meta",
+        "raised": "Recaudado",
+        "raisedOf": "{{raised}} de {{target}}",
+        "raisedOfMonthly": "{{raised}} de {{target}} al mes",
+        "runs": "Periodo",
+        "since": "Desde el {{date}}",
+        "status": "Estado"
+      },
+      "loadError": "No se pudieron cargar las metas de financiación. Inténtalo de nuevo.",
+      "new": "Nueva meta",
+      "note": "Una meta por periodo y la meta mensual pueden estar activas a la vez. Los pagos, reembolsos y disputas se gestionan en el panel de Stripe.",
+      "status": {
+        "ended": "Finalizada",
+        "running": "Activa",
+        "scheduled": "Programada"
+      },
+      "title": "Metas de financiación"
+    },
     "news": {
       "action": {
         "delete": "Eliminar",
@@ -1635,6 +1704,7 @@
   },
   "home": {
     "latestNewsTitle": "Últimas noticias",
+    "supportButton": "Apoyar",
     "supportTitle": "Apoya el proyecto"
   },
   "ladder": {
@@ -1700,6 +1770,7 @@
       "licenses": "Licencias",
       "privacyPolicy": "Política de Privacidad",
       "rules": "Reglas",
+      "support": "Apoyar",
       "termsOfService": "Términos de Servicio"
     },
     "faq": {
@@ -3549,6 +3620,8 @@
           "summary_one": "Eliminar tu cuenta borra tu correo electrónico, tu contraseña y los datos de tu perfil. Después de solicitarlo, tienes {{count}} día para cambiar de opinión.",
           "summary_many": "Eliminar tu cuenta borra tu correo electrónico, tu contraseña y los datos de tu perfil. Después de solicitarlo, tienes {{count}} de días para cambiar de opinión.",
           "summary_other": "Eliminar tu cuenta borra tu correo electrónico, tu contraseña y los datos de tu perfil. Después de solicitarlo, tienes {{count}} días para cambiar de opinión.",
+          "supportEndsNow": "Tu apoyo mensual terminará de inmediato, y el pago que no se completó no se volverá a intentar.",
+          "supportStopsRenewing": "Tu apoyo mensual dejará de renovarse de inmediato. Si conservas tu cuenta, puedes volver a activarlo desde la página de Apoyo.",
           "understandsAccountLimit": "Eliminar esta cuenta no te permitirá crear una cuenta adicional. Esta cuenta sigue contando para tu límite de cuentas.",
           "understandsGamesRemain": "Las partidas que jugaste seguirán visibles para otros jugadores con un nombre anónimo, y sus replays no se modificarán.",
           "understandsPermanent_one": "Después de {{count}} día, esto no se podrá deshacer. No podrás recuperar esta cuenta, su nombre ni sus estadísticas.",
@@ -3750,6 +3823,176 @@
       "noProblems": "Su instalación local ahora está libre de problemas.",
       "starcraftVersionContents": "Tu instalación de StarCraft no está actualizada. ShieldBattery admite instalaciones de la última versión remasterizada. Instale la <2><0>última versión</0></2> y reinicie ShieldBattery.",
       "title": "Problemas de instalación detectados"
+    }
+  },
+  "support": {
+    "cancel": {
+      "confirm": "Cancelar apoyo",
+      "error": "No se pudo cancelar tu apoyo mensual. Inténtalo de nuevo.",
+      "keep": "Seguir apoyando",
+      "text": "No se te volverá a cobrar.",
+      "textPastDue": "Tu apoyo mensual termina ahora, y el pago que no se completó no se volverá a intentar.",
+      "textWithDate": "No se te volverá a cobrar. Tu apoyo sigue activo hasta el {{date}}, el final del mes que ya pagaste.",
+      "title": "¿Cancelar el apoyo mensual?"
+    },
+    "changeAmount": {
+      "current": "Ahora pagas {{amount}} al mes.",
+      "error": "No se pudo cambiar el monto. Inténtalo de nuevo.",
+      "fromDate": "A partir del {{date}}, pagarás {{amount}} al mes.",
+      "fromNextPayment": "A partir de tu próximo pago, pagarás {{amount}} al mes.",
+      "title": "Cambiar monto mensual"
+    },
+    "checkout": {
+      "monthlyTitle": "Apoyo mensual",
+      "oneTimeTitle": "Apoyo único",
+      "pay": "Pagar {{amount}}",
+      "startMonthly": "Empezar apoyo mensual"
+    },
+    "confirming": {
+      "text": "Solo debería tardar unos segundos.",
+      "title": "Procesando tu pago…"
+    },
+    "goal": {
+      "contributions_one": "<number>{{count}}</number> aporte",
+      "contributions_many": "<number>{{count}}</number> de aportes",
+      "contributions_other": "<number>{{count}}</number> aportes",
+      "datedKicker": "Meta de financiación",
+      "daysLeft_one": "Queda <number>{{count}}</number> día",
+      "daysLeft_many": "Quedan <number>{{count}}</number> de días",
+      "daysLeft_other": "Quedan <number>{{count}}</number> días",
+      "ended": "Finalizada",
+      "endedOn": "Finalizó el {{date}}",
+      "fromYou": "+{{amount}} de tu parte",
+      "hoursLeft_one": "Queda <number>{{count}}</number> hora",
+      "hoursLeft_many": "Quedan <number>{{count}}</number> de horas",
+      "hoursLeft_other": "Quedan <number>{{count}}</number> horas",
+      "monthlyKicker": "Meta mensual",
+      "monthlySupporters_one": "<number>{{count}}</number> mecenas mensual",
+      "monthlySupporters_many": "<number>{{count}}</number> de mecenas mensuales",
+      "monthlySupporters_other": "<number>{{count}}</number> mecenas mensuales",
+      "ofMonthlyTarget": "de {{target}} al mes",
+      "ofTarget": "de {{target}}",
+      "raised": "recaudados",
+      "reached": "Meta alcanzada",
+      "supportThisGoal": "Apoyar esta meta"
+    },
+    "goalTag": {
+      "remove": "Quitar meta",
+      "toward": "Para la meta: {{title}}"
+    },
+    "map": {
+      "regionCount_one": "{{count}} región de servidor",
+      "regionCount_many": "{{count}} de regiones de servidor",
+      "regionCount_other": "{{count}} regiones de servidor"
+    },
+    "otherWays": {
+      "title": "Otras formas de apoyar"
+    },
+    "page": {
+      "intro": "ShieldBattery lo hace un equipo de voluntarios que quiere que se siga jugando Brood War durante muchos años más. Tu apoyo paga nuestros servidores y nos ayuda a seguir mejorando ShieldBattery.",
+      "noPerksText": "Apoyarnos no desbloquea ninguna función. Solo nos ayuda a seguir funcionando.",
+      "noPerksTitle": "ShieldBattery sigue siendo gratis para todos",
+      "title": "Apoya a ShieldBattery"
+    },
+    "payments": {
+      "amountColumn": "Monto",
+      "dateColumn": "Fecha",
+      "monthly": "Apoyo mensual",
+      "oneTime": "Apoyo único",
+      "receipt": "Recibo",
+      "status": {
+        "disputed": "En disputa",
+        "paid": "Pagado",
+        "partiallyRefunded": "Reembolso parcial",
+        "refunded": "Reembolsado"
+      },
+      "statusColumn": "Estado",
+      "supportColumn": "Apoyo",
+      "title": "Tus pagos"
+    },
+    "pick": {
+      "accountsInApp": "Las cuentas se crean en la app de ShieldBattery.",
+      "alreadyMonthly": "Ya nos apoyas cada mes.",
+      "continue": "Continuar",
+      "continueWithAmount": "Continuar con {{amount}}",
+      "finePrintMonthly": "Se te cobrará cada mes hasta que canceles. Puedes cancelar aquí cuando quieras.",
+      "finePrintOneTime": "Solo se te cobrará una vez.",
+      "goalEnded": "Esa meta ya terminó. Puedes seguir apoyando a ShieldBattery sin ella.",
+      "logInToContinue": "Inicia sesión para continuar",
+      "monthly": "Mensual",
+      "oneTime": "Una vez",
+      "otherAmount": "Otro monto",
+      "otherAmountError": "Introduce un monto entre {{min}} y {{max}}",
+      "otherAmountHelper": "Entre {{min}} y {{max}}",
+      "otherAmountHelperMonthly": "Entre {{min}} y {{max}} al mes",
+      "presetPerMonth": "al mes",
+      "sumMonthly": "Cada mes",
+      "sumOneTime": "Total"
+    },
+    "renewalFailedNotification": {
+      "retryLabel": "Próximo intento:",
+      "text": "Tu pago mensual de {{amount}} no se completó. Actualiza tu tarjeta para seguir apoyando a ShieldBattery.",
+      "updateCard": "Actualizar tarjeta"
+    },
+    "subscription": {
+      "amount": "Monto",
+      "amountPerMonth": "{{amount}} al mes",
+      "badgeUntil": "Tu insignia de Mecenas se mantiene hasta el {{date}}.",
+      "cancel": "Cancelar apoyo mensual",
+      "card": "Tarjeta",
+      "cardEnding": "{{brand}} terminada en {{last4}}",
+      "cardExpired": "Vencida",
+      "changeAmount": "Cambiar monto",
+      "ending": "Tu apoyo mensual no se renovará.",
+      "endingOn": "Tu apoyo mensual termina el {{date}}. No se renovará.",
+      "endingOnWithBadge": "Tu apoyo mensual termina el {{date}}. No se renovará, y tu insignia de Mecenas se mantiene hasta entonces.",
+      "months_one": "{{count}} mes",
+      "months_many": "{{count}} de meses",
+      "months_other": "{{count}} meses",
+      "moreActions": "Más acciones",
+      "nextPayment": "Próximo pago",
+      "nextTry": "Próximo intento",
+      "paymentFailed": "Tu último pago no se completó. Actualiza tu tarjeta para seguir apoyando.",
+      "paymentFailedRetry": "Tu último pago no se completó. Lo volveremos a intentar el {{date}}, o puedes actualizar tu tarjeta ahora.",
+      "resume": "Mantener apoyo mensual",
+      "resumeError": "No se pudo reanudar tu apoyo mensual.",
+      "since": "desde el {{date}}",
+      "title": "Apoyo mensual",
+      "updateCard": "Actualizar tarjeta"
+    },
+    "supporterBadge": {
+      "until": "Tu insignia de Mecenas se muestra en tu perfil hasta el {{date}}."
+    },
+    "thanks": {
+      "goalEnded": "Esta meta de financiación terminó antes de que se completara tu pago, así que cuenta como apoyo general.",
+      "monthly": "Ahora apoyas a ShieldBattery con {{amount}} al mes. Tu próximo pago es el {{date}}.",
+      "oneTime": "Tu pago de {{amount}} se completó.",
+      "receipt": "Te llegará un recibo por correo.",
+      "title": "¡Gracias por tu apoyo, {{name}}!",
+      "viewProfile": "Ver perfil"
+    },
+    "unavailable": {
+      "text": "Ahora mismo no es posible apoyar.",
+      "tryAgain": "Reintentar"
+    },
+    "updateCard": {
+      "loadError": "No se pudo cargar el formulario de la tarjeta. Inténtalo más tarde.",
+      "retryFailed": "Tu tarjeta se guardó, pero el nuevo intento de pago con ella no se completó.",
+      "save": "Guardar tarjeta",
+      "saveError": "No se pudo guardar tu tarjeta. Inténtalo de nuevo.",
+      "text": "A partir de ahora, tu apoyo mensual se paga con esta tarjeta. Si un pago falló, lo volvemos a intentar con esta tarjeta enseguida.",
+      "title": "Actualizar tarjeta"
+    },
+    "uses": {
+      "contentText": "Queremos trabajar con artistas en sonidos, imágenes y videos para ShieldBattery.",
+      "contentTitle": "Contenido",
+      "developmentText": "Una parte va a nuestro desarrollador a tiempo completo, para que pueda seguir trabajando en ShieldBattery.",
+      "developmentTitle": "Desarrollo",
+      "eventsText": "Lo que sobre va a torneos y bolsas de premios.",
+      "eventsTitle": "Eventos",
+      "serversText": "Nuestros servidores cuestan dinero cada mes. Con más fondos podemos tener servidores en más partes del mundo, menos lag y colas más rápidas.",
+      "serversTitle": "Servidores",
+      "title": "A dónde va tu apoyo"
     }
   },
   "systemBar": {
@@ -4036,6 +4279,10 @@
     },
     "staffBadge": {
       "tooltip": "Equipo de ShieldBattery"
+    },
+    "supporterBadge": {
+      "label": "Mecenas",
+      "tooltip": "Mecenas de ShieldBattery"
     },
     "titles": {
       "novice": "Principiante"

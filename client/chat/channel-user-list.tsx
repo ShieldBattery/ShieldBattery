@@ -30,7 +30,7 @@ import {
 import { LiveLabel } from '../twitch/live-indicators'
 import { useLiveUserIds } from '../twitch/live-state'
 import { MiniLiveStreamEntry } from '../twitch/live-stream-entry'
-import { StaffBadgedAvatar } from '../users/staff-badge'
+import { BadgedAvatar } from '../users/badged-avatar'
 import { ConnectedUserContextMenu } from '../users/user-context-menu'
 import { useUserOverlays } from '../users/user-overlays'
 import { ConnectedUserProfileOverlay } from '../users/user-profile-overlay'
@@ -87,7 +87,7 @@ const userListRow = css`
   padding: 0 8px;
 `
 
-const StyledAvatar = styled(StaffBadgedAvatar)`
+const StyledAvatar = styled(BadgedAvatar)`
   flex-shrink: 0;
   width: 32px;
   height: 32px;

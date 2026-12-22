@@ -32,10 +32,16 @@ export class AccountDeletionJob {
         }
 
         // Runs right after finalizing so a newly deleted account leaves channels, friends lists and
-        // whisper lists in the same pass.
+        // whisper lists, stops being charged for support, loses its Supporter badge and has its
+        // email removed from Stripe, in the same pass.
         const removed = await deletedAccountCleanup.sweep()
         if (Object.values(removed).some(count => count > 0)) {
-          logger.info(removed, 'Removed deleted accounts from channels, friends and whispers')
+          logger.info(
+            removed,
+            'Removed deleted accounts from channels, friends and whispers, canceled their ' +
+              'support subscriptions, cleared their Supporter badges and removed their emails ' +
+              'from Stripe',
+          )
         }
 
         try {

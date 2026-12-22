@@ -39,6 +39,9 @@ function updateUsers(state: UserState, users: SbUser[]) {
       if (userState.staffBadge !== user.staffBadge) {
         userState.staffBadge = user.staffBadge
       }
+      if (userState.supporter !== user.supporter) {
+        userState.supporter = user.supporter
+      }
     } else {
       state.byId.set(user.id, {
         id: user.id,
@@ -46,6 +49,7 @@ function updateUsers(state: UserState, users: SbUser[]) {
         created: user.created,
         avatarUrl: user.avatarUrl,
         staffBadge: user.staffBadge,
+        supporter: user.supporter,
       })
     }
   }
@@ -63,6 +67,7 @@ export default immerKeyedReducer(DEFAULT_STATE, {
       created: user.created,
       avatarUrl: user.avatarUrl,
       staffBadge: user.staffBadge,
+      supporter: user.supporter,
     })
   },
 

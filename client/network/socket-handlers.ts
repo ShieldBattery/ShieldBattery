@@ -7,6 +7,7 @@ import lobbies from '../lobbies/socket-handlers'
 import news from '../news/socket-handlers'
 import notifications from '../notifications/socket-handlers'
 import settings from '../settings/socket-handlers'
+import support from '../support/socket-handlers'
 import users from '../users/socket-handlers'
 import whispers from '../whispers/socket-handlers'
 import siteConnectionHandler from './site-connection-handler'
@@ -23,6 +24,7 @@ const handlers: SocketHandler[] = [
   notifications,
   settings,
   siteConnectionHandler,
+  support,
   users,
   whispers,
 ]

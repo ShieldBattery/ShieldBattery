@@ -85,6 +85,7 @@ function perms(overrides: Partial<SbPermissions>): SbPermissions {
     manageRestrictedNames: false,
     manageSignupCodes: false,
     manageLiveStreams: false,
+    manageSupport: false,
     ...overrides,
   }
 }
