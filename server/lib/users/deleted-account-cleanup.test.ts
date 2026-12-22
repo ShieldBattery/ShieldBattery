@@ -9,6 +9,7 @@ import logger from '../logging/logger'
 import NotificationService from '../notifications/notification-service'
 import WhisperService from '../whispers/whisper-service'
 import { DeletedAccountCleanup } from './deleted-account-cleanup'
+import { clearTitlesOfDeletedAccounts } from './user-model'
 import { UserRelationshipService } from './user-relationship-service'
 
 vi.mock('../logging/logger', () => ({ default: { error: vi.fn() } }))
@@ -17,6 +18,7 @@ vi.mock('../chat/chat-service', () => ({ default: class {} }))
 vi.mock('../chat/invite-link-models', () => ({ deleteInviteLinksOfDeletedAccounts: vi.fn() }))
 vi.mock('../notifications/notification-service', () => ({ default: class {} }))
 vi.mock('../whispers/whisper-service', () => ({ default: class {} }))
+vi.mock('./user-model', () => ({ clearTitlesOfDeletedAccounts: vi.fn() }))
 vi.mock('./user-relationship-service', () => ({ UserRelationshipService: class {} }))
 
 async function metricValues(name: string): Promise<Record<string, number>> {
@@ -45,6 +47,7 @@ describe('users/deleted-account-cleanup', () => {
     userRelationshipService.removeDeletedAccountRelationships.mockResolvedValue(0)
     notificationService.clearFriendRequestsFromDeletedAccounts.mockResolvedValue(0)
     whisperService.closeDeletedAccountSessions.mockResolvedValue(0)
+    asMockedFunction(clearTitlesOfDeletedAccounts).mockResolvedValue(0)
 
     cleanup = new DeletedAccountCleanup(
       chatService as any as ChatService,
@@ -61,6 +64,7 @@ describe('users/deleted-account-cleanup', () => {
     userRelationshipService.removeDeletedAccountRelationships.mockResolvedValue(4)
     notificationService.clearFriendRequestsFromDeletedAccounts.mockResolvedValue(7)
     whisperService.closeDeletedAccountSessions.mockResolvedValue(5)
+    asMockedFunction(clearTitlesOfDeletedAccounts).mockResolvedValue(8)
 
     await expect(cleanup.sweep()).resolves.toEqual({
       channelMemberships: 3,
@@ -68,6 +72,7 @@ describe('users/deleted-account-cleanup', () => {
       relationships: 4,
       friendRequestNotifications: 7,
       whisperSessions: 5,
+      titles: 8,
     })
     expect(chatService.removeUserFromAllChannels.mock.calls).toEqual([[USER_A], [USER_B]])
     expect(logger.error).not.toHaveBeenCalled()
@@ -104,6 +109,7 @@ describe('users/deleted-account-cleanup', () => {
       relationships: 0,
       friendRequestNotifications: 3,
       whisperSessions: 2,
+      titles: 0,
     })
     expect(logger.error).toHaveBeenCalledTimes(2)
   })
@@ -117,6 +123,7 @@ describe('users/deleted-account-cleanup', () => {
     await expect(cleanup.sweep()).resolves.toMatchObject({
       friendRequestNotifications: 0,
       whisperSessions: 2,
+      titles: 0,
     })
     expect(logger.error).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ err: expect.any(Error) }),
@@ -159,9 +166,21 @@ describe('users/deleted-account-cleanup', () => {
       return 0
     })
 
+    asMockedFunction(clearTitlesOfDeletedAccounts).mockImplementation(async () => {
+      order.push('titles')
+      return 0
+    })
+
     await cleanup.sweep()
 
-    expect(order).toEqual(['channels', 'inviteLinks', 'relationships', 'notifications', 'whispers'])
+    expect(order).toEqual([
+      'channels',
+      'inviteLinks',
+      'relationships',
+      'notifications',
+      'whispers',
+      'titles',
+    ])
   })
 
   test('keeps going when removing invite links fails', async () => {
@@ -177,11 +196,30 @@ describe('users/deleted-account-cleanup', () => {
       relationships: 4,
       friendRequestNotifications: 0,
       whisperSessions: 2,
+      titles: 0,
     })
     expect(logger.error).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ err: expect.any(Error) }),
       expect.any(String),
     )
+  })
+
+  test('keeps going when clearing titles fails, and still runs the steps before it', async () => {
+    asMockedFunction(clearTitlesOfDeletedAccounts).mockRejectedValue(new Error('titles failed'))
+    whisperService.closeDeletedAccountSessions.mockResolvedValue(2)
+
+    await expect(cleanup.sweep()).resolves.toMatchObject({ whisperSessions: 2, titles: 0 })
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ err: expect.any(Error) }),
+      expect.any(String),
+    )
+  })
+
+  test('clears titles even when an earlier step failed', async () => {
+    whisperService.closeDeletedAccountSessions.mockRejectedValue(new Error('whispers failed'))
+    asMockedFunction(clearTitlesOfDeletedAccounts).mockResolvedValue(3)
+
+    await expect(cleanup.sweep()).resolves.toMatchObject({ whisperSessions: 0, titles: 3 })
   })
 
   test('keeps removing other accounts from channels when one fails', async () => {
@@ -206,6 +244,7 @@ describe('users/deleted-account-cleanup', () => {
     userRelationshipService.removeDeletedAccountRelationships.mockResolvedValue(4)
     notificationService.clearFriendRequestsFromDeletedAccounts.mockResolvedValue(7)
     whisperService.closeDeletedAccountSessions.mockResolvedValue(5)
+    asMockedFunction(clearTitlesOfDeletedAccounts).mockResolvedValue(2)
 
     await cleanup.sweep()
     await cleanup.sweep()
@@ -216,6 +255,7 @@ describe('users/deleted-account-cleanup', () => {
       relationship: 8,
       friend_request_notification: 14,
       whisper_session: 10,
+      title: 4,
     })
     expect(await metricValues('shieldbattery_deleted_account_cleanup_failures_total')).toEqual({})
   })
@@ -226,6 +266,7 @@ describe('users/deleted-account-cleanup', () => {
     userRelationshipService.removeDeletedAccountRelationships.mockRejectedValue(new Error('x'))
     notificationService.clearFriendRequestsFromDeletedAccounts.mockRejectedValue(new Error('n'))
     whisperService.closeDeletedAccountSessions.mockRejectedValue(new Error('y'))
+    asMockedFunction(clearTitlesOfDeletedAccounts).mockRejectedValue(new Error('t'))
 
     await cleanup.sweep()
 
@@ -235,6 +276,7 @@ describe('users/deleted-account-cleanup', () => {
       relationships: 1,
       notifications: 1,
       whispers: 1,
+      titles: 1,
     })
     expect(await metricValues('shieldbattery_deleted_account_cleanup_removals_total')).toEqual({})
   })

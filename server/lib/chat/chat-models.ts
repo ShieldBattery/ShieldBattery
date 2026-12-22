@@ -1660,3 +1660,17 @@ export async function searchChannels(
     done()
   }
 }
+
+/**
+ * Returns how many text messages each user has sent in chat channels, for every user who has sent
+ * any. This reads every message there is.
+ */
+export async function countTextMessagesByUser(client: DbClient): Promise<Map<SbUserId, number>> {
+  const result = await client.query<{ user_id: SbUserId; messages: string }>(sql`
+    SELECT user_id, COUNT(*) AS messages
+    FROM channel_messages
+    WHERE data ->> 'type' = ${ServerChatMessageType.TextMessage}
+    GROUP BY user_id
+  `)
+  return new Map(result.rows.map(r => [r.user_id, Number(r.messages)]))
+}

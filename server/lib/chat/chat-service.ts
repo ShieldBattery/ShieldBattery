@@ -73,6 +73,7 @@ import { processMessageContents } from '../messaging/process-chat-message'
 import { rollOutcome } from '../messaging/roll-outcome'
 import { recordStaffAction } from '../moderation/staff-action-models'
 import NotificationService from '../notifications/notification-service'
+import { TitleProgressService } from '../titles/title-progress-service'
 import { AvailabilityService } from '../users/availability-service'
 import { MIN_IDENTIFIER_MATCHES } from '../users/client-ids'
 import { RestrictionService } from '../users/restriction-service'
@@ -333,6 +334,7 @@ export default class ChatService {
     private restrictionService: RestrictionService,
     private notificationService: NotificationService,
     private availabilityService: AvailabilityService,
+    private titleProgressService: TitleProgressService,
   ) {
     userSocketsManager
       .on('newUser', userSockets => {
@@ -1760,6 +1762,7 @@ export default class ChatService {
       ...emoteField(emote),
       ...outcomeField(outcome),
     })
+    this.titleProgressService.queueProgress(userId, { chatMessages: 1 })
     // The sender just posted a message, so they're guaranteed to exist
     const user = (await findUserById(result.userId))!
 
