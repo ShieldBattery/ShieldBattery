@@ -23,10 +23,7 @@ describe('client/titles/title-progressions', () => {
   test('titles measured differently are separate progressions', () => {
     const progressions = getOpenProgressions(held(), {})
 
-    expect(find(progressions, 'oldGuard')!.tiers.map(t => t.id)).toEqual([
-      'seasonTicketHolder',
-      'oldGuard',
-    ])
+    expect(find(progressions, 'oldGuard')!.tiers.map(t => t.id)).toEqual(['seasoned', 'oldGuard'])
     expect(find(progressions, 'loneWolf')!.tiers.map(t => t.id)).toEqual(['loneWolf', 'gladiator'])
   })
 
@@ -71,7 +68,7 @@ describe('client/titles/title-progressions', () => {
       'initiate',
       'onTheBoard',
       'established',
-      'seasonTicketHolder',
+      'seasoned',
       'grandTour',
     ])
     expect(next.at(-1)).toBe('clockedIn')

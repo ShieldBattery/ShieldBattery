@@ -111,7 +111,7 @@ describe('common/titles#getEarnedTitleIds', () => {
       'enTaroAdun',
       'stormCaller',
       'powerOverwhelming',
-      'khalasChosen',
+      'praetor',
       'executor',
     ])
     expect(earned({ raceWinsZ: 25 })).toEqual(['spawnMoreOverlords'])

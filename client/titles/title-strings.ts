@@ -38,8 +38,8 @@ export function getTitleName(id: string, t: TFunction, created?: number): string
       return t('titles.names.stormCaller', 'Storm Caller')
     case 'powerOverwhelming':
       return t('titles.names.powerOverwhelming', 'Power Overwhelming')
-    case 'khalasChosen':
-      return t('titles.names.khalasChosen', "Khala's Chosen")
+    case 'praetor':
+      return t('titles.names.praetor', 'Praetor')
     case 'executor':
       return t('titles.names.executor', 'Executor')
     case 'spawnMoreOverlords':
@@ -58,8 +58,8 @@ export function getTitleName(id: string, t: TFunction, created?: number): string
       return t('titles.names.supplyBlocked', 'Supply Blocked')
     case 'stimJunkie':
       return t('titles.names.stimJunkie', 'Stim Junkie')
-    case 'spiderMiner':
-      return t('titles.names.spiderMiner', 'Spider Miner')
+    case 'needALight':
+      return t('titles.names.needALight', 'Need a Light?')
     case 'siegeMode':
       return t('titles.names.siegeMode', 'Siege Mode')
     case 'nuclearLaunchDetected':
@@ -104,8 +104,8 @@ export function getTitleName(id: string, t: TFunction, created?: number): string
       return t('titles.names.upAndComer', 'Up-and-Comer')
     case 'ace':
       return t('titles.names.ace', 'Ace')
-    case 'leagueMenace':
-      return t('titles.names.leagueMenace', 'League Menace')
+    case 'headliner':
+      return t('titles.names.headliner', 'Headliner')
     case 'finalBoss':
       return t('titles.names.finalBoss', 'Final Boss')
     case 'giantKiller':
@@ -151,8 +151,8 @@ export function getTitleName(id: string, t: TFunction, created?: number): string
         defaultValue: 'Est. {{year}}',
         year: new Date(created ?? Date.now()).getFullYear(),
       })
-    case 'seasonTicketHolder':
-      return t('titles.names.seasonTicketHolder', 'Season Ticket Holder')
+    case 'seasoned':
+      return t('titles.names.seasoned', 'Seasoned')
     case 'oldGuard':
       return t('titles.names.oldGuard', 'Old Guard')
     case 'cheesemonger':
