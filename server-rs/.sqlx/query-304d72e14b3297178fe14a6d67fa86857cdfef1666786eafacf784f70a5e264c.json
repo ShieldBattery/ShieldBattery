@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE maps SET kind_override = NULL WHERE family_id = $1 AND kind_override IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "304d72e14b3297178fe14a6d67fa86857cdfef1666786eafacf784f70a5e264c"
+}

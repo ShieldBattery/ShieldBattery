@@ -16,7 +16,7 @@ use crate::maps::families::history::{
     self, Change, DefaultChange, FileChange, HistoryDetails, HistoryEntry, MapFamilyHistoryKind,
 };
 use crate::maps::families::owners::{self, FamilyOwner, OwnerPower, RetiredOwnership};
-use crate::maps::families::{lock_families, refresh_families, retire_families};
+use crate::maps::families::{kind, lock_families, refresh_families, retire_families};
 use crate::matchmaking::MatchmakingType;
 use crate::users::SbUserId;
 
@@ -80,6 +80,17 @@ pub enum FamilyEditError {
         .0.as_str()
     )]
     InLadderPool(MatchmakingType),
+    #[error("melee and UMS files can't be in the same map")]
+    KindMismatch,
+    #[error("this map can only be played with Use Map Settings")]
+    CannotBeMelee,
+    #[error("this map has no player slots to use with Use Map Settings")]
+    CannotBeUms,
+    #[error(
+        "this map is in a current or scheduled {} ladder map pool, so it has to stay a melee map",
+        .0.as_str()
+    )]
+    LadderMapKind(MatchmakingType),
     #[error(transparent)]
     Other(#[from] eyre::Report),
 }
@@ -228,7 +239,8 @@ async fn check_not_in_ladder_pool(
 /// Moves a file to another family. A family left without files is deleted, and its id becomes an
 /// alias of the family the file moved to. A file that shares its family with others can't be
 /// moved while a current or scheduled ladder map pool holds it; moving the only file of a family
-/// merges that family away and is allowed.
+/// merges that family away and is allowed. Refused if the file and the family are of different kinds
+/// (see [`kind::can_join`]).
 pub async fn move_file(
     tx: &mut Transaction<'_, Postgres>,
     file_id: SbMapId,
@@ -245,6 +257,7 @@ pub async fn move_file(
     if file.family_size > 1 {
         check_not_in_ladder_pool(tx, file_id).await?;
     }
+    kind::adopt(tx, &[file_id], family_id).await?;
 
     sqlx::query!(
         "UPDATE maps SET family_id = $2 WHERE id = $1",
@@ -379,7 +392,8 @@ pub async fn split_file(
 
 /// Moves every file of `family_id` into `into_id`, then deletes `family_id`, leaving its id as an
 /// alias of `into_id`. Its default pick, owner and credit are dropped; `into_id`'s are kept.
-/// Returns the owner who lost `family_id`, if it had one.
+/// Returns the owner who lost `family_id`, if it had one. Refused if the two are of different kinds
+/// (see [`kind::can_join`]).
 pub async fn merge(
     tx: &mut Transaction<'_, Postgres>,
     family_id: Uuid,
@@ -392,6 +406,14 @@ pub async fn merge(
     lock_families(tx).await?;
     let dropped_default = load_default(tx, family_id).await?;
     load_default(tx, into_id).await?;
+    let files = sqlx::query_scalar!(
+        r#"SELECT id as "id: SbMapId" FROM maps WHERE family_id = $1"#,
+        family_id,
+    )
+    .fetch_all(&mut **tx)
+    .await
+    .wrap_err("Failed to load the family's files")?;
+    kind::adopt(tx, &files, into_id).await?;
 
     let moved = sqlx::query_scalar!(
         r#"
@@ -443,8 +465,8 @@ pub async fn merge(
     Ok(retired.and_then(|r| r.dropped_owner()))
 }
 
-/// Checks that `actor`, who isn't staff, may change `family_id`'s default as its owner.
-async fn check_owner(
+/// Checks that `actor`, who isn't staff, may change `family_id` as its owner.
+pub(crate) async fn check_owner(
     tx: &mut Transaction<'_, Postgres>,
     family_id: Uuid,
     actor: SbUserId,

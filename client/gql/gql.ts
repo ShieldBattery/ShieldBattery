@@ -133,6 +133,7 @@ type Documents = {
   '\n  mutation MapOwnerClaim($familyId: UUID!, $note: String) {\n    mapOwnerClaim(familyId: $familyId, note: $note) {\n      id\n      granted\n      claim {\n        id\n        status\n        note\n        createdAt\n      }\n      family {\n        id\n        ...MapOwner_FamilyOwnerFragment\n      }\n    }\n  }\n': typeof types.MapOwnerClaimDocument
   '\n  mutation MapOwnerRelinquish($familyId: UUID!) {\n    mapOwnerRelinquish(familyId: $familyId) {\n      id\n      ...MapOwner_FamilyOwnerFragment\n    }\n  }\n': typeof types.MapOwnerRelinquishDocument
   '\n  mutation MapFamilySetFilesLocked($familyId: UUID!, $locked: Boolean!) {\n    mapFamilySetFilesLocked(familyId: $familyId, locked: $locked) {\n      id\n      filesLocked\n    }\n  }\n': typeof types.MapFamilySetFilesLockedDocument
+  '\n  mutation MapFamilySetKind($familyId: UUID!, $kind: MapKind!) {\n    mapFamilySetKind(familyId: $familyId, kind: $kind) {\n      id\n      current {\n        id\n        kind\n        playerCount\n      }\n      files {\n        id\n        kind\n        playerCount\n      }\n      tags {\n        id\n      }\n    }\n  }\n': typeof types.MapFamilySetKindDocument
   '\n  mutation MapFamilyRemoveOwner($familyId: UUID!) {\n    mapFamilyRemoveOwner(familyId: $familyId) {\n      id\n      ...MapOwner_FamilyOwnerFragment\n    }\n  }\n': typeof types.MapFamilyRemoveOwnerDocument
   '\n  query MapOwnerEditFamily($id: UUID!) {\n    mapFamily(id: $id) {\n      id\n      family {\n        id\n        name\n        ...MapOwner_FamilyOwnerFragment\n      }\n    }\n  }\n': typeof types.MapOwnerEditFamilyDocument
   '\n  mutation MapFamilySetOwner($familyId: UUID!, $userId: SbUserId!) {\n    mapFamilySetOwner(familyId: $familyId, userId: $userId) {\n      id\n      ...MapOwner_FamilyOwnerFragment\n    }\n  }\n': typeof types.MapFamilySetOwnerDocument
@@ -145,7 +146,7 @@ type Documents = {
   '\n  fragment MapPageCollections_CollectionFragment on MapCollection {\n    id\n    kind\n    title\n    public\n    mapCount\n    owner {\n      id\n      name\n    }\n    pool {\n      id\n      matchmakingType\n      startDate\n      endDate\n      isCurrent\n    }\n  }\n': typeof types.MapPageCollections_CollectionFragmentFragmentDoc
   '\n  query MapPageCollections($familyId: UUID!) {\n    mapFamily(id: $familyId) {\n      id\n      family {\n        id\n        collections {\n          id\n          ...MapPageCollections_CollectionFragment\n        }\n        ladderPools(first: 100) {\n          id\n          ...MapPageCollections_CollectionFragment\n        }\n      }\n    }\n  }\n': typeof types.MapPageCollectionsDocument
   '\n  fragment MapPageFiles_FileFragment on SbMap {\n    id\n    name\n    listed\n    firstSeenAt\n    stats {\n      id\n      games28d\n      gamesTotal\n    }\n  }\n': typeof types.MapPageFiles_FileFragmentFragmentDoc
-  '\n  fragment MapPageFiles_FamilyFragment on MapFamily {\n    id\n    name\n    listed\n    filesLocked\n    current {\n      id\n      name\n    }\n    defaultMap {\n      id\n    }\n    defaultSetBy @include(if: $canManageMaps) {\n      id\n      name\n    }\n    owner {\n      id\n    }\n    files {\n      id\n      ...MapPageFiles_FileFragment\n    }\n  }\n': typeof types.MapPageFiles_FamilyFragmentFragmentDoc
+  '\n  fragment MapPageFiles_FamilyFragment on MapFamily {\n    id\n    name\n    listed\n    filesLocked\n    current {\n      id\n      name\n      kind\n    }\n    defaultMap {\n      id\n    }\n    defaultSetBy @include(if: $canManageMaps) {\n      id\n      name\n    }\n    owner {\n      id\n    }\n    files {\n      id\n      ...MapPageFiles_FileFragment\n    }\n  }\n': typeof types.MapPageFiles_FamilyFragmentFragmentDoc
   '\n  mutation MapPageFilesUnlink($fileId: SbMapId!) {\n    mapFileUnlink(fileId: $fileId) {\n      id\n      file {\n        id\n        family {\n          id\n          name\n        }\n      }\n      family {\n        id\n        name\n        current {\n          id\n        }\n      }\n      previousFamily {\n        id\n      }\n    }\n  }\n': typeof types.MapPageFilesUnlinkDocument
   '\n  fragment MapPageStats_FamilyFragment on MapFamily {\n    id\n    stats {\n      id\n      gamesTotal\n      players90d\n      medianLength90d\n    }\n    weeklyActivity(weeks: 26) {\n      id\n      weekStart\n      lobbyGames\n      matchmakingGames\n    }\n  }\n': typeof types.MapPageStats_FamilyFragmentFragmentDoc
   '\n  fragment MapPageMatchups_MapFragment on SbMap {\n    id\n    kind\n    matchupSeasons {\n      id\n      seasonId\n      matchmakingType\n      games\n    }\n  }\n': typeof types.MapPageMatchups_MapFragmentFragmentDoc
@@ -163,7 +164,7 @@ type Documents = {
   '\n  fragment MapPage_HowToPlayFragment on SbMap {\n    id\n    kind\n    file {\n      id\n      originalDescription\n    }\n  }\n': typeof types.MapPage_HowToPlayFragmentFragmentDoc
   '\n  query MapPickerCollections($search: String, $first: Int!) {\n    currentUser {\n      id\n      mapCollections {\n        id\n        kind\n        title\n        ...MapCollectionCard_CollectionFragment\n      }\n    }\n    ladder: mapCollections(section: LADDER, search: $search, first: $first) {\n      edges {\n        node {\n          id\n          ...MapCollectionCard_CollectionFragment\n        }\n      }\n    }\n    staff: mapCollections(section: STAFF, search: $search, first: $first) {\n      edges {\n        node {\n          id\n          ...MapCollectionCard_CollectionFragment\n        }\n      }\n    }\n  }\n': typeof types.MapPickerCollectionsDocument
   '\n  query MapPickerCollectionMaps($id: UUID!, $after: String, $first: Int!, $withCount: Boolean!) {\n    mapCollection(id: $id) {\n      id\n      maps(after: $after, first: $first) {\n        totalCount @include(if: $withCount)\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n        edges {\n          cursor\n          node {\n            id\n            family {\n              id\n            }\n            ...MapTile_SbMapFragment\n          }\n        }\n      }\n    }\n  }\n': typeof types.MapPickerCollectionMapsDocument
-  '\n  fragment MapPublish_SuggestionFragment on MapPublishSuggestion {\n    id\n    similarity\n    sameKind\n    triggerSimilarity\n    sameResources\n    family {\n      id\n      name\n    }\n    file {\n      id\n      file {\n        id\n        ...MapFileImage_FileFragment\n      }\n    }\n  }\n': typeof types.MapPublish_SuggestionFragmentFragmentDoc
+  '\n  fragment MapPublish_SuggestionFragment on MapPublishSuggestion {\n    id\n    similarity\n    triggerSimilarity\n    sameResources\n    family {\n      id\n      name\n    }\n    file {\n      id\n      file {\n        id\n        ...MapFileImage_FileFragment\n      }\n    }\n  }\n': typeof types.MapPublish_SuggestionFragmentFragmentDoc
   '\n  fragment MapPublish_FileFragment on SbMap {\n    id\n    name\n    kind\n    family {\n      id\n      name\n      current {\n        id\n      }\n      tags {\n        id\n      }\n    }\n    file {\n      id\n      ...MapFileImage_FileFragment\n    }\n  }\n': typeof types.MapPublish_FileFragmentFragmentDoc
   '\n  fragment MapPublish_PreviewFragment on MapPublishPreview {\n    id\n    blockedReason\n    needsReview\n    canClaim\n    existingMap {\n      id\n      name\n    }\n    suggestions {\n      id\n      ...MapPublish_SuggestionFragment\n    }\n  }\n': typeof types.MapPublish_PreviewFragmentFragmentDoc
   '\n  query MapPublishPreview($fileId: SbMapId!) {\n    mapPublishPreview(fileId: $fileId) {\n      id\n      ...MapPublish_PreviewFragment\n    }\n    # What the views of the file show about its listing, so they all catch up to it once the\n    # preview loads\n    map(id: $fileId) {\n      id\n      listed\n      publishedAt\n      staffPick\n      publisher {\n        id\n        name\n      }\n      ...MapPublish_FileFragment\n    }\n  }\n': typeof types.MapPublishPreviewDocument
@@ -462,6 +463,8 @@ const documents: Documents = {
     types.MapOwnerRelinquishDocument,
   '\n  mutation MapFamilySetFilesLocked($familyId: UUID!, $locked: Boolean!) {\n    mapFamilySetFilesLocked(familyId: $familyId, locked: $locked) {\n      id\n      filesLocked\n    }\n  }\n':
     types.MapFamilySetFilesLockedDocument,
+  '\n  mutation MapFamilySetKind($familyId: UUID!, $kind: MapKind!) {\n    mapFamilySetKind(familyId: $familyId, kind: $kind) {\n      id\n      current {\n        id\n        kind\n        playerCount\n      }\n      files {\n        id\n        kind\n        playerCount\n      }\n      tags {\n        id\n      }\n    }\n  }\n':
+    types.MapFamilySetKindDocument,
   '\n  mutation MapFamilyRemoveOwner($familyId: UUID!) {\n    mapFamilyRemoveOwner(familyId: $familyId) {\n      id\n      ...MapOwner_FamilyOwnerFragment\n    }\n  }\n':
     types.MapFamilyRemoveOwnerDocument,
   '\n  query MapOwnerEditFamily($id: UUID!) {\n    mapFamily(id: $id) {\n      id\n      family {\n        id\n        name\n        ...MapOwner_FamilyOwnerFragment\n      }\n    }\n  }\n':
@@ -486,7 +489,7 @@ const documents: Documents = {
     types.MapPageCollectionsDocument,
   '\n  fragment MapPageFiles_FileFragment on SbMap {\n    id\n    name\n    listed\n    firstSeenAt\n    stats {\n      id\n      games28d\n      gamesTotal\n    }\n  }\n':
     types.MapPageFiles_FileFragmentFragmentDoc,
-  '\n  fragment MapPageFiles_FamilyFragment on MapFamily {\n    id\n    name\n    listed\n    filesLocked\n    current {\n      id\n      name\n    }\n    defaultMap {\n      id\n    }\n    defaultSetBy @include(if: $canManageMaps) {\n      id\n      name\n    }\n    owner {\n      id\n    }\n    files {\n      id\n      ...MapPageFiles_FileFragment\n    }\n  }\n':
+  '\n  fragment MapPageFiles_FamilyFragment on MapFamily {\n    id\n    name\n    listed\n    filesLocked\n    current {\n      id\n      name\n      kind\n    }\n    defaultMap {\n      id\n    }\n    defaultSetBy @include(if: $canManageMaps) {\n      id\n      name\n    }\n    owner {\n      id\n    }\n    files {\n      id\n      ...MapPageFiles_FileFragment\n    }\n  }\n':
     types.MapPageFiles_FamilyFragmentFragmentDoc,
   '\n  mutation MapPageFilesUnlink($fileId: SbMapId!) {\n    mapFileUnlink(fileId: $fileId) {\n      id\n      file {\n        id\n        family {\n          id\n          name\n        }\n      }\n      family {\n        id\n        name\n        current {\n          id\n        }\n      }\n      previousFamily {\n        id\n      }\n    }\n  }\n':
     types.MapPageFilesUnlinkDocument,
@@ -522,7 +525,7 @@ const documents: Documents = {
     types.MapPickerCollectionsDocument,
   '\n  query MapPickerCollectionMaps($id: UUID!, $after: String, $first: Int!, $withCount: Boolean!) {\n    mapCollection(id: $id) {\n      id\n      maps(after: $after, first: $first) {\n        totalCount @include(if: $withCount)\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n        edges {\n          cursor\n          node {\n            id\n            family {\n              id\n            }\n            ...MapTile_SbMapFragment\n          }\n        }\n      }\n    }\n  }\n':
     types.MapPickerCollectionMapsDocument,
-  '\n  fragment MapPublish_SuggestionFragment on MapPublishSuggestion {\n    id\n    similarity\n    sameKind\n    triggerSimilarity\n    sameResources\n    family {\n      id\n      name\n    }\n    file {\n      id\n      file {\n        id\n        ...MapFileImage_FileFragment\n      }\n    }\n  }\n':
+  '\n  fragment MapPublish_SuggestionFragment on MapPublishSuggestion {\n    id\n    similarity\n    triggerSimilarity\n    sameResources\n    family {\n      id\n      name\n    }\n    file {\n      id\n      file {\n        id\n        ...MapFileImage_FileFragment\n      }\n    }\n  }\n':
     types.MapPublish_SuggestionFragmentFragmentDoc,
   '\n  fragment MapPublish_FileFragment on SbMap {\n    id\n    name\n    kind\n    family {\n      id\n      name\n      current {\n        id\n      }\n      tags {\n        id\n      }\n    }\n    file {\n      id\n      ...MapFileImage_FileFragment\n    }\n  }\n':
     types.MapPublish_FileFragmentFragmentDoc,
@@ -1373,6 +1376,12 @@ export function graphql(
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
 export function graphql(
+  source: '\n  mutation MapFamilySetKind($familyId: UUID!, $kind: MapKind!) {\n    mapFamilySetKind(familyId: $familyId, kind: $kind) {\n      id\n      current {\n        id\n        kind\n        playerCount\n      }\n      files {\n        id\n        kind\n        playerCount\n      }\n      tags {\n        id\n      }\n    }\n  }\n',
+): (typeof documents)['\n  mutation MapFamilySetKind($familyId: UUID!, $kind: MapKind!) {\n    mapFamilySetKind(familyId: $familyId, kind: $kind) {\n      id\n      current {\n        id\n        kind\n        playerCount\n      }\n      files {\n        id\n        kind\n        playerCount\n      }\n      tags {\n        id\n      }\n    }\n  }\n']
+/**
+ * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
+ */
+export function graphql(
   source: '\n  mutation MapFamilyRemoveOwner($familyId: UUID!) {\n    mapFamilyRemoveOwner(familyId: $familyId) {\n      id\n      ...MapOwner_FamilyOwnerFragment\n    }\n  }\n',
 ): (typeof documents)['\n  mutation MapFamilyRemoveOwner($familyId: UUID!) {\n    mapFamilyRemoveOwner(familyId: $familyId) {\n      id\n      ...MapOwner_FamilyOwnerFragment\n    }\n  }\n']
 /**
@@ -1445,8 +1454,8 @@ export function graphql(
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
 export function graphql(
-  source: '\n  fragment MapPageFiles_FamilyFragment on MapFamily {\n    id\n    name\n    listed\n    filesLocked\n    current {\n      id\n      name\n    }\n    defaultMap {\n      id\n    }\n    defaultSetBy @include(if: $canManageMaps) {\n      id\n      name\n    }\n    owner {\n      id\n    }\n    files {\n      id\n      ...MapPageFiles_FileFragment\n    }\n  }\n',
-): (typeof documents)['\n  fragment MapPageFiles_FamilyFragment on MapFamily {\n    id\n    name\n    listed\n    filesLocked\n    current {\n      id\n      name\n    }\n    defaultMap {\n      id\n    }\n    defaultSetBy @include(if: $canManageMaps) {\n      id\n      name\n    }\n    owner {\n      id\n    }\n    files {\n      id\n      ...MapPageFiles_FileFragment\n    }\n  }\n']
+  source: '\n  fragment MapPageFiles_FamilyFragment on MapFamily {\n    id\n    name\n    listed\n    filesLocked\n    current {\n      id\n      name\n      kind\n    }\n    defaultMap {\n      id\n    }\n    defaultSetBy @include(if: $canManageMaps) {\n      id\n      name\n    }\n    owner {\n      id\n    }\n    files {\n      id\n      ...MapPageFiles_FileFragment\n    }\n  }\n',
+): (typeof documents)['\n  fragment MapPageFiles_FamilyFragment on MapFamily {\n    id\n    name\n    listed\n    filesLocked\n    current {\n      id\n      name\n      kind\n    }\n    defaultMap {\n      id\n    }\n    defaultSetBy @include(if: $canManageMaps) {\n      id\n      name\n    }\n    owner {\n      id\n    }\n    files {\n      id\n      ...MapPageFiles_FileFragment\n    }\n  }\n']
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
@@ -1553,8 +1562,8 @@ export function graphql(
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */
 export function graphql(
-  source: '\n  fragment MapPublish_SuggestionFragment on MapPublishSuggestion {\n    id\n    similarity\n    sameKind\n    triggerSimilarity\n    sameResources\n    family {\n      id\n      name\n    }\n    file {\n      id\n      file {\n        id\n        ...MapFileImage_FileFragment\n      }\n    }\n  }\n',
-): (typeof documents)['\n  fragment MapPublish_SuggestionFragment on MapPublishSuggestion {\n    id\n    similarity\n    sameKind\n    triggerSimilarity\n    sameResources\n    family {\n      id\n      name\n    }\n    file {\n      id\n      file {\n        id\n        ...MapFileImage_FileFragment\n      }\n    }\n  }\n']
+  source: '\n  fragment MapPublish_SuggestionFragment on MapPublishSuggestion {\n    id\n    similarity\n    triggerSimilarity\n    sameResources\n    family {\n      id\n      name\n    }\n    file {\n      id\n      file {\n        id\n        ...MapFileImage_FileFragment\n      }\n    }\n  }\n',
+): (typeof documents)['\n  fragment MapPublish_SuggestionFragment on MapPublishSuggestion {\n    id\n    similarity\n    triggerSimilarity\n    sameResources\n    family {\n      id\n      name\n    }\n    file {\n      id\n      file {\n        id\n        ...MapFileImage_FileFragment\n      }\n    }\n  }\n']
 /**
  * The graphql function is used to parse GraphQL queries into a document that can be used by GraphQL clients.
  */

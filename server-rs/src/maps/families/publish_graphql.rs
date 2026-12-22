@@ -128,11 +128,6 @@ impl MapPublishSuggestion {
         f64::from(self.suggestion.similarity)
     }
 
-    /// Whether both files are melee maps, or both are UMS maps.
-    async fn same_kind(&self) -> bool {
-        self.suggestion.same_kind
-    }
-
     /// How alike the two files' triggers are, from 0 to 1, when both are UMS maps.
     async fn trigger_similarity(&self) -> Option<f64> {
         self.suggestion.trigger_similarity.map(f64::from)

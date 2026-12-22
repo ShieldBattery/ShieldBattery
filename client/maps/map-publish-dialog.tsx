@@ -53,7 +53,6 @@ export const MapPublish_SuggestionFragment = graphql(/* GraphQL */ `
   fragment MapPublish_SuggestionFragment on MapPublishSuggestion {
     id
     similarity
-    sameKind
     triggerSimilarity
     sameResources
     family {

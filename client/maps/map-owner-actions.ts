@@ -1,7 +1,7 @@
 import { TFunction } from 'i18next'
 import { CombinedError, useMutation } from 'urql'
 import { graphql } from '../gql'
-import { MapOwnerClaimBlockedReason } from '../gql/graphql'
+import { MapKind, MapOwnerClaimBlockedReason } from '../gql/graphql'
 
 /** What the views of a map show about who made it, so they update from a mutation's result. */
 export const MapOwner_FamilyOwnerFragment = graphql(/* GraphQL */ `
@@ -55,6 +55,27 @@ const SetFilesLockedMutation = graphql(/* GraphQL */ `
   }
 `)
 
+const SetKindMutation = graphql(/* GraphQL */ `
+  mutation MapFamilySetKind($familyId: UUID!, $kind: MapKind!) {
+    mapFamilySetKind(familyId: $familyId, kind: $kind) {
+      id
+      current {
+        id
+        kind
+        playerCount
+      }
+      files {
+        id
+        kind
+        playerCount
+      }
+      tags {
+        id
+      }
+    }
+  }
+`)
+
 /** Only staff use this, so its result's error isn't translated. */
 const RemoveOwnerMutation = graphql(/* GraphQL */ `
   mutation MapFamilyRemoveOwner($familyId: UUID!) {
@@ -104,6 +125,22 @@ export function claimBlockedText(reason: MapOwnerClaimBlockedReason, t: TFunctio
 
 export function ownerErrorText(t: TFunction): string {
   return t('maps.owner.error', 'Something went wrong. Try again later.')
+}
+
+/** What a failed change of a map's type tells the user, given the error code the server sent. */
+export function setKindErrorText(code: unknown, t: TFunction): string {
+  if (code === 'CANNOT_BE_MELEE') {
+    return t('maps.owner.cannotBeMelee', 'This map only works as a UMS map.')
+  } else if (code === 'CANNOT_BE_UMS') {
+    return t('maps.owner.cannotBeUms', "This map has no player slots for UMS, so it can't be one.")
+  } else if (code === 'IN_LADDER_POOL') {
+    return t(
+      'maps.owner.ladderMapKind',
+      'This map is in a current or upcoming ladder pool, so it has to stay a melee map.',
+    )
+  } else {
+    return ownerErrorText(t)
+  }
 }
 
 function isBlockedReason(code: unknown): code is MapOwnerClaimBlockedReason {
@@ -171,6 +208,17 @@ export function useSetMapFilesLocked() {
   const [, setFilesLocked] = useMutation(SetFilesLockedMutation)
   return async (familyId: string, locked: boolean): Promise<void> => {
     const result = await setFilesLocked({ familyId, locked })
+    if (result.error || !result.data) {
+      throw result.error ?? new Error('No result')
+    }
+  }
+}
+
+/** Returns a function that makes a map, with all its files, a melee or a UMS map. */
+export function useSetMapKind() {
+  const [, setKind] = useMutation(SetKindMutation)
+  return async (familyId: string, kind: MapKind): Promise<void> => {
+    const result = await setKind({ familyId, kind })
     if (result.error || !result.data) {
       throw result.error ?? new Error('No result')
     }

@@ -91,7 +91,6 @@ function suggestion(
   name: string,
   facts: {
     similarity: number
-    sameKind?: boolean
     triggerSimilarity?: number | null
     sameResources?: boolean
   },
@@ -103,7 +102,6 @@ function suggestion(
       {
         id: `suggestion-${n}`,
         similarity: facts.similarity,
-        sameKind: facts.sameKind ?? true,
         triggerSimilarity: facts.triggerSimilarity ?? null,
         sameResources: facts.sameResources ?? false,
         family: { id: `family-${n}`, name },
@@ -123,7 +121,6 @@ const LONG_NAME = suggestion(2, FightingSpirit, 'Fighting Spirit (Korean ladder 
 })
 const HUNTERS = suggestion(3, BigGameHunters, 'Big Game Hunters', {
   similarity: 0.81,
-  sameKind: false,
 })
 const VERY_LONG_NAME = suggestion(
   5,

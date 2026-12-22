@@ -4,9 +4,10 @@
 //! for a maker who has no account.
 //!
 //! An owner who isn't restricted from publishing may pick their map's default file, remove any file
-//! from it, add files they published to it, and lock it so that nobody else can add files (see
-//! [`edit`](super::edit) and [`publish`](super::publish)). Nothing else. Staff can do all of that on
-//! any map, except that only a map with an owner can be locked.
+//! from it, add files they published to it, lock it so that nobody else can add files, and pick
+//! whether it's a melee or a UMS map (see [`edit`](super::edit), [`publish`](super::publish) and
+//! [`kind`](super::kind)). Nothing else. Staff can do all of that on any map, except that only a map
+//! with an owner can be locked.
 //!
 //! Like every other family change, each owner change takes the families lock before touching
 //! anything and records one history entry.

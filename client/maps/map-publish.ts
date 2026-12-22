@@ -95,6 +95,11 @@ export function publishErrorText(code: unknown, t: TFunction, sentTags = false):
     )
   } else if (isBlockedReason(code)) {
     return publishBlockedReasonText(code, t)
+  } else if (code === 'KIND_MISMATCH') {
+    return t(
+      'maps.publish.kindMismatch',
+      "A map can't have both melee and UMS versions. If this one has the wrong type, publish it as its own map first, then change its type.",
+    )
   } else if (code === 'PROTECTED_MAP') {
     return protectedMapText(t)
   } else if (code === 'TOO_MANY_MOVES') {
@@ -113,8 +118,6 @@ export function publishErrorText(code: unknown, t: TFunction, sentTags = false):
 export interface PublishEvidence {
   /** The share of the walkable terrain the two files have in common, from 0 to 1. */
   similarity: number
-  /** Whether both files are melee maps, or both are UMS maps. */
-  sameKind: boolean
   /** How alike the two files' triggers are, from 0 to 1, when both are UMS maps. */
   triggerSimilarity?: number | null
   /** Whether the files have the same resources. */
@@ -144,9 +147,6 @@ export function publishEvidenceText(evidence: PublishEvidence, t: TFunction): st
   }
   if (evidence.sameResources) {
     parts.push(t('maps.publish.sameResources', 'Same resources'))
-  }
-  if (!evidence.sameKind) {
-    parts.push(t('maps.publish.differentKind', 'Different map type'))
   }
   const triggers = evidence.triggerSimilarity
   if (triggers !== null && triggers !== undefined) {

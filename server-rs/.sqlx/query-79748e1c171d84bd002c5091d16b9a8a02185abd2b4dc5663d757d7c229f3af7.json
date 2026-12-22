@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "\n            SELECT m.id as \"id: SbMapId\", m.family_id, m.kind as \"kind!\",\n                COALESCE(m.ums_content, false) as \"ums_content!\",\n                a.terrain_fingerprint as \"fingerprint!\",\n                a.mineral_fields, a.mineral_total, a.geysers,\n                a.trigger_profile as \"trigger_profile: Json<TriggerProfile>\",\n                COALESCE(\n                    (SELECT fs.games_total FROM map_family_stats fs\n                        WHERE fs.family_id = m.family_id),\n                    (SELECT s.games_total FROM map_stats s WHERE s.map_id = m.id),\n                    0\n                ) as \"games!\"\n            FROM maps m\n            INNER JOIN map_analysis a ON a.map_id = m.id\n            INNER JOIN map_families f ON f.id = m.family_id\n            WHERE m.listed AND m.width = $1 AND m.height = $2 AND m.family_id <> $3\n                AND a.fingerprint_version = $4 AND a.terrain_fingerprint IS NOT NULL\n                AND ($5::integer IS NULL OR NOT f.files_locked OR f.owner_id = $5)\n        ",
+  "query": "\n            SELECT m.id as \"id: SbMapId\", m.family_id,\n                COALESCE(m.ums_content, false) as \"ums_content!\",\n                a.terrain_fingerprint as \"fingerprint!\",\n                a.mineral_fields, a.mineral_total, a.geysers,\n                a.trigger_profile as \"trigger_profile: Json<TriggerProfile>\",\n                COALESCE(\n                    (SELECT fs.games_total FROM map_family_stats fs\n                        WHERE fs.family_id = m.family_id),\n                    (SELECT s.games_total FROM map_stats s WHERE s.map_id = m.id),\n                    0\n                ) as \"games!\"\n            FROM maps m\n            INNER JOIN map_analysis a ON a.map_id = m.id\n            INNER JOIN map_families f ON f.id = m.family_id\n            INNER JOIN maps cur ON cur.id = f.current_map_id\n            WHERE m.listed AND m.width = $1 AND m.height = $2 AND m.family_id <> $3\n                AND a.fingerprint_version = $4 AND a.terrain_fingerprint IS NOT NULL\n                AND ($5::integer IS NULL OR NOT f.files_locked OR f.owner_id = $5)\n                AND (cur.kind = $6 OR cur.kind_override IS NOT NULL)\n        ",
   "describe": {
     "columns": [
       {
@@ -27,23 +27,12 @@
       },
       {
         "ordinal": 2,
-        "name": "kind!",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "maps",
-            "name": "kind"
-          }
-        }
-      },
-      {
-        "ordinal": 3,
         "name": "ums_content!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 4,
+        "ordinal": 3,
         "name": "fingerprint!",
         "type_info": "Bytea",
         "origin": {
@@ -54,7 +43,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 4,
         "name": "mineral_fields",
         "type_info": "Int4",
         "origin": {
@@ -65,7 +54,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 5,
         "name": "mineral_total",
         "type_info": "Int8",
         "origin": {
@@ -76,7 +65,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 6,
         "name": "geysers",
         "type_info": "Int4",
         "origin": {
@@ -87,7 +76,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 7,
         "name": "trigger_profile: Json<TriggerProfile>",
         "type_info": "Jsonb",
         "origin": {
@@ -98,7 +87,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 8,
         "name": "games!",
         "type_info": "Int4",
         "origin": "Expression"
@@ -110,11 +99,11 @@
         "Int4",
         "Uuid",
         "Int2",
-        "Int4"
+        "Int4",
+        "Text"
       ]
     },
     "nullable": [
-      false,
       false,
       false,
       null,
@@ -126,5 +115,5 @@
       null
     ]
   },
-  "hash": "b0ba551f770f835968091d13b26e7343d3e94dca943b6a8d365dc2955608388c"
+  "hash": "79748e1c171d84bd002c5091d16b9a8a02185abd2b4dc5663d757d7c229f3af7"
 }

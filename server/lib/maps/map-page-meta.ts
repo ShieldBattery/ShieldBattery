@@ -60,7 +60,7 @@ export const mapPageMetadata: PageMetadataResolver = async (params, context) => 
 
   const name = cleanText(map.name)
   const description = cleanText(map.description)
-  const kind = map.mapData.umsContent ? 'Use Map Settings' : 'melee'
+  const kind = map.kind === 'ums' ? 'Use Map Settings' : 'melee'
   const fallbackDescription =
     `A ${map.mapData.slots}-player ${tilesetToName(map.mapData.tileset, englishT)} ` +
     `${kind} map. Play it on ShieldBattery.`

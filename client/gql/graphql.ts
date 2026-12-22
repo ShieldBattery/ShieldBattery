@@ -2622,6 +2622,20 @@ export type MapFamilySetFilesLockedMutation = {
   mapFamilySetFilesLocked: { id: string; filesLocked: boolean }
 }
 
+export type MapFamilySetKindMutationVariables = Exact<{
+  familyId: string
+  kind: MapKind
+}>
+
+export type MapFamilySetKindMutation = {
+  mapFamilySetKind: {
+    id: string
+    current: { id: Types.SbMapId; kind: MapKind; playerCount: number }
+    files: Array<{ id: Types.SbMapId; kind: MapKind; playerCount: number }>
+    tags: Array<{ id: string }>
+  }
+}
+
 export type MapFamilyRemoveOwnerMutationVariables = Exact<{
   familyId: string
 }>
@@ -2845,7 +2859,7 @@ export type MapPageFiles_FamilyFragmentFragment = {
   name: string
   listed: boolean
   filesLocked: boolean
-  current: { id: Types.SbMapId; name: string }
+  current: { id: Types.SbMapId; name: string; kind: MapKind }
   defaultMap: { id: Types.SbMapId } | null
   defaultSetBy?: { id: Types.SbUserId; name: string } | null
   owner: { id: Types.SbUserId } | null
@@ -3158,7 +3172,6 @@ export type MapPickerCollectionMapsQuery = {
 export type MapPublish_SuggestionFragmentFragment = {
   id: string
   similarity: number
-  sameKind: boolean
   triggerSimilarity: number | null
   sameResources: boolean
   family: { id: string; name: string }
@@ -6556,6 +6569,7 @@ export const MapPageFiles_FamilyFragmentFragmentDoc = {
               selections: [
                 { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                 { kind: 'Field', name: { kind: 'Name', value: 'name' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'kind' } },
               ],
             },
           },
@@ -7112,7 +7126,6 @@ export const MapPublish_SuggestionFragmentFragmentDoc = {
         selections: [
           { kind: 'Field', name: { kind: 'Name', value: 'id' } },
           { kind: 'Field', name: { kind: 'Name', value: 'similarity' } },
-          { kind: 'Field', name: { kind: 'Name', value: 'sameKind' } },
           { kind: 'Field', name: { kind: 'Name', value: 'triggerSimilarity' } },
           { kind: 'Field', name: { kind: 'Name', value: 'sameResources' } },
           {
@@ -7270,7 +7283,6 @@ export const MapPublish_PreviewFragmentFragmentDoc = {
         selections: [
           { kind: 'Field', name: { kind: 'Name', value: 'id' } },
           { kind: 'Field', name: { kind: 'Name', value: 'similarity' } },
-          { kind: 'Field', name: { kind: 'Name', value: 'sameKind' } },
           { kind: 'Field', name: { kind: 'Name', value: 'triggerSimilarity' } },
           { kind: 'Field', name: { kind: 'Name', value: 'sameResources' } },
           {
@@ -19103,6 +19115,93 @@ export const MapFamilySetFilesLockedDocument = {
   MapFamilySetFilesLockedMutation,
   MapFamilySetFilesLockedMutationVariables
 >
+export const MapFamilySetKindDocument = {
+  kind: 'Document',
+  definitions: [
+    {
+      kind: 'OperationDefinition',
+      operation: 'mutation',
+      name: { kind: 'Name', value: 'MapFamilySetKind' },
+      variableDefinitions: [
+        {
+          kind: 'VariableDefinition',
+          variable: { kind: 'Variable', name: { kind: 'Name', value: 'familyId' } },
+          type: {
+            kind: 'NonNullType',
+            type: { kind: 'NamedType', name: { kind: 'Name', value: 'UUID' } },
+          },
+        },
+        {
+          kind: 'VariableDefinition',
+          variable: { kind: 'Variable', name: { kind: 'Name', value: 'kind' } },
+          type: {
+            kind: 'NonNullType',
+            type: { kind: 'NamedType', name: { kind: 'Name', value: 'MapKind' } },
+          },
+        },
+      ],
+      selectionSet: {
+        kind: 'SelectionSet',
+        selections: [
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'mapFamilySetKind' },
+            arguments: [
+              {
+                kind: 'Argument',
+                name: { kind: 'Name', value: 'familyId' },
+                value: { kind: 'Variable', name: { kind: 'Name', value: 'familyId' } },
+              },
+              {
+                kind: 'Argument',
+                name: { kind: 'Name', value: 'kind' },
+                value: { kind: 'Variable', name: { kind: 'Name', value: 'kind' } },
+              },
+            ],
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'current' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'kind' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'playerCount' } },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'files' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'kind' } },
+                      { kind: 'Field', name: { kind: 'Name', value: 'playerCount' } },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'tags' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [{ kind: 'Field', name: { kind: 'Name', value: 'id' } }],
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    },
+  ],
+} as unknown as DocumentNode<MapFamilySetKindMutation, MapFamilySetKindMutationVariables>
 export const MapFamilyRemoveOwnerDocument = {
   kind: 'Document',
   definitions: [
@@ -20840,6 +20939,7 @@ export const MapPageFamilyDocument = {
               selections: [
                 { kind: 'Field', name: { kind: 'Name', value: 'id' } },
                 { kind: 'Field', name: { kind: 'Name', value: 'name' } },
+                { kind: 'Field', name: { kind: 'Name', value: 'kind' } },
               ],
             },
           },
@@ -22213,7 +22313,6 @@ export const MapPublishPreviewDocument = {
         selections: [
           { kind: 'Field', name: { kind: 'Name', value: 'id' } },
           { kind: 'Field', name: { kind: 'Name', value: 'similarity' } },
-          { kind: 'Field', name: { kind: 'Name', value: 'sameKind' } },
           { kind: 'Field', name: { kind: 'Name', value: 'triggerSimilarity' } },
           { kind: 'Field', name: { kind: 'Name', value: 'sameResources' } },
           {
@@ -22455,7 +22554,6 @@ export const MapLinkSuggestionsDocument = {
         selections: [
           { kind: 'Field', name: { kind: 'Name', value: 'id' } },
           { kind: 'Field', name: { kind: 'Name', value: 'similarity' } },
-          { kind: 'Field', name: { kind: 'Name', value: 'sameKind' } },
           { kind: 'Field', name: { kind: 'Name', value: 'triggerSimilarity' } },
           { kind: 'Field', name: { kind: 'Name', value: 'sameResources' } },
           {

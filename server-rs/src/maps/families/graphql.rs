@@ -695,7 +695,10 @@ pub(crate) fn edit_error(error: FamilyEditError) -> async_graphql::Error {
         }
         FamilyEditError::NotOwner => "FORBIDDEN",
         FamilyEditError::TooManyReports => "RATE_LIMITED",
-        FamilyEditError::InLadderPool(_) => "IN_LADDER_POOL",
+        FamilyEditError::InLadderPool(_) | FamilyEditError::LadderMapKind(_) => "IN_LADDER_POOL",
+        FamilyEditError::KindMismatch => "KIND_MISMATCH",
+        FamilyEditError::CannotBeMelee => "CANNOT_BE_MELEE",
+        FamilyEditError::CannotBeUms => "CANNOT_BE_UMS",
         _ => "BAD_REQUEST",
     };
     graphql_error(code, error.to_string())

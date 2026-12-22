@@ -12,6 +12,7 @@
 pub mod edit;
 pub mod graphql;
 pub mod history;
+pub mod kind;
 pub mod owners;
 pub mod owners_graphql;
 pub mod publish;
@@ -112,8 +113,8 @@ pub(crate) async fn retire_families(
 /// same scenario (CHK). For each scenario, the files go to the family ranked first among those
 /// holding it: one with a listed file first, then the most played, then the oldest. Listed files,
 /// files that share their family with others, and files of a family with an owner or a credit
-/// (which moving the file would merge away) never move. With `only`, just those files are
-/// considered. Returns how many files moved.
+/// (which moving the file would merge away) never move. A file that moves takes the kind picked for
+/// its new family, if one was (see [`kind`]). With `only`, just those files are considered. Returns how many files moved.
 pub(crate) async fn join_identical_files(
     tx: &mut Transaction<'_, Postgres>,
     only: Option<&[SbMapId]>,
@@ -168,8 +169,10 @@ pub(crate) async fn join_identical_files(
                     )
             )
             UPDATE maps m
-            SET family_id = mv.into_id
+            SET family_id = mv.into_id, kind_override = cur.kind_override
             FROM movable mv
+            INNER JOIN map_families into_fam ON into_fam.id = mv.into_id
+            INNER JOIN maps cur ON cur.id = into_fam.current_map_id
             WHERE m.id = mv.id
             RETURNING mv.from_id as "from_id!", mv.into_id as "into_id!"
         "#,

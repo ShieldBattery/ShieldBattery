@@ -10,7 +10,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::maps::SbMapId;
-use crate::maps::catalog::{SbMap, load_sb_map, load_user};
+use crate::maps::catalog::{MapKind, SbMap, load_sb_map, load_user};
 use crate::maps::families::edit::MapFamilyReportStatus;
 use crate::maps::families::owners::{MapOwnerKind, RetiredOwner};
 use crate::maps::families::tags::TagSource;
@@ -56,6 +56,8 @@ pub enum MapFamilyHistoryKind {
     LockFiles,
     /// Staff or a map's owner let others add files to it again.
     UnlockFiles,
+    /// Staff or a map's owner picked whether it's a melee or a UMS map.
+    SetKind,
 }
 
 impl MapFamilyHistoryKind {
@@ -79,6 +81,7 @@ impl MapFamilyHistoryKind {
             Self::SetTags => "set_tags",
             Self::LockFiles => "lock_files",
             Self::UnlockFiles => "unlock_files",
+            Self::SetKind => "set_kind",
         }
     }
 
@@ -101,6 +104,7 @@ impl MapFamilyHistoryKind {
             "set_tags" => Self::SetTags,
             "lock_files" => Self::LockFiles,
             "unlock_files" => Self::UnlockFiles,
+            "set_kind" => Self::SetKind,
             _ => Self::MoveFile,
         }
     }
@@ -165,6 +169,9 @@ pub struct HistoryDetails {
     /// Who changed the map's tags: staff, its maker or a player.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag_source: Option<TagSource>,
+    /// The map's kind before and after the change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_kind: Option<Change<MapKind>>,
     /// Whether the tags were set by publishing the map's file.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_publish: bool,
@@ -434,6 +441,16 @@ impl MapFamilyHistory {
     /// The map's tags after the change, in list order. Only for `SET_TAGS`.
     async fn tags_after(&self) -> Option<&[String]> {
         self.details.0.tags.as_ref().map(|c| c.after.as_slice())
+    }
+
+    /// The map's kind before the change. Only for `SET_KIND`.
+    async fn map_kind_before(&self) -> Option<MapKind> {
+        self.details.0.map_kind.as_ref().map(|c| c.before)
+    }
+
+    /// The map's kind after the change. Only for `SET_KIND`.
+    async fn map_kind_after(&self) -> Option<MapKind> {
+        self.details.0.map_kind.as_ref().map(|c| c.after)
     }
 
     async fn created_at(&self) -> DateTime<Utc> {

@@ -11,7 +11,6 @@ const t = ((_key: string, defaultValue: string, options?: Record<string, unknown
 function evidence(overrides: Partial<PublishEvidence> = {}): PublishEvidence {
   return {
     similarity: 0.9,
-    sameKind: true,
     triggerSimilarity: null,
     sameResources: false,
     ...overrides,
@@ -33,16 +32,13 @@ describe('maps/map-publish/publishEvidenceText', () => {
     expect(publishEvidenceText(evidence({ similarity: 0.29 }), t)).toBe('29% matching terrain')
   })
 
-  test('adds same resources and a different game type', () => {
+  test('adds same resources', () => {
     expect(publishEvidenceText(evidence({ sameResources: true }), t)).toBe(
       '90% matching terrain · Same resources',
     )
-    expect(publishEvidenceText(evidence({ sameKind: false }), t)).toBe(
-      '90% matching terrain · Different map type',
+    expect(publishEvidenceText(evidence({ similarity: 1, sameResources: true }), t)).toBe(
+      'Same terrain · Same resources',
     )
-    expect(
-      publishEvidenceText(evidence({ similarity: 1, sameResources: true, sameKind: false }), t),
-    ).toBe('Same terrain · Same resources · Different map type')
   })
 
   test('mentions triggers only when they clearly match or differ', () => {

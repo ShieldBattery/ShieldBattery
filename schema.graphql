@@ -1311,6 +1311,14 @@ type MapFamilyHistory {
 	The map's tags after the change, in list order. Only for `SET_TAGS`.
 	"""
 	tagsAfter: [String!]
+	"""
+	The map's kind before the change. Only for `SET_KIND`.
+	"""
+	mapKindBefore: MapKind
+	"""
+	The map's kind after the change. Only for `SET_KIND`.
+	"""
+	mapKindAfter: MapKind
 	createdAt: DateTime!
 }
 
@@ -1391,6 +1399,10 @@ enum MapFamilyHistoryKind {
 	Staff or a map's owner let others add files to it again.
 	"""
 	UNLOCK_FILES
+	"""
+	Staff or a map's owner picked whether it's a melee or a UMS map.
+	"""
+	SET_KIND
 }
 
 """
@@ -2170,10 +2182,6 @@ type MapPublishSuggestion {
 	"""
 	similarity: Float!
 	"""
-	Whether both files are melee maps, or both are UMS maps.
-	"""
-	sameKind: Boolean!
-	"""
 	How alike the two files' triggers are, from 0 to 1, when both are UMS maps.
 	"""
 	triggerSimilarity: Float
@@ -2753,6 +2761,14 @@ type Mutation {
 	changes.
 	"""
 	mapFamilySetFilesLocked(familyId: UUID!, locked: Boolean!): MapFamily!
+	"""
+	Makes a map, with all its files, a melee or a UMS map. Only available to the map's owner,
+	unless they're restricted from publishing (`RESTRICTED`), and to users who can manage maps.
+	Refused for a map that can't be played that way (`CANNOT_BE_MELEE`, `CANNOT_BE_UMS`), and for
+	making a map UMS while a current or scheduled ladder map pool holds one of its files
+	(`IN_LADDER_POOL`).
+	"""
+	mapFamilySetKind(familyId: UUID!, kind: MapKind!): MapFamily!
 	"""
 	Makes a user a map's owner, as granted by staff, replacing any owner it has. Setting a map's
 	self-claimed owner again verifies them. The user's claim on the map waiting for staff, if

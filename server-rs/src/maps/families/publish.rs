@@ -24,7 +24,7 @@ use crate::maps::families::edit::{
 use crate::maps::families::history::{self, HistoryDetails, HistoryEntry, MapFamilyHistoryKind};
 use crate::maps::families::owners::{self, FamilyOwner};
 use crate::maps::families::tags::{self, TagDef, TagError, TagSource};
-use crate::maps::families::{lock_families, refresh_families, resolve_family_id};
+use crate::maps::families::{kind, lock_families, refresh_families, resolve_family_id};
 use crate::maps::parse::filter_color_codes;
 use crate::maps::similarity::{PublishSuggestion, publish_suggestions};
 use crate::matchmaking::MatchmakingType;
@@ -766,7 +766,8 @@ fn held_answer_target(target: Option<Uuid>, file: &PublishFile, owns_target: boo
 /// already in it, or when the file shares its own map with other files, unless the answer is a
 /// `Join` into a map the publisher owns and none of those files is listed. A `Join` answer is also
 /// skipped when the file's own map has a credit or an owner other than the publisher, which moving
-/// the file would merge away, and when someone else has locked the map it names.
+/// the file would merge away, when someone else has locked the map it names, and when that map is of
+/// the other kind.
 pub async fn approve_review(
     db: &PgPool,
     report_id: Uuid,
@@ -821,6 +822,8 @@ pub async fn approve_review(
                     MapPublishReviewAnswer::Join if file.move_erases_protected_map(publisher) => {}
                     MapPublishReviewAnswer::Join
                         if !owns_target && owners::files_locked(&mut tx, target).await? => {}
+                    MapPublishReviewAnswer::Join
+                        if !kind::can_join(&mut tx, &[file_id], target).await? => {}
                     MapPublishReviewAnswer::Join => {
                         moved = Some(
                             edit::move_file(&mut tx, file_id, target, publisher, MoveBy::Publisher)

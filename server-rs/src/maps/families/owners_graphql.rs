@@ -12,11 +12,12 @@ use uuid::Uuid;
 
 use crate::graphql::errors::graphql_error;
 use crate::maps::SbMapId;
-use crate::maps::catalog::{is_staff, load_sb_map, load_user, require_current_user};
+use crate::maps::catalog::{MapKind, is_staff, load_sb_map, load_user, require_current_user};
 use crate::maps::families::edit::FileMove;
 use crate::maps::families::graphql::{
-    MapFamily, load_family, load_family_through_aliases, resolve_existing_family_id,
+    MapFamily, edit_error, load_family, load_family_through_aliases, resolve_existing_family_id,
 };
+use crate::maps::families::kind;
 use crate::maps::families::owners::{
     self, ClaimBlock, ClaimPreview, FamilyOwner, MapOwnerClaimStatus, OwnerError,
 };
@@ -492,6 +493,27 @@ impl MapOwnersMutation {
         owners::set_files_locked(db, family_id, locked, user.id, staff)
             .await
             .map_err(owner_error)?;
+        load_family(ctx, family_id).await
+    }
+
+    /// Makes a map, with all its files, a melee or a UMS map. Only available to the map's owner,
+    /// unless they're restricted from publishing (`RESTRICTED`), and to users who can manage maps.
+    /// Refused for a map that can't be played that way (`CANNOT_BE_MELEE`, `CANNOT_BE_UMS`), and for
+    /// making a map UMS while a current or scheduled ladder map pool holds one of its files
+    /// (`IN_LADDER_POOL`).
+    async fn map_family_set_kind(
+        &self,
+        ctx: &Context<'_>,
+        family_id: Uuid,
+        kind: MapKind,
+    ) -> Result<MapFamily> {
+        let user = require_current_user(ctx)?;
+        let db = ctx.data::<MapSearchRepo>()?.db();
+        let family_id = resolve_existing_family_id(db, family_id).await?;
+        let staff = is_staff(ctx).await;
+        kind::set_kind(db, family_id, kind, user.id, staff)
+            .await
+            .map_err(edit_error)?;
         load_family(ctx, family_id).await
     }
 

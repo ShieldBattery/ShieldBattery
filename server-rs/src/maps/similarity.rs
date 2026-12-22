@@ -146,8 +146,6 @@ pub struct PublishSuggestion {
     pub file_id: SbMapId,
     /// The terrain similarity of the two files.
     pub similarity: f32,
-    /// Whether both files are melee maps, or both UMS maps.
-    pub same_kind: bool,
     /// The trigger similarity of the two files, when both have UMS content.
     pub trigger_similarity: Option<f32>,
     /// Whether the files have the same number of mineral fields and geysers and the same minerals
@@ -172,8 +170,8 @@ pub struct SuggestionCandidate {
 }
 
 /// Picks the maps to suggest from `candidates`: one per map, its file most similar to the target,
-/// ranked by the same kind (melee or UMS) first, then (for UMS maps) matching triggers, then terrain
-/// similarity, then games played, then map id. At most [`MAX_PUBLISH_SUGGESTIONS`].
+/// ranked by matching triggers (for UMS maps) first, then terrain similarity, then games played, then
+/// map id. At most [`MAX_PUBLISH_SUGGESTIONS`].
 pub fn rank_suggestions(candidates: Vec<SuggestionCandidate>) -> Vec<PublishSuggestion> {
     let mut best: HashMap<Uuid, SuggestionCandidate> = HashMap::new();
     for candidate in candidates {
@@ -188,9 +186,8 @@ pub fn rank_suggestions(candidates: Vec<SuggestionCandidate>) -> Vec<PublishSugg
     let mut ranked: Vec<SuggestionCandidate> = best.into_values().collect();
     ranked.sort_by(|a, b| {
         let (x, y) = (&a.suggestion, &b.suggestion);
-        y.same_kind
-            .cmp(&x.same_kind)
-            .then(y.triggers_match().cmp(&x.triggers_match()))
+        y.triggers_match()
+            .cmp(&x.triggers_match())
             .then(y.similarity.total_cmp(&x.similarity))
             .then(b.games.cmp(&a.games))
             .then(x.family_id.cmp(&y.family_id))
@@ -200,12 +197,11 @@ pub fn rank_suggestions(candidates: Vec<SuggestionCandidate>) -> Vec<PublishSugg
 }
 
 /// Whether `b` represents its map better than `a` (`Greater`) as a suggestion: the more similar
-/// terrain, then the same kind, then matching triggers, then the lower file id.
+/// terrain, then matching triggers, then the lower file id.
 fn better_file(a: &SuggestionCandidate, b: &SuggestionCandidate) -> Ordering {
     let (x, y) = (&a.suggestion, &b.suggestion);
     y.similarity
         .total_cmp(&x.similarity)
-        .then(y.same_kind.cmp(&x.same_kind))
         .then(y.triggers_match().cmp(&x.triggers_match()))
         .then(x.file_id.0.cmp(&y.file_id.0))
 }
@@ -213,7 +209,9 @@ fn better_file(a: &SuggestionCandidate, b: &SuggestionCandidate) -> Ordering {
 /// The maps `file_id` most likely is a version of: maps with a listed file of the same dimensions
 /// whose terrain is at least [`MIN_SUGGESTION_SIMILARITY`] similar, ranked by [`rank_suggestions`].
 /// The file's own map is never suggested, and with a `publisher`, neither are maps they can't add
-/// files to because someone else locked them. A file without a terrain fingerprint gets none.
+/// files to because someone else locked them. Neither are maps of the other kind, unless the kind of
+/// their current file was picked by hand: the file then takes that kind when it joins (see
+/// [`kind`](crate::maps::families::kind)). A file without a terrain fingerprint gets none.
 pub async fn publish_suggestions(
     conn: &mut PgConnection,
     file_id: SbMapId,
@@ -243,7 +241,7 @@ pub async fn publish_suggestions(
 
     let rows = sqlx::query!(
         r#"
-            SELECT m.id as "id: SbMapId", m.family_id, m.kind as "kind!",
+            SELECT m.id as "id: SbMapId", m.family_id,
                 COALESCE(m.ums_content, false) as "ums_content!",
                 a.terrain_fingerprint as "fingerprint!",
                 a.mineral_fields, a.mineral_total, a.geysers,
@@ -257,15 +255,18 @@ pub async fn publish_suggestions(
             FROM maps m
             INNER JOIN map_analysis a ON a.map_id = m.id
             INNER JOIN map_families f ON f.id = m.family_id
+            INNER JOIN maps cur ON cur.id = f.current_map_id
             WHERE m.listed AND m.width = $1 AND m.height = $2 AND m.family_id <> $3
                 AND a.fingerprint_version = $4 AND a.terrain_fingerprint IS NOT NULL
                 AND ($5::integer IS NULL OR NOT f.files_locked OR f.owner_id = $5)
+                AND (cur.kind = $6 OR cur.kind_override IS NOT NULL)
         "#,
         target.width,
         target.height,
         target.family_id,
         target.fingerprint_version,
         publisher as _,
+        target.kind,
     )
     .fetch_all(&mut *conn)
     .await
@@ -292,7 +293,6 @@ pub async fn publish_suggestions(
                     family_id: row.family_id,
                     file_id: row.id,
                     similarity,
-                    same_kind: row.kind == target.kind,
                     trigger_similarity,
                     same_resources: row.mineral_fields == target.mineral_fields
                         && row.mineral_total == target.mineral_total
@@ -313,7 +313,6 @@ mod tests {
         family: u8,
         file: u8,
         similarity: f32,
-        same_kind: bool,
         trigger_similarity: Option<f32>,
         games: i64,
     ) -> SuggestionCandidate {
@@ -322,7 +321,6 @@ mod tests {
                 family_id: Uuid::from_bytes([family; 16]),
                 file_id: SbMapId(Uuid::from_bytes([file; 16])),
                 similarity,
-                same_kind,
                 trigger_similarity,
                 same_resources: false,
             },
@@ -356,34 +354,11 @@ mod tests {
     }
 
     #[test]
-    fn same_kind_beats_similarity() {
-        let ranked = rank_suggestions(vec![
-            candidate(1, 1, 1.0, false, None, 100),
-            candidate(2, 2, MIN_SUGGESTION_SIMILARITY, true, None, 0),
-        ]);
-        assert_eq!(families(&ranked), vec![2, 1]);
-    }
-
-    #[test]
     fn matching_triggers_beat_similarity_among_ums_maps() {
         let ranked = rank_suggestions(vec![
-            candidate(1, 1, 1.0, true, Some(0.5), 100),
-            candidate(
-                2,
-                2,
-                0.96,
-                true,
-                Some(MIN_TRIGGER_MATCH_SIMILARITY + 0.05),
-                0,
-            ),
-            candidate(
-                3,
-                3,
-                0.99,
-                true,
-                Some(MIN_TRIGGER_MATCH_SIMILARITY - 0.01),
-                0,
-            ),
+            candidate(1, 1, 1.0, Some(0.5), 100),
+            candidate(2, 2, 0.96, Some(MIN_TRIGGER_MATCH_SIMILARITY + 0.05), 0),
+            candidate(3, 3, 0.99, Some(MIN_TRIGGER_MATCH_SIMILARITY - 0.01), 0),
         ]);
         assert_eq!(families(&ranked), vec![2, 1, 3]);
     }
@@ -391,9 +366,9 @@ mod tests {
     #[test]
     fn games_then_family_id_break_ties() {
         let ranked = rank_suggestions(vec![
-            candidate(3, 3, 0.97, true, None, 5),
-            candidate(2, 2, 0.97, true, None, 5),
-            candidate(1, 1, 0.97, true, None, 1),
+            candidate(3, 3, 0.97, None, 5),
+            candidate(2, 2, 0.97, None, 5),
+            candidate(1, 1, 0.97, None, 1),
         ]);
         assert_eq!(families(&ranked), vec![2, 3, 1]);
     }
@@ -401,17 +376,13 @@ mod tests {
     #[test]
     fn keeps_each_maps_most_similar_file() {
         let ranked = rank_suggestions(vec![
-            candidate(1, 1, 0.96, true, None, 0),
-            candidate(1, 2, 0.99, false, None, 0),
-            candidate(1, 3, 0.97, true, None, 0),
-            candidate(2, 4, 0.98, true, None, 0),
+            candidate(1, 1, 0.96, None, 0),
+            candidate(1, 2, 0.99, None, 0),
+            candidate(1, 3, 0.97, None, 0),
+            candidate(2, 4, 0.98, None, 0),
         ]);
-        assert_eq!(families(&ranked), vec![2, 1]);
-        assert_eq!(ranked[1].file_id, SbMapId(Uuid::from_bytes([2; 16])));
-        assert!(
-            !ranked[1].same_kind,
-            "the map is represented by its most similar file"
-        );
+        assert_eq!(families(&ranked), vec![1, 2]);
+        assert_eq!(ranked[0].file_id, SbMapId(Uuid::from_bytes([2; 16])));
     }
 
     #[test]
@@ -420,7 +391,7 @@ mod tests {
             (1..=5)
                 .map(|n| {
                     let similarity = MIN_SUGGESTION_SIMILARITY + f32::from(n) / 100.0;
-                    candidate(n, n, similarity, true, None, 0)
+                    candidate(n, n, similarity, None, 0)
                 })
                 .collect(),
         );

@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT NOT EXISTS (\n                SELECT 1\n                FROM map_families f\n                INNER JOIN maps cur ON cur.id = f.current_map_id\n                INNER JOIN maps m ON m.id = ANY($1)\n                WHERE f.id = $2 AND m.kind <> cur.kind AND NOT COALESCE(\n                    cur.kind_override = cur.kind AND CASE cur.kind\n                        WHEN 'melee' THEN m.players_melee >= 2 AND NOT m.is_eud\n                        ELSE m.players_ums > 0\n                    END,\n                    false\n                )\n            ) as \"can_join!\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "can_join!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ce08ef57f93b4c7bdf98703fb80a08e0505a0f45b467462d8185201167dae497"
+}

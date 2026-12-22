@@ -1,7 +1,7 @@
-import { ReactNode, useState } from 'react'
+import { ReactNode, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import styled, { css } from 'styled-components'
-import { useMutation } from 'urql'
+import { CombinedError, useMutation } from 'urql'
 import { Link } from 'wouter'
 import swallowNonBuiltins from '../../common/async/swallow-non-builtins'
 import { urlForMapCompare } from '../../common/map-url'
@@ -12,6 +12,7 @@ import { useSelfUser } from '../auth/auth-utils'
 import { useOverflowingElement } from '../dom/overflowing-element'
 import { FragmentType, graphql, useFragment } from '../gql'
 import {
+  MapKind,
   MapPageFiles_FamilyFragmentFragment,
   MapPageFiles_FileFragmentFragment,
 } from '../gql/graphql'
@@ -25,11 +26,12 @@ import { EllipsizedText } from '../material/ellipsized-text'
 import { MenuItem } from '../material/menu/item'
 import { MenuList } from '../material/menu/menu'
 import { Popover, usePopoverController, useRefAnchorPosition } from '../material/popover'
+import { SegmentedButtonGroup } from '../material/segmented-button'
 import { Tooltip } from '../material/tooltip'
 import { push } from '../navigation/routing'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
-import { bodySmall, singleLine, titleSmall } from '../styles/typography'
+import { bodyMedium, bodySmall, singleLine, titleSmall } from '../styles/typography'
 import {
   openMapFamilyActionDialog,
   openMapFileUnlinkDialog,
@@ -44,7 +46,13 @@ import {
   visibleFamilyFiles,
 } from './map-family-files'
 import { MapFamilySetDefaultMutation } from './map-make-recommended'
-import { errorCode, ownerErrorText, useSetMapFilesLocked } from './map-owner-actions'
+import {
+  errorCode,
+  ownerErrorText,
+  setKindErrorText,
+  useSetMapFilesLocked,
+  useSetMapKind,
+} from './map-owner-actions'
 import { fileChangeErrorText } from './map-publish'
 
 export const MapPageFiles_FileFragment = graphql(/* GraphQL */ `
@@ -70,6 +78,7 @@ export const MapPageFiles_FamilyFragment = graphql(/* GraphQL */ `
     current {
       id
       name
+      kind
     }
     defaultMap {
       id
@@ -373,6 +382,21 @@ const LockSetting = styled.div`
   padding-inline: 10px;
 `
 
+const KindSettingRoot = styled.div`
+  margin-top: 8px;
+  padding-inline: 10px;
+
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+`
+
+const KindLabel = styled.div`
+  ${bodyMedium};
+  color: var(--theme-on-surface);
+`
+
 type FileData = MapPageFiles_FileFragmentFragment
 type FamilyData = MapPageFiles_FamilyFragmentFragment
 
@@ -384,8 +408,8 @@ type FamilyData = MapPageFiles_FamilyFragmentFragment
  * files out of it while they aren't restricted from publishing. A file with no actions has no menu
  * button; its row still reserves the button's width when another visible row has one, so the rows'
  * text lines up. A file other than the recommended one offers a comparison with the recommended
- * file, on hover or keyboard focus. The owner and staff also add files here, and choose whether other
- * players can. Everyone else only sees the card when the map has more than one file.
+ * file, on hover or keyboard focus. The owner and staff also add files here, choose whether other
+ * players can, and pick whether the map is melee or UMS. Everyone else only sees the card when the map has more than one file.
  */
 export function MapFilesCard({
   family: familyRef,
@@ -474,10 +498,47 @@ export function MapFilesCard({
           onClick={() => setExpanded(!expanded)}
         />
       ) : null}
+      {canAdd ? <KindSetting familyId={family.id} kind={family.current.kind} /> : null}
       {canAdd && family.owner ? (
         <FilesLockSetting familyId={family.id} locked={family.filesLocked} />
       ) : null}
     </FilesCard>
+  )
+}
+
+function KindSetting({ familyId, kind }: { familyId: string; kind: MapKind }) {
+  const { t } = useTranslation()
+  const snackbarController = useSnackbarController()
+  const setKind = useSetMapKind()
+  const [pendingKind, setPendingKind] = useState<MapKind>()
+  const labelId = useId()
+
+  return (
+    <KindSettingRoot>
+      <KindLabel id={labelId}>{t('maps.owner.kindLabel', 'Map type')}</KindLabel>
+      <SegmentedButtonGroup
+        segments={[
+          { value: MapKind.Melee, label: t('maps.catalog.lensMelee', 'Melee') },
+          { value: MapKind.Ums, label: t('maps.catalog.lensUms', 'UMS') },
+        ]}
+        value={pendingKind ?? kind}
+        disabled={pendingKind !== undefined}
+        ariaLabelledBy={labelId}
+        onChange={newKind => {
+          if (newKind === kind) {
+            return
+          }
+          setPendingKind(newKind)
+          setKind(familyId, newKind)
+            .catch((err: unknown) =>
+              snackbarController.showSnackbar(
+                setKindErrorText(err instanceof CombinedError ? errorCode(err) : undefined, t),
+              ),
+            )
+            .finally(() => setPendingKind(undefined))
+        }}
+      />
+    </KindSettingRoot>
   )
 }
 

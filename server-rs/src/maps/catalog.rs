@@ -10,6 +10,7 @@ use async_graphql::{
 use chrono::{DateTime, Utc};
 use color_eyre::eyre::{self, WrapErr};
 use data_encoding::HEXLOWER_PERMISSIVE;
+use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -37,7 +38,8 @@ use crate::users::{CurrentUser, SbUser, SbUserId, UsersLoader};
 pub(crate) const UNBATCHED_COMPLEXITY: usize = 40;
 
 /// Whether a map is played as a regular melee map or with its own Use Map Settings rules.
-#[derive(Enum, Copy, Clone, Debug, Eq, PartialEq)]
+#[derive(Enum, Copy, Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum MapKind {
     Melee,
     Ums,

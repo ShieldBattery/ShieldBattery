@@ -503,6 +503,8 @@ const cacheUpdates: UpdatesConfig = {
       invalidateQueryFields(cache, COLLECTION_REPORT_QUERY_FIELDS),
     mapFamilySetDefault: (_result, _args, cache) => invalidateMapFamilies(cache),
     mapFamilyClearDefault: (_result, _args, cache) => invalidateMapFamilies(cache),
+    // Which listings a map is in depends on its kind
+    mapFamilySetKind: (_result, _args, cache) => invalidateMapFamilies(cache),
     mapFamilyMoveFile: (result, args, cache) => {
       const move = result.mapFamilyMoveFile as
         | { previousFamily?: { id: string } | null; family?: { id: string } }

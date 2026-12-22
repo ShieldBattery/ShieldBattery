@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            WITH changed AS (\n                UPDATE maps m\n                SET kind_override = cur.kind_override\n                FROM map_families f\n                INNER JOIN maps cur ON cur.id = f.current_map_id\n                WHERE f.id = $2 AND m.id = ANY($1) AND m.kind <> cur.kind\n                RETURNING m.id, m.kind\n            )\n            SELECT id as \"id: SbMapId\" FROM changed WHERE kind = 'ums'\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id: SbMapId",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "maps",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "UuidArray",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "aa37ae8ee62ed88684a563e338e6ac45b3543eca509f12b5bde25d409e659f27"
+}
