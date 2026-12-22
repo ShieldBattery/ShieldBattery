@@ -1,17 +1,17 @@
 //! The emulated StarCraft render target the overlay believes it is drawing into.
 //!
-//! The game derives egui's `pixels_per_point` from its render target's pixel height against a
-//! 1080-line baseline, so a point is a "unit" (1u = 1px at 1080p) and the overlay's on-screen size
-//! tracks the display, not the OS DPI. This module reproduces that derivation for a chosen
-//! resolution and hands the host the logical size and the scale it needs to blit the result.
+//! The game derives egui's `pixels_per_point` from its render target's size, so the overlay's
+//! on-screen size tracks the display, then scales it by the player's size setting (see
+//! `overlay_ui::kit::pixels`). This module reproduces that derivation for a chosen resolution and
+//! hands the host the logical size and the scale it needs to blit the result.
 
 use egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2, vec2};
-use overlay_ui::kit::pixels::REFERENCE_HEIGHT;
 use overlay_ui::shell::HitRect;
 use serde::{Deserialize, Serialize};
 
-/// How much the compact ramp shrinks everything relative to the comfort ramp.
-const COMPACT_RAMP_DIVISOR: f32 = 1.25;
+/// How tall the screen is in the units the regions BW's HUD owns are measured in: a unit is a pixel
+/// on a 1080p screen.
+const SCREEN_UNITS: f32 = 1080.0;
 
 /// The height of the bottom console band (the unit panel and command card), in units.
 const CONSOLE_BAND_UNITS: f32 = 200.0;
@@ -126,14 +126,15 @@ pub struct VirtualScreen {
 }
 
 impl VirtualScreen {
-    /// Resolves the emulated screen for a preset and scale mode.
+    /// Resolves the emulated screen for a preset and scale mode, with the overlay drawn at
+    /// `size_percent` of the default size.
     ///
     /// `viewport_physical_height` is the on-screen height of the blit target in physical pixels; it
     /// only matters in [`ScaleMode::MatchWindow`].
     pub fn resolve(
         preset: ResolutionPreset,
         mode: ScaleMode,
-        compact_ramp: bool,
+        size_percent: u32,
         viewport_physical_height: f32,
     ) -> VirtualScreen {
         let physical_height = match mode {
@@ -141,15 +142,11 @@ impl VirtualScreen {
             ScaleMode::EmulateResolution => preset.size()[1] as f32,
         }
         .max(1.0);
-        let ramp = if compact_ramp {
-            COMPACT_RAMP_DIVISOR
-        } else {
-            1.0
-        };
-        // The game's own rule, with the compact ramp treating the screen as that much smaller.
+        // The game's own rule.
         let pixels_per_point = overlay_ui::kit::pixels::pixels_per_point(
-            physical_height * preset.aspect() / ramp,
-            physical_height / ramp,
+            physical_height * preset.aspect(),
+            physical_height,
+            size_percent,
         );
         let points_height = physical_height / pixels_per_point;
         let points = vec2(points_height * preset.aspect(), points_height);
@@ -204,9 +201,9 @@ pub fn fit_aspect(available: Rect, aspect: f32) -> Rect {
 /// Draws the regions BW's own HUD owns, so an overlay that strays into them is obvious.
 ///
 /// These are fixed in units, not points: the minimap and console take a constant fraction of the
-/// screen whatever scale ramp the overlay is on, and the screen is 1080 units tall by definition.
+/// screen whatever size the overlay is drawn at.
 pub fn paint_reserve_guides(painter: &Painter, viewport: Rect) {
-    let unit = viewport.height() / REFERENCE_HEIGHT;
+    let unit = viewport.height() / SCREEN_UNITS;
     let minimap = overlay_ui::observer::minimap_reserve(viewport);
     let console = Rect::from_min_max(
         pos2(

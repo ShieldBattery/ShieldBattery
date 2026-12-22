@@ -3160,6 +3160,11 @@
           "shown": "Shown",
           "title": "Minimap terrain"
         },
+        "overlaySize": {
+          "percent": "{{percent}}%",
+          "title": "Interface size",
+          "tooltip": "How large ShieldBattery's panels and text are drawn over the game. They're never drawn larger than the screen has room for."
+        },
         "showBonusSkins": "Show bonus skins",
         "skins": {
           "description": "Must be purchased from Blizzard.",

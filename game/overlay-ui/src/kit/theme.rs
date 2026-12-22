@@ -1,8 +1,8 @@
 //! The design tokens every part of the kit draws from.
 //!
-//! One unit of the design is one egui point: the host sets `pixels_per_point` to
-//! `screen_height / 1080`, which is exactly the design's "1u = 1px at 1080p", so sizes here are
-//! plain point values and no second scale factor may be applied on top of them.
+//! One unit of the design is one egui point: the host sets `pixels_per_point` from the screen's size
+//! and the player's overlay size (see [`crate::kit::pixels`]), so sizes here are plain point values
+//! and no second scale factor may be applied on top of them.
 
 use egui::{Color32, CornerRadius, Stroke};
 
@@ -21,8 +21,9 @@ pub const fn alpha(color: Color32, alpha: f32) -> Color32 {
     )
 }
 
-/// Width of every line the chrome draws. At the overlay's scale one point is one physical pixel at
-/// 1080p, which is what keeps these strokes crisp instead of smeared across two pixels.
+/// Width of every line the chrome draws. Where a point is more than a physical pixel the line is
+/// drawn one pixel wide all the same (see [`crate::kit::pixels::crisp_hairlines`]), which is what
+/// keeps these strokes crisp instead of smeared across two pixels.
 pub const HAIRLINE: f32 = 1.0;
 
 // Spacing steps. Anything between panels, rows or a label and its value picks one of these.

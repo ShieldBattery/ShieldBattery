@@ -40,6 +40,7 @@ export const DEFAULT_LOCAL_SETTINGS: ReadonlyDeep<
   startingFog: StartingFog.ShowTerrainAndResources,
   minimapColorMode: MinimapColorMode.Standard,
   minimapTerrainHidden: false,
+  overlaySize: 100,
   teamColorPreset: TeamColorPreset.CoolVsWarm,
   ffaColorPreset: FfaColorPreset.Custom,
   teamColorUsage: TeamColorUsage.Always,

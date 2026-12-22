@@ -3101,6 +3101,11 @@
           "shown": "표시",
           "title": "미니맵 지형"
         },
+        "overlaySize": {
+          "percent": "{{percent}}%",
+          "title": "인터페이스 크기",
+          "tooltip": "게임 화면 위에 표시되는 ShieldBattery 패널과 텍스트의 크기입니다. 화면에 들어갈 수 있는 크기보다 커지지는 않습니다."
+        },
         "showBonusSkins": "보너스 스킨 표시",
         "skins": {
           "description": "블리자드에서 구매해야 합니다.",

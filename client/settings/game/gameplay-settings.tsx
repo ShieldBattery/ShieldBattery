@@ -15,17 +15,21 @@ import {
   FfaColorPreset,
   getStartingFogLabel,
   MinimapColorMode,
+  OVERLAY_SIZES,
   StartingFog,
   TeamColorPreset,
   TeamColorUsage,
 } from '../../../common/settings/local-settings'
 import { cloneCustomTeamColors } from '../../../common/settings/team-colors'
 import { useForm, useFormCallbacks, Validator } from '../../forms/form-hook'
+import { MaterialIcon } from '../../icons/material/material-icon'
 import { CheckBox } from '../../material/check-box'
 import { NumberTextField } from '../../material/number-text-field'
 import { SelectOption } from '../../material/select/option'
 import { Select } from '../../material/select/select'
+import { Tooltip } from '../../material/tooltip'
 import { useAppDispatch, useAppSelector } from '../../redux-hooks'
+import { styledWithAttrs } from '../../styles/styled-with-attrs'
 import { mergeLocalSettings, mergeScrSettings } from '../action-creators'
 import {
   FormContainer,
@@ -40,6 +44,21 @@ const BonusSkinsCheckBox = styled(CheckBox)`
   margin-bottom: 8px;
 `
 
+const ItemWithTooltip = styled.div`
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+`
+
+const InterfaceSizeSelect = styled(Select)`
+  flex-grow: 1;
+`
+
+const TooltipIcon = styledWithAttrs(MaterialIcon, { icon: 'info' })`
+  color: var(--theme-on-surface-variant);
+`
+
 interface GameplaySettingsModel {
   apmAlertOn: boolean
   apmAlertColorOn: boolean
@@ -52,6 +71,7 @@ interface GameplaySettingsModel {
   minimapPosition: boolean
   minimapColorMode: MinimapColorMode
   minimapTerrainHidden: boolean
+  overlaySize: number
   teamColorPreset: TeamColorPreset
   ffaColorPreset: FfaColorPreset
   teamColorUsage: TeamColorUsage
@@ -96,6 +116,7 @@ export function GameplaySettings() {
         startingFog: localSettings.startingFog,
         minimapColorMode: localSettings.minimapColorMode,
         minimapTerrainHidden: localSettings.minimapTerrainHidden,
+        overlaySize: localSettings.overlaySize,
         teamColorPreset: localSettings.teamColorPreset,
         ffaColorPreset: localSettings.ffaColorPreset,
         teamColorUsage: localSettings.teamColorUsage,
@@ -140,6 +161,7 @@ export function GameplaySettings() {
             startingFog: model.startingFog,
             minimapColorMode: model.minimapColorMode,
             minimapTerrainHidden: model.minimapTerrainHidden,
+            overlaySize: model.overlaySize,
             teamColorPreset: model.teamColorPreset,
             ffaColorPreset: model.ffaColorPreset,
             teamColorUsage: model.teamColorUsage,
@@ -197,6 +219,33 @@ export function GameplaySettings() {
               text={t('settings.game.gameplay.unitPortraits.disabled', 'Disabled')}
             />
           </Select>
+          <ItemWithTooltip>
+            <InterfaceSizeSelect
+              {...bindCustom('overlaySize')}
+              label={t('settings.game.gameplay.overlaySize.title', 'Interface size')}
+              tabIndex={0}>
+              {OVERLAY_SIZES.map(size => (
+                <SelectOption
+                  key={size}
+                  value={size}
+                  text={t('settings.game.gameplay.overlaySize.percent', {
+                    defaultValue: '{{percent}}%',
+                    percent: size,
+                  })}
+                />
+              ))}
+            </InterfaceSizeSelect>
+            <Tooltip
+              position='right'
+              text={t(
+                'settings.game.gameplay.overlaySize.tooltip',
+                "How large ShieldBattery's panels and text are drawn over the game. They're " +
+                  'never drawn larger than the screen has room for.',
+              )}>
+              <TooltipIcon />
+            </Tooltip>
+          </ItemWithTooltip>
+
           <CheckBox
             {...bindCheckable('gameTimerOn')}
             label={t('settings.game.gameplay.gameTimer', 'Game timer')}

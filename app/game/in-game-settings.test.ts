@@ -11,6 +11,7 @@ describe('app/game/in-game-settings', () => {
         rollbackTarget: 3,
         minimapColorMode: MinimapColorMode.Preset,
         customCursorSize: 0.625,
+        overlaySize: 110,
       },
       scr: {
         musicVolume: 40,
@@ -27,6 +28,7 @@ describe('app/game/in-game-settings', () => {
         rollbackTarget: 3,
         minimapColorMode: MinimapColorMode.Preset,
         customCursorSize: 0.625,
+        overlaySize: 110,
       },
       scr: {
         musicVolume: 40,
@@ -39,7 +41,12 @@ describe('app/game/in-game-settings', () => {
 
   test('drops keys the game has no screen for and values out of range', () => {
     const { change, rejected } = readInGameSettingsChange({
-      local: { starcraftPath: 'C:\\evil', rollbackTarget: 9, framePacing: 'turbo' },
+      local: {
+        starcraftPath: 'C:\\evil',
+        rollbackTarget: 9,
+        framePacing: 'turbo',
+        overlaySize: 125,
+      },
       scr: { musicVolume: 101, vsyncOn: true, version: 99, showFps: true },
     })
 
@@ -48,6 +55,7 @@ describe('app/game/in-game-settings', () => {
       [
         'framePacing',
         'musicVolume',
+        'overlaySize',
         'rollbackTarget',
         'starcraftPath',
         'version',

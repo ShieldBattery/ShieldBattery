@@ -376,7 +376,16 @@ pub fn render(
         ));
     }
     state.setting_toast_applied = knobs.shell.setting_toast;
-    let options_view = (knobs.scenario == ScenarioKind::Shell).then_some(knobs.shell.options);
+    // The overlay's size is the emulated screen's knob in every scenario, so the controls offering
+    // it light the size the screen is drawn at.
+    let options_view = Some(overlay_ui::options::OptionsView {
+        overlay_size: knobs.screen.size_percent,
+        ..if knobs.scenario == ScenarioKind::Shell {
+            knobs.shell.options
+        } else {
+            overlay_ui::options::OptionsView::default()
+        }
+    });
     let option_lists = (knobs.scenario == ScenarioKind::Shell).then(shell::option_lists);
     let mut views = Views {
         disconnect: disconnect_view.as_ref().map(|view| DisconnectSurface {
@@ -558,7 +567,7 @@ pub fn knobs_ui(knobs: &mut Knobs, state: &mut UiState, ui: &mut egui::Ui) -> bo
         ScenarioKind::Observer => observer::knobs_ui(&mut knobs.observer, &state.observer, ui),
         ScenarioKind::Shell => shell::knobs_ui(&mut knobs.shell, ui),
         ScenarioKind::KitchenSink => {
-            kitchen_sink::knobs_ui(&mut knobs.kitchen_sink, &mut knobs.screen.compact_ramp, ui)
+            kitchen_sink::knobs_ui(&mut knobs.kitchen_sink, &mut knobs.screen.size_percent, ui)
         }
     };
     changed

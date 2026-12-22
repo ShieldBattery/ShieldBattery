@@ -29,7 +29,7 @@ use crate::observer::{
 };
 
 /// How wide the panel is, in overlay points.
-pub const PANEL_WIDTH: f32 = 620.0;
+pub const PANEL_WIDTH: f32 = super::BOTTOM_COLUMN_WIDTH;
 
 /// The room inside the panel's chrome.
 const CONTENT_WIDTH: f32 = PANEL_WIDTH - 24.0;
@@ -38,15 +38,15 @@ const CONTENT_WIDTH: f32 = PANEL_WIDTH - 24.0;
 const COLOR_BAR: f32 = super::PLAYER_SWATCH;
 
 /// Gap between that square and the first tile.
-const BAR_GAP: f32 = 10.0;
+const BAR_GAP: f32 = super::COLUMN_SWATCH_GAP;
 
 /// Size of one tile, which is wider than it is tall: what it carries is an icon with a count in the
 /// corner, not a square of art.
-const TILE_WIDTH: f32 = 54.0;
+const TILE_WIDTH: f32 = super::COLUMN_TILE_WIDTH;
 const TILE_HEIGHT: f32 = 40.0;
 
 /// Gap between two tiles.
-const TILE_GAP: f32 = 10.0;
+const TILE_GAP: f32 = super::COLUMN_TILE_GAP;
 
 /// Gap between two players' rows.
 const ROW_GAP: f32 = 8.0;
@@ -69,7 +69,7 @@ const COUNT_INSET: f32 = 3.0;
 /// How many tiles fit in a row of the panel's design width, which is what the row's width allows
 /// and not a design limit: a player producing more than this is producing more than the panel was
 /// ever meant to list.
-const MAX_TILES: usize = 9;
+const MAX_TILES: usize = 10;
 
 /// The most players' rows the panel stacks in one column. Four rows stood on the control-group
 /// panel come up about as high as the minimap beside them, and a game of more players than that
@@ -78,7 +78,10 @@ const ONE_COLUMN_PLAYERS: usize = 4;
 
 /// Gap between two columns, wider than any gap inside a row, so that one column's last tile and
 /// the next column's color bar read as two players rather than as one row running on.
-const COLUMN_GAP: f32 = theme::SPACE_XL;
+///
+/// As wide as puts the second column's tiles on the same grid as the first's, however many tiles
+/// the first is drawn with: the color bar and the gap either side of it take the place of one tile.
+const COLUMN_GAP: f32 = TILE_GAP + (TILE_WIDTH + TILE_GAP) - (COLOR_BAR + BAR_GAP);
 
 /// How many tiles a row of a column holds where there are two: as many as two rows side by side
 /// fit in the panel's design width, which keeps two columns no wider than the one they stand in
@@ -102,7 +105,10 @@ pub(crate) const MIN_WIDTH: f32 = tiers::PANEL_MARGIN_WIDTH + row_width(5);
 
 /// How many tiles a row `width` wide holds.
 fn tiles_in_row(width: f32) -> usize {
-    let room = width - COLOR_BAR - BAR_GAP + TILE_GAP;
+    // A full row is exactly as wide as the panel's content, and that width is read back from the
+    // edges of the panel's slot, which can leave it a rounding error short of the last tile.
+    const ROUNDING: f32 = 0.01;
+    let room = width - COLOR_BAR - BAR_GAP + TILE_GAP + ROUNDING;
     (room / (TILE_WIDTH + TILE_GAP)).floor().max(0.0) as usize
 }
 
@@ -709,6 +715,33 @@ mod tests {
         let room = column_height(4) + tiers::PANEL_MARGIN_HEIGHT;
         let fit = ProductionFit::of(&view(&[1, 1, 2, 2], &[6; 4]), slot(733.0, room)).unwrap();
         assert_eq!(fit.split, None);
+    }
+
+    #[test]
+    fn a_full_row_fits_a_slot_of_the_panels_own_width_wherever_it_stands() {
+        for left in [0.0, 284.4, 287.991, 1003.7] {
+            let slot = StackSlot {
+                span: crate::observer::layout::Span {
+                    left,
+                    right: left + PANEL_WIDTH,
+                },
+                ..slot(PANEL_WIDTH, 600.0)
+            };
+            let fit = ProductionFit::of(&view(&[1, 2], &[12; 2]), slot).unwrap();
+            assert_eq!(fit.tiles, MAX_TILES, "standing at {left}");
+        }
+    }
+
+    #[test]
+    fn the_second_columns_tiles_stand_on_the_firsts_grid() {
+        let pitch = TILE_WIDTH + TILE_GAP;
+        for tiles in 1..=TWO_COLUMN_MAX_TILES {
+            // From the first column's first tile to the second column's.
+            let step = row_width(tiles) + COLUMN_GAP;
+            assert_eq!(step % pitch, 0.0, "past {tiles} tiles");
+        }
+        // Still the widest gap there is, so the columns read as two.
+        const { assert!(COLUMN_GAP > TILE_GAP * 2.0) };
     }
 
     #[test]

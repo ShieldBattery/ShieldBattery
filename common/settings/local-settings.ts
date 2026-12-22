@@ -239,6 +239,13 @@ export interface CustomTeamColors {
 /** The highest rollback target a player can choose (see `LocalSettings.rollbackTarget`). */
 export const MAX_ROLLBACK_TARGET = 4
 
+/**
+ * The sizes ShieldBattery's in-game interface can be drawn at, in percent of its default size (see
+ * `LocalSettings.overlaySize`). The game offers the same list (`SIZE_PERCENTS` in
+ * `game/overlay-ui/src/kit/pixels.rs`) and ignores a size it doesn't offer.
+ */
+export const OVERLAY_SIZES: ReadonlyArray<number> = [80, 90, 100, 110]
+
 export interface LocalSettings extends ShieldBatteryAppSettings {
   runAppAtSystemStart: boolean
   runAppAtSystemStartMinimized: boolean
@@ -310,6 +317,12 @@ export interface LocalSettings extends ShieldBatteryAppSettings {
    * players) rather than causing a collision. '#RRGGBB'.
    */
   ffaSelfColor?: string
+  /**
+   * How large ShieldBattery's in-game interface (its panels, dialogs and text over the game) is
+   * drawn, in percent of its default size: one of `OVERLAY_SIZES`. The game draws it no larger than
+   * the screen has room for.
+   */
+  overlaySize: number
   /**
    * Whether the minimap terrain is hidden, toggled in-game with Tab. Matches the game's internal
    * flag (`true` means terrain is blanked on the minimap). Saved/restored across game launches.

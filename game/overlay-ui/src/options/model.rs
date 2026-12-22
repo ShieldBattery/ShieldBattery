@@ -503,6 +503,9 @@ pub struct OptionsView {
     pub game_timer_on: bool,
     pub color_cycling_on: bool,
     pub unit_portraits: UnitPortraits,
+    /// How large the overlay is drawn, in percent of the default size: one of
+    /// [`crate::kit::pixels::SIZE_PERCENTS`].
+    pub overlay_size: u32,
     pub show_latency: bool,
     pub minimap_position: MinimapPosition,
     pub minimap_terrain: MinimapTerrain,
@@ -575,6 +578,7 @@ impl Default for OptionsView {
             game_timer_on: false,
             color_cycling_on: true,
             unit_portraits: UnitPortraits::Disabled,
+            overlay_size: crate::kit::pixels::DEFAULT_SIZE_PERCENT,
             show_latency: false,
             minimap_position: MinimapPosition::Standard,
             minimap_terrain: MinimapTerrain::Shown,
@@ -646,6 +650,7 @@ impl OptionsView {
             SettingChange::GameTimerOn(value) => self.game_timer_on = value,
             SettingChange::ColorCyclingOn(value) => self.color_cycling_on = value,
             SettingChange::UnitPortraits(value) => self.unit_portraits = value,
+            SettingChange::OverlaySize(value) => self.overlay_size = value,
             SettingChange::ShowLatency(value) => self.show_latency = value,
             SettingChange::MinimapPosition(value) => self.minimap_position = value,
             SettingChange::MinimapTerrain(value) => self.minimap_terrain = value,
@@ -786,6 +791,8 @@ pub enum SettingChange {
     ColorCyclingOn(bool),
     /// `scr.unitPortraits`: 2 animated, 1 still, 0 disabled.
     UnitPortraits(UnitPortraits),
+    /// `local.overlaySize`, one of [`crate::kit::pixels::SIZE_PERCENTS`].
+    OverlaySize(u32),
     /// `scr.showTurnRate`.
     ShowLatency(bool),
     /// `scr.minimapPosition`: true for the bottom-left corner, false for standard.
@@ -867,6 +874,7 @@ impl SettingChange {
             SettingChange::GameTimerOn(true),
             SettingChange::ColorCyclingOn(false),
             SettingChange::UnitPortraits(UnitPortraits::Animated),
+            SettingChange::OverlaySize(110),
             SettingChange::ShowLatency(true),
             SettingChange::MinimapPosition(MinimapPosition::BottomLeft),
             SettingChange::MinimapTerrain(MinimapTerrain::Hidden),
