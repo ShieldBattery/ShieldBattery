@@ -2,21 +2,23 @@
 //! asks of them: the overlay speaks in screen points and its own names for things, the sandbox's
 //! powers in map pixels and the engine's.
 
-use bw_dat::UnitId;
+use bw_dat::{TechId, UnitId, UpgradeId};
 use egui::{Pos2, Rect, pos2};
 use overlay_ui::sandbox::{
     AreaView, AttemptOutcome, AttemptView, Bars, BestView, Cheat, DraftGoalView, DraftGroupView,
     DraftLevelsView, DraftMomentView, DraftOrderView, DraftSideView, EndedView, EventView,
     GoalKind, GoalState, GoalView, GroupEditingView, GroupOrderKind, HeadlineKind, HintsSetting,
     LevelTier, LevelView, LevelsEdit, LevelsView, MarkView, Mode, MomentOutcome, MomentView,
-    NewMark, OrderChoice, PlayerView, PreparingView, ReachedView, RecordingSideView,
-    ReferenceStale, RosterEntry, RunShown, RunSourceView, SandboxCommand, SandboxView,
-    ScenarioDraftView, ScenarioEdit, ScenarioMode, SelectionView, SessionCommand, SessionView,
-    SideControl, SideEnd, StateUnavailable, VisionSetting, spawn_units,
+    NEUTRAL_PLAYER, NewMark, OrderChoice, PlayerView, PreparingView, ReachedView,
+    RecordingSideView, ReferenceStale, Research, ResearchState, RosterEntry, RunShown,
+    RunSourceView, SandboxCommand, SandboxView, SaveFrom, ScenarioDraftView, ScenarioEdit,
+    ScenarioMode, SelectionView, SessionCommand, SessionView, SideControl, SideEnd, SpawnRace,
+    StateUnavailable, VisionSetting, research_views, spawn_units,
 };
 
 use super::{BwVars, MapView, production, stats};
 use crate::app_messages::{GameSetupInfo, MapInfo};
+use crate::bw_scr::game_stats::TimelineSubject;
 use crate::bw_scr::sandbox::{
     self, AuthoringChange, AuthoringUnits, LevelChange, MapArea, OrderKind, PanelState, SPEEDS,
     SandboxAction, SelectGesture, SessionAsk, TimedOrderKind, cheat_flag, note_gesture,
@@ -27,13 +29,13 @@ use crate::sandbox_scenario::{
     RecordingEnd, Vision,
 };
 
-/// The view of a sandbox game the controls draw, `removing` saying whether they need to know where
-/// every unit stands on `screen`.
+/// The view of a sandbox game the controls draw on `screen`, `researching` being the race whose
+/// upgrades they list, if they list any.
 pub(super) fn build_view(
     bw: &BwVars,
     state: &PanelState,
     setup: Option<&GameSetupInfo>,
-    removing: bool,
+    researching: Option<SpawnRace>,
     screen: Rect,
 ) -> SandboxView {
     let state_unavailable = if setup.is_some_and(GameSetupInfo::runs_eud_triggers) {
@@ -55,34 +57,33 @@ pub(super) fn build_view(
             id.is_building(),
         )
     });
-    let unit_points = match removing {
-        true => bw
-            .active_units
-            .map(|unit| {
-                let position = unit.position();
-                to_screen(
-                    bw.map_view,
-                    screen,
-                    f32::from(position.x),
-                    f32::from(position.y),
-                )
-            })
-            .collect(),
-        false => Vec::new(),
-    };
+    let research = researching.map_or_else(Vec::new, |race| {
+        research_views(race, |research| {
+            let subject = match research {
+                Research::Upgrade(id) => TimelineSubject::Upgrade(UpgradeId(u16::from(id))),
+                Research::Tech(id) => TimelineSubject::Tech(TechId(u16::from(id))),
+            };
+            (
+                production::timeline_name(subject, bw).unwrap_or_default(),
+                production::timeline_icon(subject, bw),
+            )
+        })
+    });
     let map_name = match setup.map(|setup| &setup.map) {
         Some(MapInfo::Game(map)) => map.name.clone(),
         _ => String::new(),
     };
     SandboxView {
-        // A scenario played draws its own controls; to the builder's keys one the game was
-        // started to play is a running game, and one played from the builder is tried.
+        // A scenario played draws its own controls: one the game was started to play is a running
+        // game to the rest, and one played from the setup is tried.
         mode: match state.mode {
-            sandbox::Mode::Edit => Mode::Edit,
-            sandbox::Mode::Play => Mode::Play,
+            sandbox::Mode::Setup => Mode::Setup,
+            sandbox::Mode::Run => Mode::Run,
             _ if state.session.as_ref().is_some_and(|x| x.from_builder) => Mode::Scenario,
-            _ => Mode::Play,
+            _ => Mode::Run,
         },
+        clock: state.clock,
+        edited: state.edited,
         paused: state.paused,
         speed: SPEEDS
             .iter()
@@ -105,6 +106,7 @@ pub(super) fn build_view(
                 ai_off: player.ai_off,
                 minerals: player.minerals,
                 gas: player.gas,
+                research: research_state(bw, player.id),
             })
             .collect(),
         acting_as: state.acting_as,
@@ -112,7 +114,7 @@ pub(super) fn build_view(
         selection: selection(bw, state),
         map_name,
         points_per_pixel: points_per_pixel(bw.map_view, screen),
-        unit_points,
+        research,
         scenario: state.scenario.clone(),
         session: state
             .session
@@ -135,7 +137,29 @@ pub(super) fn build_view(
     }
 }
 
-/// What the builder makes of the scenario, as its inspectors show it, its areas moved from map
+/// What `player` has researched, and how far each upgrade can go.
+fn research_state(bw: &BwVars, player: u8) -> ResearchState {
+    let mut state = ResearchState::default();
+    if player >= 8 {
+        return state;
+    }
+    for (id, (level, most)) in state.levels.iter_mut().zip(&mut state.most).enumerate() {
+        let upgrade = UpgradeId(id as u16);
+        *level = bw.game.upgrade_level(player, upgrade);
+        *most = bw.game.upgrade_max_level(player, upgrade);
+    }
+    for id in 0..TECHS {
+        if bw.game.tech_researched(player, TechId(id)) {
+            state.techs |= 1 << id;
+        }
+    }
+    state
+}
+
+/// How many technologies the game has.
+const TECHS: u16 = 44;
+
+/// What is made of the scenario, as its pages show it, its areas moved from map
 /// pixels to the overlay's points on `screen`.
 fn draft_view(bw: &BwVars, draft: &sandbox::DraftPanel, screen: Rect) -> ScenarioDraftView {
     ScenarioDraftView {
@@ -227,7 +251,7 @@ fn draft_view(bw: &BwVars, draft: &sandbox::DraftPanel, screen: Rect) -> Scenari
     }
 }
 
-/// The group open in the builder, as the controls are told of it.
+/// The group open, as the controls are told of it.
 fn editing_view(editing: sandbox::RulesEditing, selected_in_group: u32) -> GroupEditingView {
     GroupEditingView {
         group: editing.group,
@@ -505,7 +529,7 @@ fn session_view(bw: &BwVars, session: &sandbox::SessionPanel, screen: Rect) -> S
             sandbox::Mode::Watch => ScenarioMode::Watch,
             sandbox::Mode::Try => ScenarioMode::Try,
             sandbox::Mode::Review => ScenarioMode::Review,
-            sandbox::Mode::Edit | sandbox::Mode::Play | sandbox::Mode::Opening => {
+            sandbox::Mode::Setup | sandbox::Mode::Run | sandbox::Mode::Opening => {
                 ScenarioMode::Opening
             }
         },
@@ -587,21 +611,26 @@ fn unit_name(bw: &BwVars, id: UnitId) -> String {
         .unwrap_or_default()
 }
 
-/// The units the local player has selected, as the inspector shows them.
+/// The units the local player has selected, as the panel shows them.
 fn selection(bw: &BwVars, state: &PanelState) -> Option<SelectionView> {
     let units: Vec<_> = bw.client_selection.iter().flatten().copied().collect();
     let first = *units.first()?;
     let kind = first.id();
     let one_kind = units.iter().all(|unit| unit.id() == kind);
+    // A mineral field or geyser has hit points and an order in name only.
+    let is_resource = kind.is_resource_container() && first.player() == NEUTRAL_PLAYER;
     // Hit points are kept in 256ths; the game shows a unit with any fraction left as one more.
     let hit_points = units
         .iter()
         .map(|unit| (unit.hitpoints().max(0) as u32).div_ceil(256))
         .sum();
-    let max_hit_points = units
-        .iter()
-        .map(|unit| (unit.id().hitpoints().max(0) as u32) / 256)
-        .sum();
+    let max_hit_points = match is_resource {
+        true => 0,
+        false => units
+            .iter()
+            .map(|unit| (unit.id().hitpoints().max(0) as u32) / 256)
+            .sum(),
+    };
     Some(SelectionView {
         count: units.len(),
         name: one_kind.then(|| unit_name(bw, kind)),
@@ -610,7 +639,7 @@ fn selection(bw: &BwVars, state: &PanelState) -> Option<SelectionView> {
         unit_type: one_kind.then_some(kind.0),
         hit_points,
         max_hit_points,
-        order: state.selection_order,
+        order: state.selection_order.filter(|_| !is_resource),
     })
 }
 
@@ -691,15 +720,19 @@ pub(super) fn action_for(
     screen: Rect,
 ) -> Option<SandboxAction> {
     Some(match command {
-        SandboxCommand::SetMode(Mode::Edit) => SandboxAction::BackToEdit,
-        SandboxCommand::SetMode(Mode::Play) => SandboxAction::EnterPlay,
-        SandboxCommand::SetMode(Mode::Scenario) => SandboxAction::Session(SessionAsk::Try),
-        SandboxCommand::RestartPlay => SandboxAction::RestartPlay,
-        SandboxCommand::EditFromHere => SandboxAction::EditFromHere,
+        SandboxCommand::BackToSetup => SandboxAction::BackToSetup,
+        SandboxCommand::Restart => SandboxAction::Restart,
+        SandboxCommand::StartFromHere => SandboxAction::StartFromHere,
         SandboxCommand::SetPaused(paused) => SandboxAction::SetPaused(paused),
         SandboxCommand::StepFrame => SandboxAction::StepFrame,
         SandboxCommand::SetSpeed(index) => SandboxAction::SetSpeed(*SPEEDS.get(index)?),
-        SandboxCommand::SaveScenario { as_new } => SandboxAction::SaveScenario { as_new },
+        SandboxCommand::SaveScenario { as_new, from } => SandboxAction::SaveScenario {
+            as_new,
+            from: match from {
+                SaveFrom::Start => sandbox::SaveFrom::Start,
+                SaveFrom::Moment => sandbox::SaveFrom::Moment,
+            },
+        },
         SandboxCommand::SetCheat { cheat, on } => match cheat_flag(cheat) {
             Some(bit) => SandboxAction::SetCheatFlag { bit, on },
             None => SandboxAction::SetRevealMap(on),
@@ -712,6 +745,22 @@ pub(super) fn action_for(
             player,
             minerals,
             gas,
+        },
+        SandboxCommand::SetResearch {
+            player,
+            research,
+            level,
+        } => match research {
+            Research::Upgrade(id) => SandboxAction::SetUpgrade {
+                player,
+                upgrade: UpgradeId(u16::from(id)),
+                level,
+            },
+            Research::Tech(id) => SandboxAction::SetTech {
+                player,
+                tech: TechId(u16::from(id)),
+                researched: level > 0,
+            },
         },
         SandboxCommand::Spawn {
             unit_id,
@@ -728,22 +777,10 @@ pub(super) fn action_for(
                 y,
             }
         }
-        SandboxCommand::RemoveIn { rect, boxed } => {
-            let (left, top) = to_map(bw.map_view, screen, rect.min);
-            let (right, bottom) = to_map(bw.map_view, screen, rect.max);
-            SandboxAction::KillInArea {
-                left,
-                top,
-                right,
-                bottom,
-                boxed,
-            }
-        }
         SandboxCommand::RemoveSelection => SandboxAction::KillSelection,
         SandboxCommand::SetSelectionHealth(percent) => {
             SandboxAction::SetSelectionHealth { percent }
         }
-        SandboxCommand::ActAs(player) => SandboxAction::ActAs(Some(player)),
         SandboxCommand::EditScenario(edit) => {
             SandboxAction::Authoring(authoring_change(edit, bw, screen))
         }
@@ -753,7 +790,7 @@ pub(super) fn action_for(
     })
 }
 
-/// The change to what the builder makes that `edit` asks for, its screen points on `screen`
+/// The change to the scenario being made that `edit` asks for, its screen points on `screen`
 /// moved to map pixels.
 fn authoring_change(edit: ScenarioEdit, bw: &BwVars, screen: Rect) -> AuthoringChange {
     let map = |at: Pos2| {
@@ -932,8 +969,10 @@ mod tests {
             map_revealed: conditions.cheats.reveal_map,
             speed: SPEEDS[2],
             can_change_speed: true,
-            paused: false,
-            mode: sandbox::Mode::Edit,
+            paused: true,
+            mode: sandbox::Mode::Setup,
+            clock: 0,
+            edited: false,
             players: Vec::new(),
             acting_as: None,
             selection_order: None,

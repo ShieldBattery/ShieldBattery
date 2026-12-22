@@ -230,8 +230,8 @@ pub const PSEUDOLOCALE_PRESETS: [Preset; 19] = [
     Preset::Shell(shell::Preset::Victory),
     Preset::Shell(shell::Preset::SettingToast),
     Preset::SandboxLoading(sandbox_loading::Preset::LongName),
-    Preset::Sandbox(sandbox::Preset::Edit),
-    Preset::Sandbox(sandbox::Preset::Play),
+    Preset::Sandbox(sandbox::Preset::Setup),
+    Preset::Sandbox(sandbox::Preset::PausedEdited),
 ];
 
 /// Every scenario preset, in selector order.
@@ -280,8 +280,8 @@ pub struct UiState {
     pub alliances: alliances::State,
     /// The setting-notice knob as the shell was last told it, so the knob shows the notice once.
     pub setting_toast_applied: bool,
-    /// The sandbox tool the shell was last given, so a tool picked on screen stays picked.
-    pub sandbox_tool_applied: Option<sandbox::ToolKnob>,
+    /// What the sandbox controls were last given to have open, so what is opened on screen stays.
+    pub sandbox_open_applied: Option<sandbox::OpenKnob>,
 }
 
 impl UiState {
@@ -293,7 +293,7 @@ impl UiState {
             observer: observer::State::new(),
             alliances: alliances::State::new(),
             setting_toast_applied: false,
-            sandbox_tool_applied: None,
+            sandbox_open_applied: None,
         }
     }
 }
@@ -410,10 +410,9 @@ pub fn render(
     state.setting_toast_applied = knobs.shell.setting_toast;
     let is_sandbox = knobs.scenario == ScenarioKind::Sandbox;
     let sandbox_view = is_sandbox.then(|| sandbox::build_view(&knobs.sandbox, ctx.viewport_rect()));
-    if is_sandbox && state.sandbox_tool_applied != Some(knobs.sandbox.tool) {
-        state.sandbox_tool_applied = Some(knobs.sandbox.tool);
-        let (tool, unit) = knobs.sandbox.tool.tool();
-        shell.set_sandbox_tool(tool, unit);
+    if is_sandbox && state.sandbox_open_applied != Some(knobs.sandbox.open) {
+        state.sandbox_open_applied = Some(knobs.sandbox.open);
+        knobs.sandbox.open.apply(shell.sandbox_controls());
     }
     // The overlay's size is the emulated screen's knob in every scenario, so the controls offering
     // it light the size the screen is drawn at.

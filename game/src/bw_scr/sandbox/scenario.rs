@@ -20,13 +20,13 @@
 //!
 //! A position edited in the game can be rebuilt in it the same way, as the reference run is
 //! recorded from it ([`ask_rebuild`]): the state the game was in at its first logic step, before
-//! its scenario was rebuilt, is kept, and put back for the edited position, saved as a scenario,
+//! its scenario was rebuilt, is kept, and put back for the changed setup, saved as a scenario,
 //! to be rebuilt and settled from it. The game is then on the position a new game started from that
 //! scenario opens on, frame for frame, which is what makes a run recorded from it play back there.
 //!
-//! A scenario's players are the setup's slots, in order: the app sets a scenario's game up with
-//! one slot per player of the scenario, and a game's players are saved in the order of its setup's
-//! slots. The game player id each slot plays as is only known once the game has shuffled them,
+//! A scenario's players are the game setup's slots, in order: the app sets a scenario's game up
+//! with one slot per player of the scenario, and a game's players are saved in the order of its
+//! setup's slots. The game player id each slot plays as is only known once the game has shuffled them,
 //! as it makes the starting units, and is kept here from then on.
 
 mod capture;
@@ -185,14 +185,14 @@ const UNMOVED_PIXELS: i32 = 4;
 /// [`UNMOVED_PIXELS`] away.
 ///
 /// This is what a unit untouched since the position opened is. A unit is changed by whatever
-/// changes what a capture reads of it: an order given to it in Edit, as the person or acting as
-/// its owner (in the held world it changes the order read, not the place); its hit points set; a
-/// unit it names (its transport, its building, its target, its rally) erased; anything a run of
-/// Play that Edit from here made the edited one changed of it (moved farther, hurt, an order
-/// done, research or training on, energy regained); or being given to another player. A unit
-/// killed or erased is gone from the capture, and one placed is new to it. A change that leaves
-/// nothing different for a capture to read (an order the unit was already following, health set
-/// to what it had) leaves it untouched: the file has no way to say otherwise.
+/// changes what a capture reads of it: an order given to it on the setup, as the person or acting
+/// as its owner (in the held world it changes the order read, not the place); its hit points set; a
+/// unit it names (its transport, its building, its target, its rally) erased; anything a run whose
+/// end was made the setup changed of it (moved farther, hurt, an order done, research or training
+/// on, energy regained); or being given to another player. A unit killed or erased is gone from the
+/// capture, and one placed is new to it. A change that leaves nothing different for a capture to
+/// read (an order the unit was already following, health set to what it had) leaves it untouched:
+/// the file has no way to say otherwise.
 fn is_untouched(opened: &ScenarioUnit, now: &ScenarioUnit) -> bool {
     let moved = (opened.x - now.x).abs() + (opened.y - now.y).abs();
     moved <= UNMOVED_PIXELS
@@ -452,7 +452,7 @@ pub(super) fn as_read() -> Option<&'static Scenario> {
     REREAD.lock().or_else(launched_scenario)
 }
 
-/// Whether an edited position can be rebuilt in this game: it was started from a scenario, whose
+/// Whether a changed setup can be rebuilt in this game: it was started from a scenario, whose
 /// state before its rebuild was kept.
 pub(super) fn can_rebuild() -> bool {
     BEFORE_REBUILD.lock().is_some()
@@ -471,7 +471,7 @@ pub(super) unsafe fn is_as_opened(bw: &BwScr) -> bool {
     }
 }
 
-/// Saves the edited position as a scenario, kept in the game, to be rebuilt from the state the
+/// Saves the setup as a scenario, kept in the game, to be rebuilt from the state the
 /// game was in before its own scenario was (see [`run_rebuild`]). Returns whether it will be.
 pub(super) unsafe fn ask_rebuild(bw: &BwScr) -> bool {
     if !can_rebuild() {
@@ -485,7 +485,7 @@ pub(super) unsafe fn ask_rebuild(bw: &BwScr) -> bool {
         scenario.name = identity.name;
     }
     info!(
-        "Sandbox scenario: rebuilding the edited position: {} units, {} resources",
+        "Sandbox scenario: rebuilding the setup: {} units, {} resources",
         scenario.units.len(),
         scenario.resources.len()
     );
@@ -494,7 +494,7 @@ pub(super) unsafe fn ask_rebuild(bw: &BwScr) -> bool {
     true
 }
 
-/// Whether a rebuild of the edited position is due or running.
+/// Whether a rebuild of the setup is due or running.
 pub(super) fn is_rebuild_due() -> bool {
     REBUILD_DUE.lock().is_some()
 }
@@ -685,7 +685,7 @@ unsafe fn untouched_as_read(
     }
 }
 
-/// What an edited position saves as it was read (see [`untouched_as_read`]).
+/// What a changed setup saves as it was read (see [`untouched_as_read`]).
 struct Untouched {
     merged: Merged,
     /// The index each unit is saved at, by its address.
@@ -830,6 +830,20 @@ pub(super) fn save_launched(from_replay: bool) {
             scenario: Box::new(scenario),
         },
     )));
+}
+
+/// Notes that a save asked for couldn't be made, the position to save not being one the game could
+/// be put on.
+pub(super) fn note_not_saved() {
+    let mut saves = SAVES.lock();
+    let seq = saves.next_request;
+    saves.next_request += 1;
+    #[cfg(debug_assertions)]
+    super::debug::note_saved(Err("the position to save couldn't be put in place"));
+    saves.last = Some(ScenarioSaveView {
+        seq,
+        result: Err(ScenarioSaveFailure::Failed),
+    });
 }
 
 /// Captures the game as a scenario and sends it to the app to save, writing over the current one

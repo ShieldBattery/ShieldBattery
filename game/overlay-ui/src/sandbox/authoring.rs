@@ -1,5 +1,5 @@
-//! Making the scenario in the builder: its goals under the Goals tool, and the scenario's own
-//! settings in the inspector shown with nothing selected.
+//! Making a scenario: what it takes to pass it on the scenario panel's front page, and the parts it
+//! can have besides on pages of their own (what fails it, its levels, how the computers act).
 //!
 //! The host keeps the scenario being made (see [`ScenarioDraftView`]); every change asked for here
 //! goes out as a [`ScenarioEdit`] and comes back on a later frame's view. What is the controls' own
@@ -14,12 +14,14 @@ use egui::{
 
 use super::groups::{DraftGroupView, GroupAt, GroupEditingView, OrderChoice};
 use super::icons::{Icon, paint_icon};
-use super::inspector::{CHIP_ROW, chip_rows, choice_chip, note, section, step_resource, unit_grid};
+use super::inspector::{CHIP_ROW, chip_rows, choice_chip, note, section};
 use super::levels::{DraftLevelsView, HeadlineKind, LevelTier, LevelsEdit, RunSourceView};
+use super::palette::{SpawnRace, Tiles, roster, unit_grid};
 use super::scenario_play::{clock_of_frames, goal_rule};
+use super::settings::step_resource;
 use super::{
-    AreaView, GoalKind, MarkView, NEUTRAL_PLAYER, SandboxCommand, SandboxView, SpawnRace, Tool,
-    VisionSetting, hint, roster, row,
+    AreaView, GoalKind, MarkView, NEUTRAL_PLAYER, Page, SandboxCommand, SandboxView,
+    SessionCommand, VisionSetting, hint, paint_warning_badge, row,
 };
 use crate::kit::text::{self, BodyWeight};
 use crate::kit::{theme, widgets};
@@ -99,6 +101,17 @@ pub enum SideControl {
     Rules,
 }
 
+impl SideControl {
+    fn label(self) -> String {
+        match self {
+            SideControl::HoldStill => tr!("sandbox.scenarioHoldsStill", "Holds still"),
+            SideControl::Recorded => tr!("sandbox.scenarioRecordedByYou", "Recorded by you"),
+            SideControl::Rules => tr!("sandbox.scenarioRules", "Simple rules"),
+            SideControl::Replay => tr!("sandbox.scenarioFromTheReplay", "From the replay"),
+        }
+    }
+}
+
 /// What a recorded side's idle units do once its recording has played to its end.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
 pub enum SideEnd {
@@ -144,19 +157,19 @@ impl ScenarioDraftView {
         if stale.position {
             Some(tr!(
                 "sandbox.referenceStalePosition",
-                "The position changed since the reference run was recorded. Record it again so \
-                 it plays back."
+                "The start changed since the example run was recorded. Record it again so it \
+                 plays back."
             ))
         } else if stale.opponents {
             Some(tr!(
                 "sandbox.referenceStaleOpponents",
-                "The recorded sides changed since the reference run was recorded. Record it again \
+                "The recorded sides changed since the example run was recorded. Record it again \
                  so it plays against them."
             ))
         } else if stale.goals {
             Some(tr!(
                 "sandbox.referenceStaleGoals",
-                "The goals changed since the reference run was recorded. Watch it to check it \
+                "The goals changed since the example run was recorded. Watch it to check it \
                  still passes."
             ))
         } else {
@@ -491,8 +504,8 @@ impl NewKind {
 #[derive(Default)]
 pub(super) struct Authoring {
     pub(super) goal_form: Option<GoalForm>,
-    /// A tool a goal that needs what it makes asked for, taken by the inspector to pick it.
-    pub(super) open_tool: Option<Tool>,
+    /// The page a goal that needs what it makes asked for, taken by the panel to open it.
+    pub(super) open_page: Option<Page>,
 }
 
 impl Authoring {
@@ -501,10 +514,10 @@ impl Authoring {
         self.goal_form.take().is_some()
     }
 
-    /// Lets go of everything a tool or mode change ends.
+    /// Lets go of everything another page ends.
     pub(super) fn reset(&mut self) {
         self.goal_form = None;
-        self.open_tool = None;
+        self.open_page = None;
     }
 }
 
@@ -616,8 +629,16 @@ fn step_count(count: u32, delta: i32, min: u32) -> u32 {
     }
 }
 
-/// A row that names a part of the scenario and how much it has, opening it when clicked.
-fn summary_row(ui: &mut Ui, id: Id, icon: Icon, label: &str, value: &str) -> Response {
+/// A row that names a part of the scenario and what it has of it, opening it when clicked, marked
+/// where something about it wants looking at (`warned`).
+fn summary_row(
+    ui: &mut Ui,
+    id: Id,
+    icon: Icon,
+    label: &str,
+    value: &str,
+    warned: bool,
+) -> Response {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
     let response = ui.interact(rect, id, Sense::click());
     let corner_radius = theme::radius(theme::RADIUS_CHIP);
@@ -666,149 +687,158 @@ fn summary_row(ui: &mut Ui, id: Id, icon: Icon, label: &str, value: &str) -> Res
         ),
         value,
     );
+    if warned {
+        paint_warning_badge(ui.painter(), pos2(rect.left() + 26.0, rect.top() + 9.0));
+    }
     response
 }
 
-/// The scenario's part of the inspector: the rows opening the tools that make its goals, areas and
-/// reference run, what the person sees of the map, its luck, and who controls the other players.
-/// Returns the tool asked for.
-pub(super) fn summary(
+/// The scenario's front page: what an attempt has to do to pass it, then a row for each part it can
+/// have besides, saying what it has of it. Returns the page a row asks for.
+pub(super) fn front(
+    ui: &mut Ui,
+    authoring: &mut Authoring,
+    view: &SandboxView,
+    asked: &mut Vec<SandboxCommand>,
+) -> Option<Page> {
+    let Some(draft) = &view.scenario_draft else {
+        unavailable(ui);
+        return None;
+    };
+    if goals(ui, authoring, view, draft, true, asked) {
+        return None;
+    }
+    section(ui, &tr!("sandbox.scenarioOptional", "Optional"));
+    let none = || tr!("sandbox.scenarioNone", "None");
+    let mut rows = Vec::new();
+    let fails = draft.goals.iter().filter(|x| !x.pass).count();
+    rows.push((
+        Page::Fails,
+        Icon::Failed,
+        match fails {
+            0 => tr!("sandbox.scenarioNothing", "Nothing"),
+            count => count.to_string(),
+        },
+    ));
+    rows.push((
+        Page::Areas,
+        Icon::Areas,
+        match draft.areas.len() {
+            0 => none(),
+            count => count.to_string(),
+        },
+    ));
+    // Only a scenario with something to pass has levels.
+    if draft.playable() {
+        let levels = draft.levels.as_ref().map(|x| x.headline.name());
+        let off = || tr!("sandbox.levelsOff", "Off");
+        rows.push((Page::Levels, Icon::Levels, levels.unwrap_or_else(off)));
+    }
+    if view.players.iter().any(|x| !x.you) {
+        rows.push((
+            Page::Computers,
+            Icon::Computers,
+            computers_value(view, draft),
+        ));
+    }
+    rows.push((
+        Page::ExampleRun,
+        Icon::Reference,
+        match draft.reference_frames {
+            None => none(),
+            Some(frames) => clock(frames_to_seconds(frames)),
+        },
+    ));
+    let mut opened = None;
+    for (page, icon, value) in rows {
+        let stale = draft.stale_reference().filter(|_| page == Page::ExampleRun);
+        let row = summary_row(
+            ui,
+            Id::new(("sb_scenario_page", page)),
+            icon,
+            &page.title(),
+            &value,
+            stale.is_some(),
+        );
+        if let Some(stale) = stale {
+            hint(ui, &row, &page.title(), Some(&stale), &[]);
+        }
+        if row.clicked() {
+            opened = Some(page);
+        }
+    }
+    opened
+}
+
+/// How the computers act, worded short: the way they all do, if they do.
+fn computers_value(view: &SandboxView, draft: &ScenarioDraftView) -> String {
+    let mut controls = view
+        .players
+        .iter()
+        .filter(|x| !x.you)
+        .map(|x| draft.side(x.id).controlled_by);
+    let first = controls.next().unwrap_or_default();
+    match controls.all(|x| x == first) {
+        true => first.label(),
+        false => tr!("sandbox.scenarioMixed", "Mixed"),
+    }
+}
+
+/// The page of what fails an attempt.
+pub(super) fn fails(
+    ui: &mut Ui,
+    authoring: &mut Authoring,
+    view: &SandboxView,
+    asked: &mut Vec<SandboxCommand>,
+) {
+    match &view.scenario_draft {
+        Some(draft) => {
+            goals(ui, authoring, view, draft, false, asked);
+        }
+        None => unavailable(ui),
+    }
+}
+
+/// The page of the scenario's levels.
+pub(super) fn levels_page(ui: &mut Ui, view: &SandboxView, asked: &mut Vec<SandboxCommand>) {
+    match &view.scenario_draft {
+        Some(draft) if draft.playable() => levels(ui, draft, asked),
+        Some(_) => note(
+            ui,
+            &tr!("sandbox.levelsNeedGoal", "Add a goal to pass first."),
+        ),
+        None => unavailable(ui),
+    }
+}
+
+/// The page of how the computers act. Returns the page asked for.
+pub(super) fn computers(
     ui: &mut Ui,
     view: &SandboxView,
     asked: &mut Vec<SandboxCommand>,
-) -> Option<Tool> {
-    let draft = view.scenario_draft.as_ref()?;
-    section(ui, &tr!("sandbox.scenarioSection", "Scenario"));
-    let none_yet = || tr!("sandbox.scenarioNoneYet", "None yet");
-    let goals = match draft.goals.len() {
-        0 => none_yet(),
-        count => tr_plural!(
-            "sandbox.scenarioGoalCount",
-            count as u64,
-            one = "{{count}} goal",
-            other = "{{count}} goals"
-        ),
+) -> Option<Page> {
+    let Some(draft) = &view.scenario_draft else {
+        unavailable(ui);
+        return None;
     };
-    let areas = match draft.areas.len() {
-        0 => none_yet(),
-        count => tr_plural!(
-            "sandbox.scenarioAreaCount",
-            count as u64,
-            one = "{{count}} area",
-            other = "{{count}} areas"
-        ),
-    };
-    let reference = match draft.reference_frames {
-        None => none_yet(),
-        Some(frames) => clock(frames_to_seconds(frames)),
-    };
-    let mut tool = None;
-    for (id, icon, label, value, opens) in [
-        (
-            "goals",
-            Icon::Goals,
-            tr!("sandbox.scenarioGoals", "Goals"),
-            goals,
-            Tool::Goals,
-        ),
-        (
-            "areas",
-            Icon::Areas,
-            tr!("sandbox.toolAreas", "Areas"),
-            areas,
-            Tool::Areas,
-        ),
-        (
-            "reference",
-            Icon::Reference,
-            tr!("sandbox.toolReference", "Reference"),
-            reference,
-            Tool::Reference,
-        ),
-    ] {
-        let row = summary_row(
-            ui,
-            Id::new(("sb_scenario_summary", id)),
-            icon,
-            &label,
-            &value,
-        );
-        if row.clicked() {
-            tool = Some(opens);
-        }
+    let mut opened = None;
+    for player in view.players.iter().filter(|x| !x.you) {
+        opened = controlled_by(ui, view, draft, player, asked).or(opened);
+        ui.add_space(4.0);
     }
-    section(ui, &tr!("sandbox.scenarioVision", "Vision"));
-    let visions = [
-        (
-            VisionSetting::Fog,
-            tr!("sandbox.scenarioVisionFog", "Normal fog"),
-        ),
-        (
-            VisionSetting::Revealed,
-            tr!("sandbox.scenarioVisionRevealed", "Map revealed"),
-        ),
-    ];
-    chip_rows(ui, visions.len(), 2, |ui, index, width| {
-        let (vision, label) = &visions[index];
-        let response = choice_chip(
-            ui,
-            Id::new(("sb_scenario_vision", index)),
-            label,
-            None,
-            draft.vision == *vision,
-            width,
-        );
-        if response.clicked() && draft.vision != *vision {
-            asked.push(SandboxCommand::EditScenario(ScenarioEdit::SetVision(
-                *vision,
-            )));
-        }
-    });
-
-    section(ui, &tr!("sandbox.scenarioLuck", "Luck"));
-    let vary = choice_chip(
-        ui,
-        Id::new("sb_scenario_vary_luck"),
-        &tr!("sandbox.scenarioVaryLuck", "Vary the luck each attempt"),
-        None,
-        draft.vary_luck,
-        ui.available_width(),
-    );
-    hint(
-        ui,
-        &vary,
-        &tr!("sandbox.scenarioVaryLuck", "Vary the luck each attempt"),
-        Some(&tr!(
-            "sandbox.scenarioVaryLuckNote",
-            "Off: every attempt has the reference run's luck. On: each attempt rolls its own."
-        )),
-        &[],
-    );
-    if vary.clicked() {
-        asked.push(SandboxCommand::EditScenario(ScenarioEdit::SetVaryLuck(
-            !draft.vary_luck,
-        )));
-    }
-
-    let others: Vec<_> = view.players.iter().filter(|x| !x.you).collect();
-    if !others.is_empty() {
-        section(ui, &tr!("sandbox.scenarioControlledBy", "Controlled by"));
-        for player in others {
-            tool = controlled_by(ui, draft, player, asked).or(tool);
-        }
-    }
-    tool
+    opened
 }
 
 /// Who gives a computer player's units their orders: for one recorded, what its recording holds and
 /// what its units do once it has played to its end, and for one following simple rules, its groups.
-/// Returns the tool asked for.
+/// Returns the page asked for.
 fn controlled_by(
     ui: &mut Ui,
+    view: &SandboxView,
     draft: &ScenarioDraftView,
     player: &super::PlayerView,
     asked: &mut Vec<SandboxCommand>,
-) -> Option<Tool> {
+) -> Option<Page> {
     let side = draft.side(player.id);
     row(ui, 22.0, |ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
@@ -833,27 +863,16 @@ fn controlled_by(
         }
     });
     let mut controls = vec![
-        (
-            SideControl::HoldStill,
-            tr!("sandbox.scenarioHoldsStill", "Holds still"),
-        ),
-        (
-            SideControl::Recorded,
-            tr!("sandbox.scenarioRecordedByYou", "Recorded by you"),
-        ),
-        (
-            SideControl::Rules,
-            tr!("sandbox.scenarioRules", "Simple rules"),
-        ),
+        SideControl::HoldStill,
+        SideControl::Recorded,
+        SideControl::Rules,
     ];
     if draft.can_replay || side.controlled_by == SideControl::Replay {
-        controls.push((
-            SideControl::Replay,
-            tr!("sandbox.scenarioFromTheReplay", "From the replay"),
-        ));
+        controls.push(SideControl::Replay);
     }
     chip_rows(ui, controls.len(), 2, |ui, index, width| {
-        let (control, label) = &controls[index];
+        let control = &controls[index];
+        let label = &control.label();
         let response = choice_chip(
             ui,
             Id::new(("sb_scenario_controlled_by", player.id, index)),
@@ -890,7 +909,7 @@ fn controlled_by(
     match (side.controlled_by, side.recording_frames) {
         (SideControl::Recorded, None) => return record_side(ui, draft, player, asked),
         (SideControl::Recorded, Some(_)) => return recording_end(ui, draft, &side, asked),
-        (SideControl::Rules, _) => super::groups::side_groups(ui, &side, asked),
+        (SideControl::Rules, _) => super::groups::side_groups(ui, view, &side, asked),
         _ => (),
     }
     None
@@ -898,14 +917,14 @@ fn controlled_by(
 
 /// The way to record a side that is to be recorded but has no recording yet: Record, whose take
 /// gives the side the orders its units are clicked and commanded with. A take replaces the
-/// reference run, so with one there it opens the Reference tool, whose Record asks first. Returns
-/// the tool asked for.
+/// example run, so with one there it opens the example run's page, whose Record asks first. Returns
+/// the page asked for.
 fn record_side(
     ui: &mut Ui,
     draft: &ScenarioDraftView,
     player: &super::PlayerView,
     asked: &mut Vec<SandboxCommand>,
-) -> Option<Tool> {
+) -> Option<Page> {
     let label = tr!(
         "sandbox.scenarioRecordSide",
         "Record {{side}}'s orders",
@@ -920,11 +939,11 @@ fn record_side(
     let why = match draft.can_record {
         true => tr!(
             "sandbox.scenarioRecordSideNote",
-            "Plays from the edited position: click this side's units to command them, then Stop."
+            "Plays from 0:00. Click this side's units to command them, then Stop."
         ),
         false => tr!(
             "sandbox.referenceRecordUnavailable",
-            "Save the scenario and open it again to record a reference run."
+            "Save the scenario and open it again to record an example run."
         ),
     };
     hint(ui, &response, &label, Some(&why), &[]);
@@ -932,20 +951,20 @@ fn record_side(
         return None;
     }
     if draft.reference_frames.is_some() {
-        return Some(Tool::Reference);
+        return Some(Page::ExampleRun);
     }
     asked.push(SandboxCommand::Record);
     None
 }
 
 /// What a recorded side's idle units do once its recording has played to its end. Attack-moving
-/// to an area with none drawn yet opens the Areas tool, which it returns.
+/// to an area with none drawn yet opens the areas' page, which it returns.
 fn recording_end(
     ui: &mut Ui,
     draft: &ScenarioDraftView,
     side: &DraftSideView,
     asked: &mut Vec<SandboxCommand>,
-) -> Option<Tool> {
+) -> Option<Page> {
     row(ui, 20.0, |ui| {
         ui.label(
             text::body(12.5, BodyWeight::Medium)
@@ -982,7 +1001,7 @@ fn recording_end(
         (SideEnd::AttackMoveTo(_), SideEnd::AttackMoveTo(_)) => true,
         (end, then) => end == then,
     };
-    let mut tool = None;
+    let mut page = None;
     for (index, (end, label, has_what_it_needs)) in ends.iter().enumerate() {
         let response = row(ui, CHIP_ROW, |ui| {
             choice_chip(
@@ -1006,7 +1025,7 @@ fn recording_end(
                 &[],
             );
             if response.clicked() {
-                tool = Some(Tool::Areas);
+                page = Some(Page::Areas);
             }
             continue;
         }
@@ -1039,7 +1058,7 @@ fn recording_end(
             }
         });
     }
-    tool
+    page
 }
 
 /// How many whole seconds of game time `frames` are, at 42 ms a frame.
@@ -1063,55 +1082,43 @@ pub(super) fn unavailable(ui: &mut Ui) {
         ui,
         &tr!(
             "sandbox.scenarioUnavailableHere",
-            "This game can't be saved as a scenario, so it can't hold goals."
+            "No scenario can be made in this game."
         ),
     );
 }
 
-/// The Goals tool's inspector: what an attempt has to do to pass, and what fails it.
-pub(super) fn goals(
+/// The goals of one kind, those to pass or those that fail an attempt, with the ways to add one, or
+/// the goal being set up in place of it all. Returns whether one is.
+fn goals(
     ui: &mut Ui,
     authoring: &mut Authoring,
     view: &SandboxView,
+    draft: &ScenarioDraftView,
+    pass: bool,
     asked: &mut Vec<SandboxCommand>,
-) {
-    let Some(draft) = &view.scenario_draft else {
-        unavailable(ui);
-        return;
-    };
+) -> bool {
     let mut edit = |edit: ScenarioEdit| asked.push(SandboxCommand::EditScenario(edit));
-
     if let Some(form) = authoring.goal_form.clone() {
         goal_form(ui, authoring, view, draft, form, &mut edit);
-        return;
+        return true;
     }
-    for pass in [true, false] {
-        let title = match pass {
-            true => tr!("sandbox.scenarioPassWhen", "Pass when (all)"),
-            false => tr!("sandbox.scenarioFailIf", "Fail if (any)"),
-        };
-        section(ui, &title);
-        let mut any = false;
-        for (index, goal) in draft.goals.iter().enumerate() {
-            if goal.pass == pass {
-                any = true;
-                goal_row(ui, view, index, goal, &mut edit);
-            }
+    let title = match pass {
+        true => tr!("sandbox.scenarioToPass", "To pass"),
+        false => tr!("sandbox.scenarioFailIf", "Fail if (any)"),
+    };
+    section(ui, &title);
+    let mut any = false;
+    for (index, goal) in draft.goals.iter().enumerate() {
+        if goal.pass == pass {
+            any = true;
+            goal_row(ui, view, index, goal, &mut edit);
         }
-        if !any && !pass {
-            note(
-                ui,
-                &tr!("sandbox.scenarioNoFailGoals", "Nothing fails an attempt."),
-            );
-        }
-        // With nothing to pass yet, the ways to add a goal to pass are lit: a scenario needs one
-        // to be played.
-        add_goal_chips(ui, authoring, view, draft, pass, pass && !any);
-        ui.add_space(4.0);
     }
-    if draft.playable() {
-        levels(ui, draft, asked);
-    }
+    // With nothing to pass yet, the ways to add a goal to pass are lit: a scenario needs one to be
+    // played.
+    add_goal_chips(ui, authoring, view, draft, pass, pass && !any);
+    ui.add_space(4.0);
+    false
 }
 
 /// The scenario's levels: the headline number a passing attempt is measured by, the author's run
@@ -1120,7 +1127,6 @@ pub(super) fn goals(
 fn levels(ui: &mut Ui, draft: &ScenarioDraftView, asked: &mut Vec<SandboxCommand>) {
     let mut levels_edit =
         |change: LevelsEdit| asked.push(SandboxCommand::EditScenario(ScenarioEdit::Levels(change)));
-    section(ui, &tr!("sandbox.levelsTitle", "Levels"));
     // No levels, then each headline number.
     let mut choices = vec![None];
     choices.extend(HeadlineKind::ALL.iter().copied().map(Some));
@@ -1152,7 +1158,7 @@ fn levels(ui: &mut Ui, draft: &ScenarioDraftView, asked: &mut Vec<SandboxCommand
                 ),
                 RunSourceView::Reference => tr!(
                     "sandbox.levelsRunReference",
-                    "Your run: {{value}}, the reference run",
+                    "Your run: {{value}}, the example run",
                     value = headline.format(value)
                 ),
                 RunSourceView::Saved => tr!(
@@ -1235,7 +1241,7 @@ fn levels(ui: &mut Ui, draft: &ScenarioDraftView, asked: &mut Vec<SandboxCommand
         }
     });
     if try_for_run {
-        asked.push(SandboxCommand::SetMode(super::Mode::Scenario));
+        asked.push(SandboxCommand::Session(SessionCommand::Try));
     }
 }
 
@@ -1387,8 +1393,8 @@ fn goal_row(
             &tr_plural!(
                 "sandbox.scenarioGoalShort",
                 u64::from(available),
-                one = "Only {{count}} on the map now: no attempt can pass",
-                other = "Only {{count}} on the map now: no attempt can pass"
+                one = "Only {{count}} on the map at 0:00, so nobody can pass",
+                other = "Only {{count}} on the map at 0:00, so nobody can pass"
             ),
         );
     }
@@ -1427,7 +1433,7 @@ pub(super) fn icon_button(ui: &mut Ui, icon: Icon, size: f32, enabled: bool) -> 
 }
 
 /// The goals that can be added to one list, `pass` or fail, each disabled with the reason where it
-/// can't be. One that needs an area while there is none opens the Areas tool instead. `lit` marks
+/// can't be. One that needs an area while there is none opens the areas' page instead. `lit` marks
 /// them as the way on.
 fn add_goal_chips(
     ui: &mut Ui,
@@ -1441,22 +1447,28 @@ fn add_goal_chips(
     let others = view.players.iter().any(|x| !x.you);
     let has_areas = !draft.areas.is_empty();
     let has = |kind: GoalKind| draft.goals.iter().any(|x| x.kind == kind);
-    let kinds: &[NewKind] = match pass {
-        true => &[
-            NewKind::Kill,
-            NewKind::Have,
-            NewKind::Reach,
-            NewKind::Spot,
-            NewKind::Gather,
-            NewKind::Survive,
-        ],
-        false => &[
-            NewKind::LoseAtMost,
-            NewKind::EnemyEnters,
-            NewKind::TimeRunsOut,
-        ],
+    let (kinds, columns): (&[NewKind], usize) = match pass {
+        true => (
+            &[
+                NewKind::Kill,
+                NewKind::Have,
+                NewKind::Reach,
+                NewKind::Spot,
+                NewKind::Gather,
+                NewKind::Survive,
+            ],
+            3,
+        ),
+        false => (
+            &[
+                NewKind::LoseAtMost,
+                NewKind::EnemyEnters,
+                NewKind::TimeRunsOut,
+            ],
+            2,
+        ),
     };
-    chip_rows(ui, kinds.len(), 3, |ui, index, width| {
+    chip_rows(ui, kinds.len(), columns, |ui, index, width| {
         let kind = kinds[index];
         let why = if full {
             Some(tr!(
@@ -1485,7 +1497,7 @@ fn add_goal_chips(
         let response = ui
             .add_enabled_ui(why.is_none(), |ui| {
                 let spec = text::body(13.0, BodyWeight::Medium).with_color(color);
-                widgets::chip_button(ui, &spec, &label, vec2(width, CHIP_ROW))
+                widgets::chip_button(ui, &spec, &format!("+ {label}"), vec2(width, CHIP_ROW))
             })
             .inner;
         if lit && why.is_none() {
@@ -1504,7 +1516,7 @@ fn add_goal_chips(
         hint(ui, &response, &label, note.as_deref(), &[]);
         if response.clicked() {
             match needs_area {
-                true => authoring.open_tool = Some(Tool::Areas),
+                true => authoring.open_page = Some(Page::Areas),
                 false => authoring.goal_form = Some(new_form(kind, view, draft)),
             }
         }
@@ -1690,18 +1702,12 @@ fn goal_form(
                 .and_then(|x| x.race)
                 .unwrap_or(SpawnRace::Terran);
             let color = view.player_color(form.owner.unwrap_or(NEUTRAL_PLAYER));
-            for buildings in [false, true] {
-                if let Some(unit) = unit_grid(
-                    ui,
-                    view,
-                    roster(race, buildings),
-                    color,
-                    form.unit_type,
-                    match buildings {
-                        true => "goal_buildings",
-                        false => "goal_units",
-                    },
-                ) {
+            let tiles = Tiles::across(ui.available_width());
+            for (buildings, salt) in [(false, "goal_units"), (true, "goal_buildings")] {
+                let units = roster(race, buildings);
+                if let Some(unit) =
+                    unit_grid(ui, view, units, color, (form.unit_type, 1), salt, tiles)
+                {
                     form.unit_type = Some(unit);
                 }
             }

@@ -111,10 +111,10 @@ pub enum SessionCommand {
     SetHints(HintsSetting),
     /// Have the view follow the run watched or reviewed (`true`), or stay where the person puts it.
     Follow(bool),
-    /// Leave a scenario played from the builder, back to Edit.
+    /// Leave a scenario played from the setup it is made on, back there.
     Leave,
-    /// Look over the reference run in the builder, from the edited position: watched without
-    /// stopping at its moments, which the builder edits meanwhile.
+    /// Look over the reference run from the setup: watched without stopping at its moments, which
+    /// are changed meanwhile.
     Preview,
     /// In a scenario taken from a replay: have its other sides play what their players did in the
     /// game (`true`), or hold still, from the next attempt on.

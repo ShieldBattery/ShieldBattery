@@ -13,7 +13,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use parking_lot::Mutex;
 
 use super::{
-    AuthoringChange, AuthoringUnits, LevelChange, Mode, RunKind, SandboxAction, SessionAsk,
+    AuthoringChange, AuthoringUnits, LevelChange, Mode, RunKind, SandboxAction, SaveFrom,
+    SessionAsk,
 };
 use crate::bw::Bw;
 use crate::bw_scr::BwScr;
@@ -235,7 +236,7 @@ pub(super) fn note_run(
 }
 
 /// Notes what the playback of the computer players' commands did in a run of `kind`, or in the
-/// builder's Play, as it ends at `frame`.
+/// game's own run from the setup, as it ends at `frame`.
 /// `handed_over` holds each side that handed over to its end before its commands ran out, by its
 /// game player, with the frame it did.
 pub(super) fn note_playback(
@@ -271,7 +272,7 @@ pub(super) fn note_playback(
 }
 
 /// Notes what the simple rules of the computer players' sides did in a run of `kind`, or in the
-/// builder's Play, as it ends at `frame`.
+/// game's own run from the setup, as it ends at `frame`.
 pub(super) fn note_rules(kind: RunKind, frame: u32, state: &str, counts: super::rules::Counts) {
     let mut notes = NOTES.lock();
     let seq = notes.seq();
@@ -351,11 +352,16 @@ pub fn act(action: DebugSandboxAction) {
     let session = SandboxAction::Session;
     let authoring = SandboxAction::Authoring;
     super::queue(match action {
-        DebugSandboxAction::Save => SandboxAction::SaveScenario { as_new: false },
-        DebugSandboxAction::Play => SandboxAction::EnterPlay,
-        DebugSandboxAction::Edit => SandboxAction::BackToEdit,
-        DebugSandboxAction::Restart => SandboxAction::RestartPlay,
-        DebugSandboxAction::EditFromHere => SandboxAction::EditFromHere,
+        DebugSandboxAction::Save { start } => SandboxAction::SaveScenario {
+            as_new: false,
+            from: match start {
+                true => SaveFrom::Start,
+                false => SaveFrom::Moment,
+            },
+        },
+        DebugSandboxAction::BackToSetup => SandboxAction::BackToSetup,
+        DebugSandboxAction::Restart => SandboxAction::Restart,
+        DebugSandboxAction::StartFromHere => SandboxAction::StartFromHere,
         DebugSandboxAction::Record => SandboxAction::Record,
         DebugSandboxAction::Watch => session(SessionAsk::Watch),
         DebugSandboxAction::Try => session(SessionAsk::Try),
@@ -400,6 +406,20 @@ pub fn act(action: DebugSandboxAction) {
             count,
             x,
             y,
+        },
+        DebugSandboxAction::SetUpgrade {
+            player,
+            upgrade,
+            level,
+        } => SandboxAction::SetUpgrade {
+            player,
+            upgrade: bw_dat::UpgradeId(upgrade.into()),
+            level,
+        },
+        DebugSandboxAction::SetTech { player, tech, on } => SandboxAction::SetTech {
+            player,
+            tech: bw_dat::TechId(tech.into()),
+            researched: on,
         },
         DebugSandboxAction::RemoveGoal { goal } => authoring(AuthoringChange::RemoveGoal(goal)),
         DebugSandboxAction::AddPassGoal { goal } => authoring(AuthoringChange::AddPassGoal(goal)),
@@ -452,7 +472,6 @@ pub fn act(action: DebugSandboxAction) {
             top,
             right,
             bottom,
-            boxed: true,
         },
         DebugSandboxAction::ActAs { player } => SandboxAction::ActAs(player),
         DebugSandboxAction::SetControlledBy {
@@ -527,17 +546,21 @@ pub fn snapshot() -> Option<SandboxSnapshot> {
     if !game_thread::is_sandbox() {
         return None;
     }
+    let frame = Some(FRAME.load(Ordering::Relaxed)).filter(|&x| x != NO_FRAME);
     let notes = NOTES.lock();
     Some(SandboxSnapshot {
         mode: match super::mode::mode() {
-            Mode::Edit => SandboxSnapshotMode::Edit,
-            Mode::Play => SandboxSnapshotMode::Play,
+            Mode::Setup => SandboxSnapshotMode::Setup,
+            Mode::Run => SandboxSnapshotMode::Run,
             Mode::Opening => SandboxSnapshotMode::Opening,
             Mode::Watch => SandboxSnapshotMode::Watch,
             Mode::Try => SandboxSnapshotMode::Try,
             Mode::Review => SandboxSnapshotMode::Review,
         },
-        frame: Some(FRAME.load(Ordering::Relaxed)).filter(|&x| x != NO_FRAME),
+        clock: super::mode::clock_at(frame.unwrap_or(0)),
+        paused: super::pace::panel().1,
+        edited: super::mode::has_edits_to_lose(),
+        frame,
         settled: super::scenario::is_rebuilt_and_settled(),
         acting_as: super::control::acting_as_other(),
         settle: notes.settle.clone(),

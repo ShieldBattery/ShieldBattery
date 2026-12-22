@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Checks that a saved sandbox position comes back exactly: opens the committed fixture scenarios
-// in a dev app instance's game, saves them, reopens what was saved and saves it again, plays each
-// from its edited position and goes back, and plays scenarios: watches the reference run, tries,
+// in a dev app instance's game, saves them, reopens what was saved and saves it again, runs each
+// from its setup and goes back, and plays scenarios: watches the reference run, tries,
 // rewinds and reviews attempts, records a reference run and plays it back in another launch,
 // comparing scenarios and the simulation's state hashes. See SKILL.md beside this file for what each check means and
 // how to read a failure.
@@ -20,7 +20,7 @@ const HELP = `usage: node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--inst
   --x86         run against the 32-bit game: sets launch32Bit for the instance's session, restarting
                 the instance if it runs with the other setting, and puts it back afterwards
   --keep        leave the scenario files, the last game and the instance running, for debugging
-  --only        run only these cases: terran, zerg, protoss, drift, play, record, editrecord,
+  --only        run only these cases: terran, zerg, protoss, drift, clock, play, record, editrecord,
                 preview, finish, long, gas, untouched, v1, zgoals, tgoals, nogoals, layered,
                 fallback, rules, levels, cut, handover
 
@@ -34,6 +34,7 @@ const V1_SAMPLE = path.join(ROOT, 'common', 'sandbox', 'scenario-v1-sample.json'
 const FIXTURES = ['terran', 'zerg', 'protoss', 'drift']
 /** The cases beyond the fixtures' own round trips. */
 const CASES = [
+  'clock',
   'play',
   'record',
   'editrecord',
@@ -63,8 +64,8 @@ const BLIZZARD_ERROR_DIR = path.join(process.env.LOCALAPPDATA ?? '', 'Temp', 'Bl
 const ANY_TEXT = 'Мута 뮤탈 微操 🙂'
 /** How far a unit may stand from where it was saved, in map pixels (x and y distances summed). */
 const POSITION_TOLERANCE = 4
-/** How many frames Test runs before going back to the edited position. */
-const TEST_FRAMES = 300
+/** How many frames the game runs from the setup before going back to it. */
+const RUN_FRAMES = 300
 /** Lines of the run's own game log that fail the log check. */
 const BAD_LOG_LINES = /Long frame|OnIllegalNetRandCall|panicked|Could not find/
 
@@ -448,8 +449,8 @@ class Game {
 function summarize(state) {
   if (!state) return 'last state: no sandbox game'
   if (state.error) return `last query failed: ${state.error}`
-  const { mode, frame, settled, settle, saves, runs, session } = state
-  return `last state: mode ${mode}, frame ${frame}, settled ${settled}, settle ${JSON.stringify(
+  const { mode, clock, paused, frame, settled, settle, saves, runs, session } = state
+  return `last state: mode ${mode}, clock ${clock}, paused ${paused}, frame ${frame}, settled ${settled}, settle ${JSON.stringify(
     settle,
   )}, last save ${JSON.stringify(saves.at(-1) ?? null)}, last runs ${JSON.stringify(
     runs?.slice(-3) ?? null,
@@ -718,8 +719,8 @@ async function scenarioCase(game, name, runId) {
     game.end()
     await game.start(id)
     return game.waitFor(
-      'the scenario to be rebuilt and settled in Edit',
-      s => s.settled && s.mode === 'edit' && s.frame !== null && s,
+      'the scenario to be rebuilt and settled on the setup',
+      s => s.settled && s.mode === 'setup' && s.frame !== null && s,
       90000,
     )
   }
@@ -753,7 +754,7 @@ async function scenarioCase(game, name, runId) {
   let state
   await check(name, '1 opens', async () => {
     state = await openAndSettle()
-    return { detail: `edit at frame ${state.frame}` }
+    return { detail: `on the setup at frame ${state.frame}` }
   })
   await check(name, '2 settle', async () => checkSettle(state))
   let first
@@ -764,22 +765,22 @@ async function scenarioCase(game, name, runId) {
     if (diffs.length) throw fail(`${diffs.length} differences (fixture -> saved):`, diffs.join('\n'))
     return { detail: `${first.units.length} units` }
   })
-  await check(name, '4 edit/play/edit hash', async () => {
+  await check(name, '4 setup/run/setup hash', async () => {
     const before = maxSeq(await game.sandbox())
-    await game.act('play')
+    await game.act('setPaused', { paused: false })
     const kept = await game.waitFor(
-      'Play to keep the edited position',
-      s => s.mode === 'play' && s.positions.find(x => x.seq > before && x.kind === 'kept'),
+      'the setup to be kept as the game runs from it',
+      s => s.mode === 'run' && s.positions.find(x => x.seq > before && x.kind === 'kept'),
     )
     await game.waitFor(
-      `Play to run ${TEST_FRAMES} frames`,
-      s => s.frame >= kept.frame + TEST_FRAMES,
+      `the game to run ${RUN_FRAMES} frames`,
+      s => s.frame >= kept.frame + RUN_FRAMES,
       120000,
     )
-    await game.act('edit')
+    await game.act('backToSetup')
     const back = await game.waitFor(
-      'Edit to put the edited position back',
-      s => s.mode === 'edit' && s.positions.find(x => x.seq > kept.seq && x.kind === 'putBack'),
+      'the setup to be put back',
+      s => s.mode === 'setup' && s.positions.find(x => x.seq > kept.seq && x.kind === 'putBack'),
     )
     if (back.state !== kept.state || back.frame !== kept.frame) {
       throw fail(
@@ -1068,10 +1069,10 @@ async function recordCase(game, runId) {
   await check('record', '10a records', async () => {
     game.end()
     await game.start(id)
-    const state = await game.waitFor('Edit', s => s.settled && s.mode === 'edit' && s.frame !== null && s, 90000)
+    const state = await game.waitFor('the setup', s => s.settled && s.mode === 'setup' && s.frame !== null && s, 90000)
     const before = maxSeq(state)
     await game.act('record')
-    recordStart = await game.waitFor('the recording to start', s => s.mode === 'play' && runNote(s, before, 'reference', 'record'))
+    recordStart = await game.waitFor('the recording to start', s => s.mode === 'run' && runNote(s, before, 'reference', 'record'))
     const from = (await game.sandbox()).frame
     await game.command(MUTALISK, attackMoveTo(3480, 3720))
     await game.waitFor('80 frames', s => s.frame >= from + 80)
@@ -1079,8 +1080,8 @@ async function recordCase(game, runId) {
     await game.waitFor('140 frames', s => s.frame >= from + 140)
     await game.command(MUTALISK, attackMoveTo(3480, 3720))
     await game.waitFor('220 frames', s => s.frame >= from + 220)
-    await game.act('edit')
-    recorded = await game.waitFor('the recording to end', s => s.mode === 'edit' && runNote(s, before, 'reference', 'recorded'))
+    await game.act('backToSetup')
+    recorded = await game.waitFor('the recording to end', s => s.mode === 'setup' && runNote(s, before, 'reference', 'recorded'))
     return { detail: `${recorded.frame} frames, start ${recordStart.state}, end ${recorded.state}` }
   })
   await check('record', '10b saves it', async () => {
@@ -1105,8 +1106,7 @@ async function recordCase(game, runId) {
       { goOn: true },
     )
     if (end.state !== recorded.state) throw fail('watching ended elsewhere than the recording', `recorded ${recorded.state}\nwatched  ${end.state}`)
-    await game.act('edit')
-    await game.waitFor('Edit', s => s.mode === 'edit')
+    await backToSetup(game)
     return { detail: `end ${end.state}` }
   })
   await check('record', '10d played back in another launch', async () => {
@@ -1121,7 +1121,7 @@ async function recordCase(game, runId) {
 }
 
 /**
- * The muta sample with no reference run opened in Edit, Mutalisks added beside the others (air
+ * The muta sample with no reference run opened on its setup, Mutalisks added beside the others (air
  * units the game pushes apart on their first frames, which a rebuild makes otherwise), and a run
  * recorded from there: Record rebuilds the edited position as a new launch of its save does, so the
  * saved run plays back there.
@@ -1141,20 +1141,20 @@ async function editRecordCase(game, runId) {
   await check('editrecord', '12a records from an edited position', async () => {
     game.end()
     await game.start(id)
-    const state = await game.waitFor('Edit', s => s.settled && s.mode === 'edit' && s.frame !== null && s, 90000)
+    const state = await game.waitFor('the setup', s => s.settled && s.mode === 'setup' && s.frame !== null && s, 90000)
     await game.act('spawn', { unitType: MUTALISK, player: 0, count: 3, x: 3800, y: 3640 })
     await sleep(500)
     const before = maxSeq(await game.sandbox())
     await game.act('record')
     const rebuilt = await game.waitFor('the edited position to be rebuilt', s => runNote(s, before, 'reference', 'rebuilt'))
-    recordStart = await game.waitFor('the recording to start', s => s.mode === 'play' && runNote(s, before, 'reference', 'record'))
+    recordStart = await game.waitFor('the recording to start', s => s.mode === 'run' && runNote(s, before, 'reference', 'record'))
     const from = (await game.sandbox()).frame
     await game.command(MUTALISK, attackMoveTo(3480, 3720))
     await game.waitFor('80 frames', s => s.frame >= from + 80)
     await game.command(MUTALISK, moveTo(3790, 3500))
     await game.waitFor('160 frames', s => s.frame >= from + 160)
-    await game.act('edit')
-    recorded = await game.waitFor('the recording to end', s => s.mode === 'edit' && runNote(s, before, 'reference', 'recorded'))
+    await game.act('backToSetup')
+    recorded = await game.waitFor('the recording to end', s => s.mode === 'setup' && runNote(s, before, 'reference', 'recorded'))
     return { detail: `opened ${state.frame}, rebuilt ${hashOf(rebuilt.state)}, ${recorded.frame} frames` }
   })
   await check('editrecord', '12b saves it', async () => {
@@ -1182,9 +1182,9 @@ async function editRecordCase(game, runId) {
 }
 
 /**
- * The muta sample opened in Edit and its reference run looked over from the builder, as the
- * Reference tool does: a moment added at a frame sought to, captioned and marked there, and the
- * edited position put back as it was on the way back to Edit. The save holds the moment.
+ * The muta sample opened on its setup and its reference run looked over from the builder, as the
+ * example run's page does: a moment added at a frame sought to, captioned and marked there, and the
+ * setup put back as it was on the way back to it. The save holds the moment.
  */
 async function previewCase(game, runId) {
   const sample = readJsonFile(MUTA_SAMPLE)
@@ -1199,7 +1199,7 @@ async function previewCase(game, runId) {
   await check('preview', '13a moments edited over the run', async () => {
     game.end()
     await game.start(id)
-    await game.waitFor('Edit', s => s.settled && s.mode === 'edit' && s.frame !== null, 90000)
+    await game.waitFor('the setup', s => s.settled && s.mode === 'setup' && s.frame !== null, 90000)
     const before = maxSeq(await game.sandbox())
     await game.act('preview')
     const kept = await game.waitFor(
@@ -1227,10 +1227,10 @@ async function previewCase(game, runId) {
     if (added.mode !== 'watch' || !added.session.preview) {
       throw fail('adding a moment left the run', JSON.stringify(added.session))
     }
-    await game.act('edit')
+    await game.act('backToSetup')
     const back = await game.waitFor(
-      'Edit to put the edited position back',
-      s => s.mode === 'edit' && s.positions.find(x => x.seq > kept.seq && x.kind === 'putBack'),
+      'the setup to be put back',
+      s => s.mode === 'setup' && s.positions.find(x => x.seq > kept.seq && x.kind === 'putBack'),
     )
     if (back.state !== kept.state || back.frame !== kept.frame) {
       throw fail(
@@ -1457,7 +1457,7 @@ const GAS_BUILDINGS = [REFINERY, 149, 157]
 const FREE_GEYSER = { x: 1120, y: 3680 }
 
 /**
- * The Terran fixture opened in Edit, a Refinery made on a free geyser and the position saved: a
+ * The Terran fixture opened on its setup, a Refinery made on a free geyser and the position saved: a
  * gas building the game builds is the geyser it went on, so where the rebuild made the fixture's
  * Refinery and where the new one was made, the save lists one place holding gas, not a geyser
  * under each building as well.
@@ -1470,8 +1470,8 @@ async function gasCase(game, runId) {
     game.end()
     await game.start(id)
     const state = await game.waitFor(
-      'the scenario to be rebuilt and settled in Edit',
-      s => s.settled && s.mode === 'edit' && s.frame !== null && s,
+      'the scenario to be rebuilt and settled on the setup',
+      s => s.settled && s.mode === 'setup' && s.frame !== null && s,
       90000,
     )
     await game.act('spawn', { unitType: REFINERY, player: 0, count: 1, ...FREE_GEYSER })
@@ -1504,7 +1504,7 @@ async function gasCase(game, runId) {
 }
 
 const FIREBAT = 32
-/** How many frames Play runs before Edit from here in the `untouched` case's last check. */
+/** How many frames the game runs before it starts from there in the `untouched` case's last check. */
 const KEEP_AFTER_FRAMES = 16
 
 /** `value` as JSON with every object's keys in order, to compare values whatever their order. */
@@ -1516,11 +1516,11 @@ const canonical = value =>
   )
 
 /**
- * The drift fixture opened in Edit and edited for real: its Firebat ordered, its last unit (a
- * Zergling) erased and a Marine placed, then Play run and left. The save lists every other unit
- * exactly as the fixture does, index included, though the rebuild pushed the stacked air units
+ * The drift fixture opened on its setup and changed for real: its Firebat ordered, its last unit (a
+ * Zergling) erased and a Marine placed, then the game run from it and gone back. The save lists
+ * every other unit exactly as the fixture does, index included, though the rebuild pushed the stacked air units
  * apart; the players keep what they had explored. Opened again and edited again, the untouched
- * units are still the fixture's. And with the position Play reached kept, the units partway along
+ * units are still the fixture's. And started from a moment it ran to, the units partway along
  * a patrol are saved going on along it, their way back where it was.
  */
 async function untouchedCase(game, runId) {
@@ -1559,7 +1559,7 @@ async function untouchedCase(game, runId) {
 
   let first
   await check('untouched', '22a an edit saves the units it left untouched as read', async () => {
-    await openToEdit(game, id)
+    await openOnSetup(game, id)
     await game.command(FIREBAT, moveTo(2600, 3000))
     await game.act('killInArea', {
       left: erased.x - 4,
@@ -1569,12 +1569,12 @@ async function untouchedCase(game, runId) {
     })
     await game.act('spawn', { unitType: MARINE, player: 0, count: 1, ...marineAt[0] })
     await sleep(500)
-    // Play run from the edited position and left changes nothing: the position is put back.
+    // Running from the setup and going back changes nothing: the setup is put back.
     const before = maxSeq(await game.sandbox())
-    await game.act('play')
-    const kept = await game.waitFor('Play', s => s.mode === 'play' && s.positions.find(x => x.seq > before && x.kind === 'kept'))
-    await game.waitFor('Play to run 120 frames', s => s.frame >= kept.frame + 120, 60000)
-    await backToEdit(game)
+    await game.act('setPaused', { paused: false })
+    const kept = await game.waitFor('the game to run', s => s.mode === 'run' && s.positions.find(x => x.seq > before && x.kind === 'kept'))
+    await game.waitFor('the game to run 120 frames', s => s.frame >= kept.frame + 120, 60000)
+    await backToSetup(game)
     first = await saveTo(game, file)
     const problems = notAsRead(first)
     const ordered = first.units.find(u => u.index === firebat.index)
@@ -1595,7 +1595,7 @@ async function untouchedCase(game, runId) {
     return { detail: `${untouched.length} units saved as read, the Firebat ordered, one erased, one placed` }
   })
   await check('untouched', '22b another edit and save leaves them as read', async () => {
-    await openToEdit(game, id)
+    await openOnSetup(game, id)
     await game.act('spawn', { unitType: MARINE, player: 0, count: 1, ...marineAt[1] })
     await sleep(500)
     const second = await saveTo(game, file)
@@ -1614,15 +1614,15 @@ async function untouchedCase(game, runId) {
   await check('untouched', '22c a patrol moved on keeps its way back', async () => {
     const keptId = randomUUID()
     const keptFile = writeScenario({ ...fixture, id: keptId, name: `zz round trip untouched kept ${runId}` })
-    await openToEdit(game, keptId)
+    await openOnSetup(game, keptId)
     let before = maxSeq(await game.sandbox())
-    await game.act('play')
-    const kept = await game.waitFor('Play', s => s.mode === 'play' && s.positions.find(x => x.seq > before && x.kind === 'kept'))
-    await game.waitFor(`Play to run ${KEEP_AFTER_FRAMES} frames`, s => s.frame >= kept.frame + KEEP_AFTER_FRAMES, 60000)
+    await game.act('setPaused', { paused: false })
+    const kept = await game.waitFor('the game to run', s => s.mode === 'run' && s.positions.find(x => x.seq > before && x.kind === 'kept'))
+    await game.waitFor(`the game to run ${KEEP_AFTER_FRAMES} frames`, s => s.frame >= kept.frame + KEEP_AFTER_FRAMES, 60000)
     before = maxSeq(await game.sandbox())
-    await game.act('editFromHere')
+    await game.act('startFromHere')
     const reached = await game.waitFor('the position reached to be kept', s => s.positions.find(x => x.seq > before && x.kind === 'kept'))
-    await backToEdit(game)
+    await game.waitFor('the setup', s => s.mode === 'setup' && s.paused && s.clock === 0)
     const saved = await saveTo(game, keptFile)
     const problems = []
     const patrols = fixture.units.filter(u => u.order.kind === 'patrol')
@@ -1653,7 +1653,7 @@ async function v1Case(game, runId) {
 }
 
 /**
- * The muta sample opened in Edit, every goal removed and the scenario saved over its file: the
+ * The muta sample opened on its setup, every goal removed and the scenario saved over its file: the
  * file is written without goals, and opens again.
  */
 async function noGoalsCase(game, runId) {
@@ -1664,8 +1664,8 @@ async function noGoalsCase(game, runId) {
     game.end()
     await game.start(id)
     return game.waitFor(
-      'the scenario to be rebuilt and settled in Edit',
-      s => s.settled && s.mode === 'edit' && s.frame !== null && s,
+      'the scenario to be rebuilt and settled on the setup',
+      s => s.settled && s.mode === 'setup' && s.frame !== null && s,
       90000,
     )
   }
@@ -1689,7 +1689,7 @@ async function noGoalsCase(game, runId) {
   })
   await check('nogoals', '8b reopens', async () => {
     const state = await openInEdit()
-    return { detail: `edit at frame ${state.frame}` }
+    return { detail: `on the setup at frame ${state.frame}` }
   })
   game.end()
 }
@@ -1929,11 +1929,11 @@ function withZergRecording(scenario, { frames, orders, then }) {
   return { ...scenario, players }
 }
 
-/** Opens scenario `id` in Edit, resolving with the state once it is settled there. */
-async function openToEdit(game, id) {
+/** Opens scenario `id` on its setup, resolving with the state once it is settled there. */
+async function openOnSetup(game, id) {
   game.end()
   await game.start(id)
-  return game.waitFor('Edit', s => s.settled && s.mode === 'edit' && s.frame !== null && s, 90000)
+  return game.waitFor('the setup', s => s.settled && s.mode === 'setup' && s.frame !== null && s, 90000)
 }
 
 /** Saves the game over its file, resolving with what was saved. */
@@ -1976,10 +1976,10 @@ async function tryTo(game, frames) {
   return { state: sought.state, playback, rules }
 }
 
-/** Goes back to Edit from a session opened from the builder. */
-async function backToEdit(game) {
-  await game.act('edit')
-  await game.waitFor('Edit', s => s.mode === 'edit')
+/** Goes back to the setup, from the game run from it or a session opened from it. */
+async function backToSetup(game) {
+  await game.act('backToSetup')
+  await game.waitFor('the setup', s => s.mode === 'setup')
 }
 
 /**
@@ -1990,15 +1990,15 @@ async function backToEdit(game) {
 async function take(game, frames, give) {
   const before = maxSeq(await game.sandbox())
   await game.act('record')
-  await game.waitFor('the take to start', s => s.mode === 'play' && runNote(s, before, 'reference', 'record'))
+  await game.waitFor('the take to start', s => s.mode === 'run' && runNote(s, before, 'reference', 'record'))
   const from = (await game.sandbox()).frame
   await give(async at => game.waitFor(`frame ${at} of the take`, s => s.frame >= from + at, 60000))
   await game.waitFor(`frame ${frames} of the take`, s => s.frame >= from + frames, 60000)
-  await game.act('edit')
+  await game.act('backToSetup')
   const ended = await game.waitFor(
     'the take to end',
     s =>
-      s.mode === 'edit' &&
+      s.mode === 'setup' &&
       (runNote(s, before, 'reference', 'recorded') ?? runNote(s, before, 'reference', 'recordedSides')) &&
       s,
   )
@@ -2006,6 +2006,116 @@ async function take(game, frames, give) {
     end: runNote(ended, before, 'reference', 'recorded') ?? runNote(ended, before, 'reference', 'recordedSides'),
     playback: runNote(ended, before, 'reference', 'playback')?.playback ?? null,
   }
+}
+
+/**
+ * The one clock: a game opens held still on its setup at 0:00, runs from it, and Restart goes back
+ * to it running or paused as it was, dropping what was changed since. The Terran base with the six
+ * Zerglings of the `layered` case, the Zerg side's units ordered as the game runs; what was changed
+ * after 0:00 stays out of a save of the start, and is the setup once the game starts from there.
+ */
+async function clockCase(game, runId) {
+  const id = randomUUID()
+  const file = writeScenario(lingDefence(id, `zz round trip clock ${runId}`))
+  const marines = scenario => scenario.units.filter(u => u.unitType === MARINE).length
+  const zerglings = scenario => scenario.units.filter(u => u.unitType === ZERGLING)
+  /** Runs the game until its clock is past `frames`, paused there. */
+  const runTo = async frames => {
+    await game.act('setPaused', { paused: false })
+    await game.waitFor(`the clock to pass ${frames}`, s => s.mode === 'run' && s.clock >= frames)
+    await game.act('setPaused', { paused: true })
+    return game.waitFor('the game to pause', s => s.paused && s)
+  }
+  let setup
+  let start
+  await check('clock', '24a opens paused at 0:00', async () => {
+    const opened = await openOnSetup(game, id)
+    await sleep(1000)
+    const later = await game.sandbox()
+    for (const s of [opened, later]) {
+      if (!s.paused || s.clock !== 0 || s.edited) throw fail('not held at 0:00', summarize(s))
+    }
+    if (later.frame !== opened.frame) throw fail(`frame ${opened.frame} ran on to ${later.frame}`)
+    setup = await saveTo(game, file)
+    return { detail: `held at frame ${opened.frame}` }
+  })
+  await check('clock', '24b restart while running runs on from 0:00', async () => {
+    const before = maxSeq(await game.sandbox())
+    await game.act('setPaused', { paused: false })
+    start = await game.waitFor('the setup to be kept', s => s.mode === 'run' && s.positions.find(x => x.seq > before && x.kind === 'kept'))
+    await game.waitFor('the clock to run', s => s.clock >= 120)
+    await game.act('restart')
+    const back = await game.waitFor('the setup to be put back', s => s.positions.find(x => x.seq > start.seq && x.kind === 'putBack'))
+    const again = await game.waitFor('the game to run again', s => s.mode === 'run' && s.positions.some(x => x.seq > back.seq && x.kind === 'kept') && s)
+    if (back.state !== start.state) throw fail('the setup put back differs', `${start.state}\n${back.state}`)
+    if (again.paused || again.clock >= 120) throw fail('it did not run on from 0:00', summarize(again))
+    await game.waitFor('the clock to run on', s => !s.paused && s.clock >= again.clock + 48)
+    return { detail: `restarted at the setup's hash ${hashOf(back.state)}, running at ${again.clock}` }
+  })
+  let moment
+  await check('clock', '24c changes made paused after 0:00 are of that moment', async () => {
+    const paused = await runTo(150)
+    if (paused.edited) throw fail('changed before anything was')
+    await game.act('spawn', { unitType: MARINE, player: PERSON, count: 1, x: 3000, y: 3500 })
+    await game.act('setUpgrade', { player: PERSON, upgrade: 0, level: 2 })
+    await sleep(1000)
+    moment = await game.sandbox()
+    if (moment.frame !== paused.frame || !moment.paused) throw fail('the world ran on', summarize(moment))
+    if (!moment.edited) throw fail('the changes were not noticed')
+    return { detail: `placed and upgraded at ${moment.clock}, held at frame ${moment.frame}` }
+  })
+  await check('clock', '24d the start saved after 0:00 is the setup', async () => {
+    const before = maxSeq(await game.sandbox())
+    await game.act('save', { start: true })
+    const note = await game.waitFor('the save', s => s.saves.find(x => x.seq > before))
+    if (!note.id) throw fail(`the save failed: ${note.error}`)
+    const diffs = compareScenarios(setup, readJsonFile(file))
+    if (diffs.length) throw fail(`${diffs.length} differences (setup -> start saved):`, diffs.join('\n'))
+    const now = await game.sandbox()
+    if (now.mode !== 'run' || now.clock !== moment.clock || !now.paused || !now.edited) {
+      throw fail('the game did not stay where it was', summarize(now))
+    }
+    return { detail: `${setup.units.length} units, the game still at ${now.clock}` }
+  })
+  await check('clock', '24e restart while paused lands paused at 0:00 without the changes', async () => {
+    const before = maxSeq(await game.sandbox())
+    await game.act('restart')
+    const back = await game.waitFor('the setup to be put back', s => s.mode === 'setup' && s.positions.find(x => x.seq > before && x.kind === 'putBack'))
+    await sleep(500)
+    const now = await game.sandbox()
+    if (back.state !== start.state) throw fail('the setup put back differs', `${start.state}\n${back.state}`)
+    if (now.mode !== 'setup' || !now.paused || now.clock !== 0 || now.edited) throw fail('not held at 0:00', summarize(now))
+    const diffs = compareScenarios(setup, await saveTo(game, file))
+    if (diffs.length) throw fail(`${diffs.length} differences (setup -> setup after):`, diffs.join('\n'))
+    return { detail: `hash ${hashOf(back.state)}, saved as before` }
+  })
+  await check('clock', "24f the other side's units take orders as the game runs", async () => {
+    await game.act('setPaused', { paused: false })
+    await game.waitFor('the clock to run', s => s.mode === 'run' && s.clock >= 24)
+    await game.act('actAs', { player: ZERG })
+    await game.command(ZERGLING, moveTo(2900, 3480))
+    await game.waitFor('the clock to run on', s => s.clock >= 200)
+    await game.act('setPaused', { paused: true })
+    await game.waitFor('the game to pause', s => s.paused)
+    await game.act('spawn', { unitType: MARINE, player: PERSON, count: 1, x: 3000, y: 3500 })
+    await sleep(500)
+    return { detail: 'ordered as the Zerg side' }
+  })
+  await check('clock', '24g starting from here makes the moment the setup', async () => {
+    const reached = await game.sandbox()
+    await game.act('startFromHere')
+    const now = await game.waitFor('0:00', s => s.mode === 'setup' && s.paused && s)
+    if (now.clock !== 0 || now.edited || now.frame !== reached.frame) throw fail('not the moment at 0:00', summarize(now))
+    const saved = await saveTo(game, file)
+    if (marines(saved) !== marines(setup) + 1) {
+      throw fail(`${marines(saved)} Marines saved, not one more than ${marines(setup)}`)
+    }
+    const was = zerglings(setup)
+    const moved = zerglings(saved).filter(u => was.every(x => Math.abs(x.x - u.x) + Math.abs(x.y - u.y) > 100))
+    if (moved.length !== was.length) throw fail(`${moved.length} of ${was.length} Zerglings moved`)
+    return { detail: `${saved.units.length} units, the Marine placed and ${moved.length} Zerglings moved` }
+  })
+  game.end()
 }
 
 /**
@@ -2019,7 +2129,7 @@ async function layeredCase(game, runId) {
   const file = writeScenario(lingDefence(id, `zz round trip layered ${runId}`))
   let lingsTaken
   await check('layered', '17a the Zerg side recorded', async () => {
-    await openToEdit(game, id)
+    await openOnSetup(game, id)
     const { end } = await take(game, 240, async at => {
       await game.act('actAs', { player: ZERG })
       await game.command(ZERGLING, attackMoveTo(MINERAL_LINE.x, MINERAL_LINE.y))
@@ -2083,7 +2193,7 @@ async function layeredCase(game, runId) {
         { goOn: true },
       )
       ends.push(end.state)
-      await backToEdit(game)
+      await backToSetup(game)
     }
     if (ends.some(x => x !== recorded.state)) throw fail('watching ended elsewhere than the take', `take    ${recorded.state}\nwatched ${ends.join(', ')}`)
     return { detail: `end ${ends[0]} twice` }
@@ -2091,9 +2201,9 @@ async function layeredCase(game, runId) {
   let tried
   await check('layered', '17d tried twice the same', async () => {
     const first = await tryTo(game, 300)
-    await backToEdit(game)
+    await backToSetup(game)
     const second = await tryTo(game, 300)
-    await backToEdit(game)
+    await backToSetup(game)
     if (first.state !== second.state) throw fail('the attempts differ at frame 300', `${first.state}\n${second.state}`)
     if (!first.playback?.played) throw fail('the attempt played nothing back', stable(first.playback))
     tried = first
@@ -2130,14 +2240,14 @@ async function fallbackCase(game, runId) {
   const atId = randomUUID()
   writeScenario({ ...atScv, id: atId, name: `zz round trip fallback target ${runId}` })
   await check('fallback', '18a an order at a unit gone attack-moves', async () => {
-    await openToEdit(game, atId)
+    await openOnSetup(game, atId)
     const there = await tryTo(game, 60)
-    await backToEdit(game)
+    await backToSetup(game)
     if (there.playback?.converted !== 0) throw fail('an order at an SCV there was changed', stable(there.playback))
     await game.act('killInArea', MINERAL_LINE_BOX)
     await sleep(500)
     const gone = await tryTo(game, 60)
-    await backToEdit(game)
+    await backToSetup(game)
     if (!(gone.playback?.converted >= 1)) throw fail('the order at the SCV gone was not made an attack-move', stable(gone.playback))
     return { detail: `there ${stable(there.playback)}; gone ${stable(gone.playback)}` }
   })
@@ -2146,13 +2256,13 @@ async function fallbackCase(game, runId) {
   const idleFile = writeScenario({ ...idle, id: idleId, name: `zz round trip fallback idle ${runId}` })
   let ended
   await check('fallback', '18b idle units sent on as the recording ends', async () => {
-    await openToEdit(game, idleId)
+    await openOnSetup(game, idleId)
     const results = {}
     for (const then of [{ kind: 'stay' }, { kind: 'hunt' }, { kind: 'attackMoveTo', area: 0 }]) {
       await game.act('setRecordingEnd', { player: ZERG, then })
       await sleep(300)
       results[then.kind] = await tryTo(game, 120)
-      await backToEdit(game)
+      await backToSetup(game)
     }
     const sent = kind => results[kind].playback?.sentOn ?? 0
     if (sent('stay') !== 0 || sent('hunt') < LING_SPOTS.length || sent('attackMoveTo') < LING_SPOTS.length) {
@@ -2570,7 +2680,7 @@ async function stopAndSeek(game, frame) {
 /**
  * A side played by simple rules: the same in two attempts and in another launch, exact after a
  * rewind and tried on from a frame of its review, each reaction and the repeat happening, an order
- * given in Edit kept as a group's timed order rather than run, and a reference run recorded against
+ * given on the setup kept as a group's timed order rather than run, and a reference run recorded against
  * it watched back to the end it was recorded to, twice and in another launch.
  */
 async function rulesCase(game, runId) {
@@ -2579,11 +2689,11 @@ async function rulesCase(game, runId) {
   const FRAMES = 360
   let first
   await check('rules', '19a tried twice the same', async () => {
-    await openToEdit(game, id)
+    await openOnSetup(game, id)
     first = await tryTo(game, FRAMES)
-    await backToEdit(game)
+    await backToSetup(game)
     const second = await tryTo(game, FRAMES)
-    await backToEdit(game)
+    await backToSetup(game)
     if (first.state !== second.state) throw fail(`the attempts differ at frame ${FRAMES}`, `${first.state}\n${second.state}`)
     if (stable(first.rules) !== stable(second.rules)) throw fail('the rules did otherwise', `${stable(first.rules)}\n${stable(second.rules)}`)
     if (!first.rules?.orders) throw fail('the rules gave no orders', stable(first.rules))
@@ -2609,7 +2719,7 @@ async function rulesCase(game, runId) {
     await game.waitFor('the attempt from here', s => s.mode === 'try' && runNote(s, before, 'attempt', 'tryFromHere'))
     await attemptAt(game, FRAMES + 10)
     const fromHere = await stopAndSeek(game, FRAMES)
-    await backToEdit(game)
+    await backToSetup(game)
     if (fromHere !== first.state) throw fail(`tried on from frame 200 the attempt differs at frame ${FRAMES}`, `first     ${first.state}\nfrom here ${fromHere}`)
     return { detail: `rewound to frame ${rewound.frame}, tried on from 200: both ${fromHere} at frame ${FRAMES}` }
   })
@@ -2623,11 +2733,11 @@ async function rulesCase(game, runId) {
     await game.act('setRulesGroup', { player: ZERG, group: 1, fightBack: false, retreat: null, chase: null, repeatEvery: null })
     await sleep(300)
     const calm = await tryTo(game, FRAMES)
-    await backToEdit(game)
+    await backToSetup(game)
     if (calm.rules.foughtBack || calm.rules.retreated || calm.rules.chased) throw fail('reactions turned off still happened', stable(calm.rules))
     if (calm.state === first.state) throw fail('the run goes the same without the reactions', calm.state)
     // Back as the file has it.
-    await openToEdit(game, id)
+    await openOnSetup(game, id)
     return { detail: `fought back ${r.foughtBack}, retreated ${r.retreated}, chased ${r.chased}, gave up ${r.gaveUp}, returned ${r.returned}; without them ${calm.state}` }
   })
   await check('rules', '19d the repeat starts the orders over', async () => {
@@ -2636,7 +2746,7 @@ async function rulesCase(game, runId) {
     if (r.orders < 3 || r.repeats < 1) throw fail('the Raiders did not start over', stable(r))
     return { detail: `${r.orders} orders given, ${r.repeats} of them repeats` }
   })
-  await check('rules', '19e an order given in Edit is kept, not run', async () => {
+  await check('rules', '19e an order given on the setup is kept, not run', async () => {
     const before = readJsonFile(file)
     await game.act('openRulesGroup', { player: ZERG, group: 1 })
     await game.act('setOrderCursor', { frame: 120 })
@@ -2658,7 +2768,7 @@ async function rulesCase(game, runId) {
   })
   let recorded
   await check('rules', '19f a reference run recorded against the rules', async () => {
-    await openToEdit(game, id)
+    await openOnSetup(game, id)
     const { end } = await take(game, FRAMES, async at => {
       await at(20)
       await game.command(MARINE, attackMoveTo(3300, 3760))
@@ -2686,7 +2796,7 @@ async function rulesCase(game, runId) {
         { goOn: true },
       )
       ends.push(end.state)
-      await backToEdit(game)
+      await backToSetup(game)
     }
     if (ends.some(x => x !== recorded.state)) throw fail('watching ended elsewhere than the take', `take    ${recorded.state}\nwatched ${ends.join(', ')}`)
     return { detail: `end ${ends[0]} twice` }
@@ -2767,13 +2877,13 @@ async function levelsCase(game, runId) {
   let run
   let saved
   await check('levels', '20a the author\'s Try spaces the bars', async () => {
-    await openToEdit(game, id)
+    await openOnSetup(game, id)
     const tried = await tryToEnd(game)
     if (tried.kept?.outcome !== 'passed') {
       throw fail('the Try did not pass', stable(tried.kept?.events))
     }
     if (tried.kept.level) throw fail('a Try at a scenario without levels reached a level', levelText(tried.kept.level))
-    await backToEdit(game)
+    await backToSetup(game)
     await game.act('setHeadline', { headline: 'timeTaken' })
     const draft = await game.waitFor(
       'the levels',
@@ -2941,7 +3051,8 @@ async function main() {
     const cases = o.only ?? [...FIXTURES, ...CASES]
     for (const name of cases) {
       try {
-        if (name === 'play') await playCase(game, runId)
+        if (name === 'clock') await clockCase(game, runId)
+        else if (name === 'play') await playCase(game, runId)
         else if (name === 'record') await recordCase(game, runId)
         else if (name === 'editrecord') await editRecordCase(game, runId)
         else if (name === 'preview') await previewCase(game, runId)

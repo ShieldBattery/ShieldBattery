@@ -1,53 +1,49 @@
-//! The inspector docked at the right edge of the screen while the game is edited, between the
-//! resource readout and the command card. Its header names what it shows: the scenario with nothing
-//! selected (its players, their starting resources and the cheats), the unit palette with the
-//! Units tool, what the Erase tool does, the units selected (whose they are, their health and
-//! their order), the group of a side's simple rules open, or the scenario's goals with the Goals
-//! tool.
+//! The panel docked at the right edge of the screen, between the resource readout and the command
+//! card, and what the sandbox's panels are built of. It is there only while there is something for
+//! it to show: the scenario being made or the settings, opened from the bar and closed there, by
+//! its own Close or by `Esc`; the group of a side's simple rules open; or else the units selected
+//! (whose they are, their health and their order).
 
 use egui::{
-    Align, Area, Color32, Context, Frame, Id, Layout, Margin, Order, Rect, ScrollArea, Sense,
-    Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    Area, Color32, Context, Frame, Id, Margin, Order, Rect, ScrollArea, Sense, Shape, Stroke,
+    StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
+use super::authoring::icon_button;
 use super::icons::{Icon, paint_icon};
+use super::palette::{SpawnRace, TILE_CODE_SIZE};
 use super::{
-    EDGE_GAP, HEALTH_STEPS, NEUTRAL_PLAYER, PANEL_SHADOW, RESOURCE_STEPS, SandboxCommand,
-    SandboxUi, SandboxView, SelectionView, SpawnRace, Tool, hint, roster, row, thousands,
+    EDGE_GAP, HEALTH_STEPS, PANEL_SHADOW, Page, Panel, SandboxCommand, SandboxUi, SandboxView,
+    SelectionView, SessionCommand, hint, row, thousands,
 };
 use crate::colors::{BLUE60, BLUE80, BLUE99};
 use crate::kit::text::{self, BodyWeight};
+use crate::kit::widgets::ButtonPlate;
 use crate::kit::{theme, widgets};
 use crate::observer::{ProductionIcon, paint_unit_tile};
 use crate::{tr, tr_plural};
 
-/// How wide the inspector is.
+/// How wide the panel is.
 pub(super) const WIDTH: f32 = 336.0;
 
-/// How far down the screen the inspector starts on a 1080-point-tall screen, clear of the resource
+/// How far down the screen the panel starts on a 1080-point-tall screen, clear of the resource
 /// readout.
 const TOP: f32 = 64.0;
 
-/// Where the command card's top is, as a share of the screen's height, which the inspector ends
-/// above.
+/// Where the command card's top is, as a share of the screen's height, which the panel ends above.
 const COMMAND_CARD_TOP: f32 = 733.0 / 1080.0;
 
-/// The inspector's padding.
+/// The panel's padding.
 const PAD: f32 = 12.0;
-
-/// A tile of the unit palette, and the room between tiles.
-const TILE: Vec2 = vec2(48.0, 40.0);
-const TILE_GAP: f32 = 4.0;
-
-/// The size a unit's code is set at on a tile where the host has no icon to draw.
-const TILE_CODE_SIZE: f32 = 11.5;
-
-pub(super) const TILE_COLUMNS: usize = 6;
 
 /// The height of a row of chips.
 pub(super) const CHIP_ROW: f32 = 30.0;
 
-/// Where the inspector stands on `screen`: its top left corner, and the most height it has.
+/// The height of the button under the scenario that tries it, and the room over it.
+const TRY_HEIGHT: f32 = 38.0;
+const TRY_GAP: f32 = 10.0;
+
+/// Where the panel stands on `screen`: its top left corner, and the most height it has.
 pub(super) fn place(screen: Rect) -> (egui::Pos2, f32) {
     let top = screen.top() + TOP;
     let bottom = screen.top() + screen.height() * COMMAND_CARD_TOP - 9.0;
@@ -57,7 +53,26 @@ pub(super) fn place(screen: Rect) -> (egui::Pos2, f32) {
     )
 }
 
-/// Draws the inspector, returning where it is.
+/// What the panel shows this frame.
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum Shown {
+    Settings,
+    Scenario(Page),
+    Group,
+    Selection,
+}
+
+fn shown(sandbox: &SandboxUi, view: &SandboxView) -> Option<Shown> {
+    let group = super::groups::open_group(view).is_some();
+    match sandbox.panel {
+        Some(Panel::Settings) => Some(Shown::Settings),
+        Some(Panel::Scenario(Page::Front | Page::Computers)) | None if group => Some(Shown::Group),
+        Some(Panel::Scenario(page)) => Some(Shown::Scenario(page)),
+        None => view.selection.as_ref().map(|_| Shown::Selection),
+    }
+}
+
+/// Draws the panel, returning where it is, or `None` with nothing to show.
 pub(super) fn draw(
     ctx: &Context,
     sandbox: &mut SandboxUi,
@@ -65,114 +80,172 @@ pub(super) fn draw(
     preview: Option<&super::SessionView>,
     screen: Rect,
     asked: &mut Vec<SandboxCommand>,
-) -> Rect {
+) -> Option<Rect> {
+    let shown = shown(sandbox, view)?;
     let (origin, max_height) = place(screen);
-    Area::new(Id::new("sb_sandbox_inspector"))
+    let rect = Area::new(Id::new("sb_sandbox_inspector"))
         .order(Order::Middle)
         .constrain(false)
         .fixed_pos(origin)
         .show(ctx, |ui| {
-            let corner_radius = theme::radius(theme::RADIUS_PANEL);
-            let frame = Frame::NONE
-                .fill(theme::TIER0_FILL)
-                .corner_radius(corner_radius)
-                .shadow(PANEL_SHADOW)
-                .inner_margin(Margin::same(PAD as i8))
-                .show(ui, |ui| {
-                    let content = WIDTH - PAD * 2.0;
-                    ui.set_width(content);
+            docked_frame(ui, PAD, |ui| {
+                let content = WIDTH - PAD * 2.0;
+                ui.set_width(content);
+                ui.spacing_mut().item_spacing = vec2(0.0, 6.0);
+                let header_height = header(ui, sandbox, view, shown, asked);
+                ui.add_space(2.0);
+                widgets::divider(ui);
+                ui.add_space(4.0);
+                let can_try = shown == Shown::Scenario(Page::Front) && can_try(sandbox, view);
+                let foot = match can_try {
+                    true => TRY_HEIGHT + TRY_GAP,
+                    false => 0.0,
+                };
+                let height = max_height - PAD * 2.0 - header_height - 16.0 - foot;
+                // Each thing it shows scrolls on its own.
+                let body = match shown {
+                    Shown::Settings => "sb_sandbox_settings_body",
+                    Shown::Scenario(page) => page.body_id(),
+                    Shown::Group => "sb_sandbox_group_body",
+                    Shown::Selection => "sb_sandbox_selection_body",
+                };
+                scrolled_body(ui, body, content, height, |ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 6.0);
-                    let header_height = header(ui, sandbox, view);
-                    ui.add_space(2.0);
-                    widgets::divider(ui);
-                    ui.add_space(4.0);
-                    let body_height = max_height - PAD * 2.0 - header_height - 16.0;
-                    // Given its height outright: an area's own space is only as tall as it was
-                    // the frame before, which would hold the inspector at its first height.
-                    let body_height = body_height.max(40.0);
-                    ui.allocate_ui(vec2(content, body_height), |ui| {
-                        let scrolled = ScrollArea::vertical()
-                            .id_salt("sb_sandbox_inspector_body")
-                            .max_height(body_height)
-                            .auto_shrink([false, true])
-                            .show(ui, |ui| {
-                                ui.set_width(content);
-                                ui.spacing_mut().item_spacing = vec2(0.0, 6.0);
-                                match (sandbox.tool(), &view.selection) {
-                                    (Tool::Units, _) => units(ui, sandbox, view),
-                                    (Tool::Erase, _) => erase(ui, view, asked),
-                                    (Tool::Goals, _) => {
-                                        super::authoring::goals(
-                                            ui,
-                                            &mut sandbox.authoring,
-                                            view,
-                                            asked,
-                                        );
-                                        if let Some(tool) = sandbox.authoring.open_tool.take() {
-                                            sandbox.set_tool(tool, None);
-                                        }
-                                    }
-                                    (Tool::Areas, _) => {
-                                        super::areas::inspector(
-                                            ui,
-                                            &mut sandbox.areas,
-                                            view,
-                                            asked,
-                                        );
-                                    }
-                                    (Tool::Reference, _) => {
-                                        super::reference::inspector(
-                                            ui,
-                                            &mut sandbox.reference,
-                                            view,
-                                            preview,
-                                            asked,
-                                        );
-                                    }
-                                    (Tool::Select, _)
-                                        if super::groups::open_group(view).is_some() =>
-                                    {
-                                        super::groups::detail(ui, &mut sandbox.groups, view, asked)
-                                    }
-                                    (Tool::Select, Some(selection)) => selected(
-                                        ui,
-                                        view,
-                                        selection,
-                                        sandbox.shows_authoring(),
-                                        asked,
-                                    ),
-                                    (Tool::Select, None) => {
-                                        let authoring = sandbox.shows_authoring();
-                                        if let Some(tool) = scenario(ui, view, authoring, asked) {
-                                            sandbox.set_tool(tool, None);
-                                        }
-                                    }
-                                }
-                            });
-                        let below = scrolled.content_size.y
-                            - scrolled.state.offset.y
-                            - scrolled.inner_rect.height();
-                        if below > 1.0 {
-                            ui.painter()
-                                .add(more_below_fade(scrolled.inner_rect, below.min(MORE_BELOW)));
+                    match shown {
+                        Shown::Settings => {
+                            super::settings::settings(ui, &mut sandbox.settings, view, asked);
                         }
-                    });
+                        Shown::Scenario(page) => {
+                            scenario_page(ui, sandbox, view, preview, page, asked);
+                        }
+                        Shown::Group => {
+                            super::groups::detail(ui, &mut sandbox.groups, view, asked);
+                        }
+                        Shown::Selection => {
+                            if let Some(selection) = &view.selection {
+                                selected(ui, view, selection, asked);
+                            }
+                        }
+                    }
                 });
-            ui.painter().add(Shape::rect_stroke(
-                frame.response.rect,
-                corner_radius,
-                Stroke::new(theme::HAIRLINE, theme::TIER0_STROKE),
-                StrokeKind::Inside,
-            ));
-            frame.response.rect
+                if can_try {
+                    ui.add_space(TRY_GAP - 6.0);
+                    try_button(ui, asked);
+                }
+            })
         })
-        .inner
+        .inner;
+    Some(rect)
 }
 
-/// How tall the fade over the bottom of the inspector's body is while more of it lies below.
+/// Whether the scenario can be tried: it has something to pass, which an attempt needs, in a game
+/// that can go back to its start.
+pub(super) fn can_try(sandbox: &SandboxUi, view: &SandboxView) -> bool {
+    sandbox.authoring.goal_form.is_none()
+        && view.state_unavailable.is_none()
+        && view.scenario_draft.as_ref().is_some_and(|x| x.playable())
+}
+
+/// The button that tries the scenario as a player would.
+fn try_button(ui: &mut Ui, asked: &mut Vec<SandboxCommand>) {
+    let label = tr!("sandbox.tryIt", "Try it");
+    let size = vec2(ui.available_width(), TRY_HEIGHT);
+    let response =
+        super::bar::plate_chip(ui, Icon::Play, &label, size, ButtonPlate::primary(), true);
+    if response.clicked() {
+        asked.push(SandboxCommand::Session(SessionCommand::Try));
+    }
+}
+
+/// One page of the scenario being made.
+fn scenario_page(
+    ui: &mut Ui,
+    sandbox: &mut SandboxUi,
+    view: &SandboxView,
+    preview: Option<&super::SessionView>,
+    page: Page,
+    asked: &mut Vec<SandboxCommand>,
+) {
+    let mut opened = None;
+    match page {
+        Page::Front => {
+            opened = super::authoring::front(ui, &mut sandbox.authoring, view, asked);
+        }
+        Page::Fails => super::authoring::fails(ui, &mut sandbox.authoring, view, asked),
+        Page::Levels => super::authoring::levels_page(ui, view, asked),
+        Page::Computers => opened = super::authoring::computers(ui, view, asked),
+        Page::Areas => super::areas::inspector(ui, &mut sandbox.areas, view, asked),
+        Page::ExampleRun => {
+            super::reference::inspector(ui, &mut sandbox.reference, view, preview, asked);
+        }
+    }
+    if let Some(page) = opened.or_else(|| sandbox.authoring.open_page.take()) {
+        sandbox.show_panel(Some(Panel::Scenario(page)));
+    }
+}
+
+/// The fill, edge and shadow of a panel docked at the edge of the screen, `add` laying out what it
+/// holds. Returns where it is.
+pub(super) fn docked_frame(ui: &mut Ui, pad: f32, add: impl FnOnce(&mut Ui)) -> Rect {
+    let corner_radius = theme::radius(theme::RADIUS_PANEL);
+    let frame = Frame::NONE
+        .fill(theme::TIER0_FILL)
+        .corner_radius(corner_radius)
+        .shadow(PANEL_SHADOW)
+        .inner_margin(Margin::same(pad as i8))
+        .show(ui, add);
+    ui.painter().add(Shape::rect_stroke(
+        frame.response.rect,
+        corner_radius,
+        Stroke::new(theme::HAIRLINE, theme::TIER0_STROKE),
+        StrokeKind::Inside,
+    ));
+    frame.response.rect
+}
+
+/// How much of a docked panel's padding the scroll bar of its body stands in.
+const BAR_ROOM: f32 = 8.0;
+
+/// The body of a docked panel, `width` across and as tall as what `add` lays out in it up to
+/// `height`, past which it scrolls, with a fade along its bottom while more of it lies below.
+pub(super) fn scrolled_body(
+    ui: &mut Ui,
+    id: &str,
+    width: f32,
+    height: f32,
+    add: impl FnOnce(&mut Ui),
+) {
+    // Given its place outright: an area's own space is only as tall as it was the frame before,
+    // which would hold the panel at its first height, and the scroll bar stands past the body,
+    // which would widen the panel as it came and went.
+    let place = Rect::from_min_size(ui.cursor().min, vec2(width + BAR_ROOM, height.max(40.0)));
+    let mut child = ui.new_child(UiBuilder::new().max_rect(place));
+    let scroll = &mut child.spacing_mut().scroll;
+    scroll.bar_width = BAR_ROOM - 3.0;
+    scroll.bar_inner_margin = 3.0;
+    scroll.bar_outer_margin = 0.0;
+    let scrolled = ScrollArea::vertical()
+        .id_salt(id)
+        .max_height(place.height())
+        .auto_shrink([false, true])
+        .show(&mut child, |ui| {
+            ui.set_width(width);
+            add(ui);
+        });
+    let shown = child.min_rect().height();
+    let below = scrolled.content_size.y - scrolled.state.offset.y - shown;
+    if below > 1.0 {
+        let body = Rect::from_min_size(place.min, vec2(width, shown));
+        ui.painter()
+            .add(more_below_fade(body, below.min(MORE_BELOW)));
+    }
+    ui.allocate_space(vec2(width, shown));
+}
+
+/// How tall the fade over the bottom of a panel's body is while more of it lies below.
 const MORE_BELOW: f32 = 32.0;
 
-/// A fade into the inspector's fill along the bottom of `body`, `height` tall, saying more of the
+/// A fade into the panel's fill along the bottom of `body`, `height` tall, saying more of the
 /// body lies below where it scrolls to.
 fn more_below_fade(body: Rect, height: f32) -> Shape {
     const ROWS: usize = 6;
@@ -193,92 +266,73 @@ fn more_below_fade(body: Rect, height: f32) -> Shape {
     Shape::mesh(mesh)
 }
 
-/// The header: a glyph or the selected units' icon, what the inspector shows, and a line under it.
-/// Returns how tall it is.
-fn header(ui: &mut Ui, sandbox: &SandboxUi, view: &SandboxView) -> f32 {
+/// The header: a glyph, the selected units' icon or the way back, what the panel shows and a line
+/// under it, and for what the bar opens, the way to close it. Returns how tall it is.
+fn header(
+    ui: &mut Ui,
+    sandbox: &mut SandboxUi,
+    view: &SandboxView,
+    shown: Shown,
+    asked: &mut Vec<SandboxCommand>,
+) -> f32 {
     enum Lead {
         Glyph(Icon),
+        /// The way back to the scenario's front page.
+        Back,
         /// The icon of a kind of unit, and the color of whose it is.
         Unit(Option<ProductionIcon>, Color32),
     }
-    let picked = sandbox
-        .palette
-        .unit
-        .and_then(|unit_id| view.unit(unit_id))
-        .filter(|_| sandbox.tool() == Tool::Units);
-    let group = super::groups::header_text(view).filter(|_| sandbox.tool() == Tool::Select);
-    let (lead, title, subtitle) = match (sandbox.tool(), &view.selection) {
-        (Tool::Select, _) if let Some((title, subtitle)) = &group => {
-            (Lead::Glyph(Icon::Select), title.clone(), subtitle.clone())
-        }
-        (Tool::Units, _) if let Some(unit) = picked => (
-            Lead::Unit(unit.icon, view.player_color(sandbox.palette.owner(view))),
-            unit.name.clone(),
-            tr!(
-                "sandbox.unitsPickedSubtitle",
-                "×{{count}} for {{owner}}",
-                count = sandbox.palette.count(),
-                owner = view.player_name(sandbox.palette.owner(view))
-            ),
+    let (lead, title, subtitle) = match shown {
+        Shown::Settings => (
+            Lead::Glyph(Icon::Settings),
+            tr!("sandbox.settings", "Settings"),
+            view.map_name.clone(),
         ),
-        (Tool::Units, _) => (
-            Lead::Glyph(Icon::Units),
-            tr!("sandbox.toolUnits", "Units"),
-            tr!(
-                "sandbox.unitsSubtitle",
-                "Pick a unit, then click the map to place it"
-            ),
-        ),
-        (Tool::Erase, _) => (
-            Lead::Glyph(Icon::Erase),
-            tr!("sandbox.toolErase", "Erase"),
-            tr!("sandbox.eraseSubtitle", "Any player's units"),
-        ),
-        (Tool::Goals, _) => (
-            Lead::Glyph(Icon::Goals),
-            tr!("sandbox.toolGoals", "Goals"),
-            view.scenario_name(),
-        ),
-        (Tool::Areas, _) => (
-            Lead::Glyph(Icon::Areas),
-            tr!("sandbox.toolAreas", "Areas"),
-            view.scenario_name(),
-        ),
-        (Tool::Reference, _) => (
-            Lead::Glyph(Icon::Reference),
-            tr!("sandbox.toolReference", "Reference"),
-            view.scenario_name(),
-        ),
-        (Tool::Select, Some(selection)) => {
-            let owner = view.player_name(selection.owner);
-            let race = view
-                .player(selection.owner)
-                .and_then(|x| x.race)
-                .map(SpawnRace::label);
-            let subtitle = match race {
-                Some(race) => format!("{owner} · {race}"),
-                None => owner,
-            };
-            (
-                Lead::Unit(selection.icon, view.player_color(selection.owner)),
-                selection_title(selection),
-                subtitle,
-            )
-        }
-        (Tool::Select, None) => (
+        Shown::Scenario(Page::Front) => (
             Lead::Glyph(Icon::Scenario),
             view.scenario_name(),
             view.map_name.clone(),
         ),
+        Shown::Scenario(page) => (Lead::Back, page.title(), view.scenario_name()),
+        Shown::Group => {
+            let (title, subtitle) = super::groups::header_text(view).unwrap_or_default();
+            (Lead::Glyph(Icon::Computers), title, subtitle)
+        }
+        Shown::Selection => match &view.selection {
+            Some(selection) => {
+                let owner = view.player_name(selection.owner);
+                let race = view
+                    .player(selection.owner)
+                    .and_then(|x| x.race)
+                    .map(SpawnRace::label);
+                let subtitle = match race {
+                    Some(race) => format!("{owner} · {race}"),
+                    None => owner,
+                };
+                (
+                    Lead::Unit(selection.icon, view.player_color(selection.owner)),
+                    selection_title(selection),
+                    subtitle,
+                )
+            }
+            None => return 0.0,
+        },
     };
+    let closes = shown != Shown::Selection;
     let lead_size = 34.0;
     let height = 40.0;
-    let place = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
-    let cut = row(ui, height, |ui| {
+    row(ui, height, |ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(lead_size), Sense::hover());
         match lead {
+            Lead::Back => {
+                let back = icon_button(ui, Icon::Back, lead_size, true);
+                hint(ui, &back, &tr!("sandbox.back", "Back"), None, &["Esc"]);
+                if back.clicked() {
+                    sandbox.show_panel(Some(Panel::Scenario(Page::Front)));
+                }
+            }
             Lead::Glyph(icon) => {
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(lead_size), Sense::hover());
                 ui.painter().rect_filled(
                     rect,
                     theme::radius(theme::RADIUS_CHIP),
@@ -287,39 +341,49 @@ fn header(ui: &mut Ui, sandbox: &SandboxUi, view: &SandboxView) -> f32 {
                 paint_icon(ui.painter(), rect.center(), 22.0, icon, BLUE99);
             }
             Lead::Unit(icon, owner) => {
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(lead_size), Sense::hover());
                 if let Some(icon) = icon {
                     paint_unit_tile(ui, rect, &icon, owner, false, 1.0, TILE_CODE_SIZE);
                 }
             }
         }
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            let width = ui.available_width();
-            let title_spec = text::player_name(20.0);
-            let title_galley = title_spec.layout(ui.ctx(), title_spec.job_truncated(&title, width));
-            let subtitle_spec = text::body(12.5, BodyWeight::Regular).with_color(theme::TEXT_DIM);
-            let subtitle_galley =
-                subtitle_spec.layout(ui.ctx(), subtitle_spec.job_truncated(&subtitle, width));
-            let cut = title_galley.elided || subtitle_galley.elided;
-            ui.label(title_galley);
-            ui.label(subtitle_galley);
-            cut
-        })
-        .inner
-    });
-    // Cut short, the header's whole title and subtitle show on hover.
-    if cut {
-        let response = ui.interact(
-            place,
-            Id::new("sb_sandbox_inspector_header"),
-            Sense::hover(),
+        let width = match closes {
+            true => ui.available_width() - CHIP_ROW - 10.0,
+            false => ui.available_width(),
+        };
+        let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+        let title_spec = text::player_name(20.0);
+        let title_galley = title_spec.layout(ui.ctx(), title_spec.job_truncated(&title, width));
+        let subtitle_spec = text::body(12.5, BodyWeight::Regular).with_color(theme::TEXT_DIM);
+        let subtitle_galley =
+            subtitle_spec.layout(ui.ctx(), subtitle_spec.job_truncated(&subtitle, width));
+        // Cut short, the whole title and subtitle show on hover.
+        if title_galley.elided || subtitle_galley.elided {
+            hint(ui, &response, &title, Some(&subtitle), &[]);
+        }
+        let title_height = title_galley.size().y;
+        let top = rect.center().y - (title_height + subtitle_galley.size().y) * 0.5;
+        text::paint(ui.painter(), pos2(rect.left(), top), title_galley);
+        text::paint(
+            ui.painter(),
+            pos2(rect.left(), top + title_height),
+            subtitle_galley,
         );
-        hint(ui, &response, &title, Some(&subtitle), &[]);
-    }
+        if closes {
+            let close = icon_button(ui, Icon::Close, CHIP_ROW, true);
+            hint(ui, &close, &tr!("sandbox.close", "Close"), None, &["Esc"]);
+            if close.clicked() {
+                if shown == Shown::Group {
+                    asked.push(super::groups::close_group());
+                }
+                sandbox.show_panel(None);
+            }
+        }
+    });
     height
 }
 
-/// The inspector's title for `selection`: the kind and how many, or how many of mixed kinds.
+/// The panel's title for `selection`: the kind and how many, or how many of mixed kinds.
 fn selection_title(selection: &SelectionView) -> String {
     match (&selection.name, selection.count) {
         (Some(name), 1) => name.clone(),
@@ -338,7 +402,7 @@ fn selection_title(selection: &SelectionView) -> String {
     }
 }
 
-/// The heading over one of the inspector's sections.
+/// The heading over one of a panel's sections.
 pub(super) fn section(ui: &mut Ui, label: &str) {
     ui.add_space(2.0);
     ui.label(text::column_label().job(label));
@@ -375,7 +439,7 @@ pub(super) fn text_field(
     response
 }
 
-/// A line of quiet text, wrapped to the inspector.
+/// A line of quiet text, wrapped to the panel.
 pub(super) fn note(ui: &mut Ui, note: &str) {
     let width = ui.available_width();
     ui.label(
@@ -464,169 +528,35 @@ pub(super) fn chip_rows(
     }
 }
 
-/// Who the person's selection and orders act for: one chip per player, the one acted as lit.
-fn acting_as(ui: &mut Ui, view: &SandboxView, asked: &mut Vec<SandboxCommand>) {
-    section(ui, &tr!("sandbox.actingAs", "Commanding as"));
-    let players = &view.players;
-    chip_rows(
-        ui,
-        players.len(),
-        players.len().clamp(1, 3),
-        |ui, index, width| {
-            let player = &players[index];
-            let taken = view.acting_as == Some(player.id);
-            let response = choice_chip(
-                ui,
-                Id::new(("sb_sandbox_act_as", player.id)),
-                &player.name,
-                Some(player.color),
-                taken,
-                width,
-            );
-            if response.clicked() && !taken {
-                asked.push(SandboxCommand::ActAs(player.id));
-            }
-        },
-    );
-}
-
-/// The scenario, with nothing selected: who the person commands as, its goals and settings once
-/// the builder shows them (`authoring`), its players and their starting resources, and the cheats.
-/// Returns the tool a row of the goals asks for.
-fn scenario(
-    ui: &mut Ui,
-    view: &SandboxView,
-    authoring: bool,
-    asked: &mut Vec<SandboxCommand>,
-) -> Option<Tool> {
-    acting_as(ui, view, asked);
-    let tool = match authoring {
-        true => super::authoring::summary(ui, view, asked),
-        false => None,
-    };
-    // The players' heading names the two columns of steppers under each player as well.
-    let half = (ui.available_width() - 6.0) / 2.0;
-    row(ui, 18.0, |ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
-        let spec = text::column_label();
-        for (x, label) in [
-            (rect.left(), tr!("sandbox.startingConditions", "Players")),
-            (
-                rect.left() + half - 4.0,
-                tr!("sandbox.mineralsColumn", "Minerals"),
-            ),
-            (rect.right() - 4.0, tr!("sandbox.gasColumn", "Gas")),
-        ] {
-            let galley = spec.galley(ui, &label);
-            let left = match x == rect.left() {
-                true => x,
-                false => x - galley.size().x,
-            };
-            text::paint(
-                ui.painter(),
-                pos2(left, rect.center().y - galley.size().y * 0.5),
-                galley,
-            );
-        }
-    });
-    for player in &view.players {
-        row(ui, 20.0, |ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let (bar, _) = ui.allocate_exact_size(vec2(3.0, 14.0), Sense::hover());
-            ui.painter().rect_filled(bar, 0.0, player.color);
-            ui.label(text::body(14.0, BodyWeight::Semibold).job(&player.name));
-            if let Some(race) = player.race {
-                ui.label(
-                    text::body(12.5, BodyWeight::Regular)
-                        .with_color(theme::TEXT_DIM)
-                        .job(&race.label()),
-                );
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if player.ai_off {
-                    widgets::tag(
-                        ui,
-                        &tr!("sandbox.aiOff", "AI off"),
-                        widgets::TagStyle::Neutral,
-                    );
-                } else if player.you {
-                    widgets::tag(ui, &tr!("sandbox.you", "You"), widgets::TagStyle::Muted);
-                }
-            });
-        });
-        row(ui, CHIP_ROW, |ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            let minerals = resource_stepper(ui, &thousands(player.minerals), half);
-            let gas = resource_stepper(ui, &thousands(player.gas), half);
-            if minerals != 0 || gas != 0 {
-                asked.push(SandboxCommand::SetResources {
-                    player: player.id,
-                    minerals: step_resource(player.minerals, minerals),
-                    gas: step_resource(player.gas, gas),
-                });
-            }
-        });
-    }
-    section(ui, &tr!("sandbox.cheats", "Cheats"));
-    let cheats = &view.cheats;
-    chip_rows(ui, cheats.len(), 2, |ui, index, width| {
-        let (cheat, on) = cheats[index];
-        let response = choice_chip(
-            ui,
-            Id::new(("sb_sandbox_cheat", cheat as u8)),
-            &cheat.label(),
-            None,
-            on,
-            width,
-        );
-        if let Some(description) = cheat.description() {
-            hint(ui, &response, &cheat.label(), Some(&description), &[]);
-        }
-        if response.clicked() {
-            asked.push(SandboxCommand::SetCheat { cheat, on: !on });
-        }
-    });
-    tool
-}
-
-/// A stepper over a player's minerals or gas, `label` naming the amount. Returns the step taken.
-fn resource_stepper(ui: &mut Ui, label: &str, width: f32) -> i32 {
-    widgets::stepper(ui, label, vec2(width, CHIP_ROW))
-}
-
-/// The amount a step of `delta` from `amount` reaches on [`RESOURCE_STEPS`].
-pub(super) fn step_resource(amount: u32, delta: i32) -> u32 {
-    match delta.signum() {
-        1 => RESOURCE_STEPS
-            .iter()
-            .copied()
-            .find(|&x| x > amount)
-            .unwrap_or(amount),
-        -1 => RESOURCE_STEPS
-            .iter()
-            .rev()
-            .copied()
-            .find(|&x| x < amount)
-            .unwrap_or(0),
-        _ => amount,
-    }
-}
-
-/// The units selected: whose they are, their health and what they are doing.
+/// The units selected: their health, what they are doing, and the way to take them off the map.
 fn selected(
     ui: &mut Ui,
     view: &SandboxView,
     selection: &SelectionView,
-    authoring: bool,
     asked: &mut Vec<SandboxCommand>,
 ) {
-    acting_as(ui, view, asked);
+    if selection.max_hit_points > 0 {
+        health(ui, selection, asked);
+    }
+    if let Some(order) = selection.order {
+        section(ui, &tr!("sandbox.order", "Order"));
+        ui.label(text::body(14.0, BodyWeight::Medium).job(&order.text()));
+    }
+    ui.add_space(2.0);
+    let label = tr!("sandbox.remove", "Remove");
+    let size = vec2(ui.available_width(), CHIP_ROW + 2.0);
+    let plate = ButtonPlate::destructive();
+    let response = super::bar::plate_chip(ui, Icon::Delete, &label, size, plate, view.can_remove);
+    hint(ui, &response, &label, None, &["Delete"]);
+    if response.clicked() {
+        asked.push(SandboxCommand::RemoveSelection);
+    }
+}
+
+/// The selected units' health together, and the shares of their most it can be set to.
+fn health(ui: &mut Ui, selection: &SelectionView, asked: &mut Vec<SandboxCommand>) {
     section(ui, &tr!("sandbox.health", "Health"));
-    let fraction = match selection.max_hit_points {
-        0 => 1.0,
-        most => selection.hit_points as f32 / most as f32,
-    };
+    let fraction = selection.hit_points as f32 / selection.max_hit_points as f32;
     let color = if fraction > 0.66 {
         theme::TEXT_POSITIVE
     } else if fraction > 0.33 {
@@ -673,220 +603,4 @@ fn selected(
             }
         },
     );
-    if let Some(order) = selection.order {
-        section(ui, &tr!("sandbox.order", "Order"));
-        ui.label(text::body(14.0, BodyWeight::Medium).job(&order.text()));
-    }
-    if authoring {
-        super::groups::selection_section(ui, view, selection, asked);
-    }
-    ui.add_space(2.0);
-    erase_selected(ui, view, selection, asked);
-}
-
-/// The Erase tool's inspector: the way to erase the units selected, while some are.
-fn erase(ui: &mut Ui, view: &SandboxView, asked: &mut Vec<SandboxCommand>) {
-    if let Some(selection) = &view.selection {
-        erase_selected(ui, view, selection, asked);
-    }
-}
-
-/// The button erasing the units selected, which Delete does too.
-fn erase_selected(
-    ui: &mut Ui,
-    view: &SandboxView,
-    selection: &SelectionView,
-    asked: &mut Vec<SandboxCommand>,
-) {
-    let label = tr_plural!(
-        "sandbox.eraseSelected",
-        selection.count as u64,
-        one = "Erase the unit selected",
-        other = "Erase the {{count}} selected"
-    );
-    let spec = text::body(13.0, BodyWeight::Medium).with_color(theme::TEXT_SECONDARY);
-    let response = ui
-        .add_enabled_ui(view.can_remove, |ui| {
-            widgets::chip_button(ui, &spec, &label, vec2(ui.available_width(), CHIP_ROW))
-        })
-        .inner;
-    hint(ui, &response, &label, None, &["Delete"]);
-    if response.clicked() {
-        asked.push(SandboxCommand::RemoveSelection);
-    }
-}
-
-/// The unit palette: whose units it places, the race listed, the units placed last, every unit of
-/// that race, and how many one click places.
-fn units(ui: &mut Ui, sandbox: &mut SandboxUi, view: &SandboxView) {
-    let palette = &mut sandbox.palette;
-    section(ui, &tr!("sandbox.owner", "Owner"));
-    let mut owners: Vec<(u8, String, Option<Color32>)> = view
-        .players
-        .iter()
-        .map(|player| (player.id, player.name.clone(), Some(player.color)))
-        .collect();
-    owners.push((
-        NEUTRAL_PLAYER,
-        tr!("sandbox.ownerNeutral", "Neutral"),
-        Some(super::GREY_BLUE80),
-    ));
-    let owner = palette.owner(view);
-    let mut picked_owner = None;
-    chip_rows(
-        ui,
-        owners.len(),
-        owners.len().clamp(1, 3),
-        |ui, index, width| {
-            let (id, name, color) = &owners[index];
-            let response = choice_chip(
-                ui,
-                Id::new(("sb_sandbox_owner", *id)),
-                name,
-                *color,
-                owner == *id,
-                width,
-            );
-            if response.clicked() {
-                picked_owner = Some(*id);
-            }
-        },
-    );
-    if let Some(id) = picked_owner {
-        palette.pick_owner(id, view);
-    }
-    let race = palette.race(view);
-    let mut race_index = SpawnRace::ALL.iter().position(|&x| x == race).unwrap_or(0);
-    let labels = SpawnRace::ALL.map(SpawnRace::label);
-    let size = vec2(ui.available_width(), CHIP_ROW);
-    if widgets::segmented_even(
-        ui,
-        &mut race_index,
-        &labels.each_ref().map(String::as_str),
-        size,
-    )
-    .changed()
-    {
-        palette.race = Some(SpawnRace::ALL[race_index]);
-        palette.unit = None;
-    }
-    let race = palette.race(view);
-    let color = view.player_color(palette.owner(view));
-    let recent: Vec<u16> = palette
-        .recent
-        .iter()
-        .copied()
-        .filter(|&unit| view.unit(unit).is_some())
-        .collect();
-    if !recent.is_empty() {
-        section(ui, &tr!("sandbox.recent", "Recently used"));
-        if let Some(unit) = unit_grid(ui, view, &recent, color, palette.unit, "recent") {
-            palette.unit = Some(unit);
-        }
-    }
-    section(ui, &tr!("sandbox.kindUnits", "Units"));
-    if let Some(unit) = unit_grid(ui, view, roster(race, false), color, palette.unit, "units") {
-        palette.unit = Some(unit);
-    }
-    section(ui, &tr!("sandbox.kindBuildings", "Buildings"));
-    if let Some(unit) = unit_grid(
-        ui,
-        view,
-        roster(race, true),
-        color,
-        palette.unit,
-        "buildings",
-    ) {
-        palette.unit = Some(unit);
-    }
-    section(ui, &tr!("sandbox.count", "Count"));
-    let size = vec2(ui.available_width(), CHIP_ROW);
-    let row = Rect::from_min_size(ui.cursor().min, size);
-    if ui
-        .interact(row, Id::new("sb_sandbox_count"), Sense::hover())
-        .contains_pointer()
-    {
-        palette.step_count_with_wheel(ui.ctx());
-        // The turn is the count's, not the palette's to scroll with too.
-        ui.input_mut(|input| input.smooth_scroll_delta = Vec2::ZERO);
-    }
-    let label = format!("×{}", palette.count());
-    palette.step_count(widgets::stepper(ui, &label, size));
-}
-
-/// A grid of unit icons in the color of whose they are, returning the unit picked from it this
-/// frame.
-pub(super) fn unit_grid(
-    ui: &mut Ui,
-    view: &SandboxView,
-    units: &[u16],
-    owner: Color32,
-    selected: Option<u16>,
-    salt: &str,
-) -> Option<u16> {
-    let rows = units.len().div_ceil(TILE_COLUMNS);
-    let height = rows as f32 * TILE.y + rows.saturating_sub(1) as f32 * TILE_GAP;
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let mut picked = None;
-    for (index, &unit_id) in units.iter().enumerate() {
-        let column = (index % TILE_COLUMNS) as f32;
-        let row = (index / TILE_COLUMNS) as f32;
-        let tile = Rect::from_min_size(
-            rect.min + vec2(column * (TILE.x + TILE_GAP), row * (TILE.y + TILE_GAP)),
-            TILE,
-        );
-        let response = ui.interact(
-            tile,
-            Id::new(("sb_sandbox_tile", salt, unit_id)),
-            Sense::click(),
-        );
-        let unit = view.unit(unit_id);
-        let icon = unit.and_then(|unit| unit.icon).unwrap_or(ProductionIcon {
-            texture: None,
-            index: unit_id,
-            size: None,
-            margin: 0.0,
-            wireframe: None,
-        });
-        paint_unit_tile(
-            ui,
-            tile,
-            &icon,
-            owner,
-            response.hovered(),
-            1.0,
-            TILE_CODE_SIZE,
-        );
-        if selected == Some(unit_id) {
-            ui.painter().add(Shape::rect_stroke(
-                tile,
-                theme::radius(theme::RADIUS_CHIP),
-                Stroke::new(2.0, theme::ACCENT),
-                StrokeKind::Inside,
-            ));
-        }
-        if let Some(unit) = unit {
-            hint(ui, &response, &unit.name, None, &[]);
-        }
-        if response.clicked() {
-            picked = Some(unit_id);
-        }
-    }
-    picked
-}
-
-#[cfg(test)]
-mod test {
-    use super::step_resource;
-
-    #[test]
-    fn resources_step_along_the_ladder_from_any_amount() {
-        assert_eq!(step_resource(50, 1), 100);
-        assert_eq!(step_resource(50, -1), 0);
-        assert_eq!(step_resource(0, -1), 0);
-        assert_eq!(step_resource(737, 1), 1_000);
-        assert_eq!(step_resource(737, -1), 500);
-        assert_eq!(step_resource(50_000, 1), 50_000);
-        assert_eq!(step_resource(80_000, -1), 50_000);
-    }
 }

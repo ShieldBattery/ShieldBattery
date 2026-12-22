@@ -29,9 +29,9 @@ pub(in crate::sandbox) use goals::goal_rule;
 
 use super::icons::{Icon, paint_icon};
 use super::{
-    AttemptOutcome, BarLayout, Cheat, ChipSpec, HintsSetting, ITEM_GAP, Mode, PANEL_SHADOW,
-    RunShown, SPEED_LABELS, SandboxCommand, SandboxView, ScenarioMode, SessionCommand, SessionView,
-    chip, divider, hint, row, speed_stepper,
+    AttemptOutcome, BarLayout, Cheat, ChipSpec, HintsSetting, ITEM_GAP, PANEL_SHADOW, RunShown,
+    SPEED_LABELS, SandboxCommand, SandboxView, ScenarioMode, SessionCommand, SessionView, chip,
+    divider, hint, row, speed_stepper,
 };
 use crate::colors::{AMBER60, BLUE10, BLUE60, BLUE99, PURPLE70, PURPLE95};
 use crate::kit::text::{self, BodyWeight};
@@ -293,8 +293,8 @@ impl PlayUi {
     }
 
     /// Lets go of what `Esc` lets go of first in a played scenario: the hints menu, then the
-    /// result up, then a scenario played from the builder, back to Edit. Returns what that asks
-    /// for, or `None` when there was nothing.
+    /// result up, then a scenario played from the setup it is made on, back there. Returns what that
+    /// asks for, or `None` when there was nothing.
     pub(super) fn escape(&mut self) -> Option<Vec<SandboxCommand>> {
         let memo = self.memo?;
         if std::mem::take(&mut self.hints_menu_open) {
@@ -304,8 +304,7 @@ impl PlayUi {
             self.dismiss_result();
             return Some(Vec::new());
         }
-        memo.from_builder
-            .then(|| vec![SandboxCommand::SetMode(Mode::Edit)])
+        memo.from_builder.then(|| vec![SandboxCommand::BackToSetup])
     }
 
     /// Whether the person may pause the scenario: while watching or reviewing.
@@ -604,7 +603,7 @@ fn mode_pill(ui: &mut Ui, mode: ScenarioMode, compact: bool) {
         ),
         ScenarioMode::Watch => tr!(
             "sandbox.modeWatchingNote",
-            "The reference run plays back. Your commands don't reach the game while you watch."
+            "The example run plays back. Your commands don't reach the game while you watch."
         ),
         ScenarioMode::Try => tr!(
             "sandbox.modeTryingNote",
@@ -618,23 +617,23 @@ fn mode_pill(ui: &mut Ui, mode: ScenarioMode, compact: bool) {
     hint(ui, &response, &label, Some(&note), &[]);
 }
 
-/// The way out at the bar's end: back to Edit for a scenario played from the builder, else Leave.
+/// The way out at the bar's end: back to the setup for a scenario tried while making it, else Leave.
 fn way_out(ui: &mut Ui, from_builder: bool, compact: bool, asked: &mut Vec<SandboxCommand>) {
     if from_builder {
-        let label = tr!("sandbox.scenarioBackTitle", "Back to Edit");
-        let back = chip(ui, ChipSpec::new(Icon::Edit, &label, compact));
+        let label = tr!("sandbox.scenarioBackTitle", "Back to 0:00");
+        let back = chip(ui, ChipSpec::new(Icon::Back, &label, compact));
         hint(
             ui,
             &back,
             &label,
             Some(&tr!(
                 "sandbox.scenarioBackNote",
-                "Stops the attempt and puts the edited position back, the scenario as you left it."
+                "Stops here and goes back to making the scenario."
             )),
             &["Esc"],
         );
         if back.clicked() {
-            asked.push(SandboxCommand::SetMode(Mode::Edit));
+            asked.push(SandboxCommand::BackToSetup);
         }
         return;
     }
@@ -725,7 +724,7 @@ fn transport(
             ),
             (false, _) => tr!(
                 "sandbox.followReferenceNote",
-                "Brings the view back to where the reference run's player looked."
+                "Brings the view back to where the example run's player looked."
             ),
         };
         hint(ui, &follow, &label, Some(&note), &[FOLLOW_KEY]);
@@ -877,7 +876,7 @@ fn try_controls(
             &tr!("sandbox.resultWatch", "Watch"),
             &tr!(
                 "sandbox.watchNote",
-                "Ends this attempt and watches the reference run from the start."
+                "Ends this attempt and watches the example run from the start."
             ),
             &[],
             compact,
@@ -943,7 +942,7 @@ fn review_controls(
             &tr!("sandbox.resultWatch", "Watch"),
             &tr!(
                 "sandbox.watchFromReviewNote",
-                "Watches the reference run from the start, its moments stopping it."
+                "Watches the example run from the start, its moments stopping it."
             ),
             &[WATCH_KEY],
             compact,
@@ -961,8 +960,8 @@ fn run_switch(ui: &mut Ui, shown: Option<RunShown>, compact: bool) -> bool {
         (
             RunShown::Reference,
             match compact {
-                true => tr!("sandbox.goalsReferenceShort", "Ref"),
-                false => tr!("sandbox.runReference", "Reference"),
+                true => tr!("sandbox.goalsReferenceShort", "Ex."),
+                false => tr!("sandbox.runReference", "Example"),
             },
         ),
     ];
@@ -1210,7 +1209,7 @@ fn strip_keys(session: &SessionView, view: &SandboxView) -> Vec<KeyEntry> {
                 keys.push((vec![FOLLOW_KEY], tr!("sandbox.follow", "Follow")));
             }
             if reference {
-                keys.push((vec![FLIP_KEY], tr!("sandbox.flipKey", "You / Reference")));
+                keys.push((vec![FLIP_KEY], tr!("sandbox.flipKey", "You / Example")));
             }
             if undecided_here(session) {
                 keys.push((
@@ -1227,7 +1226,7 @@ fn strip_keys(session: &SessionView, view: &SandboxView) -> Vec<KeyEntry> {
     if session.from_builder {
         keys.push((
             vec!["Esc"],
-            tr!("sandbox.scenarioBackTitle", "Back to Edit"),
+            tr!("sandbox.scenarioBackTitle", "Back to 0:00"),
         ));
     }
     keys

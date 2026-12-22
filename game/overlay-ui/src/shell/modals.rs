@@ -377,8 +377,8 @@ pub(super) struct ModalOutcome {
     pub(super) abandoned: bool,
     /// Whether the player asked for the options screen.
     pub(super) open_options: bool,
-    /// Whether the player asked for a sandbox game being tested to go back to Edit.
-    pub(super) sandbox_back_to_edit: bool,
+    /// Whether the player asked for a sandbox game to go back to its setup.
+    pub(super) sandbox_back_to_setup: bool,
     /// The page of the options screen they moved to.
     pub(super) options_section: Option<OptionsSection>,
     /// Settings they moved, in the order they moved them.
@@ -429,12 +429,7 @@ pub(super) fn draw_modal(
         }
         ModalId::GameMenu => {
             let sandbox = host.sandbox.then(|| SandboxMenu {
-                playing: views.sandbox.is_some_and(|view| {
-                    matches!(
-                        view.mode,
-                        crate::sandbox::Mode::Play | crate::sandbox::Mode::Scenario
-                    )
-                }),
+                can_go_back: views.sandbox.is_some_and(|view| view.can_go_back()),
             });
             let dialog = render_game_menu(
                 ctx,
@@ -454,7 +449,7 @@ pub(super) fn draw_modal(
                 set_paused: dialog.inner.set_paused,
                 quit: dialog.inner.leave && !asks_first,
                 ask_to_leave: dialog.inner.leave && asks_first,
-                sandbox_back_to_edit: dialog.inner.back_to_edit,
+                sandbox_back_to_setup: dialog.inner.back_to_setup,
                 ..ModalOutcome::default()
             }
         }

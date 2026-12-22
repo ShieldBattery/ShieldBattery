@@ -1345,6 +1345,12 @@ impl<'e> Analysis<'e> {
         self.0.kill_unit()
     }
 
+    /// `unit_apply_speed_upgrades(this = unit)`: sets the unit's speed and cooldown upgrade flags by
+    /// its player's upgrades, then its speed by those.
+    pub fn unit_apply_speed_upgrades(&mut self) -> Option<VirtualAddress> {
+        self.0.unit_apply_speed_upgrades()
+    }
+
     /// `order_die(this = unit)`: the Die order's step, which a unit given Die runs at its next
     /// order step. With order flag 4 set it hides the unit and destroys it at once, with no death
     /// animation, leaving it on the dying list for the next unit step to free.

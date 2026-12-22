@@ -1,13 +1,13 @@
 //! Simple rules: a computer player's side split into groups of its units, each given orders at
 //! times of a run and reactions to what happens to it.
 //!
-//! The scenario's inspector lists a side's groups under Controlled by, the selection's makes a
-//! group of the units selected, and with a group open the inspector edits it: its name, its units,
-//! its reactions and its orders. Orders are given on the map, acting as the side, while its group
-//! is open; the host keeps each one at the frame the orders strip's cursor is on rather than
-//! carrying it out. The strip under the bar holds the group's orders along a timeline, the side's
-//! other groups' faint, and the map shows where the order selected sends the group and where its
-//! units retreat to.
+//! The page of how the computers act lists a side's groups and makes one of the units selected, and
+//! with a group open the panel edits it: its name, its units, its reactions and its orders. Orders
+//! are given on the map, to the side's units, while its group is open; the host keeps each one at
+//! the frame the orders strip's cursor is on rather than carrying it out. A group names its units
+//! where they stand on the setup, so groups are made and changed only there. The strip under the
+//! bar holds the group's orders along a timeline, the side's other groups' faint, and the map shows
+//! where the order selected sends the group and where its units retreat to.
 
 use egui::{
     Area, Context, Id, LayerId, Order, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui,
@@ -21,8 +21,8 @@ use super::map::console_top;
 use super::reference::{BAR, DIAMOND, HEIGHT, MOMENT_REACH, paint_diamond, strip_panel};
 use super::scenario_play::{clock_of_frames, paint_marks};
 use super::{
-    BarPlaces, DraftSideView, MarkView, MomentView, SandboxCommand, SandboxView, ScenarioDraftView,
-    ScenarioEdit, SelectionView, hint, row,
+    BarPlaces, DraftSideView, MarkView, Mode, MomentView, SandboxCommand, SandboxView,
+    ScenarioDraftView, ScenarioEdit, hint, row,
 };
 use crate::colors::{BLUE10, BLUE60, BLUE80, BLUE99, GREY_BLUE80};
 use crate::kit::text::{self, BodyWeight};
@@ -200,9 +200,9 @@ fn edit(edit: ScenarioEdit) -> SandboxCommand {
     SandboxCommand::EditScenario(edit)
 }
 
-/// The group open, while the game is edited and it is one the scenario has.
+/// The group open, while the game stands on the setup and it is one the scenario has.
 pub(super) fn open_group(view: &SandboxView) -> Option<(GroupAt, &DraftGroupView)> {
-    if view.mode != super::Mode::Edit {
+    if view.mode != Mode::Setup || view.session.is_some() {
         return None;
     }
     let draft = view.scenario_draft.as_ref()?;
@@ -295,17 +295,33 @@ fn button_colored(
     .inner
 }
 
-/// The groups of a side following simple rules, each opening when clicked, or how to make one.
-pub(super) fn side_groups(ui: &mut Ui, side: &DraftSideView, asked: &mut Vec<SandboxCommand>) {
-    if side.groups.is_empty() {
-        note(
-            ui,
-            &tr!(
-                "sandbox.groupsNone",
-                "Select some of this side's units and make a group of them: each group follows \
-                 the orders you give it."
-            ),
-        );
+/// What closes the group open.
+pub(super) fn close_group() -> SandboxCommand {
+    edit(ScenarioEdit::OpenGroup(None))
+}
+
+/// A button that goes back to the setup, for what is changed only there. Returns whether it is
+/// there: not on the setup itself.
+pub(super) fn to_setup(ui: &mut Ui, view: &SandboxView, asked: &mut Vec<SandboxCommand>) -> bool {
+    if view.mode == Mode::Setup {
+        return false;
+    }
+    let label = tr!("sandbox.toSetup", "Go to 0:00 to change this");
+    if button(ui, &label, ui.available_width(), true).clicked() {
+        asked.push(SandboxCommand::BackToSetup);
+    }
+    true
+}
+
+/// The groups of a side following simple rules, each opening when clicked, and the way to make one
+/// of the units selected.
+pub(super) fn side_groups(
+    ui: &mut Ui,
+    view: &SandboxView,
+    side: &DraftSideView,
+    asked: &mut Vec<SandboxCommand>,
+) {
+    if to_setup(ui, view, asked) {
         return;
     }
     for (index, group) in side.groups.iter().enumerate() {
@@ -313,6 +329,7 @@ pub(super) fn side_groups(ui: &mut Ui, side: &DraftSideView, asked: &mut Vec<San
             asked.push(edit(ScenarioEdit::OpenGroup(Some((side.player, index)))));
         }
     }
+    new_group(ui, view, side, asked);
 }
 
 /// A row naming a group, how many units and orders it has and what it does beyond them, which
@@ -385,36 +402,41 @@ fn group_row(ui: &mut Ui, at: GroupAt, group: &DraftGroupView) -> egui::Response
     response
 }
 
-/// The selection's part in simple rules, for units of a computer's side: the way to make a group of
-/// them.
-pub(super) fn selection_section(
+/// The way to make a group of the side's units selected, saying to select some while none are.
+fn new_group(
     ui: &mut Ui,
     view: &SandboxView,
-    selection: &SelectionView,
+    side: &DraftSideView,
     asked: &mut Vec<SandboxCommand>,
 ) {
-    let Some(draft) = &view.scenario_draft else {
-        return;
-    };
-    if view.player(selection.owner).is_none_or(|x| x.you) {
-        return;
-    }
-    let full = draft.side(selection.owner).groups.len() >= MAX_GROUPS;
-    section(ui, &tr!("sandbox.scenarioRules", "Simple rules"));
-    let label = tr!("sandbox.groupNew", "New group from selection");
-    let response = button(ui, &label, ui.available_width(), !full);
-    let why = match full {
-        true => tr!("sandbox.groupsFull", "A side has at most 16 groups."),
-        false => tr!(
-            "sandbox.groupNewNote",
-            "Makes a group of these units, which follows the orders you give it at times of the \
-             run. Their side follows simple rules from then on."
+    let full = side.groups.len() >= MAX_GROUPS;
+    let selected = view
+        .selection
+        .as_ref()
+        .filter(|x| x.owner == side.player)
+        .map(|x| x.count);
+    let label = match selected {
+        Some(count) => tr_plural!(
+            "sandbox.groupNew",
+            count as u64,
+            one = "Make a group of the {{count}} selected",
+            other = "Make a group of the {{count}} selected"
         ),
+        None => tr!("sandbox.groupNewSelect", "Select its units to make a group"),
     };
-    hint(ui, &response, &label, Some(&why), &[]);
+    let enabled = selected.is_some() && !full;
+    let response = ui
+        .push_id(("sb_rules_new_group", side.player), |ui| {
+            button(ui, &label, ui.available_width(), enabled)
+        })
+        .inner;
+    if full {
+        let why = tr!("sandbox.groupsFull", "A side has at most 16 groups.");
+        hint(ui, &response, &label, Some(&why), &[]);
+    }
     if response.clicked() {
         asked.push(edit(ScenarioEdit::NewGroup {
-            player: selection.owner,
+            player: side.player,
         }));
     }
 }
@@ -462,7 +484,7 @@ pub(super) fn detail(
         );
         if back.clicked() {
             state.reset();
-            asked.push(edit(ScenarioEdit::OpenGroup(None)));
+            asked.push(close_group());
         }
         let mut typed = match &state.renaming {
             Some((renaming, typed)) if *renaming == at => typed.clone(),
@@ -520,8 +542,7 @@ pub(super) fn detail(
     }
 }
 
-/// How many units the group has, and the ways to add the units selected to it, take them out, and
-/// command its side.
+/// How many units the group has, and the ways to add the units selected to it and take them out.
 fn units(
     ui: &mut Ui,
     view: &SandboxView,
@@ -578,27 +599,6 @@ fn units(
             asked.push(edit(change));
         }
     });
-    if view.acting_as != Some(at.0) {
-        let label = tr!(
-            "sandbox.groupCommandSide",
-            "Command as {{side}}",
-            side = side_name
-        );
-        let response = button(ui, &label, ui.available_width(), true);
-        hint(
-            ui,
-            &response,
-            &label,
-            Some(&tr!(
-                "sandbox.groupCommandSideNote",
-                "Select and order this side's units: orders given to the group are kept as its own."
-            )),
-            &[],
-        );
-        if response.clicked() {
-            asked.push(SandboxCommand::ActAs(at.0));
-        }
-    }
 }
 
 /// A switch chip beside a stepper in one row: the chip turns a reaction on and off, the stepper
@@ -1341,7 +1341,7 @@ fn paint_point(ctx: &Context, painter: &Painter, at: Pos2, label: &str) {
     text::paint(painter, pill.min + vec2(6.0, 2.0), galley);
 }
 
-/// The pointer's label over the map while a group is open in Select: how its orders are given.
+/// The pointer's label over the map while a group is open: how its orders are given.
 pub(super) fn cursor_hint(state: &GroupsUi, view: &SandboxView) -> Option<String> {
     let ((player, _), group) = open_group(view)?;
     if state.picking_retreat {

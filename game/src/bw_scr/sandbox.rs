@@ -1,9 +1,9 @@
-//! Powers over a sandbox game, which the local player plays alone: editing it with the world held
-//! still and playing it from the edited position ([`mode`], [`state`]), setting the cheat flags and
-//! each player's resources, creating units for any player, killing the selected ones or those in an
-//! area, setting their health, acting as another player to command their units ([`control`]),
-//! showing the whole map ([`reveal`]), and pausing the simulation or changing its speed while it is
-//! played ([`pace`]). The game can start with some of the cheats on and with other resources than
+//! Powers over a sandbox game, which the local player plays alone: running it from the setup it
+//! stands on at 0:00 and going back there ([`mode`], [`state`]), setting the cheat flags and each
+//! player's resources, upgrades and tech, creating units for any player, removing the selected
+//! ones, setting their health, acting as another player to command their units ([`control`]),
+//! showing the whole map ([`reveal`]), and pausing the simulation or changing its speed
+//! ([`pace`]). The game can start with some of the cheats on and with other resources than
 //! usual ([`conditions`]), and its players at start locations its setup picked ([`start`]). It can
 //! be saved as a scenario with goals, coaching and a reference run ([`authoring`]), started from
 //! one, and the scenario played: watched, tried and reviewed ([`session`]). Nobody in it is ever
@@ -15,7 +15,7 @@
 //! is paused, that point is each time the game loop calls for a logic step that doesn't run. The
 //! starting conditions are applied at that point too, at the first logic step.
 //!
-//! The cheats the player has on outlast putting the edited position back.
+//! The cheats the player has on outlast going back to the setup.
 //!
 //! The game can clear the cheat flags after they are written, so the flags the player turned on are
 //! kept as a wanted mask and written into the game again on both sides of every logic step. Each
@@ -27,7 +27,7 @@ use std::ptr::null;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use bw_dat::UnitId;
+use bw_dat::{TechId, UnitId, UpgradeId};
 use overlay_ui::sandbox::{Cheat, OrderView, SpawnRace, spawn_positions};
 use parking_lot::Mutex;
 use scr_analysis::{Analysis, scarf};
@@ -112,6 +112,18 @@ pub enum SandboxAction {
     SetCheatFlag { bit: u32, on: bool },
     /// Sets one player's minerals and gas.
     SetResources { player: u8, minerals: u32, gas: u32 },
+    /// Sets one player's level of an upgrade.
+    SetUpgrade {
+        player: u8,
+        upgrade: UpgradeId,
+        level: u8,
+    },
+    /// Gives one player a technology (`true`), or takes it from them.
+    SetTech {
+        player: u8,
+        tech: TechId,
+        researched: bool,
+    },
     /// Creates `count` finished units of `unit_id` for player `owner`, spread out around the map
     /// pixel `(x, y)`.
     SpawnUnits {
@@ -124,30 +136,28 @@ pub enum SandboxAction {
     /// Kills every unit the local player has selected.
     KillSelection,
     /// Kills every unit, whoever owns it, standing inside the map pixels from `(left, top)` to
-    /// `(right, bottom)`. A box drawn over the map (`boxed`) leaves the map's mineral fields and
-    /// geysers alone, so that clearing an area doesn't take its resources with it.
+    /// `(right, bottom)`, but the map's mineral fields and geysers.
+    #[cfg(debug_assertions)]
     KillInArea {
         left: i32,
         top: i32,
         right: i32,
         bottom: i32,
-        boxed: bool,
     },
     /// Sets the hit points of every unit the local player has selected to `percent` of their most.
     SetSelectionHealth { percent: u8 },
-    /// Runs the game from the edited position (see [`mode`]).
-    EnterPlay,
-    /// Holds the world still again, back at the edited position, from Play or a scenario played
-    /// from the builder.
-    BackToEdit,
-    /// Runs Play from the edited position again.
-    RestartPlay,
-    /// Makes the position Play has reached the edited one, and goes back to Edit on it.
-    EditFromHere,
-    /// Records the scenario's reference run from the edited position (see [`session`]).
+    /// Stands the game on the setup again, paused (see [`mode`]): from running, a take of the
+    /// reference run being recorded or a scenario played from the setup.
+    BackToSetup,
+    /// Goes back to the setup, running on from it if the game was running.
+    Restart,
+    /// Makes the moment the game has reached the setup, and stands the game on it.
+    StartFromHere,
+    /// Records the scenario's reference run from the setup (see [`session`]).
     Record,
-    /// Acts as `player` while editing or recording a take, or as the person themselves for `None`
-    /// (see [`control`]).
+    /// Acts as `player`, or as the person themselves for `None`, as selecting one of their units
+    /// does (see [`control`]).
+    #[cfg(debug_assertions)]
     ActAs(Option<u8>),
     /// Runs a command the local player's input sent as `player`'s (see [`control`]).
     RunCommands { player: u8, commands: Vec<u8> },
@@ -155,15 +165,15 @@ pub enum SandboxAction {
     SetRevealMap(bool),
     /// Sets the speed the simulation runs at.
     SetSpeed(Speed),
-    /// Pauses the simulation (`true`) or resumes it.
+    /// Pauses the simulation (`true`) or resumes it, running it from the setup.
     SetPaused(bool),
     /// Simulates one frame while paused.
     StepFrame,
-    /// Saves the edited position as a scenario, over the one it was started from or last saved as
-    /// unless `as_new` is set (see [`scenario`]).
-    SaveScenario { as_new: bool },
-    /// Asks something of the scenario played (see [`session`]); from the builder, watching or
-    /// trying opens it on the edited position.
+    /// Saves the game as a scenario, over the one it was started from or last saved as unless
+    /// `as_new` is set (see [`scenario`]).
+    SaveScenario { as_new: bool, from: SaveFrom },
+    /// Asks something of the scenario played (see [`session`]); while making one, watching or
+    /// trying opens it on the setup.
     Session(SessionAsk),
     /// Changes what the builder makes of the scenario (see [`authoring`]).
     Authoring(AuthoringChange),
@@ -171,6 +181,15 @@ pub enum SandboxAction {
     /// game's command sender, as their input would (see [`debug`]).
     #[cfg(debug_assertions)]
     DebugCommand { unit_type: UnitId, command: Vec<u8> },
+}
+
+/// The position a scenario is saved from, once the game has run on from the setup.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum SaveFrom {
+    /// The setup, the game left as it is.
+    Start,
+    /// The moment the game has reached, which is the setup from then on.
+    Moment,
 }
 
 static PENDING: Mutex<Vec<SandboxAction>> = Mutex::new(Vec::new());
@@ -228,7 +247,7 @@ pub(super) unsafe fn apply_pending(bw: &BwScr) {
             mode::start_if_due(bw);
         }
         // The steps of a seek or of the reference run's follow-through are in a run the person
-        // doesn't see, the position shown put back after them, and those of an edited position's
+        // doesn't see, the position shown put back after them, and those of a changed setup's
         // rebuild and of a settle make the position the person is to see: what they ask for
         // meanwhile, which may come in from another thread while the steps run, waits for them.
         // An action that asks for a rebuild holds the ones queued after it back for the rebuilt
@@ -498,24 +517,20 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
         // An order given to a side following simple rules while one of its groups is open is kept
         // as that group's timed order rather than run.
         if let SandboxAction::RunCommands { player, commands } = &action
-            && mode::mode() == Mode::Edit
+            && mode::mode() == Mode::Setup
             && authoring::keep_as_timed_order(bw, *player, commands)
         {
             return;
         }
-        let changes_position = match &action {
-            SandboxAction::SpawnUnits { .. }
-            | SandboxAction::KillSelection
-            | SandboxAction::KillInArea { .. }
-            | SandboxAction::SetSelectionHealth { .. }
-            | SandboxAction::SetResources { .. }
-            | SandboxAction::SetCheatFlag { .. }
-            | SandboxAction::RunCommands { .. } => mode::mode() == Mode::Edit,
-            SandboxAction::EditFromHere => true,
-            _ => false,
-        };
-        if changes_position {
-            authoring::note_position_changed();
+        match changes_world(&action, pace::panel().1) {
+            true if mode::changes_setup() => authoring::note_position_changed(),
+            true => mode::note_edited(),
+            // The cheats outlast going back to the setup, and so are the setup's wherever they are
+            // changed.
+            false if matches!(action, SandboxAction::SetCheatFlag { .. }) => {
+                authoring::note_position_changed()
+            }
+            false => (),
         }
         match action {
             SandboxAction::SetCheatFlag { bit, on } => {
@@ -618,14 +633,34 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                     selected.len(),
                 );
             }
+            SandboxAction::SetUpgrade {
+                player,
+                upgrade,
+                level,
+            } => set_upgrade(bw, player, upgrade, level),
+            SandboxAction::SetTech {
+                player,
+                tech,
+                researched,
+            } => {
+                let game = bw.game();
+                if game.is_null() || player >= 8 {
+                    debug!("Sandbox: set player {player}'s tech: no game or player");
+                    return;
+                }
+                bw_dat::Game::from_ptr(game).set_tech_level(player, tech, u8::from(researched));
+                debug!(
+                    "Sandbox: player {player} has tech {:#x}: {researched}",
+                    tech.0
+                );
+            }
+            #[cfg(debug_assertions)]
             SandboxAction::KillInArea {
                 left,
                 top,
                 right,
                 bottom,
-                boxed,
             } => {
-                // Any of a unit's body in the area counts, so a click anywhere on a unit erases it.
                 // A turret (a Siege Tank's or a Goliath's) stands where its parent does and goes
                 // with it: erased on its own, it would be killed and taken off apart from it.
                 let area = MapArea {
@@ -637,11 +672,11 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 let (resources, inside): (Vec<Unit>, Vec<Unit>) = bw
                     .active_units()
                     .filter(|&unit| !unit.id().is_subunit() && area.touches(unit))
-                    .partition(|&unit| boxed && is_map_resource(unit));
+                    .partition(|&unit| is_map_resource(unit));
                 let erased = erase(bw, &inside, "erase in an area");
                 debug!(
-                    "Sandbox: erase in ({left}, {top})-({right}, {bottom}), boxed {boxed}: erased \
-                     {erased:?} of {} units, {} of the map's resources left alone",
+                    "Sandbox: erase in ({left}, {top})-({right}, {bottom}): erased {erased:?} of {} \
+                     units, {} of the map's resources left alone",
                     inside.len(),
                     resources.len(),
                 );
@@ -663,17 +698,18 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                     selected.len()
                 );
             }
-            SandboxAction::EnterPlay => {
-                mode::enter_play(bw);
-            }
-            SandboxAction::BackToEdit => match mode::mode() {
-                Mode::Play => mode::leave_play(bw),
-                Mode::Edit => (),
+            SandboxAction::BackToSetup => match mode::mode() {
+                Mode::Setup | Mode::Run => mode::back_to_setup(bw),
                 _ => session::ask(bw, SessionAsk::Leave),
             },
-            SandboxAction::RestartPlay => mode::restart_play(bw),
-            SandboxAction::EditFromHere => mode::edit_from_here(bw),
+            SandboxAction::Restart => mode::restart(bw),
+            SandboxAction::StartFromHere => {
+                if mode::start_from_here(bw) {
+                    authoring::note_position_changed();
+                }
+            }
             SandboxAction::Record => session::record(bw),
+            #[cfg(debug_assertions)]
             SandboxAction::ActAs(player) => {
                 if control::follows_selection() {
                     control::act_as(bw, player);
@@ -696,7 +732,11 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 true => pace::set_speed(bw, speed),
                 false => debug!("Sandbox: set the speed: an attempt runs at full speed"),
             },
-            // An edited game is held still, and an attempt never stops.
+            // The setup is held still until the game runs from it, and an attempt never stops.
+            SandboxAction::SetPaused(false) if mode::mode() == Mode::Setup => {
+                mode::leave_setup(bw);
+                pace::set_paused(bw, false);
+            }
             SandboxAction::SetPaused(paused) => match session::can_pause() {
                 true => {
                     if !paused && mode::mode() == Mode::Watch {
@@ -706,18 +746,20 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 }
                 false => debug!("Sandbox: set paused to {paused}: not in {:?}", mode::mode()),
             },
-            SandboxAction::StepFrame => match session::can_pause() {
-                true => pace::ask_for_step(bw),
-                false => debug!("Sandbox: step a frame: not in {:?}", mode::mode()),
-            },
-            SandboxAction::SaveScenario { as_new } => match mode::mode() {
-                Mode::Edit => scenario::save(bw, as_new),
-                _ => debug!("Sandbox: save the scenario: only the edited position saves"),
-            },
+            SandboxAction::StepFrame => {
+                mode::leave_setup(bw);
+                match session::can_pause() {
+                    true => pace::ask_for_step(bw),
+                    false => debug!("Sandbox: step a frame: not in {:?}", mode::mode()),
+                }
+            }
+            SandboxAction::SaveScenario { as_new, from } => save_scenario(bw, as_new, from),
             SandboxAction::Session(asked) => match (mode::mode(), asked) {
-                (Mode::Edit | Mode::Play, SessionAsk::Watch | SessionAsk::Try)
-                | (Mode::Edit, SessionAsk::Preview) => session::open_from_builder(bw, asked),
-                (Mode::Edit | Mode::Play, _) => {
+                (
+                    Mode::Setup | Mode::Run,
+                    SessionAsk::Watch | SessionAsk::Try | SessionAsk::Preview,
+                ) => session::open_from_setup(bw, asked),
+                (Mode::Setup | Mode::Run, _) => {
                     debug!("Sandbox: {asked:?}: no scenario is played")
                 }
                 _ => session::ask(bw, asked),
@@ -728,6 +770,94 @@ unsafe fn apply(bw: &BwScr, action: SandboxAction) {
                 debug::send_command(bw, unit_type, &command)
             }
         }
+    }
+}
+
+/// Whether `action` changes the world itself, rather than how it is shown or played: an order given
+/// while the game runs is part of playing it, and one given while it is `paused` sets it up.
+fn changes_world(action: &SandboxAction, paused: bool) -> bool {
+    match action {
+        SandboxAction::SpawnUnits { .. }
+        | SandboxAction::KillSelection
+        | SandboxAction::SetSelectionHealth { .. }
+        | SandboxAction::SetResources { .. }
+        | SandboxAction::SetUpgrade { .. }
+        | SandboxAction::SetTech { .. } => true,
+        #[cfg(debug_assertions)]
+        SandboxAction::KillInArea { .. } => true,
+        SandboxAction::RunCommands { commands, .. } => {
+            paused
+                && commands
+                    .first()
+                    .is_some_and(|&id| !orders::only_selects(id))
+        }
+        _ => false,
+    }
+}
+
+/// Saves the game as a scenario from the position `from` says. On the setup, and in a game that
+/// keeps none, there is one position to save.
+unsafe fn save_scenario(bw: &BwScr, as_new: bool, from: SaveFrom) {
+    unsafe {
+        match mode::mode() {
+            Mode::Setup => scenario::save(bw, as_new),
+            Mode::Run if session::is_recording() => {
+                debug!("Sandbox: save the scenario: not while recording its reference run")
+            }
+            Mode::Run if !state::is_kept() => scenario::save(bw, as_new),
+            Mode::Run => match from {
+                SaveFrom::Start => {
+                    let saved = state::on_setup(bw, || {
+                        keep_wanted_cheat_flags(bw);
+                        scenario::save(bw, as_new)
+                    });
+                    keep_wanted_cheat_flags(bw);
+                    reveal::after_restore(bw);
+                    if saved.is_none() {
+                        scenario::note_not_saved();
+                    }
+                }
+                SaveFrom::Moment => match mode::start_from_here(bw) {
+                    true => {
+                        authoring::note_position_changed();
+                        scenario::save(bw, as_new);
+                    }
+                    false => scenario::note_not_saved(),
+                },
+            },
+            _ => debug!("Sandbox: save the scenario: not while it is played"),
+        }
+    }
+}
+
+/// Sets `player`'s level of `upgrade`, up to the most the game gives them, and brings their units'
+/// speeds in line with it: the game reads the other bonuses off the level as it needs them, and a
+/// unit's speed only when an upgrade of it finishes.
+unsafe fn set_upgrade(bw: &BwScr, player: u8, upgrade: UpgradeId, level: u8) {
+    unsafe {
+        let game = bw.game();
+        if game.is_null() || player >= 8 {
+            debug!("Sandbox: set player {player}'s upgrade: no game or player");
+            return;
+        }
+        let game = bw_dat::Game::from_ptr(game);
+        let level = level.min(game.upgrade_max_level(player, upgrade));
+        game.set_upgrade_level(player, upgrade, level);
+        let mut updated = 0;
+        if let Some(apply) = bw.sandbox.apply_speed_upgrades {
+            for unit in units_with_loaded(bw) {
+                if unit.player() == player && !unit.id().is_building() && !is_dying_or_erased(unit)
+                {
+                    apply.call1(*unit);
+                    updated += 1;
+                }
+            }
+        }
+        debug!(
+            "Sandbox: set player {player}'s upgrade {:#x} to level {level}; the speed of {updated} \
+             units looked at again",
+            upgrade.0
+        );
     }
 }
 
@@ -932,11 +1062,13 @@ unsafe fn erase(bw: &BwScr, units: &[Unit], asked: &str) -> Option<usize> {
 
 /// Whether `unit` is one of the map's mineral fields or geysers: a neutral unit that holds
 /// resources. A gas building holds them too, but is a player's.
+#[cfg(debug_assertions)]
 fn is_map_resource(unit: Unit) -> bool {
     unit.player() == NEUTRAL_PLAYER && unit.id().is_resource_container()
 }
 
 /// The player the map's neutral units belong to.
+#[cfg(debug_assertions)]
 const NEUTRAL_PLAYER: u8 = 11;
 
 /// `Unit::order_flags`: the unit is removed rather than killed when its death order runs.
@@ -1012,7 +1144,7 @@ pub struct PanelState {
     pub can_spawn: bool,
     /// Whether units can be killed: `kill_unit` was found.
     pub can_kill: bool,
-    /// The edited position.
+    /// The setup.
     pub state: StatePanel,
     /// Whether the map is revealed.
     pub map_revealed: bool,
@@ -1023,6 +1155,10 @@ pub struct PanelState {
     /// Whether the simulation is paused.
     pub paused: bool,
     pub mode: Mode,
+    /// How many frames the game has run on from the setup.
+    pub clock: u32,
+    /// Whether going back to the setup would drop something the person changed since.
+    pub edited: bool,
     /// The players of the game: the person, then the computers.
     pub players: Vec<PlayerPanel>,
     /// The player the person acts as, themselves included.
@@ -1035,7 +1171,7 @@ pub struct PanelState {
     pub session: Option<SessionPanel>,
     /// What the builder makes of the scenario, where the game can save one.
     pub draft: Option<DraftPanel>,
-    /// How many units of each kind each player has: by player, kind and count.
+    /// How many units of each kind each player has on the setup: by player, kind and count.
     pub roster: Vec<(u8, u16, u32)>,
 }
 
@@ -1066,16 +1202,12 @@ pub(super) unsafe fn panel_state(bw: &BwScr) -> Option<PanelState> {
     unsafe {
         let players = players(bw);
         let scenario = scenario::panel(bw);
-        let editing = mode::mode() == Mode::Edit;
         let draft = match scenario.unavailable {
             None => authoring::panel(bw),
             Some(_) => None,
         };
-        let roster = match editing && draft.is_some() {
-            true => {
-                let ids: Vec<u8> = players.iter().map(|x| x.id).collect();
-                authoring::roster(bw, &ids)
-            }
+        let roster = match draft.is_some() {
+            true => authoring::setup_roster(bw),
             false => Vec::new(),
         };
         Some(PanelState {
@@ -1089,6 +1221,8 @@ pub(super) unsafe fn panel_state(bw: &BwScr) -> Option<PanelState> {
             can_kill: bw.sandbox.kill_unit.is_some(),
             state: state::panel(),
             mode: mode::mode(),
+            clock: mode::clock_at(bw.rollback_frame_count().unwrap_or(0)),
+            edited: mode::has_edits_to_lose(),
             players,
             acting_as: control::acting_as(bw),
             selection_order: bw
@@ -1188,6 +1322,9 @@ pub(super) struct SandboxEngine {
     unit_creation: Option<UnitCreation>,
     /// `kill_unit(this = unit)`.
     kill_unit: Option<Thiscall<unsafe extern "C" fn(*mut bw::Unit)>>,
+    /// `unit_apply_speed_upgrades(this = unit)`, which brings a unit's speed and cooldown in line
+    /// with its player's upgrades.
+    apply_speed_upgrades: Option<Thiscall<unsafe extern "C" fn(*mut bw::Unit)>>,
     /// `order_die(this = unit)`, which takes a unit given Die off the map at once.
     order_die: Option<Thiscall<unsafe extern "C" fn(*mut bw::Unit)>>,
     /// `create_starting_units()`, which makes every player's starting units of a melee game at
@@ -1494,6 +1631,15 @@ impl SandboxEngine {
         let kill_unit = analysis
             .kill_unit()
             .map(|kill_unit| Thiscall::foreign(kill_unit.0 as usize));
+        let apply_speed_upgrades = analysis
+            .unit_apply_speed_upgrades()
+            .map(|apply| Thiscall::foreign(apply.0 as usize));
+        if apply_speed_upgrades.is_none() {
+            warn!(
+                "Could not find unit_apply_speed_upgrades; a speed upgrade set in a sandbox reaches \
+                 only units made after it"
+            );
+        }
         let order_die = analysis
             .order_die()
             .map(|order_die| Thiscall::foreign(order_die.0 as usize));
@@ -1517,6 +1663,7 @@ impl SandboxEngine {
             cheat_flags,
             unit_creation,
             kill_unit,
+            apply_speed_upgrades,
             order_die,
             create_starting_units,
             player_trigger_lists: analysis

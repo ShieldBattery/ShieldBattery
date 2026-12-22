@@ -2,7 +2,7 @@
 //!
 //! A session opens on the scenario's start, the position every run of it starts from: the game's
 //! position as the session opens (a scenario's rebuilt units brought to their saved states, or the
-//! position edited in the builder). It opens paused there (Opening), and from there the person
+//! setup made in the builder). It opens paused there (Opening), and from there the person
 //! watches the reference run (Watch), tries the scenario (Try), and once an attempt has ended
 //! reviews it (Review). Each run starts from the start put back (see [`super::state`]), with the
 //! synced RNG seeded from the run's seed and its frame counted from the start's: the same start,
@@ -36,7 +36,7 @@
 //! with it like the person's own; the reference run holds every command given in it, those played
 //! back included, and so plays back as it was without them.
 //!
-//! The reference run is recorded in the builder's Play, in a take: the author's commands are kept
+//! The reference run is recorded running from the setup, in a take: the author's commands are kept
 //! as they act as the person, and as any computer player whose units they click and command (see
 //! [`super::control`]), while the sides with recorded orders they give none play them back. As the
 //! take ends, each side the author gave orders to has the orders it was given in the take, the
@@ -335,11 +335,11 @@ struct Recording {
 
 static RECORDING: Mutex<Option<Recording>> = Mutex::new(None);
 
-/// The playback of the recorded sides' orders in the builder's Play: the game frame Play started
+/// The playback of the recorded sides' orders while the game runs from the setup: the frame it ran
 /// on, and the driver.
 static PLAY_DRIVER: Mutex<Option<(u32, Driver)>> = Mutex::new(None);
 
-/// The rules of the sides following them in the builder's Play: the game frame Play started on,
+/// The rules of the sides following them while the game runs from the setup: the frame it ran from,
 /// and where they have got.
 static PLAY_RULES: Mutex<Option<(u32, Rules)>> = Mutex::new(None);
 
@@ -687,30 +687,28 @@ pub(super) unsafe fn open_if_play(bw: &BwScr) {
     }
 }
 
-/// Opens a session on the edited position from the builder, keeping that position to come back to,
-/// and asks for `then` in it.
-pub(super) unsafe fn open_from_builder(bw: &BwScr, then: Ask) {
+/// Opens a session on the setup, going back to it first and keeping it to come back to, and asks
+/// for `then` in it.
+pub(super) unsafe fn open_from_setup(bw: &BwScr, then: Ask) {
     unsafe {
-        if mode::mode() == Mode::Play {
-            mode::leave_play(bw);
-        }
-        if mode::mode() != Mode::Edit {
+        mode::back_to_setup(bw);
+        if mode::mode() != Mode::Setup {
             return;
         }
         control::release(bw);
         if !state::save(bw) {
-            warn!("Sandbox session: the edited position couldn't be kept");
+            warn!("Sandbox session: the setup couldn't be kept");
             return;
         }
         let (speed, _) = pace::panel();
         if !open(bw, Some((speed, reveal::is_revealed())), Some(then)) {
-            leave_to_builder(bw);
+            leave_to_setup(bw);
         }
     }
 }
 
-/// Ends a session opened from the builder, back in Edit at the edited position.
-unsafe fn leave_to_builder(bw: &BwScr) {
+/// Ends a session opened from the setup, back on it.
+unsafe fn leave_to_setup(bw: &BwScr) {
     unsafe {
         let builder = SESSION.lock().take().and_then(|x| x.builder);
         let restored = state::restore(bw);
@@ -724,9 +722,9 @@ unsafe fn leave_to_builder(bw: &BwScr) {
                 reveal::set(bw, revealed);
             }
         }
-        mode::set(Mode::Edit);
+        mode::set(Mode::Setup);
         pace::set_paused(bw, true);
-        info!("Sandbox session: back to Edit; the edited position was put back: {restored}");
+        info!("Sandbox session: back to the setup, put back: {restored}");
     }
 }
 
@@ -753,9 +751,9 @@ pub enum Ask {
     SetHints(Hints),
     /// Have the view follow the run watched or reviewed (`true`), or stay where the person puts it.
     Follow(bool),
-    /// Leave a session opened from the builder.
+    /// Leave a session opened from the setup.
     Leave,
-    /// Look over the reference run from the builder: opens a session on the edited position and
+    /// Look over the reference run while making the scenario: opens a session on the setup and
     /// holds it at the run's start, to be played, paused and sought without stopping at its
     /// moments.
     Preview,
@@ -879,7 +877,7 @@ pub(super) unsafe fn ask(bw: &BwScr, asked: Ask) {
             }
             Ask::Leave => {
                 if is_from_builder() {
-                    leave_to_builder(bw);
+                    leave_to_setup(bw);
                 }
             }
             _ => debug!("Sandbox session: {asked:?}: not in {current:?}"),
@@ -1636,7 +1634,7 @@ unsafe fn end_attempt(bw: &BwScr, outcome: AttemptOutcome, frame: u32) {
         super::debug::note_run(RunKind::Attempt, "end", frame, &state, None);
         #[cfg(debug_assertions)]
         super::debug::note_attempt(&attempt);
-        // An attempt at a position edited in the builder isn't one of the saved scenario's, and one
+        // An attempt at a setup changed in the builder isn't one of the saved scenario's, and one
         // never saved keeps none.
         if !builder
             && !scenario::launched_unsaved()
@@ -1657,7 +1655,7 @@ unsafe fn end_attempt(bw: &BwScr, outcome: AttemptOutcome, frame: u32) {
 /// played back. Runs between steps, once the person's own actions are carried out.
 pub(super) unsafe fn before_step(bw: &BwScr) {
     unsafe {
-        if mode::mode() == Mode::Play {
+        if mode::mode() == Mode::Run {
             drive_play(bw);
             drive_play_rules(bw);
         }
@@ -1867,7 +1865,7 @@ unsafe fn tell_handed_over(bw: &BwScr, players: &[u8]) {
     }
 }
 
-/// Plays back the recorded sides' orders due in the builder's Play, keeping them with the
+/// Plays back the recorded sides' orders due as the game runs from the setup, keeping them with the
 /// reference run being recorded, if one is.
 unsafe fn drive_play(bw: &BwScr) {
     unsafe {
@@ -1896,8 +1894,8 @@ unsafe fn drive_play(bw: &BwScr) {
     }
 }
 
-/// Gives the orders of the sides following rules due in the builder's Play, keeping them with the
-/// reference run being recorded, if one is.
+/// Gives the orders of the sides following rules due as the game runs from the setup, keeping them
+/// with the reference run being recorded, if one is.
 unsafe fn drive_play_rules(bw: &BwScr) {
     unsafe {
         let Some((start_frame, mut rules)) = PLAY_RULES.lock().take() else {
@@ -1924,7 +1922,7 @@ unsafe fn drive_play_rules(bw: &BwScr) {
     }
 }
 
-/// Starts playing back the recorded sides' orders, as the builder's Play starts.
+/// Starts playing back the recorded sides' orders, as the game leaves the setup.
 pub(super) unsafe fn start_play(bw: &BwScr) {
     let authored = authoring::current();
     let scripts = authored
@@ -1940,10 +1938,13 @@ pub(super) unsafe fn start_play(bw: &BwScr) {
     *PLAY_RULES.lock() = (!rule_sides.is_empty()).then(|| (frame, Rules::new(&rule_sides)));
 }
 
-/// Stops playing back the recorded sides' orders, as the builder's Play is left.
+/// Stops playing back the recorded sides' orders, as the game goes back to the setup.
 pub(super) unsafe fn stop_play(bw: &BwScr) {
     if let Some((start_frame, rules)) = PLAY_RULES.lock().take() {
-        info!("Sandbox session: Play ended: rules: {}", rules.summary());
+        info!(
+            "Sandbox session: the run from the setup ended: rules: {}",
+            rules.summary()
+        );
         #[cfg(debug_assertions)]
         unsafe {
             let frame = bw.rollback_frame_count().unwrap_or(0);
@@ -1960,7 +1961,10 @@ pub(super) unsafe fn stop_play(bw: &BwScr) {
     let Some((start_frame, driver)) = PLAY_DRIVER.lock().take() else {
         return;
     };
-    info!("Sandbox session: Play ended: {}", driver.summary());
+    info!(
+        "Sandbox session: the run from the setup ended: {}",
+        driver.summary()
+    );
     #[cfg(debug_assertions)]
     unsafe {
         let frame = bw.rollback_frame_count().unwrap_or(0);
@@ -2562,9 +2566,10 @@ pub(super) fn can_set_speed() -> bool {
     mode::mode() != Mode::Try
 }
 
-/// Whether the person may pause: in the builder's Play, and while watching or reviewing.
+/// Whether the person may pause and resume: while running from the setup, and while watching or
+/// reviewing.
 pub(super) fn can_pause() -> bool {
-    matches!(mode::mode(), Mode::Play | Mode::Watch | Mode::Review)
+    matches!(mode::mode(), Mode::Run | Mode::Watch | Mode::Review)
 }
 
 /// Whether the person may reveal the map or hide it again: not while trying.
@@ -2572,25 +2577,29 @@ pub(super) fn can_reveal() -> bool {
     !matches!(mode::mode(), Mode::Try | Mode::Opening)
 }
 
-/// Whether a recording waits on the edited position being rebuilt.
+/// Whether a recording waits on the setup being rebuilt.
 static RECORD_AFTER_REBUILD: AtomicBool = AtomicBool::new(false);
 
-/// Starts recording the reference run from the edited position in the builder: Play, with the
-/// synced RNG seeded from the scenario's seed and the person's commands kept.
+/// Starts recording the reference run: goes back to the setup and runs from it, with the synced RNG
+/// seeded from the scenario's seed and the person's commands kept.
 ///
 /// A run plays back the same only from the position it was recorded from, and a game started from
 /// the saved scenario opens on the position its rebuild and settle make of it, which an edited one
-/// isn't. So an edited position is first rebuilt in the game the way such a game rebuilds it (see
+/// isn't. So an edited setup is first rebuilt in the game the way such a game rebuilds it (see
 /// [`scenario::ask_rebuild`]), and the run recorded from there. A game not started from a scenario
 /// has no state to rebuild one from, and records nothing.
 pub(super) unsafe fn record(bw: &BwScr) {
     unsafe {
-        if mode::mode() != Mode::Edit {
-            debug!("Sandbox session: record: the game isn't edited");
+        if is_recording() {
             return;
         }
         if !scenario::can_rebuild() {
             debug!("Sandbox session: record: the game wasn't started from a scenario");
+            return;
+        }
+        mode::back_to_setup(bw);
+        if mode::mode() != Mode::Setup {
+            debug!("Sandbox session: record: not on the setup");
             return;
         }
         if !scenario::is_as_opened(bw) {
@@ -2598,7 +2607,7 @@ pub(super) unsafe fn record(bw: &BwScr) {
             if scenario::ask_rebuild(bw) {
                 RECORD_AFTER_REBUILD.store(true, Ordering::Relaxed);
             } else {
-                warn!("Sandbox session: record: the edited position couldn't be rebuilt");
+                warn!("Sandbox session: record: the setup couldn't be rebuilt");
             }
             return;
         }
@@ -2606,7 +2615,7 @@ pub(super) unsafe fn record(bw: &BwScr) {
     }
 }
 
-/// Takes the position the edited one was rebuilt to as the edited one, with what the builder made
+/// Takes the position the setup was rebuilt to as the setup, with what the builder made
 /// of it read again the way a game opened on it reads it, and starts the recording that waited on
 /// it.
 pub(super) unsafe fn after_rebuild(bw: &BwScr) {
@@ -2626,9 +2635,12 @@ unsafe fn start_recording(bw: &BwScr) {
         let Some(authored) = authoring::current() else {
             return;
         };
-        if !mode::enter_play(bw) {
+        // The take starts with the person commanding their own side.
+        control::release(bw);
+        if !mode::leave_setup(bw) {
             return;
         }
+        pace::set_paused(bw, false);
         pace::set_speed(bw, Speed::Normal);
         seed_rng(bw, authored.seed);
         let start_hash = hash(bw);
@@ -2697,11 +2709,12 @@ pub(super) fn is_recording() -> bool {
     RECORDING.lock().is_some()
 }
 
-/// Ends the recording, making what was recorded the reference run, as the builder's Play is left.
-pub(super) unsafe fn finish_recording(bw: &BwScr) {
+/// Ends the recording, making what was recorded the reference run, as the game goes back to the
+/// setup. Returns whether one was being recorded.
+pub(super) unsafe fn finish_recording(bw: &BwScr) -> bool {
     unsafe {
         let Some(recording) = RECORDING.lock().take() else {
-            return;
+            return false;
         };
         let frame = bw.rollback_frame_count().unwrap_or(0);
         let frames = frame.saturating_sub(recording.start_frame);
@@ -2721,7 +2734,7 @@ pub(super) unsafe fn finish_recording(bw: &BwScr) {
             );
             #[cfg(debug_assertions)]
             super::debug::note_run(RunKind::Reference, "recordedSides", frames, &state, None);
-            return;
+            return true;
         }
         let run = ScenarioRun {
             seed: recording.seed,
@@ -2751,6 +2764,7 @@ pub(super) unsafe fn finish_recording(bw: &BwScr) {
                 source: authoring::RunSource::Reference,
             });
         }
+        true
     }
 }
 

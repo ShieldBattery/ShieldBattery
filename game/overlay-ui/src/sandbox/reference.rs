@@ -1,11 +1,11 @@
-//! The Reference tool: the reference run of the scenario being made, recorded by playing it as it
-//! should be played, and the moments of coaching along it.
+//! The example run of the scenario being made, its reference run: recorded by playing it as it
+//! should be played, with the moments of coaching along it.
 //!
 //! A strip under the bar holds the run: Record while there is none, and once there is, its time
 //! with the moments as diamonds along it to play, pause and scrub over, and the way to add a moment
-//! where the run is or to record it again. The run is looked over in a session opened on the edited
-//! position (see [`SessionView::preview`]), which ends as the tool is put away. The inspector edits
-//! the moment picked: its caption, how long its hint stays up, and its marks, placed by clicking the
+//! where the run is or to record it again. The run is looked over in a session opened on the setup
+//! (see [`SessionView::preview`]), which ends as its page is put away. The page edits the moment
+//! picked: its caption, how long its hint stays up, and its marks, placed by clicking the
 //! map (a move's start and end, the units to ring, a path's points) or typed (a key prompt).
 //!
 //! Marks are drawn in the coaching's amber, as a player sees them; the handles of what is being
@@ -23,7 +23,7 @@ use super::map::console_top;
 use super::scenario_play::{INK, clock_of_frames, paint_marks};
 use super::{
     BarPlaces, DraftMomentView, EDGE_GAP, MarkView, Mode, NewMark, PANEL_SHADOW, SandboxCommand,
-    SandboxView, ScenarioEdit, ScenarioMode, SessionCommand, SessionView, hint, inspector,
+    SandboxView, ScenarioEdit, ScenarioMode, SessionCommand, SessionView, bar, hint, inspector,
     play_pause_button, row, speed_stepper,
 };
 use crate::colors::{BLUE60, BLUE80, BLUE99};
@@ -70,7 +70,7 @@ enum Arming {
     Key,
 }
 
-/// What the Reference tool keeps of its own.
+/// What the example run's page keeps of its own.
 #[derive(Default)]
 pub(super) struct ReferenceUi {
     /// The moment picked, by index.
@@ -88,7 +88,7 @@ pub(super) struct ReferenceUi {
 }
 
 impl ReferenceUi {
-    /// Lets go of what a tool or mode change ends.
+    /// Lets go of what another page ends.
     pub(super) fn reset(&mut self) {
         self.arming = None;
         self.caption = None;
@@ -162,11 +162,11 @@ impl ReferenceUi {
         }
     }
 
-    /// What the tool asks of the game this frame beyond the person's clicks: the session that
+    /// What the page asks of the game this frame beyond the person's clicks: the session that
     /// looks over the run, opened once there is a run to look over.
     pub(super) fn wanted(&mut self, view: &SandboxView) -> Option<SandboxCommand> {
         let draft = view.scenario_draft.as_ref()?;
-        let want = view.mode == Mode::Edit
+        let want = view.mode == Mode::Setup
             && view.session.is_none()
             && draft.reference_frames.is_some()
             && !draft.recording;
@@ -177,7 +177,7 @@ impl ReferenceUi {
         None
     }
 
-    /// Carries out a key of the tool's, returning what it asks for, or `None` for a key it doesn't
+    /// Carries out a key of the page's, returning what it asks for, or `None` for a key it doesn't
     /// take. `preview` is the session looking over the run, if it is open.
     pub(super) fn key(
         &mut self,
@@ -191,7 +191,7 @@ impl ReferenceUi {
         match key {
             egui::Key::R if modifiers.alt && !modifiers.ctrl && !modifiers.shift => {
                 if draft.recording {
-                    return Some(vec![SandboxCommand::SetMode(Mode::Edit)]);
+                    return Some(vec![SandboxCommand::BackToSetup]);
                 }
                 if !draft.can_record {
                     return Some(Vec::new());
@@ -259,8 +259,7 @@ fn edit(edit: ScenarioEdit) -> SandboxCommand {
     SandboxCommand::EditScenario(edit)
 }
 
-/// What Record asks for: the run looked over is left first, back to the edited position it is
-/// recorded from.
+/// What Record asks for: the run looked over is left first, back to the setup it is recorded from.
 fn record(previewing: bool) -> Vec<SandboxCommand> {
     let mut asked = Vec::new();
     if previewing {
@@ -270,7 +269,7 @@ fn record(previewing: bool) -> Vec<SandboxCommand> {
     asked
 }
 
-/// Draws the strip under the bar, returning where it is.
+/// Draws the strip under the bar, returning where it is, or `None` with no run in it.
 pub(super) fn strip(
     ctx: &Context,
     state: &mut ReferenceUi,
@@ -280,6 +279,10 @@ pub(super) fn strip(
     asked: &mut Vec<SandboxCommand>,
 ) -> Option<Rect> {
     let draft = view.scenario_draft.as_ref()?;
+    let opening = draft.reference_frames.is_some() && view.mode == Mode::Setup;
+    if !draft.recording && preview.is_none() && !opening {
+        return None;
+    }
     Some(strip_panel(
         ctx,
         "sb_sandbox_reference_strip",
@@ -289,10 +292,8 @@ pub(super) fn strip(
                 recording(ui, view, draft, asked);
             } else if let Some(session) = preview.filter(|x| x.mode != ScenarioMode::Opening) {
                 transport(ui, state, view, draft, session, width, asked);
-            } else if draft.reference_frames.is_some() {
-                note_line(ui, &tr!("sandbox.referenceOpening", "Opening the run…"));
             } else {
-                no_run(ui, draft, asked);
+                note_line(ui, &tr!("sandbox.referenceOpening", "Opening the run…"));
             }
         },
     ))
@@ -356,49 +357,12 @@ fn strip_button(
     enabled: bool,
 ) -> egui::Response {
     let spec = text::button_label(13.0).with_letter_spacing(1.2);
-    let galley = spec.galley(ui, label);
-    let size = vec2(galley.size().x + 44.0, 30.0);
+    let size = vec2(spec.galley(ui, label).size().x + 44.0, 30.0);
     let plate = match primary {
         true => widgets::ButtonPlate::primary(),
         false => widgets::ButtonPlate::standard(),
     };
-    let response = ui
-        .add_enabled_ui(enabled, |ui| {
-            widgets::plate_button_aligned(ui, &spec, label, size, plate, egui::Align::Max, 12.0)
-        })
-        .inner;
-    let color = match enabled {
-        true => theme::TEXT_PRIMARY,
-        false => theme::alpha(theme::TEXT_PRIMARY, theme::DISABLED_OPACITY),
-    };
-    paint_icon(
-        ui.painter(),
-        pos2(response.rect.left() + 18.0, response.rect.center().y),
-        16.0,
-        icon,
-        color,
-    );
-    response
-}
-
-/// The strip with no run yet: Record, its Tooltip saying what it does or why it can't.
-fn no_run(ui: &mut Ui, draft: &super::ScenarioDraftView, asked: &mut Vec<SandboxCommand>) {
-    let label = tr!("sandbox.referenceRecord", "Record");
-    let button = strip_button(ui, Icon::Record, &label, true, draft.can_record);
-    let why = match draft.can_record {
-        true => tr!(
-            "sandbox.referenceRecordNote",
-            "Plays from the edited position. Play your side as it should be played, then Stop."
-        ),
-        false => tr!(
-            "sandbox.referenceRecordUnavailable",
-            "Save the scenario and open it again to record a reference run."
-        ),
-    };
-    hint(ui, &button, &label, Some(&why), &["Alt", RECORD_KEY]);
-    if button.clicked() {
-        asked.extend(record(false));
-    }
+    bar::plate_chip(ui, icon, label, size, plate, enabled)
 }
 
 /// The strip while the run is recorded: how long it is so far, who is recorded, and Stop.
@@ -416,12 +380,12 @@ fn recording(
         &label,
         Some(&tr!(
             "sandbox.referenceStopNote",
-            "Keeps what was played as the reference run, back at the edited position."
+            "Keeps what you played as the example run."
         )),
         &["Alt", RECORD_KEY],
     );
     if stop.clicked() {
-        asked.push(SandboxCommand::SetMode(Mode::Edit));
+        asked.push(SandboxCommand::BackToSetup);
     }
     let (dot, _) = ui.allocate_exact_size(vec2(12.0, HEIGHT), Sense::hover());
     ui.painter()
@@ -530,7 +494,7 @@ fn transport(
     if state.confirming_replace {
         note_line(
             ui,
-            &tr!("sandbox.referenceReplaceAsk", "Replace the reference run?"),
+            &tr!("sandbox.referenceReplaceAsk", "Replace the example run?"),
         );
         let replace = strip_button(
             ui,
@@ -585,7 +549,7 @@ fn transport(
         &again_label,
         Some(&tr!(
             "sandbox.referenceRecordAgainNote",
-            "Replaces the reference run. The moments stay where they are."
+            "Replaces the example run. The moments stay where they are."
         )),
         &["Alt", RECORD_KEY],
     );
@@ -688,7 +652,7 @@ pub(super) fn paint_diamond(painter: &egui::Painter, center: Pos2, size: f32, fi
     ));
 }
 
-/// The Reference tool's inspector: the run, the moments along it, and the moment picked.
+/// The example run's page: the run, the moments along it, and the moment picked.
 pub(super) fn inspector(
     ui: &mut Ui,
     state: &mut ReferenceUi,
@@ -701,18 +665,38 @@ pub(super) fn inspector(
         return;
     };
     let Some(frames) = draft.reference_frames else {
-        section(ui, &tr!("sandbox.referenceRun", "Reference run"));
         if !draft.can_record {
             note(
                 ui,
                 &tr!(
                     "sandbox.referenceRecordUnavailable",
-                    "Save the scenario and open it again to record a reference run."
+                    "Save the scenario and open it again to record an example run."
                 ),
             );
+            return;
+        }
+        let label = tr!("sandbox.referenceRecord", "Record");
+        let size = vec2(ui.available_width(), CHIP_ROW + 4.0);
+        let plate = widgets::ButtonPlate::standard();
+        let record_run = bar::plate_chip(ui, Icon::Record, &label, size, plate, true);
+        let why = tr!(
+            "sandbox.referenceRecordNote",
+            "Plays from 0:00. Play your side as it should be played, then Stop."
+        );
+        hint(ui, &record_run, &label, Some(&why), &["Alt", RECORD_KEY]);
+        if record_run.clicked() {
+            asked.extend(record(false));
         }
         return;
     };
+    if let Some(stale) = draft.stale_reference() {
+        super::authoring::warning(ui, &stale);
+    }
+    // The run is looked over from the setup, which going back to on its own would take whoever has
+    // run on from it away from where they are.
+    if super::groups::to_setup(ui, view, asked) {
+        return;
+    }
     match state
         .moment
         .and_then(|x| draft.moments.get(x).map(|m| (x, m)))
@@ -723,7 +707,7 @@ pub(super) fn inspector(
                 ui,
                 &tr!(
                     "sandbox.referenceRunLength",
-                    "Reference run · {{time}}",
+                    "Example run · {{time}}",
                     time = clock_of_frames(frames)
                 ),
             );

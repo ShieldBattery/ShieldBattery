@@ -1,9 +1,9 @@
-//! Keeping a sandbox game's edited position while it is played, and putting it back after.
+//! Keeping a sandbox game's setup while the game runs from it, and putting it back after.
 //!
-//! A sandbox game keeps one state of its simulation: the edited position, taken as Play starts and
-//! again each time Edit from here replaces it (see [`super::mode`]). It is put back each time Play
-//! ends or is restarted, as often as the person likes, and the game plays on from it like from any
-//! other frame.
+//! A sandbox game keeps one state of its simulation: the setup, taken as the game runs from it and
+//! again each time starting from here replaces it (see [`super::mode`]). It is put back each time
+//! the game goes back to 0:00, as often as the person likes, and the game plays on from it like
+//! from any other frame.
 //!
 //! A state is a snapshot of the rollback engine's layout ([`Snapshots`]), compressed and kept for
 //! as long as the game runs the way replay seeking keeps its keyframes ([`crate::replay_seek`]),
@@ -76,7 +76,7 @@ impl SavedState {
     }
 }
 
-/// What the sandbox controls show of the edited position.
+/// What the sandbox controls show of the setup.
 #[derive(Clone, Debug, Default)]
 pub struct StatePanel {
     /// Why this game can't keep its state, once that is known.
@@ -109,8 +109,8 @@ struct States {
     codec: Option<Codec>,
     /// Why this game can't save its state, once that is known.
     unavailable: Option<String>,
-    edited: Option<SavedState>,
-    /// The frame the edited position was put back on, until a logic step has simulated on from it.
+    setup: Option<SavedState>,
+    /// The frame the setup was put back on, until a logic step has simulated on from it.
     awaiting_first_step: Option<u32>,
 }
 
@@ -122,7 +122,7 @@ impl States {
             layout: None,
             codec: None,
             unavailable: None,
-            edited: None,
+            setup: None,
             awaiting_first_step: None,
         }
     }
@@ -194,16 +194,16 @@ impl States {
         }
     }
 
-    /// Puts the edited position back. Returns what it did, for the log.
+    /// Puts the setup back. Returns what it did, for the log.
     unsafe fn restore(&mut self, bw: &BwScr) -> Result<Restored, String> {
         unsafe {
             let States {
                 layout,
                 codec,
-                edited,
+                setup,
                 ..
             } = self;
-            let state = edited.as_mut().ok_or("no position is kept")?;
+            let state = setup.as_mut().ok_or("no position is kept")?;
             let (Some(layout), Some(codec)) = (layout, codec) else {
                 return Err("there is no snapshot layout".into());
             };
@@ -387,13 +387,13 @@ pub(super) unsafe fn prepare(bw: &BwScr) {
     }
 }
 
-/// Whether there is an edited position to put back.
+/// Whether there is a setup to put back.
 pub(super) fn is_kept() -> bool {
-    STATES.lock().edited.is_some()
+    STATES.lock().setup.is_some()
 }
 
-/// Takes the simulation's state as it is now as the edited position, in place of the one kept
-/// before. Returns whether it could.
+/// Takes the simulation's state as it is now as the setup, in place of the one kept before.
+/// Returns whether it could.
 pub(super) unsafe fn save(bw: &BwScr) -> bool {
     unsafe {
         let Some(frame) = bw.rollback_frame_count() else {
@@ -420,7 +420,7 @@ pub(super) unsafe fn save(bw: &BwScr) -> bool {
                     frame,
                     &probed,
                 );
-                states.edited = Some(state);
+                states.setup = Some(state);
                 true
             }
             Err(refused) => {
@@ -434,7 +434,7 @@ pub(super) unsafe fn save(bw: &BwScr) -> bool {
     }
 }
 
-/// Puts the edited position back, returning whether it could, with the selection of the player the
+/// Puts the setup back, returning whether it could, with the selection of the player the
 /// person acts as kept as it was rather than as the position had it.
 ///
 /// The game sends a selection command only for a selection that differs from the last one it
@@ -454,6 +454,28 @@ pub(super) unsafe fn restore(bw: &BwScr) -> bool {
             super::authoring::forget_lost_while_running();
         }
         restored
+    }
+}
+
+/// Runs `f` with the setup put back in place of the moment the game has reached, then puts that
+/// moment back with everything the person sees of it as it was. Returns what `f` did, or `None`
+/// when the setup or the moment couldn't be kept or put back, `f` then not run.
+pub(super) unsafe fn on_setup<R>(bw: &BwScr, f: impl FnOnce() -> R) -> Option<R> {
+    unsafe {
+        let mut moment = capture(bw)?;
+        if !restore_position(bw) {
+            return None;
+        }
+        let result = f();
+        if !put_back(bw, &mut moment) {
+            // Left on the setup, which nothing later mistakes for the moment: the game's mode still
+            // counts the run from it, now at its first frame.
+            return Some(result);
+        }
+        if let Some(player) = super::control::acting_as(bw) {
+            bw.rollback_select_local(&bw.simulated_selection_of(player.into()));
+        }
+        Some(result)
     }
 }
 
@@ -490,12 +512,12 @@ unsafe fn keep_selection(bw: &BwScr, player: u8, selected: Vec<SelectedUnit>) {
     }
 }
 
-/// Puts the edited position back, as the state has it, returning whether it could.
+/// Puts the setup back, as the state has it, returning whether it could.
 unsafe fn restore_position(bw: &BwScr) -> bool {
     unsafe {
         let mut states = STATES.lock();
         let Some(from) = bw.rollback_frame_count() else {
-            debug!("Sandbox: put the edited position back: no game");
+            debug!("Sandbox: put the setup back: no game");
             return false;
         };
         let started = Instant::now();
@@ -511,7 +533,7 @@ unsafe fn restore_position(bw: &BwScr) -> bool {
                 }
                 let probed = probe(bw);
                 debug!(
-                    "Sandbox: put the edited position back at frame {} from frame {from}: {} raw \
+                    "Sandbox: put the setup back at frame {} from frame {from}: {} raw \
                      bytes, {} compressed, in {:.2} ms; {} queued turns of the player's own made \
                      keep-alives; state {probed}",
                     restored.frame,
@@ -529,14 +551,14 @@ unsafe fn restore_position(bw: &BwScr) -> bool {
                 true
             }
             Err(reason) => {
-                debug!("Sandbox: couldn't put the edited position back at frame {from}: {reason}");
+                debug!("Sandbox: couldn't put the setup back at frame {from}: {reason}");
                 false
             }
         }
     }
 }
 
-/// A state of the simulation kept apart from the edited position, to be put back as often as asked:
+/// A state of the simulation kept apart from the setup, to be put back as often as asked:
 /// the start of a run of a scenario, or one of the keyframes a run is sought through.
 #[derive(Clone)]
 pub(super) struct Kept(SavedState);
@@ -548,7 +570,7 @@ impl Kept {
     }
 }
 
-/// Takes the simulation's state as it is now, apart from the edited position, or `None` when the
+/// Takes the simulation's state as it is now, apart from the setup, or `None` when the
 /// game can't keep its state.
 pub(super) unsafe fn capture(bw: &BwScr) -> Option<Kept> {
     unsafe {
@@ -598,7 +620,7 @@ pub(super) unsafe fn put_back(bw: &BwScr, kept: &mut Kept) -> bool {
     }
 }
 
-/// Logs the first logic step that simulates on from the edited position put back, once it has.
+/// Logs the first logic step that simulates on from the setup put back, once it has.
 pub(super) unsafe fn after_step(bw: &BwScr) {
     unsafe {
         let mut states = STATES.lock();
@@ -610,13 +632,11 @@ pub(super) unsafe fn after_step(bw: &BwScr) {
             return;
         };
         states.awaiting_first_step = None;
-        debug!(
-            "Sandbox: first step from the edited position simulated frame {frame} from frame {restored}"
-        );
+        debug!("Sandbox: first step from the setup simulated frame {frame} from frame {restored}");
     }
 }
 
-/// What the sandbox controls show of the edited position.
+/// What the sandbox controls show of the setup.
 pub(super) fn panel() -> StatePanel {
     STATES.lock().panel()
 }

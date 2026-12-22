@@ -1,12 +1,12 @@
 ---
 name: sandbox-roundtrip
-description: Check that a saved sandbox position still comes back exactly and that a scenario plays back the same every time - open committed fixture scenarios (every unit state, all three races) in a dev app instance's game, check every state settles, save, reopen and re-save and compare the scenarios, play from the edited position and back with equal state hashes, watch a scenario's reference run to the same state hash twice and in another launch, try, rewind, seek and review attempts to the hashes they had, record a reference run in the builder and play it back from the saved file, add a moment while looking over the run in the builder, try past research finishing again after watching it finish, record a computer side's orders and play them back the same in the builder and in another launch, with their fallbacks, play a computer side by simple rules the same every time with each reaction happening, place a passing attempt on the same level every time and keep its best, open a format 1 scenario, and practise a moment cut from a replay straight in Try (the same every time, rewound to the moment, the other side held still, saved, played as the other side, and a replay side that drifts handing over on the same frame every time), on the 64-bit or 32-bit game. Run it before and after changing the sandbox (game/src/bw_scr/sandbox), the scenario format (common/sandbox/scenario.ts, game/src/sandbox_scenario.rs) or the app's scenario handling.
+description: Check that a saved sandbox position still comes back exactly and that a scenario plays back the same every time - open committed fixture scenarios (every unit state, all three races) in a dev app instance's game, check every state settles, save, reopen and re-save and compare the scenarios, run from the setup and back with equal state hashes, restart running and paused and start from a moment reached, watch a scenario's reference run to the same state hash twice and in another launch, try, rewind, seek and review attempts to the hashes they had, record a reference run in the builder and play it back from the saved file, add a moment while looking over the run in the builder, try past research finishing again after watching it finish, record a computer side's orders and play them back the same in the builder and in another launch, with their fallbacks, play a computer side by simple rules the same every time with each reaction happening, place a passing attempt on the same level every time and keep its best, open a format 1 scenario, and practise a moment cut from a replay straight in Try (the same every time, rewound to the moment, the other side held still, saved, played as the other side, and a replay side that drifts handing over on the same frame every time), on the 64-bit or 32-bit game. Run it before and after changing the sandbox (game/src/bw_scr/sandbox), the scenario format (common/sandbox/scenario.ts, game/src/sandbox_scenario.rs) or the app's scenario handling.
 ---
 
 # Sandbox round trip
 
 ```bash
-node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,drift,play,record,editrecord,preview,finish,long,gas,untouched,v1,zgoals,tgoals,nogoals,layered,fallback,rules,levels,cut,handover]
+node .claude/skills/sandbox-roundtrip/roundtrip.mjs [--instance N] [--x86] [--keep] [--only terran,zerg,protoss,drift,clock,play,record,editrecord,preview,finish,long,gas,untouched,v1,zgoals,tgoals,nogoals,layered,fallback,rules,levels,cut,handover]
 ```
 
 Unattended, a few minutes. It needs the dev stack up (**dev-env** skill), a debug game DLL built
@@ -25,19 +25,19 @@ plays them meanwhile.
 Exit code 0 only if every check passed.
 
 The game is driven only through debug-build controls: `window.__sbDebugGame.queryGameState` (whose
-`sandbox` field reports the mode, the frame, the settle's report, the state each position was kept
+`sandbox` field reports the mode, the clock, whether it is paused, the frame, the settle's report, the state each position was kept
 and put back with, each run's notes (`runs`: a reference run's or attempt's start, end, seek,
 rewind, try-from-here, and a recording's start and end, each with the frame of the run and its
 state hash), every attempt kept with its outcome, events and commands, the session's goals,
 moments and frame, the reference run's state hash at each of its frames, and each save's outcome)
-and the `activeGameDebugSandbox` IPC (save, play, edit, record, watch, try, continue, rewind, stop,
+and the `activeGameDebugSandbox` IPC (save, back to the setup, restart, start from here, record, watch, try, continue, rewind, stop,
 seek, flip, try from here, pause, speed, acting as another player, erasing in a box and the
 scenario changes, queued exactly as the overlay's controls queue them; and `command`, which sends a
 selection of the units of a type of the player the person acts as and a game command through the
 game's command sender, as their input does). A run that played back recorded sides notes what the
 playback did (`playback`: commands played and dropped, units found by place, orders at units gone
 made attack-moves, units sent on again and sent on after their recording ended). Scenarios are started with
-the client's own `startSandboxGame` action, to edit or to play. No clicks on the overlay, so
+the client's own `startSandboxGame` action, on their setup or to be played. No clicks on the overlay, so
 redesigning it doesn't break this.
 
 ## The checks
@@ -46,12 +46,19 @@ Each case prints one `PASS`/`FAIL` line per check, with a diff on failure.
 
 | Check | Passes when |
 | --- | --- |
-| `1 opens` | The fixture's game starts, its units are rebuilt and settled, and it is in Edit. |
+| `1 opens` | The fixture's game starts, its units are rebuilt and settled, and it stands on its setup. |
 | `2 settle` | The DLL's settle report has every state reached and none given up. |
 | `3a saved = fixture` | Saving straight away gives back the fixture (see comparing, below), and the name given the copy, which holds Cyrillic, Hangul, Hanzi and an emoji. |
-| `4 edit/play/edit hash` | Play runs 300 frames from the edited position; going back to Edit puts back the position kept at the same frame with the same state hash. |
+| `4 setup/run/setup hash` | The game runs 300 frames from the setup; going back to it puts back the position kept at the same frame with the same state hash. |
 | `3b reopened settles` | The saved file opens and settles again. |
 | `3c re-saved = saved` | Saving the reopened game gives back the first save, its name too. |
+| `24a opens paused at 0:00` | `clock`: a Terran base with six Zerglings for the computer (`lingDefence`) opens paused with its clock at 0:00, and stays on the same frame. |
+| `24b restart while running runs on from 0:00` | Restarted at 120 frames or so, the setup comes back with the state hash it was kept with, and the game runs on from it. |
+| `24c changes made paused after 0:00 are of that moment` | A Marine placed and an upgrade given while paused partway leave the game held on its frame, and are noted as changes going back would drop. |
+| `24d the start saved after 0:00 is the setup` | Saving the start from there saves what the setup did, and leaves the game where it was, its changes with it. |
+| `24e restart while paused lands paused at 0:00 without the changes` | The setup comes back with its hash, paused at 0:00, and saves as it did at first. |
+| `24f the other side's units take orders as the game runs` | A move given as the Zerg side, not recording, is taken while the game runs. |
+| `24g starting from here makes the moment the setup` | The game stands paused at 0:00 on the frame it had reached, and the save holds the Marine placed and the Zerglings where the order took them. |
 | `9a opens` | `play`: the muta sample (`common/sandbox/scenario-muta-sample.json`, a copy with a moment added on frame 0) opens to be played, its reference run followed to its end as it opens, from the start hash it was recorded from. |
 | `9b watch = followed` | Watching the reference run at 8x ends on the state hash it was followed to, and notes a state hash for each of its frames. |
 | `9c watch again` | Watching it again ends on the same hash. |
@@ -63,40 +70,40 @@ Each case prints one `PASS`/`FAIL` line per check, with a diff on failure.
 | `9g flip = reference at N` | Turned to the reference run at a frame between keyframes (141, past where `9j` left watching), the reference run's hash is the one watching it had at that frame, and its goals are the ones the attempt was compared with there. |
 | `9h rewind = keyframe` | A rewind of an attempt run 200 frames lands on a keyframe at least 120 frames back, with the keyframe's hash. |
 | `9i second launch` | Opened again, the reference run starts and ends on the same hashes, and an attempt starts on the same hash. |
-| `10a records` | `record`: the muta sample with no reference run opens in Edit, and Record keeps three commands over about 220 frames. |
+| `10a records` | `record`: the muta sample with no reference run opens on its setup, and Record keeps three commands over about 220 frames. |
 | `10b saves it` | The saved file holds the run: its frames, its commands and the start hash. |
 | `10c watched from the builder` | Watching it from the builder ends on the hash the recording ended on. |
 | `10d played back in another launch` | The saved file opened to be played starts on the recording's start hash and follows the run to its end hash. |
-| `12a records from an edited position` | `editrecord`: the muta sample with no reference run opens in Edit, three Mutalisks are added, and Record rebuilds the edited position in the game before recording from it. |
+| `12a records from a changed setup` | `editrecord`: the muta sample with no reference run opens on its setup, three Mutalisks are added, and Record rebuilds the setup in the game before recording from it. |
 | `12b saves it` | The saved file holds the added Mutalisks and the run, with its start hash and where the view was. |
 | `12c played back in another launch` | The saved file opened to be played starts on the rebuilt position's hash and follows the run to the recording's end hash. |
-| `13a moments edited over the run` | `preview`: the muta sample opened in Edit has its reference run looked over from the builder (the Reference tool's session, paused at the run's start); a moment added at frame 150 after a seek there comes into the run, gets a caption (in several scripts, with an emoji) and a path, and Edit puts back the edited position kept at the same frame with the same state hash. |
+| `13a moments edited over the run` | `preview`: the muta sample opened on its setup has its reference run looked over from the builder (paused at the run's start); a moment added at frame 150 after a seek there comes into the run, gets a caption (in several scripts, with an emoji) and a path, and going back puts back the setup kept at the same frame with the same state hash. |
 | `13b saves the moment` | The saved file holds the sample's moments and the new one, with its caption and path, and the reference run unchanged. |
 | `14a watched to its end` | `finish`: the Terran fixture, with a reference run of no commands lasting a second past the first of its research and upgrades finishing, opens to be played and is watched to its end. |
 | `14b tried past it` | An attempt then runs past that frame: the research finishes again in it, which the game's observer UI, whose records the sandbox doesn't put back, has seen finish before. |
 | `16a followed as it opens` | `long`: the Terran fixture, with a reference run of no commands lasting 2880 frames, opens to be played: its reference run is followed to its end over many calls of the game loop, ending on the state hash the harness has for it (`LONG_END_HASH`, the same on both games), and the game logs no `Long frame`. |
 | `16b tried and watched meanwhile` | Opened again, an attempt asked for at once starts before the reference run is followed through, from the same start hash; stopped and reviewed, the follow-through finishes in Review on the same hash, Watch asked meanwhile starts after it, and watching ends on that hash too, with no `Long frame` logged. |
-| `15 gas buildings take their geysers` | `gas`: the Terran fixture opened in Edit, a Refinery made on a free geyser and the position saved: the save lists the place of each completed gas building, the one the rebuild made and the new one, once, with no geyser left under it. |
-| `22a an edit saves the units it left untouched as read` | `untouched`: the drift fixture (with explored tiles added to its players) opened in Edit, its Firebat ordered, its last unit erased and a Marine placed, then Play run and left: the save lists every other unit exactly as the fixture does, index included, though the rebuild pushed the stacked air units apart and a capture reads them elsewhere; the Firebat with its new order, the Marine last, and each player's explored tiles as they were. |
+| `15 gas buildings take their geysers` | `gas`: the Terran fixture opened on its setup, a Refinery made on a free geyser and the position saved: the save lists the place of each completed gas building, the one the rebuild made and the new one, once, with no geyser left under it. |
+| `22a an edit saves the units it left untouched as read` | `untouched`: the drift fixture (with explored tiles added to its players) opened on its setup, its Firebat ordered, its last unit erased and a Marine placed, then the game run and gone back: the save lists every other unit exactly as the fixture does, index included, though the rebuild pushed the stacked air units apart and a capture reads them elsewhere; the Firebat with its new order, the Marine last, and each player's explored tiles as they were. |
 | `22b another edit and save leaves them as read` | The save opened again, another Marine placed and saved: the untouched units and the first Marine are saved as before. |
-| `22c a patrol moved on keeps its way back` | The drift fixture opened in Edit, Play run 16 frames or so and the position kept: the Marine and the Wraith partway along their patrols are saved farther along, with the same patrol and way back as the fixture. |
+| `22c a patrol moved on keeps its way back` | The drift fixture opened on its setup, the game run 16 frames or so and started from there: the Marine and the Wraith partway along their patrols are saved farther along, with the same patrol and way back as the fixture. |
 | `11 v1 converts and opens` | `v1`: `common/sandbox/scenario-v1-sample.json`, of format 1, opens to be played with its goals. |
 | `7a opens to play` | `zgoals`/`tgoals`: the Zerg or Terran fixture, with a pass goal to last 333 frames and fail goals to lose none (of any type, and of the types that change during the attempt), opens to be played. |
 | `7b passes once it lasted` | Attempt 1 passes at frame 333 with nothing lost, while a worker gathers gas, eggs, a Cocoon and a Lurker Egg hatch (`zgoals`) and a Siege Tank unsieges (`tgoals`). |
 | `7c start order left out` | `zgoals`: a Stop given on the start doesn't reach attempt 1, which ends on the same frame and hash as the next. |
-| `17a the Zerg side recorded` | `layered`: a Terran base with six Zerglings for the computer (`lingDefence`), opened in Edit with no reference run: a take in which the author acts as the Zerg side and gives the Zerglings three orders ends as `recordedSides` with the author themselves again, and the save holds the Zerg side `recorded` with those commands, and no reference run. |
+| `17a the Zerg side recorded` | `layered`: `lingDefence` opened on its setup with no reference run: a take in which the author acts as the Zerg side and gives the Zerglings three orders ends as `recordedSides` with the author themselves again, and the save holds the Zerg side `recorded` with those commands, and no reference run. |
 | `17b the person recorded against them` | With the side's recording to end hunting, a take of the person's Marines alone plays the Zerglings back, becomes the reference run and is saved with the commands of both players and an `opponentsHash`; the Zerg side's recording is saved unchanged. |
 | `17c watched twice the same` | Watching the reference run from the builder twice ends both times on the hash the take ended on. |
 | `17d tried twice the same` | Two attempts from the builder, the Zerglings played back in them, have the same hash at frame 300. |
 | `17e the same in another launch` | The saved file opened to be played follows its reference run to the take's end hash with `referenceMatches`, and an attempt has the builder's hash at frame 300. |
-| `18a an order at a unit gone attack-moves` | `fallback`: the Zerglings recorded to attack an SCV: in an attempt with the SCV there the order plays as recorded; with the mineral line erased in Edit, it is made an attack-move to where the SCV stood (`converted`). |
+| `18a an order at a unit gone attack-moves` | `fallback`: the Zerglings recorded to attack an SCV: in an attempt with the SCV there the order plays as recorded; with the mineral line erased on the setup, it is made an attack-move to where the SCV stood (`converted`). |
 | `18b idle units sent on as the recording ends` | A recording of the Zerglings giving no orders, tried with each end: staying sends none on, hunting and an attack-move to the scenario's area send all six, and the three attempts end on different hashes at frame 120. |
 | `18c the same in another launch` | Saved with the attack-move end and opened to be played, an attempt has the builder's hash at frame 120. |
 | `19a tried twice the same` | `rules`: the Zerg rush played by simple rules (`rulesRush`): four Zerglings attack-move into the mineral line at frame 24, fighting back, retreating below 60% to where they started and starting over every 240 frames; two Zerglings and two Hydralisks hold their spot and chase within 5 tiles; the person's Marines attack-move to the mineral line and a Wraith flies past the spot. Two attempts in the builder have the same hash at frame 360 and the same `rules` note, which gave orders. |
 | `19b rewound and tried on from here exactly` | An attempt run to frame 300 and rewound comes back on its keyframe's hash and has the first attempt's hash at frame 360; tried on from frame 200 of its review, the new attempt has it at frame 360 too. |
 | `19c each reaction happens` | The first attempt's `rules` note counts units that fought back, retreated, chased, gave up and went back to their order; with the reactions turned off none happen and the hash at frame 360 differs. |
 | `19d the repeat starts the orders over` | The Raiders' orders were given again in a second round (`repeats`). |
-| `19e an order given in Edit is kept, not run` | With the Guards open and the order time at frame 120, a move given as the Zerg side to the Hydralisks is saved as the Guards' order at frame 120, and the Hydralisks are saved where they stood. |
+| `19e an order given on the setup is kept, not run` | With the Guards open and the order time at frame 120, a move given as the Zerg side to the Hydralisks is saved as the Guards' order at frame 120, and the Hydralisks are saved where they stood. |
 | `19f a reference run recorded against the rules` | A take of the person's Marines ends as `recorded`, and the save holds a reference run with the person's and the rules' commands and an opponents hash, the Zerg side still following its rules. |
 | `19g watched twice the same` | Watched twice from the builder, the reference run ends on the take's hash. |
 | `19h the same in another launch` | The saved file opened to be played follows its reference run to the take's end hash with `referenceMatches`, and an attempt has the builder's hash at frame 360. |
@@ -117,7 +124,7 @@ Each case prints one `PASS`/`FAIL` line per check, with a diff on failure.
 | `23d tried on from after the handover` | Tried on from frame 100 of the attempt reviewed, the side stays handed over (at frame 14) and the attempt has the first attempt's hash at frame 240. The review's playback never loses its place (no `playbackLost` note). |
 | `23e tried on from before the handover` | Tried on from frame 8, the side hands over at frame 14 again and the attempt has the first attempt's hash. |
 | `23f flipped to the replay and back` | Flipped to the replay's run at frame 240 and back, then sought to frame 0 and to 240 again, the attempt has the first attempt's hash, its playback following along without losing its place. |
-| `8a saved without goals` | `nogoals`: the muta sample opened in Edit with every goal removed saves over its file with no goals. |
+| `8a saved without goals` | `nogoals`: the muta sample opened on its setup with every goal removed saves over its file with no goals. |
 | `8b reopens` | That file opens again. |
 | `6 log hygiene` | The game log written during the run has no `Long frame`, `OnIllegalNetRandCall`, `panicked` or `Could not find` line, and there is no new BlizzardError dump or `latest_crash.dmp`. |
 
@@ -142,7 +149,7 @@ reference run and moments must be equal, and the creep equal tile for tile.
   (or the capture reads them back differently); `3c` failing too means it isn't even stable from
   the game's own save. Look at the game log's `Sandbox scenario:` lines for the rebuild and settle.
 - `2 settle` lists each state given up on as the scenario unit's index, the goal and why.
-- `4` failing means the edited position kept on entering Play is not what comes back on leaving it:
+- `4`/`24b`/`24e` failing on the hash means the setup kept as the game leaves it is not what comes back:
   some state the snapshot misses. The rollback skill's snapshot-range notes apply.
 - `9*`/`10*` failing with different hashes means a run doesn't play back as it was run: a command
   kept on another frame than it ran, the synced RNG seeded elsewhere, or state the snapshots miss.

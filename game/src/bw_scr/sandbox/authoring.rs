@@ -7,9 +7,9 @@
 //! names is the game's unique id for it ([`UnitTag`]), and a command of the reference run is the
 //! game player id it runs as. Save turns those into a scenario player's index and the indexes the
 //! units are saved at. A unit keeps its id through every position put back (see [`super::state`]),
-//! so a goal names the same units in Edit, in Play and in every attempt. A unit erased while the
-//! game is edited is dropped from every goal and ring naming it; one lost while the world runs is
-//! dropped once the position it was lost in is kept, or left as the edited one.
+//! so a goal names the same units on the setup, as the game runs from it and in every attempt. A
+//! unit removed on the setup is dropped from every goal and ring naming it; one lost while the
+//! world runs is dropped once the position it was lost in is made the setup, or left as it.
 //!
 //! A reference run plays back only on the position it was recorded from, which its start hash
 //! names: one kept while the position changes is not dropped, but no longer matches it (see
@@ -24,7 +24,7 @@
 //! does (see [`super::rules`]).
 //!
 //! While one of a rules side's groups is open in the builder, an order given to that side's units
-//! in Edit is kept as the group's order at the builder's order time rather than run (see
+//! on the setup is kept as the group's order at the builder's order time rather than run (see
 //! [`keep_as_timed_order`]).
 //!
 //! A scenario with goals can have levels: a headline number and the bars that place a passing
@@ -1597,7 +1597,7 @@ static EDITING: Mutex<Editing> = Mutex::new(Editing {
 
 static AUTHORED: Mutex<Option<Authored>> = Mutex::new(None);
 
-/// Whether the edited position, or the goals, changed since the reference run was recorded or read:
+/// Whether the setup, or the goals, changed since the reference run was recorded or read:
 /// the run may then no longer play back, or no longer meet the goals.
 static POSITION_CHANGED: AtomicBool = AtomicBool::new(false);
 static GOALS_CHANGED: AtomicBool = AtomicBool::new(false);
@@ -1608,11 +1608,12 @@ pub(super) fn reset_for_game_init() {
     *EDITING.lock() = Editing::default();
     *LEVELS.lock() = LevelsEditing::default();
     LOST_WHILE_RUNNING.lock().clear();
+    SETUP_ROSTER.lock().clear();
     POSITION_CHANGED.store(false, Ordering::Relaxed);
     GOALS_CHANGED.store(false, Ordering::Relaxed);
 }
 
-/// Notes that the edited position changed, which a reference run recorded before may no longer play
+/// Notes that the setup changed, which a reference run recorded before may no longer play
 /// back on.
 pub(super) fn note_position_changed() {
     if AUTHORED
@@ -1743,8 +1744,33 @@ pub(super) fn sides_for_save(
     })
 }
 
-/// Carries out `change`. Only an edited game changes what is made, and the reference run being
-/// looked over in the builder its moments.
+/// Whether `change` is to a side's simple rules, whose groups name units where they stand on the
+/// setup.
+fn changes_groups(change: &Change) -> bool {
+    matches!(
+        change,
+        Change::NewGroup { .. }
+            | Change::AddToGroup { .. }
+            | Change::RemoveFromGroup { .. }
+            | Change::RemoveGroup(_)
+            | Change::RenameGroup { .. }
+            | Change::OpenGroup(_)
+            | Change::SetOrderCursor(_)
+            | Change::SelectOrder(_)
+            | Change::AddOrder { .. }
+            | Change::SetOrderKind { .. }
+            | Change::SetOrderFrame { .. }
+            | Change::RemoveOrder { .. }
+            | Change::SetFightBack { .. }
+            | Change::SetRetreat { .. }
+            | Change::SetChase { .. }
+            | Change::SetRepeat { .. }
+    )
+}
+
+/// Carries out `change`. What is made changes on the setup and as the game runs from it, but for
+/// the groups of simple rules, which change only on the setup, and the moments of the reference run
+/// while it is looked over.
 pub(super) unsafe fn apply(bw: &BwScr, change: Change) {
     let moment_change = matches!(
         change,
@@ -1758,8 +1784,15 @@ pub(super) unsafe fn apply(bw: &BwScr, change: Change) {
             | Change::RemoveMoment(_)
     );
     let previewing = super::session::is_preview();
-    if mode::mode() != mode::Mode::Edit && !(moment_change && previewing) {
-        debug!("Sandbox authoring: {change:?}: the game isn't edited");
+    let allowed = match mode::mode() {
+        mode::Mode::Setup => true,
+        mode::Mode::Run => {
+            !super::session::is_recording() && (mode::changes_setup() || !changes_groups(&change))
+        }
+        _ => moment_change && previewing,
+    };
+    if !allowed {
+        debug!("Sandbox authoring: {change:?}: not in {:?}", mode::mode());
         return;
     }
     let change = match change {
@@ -1880,8 +1913,8 @@ unsafe fn centre(bw: &BwScr, units: &[u32]) -> Option<(i32, i32)> {
     })
 }
 
-/// Keeps `command`, given in Edit as the game player `player`, as the order of the group open in
-/// the builder at its order time, when `player` is that group's side and the command one a group
+/// Keeps `command`, given on the setup as the game player `player`, as the order of the group open
+/// in the builder at its order time, when `player` is that group's side and the command one a group
 /// can be given: a right click, a move, attack, attack-move or patrol, a gather, a hold or a stop.
 /// Returns whether it kept it; the command is then not run. Other commands, selections among
 /// them, run as they always do.
@@ -2640,16 +2673,15 @@ fn mark_as_held(mark: MomentMark) -> Option<MomentMark> {
     }
 }
 
-/// The units named by a goal or a ring that were lost while the world ran, since the position it
-/// was last put back to or kept: dropped if the position they were lost in becomes the edited one,
-/// forgotten if the edited position is put back.
+/// The units named by a goal or a ring that were lost since the game ran from the setup: dropped if
+/// the moment they were lost by becomes the setup, forgotten if the setup is put back.
 static LOST_WHILE_RUNNING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
-/// Follows the units goals and rings name: in Edit, drops every one that isn't on the map any
-/// more; while the world runs, notes every one lost, to drop if the position it was lost in is
-/// kept (see [`drop_lost_while_running`]). Runs after every logic step, and after the edits made
-/// between them, so that a slot taken again by later units never passes one of them off as a
-/// named one (see [`UnitTag`]).
+/// Follows the units goals and rings name: on the setup, drops every one that isn't on the map any
+/// more; once the game runs from it, notes every one lost, to drop if the moment it was lost by
+/// becomes the setup (see [`drop_lost_while_running`]). Runs after every logic step, and after the
+/// edits made between them, so that a slot taken again by later units never passes one of them off
+/// as a named one (see [`UnitTag`]).
 pub(super) unsafe fn follow_targets(bw: &BwScr) {
     // A rebuild of the position names its units anew once it is done.
     if scenario::is_rebuild_due() {
@@ -2666,8 +2698,8 @@ pub(super) unsafe fn follow_targets(bw: &BwScr) {
     // A unit loaded in a transport or a Bunker still has its id.
     let gone = |tag: u32| unsafe { UnitTag(tag).unit(bw).is_none() };
     match mode::mode() {
-        mode::Mode::Edit => authored.drop_units(gone),
-        mode::Mode::Play => {
+        _ if mode::changes_setup() => authored.drop_units(gone),
+        mode::Mode::Run => {
             let mut lost = LOST_WHILE_RUNNING.lock();
             for tag in named {
                 if !lost.contains(&tag) && gone(tag) {
@@ -2680,8 +2712,8 @@ pub(super) unsafe fn follow_targets(bw: &BwScr) {
     }
 }
 
-/// Drops the units lost while the world ran from what names them, now that the position they were
-/// lost in is kept as the edited one.
+/// Drops the units lost since the game ran from the setup from what names them, now that the moment
+/// they were lost by is the setup.
 pub(super) fn drop_lost_while_running() {
     let lost = std::mem::take(&mut *LOST_WHILE_RUNNING.lock());
     if lost.is_empty() {
@@ -2692,7 +2724,7 @@ pub(super) fn drop_lost_while_running() {
     }
 }
 
-/// Forgets the units lost while the world ran, the position they were lost in put back.
+/// Forgets the units lost since the game ran from the setup, which has been put back.
 pub(super) fn forget_lost_while_running() {
     LOST_WHILE_RUNNING.lock().clear();
 }
@@ -2706,7 +2738,7 @@ pub struct GoalDraft {
     pub label: Option<String>,
     /// Its count, or the seconds of a goal of time.
     pub amount: u32,
-    /// For a Kill goal, how many units it counts are on the map now.
+    /// For a Kill goal, how many units it counts are on the setup.
     pub available: Option<u32>,
     /// The area it refers to, by index.
     pub area: Option<usize>,
@@ -2724,7 +2756,7 @@ pub struct DraftPanel {
     pub moments: Vec<MomentDraft>,
     /// How many frames the reference run lasts, if there is one.
     pub reference_frames: Option<u32>,
-    /// Whether the edited position, and the goals, changed since the reference run was recorded.
+    /// Whether the setup, and the goals, changed since the reference run was recorded.
     pub position_changed: bool,
     pub goals_changed: bool,
     /// Whether a reference run can be recorded in this game (see [`scenario::can_rebuild`]).
@@ -2829,13 +2861,11 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<DraftPanel> {
             .pass
             .iter()
             .any(|x| matches!(x, PassGoal::Kill { .. }));
-        let on_map: Vec<Unit> = match kills {
-            true => super::units_with_loaded(bw)
-                .into_iter()
-                .filter(|&x| !is_dying_or_erased(x))
-                .collect(),
+        let on_setup = match kills {
+            true => setup_roster(bw),
             false => Vec::new(),
         };
+        let lost = LOST_WHILE_RUNNING.lock().clone();
         let pass = authored.goals.pass.iter().map(|goal| {
             let (amount, owner, available) = match goal {
                 PassGoal::Kill {
@@ -2848,17 +2878,15 @@ pub(super) unsafe fn panel(bw: &BwScr) -> Option<DraftPanel> {
                     let available = match units.is_empty() {
                         false => units
                             .iter()
-                            .filter(|&&x| UnitTag(x).unit(bw).is_some())
+                            .filter(|&&x| lost.contains(&x) || UnitTag(x).unit(bw).is_some())
                             .count() as u32,
-                        true => on_map
+                        true => on_setup
                             .iter()
-                            .filter(|unit| {
-                                unit.player() == *owner
-                                    && unit_type.is_none_or(|x| unit.id().0 == x)
-                                    && !unit.id().is_subunit()
-                                    && !unit.is_hallucination()
+                            .filter(|(player, kind, _)| {
+                                player == owner && unit_type.is_none_or(|x| *kind == x)
                             })
-                            .count() as u32,
+                            .map(|x| x.2)
+                            .sum(),
                     };
                     (*count, Some(*owner), Some(available))
                 }
@@ -3048,9 +3076,28 @@ fn pass_label(goal: &PassGoal) -> &Option<String> {
     }
 }
 
-/// How many units of each kind each of `players` has on the map: by player, then kind, the kinds
-/// with most first.
-pub(super) unsafe fn roster(bw: &BwScr, players: &[u8]) -> Vec<(u8, u16, u32)> {
+/// How many units of each kind each player had on the setup as the game last ran from it.
+static SETUP_ROSTER: Mutex<Vec<(u8, u16, u32)>> = Mutex::new(Vec::new());
+
+/// Keeps what of the setup the goals are made from, as the game runs from it.
+pub(super) unsafe fn note_setup_left(bw: &BwScr) {
+    let roster = unsafe { roster_now(bw) };
+    *SETUP_ROSTER.lock() = roster;
+}
+
+/// How many units of each kind each player has on the setup: by player, then kind, the kinds with
+/// most first. A goal counts the units its runs start with, whatever has become of them since.
+pub(super) unsafe fn setup_roster(bw: &BwScr) -> Vec<(u8, u16, u32)> {
+    match mode::mode() {
+        _ if mode::changes_setup() => unsafe { roster_now(bw) },
+        mode::Mode::Run => SETUP_ROSTER.lock().clone(),
+        _ => Vec::new(),
+    }
+}
+
+/// How many units of each kind each player has on the map, in the same order.
+unsafe fn roster_now(bw: &BwScr) -> Vec<(u8, u16, u32)> {
+    let players: Vec<u8> = unsafe { super::players(bw) }.iter().map(|x| x.id).collect();
     let mut counts: Vec<(u8, u16, u32)> = Vec::new();
     unsafe {
         for unit in super::units_with_loaded(bw) {

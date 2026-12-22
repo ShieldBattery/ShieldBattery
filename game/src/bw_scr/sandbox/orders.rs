@@ -249,6 +249,22 @@ unsafe fn process_as(bw: &BwScr, player: u8, commands: &[u8]) {
 /// Units a player's selection holds at most.
 pub(super) const SELECTION_SLOTS: usize = 12;
 
+/// Whether the game's command `id` only changes what a player has selected or their control groups,
+/// leaving the units as they were.
+pub(super) fn only_selects(id: u8) -> bool {
+    use crate::bw::commands::id as ids;
+    matches!(
+        id,
+        ids::SELECT
+            | ids::SELECT_ADD
+            | ids::SELECT_REMOVE
+            | ids::HOTKEY
+            | ids::SELECT_EXTENDED
+            | ids::SELECT_ADD_EXTENDED
+            | ids::SELECT_REMOVE_EXTENDED
+    )
+}
+
 const HOLD_POSITION: u8 = 0x2b;
 /// The last byte of an order command: the order replaces the unit's orders rather than being
 /// queued after them.
@@ -318,6 +334,16 @@ const MAX_QUEUE: usize = 64;
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn a_selection_leaves_the_units_as_they_were_and_an_order_does_not() {
+        for id in [0x09, 0x0a, 0x0b, 0x13, 0x63, 0x64, 0x65] {
+            assert!(only_selects(id), "{id:#x}");
+        }
+        for id in [0x14, 0x15, 0x1a, 0x1f, 0x2b, 0x60, 0x61] {
+            assert!(!only_selects(id), "{id:#x}");
+        }
+    }
 
     #[test]
     fn a_targeted_order_is_laid_out_as_the_game_reads_it() {

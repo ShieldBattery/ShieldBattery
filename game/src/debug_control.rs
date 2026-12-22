@@ -142,26 +142,27 @@ pub enum DebugSandboxAction {
     PractiseNoteRuns {
         path: String,
     },
-    /// Save the edited position over the scenario the game was started from or last saved as (a
-    /// game started without one saves a new one).
-    Save,
-    /// Run the game from the edited position.
-    Play,
-    /// Hold the world still again, back at the edited position: from Play, or from a scenario
-    /// played from the builder.
-    Edit,
-    /// In Play: run it from the edited position again.
+    /// Save the game over the scenario it was started from or last saved as (a game started without
+    /// one saves a new one): once it has run on from the setup, the moment it has reached, made the
+    /// setup, or with `start` the setup, the game left as it is.
+    Save {
+        #[serde(default)]
+        start: bool,
+    },
+    /// Stand the game on the setup again, paused: from running, from a take of the reference run,
+    /// which this ends and makes the reference run, or from a scenario played from the setup.
+    BackToSetup,
+    /// Go back to the setup, running on from it if the game was running.
     Restart,
-    /// In Play: make the position it has reached the edited one, and go back to Edit on it.
-    EditFromHere,
-    /// Record the scenario's reference run from the edited position: Play, the person's commands
-    /// kept. Edit ends the recording and makes it the reference run.
+    /// Make the moment the game has reached the setup, and stand the game on it, paused.
+    StartFromHere,
+    /// Record the scenario's reference run from the setup, the person's commands kept.
     Record,
-    /// Watch the reference run from the start, opening the scenario on the edited position when
-    /// asked from the builder.
+    /// Watch the reference run from the start, opening the scenario on the setup when asked while
+    /// making it.
     Watch,
-    /// Try the scenario from the start, a new attempt, opening it on the edited position when
-    /// asked from the builder.
+    /// Try the scenario from the start, a new attempt, opening it on the setup when asked while
+    /// making it.
     Try,
     /// Go on from the moment watching stopped at.
     Continue,
@@ -177,7 +178,8 @@ pub enum DebugSandboxAction {
     Flip,
     /// Try on from the frame of the run shown, as a new attempt.
     TryFromHere,
-    /// Pause the world or resume it, where the person can.
+    /// Pause the world or resume it, where the person can: resumed on the setup, the game runs from
+    /// it.
     SetPaused {
         paused: bool,
     },
@@ -204,7 +206,7 @@ pub enum DebugSandboxAction {
         command: Vec<u8>,
     },
     /// Makes `count` units of `unit_type` for game player `player` around map pixel (`x`, `y`), as
-    /// a click of the Units tool does.
+    /// a press on the map with them in hand does.
     Spawn {
         unit_type: u16,
         player: u8,
@@ -212,8 +214,20 @@ pub enum DebugSandboxAction {
         x: i32,
         y: i32,
     },
+    /// Sets the level of the upgrade `upgrade` of game player `player`, as Settings does.
+    SetUpgrade {
+        player: u8,
+        upgrade: u8,
+        level: u8,
+    },
+    /// Gives game player `player` the tech `tech`, or takes it from them, as Settings does.
+    SetTech {
+        player: u8,
+        tech: u8,
+        on: bool,
+    },
     /// Removes the goal at index `goal` of the scenario's goals, pass goals first, as its
-    /// inspector's remove button does. Only an edited game changes its goals.
+    /// remove button does.
     RemoveGoal {
         goal: usize,
     },
@@ -246,8 +260,8 @@ pub enum DebugSandboxAction {
         moment: usize,
         mark: crate::sandbox_scenario::MomentMark,
     },
-    /// Looks over the reference run from the builder, as the Reference tool does: a session
-    /// opened on the edited position, held paused at the run's start, its moments editable.
+    /// Looks over the reference run while making the scenario, as opening the example run does: a
+    /// session opened on the setup, held paused at the run's start, its moments editable.
     Preview,
     /// In a scenario taken from a replay: has the other sides play the replay from the next
     /// attempt on (`from_replay`) or hold still, as the Opponent control does.
@@ -266,8 +280,8 @@ pub enum DebugSandboxAction {
     SetVision {
         vision: crate::sandbox_scenario::Vision,
     },
-    /// Kills every unit standing inside the map pixels from (`left`, `top`) to (`right`,
-    /// `bottom`), the map's resources left alone, as a box drawn with the Erase tool does.
+    /// Removes every unit standing inside the map pixels from (`left`, `top`) to (`right`,
+    /// `bottom`), the map's resources left alone.
     KillInArea {
         left: i32,
         top: i32,
@@ -275,7 +289,7 @@ pub enum DebugSandboxAction {
         bottom: i32,
     },
     /// Acts as the game player `player`, or as the person themselves for none, as a click on one
-    /// of their units does: while editing, and while a take is recorded.
+    /// of their units does: on the setup, and as the game runs from it.
     ActAs {
         player: Option<u8>,
     },
@@ -596,6 +610,11 @@ pub struct DebugStateResponse {
 #[serde(rename_all = "camelCase")]
 pub struct SandboxSnapshot {
     pub mode: SandboxSnapshotMode,
+    /// How many frames the game has run on from the setup.
+    pub clock: u32,
+    pub paused: bool,
+    /// Whether going back to the setup would drop something the person changed since.
+    pub edited: bool,
     /// The frame the last logic step left the simulation at, or `None` before the first.
     pub frame: Option<u32>,
     /// Whether the units of the scenario the game was started from have been made and brought to
@@ -606,7 +625,7 @@ pub struct SandboxSnapshot {
     /// How bringing the scenario's units to their saved states went, or `None` where none had a
     /// state to be brought to.
     pub settle: Option<SandboxSettleReport>,
-    /// Each time a position was kept to come back to (entering Play) or put back.
+    /// Each time the setup was kept to come back to, as the game ran from it, or put back.
     pub positions: Vec<SandboxPositionNote>,
     /// What happened to the runs of the scenario played: each started, ended, sought, rewound or
     /// recorded, with the state hash it left the world in.
@@ -640,8 +659,10 @@ pub struct SandboxDraftLevelsNote {
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SandboxSnapshotMode {
-    Edit,
-    Play,
+    /// On the setup.
+    Setup,
+    /// Run on from it, paused or not.
+    Run,
     Opening,
     Watch,
     Try,
@@ -685,9 +706,9 @@ pub struct SandboxRunNote {
     pub run: String,
     /// `start`, `end`, `seek`, `rewind`, `tryFromHere`, `record`, `recorded`, `recordedSides`
     /// (a take that gave orders only to computer players' sides, the reference run kept),
-    /// `playback` (what the playback of its computer players' commands did, as an attempt or the
-    /// builder's Play ends), or `rules` (what the simple rules of its computer players' sides did,
-    /// as an attempt, the reference run or the builder's Play ends).
+    /// `playback` (what the playback of its computer players' commands did, as an attempt or a run
+    /// from the setup ends), or `rules` (what the simple rules of its computer players' sides did,
+    /// as an attempt, the reference run or a run from the setup ends).
     pub event: String,
     /// The frame of the run, counted from its start.
     pub frame: u32,
@@ -1223,7 +1244,16 @@ mod tests {
         assert_eq!(
             cmd,
             DebugControlCommand::Sandbox {
-                action: DebugSandboxAction::Save
+                action: DebugSandboxAction::Save { start: false }
+            }
+        );
+        let cmd: DebugControlCommand =
+            serde_json::from_str(r#"{"type":"sandbox","action":{"kind":"save","start":true}}"#)
+                .unwrap();
+        assert_eq!(
+            cmd,
+            DebugControlCommand::Sandbox {
+                action: DebugSandboxAction::Save { start: true }
             }
         );
         let cmd: DebugControlCommand = serde_json::from_str(
@@ -1362,7 +1392,10 @@ mod tests {
                 },
             }),
             sandbox: Some(SandboxSnapshot {
-                mode: SandboxSnapshotMode::Edit,
+                mode: SandboxSnapshotMode::Setup,
+                clock: 0,
+                paused: true,
+                edited: false,
                 frame: Some(1),
                 settled: true,
                 acting_as: None,
@@ -1452,7 +1485,10 @@ mod tests {
                     },
                 },
                 "sandbox": {
-                    "mode": "edit",
+                    "mode": "setup",
+                    "clock": 0,
+                    "paused": true,
+                    "edited": false,
                     "frame": 1,
                     "settled": true,
                     "actingAs": null,

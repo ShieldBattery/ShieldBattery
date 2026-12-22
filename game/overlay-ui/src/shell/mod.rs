@@ -508,10 +508,9 @@ impl Shell {
         self.options_section
     }
 
-    /// Picks a sandbox game's tool, and the unit it places and how many, for a host restoring what a
-    /// player had picked.
-    pub fn set_sandbox_tool(&mut self, tool: crate::sandbox::Tool, unit: Option<(u16, u8)>) {
-        self.sandbox.set_tool(tool, unit);
+    /// A sandbox game's controls, for a host restoring what a player had open and in hand.
+    pub fn sandbox_controls(&mut self) -> &mut SandboxUi {
+        &mut self.sandbox
     }
 
     /// Opens or closes a menu on the alliances screen, for a host restoring what a player had open.
@@ -704,14 +703,25 @@ impl Shell {
             }
             return false;
         }
+        // The keys a sandbox game is run with are never the game's there, whatever is up and whether
+        // or not they have anything to do: F5 is also what switches the game's graphics, so one
+        // pressed with no moment to go back from would change those instead.
+        if matches!(key, Key::F5 | Key::F6 | Key::F7 | Key::F8)
+            && self.host.sandbox
+            && self.host.game_started
+        {
+            if self.sandbox_keys_active() {
+                self.sandbox.scenario_key(key, modifiers);
+            }
+            return true;
+        }
         // A sandbox game removes the player's selected units on the key their own computers
         // delete things with.
         if key == Key::Delete && modifiers.is_none() && self.sandbox_keys_active() {
             return self.sandbox.remove_selection();
         }
-        // A scenario being played takes the keys of what its mode can do: the function keys that
-        // watch and try it, which no race's command card or the game's own keys use, and while it
-        // is watched or reviewed, when the person's commands go nowhere, the keys of a player.
+        // A scenario being played takes the other keys of what its mode can do: while it is watched
+        // or reviewed, when the person's commands go nowhere, those of a player.
         if self.sandbox_keys_active() && self.sandbox.scenario_key(key, modifiers) {
             return true;
         }
@@ -756,10 +766,10 @@ impl Shell {
         self.host.sandbox && self.sandbox.is_hidden()
     }
 
-    /// Whether a sandbox game's removal is armed, which is when the host has to say where units
-    /// stand on screen (see [`SandboxView::unit_points`]).
-    pub fn sandbox_removing(&self) -> bool {
-        self.host.sandbox && self.sandbox.removing()
+    /// The race whose upgrades a sandbox game's settings list, which is when the host has to say
+    /// what they are (see [`SandboxView::research`]).
+    pub fn sandbox_research_race(&self) -> Option<crate::sandbox::SpawnRace> {
+        self.sandbox.research_race().filter(|_| self.host.sandbox)
     }
 
     /// Whether a sandbox game's own keys are the shell's: nothing of ours or of the game's is up to
@@ -1043,9 +1053,8 @@ impl Shell {
         if let Some(paused) = outcome.set_paused {
             self.set_paused(paused);
         }
-        if outcome.sandbox_back_to_edit {
-            self.sandbox
-                .issue(SandboxCommand::SetMode(crate::sandbox::Mode::Edit));
+        if outcome.sandbox_back_to_setup {
+            self.sandbox.issue(SandboxCommand::BackToSetup);
             if self.top_modal() == Some(id) {
                 self.dismiss_top_modal();
             }
@@ -2161,5 +2170,25 @@ mod tests {
         assert!(!playing.sandbox_pause_key());
         assert!(!playing.sandbox_hide_key());
         assert!(!playing.key_pressed(Key::Delete, Modifiers::NONE));
+    }
+
+    #[test]
+    fn the_keys_a_sandbox_is_run_with_never_reach_the_game() {
+        let keys = [Key::F5, Key::F6, Key::F7, Key::F8];
+        let all_taken = |shell: &mut Shell| {
+            keys.iter().all(|&key| {
+                shell.key_pressed(key, Modifiers::NONE) && shell.key_pressed(key, Modifiers::SHIFT)
+            })
+        };
+        // Before a frame has said what there is to run, with the controls hidden, and under a menu.
+        let mut shell = sandbox_shell();
+        assert!(all_taken(&mut shell));
+        assert!(shell.sandbox_hide_key());
+        assert!(all_taken(&mut shell));
+        shell.open_modal(ModalId::GameMenu);
+        assert!(all_taken(&mut shell));
+        assert_eq!(shell.sandbox.pending, []);
+        let mut playing = playing_shell();
+        assert!(!playing.key_pressed(Key::F5, Modifiers::NONE));
     }
 }

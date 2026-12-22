@@ -1,5 +1,11 @@
-use egui::{Color32, Context, Event, Id, Modifiers, PointerButton, RawInput, Rect, pos2, vec2};
+use egui::{
+    Color32, Context, Event, Id, Modifiers, MouseWheelUnit, PointerButton, RawInput, Rect, Vec2,
+    pos2, vec2,
+};
 
+use super::bar::{BAND_START, RESOURCES_WIDTH};
+use super::icons::Icon;
+use super::palette::{WHEEL_NOTCH, roster, shared_first_word};
 use super::*;
 use crate::kit::pixels::{SIZE_PERCENTS, pixels_per_point};
 
@@ -31,13 +37,16 @@ fn player(id: u8, name: &str, you: bool) -> PlayerView {
         ai_off: !you,
         minerals: 50,
         gas: 0,
+        research: ResearchState::default(),
     }
 }
 
-/// The busiest the bar gets: playing paused, a scenario with a long name.
+/// The most the bar holds: the game paused after 0:00, with something changed there.
 fn busiest() -> (SandboxUi, SandboxView) {
     let view = SandboxView {
-        mode: Mode::Play,
+        mode: Mode::Run,
+        clock: 85_690,
+        edited: true,
         paused: true,
         speed: 0,
         cheats: Cheat::ALL.iter().map(|&cheat| (cheat, true)).collect(),
@@ -51,13 +60,18 @@ fn busiest() -> (SandboxUi, SandboxView) {
             is_building: false,
         }],
         map_name: "The Gardens".into(),
-        scenario: ScenarioView {
-            name: Some("The Gardens 2026-12-18 14:03 lings".into()),
-            ..ScenarioView::default()
-        },
         ..SandboxView::default()
     };
     (SandboxUi::default(), view)
+}
+
+/// A game on its setup.
+fn on_setup() -> (SandboxUi, SandboxView) {
+    let (ui, mut view) = busiest();
+    view.mode = Mode::Setup;
+    view.clock = 0;
+    view.edited = false;
+    (ui, view)
 }
 
 /// Where the bar ends and where the band it stands in ends, on a screen of `size`.
@@ -80,16 +94,35 @@ fn the_busiest_bar_fits_its_band_at_1080p_with_its_names() {
     for size_percent in [100, 90] {
         let pixels = vec2(1920.0, 1080.0);
         let size = pixels / pixels_per_point(pixels.x, pixels.y, size_percent);
-        assert!(!BarLayout::for_screen(Rect::from_min_size(pos2(0.0, 0.0), size)).compact);
         let (bar, band_end) = bar_and_band(size);
         assert!(bar.left() >= BAND_START * size.y / 1080.0, "{bar:?}");
         assert!(bar.right() < band_end, "{bar:?} runs past {band_end}");
+        for icon in [
+            Icon::Restart,
+            Icon::StartFromHere,
+            Icon::Scenario,
+            Icon::Settings,
+        ] {
+            assert!(chip_width(size, icon).unwrap() > 60.0, "{icon:?} is named");
+        }
+        assert!(chip_width(size, Icon::Step).is_some());
     }
+}
+
+/// How wide the busiest bar's chip of `icon` is on a screen of `size`, if it has it.
+fn chip_width(size: Vec2, icon: Icon) -> Option<f32> {
+    let ctx = context();
+    let (mut ui, view) = busiest();
+    frame(&ctx, &mut ui, &view, size);
+    frame(&ctx, &mut ui, &view, size);
+    ctx.read_response(Id::new(("sb_sandbox_chip", icon)))
+        .map(|x| x.rect.width())
 }
 
 #[test]
 fn the_bar_keeps_off_the_network_chip_and_the_resources_at_every_size() {
     for pixels in [
+        vec2(1024.0, 640.0),
         vec2(1280.0, 720.0),
         vec2(1280.0, 960.0),
         vec2(1920.0, 1080.0),
@@ -111,88 +144,127 @@ fn the_bar_keeps_off_the_network_chip_and_the_resources_at_every_size() {
 }
 
 #[test]
-fn the_busiest_bar_fits_its_band_at_720p_as_glyphs() {
+fn the_bar_keeps_the_names_needed_most_at_720p() {
     let size = vec2(1280.0, 720.0);
-    assert!(BarLayout::for_screen(Rect::from_min_size(pos2(0.0, 0.0), size)).compact);
     let (bar, band_end) = bar_and_band(size);
     assert!(bar.right() < band_end, "{bar:?} runs past {band_end}");
+    assert!(chip_width(size, Icon::Scenario).unwrap() > 60.0);
+    assert!(chip_width(size, Icon::Settings).unwrap() < 60.0);
 }
 
 #[test]
-fn a_four_by_three_screen_gets_the_glyph_bar() {
+fn a_four_by_three_screen_gets_a_played_scenarios_bar_in_glyphs() {
     let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1600.0, 1200.0));
     assert!(BarLayout::for_screen(screen).compact);
 }
 
-/// Where the rail and the inspector are when the game is edited on a screen of `size`.
-fn edit_panels(size: Vec2) -> (Rect, Rect) {
+/// Where the unit palette and the panel, open on the settings, are on a screen of `size`.
+fn panels(size: Vec2) -> (Rect, Rect) {
     let ctx = context();
-    let (mut ui, mut view) = busiest();
-    view.mode = Mode::Edit;
+    let (mut ui, view) = busiest();
+    ui.show_panel(Some(Panel::Settings));
     frame(&ctx, &mut ui, &view, size);
     frame(&ctx, &mut ui, &view, size);
     let area = |id: &str| ctx.memory(|memory| memory.area_rect(Id::new(id))).unwrap();
-    (area("sb_sandbox_rail"), area("sb_sandbox_inspector"))
+    (area("sb_sandbox_palette"), area("sb_sandbox_inspector"))
 }
 
 #[test]
-fn the_rail_stands_above_the_console_and_the_inspector_above_the_command_card() {
+fn the_palette_stands_above_the_console_and_the_panel_above_the_command_card() {
     for (size, console_top, command_card_top) in [
         (vec2(1920.0, 1080.0), 700.0, 733.0),
         (vec2(1280.0, 720.0), 466.0, 488.0),
+        (vec2(1024.0, 640.0), 414.0, 434.0),
     ] {
-        let (rail, inspector) = edit_panels(size);
-        assert!(rail.bottom() <= console_top, "{size:?}: {rail:?}");
-        assert!(rail.left() >= 0.0);
-        assert!(inspector.right() <= size.x, "{size:?}: {inspector:?}");
+        let (palette, panel) = panels(size);
+        assert!(palette.bottom() <= console_top, "{size:?}: {palette:?}");
+        assert!(palette.left() >= 0.0);
         assert!(
-            inspector.top() >= 46.0 * size.y / 1080.0,
-            "{size:?}: {inspector:?}"
+            !palette.intersects(panel),
+            "{size:?}: {palette:?} {panel:?}"
         );
-        assert!(
-            inspector.bottom() <= command_card_top,
-            "{size:?}: {inspector:?}"
-        );
+        assert!(panel.right() <= size.x, "{size:?}: {panel:?}");
+        assert!(panel.top() >= 46.0 * size.y / 1080.0, "{size:?}: {panel:?}");
+        assert!(panel.bottom() <= command_card_top, "{size:?}: {panel:?}");
     }
 }
 
 #[test]
-fn test_draws_neither_the_rail_nor_the_inspector() {
-    let ctx = context();
-    let (mut ui, view) = busiest();
-    let size = vec2(1920.0, 1080.0);
-    frame(&ctx, &mut ui, &view, size);
-    let out = frame(&ctx, &mut ui, &view, size);
-    assert_eq!(out.hit_rects.len(), 1, "only the bar");
+fn the_palette_is_always_up_and_the_panel_only_with_something_to_show() {
+    for paused in [true, false] {
+        for (_, mut view) in [on_setup(), busiest()] {
+            view.paused = paused;
+            let (_, rects) = drawn(
+                &view,
+                SCREEN,
+                &["sb_sandbox_palette", "sb_sandbox_inspector"],
+            );
+            assert!(rects[0].is_some());
+            assert_eq!(rects[1], None);
+            view.selection = Some(selected(1));
+            let (_, rects) = drawn(&view, SCREEN, &["sb_sandbox_inspector"]);
+            assert!(rects[0].is_some());
+        }
+    }
+}
+
+/// A Zergling of `owner`'s, selected.
+fn selected(owner: u8) -> SelectionView {
+    SelectionView {
+        count: 1,
+        name: Some("Zergling".into()),
+        icon: None,
+        owner,
+        unit_type: Some(37),
+        hit_points: 35,
+        max_hit_points: 35,
+        order: Some(OrderView::Idle),
+    }
 }
 
 #[test]
-fn escape_lets_go_of_the_unit_then_the_tool() {
-    let (_, mut view) = busiest();
-    view.mode = Mode::Edit;
-    let mut ui = SandboxUi::default();
+fn the_palette_put_away_leaves_a_button_that_brings_it_back() {
+    let ctx = context();
+    let (mut ui, view) = on_setup();
+    ui.collapse_palette(true);
+    frame(&ctx, &mut ui, &view, SCREEN);
+    frame(&ctx, &mut ui, &view, SCREEN);
+    assert!(area(&ctx, "sb_sandbox_palette").is_none());
+    let tab = area(&ctx, "sb_sandbox_palette_tab").expect("the button");
+    assert!(tab.width() < 160.0, "{tab:?}");
+    click(&view, &mut ui, SCREEN, |ctx| {
+        widget(ctx, Id::new("sb_sandbox_palette_show"))
+    });
+    assert!(!ui.palette.collapsed);
+}
+
+#[test]
+fn escape_lets_go_of_the_unit_then_the_page_then_the_panel() {
+    let (mut ui, mut view) = on_setup();
+    view.scenario_draft = Some(draft());
     ui.remember(&view);
-    ui.tool = Tool::Units;
+    ui.show_panel(Some(Panel::Scenario(Page::Fails)));
     ui.palette.unit = Some(37);
     assert!(ui.escape());
     assert_eq!(ui.palette.unit, None);
-    assert_eq!(ui.tool, Tool::Units);
+    assert_eq!(ui.panel, Some(Panel::Scenario(Page::Fails)));
     assert!(ui.escape());
-    assert_eq!(ui.tool, Tool::Select);
+    assert_eq!(ui.panel, Some(Panel::Scenario(Page::Front)));
+    assert!(ui.escape());
+    assert_eq!(ui.panel, None);
     assert!(!ui.escape());
 }
 
 #[test]
 fn hiding_lets_go_of_everything_and_draws_only_the_reminder() {
     let ctx = context();
-    let (mut ui, mut view) = busiest();
-    view.mode = Mode::Edit;
+    let (mut ui, view) = on_setup();
     ui.palette.unit = Some(37);
-    ui.save_menu_open = true;
+    ui.menu = Some(BarMenu::Save);
     ui.toggle_hidden();
     assert_eq!(ui.palette.unit, None);
-    assert!(!ui.save_menu_open);
-    let out = frame(&ctx, &mut ui, &view, vec2(1920.0, 1080.0));
+    assert_eq!(ui.menu, None);
+    let out = frame(&ctx, &mut ui, &view, SCREEN);
     assert_eq!(out.hit_rects.len(), 1);
     assert!(out.commands.is_empty());
 }
@@ -202,35 +274,48 @@ fn keys_between_frames_go_out_with_the_next_frame() {
     let ctx = context();
     let (mut ui, mut view) = busiest();
     view.paused = false;
-    frame(&ctx, &mut ui, &view, vec2(1920.0, 1080.0));
+    frame(&ctx, &mut ui, &view, SCREEN);
     ui.toggle_paused();
-    assert!(!ui.remove_selection(), "Delete erases only while editing");
-    let out = frame(&ctx, &mut ui, &view, vec2(1920.0, 1080.0));
+    let out = frame(&ctx, &mut ui, &view, SCREEN);
     assert_eq!(out.commands, [SandboxCommand::SetPaused(true)]);
-    assert!(
-        frame(&ctx, &mut ui, &view, vec2(1920.0, 1080.0))
-            .commands
-            .is_empty()
-    );
+    assert!(frame(&ctx, &mut ui, &view, SCREEN).commands.is_empty());
 }
 
 #[test]
-fn an_edited_game_takes_delete_but_not_pause() {
-    let ctx = context();
-    let (mut ui, mut view) = busiest();
-    view.mode = Mode::Edit;
-    frame(&ctx, &mut ui, &view, vec2(1920.0, 1080.0));
-    ui.toggle_paused();
-    assert!(ui.remove_selection());
-    let out = frame(&ctx, &mut ui, &view, vec2(1920.0, 1080.0));
-    assert_eq!(out.commands, [SandboxCommand::RemoveSelection]);
+fn delete_and_pause_work_on_the_setup_and_after_it_paused_or_running() {
+    for (_, mut view) in [on_setup(), busiest()] {
+        for paused in [true, false] {
+            view.paused = paused;
+            let ctx = context();
+            let mut ui = SandboxUi::default();
+            frame(&ctx, &mut ui, &view, SCREEN);
+            assert!(ui.remove_selection());
+            ui.toggle_paused();
+            let out = frame(&ctx, &mut ui, &view, SCREEN);
+            assert_eq!(
+                out.commands,
+                [
+                    SandboxCommand::RemoveSelection,
+                    SandboxCommand::SetPaused(!paused)
+                ]
+            );
+        }
+    }
+}
+
+#[test]
+fn delete_is_the_games_while_a_scenario_is_played_or_recorded() {
+    let (mut ui, view) = playing(true);
+    ui.remember(&view);
+    assert!(!ui.remove_selection());
+    let (mut ui, view) = recording();
+    ui.remember(&view);
+    assert!(!ui.remove_selection());
 }
 
 #[test]
 fn placing_ends_with_the_power_it_needs() {
-    let (mut ui, mut view) = busiest();
-    view.mode = Mode::Edit;
-    ui.tool = Tool::Units;
+    let (mut ui, mut view) = on_setup();
     ui.palette.unit = Some(37);
     view.can_spawn = false;
     ui.remember(&view);
@@ -257,13 +342,10 @@ fn frame_with(
     out
 }
 
-/// A Zergling in hand in Edit on a drawn 1080p screen, with the pointer at `at`.
+/// A Zergling in hand on a drawn 1080p screen, with the pointer at `at`.
 fn placing_at(at: egui::Pos2) -> (Context, SandboxUi, SandboxView) {
     let ctx = context();
-    let (mut ui, mut view) = busiest();
-    view.mode = Mode::Edit;
-    view.can_spawn = true;
-    ui.tool = Tool::Units;
+    let (mut ui, view) = on_setup();
     ui.palette.unit = Some(37);
     for _ in 0..2 {
         frame_with(&ctx, &mut ui, &view, SCREEN, vec![Event::PointerMoved(at)]);
@@ -394,13 +476,37 @@ fn the_wheel_over_the_count_row_steps_it() {
 }
 
 #[test]
-fn switching_mode_lets_go_of_the_unit_being_placed() {
-    let (mut ui, _) = busiest();
-    ui.tool = Tool::Units;
-    ui.palette.unit = Some(37);
-    ui.issue(SandboxCommand::SetMode(Mode::Play));
-    assert_eq!(ui.palette.unit, None);
-    assert_eq!(ui.pending, [SandboxCommand::SetMode(Mode::Play)]);
+fn running_the_game_keeps_the_unit_in_hand_and_what_takes_the_palette_away_lets_go_of_it() {
+    for (command, kept) in [
+        (SandboxCommand::SetPaused(false), true),
+        (SandboxCommand::Restart, true),
+        (SandboxCommand::StartFromHere, true),
+        (SandboxCommand::Record, false),
+        (SandboxCommand::Session(SessionCommand::Try), false),
+    ] {
+        let (mut ui, _) = on_setup();
+        ui.palette.unit = Some(37);
+        ui.issue(command.clone());
+        assert_eq!(ui.palette.unit.is_some(), kept, "{command:?}");
+        assert_eq!(ui.pending, [command]);
+    }
+}
+
+#[test]
+fn the_unit_in_hand_is_placed_while_the_game_runs() {
+    let at = pos2(700.0, 300.0);
+    let (ctx, mut ui, _) = placing_at(at);
+    let (_, mut view) = busiest();
+    view.paused = false;
+    let events = vec![button(at, PointerButton::Primary, true)];
+    let out = frame_with(&ctx, &mut ui, &view, SCREEN, events);
+    let placed = SandboxCommand::Spawn {
+        unit_id: 37,
+        owner: 0,
+        count: 1,
+        at,
+    };
+    assert_eq!(out.commands, [placed]);
 }
 
 #[test]
@@ -460,7 +566,7 @@ fn every_spawnable_unit_is_listed_once() {
     assert_eq!(ids.len(), count);
     for race in SpawnRace::ALL {
         for buildings in [false, true] {
-            assert!(roster(race, buildings).len() <= inspector::TILE_COLUMNS * 3);
+            assert!(roster(race, buildings).len() <= 24, "{race:?} {buildings}");
         }
     }
 }
@@ -470,7 +576,7 @@ fn a_race_word_every_unit_shares_is_left_off() {
     let units = spawn_units(|id| {
         let race = match id {
             0..=34 | 58 | 106..=125 => "Terran",
-            37..=47 | 62 | 103 | 131..=144 => "Zerg",
+            37..=47 | 62 | 103 | 131..=146 => "Zerg",
             _ => "Protoss",
         };
         (format!("{race} Unit {id}"), None, (16, 16), false)
@@ -561,17 +667,24 @@ fn a_scenario_save_counts_what_it_simplified() {
 }
 
 #[test]
-fn playing_a_map_that_cant_go_back_says_so() {
+fn running_a_map_that_cant_go_back_says_so() {
+    for command in [SandboxCommand::SetPaused(false), SandboxCommand::StepFrame] {
+        let (mut ui, mut view) = on_setup();
+        view.state_unavailable = Some(StateUnavailable::EudTriggers);
+        ui.remember(&view);
+        ui.issue(command.clone());
+        assert!(ui.toast.is_some());
+
+        let (mut ui, view) = on_setup();
+        ui.remember(&view);
+        ui.issue(command);
+        assert!(ui.toast.is_none());
+    }
+    // Once it runs there is nothing left to say it of.
     let (mut ui, mut view) = busiest();
-    view.mode = Mode::Edit;
     view.state_unavailable = Some(StateUnavailable::EudTriggers);
     ui.remember(&view);
-    ui.issue(SandboxCommand::SetMode(Mode::Play));
-    assert!(ui.toast.is_some());
-    let (mut ui, mut view) = busiest();
-    view.mode = Mode::Edit;
-    ui.remember(&view);
-    ui.issue(SandboxCommand::SetMode(Mode::Play));
+    ui.issue(SandboxCommand::SetPaused(false));
     assert!(ui.toast.is_none());
 }
 
@@ -589,58 +702,132 @@ fn click_chip(view: &SandboxView, icon: Icon) -> Option<Vec<SandboxCommand>> {
 }
 
 #[test]
-fn edit_from_here_edits_the_moment_play_has_reached() {
+fn start_from_here_is_there_once_the_game_has_run_on_from_its_setup() {
     let (_, view) = busiest();
     assert_eq!(
-        click_chip(&view, Icon::Edit),
-        Some(vec![SandboxCommand::EditFromHere])
+        click_chip(&view, Icon::StartFromHere),
+        Some(vec![SandboxCommand::StartFromHere])
     );
-
-    // It lets go of what was in hand, as going to Edit does.
-    let (mut ui, _) = busiest();
-    ui.palette.unit = Some(37);
-    ui.issue(SandboxCommand::EditFromHere);
-    assert_eq!(ui.palette.unit, None);
-    assert_eq!(ui.pending, [SandboxCommand::EditFromHere]);
+    let (_, view) = on_setup();
+    assert_eq!(click_chip(&view, Icon::StartFromHere), None);
 }
 
 #[test]
-fn play_restarts_from_its_chip_and_its_key() {
+fn restart_is_a_chip_and_a_key_once_there_is_a_setup_to_go_back_to() {
     let (_, view) = busiest();
     assert_eq!(
         click_chip(&view, Icon::Restart),
-        Some(vec![SandboxCommand::RestartPlay])
+        Some(vec![SandboxCommand::Restart])
     );
     let (taken, out) = keyed(&view, &[(egui::Key::F5, Modifiers::NONE)]);
     assert_eq!(taken, [true]);
-    assert_eq!(out.commands, [SandboxCommand::RestartPlay]);
+    assert_eq!(out.commands, [SandboxCommand::Restart]);
 
-    let mut editing = view;
-    editing.mode = Mode::Edit;
-    assert_eq!(click_chip(&editing, Icon::Restart), None);
-    let (taken, _) = keyed(&editing, &[(egui::Key::F5, Modifiers::NONE)]);
+    let (_, view) = on_setup();
+    assert_eq!(click_chip(&view, Icon::Restart), Some(vec![]), "disabled");
+    let (taken, out) = keyed(&view, &[(egui::Key::F5, Modifiers::NONE)]);
     assert_eq!(taken, [false]);
+    assert_eq!(out.commands, []);
 }
 
 #[test]
-fn a_map_that_cant_go_back_neither_restarts_nor_edits_from_here() {
+fn restarting_works_with_the_controls_hidden() {
+    let (mut ui, view) = busiest();
+    let ctx = context();
+    frame(&ctx, &mut ui, &view, SCREEN);
+    ui.toggle_hidden();
+    assert!(ui.scenario_key(egui::Key::F5, Modifiers::NONE));
+    assert!(!ui.scenario_key(egui::Key::Space, Modifiers::NONE));
+    let out = frame(&ctx, &mut ui, &view, SCREEN);
+    assert_eq!(out.commands, [SandboxCommand::Restart]);
+}
+
+#[test]
+fn the_step_is_there_only_while_the_game_is_paused() {
+    let (_, mut view) = on_setup();
+    assert_eq!(
+        click_chip(&view, Icon::Step),
+        Some(vec![SandboxCommand::StepFrame])
+    );
+    view.paused = false;
+    assert_eq!(click_chip(&view, Icon::Step), None);
+}
+
+/// The commands sent and what hangs open under the bar after Save, `choice` clicked in the menu it
+/// opens, if any.
+fn save(view: &SandboxView, choice: Option<SaveFrom>) -> (Vec<SandboxCommand>, Option<BarMenu>) {
+    let ctx = context();
+    let mut ui = SandboxUi::default();
+    frame(&ctx, &mut ui, view, SCREEN);
+    let mut asked = Vec::new();
+    ui.ask_save(view, false, &mut asked);
+    if let Some(from) = choice {
+        asked.extend(click(view, &mut ui, SCREEN, |ctx| {
+            widget(
+                ctx,
+                Id::new(("sb_sandbox_save_from", from == SaveFrom::Start)),
+            )
+        }));
+    }
+    (asked, ui.menu)
+}
+
+#[test]
+fn a_save_of_the_setup_asks_nothing_and_one_after_it_asks_which_position() {
+    let saved = |from| SandboxCommand::SaveScenario {
+        as_new: false,
+        from,
+    };
+    let (_, view) = on_setup();
+    assert_eq!(save(&view, None), (vec![saved(SaveFrom::Moment)], None));
+
+    let (_, view) = busiest();
+    let asking = Some(BarMenu::SaveFrom { as_new: false });
+    assert_eq!(save(&view, None), (vec![], asking));
+    for from in [SaveFrom::Start, SaveFrom::Moment] {
+        assert_eq!(save(&view, Some(from)), (vec![saved(from)], None));
+    }
+
+    // With no start kept, there is only the one to save.
+    let (_, mut view) = busiest();
+    view.state_unavailable = Some(StateUnavailable::EudTriggers);
+    assert_eq!(save(&view, None), (vec![saved(SaveFrom::Moment)], None));
+}
+
+#[test]
+fn a_map_that_cant_go_back_neither_restarts_nor_starts_from_here() {
     let (_, mut view) = busiest();
     view.state_unavailable = Some(StateUnavailable::EudTriggers);
     assert_eq!(click_chip(&view, Icon::Restart), Some(vec![]), "disabled");
-    assert_eq!(click_chip(&view, Icon::Edit), None);
-    let (taken, _) = keyed(&view, &[(egui::Key::F5, Modifiers::NONE)]);
+    assert_eq!(click_chip(&view, Icon::StartFromHere), None);
+    let (taken, out) = keyed(&view, &[(egui::Key::F5, Modifiers::NONE)]);
     assert_eq!(taken, [false]);
+    assert_eq!(out.commands, []);
 }
 
-#[test]
-fn a_take_being_recorded_has_neither_restart_nor_edit_from_here() {
-    let (_, mut view) = busiest();
+/// A take being recorded.
+fn recording() -> (SandboxUi, SandboxView) {
+    let (ui, mut view) = busiest();
     view.scenario_draft = Some(ScenarioDraftView {
         recording: true,
         ..draft()
     });
-    assert_eq!(click_chip(&view, Icon::Restart), None);
-    assert_eq!(click_chip(&view, Icon::Edit), None);
+    (ui, view)
+}
+
+#[test]
+fn a_take_being_recorded_has_only_what_one_run_needs() {
+    let (_, view) = recording();
+    for icon in [
+        Icon::Restart,
+        Icon::StartFromHere,
+        Icon::Scenario,
+        Icon::Settings,
+    ] {
+        assert_eq!(click_chip(&view, icon), None, "{icon:?}");
+    }
+    let (_, rects) = drawn(&view, SCREEN, &["sb_sandbox_palette"]);
+    assert_eq!(rects[0], None);
     let (taken, out) = keyed(&view, &[(egui::Key::F5, Modifiers::NONE)]);
     assert_eq!(taken, [false]);
     assert_eq!(out.commands, []);
@@ -840,20 +1027,20 @@ fn the_scenario_surfaces_draw_a_goal_of_every_kind() {
 }
 
 #[test]
-fn a_played_scenario_draws_none_of_the_builders_controls() {
+fn a_played_scenario_draws_none_of_the_setups_controls() {
     for mode in MODES {
         let (_, rects) = drawn(
             &session_view(mode),
             vec2(1920.0, 1080.0),
-            &["sb_sandbox_bar"],
+            &["sb_sandbox_bar", "sb_sandbox_palette"],
         );
-        assert!(rects[0].is_none(), "{mode:?}");
+        assert_eq!(rects, [None, None], "{mode:?}");
     }
 }
 
 #[test]
 fn the_opening_and_the_result_stand_in_the_world_clear_of_the_console_and_the_goals() {
-    // Also while the reference run is got ready, with watching asked for and waiting on it.
+    // Also while the example run is got ready, with watching asked for and waiting on it.
     let preparing = [
         None,
         Some(PreparingView {
@@ -1062,7 +1249,7 @@ fn saving_or_changing_the_opponent_from_the_result_leaves_it_up() {
 }
 
 #[test]
-fn the_goals_tool_shows_the_levels_and_fits_at_both_sizes() {
+fn the_levels_fit_their_page_at_both_sizes() {
     for size in [vec2(1024.0, 640.0), vec2(1920.0, 1080.0)] {
         for run in [None, Some((900, RunSourceView::Try))] {
             let ctx = context();
@@ -1074,8 +1261,8 @@ fn the_goals_tool_shows_the_levels_and_fits_at_both_sizes() {
                 nominal: 500,
                 run_tier: LevelTier::Diamond,
             });
-            let (mut ui, view) = editing_with_draft(Some(draft));
-            ui.set_tool(Tool::Goals, None);
+            let (mut ui, view) = making(Some(draft));
+            ui.show_panel(Some(Panel::Scenario(Page::Levels)));
             frame(&ctx, &mut ui, &view, size);
             let out = frame(&ctx, &mut ui, &view, size);
             assert!(out.commands.is_empty(), "{:?}", out.commands);
@@ -1297,104 +1484,76 @@ fn draft() -> ScenarioDraftView {
     }
 }
 
-fn editing_with_draft(draft: Option<ScenarioDraftView>) -> (SandboxUi, SandboxView) {
-    let (ui, mut view) = busiest();
-    view.mode = Mode::Edit;
+/// A game on its setup that `draft` is made of.
+fn making(draft: Option<ScenarioDraftView>) -> (SandboxUi, SandboxView) {
+    let (ui, mut view) = on_setup();
     view.scenario_draft = draft;
     (ui, view)
 }
 
 #[test]
-fn the_edit_bar_with_its_three_modes_fits_its_band() {
-    for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
-        let ctx = context();
-        let (mut ui, view) = editing_with_draft(Some(draft()));
-        frame(&ctx, &mut ui, &view, size);
-        frame(&ctx, &mut ui, &view, size);
-        let bar = ctx
-            .memory(|memory| memory.area_rect(Id::new("sb_sandbox_bar")))
-            .unwrap();
-        let band_end = size.x - RESOURCES_WIDTH * size.y / 1080.0;
-        assert!(
-            bar.right() < band_end,
-            "{size:?}: {bar:?} runs past {band_end}"
-        );
+fn a_game_is_a_scenario_once_it_is_saved_or_has_a_part_of_one() {
+    let (_, view) = making(Some(ScenarioDraftView::default()));
+    assert!(!bar::is_authored(&view));
+    let (_, mut view) = making(Some(ScenarioDraftView::default()));
+    view.scenario.name = Some("Mutas".into());
+    assert!(bar::is_authored(&view));
+    let areas_only = ScenarioDraftView {
+        areas: made().areas,
+        ..ScenarioDraftView::default()
+    };
+    for draft in [draft(), areas_only] {
+        assert!(bar::is_authored(&making(Some(draft)).1));
     }
 }
 
 #[test]
-fn a_game_that_is_no_scenario_yet_shows_its_parts_once_an_author_tool_is_picked() {
-    let size = vec2(1920.0, 1080.0);
-    let ctx = context();
-    let (mut ui, mut view) = editing_with_draft(Some(ScenarioDraftView::default()));
-    view.scenario = ScenarioView::default();
-    view.selection = None;
-    let goals_row = Id::new(("sb_scenario_summary", "goals"));
-    frame(&ctx, &mut ui, &view, size);
-    frame(&ctx, &mut ui, &view, size);
-    assert!(
-        ctx.read_response(goals_row).is_none(),
-        "slim until authored"
-    );
-    assert!(
-        ctx.read_response(Id::new(("sb_sandbox_cheat", Cheat::FastBuild as u8)))
-            .is_some()
-    );
-    ui.set_tool(Tool::Areas, None);
-    ui.set_tool(Tool::Select, None);
-    frame(&ctx, &mut ui, &view, size);
-    frame(&ctx, &mut ui, &view, size);
-    assert!(
-        ctx.read_response(goals_row).is_some(),
-        "shown once an author tool was picked"
-    );
-
-    // A game started from a saved scenario shows them from the start.
-    let ctx = context();
-    let (mut ui, view) = editing_with_draft(Some(ScenarioDraftView::default()));
-    frame(&ctx, &mut ui, &view, size);
-    frame(&ctx, &mut ui, &view, size);
-    assert!(ctx.read_response(goals_row).is_some());
+fn the_scenario_opens_on_its_goals_with_a_row_for_every_other_part() {
+    let (mut ui, view) = making(Some(made()));
+    click(&view, &mut ui, SCREEN, |ctx| {
+        widget(ctx, Id::new(("sb_sandbox_chip", Icon::Scenario)))
+    });
+    assert_eq!(ui.panel, Some(Panel::Scenario(Page::Front)));
+    for page in [
+        Page::Fails,
+        Page::Areas,
+        Page::Levels,
+        Page::Computers,
+        Page::ExampleRun,
+    ] {
+        ui.show_panel(Some(Panel::Scenario(Page::Front)));
+        // Tall enough that no row is scrolled away.
+        let size = vec2(1920.0, 1440.0);
+        click(&view, &mut ui, size, |ctx| {
+            widget(ctx, Id::new(("sb_scenario_page", page)))
+        });
+        assert_eq!(ui.panel, Some(Panel::Scenario(page)));
+    }
 }
 
 #[test]
-fn try_is_there_only_once_the_scenario_has_something_to_pass() {
-    let size = vec2(1920.0, 1080.0);
-    let segment = Id::new(("sb_sandbox_mode", 2usize));
-    let shown = |view: &SandboxView| {
-        let ctx = context();
-        let mut ui = SandboxUi::default();
-        frame(&ctx, &mut ui, view, size);
-        frame(&ctx, &mut ui, view, size);
-        ctx.read_response(segment).is_some()
-    };
+fn try_it_is_there_only_once_the_scenario_has_something_to_pass() {
+    let can_try = |view: &SandboxView| inspector::can_try(&SandboxUi::default(), view);
     let mut losses_only = draft();
     losses_only.goals.retain(|x| !x.pass);
     for draft in [None, Some(ScenarioDraftView::default()), Some(losses_only)] {
-        let (_, mut view) = editing_with_draft(draft);
-        assert!(!shown(&view));
-        view.mode = Mode::Play;
-        assert!(!shown(&view));
+        assert!(!can_try(&making(draft).1));
     }
-
-    let (mut ui, mut view) = editing_with_draft(Some(draft()));
-    assert!(shown(&view));
-    let commands = click(&view, &mut ui, size, |ctx| widget(ctx, segment));
-    assert_eq!(commands, [SandboxCommand::SetMode(Mode::Scenario)]);
-
-    // There is no way back to Edit from an attempt here.
+    let (_, mut view) = making(Some(draft()));
+    assert!(can_try(&view));
+    view.mode = Mode::Run;
+    assert!(can_try(&view), "also from after 0:00");
+    // There is no way back from an attempt here.
     view.state_unavailable = Some(StateUnavailable::EudTriggers);
-    let mut ui = SandboxUi::default();
-    let commands = click(&view, &mut ui, size, |ctx| widget(ctx, segment));
-    assert_eq!(commands, []);
+    assert!(!can_try(&view));
 }
 
-/// A scenario being tried, from the builder (`from_builder`) or in a game started to play it.
+/// A scenario being tried, from its setup (`from_builder`) or in a game started to play it.
 fn playing(from_builder: bool) -> (SandboxUi, SandboxView) {
-    let (ui, mut view) = editing_with_draft(Some(draft()));
+    let (ui, mut view) = making(Some(draft()));
     view.mode = match from_builder {
         true => Mode::Scenario,
-        false => Mode::Play,
+        false => Mode::Run,
     };
     view.session = Some(SessionView {
         mode: ScenarioMode::Try,
@@ -1407,14 +1566,14 @@ fn playing(from_builder: bool) -> (SandboxUi, SandboxView) {
 }
 
 #[test]
-fn esc_goes_back_to_edit_only_from_a_scenario_played_in_the_builder() {
+fn esc_goes_back_to_the_setup_only_from_a_scenario_tried_from_it() {
     let ctx = context();
     let size = vec2(1920.0, 1080.0);
     let (mut ui, view) = playing(true);
     frame(&ctx, &mut ui, &view, size);
     assert!(ui.escape());
     let out = frame(&ctx, &mut ui, &view, size);
-    assert!(out.commands.contains(&SandboxCommand::SetMode(Mode::Edit)));
+    assert!(out.commands.contains(&SandboxCommand::BackToSetup));
 
     let (mut ui, view) = playing(false);
     frame(&ctx, &mut ui, &view, size);
@@ -1424,7 +1583,18 @@ fn esc_goes_back_to_edit_only_from_a_scenario_played_in_the_builder() {
 }
 
 #[test]
-fn esc_puts_the_result_away_before_it_goes_back_to_edit() {
+fn the_way_back_to_the_setup_is_there_once_the_game_left_one_it_can_go_back_to() {
+    assert!(!on_setup().1.can_go_back());
+    assert!(busiest().1.can_go_back());
+    assert!(playing(true).1.can_go_back());
+    assert!(!playing(false).1.can_go_back());
+    let (_, mut view) = busiest();
+    view.state_unavailable = Some(StateUnavailable::EudTriggers);
+    assert!(!view.can_go_back());
+}
+
+#[test]
+fn esc_puts_the_result_away_before_it_goes_back_to_the_setup() {
     let ctx = context();
     let size = vec2(1920.0, 1080.0);
     let mut view = session_view(ScenarioMode::Review);
@@ -1437,13 +1607,14 @@ fn esc_puts_the_result_away_before_it_goes_back_to_edit() {
     assert!(out.commands.is_empty(), "{:?}", out.commands);
     assert!(ui.escape());
     let out = frame(&ctx, &mut ui, &view, size);
-    assert_eq!(out.commands, [SandboxCommand::SetMode(Mode::Edit)]);
+    assert_eq!(out.commands, [SandboxCommand::BackToSetup]);
 }
 
 #[test]
-fn the_goals_tool_lets_go_of_a_goal_being_set_up_before_it_lets_go_of_itself() {
-    let (mut ui, _) = editing_with_draft(Some(draft()));
-    ui.set_tool(Tool::Goals, None);
+fn esc_lets_go_of_a_goal_being_set_up_before_the_panel() {
+    let (mut ui, view) = making(Some(draft()));
+    ui.remember(&view);
+    ui.show_panel(Some(Panel::Scenario(Page::Front)));
     ui.authoring.goal_form = Some(authoring::GoalForm {
         kind: authoring::NewKind::TimeRunsOut,
         owner: None,
@@ -1454,36 +1625,86 @@ fn the_goals_tool_lets_go_of_a_goal_being_set_up_before_it_lets_go_of_itself() {
     });
     assert!(ui.escape(), "Esc lets go of the goal being set up");
     assert!(ui.authoring.goal_form.is_none());
-    assert_eq!(ui.tool, Tool::Goals);
+    assert_eq!(ui.panel, Some(Panel::Scenario(Page::Front)));
     assert!(ui.escape());
-    assert_eq!(ui.tool, Tool::Select);
+    assert_eq!(ui.panel, None);
 }
 
 #[test]
-fn the_goals_tool_fits_its_inspector_at_both_sizes() {
-    for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
-        for tool in [Tool::Goals, Tool::Select, Tool::Areas, Tool::Reference] {
+fn every_page_fits_its_panel_at_every_size() {
+    let pages = [
+        Page::Front,
+        Page::Fails,
+        Page::Areas,
+        Page::Levels,
+        Page::Computers,
+        Page::ExampleRun,
+    ];
+    let panels = pages.map(Panel::Scenario).into_iter();
+    for panel in panels.chain([Panel::Settings]) {
+        for size in [
+            vec2(1024.0, 640.0),
+            vec2(1280.0, 720.0),
+            vec2(1920.0, 1080.0),
+        ] {
             let ctx = context();
-            let (mut ui, view) = editing_with_draft(Some(made()));
-            ui.set_tool(tool, None);
+            let (mut ui, view) = making(Some(made()));
+            ui.show_panel(Some(panel));
             frame(&ctx, &mut ui, &view, size);
             frame(&ctx, &mut ui, &view, size);
-            let inspector = ctx
-                .memory(|memory| memory.area_rect(Id::new("sb_sandbox_inspector")))
-                .unwrap();
+            let what = format!("{panel:?}");
+            assert_inspector_fits(&ctx, size, &what);
+            let inspector = area(&ctx, "sb_sandbox_inspector").unwrap();
             let (origin, _) = inspector::place(Rect::from_min_size(pos2(0.0, 0.0), size));
-            assert_eq!(inspector.min, origin, "{size:?} {tool:?}");
-            assert!(
-                inspector.right() <= size.x,
-                "{size:?} {tool:?}: {inspector:?}"
-            );
-            let command_card_top = size.y * 733.0 / 1080.0;
-            assert!(
-                inspector.bottom() <= command_card_top,
-                "{size:?} {tool:?}: {inspector:?} runs onto the command card"
-            );
+            assert_eq!(inspector.min, origin, "{size:?} {what}");
         }
     }
+}
+
+#[test]
+fn the_settings_step_a_players_minerals_and_give_them_upgrades() {
+    // Tall enough that nothing is scrolled away.
+    let size = vec2(1920.0, 1440.0);
+    let (mut ui, mut view) = on_setup();
+    let zergling_speed = Research::Upgrade(27);
+    view.research = vec![ResearchView {
+        research: zergling_speed,
+        name: "Metabolic Boost".into(),
+        icon: ProductionIcon {
+            texture: None,
+            index: 0,
+            size: None,
+            margin: 0.0,
+            wireframe: None,
+        },
+    }];
+    assert_eq!(ui.research_race(), None);
+    ui.show_panel(Some(Panel::Settings));
+    click(&view, &mut ui, size, |ctx| {
+        widget(ctx, Id::new(("sb_sandbox_upgrades", 1u8)))
+    });
+    assert_eq!(
+        ui.research_race(),
+        Some(SpawnRace::Zerg),
+        "the player's own"
+    );
+    let commands = click(&view, &mut ui, size, |ctx| {
+        widget(ctx, Id::new(("sb_sandbox_research", zergling_speed)))
+    });
+    let set = |level| SandboxCommand::SetResearch {
+        player: 1,
+        research: zergling_speed,
+        level,
+    };
+    assert_eq!(commands, [set(1)]);
+    // At its most, a click takes it back.
+    view.players[1].research.levels[27] = 1;
+    let commands = click(&view, &mut ui, size, |ctx| {
+        widget(ctx, Id::new(("sb_sandbox_research", zergling_speed)))
+    });
+    assert_eq!(commands, [set(0)]);
+    ui.show_panel(None);
+    assert_eq!(ui.research_race(), None);
 }
 
 #[test]
@@ -1512,7 +1733,7 @@ fn every_kind_of_goal_is_worded() {
     );
 }
 
-/// A scenario being made, with its areas, a reference run and moments along it.
+/// A scenario being made, with its areas, an example run and moments along it.
 fn made() -> ScenarioDraftView {
     let mut draft = draft();
     draft.areas = vec![AreaView {
@@ -1561,10 +1782,10 @@ fn made() -> ScenarioDraftView {
     draft
 }
 
-/// The builder looking over the reference run of [`made`], at `run_frame`.
+/// The setup with the example run of [`made`] looked over, at `run_frame`.
 fn previewing(run_frame: u32) -> (SandboxUi, SandboxView) {
-    let (mut ui, mut view) = editing_with_draft(Some(made()));
-    ui.set_tool(Tool::Reference, None);
+    let (mut ui, mut view) = making(Some(made()));
+    ui.show_panel(Some(EXAMPLE_RUN));
     view.mode = Mode::Scenario;
     view.paused = true;
     view.session = Some(SessionView {
@@ -1580,56 +1801,43 @@ fn previewing(run_frame: u32) -> (SandboxUi, SandboxView) {
     (ui, view)
 }
 
+const EXAMPLE_RUN: Panel = Panel::Scenario(Page::ExampleRun);
+
 fn area(ctx: &Context, id: &str) -> Option<Rect> {
     ctx.memory(|memory| memory.area_rect(Id::new(id)))
 }
 
 #[test]
-fn a_tool_is_picked_with_alt_and_its_digit() {
+fn the_example_runs_page_opens_the_run_to_look_over_once() {
     let ctx = context();
-    let size = vec2(1920.0, 1080.0);
-    let (mut ui, view) = editing_with_draft(Some(made()));
-    frame(&ctx, &mut ui, &view, size);
-    let alt = egui::Modifiers::ALT;
-    for (key, tool) in [
-        (egui::Key::Num4, Tool::Areas),
-        (egui::Key::Num6, Tool::Reference),
-        (egui::Key::Num5, Tool::Goals),
-        (egui::Key::Num1, Tool::Select),
-    ] {
-        assert!(ui.scenario_key(key, alt), "{key:?}");
-        assert_eq!(ui.tool, tool);
-    }
-    assert!(
-        !ui.scenario_key(egui::Key::Num4, egui::Modifiers::NONE),
-        "a digit alone is the game's"
-    );
-}
-
-#[test]
-fn the_reference_tool_opens_the_run_to_look_over_once() {
-    let ctx = context();
-    let size = vec2(1920.0, 1080.0);
-    let (mut ui, view) = editing_with_draft(Some(made()));
-    ui.set_tool(Tool::Reference, None);
+    let (mut ui, view) = making(Some(made()));
+    ui.show_panel(Some(EXAMPLE_RUN));
     let preview = SandboxCommand::Session(SessionCommand::Preview);
-    let out = frame(&ctx, &mut ui, &view, size);
+    let out = frame(&ctx, &mut ui, &view, SCREEN);
     assert!(out.commands.contains(&preview), "{:?}", out.commands);
-    let out = frame(&ctx, &mut ui, &view, size);
+    let out = frame(&ctx, &mut ui, &view, SCREEN);
     assert!(!out.commands.contains(&preview), "{:?}", out.commands);
+
+    // Only on the setup the run starts from.
+    let ctx = context();
+    let (mut ui, mut view) = making(Some(made()));
+    view.mode = Mode::Run;
+    ui.show_panel(Some(EXAMPLE_RUN));
+    let out = frame(&ctx, &mut ui, &view, SCREEN);
+    assert!(out.commands.is_empty(), "{:?}", out.commands);
 }
 
 #[test]
-fn the_run_looked_over_keeps_the_builder_up_until_the_tool_is_put_away() {
+fn the_run_looked_over_keeps_the_controls_up_until_its_page_is_put_away() {
     let ctx = context();
     for size in [vec2(1920.0, 1080.0), vec2(1280.0, 720.0)] {
         let (mut ui, view) = previewing(300);
         frame(&ctx, &mut ui, &view, size);
         let out = frame(&ctx, &mut ui, &view, size);
         assert!(out.commands.is_empty(), "{:?}", out.commands);
-        let bar = area(&ctx, "sb_sandbox_bar").expect("the builder's bar");
+        let bar = area(&ctx, "sb_sandbox_bar").expect("the bar");
         let strip = area(&ctx, "sb_sandbox_reference_strip").expect("the strip");
-        let inspector = area(&ctx, "sb_sandbox_inspector").expect("the inspector");
+        let inspector = area(&ctx, "sb_sandbox_inspector").expect("the panel");
         assert!(
             strip.top() >= bar.bottom(),
             "{size:?}: {strip:?} under {bar:?}"
@@ -1638,7 +1846,7 @@ fn the_run_looked_over_keeps_the_builder_up_until_the_tool_is_put_away() {
             strip.right() <= inspector.left(),
             "{size:?}: {strip:?} beside {inspector:?}"
         );
-        ui.set_tool(Tool::Select, None);
+        ui.show_panel(None);
         let out = frame(&ctx, &mut ui, &view, size);
         assert!(
             out.commands
@@ -1670,28 +1878,27 @@ fn a_moment_is_added_where_the_run_is() {
 #[test]
 fn recording_again_asks_first_and_esc_keeps_the_run() {
     let ctx = context();
-    let size = vec2(1920.0, 1080.0);
     let (mut ui, view) = previewing(300);
-    frame(&ctx, &mut ui, &view, size);
+    frame(&ctx, &mut ui, &view, SCREEN);
     assert!(ui.scenario_key(egui::Key::R, egui::Modifiers::ALT));
-    let out = frame(&ctx, &mut ui, &view, size);
+    let out = frame(&ctx, &mut ui, &view, SCREEN);
     assert!(
         !out.commands.contains(&SandboxCommand::Record),
         "{:?}",
         out.commands
     );
     assert!(ui.escape(), "Esc keeps the run");
-    assert_eq!(ui.tool, Tool::Reference);
+    assert_eq!(ui.panel, Some(EXAMPLE_RUN));
 
-    let (mut ui, mut view) = editing_with_draft(Some(ScenarioDraftView {
+    let (mut ui, mut view) = making(Some(ScenarioDraftView {
         can_record: true,
         ..made()
     }));
     view.scenario_draft.as_mut().unwrap().reference_frames = None;
-    ui.set_tool(Tool::Reference, None);
-    frame(&ctx, &mut ui, &view, size);
+    ui.show_panel(Some(EXAMPLE_RUN));
+    frame(&ctx, &mut ui, &view, SCREEN);
     assert!(ui.scenario_key(egui::Key::R, egui::Modifiers::ALT));
-    let out = frame(&ctx, &mut ui, &view, size);
+    let out = frame(&ctx, &mut ui, &view, SCREEN);
     assert!(
         out.commands.contains(&SandboxCommand::Record),
         "{:?}",
@@ -1700,32 +1907,31 @@ fn recording_again_asks_first_and_esc_keeps_the_run() {
 }
 
 #[test]
-fn esc_lets_go_of_the_moment_picked_before_the_tool() {
+fn esc_lets_go_of_the_moment_picked_before_the_page() {
     let ctx = context();
-    let size = vec2(1920.0, 1080.0);
     let (mut ui, view) = previewing(240);
     ui.reference.pick_for_test(0);
-    frame(&ctx, &mut ui, &view, size);
+    frame(&ctx, &mut ui, &view, SCREEN);
     assert!(ui.escape());
-    assert_eq!(ui.tool, Tool::Reference);
-    assert!(ui.escape(), "Esc puts the tool away");
-    assert_eq!(ui.tool, Tool::Select);
+    assert_eq!(ui.panel, Some(EXAMPLE_RUN));
+    assert!(ui.escape(), "Esc puts the page away");
+    assert_eq!(ui.panel, Some(Panel::Scenario(Page::Front)));
 }
 
 #[test]
 fn saving_while_the_run_is_looked_over_leaves_it_first() {
     let ctx = context();
-    let size = vec2(1920.0, 1080.0);
     let (mut ui, view) = previewing(300);
-    frame(&ctx, &mut ui, &view, size);
-    ui.issue(SandboxCommand::SaveScenario { as_new: false });
-    let out = frame(&ctx, &mut ui, &view, size);
+    frame(&ctx, &mut ui, &view, SCREEN);
+    let save = SandboxCommand::SaveScenario {
+        as_new: false,
+        from: SaveFrom::Start,
+    };
+    ui.issue(save.clone());
+    let out = frame(&ctx, &mut ui, &view, SCREEN);
     assert_eq!(
         out.commands,
-        [
-            SandboxCommand::Session(SessionCommand::Leave),
-            SandboxCommand::SaveScenario { as_new: false },
-        ]
+        [SandboxCommand::Session(SessionCommand::Leave), save]
     );
 }
 
@@ -1739,7 +1945,7 @@ fn a_side_with_none_of_its_own_holds_still() {
 }
 
 #[test]
-fn the_reference_run_warns_of_the_opponents_after_the_position() {
+fn the_example_run_warns_of_the_start_before_the_opponents() {
     let mut draft = made();
     assert_eq!(draft.stale_reference(), None);
     draft.reference_stale.goals = true;
@@ -1747,13 +1953,13 @@ fn the_reference_run_warns_of_the_opponents_after_the_position() {
     let opponents = draft.stale_reference().unwrap();
     assert!(opponents.contains("recorded sides"), "{opponents}");
     draft.reference_stale.position = true;
-    let position = draft.stale_reference().unwrap();
-    assert!(position.contains("position"), "{position}");
+    let start = draft.stale_reference().unwrap();
+    assert!(start.contains("The start changed"), "{start}");
 }
 
 #[test]
 fn the_take_being_recorded_names_who_it_records() {
-    let (_, mut view) = editing_with_draft(Some(made()));
+    let (_, mut view) = making(Some(made()));
     let draft = view.scenario_draft.as_mut().unwrap();
     draft.recording = true;
     let line = reference::recorded_line(&view, view.scenario_draft.as_ref().unwrap());
@@ -1768,22 +1974,21 @@ fn the_take_being_recorded_names_who_it_records() {
 }
 
 #[test]
-fn a_recorded_side_fits_the_inspector_at_1024_by_640() {
+fn a_recorded_side_fits_the_panel_at_1024_by_640() {
     let size = vec2(1024.0, 640.0);
     for then in [SideEnd::Stay, SideEnd::AttackMoveTo(0), SideEnd::Hunt] {
         let ctx = context();
         let mut draft = made();
         draft.sides[0].then = then;
-        let (mut ui, view) = editing_with_draft(Some(draft));
+        let (mut ui, view) = making(Some(draft));
+        ui.show_panel(Some(COMPUTERS));
         frame(&ctx, &mut ui, &view, size);
         frame(&ctx, &mut ui, &view, size);
-        let inspector = ctx
-            .memory(|memory| memory.area_rect(Id::new("sb_sandbox_inspector")))
-            .unwrap();
-        assert!(inspector.right() <= size.x, "{then:?}: {inspector:?}");
-        assert!(inspector.bottom() <= size.y, "{then:?}: {inspector:?}");
+        assert_inspector_fits(&ctx, size, &format!("{then:?}"));
     }
 }
+
+const COMPUTERS: Panel = Panel::Scenario(Page::Computers);
 
 /// A scenario being made whose computer side follows simple rules: a group with orders and every
 /// reaction, named long enough to be cut, and a quieter one.
@@ -1839,8 +2044,9 @@ fn group_open() -> ScenarioDraftView {
     }
 }
 
-/// Draws `view` twice, then presses and lets go of the primary button at the screen point where
-/// `target` says, over two more frames. Returns the commands those two frames sent.
+/// Draws `view` until all of it has settled, then presses and lets go of the primary button at the
+/// screen point where `target` says, over two more frames. Returns the commands those two frames
+/// sent.
 fn click(
     view: &SandboxView,
     ui: &mut SandboxUi,
@@ -1848,8 +2054,9 @@ fn click(
     target: impl FnOnce(&Context) -> egui::Pos2,
 ) -> Vec<SandboxCommand> {
     let ctx = context();
-    frame(&ctx, ui, view, size);
-    frame(&ctx, ui, view, size);
+    for _ in 0..3 {
+        frame(&ctx, ui, view, size);
+    }
     let at = target(&ctx);
     let pass = |events: Vec<Event>, ui: &mut SandboxUi| {
         ctx.begin_pass(RawInput {
@@ -1903,55 +2110,61 @@ fn assert_inspector_fits(ctx: &Context, size: Vec2, what: &str) {
 fn a_side_following_simple_rules_lists_its_groups_and_opens_one_when_clicked() {
     for size in [vec2(1024.0, 640.0), vec2(1920.0, 1080.0)] {
         let ctx = context();
-        let (mut ui, view) = editing_with_draft(Some(ruled()));
+        let (mut ui, view) = making(Some(ruled()));
+        ui.show_panel(Some(COMPUTERS));
         frame(&ctx, &mut ui, &view, size);
         frame(&ctx, &mut ui, &view, size);
-        assert_inspector_fits(&ctx, size, "the scenario with a side's groups");
+        assert_inspector_fits(&ctx, size, "the computers with a side's groups");
         assert!(
             area(&ctx, "sb_sandbox_orders_strip").is_none(),
             "no strip with no group open"
         );
     }
-    let (mut ui, view) = editing_with_draft(Some(ruled()));
-    let commands = click(&view, &mut ui, vec2(1920.0, 1440.0), |ctx| {
-        widget(ctx, Id::new(("sb_rules_group", (1u8, 1usize))))
-    });
+    let size = vec2(1920.0, 1440.0);
+    let row = Id::new(("sb_rules_group", (1u8, 1usize)));
+    let (mut ui, mut view) = making(Some(ruled()));
+    ui.show_panel(Some(COMPUTERS));
+    let commands = click(&view, &mut ui, size, |ctx| widget(ctx, row));
     assert_eq!(
         commands,
         [scenario_edit(ScenarioEdit::OpenGroup(Some((1, 1))))]
     );
+
+    // A group is of the units of the setup.
+    view.mode = Mode::Run;
+    let ctx = context();
+    frame(&ctx, &mut ui, &view, size);
+    frame(&ctx, &mut ui, &view, size);
+    assert!(ctx.read_response(row).is_none());
 }
 
 #[test]
-fn a_side_following_simple_rules_with_no_groups_says_how_to_make_one() {
+fn a_side_following_simple_rules_with_no_groups_fits_its_page() {
     let mut draft = ruled();
     draft.sides[0].groups.clear();
     let ctx = context();
     let size = vec2(1024.0, 640.0);
-    let (mut ui, view) = editing_with_draft(Some(draft));
+    let (mut ui, view) = making(Some(draft));
+    ui.show_panel(Some(COMPUTERS));
     frame(&ctx, &mut ui, &view, size);
     frame(&ctx, &mut ui, &view, size);
     assert_inspector_fits(&ctx, size, "a side with no groups");
 }
 
 #[test]
-fn a_computer_sides_selection_offers_a_group_of_it() {
+fn a_selection_of_any_players_can_be_removed() {
     for size in [vec2(1024.0, 640.0), vec2(1920.0, 1080.0)] {
-        let ctx = context();
-        let (mut ui, mut view) = editing_with_draft(Some(ruled()));
-        view.selection = Some(SelectionView {
-            count: 6,
-            name: Some("Zergling".into()),
-            icon: None,
-            owner: 1,
-            unit_type: Some(37),
-            hit_points: 210,
-            max_hit_points: 210,
-            order: Some(OrderView::Idle),
-        });
-        frame(&ctx, &mut ui, &view, size);
-        frame(&ctx, &mut ui, &view, size);
-        assert_inspector_fits(&ctx, size, "a computer's selection");
+        for owner in [0, 1, NEUTRAL_PLAYER] {
+            let (mut ui, mut view) = making(Some(ruled()));
+            view.selection = Some(selected(owner));
+            let commands = click(&view, &mut ui, size, |ctx| {
+                assert_inspector_fits(ctx, size, "a selection");
+                // Remove stands along the panel's foot.
+                let panel = area(ctx, "sb_sandbox_inspector").unwrap();
+                pos2(panel.center().x, panel.bottom() - 28.0)
+            });
+            assert_eq!(commands, [SandboxCommand::RemoveSelection]);
+        }
     }
 }
 
@@ -1964,7 +2177,7 @@ fn an_open_group_shows_its_detail_and_the_orders_strip_at_both_sizes() {
     ] {
         for picking in [false, true] {
             let ctx = context();
-            let (mut ui, view) = editing_with_draft(Some(group_open()));
+            let (mut ui, view) = making(Some(group_open()));
             if picking {
                 ui.groups.pick_retreat_for_test();
             }
@@ -1990,21 +2203,35 @@ fn an_open_group_shows_its_detail_and_the_orders_strip_at_both_sizes() {
 }
 
 #[test]
-fn the_reference_tool_takes_the_strip_from_the_open_group() {
+fn opening_a_page_no_group_is_reached_from_closes_the_group() {
     let ctx = context();
-    let size = vec2(1920.0, 1080.0);
-    let (mut ui, view) = editing_with_draft(Some(group_open()));
-    ui.set_tool(Tool::Reference, None);
-    frame(&ctx, &mut ui, &view, size);
-    frame(&ctx, &mut ui, &view, size);
-    assert!(area(&ctx, "sb_sandbox_reference_strip").is_some());
-    assert!(area(&ctx, "sb_sandbox_orders_strip").is_none());
+    for panel in [
+        Panel::Settings,
+        Panel::Scenario(Page::Areas),
+        Panel::Scenario(Page::Levels),
+        EXAMPLE_RUN,
+    ] {
+        let (mut ui, view) = making(Some(group_open()));
+        frame(&ctx, &mut ui, &view, SCREEN);
+        ui.show_panel(Some(panel));
+        let out = frame(&ctx, &mut ui, &view, SCREEN);
+        assert!(
+            out.commands
+                .contains(&scenario_edit(ScenarioEdit::OpenGroup(None))),
+            "{panel:?}: {:?}",
+            out.commands
+        );
+    }
+    let (mut ui, view) = making(Some(group_open()));
+    frame(&ctx, &mut ui, &view, SCREEN);
+    ui.show_panel(Some(COMPUTERS));
+    assert!(frame(&ctx, &mut ui, &view, SCREEN).commands.is_empty());
 }
 
 #[test]
 fn an_open_groups_reaction_and_order_chips_ask_for_their_changes() {
     let size = vec2(1920.0, 1440.0);
-    let (mut ui, view) = editing_with_draft(Some(group_open()));
+    let (mut ui, view) = making(Some(group_open()));
     let commands = click(&view, &mut ui, size, |ctx| {
         widget(ctx, Id::new(("sb_rules_fight_back", (1u8, 0usize))))
     });
@@ -2015,7 +2242,7 @@ fn an_open_groups_reaction_and_order_chips_ask_for_their_changes() {
             on: false,
         })]
     );
-    let (mut ui, view) = editing_with_draft(Some(group_open()));
+    let (mut ui, view) = making(Some(group_open()));
     let commands = click(&view, &mut ui, size, |ctx| {
         widget(ctx, Id::new(("sb_rules_order", (1u8, 0usize), 2usize)))
     });
@@ -2023,7 +2250,7 @@ fn an_open_groups_reaction_and_order_chips_ask_for_their_changes() {
         commands,
         [scenario_edit(ScenarioEdit::SelectOrder(Some(2)))]
     );
-    let (mut ui, view) = editing_with_draft(Some(group_open()));
+    let (mut ui, view) = making(Some(group_open()));
     let commands = click(&view, &mut ui, size, |ctx| {
         widget(
             ctx,
@@ -2043,7 +2270,7 @@ fn an_open_groups_reaction_and_order_chips_ask_for_their_changes() {
 #[test]
 fn the_orders_track_sets_the_cursor_and_selects_an_order_by_its_diamond() {
     let size = vec2(1920.0, 1080.0);
-    let (mut ui, view) = editing_with_draft(Some(group_open()));
+    let (mut ui, view) = making(Some(group_open()));
     let commands = click(&view, &mut ui, size, |ctx| {
         let track = ctx
             .read_response(Id::new("sb_rules_orders_track"))
@@ -2056,7 +2283,7 @@ fn the_orders_track_sets_the_cursor_and_selects_an_order_by_its_diamond() {
         panic!("{commands:?}");
     };
     assert!((1430..=1440).contains(&frame), "{frame}");
-    let (mut ui, view) = editing_with_draft(Some(group_open()));
+    let (mut ui, view) = making(Some(group_open()));
     let commands = click(&view, &mut ui, size, |ctx| {
         let track = ctx
             .read_response(Id::new("sb_rules_orders_track"))
@@ -2074,7 +2301,7 @@ fn the_orders_track_sets_the_cursor_and_selects_an_order_by_its_diamond() {
 #[test]
 fn picking_the_retreat_point_takes_the_next_click_on_the_map() {
     let size = vec2(1920.0, 1080.0);
-    let (mut ui, view) = editing_with_draft(Some(group_open()));
+    let (mut ui, view) = making(Some(group_open()));
     ui.groups.pick_retreat_for_test();
     let commands = click(&view, &mut ui, size, |_| pos2(700.0, 400.0));
     assert_eq!(
@@ -2088,20 +2315,21 @@ fn picking_the_retreat_point_takes_the_next_click_on_the_map() {
 }
 
 #[test]
-fn esc_lets_go_of_the_retreat_pick_then_the_tool_then_the_group() {
+fn esc_lets_go_of_the_retreat_pick_then_the_group_then_the_page() {
     let ctx = context();
-    let size = vec2(1920.0, 1080.0);
-    let (mut ui, view) = editing_with_draft(Some(group_open()));
-    frame(&ctx, &mut ui, &view, size);
+    let (mut ui, mut view) = making(Some(group_open()));
+    ui.show_panel(Some(COMPUTERS));
+    frame(&ctx, &mut ui, &view, SCREEN);
     ui.groups.pick_retreat_for_test();
-    ui.tool = Tool::Areas;
     assert!(ui.escape(), "the retreat being picked");
-    assert_eq!(ui.tool, Tool::Areas);
-    assert!(ui.escape(), "the tool");
-    assert_eq!(ui.tool, Tool::Select);
     assert!(ui.escape(), "the group");
-    let out = frame(&ctx, &mut ui, &view, size);
+    let out = frame(&ctx, &mut ui, &view, SCREEN);
     assert_eq!(out.commands, [scenario_edit(ScenarioEdit::OpenGroup(None))]);
+    view.scenario_draft = Some(ruled());
+    frame(&ctx, &mut ui, &view, SCREEN);
+    assert_eq!(ui.panel, Some(COMPUTERS));
+    assert!(ui.escape(), "the page");
+    assert_eq!(ui.panel, Some(Panel::Scenario(Page::Front)));
 }
 
 /// Runs one pass of a field of `max` units holding `typed`, with `events` as its input.

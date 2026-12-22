@@ -499,7 +499,7 @@ fn history_bars(ui: &mut Ui, history: &[AttemptView], last: u32, content: f32) {
 /// watching again.
 pub(super) fn watch_end(ctx: &Context, room: Rect, asked: &mut Vec<SandboxCommand>) -> Rect {
     card(ctx, "sb_scenario_watch_end", room, 380.0, |ui, content| {
-        ui.label(text::panel_title().job(&tr!("sandbox.watchEndOverline", "Reference run")));
+        ui.label(text::panel_title().job(&tr!("sandbox.watchEndOverline", "Example run")));
         ui.label(text::player_name(22.0).job_wrapped(
             &tr!("sandbox.watchEndTitle", "That's how it's done. Your turn."),
             content,

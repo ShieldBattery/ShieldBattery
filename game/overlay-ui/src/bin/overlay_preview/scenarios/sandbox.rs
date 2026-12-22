@@ -1,17 +1,18 @@
-//! A sandbox game's controls ([`overlay_ui::sandbox`]): the bar, and while the game is edited the
-//! tool rail and the inspector, for each tool and for a selection of another player's units, and
-//! the HUD of a scenario being played.
+//! A sandbox game's controls ([`overlay_ui::sandbox`]): the bar, the unit palette and the panel, on
+//! the setup and after it, for everything the panel opens on and for a selection of another
+//! player's units, and the HUD of a scenario being played.
 
 use egui::{Color32, Rect, pos2};
-use overlay_ui::observer::RaceView;
+use overlay_ui::observer::{ProductionIcon, RaceView};
 use overlay_ui::sandbox::{
     AreaView, AttemptOutcome, AttemptView, Bars, BestView, Cheat, CutView, DraftGoalView,
     DraftGroupView, DraftLevelsView, DraftMomentView, DraftOrderView, DraftSideView, EndedView,
     EventView, GoalKind, GoalState, GoalView, GroupEditingView, GroupOrderKind, HeadlineKind,
     HintsSetting, LevelTier, LevelView, LevelsView, MarkView, Mode, MomentOutcome, MomentView,
-    OrderView, PlayerView, PreparingView, ReachedView, RosterEntry, RunShown, RunSourceView,
-    SandboxView, ScenarioDraftView, ScenarioMode, ScenarioView, SelectionView, SessionView,
-    SideControl, SpawnRace, StateUnavailable, Tool, spawn_units,
+    OrderView, Page, Panel, PlayerView, PreparingView, ReachedView, Research, ResearchState,
+    RosterEntry, RunShown, RunSourceView, SandboxUi, SandboxView, ScenarioDraftView, ScenarioMode,
+    ScenarioView, SelectionView, SessionView, SideControl, SpawnRace, StateUnavailable,
+    research_views, spawn_units,
 };
 use serde::{Deserialize, Serialize};
 
@@ -19,28 +20,30 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Knobs {
-    /// Whether the game runs from the edited position (Play).
-    pub playing: bool,
+    /// Whether the game has run on from its setup.
+    pub run: bool,
+    /// Whether something was changed since.
+    pub edited: bool,
     pub paused: bool,
-    pub tool: ToolKnob,
+    pub open: OpenKnob,
     /// Whether another player's units are selected.
     pub selection: bool,
     /// Whether the scenario has been saved under a name.
     pub named: bool,
-    /// Whether the map runs EUD triggers, so leaving Play can't go back.
+    /// Whether the map runs EUD triggers, so it can't go back to its setup.
     pub eud: bool,
     /// The scenario being played, if one is.
     pub scenario: PlayKnob,
-    /// Whether the scenario being played is played from the builder.
+    /// Whether the scenario being played is tried from its setup.
     pub from_builder: bool,
-    /// The scenario being made: none yet, or one with a goal of every kind, an area, and a
-    /// reference run with moments along it.
+    /// The scenario being made: none yet, or one with a goal of every kind, an area, and an
+    /// example run with moments along it.
     pub draft: bool,
-    /// The reference run being looked over in the builder, by the Reference tool.
+    /// The example run being looked over on its page.
     pub reference_preview: bool,
-    /// The reference run being recorded.
+    /// The example run being recorded.
     pub recording: bool,
-    /// Whether the scenario has levels: the builder's Levels section, and the levels a played
+    /// Whether the scenario has levels: those of the one being made, and the levels a played
     /// scenario shows.
     pub levels: bool,
     /// Whether the scenario played was taken from a moment of a replay.
@@ -95,9 +98,10 @@ pub enum PlayKnob {
 impl Default for Knobs {
     fn default() -> Knobs {
         Knobs {
-            playing: false,
-            paused: false,
-            tool: ToolKnob::Select,
+            run: false,
+            edited: false,
+            paused: true,
+            open: OpenKnob::Nothing,
             selection: false,
             named: false,
             eud: false,
@@ -113,28 +117,44 @@ impl Default for Knobs {
     }
 }
 
-/// The tool the knobs pick, as the preview persists it.
+/// What the controls have open or in hand, as the preview persists it.
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ToolKnob {
-    Select,
-    /// The Units tool, with twelve Zerglings picked.
-    Units,
-    Erase,
+pub enum OpenKnob {
+    Nothing,
+    /// The unit palette put away.
+    Collapsed,
+    /// Twelve Zerglings in hand to place.
+    Unit,
+    Settings,
+    /// The settings with the person's upgrades listed.
+    Upgrades,
+    Scenario,
+    Fails,
     Areas,
-    Goals,
-    Reference,
+    Levels,
+    Computers,
+    ExampleRun,
 }
 
-impl ToolKnob {
-    pub fn tool(self) -> (Tool, Option<(u16, u8)>) {
-        match self {
-            ToolKnob::Select => (Tool::Select, None),
-            ToolKnob::Units => (Tool::Units, Some((ZERGLING, 12))),
-            ToolKnob::Erase => (Tool::Erase, None),
-            ToolKnob::Areas => (Tool::Areas, None),
-            ToolKnob::Goals => (Tool::Goals, None),
-            ToolKnob::Reference => (Tool::Reference, None),
+impl OpenKnob {
+    /// Opens it in a sandbox game's controls, closing whatever else was open.
+    pub fn apply(self, sandbox: &mut SandboxUi) {
+        let page = |page| Some(Panel::Scenario(page));
+        sandbox.collapse_palette(self == OpenKnob::Collapsed);
+        sandbox.show_panel(match self {
+            OpenKnob::Nothing | OpenKnob::Collapsed | OpenKnob::Unit => None,
+            OpenKnob::Settings | OpenKnob::Upgrades => Some(Panel::Settings),
+            OpenKnob::Scenario => page(Page::Front),
+            OpenKnob::Fails => page(Page::Fails),
+            OpenKnob::Areas => page(Page::Areas),
+            OpenKnob::Levels => page(Page::Levels),
+            OpenKnob::Computers => page(Page::Computers),
+            OpenKnob::ExampleRun => page(Page::ExampleRun),
+        });
+        if self == OpenKnob::Upgrades {
+            sandbox.show_research(0, SpawnRace::Terran);
         }
+        sandbox.take_in_hand((self == OpenKnob::Unit).then_some((ZERGLING, 12)));
     }
 }
 
@@ -143,16 +163,24 @@ const ZERGLING: u16 = 37;
 /// A one-click state of the sandbox controls.
 #[derive(Clone, Copy)]
 pub enum Preset {
-    /// Edited, nothing selected: the scenario's players, resources and cheats.
-    Edit,
+    /// On the setup, nothing selected.
+    Setup,
+    /// The unit palette put away.
+    PaletteAway,
     /// Placing Zerglings, the pointer over the map.
     Units,
     /// A computer's Zerglings selected.
     Selection,
-    Erase,
-    Play,
-    /// Played on a map whose position Play can't return from.
-    PlayNoReturn,
+    /// The players' resources, the cheats and what a scenario sets.
+    Settings,
+    /// The settings with the person's upgrades listed.
+    Upgrades,
+    /// Run on from the setup.
+    Running,
+    /// Paused after the setup with something changed since.
+    PausedEdited,
+    /// Run on a map that can't go back to its setup.
+    NoReturn,
     ScenarioOpening,
     ScenarioOpeningBare,
     ScenarioOpeningPreparing,
@@ -166,25 +194,25 @@ pub enum Preset {
     ScenarioPassed,
     ScenarioReview,
     ScenarioReviewReference,
-    /// Edited, nothing selected, with a scenario being made: its goal summary.
-    ScenarioSummary,
-    /// The Goals tool with three goals.
-    Goals,
-    /// The Goals tool with nothing made yet, a computer's Zerglings selected.
-    GoalsEmpty,
-    /// The scenario being made, tried from the builder with a hint marking a move.
+    /// The scenario being made, with a goal of every kind.
+    Scenario,
+    /// The scenario's page with nothing made yet, a computer's Zerglings selected.
+    ScenarioEmpty,
+    /// The page of what fails it.
+    Fails,
+    /// The scenario being made, tried from its setup with a hint marking a move.
     ScenarioFromBuilder,
-    /// The Areas tool with an area drawn.
+    /// The areas' page with an area drawn.
     Areas,
-    /// The Reference tool before a reference run is recorded.
-    ReferenceEmpty,
-    /// The Reference tool looking over the run, its moments along the strip.
-    Reference,
-    /// The reference run being recorded.
+    /// The example run's page before one is recorded.
+    ExampleRunEmpty,
+    /// The example run looked over, its moments along the strip.
+    ExampleRun,
+    /// The example run being recorded.
     Recording,
-    /// The Goals tool with two goals and levels.
-    GoalsLevels,
-    /// The scenario being made, the computer's side following simple rules in three groups.
+    /// The levels' page.
+    Levels,
+    /// How the computers act, one following simple rules in three groups.
     Rules,
     /// One of those groups open.
     RulesGroup,
@@ -201,13 +229,16 @@ pub enum Preset {
 }
 
 impl Preset {
-    pub const ALL: [Preset; 35] = [
-        Preset::Edit,
+    pub const ALL: [Preset; 38] = [
+        Preset::Setup,
+        Preset::PaletteAway,
         Preset::Units,
         Preset::Selection,
-        Preset::Erase,
-        Preset::Play,
-        Preset::PlayNoReturn,
+        Preset::Settings,
+        Preset::Upgrades,
+        Preset::Running,
+        Preset::PausedEdited,
+        Preset::NoReturn,
         Preset::ScenarioOpening,
         Preset::ScenarioOpeningBare,
         Preset::ScenarioOpeningPreparing,
@@ -221,15 +252,15 @@ impl Preset {
         Preset::ScenarioPassed,
         Preset::ScenarioReview,
         Preset::ScenarioReviewReference,
-        Preset::ScenarioSummary,
-        Preset::Goals,
-        Preset::GoalsEmpty,
+        Preset::Scenario,
+        Preset::ScenarioEmpty,
+        Preset::Fails,
         Preset::ScenarioFromBuilder,
         Preset::Areas,
-        Preset::ReferenceEmpty,
-        Preset::Reference,
+        Preset::ExampleRunEmpty,
+        Preset::ExampleRun,
         Preset::Recording,
-        Preset::GoalsLevels,
+        Preset::Levels,
         Preset::Rules,
         Preset::RulesGroup,
         Preset::ScenarioOpeningLevels,
@@ -241,12 +272,15 @@ impl Preset {
 
     pub fn label(self) -> &'static str {
         match self {
-            Preset::Edit => "edit",
+            Preset::Setup => "setup",
+            Preset::PaletteAway => "palette-away",
             Preset::Units => "units",
             Preset::Selection => "selection",
-            Preset::Erase => "erase",
-            Preset::Play => "play",
-            Preset::PlayNoReturn => "play-no-return",
+            Preset::Settings => "settings",
+            Preset::Upgrades => "upgrades",
+            Preset::Running => "running",
+            Preset::PausedEdited => "paused-edited",
+            Preset::NoReturn => "no-return",
             Preset::ScenarioOpening => "scenario-opening",
             Preset::ScenarioOpeningBare => "scenario-opening-bare",
             Preset::ScenarioOpeningPreparing => "scenario-opening-preparing",
@@ -260,15 +294,15 @@ impl Preset {
             Preset::ScenarioPassed => "scenario-passed",
             Preset::ScenarioReview => "scenario-review",
             Preset::ScenarioReviewReference => "scenario-review-reference",
-            Preset::ScenarioSummary => "scenario-summary",
-            Preset::Goals => "goals",
-            Preset::GoalsEmpty => "goals-empty",
+            Preset::Scenario => "scenario",
+            Preset::ScenarioEmpty => "scenario-empty",
+            Preset::Fails => "fails",
             Preset::ScenarioFromBuilder => "scenario-from-builder",
             Preset::Areas => "areas",
-            Preset::ReferenceEmpty => "reference-empty",
-            Preset::Reference => "reference",
+            Preset::ExampleRunEmpty => "example-run-empty",
+            Preset::ExampleRun => "example-run",
             Preset::Recording => "recording",
-            Preset::GoalsLevels => "goals-levels",
+            Preset::Levels => "levels",
             Preset::Rules => "rules",
             Preset::RulesGroup => "rules-group",
             Preset::ScenarioOpeningLevels => "scenario-opening-levels",
@@ -288,17 +322,25 @@ impl Preset {
         knobs.host.pointer = None;
         knobs.host.pointer_on = None;
         match self {
-            Preset::Edit => sandbox.named = false,
+            Preset::Setup => sandbox.named = false,
+            Preset::PaletteAway => sandbox.open = OpenKnob::Collapsed,
             Preset::Units => {
-                sandbox.tool = ToolKnob::Units;
+                sandbox.open = OpenKnob::Unit;
                 knobs.host.pointer = Some((760.0, 330.0));
             }
             Preset::Selection => sandbox.selection = true,
-            Preset::Erase => sandbox.tool = ToolKnob::Erase,
-            Preset::Play => sandbox.playing = true,
-            Preset::PlayNoReturn => {
-                sandbox.playing = true;
-                sandbox.paused = true;
+            Preset::Settings => sandbox.open = OpenKnob::Settings,
+            Preset::Upgrades => sandbox.open = OpenKnob::Upgrades,
+            Preset::Running => {
+                sandbox.run = true;
+                sandbox.paused = false;
+            }
+            Preset::PausedEdited => {
+                sandbox.run = true;
+                sandbox.edited = true;
+            }
+            Preset::NoReturn => {
+                sandbox.run = true;
                 sandbox.eud = true;
             }
             Preset::ScenarioOpening => sandbox.scenario = PlayKnob::Opening,
@@ -314,14 +356,18 @@ impl Preset {
             Preset::ScenarioPassed => sandbox.scenario = PlayKnob::Passed,
             Preset::ScenarioReview => sandbox.scenario = PlayKnob::Review,
             Preset::ScenarioReviewReference => sandbox.scenario = PlayKnob::ReviewReference,
-            Preset::ScenarioSummary => sandbox.draft = true,
-            Preset::Goals => {
+            Preset::Scenario => {
                 sandbox.draft = true;
-                sandbox.tool = ToolKnob::Goals;
+                sandbox.open = OpenKnob::Scenario;
             }
-            Preset::GoalsEmpty => {
-                sandbox.tool = ToolKnob::Goals;
+            Preset::ScenarioEmpty => {
+                sandbox.named = false;
+                sandbox.open = OpenKnob::Scenario;
                 sandbox.selection = true;
+            }
+            Preset::Fails => {
+                sandbox.draft = true;
+                sandbox.open = OpenKnob::Fails;
             }
             Preset::ScenarioFromBuilder => {
                 sandbox.draft = true;
@@ -330,27 +376,28 @@ impl Preset {
             }
             Preset::Areas => {
                 sandbox.draft = true;
-                sandbox.tool = ToolKnob::Areas;
+                sandbox.open = OpenKnob::Areas;
             }
-            Preset::ReferenceEmpty => sandbox.tool = ToolKnob::Reference,
-            Preset::Reference => {
+            Preset::ExampleRunEmpty => sandbox.open = OpenKnob::ExampleRun,
+            Preset::ExampleRun => {
                 sandbox.draft = true;
-                sandbox.tool = ToolKnob::Reference;
+                sandbox.open = OpenKnob::ExampleRun;
                 sandbox.reference_preview = true;
-                sandbox.paused = true;
             }
             Preset::Recording => {
-                sandbox.tool = ToolKnob::Reference;
-                sandbox.playing = true;
+                sandbox.open = OpenKnob::ExampleRun;
+                sandbox.run = true;
+                sandbox.paused = false;
                 sandbox.recording = true;
             }
-            Preset::GoalsLevels => {
+            Preset::Levels => {
                 sandbox.draft = true;
-                sandbox.tool = ToolKnob::Goals;
+                sandbox.open = OpenKnob::Levels;
                 sandbox.levels = true;
             }
             Preset::Rules | Preset::RulesGroup => {
                 sandbox.draft = true;
+                sandbox.open = OpenKnob::Computers;
                 sandbox.rules = match self {
                     Preset::Rules => RulesKnob::Side,
                     _ => RulesKnob::Group,
@@ -885,6 +932,18 @@ pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
         ai_off: !you,
         minerals: if you { 2_000 } else { 50 },
         gas: if you { 1_000 } else { 0 },
+        research: {
+            let mut research = ResearchState::default();
+            if you {
+                research.levels[7] = 2;
+                research.levels[16] = 1;
+                research.techs = 1;
+            }
+            for id in [0, 1, 2, 7, 8, 9] {
+                research.most[id] = 3;
+            }
+            research
+        },
     };
     let units = spawn_units(|unit_id| {
         let name = match unit_id {
@@ -951,11 +1010,13 @@ pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
         }
     }
     SandboxView {
-        mode: match (knobs.playing, &session) {
+        mode: match (knobs.run, &session) {
             (_, Some(session)) if session.from_builder => Mode::Scenario,
-            (true, _) | (_, Some(_)) => Mode::Play,
-            (false, None) => Mode::Edit,
+            (true, _) | (_, Some(_)) => Mode::Run,
+            (false, None) => Mode::Setup,
         },
+        clock: if knobs.run { 3254 } else { 0 },
+        edited: knobs.edited,
         paused,
         speed: 2,
         state_unavailable: knobs.eud.then_some(StateUnavailable::EudTriggers),
@@ -981,6 +1042,23 @@ pub fn build_view(knobs: &Knobs, screen: Rect) -> SandboxView {
         ],
         acting_as: Some(if knobs.selection { 1 } else { 0 }),
         units,
+        research: match knobs.open {
+            OpenKnob::Upgrades => research_views(SpawnRace::Terran, |research| {
+                let (name, index) = match research {
+                    Research::Upgrade(id) => (format!("Upgrade {id}"), id),
+                    Research::Tech(id) => (format!("Technology {id}"), id),
+                };
+                let icon = ProductionIcon {
+                    texture: None,
+                    index: u16::from(index),
+                    size: None,
+                    margin: 0.0,
+                    wireframe: None,
+                };
+                (name, icon)
+            }),
+            _ => Vec::new(),
+        },
         selection: knobs.selection.then(|| SelectionView {
             count: 12,
             name: Some("Zergling".into()),
@@ -1040,20 +1118,21 @@ pub fn knobs_ui(knobs: &mut crate::knobs::Knobs, ui: &mut egui::Ui) -> bool {
     });
     let sandbox = &mut knobs.sandbox;
     ui.add_space(4.0);
-    changed |= ui.checkbox(&mut sandbox.playing, "playing").changed();
+    changed |= ui.checkbox(&mut sandbox.run, "run on").changed();
+    changed |= ui.checkbox(&mut sandbox.edited, "changed since").changed();
     changed |= ui.checkbox(&mut sandbox.paused, "paused").changed();
     changed |= ui.checkbox(&mut sandbox.selection, "selection").changed();
     changed |= ui.checkbox(&mut sandbox.named, "saved scenario").changed();
     changed |= ui.checkbox(&mut sandbox.eud, "EUD map").changed();
     changed |= ui.checkbox(&mut sandbox.draft, "scenario made").changed();
     changed |= ui
-        .checkbox(&mut sandbox.reference_preview, "reference run looked over")
+        .checkbox(&mut sandbox.reference_preview, "example run looked over")
         .changed();
     changed |= ui
-        .checkbox(&mut sandbox.recording, "reference run recorded")
+        .checkbox(&mut sandbox.recording, "example run recorded")
         .changed();
     changed |= ui
-        .checkbox(&mut sandbox.from_builder, "scenario from the builder")
+        .checkbox(&mut sandbox.from_builder, "scenario tried from its setup")
         .changed();
     changed |= ui.checkbox(&mut sandbox.levels, "levels").changed();
     changed |= ui
@@ -1094,18 +1173,23 @@ pub fn knobs_ui(knobs: &mut crate::knobs::Knobs, ui: &mut egui::Ui) -> bool {
                 .changed();
         }
     });
-    ui.horizontal(|ui| {
-        ui.label("Tool:");
-        for (tool, label) in [
-            (ToolKnob::Select, "Select"),
-            (ToolKnob::Units, "Units"),
-            (ToolKnob::Erase, "Erase"),
-            (ToolKnob::Areas, "Areas"),
-            (ToolKnob::Goals, "Goals"),
-            (ToolKnob::Reference, "Reference"),
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Open:");
+        for (open, label) in [
+            (OpenKnob::Nothing, "nothing"),
+            (OpenKnob::Collapsed, "palette away"),
+            (OpenKnob::Unit, "unit in hand"),
+            (OpenKnob::Settings, "settings"),
+            (OpenKnob::Upgrades, "upgrades"),
+            (OpenKnob::Scenario, "scenario"),
+            (OpenKnob::Fails, "what fails it"),
+            (OpenKnob::Areas, "areas"),
+            (OpenKnob::Levels, "levels"),
+            (OpenKnob::Computers, "computers"),
+            (OpenKnob::ExampleRun, "example run"),
         ] {
             changed |= ui
-                .selectable_value(&mut sandbox.tool, tool, label)
+                .selectable_value(&mut sandbox.open, open, label)
                 .changed();
         }
     });

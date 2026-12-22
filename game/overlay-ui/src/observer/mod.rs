@@ -396,7 +396,7 @@ pub(crate) fn owner_tint(owner: Color32) -> Color32 {
 }
 
 /// `color` scaled up until its brightest channel is full, keeping its hue.
-fn full_brightness(color: Color32) -> Color32 {
+pub(crate) fn full_brightness(color: Color32) -> Color32 {
     let [r, g, b, _] = color.to_array();
     let peak = r.max(g).max(b).max(1) as f32;
     let scale = |value: u8| (value as f32 * 255.0 / peak).round() as u8;

@@ -8,7 +8,7 @@ use egui::{
 
 use super::authoring::{icon_button, unavailable};
 use super::icons::Icon;
-use super::inspector::{CHIP_ROW, note, section, text_field};
+use super::inspector::{CHIP_ROW, note, text_field};
 use super::map::console_top;
 use super::{SandboxCommand, SandboxView, ScenarioEdit, hint, row};
 use crate::colors::{BLUE10, BLUE80};
@@ -150,8 +150,8 @@ pub(super) fn inspector(
         unavailable(ui);
         return;
     };
-    if !draft.areas.is_empty() {
-        section(ui, &tr!("sandbox.toolAreas", "Areas"));
+    if draft.areas.is_empty() {
+        note(ui, &tr!("sandbox.cursorAreas", "Drag to draw an area"));
     }
     let mut edit = |edit: ScenarioEdit| asked.push(SandboxCommand::EditScenario(edit));
     for (index, area) in draft.areas.iter().enumerate() {

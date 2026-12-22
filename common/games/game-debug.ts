@@ -183,7 +183,13 @@ export interface GameSandboxDebugGoal {
  * check can wait for an entry newer than the last it saw.
  */
 export interface GameSandboxDebugState {
-  mode: 'edit' | 'play' | 'opening' | 'watch' | 'try' | 'review'
+  /** `setup` at 0:00, `run` once the game has run on from there, paused or not. */
+  mode: 'setup' | 'run' | 'opening' | 'watch' | 'try' | 'review'
+  /** How many frames the game has run on from the setup. */
+  clock: number
+  paused: boolean
+  /** Whether going back to the setup would drop something changed since. */
+  edited: boolean
   /** The frame the last logic step left the simulation at, or `null` before the first. */
   frame: number | null
   /**
@@ -204,7 +210,7 @@ export interface GameSandboxDebugState {
     /** Each state given up on: the scenario unit's index, the state and why. */
     givenUp: string[]
   } | null
-  /** Each time a position was kept to come back to (entering Play) or put back. */
+  /** Each time the setup was kept to come back to, as the game ran from it, or put back. */
   positions: Array<{ seq: number; kind: 'kept' | 'putBack'; frame: number; state: string }>
   /**
    * What happened to the runs of the scenario played, with the state hash (16 hex digits) it left
@@ -281,19 +287,23 @@ export interface GameSandboxDebugState {
  * What a `debugControl`/`sandbox` request asks of a sandbox game, queued the way the overlay control
  * that asks the same queues it. `command` sends what the local player's input sends to give the
  * units of `unitType` of the player the person acts as (see `actAs`) the game command `command`
- * (its bytes): a selection of them, then the command. Goals, areas and moments added are in the game's own terms: players by game player
- * id, units by the game's unique ids.
+ * (its bytes): a selection of them, then the command. Goals, areas and moments added are in the
+ * game's own terms: players by game player id, units by the game's unique ids.
  */
 export type GameDebugSandboxAction =
+  /**
+   * Saves over the scenario the game was started from or last saved as. Once the game has run on
+   * from the setup, that is the moment it has reached, made the setup, or with `start` the setup.
+   */
+  | { kind: 'save'; start?: boolean }
   | {
       kind:
-        | 'save'
-        | 'play'
-        | 'edit'
-        /** In Play: runs it from the edited position again. */
+        /** Stands the game on the setup again, paused, ending a take or a scenario played. */
+        | 'backToSetup'
+        /** Goes back to the setup, running on from it if the game was running. */
         | 'restart'
-        /** In Play: makes the position it has reached the edited one, and goes back to Edit on it. */
-        | 'editFromHere'
+        /** Makes the moment the game has reached the setup, and stands the game on it. */
+        | 'startFromHere'
         | 'record'
         | 'watch'
         | 'try'
@@ -312,6 +322,7 @@ export type GameDebugSandboxAction =
   /** In a scenario taken from a replay: the other sides play the replay, or hold still. */
   | { kind: 'setOpponent'; fromReplay: boolean }
   | { kind: 'seek'; frame: number }
+  /** Pauses, or resumes: on the setup, the game runs from it. */
   | { kind: 'setPaused'; paused: boolean }
   | { kind: 'setSpeed'; quarters: 1 | 2 | 4 | 8 | 16 | 32 }
   | { kind: 'setReveal'; on: boolean }
@@ -326,11 +337,13 @@ export type GameDebugSandboxAction =
   | { kind: 'setMomentCaption'; moment: number; caption: string }
   | { kind: 'addMark'; moment: number; mark: MomentMark }
   | { kind: 'spawn'; unitType: number; player: number; count: number; x: number; y: number }
+  | { kind: 'setUpgrade'; player: number; upgrade: number; level: number }
+  | { kind: 'setTech'; player: number; tech: number; on: boolean }
   | { kind: 'setVaryLuck'; on: boolean }
   | { kind: 'setVision'; vision: ScenarioVision }
   /** Kills every unit inside the map pixels given, the map's resources left alone. */
   | { kind: 'killInArea'; left: number; top: number; right: number; bottom: number }
-  /** Acts as a game player, or as the person themselves for `null`: while editing or recording. */
+  /** Acts as a game player, or as the person themselves for `null`. */
   | { kind: 'actAs'; player: number | null }
   | { kind: 'setControlledBy'; player: number; controlledBy: ScenarioControlledBy }
   | { kind: 'setRecordingEnd'; player: number; then: ScenarioRecordingEnd }
@@ -341,7 +354,7 @@ export type GameDebugSandboxAction =
   | { kind: 'newRulesGroup'; player: number; units: number[] | null }
   /** Opens a group of a side's rules, or closes the one open for `null`. */
   | { kind: 'openRulesGroup'; player: number; group: number | null }
-  /** Sets the frame an order given to the open group's side in Edit is kept at. */
+  /** Sets the frame an order given to the open group's side on the setup is kept at. */
   | { kind: 'setOrderCursor'; frame: number }
   /** Sets a group's reactions and repeat. */
   | {

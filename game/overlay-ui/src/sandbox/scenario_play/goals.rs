@@ -256,7 +256,7 @@ fn header(ui: &mut Ui, session: &SessionView, compared: bool, content: f32) {
         (ScenarioMode::Watch, _) | (ScenarioMode::Review, Some(RunShown::Reference))
             if !compared =>
         {
-            tr!("sandbox.goalsReference", "Goals · reference run")
+            tr!("sandbox.goalsReference", "Goals · example run")
         }
         _ => tr!("sandbox.goalsTitle", "Goals"),
     };
@@ -272,7 +272,7 @@ fn header(ui: &mut Ui, session: &SessionView, compared: bool, content: f32) {
         let label = text::column_label();
         for (index, name) in [
             tr!("sandbox.goalsYou", "You"),
-            tr!("sandbox.goalsReferenceShort", "Ref"),
+            tr!("sandbox.goalsReferenceShort", "Ex."),
         ]
         .iter()
         .enumerate()
