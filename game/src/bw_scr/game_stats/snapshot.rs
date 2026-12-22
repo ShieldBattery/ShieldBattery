@@ -257,7 +257,7 @@ pub unsafe fn read_snapshot(
         let id = player as u8;
         snapshot.gathered_minerals = bw::gathered_minerals(game, id);
         snapshot.gathered_gas = bw::gathered_gas(game, id);
-        snapshot.supply_used = supply_used(game, id);
+        snapshot.supply_used = supply(game, id).used;
         snapshot.units_killed = game.score(SCORE_UNITS_KILLED, id);
         snapshot.units_lost = game.score(SCORE_UNITS_LOST, id);
         snapshot.kills_score = game.score(SCORE_KILLS, id);
@@ -428,23 +428,42 @@ fn is_idle(unit: Unit) -> bool {
     )
 }
 
-/// Supply in the units the game shows, summed over the three races' tables.
+/// A player's supply in the units the game shows: what their units take up, and how much they have
+/// to build with.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Supply {
+    pub used: u32,
+    pub max: u32,
+}
+
+/// A player's supply, summed over the three races' tables.
 ///
 /// Summed rather than read off the player's own race, because a player can end up owning units of
-/// another race — a mind-controlled dropship, a map that hands them out — and the supply those cost
-/// is supply they are paying for.
-fn supply_used(game: Game, player: u8) -> u32 {
-    // Counted internally at twice what the game shows, because a zergling costs half of one, so what
-    // is used rounds up.
-    let total: u32 = [
+/// another race — a mind-controlled drone that goes on to build a hatchery, a map that hands them
+/// out — and those count against, and add to, supply of their own race's. The cap applies to each
+/// race on its own, so a player with two races' supply can go past it, as SC:R's own observer bar
+/// shows.
+pub(crate) fn supply(game: Game, player: u8) -> Supply {
+    let (used, max) = [
         bw_dat::Race::Zerg,
         bw_dat::Race::Terran,
         bw_dat::Race::Protoss,
     ]
     .into_iter()
-    .map(|race| game.supply_used(player, race))
-    .sum();
-    total.wrapping_add(1) / 2
+    .fold((0u32, 0u32), |(used, max), race| {
+        (
+            used + game.supply_used(player, race),
+            max + game
+                .supply_provided(player, race)
+                .min(game.supply_max(player, race)),
+        )
+    });
+    // Counted internally at twice what the game shows, because a zergling costs half of one, so what
+    // is used rounds up and what is available divides evenly.
+    Supply {
+        used: used.wrapping_add(1) / 2,
+        max: max / 2,
+    }
 }
 
 /// Whether a player has left the game, which the game marks by their slot's type, or been beaten,
