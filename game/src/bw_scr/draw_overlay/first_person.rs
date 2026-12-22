@@ -3,7 +3,7 @@
 //! choosing a perspective are the shell's.
 
 use egui::{Color32, Id, LayerId, Order, Painter, Pos2, Rect, Stroke, TextureHandle, pos2, vec2};
-use overlay_ui::observer::{PerspectiveChoice, PerspectiveView, clear_square};
+use overlay_ui::observer::{PerspectiveChoice, PerspectiveView};
 
 use crate::first_person;
 use crate::first_person::track::HoverKind;
@@ -150,10 +150,8 @@ impl OverlayState {
             Order::Background,
             Id::new("player_view_outlines"),
         ));
-        // Keeps an outline along the map's edge out from under the minimap's frame.
-        let minimap = self.minimap_place.and_then(|mut place| {
-            place.rect = clear_square(place.rect, painter.pixels_per_point());
-            MinimapMap::shown_at(place, map_size.0, map_size.1)
+        let minimap = self.minimap_place.and_then(|place| {
+            MinimapMap::inside_frame(place, painter.pixels_per_point(), map_size.0, map_size.1)
         });
         let all = self.shell.panel_prefs().player_cameras;
         for outline in outlines.iter().filter(|x| all || x.left_by_viewer) {

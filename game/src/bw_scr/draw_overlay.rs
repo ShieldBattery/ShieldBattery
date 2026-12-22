@@ -10,7 +10,7 @@ use bw_dat::dialog::{Control, Dialog};
 use egui::{Color32, Event, Key, PointerButton, Pos2, Rect, Slider, pos2};
 use overlay_ui::end_card::EndCardView;
 use overlay_ui::net_quality::NetQualityView;
-use overlay_ui::observer::{MatchupPlayerView, MatchupView};
+use overlay_ui::observer::{MatchupPlayerView, MatchupView, clear_square};
 use overlay_ui::options::{OptionsLists, OptionsView, SettingChange};
 use overlay_ui::playback_controls::{self, PlaybackView};
 use overlay_ui::shell::{
@@ -131,7 +131,6 @@ pub struct OverlayState {
     /// Size told to egui. Currently render target size which seems to
     /// be always for 1080x1920 window (Width depends on SD/HD though)
     screen_size: (u32, u32),
-    points_per_dialog_unit: f32,
     /// Winapi coords, egui coords
     last_mouse_pos: ((i16, i16), Pos2),
     /// Whether SC:R's mouse scaling is on, which changes where a window position is in the game.
@@ -463,6 +462,18 @@ impl MinimapMap {
         })
     }
 
+    /// As [`Self::shown_at`], in the part of `place` the minimap's frame leaves clear, for what is
+    /// drawn along the map's edges to stay out from under the frame.
+    fn inside_frame(
+        mut place: MinimapPlace,
+        pixels_per_point: f32,
+        map_width: u32,
+        map_height: u32,
+    ) -> Option<MinimapMap> {
+        place.rect = clear_square(place.rect, pixels_per_point);
+        MinimapMap::shown_at(place, map_width, map_height)
+    }
+
     /// The minimap of a map `map_width` by `map_height` pixels fitted into `square`: the map fills
     /// the square along its longer side and stands in the middle of it along its shorter one,
     /// which is how the game lays a map that is not square out in the room it has for its minimap.
@@ -601,10 +612,14 @@ pub struct OverlayScreen {
 }
 
 impl OverlayScreen {
-    /// BW's dialog coordinates are always 480 to the screen's height. This goes by the height in
-    /// pixels because `OverlayState::screen_size` is rounded to whole points.
-    fn points_per_dialog_unit(&self) -> f32 {
-        self.size.1 as f32 / 480.0 / self.pixels_per_point
+    /// The screen's height in points, which `OverlayState::screen_size` rounds to whole ones.
+    fn height(&self) -> f32 {
+        self.size.1 as f32 / self.pixels_per_point
+    }
+
+    /// Where a point in BW's dialog coordinates is, the screen being 480 of them tall.
+    fn dialog_point(&self, x: i16, y: i16) -> Pos2 {
+        pos2(x as f32, y as f32) * (self.height() / 480.0)
     }
 }
 
@@ -670,7 +685,6 @@ impl OverlayState {
             mouse_down: [false; 2],
             window_size: (100, 100),
             screen_size: (100, 100),
-            points_per_dialog_unit: 1.0,
             last_mouse_pos: ((0, 0), Pos2 { x: 0.0, y: 0.0 }),
             mouse_scaling: false,
             replay_ui_values: ReplayUiValues {
@@ -797,7 +811,6 @@ impl OverlayState {
             );
         }
         self.screen_size = screen_size;
-        self.points_per_dialog_unit = screen.points_per_dialog_unit();
         let screen_rect = Rect {
             min: Pos2 { x: 0.0, y: 0.0 },
             max: Pos2 {
@@ -889,12 +902,12 @@ impl OverlayState {
                     .map_or(FASTEST_GAME_SPEED, |replay| replay.game_speed),
             ),
             pause_control: bw.pause_control,
-            minimap_rect: self.minimap_place(bw).map(|place| place.rect),
+            minimap_rect: self.minimap_place(bw, screen).map(|place| place.rect),
         };
         if let Some(minimap) = host_frame.minimap_rect {
-            let screen = self.ctx.viewport_rect();
-            if screen.height() > 0.0 {
-                self.bottom_band_share = (screen.bottom() - minimap.top()) / screen.height();
+            let height = screen.height();
+            if height > 0.0 {
+                self.bottom_band_share = (height - minimap.top()) / height;
             }
         }
         // Keypresses arrive between frames and are decided against this, so it is refreshed even on
@@ -1224,12 +1237,12 @@ impl OverlayState {
     /// from its bottom.
     /// The rect is logged whenever it moves, children and all, which is what to check the place
     /// against when a layout of the game's puts the minimap somewhere new.
-    fn minimap_place(&mut self, bw: &BwVars) -> Option<MinimapPlace> {
-        self.minimap_place = self.find_minimap(bw);
+    fn minimap_place(&mut self, bw: &BwVars, screen: OverlayScreen) -> Option<MinimapPlace> {
+        self.minimap_place = self.find_minimap(bw, screen);
         self.minimap_place
     }
 
-    fn find_minimap(&mut self, bw: &BwVars) -> Option<MinimapPlace> {
+    fn find_minimap(&mut self, bw: &BwVars, screen: OverlayScreen) -> Option<MinimapPlace> {
         let dialog = bw::iter_dialogs(bw.dialogs.first())
             .find(|dialog| dialog.as_control().string() == console::MINIMAP_DIALOG)?;
         let control = dialog.as_control();
@@ -1268,8 +1281,8 @@ impl OverlayState {
         // art hidden, the dialog's margin around it is see-through, so the square is the control's.
         if let Some(map) = dialog.child_by_id(console::MINIMAP_MAP_CONTROL) {
             let area = map.screen_coords();
-            let min = self.bw_dialog_point_to_egui(area.left, area.top);
-            let max = self.bw_dialog_point_to_egui(area.right, area.bottom);
+            let min = screen.dialog_point(area.left, area.top);
+            let max = screen.dialog_point(area.right, area.bottom);
             if max.x > min.x && max.y > min.y {
                 return Some(MinimapPlace {
                     rect: Rect::from_min_max(min, max),
@@ -1277,8 +1290,8 @@ impl OverlayState {
                 });
             }
         }
-        let min = self.bw_dialog_point_to_egui(area.left, area.top);
-        let max = self.bw_dialog_point_to_egui(area.right, area.bottom);
+        let min = screen.dialog_point(area.left, area.top);
+        let max = screen.dialog_point(area.right, area.bottom);
         let width = max.x - min.x;
         if width <= 0.0 || max.y <= min.y {
             return None;
@@ -1288,10 +1301,6 @@ impl OverlayState {
             rect: Rect::from_min_max(pos2(min.x, max.y - side), pos2(max.x, max.y)),
             is_the_map: false,
         })
-    }
-
-    fn bw_dialog_point_to_egui(&self, x: i16, y: i16) -> egui::Pos2 {
-        pos2(x as f32, y as f32) * self.points_per_dialog_unit
     }
 
     fn add_debug_ui(&mut self, bw: &BwVars, ctx: &egui::Context) {
@@ -2692,9 +2701,36 @@ mod tests {
                 pixels_per_point: pixels_per_point(1920.0, 1080.0, percent),
             };
             // The minimap's top edge.
-            let top = 348.0 * screen.points_per_dialog_unit() * screen.pixels_per_point;
+            let top = screen.dialog_point(0, 348).y * screen.pixels_per_point;
             assert!((top - 783.0).abs() < 0.001, "{top} at {percent}%");
         }
+    }
+
+    #[test]
+    fn a_view_at_the_maps_edges_is_shown_clear_of_the_frame() {
+        let screen = OverlayScreen {
+            size: (1920, 1080),
+            pixels_per_point: pixels_per_point(1920.0, 1080.0, 100),
+        };
+        let scale = screen.pixels_per_point;
+        let place = MinimapPlace {
+            rect: egui::Rect::from_min_max(
+                screen.dialog_point(6, 348),
+                screen.dialog_point(134, 476),
+            ),
+            is_the_map: true,
+        };
+        let minimap = MinimapMap::inside_frame(place, scale, 4096, 4096).unwrap();
+        // The left and right edges fall halfway into pixels 13 and 301, which the frame covers.
+        let whole_map = minimap.view_rect(((0.0, 0.0), (4096.0, 4096.0))) * scale;
+        assert!(
+            (whole_map.min - pos2(14.0, 783.0)).length() < 0.001,
+            "{whole_map:?}"
+        );
+        assert!(
+            (whole_map.max - pos2(301.0, 1071.0)).length() < 0.001,
+            "{whole_map:?}"
+        );
     }
 
     #[test]

@@ -4,8 +4,8 @@
 //! A watcher keeps the minimap and nothing else of the game's console, which leaves the map square
 //! sitting loose in the corner of a screen full of the overlay's own panels. The frame is what makes
 //! it one of them: the ambient tier's band around the square, and a slim header strip above it in
-//! the same chrome. The square itself is never drawn over or taken from the game: every click on it
-//! is BW's, which is what a click on a minimap is for.
+//! the same chrome. It covers no more of the map than the pixels the square's edges fall inside, and
+//! every click on the square is BW's, which is what a click on a minimap is for.
 //!
 //! SC:R puts two buttons above the minimap in a replay, one for whose vision the game is shown
 //! through and one for its menu. The host hides those for a watcher, and the header carries the
@@ -367,8 +367,8 @@ pub fn clear_square(square: Rect, pixels_per_point: f32) -> Rect {
 }
 
 /// Paints the frame's chrome: the band around the square, the strips above it (the perspective
-/// `row` where there is one, and the header), and the edge around them all, leaving the square
-/// itself clear for the game's own map.
+/// `row` where there is one, and the header), and the edge around them all, leaving the square's
+/// whole pixels (see [`clear_square`]) for the game's own map.
 fn paint_frame(ui: &Ui, outer: Rect, square: Rect, row: Option<Rect>, header: Rect) {
     let painter = ui.painter();
     let square = clear_square(square, painter.pixels_per_point());
@@ -1028,8 +1028,9 @@ mod tests {
 
     #[test]
     fn the_band_covers_every_pixel_the_squares_edges_fall_inside() {
-        let scale = pixels::pixels_per_point(1920.0, 1080.0, pixels::DEFAULT_SIZE_PERCENT);
-        let square = SQUARE_AT_1080P / scale;
+        // Every edge of a square map's minimap falls inside a pixel at this size.
+        let scale = pixels::pixels_per_point(1600.0, 900.0, 110);
+        let square = Rect::from_min_max(pos2(11.25, 652.5), pos2(251.25, 892.5)) / scale;
         let outer = square.expand(FRAME_PAD);
         let header = outer.with_max_y(outer.top());
         let ctx = Context::default();
@@ -1047,14 +1048,17 @@ mod tests {
                 _ => None,
             })
             .expect("the band is a mesh");
-        let covers = |x: f32| {
-            let pixel = Rect::from_min_size(pos2(x, 900.0), vec2(1.0, 1.0)).shrink(0.01) / scale;
+        let covers = |x: f32, y: f32| {
+            let pixel = Rect::from_min_size(pos2(x, y), vec2(1.0, 1.0)).shrink(0.01) / scale;
             band.vertices.chunks(4).any(|corners| {
                 Rect::from_min_max(corners[0].pos, corners[3].pos).contains_rect(pixel)
             })
         };
-        assert!(covers(13.0) && covers(301.0));
-        assert!(!covers(14.0) && !covers(300.0));
+        let (across, down) = (130.0, 770.0);
+        assert!(covers(11.0, down) && !covers(12.0, down), "left");
+        assert!(covers(251.0, down) && !covers(250.0, down), "right");
+        assert!(covers(across, 652.0) && !covers(across, 653.0), "top");
+        assert!(covers(across, 892.0) && !covers(across, 891.0), "bottom");
     }
 
     #[test]
