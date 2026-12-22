@@ -1,6 +1,6 @@
 import { ReadonlyDeep } from 'type-fest'
 import { getErrorStack } from '../../common/errors'
-import { GameType } from '../../common/games/game-type'
+import { GameType, isTeamType } from '../../common/games/game-type'
 import { TypedIpcRenderer } from '../../common/ipc'
 import { findSlotByUserId, LobbyVisibility } from '../../common/lobbies'
 import {
@@ -388,7 +388,11 @@ export function changeLobbyMap(mapId: SbMapId, spec: RequestHandlingSpec<void>):
           {
             map: mapId,
             gameType: nextGameType !== gameType ? nextGameType : undefined,
-            gameSubType: nextGameSubType !== gameSubType ? nextGameSubType : undefined,
+            // Game types without sub-types take none, so the 0 carried over to them isn't sent
+            gameSubType:
+              isTeamType(nextGameType) && nextGameSubType !== gameSubType
+                ? nextGameSubType
+                : undefined,
           },
           { signal: spec.signal, onSuccess: resolve, onError: reject },
         ),

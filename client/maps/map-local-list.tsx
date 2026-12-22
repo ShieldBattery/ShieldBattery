@@ -425,8 +425,9 @@ function LocalMapPage({
       redirectToLogin(push)
       return
     }
+    const finishPick = pick?.beginPick()
     chooseFile(file, map => {
-      if (!pick) {
+      if (!finishPick) {
         push(urlForMap(map.id, map.name))
         return true
       }
@@ -434,7 +435,7 @@ function LocalMapPage({
         // Picking a map from this PC also puts it in the viewer's maps, as uploading it would have
         addToLibrary({ id: map.id }).catch(() => {})
       }
-      return pick.onPick(map.id)
+      return finishPick(map.id)
     })
   }
 

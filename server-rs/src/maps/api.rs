@@ -73,7 +73,7 @@ pub(crate) enum MapApiError {
     Forbidden,
     NotFound,
     CollectionNotFound,
-    TooManyUploads,
+    TooManyUploads { retry_after: Duration },
     Internal,
 }
 
@@ -81,10 +81,17 @@ pub(crate) enum MapApiError {
 struct ApiErrorBody {
     code: &'static str,
     message: &'static str,
+    /// How long until the request is worth retrying, for requests refused for coming too quickly.
+    #[serde(rename = "retryAfterMs", skip_serializing_if = "Option::is_none")]
+    retry_after_ms: Option<u128>,
 }
 
 impl IntoResponse for MapApiError {
     fn into_response(self) -> Response {
+        let retry_after_ms = match &self {
+            Self::TooManyUploads { retry_after } => Some(retry_after.as_millis()),
+            _ => None,
+        };
         let (status, code, message) = match self {
             Self::InvalidMapFile => (
                 StatusCode::BAD_REQUEST,
@@ -105,7 +112,7 @@ impl IntoResponse for MapApiError {
             Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden", "Forbidden"),
             Self::NotFound => (StatusCode::NOT_FOUND, "notFound", "Map not found"),
             Self::CollectionNotFound => (StatusCode::NOT_FOUND, "notFound", "Collection not found"),
-            Self::TooManyUploads => (
+            Self::TooManyUploads { .. } => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "tooManyRequests",
                 "Too many map uploads, try again later",
@@ -116,7 +123,12 @@ impl IntoResponse for MapApiError {
                 "Internal server error",
             ),
         };
-        (status, Json(ApiErrorBody { code, message })).into_response()
+        let body = ApiErrorBody {
+            code,
+            message,
+            retry_after_ms,
+        };
+        (status, Json(body)).into_response()
     }
 }
 
@@ -182,16 +194,17 @@ impl UploadThrottle {
             .expect("upload semaphore is never closed")
     }
 
-    fn try_acquire(&self, user_id: SbUserId) -> bool {
+    /// Counts an upload by the user, or returns how long until they can upload again.
+    fn try_acquire(&self, user_id: SbUserId) -> Result<(), Duration> {
         let now = Instant::now();
         let mut windows = self.windows.lock().expect("upload throttle lock");
         windows.retain(|_, (start, _)| now.duration_since(*start) < UPLOAD_WINDOW);
-        let (_, count) = windows.entry(user_id).or_insert((now, 0));
+        let (start, count) = windows.entry(user_id).or_insert((now, 0));
         if *count >= UPLOADS_PER_WINDOW {
-            false
+            Err(UPLOAD_WINDOW.saturating_sub(now.duration_since(*start)))
         } else {
             *count += 1;
-            true
+            Ok(())
         }
     }
 }
@@ -242,9 +255,10 @@ async fn upload_map(
     current_user: CurrentUser,
     request: Request,
 ) -> Result<Json<UploadMapResponse>, MapApiError> {
-    if !state.map_upload_throttle.try_acquire(current_user.id) {
-        return Err(MapApiError::TooManyUploads);
-    }
+    state
+        .map_upload_throttle
+        .try_acquire(current_user.id)
+        .map_err(|retry_after| MapApiError::TooManyUploads { retry_after })?;
     let memory = state
         .map_upload_throttle
         .reserve_memory(max_body_bytes(request.headers()))
@@ -295,6 +309,17 @@ mod tests {
             MAX_REQUEST_BYTES
         );
         assert_eq!(max_body_bytes(&HeaderMap::new()), MAX_REQUEST_BYTES);
+    }
+
+    #[test]
+    fn uploads_past_the_limit_say_when_to_try_again() {
+        let throttle = UploadThrottle::default();
+        for _ in 0..UPLOADS_PER_WINDOW {
+            assert_eq!(throttle.try_acquire(SbUserId(1)), Ok(()));
+        }
+        let retry_after = throttle.try_acquire(SbUserId(1)).unwrap_err();
+        assert!(retry_after > Duration::ZERO && retry_after <= UPLOAD_WINDOW);
+        assert_eq!(throttle.try_acquire(SbUserId(2)), Ok(()));
     }
 
     #[tokio::test]

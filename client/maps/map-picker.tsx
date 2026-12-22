@@ -387,9 +387,16 @@ export function MapPicker({
   const searchInputRef = useRef<SearchInputHandle>(null)
   const [pendingMapId, setPendingMapId] = useState<SbMapId>()
   const [failedMapId, setFailedMapId] = useState<SbMapId>()
+  // Counts the picks started, so one that takes a while can tell that it's no longer the latest
+  const latestPickRef = useRef(0)
 
   useEffect(() => {
     searchInputRef.current?.focus()
+  }, [])
+  useEffect(() => {
+    return () => {
+      latestPickRef.current += 1
+    }
   }, [])
 
   const updateSession = (update: (session: MapPickerSession) => MapPickerSession) => {
@@ -461,35 +468,54 @@ export function MapPicker({
     return change().finally(() => setPendingMapId(undefined))
   }
 
-  const pickMap = (mapId: SbMapId, familyId?: string) => {
-    if (mode === MapPickerMode.Collection && collection) {
-      return changeCollection(mapId, () => collection.add(mapId, familyId))
-    }
-    setPendingMapId(mapId)
+  const beginPick = () => {
+    latestPickRef.current += 1
+    const pickNumber = latestPickRef.current
+    // Queue and collection picks each add a map, so they all count
+    const isSuperseded = () => mode === MapPickerMode.Map && latestPickRef.current !== pickNumber
+    // A pick this one supersedes leaves its own state alone from here on
+    setPendingMapId(undefined)
     setFailedMapId(undefined)
-    return new Promise<boolean>(resolve => {
-      // The lobby's setup reads the picked map's info from the store, so it has to be there first
-      dispatch(
-        getMapInfo(mapId, {
-          onSuccess: () => {
-            setPendingMapId(undefined)
-            onPick?.(mapId)
-            resolve(true)
-          },
-          onError: () => {
-            setPendingMapId(undefined)
-            setFailedMapId(mapId)
-            resolve(false)
-          },
-        }),
-      )
-    })
+
+    return async (mapId: SbMapId, familyId?: string) => {
+      if (isSuperseded()) {
+        return true
+      }
+      if (mode === MapPickerMode.Collection && collection) {
+        return changeCollection(mapId, () => collection.add(mapId, familyId))
+      }
+      setPendingMapId(mapId)
+      return new Promise<boolean>(resolve => {
+        // The lobby's setup reads the picked map's info from the store, so it has to be there first
+        dispatch(
+          getMapInfo(mapId, {
+            onSuccess: () => {
+              if (!isSuperseded()) {
+                setPendingMapId(undefined)
+                onPick?.(mapId)
+              }
+              resolve(true)
+            },
+            onError: () => {
+              if (isSuperseded()) {
+                resolve(true)
+                return
+              }
+              setPendingMapId(undefined)
+              setFailedMapId(mapId)
+              resolve(false)
+            },
+          }),
+        )
+      })
+    }
   }
 
   const inCollectionMode = mode === MapPickerMode.Collection && !!collection
   const removeFromCollection = inCollectionMode ? collection.remove : undefined
   const pickOptions: MapPickOptions = {
-    onPick: pickMap,
+    onPick: (mapId, familyId) => beginPick()(mapId, familyId),
+    beginPick,
     selectedMapId: mode === MapPickerMode.Map ? selectedMapId : undefined,
     queuePositions: mode === MapPickerMode.Queue ? queuePositions : undefined,
     pendingMapId,

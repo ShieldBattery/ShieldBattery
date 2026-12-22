@@ -68,7 +68,8 @@ pub enum PublishedMapOwnerMessage {
         owner_id: SbUserId,
         name: String,
     },
-    /// Someone other than the owner moved a file into their map.
+    /// Someone other than the owner added a file to their map, by moving it there or by publishing
+    /// one that was in it without being listed.
     #[serde(rename_all = "camelCase")]
     FileAdded {
         family_id: Uuid,
@@ -171,6 +172,38 @@ pub(crate) async fn notify_file_move(
         )
         .await;
     }
+}
+
+/// Tells the owner of a map, unless they're `actor`, that a file that was in it without being listed
+/// was published.
+pub(crate) async fn notify_file_added(
+    ctx: &Context<'_>,
+    file_id: SbMapId,
+    owner: &FamilyOwner,
+    actor: SbUserId,
+) {
+    if owner.owner_id == actor {
+        return;
+    }
+    let file_name = match load_sb_map(ctx, file_id).await {
+        Ok(file) => file.name,
+        Err(err) => {
+            tracing::error!("failed to load a published file to notify its map's owner: {err:?}");
+            return;
+        }
+    };
+    publish_owner_message(
+        ctx,
+        PublishedMapOwnerMessage::FileAdded {
+            family_id: owner.family_id,
+            owner_id: owner.owner_id,
+            file_id,
+            file_name,
+            name: owner.name.clone(),
+            actor_id: actor,
+        },
+    )
+    .await;
 }
 
 fn owner_error(error: OwnerError) -> async_graphql::Error {

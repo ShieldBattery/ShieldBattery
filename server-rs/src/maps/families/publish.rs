@@ -22,7 +22,7 @@ use crate::maps::families::edit::{
     MapFamilyReportStatus, MapPublishReviewAnswer, MoveBy, ReportRequest,
 };
 use crate::maps::families::history::{self, HistoryDetails, HistoryEntry, MapFamilyHistoryKind};
-use crate::maps::families::owners;
+use crate::maps::families::owners::{self, FamilyOwner};
 use crate::maps::families::tags::{self, TagDef, TagError, TagSource};
 use crate::maps::families::{lock_families, refresh_families, resolve_family_id};
 use crate::maps::parse::filter_color_codes;
@@ -491,6 +491,9 @@ pub struct PublishOutcome {
     pub report_id: Option<Uuid>,
     /// The move into the map the publisher joined the file to, if they did.
     pub moved: Option<FileMove>,
+    /// The owner of the map the file was already in, if listing it added a version to their map
+    /// that wasn't published in it before.
+    pub added_to_owner: Option<FamilyOwner>,
 }
 
 /// Checks that `user` may answer that `file_id` is (`join`) or might be a version of `target`, as
@@ -571,6 +574,7 @@ pub async fn publish(
             held_for_review: false,
             report_id: None,
             moved: None,
+            added_to_owner: None,
         });
     }
     if !staff {
@@ -623,17 +627,19 @@ pub async fn publish(
             held_for_review: true,
             report_id: Some(report_id),
             moved: None,
+            added_to_owner: None,
         });
     }
 
     let outcome = match answer {
         PublishAnswer::Keep => {
-            list_file(&mut tx, file_id, file.family_id, user, user).await?;
+            let added_to_owner = list_file(&mut tx, file_id, file.family_id, user, user).await?;
             PublishOutcome {
                 family_id: file.family_id,
                 held_for_review: false,
                 report_id: None,
                 moved: None,
+                added_to_owner,
             }
         }
         PublishAnswer::Join(family_id) => {
@@ -644,10 +650,11 @@ pub async fn publish(
                 held_for_review: false,
                 report_id: None,
                 moved: Some(moved),
+                added_to_owner: None,
             }
         }
         PublishAnswer::Unsure(family_id) => {
-            list_file(&mut tx, file_id, file.family_id, user, user).await?;
+            let added_to_owner = list_file(&mut tx, file_id, file.family_id, user, user).await?;
             let report_id = edit::insert_report(
                 &mut tx,
                 &ReportRequest::SameMap {
@@ -664,6 +671,7 @@ pub async fn publish(
                 held_for_review: false,
                 report_id: Some(report_id),
                 moved: None,
+                added_to_owner,
             }
         }
     };
@@ -682,14 +690,28 @@ fn stays_alone(file: &PublishFile, answer: PublishAnswer) -> bool {
 
 /// Lists a file as published by `published_by`, recorded as done by `actor`. A file they published
 /// before keeps the date they first did, so that taking it out of the listings and publishing it
-/// again doesn't make it one of the newest maps.
+/// again doesn't make it one of the newest maps. Returns the family's owner, if it has one and the
+/// file wasn't published in it before.
 async fn list_file(
     tx: &mut Transaction<'_, Postgres>,
     file_id: SbMapId,
     family_id: Uuid,
     published_by: SbUserId,
     actor: SbUserId,
-) -> eyre::Result<()> {
+) -> eyre::Result<Option<FamilyOwner>> {
+    let published_before = sqlx::query_scalar!(
+        r#"
+            SELECT EXISTS (
+                SELECT 1 FROM map_family_history
+                WHERE map_id = $1 AND family_id = $2 AND kind = 'publish'
+            ) as "published_before!"
+        "#,
+        file_id as _,
+        family_id,
+    )
+    .fetch_one(&mut **tx)
+    .await
+    .wrap_err("Failed to check whether the file was published before")?;
     sqlx::query!(
         r#"
             UPDATE maps
@@ -720,7 +742,10 @@ async fn list_file(
         },
     )
     .await?;
-    Ok(())
+    if published_before {
+        return Ok(None);
+    }
+    Ok(owners::family_owners(tx, &[family_id]).await?.pop())
 }
 
 /// The family a publisher's held answer still applies to when staff list their file: the family
@@ -776,6 +801,7 @@ pub async fn approve_review(
     let mut family_id = file.family_id;
     let mut same_map_report_id = None;
     let mut moved = None;
+    let mut added_to_owner = None;
     if listed_now {
         let publisher = report.reported_by;
         let mut unsure_target = None;
@@ -806,7 +832,9 @@ pub async fn approve_review(
                 }
             }
         }
-        list_file(&mut tx, file_id, family_id, publisher, actor).await?;
+        let owner = list_file(&mut tx, file_id, family_id, publisher, actor).await?;
+        // A move tells the owner of the map the file went to by itself
+        added_to_owner = owner.filter(|_| moved.is_none());
         if let Some(target) = unsure_target {
             let id = edit::insert_report(
                 &mut tx,
@@ -834,6 +862,7 @@ pub async fn approve_review(
         listed_now,
         same_map_report_id,
         moved,
+        added_to_owner,
     })
 }
 
@@ -854,6 +883,9 @@ pub struct ApprovedReview {
     /// The move into the map the publisher answered their file is a version of, if approving
     /// applied that answer.
     pub moved: Option<FileMove>,
+    /// The owner of the map the file was already in, if approving added a version to their map that
+    /// wasn't published in it before.
+    pub added_to_owner: Option<FamilyOwner>,
 }
 
 /// A file as it was when it was delisted.

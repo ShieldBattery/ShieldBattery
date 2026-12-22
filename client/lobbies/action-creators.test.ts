@@ -8,7 +8,7 @@ import { makeSbUserId } from '../../common/users/sb-user-id'
 import { fetchJson } from '../network/fetch'
 import { setUserLocalStorageValue } from '../react/state-hooks'
 import { RootState } from '../root-reducer'
-import { createLobby, joinLobby, setRace } from './action-creators'
+import { changeLobbyMap, createLobby, joinLobby, setRace } from './action-creators'
 import lobbyReducer from './lobby-reducer'
 
 vi.mock('../../common/ipc', () => ({
@@ -122,3 +122,29 @@ test('computer edits and rejected personal edits leave the saved race alone', as
     expect.objectContaining({ body: expect.objectContaining({ race: undefined }) }),
   )
 })
+
+test.each([GameType.TopVsBottom, GameType.TeamMelee, GameType.TeamFreeForAll])(
+  'changing a %s lobby to a UMS map leaves out the sub-type',
+  async gameType => {
+    const umsMap = makeSbMapId('ums-map')
+    vi.mocked(fetchJson).mockResolvedValueOnce({
+      maps: [{ id: umsMap, kind: 'ums', mapData: { slots: 8 } }],
+    })
+    const state = getState()
+    const lobbyState = {
+      ...state,
+      lobby: { ...state.lobby, info: { ...state.lobby.info, gameType, gameSubType: 2 } },
+    }
+    const dispatch: any = vi.fn((action: any) =>
+      typeof action === 'function' ? action(dispatch, () => lobbyState) : action,
+    )
+
+    await new Promise<void>((onSuccess, onError) => {
+      dispatch(changeLobbyMap(umsMap, { onSuccess, onError }))
+    })
+
+    const body = JSON.parse(vi.mocked(fetchJson).mock.lastCall![1]!.body as string)
+    expect(body).toMatchObject({ map: umsMap, gameType: GameType.UseMapSettings })
+    expect(body).not.toHaveProperty('gameSubType')
+  },
+)

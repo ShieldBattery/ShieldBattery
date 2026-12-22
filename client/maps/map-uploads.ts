@@ -4,10 +4,12 @@ import { nanoid } from 'nanoid'
 import { useTranslation } from 'react-i18next'
 import { ReadonlyDeep } from 'type-fest'
 import { Client, useClient } from 'urql'
+import { timeoutPromise } from '../../common/async/timeout-promise'
 import { MapCatalogTab, urlForMap, urlForMapCatalog } from '../../common/map-url'
 import { filterColorCodes, MapInfoJson, SbMapId } from '../../common/maps'
 import { graphql } from '../gql'
 import { push } from '../navigation/routing'
+import { isFetchError } from '../network/fetch-errors'
 import { useAppDispatch } from '../redux-hooks'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import {
@@ -27,7 +29,7 @@ import { hashMapFile } from './map-file-hash'
 export interface PendingMapUpload {
   key: string
   fileName: string
-  /** Whether the file is still waiting for the uploads before it to finish. */
+  /** Whether the file is still waiting for its turn, or for the server to take more uploads. */
   queued?: boolean
   /** The fraction of the file sent so far, once sending it has started. */
   progress?: number
@@ -117,6 +119,18 @@ export function useAddMapFileToLibrary(): (
 }
 
 /**
+ * How long to wait before trying an upload that failed with `err` again, if it was only refused for
+ * coming too soon after the ones before it.
+ */
+export function uploadRetryDelay(err: unknown): number | undefined {
+  if (!isFetchError(err) || err.status !== 429) {
+    return undefined
+  }
+  const { retryAfterMs } = (err.body ?? {}) as { retryAfterMs?: unknown }
+  return typeof retryAfterMs === 'number' ? retryAfterMs : undefined
+}
+
+/**
  * A map upload's status: how much of the file has been sent, then that the server is processing it
  * (parsing it and rendering its images), which it does before it answers.
  */
@@ -183,25 +197,30 @@ export function useUploadMapFiles(
   }
 
   const uploadOne = async (key: string, file: File, files: ReadonlyArray<File>) => {
-    // The user takes a file out of the queue by removing its entry
-    if (!store.get(pendingMapUploadsAtom).some(p => p.key === key)) {
-      return
-    }
-
     const update = (changes: Partial<PendingMapUpload>) =>
       setPending(pending => pending.map(p => (p.key === key ? { ...p, ...changes } : p)))
-    update({ queued: false })
 
-    try {
-      const { map } = await addToLibrary(file, progress => update({ progress }))
-      setPending(pending => pending.filter(p => p.key !== key))
-      if (options.onUploaded) {
-        options.onUploaded(map, files)
-      } else {
-        showUploaded(map)
+    // The user takes a file out of the queue by removing its entry
+    while (store.get(pendingMapUploadsAtom).some(p => p.key === key)) {
+      update({ queued: false })
+      try {
+        const { map } = await addToLibrary(file, progress => update({ progress }))
+        setPending(pending => pending.filter(p => p.key !== key))
+        if (options.onUploaded) {
+          options.onUploaded(map, files)
+        } else {
+          showUploaded(map)
+        }
+        return
+      } catch (err) {
+        const retryDelay = uploadRetryDelay(err)
+        if (retryDelay === undefined) {
+          update({ error: mapUploadErrorMessage(err) })
+          return
+        }
+        update({ queued: true, progress: undefined })
+        await timeoutPromise(retryDelay)[0]
       }
-    } catch (err) {
-      update({ error: mapUploadErrorMessage(err) })
     }
   }
 
@@ -219,7 +238,7 @@ export function useUploadMapFiles(
       ...pending,
       ...queued.map(({ key, file }) => ({ key, fileName: file.name, queued: true })),
     ])
-    // The server limits how quickly maps can be uploaded, so they go one at a time
+    // One at a time, so that hitting the server's limit on uploads holds up the ones after it too
     queued
       .reduce(
         (prev, { key, file }) => prev.then(() => uploadOne(key, file, mapFiles)),

@@ -872,7 +872,7 @@ impl MapIngester {
 
         // Older parsers stored some names decoded with the wrong code page, and those names were
         // carried over as public names; the file's own title is the correct one.
-        let clear_public_name = public_name.is_some_and(|name| is_mojibake_of(name, &parsed.title));
+        let wrong_public_name = public_name.filter(|name| is_mojibake_of(name, &parsed.title));
 
         let mut tx = self
             .db
@@ -886,7 +886,8 @@ impl MapIngester {
                     players_melee = $7, players_ums = $8, lobby_init_data = $9, is_eud = $10,
                     parser_version = $11, start_locations = $12, ums_content = $13,
                     parse_failed_version = NULL, parse_error = NULL,
-                    public_name = CASE WHEN $14 THEN NULL ELSE public_name END
+                    -- Only the name that was checked, not one staff gave the map in the meantime
+                    public_name = NULLIF(public_name, $14)
                 WHERE id = $1 AND parser_version < $11
             "#,
             map_id as _,
@@ -902,7 +903,7 @@ impl MapIngester {
             MAP_PARSER_VERSION,
             Json(&parsed.start_locations) as _,
             parsed.ums_content,
-            clear_public_name,
+            wrong_public_name,
         )
         .execute(&mut *tx)
         .await

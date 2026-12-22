@@ -9,6 +9,7 @@ const FAMILY = 'family'
 function options(changes: Partial<MapPickOptions> = {}): MapPickOptions {
   return {
     onPick: vi.fn(() => Promise.resolve(true)),
+    beginPick: vi.fn(() => () => Promise.resolve(true)),
     isMarked: () => true,
     markedLabel: 'In collection',
     ...changes,

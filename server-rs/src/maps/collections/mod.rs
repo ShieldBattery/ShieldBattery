@@ -1151,7 +1151,7 @@ pub async fn dismiss_report(
 
 /// Moves the map entries of the families in `from` to the family at the same index in `into`, in
 /// every collection. Where a collection already holds the family it's moving to (or another
-/// family moving to it), the entry first in the collection's order is kept and the others are
+/// family moving to it), one entry is kept, at the earliest of their positions, and the others are
 /// dropped; in Starred the kept entry takes the earliest star date. Positions of the collections
 /// that lost an entry are renumbered.
 pub(crate) async fn retire_family_entries(
@@ -1180,6 +1180,7 @@ pub(crate) async fn retire_family_entries(
                         PARTITION BY e.collection_id, e.into_id
                         ORDER BY e.moving, e.position, e.id
                     ) as rank,
+                    min(e.position) OVER (PARTITION BY e.collection_id, e.into_id) as first_position,
                     min(e.added_at) OVER (PARTITION BY e.collection_id, e.into_id) as earliest,
                     bool_or(e.moving) OVER (PARTITION BY e.collection_id, e.into_id)
                         as any_moving
@@ -1195,6 +1196,7 @@ pub(crate) async fn retire_family_entries(
             kept AS (
                 UPDATE collection_maps cm
                 SET family_id = r.into_id,
+                    position = r.first_position,
                     added_at = CASE WHEN c.kind = 'starred' THEN r.earliest ELSE cm.added_at END
                 FROM ranked r, collections c
                 WHERE cm.id = r.id AND r.rank = 1 AND r.any_moving AND c.id = cm.collection_id

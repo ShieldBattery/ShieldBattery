@@ -3,7 +3,7 @@ import { TypedIpcRenderer } from '../../common/ipc'
 import { MapExtension, SbMapId } from '../../common/maps'
 import logger from '../logging/logger'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
-import { batchGetMapInfo } from './action-creators'
+import { batchGetMapInfo, fetchBatchMapInfo } from './action-creators'
 
 const ipcRenderer = new TypedIpcRenderer()
 
@@ -11,6 +11,31 @@ const ipcRenderer = new TypedIpcRenderer()
 export interface MapTileSource {
   hash: string
   format: MapExtension
+}
+
+/**
+ * Downloads a map's file to the app's map store. `url` may have come with info stored a while ago
+ * and expired since, so if it's rejected, this tries again with a new one.
+ */
+export async function downloadMapFile(
+  mapId: SbMapId,
+  hash: string,
+  format: MapExtension,
+  url: string,
+): Promise<void> {
+  const outcome = await ipcRenderer.invoke('mapStoreDownloadMap', hash, format, url)
+  if (outcome !== 'urlRejected') {
+    return
+  }
+
+  const { maps } = await fetchBatchMapInfo([mapId])
+  const freshUrl = maps.find(m => m.id === mapId)?.mapUrl
+  if (
+    !freshUrl ||
+    (await ipcRenderer.invoke('mapStoreDownloadMap', hash, format, freshUrl)) === 'urlRejected'
+  ) {
+    throw new Error('Map download URL was rejected even after being signed again')
+  }
 }
 
 /**
@@ -46,9 +71,8 @@ export function useMapTileSource(mapId: SbMapId, enabled = true): MapTileSource 
     if (!mapInfo?.mapUrl) {
       return
     }
-    ipcRenderer
-      .invoke('mapStoreDownloadMap', mapInfo.hash, mapInfo.mapData.format, mapInfo.mapUrl)
-      ?.then(onDone)
+    downloadMapFile(mapId, mapInfo.hash, mapInfo.mapData.format, mapInfo.mapUrl)
+      .then(onDone)
       .catch(err => {
         logger.warning(`Couldn't download map ${mapInfo.hash} for its tiles: ${err?.stack ?? err}`)
       })

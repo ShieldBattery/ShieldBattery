@@ -1,0 +1,27 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                UPDATE maps\n                SET title = $2, description = $3, width = $4, height = $5, tileset = $6,\n                    players_melee = $7, players_ums = $8, lobby_init_data = $9, is_eud = $10,\n                    parser_version = $11, start_locations = $12, ums_content = $13,\n                    parse_failed_version = NULL, parse_error = NULL,\n                    -- Only the name that was checked, not one staff gave the map in the meantime\n                    public_name = NULLIF(public_name, $14)\n                WHERE id = $1 AND parser_version < $11\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Int4",
+        "Jsonb",
+        "Bool",
+        "Int4",
+        "Jsonb",
+        "Bool",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "42ed3a060a99b53d39fcd9f03e443d54e9b877e8065e39d0c11a56083ad23527"
+}

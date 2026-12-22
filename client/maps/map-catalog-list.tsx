@@ -107,6 +107,12 @@ export interface MapPickOptions {
    * Resolves with whether the pick succeeded.
    */
   onPick: (mapId: SbMapId, familyId?: string) => Promise<boolean>
+  /**
+   * Starts picking a map that has no id yet, returning what to pick it with (as `onPick`) once it
+   * does. When only one map is being picked, that does nothing if another pick was started or the
+   * picker was closed in the meantime.
+   */
+  beginPick: () => (mapId: SbMapId, familyId?: string) => Promise<boolean>
   /** The map currently chosen, marked on its tile. */
   selectedMapId?: SbMapId
   /** Where each map sits in the lobby's map queue (1-based), for maps that are queued. */

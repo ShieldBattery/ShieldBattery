@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT EXISTS (\n                SELECT 1 FROM map_family_history\n                WHERE map_id = $1 AND family_id = $2 AND kind = 'publish'\n            ) as \"published_before!\"\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "published_before!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "f435ca31b3d04fa111e9919ba39cede8a70422ab28785f2e7aa10e3ecc39156e"
+}

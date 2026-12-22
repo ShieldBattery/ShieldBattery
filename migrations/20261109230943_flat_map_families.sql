@@ -7,16 +7,31 @@
 -- current file. Backfilled from the earliest trace of the file.
 ALTER TABLE maps ADD COLUMN first_seen_at timestamptz;
 
+-- Uploads and library entries are aggregated up front: neither has an index to look a file up by.
+WITH uploads AS (
+  SELECT map_hash, min(upload_date) AS first_upload
+  FROM uploaded_maps_legacy
+  GROUP BY map_hash
+),
+library AS (
+  SELECT map_id, min(added_at) AS first_added
+  FROM map_library
+  GROUP BY map_id
+)
 UPDATE maps AS m
 SET first_seen_at = COALESCE(
   LEAST(
-    (SELECT min(u.upload_date) FROM uploaded_maps_legacy AS u WHERE u.map_hash = m.hash),
-    (SELECT min(l.added_at) FROM map_library AS l WHERE l.map_id = m.id),
+    u.first_upload,
+    l.first_added,
     m.published_at,
     (SELECT min(g.start_time) FROM games AS g WHERE g.map_id = m.id)
   ),
   now()
-);
+)
+FROM maps AS f
+LEFT JOIN uploads AS u ON u.map_hash = f.hash
+LEFT JOIN library AS l ON l.map_id = f.id
+WHERE f.id = m.id;
 
 ALTER TABLE maps
   ALTER COLUMN first_seen_at SET NOT NULL,

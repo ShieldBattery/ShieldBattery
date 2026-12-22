@@ -17,7 +17,7 @@ use crate::maps::families::graphql::{
     MapFamily, MapFamilyFileMove, MapFamilyReport, PublishedMapFamilyReportMessage, edit_error,
     load_family, load_report, publish_report_message, resolve_existing_family_id,
 };
-use crate::maps::families::owners_graphql::notify_file_move;
+use crate::maps::families::owners_graphql::{notify_file_added, notify_file_move};
 use crate::maps::families::publish::{
     self, PublishAnswer, PublishBlock, PublishError, PublishPreview,
 };
@@ -355,6 +355,9 @@ impl MapPublishingMutation {
         if let Some(moved) = &outcome.moved {
             notify_file_move(ctx, file_id, moved, user.id).await;
         }
+        if let Some(owner) = &outcome.added_to_owner {
+            notify_file_added(ctx, file_id, owner, user.id).await;
+        }
         if let Some(report_id) = outcome.report_id {
             publish_report_message(
                 ctx,
@@ -391,6 +394,9 @@ impl MapPublishingMutation {
             .map_err(publish_error)?;
         if let Some(moved) = &approved.moved {
             notify_file_move(ctx, approved.file_id, moved, approved.publisher).await;
+        }
+        if let Some(owner) = &approved.added_to_owner {
+            notify_file_added(ctx, approved.file_id, owner, approved.publisher).await;
         }
         if approved.listed_now && approved.publisher != user.id {
             publish_map_publish_message(

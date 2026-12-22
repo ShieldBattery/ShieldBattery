@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id FROM maps WHERE id = $1 FOR UPDATE",
+  "query": "SELECT id FROM maps WHERE id = $1 FOR NO KEY UPDATE",
   "describe": {
     "columns": [
       {
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "8047ecc2075bc53559b4f27eea6a2e5a7a67b0021e402be4c123398274f533b3"
+  "hash": "5228440eb10efea6393eb1aeab7a017dfde82a8fe96db74ba495a7f5186a7745"
 }

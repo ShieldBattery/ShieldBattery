@@ -65,14 +65,21 @@ pub(crate) fn type_names() -> Vec<&'static str> {
 /// enum order when several do). Locks the file's row for the rest of the transaction, so a pool
 /// being made with the file in it either commits before this reads the pools, or waits until the
 /// caller is done with the file.
+///
+/// The lock is `FOR NO KEY UPDATE` rather than `FOR UPDATE` because callers hold the families lock:
+/// the map stats refresh inserts rows referencing files before it waits for that lock, and only
+/// `FOR UPDATE` would in turn wait for those rows, deadlocking the two.
 pub(crate) async fn ladder_use(
     conn: &mut PgConnection,
     file_id: SbMapId,
 ) -> eyre::Result<Option<MatchmakingType>> {
-    sqlx::query!("SELECT id FROM maps WHERE id = $1 FOR UPDATE", file_id as _)
-        .fetch_optional(&mut *conn)
-        .await
-        .wrap_err("Failed to lock the map file")?;
+    sqlx::query!(
+        "SELECT id FROM maps WHERE id = $1 FOR NO KEY UPDATE",
+        file_id as _,
+    )
+    .fetch_optional(&mut *conn)
+    .await
+    .wrap_err("Failed to lock the map file")?;
     let types = sqlx::query_scalar!(
         r#"
             SELECT p.matchmaking_type as "matchmaking_type: MatchmakingType"

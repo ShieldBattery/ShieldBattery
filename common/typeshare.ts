@@ -279,7 +279,10 @@ export type PublishedMapOwnerMessage =
         name: string
       }
     }
-  /** Someone other than the owner moved a file into their map. */
+  /**
+   * Someone other than the owner added a file to their map, by moving it there or by publishing
+   * one that was in it without being listed.
+   */
   | {
       type: 'fileAdded'
       data: {
