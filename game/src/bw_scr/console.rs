@@ -159,7 +159,7 @@ impl BwScr {
                 let max_y = self.screen_max_y().unwrap_or(0);
                 let y = old_y.min(max_y);
                 let x = self.screen_x.resolve();
-                (self.move_screen)(x, y);
+                self.resize_view(|| (self.move_screen)(x, y));
             }
         }
     }
