@@ -20,6 +20,7 @@ import { MaterialIcon } from '../icons/material/material-icon'
 import { RoomChip } from '../lobbies/room/room-parts'
 import { IconButton, TextButton } from '../material/button'
 import { Card } from '../material/card'
+import { CheckBox } from '../material/check-box'
 import { EllipsizedText } from '../material/ellipsized-text'
 import { MenuItem } from '../material/menu/item'
 import { MenuList } from '../material/menu/menu'
@@ -29,7 +30,11 @@ import { push } from '../navigation/routing'
 import { useAppDispatch, useAppSelector } from '../redux-hooks'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import { bodySmall, singleLine, titleSmall } from '../styles/typography'
-import { openMapFamilyActionDialog, openMapFileUnlinkDialog } from './action-creators'
+import {
+  openMapFamilyActionDialog,
+  openMapFileUnlinkDialog,
+  openMapOwnerAddFileDialog,
+} from './action-creators'
 import {
   duplicateFileNames,
   orderFamilyFiles,
@@ -39,7 +44,7 @@ import {
   visibleFamilyFiles,
 } from './map-family-files'
 import { MapFamilySetDefaultMutation } from './map-make-recommended'
-import { errorCode } from './map-owner-actions'
+import { errorCode, ownerErrorText, useSetMapFilesLocked } from './map-owner-actions'
 import { fileChangeErrorText } from './map-publish'
 import { MapSectionLabel } from './map-row-parts'
 
@@ -62,6 +67,7 @@ export const MapPageFiles_FamilyFragment = graphql(/* GraphQL */ `
     id
     name
     listed
+    filesLocked
     current {
       id
       name
@@ -349,9 +355,23 @@ const ShowAllButton = styled(TextButton)`
   margin-left: -4px;
 `
 
-const FilesLabel = styled(MapSectionLabel)`
+const Header = styled.div`
   /** Lines the label up with the rows' text. */
-  padding-inline: 12px;
+  padding-inline: 12px 6px;
+
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+`
+
+const FilesLabel = styled(MapSectionLabel)`
+  padding: 0;
+`
+
+const LockSetting = styled.div`
+  /** Lines the box up with the rows' text. */
+  padding-inline: 10px;
 `
 
 type FileData = MapPageFiles_FileFragmentFragment
@@ -365,7 +385,8 @@ type FamilyData = MapPageFiles_FamilyFragmentFragment
  * files out of it while they aren't restricted from publishing. A file with no actions has no menu
  * button; its row still reserves the button's width when another visible row has one, so the rows'
  * text lines up. A file other than the recommended one offers a comparison with the recommended
- * file, on hover or keyboard focus. Players only see the card when the map has more than one file.
+ * file, on hover or keyboard focus. The owner and staff also add files here, and choose whether other
+ * players can. Everyone else only sees the card when the map has more than one file.
  */
 export function MapFilesCard({
   family: familyRef,
@@ -384,6 +405,7 @@ export function MapFilesCard({
   const restrictedFromPublishing = useAppSelector(
     s => !!s.auth.self?.restrictions.has(RestrictionKind.MapPublishing),
   )
+  const dispatch = useAppDispatch()
   const [expanded, setExpanded] = useState(false)
   const ownerControls =
     !canManageMaps &&
@@ -395,7 +417,8 @@ export function MapFilesCard({
   const files = familyFiles.some(f => f.id === selected.id)
     ? familyFiles
     : [...familyFiles, selected]
-  if (files.length < 2 && !canManageMaps) {
+  const canAdd = canManageMaps || ownerControls
+  if (files.length < 2 && !canAdd) {
     return null
   }
 
@@ -411,7 +434,18 @@ export function MapFilesCard({
 
   return (
     <FilesCard>
-      <FilesLabel>{t('maps.files.title', 'Files')}</FilesLabel>
+      <Header>
+        <FilesLabel>{t('maps.files.title', 'Versions')}</FilesLabel>
+        {canAdd ? (
+          <TextButton
+            label={t('maps.owner.addFileMenuItem', 'Add version')}
+            iconStart='add'
+            onClick={() =>
+              dispatch(openMapOwnerAddFileDialog({ familyId: family.id, mapName: family.name }))
+            }
+          />
+        ) : null}
+      </Header>
       <Rows>
         {rows.map(file => (
           <FileRow
@@ -441,7 +475,33 @@ export function MapFilesCard({
           onClick={() => setExpanded(!expanded)}
         />
       ) : null}
+      {canAdd && family.owner ? (
+        <FilesLockSetting familyId={family.id} locked={family.filesLocked} />
+      ) : null}
     </FilesCard>
+  )
+}
+
+function FilesLockSetting({ familyId, locked }: { familyId: string; locked: boolean }) {
+  const { t } = useTranslation()
+  const snackbarController = useSnackbarController()
+  const setFilesLocked = useSetMapFilesLocked()
+  const [pending, setPending] = useState(false)
+
+  return (
+    <LockSetting>
+      <CheckBox
+        label={t('maps.owner.othersCanAdd', 'Other players can add versions')}
+        checked={!locked}
+        disabled={pending}
+        onChange={event => {
+          setPending(true)
+          setFilesLocked(familyId, !event.target.checked)
+            .catch(() => snackbarController.showSnackbar(ownerErrorText(t)))
+            .finally(() => setPending(false))
+        }}
+      />
+    </LockSetting>
   )
 }
 

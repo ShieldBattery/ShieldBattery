@@ -422,6 +422,8 @@ const Header = styled.div`
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 16px;
+  /** As tall as its buttons, so the page doesn't shift when they show. */
+  min-height: 48px;
 `
 
 const Title = styled.h1`
@@ -493,6 +495,14 @@ const HeaderCell = styled.div<{ $align: 'start' | 'end' }>`
 
 const SwapCell = styled.div`
   grid-column: 2;
+`
+
+/** Heads the picker, above the half of the page it's in. */
+const PickerTitle = styled.h2`
+  ${titleMedium};
+  grid-column: 2 / -1;
+  margin: 0;
+  padding-inline: 12px;
 `
 
 /** A map's header: the button that changes the map, and the link to the map's page. */
@@ -600,6 +610,10 @@ const Controls = styled.div`
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 24px;
+`
+
+const ControlsCheckBox = styled(CheckBox)`
+  align-self: center;
 `
 
 const ControlsZoom = styled(ZoomControls)`
@@ -812,7 +826,7 @@ function CompareBody({
           value={view}
           onChange={v => setViewParam(v === MapCompareView.Split ? '' : v)}
         />
-        <CheckBox
+        <ControlsCheckBox
           label={t('maps.compare.showSpawns', 'Start locations')}
           checked={showSpawns}
           disabled={isPixelView(view)}
@@ -1074,6 +1088,7 @@ function OneMapCompare({ a }: { a: SbMapId }) {
 }
 
 function OneMapBody({ side: sideRef }: { side: FragmentType<typeof MapCompareSideFragment> }) {
+  const { t } = useTranslation()
   const side = useCompareSide(sideRef)
   const tiles = useMapTileSource(side.id)
   const viewTransform = useViewTransform()
@@ -1089,6 +1104,7 @@ function OneMapBody({ side: sideRef }: { side: FragmentType<typeof MapCompareSid
             <HeaderCell $align='start'>
               <MapHeader side={side} align='start' onPick={id => showCompare(id)} />
             </HeaderCell>
+            <PickerTitle>{t('maps.compare.compareWith', 'Compare with')}</PickerTitle>
           </PaneHeaders>
           <Panes>
             <SingleViewer>

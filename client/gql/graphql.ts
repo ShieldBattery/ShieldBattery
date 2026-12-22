@@ -2066,9 +2066,9 @@ export type MapComparePicker_FamilyFragmentFragment = {
   >
 } & { ' $fragmentName'?: 'MapComparePicker_FamilyFragmentFragment' }
 
-export type MapComparePickerStarredQueryVariables = Exact<{ [key: string]: never }>
+export type MapComparePickerSuggestionsQueryVariables = Exact<{ [key: string]: never }>
 
-export type MapComparePickerStarredQuery = {
+export type MapComparePickerSuggestionsQuery = {
   currentUser: {
     id: Types.SbUserId
     favoriteMaps: {
@@ -2081,7 +2081,28 @@ export type MapComparePickerStarredQuery = {
         }
       }>
     }
+    recentMaps: Array<{
+      id: string
+      map: {
+        id: Types.SbMapId
+        family: { id: string } & {
+          ' $fragmentRefs'?: {
+            MapFamilySearch_FamilyFragmentFragment: MapFamilySearch_FamilyFragmentFragment
+          }
+        }
+      }
+    }>
   } | null
+  maps: {
+    nodes: Array<{
+      id: Types.SbMapId
+      family: { id: string } & {
+        ' $fragmentRefs'?: {
+          MapFamilySearch_FamilyFragmentFragment: MapFamilySearch_FamilyFragmentFragment
+        }
+      }
+    }>
+  }
 }
 
 export type MapDefaultNudgeQueryVariables = Exact<{
@@ -2823,6 +2844,7 @@ export type MapPageFiles_FamilyFragmentFragment = {
   id: string
   name: string
   listed: boolean
+  filesLocked: boolean
   current: { id: Types.SbMapId; name: string }
   defaultMap: { id: Types.SbMapId } | null
   defaultSetBy?: { id: Types.SbUserId; name: string } | null
@@ -2907,7 +2929,6 @@ export type MapPageFamilyQuery = {
       id: string
       name: string
       ownerKind: MapOwnerKind | null
-      filesLocked: boolean
       credit: string | null
       current: { id: Types.SbMapId; kind: MapKind }
       files: Array<{ id: Types.SbMapId }>
@@ -6526,6 +6547,7 @@ export const MapPageFiles_FamilyFragmentFragmentDoc = {
           { kind: 'Field', name: { kind: 'Name', value: 'id' } },
           { kind: 'Field', name: { kind: 'Name', value: 'name' } },
           { kind: 'Field', name: { kind: 'Name', value: 'listed' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
           {
             kind: 'Field',
             name: { kind: 'Name', value: 'current' },
@@ -15944,13 +15966,13 @@ export const MapCompareSingleDocument = {
     },
   ],
 } as unknown as DocumentNode<MapCompareSingleQuery, MapCompareSingleQueryVariables>
-export const MapComparePickerStarredDocument = {
+export const MapComparePickerSuggestionsDocument = {
   kind: 'Document',
   definitions: [
     {
       kind: 'OperationDefinition',
       operation: 'query',
-      name: { kind: 'Name', value: 'MapComparePickerStarred' },
+      name: { kind: 'Name', value: 'MapComparePickerSuggestions' },
       selectionSet: {
         kind: 'SelectionSet',
         selections: [
@@ -15999,6 +16021,92 @@ export const MapComparePickerStarredDocument = {
                                   },
                                 ],
                               },
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'recentMaps' },
+                  arguments: [
+                    {
+                      kind: 'Argument',
+                      name: { kind: 'Name', value: 'first' },
+                      value: { kind: 'IntValue', value: '8' },
+                    },
+                  ],
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'map' },
+                        selectionSet: {
+                          kind: 'SelectionSet',
+                          selections: [
+                            { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                            {
+                              kind: 'Field',
+                              name: { kind: 'Name', value: 'family' },
+                              selectionSet: {
+                                kind: 'SelectionSet',
+                                selections: [
+                                  { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                                  {
+                                    kind: 'FragmentSpread',
+                                    name: { kind: 'Name', value: 'MapFamilySearch_FamilyFragment' },
+                                  },
+                                ],
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+          {
+            kind: 'Field',
+            name: { kind: 'Name', value: 'maps' },
+            arguments: [
+              {
+                kind: 'Argument',
+                name: { kind: 'Name', value: 'sort' },
+                value: { kind: 'EnumValue', value: 'POPULAR_ALL_TIME' },
+              },
+              {
+                kind: 'Argument',
+                name: { kind: 'Name', value: 'first' },
+                value: { kind: 'IntValue', value: '8' },
+              },
+            ],
+            selectionSet: {
+              kind: 'SelectionSet',
+              selections: [
+                {
+                  kind: 'Field',
+                  name: { kind: 'Name', value: 'nodes' },
+                  selectionSet: {
+                    kind: 'SelectionSet',
+                    selections: [
+                      { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                      {
+                        kind: 'Field',
+                        name: { kind: 'Name', value: 'family' },
+                        selectionSet: {
+                          kind: 'SelectionSet',
+                          selections: [
+                            { kind: 'Field', name: { kind: 'Name', value: 'id' } },
+                            {
+                              kind: 'FragmentSpread',
+                              name: { kind: 'Name', value: 'MapFamilySearch_FamilyFragment' },
                             },
                           ],
                         },
@@ -16101,7 +16209,10 @@ export const MapComparePickerStarredDocument = {
       },
     },
   ],
-} as unknown as DocumentNode<MapComparePickerStarredQuery, MapComparePickerStarredQueryVariables>
+} as unknown as DocumentNode<
+  MapComparePickerSuggestionsQuery,
+  MapComparePickerSuggestionsQueryVariables
+>
 export const MapDefaultNudgeDocument = {
   kind: 'Document',
   definitions: [
@@ -20567,7 +20678,6 @@ export const MapPageFamilyDocument = {
                         },
                       },
                       { kind: 'Field', name: { kind: 'Name', value: 'ownerKind' } },
-                      { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
                       { kind: 'Field', name: { kind: 'Name', value: 'credit' } },
                       {
                         kind: 'FragmentSpread',
@@ -20721,6 +20831,7 @@ export const MapPageFamilyDocument = {
           { kind: 'Field', name: { kind: 'Name', value: 'id' } },
           { kind: 'Field', name: { kind: 'Name', value: 'name' } },
           { kind: 'Field', name: { kind: 'Name', value: 'listed' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'filesLocked' } },
           {
             kind: 'Field',
             name: { kind: 'Name', value: 'current' },

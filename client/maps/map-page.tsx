@@ -28,7 +28,6 @@ import {
   tilesetToName,
 } from '../../common/maps'
 import { matchmakingTypeToLabel } from '../../common/matchmaking'
-import { RestrictionKind } from '../../common/users/restrictions'
 import { SbUserId } from '../../common/users/sb-user-id'
 import { useHasAnyPermission } from '../admin/admin-permissions'
 import { useSelfUser } from '../auth/auth-utils'
@@ -50,7 +49,7 @@ import { useScrollMemory } from '../navigation/router-hooks'
 import { push, replace } from '../navigation/routing'
 import { makeServerUrl } from '../network/server-url'
 import { LoadingDotsArea } from '../progress/dots'
-import { useAppDispatch, useAppSelector } from '../redux-hooks'
+import { useAppDispatch } from '../redux-hooks'
 import { useSnackbarController } from '../snackbars/snackbar-overlay'
 import { CenteredContentContainer } from '../styles/centered-container'
 import {
@@ -70,7 +69,6 @@ import {
   openMapFeatureDialog,
   openMapFileLinkDialog,
   openMapFileUnlinkDialog,
-  openMapOwnerAddFileDialog,
   openMapOwnerClaimDialog,
   openMapOwnerEditDialog,
   openMapOwnerRelinquishDialog,
@@ -98,7 +96,6 @@ import {
   ownerErrorText,
   useClaimMapOwner,
   useRelinquishMapOwner,
-  useSetMapFilesLocked,
 } from './map-owner-actions'
 import { MapLiveGames, MapOpenLobbies, MapRecentGames } from './map-page-activity'
 import { MapCollectionsCard } from './map-page-collections'
@@ -135,7 +132,6 @@ const MapPageFamilyQuery = graphql(/* GraphQL */ `
           name
         }
         ownerKind
-        filesLocked
         credit
         ...MapPage_TagsFragment
         ...MapPage_FeaturedFragment
@@ -371,7 +367,6 @@ export function MapPage({ pageId, subPage, correctUrl = true }: MapPageProps) {
                 fileCount: familyFileIds.length,
                 owner: family.owner ?? undefined,
                 ownerKind: family.ownerKind ?? undefined,
-                filesLocked: family.filesLocked,
                 credit: family.credit ?? undefined,
               }}
               onChanged={refresh}
@@ -1188,8 +1183,12 @@ const MapPageClaimPreviewQuery = graphql(/* GraphQL */ `
   }
 `)
 
-/** An item of the page's menu: its text, what it does, and whether it's disabled. */
-type MenuEntry = [text: string, handler: () => void, disabled?: boolean]
+interface MenuEntry {
+  icon: string
+  text: string
+  onClick: () => void
+  disabled?: boolean
+}
 
 const ActionRow = styled.div`
   display: flex;
@@ -1209,8 +1208,6 @@ interface ActionsFamily {
   /** The map's maker, if it has one. */
   owner?: { id: SbUserId; name: string }
   ownerKind?: MapOwnerKind
-  /** Whether only the map's maker (and staff) can add files to it. */
-  filesLocked: boolean
   /** The maker's name staff credited the map to, for a maker with no account. */
   credit?: string
 }
@@ -1278,10 +1275,6 @@ function MapActions({
   const [, unlinkFile] = useMutation(MapPageFileUnlinkMutation)
   const [claimOwner] = useClaimMapOwner()
   const relinquishOwner = useRelinquishMapOwner()
-  const setFilesLocked = useSetMapFilesLocked()
-  const restrictedFromPublishing = useAppSelector(
-    s => !!s.auth.self?.restrictions.has(RestrictionKind.MapPublishing),
-  )
   // Staff set a map's maker with their own tools
   const [{ data: claimData }] = useQuery({
     query: MapPageClaimPreviewQuery,
@@ -1292,7 +1285,7 @@ function MapActions({
   })
   const claimPreview = claimData?.mapOwnerClaimPreview
 
-  const [anchorRef, anchorX, anchorY, refreshAnchorPos] = useRefAnchorPosition('right', 'top')
+  const [anchorRef, anchorX, anchorY, refreshAnchorPos] = useRefAnchorPosition('right', 'bottom')
   const [menuOpen, openMenu, closeMenu] = usePopoverController({ refreshAnchorPos })
 
   const showError = (message: string) => snackbarController.showSnackbar(message)
@@ -1362,24 +1355,6 @@ function MapActions({
       .catch(() => showError(ownerErrorText(t)))
   }
 
-  const onSetFilesLocked = (locked: boolean) => {
-    setFilesLocked(family.id, locked)
-      .then(() =>
-        snackbarController.showSnackbar(
-          locked
-            ? t('maps.owner.filesLocked', "Only the map's maker can add files now.")
-            : t('maps.owner.filesUnlocked', 'Other players can add files again.'),
-        ),
-      )
-      .catch(() => showError(ownerErrorText(t)))
-  }
-
-  // The menu's items, in this order: the shown file, the map as a whole, the viewer's own maps, and
-  // reporting
-  const fileItems: MenuEntry[] = []
-  const mapItems: MenuEntry[] = []
-  const mineItems: MenuEntry[] = []
-  const reportItems: MenuEntry[] = []
   const openReportDialog = () =>
     dispatch(
       openMapFamilyReportDialog({
@@ -1388,51 +1363,101 @@ function MapActions({
         fileCount: family.fileCount,
       }),
     )
-  // Staff change listings and maps with their own tools
-  const isPublisher =
-    !canManageMaps &&
-    !!selfUser &&
-    map.listed &&
-    !!map.publisher &&
-    map.publisher.id === selfUser.id
-  if (isPublisher) {
-    fileItems.push([t('maps.publish.unpublish', 'Unpublish'), () => unpublish(map.id)])
-    if (family.fileCount > 1) {
-      fileItems.push([
-        t('maps.publish.unlinkMenuItem', 'Remove from this map'),
-        () =>
+
+  // The menu's items, in the order they're shown: changing the map, then taking it out of places,
+  // then reporting it. Adding and removing its other versions is done from the versions card.
+  const editItems: MenuEntry[] = []
+  const removeItems: MenuEntry[] = []
+  const reportItems: MenuEntry[] = []
+  const isOwner = !!selfUser && family.owner?.id === selfUser.id
+
+  if (canManageMaps) {
+    // Unlisted maps always show their file's own name and description, so only listed maps can be
+    // edited
+    if (map.listed) {
+      editItems.push(
+        {
+          icon: 'edit',
+          text: t('maps.details.editName', 'Edit name'),
+          onClick: () => onEdit('name'),
+        },
+        {
+          icon: 'notes',
+          text: t('maps.details.editDescription', 'Edit description'),
+          onClick: () => onEdit('description'),
+        },
+      )
+    }
+    // Admin-only, so not translated
+    editItems.push(
+      {
+        icon: 'person_edit',
+        text: 'Change maker',
+        onClick: () => dispatch(openMapOwnerEditDialog({ familyId: family.id })),
+      },
+      {
+        icon: 'trophy',
+        text: 'Feature as map of the week',
+        onClick: () =>
           dispatch(
-            openMapFileUnlinkDialog({
-              fileName: map.name,
-              mapName: family.name,
-              onConfirm: onUnlink,
+            openMapFeatureDialog({
+              target: {
+                mapId: map.id,
+                familyId: family.id,
+                kind: family.current.kind,
+                name: filterColorCodes(family.name),
+              },
             }),
           ),
-      ])
-    } else if (family.fileCount === 1) {
-      fileItems.push([
-        t('maps.publish.linkMenuItem', 'Add to another map'),
-        () => dispatch(openMapFileLinkDialog({ fileId: map.id, selectedId: map.id })),
-      ])
+      },
+      {
+        icon: 'merge',
+        text: 'Merge into another map',
+        onClick: () =>
+          dispatch(
+            openMapFamilyActionDialog({
+              action: 'merge',
+              familyId: family.id,
+              selectedId: map.id,
+            }),
+          ),
+      },
+      {
+        icon: 'refresh',
+        text: t('maps.thumbnail.regenerateImage', 'Regenerate image'),
+        onClick: () =>
+          dispatch(
+            regenMapImage(map.id, {
+              onSuccess: () => {
+                snackbarController.showSnackbar(t('maps.server.regenerated', 'Images regenerated'))
+                onChanged()
+              },
+              onError: () =>
+                showError(
+                  t('maps.server.regenerateError', 'An error occurred while regenerating images'),
+                ),
+            }),
+          ),
+      },
+    )
+    const delistedKind = map.moderation?.delistedKind
+    if (delistedKind !== MapDelistedKind.Staff) {
+      removeItems.push({
+        icon: 'visibility_off',
+        text: 'Delist',
+        onClick: () =>
+          dispatch(openMapDelistDialog({ fileId: map.id, name: map.name, listed: map.listed })),
+      })
     }
-  }
-  const isOwner = !!selfUser && family.owner?.id === selfUser.id
-  // Staff add files to any map, maker or not, whatever their own publishing restriction
-  if ((isOwner && !restrictedFromPublishing) || canManageMaps) {
-    mapItems.push([
-      t('maps.owner.addFileMenuItem', 'Add a file'),
-      () => dispatch(openMapOwnerAddFileDialog({ familyId: family.id, mapName: family.name })),
-    ])
-    if (family.owner) {
-      mapItems.push([
-        family.filesLocked
-          ? t('maps.owner.unlockFilesMenuItem', 'Let others add files')
-          : t('maps.owner.lockFilesMenuItem', 'Stop others adding files'),
-        () => onSetFilesLocked(!family.filesLocked),
-      ])
+    if (!map.listed && delistedKind) {
+      // Relisting a file that was never published only lifts the block on publishing it
+      editItems.push({
+        icon: 'visibility',
+        text: map.moderation?.publishedAt ? 'Relist' : 'Unblock',
+        onClick: onRelist,
+      })
     }
-  }
-  if (!canManageMaps) {
+  } else {
     const claimState = claimMenuState(
       isOwner,
       claimPreview
@@ -1443,47 +1468,97 @@ function MapActions({
           }
         : undefined,
     )
-    const claimLabel = t('maps.owner.claimMenuItem', 'I made this map')
+    const claimItem = {
+      icon: 'how_to_reg',
+      text: t('maps.owner.claimMenuItem', 'I made this map'),
+    }
     switch (claimState.kind) {
       case 'hidden':
         break
       case 'relinquish':
-        mapItems.push([
-          t('maps.owner.relinquish', 'Remove me as maker'),
-          () => {
+        removeItems.push({
+          icon: 'person_remove',
+          text: t('maps.owner.relinquish', 'Remove my credit'),
+          onClick: () => {
             if (family.ownerKind === MapOwnerKind.Staff) {
               dispatch(openMapOwnerRelinquishDialog({ onConfirm: onRelinquish }))
             } else {
               onRelinquish()
             }
           },
-        ])
+        })
         break
       case 'pending':
-        mapItems.push([t('maps.owner.claimPending', 'Claim sent to staff'), () => {}, true])
+        editItems.push({
+          icon: 'hourglass_top',
+          text: t('maps.owner.claimPending', 'Claim sent to staff'),
+          onClick: () => {},
+          disabled: true,
+        })
         break
       case 'blocked':
-        mapItems.push([claimLabel, () => showError(claimBlockedText(claimState.reason, t))])
+        editItems.push({
+          ...claimItem,
+          onClick: () => showError(claimBlockedText(claimState.reason, t)),
+        })
         break
       case 'claim':
-        mapItems.push([
-          claimLabel,
-          claimState.instant
+        editItems.push({
+          ...claimItem,
+          onClick: claimState.instant
             ? onClaim
             : () =>
                 dispatch(
                   openMapOwnerClaimDialog({ familyId: family.id, ownerName: family.owner?.name }),
                 ),
-        ])
+        })
         break
       default:
         claimState satisfies never
     }
+
+    if (selfUser && map.listed && map.publisher?.id === selfUser.id) {
+      if (family.fileCount === 1) {
+        editItems.push({
+          icon: 'merge',
+          text: t('maps.publish.linkMenuItem', 'Merge into another map'),
+          onClick: () => dispatch(openMapFileLinkDialog({ fileId: map.id, selectedId: map.id })),
+        })
+      } else if (!isOwner) {
+        // The map's maker does this from the versions card
+        removeItems.push({
+          icon: 'call_split',
+          text: t('maps.publish.unlinkMenuItem', 'Remove from this map'),
+          onClick: () =>
+            dispatch(
+              openMapFileUnlinkDialog({
+                fileName: map.name,
+                mapName: family.name,
+                onConfirm: onUnlink,
+              }),
+            ),
+        })
+      }
+      removeItems.push({
+        icon: 'public_off',
+        text: t('maps.publish.unpublish', 'Unpublish'),
+        onClick: () => unpublish(map.id),
+      })
+    }
+    // Staff and the map's maker fix problems themselves
+    if (selfUser && !isOwner) {
+      reportItems.push({
+        icon: 'flag',
+        text: t('maps.report.menuItem', 'Report a problem'),
+        onClick: openReportDialog,
+      })
+    }
   }
   if (map.inLibrary) {
-    mineItems.push([
-      t('maps.thumbnail.removeFromMyMaps', 'Remove from my maps'),
-      () =>
+    removeItems.push({
+      icon: 'delete',
+      text: t('maps.thumbnail.removeFromMyMaps', 'Remove from my maps'),
+      onClick: () =>
         dispatch(
           removeFromMyMaps(map.id, {
             onSuccess: () => {
@@ -1501,78 +1576,9 @@ function MapActions({
               ),
           }),
         ),
-    ])
+    })
   }
-  // Unlisted maps always show their file's own name and description, so only listed maps can be
-  // edited
-  if (canManageMaps && map.listed) {
-    fileItems.push(
-      [t('maps.details.editName', 'Edit name'), () => onEdit('name')],
-      [t('maps.details.editDescription', 'Edit description'), () => onEdit('description')],
-    )
-  }
-  if (canManageMaps) {
-    const delistedKind = map.moderation?.delistedKind
-    // Admin-only, so not translated
-    if (delistedKind !== MapDelistedKind.Staff) {
-      fileItems.push([
-        'Delist',
-        () => dispatch(openMapDelistDialog({ fileId: map.id, name: map.name, listed: map.listed })),
-      ])
-    }
-    if (!map.listed && delistedKind) {
-      // Relisting a file that was never published only lifts the block on publishing it
-      fileItems.push([map.moderation?.publishedAt ? 'Relist' : 'Unblock', onRelist])
-    }
-    fileItems.push([
-      t('maps.thumbnail.regenerateImage', 'Regenerate image'),
-      () =>
-        dispatch(
-          regenMapImage(map.id, {
-            onSuccess: () => {
-              snackbarController.showSnackbar(t('maps.server.regenerated', 'Images regenerated'))
-              onChanged()
-            },
-            onError: () =>
-              showError(
-                t('maps.server.regenerateError', 'An error occurred while regenerating images'),
-              ),
-          }),
-        ),
-    ])
-    mapItems.push(
-      [
-        'Feature as map of the week',
-        () =>
-          dispatch(
-            openMapFeatureDialog({
-              target: {
-                mapId: map.id,
-                familyId: family.id,
-                kind: family.current.kind,
-                name: filterColorCodes(family.name),
-              },
-            }),
-          ),
-      ],
-      ['Maker', () => dispatch(openMapOwnerEditDialog({ familyId: family.id }))],
-      [
-        'Merge into another map',
-        () =>
-          dispatch(
-            openMapFamilyActionDialog({
-              action: 'merge',
-              familyId: family.id,
-              selectedId: map.id,
-            }),
-          ),
-      ],
-    )
-  } else if (selfUser) {
-    // Staff fix these themselves, from the Files card and this menu
-    reportItems.push([t('maps.report.menuItem', 'Report a problem'), openReportDialog])
-  }
-  const menuItems = [...fileItems, ...mapItems, ...mineItems, ...reportItems]
+  const menuItems = [...editItems, ...removeItems, ...reportItems]
   // A menu holding only the report item is shown as a button for it instead
   const reportOnly = menuItems.length === 1 && reportItems.length === 1
 
@@ -1645,7 +1651,8 @@ function MapActions({
           <Tooltip
             text={t('maps.thumbnail.mapActions', 'Map actions')}
             position='bottom'
-            tabIndex={-1}>
+            tabIndex={-1}
+            disabled={menuOpen}>
             <IconButton
               ref={anchorRef}
               icon={<MaterialIcon icon='more_vert' />}
@@ -1662,16 +1669,16 @@ function MapActions({
             anchorY={anchorY ?? 0}
             originX='right'
             originY='top'>
-            <MenuList dense={true}>
-              {menuItems.map(([text, handler, disabled]) => (
+            <MenuList>
+              {menuItems.map(({ icon, text, onClick, disabled }) => (
                 <MenuItem
                   key={text}
+                  icon={<MaterialIcon icon={icon} filled={false} />}
                   text={text}
-                  dense={true}
                   disabled={disabled}
                   onClick={() => {
                     closeMenu()
-                    handler()
+                    onClick()
                   }}
                 />
               ))}

@@ -243,8 +243,8 @@ const CandidateList = styled.div`
 `
 
 /**
- * The facts a map search shows about a candidate map: how many files it has, how much it's played
- * and whether it's unlisted.
+ * The facts a map search shows about a candidate map: how many versions it has when there are
+ * several, how much it's played and whether it's unlisted.
  */
 export function familyCandidateMeta(
   family: MapFamilySearch_FamilyFragmentFragment,
@@ -253,11 +253,6 @@ export function familyCandidateMeta(
 ): string {
   const games = family.stats?.gamesTotal ?? 0
   const meta = [
-    t('maps.familySearch.files', {
-      defaultValue: '{{count}} files',
-      defaultValue_one: '{{count}} file',
-      count: family.files.length,
-    }),
     t('maps.files.games', {
       defaultValue: '{{formattedCount}} games',
       defaultValue_one: '{{formattedCount}} game',
@@ -265,6 +260,15 @@ export function familyCandidateMeta(
       formattedCount: numbers.format(games),
     }),
   ]
+  if (family.files.length > 1) {
+    meta.unshift(
+      t('maps.familySearch.files', {
+        defaultValue: '{{count}} versions',
+        defaultValue_one: '{{count}} version',
+        count: family.files.length,
+      }),
+    )
+  }
   if (!family.current.listed) {
     meta.push(t('maps.page.unlisted', 'Unlisted'))
   }

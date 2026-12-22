@@ -212,7 +212,7 @@ export function MapOwnerRelinquishDialog({
 
   return (
     <StyledDialog
-      title={t('maps.owner.relinquish', 'Remove me as maker')}
+      title={t('maps.owner.relinquish', 'Remove my credit')}
       buttons={buttons}
       onCancel={onCancel}>
       <BodyText>

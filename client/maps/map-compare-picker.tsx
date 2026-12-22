@@ -3,8 +3,8 @@ import { useTranslation } from 'react-i18next'
 import styled from 'styled-components'
 import { useQuery } from 'urql'
 import { filterColorCodes, SbMapId } from '../../common/maps'
-import { useSelfUser } from '../auth/auth-utils'
 import { FragmentType, graphql, useFragment } from '../gql'
+import { MapComparePickerSuggestionsQuery as SuggestionsData } from '../gql/graphql'
 import { numberFormat, useFormat } from '../i18n/locale-formats'
 import { MaterialIcon } from '../icons/material/material-icon'
 import { LoadErrorRow } from '../lists/load-error-row'
@@ -56,8 +56,8 @@ export const MapComparePicker_FamilyFragment = graphql(/* GraphQL */ `
   }
 `)
 
-const MapComparePickerStarredQuery = graphql(/* GraphQL */ `
-  query MapComparePickerStarred {
+const MapComparePickerSuggestionsQuery = graphql(/* GraphQL */ `
+  query MapComparePickerSuggestions {
     currentUser {
       id
       favoriteMaps(sort: NEWEST, first: 8) {
@@ -69,9 +69,30 @@ const MapComparePickerStarredQuery = graphql(/* GraphQL */ `
           }
         }
       }
+      recentMaps(first: 8) {
+        id
+        map {
+          id
+          family {
+            id
+            ...MapFamilySearch_FamilyFragment
+          }
+        }
+      }
+    }
+    maps(sort: POPULAR_ALL_TIME, first: 8) {
+      nodes {
+        id
+        family {
+          id
+          ...MapFamilySearch_FamilyFragment
+        }
+      }
     }
   }
 `)
+
+type SuggestedFamily = SuggestionsData['maps']['nodes'][number]['family']
 
 /**
  * Requests results without suspending: the picker shows its own state. Module-level so the query
@@ -162,11 +183,11 @@ export interface ComparePickerSide {
 /**
  * Picks the map file for one side of the compare page. Clicking a row picks it at once. With an
  * empty search it lists the files of this side's map, then the files of the other side's map (when
- * it's a different map), then the viewer's starred maps; a search finds maps by name, or by a
- * pasted map link or id. A found map picks its recommended file, unless the pasted link named one
+ * it's a different map), then the viewer's starred and recently played maps and the most played
+ * ones; a search finds maps by name, or by a pasted map link or id. A found map picks its recommended file, unless the pasted link named one
  * of its files. In a map's files, the file this side shows is marked as the current one and the file
- * on the other side is dimmed; neither can be picked, and neither is offered among starred or found
- * maps.
+ * on the other side is dimmed; neither can be picked, and neither is offered among suggested or
+ * found maps.
  */
 export function MapComparePicker({
   own,
@@ -259,7 +280,7 @@ export function MapComparePicker({
                 onPick={onPick}
               />
             ) : null}
-            <StarredGroup excluded={excluded} onPick={onPick} />
+            <SuggestedGroups excluded={excluded} onPick={onPick} />
           </>
         )}
       </List>
@@ -356,7 +377,8 @@ function FilesGroup({
   )
 }
 
-function StarredGroup({
+/** The viewer's starred and recently played maps, then the most played ones, each listed once. */
+function SuggestedGroups({
   excluded,
   onPick,
 }: {
@@ -364,26 +386,48 @@ function StarredGroup({
   onPick: (fileId: SbMapId) => void
 }) {
   const { t } = useTranslation()
-  const selfUser = useSelfUser()
   const [{ data }] = useQuery({
-    query: MapComparePickerStarredQuery,
-    pause: !selfUser,
+    query: MapComparePickerSuggestionsQuery,
     context: NO_SUSPENSE_CONTEXT,
   })
-  const candidates: MapFamilyCandidate[] = selfUser
-    ? (data?.currentUser?.favoriteMaps.nodes ?? []).map(node => ({
-        familyId: node.family.id,
-        family: node.family,
-      }))
-    : []
+  if (!data) {
+    return null
+  }
+
+  const seen = new Set<string>()
+  const candidatesOf = (maps: ReadonlyArray<{ family: SuggestedFamily }>): MapFamilyCandidate[] =>
+    maps.flatMap(({ family }) => {
+      if (seen.has(family.id)) {
+        return []
+      }
+      seen.add(family.id)
+      return [{ familyId: family.id, family }]
+    })
+  const starred = candidatesOf(data.currentUser?.favoriteMaps.nodes ?? [])
+  const recent = candidatesOf(data.currentUser?.recentMaps.map(r => r.map) ?? [])
+  const popular = candidatesOf(data.maps.nodes)
 
   return (
-    <CandidateGroup
-      label={t('maps.collections.starred', 'Starred')}
-      candidates={candidates}
-      excluded={excluded}
-      onPick={onPick}
-    />
+    <>
+      <CandidateGroup
+        label={t('maps.collections.starred', 'Starred')}
+        candidates={starred}
+        excluded={excluded}
+        onPick={onPick}
+      />
+      <CandidateGroup
+        label={t('maps.compare.recentlyPlayed', 'Recently played')}
+        candidates={recent}
+        excluded={excluded}
+        onPick={onPick}
+      />
+      <CandidateGroup
+        label={t('maps.catalog.sortMostPlayed', 'Most played')}
+        candidates={popular}
+        excluded={excluded}
+        onPick={onPick}
+      />
+    </>
   )
 }
 
