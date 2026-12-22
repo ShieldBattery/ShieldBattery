@@ -19,6 +19,7 @@ import {
   GameLaunchConfig,
   isReplayLaunchConfig,
   isReplayMapInfo,
+  isSeatlessLaunchConfig,
 } from '../../common/games/game-launch-config'
 import {
   GameLaunchErrorKind,
@@ -31,7 +32,6 @@ import {
 import { NetcodeV2ServerSetup, NetcodeV2Setup } from '../../common/games/netcode-v2'
 import { GameClientPlayerResult } from '../../common/games/results'
 import { GameBlockRequestFailure, InGameReportRequest, InGameReportResult } from '../../common/ipc'
-import { SlotType } from '../../common/lobbies/slot'
 import { DEFAULT_LOCAL_SETTINGS } from '../../common/settings/default-settings'
 import { keepsReplaysAlongsideGames, LocalSettings } from '../../common/settings/local-settings'
 import {
@@ -391,7 +391,12 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     }
   }
 
-  private launchGameProcess(gameId: string, attempt = 1, skipBattleNet = false): Promise<void> {
+  private launchGameProcess(
+    gameId: string,
+    config: GameLaunchConfig,
+    attempt = 1,
+    skipBattleNet = false,
+  ): Promise<void> {
     if (attempt > 1) {
       log.warning(`Launching game ${gameId} again, as attempt ${attempt}`)
     }
@@ -408,6 +413,7 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
       this.serverPort,
       this.localSettings,
       this.scrSettings,
+      isSeatlessLaunchConfig(config),
       () => this.waitForRunningGamesToExit(),
     )
       .then(
@@ -520,7 +526,7 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     }
 
     const gameId = config.setup.gameId
-    const activeGamePromise = this.launchGameProcess(gameId)
+    const activeGamePromise = this.launchGameProcess(gameId, config)
     // Everything a game process reports (its result, the replay it saved, how that replay's upload
     // went, its transport) belongs to that process alone, so a launch never copies it from the
     // game it replaces: a replay path carried into another game would be uploaded as that game's
@@ -607,7 +613,7 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
       launchAttempt: 1,
     }
     this.watchOnlyGames.set(gameId, game)
-    game.promise = this.launchGameProcess(gameId)
+    game.promise = this.launchGameProcess(gameId, config)
     log.verbose(`Creating new watch-only game ${gameId}`)
     this.setStatus(game, GameStatus.Launching)
     return gameId
@@ -741,9 +747,7 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
 
     // A viewer with no seat (replay watcher or observer) gets the seatless resolution, which
     // degrades relational palettes that assume a "you" exists.
-    const seatless =
-      isReplayLaunchConfig(config) ||
-      config.setup.slots.some(s => s.type === SlotType.Observer && s.userId === config.localUser.id)
+    const seatless = isSeatlessLaunchConfig(config)
     const resolvedTeamColors = seatless
       ? resolveSeatlessTeamColors(resolvedLocal)
       : resolveTeamColors(resolvedLocal)
@@ -754,7 +758,7 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
     this.emit('gameCommand', id, 'settings', {
       local,
       scr: applyLaunchOverridesToSettings(await this.scrSettings.get(), {
-        alwaysStartSd: startsInSd(resolvedLocal),
+        alwaysStartSd: startsInSd(resolvedLocal, { seatless }),
       }),
       settingsFilePath: this.scrSettings.gameFilepath,
       monitorBounds,
@@ -1362,7 +1366,12 @@ export class ActiveGameManager extends EventEmitter<ActiveGameManagerEvents> {
         log.verbose(`Not launching game ${game.id} again, as it was quit or replaced meanwhile`)
         return undefined
       }
-      return this.launchGameProcess(game.id, attempt, game.battleNetFailure !== undefined)
+      return this.launchGameProcess(
+        game.id,
+        game.config!,
+        attempt,
+        game.battleNetFailure !== undefined,
+      )
     })
   }
 
@@ -1429,6 +1438,7 @@ async function doLaunch(
   serverPort: number | undefined,
   localSettings: LocalSettingsManager,
   scrSettings: ScrSettingsManager,
+  seatless: boolean,
   waitForRunningGamesToExit: () => Promise<void>,
 ) {
   if (serverPort === undefined) {
@@ -1468,7 +1478,7 @@ async function doLaunch(
   }
 
   // Ensure that our local settings file is up-to-date with the current settings
-  await scrSettings.writeGameSettingsFile(startsInSd(settings))
+  await scrSettings.writeGameSettingsFile(startsInSd(settings, { seatless }))
 
   const userDataPath = app.getPath('userData')
   try {
