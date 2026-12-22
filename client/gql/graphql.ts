@@ -3163,6 +3163,7 @@ export type MapPublish_PreviewFragmentFragment = {
   id: string
   blockedReason: MapPublishBlockedReason | null
   needsReview: boolean
+  canClaim: boolean
   existingMap: { id: string; name: string } | null
   suggestions: Array<
     { id: string } & {
@@ -7124,6 +7125,7 @@ export const MapPublish_PreviewFragmentFragmentDoc = {
           { kind: 'Field', name: { kind: 'Name', value: 'id' } },
           { kind: 'Field', name: { kind: 'Name', value: 'blockedReason' } },
           { kind: 'Field', name: { kind: 'Name', value: 'needsReview' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'canClaim' } },
           {
             kind: 'Field',
             name: { kind: 'Name', value: 'existingMap' },
@@ -22014,6 +22016,7 @@ export const MapPublishPreviewDocument = {
           { kind: 'Field', name: { kind: 'Name', value: 'id' } },
           { kind: 'Field', name: { kind: 'Name', value: 'blockedReason' } },
           { kind: 'Field', name: { kind: 'Name', value: 'needsReview' } },
+          { kind: 'Field', name: { kind: 'Name', value: 'canClaim' } },
           {
             kind: 'Field',
             name: { kind: 'Name', value: 'existingMap' },

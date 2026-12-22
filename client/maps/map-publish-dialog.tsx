@@ -2,7 +2,7 @@ import * as React from 'react'
 import { useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import styled from 'styled-components'
-import { useMutation, useQuery } from 'urql'
+import { CombinedError, useMutation, useQuery } from 'urql'
 import { Link } from 'wouter'
 import swallowNonBuiltins from '../../common/async/swallow-non-builtins'
 import { urlForMapCompare } from '../../common/map-url'
@@ -21,6 +21,7 @@ import {
 import { TransInterpolation } from '../i18n/i18next'
 import { LoadErrorRow } from '../lists/load-error-row'
 import { TextButton } from '../material/button'
+import { CheckBox } from '../material/check-box'
 import { Dialog } from '../material/dialog'
 import { EllipsizedText } from '../material/ellipsized-text'
 import { RadioButton, RadioGroup } from '../material/radio'
@@ -42,7 +43,7 @@ import { urlForMapFile } from './map-family-files'
 import { MapFileImage } from './map-image'
 import { MakeRecommendedCheckBox, useMakeRecommended } from './map-make-recommended'
 import { pickOrOnlyChoice } from './map-owner'
-import { errorCode } from './map-owner-actions'
+import { claimErrorText, errorCode, ownerErrorText, useClaimMapOwner } from './map-owner-actions'
 import { publishBlockedReasonText, publishErrorText, publishEvidenceText } from './map-publish'
 import { MapTagNames, publishTagsToSend, useMapTagList } from './map-tags'
 import { MapTagToggleChips } from './map-tags-dialog'
@@ -98,6 +99,7 @@ export const MapPublish_PreviewFragment = graphql(/* GraphQL */ `
     id
     blockedReason
     needsReview
+    canClaim
     existingMap {
       id
       name
@@ -565,6 +567,18 @@ export interface PublishAnswer {
   family?: { id: string; name: string }
 }
 
+/** What else happens when a file is published. */
+export interface PublishOptions {
+  /**
+   * Whether the file, which joins a map the current user owns, becomes that map's recommended file.
+   */
+  makeRecommended: boolean
+  /** Whether the current user becomes the maker of the file's map. */
+  claim: boolean
+  /** The tags to give the file's map, or null to leave them as they are. */
+  tags: string[] | null
+}
+
 export interface PublishDialogContentsProps {
   /** What publishing the file would do. Unset while that's loading or if it failed to load. */
   preview?: FragmentType<typeof MapPublish_PreviewFragment>
@@ -582,12 +596,7 @@ export interface PublishDialogContentsProps {
   sending: boolean
   /** Why the last publish failed, if it did. */
   errorMessage?: string
-  /**
-   * Publishes the file as `answer` says. `makeRecommended` is set when the file joins a map the
-   * current user owns and they asked for it to become that map's recommended file. `tags` are the
-   * tags to give the file's map, or null to leave them as they are.
-   */
-  onPublish: (answer: PublishAnswer, makeRecommended: boolean, tags: string[] | null) => void
+  onPublish: (answer: PublishAnswer, options: PublishOptions) => void
   onCancel: () => void
   close: () => void
 }
@@ -618,6 +627,7 @@ export function PublishDialogContents({
   const [chosen, setChosen] = useState<string>()
   const [ownedPick, setOwnedPick] = useState<string>()
   const [makeRecommended, setMakeRecommended] = useState(true)
+  const [claim, setClaim] = useState(false)
   const [pickedTags, setPickedTags] = useState<string[]>()
 
   const title = t('maps.publish.title', 'Publish map')
@@ -671,12 +681,16 @@ export function PublishDialogContents({
     !preview.blockedReason &&
     !preview.existingMap &&
     (!choosesFromList || chosenValue === NONE_VALUE)
+  // Not offered while the buttons ask whether the file is a version of someone's map: only one of
+  // the answers would make the publisher its maker
+  const offersClaim = preview.canClaim && (choosesFromList ? offersTags : !suggestions.length)
   const publishAs = (answer: PublishAnswer) =>
-    onPublish(
-      answer,
-      answer.kind === MapPublishAnswerKind.Join && isOwned(answer.family?.id) && makeRecommended,
-      offersTags ? publishTagsToSend(answer.kind, initialTags, selectedTags) : null,
-    )
+    onPublish(answer, {
+      makeRecommended:
+        answer.kind === MapPublishAnswerKind.Join && isOwned(answer.family?.id) && makeRecommended,
+      claim: answer.kind === MapPublishAnswerKind.Keep && offersClaim && claim,
+      tags: offersTags ? publishTagsToSend(answer.kind, initialTags, selectedTags) : null,
+    })
   /** The map the file would join, which offers making it the recommended file if it's owned. */
   let joinTarget: string | undefined
   const button = (key: string, label: string, onClick: () => void, disabled = false) => (
@@ -825,6 +839,14 @@ export function PublishDialogContents({
             onChange={setMakeRecommended}
           />
         ) : null}
+        {offersClaim ? (
+          <CheckBox
+            label={t('maps.owner.claimMenuItem', 'I made this map')}
+            checked={claim}
+            disabled={sending}
+            onChange={e => setClaim(e.target.checked)}
+          />
+        ) : null}
         {preview.needsReview && !preview.blockedReason ? (
           <MutedText>
             {t(
@@ -904,11 +926,22 @@ export function MapPublishDialog({ fileId, selectedId, onCancel, close }: MapPub
   const file = useFragment(MapPublish_FileFragment, data?.map)
   const [{ fetching: sending }, publish] = useMutation(PublishMutation)
   const makeFileRecommended = useMakeRecommended()
+  const [claimOwner] = useClaimMapOwner()
   const [errorMessage, setErrorMessage] = useState<string>()
 
   const reload = () => refetch({ requestPolicy: 'network-only' })
 
-  const onPublish = (answer: PublishAnswer, makeRecommended: boolean, tags: string[] | null) => {
+  /** Says why the file's map, now published, didn't get the current user as its maker. */
+  const claimAfterPublish = async (familyId: string): Promise<string | undefined> => {
+    try {
+      await claimOwner(familyId)
+      return undefined
+    } catch (err) {
+      return err instanceof CombinedError ? claimErrorText(err, t) : ownerErrorText(t)
+    }
+  }
+
+  const onPublish = (answer: PublishAnswer, { makeRecommended, claim, tags }: PublishOptions) => {
     // The file's map as it was when the answer was sent
     const sentFamilyId = file?.family.id
     setErrorMessage(undefined)
@@ -953,7 +986,8 @@ export function MapPublishDialog({ fileId, selectedId, onCancel, close }: MapPub
             { mapName },
           )
         } else {
-          message = t('maps.publish.published', 'Published')
+          const claimError = claim ? await claimAfterPublish(published.family.id) : undefined
+          message = claimError ?? t('maps.publish.published', 'Published')
         }
         snackbarController.showSnackbar(message)
       })

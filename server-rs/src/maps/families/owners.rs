@@ -580,6 +580,25 @@ fn is_instant(state: &ClaimState) -> bool {
         && !state.refused_by_staff
 }
 
+/// Whether `user`, who is staff if `staff`, could claim `family_id` at once after listing the only
+/// file it holds.
+pub(crate) async fn claimable_once_listed(
+    conn: &mut PgConnection,
+    family_id: Uuid,
+    user: SbUserId,
+    staff: bool,
+) -> eyre::Result<bool> {
+    let Some(state) = load_claim_state(conn, family_id, user).await? else {
+        return Ok(false);
+    };
+    let state = ClaimState {
+        listed_files: 1,
+        others_listed: 0,
+        ..state
+    };
+    Ok(is_instant(&state) && claim_block(&state, user, staff).is_none())
+}
+
 /// Why `user` can't claim the family, if they can't. Staff are only blocked by the state of the
 /// map, not by restrictions, email verification or the claim limit. Updating an open claim, or
 /// having it granted, makes no new claim, so the limit doesn't apply to it.

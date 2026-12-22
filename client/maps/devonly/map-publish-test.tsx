@@ -148,7 +148,14 @@ function preview({
   suggestions?: Array<ReturnType<typeof suggestion>>
 }) {
   return makeFragmentData(
-    { id: 'preview', blockedReason, needsReview, existingMap, suggestions },
+    {
+      id: 'preview',
+      blockedReason,
+      needsReview,
+      canClaim: !blockedReason && !needsReview && !existingMap,
+      existingMap,
+      suggestions,
+    },
     MapPublish_PreviewFragment,
   )
 }

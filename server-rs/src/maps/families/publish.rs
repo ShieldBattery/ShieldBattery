@@ -410,6 +410,8 @@ pub struct PublishPreview {
     pub suggestions: Vec<PublishSuggestion>,
     /// Whether publishing will hold the file for staff instead of listing it.
     pub needs_review: bool,
+    /// Whether the user could claim the file's map at once after listing the file in it.
+    pub can_claim: bool,
 }
 
 /// Previews publishing `file_id` as `user`, who is staff if `staff`. Changes nothing.
@@ -428,6 +430,7 @@ pub async fn preview(
             existing_family: None,
             suggestions: Vec::new(),
             needs_review: false,
+            can_claim: false,
         });
     }
     let publisher = match staff {
@@ -440,13 +443,17 @@ pub async fn preview(
     } else {
         publish_suggestions(&mut conn, file_id, (!staff).then_some(user)).await?
     };
+    let claimable = existing_family.is_none()
+        && owners::claimable_once_listed(&mut conn, file.family_id, user, staff).await?;
     drop(conn);
     let needs_review = !staff && hits_restricted_names(names, &file).await?;
+    let blocked = block_reason(&file, publisher.as_ref());
     Ok(PublishPreview {
-        blocked: block_reason(&file, publisher.as_ref()),
+        blocked,
         existing_family,
         suggestions,
         needs_review,
+        can_claim: claimable && !needs_review && blocked.is_none(),
     })
 }
 

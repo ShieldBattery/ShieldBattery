@@ -197,6 +197,12 @@ impl MapPublishPreview {
     async fn needs_review(&self) -> bool {
         self.preview.needs_review
     }
+
+    /// Whether the current user could become the owner of the file's map at once, with
+    /// `mapOwnerClaim`, after publishing the file as `KEEP`.
+    async fn can_claim(&self) -> bool {
+        self.preview.can_claim
+    }
 }
 
 /// How the publisher answers "is this file a version of one of these maps?".

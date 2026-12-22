@@ -2119,6 +2119,11 @@ type MapPublishPreview {
 	its name or description needs a look.
 	"""
 	needsReview: Boolean!
+	"""
+	Whether the current user could become the owner of the file's map at once, with
+	`mapOwnerClaim`, after publishing the file as `KEEP`.
+	"""
+	canClaim: Boolean!
 }
 
 type MapPublishResult {
