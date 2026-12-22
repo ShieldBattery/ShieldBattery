@@ -404,7 +404,11 @@ describe('client/matchmaking/post-game-screen/PostGameScreen', () => {
     // Silver 1 tops out at a bonus-pool share, so its upper bound is fractional mid-season
     const change = { ...CHANGE, points: 2886, pointsChange: 24, changeDate: Date.UTC(2026, 0, 11) }
     const standing = getStandingChange(change, SEASON, [])
-    const high = standing.steps[0].high
+    const step = standing.steps[0]
+    if (step.kind !== 'bar') {
+      throw new Error('expected a division bar')
+    }
+    const high = step.high
     expect(Number.isInteger(high)).toBe(false)
 
     render(
@@ -418,6 +422,28 @@ describe('client/matchmaking/post-game-screen/PostGameScreen', () => {
     )
     expect(screen.getByText(Math.round(high).toLocaleString('en-US'))).toBeTruthy()
     expect(screen.queryByText(high.toLocaleString('en-US'))).toBeNull()
+  })
+
+  test('a Champion sees their ladder rank, its move and their points total instead of a bar', () => {
+    const change = { ...CHANGE, points: 12_048, pointsChange: 48, ratingChange: 21 }
+    render(
+      <LazyMotion features={domMax}>
+        <PostGameStandingStrip
+          standing={{
+            kind: 'changed',
+            standing: getStandingChange(change, SEASON, [], { before: 14, after: 12 }),
+          }}
+          revealPlayed={true}
+          onRevealPlayed={vi.fn()}
+        />
+      </LazyMotion>,
+    )
+    expect(screen.getByText('Champion')).toBeTruthy()
+    expect(screen.getByLabelText('12')).toBeTruthy()
+    expect(screen.getByText('arrow_upward').parentElement!.textContent).toBe('arrow_upward2')
+    expect(screen.getByText('12,048')).toBeTruthy()
+    // The bar's scale would show the division's lowest points
+    expect(screen.queryByText('12,000')).toBeNull()
   })
 
   test('without any numbers, shows no stat bars', () => {

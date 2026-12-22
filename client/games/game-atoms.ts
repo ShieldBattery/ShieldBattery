@@ -46,6 +46,8 @@ export interface PreGameStanding {
   /** The number of games the player had played since their last MMR reset. */
   lifetimeGames: number
   season: MatchmakingSeasonJson
+  /** The player's ladder rank in the mode, when it was known. */
+  rank?: number
 }
 
 /** The game the user last took part in, from when its setup arrives. */
