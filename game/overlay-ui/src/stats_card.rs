@@ -26,6 +26,7 @@ use crate::colors::BLUE10;
 use crate::kit::text::{self, BodyWeight, TextSpec};
 use crate::kit::widgets::{PLAYER_SWATCH, paint_player_swatch_with};
 use crate::kit::{motion, theme};
+use crate::net_quality::DESIGN_HEIGHT;
 use crate::observer::race_icon::{icon_rect, paint_race_icon};
 use crate::observer::{RaceView, minimap_reserve};
 use crate::{tr, tr_plural};
@@ -39,9 +40,10 @@ const HOLD_SECS: f64 = 6.0;
 /// finding it gone.
 const FADE_SECS: f64 = 1.5;
 
-/// How far down the screen the corner surfaces start: clear of the network chip and of SC:R's
-/// FPS line under it, whichever of them is up.
-const CORNER_TOP: f32 = 72.0;
+/// How far down the screen the corner surfaces start, as a share of its height: clear of the network
+/// chip and of SC:R's FPS line under it, whichever of them is up. Both of those keep their place on
+/// the screen whatever size the player has the overlay at, so this does too.
+const CORNER_TOP: f32 = 72.0 / DESIGN_HEIGHT;
 
 /// The fill of the corner surfaces: the ambient panels' own blue, let well through so the game
 /// shows under a card that only passes by. Further through than the setting notice's, which holds
@@ -317,7 +319,10 @@ fn corner_area(ctx: &Context, id: Id, minimap: Option<Rect>) -> Area {
         .order(Order::Foreground)
         .interactable(false)
         .pivot(Align2::LEFT_TOP)
-        .fixed_pos(pos2(minimap.left(), screen.top() + CORNER_TOP))
+        .fixed_pos(pos2(
+            minimap.left(),
+            screen.top() + screen.height() * CORNER_TOP,
+        ))
 }
 
 /// The card's text, laid out once a frame so its height is known before anything is painted.
@@ -461,26 +466,22 @@ impl CardLayout {
                 let baseline_y = inner.top() + row_height
                     - (name.size().y - text::baseline(name))
                         .max(record.size().y - text::baseline(record));
-                painter.galley(
+                text::paint(
+                    painter,
                     pos2(x, baseline_y - text::baseline(name)),
                     name.clone(),
-                    theme::TEXT_PRIMARY,
                 );
-                painter.galley(
+                text::paint(
+                    painter,
                     pos2(
                         inner.right() - record.size().x,
                         baseline_y - text::baseline(record),
                     ),
                     record.clone(),
-                    theme::TEXT_PRIMARY,
                 );
 
                 let subtitle_top = inner.top() + row_height + 2.0;
-                painter.galley(
-                    pos2(inner.left(), subtitle_top),
-                    subtitle.clone(),
-                    theme::TEXT_SECONDARY,
-                );
+                text::paint(painter, pos2(inner.left(), subtitle_top), subtitle.clone());
 
                 let divider_y = subtitle_top + subtitle.size().y + theme::SPACE_SM;
                 painter.hline(
@@ -502,7 +503,7 @@ impl CardLayout {
                 }
             }
             CardLayout::Notice { message, .. } => {
-                painter.galley(inner.min, message.clone(), theme::TEXT_PRIMARY);
+                text::paint(painter, inner.min, message.clone());
             }
         }
     }
@@ -671,7 +672,7 @@ impl RowLayout {
                 } else {
                     icon.right() + theme::SPACE_SM
                 };
-                painter.galley(pos2(x, y), (*galley).clone(), theme::TEXT_PRIMARY);
+                text::paint(painter, pos2(x, y), (*galley).clone());
                 y += galley.size().y;
             }
         };
@@ -1103,7 +1104,7 @@ impl RosterLayout {
                 );
                 top += theme::HAIRLINE + theme::SPACE_SM;
             }
-            painter.galley(pos2(inner.left(), top), heading.clone(), theme::TEXT_DIM);
+            text::paint(painter, pos2(inner.left(), top), heading.clone());
             top += heading.size().y + theme::SPACE_XS;
             for row in rows {
                 row.paint(
@@ -1205,15 +1206,11 @@ impl RosterRowLayout {
         );
         paint_race_icon(painter, icon, self.race, self.race.color());
         let text_left = left + ROSTER_RACE_ICON + ROSTER_ICON_GAP;
-        painter.galley(
-            pos2(text_left, name_top),
-            self.name.clone(),
-            theme::TEXT_PRIMARY,
-        );
-        painter.galley(
+        text::paint(painter, pos2(text_left, name_top), self.name.clone());
+        text::paint(
+            painter,
             pos2(text_left, name_top + self.name.size().y),
             self.detail.clone(),
-            theme::TEXT_SECONDARY,
         );
         let mut top = rect.center().y - self.standings_height * 0.5;
         for standing in &self.standings {

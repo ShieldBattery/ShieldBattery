@@ -6,6 +6,7 @@
 
 use egui::Color32;
 use overlay_ui::end_card::{EndCardStats, EndCardView, GameResult, Rank, StatRanks};
+use overlay_ui::kit::text;
 use overlay_ui::observer::RaceView;
 use overlay_ui::options::{
     DisplayMode, FramePacing, MonitorView, OptionsLists, OptionsSection, OptionsView,
@@ -313,18 +314,19 @@ pub fn paint_player_console_stand_in(ctx: &egui::Context) {
     ];
     let font = egui::FontId::proportional(16.0);
     let mut y = minimap.top() - 14.0;
-    for (name, color, text) in lines.iter().rev() {
+    for (name, color, line) in lines.iter().rev() {
         let name_galley = painter.layout_no_wrap(format!("{name}: "), font.clone(), *color);
         let pos = egui::pos2(minimap.left(), y - name_galley.size().y);
         let width = name_galley.size().x;
-        painter.galley(
+        text::paint_tinted(
+            &painter,
             pos + egui::vec2(1.0, 1.0),
             name_galley.clone(),
             Color32::BLACK,
         );
-        painter.galley(pos, name_galley, *color);
-        let text_galley = painter.layout_no_wrap(text.to_string(), font.clone(), Color32::WHITE);
-        painter.galley(pos + egui::vec2(width, 0.0), text_galley, Color32::WHITE);
+        text::paint(&painter, pos, name_galley);
+        let line_galley = painter.layout_no_wrap(line.to_string(), font.clone(), Color32::WHITE);
+        text::paint(&painter, pos + egui::vec2(width, 0.0), line_galley);
         y -= 20.0;
     }
 }
