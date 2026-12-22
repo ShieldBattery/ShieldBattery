@@ -625,37 +625,112 @@ impl<'a> StatsAsOf<'a> {
         Some(trend.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32)
     }
 
-    /// One player's history of `series`, read at no more than `points` evenly spaced moments from
-    /// the first sample to the last.
+    /// One player's history of `series`, read at no more than `points` moments a fixed number of
+    /// frames apart from the first sample, and at the last (see [`thinned`]).
     ///
     /// Thinned rather than handed over whole, because a graph is a few hundred points wide and an
     /// hour of game time is thousands of samples: everything past one value per point is line
     /// segments shorter than a pixel. Spaced by frame rather than by sample, so a stretch the
     /// samples are sparse over takes up the time it lasted.
     pub fn series(&self, player: u8, series: GraphSeries, points: usize) -> Vec<f32> {
-        let rows = self.rows;
-        if player as usize >= MAX_PLAYERS || rows.len() < 2 || points < 2 {
+        if player as usize >= MAX_PLAYERS {
             return Vec::new();
         }
-        let player = player as usize;
-        let points = points.min(rows.len());
-        let first = u64::from(rows[0].frame);
-        let span = u64::from(rows[rows.len() - 1].frame) - first;
-        (0..points)
-            .map(|point| {
-                let frame = first + span * point as u64 / (points - 1) as u64;
-                let index = rows
-                    .partition_point(|row| u64::from(row.frame) <= frame)
-                    .saturating_sub(1);
-                value_at(rows, index, player, series)
-            })
+        thinned(self.rows, points)
+            .map(|index| value_at(self.rows, index, player as usize, series))
             .collect()
+    }
+
+    /// How far past the point before it the last point of a [`series`](Self::series) no more than
+    /// `points` wide was read, as a share of the spacing between the others: 1 when the present
+    /// falls on the spacing, as it does for every point until a game has more samples than points.
+    pub fn graph_last_step(&self, points: usize) -> f32 {
+        match GraphGrid::of(self.rows, points) {
+            Some(grid) if grid.past > 0 => grid.past as f32 / grid.stride as f32,
+            _ => 1.0,
+        }
     }
 
     /// What has happened, newest first.
     pub fn events(&self) -> impl Iterator<Item = &'a TimelineEvent> + use<'a> {
         self.events.iter().rev()
     }
+}
+
+/// Which of `rows` a plot no more than `points` wide reads (see [`StatsAsOf::series`]): one every
+/// [`graph_stride`] frames from the first, each the newest at or before its frame, and then the
+/// last row, so the line reaches the present. Nothing for fewer than two rows.
+///
+/// The frames read are fixed steps from the first row rather than the span divided evenly, so a
+/// moment already plotted is read from the same row on every later frame. Dividing the span anew
+/// as it grew would read each point from a slightly different row every sample, and a series that
+/// moves a lot from one sample to the next, such as income, would shake along its whole length.
+/// The last row usually falls part of a step past the one before it;
+/// [`StatsAsOf::graph_last_step`] says how far, so the plot draws it, and reads its time, there.
+fn thinned(rows: &[SampleRow], points: usize) -> impl Iterator<Item = usize> + use<'_> {
+    let grid = GraphGrid::of(rows, points);
+    let (first, stride, steps) =
+        grid.map_or((0, 1, 0), |grid| (grid.first, grid.stride, grid.steps));
+    let last = grid.filter(|grid| grid.past > 0).map(|_| rows.len() - 1);
+    (0..steps)
+        .map(move |step| {
+            let frame = first + step * stride;
+            rows.partition_point(|row| u64::from(row.frame) <= frame)
+                .saturating_sub(1)
+        })
+        .chain(last)
+}
+
+/// Where a plot no more than some number of points wide reads its rows (see [`thinned`]), worked
+/// out once for both the rows it reads and where the last of them is drawn.
+#[derive(Copy, Clone)]
+struct GraphGrid {
+    /// The first row's frame, which the steps are counted from.
+    first: u64,
+    /// The frames between steps (see [`graph_stride`]).
+    stride: u64,
+    /// How many whole steps there are from the first row to the last, the first row's included.
+    steps: u64,
+    /// How many frames past the last whole step the last row is: 0 when it falls on one.
+    past: u64,
+}
+
+impl GraphGrid {
+    /// The grid a plot no more than `points` wide reads `rows` on, or `None` for fewer than two
+    /// rows or points, which make no line.
+    fn of(rows: &[SampleRow], points: usize) -> Option<GraphGrid> {
+        let [first, .., last] = rows else {
+            return None;
+        };
+        if points < 2 {
+            return None;
+        }
+        let first = u64::from(first.frame);
+        let span = u64::from(last.frame) - first;
+        let stride = graph_stride(span, points);
+        Some(GraphGrid {
+            first,
+            stride,
+            steps: span / stride + 1,
+            past: span % stride,
+        })
+    }
+}
+
+/// The frames between the points of a plot no more than `points` wide over `span` frames: the
+/// sample interval, doubled until the steps across the span fit, with the last row as one more
+/// point when it falls between two steps. Doubling keeps every point of the finer spacing that the
+/// coarser one still has, so a line that outgrows its spacing loses every other point rather than
+/// moving them all; and the points a spacing needs never fall as the span grows, so a line never
+/// goes back to a finer one.
+fn graph_stride(span: u64, points: usize) -> u64 {
+    // Fewer than two points never fit the last row beside a step, and would double forever.
+    let points = points.max(2) as u64;
+    let mut stride = u64::from(SAMPLE_INTERVAL_FRAMES);
+    while span.div_ceil(stride) + 1 > points {
+        stride *= 2;
+    }
+    stride
 }
 
 /// What one player's sample in `rows[index]` is worth on a plot of `series`.
@@ -919,6 +994,14 @@ mod tests {
         play(stats, frames, Resimulation::Identical, game_with_barracks);
     }
 
+    /// The game [`snapshot`] describes, with player 0 owning a worker for every second played, so
+    /// every sample of their workers is a different value and says which second it was read at.
+    fn a_worker_a_second(frame: u32) -> GameSnapshot {
+        let mut snapshot = snapshot(frame);
+        snapshot.completed_units[unit::SCV.0 as usize][0] = frame / SECOND;
+        snapshot
+    }
+
     /// The game [`snapshot`] describes, with player 0 finishing a barracks at ten minutes.
     fn game_with_barracks(frame: u32) -> GameSnapshot {
         let mut snapshot = snapshot(frame);
@@ -1057,18 +1140,91 @@ mod tests {
             &mut stats,
             1..=500 * SECOND,
             Resimulation::Identical,
-            |frame| {
-                let mut snapshot = snapshot(frame);
-                snapshot.completed_units[unit::SCV.0 as usize][0] = frame / SECOND;
-                snapshot
-            },
+            a_worker_a_second,
         );
         let series = stats
             .as_of(500 * SECOND)
             .series(0, GraphSeries::Workers, 100);
-        assert_eq!(series.len(), 100);
+        // The smallest spacing that fits leaves more than half the points asked for in use.
+        assert!((51..=100).contains(&series.len()), "{}", series.len());
         assert_eq!(series.first(), Some(&1.0));
         assert_eq!(series.last(), Some(&500.0));
+    }
+
+    #[test]
+    fn a_plotted_point_keeps_its_value_as_the_game_goes_on() {
+        let mut stats = GameStats::new();
+        play(
+            &mut stats,
+            1..=301 * SECOND,
+            Resimulation::Identical,
+            a_worker_a_second,
+        );
+        let before = stats
+            .as_of(300 * SECOND)
+            .series(0, GraphSeries::Workers, 100);
+        let after = stats
+            .as_of(301 * SECOND)
+            .series(0, GraphSeries::Workers, 100);
+        // Every point but the one at the present is read again from the same moment a second on.
+        let kept = before.len() - 1;
+        assert!(kept > 50, "{kept}");
+        assert_eq!(before[..kept], after[..kept]);
+    }
+
+    #[test]
+    fn a_series_asked_for_a_point_a_sample_gets_every_sample() {
+        let mut stats = GameStats::new();
+        play(
+            &mut stats,
+            1..=100 * SECOND,
+            Resimulation::Identical,
+            a_worker_a_second,
+        );
+        // The last sample falls on a step, so no point is held back for one between two steps.
+        let series = stats
+            .as_of(100 * SECOND)
+            .series(0, GraphSeries::Workers, 100);
+        assert_eq!(series.len(), 100);
+    }
+
+    #[test]
+    fn a_line_that_outgrows_its_spacing_keeps_every_other_point() {
+        let mut stats = GameStats::new();
+        play(
+            &mut stats,
+            1..=398 * SECOND,
+            Resimulation::Identical,
+            a_worker_a_second,
+        );
+        // A hundred points four seconds apart run out at 398 seconds, where they go to eight apart.
+        let finer = stats
+            .as_of(397 * SECOND)
+            .series(0, GraphSeries::Workers, 100);
+        let coarser = stats
+            .as_of(398 * SECOND)
+            .series(0, GraphSeries::Workers, 100);
+        let (_, finer) = finer.split_last().expect("a plotted series");
+        let (_, coarser) = coarser.split_last().expect("a plotted series");
+        assert!(
+            coarser.len() < finer.len(),
+            "{} {}",
+            coarser.len(),
+            finer.len()
+        );
+        let every_other: Vec<f32> = finer.iter().step_by(2).copied().collect();
+        assert_eq!(coarser, every_other);
+    }
+
+    #[test]
+    fn the_last_point_is_read_where_the_present_falls_between_two_steps() {
+        let mut stats = GameStats::new();
+        replay(&mut stats, 1..=396 * SECOND);
+        // Under a hundred samples, every one of them is a point a whole step on from the last.
+        assert_eq!(stats.as_of(50 * SECOND).graph_last_step(100), 1.0);
+        // At 396 seconds the points are four seconds apart, from the first sample at one second, so
+        // the last of them on that spacing is at 393 and the present comes three seconds on.
+        assert_eq!(stats.as_of(396 * SECOND).graph_last_step(100), 0.75);
     }
 
     #[test]
@@ -1162,12 +1318,14 @@ mod tests {
             workers(9),
         );
         // Twelve samples, but most of the time they span is the gap after the tenth, which holds
-        // the value it was left at.
+        // the value it was left at until the last.
         let series = stats
             .as_of(101 * SECOND)
             .series(0, GraphSeries::Workers, 12);
-        assert_eq!(series.iter().filter(|&&value| value == 4.0).count(), 11);
-        assert_eq!(series.last(), Some(&9.0));
+        let (last, before) = series.split_last().expect("a plotted series");
+        assert!(before.len() > 2, "{}", before.len());
+        assert!(before.iter().all(|&value| value == 4.0), "{series:?}");
+        assert_eq!(*last, 9.0);
     }
 
     #[test]
